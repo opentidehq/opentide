@@ -1369,7 +1369,8 @@ fn every_platform_without_tenants_can_be_skipped_with_skip_unconfigured() {
 }
 
 /// A workspace of `platform` whose rules each have their id `state` on the
-/// tenant `lab`: (file, uuid, block, recorded id).
+/// tenant `lab`: (file, uuid, block, recorded id); a Sysdig binding records
+/// the name `Recorded rule` in no policy.
 fn stated(platform: &str, setup: &str, rules: &[(&str, &str, String, &str)]) -> tempfile::TempDir {
     let files: Vec<(&str, String)> = rules
         .iter()
@@ -1379,10 +1380,16 @@ fn stated(platform: &str, setup: &str, rules: &[(&str, &str, String, &str)]) -> 
     let states = ws.path().join(".opentide/states/deployment");
     std::fs::create_dir_all(&states).unwrap();
     for (_, uuid, _, id) in rules {
+        // A Sysdig binding is an object: the rule's name and policies too.
+        let binding = if platform == "sysdig" {
+            format!("{{\"id\": \"{id}\", \"name\": \"Recorded rule\", \"policies\": []}}")
+        } else {
+            format!("\"{id}\"")
+        };
         std::fs::write(
             states.join(format!("{uuid}.json")),
             format!(
-                "{{\"object_uuid\": \"{uuid}\", \"platforms\": {{\"{platform}\": {{\"lab\": \"{id}\"}}}}, \"schema\": \"deployment.state::1.0\"}}\n"
+                "{{\"object_uuid\": \"{uuid}\", \"platforms\": {{\"{platform}\": {{\"lab\": {binding}}}}}, \"schema\": \"deployment.state::1.0\"}}\n"
             ),
         )
         .unwrap();
@@ -1455,7 +1462,7 @@ fn sysdig_forgets_a_rule_to_disable_the_tenant_lost_and_stops_on_a_refused_read(
     );
     // Rule 42 is gone (404); the token may not read rule 401 (403), which
     // stops the tenant: rule 402 is never sent.
-    let (proxy, env, _ca) = replay("sysdig/deploy", &[20, 34], "SYSDIG_SECURE_API_TOKEN");
+    let (proxy, env, _ca) = replay("sysdig/deploy", &[19, 33], "SYSDIG_SECURE_API_TOKEN");
     let (sent, _) = deploy(
         ws.path(),
         "sysdig",
@@ -1566,7 +1573,11 @@ fn sysdig_records_a_rule_created_before_its_policies_failed() {
             .join(format!(".opentide/states/deployment/{uuid}.json")),
     )
     .unwrap();
-    assert!(state.contains("\"lab\": \"43\""), "{state}");
+    // Recorded at once, in no policy: the join failed (#3448).
+    assert!(
+        state.contains("\"lab\": {\n        \"id\": \"43\",\n        \"name\": \"Created rule\",\n        \"policies\": []"),
+        "{state}"
+    );
 }
 
 /// A Sysdig rule created, then its token refused on the policy join (found
@@ -1634,7 +1645,8 @@ fn sysdig_records_a_rule_created_before_its_token_was_refused() {
         states.join(format!("{next}.json")),
         format!(
             "{{\"object_uuid\": \"{next}\", \"platforms\": {{\"sysdig\": {{\"lab\": \
-             \"42\"}}}}, \"schema\": \"deployment.state::1.0\"}}\n"
+             {{\"id\": \"42\", \"name\": \"Next rule\", \"policies\": [7]}}}}}}, \"schema\": \
+             \"deployment.state::1.0\"}}\n"
         ),
     )
     .unwrap();
@@ -1658,7 +1670,7 @@ fn sysdig_records_a_rule_created_before_its_token_was_refused() {
     );
     assert_eq!(rows[1].0, "failed", "{rows:?}");
     assert!(
-        shard_of(ws.path(), created).contains("\"lab\": \"43\""),
+        shard_of(ws.path(), created).contains("\"lab\": {\n        \"id\": \"43\","),
         "{}",
         shard_of(ws.path(), created)
     );
@@ -1686,7 +1698,7 @@ fn sysdig_recreate_run(uri: &str, token: &str, json: bool) -> (i32, String, Stri
         states.join(format!("{uuid}.json")),
         format!(
             "{{\"object_uuid\": \"{uuid}\", \"platforms\": {{\"sysdig\": \
-             {{\"eu3-production\": \"42\"}}}}, \"schema\": \"deployment.state::1.0\"}}\n"
+             {{\"eu3-production\": {{\"id\": \"42\", \"name\": \"Lost rule\", \"policies\": []}}}}}}, \"schema\": \"deployment.state::1.0\"}}\n"
         ),
     )
     .unwrap();
@@ -1741,12 +1753,16 @@ fn sysdig_reports_a_lost_rule_created_again_as_a_create_with_its_reason_and_id()
             .mount(&server)
             .await;
     });
+    sysdig_policy_holding(&rt, &server, &["Lost rule"]);
     let token = "sysdig-token-0123456789".to_owned();
     rt.block_on(serve_policy_seven(&server, None));
     let run = |json: bool| sysdig_recreate_run(&server.uri(), &token, json);
     let (code, _, err, shard) = run(false);
     assert_eq!(code, 0, "{err}");
-    assert!(shard.contains("\"eu3-production\": \"43\""), "{shard}");
+    assert!(
+        shard.contains("\"eu3-production\": {\n        \"id\": \"43\","),
+        "{shard}"
+    );
     // The row: what was done, the new id and why.
     let row = err
         .lines()
@@ -1833,7 +1849,7 @@ fn two_sysdig_creates(argv: &[&str], progress: bool) -> (String, String, String)
                 .mount(&server),
         );
     }
-    rt.block_on(serve_policy_seven(&server, None));
+    sysdig_policy_holding(&rt, &server, &["First rule", "Second rule"]);
     let ws = workspace(
         "sysdig",
         "lab",
@@ -1990,7 +2006,7 @@ fn a_failed_rule_whose_id_was_recorded_names_it_on_its_row() {
     );
     rt.block_on(server.verify());
     assert_eq!(code, 1, "{err}");
-    assert!(shard_of(ws.path(), uuid).contains("\"lab\": \"4343\""));
+    assert!(shard_of(ws.path(), uuid).contains("\"lab\": {\n        \"id\": \"4343\","));
     let row = err
         .lines()
         .find(|line| line.contains("✗ failed") && line.contains("Created rule"))
@@ -2118,6 +2134,7 @@ fn every_row_of_the_results_has_its_rule_event() {
             .respond_with(wiremock::ResponseTemplate::new(401).set_body_string("no"))
             .mount(&server),
     );
+    sysdig_policy_holding(&rt, &server, &[]);
     let block = "  sysdig:\n    schema: platform::sysdig::1.0\n    status: STAGING\n    condition: \
                  spawned_process and container\n    tags: [container]\n";
     let ws = workspace(
@@ -9719,18 +9736,26 @@ fn tenants_deploying_at_once_report_and_record_in_the_plans_order() {
              rule in Sysdig, or record its id in deployment state (and 3 more failures)"
         )
     );
-    for uuid in uuids {
+    for (uuid, name) in uuids.iter().zip(["First", "Second"]) {
         let shard = std::fs::read_to_string(
             ws.path()
                 .join(format!(".opentide/states/deployment/{uuid}.json")),
         )
         .unwrap();
+        let bound = |id: &str| {
+            format!(
+                "{{\n        \"id\": \"{id}\",\n        \"name\": \"{name}\",\n        \
+                 \"policies\": [\n          7\n        ]\n      }}"
+            )
+        };
         assert_eq!(
             shard,
             format!(
                 "{{\n  \"object_uuid\": \"{uuid}\",\n  \"platforms\": {{\n    \"sysdig\": {{\n      \
-                 \"t2\": \"20\",\n      \"t4\": \"40\"\n    }}\n  }},\n  \"schema\": \
-                 \"deployment.state::1.0\"\n}}\n"
+                 \"t2\": {},\n      \"t4\": {}\n    }}\n  }},\n  \"schema\": \
+                 \"deployment.state::1.0\"\n}}\n",
+                bound("20"),
+                bound("40")
             )
         );
     }
@@ -9760,7 +9785,7 @@ fn sysdig_stands(
                 )
                 .mount(&server),
         );
-        rt.block_on(serve_policy_seven(&server, None));
+        sysdig_policy_holding(rt, &server, &["First", "Second"]);
         servers.push(server);
     }
     let block = "  sysdig:\n    schema: platform::sysdig::1.0\n    status: STAGING\n    condition: \
@@ -10045,7 +10070,16 @@ impl Deployer for StandIn {
             .unwrap()
             .push((request.rule_id.clone(), request.operation));
         let id = (request.operation != Operation::Delete).then(|| self.remote.to_owned());
-        deploying(async move { Ok(DeployOutcome::new(id, request.operation)) })
+        let mut outcome = DeployOutcome::new(id.clone(), request.operation);
+        // Deployment state records a Sysdig rule's name and policies beside
+        // its id, and refuses the id alone.
+        if let (true, Some(id)) = (self.id == "sysdig", id) {
+            outcome = outcome.with_sysdig(opentide_workspace::state::sysdig::SysdigBinding::new(
+                id,
+                opentide_workspace::state::sysdig::Recorded::new("Stand-in rule", []),
+            ));
+        }
+        deploying(async move { Ok(outcome) })
     }
 }
 
@@ -10157,6 +10191,404 @@ fn the_registrys_deployer_sends_the_rules_of_the_platforms_that_made_their_own()
                 .join(format!(".opentide/states/deployment/{uuid}.json")),
         )
         .unwrap();
-        assert!(shard.contains(&format!("\"lab\": \"{remote}\"")), "{shard}");
+        let bound = if platform == "sysdig" {
+            format!("\"lab\": {{\n        \"id\": \"{remote}\",")
+        } else {
+            format!("\"lab\": \"{remote}\"")
+        };
+        assert!(shard.contains(&bound), "{shard}");
     }
+}
+
+/// A Sysdig stand-in that keeps its rules and policies (#3448): a rule
+/// whose name a policy holds is refused its delete (`400`, `still being used
+/// by policies`), as Sysdig refuses it.
+#[derive(Clone)]
+struct SysdigPolicies(Arc<Mutex<(Json, Json)>>);
+
+impl SysdigPolicies {
+    /// Rule 42, named *name*, and *policies* (`(id, rule names)`).
+    fn new(name: &str, policies: &[(i64, &[&str])]) -> Self {
+        let rules = Json::parse(&format!(
+            r#"{{"42": {{"id": 42, "version": 1, "name": "{name}"}}}}"#
+        ))
+        .unwrap();
+        let listed: Vec<String> = policies
+            .iter()
+            .map(|(id, names)| {
+                let names: Vec<String> = names.iter().map(|name| format!("\"{name}\"")).collect();
+                format!(
+                    r#""{id}": {{"id": {id}, "name": "policy {id}", "type": "falco", "version": 1, "ruleNames": [{}]}}"#,
+                    names.join(", ")
+                )
+            })
+            .collect();
+        let policies = Json::parse(&format!("{{{}}}", listed.join(", "))).unwrap();
+        Self(Arc::new(Mutex::new((rules, policies))))
+    }
+
+    /// The ids of the policies holding *name*.
+    fn holding(&self, name: &str) -> Vec<String> {
+        let held = self.0.lock().unwrap();
+        let Json::Object(policies) = &held.1 else {
+            return Vec::new();
+        };
+        policies
+            .iter()
+            .filter(|(_, policy)| {
+                policy
+                    .get("ruleNames")
+                    .and_then(Json::as_array)
+                    .is_some_and(|names| names.iter().any(|held| held.as_str() == Some(name)))
+            })
+            .map(|(id, _)| id.clone())
+            .collect()
+    }
+
+    fn mount(&self, rt: &tokio::runtime::Runtime) -> wiremock::MockServer {
+        let server = rt.block_on(wiremock::MockServer::start());
+        rt.block_on(
+            wiremock::Mock::given(wiremock::matchers::any())
+                .respond_with(self.clone())
+                .mount(&server),
+        );
+        server
+    }
+}
+
+impl wiremock::Respond for SysdigPolicies {
+    fn respond(&self, request: &wiremock::Request) -> wiremock::ResponseTemplate {
+        use wiremock::ResponseTemplate;
+        let mut held = self.0.lock().unwrap();
+        let (rules, policies) = &mut *held;
+        let path = request.url.path().to_owned();
+        let body = || Json::parse(std::str::from_utf8(&request.body).unwrap()).unwrap();
+        let answer = |json: &Json| ResponseTemplate::new(200).set_body_string(json.to_compact());
+        let (Json::Object(rules), Json::Object(policies)) = (rules, policies) else {
+            unreachable!()
+        };
+        if let Some(id) = path.strip_prefix("/api/v2/policies/") {
+            let Some(policy) = policies.get(id).cloned() else {
+                return ResponseTemplate::new(404);
+            };
+            if request.method.as_str() == "GET" {
+                return answer(&policy);
+            }
+            let mut taken = body();
+            if let Json::Object(taken) = &mut taken {
+                let version = policy.get("version").and_then(Json::as_i64).unwrap() + 1;
+                taken.insert("version".into(), Json::Int(version));
+            }
+            policies.insert(id.to_owned(), taken.clone());
+            return answer(&taken);
+        }
+        if let Some(id) = path.strip_prefix("/api/secure/rules/") {
+            let Some(rule) = rules.get(id).cloned() else {
+                return ResponseTemplate::new(404);
+            };
+            return match request.method.as_str() {
+                "GET" => answer(&rule),
+                "DELETE" => {
+                    let name = rule.get("name").cloned();
+                    let holds = policies.values().any(|policy| {
+                        policy
+                            .get("ruleNames")
+                            .and_then(Json::as_array)
+                            .is_some_and(|names| {
+                                names.iter().any(|held| Some(held) == name.as_ref())
+                            })
+                    });
+                    if holds {
+                        return ResponseTemplate::new(400).set_body_string(
+                            r#"{"message": "Rule is still being used by policies"}"#,
+                        );
+                    }
+                    rules.shift_remove(id);
+                    ResponseTemplate::new(204)
+                }
+                _ => {
+                    let mut taken = body();
+                    if let Json::Object(taken) = &mut taken {
+                        let version = rule.get("version").and_then(Json::as_i64).unwrap() + 1;
+                        taken.insert("version".into(), Json::Int(version));
+                        if let Some(name) = rule.get("name") {
+                            taken.insert("name".into(), name.clone());
+                        }
+                    }
+                    rules.insert(id.to_owned(), taken.clone());
+                    answer(&taken)
+                }
+            };
+        }
+        if path == "/api/v2/policies" {
+            return answer(&Json::Array(policies.values().cloned().collect()));
+        }
+        ResponseTemplate::new(404)
+    }
+}
+
+/// A Sysdig rule workspace on *server*: rule `uuid` with a block of
+/// *status* naming *policies*, deployed before as rule 42 on tenant `lab`
+/// with the binding *binding* (JSON).
+fn sysdig_bound(
+    server: &wiremock::MockServer,
+    uuid: &str,
+    status: Option<&str>,
+    binding: &str,
+) -> tempfile::TempDir {
+    let block = |status: &str| {
+        format!(
+            "  sysdig:\n    schema: platform::sysdig::1.0\n    status: {status}\n    condition: \
+             spawned_process and container\n    tags: [container]\n    policies: [102]\n"
+        )
+    };
+    // Without the rule, another the run leaves alone (`INERT`): a workspace
+    // with no rule retires nothing.
+    let files: Vec<(&str, String)> = vec![status.map_or_else(
+        || {
+            (
+                "b.yaml",
+                rule(
+                    "Draft rule",
+                    "00000000-0000-4000-8099-000000000399",
+                    "Draft.",
+                    &block("DESIGN"),
+                ),
+            )
+        },
+        |status| {
+            (
+                "a.yaml",
+                rule("Recorded rule", uuid, "Recorded.", &block(status)),
+            )
+        },
+    )];
+    let ws = workspace(
+        "sysdig",
+        "lab",
+        &format!(
+            "url = \"{}\"\napi_token = \"$SYSDIG_SECURE_API_TOKEN\"\n",
+            server.uri()
+        ),
+        &files,
+    );
+    let shards = ws.path().join(".opentide/states/deployment");
+    std::fs::create_dir_all(&shards).unwrap();
+    std::fs::write(
+        shards.join(format!("{uuid}.json")),
+        format!(
+            "{{\"object_uuid\": \"{uuid}\", \"platforms\": {{\"sysdig\": {{\"lab\": {binding}}}}}, \
+             \"schema\": \"deployment.state::1.0\"}}\n"
+        ),
+    )
+    .unwrap();
+    ws
+}
+
+/// T5 through `opentide deploy`: the block's policies moved from 101 to
+/// 102; the rule leaves 101, which state records, joins 102, and the shard
+/// records 102.
+#[test]
+fn sysdig_a_rule_moved_to_another_policy_leaves_the_one_state_records() {
+    let rt = tokio::runtime::Runtime::new().unwrap();
+    let stand = SysdigPolicies::new("Recorded rule", &[(101, &["Recorded rule"]), (102, &[])]);
+    let server = stand.mount(&rt);
+    let uuid = "00000000-0000-4000-8099-000000000301";
+    let ws = sysdig_bound(
+        &server,
+        uuid,
+        Some("STAGING"),
+        r#"{"id": "42", "name": "Recorded rule", "policies": [101]}"#,
+    );
+    let env = Env::from_pairs([("SYSDIG_SECURE_API_TOKEN".to_owned(), "token".to_owned())]);
+    let (sent, err) = deploy(
+        ws.path(),
+        "sysdig",
+        &env,
+        &opentide_connectors::builtin(),
+        0,
+    );
+    assert_eq!(rows(&sent), vec![("deployed".to_owned(), None)], "{err}");
+    assert_eq!(stand.holding("Recorded rule"), ["102"]);
+    let shard = shard_of(ws.path(), uuid);
+    assert!(
+        shard.contains(
+            "\"lab\": {\n        \"id\": \"42\",\n        \"name\": \"Recorded rule\",\n        \
+             \"policies\": [\n          102\n        ]\n      }"
+        ),
+        "{shard}"
+    );
+}
+
+/// T6 through `opentide deploy`: a disable leaves the recorded policy and
+/// the desired one, and the shard records none.
+#[test]
+fn sysdig_a_disable_leaves_the_recorded_and_desired_policies() {
+    let rt = tokio::runtime::Runtime::new().unwrap();
+    let stand = SysdigPolicies::new(
+        "Recorded rule",
+        &[(101, &["Recorded rule"]), (102, &["Recorded rule"])],
+    );
+    let server = stand.mount(&rt);
+    let uuid = "00000000-0000-4000-8099-000000000303";
+    let ws = sysdig_bound(
+        &server,
+        uuid,
+        Some("DISABLED"),
+        r#"{"id": "42", "name": "Recorded rule", "policies": [101]}"#,
+    );
+    let env = Env::from_pairs([("SYSDIG_SECURE_API_TOKEN".to_owned(), "token".to_owned())]);
+    let (sent, err) = deploy(
+        ws.path(),
+        "sysdig",
+        &env,
+        &opentide_connectors::builtin(),
+        0,
+    );
+    assert_eq!(rows(&sent)[0].0, "deployed", "{err}");
+    assert_eq!(stand.holding("Recorded rule"), Vec::<String>::new());
+    assert!(shard_of(ws.path(), uuid).contains("\"policies\": []"));
+}
+
+/// T7 through `opentide deploy`: `REMOVED` while a policy holds the rule
+/// leaves it first, then deletes; the binding goes.
+#[test]
+fn sysdig_a_removed_rule_leaves_its_policies_then_is_deleted() {
+    let rt = tokio::runtime::Runtime::new().unwrap();
+    let stand = SysdigPolicies::new(
+        "Recorded rule",
+        &[(101, &["Recorded rule"]), (103, &["Recorded rule"])],
+    );
+    let server = stand.mount(&rt);
+    let uuid = "00000000-0000-4000-8099-000000000304";
+    let ws = sysdig_bound(
+        &server,
+        uuid,
+        Some("REMOVED"),
+        r#"{"id": "42", "name": "Recorded rule", "policies": [101]}"#,
+    );
+    let env = Env::from_pairs([("SYSDIG_SECURE_API_TOKEN".to_owned(), "token".to_owned())]);
+    let (sent, err) = deploy(
+        ws.path(),
+        "sysdig",
+        &env,
+        &opentide_connectors::builtin(),
+        0,
+    );
+    assert_eq!(rows(&sent)[0].0, "deployed", "{err}");
+    assert_eq!(stand.holding("Recorded rule"), Vec::<String>::new());
+    assert!(
+        !ws.path()
+            .join(format!(".opentide/states/deployment/{uuid}.json"))
+            .exists()
+    );
+}
+
+/// T17 through `opentide deploy --prune`: a rule whose file is gone has no
+/// block, yet leaves every policy holding it, the one its block named
+/// included, and is deleted; its shard goes.
+#[test]
+fn sysdig_a_pruned_rule_leaves_every_policy_holding_it() {
+    let rt = tokio::runtime::Runtime::new().unwrap();
+    let stand = SysdigPolicies::new(
+        "Recorded rule",
+        &[
+            (101, &["Recorded rule"]),
+            (102, &["Recorded rule", "Other"]),
+        ],
+    );
+    let server = stand.mount(&rt);
+    let uuid = "00000000-0000-4000-8099-000000000305";
+    let ws = sysdig_bound(
+        &server,
+        uuid,
+        None,
+        r#"{"id": "42", "name": "Recorded rule", "policies": [101]}"#,
+    );
+    let env = Env::from_pairs([("SYSDIG_SECURE_API_TOKEN".to_owned(), "token".to_owned())]);
+    let args = Args {
+        strategies: vec!["RELEASE".into()],
+        all: true,
+        platform: Some("sysdig".to_owned()),
+        prune: true,
+        ..Args::default()
+    };
+    let (sent, err) = deploy_with(ws.path(), &args, &env, &opentide_connectors::builtin(), 0);
+    assert_eq!(rows(&sent), vec![("deployed".to_owned(), None)], "{err}");
+    assert_eq!(stand.holding("Recorded rule"), Vec::<String>::new());
+    assert_eq!(stand.holding("Other"), ["102"]);
+    assert!(
+        !ws.path()
+            .join(format!(".opentide/states/deployment/{uuid}.json"))
+            .exists()
+    );
+}
+
+/// A prune leaves the policies holding the name the binding records, which
+/// comes first: the tenant's rule answers another name here, which no policy
+/// holds.
+#[test]
+fn sysdig_a_pruned_rule_leaves_the_policies_holding_its_recorded_name() {
+    let rt = tokio::runtime::Runtime::new().unwrap();
+    let stand = SysdigPolicies::new("Renamed on the tenant", &[(101, &["Recorded rule"])]);
+    let server = stand.mount(&rt);
+    let uuid = "00000000-0000-4000-8099-000000000306";
+    let ws = sysdig_bound(
+        &server,
+        uuid,
+        None,
+        r#"{"id": "42", "name": "Recorded rule", "policies": [101]}"#,
+    );
+    let env = Env::from_pairs([("SYSDIG_SECURE_API_TOKEN".to_owned(), "token".to_owned())]);
+    let args = Args {
+        strategies: vec!["RELEASE".into()],
+        all: true,
+        platform: Some("sysdig".to_owned()),
+        prune: true,
+        ..Args::default()
+    };
+    let (sent, err) = deploy_with(ws.path(), &args, &env, &opentide_connectors::builtin(), 0);
+    assert_eq!(rows(&sent), vec![("deployed".to_owned(), None)], "{err}");
+    assert_eq!(stand.holding("Recorded rule"), Vec::<String>::new());
+}
+
+/// Mounts the runtime policy `p7` (id 7) on *server*, listed and read by id,
+/// already holding *names*: a Sysdig rule names a policy to run in (#3448),
+/// and one these stand-ins create joins it with no write.
+fn sysdig_policy_holding(
+    rt: &tokio::runtime::Runtime,
+    server: &wiremock::MockServer,
+    names: &[&str],
+) {
+    use wiremock::matchers::{method, path};
+    let rules: Vec<String> = names
+        .iter()
+        .map(|name| format!(r#"{{"ruleName": "{name}", "enabled": true}}"#))
+        .collect();
+    let quoted: Vec<String> = names.iter().map(|name| format!("\"{name}\"")).collect();
+    let policy = format!(
+        r#"{{"id": 7, "name": "p7", "type": "falco", "version": 1, "enabled": true, "isDefault": false, "templateId": 0, "ruleNames": [{}], "rules": [{}]}}"#,
+        quoted.join(", "),
+        rules.join(", ")
+    );
+    rt.block_on(async {
+        wiremock::Mock::given(method("GET"))
+            .and(path("/api/v2/policies"))
+            .respond_with(
+                wiremock::ResponseTemplate::new(200).set_body_string(format!("[{policy}]")),
+            )
+            .mount(server)
+            .await;
+        wiremock::Mock::given(method("GET"))
+            .and(path("/api/v2/policies/7"))
+            .respond_with(wiremock::ResponseTemplate::new(200).set_body_string(policy))
+            .mount(server)
+            .await;
+        // The preflight's name check (#3451): no rule holds the name.
+        wiremock::Mock::given(method("GET"))
+            .and(path("/api/secure/rules/groups"))
+            .respond_with(wiremock::ResponseTemplate::new(200).set_body_string("[]"))
+            .mount(server)
+            .await;
+    });
 }

@@ -1965,6 +1965,10 @@ exit: 0
       "meaning": "A policy id in a Sysdig block's `policies` is not in a tenant's snapshot."
     },
     {
+      "code": "sysdig_policy_unrecorded",
+      "meaning": "A runtime policy holds the Sysdig rule, but deployment state does not record it and the block does not name it: deploy leaves it alone."
+    },
+    {
       "code": "sysdig_policy_write_conflict",
       "meaning": "A runtime policy changed on the tenant while deploy added the rule to it or took it out, and the retry did not land either."
     },
@@ -1979,6 +1983,10 @@ exit: 0
     {
       "code": "sysdig_request_failed",
       "meaning": "A Sysdig request failed for a reason no other Sysdig code names."
+    },
+    {
+      "code": "sysdig_rule_in_use",
+      "meaning": "Sysdig refused to delete a rule because a runtime policy still holds it."
     },
     {
       "code": "sysdig_rule_invalid",
@@ -2365,13 +2373,13 @@ exit: 0
   "duration_ms": 0,
   "exit_code": 0,
   "failure": null,
-  "message": "588 diagnostic codes",
+  "message": "590 diagnostic codes",
   "next_actions": [],
   "ok": true,
   "schema_version": 1,
   "status": "completed",
   "summary": {
-    "codes": 588
+    "codes": 590
   }
 }
 

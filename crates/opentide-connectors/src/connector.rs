@@ -138,6 +138,12 @@ pub struct DeployRequest {
     /// Other platforms
     /// read none.
     pub policies: Option<Vec<String>>,
+    /// What deployment state records for the rule beside its id, on Sysdig
+    /// (sysdig-1.1, Deployment state): the name it was deployed under and
+    /// the policies deploy put it in, which it reconciles against. `None`
+    /// when the rule has no binding: no policy is left. Other platforms read
+    /// none.
+    pub recorded: Option<opentide_workspace::state::sysdig::Recorded>,
     /// The time the deploy runs at, which a platform stamps on what it
     /// writes (Carbon Black Cloud's report `timestamp`): `None` is now. A run
     /// reads one clock for every rule, and a test fixes it.
@@ -169,6 +175,7 @@ impl DeployRequest {
             body: body.into(),
             create_body: None,
             policies: None,
+            recorded: None,
             now: None,
             recreate_refusal: None,
             state: TenantState::none(),
@@ -197,6 +204,17 @@ impl DeployRequest {
     #[must_use]
     pub fn with_policies(mut self, policies: Option<Vec<String>>) -> Self {
         self.policies = policies;
+        self
+    }
+
+    /// The same request with what deployment state records for the rule
+    /// beside its id ([`DeployRequest::recorded`]).
+    #[must_use]
+    pub fn with_recorded(
+        mut self,
+        recorded: Option<opentide_workspace::state::sysdig::Recorded>,
+    ) -> Self {
+        self.recorded = recorded;
         self
     }
 
@@ -301,6 +319,12 @@ pub struct DeployOutcome {
     /// deployment state follows it rather than decoding `remote_id`. `None`
     /// for the other platforms and for a plugin, whose `remote_id` is read.
     pub(crate) id_change: Option<crate::deploy::outcome::IdChange>,
+    /// The Sysdig binding the deploy leaves (sysdig-1.1, Deployment state):
+    /// the rule id, its name and the policies that hold it as recorded,
+    /// written to deployment state beside the id change, a failed deploy's
+    /// progress included. `None` for the other platforms, and when the
+    /// binding stays as it was.
+    pub(crate) sysdig: Option<opentide_workspace::state::sysdig::SysdigBinding>,
 }
 
 /// Equal when what the SDK sees is equal: `id_change`, the crate's own
@@ -314,6 +338,7 @@ impl PartialEq for DeployOutcome {
             warnings,
             events,
             id_change: _,
+            sysdig: _,
         } = self;
         *remote_id == other.remote_id
             && *operation == other.operation
@@ -332,6 +357,7 @@ impl DeployOutcome {
             warnings: Vec::new(),
             events: Vec::new(),
             id_change: None,
+            sysdig: None,
         }
     }
 
@@ -347,6 +373,28 @@ impl DeployOutcome {
             id_change: Some(change.clone()),
             ..Self::new(change.remote_id(rule_id), operation)
         }
+    }
+
+    /// The Sysdig binding the deploy leaves, which deployment state records
+    /// beside the id (#3448): the rule id, its name and the policies that
+    /// hold it as deploy recorded them. `None` for the other platforms, and
+    /// when the binding stays as it was.
+    #[must_use]
+    pub fn sysdig(&self) -> Option<&opentide_workspace::state::sysdig::SysdigBinding> {
+        self.sysdig.as_ref()
+    }
+
+    /// The same outcome leaving the Sysdig *binding*: a deployer of the
+    /// `sysdig` platform states one for each rule it creates or updates,
+    /// since deployment state records a Sysdig rule's name and policies
+    /// beside its id, and refuses to record the id alone.
+    #[must_use]
+    pub fn with_sysdig(
+        mut self,
+        binding: opentide_workspace::state::sysdig::SysdigBinding,
+    ) -> Self {
+        self.sysdig = Some(binding);
+        self
     }
 
     /// The same outcome with `warnings`.
@@ -571,8 +619,10 @@ impl DeployError {
     #[must_use]
     pub fn with_partial(mut self, mut partial: DeployOutcome) -> Self {
         partial.id_change = None;
-        let empty =
-            partial.remote_id.is_none() && partial.warnings.is_empty() && partial.events.is_empty();
+        let empty = partial.remote_id.is_none()
+            && partial.warnings.is_empty()
+            && partial.events.is_empty()
+            && partial.sysdig.is_none();
         self.partial = (!empty).then(|| Box::new(partial));
         self
     }
