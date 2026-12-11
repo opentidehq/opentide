@@ -488,9 +488,13 @@ Every finding `opentide validate` and `opentide lint` report carries a stable `c
 | [`sysdig_exception_shape`](#sysdig_exception_shape) | An exception's fields, comps, and values do not have a shape Falco's rule loader accepts (`validate_exception_info`). |
 | [`sysdig_list_in_value`](#sysdig_list_in_value) | A block list name appears in an exception value where Falco's expansion would not produce a value list. |
 | [`sysdig_list_self_reference`](#sysdig_list_self_reference) | A block list names itself as one of its items, so its own name stays in the expanded condition. |
+| [`sysdig_policy_disabled`](#sysdig_policy_disabled) | A policy in a Sysdig block's `policies` is disabled on a tenant. |
 | [`sysdig_policy_id`](#sysdig_policy_id) | An item of a Sysdig block's `policies` is not a Sysdig policy id, or an id is named twice. |
+| [`sysdig_policy_managed`](#sysdig_policy_managed) | A policy in a Sysdig block's `policies` is Sysdig-managed on a tenant. |
 | [`sysdig_policy_name`](#sysdig_policy_name) | A Sysdig policy is given by its name, where sysdig-1.1 names a policy by its integer id. |
 | [`sysdig_policy_required`](#sysdig_policy_required) | A new Sysdig rule joins no runtime policy. |
+| [`sysdig_policy_type`](#sysdig_policy_type) | A policy in a Sysdig block's `policies` has a type that does not fit the block's `source`. |
+| [`sysdig_policy_unknown`](#sysdig_policy_unknown) | A policy id in a Sysdig block's `policies` is not in a tenant's snapshot. |
 | [`sysdig_policy_write_conflict`](#sysdig_policy_write_conflict) | A runtime policy changed on the tenant while deploy added the rule to it or took it out, and the retry did not land either. |
 | [`sysdig_priority`](#sysdig_priority) | `priority` is not one of Falco's eight priorities (or `INFO`), compared case-insensitively. |
 | [`sysdig_rate_limited`](#sysdig_rate_limited) | Sysdig's rate limit held after the waits a deploy allows. |
@@ -9083,6 +9087,27 @@ Remove the item, or name the other list you meant. To extend a list with another
         items: [bash, zsh, more_shells]   # deploys as proc.name in ( bash, zsh, fish, ksh )
 ```
 
+## sysdig_policy_disabled
+
+A policy in a Sysdig block's `policies` is disabled on a tenant.
+
+Severity: warning. Shown by an editor running `opentide lsp start`, at the item of `configurations.sysdig.policies`, from the tenants' snapshots (`opentide sync sysdig`). The rule deploys into the policy, but a disabled policy raises no event: the rule cannot alert there until the policy is enabled. The message names the tenants where it is disabled.
+
+### Example
+
+```yaml
+configurations:
+  sysdig:
+    status: STAGING
+    condition: spawned_process and container and proc.name = sh
+    policies:
+      - 102  # Quiet
+```
+
+### How to fix
+
+Enable the policy on the tenant, then run `opentide sync sysdig`; or name an enabled policy.
+
 ## sysdig_policy_id
 
 An item of a Sysdig block's `policies` is not a Sysdig policy id, or an id is named twice.
@@ -9102,6 +9127,27 @@ configurations:
 ### How to fix
 
 Name each policy once, by its Sysdig id: `policies: [101]`.
+
+## sysdig_policy_managed
+
+A policy in a Sysdig block's `policies` is Sysdig-managed on a tenant.
+
+Severity: error. Shown by an editor running `opentide lsp start`, at the item of `configurations.sysdig.policies`, from the tenants' snapshots (`opentide sync sysdig`). Sysdig changes a managed policy with its own releases and does not take a custom rule into it. The message names the tenants where the policy is managed.
+
+### Example
+
+```yaml
+configurations:
+  sysdig:
+    status: STAGING
+    condition: spawned_process and container and proc.name = sh
+    policies:
+      - 103  # Sysdig Runtime Notable Events
+```
+
+### How to fix
+
+Name a custom policy of the same type (completion leaves managed policies out), or create one on the tenant and run `opentide sync sysdig`.
 
 ## sysdig_policy_name
 
@@ -9142,6 +9188,48 @@ configurations:
 ### How to fix
 
 Name at least one Sysdig policy id (`policies: [101]`), or leave `policies` out so the rule joins the tenant's policies.
+
+## sysdig_policy_type
+
+A policy in a Sysdig block's `policies` has a type that does not fit the block's `source`.
+
+Severity: error. Shown by an editor running `opentide lsp start`, at the item of `configurations.sysdig.policies`, from the tenants' snapshots (`opentide sync sysdig`). A rule of source `syscall` (the default) or `observation` joins a `falco` policy; a rule of any other source joins a policy of the type that bears its name (`awscloudtrail`, `okta`, ...). Sysdig refuses a rule in a policy of another type.
+
+### Example
+
+```yaml
+configurations:
+  sysdig:
+    status: STAGING
+    condition: spawned_process and container and proc.name = sh
+    policies:
+      - 201  # Cloud (an awscloudtrail policy)
+```
+
+### How to fix
+
+Name a policy of the type the source joins (completion offers only those), or set the `source` the rule is written for.
+
+## sysdig_policy_unknown
+
+A policy id in a Sysdig block's `policies` is not in a tenant's snapshot.
+
+Severity: error. Shown by an editor running `opentide lsp start`, at the item of `configurations.sysdig.policies`, for each tenant the block reaches that has a snapshot (`opentide sync sysdig`, `.opentide/catalogs/sysdig/<tenant>/`): the block's `tenants` when it lists any, else every tenant with a snapshot. The message names the tenants that lack the id. `opentide validate` does not read snapshots, and a deploy reports a missing policy as `sysdig_policy_missing`.
+
+### Example
+
+```yaml
+configurations:
+  sysdig:
+    status: STAGING
+    condition: spawned_process and container and proc.name = sh
+    policies:
+      - 999
+```
+
+### How to fix
+
+Name a policy the tenant has: completion in `policies` lists the policies of the tenants' snapshots. If the policy was created on the tenant since the snapshot was taken, run `opentide sync sysdig`.
 
 ## sysdig_policy_write_conflict
 

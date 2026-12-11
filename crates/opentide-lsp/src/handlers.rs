@@ -791,6 +791,12 @@ fn initialized(session: &mut Session) {
         // event, for the folder (a branch switch).
         "**/.opentide/states".to_string(),
         "**/.opentide/states/deployment".to_string(),
+        // The Sysdig tenants' snapshots `opentide sync sysdig` writes, which
+        // a rule's `policies` is completed and checked against (#3453), and
+        // their folders: a sync swaps a tenant's folder in whole.
+        "**/.opentide/catalogs/sysdig/**".to_string(),
+        "**/.opentide/catalogs".to_string(),
+        "**/.opentide/catalogs/sysdig".to_string(),
     ]
     .into_iter()
     .map(|glob| lsp::FileSystemWatcher {
@@ -1150,11 +1156,25 @@ fn watched_files_changed(session: &mut Session, params: lsp::DidChangeWatchedFil
         } else if normalized.contains(".opentide/configurations/") {
             configuration_changed(session, &path);
             everything = true;
+        } else if is_sysdig_snapshot(&normalized) {
+            // Every open Sysdig rule reads the snapshots: its analysis is
+            // out of date ([`Session::sysdig_policies`] reads them again).
+            session.touch();
+            everything = true;
         }
     }
     if everything {
         session.mark_all();
     }
+}
+
+/// Whether `path` (with `/` separators) is a Sysdig tenant's snapshot or a
+/// folder holding them: anything under `.opentide/catalogs/sysdig/`, or one
+/// of the two folders above it.
+fn is_sysdig_snapshot(path: &str) -> bool {
+    path.ends_with("/.opentide/catalogs")
+        || path.ends_with("/.opentide/catalogs/sysdig")
+        || path.contains("/.opentide/catalogs/sysdig/")
 }
 
 /// The roots other than `skip` that layer the folder holding the file at
@@ -1792,7 +1812,11 @@ fn handle_completion(session: &mut Session, params: lsp::CompletionParams) -> Op
             // Any label that extends the typed word replaces the whole of
             // it: a client that splits words at `.` would otherwise filter
             // and insert after the last dot.
-            let dotted_edit = !dotted.is_empty() && c.label.starts_with(dotted);
+            // An item with its own insert text replaces the typed word too:
+            // `10` typed for `Runtime · falco · 101` is a prefix of the id,
+            // not of the label.
+            let dotted_edit =
+                (!dotted.is_empty() && c.label.starts_with(dotted)) || c.insert_text.is_some();
             let field = (c.kind == "enum")
                 .then(|| c.detail.as_deref()?.split_once(' '))
                 .flatten();
@@ -1821,7 +1845,12 @@ fn handle_completion(session: &mut Session, params: lsp::CompletionParams) -> Op
                     })
                 });
             let detail_resolved = resolvable && session.caps.resolve_completion_detail;
-            let new_text = insert_text(&c.label, c.label_detail.as_deref());
+            // An item that inserts other text than its label (a Sysdig
+            // policy's id, #3453) says so.
+            let new_text = c
+                .insert_text
+                .clone()
+                .unwrap_or_else(|| insert_text(&c.label, c.label_detail.as_deref()));
             // A client that shows no `labelDetails` reads the name as the detail.
             let named_detail = c
                 .label_detail
@@ -3025,6 +3054,27 @@ fn handle_inlay(
                     data: None,
                 }
             })
+            .chain(
+                // A policy's current name after a stale `# <name>` (#3453).
+                opentide_analysis::tide::sysdig_policies::inlay_hints(
+                    &doc.text,
+                    &host.sysdig_policies(),
+                )
+                .into_iter()
+                .filter(|h| {
+                    h.position.line >= requested.start.line && h.position.line <= requested.end.line
+                })
+                .map(|h| lsp::InlayHint {
+                    position: lsp_position(h.position),
+                    label: lsp::InlayHintLabel::String(h.label),
+                    kind: None,
+                    text_edits: None,
+                    tooltip: None,
+                    padding_left: Some(true),
+                    padding_right: None,
+                    data: None,
+                }),
+            )
             .collect(),
     )
 }

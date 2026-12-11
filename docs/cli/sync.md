@@ -6,7 +6,8 @@ description: Read a tenant's catalogue into the workspace — for Sysdig Secure,
 # opentide sync
 
 Reads what a platform's tenant holds into the workspace, so validation and the editor can use it
-without a connection. `sync` only reads the tenant: every request is a `GET`.
+without a connection. The language server completes and checks a rule's Sysdig `policies` against
+the snapshot ([Sysdig policies](./lsp.md#sysdig-policies)). `sync` only reads the tenant: every request is a `GET`.
 
 ```bash
 opentide sync sysdig

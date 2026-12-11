@@ -28,6 +28,7 @@ pub mod config;
 pub mod queries;
 pub mod tide;
 mod yara;
+pub use crate::tide::sysdig_policies::{PolicyHint, SysdigPolicy, SysdigTenantPolicies};
 pub use crate::tide::{DocumentSymbol, ElasticTenant, IndexEntry, IndexedObject};
 pub use config::{
     CONFIGURATIONS_DIRECTORY, ConfigIssue, ConfigurationSchemas, SchemasError,
@@ -82,6 +83,14 @@ pub trait WorkspaceHost {
             .into_iter()
             .find(|(path, _)| is_elastic_configuration(path))
             .map(|(_, text)| text)
+    }
+
+    /// The policies of each Sysdig tenant's snapshot (`opentide sync
+    /// sysdig`, `.opentide/catalogs/sysdig/<tenant>/`) that a rule's
+    /// `configurations.sysdig.policies` is completed and checked against
+    /// (#3453). By default none: nothing is offered or checked.
+    fn sysdig_policies(&self) -> std::sync::Arc<[SysdigTenantPolicies]> {
+        std::sync::Arc::from([])
     }
 }
 
@@ -190,8 +199,16 @@ pub fn analyze(host: &dyn WorkspaceHost, request: AnalyzeRequest) -> AnalyzeResp
                 source: &request.text,
                 elastic_tenants: &elastic_tenants(host),
             });
+            let mut diagnostics = r.diagnostics;
+            let text = opentide_core::strip_bom(&request.text);
+            if text.contains("sysdig") {
+                diagnostics.extend(crate::tide::sysdig_policies::diagnostics(
+                    text,
+                    &host.sysdig_policies(),
+                ));
+            }
             AnalyzeResponse {
-                diagnostics: r.diagnostics,
+                diagnostics,
                 tokens: r.tokens,
                 symbols: r.symbols,
             }
@@ -807,6 +824,12 @@ pub fn hover(
                 }
                 return query_hover(inj.language, &inj.inner, inner, &inj.platform);
             }
+            let cursor = crate::tide::yaml_cursor(text, offset);
+            if let Some(md) =
+                crate::tide::sysdig_policies::hover(text, offset, &cursor, &host.sysdig_policies())
+            {
+                return Some(md);
+            }
             let workspace = workspace_index(host);
             crate::tide::hover_tide(text, offset, &workspace)
         }
@@ -885,6 +908,15 @@ pub fn completions(
                 query.insert_str(inner, &typed);
                 let at = inner + typed.len();
                 return query_completions(inj.language, &query, at, &inj.platform);
+            }
+            let cursor = crate::tide::yaml_cursor(text, offset);
+            if let Some(items) = crate::tide::sysdig_policies::completions(
+                text,
+                offset,
+                &cursor,
+                &host.sysdig_policies(),
+            ) {
+                return items;
             }
             let workspace = workspace_index(host);
             crate::tide::completions_tide(text, offset, &workspace)
