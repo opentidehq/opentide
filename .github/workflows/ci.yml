@@ -686,6 +686,9 @@ jobs:
   # ADR 0014, docs/engine/THROUGHPUT.md): when a crate the analysis depends on,
   # the bench, the budgets or the command change. Instructions, not time: a
   # shared runner's time varies by more than any regression worth catching.
+  # Not in `gate` since 2026-12: median 9.3 min, p90 12.8 in the week to 2026-12-11, and 15.1
+  # on this layout's second run, every other job done by 8.9. It still runs on the pull request
+  # and fails visibly there, and the nightly's `throughput-drift` reads every push's counts.
   throughput:
     name: Throughput (instructions)
     needs: changes
@@ -2420,7 +2423,6 @@ jobs:
     needs:
       - stubs
       - wiring
-      - throughput
       - changes
       - lint
       - engine-lint

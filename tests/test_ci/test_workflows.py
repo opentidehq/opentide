@@ -91,7 +91,9 @@ def ci_jobs() -> dict[str, Any]:
 #: The PR fuzzing's jobs: held to the rules of a job a fork's pull request runs, and outside the
 #: gate (its build alone takes most of the gate's ten minutes): they report beside it.
 PR_FUZZ_JOBS = {"fuzz-pr-select", "fuzz-pr"}
-OUTSIDE_THE_GATE: set[str] = set(PR_FUZZ_JOBS)
+#: Jobs that report beside `PR gate`, over its ten-minute budget: the PR fuzzing, and the
+#: instruction counts (`throughput`, a p90 of 12.8 min).
+OUTSIDE_THE_GATE: set[str] = {*PR_FUZZ_JOBS, "throughput"}
 
 
 #: The labels CI reads: `release` (scripts/ci/changes.py), `semver-breaking` (the two semver
@@ -216,14 +218,14 @@ def test_engine_lint_runs_the_licence_scan_alone_for_a_legal_file() -> None:
     assert "if" not in scan
 
 
-#: Gate jobs pinned to one Linux image: `throughput`'s instruction budgets
+#: Jobs pinned to one Linux image: `throughput`'s instruction budgets
 #: (tests/bench/instructions.toml) are recorded under one valgrind and glibc, so
 #: they are checked on that image, as bench.yml's timings are on theirs.
 PINNED_RUNNERS = {"throughput": "ubuntu-24.04"}
 
 
 def test_the_gates_jobs_run_on_linux_and_only_the_build_compiles() -> None:
-    """A pull request's jobs run on Linux; `build` builds and runs the Rust tests and
+    """A pull request's jobs run on Linux; `rust-tests` builds and runs the Rust tests and
     `native` builds the wheel the Python jobs install: no other job compiles again."""
     for job_id, job in ci_jobs().items():
         if "runs-on" in job:
