@@ -58,13 +58,11 @@ impl Block {
     }
 }
 
-/// Whether *scalar*, as *text* holds it, is a policy name: quoted, or plain
-/// text that is not an integer.
+/// Whether *scalar*, as *text* holds it, is a policy name: anything but a
+/// plain integer (a quoted `'102'` is a name: its quotes are not digits).
 fn is_name(text: &str, scalar: &Scalar) -> bool {
     let written = text.get(scalar.start..scalar.end).unwrap_or_default();
-    written.starts_with(['"', '\''])
-        || written.is_empty()
-        || !written.bytes().all(|byte| byte.is_ascii_digit())
+    written.is_empty() || !written.bytes().all(|byte| byte.is_ascii_digit())
 }
 
 /// The document's Sysdig block, or `None` when it has none.
@@ -141,10 +139,9 @@ pub fn rewrite(document: &node::Document, plan: &Plan) -> String {
     let mut edits: Vec<(usize, usize, String)> = Vec::new();
     let quoted = |scalar: &Scalar, value: &str| {
         let original = text.get(scalar.start..scalar.end).unwrap_or_default();
+        // A scalar that starts with a quote is quoted, and ends with it.
         match original.chars().next() {
-            Some(quote @ ('"' | '\'')) if original.len() > 1 && original.ends_with(quote) => {
-                format!("{quote}{value}{quote}")
-            }
+            Some(quote @ ('"' | '\'')) => format!("{quote}{value}{quote}"),
             _ => value.to_owned(),
         }
     };
@@ -289,6 +286,53 @@ mod tests {
         .unwrap();
         assert!(tuning.tuning);
         assert_eq!(tuning.source_fix, None);
+    }
+
+    /// Each part alone needs a migration, and makes a plan.
+    #[test]
+    fn one_part_alone_needs_a_migration_and_makes_a_plan() {
+        let scalar = Scalar {
+            value: FROM.to_owned(),
+            start: 0,
+            end: 1,
+        };
+        for (block, plan) in [
+            (
+                Block {
+                    old_schema: Some(scalar),
+                    ..Block::default()
+                },
+                Plan {
+                    schema: true,
+                    ..Plan::default()
+                },
+            ),
+            (
+                Block {
+                    source_fix: Some("awscloudtrail"),
+                    ..Block::default()
+                },
+                Plan {
+                    source: Some("awscloudtrail"),
+                    ..Plan::default()
+                },
+            ),
+            (
+                Block {
+                    names: vec!["P".to_owned()],
+                    ..Block::default()
+                },
+                Plan {
+                    ids: BTreeMap::from([("P".to_owned(), 1)]),
+                    ..Plan::default()
+                },
+            ),
+        ] {
+            assert!(block.needs_migration(), "{block:?}");
+            assert!(!plan.is_empty(), "{plan:?}");
+        }
+        assert!(!Block::default().needs_migration());
+        assert!(Plan::default().is_empty());
     }
 
     #[test]
