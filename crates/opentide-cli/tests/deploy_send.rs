@@ -1914,6 +1914,56 @@ fn sysdig_a_stale_tenant_policy_label_is_a_warning_and_the_rule_joins_by_id() {
     );
 }
 
+/// sysdig-1.1, Policy resolution: a rule that would join no policy (the
+/// tenant names only an `okta` one, the rule's source is `syscall`) is
+/// refused before any request, and the row's error leads with
+/// `sysdig_policy_required`, as the connector's codes do.
+#[test]
+fn sysdig_a_rule_that_would_join_no_policy_fails_its_row_by_code() {
+    let rt = tokio::runtime::Runtime::new().unwrap();
+    let server = rt.block_on(wiremock::MockServer::start());
+    let uuid = "00000000-0000-4000-8099-0000000000b8";
+    let block = "  sysdig:\n    schema: platform::sysdig::1.1\n    status: STAGING\n    condition: \
+                 spawned_process and container\n    tags: [container]\n";
+    let ws = workspace(
+        "sysdig",
+        "lab",
+        &format!(
+            "url = \"{}\"\napi_token = \"$SYSDIG_SECURE_API_TOKEN\"\n\
+             policies = {{ okta = [{{ id = 9 }}] }}\n",
+            server.uri()
+        ),
+        &[(
+            "a.yaml",
+            rule("Policyless rule", uuid, "Policyless.", block),
+        )],
+    );
+    let (code, out, err) = cli(
+        ws.path(),
+        &[
+            "--json",
+            "deploy",
+            "--platform",
+            "sysdig",
+            "--strategy",
+            "PREVIEW",
+            "--all",
+        ],
+        &[("SYSDIG_SECURE_API_TOKEN", "token".to_owned())],
+    );
+    assert_eq!(code, 1, "{err}");
+    let requests = rt.block_on(server.received_requests()).unwrap();
+    assert!(requests.is_empty(), "{requests:?}");
+    let document: serde_json::Value = serde_json::from_str(&out).unwrap();
+    let error = document["results"][0]["error"].as_str().unwrap_or_default();
+    assert!(
+        error.starts_with(&format!(
+            "Rule {uuid} (Policyless rule): sysdig_policy_required: tenant \"lab\""
+        )),
+        "{out}"
+    );
+}
+
 /// Under `OPENTIDE_PROGRESS=json` every row of `results` has its `rule`
 /// event, the rules not attempted after their tenant failed included, each
 /// with the `status`, `action`, `reason` and `error` its row has.

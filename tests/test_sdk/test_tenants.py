@@ -410,6 +410,23 @@ def test_a_policy_is_an_integer_or_text_and_never_a_boolean(connection: Connecti
         run(connection.deploy("1", "create", body, policies=[1.5]))  # ty: ignore[invalid-argument-type]  # the refusal under test
 
 
+def test_an_error_says_its_code_once() -> None:
+    """A connector message that leads with its code is not prefixed again."""
+    led = OpentideError(
+        "sysdig_policy_id", "sysdig_policy_id: policy '0' is not a Sysdig policy id"
+    )
+    assert str(led) == "sysdig_policy_id: policy '0' is not a Sysdig policy id"
+    plain = OpentideError("tenant_refused", "HTTP 401")
+    assert str(plain) == "tenant_refused: HTTP 401"
+
+
+def test_a_policy_id_outside_i64_is_out_of_range(connection: Connection) -> None:
+    """An integer past a signed 64-bit id is out of range, not a type error."""
+    body = json.dumps({"data": {"name": "Example", "queryType": "events"}}).encode()
+    with pytest.raises(OverflowError, match="out of range"):
+        run(connection.deploy("1", "create", body, policies=[2**63]))
+
+
 def test_a_delete_takes_no_body(connection: Connection) -> None:
     """#1142: a delete reaches the tenant without a body; the other operations need one."""
     outcome = run(connection.deploy("1900000000000000001", "delete"))

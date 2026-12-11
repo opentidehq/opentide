@@ -107,7 +107,9 @@ class OpentideError(Exception):
         partial: DeployOutcome | None = None,
         more_failures: Sequence[OpentideError] = (),
     ) -> None:
-        super().__init__(f"{code}: {message}")
+        # A connector's message may already lead with its code
+        # (``sysdig_policy_id: policy '0' ...``): it is not said twice.
+        super().__init__(message if message.startswith(f"{code}: ") else f"{code}: {message}")
         self.code = code
         self.message = message
         self.detail = detail
