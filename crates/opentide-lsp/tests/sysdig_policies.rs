@@ -93,8 +93,8 @@ fn open(lsp: &mut Lsp, uri: &str, text: &str) {
 /// The codes a snapshot check reports; the empty item the completion is
 /// asked on is validate's `sysdig_policy_id`.
 const SNAPSHOT_CODES: [&str; 4] = [
-    "sysdig_policy_unknown",
-    "sysdig_policy_type",
+    "sysdig_policy_missing",
+    "sysdig_policy_type_mismatch",
     "sysdig_policy_managed",
     "sysdig_policy_disabled",
 ];
@@ -171,12 +171,12 @@ fn a_rules_policies_are_completed_and_checked_against_the_snapshots() {
         findings(&mut lsp, &uri),
         [
             (13, "sysdig_policy_managed".to_owned(), error),
-            (13, "sysdig_policy_unknown".to_owned(), error),
-            (14, "sysdig_policy_type".to_owned(), error),
-            (14, "sysdig_policy_unknown".to_owned(), error),
-            (15, "sysdig_policy_unknown".to_owned(), error),
+            (13, "sysdig_policy_missing".to_owned(), warning),
+            (14, "sysdig_policy_missing".to_owned(), warning),
+            (14, "sysdig_policy_type_mismatch".to_owned(), error),
+            (15, "sysdig_policy_missing".to_owned(), warning),
             (16, "sysdig_policy_disabled".to_owned(), warning),
-            (16, "sysdig_policy_unknown".to_owned(), error),
+            (16, "sysdig_policy_missing".to_owned(), warning),
         ]
     );
 
@@ -249,8 +249,8 @@ fn a_rules_policies_are_completed_and_checked_against_the_snapshots() {
         after,
         [
             "13 sysdig_policy_managed",
-            "14 sysdig_policy_type",
-            "15 sysdig_policy_unknown",
+            "14 sysdig_policy_type_mismatch",
+            "15 sysdig_policy_missing",
             "16 sysdig_policy_disabled",
         ]
     );

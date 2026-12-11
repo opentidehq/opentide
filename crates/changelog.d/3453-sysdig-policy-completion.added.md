@@ -8,6 +8,6 @@
   - `tide::sysdig_policies::inlay_hints` gives the stale-name hints (`PolicyHint`).
 #### `opentide-core`
 - **`CompletionItem::insert_text`** ([opentide#3453](https://github.com/opentidehq/opentide/issues/3453)): the text accepting an item inserts when it is not the label (`with_insert_text`).
-- **New codes:** `sysdig_policy_unknown`, `sysdig_policy_type`, `sysdig_policy_managed` and `sysdig_policy_disabled`.
+- **New codes:** `sysdig_policy_missing`, `sysdig_policy_type_mismatch` and `sysdig_policy_managed`, the codes sysdig-1.1 names, which the Sysdig connector's preflight now takes from here too.
 #### `opentide-workspace`
 - **`catalogs::sysdig::policies`** ([opentide#3453](https://github.com/opentidehq/opentide/issues/3453)) reads a tenant's `policies.json` alone.
