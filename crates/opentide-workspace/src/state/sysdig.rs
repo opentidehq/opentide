@@ -22,7 +22,14 @@ use super::shard::{ExternalId, Shard, StateError, normalise_external_id, tenant_
 pub const PLATFORM: &str = "sysdig";
 
 /// The keys a binding object may hold.
-const KEYS: [&str; 5] = ["id", "name", "policies", "replaces", "replaces_name"];
+const KEYS: [&str; 6] = [
+    "id",
+    "name",
+    "policies",
+    "tuning",
+    "replaces",
+    "replaces_name",
+];
 
 /// The rule a replacement is retiring (sysdig-1.1, Replacement), until it is
 /// deleted. Built with [`Replaced::new`].
@@ -47,6 +54,10 @@ pub struct Recorded {
     pub policies: Vec<i64>,
     /// The rule a replacement is retiring.
     pub replaces: Option<Replaced>,
+    /// Whether the rule is a tuning (`append_to_rule`, `tuning`): its name
+    /// is the tuned rule's, so a delete or a prune leaves no policy, and
+    /// `policies` is empty (deployment-state 1.15).
+    pub tuning: bool,
 }
 
 /// A whole Sysdig binding, as a deploy records it. Built with
@@ -78,7 +89,16 @@ impl Recorded {
             name: name.into(),
             policies: policies.into(),
             replaces: None,
+            tuning: false,
         }
+    }
+
+    /// The same record, of a tuning when *tuning* ([`Recorded::tuning`]):
+    /// a tuning holds no policy.
+    #[must_use]
+    pub fn with_tuning(mut self, tuning: bool) -> Self {
+        self.tuning = tuning;
+        self
     }
 
     /// The same record, retiring *replaces* (`None`: nothing pending).
@@ -119,8 +139,8 @@ pub fn read(value: &Value) -> Result<(String, Recorded), String> {
     };
     if let Some(key) = object.keys().find(|key| !KEYS.contains(&key.as_str())) {
         return Err(format!(
-            "has key {key:?}; a Sysdig binding holds only id, name, policies, replaces and \
-             replaces_name"
+            "has key {key:?}; a Sysdig binding holds only id, name, policies, tuning, replaces \
+             and replaces_name"
         ));
     }
     let Some(Value::String(id)) = object.get("id") else {
@@ -144,6 +164,10 @@ pub fn read(value: &Value) -> Result<(String, Recorded), String> {
         }
     }
     policies.sort_unstable();
+    let tuning = flag(object.get("tuning"), "tuning")?;
+    if tuning && !policies.is_empty() {
+        return Err("is a tuning with policies; a tuning joins no policy".to_owned());
+    }
     let replaces = match (object.get("replaces"), object.get("replaces_name")) {
         (None, None) => None,
         (Some(Value::String(replaced)), Some(replaced_name)) => {
@@ -169,8 +193,22 @@ pub fn read(value: &Value) -> Result<(String, Recorded), String> {
             name,
             policies,
             replaces,
+            tuning,
         },
     ))
+}
+
+/// The flag at *key*: absent is false, and only `true` is written
+/// (deployment-state 1.15), so `false` or another value is refused.
+fn flag(value: Option<&Value>, key: &str) -> Result<bool, String> {
+    match value {
+        None => Ok(false),
+        Some(Value::Bool(true)) => Ok(true),
+        Some(Value::Bool(false)) => Err(format!(
+            "has {key} false; {key} is written only as true, and absent means false"
+        )),
+        Some(other) => Err(format!("{key} is {}, not true", kind(other))),
+    }
 }
 
 /// The non-blank string at *key*.
@@ -208,6 +246,9 @@ pub fn object(id: &str, recorded: &Recorded) -> Value {
         "policies".into(),
         Value::Array(policies.into_iter().map(Value::from).collect()),
     );
+    if recorded.tuning {
+        object.insert("tuning".into(), true.into());
+    }
     if let Some(replaced) = &recorded.replaces {
         object.insert("replaces".into(), replaced.id.clone().into());
         object.insert("replaces_name".into(), replaced.name.clone().into());
@@ -286,6 +327,12 @@ impl Shard {
                 &format!("lists policy {policy}, which is not a Sysdig policy id"),
             ));
         }
+        if recorded.tuning && !recorded.policies.is_empty() {
+            return Err(refused(
+                tenant,
+                "is a tuning with policies; a tuning joins no policy",
+            ));
+        }
         if let Some(replaced) = &recorded.replaces {
             if replaced.name.trim().is_empty() {
                 return Err(refused(tenant, "has a blank replaces_name"));
@@ -352,6 +399,7 @@ mod tests {
 
     fn recorded(name: &str, policies: &[i64]) -> Recorded {
         Recorded {
+            tuning: false,
             name: name.to_owned(),
             policies: policies.to_vec(),
             replaces: None,
@@ -525,6 +573,69 @@ mod tests {
             again.sysdig_recorded("eu3"),
             Some(recorded("Shell", &[1, 7, 103]))
         );
+    }
+
+    /// A tuning's binding records `tuning: true` and no policy, read and
+    /// written as deployment-state 1.15's valid fixture holds it; `false`, a
+    /// tuning with policies, and another value are refused.
+    #[test]
+    fn a_tuning_is_recorded_as_tuning_true_and_its_bad_shapes_refused() {
+        let fs = MemoryFs::new();
+        let binding = r#"{"id": "20511", "name": "Terminal shell in container", "policies": [], "tuning": true}"#;
+        let shard = shard_with(&fs, binding).unwrap();
+        let tuned = shard.sysdig_recorded("eu3").unwrap();
+        assert!(tuned.tuning);
+        assert!(tuned.policies.is_empty());
+        let text = shard.render().unwrap();
+        assert!(
+            text.contains("\"policies\": [],\n        \"tuning\": true\n"),
+            "{text}"
+        );
+        // A rule that is not a tuning writes no key at all.
+        let plain = shard_with(&fs, r#"{"id": "1", "name": "n", "policies": [7]}"#).unwrap();
+        assert!(!plain.sysdig_recorded("eu3").unwrap().tuning);
+        assert!(!plain.render().unwrap().contains("tuning"));
+        for (body, says) in [
+            (
+                r#"{"id": "1", "name": "n", "policies": [103], "tuning": false}"#,
+                "has tuning false",
+            ),
+            (
+                r#"{"id": "1", "name": "n", "policies": [103], "tuning": true}"#,
+                "is a tuning with policies",
+            ),
+            (
+                r#"{"id": "1", "name": "n", "policies": [], "tuning": "yes"}"#,
+                "tuning is a string, not true",
+            ),
+        ] {
+            let refused = shard_with(&fs, body).unwrap_err();
+            assert_eq!(refused.code, "deployment_state_shape", "{body}");
+            assert!(
+                refused.message.contains(says),
+                "{body}: {}",
+                refused.message
+            );
+        }
+        let mut shard = shard_with(&fs, r#"{"id": "5", "name": "n", "policies": []}"#).unwrap();
+        let refused = shard
+            .set_sysdig(
+                "eu3",
+                &SysdigBinding {
+                    id: "6".into(),
+                    recorded: Recorded {
+                        tuning: true,
+                        ..recorded("Base", &[7])
+                    },
+                },
+            )
+            .unwrap_err();
+        assert!(
+            refused.message.contains("a tuning with policies"),
+            "{}",
+            refused.message
+        );
+        assert_eq!(shard.get(PLATFORM, "eu3"), Some("5"));
     }
 
     #[test]
