@@ -3326,6 +3326,28 @@ fn handle_custom_highlight(params: custom::TextParams) -> Result<Value, String> 
 mod tests {
     use super::*;
 
+    /// A Sysdig snapshot, a tenant's folder, and the two folders above it
+    /// are snapshot changes; nothing else under `.opentide/catalogs/` is.
+    #[test]
+    fn a_snapshot_change_is_one_under_the_sysdig_catalogs() {
+        for path in [
+            "/ws/.opentide/catalogs",
+            "/ws/.opentide/catalogs/sysdig",
+            "/ws/.opentide/catalogs/sysdig/eu3",
+            "/ws/.opentide/catalogs/sysdig/eu3/policies.json",
+        ] {
+            assert!(is_sysdig_snapshot(path), "{path}");
+        }
+        for path in [
+            "/ws/.opentide/catalogs/other/x.json",
+            "/ws/.opentide/catalogs/sysdigs",
+            "/ws/objects/catalogs/sysdig.yaml",
+            "/ws/.opentide/configurations/platforms/sysdig.toml",
+        ] {
+            assert!(!is_sysdig_snapshot(path), "{path}");
+        }
+    }
+
     fn selection_range_of(text: &str, p: lsp::Position) -> lsp::SelectionRange {
         selection_ranges(text, &[p]).remove(0)
     }

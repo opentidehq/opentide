@@ -360,6 +360,9 @@ fn files_changed_on_disk_reach_the_open_documents() {
             "**/.opentide/states/deployment/**",
             "**/.opentide/states",
             "**/.opentide/states/deployment",
+            "**/.opentide/catalogs/sysdig/**",
+            "**/.opentide/catalogs",
+            "**/.opentide/catalogs/sysdig",
         ]
     );
     lsp.write(&json!({ "jsonrpc": "2.0", "id": register["id"], "result": null }));

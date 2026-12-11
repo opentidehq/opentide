@@ -119,10 +119,15 @@ fn findings(lsp: &mut Lsp, uri: &str) -> Vec<(u64, String, u64)> {
 }
 
 fn hints(lsp: &mut Lsp, uri: &str) -> Vec<(u64, String)> {
+    hints_in(lsp, uri, 0, 40)
+}
+
+/// The hints of the lines `first` to `last`, as the editor asks for its view.
+fn hints_in(lsp: &mut Lsp, uri: &str, first: u32, last: u32) -> Vec<(u64, String)> {
     let reply = lsp.request(
         "textDocument/inlayHint",
         json!({ "textDocument": { "uri": uri },
-                "range": { "start": { "line": 0, "character": 0 }, "end": { "line": 40, "character": 0 } } }),
+                "range": { "start": { "line": first, "character": 0 }, "end": { "line": last, "character": 0 } } }),
     );
     reply["result"]
         .as_array()
@@ -197,6 +202,10 @@ fn a_rules_policies_are_completed_and_checked_against_the_snapshots() {
 
     // The comment after 101 says an old name.
     assert_eq!(hints(&mut lsp, &uri), [(12, "now: Runtime".to_owned())]);
+    // Only the lines asked for: before it, after it, and it alone.
+    assert!(hints_in(&mut lsp, &uri, 0, 11).is_empty());
+    assert!(hints_in(&mut lsp, &uri, 13, 40).is_empty());
+    assert_eq!(hints_in(&mut lsp, &uri, 12, 12).len(), 1);
 
     // A sync renames 101 on eu3: the open rule's hint follows the watched file.
     let eu3 = root.join(".opentide/catalogs/sysdig/eu3/policies.json");

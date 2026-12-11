@@ -651,11 +651,38 @@ mod tests {
             source_by_lines("configurations:\n  sysdig:\n    policies: [\n"),
             "syscall"
         );
-        assert_eq!(
-            source_by_lines(
-                "configurations:\n  sysdig:\n    priority: x\n  splunk:\n    source: y\n"
-            ),
-            "syscall"
+        // A sibling block ends the block, whatever the length of its name.
+        for sibling in ["splunk", "carbon_black_cloud", "s1"] {
+            let source = format!(
+                "configurations:\n  sysdig:\n    priority: x\n  {sibling}:\n    source: y\n"
+            );
+            assert_eq!(source_by_lines(&source), "syscall", "{sibling}");
+        }
+    }
+
+    #[test]
+    fn a_line_and_an_id_are_read_at_an_offset() {
+        assert_eq!(line_at("ab\ncd\r\nef", 4), (3, "cd"));
+        assert_eq!(line_at("ab\ncd", 0), (0, "ab"));
+        assert_eq!(line_at("ab\ncd", 99), (3, "cd"));
+        assert_eq!(id_at("101", 0), Some(101));
+        assert_eq!(id_at("101", 3), Some(101));
+        assert_eq!(id_at("x\n  - 205  # a", 8), Some(205));
+        assert_eq!(id_at("x\n  - 205  # a", 12), None);
+    }
+
+    #[test]
+    fn a_block_item_with_a_comment_inserts_the_id_alone() {
+        let source = rule("    policies:\n      -   # to pick\n");
+        let items = complete(&source, "      - ");
+        assert!(!items.is_empty());
+        assert!(
+            items.iter().all(|item| !item
+                .insert_text
+                .as_deref()
+                .unwrap_or_default()
+                .contains('#')),
+            "{items:?}"
         );
     }
 
@@ -679,6 +706,8 @@ mod tests {
             "Sysdig policy 999\n\n- `eu3`: not in the snapshot\n- `lab`: not in the snapshot"
         );
         assert!(hover_at(&source, "Runtime").is_none());
+        // An integer outside `policies` is not a policy.
+        assert!(hover_at(&source, "1.1").is_none());
     }
 
     #[test]
