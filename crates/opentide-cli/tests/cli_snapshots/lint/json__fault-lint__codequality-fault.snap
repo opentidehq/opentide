@@ -7,7 +7,7 @@ exit: 0
 view: diagnostics (code, severity, file, line, column and counts; a warning's text; log events by name; no other message text)
 
 ━━━ stdout · json
-findings: 205
+findings: 204
   metadata_recommended | info | objects/objectives/hidden-spray-objective-0004.yaml | 3 | 1
   metadata_recommended | info | objects/rules/elevated-relay-rule-0026.yaml | 3 | 1
   placeholder | warning | objects/rules/rogue-pivot-rule-0028.yaml | 11 | 11
@@ -213,18 +213,18 @@ findings: 205
   filename_mismatch | warning | objects/rules/renamed-1.yaml | - | -
   name_missing | error | objects/rules/scheduled-exfiltration-rule-0027.yaml | - | -
   nested_object_file | warning | objects/rules/nested/rapid-tunnel-rule-0018.yaml | - | -
-count: 205
+count: 204
 exit_code: 0
 fixed: 0
 schema_version: 1
 summary.errors: 5
 summary.files: 879
-summary.findings: 205
+summary.findings: 204
 summary.fixed: 0
 summary.notes: 132
-summary.warnings: 68
+summary.warnings: 67
 checks[]: 4 items
-findings[]: 205 items
+findings[]: 204 items
 next_actions[]: 1 items
 ok: true x1
 status: issues x1
@@ -234,7 +234,7 @@ status: issues x1
 ━━━ ws/opentide-reports/ · created 0755
 
 ━━━ ws/opentide-reports/lint.codequality.json · created 0644
-findings: 205
+findings: 204
   metadata_recommended | info | objects/objectives/hidden-spray-objective-0004.yaml | 3 | -
   metadata_recommended | info | objects/rules/elevated-relay-rule-0026.yaml | 3 | -
   placeholder | minor | objects/rules/rogue-pivot-rule-0028.yaml | 11 | -
@@ -440,4 +440,4 @@ findings: 205
   filename_mismatch | minor | objects/rules/renamed-1.yaml | 1 | -
   name_missing | major | objects/rules/scheduled-exfiltration-rule-0027.yaml | 1 | -
   nested_object_file | minor | objects/rules/nested/rapid-tunnel-rule-0018.yaml | 1 | -
-[]: 205 items
+[]: 204 items
