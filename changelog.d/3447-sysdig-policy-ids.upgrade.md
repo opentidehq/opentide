@@ -1,0 +1,1 @@
+1. If a Sysdig block names its `policies` (`policies: [opentide managed detections]`), replace each policy name with its integer id, which the Sysdig Secure console or API shows (`policies: [101]  # opentide managed detections`), and set the block's `schema` to `platform::sysdig::1.1`.
