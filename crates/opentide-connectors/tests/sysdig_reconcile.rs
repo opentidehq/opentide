@@ -202,6 +202,22 @@ impl wiremock::Respond for Stand {
             };
         }
         match (verb, path) {
+            // The preflight's name check (#3451): the rules of that name.
+            ("GET", "/api/secure/rules/groups") => {
+                let name = request
+                    .url
+                    .query_pairs()
+                    .find(|(key, _)| key == "name")
+                    .map(|(_, value)| value.into_owned())
+                    .unwrap_or_default();
+                let named: Vec<Value> = held
+                    .rules
+                    .values()
+                    .filter(|rule| rule["name"] == name.as_str())
+                    .cloned()
+                    .collect();
+                ResponseTemplate::new(200).set_body_json(named)
+            }
             ("GET", "/api/v2/policies") => {
                 let listed: Vec<Value> = held.policies.values().cloned().collect();
                 ResponseTemplate::new(200).set_body_json(listed)
@@ -508,6 +524,8 @@ fn a_delete_refused_as_in_use_fails_with_its_code() {
 fn a_failed_join_records_the_policies_that_landed() {
     let stand = Stand::new(&[(101, &[]), (102, &[])]).with(|held| {
         held.broken.insert(102);
+        // A create's name must be free (the preflight, #3451).
+        held.rules.remove(&42);
     });
     let (outcomes, _) = deploy(&stand, &[rule(Action::Create, &[101, 102], None)]);
     let outcome = &outcomes[0];
@@ -520,7 +538,10 @@ fn a_failed_join_records_the_policies_that_landed() {
 /// desired ones; a tuning records none.
 #[test]
 fn a_create_records_its_desired_policies_and_a_tuning_none() {
-    let stand = Stand::new(&[(101, &[])]);
+    let stand = Stand::new(&[(101, &[])]).with(|held| {
+        // A create's name must be free (the preflight, #3451).
+        held.rules.remove(&42);
+    });
     let mut tuning = rule(Action::Create, &[101], None);
     tuning.tuning = true;
     tuning.name = "Base rule".to_owned();
@@ -632,6 +653,8 @@ fn the_deployer_hands_back_the_binding_to_record() {
 fn a_failed_deploy_hands_back_the_binding_it_reached() {
     let stand = Stand::new(&[(101, &[]), (102, &[])]).with(|held| {
         held.broken.insert(102);
+        // A create's name must be free (the preflight, #3451).
+        held.rules.remove(&42);
     });
     let request = DeployRequest::new(
         "ignored",

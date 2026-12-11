@@ -3322,6 +3322,9 @@ mod tests {
         ("sysdig_definition_order", "schema_validation"),
         ("sysdig_list_in_value", "schema_validation"),
         ("sysdig_list_self_reference", "schema_validation"),
+        // Deploy's preflight and doctor --live, from the tenant's policies
+        // (#3451): no workspace check reads a tenant.
+        ("sysdig_policy_disabled", "deploy"),
         ("harfanglab_rule_kind", "schema_validation"),
         ("harfanglab_yara_form", "schema_validation"),
         ("harfanglab_yara_section_header", "schema_validation"),

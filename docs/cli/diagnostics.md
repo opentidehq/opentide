@@ -484,21 +484,29 @@ Every finding `opentide validate` and `opentide lint` report carries a stable `c
 | [`spl_unknown_datamodel`](#spl_unknown_datamodel) | The CIM data model or dataset is not one Splunk CIM defines. |
 | [`spl_unknown_datamodel_field`](#spl_unknown_datamodel_field) | The field is not in the CIM data model the search reads. |
 | [`spl_wildcard`](#spl_wildcard) | A leading or mid-token wildcard in a base search that nothing else narrows (no index, sourcetype, source, host, TERM() or macro) cannot use the index and scans every event. |
+| [`sysdig_create_unconfirmed`](#sysdig_create_unconfirmed) | A Sysdig rule create got no answer, or a server error, so whether the rule exists is unknown. |
 | [`sysdig_definition_duplicate`](#sysdig_definition_duplicate) | A name is defined more than once across the block's macros and lists. |
 | [`sysdig_definition_name`](#sysdig_definition_name) | A block macro or list name is not `[A-Za-z_][A-Za-z0-9_]*`, or is a Falco operator or keyword. |
 | [`sysdig_definition_order`](#sysdig_definition_order) | A block macro uses itself or a macro defined after it: Falco gives a macro no view of itself or later macros, and refuses it as an undefined macro. |
-| [`sysdig_deploy_partial`](#sysdig_deploy_partial) | A Sysdig rule's replacement stopped after its new rule was created; the next deploy finishes it. |
+| [`sysdig_deploy_partial`](#sysdig_deploy_partial) | Some of a Sysdig rule's writes landed and some did not. |
 | [`sysdig_exception_shape`](#sysdig_exception_shape) | An exception's fields, comps, and values do not have a shape Falco's rule loader accepts (`validate_exception_info`). |
 | [`sysdig_list_in_value`](#sysdig_list_in_value) | A block list name appears in an exception value where Falco's expansion would not produce a value list. |
 | [`sysdig_list_self_reference`](#sysdig_list_self_reference) | A block list names itself as one of its items, so its own name stays in the expanded condition. |
+| [`sysdig_policy_disabled`](#sysdig_policy_disabled) | A policy a Sysdig rule joins is disabled on the tenant. |
 | [`sysdig_policy_id`](#sysdig_policy_id) | An item of a Sysdig block's `policies` is not a Sysdig policy id, or an id is named twice. |
+| [`sysdig_policy_managed`](#sysdig_policy_managed) | A runtime policy a Sysdig rule should join is managed by Sysdig. |
+| [`sysdig_policy_missing`](#sysdig_policy_missing) | A runtime policy a Sysdig rule should join is not on the tenant. |
+| [`sysdig_policy_renamed`](#sysdig_policy_renamed) | A runtime policy has another name on the tenant than its label in the tenant setup. |
 | [`sysdig_policy_required`](#sysdig_policy_required) | A new Sysdig rule joins no runtime policy. |
+| [`sysdig_policy_type_mismatch`](#sysdig_policy_type_mismatch) | A runtime policy a Sysdig rule should join has a type that does not run the rule's source. |
 | [`sysdig_policy_unrecorded`](#sysdig_policy_unrecorded) | A runtime policy holds the Sysdig rule, but deployment state does not record it and the block does not name it: deploy leaves it alone. |
 | [`sysdig_policy_write_conflict`](#sysdig_policy_write_conflict) | A runtime policy changed on the tenant while deploy added the rule to it or took it out, and the retry did not land either. |
 | [`sysdig_priority`](#sysdig_priority) | `priority` is not one of Falco's eight priorities (or `INFO`), compared case-insensitively. |
 | [`sysdig_rate_limited`](#sysdig_rate_limited) | Sysdig's rate limit held after the waits a deploy allows. |
+| [`sysdig_request_failed`](#sysdig_request_failed) | A Sysdig request failed for a reason no other Sysdig code names. |
 | [`sysdig_rule_in_use`](#sysdig_rule_in_use) | Sysdig refused to delete a rule because a runtime policy still holds it. |
-| [`sysdig_rule_name_taken`](#sysdig_rule_name_taken) | Another Sysdig rule already has the name a renamed rule needs. |
+| [`sysdig_rule_invalid`](#sysdig_rule_invalid) | Sysdig's server-side validation refused the rule. |
+| [`sysdig_rule_name_taken`](#sysdig_rule_name_taken) | Another rule on the Sysdig tenant already has the name of the rule deploy would create. |
 | [`sysdig_rule_shape`](#sysdig_rule_shape) | A Sysdig block is a new rule with a non-blank `condition`, or a tuning (`append_to_rule`) that appends a condition, exceptions, or both. |
 | [`sysdig_rule_write_dropped`](#sysdig_rule_write_dropped) | Sysdig answered a rule update without applying it. |
 | [`sysdig_snapshot_drift`](#sysdig_snapshot_drift) | A Sysdig tenant's snapshot in the workspace differs from the tenant. |
@@ -506,6 +514,8 @@ Every finding `opentide validate` and `opentide lint` report carries a stable `c
 | [`sysdig_source_managed_only`](#sysdig_source_managed_only) | The Sysdig block's `source` is one only Sysdig-managed policies hold. |
 | [`sysdig_source_unknown`](#sysdig_source_unknown) | The Sysdig block's `source` is not an event source Sysdig runs. |
 | [`sysdig_sync_failed`](#sysdig_sync_failed) | A Sysdig tenant's snapshot could not be read from the tenant, or written into the workspace. |
+| [`sysdig_tenant_unauthorized`](#sysdig_tenant_unauthorized) | A Sysdig tenant refused the API token. |
+| [`sysdig_tenant_unreachable`](#sysdig_tenant_unreachable) | A Sysdig tenant could not be reached. |
 | [`sysdig_tuning_keys`](#sysdig_tuning_keys) | A tuning (`append_to_rule`) inherits `output`, `priority`, `policies`, `source`, and `name` from the rule it tunes, so it must not set them. |
 | [`technique_not_enterprise`](#technique_not_enterprise) | The ATT&CK technique is not in the Enterprise matrix that Elastic maps. |
 | [`template_missing`](#template_missing) | `opentide new` found no generated template or schema for the object type it was asked for. |
@@ -9011,6 +9021,22 @@ opentide validate query
 
 Change the query where the frame points, then run `opentide validate query` (`--file` for one rule or query file) or `opentide lint --check queries` again. The [SPL reference](https://docs.splunk.com/Documentation/Splunk/latest/SearchReference) describes the syntax and the commands the engine checks against.
 
+## sysdig_create_unconfirmed
+
+A Sysdig rule create got no answer, or a server error, so whether the rule exists is unknown.
+
+Severity: error. Reported by `opentide deploy` on a `sysdig` block (sysdig-1.1, Failure handling). A create (`POST /api/secure/rules`) that timed out, whose connection was lost once the request was sent, whose answer could not be read, or that Sysdig answered `5xx` may have created the rule. Deploy never sends it again, which could make two rules, and never lists rules to find it. Nothing is recorded in deployment state.
+
+### Example
+
+```text illustrative
+sysdig_create_unconfirmed: create rule: HTTP 503: Service Unavailable; Sysdig may have created the rule, so it is not sent again. If it did, the next create of this name fails with sysdig_rule_name_taken: delete that rule in Sysdig, or record its id in deployment state
+```
+
+### How to fix
+
+Look for the rule in Sysdig Secure (Policies > Rules). If it is there, record its id in the rule's deployment state, or delete it; then deploy again. If it is not, deploy again. While it is there and unrecorded, the next create fails with `sysdig_rule_name_taken`.
+
 ## sysdig_definition_duplicate
 
 A name is defined more than once across the block's macros and lists.
@@ -9061,19 +9087,19 @@ Change the file where the frame points, then run `opentide validate` again.
 
 ## sysdig_deploy_partial
 
-A Sysdig rule's replacement stopped after its new rule was created; the next deploy finishes it.
+Some of a Sysdig rule's writes landed and some did not.
 
-Severity: error. Reported by `opentide deploy` on a `sysdig` block (`platform::sysdig::1.1`) whose rule is being replaced: Sysdig keeps a rule's name on update, so a renamed rule is created under the new name, joins its policies (each read back), and only then is the old rule taken out of every policy that holds it and deleted. When a step after the create fails, the message names the steps done and those not done, then the step's own code and message. Deployment state records the new rule's id with the old one as `replaces`, and the next deploy finishes the replacement before anything else. The old rule leaves its policies only after every join of the new one has landed, so the detection keeps running in at least one of the two rules at every step.
+Severity: error. Reported by `opentide deploy` on a `sysdig` block (sysdig-1.1, Diagnostics). A deploy writes a rule in steps: create or update the rule, then join or leave each policy. When a later step fails, the earlier ones stay on the tenant: a rule created but in no policy, or updated but not joined. A token the tenant refuses, or a tenant that stops answering, after a write landed is reported here too, its `cause` `sysdig_tenant_unauthorized` or `sysdig_tenant_unreachable`, so the write is not lost from the report; the tenant stops at its next rule. The message lists what was applied and what was not, and the failure's `cause` field is the code of the step that failed (`sysdig_policy_write_conflict`, `sysdig_request_failed`, ...). A rule created keeps its id in deployment state, so the next deploy finishes the steps that did not land.
 
 ### Example
 
 ```text illustrative
-sysdig_deploy_partial: replace rule 10188574 ('Terminal shell in container') with a rule named 'Terminal shell in a container': done: create rule 10190011, add rule 10190011 to policy 'opentide detections' (10105700); not done: remove 'Terminal shell in container' from the policies that hold it, delete rule 10188574; the next deploy finishes the replacement: sysdig_policy_write_conflict: update policy 'opentide detections (2)': removing rule 'Terminal shell in container' did not hold after a retry (the policy read back without it): the policy is being changed on the tenant meanwhile; deploy again
+sysdig_deploy_partial: applied: rule 20482 created; not applied (sysdig_policy_write_conflict): update policy 'opentide runtime detections': adding rule 'Shell in container' did not hold after a retry (the policy read back without it): the policy is being changed on the tenant meanwhile; deploy again; the next deploy finishes it
 ```
 
 ### How to fix
 
-Fix what the step's own code reports, commit deployment state (it holds the pending replacement), and deploy again: the next deploy joins whatever policy still lacks the new rule, then retires the old one.
+Fix what the cause names, then deploy again: the rule is updated (or left as it is) and its policies joined. Until then a rule in no policy does not run.
 
 ## sysdig_exception_shape
 
@@ -9136,6 +9162,22 @@ Remove the item, or name the other list you meant. To extend a list with another
         items: [bash, zsh, more_shells]   # deploys as proc.name in ( bash, zsh, fish, ksh )
 ```
 
+## sysdig_policy_disabled
+
+A policy a Sysdig rule joins is disabled on the tenant.
+
+Severity: warning. Reported by `opentide deploy` on a `sysdig` block (its preflight, before the rule is written) and by `opentide doctor --live` (its `tenant_setup` check) for a policy the tenant setup names; an editor running `opentide lsp start` shows it from the tenants' snapshots (`opentide sync sysdig`). A policy whose `enabled` is `false` takes the rule, so deploy carries on and the rule joins it, but a disabled policy raises no event: the rule cannot alert there until the policy is enabled. A rule being disabled leaves its policies and is not warned.
+
+### Example
+
+```text illustrative
+sysdig_policy_disabled: policy 101 ('opentide runtime detections') is disabled on tenant sysdig-eu3: the rule joins it, but raises no event there until the policy is enabled
+```
+
+### How to fix
+
+Enable the policy in Sysdig Secure (Policies > Runtime Policies), or name an enabled policy of the same type in the block's or the tenant's `policies`.
+
 ## sysdig_policy_id
 
 An item of a Sysdig block's `policies` is not a Sysdig policy id, or an id is named twice.
@@ -9156,11 +9198,59 @@ configurations:
 
 Name each policy once, by its Sysdig id: `policies: [101]`. The Sysdig Secure console and API show each policy's id.
 
+## sysdig_policy_managed
+
+A runtime policy a Sysdig rule should join is managed by Sysdig.
+
+Severity: error. Reported by `opentide deploy` on a `sysdig` block (sysdig-1.1, Preflight) before any write for the rule, and by `opentide doctor --live` (its `tenant_setup` check). A policy whose `isDefault` is `true` or whose `templateId` is not 0 is one of Sysdig's own (the "Sysdig Runtime Threat Detection" family): it takes no custom rule, and writing it may detach it from Sysdig's updates. Deploy never writes one.
+
+### Example
+
+```text illustrative
+sysdig_policy_managed: preflight on tenant sysdig-eu3: policy 10018804 ('Sysdig Runtime Threat Detection') is Sysdig-managed (isDefault, or a templateId other than 0), and takes no custom rule; nothing was written. Name a policy of the tenant that has the type the rule's source joins and that Sysdig does not manage, in the block's or the tenant's policies
+```
+
+### How to fix
+
+Create a custom runtime policy of the right type in Sysdig Secure (or use one you made), and name its id in the block's or the tenant's `policies`.
+
+## sysdig_policy_missing
+
+A runtime policy a Sysdig rule should join is not on the tenant.
+
+Severity: error. Reported by `opentide deploy` on a `sysdig` block (sysdig-1.1, Preflight) before any write for the rule, and by `opentide doctor --live` (its `tenant_setup` check) for a policy the tenant setup names. Deploy lists the tenant's runtime policies once per run (`GET /api/v2/policies`) and looks each desired policy up by its id: the block's `policies`, else the tenant setup's. A policy that is not there fails the rule before anything is written, so no rule is created that joins no policy. A policy deleted between the listing and the write (`GET /api/v2/policies/{id}` answers `404`) is reported the same way.
+
+### Example
+
+```text illustrative
+sysdig_policy_missing: preflight on tenant sysdig-eu3: policy 101 is not on the tenant; nothing was written. Name a policy of the tenant that has the type the rule's source joins and that Sysdig does not manage, in the block's or the tenant's policies
+```
+
+### How to fix
+
+Find the policy's id in Sysdig Secure (Policies > Runtime Policies; the id is in the policy's URL) or with `opentide sync sysdig`, then correct the block's `policies` or the tenant setup's. If the policy was deleted, create it again in Sysdig Secure first.
+
+## sysdig_policy_renamed
+
+A runtime policy has another name on the tenant than its label in the tenant setup.
+
+Severity: warning. Reported by `opentide doctor --live` (its `tenant_setup` check) on a `sysdig` tenant (sysdig-1.1, Tenant setup), once the setup gives its policies labels (`{ id = 101, name = "…" }`, keyed by policy type); a setup that lists its policies has no label to compare. A tenant setup names each policy by its `id`; the `name` beside it is only a label for readers of the file. Deploy addresses the policy by id, so a rename in the Sysdig Secure console changes nothing it does; the warning only says the label is out of date.
+
+### Example
+
+```text illustrative
+sysdig_policy_renamed: policy 101 is named 'Runtime detections' on the tenant, labelled 'opentide runtime detections' in the tenant setup
+```
+
+### How to fix
+
+Change the label in the tenant setup to the policy's name on the tenant, or leave it: nothing depends on it.
+
 ## sysdig_policy_required
 
 A new Sysdig rule joins no runtime policy.
 
-Severity: error. Reported by `opentide validate` (its `schema` check) on a Sysdig rule (`sysdig`) whose `configurations.sysdig.policies` is an empty list, and shown by an editor running `opentide lsp start`. Sysdig runs only the rules a policy holds, so a rule in no policy never alerts. A block's `policies` replaces the tenant's, so an empty list does not mean "the tenant's": leave `policies` out to take them. A tuning (`append_to_rule`) joins no policy and is exempt. `opentide deploy` also fails a rule to run with this code, before any write, when neither its block nor the tenant's setup names a policy (#3448): it neither creates the rule nor takes it out of the policies it is in. `opentide deploy` reports it too when a renamed rule, which it replaces, would join no policy: retiring the old rule would then leave the detection running in none, so nothing is changed.
+Severity: error. Reported by `opentide validate` (its `schema` check) on a Sysdig rule (`sysdig`) whose `configurations.sysdig.policies` is an empty list, and shown by an editor running `opentide lsp start`. Sysdig runs only the rules a policy holds, so a rule in no policy never alerts. A block's `policies` replaces the tenant's, so an empty list does not mean "the tenant's": leave `policies` out to take them. A tuning (`append_to_rule`) joins no policy and is exempt. `opentide deploy` also fails a rule to run with this code, before any write, when neither its block nor the tenant's setup names a policy (#3448): it neither creates the rule nor takes it out of the policies it is in.
 
 ### Example
 
@@ -9175,6 +9265,22 @@ configurations:
 ### How to fix
 
 Name at least one Sysdig policy id (`policies: [101]`), or leave `policies` out so the rule joins the tenant's policies.
+
+## sysdig_policy_type_mismatch
+
+A runtime policy a Sysdig rule should join has a type that does not run the rule's source.
+
+Severity: error. Reported by `opentide deploy` on a `sysdig` block (sysdig-1.1, Preflight) before any write for the rule, and by `opentide doctor --live` (its `tenant_setup` check). A Sysdig policy runs only rules of the sources its type holds: a `syscall` rule joins a `falco` policy, an `awscloudtrail` rule an `awscloudtrail` policy, and every other source the policy type of its own name (the source registry of sysdig-1.1). `awscloudtrail_stateful` and `malware` policies hold no Falco rule at all. Sysdig itself refuses such a join with `400 refers to a rule that does not exist`, which deploy reports under this code too: that message also means the rule was deleted meanwhile.
+
+### Example
+
+```text illustrative
+sysdig_policy_type_mismatch: preflight on tenant sysdig-eu3: policy 102 ('opentide AWS detections') is a 'awscloudtrail' policy, and a 'syscall' rule joins a 'falco' policy; nothing was written. Name a policy of the tenant that has the type the rule's source joins and that Sysdig does not manage, in the block's or the tenant's policies
+```
+
+### How to fix
+
+Name a policy of the type the block's `source` joins, or correct the `source`. In the tenant setup, put each policy under the key of its own type.
 
 ## sysdig_policy_unrecorded
 
@@ -9240,6 +9346,22 @@ sysdig_rate_limited: create rule: still rate limited after 3 retries: Too many r
 
 Deploy again later, or deploy fewer rules in one run. Other clients that share the token (Terraform, scripts) spend the same limit.
 
+## sysdig_request_failed
+
+A Sysdig request failed for a reason no other Sysdig code names.
+
+Severity: error. Reported by `opentide deploy` on a `sysdig` block (sysdig-1.1, Failure handling): an answer to a rule's or a policy's request that is not a success and none of the answers with a code of their own (`400` on a rule write is `sysdig_rule_invalid`, a `5xx` on a create `sysdig_create_unconfirmed`, `401` and `403` `sysdig_tenant_unauthorized`), such as a `500` to a read, or an answer without what deploy needs (no rule id). A read or a delete a gateway answered (`502`, `503`, `504`) is sent again first; a create and an update are sent once.
+
+### Example
+
+```text illustrative
+sysdig_request_failed: read policy 'opentide runtime detections': HTTP 500: internal error
+```
+
+### How to fix
+
+Read Sysdig's message, then deploy again.
+
 ## sysdig_rule_in_use
 
 Sysdig refused to delete a rule because a runtime policy still holds it.
@@ -9256,21 +9378,37 @@ sysdig_rule_in_use: delete rule 10188564: a policy still holds the rule (HTTP 40
 
 Deploy again: the next run lists the policies afresh and takes the rule out of the one that joined it. If it keeps failing, something keeps adding the rule to a policy; stop it first.
 
-## sysdig_rule_name_taken
+## sysdig_rule_invalid
 
-Another Sysdig rule already has the name a renamed rule needs.
+Sysdig's server-side validation refused the rule.
 
-Severity: error. Reported by `opentide deploy` on a `sysdig` block (`platform::sysdig::1.1`) whose Falco rule name differs from the name of the rule deployment state records. Sysdig keeps a rule's name on update, so deploy replaces a renamed rule: it creates a rule under the new name before it retires the old one. Before any write it asks Sysdig for the rules that have the new name (`GET /api/secure/rules/groups?name=`). A rule there that is not a tuning (`append_to_rule`, which shares its base rule's name) and is not the rule deployment state binds to the block fails the rule, and nothing is changed: Sysdig would refuse a second rule of that name, or the two would run as one.
+Severity: error. Reported by `opentide deploy` on a `sysdig` block (sysdig-1.1, Failure handling) when a create or an update answers `400`. Sysdig compiles a custom rule with the engine of its source before it takes it: the Linux agent's Falco for `syscall`, the Windows agent for `windows`, falcocloud for the agentless sources. The message is Sysdig's, as given. Nothing is recorded for a refused create; a refused update leaves the rule as it was.
 
 ### Example
 
 ```text illustrative
-sysdig_rule_name_taken: tenant production already has a rule named 'Terminal shell in container' (id 10188574) that deployment state does not bind to this block; rename the block, or delete that rule in Sysdig Secure; nothing was changed
+sysdig_rule_invalid: create rule: Sysdig refused the rule (HTTP 400): Error parsing condition: unexpected token at position 12
 ```
 
 ### How to fix
 
-Give the block a name no other rule on the tenant has, or delete the other rule in Sysdig Secure if it is a leftover (for example a rule an earlier, unconfirmed create made). Then deploy again.
+Read Sysdig's message and fix the block's condition, exceptions, macros or lists; `opentide validate` checks most of what Sysdig does offline. A field or syntax newer than the agent the tenant runs is refused here even when Falco upstream takes it.
+
+## sysdig_rule_name_taken
+
+Another rule on the Sysdig tenant already has the name of the rule deploy would create.
+
+Severity: error. Reported by `opentide deploy` on a `sysdig` block (sysdig-1.1, Preflight) before a create, a recreate, or the create of a replacement. Sysdig keeps rule names unique (a create of a taken name fails), and has no dry run, so deploy asks first: `GET /api/secure/rules/groups?name=<name>`, matched as written. A tuning (`append_to_rule`) shares its base rule's name, which is no clash, and the rule bound in deployment state does not count. Sysdig's own rules count: a custom rule cannot take the name of one of them.
+
+### Example
+
+```text illustrative
+sysdig_rule_name_taken: preflight on tenant sysdig-eu3: the rule name 'Terminal shell in container' is taken by rule 10187330 (Sysdig's own); nothing was written. Rename the block's rule, or, if that rule is this one, record its id in deployment state
+```
+
+### How to fix
+
+Give the block's rule another `name`. If the rule that holds it is this one (created by an earlier deploy whose answer never came, `sysdig_create_unconfirmed`, or made in the console), record its id in the rule's deployment state instead, so deploy updates it. To change a Sysdig rule, tune it with `append_to_rule`.
 
 ## sysdig_rule_shape
 
@@ -9398,6 +9536,38 @@ Sysdig sync failed on prod: GET /api/secure/falco/lists/groups?name=shells: HTTP
 ### How to fix
 
 Read the row's `error`. For a refused token, check `api_token` in `.opentide/configurations/platforms/sysdig.toml` and the variable it names; it needs read access to policies, rules, macros and lists. For a rate limit, sync later, or when other clients that share the token (Terraform, scripts) are idle. For a tenant name such as `../x`, `CON` or `prod.`, rename the tenant. Then run `opentide sync sysdig --tenant <tenant>` again.
+
+## sysdig_tenant_unauthorized
+
+A Sysdig tenant refused the API token.
+
+Severity: error. Reported by `opentide deploy` on a `sysdig` tenant (sysdig-1.1, Failure handling). Sysdig answered `401` (a token it does not accept) or `403` (a role without rule or policy rights); no further rule on the tenant deploys. The token is sent as `Authorization: Bearer <api_token>`. `opentide doctor --live` reports the same refusal as `authentication_failed`, as for every platform.
+
+### Example
+
+```text illustrative
+sysdig_tenant_unauthorized: Tenant sysdig-eu3 refused the API token: HTTP 403: Forbidden: missing permission secure.rules.read
+```
+
+### How to fix
+
+Set the token's environment variable (`api_token = "$SYSDIG_SECURE_API_TOKEN"`) to a Sysdig Secure API token whose role can read and write custom rules and edit runtime policies (Advanced User or Admin on the team that owns the policies), and check that `url` is the region of the account.
+
+## sysdig_tenant_unreachable
+
+A Sysdig tenant could not be reached.
+
+Severity: error. Reported by `opentide deploy` on a `sysdig` tenant (sysdig-1.1, Failure handling): DNS, TLS, the connection or a timeout failed, so no further rule on the tenant deploys. A create whose answer timed out is `sysdig_create_unconfirmed` instead, since Sysdig may have taken it.
+
+### Example
+
+```text illustrative
+sysdig_tenant_unreachable: sysdig tenant 'sysdig-eu3' could not be reached at https://app.eu3.sysdig.com: dns error
+```
+
+### How to fix
+
+Check the tenant setup's `url` (the account's region: `https://app.eu3.sysdig.com`, `https://secure.sysdig.com`, ...), the network and the proxy (`--proxy`, `HTTPS_PROXY`), and `ssl` with the CA bundle for an on-premises URL; then deploy again.
 
 ## sysdig_tuning_keys
 

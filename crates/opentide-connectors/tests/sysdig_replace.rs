@@ -369,8 +369,8 @@ fn edited(id: i64) -> [String; 3] {
 fn whole_sequence() -> Vec<String> {
     let mut sent = vec![
         "GET /api/secure/rules/42".to_owned(),
-        LOOKUP.to_owned(),
         "GET /api/v2/policies".to_owned(),
+        LOOKUP.to_owned(),
         "POST /api/secure/rules".to_owned(),
     ];
     sent.extend(edited(7)); // join 43
@@ -404,6 +404,15 @@ fn sysdig_a_rename_creates_the_new_rule_joins_its_policies_then_retires_the_old_
             warnings: vec![unrecorded_nine()],
             failure: None,
             replaces: None,
+            landed: [
+                "rule 43 created",
+                "joined policy 7 ('policy 7')",
+                "left policy 7 ('policy 7')",
+                "left policy 9 ('policy 9')",
+                "rule 42 deleted",
+            ]
+            .map(str::to_owned)
+            .to_vec(),
         }
     );
     assert_eq!(sent, whole_sequence());
@@ -424,12 +433,15 @@ fn sysdig_a_rename_to_a_name_another_rule_has_fails_before_any_write() {
     assert_eq!(
         failure.message,
         format!(
-            "tenant staging already has a rule named '{NEW}' (id 50) that deployment state does \
-             not bind to this block; rename the block, or delete that rule in Sysdig Secure; \
-             nothing was changed"
+            "preflight on tenant staging: the rule name '{NEW}' is taken by rule 50; nothing was \
+             written. Rename the block's rule, or, if that rule is this one, record its id in \
+             deployment state"
         )
     );
-    assert_eq!(sent, ["GET /api/secure/rules/42", LOOKUP]);
+    assert_eq!(
+        sent,
+        ["GET /api/secure/rules/42", "GET /api/v2/policies", LOOKUP]
+    );
     assert_eq!(stand.names(7), json!([OLD]));
 }
 
@@ -473,9 +485,9 @@ fn sysdig_the_name_lookup_reads_only_the_rules_with_that_name() {
     assert_eq!(failure.code, sysdig::REQUEST_FAILED);
     assert_eq!(
         failure.message,
-        format!("check the rule name '{NEW}': the response is not a list of rules")
+        format!("look up rule name '{NEW}': the response is not a list of rules")
     );
-    assert_eq!(sent.len(), 2);
+    assert_eq!(sent.len(), 3);
     // A refused lookup is the request's failure.
     let stand = Stand::new(&[OLD], &[]);
     stand.hold(42, OLD, false);
@@ -489,9 +501,9 @@ fn sysdig_the_name_lookup_reads_only_the_rules_with_that_name() {
     let (outcome, sent) = deploy(&stand, &update("42", NEW, &["7"]));
     assert_eq!(
         outcome.failure.unwrap().message,
-        format!("check the rule name '{NEW}': HTTP 500: boom")
+        format!("look up rule name '{NEW}': HTTP 500: boom")
     );
-    assert_eq!(sent.len(), 2);
+    assert_eq!(sent.len(), 3);
 }
 
 #[test]
@@ -500,17 +512,16 @@ fn sysdig_a_rename_whose_policy_is_missing_fails_before_any_write() {
     stand.hold(42, OLD, false);
     let (outcome, sent) = deploy(&stand, &update("42", NEW, &["8"]));
     assert_eq!(outcome.state, IdChange::Keep);
+    let failure = outcome.failure.unwrap();
+    assert_eq!(failure.code, sysdig::POLICY_MISSING);
     assert!(
-        outcome
-            .failure
-            .unwrap()
-            .message
-            .starts_with("sysdig_policy_missing: no runtime policy with id 8")
+        failure.message.starts_with(
+            "preflight on tenant staging: policy 8 is not on the tenant; nothing was written"
+        ),
+        "{}",
+        failure.message
     );
-    assert_eq!(
-        sent,
-        ["GET /api/secure/rules/42", LOOKUP, "GET /api/v2/policies"]
-    );
+    assert_eq!(sent, ["GET /api/secure/rules/42", "GET /api/v2/policies"]);
     assert_eq!(stand.rules(), [42]);
 }
 
@@ -557,9 +568,10 @@ fn sysdig_a_rename_whose_create_fails_changes_nothing() {
 }
 
 /// The outcome of a replacement that failed after its create: rule 43
-/// recorded, rule 42 still pending as `replaces`, and the failure
-/// `sysdig_deploy_partial` with *message*.
-fn assert_partial(outcome: &RuleOutcome, message: &str) {
+/// recorded, rule 42 still pending as `replaces`, the writes *landed*, and
+/// the failing step's *code* and *message*, which names what the next
+/// deploy finishes (the deploy reports it as `sysdig_deploy_partial`).
+fn assert_partial(outcome: &RuleOutcome, code: &str, landed: &[&str], message: &str) {
     assert_eq!(outcome.state, IdChange::Record("43".to_owned()));
     assert_eq!(outcome.replaces, Some(old()));
     assert_eq!(
@@ -567,8 +579,9 @@ fn assert_partial(outcome: &RuleOutcome, message: &str) {
         Some(old()),
         "the binding keeps the old rule pending"
     );
+    assert_eq!(outcome.landed, landed);
     let failure = outcome.failure.as_ref().unwrap();
-    assert_eq!(failure.code, sysdig::DEPLOY_PARTIAL);
+    assert_eq!(failure.code, code);
     assert_eq!(failure.message, message);
 }
 
@@ -580,11 +593,12 @@ fn sysdig_a_failed_join_keeps_the_old_rule_in_its_policies() {
     let (outcome, sent) = deploy(&stand, &update("42", NEW, &["7"]));
     assert_partial(
         &outcome,
+        sysdig::REQUEST_FAILED,
+        &["rule 43 created"],
         &format!(
-            "replace rule 42 ('{OLD}') with a rule named '{NEW}': done: create rule 43; not \
-             done: add rule 43 to policy 'policy 7' (7), remove '{OLD}' from the policies that \
-             hold it, delete rule 42; the next deploy finishes the replacement: \
-             sysdig_request_failed: update policy 'policy 7': HTTP 500: boom"
+            "update policy 'policy 7': HTTP 500: boom; the replacement still has to add the new \
+             rule to policy 'policy 7' (7), then remove '{OLD}' from the policies that hold it, \
+             then delete rule 42"
         ),
     );
     assert_eq!(outcome.failure.unwrap().status, Some(500));
@@ -603,11 +617,15 @@ fn sysdig_a_failed_leave_keeps_the_replacement_pending() {
     let (outcome, _) = deploy(&stand, &update("42", NEW, &["7"]));
     assert_partial(
         &outcome,
+        sysdig::REQUEST_FAILED,
+        &[
+            "rule 43 created",
+            "joined policy 7 ('policy 7')",
+            "left policy 7 ('policy 7')",
+        ],
         &format!(
-            "replace rule 42 ('{OLD}') with a rule named '{NEW}': done: create rule 43, add rule \
-             43 to policy 'policy 7' (7); not done: remove '{OLD}' from the policies that hold \
-             it, delete rule 42; the next deploy finishes the replacement: \
-             sysdig_request_failed: update policy 'policy 9': HTTP 500: boom"
+            "update policy 'policy 9': HTTP 500: boom; the replacement still has to remove \
+             '{OLD}' from the policies that hold it, then delete rule 42"
         ),
     );
     assert_eq!(outcome.warnings, [unrecorded_nine()]);
@@ -630,12 +648,13 @@ fn sysdig_a_failed_delete_keeps_the_replacement_pending() {
     let (outcome, _) = deploy(&stand, &update("42", NEW, &["7"]));
     assert_partial(
         &outcome,
-        &format!(
-            "replace rule 42 ('{OLD}') with a rule named '{NEW}': done: create rule 43, add rule \
-             43 to policy 'policy 7' (7), remove '{OLD}' from the policies that hold it; not \
-             done: delete rule 42; the next deploy finishes the replacement: \
-             sysdig_request_failed: delete rule 42: HTTP 500: boom"
-        ),
+        sysdig::REQUEST_FAILED,
+        &[
+            "rule 43 created",
+            "joined policy 7 ('policy 7')",
+            "left policy 7 ('policy 7')",
+        ],
+        "delete rule 42: HTTP 500: boom; the replacement still has to delete rule 42",
     );
     assert_eq!(stand.names(7), json!([NEW]));
     assert_eq!(stand.rules(), [42, 43]);
@@ -655,14 +674,15 @@ fn sysdig_a_delete_refused_for_a_policy_that_joined_meanwhile_is_in_use() {
     let (outcome, _) = deploy(&stand, &update("42", NEW, &["7"]));
     assert_partial(
         &outcome,
-        &format!(
-            "replace rule 42 ('{OLD}') with a rule named '{NEW}': done: create rule 43, add rule \
-             43 to policy 'policy 7' (7), remove '{OLD}' from the policies that hold it; not \
-             done: delete rule 42; the next deploy finishes the replacement: \
-             sysdig_rule_in_use: delete rule 42: a policy still holds the rule (HTTP 400: Rule \
-             42 is Still Being Used By Policies: 11): it joined the rule after the policies \
-             were read; deploy again"
-        ),
+        sysdig::RULE_IN_USE,
+        &[
+            "rule 43 created",
+            "joined policy 7 ('policy 7')",
+            "left policy 7 ('policy 7')",
+        ],
+        "delete rule 42: a policy still holds the rule (HTTP 400: Rule 42 is Still Being Used \
+         By Policies: 11): it joined the rule after the policies were read; deploy again; the \
+         replacement still has to delete rule 42",
     );
     // Another `400` on a delete is the request's failure.
     let stand = Stand::new(&[OLD], &[]);
@@ -680,7 +700,7 @@ fn sysdig_a_delete_refused_for_a_policy_that_joined_meanwhile_is_in_use() {
             .failure
             .unwrap()
             .message
-            .ends_with("sysdig_request_failed: delete rule 42: HTTP 400: no"),
+            .starts_with("delete rule 42: "),
     );
 }
 
@@ -699,6 +719,13 @@ fn sysdig_the_next_deploy_finishes_a_pending_replacement() {
             warnings: vec![unrecorded_nine()],
             failure: None,
             replaces: None,
+            landed: [
+                "left policy 7 ('policy 7')",
+                "left policy 9 ('policy 9')",
+                "rule 42 deleted",
+            ]
+            .map(str::to_owned)
+            .to_vec(),
         }
     );
     let mut expected = vec![
@@ -726,15 +753,15 @@ fn sysdig_a_pending_replacement_retires_nothing_until_its_join_lands() {
     let (outcome, sent) = deploy(&stand, &replacing(update("43", NEW, &["7"]), &[]));
     assert_eq!(outcome.state, IdChange::Keep);
     assert_eq!(outcome.replaces, Some(old()));
+    assert_eq!(outcome.landed, Vec::<String>::new());
     let failure = outcome.failure.unwrap();
-    assert_eq!(failure.code, sysdig::DEPLOY_PARTIAL);
+    assert_eq!(failure.code, sysdig::REQUEST_FAILED);
     assert_eq!(
         failure.message,
         format!(
-            "finish replacing rule 42 ('{OLD}') with the rule named '{NEW}': done: nothing; not \
-             done: add '{NEW}' to policy 'policy 7' (7), remove '{OLD}' from the policies that \
-             hold it, delete rule 42; the next deploy finishes the replacement: \
-             sysdig_request_failed: update policy 'policy 7': HTTP 500: boom"
+            "update policy 'policy 7': HTTP 500: boom; the replacement still has to add '{NEW}' \
+             to policy 'policy 7' (7), then remove '{OLD}' from the policies that hold it, then \
+             delete rule 42"
         )
     );
     assert_eq!(stand.names(7), json!([OLD]));
@@ -745,14 +772,15 @@ fn sysdig_a_pending_replacement_retires_nothing_until_its_join_lands() {
     stand.hold(42, OLD, false).hold(43, NEW, false);
     let (outcome, _) = deploy(&stand, &replacing(update("43", NEW, &["8"]), &[]));
     assert_eq!(outcome.replaces, Some(old()));
-    let message = outcome.failure.unwrap().message;
+    let failure = outcome.failure.unwrap();
+    assert_eq!(failure.code, sysdig::POLICY_MISSING);
     assert!(
-        message.starts_with(&format!(
-            "finish replacing rule 42 ('{OLD}') with the rule named '{NEW}': done: nothing; not \
-             done: remove '{OLD}' from the policies that hold it, delete rule 42; the next deploy \
-             finishes the replacement: sysdig_request_failed: sysdig_policy_missing"
+        failure.message.ends_with(&format!(
+            "; the replacement still has to remove '{OLD}' from the policies that hold it, then \
+             delete rule 42"
         )),
-        "{message}"
+        "{}",
+        failure.message
     );
     assert_eq!(stand.rules(), [42, 43]);
     // Nothing changed: the binding is left as it was.
@@ -791,9 +819,15 @@ fn sysdig_a_policy_deleted_meanwhile_counts_as_left() {
     stand.hold(42, OLD, false);
     stand.vanish(7, 1);
     let (outcome, _) = deploy(&stand, &update("42", NEW, &["7"]));
-    assert!(outcome.failure.unwrap().message.contains(
-        "sysdig_request_failed: sysdig_policy_missing: no runtime policy named 'policy 7'"
-    ),);
+    let failure = outcome.failure.unwrap();
+    assert_eq!(failure.code, sysdig::POLICY_MISSING);
+    assert!(
+        failure
+            .message
+            .starts_with("no runtime policy named 'policy 7' on tenant staging"),
+        "{}",
+        failure.message
+    );
 }
 
 #[test]
@@ -951,7 +985,60 @@ fn sysdig_the_generic_deployer_replaces_a_renamed_rule_and_finishes_a_pending_on
     });
     let error = error.unwrap_err();
     assert_eq!(error.failure.code, sysdig::DEPLOY_PARTIAL);
-    assert_eq!(error.partial.unwrap().remote_id.as_deref(), Some("43"));
+    assert_eq!(error.failure.field("cause"), Some("sysdig_request_failed"));
+    assert!(
+        error.failure.message.starts_with(
+            "applied: rule 43 created, joined policy 7 ('policy 7'), left policy 7 ('policy 7'); \
+             not applied (sysdig_request_failed): delete rule 42: HTTP 500: boom; the \
+             replacement still has to delete rule 42"
+        ),
+        "{}",
+        error.failure.message
+    );
+    let partial = error.partial.unwrap();
+    assert_eq!(partial.remote_id.as_deref(), Some("43"));
+    let binding = partial.sysdig().unwrap();
+    assert_eq!(binding.id, "43");
+    assert_eq!(binding.recorded.replaces, Some(old()));
+}
+
+/// A tenant that fails after the replacement's create (its token refused on
+/// a policy write) keeps the new rule's id and the pending old one: the
+/// rule's failure is a partial deploy, and the next deploy finishes it.
+#[test]
+fn sysdig_a_tenant_failure_after_the_create_keeps_the_replacement() {
+    let platform = sysdig::Sysdig::default();
+    let deployer = platform.deployer().unwrap();
+    let stand = Stand::new(&[OLD], &[]);
+    stand.hold(42, OLD, false);
+    stand.fail(
+        "PUT",
+        "/api/v2/policies/7",
+        403,
+        r#"{"message":"Forbidden"}"#,
+        1,
+    );
+    let request = DeployRequest::new(
+        "42",
+        Operation::Update,
+        serde_json::to_vec(&body(NEW, false)).unwrap(),
+    )
+    .with_policies(Some(vec!["7".to_owned()]));
+    let (error, _) = deploy_with(&stand, |cx| {
+        block_on(deployer.deploy(cx, &request)).unwrap()
+    });
+    let error = error.unwrap_err();
+    assert_eq!(error.failure.code, sysdig::DEPLOY_PARTIAL);
+    assert_eq!(
+        error.failure.field("cause"),
+        Some(sysdig::TENANT_UNAUTHORIZED)
+    );
+    let partial = error.partial.unwrap();
+    assert_eq!(partial.remote_id.as_deref(), Some("43"));
+    assert_eq!(partial.sysdig().unwrap().recorded.replaces, Some(old()));
+    // The old rule still runs where it was.
+    assert_eq!(stand.names(7), json!([OLD]));
+    assert_eq!(stand.rules(), [42, 43]);
 }
 
 #[test]
