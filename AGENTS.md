@@ -153,8 +153,8 @@ uv sync --group dev                             # this worktree's .venv; _native
 
 CI (`ci.yml`, [`.github/AGENTS.md`](.github/AGENTS.md)) runs, on a pull request, only what the
 change affects, on Linux: the changed crates and their reverse dependencies built **once** (a
-nextest archive and the `_native` extension) and tested from that build, the Python suite and E2E
-when the command line or Python changed, each specialised job (Node, WASI, GitLab CI
+nextest archive and the `_native` extension) and tested from that build (the Rust tests in four
+slices), the Python suite and E2E when the command line or Python changed, each specialised job (Node, WASI, GitLab CI
 lint, the facade's semver checks, cargo deny, docs) when its paths changed; one required check,
 `PR gate`. A push to a base branch runs every job on Linux. One workflow per cadence: a release
 pull request also runs `release-check.yml`, every package and its install on each OS, and Python

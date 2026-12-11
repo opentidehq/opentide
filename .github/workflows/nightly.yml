@@ -198,16 +198,16 @@ jobs:
           if-no-files-found: ignore
 
       # The full set's Linux compiler cache, which the other full-set jobs
-      # restore: saved by the nightly and pushes to development (the default
-      # branch, whose caches every branch reads). Once a week. Not on a release
-      # train: a copy per base branch did not fit beside the core families
-      # in the 10 GB GitHub keeps.
+      # restore: saved by the nightly on development (the default branch, whose
+      # caches every branch reads), once a week or when it went stale
+      # (sccache-save). Not on a release train: a copy per base branch did not
+      # fit beside the core families in the 10 GB GitHub keeps.
       - name: Save the compiler cache
         if: ${{ !cancelled() }}
         uses: ./.github/actions/sccache-save
         with:
           key: ${{ steps.sccache.outputs.key }}
-          save: ${{ job.status == 'success' && ((github.event_name == 'schedule' || github.ref == 'refs/heads/development') && steps.sccache.outputs.cache-hit != 'true' && runner.os == 'Linux') }}
+          save: ${{ job.status == 'success' && runner.os == 'Linux' && (github.event_name == 'schedule' || github.ref == 'refs/heads/development') && steps.sccache.outputs.save == 'true' }}
 
   # Every public Elastic rule passes Elasticsearch's parser, so any engine
   # error on them is an engine bug (language-server#82). The rules are ELv2:

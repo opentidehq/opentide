@@ -78,8 +78,9 @@ jobs:
       - uses: taiki-e/install-action@ba5e746c23a7afe3397118297613968c6e2d46e6 # v2.90.16
         with:
           tool: sccache@0.19.0
-      # The compiler cache's week: its key is the toolchain and the ISO week,
-      # so a family is saved once a week (tests/test_ci/test_workflows.py).
+      # The compiler cache's week: a family's copies are keyed on the toolchain,
+      # the ISO week and the run that saved them (.github/actions/rust-setup):
+      # the newest of this week, else the newest.
       - name: Compiler cache week
         id: week
         shell: bash
@@ -88,8 +89,10 @@ jobs:
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ${{ env.SCCACHE_DIR }}
-          key: sccache-full-set-${{ runner.os }}-${{ hashFiles('rust-toolchain.toml') }}-${{ steps.week.outputs.week }}
-          restore-keys: sccache-full-set-${{ runner.os }}-${{ hashFiles('rust-toolchain.toml') }}-
+          key: sccache-full-set-${{ runner.os }}-${{ hashFiles('rust-toolchain.toml') }}-${{ steps.week.outputs.week }}-${{ github.run_id }}
+          restore-keys: |
+            sccache-full-set-${{ runner.os }}-${{ hashFiles('rust-toolchain.toml') }}-${{ steps.week.outputs.week }}-
+            sccache-full-set-${{ runner.os }}-${{ hashFiles('rust-toolchain.toml') }}-
 
       # One uv release: the oracle's Python (ORACLE_PYTHON in xtask/src/bench/oracle.rs) is
       # a uv-managed download this release knows.

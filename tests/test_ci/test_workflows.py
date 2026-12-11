@@ -222,8 +222,8 @@ PINNED_RUNNERS = {"throughput": "ubuntu-24.04"}
 
 
 def test_the_gates_jobs_run_on_linux_and_only_the_build_compiles() -> None:
-    """A pull request's jobs run on Linux; `build` builds and runs the Rust tests and
-    `native` builds the wheel the Python jobs install: no other job compiles again."""
+    """A pull request's jobs run on Linux; `build` builds the Rust tests (`rust-tests` runs
+    them) and `native` builds the wheel the Python jobs install: no other job compiles again."""
     for job_id, job in ci_jobs().items():
         if "runs-on" in job:
             assert job["runs-on"] == PINNED_RUNNERS.get(job_id, "ubuntu-latest"), job_id
@@ -1087,3 +1087,74 @@ def test_the_cross_check_uses_the_features_the_tests_build_with() -> None:
     changes = (ROOT / "scripts" / "ci" / "changes.py").read_text(encoding="utf-8")
     declared = "".join(re.findall(r'"(opentide/[a-z,/]*)"', changes.split("FEATURES:", 1)[1][:200]))
     assert declared == FACADE_FEATURES
+
+
+# --- The Rust tests, built once and run in slices ----------------------------------------
+
+
+def test_the_rust_tests_run_the_builds_archive_in_slices_and_compile_nothing() -> None:
+    """`build` packs the tests it built; `rust-tests` runs them in slices, each extracting
+    the archive where `build` built it (the compiled-in CARGO_BIN_EXE_* paths), so no
+    slice compiles and every slice of the partition runs."""
+    jobs = ci_jobs()
+    build, tests = jobs["build"], jobs["rust-tests"]
+    build_runs = "\n".join(str(step.get("run", "")) for step in build["steps"])
+    assert "cargo nextest archive --locked" in build_runs
+    assert '--archive-file "${RUNNER_TEMP}/rust-tests/tests.tar.zst"' in build_runs
+    # The tests are the slices', never the build's again.
+    assert "nextest run" not in build_runs
+    upload = next(s for s in build["steps"] if s.get("name") == "Upload the archive")
+    assert upload["with"]["name"] == "rust-tests"
+    assert upload["with"]["path"] == "${{ runner.temp }}/rust-tests"
+
+    assert tests["needs"] == ["changes", "build"]
+    slices = tests["strategy"]["matrix"]["slice"]
+    assert slices == list(range(1, len(slices) + 1))
+    assert tests["strategy"]["fail-fast"] is False
+    download = next(s for s in tests["steps"] if "download-artifact" in str(s.get("uses", "")))
+    assert download["with"] == {"name": "rust-tests", "path": "${{ runner.temp }}/rust-tests"}
+    setup = next(s for s in tests["steps"] if "rust-setup" in str(s.get("uses", "")))
+    assert "cache" not in setup["with"]
+    runs = "\n".join(str(step.get("run", "")) for step in tests["steps"])
+    assert not re.search(r"\bcargo (?:build|test|nextest archive)\b", runs)
+    assert '--archive-file "${RUNNER_TEMP}/rust-tests/tests.tar.zst"' in runs
+    assert "--workspace-remap . --extract-to . --extract-overwrite" in runs
+    assert f'--partition "slice:${{SLICE}}/{len(slices)}"' in runs
+    assert tests["env"]["SLICE"] == "${{ matrix.slice }}"
+    assert '--profile ci --no-tests=pass -E "${FILTER}"' in runs
+    assert tests["env"]["FILTER"] == "${{ needs.changes.outputs.filter }}"
+    # Each slice holds the checkout to the rule the build's tests did (#931).
+    assert "tree-before" in runs and "tree-after" in runs
+
+
+# --- Compiler caches -------------------------------------------------------------------
+
+
+def test_compiler_caches_are_saved_per_run_and_restored_newest_first() -> None:
+    """A save's key ends in the run, so the restore never matches exactly and takes this
+    week's newest copy, else the family's: a copy a push saved mid-week, when the week's
+    first had gone stale, is the one the next run restores."""
+    setup = load(ROOT / ".github" / "actions" / "rust-setup" / "action.yml")
+    steps = {step.get("id"): step for step in setup["runs"]["steps"]}
+    key = steps["key"]["run"]
+    assert 'week="${PREFIX}$(date -u +%G-W%V)-"' in key
+    assert 'echo "key=${week}${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"' in key
+    restore = steps["restore"]["with"]
+    assert restore["restore-keys"].splitlines() == [
+        "${{ steps.key.outputs.week }}",
+        "${{ steps.key.outputs.prefix }}",
+    ]
+    # A pull request saves only when it found no copy of the family at all.
+    assert "steps.restore.outputs.cache-matched-key == ''" in setup["outputs"]["save"]["value"]
+
+    save = load(ROOT / ".github" / "actions" / "sccache-save" / "action.yml")
+    stats, store = save["runs"]["steps"]
+    assert stats["id"] == "stats"
+    assert store["if"] == "steps.stats.outputs.save == 'true'"
+    assert store["with"]["key"] == "${{ inputs.key }}"
+    script = stats["run"]
+    # No copy, a copy of an earlier week, or a stale one: the three reasons to save.
+    assert '-z "${SCCACHE_MATCHED_KEY:-}"' in script
+    assert '"${SCCACHE_MATCHED_KEY}" != "${SCCACHE_WEEK_PREFIX:-}"*' in script
+    assert "hits * 100 < STALE_PERCENT * (hits + misses)" in script
+    assert stats["env"]["SAVE"] == "${{ inputs.save }}"
