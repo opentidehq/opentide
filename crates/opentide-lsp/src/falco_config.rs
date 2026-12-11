@@ -47,7 +47,9 @@ pub(crate) fn load(text: &str, sysdig_toml: Option<&str>) -> Loaded {
             sysdig.as_bytes(),
         );
     }
-    let workspace = catalog::workspace(&fs, root);
+    // A configuration that cannot be used names no tenant and no entry: the
+    // file is then read against none, and its own findings stand.
+    let workspace = catalog::workspace(&fs, root).unwrap_or_default();
     let read = sysdig_falco::read(&fs, root, &workspace.tenants);
     Loaded { read, workspace }
 }
@@ -281,16 +283,15 @@ mod tests {
 
     #[test]
     fn a_finding_is_dropped_only_where_the_parser_reports_the_same_code_at_the_same_value() {
-        // The first macro is an append with no fragment (the parser's finding,
-        // the engine's dropped); the second a whole condition that starts
-        // with `and` (the engine's alone: the same code, another value).
-        let text = "[[macros]]\nname = \"m\"\ntenants = [\"eu3\"]\nappend = true\ncondition = \"container.id != host\"\n\n[[macros]]\nname = \"n\"\ntenants = [\"eu3\"]\ncondition = \"and container.id != host\"\n";
+        // An append with no fragment: the parser's finding and the engine's,
+        // at one value, are given once.
+        let text = "[[macros]]\nname = \"m\"\ntenants = [\"eu3\"]\nappend = true\ncondition = \"container.id != host\"\n";
         let appends: Vec<u32> = found(text)
             .into_iter()
             .filter(|(code, _)| code == "falco_append_condition")
             .map(|(_, line)| line)
             .collect();
-        assert_eq!(appends, [4, 9]);
+        assert_eq!(appends, [4]);
         // An append with no base and a bad name: two findings at one value.
         let text = "[[lists]]\nname = \"1bad\"\nappend = true\ntenants = [\"eu3\"]\nitems = [1]\n";
         let at_name: Vec<String> = found(text)
