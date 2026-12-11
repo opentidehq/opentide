@@ -24,7 +24,7 @@ use opentide_workspace::{FileSystem, MemoryFs, Options, RootOptions};
 
 use super::config::{self, Config};
 use super::objects::{self, ObjectKind};
-use super::{Draw, pools, render};
+use super::{Draw, pools, render, sysdig};
 use crate::choose;
 
 /// The workspace's root in the filesystem.
@@ -354,6 +354,9 @@ pub struct Workspace {
     pub lint: Option<String>,
     /// The text of `paths.toml`, when the workspace has one.
     pub paths: Option<String>,
+    /// The Sysdig tenants' snapshots (`generate::sysdig`): each file's path
+    /// from the root, and its text.
+    pub sysdig: Vec<(String, String)>,
 }
 
 fn stem(draw: &mut Draw<'_, '_>, value: &Json) -> String {
@@ -582,6 +585,29 @@ fn collision_stem(draw: &mut Draw<'_, '_>, value: &Json) -> String {
     )
 }
 
+/// One workspace in four holds Sysdig tenants' snapshots, and up to two
+/// Sysdig rules that name what they hold (pushed to `entries`).
+fn sysdig_snapshots(draw: &mut Draw<'_, '_>, entries: &mut Vec<Entry>) -> Vec<(String, String)> {
+    if !draw.chance(1, 4) {
+        return Vec::new();
+    }
+    let (files, names) = sysdig::snapshot(draw);
+    for _ in 0..draw.below(3) {
+        let uuid = draw.uuid();
+        let text = sysdig::rule(draw, &names, &uuid);
+        let stem = draw.slug();
+        let path = place(draw, "rule", &stem, entries);
+        entries.push(Entry {
+            path,
+            kind: Some(ObjectKind::RuleV1_0),
+            uuid: Some(uuid),
+            bytes: text.into_bytes(),
+            fault: false,
+        });
+    }
+    files
+}
+
 /// A workspace: up to four rules, three threats and three objectives with
 /// their references drawn over each other, the files that are not objects,
 /// a configuration folder, a `lint.toml` and a `paths.toml`.
@@ -679,11 +705,13 @@ pub fn workspace(draw: &mut Draw<'_, '_>) -> Workspace {
             else 1 => "[paths.objects]\nrule = \"objects/rules/team/\"\n".to_owned(),
         )
     });
+    let sysdig = sysdig_snapshots(draw, &mut entries);
     Workspace {
         entries,
         config,
         lint,
         paths,
+        sysdig,
     }
 }
 
@@ -718,6 +746,9 @@ impl Workspace {
         for entry in &self.entries {
             put(&entry.path, &entry.bytes);
         }
+        for (path, text) in &self.sysdig {
+            put(path, text.as_bytes());
+        }
     }
 
     /// The workspace written into a fresh [`MemoryFs`], under [`ROOT`].
@@ -749,6 +780,9 @@ impl Workspace {
         }
         for entry in &self.entries {
             fs.write(Path::new(ROOT).join(&entry.path), entry.bytes.clone());
+        }
+        for (path, text) in &self.sysdig {
+            fs.write(Path::new(ROOT).join(path), text.as_str());
         }
         fs
     }
@@ -803,7 +837,7 @@ mod tests {
         crate::generate::choose::census::assert_every_alternative(
             file!(),
             include_str!("workspace.rs"),
-            0x8af4_1950_5c2c_8fe4,
+            0x5c96_2b46_7020_0889,
             |written| {
                 for seed in 0..300 {
                     written.add(&drawn(&spread(seed)));
@@ -1075,7 +1109,7 @@ mod tests {
     /// of the spread. A change to what the generators draw moves these numbers.
     #[test]
     fn a_single_object_draws_no_choice_of_a_second_to_share_its_uuid() {
-        for (seed, consumed) in [(52, 362), (65, 243)] {
+        for (seed, consumed) in [(52, 363), (65, 244)] {
             let bytes = spread(seed);
             let mut u = Unstructured::new(&bytes);
             let workspace = workspace(&mut Draw::new(&mut u));
