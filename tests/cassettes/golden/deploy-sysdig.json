@@ -6,43 +6,8 @@
     "-c",
     "cp -R tests/golden/fixtures/deploy-tenants \"$HOME/ws\" && exec opentide --repo \"$HOME/ws\" --json deploy --platform sysdig --strategy PREVIEW --strategy RELEASE --all --keep-deprecated"
   ],
-  "digest": "sha256:f44454de9359456cfac5dd152e82d124507c8a5520759e46efb1a06404bf1610",
+  "digest": "sha256:57092a9395f485c05ea473db4cf6073a9b5483b3b268dfe78c9dff88a29c4844",
   "interactions": [
-    {
-      "request": {
-        "method": "POST",
-        "url": "https://sysdig-tenant.invalid/api/secure/rules",
-        "headers": [
-          [
-            "accept",
-            "application/json"
-          ],
-          [
-            "authorization",
-            "Bearer REDACTED"
-          ],
-          [
-            "content-type",
-            "application/json"
-          ]
-        ],
-        "body": "{\"name\":\"Sysdig create rule\",\"description\":\"A rule the sysdig stand-in tenant receives in a deploy that sends.\",\"tags\":[\"container\",\"shell\",\"maturity_incubating\"],\"details\":{\"ruleType\":\"FALCO\",\"append\":false,\"source\":\"syscall\",\"condition\":{\"condition\":\"spawned_process and container and proc.name in ( bash, sh, zsh )\",\"components\":[]},\"output\":\"Sysdig create rule | evt_type=%evt.type user=%user.name user_uid=%user.uid process=%proc.name proc_exepath=%proc.exepath parent=%proc.pname command=%proc.cmdline terminal=%proc.tty container_id=%container.id container_name=%container.name image=%container.image.repository\",\"priority\":\"error\"}}"
-      },
-      "response": {
-        "status": 201,
-        "headers": [
-          [
-            "server",
-            "sysdig-stand-in"
-          ],
-          [
-            "content-type",
-            "application/json"
-          ]
-        ],
-        "body": "{\"name\": \"Sysdig create rule\", \"description\": \"A rule the sysdig stand-in tenant receives in a deploy that sends.\", \"tags\": [\"container\", \"shell\", \"maturity_incubating\"], \"details\": {\"ruleType\": \"FALCO\", \"append\": false, \"source\": \"syscall\", \"condition\": {\"condition\": \"spawned_process and container and proc.name in ( bash, sh, zsh )\", \"components\": []}, \"output\": \"Sysdig create rule | evt_type=%evt.type user=%user.name user_uid=%user.uid process=%proc.name proc_exepath=%proc.exepath parent=%proc.pname command=%proc.cmdline terminal=%proc.tty container_id=%container.id container_name=%container.name image=%container.image.repository\", \"priority\": \"error\"}, \"id\": 42, \"version\": 1}"
-      }
-    },
     {
       "request": {
         "method": "GET",
@@ -76,6 +41,76 @@
           ]
         ],
         "body": "[{\"id\": 7, \"name\": \"opentide managed detections\", \"ruleNames\": [\"Other rule\"], \"type\": \"falco\", \"version\": 2}, {\"id\": 8, \"name\": \"\\u00dcn\\u00efcode policy\", \"ruleNames\": [], \"type\": \"falco\", \"version\": 1}]"
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "url": "https://sysdig-tenant.invalid/api/secure/rules/groups?name=Sysdig+create+rule",
+        "headers": [
+          [
+            "accept",
+            "application/json"
+          ],
+          [
+            "authorization",
+            "Bearer REDACTED"
+          ],
+          [
+            "content-type",
+            "application/json"
+          ]
+        ],
+        "body": ""
+      },
+      "response": {
+        "status": 200,
+        "headers": [
+          [
+            "server",
+            "sysdig-stand-in"
+          ],
+          [
+            "content-type",
+            "application/json"
+          ]
+        ],
+        "body": "[]"
+      }
+    },
+    {
+      "request": {
+        "method": "POST",
+        "url": "https://sysdig-tenant.invalid/api/secure/rules",
+        "headers": [
+          [
+            "accept",
+            "application/json"
+          ],
+          [
+            "authorization",
+            "Bearer REDACTED"
+          ],
+          [
+            "content-type",
+            "application/json"
+          ]
+        ],
+        "body": "{\"name\":\"Sysdig create rule\",\"description\":\"A rule the sysdig stand-in tenant receives in a deploy that sends.\",\"tags\":[\"container\",\"shell\",\"maturity_incubating\"],\"details\":{\"ruleType\":\"FALCO\",\"append\":false,\"source\":\"syscall\",\"condition\":{\"condition\":\"spawned_process and container and proc.name in ( bash, sh, zsh )\",\"components\":[]},\"output\":\"Sysdig create rule | evt_type=%evt.type user=%user.name user_uid=%user.uid process=%proc.name proc_exepath=%proc.exepath parent=%proc.pname command=%proc.cmdline terminal=%proc.tty container_id=%container.id container_name=%container.name image=%container.image.repository\",\"priority\":\"error\"}}"
+      },
+      "response": {
+        "status": 201,
+        "headers": [
+          [
+            "server",
+            "sysdig-stand-in"
+          ],
+          [
+            "content-type",
+            "application/json"
+          ]
+        ],
+        "body": "{\"name\": \"Sysdig create rule\", \"description\": \"A rule the sysdig stand-in tenant receives in a deploy that sends.\", \"tags\": [\"container\", \"shell\", \"maturity_incubating\"], \"details\": {\"ruleType\": \"FALCO\", \"append\": false, \"source\": \"syscall\", \"condition\": {\"condition\": \"spawned_process and container and proc.name in ( bash, sh, zsh )\", \"components\": []}, \"output\": \"Sysdig create rule | evt_type=%evt.type user=%user.name user_uid=%user.uid process=%proc.name proc_exepath=%proc.exepath parent=%proc.pname command=%proc.cmdline terminal=%proc.tty container_id=%container.id container_name=%container.name image=%container.image.repository\", \"priority\": \"error\"}, \"id\": 42, \"version\": 1}"
       }
     },
     {
@@ -216,6 +251,41 @@
           ]
         ],
         "body": "{\"message\": \"not found\"}"
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "url": "https://sysdig-tenant.invalid/api/secure/rules/groups?name=Sysdig+rule+the+tenant+lost",
+        "headers": [
+          [
+            "accept",
+            "application/json"
+          ],
+          [
+            "authorization",
+            "Bearer REDACTED"
+          ],
+          [
+            "content-type",
+            "application/json"
+          ]
+        ],
+        "body": ""
+      },
+      "response": {
+        "status": 200,
+        "headers": [
+          [
+            "server",
+            "sysdig-stand-in"
+          ],
+          [
+            "content-type",
+            "application/json"
+          ]
+        ],
+        "body": "[]"
       }
     },
     {

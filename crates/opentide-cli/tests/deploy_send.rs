@@ -1462,7 +1462,7 @@ fn sysdig_forgets_a_rule_to_disable_the_tenant_lost_and_stops_on_a_refused_read(
     );
     // Rule 42 is gone (404); the token may not read rule 401 (403), which
     // stops the tenant: rule 402 is never sent.
-    let (proxy, env, _ca) = replay("sysdig/deploy", &[18, 28], "SYSDIG_SECURE_API_TOKEN");
+    let (proxy, env, _ca) = replay("sysdig/deploy", &[19, 33], "SYSDIG_SECURE_API_TOKEN");
     let (sent, _) = deploy(
         ws.path(),
         "sysdig",
@@ -1493,15 +1493,29 @@ fn sysdig_forgets_a_rule_to_disable_the_tenant_lost_and_stops_on_a_refused_read(
     );
 }
 
-/// A Sysdig rule created, then refused its runtime policies (the listing
-/// fails): its new id is still recorded, and the rule fails with Sysdig's
-/// answer.
+/// A Sysdig rule created, then refused its runtime policy (the policy's
+/// read fails): its new id is still recorded, and the rule fails as a partial
+/// deploy (B16, #3451) with Sysdig's answer.
 #[test]
 fn sysdig_records_a_rule_created_before_its_policies_failed() {
     use wiremock::matchers::{method, path};
     let rt = tokio::runtime::Runtime::new().unwrap();
     let server = rt.block_on(wiremock::MockServer::start());
     rt.block_on(async {
+        wiremock::Mock::given(method("GET"))
+            .and(path("/api/v2/policies"))
+            .respond_with(
+                wiremock::ResponseTemplate::new(200)
+                    .set_body_string(r#"[{"id": 7, "name": "managed", "type": "falco"}]"#),
+            )
+            .mount(&server)
+            .await;
+        wiremock::Mock::given(method("GET"))
+            .and(path("/api/secure/rules/groups"))
+            .respond_with(wiremock::ResponseTemplate::new(200).set_body_string("[]"))
+            .expect(1)
+            .mount(&server)
+            .await;
         wiremock::Mock::given(method("POST"))
             .and(path("/api/secure/rules"))
             .respond_with(wiremock::ResponseTemplate::new(201).set_body_string(r#"{"id": 43}"#))
@@ -1509,7 +1523,7 @@ fn sysdig_records_a_rule_created_before_its_policies_failed() {
             .mount(&server)
             .await;
         wiremock::Mock::given(method("GET"))
-            .and(path("/api/v2/policies"))
+            .and(path("/api/v2/policies/7"))
             .respond_with(wiremock::ResponseTemplate::new(500).set_body_string("down"))
             .mount(&server)
             .await;
@@ -1548,11 +1562,10 @@ fn sysdig_records_a_rule_created_before_its_policies_failed() {
     // The code leads the row's error, as every other platform's does
     // (#1909).
     assert!(
-        rows[0]
-            .1
-            .as_deref()
-            .unwrap_or_default()
-            .starts_with("sysdig_request_failed: "),
+        rows[0].1.as_deref().unwrap_or_default().starts_with(
+            "sysdig_deploy_partial: applied: rule 43 created; not applied \
+                 (sysdig_request_failed): read policy 'managed': HTTP 500: down"
+        ),
         "{rows:?}"
     );
     let state = std::fs::read_to_string(
@@ -1564,6 +1577,102 @@ fn sysdig_records_a_rule_created_before_its_policies_failed() {
     assert!(
         state.contains("\"lab\": {\n        \"id\": \"43\",\n        \"name\": \"Created rule\",\n        \"policies\": []"),
         "{state}"
+    );
+}
+
+/// A Sysdig rule created, then its token refused on the policy join (found
+/// by the #3449 session): the created rule's id is still recorded, so the
+/// next deploy updates it rather than fail on its own name; the rule fails
+/// as a partial deploy, and the refused token stops the tenant at the next
+/// rule's first request.
+#[test]
+fn sysdig_records_a_rule_created_before_its_token_was_refused() {
+    use wiremock::matchers::{method, path};
+    let rt = tokio::runtime::Runtime::new().unwrap();
+    let server = rt.block_on(wiremock::MockServer::start());
+    rt.block_on(async {
+        wiremock::Mock::given(method("GET"))
+            .and(path("/api/v2/policies"))
+            .respond_with(
+                wiremock::ResponseTemplate::new(200)
+                    .set_body_string(r#"[{"id": 7, "name": "managed", "type": "falco"}]"#),
+            )
+            .mount(&server)
+            .await;
+        wiremock::Mock::given(method("GET"))
+            .and(path("/api/secure/rules/groups"))
+            .respond_with(wiremock::ResponseTemplate::new(200).set_body_string("[]"))
+            .expect(1)
+            .mount(&server)
+            .await;
+        wiremock::Mock::given(method("POST"))
+            .and(path("/api/secure/rules"))
+            .respond_with(wiremock::ResponseTemplate::new(201).set_body_string(r#"{"id": 43}"#))
+            .expect(1)
+            .mount(&server)
+            .await;
+        // From the policy read on, the token is refused.
+        wiremock::Mock::given(method("GET"))
+            .and(path("/api/v2/policies/7"))
+            .respond_with(wiremock::ResponseTemplate::new(401).set_body_string("expired"))
+            .mount(&server)
+            .await;
+        wiremock::Mock::given(method("GET"))
+            .and(path("/api/secure/rules/42"))
+            .respond_with(wiremock::ResponseTemplate::new(401).set_body_string("expired"))
+            .mount(&server)
+            .await;
+    });
+    let created = "00000000-0000-4000-8099-00000000008b";
+    let next = "00000000-0000-4000-8099-00000000008c";
+    let block = "  sysdig:\n    schema: platform::sysdig::1.0\n    status: STAGING\n    condition: \
+                 spawned_process and container\n    tags: [container]\n";
+    let ws = workspace(
+        "sysdig",
+        "lab",
+        &format!(
+            "url = \"{}\"\napi_token = \"$SYSDIG_SECURE_API_TOKEN\"\npolicies = [\"managed\"]\n",
+            server.uri()
+        ),
+        &[
+            ("a.yaml", rule("Created rule", created, "Created.", block)),
+            ("b.yaml", rule("Next rule", next, "Next.", block)),
+        ],
+    );
+    let states = ws.path().join(".opentide/states/deployment");
+    std::fs::create_dir_all(&states).unwrap();
+    std::fs::write(
+        states.join(format!("{next}.json")),
+        format!(
+            "{{\"object_uuid\": \"{next}\", \"platforms\": {{\"sysdig\": {{\"lab\": \
+             {{\"id\": \"42\", \"name\": \"Next rule\", \"policies\": [7]}}}}}}, \"schema\": \
+             \"deployment.state::1.0\"}}\n"
+        ),
+    )
+    .unwrap();
+    let env = Env::from_pairs([("SYSDIG_SECURE_API_TOKEN".to_owned(), "token".to_owned())]);
+    let (sent, _) = deploy(
+        ws.path(),
+        "sysdig",
+        &env,
+        &opentide_connectors::builtin(),
+        0,
+    );
+    rt.block_on(server.verify());
+    let rows = rows(&sent);
+    assert_eq!(rows[0].0, "failed", "{rows:?}");
+    assert!(
+        rows[0].1.as_deref().unwrap_or_default().starts_with(
+            "sysdig_deploy_partial: applied: rule 43 created; not applied \
+                 (sysdig_tenant_unauthorized): "
+        ),
+        "{rows:?}"
+    );
+    assert_eq!(rows[1].0, "failed", "{rows:?}");
+    assert!(
+        shard_of(ws.path(), created).contains("\"lab\": {\n        \"id\": \"43\","),
+        "{}",
+        shard_of(ws.path(), created)
     );
 }
 
@@ -1626,6 +1735,13 @@ fn sysdig_reports_a_lost_rule_created_again_as_a_create_with_its_reason_and_id()
         wiremock::Mock::given(method("GET"))
             .and(path("/api/secure/rules/42"))
             .respond_with(wiremock::ResponseTemplate::new(404))
+            .expect(2)
+            .mount(&server)
+            .await;
+        // The preflight's name check: no rule holds the name.
+        wiremock::Mock::given(method("GET"))
+            .and(path("/api/secure/rules/groups"))
+            .respond_with(wiremock::ResponseTemplate::new(200).set_body_string("[]"))
             .expect(2)
             .mount(&server)
             .await;
@@ -1713,6 +1829,7 @@ fn two_sysdig_creates(argv: &[&str], progress: bool) -> (String, String, String)
     let stderr = Buffer::default();
     let seen: Arc<Mutex<Option<String>>> = Arc::default();
     let calls = Arc::new(AtomicUsize::new(0));
+    rt.block_on(mount_name_free(&server));
     {
         let (stderr, seen, calls) = (stderr.clone(), Arc::clone(&seen), Arc::clone(&calls));
         rt.block_on(
@@ -1829,7 +1946,7 @@ fn each_rule_and_its_recorded_id_reach_stderr_before_the_next_rule_is_sent() {
     assert!(!err.contains("\"event\":\"rule\""), "{err}");
 }
 
-/// A Sysdig rule created, then refused its runtime policies, keeps its
+/// A Sysdig rule created, then refused its runtime policy, keeps its
 /// recorded id, and its failed row in the plain log says it: the id is in
 /// no warning any more (#3455, the review of #3463).
 #[test]
@@ -1838,6 +1955,15 @@ fn a_failed_rule_whose_id_was_recorded_names_it_on_its_row() {
     let rt = tokio::runtime::Runtime::new().unwrap();
     let server = rt.block_on(wiremock::MockServer::start());
     rt.block_on(async {
+        wiremock::Mock::given(method("GET"))
+            .and(path("/api/v2/policies"))
+            .respond_with(
+                wiremock::ResponseTemplate::new(200)
+                    .set_body_string(r#"[{"id": 8, "name": "managed", "type": "falco"}]"#),
+            )
+            .mount(&server)
+            .await;
+        mount_name_free(&server).await;
         wiremock::Mock::given(method("POST"))
             .and(path("/api/secure/rules"))
             .respond_with(wiremock::ResponseTemplate::new(201).set_body_string(r#"{"id": 4343}"#))
@@ -1845,7 +1971,7 @@ fn a_failed_rule_whose_id_was_recorded_names_it_on_its_row() {
             .mount(&server)
             .await;
         wiremock::Mock::given(method("GET"))
-            .and(path("/api/v2/policies"))
+            .and(path("/api/v2/policies/8"))
             .respond_with(wiremock::ResponseTemplate::new(500).set_body_string("down"))
             .mount(&server)
             .await;
@@ -1883,7 +2009,7 @@ fn a_failed_rule_whose_id_was_recorded_names_it_on_its_row() {
         .lines()
         .find(|line| line.contains("✗ failed") && line.contains("Created rule"))
         .unwrap_or_else(|| panic!("no failed row in {err}"));
-    assert!(row.contains("id 4343 · sysdig_request_failed: "), "{row}");
+    assert!(row.contains("id 4343 · sysdig_deploy_partial: "), "{row}");
 }
 
 /// Under `OPENTIDE_PROGRESS=json` every row of `results` has its `rule`
@@ -1894,12 +2020,14 @@ fn every_row_of_the_results_has_its_rule_event() {
     use wiremock::matchers::{method, path};
     let rt = tokio::runtime::Runtime::new().unwrap();
     let server = rt.block_on(wiremock::MockServer::start());
+    rt.block_on(mount_name_free(&server));
     rt.block_on(
         wiremock::Mock::given(method("POST"))
             .and(path("/api/secure/rules"))
             .respond_with(wiremock::ResponseTemplate::new(401).set_body_string("no"))
             .mount(&server),
     );
+    sysdig_policy_holding(&rt, &server, &[]);
     let block = "  sysdig:\n    schema: platform::sysdig::1.0\n    status: STAGING\n    condition: \
                  spawned_process and container\n    tags: [container]\n";
     let ws = workspace(
@@ -4443,6 +4571,17 @@ fn assert_sysdig_modifiers_applied(body: &str) {
     }
 }
 
+/// The preflight's name check on a stand-in Sysdig tenant (#3451): no rule
+/// holds any name.
+async fn mount_name_free(server: &wiremock::MockServer) {
+    use wiremock::matchers::{method, path};
+    wiremock::Mock::given(method("GET"))
+        .and(path("/api/secure/rules/groups"))
+        .respond_with(wiremock::ResponseTemplate::new(200).set_body_string("[]"))
+        .mount(server)
+        .await;
+}
+
 /// Policy 7 of `a_sysdig_deploy_sends_the_body_its_dry_run_shows`, read by id
 /// before its one write and after (#3450): it holds what the write sent.
 async fn mount_policy_seven(server: &wiremock::MockServer) {
@@ -4493,10 +4632,11 @@ fn a_sysdig_deploy_sends_the_body_its_dry_run_shows() {
         wiremock::Mock::given(method("GET"))
             .and(path("/api/v2/policies"))
             .respond_with(wiremock::ResponseTemplate::new(200).set_body_string(
-                r#"[{"id": 7, "name": "Blöck 😀", "ruleNames": []}, {"id": 8, "name": "managed"}]"#,
+                r#"[{"id": 7, "name": "Blöck 😀", "type": "falco", "ruleNames": []}, {"id": 8, "name": "managed", "type": "falco"}]"#,
             ))
             .mount(&server)
             .await;
+        mount_name_free(&server).await;
         mount_policy_seven(&server).await;
     });
     let block = "  sysdig:\n    schema: platform::sysdig::1.0\n    status: STAGING\n    condition: \
@@ -9465,8 +9605,10 @@ fn tenants_deploying_at_once_report_and_record_in_the_plans_order() {
     assert_eq!(
         value(&sent, "error"),
         &Json::str(
-            "Deployment to sysdig failed on First: sysdig_request_failed: create rule: HTTP 500: {\"id\": 10} (and 3 \
-             more failures)"
+            "Deployment to sysdig failed on First: sysdig_create_unconfirmed: create rule: HTTP \
+             500: {\"id\": 10}; Sysdig may have created the rule, so it is not sent again. If it \
+             did, the next create of this name fails with sysdig_rule_name_taken: delete that \
+             rule in Sysdig, or record its id in deployment state (and 3 more failures)"
         )
     );
     for (uuid, name) in uuids.iter().zip(["First", "Second"]) {
@@ -9507,6 +9649,7 @@ fn sysdig_stands(
     let mut servers = Vec::new();
     for (index, (_, delay, status)) in stands.iter().enumerate() {
         let server = rt.block_on(wiremock::MockServer::start());
+        rt.block_on(mount_name_free(&server));
         rt.block_on(
             wiremock::Mock::given(method("POST"))
                 .and(path("/api/secure/rules"))
@@ -10304,7 +10447,7 @@ fn sysdig_policy_holding(
         .collect();
     let quoted: Vec<String> = names.iter().map(|name| format!("\"{name}\"")).collect();
     let policy = format!(
-        r#"{{"id": 7, "name": "p7", "type": "falco", "version": 1, "ruleNames": [{}], "rules": [{}]}}"#,
+        r#"{{"id": 7, "name": "p7", "type": "falco", "version": 1, "enabled": true, "isDefault": false, "templateId": 0, "ruleNames": [{}], "rules": [{}]}}"#,
         quoted.join(", "),
         rules.join(", ")
     );
@@ -10319,6 +10462,12 @@ fn sysdig_policy_holding(
         wiremock::Mock::given(method("GET"))
             .and(path("/api/v2/policies/7"))
             .respond_with(wiremock::ResponseTemplate::new(200).set_body_string(policy))
+            .mount(server)
+            .await;
+        // The preflight's name check (#3451): no rule holds the name.
+        wiremock::Mock::given(method("GET"))
+            .and(path("/api/secure/rules/groups"))
+            .respond_with(wiremock::ResponseTemplate::new(200).set_body_string("[]"))
             .mount(server)
             .await;
     });
