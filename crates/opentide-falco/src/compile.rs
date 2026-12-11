@@ -625,7 +625,7 @@ impl<'c> ClassScan<'c, '_, '_> {
                     if !scanf_int(num) {
                         return ClassParse::Throw(format!("{num} is not a valid number"));
                     }
-                } else if !scanf_int(num) && !(self.keyed_args && !num.trim().is_empty()) {
+                } else if !(scanf_int(num) || (self.keyed_args && !num.trim().is_empty())) {
                     return ClassParse::Throw(format!("{num} is not a valid number"));
                 }
                 ClassParse::Len((end + 1).min(full.len() + 1), field, None)
