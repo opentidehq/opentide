@@ -711,7 +711,6 @@ impl<'a> EventCodes<'a> {
         // catalog's own expansion, kept per thread.
         let shared = self.ctx.lists.is_empty()
             && self.ctx.list_order.is_empty()
-            && !self.ctx.snapshotted()
             && !self.ctx.macros.contains_key(name);
         if shared && let Some((key, _)) = Catalog::cached().macros.get_key_value(name) {
             let key = key.as_str();

@@ -400,7 +400,9 @@ pub fn check(exceptions: &[Exception], ctx: &Context) -> Vec<ExceptionFinding> {
                 // With a snapshot, a list name in parentheses some tenant
                 // lacks, as in the block's condition (sysdig-1.1 1.7).
                 let mut listed = Vec::new();
-                collect_listed_names(&ast, expanded.text(), &mut listed);
+                if ctx.snapshotted() {
+                    collect_listed_names(&ast, expanded.text(), &mut listed);
+                }
                 for (name, span) in listed {
                     if reported.contains(&span) || !ctx.unknown_listed(&name) {
                         continue;

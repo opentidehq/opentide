@@ -338,8 +338,11 @@ fn condition_diagnostics(text: &str, ctx: &Context, tree: &cst::Parsed) -> Vec<D
 
     // With a snapshot, a list name in parentheses some tenant lacks: the
     // compiler reports one on a typed field already.
+    // Without a snapshot a name in parentheses is a value: nothing to collect.
     let mut listed = Vec::new();
-    if let Ok(original) = &original {
+    if ctx.snapshotted()
+        && let Ok(original) = &original
+    {
         collect_listed_names(original, &full, &mut listed);
     }
     for (name, span) in listed {

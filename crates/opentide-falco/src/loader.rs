@@ -90,12 +90,13 @@ fn lists_in_order(ctx: &Context) -> std::sync::Arc<Lists> {
             DEFAULTS.get_or_init(|| std::sync::Arc::new(expand_lists_in_order(ctx))),
         );
     }
+    // The expansion reads the tenants' lists, not their names.
     let same_tenants = |tenants: &Tenants| {
         tenants.len() == ctx.tenants.len()
             && tenants
                 .iter()
                 .zip(&ctx.tenants)
-                .all(|((a, x), (b, y))| a == b && std::sync::Arc::ptr_eq(x, y))
+                .all(|((_, x), (_, y))| std::sync::Arc::ptr_eq(x, y))
     };
     if let Some(hit) = LAST.with(|last| {
         last.borrow()

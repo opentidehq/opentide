@@ -2448,3 +2448,86 @@ fn a_k8s_audit_list_operator_takes_a_list_in_parentheses_on_sysdig() {
         [codes::FALCO_UNKNOWN_LIST]
     );
 }
+
+/// The expansion kept for the last block is the tenants' lists' (#3493):
+/// another set of snapshots on the same thread expands its own.
+#[test]
+fn the_kept_expansion_follows_the_tenants_lists() {
+    let expand = |ctx: &Context| {
+        crate::loader::expand_lists("proc.name in (zz_mine)", ctx)
+            .text()
+            .to_owned()
+    };
+    let x = defining(&[], &[("zz_mine", &["a"])]);
+    let y = defining(&[], &[]);
+    let z = defining(&[], &[("zz_mine", &["b"])]);
+    let one = on_tenants(vec![("eu3", std::sync::Arc::clone(&x))]);
+    let two = on_tenants(vec![("eu3", std::sync::Arc::clone(&x)), ("us2", y)]);
+    let other = on_tenants(vec![("eu3", z)]);
+    assert_eq!(expand(&one), "proc.name in ( a )");
+    // One more tenant, lacking the list: not expanded.
+    assert_eq!(expand(&two), "proc.name in (zz_mine)");
+    assert_eq!(expand(&one), "proc.name in ( a )");
+    // As many tenants, other lists.
+    assert_eq!(expand(&other), "proc.name in ( b )");
+    // The block's lists with a snapshot: the block's and the tenants'.
+    let mut block = on_tenants(vec![("eu3", x)]);
+    block.lists.insert("zz_block".into(), vec!["c".into()]);
+    assert_eq!(
+        crate::loader::expand_lists("proc.name in (zz_mine, zz_block)", &block).text(),
+        "proc.name in ( a , c )"
+    );
+}
+
+/// A list name in parentheses is found under `and`, `or` and `not`, each
+/// reported once where the compiler reports one on a typed field already.
+#[test]
+fn every_list_name_in_parentheses_some_tenant_lacks_is_reported_once() {
+    let ctx = in_macro(vec![
+        ("eu3", defining(&[], &[("c2_servers", &["10.0.0.1"])])),
+        ("us2", defining(&[], &[])),
+    ]);
+    let text =
+        "not proc.name in (c2_servers) and (fd.sip in (c2_servers) or proc.pname in (c2_servers))";
+    let d = analyze_with(text, &ctx).diagnostics;
+    let found: Vec<u32> = d
+        .iter()
+        .filter(|d| d.code == codes::FALCO_UNKNOWN_LIST)
+        .map(|d| d.range.start.character)
+        .collect();
+    let mut want = Vec::new();
+    let mut from = 0;
+    while let Some(i) = text.get(from..).and_then(|rest| rest.find("c2_servers")) {
+        want.push(u32::try_from(from + i).unwrap_or_default());
+        from += i + 1;
+    }
+    assert_eq!(want.len(), 3);
+    let mut got = found;
+    got.sort_unstable();
+    assert_eq!(got, want, "{d:?}");
+}
+
+/// The kept expansion is the block's lists in its order: the same lists in
+/// another order are loaded as that order loads them.
+#[test]
+fn the_kept_expansion_follows_the_blocks_list_order() {
+    let block = |order: [&str; 2]| Context {
+        macro_condition: true,
+        lists: [
+            ("zz_a".to_owned(), vec!["x".to_owned(), "y".to_owned()]),
+            ("zz_b".to_owned(), vec!["zz_a".to_owned()]),
+        ]
+        .into_iter()
+        .collect(),
+        list_order: order.iter().map(|n| (*n).to_owned()).collect(),
+        ..Context::default()
+    };
+    let misplaced = |ctx: &Context| {
+        codes_of("proc.name = zz_b", ctx).contains(&codes::FALCO_MISPLACED_LIST.to_owned())
+    };
+    // `zz_a` loaded first: `zz_b` holds its two items, which a single
+    // value cannot hold.
+    assert!(misplaced(&block(["zz_a", "zz_b"])));
+    // Loaded after: `zz_b`'s one item is the name.
+    assert!(!misplaced(&block(["zz_b", "zz_a"])));
+}
