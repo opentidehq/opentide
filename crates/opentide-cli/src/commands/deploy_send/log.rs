@@ -43,7 +43,19 @@ pub(super) struct RuleResult {
     /// a lost rule's created again (#3455). On the row, so a CI log keeps it
     /// whatever happens to the job.
     pub(super) external_id: Option<String>,
+    /// What a `falco::1.0` definition's row adds (#3457): `macro` or `list`,
+    /// whether it appends, and the names a retirable base still has.
+    pub(super) definition: Option<Definition>,
     started: Instant,
+}
+
+/// The keys a definition's row carries beside a rule's (falco-1.0, "Plan,
+/// dry run, and `--json`").
+#[derive(Clone, Debug)]
+pub(super) struct Definition {
+    pub(super) kind: &'static str,
+    pub(super) append: bool,
+    pub(super) referrers: Option<Vec<String>>,
 }
 
 impl RuleResult {
@@ -62,6 +74,7 @@ impl RuleResult {
             retired: false,
             changed: Vec::new(),
             external_id: None,
+            definition: None,
             started: Instant::now(),
         }
     }
@@ -128,6 +141,17 @@ impl RuleResult {
         // Only a rule whose vendor id the deploy recorded says it (#3455).
         if let Some(id) = &self.external_id {
             members.push(("external_id", Json::str(id)));
+        }
+        // Only a definition says what it is (#3457).
+        if let Some(definition) = &self.definition {
+            members.push(("kind", Json::str(definition.kind)));
+            members.push(("append", Json::Bool(definition.append)));
+            if let Some(referrers) = &definition.referrers {
+                members.push((
+                    "referrers",
+                    Json::Array(referrers.iter().map(Json::str).collect()),
+                ));
+            }
         }
         Json::object(members)
     }

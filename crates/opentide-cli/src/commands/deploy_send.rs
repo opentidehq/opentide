@@ -21,6 +21,7 @@
 use std::path::{Path, PathBuf};
 use std::time::Instant;
 
+use super::deploy_definitions;
 use super::interrupt::watched;
 use indexmap::IndexMap;
 use opentide_compile::plan;
@@ -50,6 +51,7 @@ use opentide_schema::platforms::{PlatformId, PlatformKey};
 
 mod bitdefender;
 mod by_uuid;
+mod definitions;
 mod datadog;
 mod elastic;
 mod ending;
@@ -412,6 +414,51 @@ pub fn retire_definitions_refusal(
     }
 }
 
+/// The workspace's `falco::1.0` definitions this run deploys to Sysdig
+/// ([`deploy_definitions::plan`]), with the plan's warnings added to
+/// *plan_warnings*. `--uuid` and `--file` name rules: a run narrowed by them
+/// deploys no definition that they do not name.
+fn falco_definitions(
+    args: &Args,
+    workspace: &Workspace,
+    owned: &opentide_compile::Owned,
+    runs: &[StatusStrategy],
+    plan_warnings: &mut Vec<String>,
+) -> deploy_definitions::Run {
+    let rules: std::collections::HashSet<String> = workspace
+        .index()
+        .rules()
+        .map(|object| opentide_compile::rule::canonical_uuid(&object.uuid))
+        .collect();
+    let mut run = deploy_definitions::plan(&deploy_definitions::Search {
+        workspace,
+        owned,
+        runs,
+        wide: args.wide,
+        platform: args.platform.as_deref(),
+        retire: args.retire_definitions,
+        prune: args.prune,
+        orphans: args.all && args.uuids.is_empty() && args.files.is_empty(),
+        rules: &rules,
+    });
+    if !args.uuids.is_empty() || !args.files.is_empty() {
+        let uuids: Vec<String> = args
+            .uuids
+            .iter()
+            .map(|uuid| opentide_compile::rule::canonical_uuid(uuid))
+            .collect();
+        run.items.retain(|item| {
+            uuids.contains(&item.uuid)
+                || args
+                    .files
+                    .iter()
+                    .any(|file| !item.path.is_empty() && file.trim_start_matches("./") == item.path)
+        });
+    }
+    plan_warnings.extend(run.warnings.iter().cloned());
+    run
+}
+
 /// A run that would change more rules on a tenant than `max_changed_rules`
 /// allows stops before it sends anything (`deploy_bulk_refused`, exit 2),
 /// unless it is asked to go on: a migration, rename or reformat that touches
@@ -468,13 +515,16 @@ fn deploy(
         plan_skipped,
     )?;
     let found = retirements(args, cx, workspace, &owned, plan_warnings, retirable);
+    // The workspace's Falco definitions (#3457): a run with none plans and
+    // sends what it did before.
+    let definitions = falco_definitions(args, workspace, &owned, &runs, plan_warnings);
     let refused = !selection.refused.is_empty();
     let deployment = deployment(
         args,
         &reads,
         &selection,
         &runs,
-        !found.retirements.is_empty(),
+        !found.retirements.is_empty() || !definitions.is_empty(),
     )?;
     let plan_payload = plan_payload(&deployment);
     tenantless(args, &owned, &deployment, refused, &plan_payload)?;
@@ -486,20 +536,36 @@ fn deploy(
             .iter()
             .map(super::deploy_retire::Retirement::change),
     );
+    changes.extend(definitions.changes());
     // Each platform the run sends to: those it deploys, then those it only
     // retires on.
     let mut order: IndexMap<String, Vec<String>> = deployment.clone();
     for platform in found.platforms() {
         order.entry(platform).or_default();
     }
+    if !definitions.is_empty() {
+        order.entry(deploy_definitions::PLATFORM.to_owned()).or_default();
+    }
     bulk_guard(args, cx, &owned, &changes)?;
     // The Sysdig rules the run replaces, read before it sends anything and
     // writes the bindings (#3509).
-    let replacing = super::deploy_replace::sent_replacements(
+    let mut replacing = super::deploy_replace::sent_replacements(
         changes.iter().map(plan::Change::to_json).collect(),
         workspace,
         &owned.config,
     );
+    // A definition's change is its own row (falco-1.0, "Plan, dry run, and
+    // `--json`"): the plan's keys, and what it is.
+    if !definitions.is_empty() {
+        replacing.retain(|row| {
+            !(row.get("platform").and_then(Json::as_str) == Some(deploy_definitions::PLATFORM)
+                && definitions
+                    .items
+                    .iter()
+                    .any(|item| row.get("uuid").and_then(Json::as_str) == Some(item.uuid.as_str())))
+        });
+        replacing.extend(deploy_definitions::rows(&definitions, workspace));
+    }
     let tenant_count = tenant_count(&targets, &found);
     let started = Instant::now();
     header(cx, &runs, order.len(), tenant_count, &changes);
@@ -508,7 +574,15 @@ fn deploy(
     let mut log = DeployLog::new(&cx.lines, &log_plan);
     log_unrouted(workspace, &unrouted, &mut log);
     let sentinel_warned = std::sync::Mutex::new(std::collections::HashSet::new());
-    let mut sender = sender(args, cx, workspace, &compile_cx, &runs, &sentinel_warned);
+    let mut sender = sender(
+        args,
+        cx,
+        workspace,
+        &compile_cx,
+        &runs,
+        &sentinel_warned,
+        &definitions,
+    );
     let (deployed, failure) = send_all(cx, &mut sender, &order, &found, &mut log, promoted);
     let seconds = started.elapsed().as_secs_f64();
     let results = log.results.clone();
@@ -573,6 +647,9 @@ struct Sender<'s, 'c> {
     sentinel_warned: &'s std::sync::Mutex<std::collections::HashSet<String>>,
     environment: Environment,
     cancel: CancellationToken,
+    /// The workspace's `falco::1.0` definitions the run deploys (#3457),
+    /// shared by every tenant's sender.
+    definitions: &'s super::deploy_definitions::Run,
     /// The process's network runtime, or why it could not start: a run
     /// whose runtime does not start fails each tenant with that reason.
     runtime: Result<&'static tokio::runtime::Runtime, opentide_connectors::runtime::RuntimeError>,
@@ -645,6 +722,7 @@ impl Sender<'_, '_> {
             sentinel_warned: self.sentinel_warned,
             environment: self.environment.clone(),
             cancel: self.cancel.clone(),
+            definitions: self.definitions,
             runtime: self.runtime.clone(),
         }
     }

@@ -15,6 +15,7 @@ pub mod deploy_promote;
 pub(crate) mod deploy_read;
 pub(crate) mod deploy_replace;
 pub(crate) mod deploy_replay;
+pub mod deploy_definitions;
 pub mod deploy_retire;
 pub mod deploy_send;
 pub mod deploy_state;

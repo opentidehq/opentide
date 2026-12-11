@@ -68,27 +68,45 @@ impl DeployDefinition {
     }
 }
 
-/// Every definition of the workspace at *root*, in file-name order; *folder*
-/// is the configured folder of the family, else the default one.
-pub fn read(fs: &dyn FileSystem, root: &Path, folder: Option<&Path>) -> Vec<DeployDefinition> {
+/// What reading the family's folder found.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct Read {
+    /// Each file that reads and checks, in file-name order.
+    pub definitions: Vec<DeployDefinition>,
+    /// The object files that do not (workspace-relative): their UUIDs are
+    /// unknown, so a shard no definition holds may be theirs.
+    pub unread: Vec<String>,
+}
+
+/// Every definition of the workspace at *root*, and the files that are none;
+/// *folder* is the configured folder of the family, else the default one.
+pub fn read_all(fs: &dyn FileSystem, root: &Path, folder: Option<&Path>) -> Read {
     let folder: PathBuf = folder.map_or_else(|| root.join(DEFAULT_FOLDER), Path::to_path_buf);
     let Ok(mut entries) = fs.read_dir(&folder) else {
-        return Vec::new();
+        return Read::default();
     };
     entries.sort_by(|a, b| a.name.cmp(&b.name));
-    entries
-        .into_iter()
-        .filter(|entry| {
-            entry.kind == EntryKind::File && crate::discover::is_object_file_name(&entry.name)
-        })
-        .filter_map(|entry| {
-            let path = folder.join(&entry.file_name);
-            let shown = path
-                .strip_prefix(root)
-                .map_or_else(|_| path.to_string_lossy().into_owned(), crate::index::posix);
-            definition(fs, &path, shown)
-        })
-        .collect()
+    let mut found = Read::default();
+    for entry in entries.into_iter().filter(|entry| {
+        entry.kind == EntryKind::File && crate::discover::is_object_file_name(&entry.name)
+    }) {
+        let path = folder.join(&entry.file_name);
+        let shown = path
+            .strip_prefix(root)
+            .map_or_else(|_| path.to_string_lossy().into_owned(), crate::index::posix);
+        match definition(fs, &path, shown.clone()) {
+            Some(definition) => found.definitions.push(definition),
+            None => found.unread.push(shown),
+        }
+    }
+    found
+}
+
+/// Every definition of the workspace at *root*, in file-name order
+/// ([`read_all`] without the files that are none).
+pub fn read(fs: &dyn FileSystem, root: &Path, folder: Option<&Path>) -> Vec<DeployDefinition> {
+    read_all(fs, root, folder).definitions
 }
 
 fn definition(fs: &dyn FileSystem, path: &Path, shown: String) -> Option<DeployDefinition> {

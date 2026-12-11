@@ -251,6 +251,13 @@ pub fn object(binding: &DefinitionBinding) -> Value {
 }
 
 impl Shard {
+    /// Whether some tenant's binding is a definition's: the shard of a
+    /// `falco::1.0` object, never of a rule.
+    #[must_use]
+    pub fn is_definition_shard(&self) -> bool {
+        self.sysdig.values().any(is_definition)
+    }
+
     /// The tenant's definition binding: `None` without one, and for an object
     /// that is a rule's, or stale (its id is not the tenant's).
     #[must_use]

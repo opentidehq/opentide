@@ -19,35 +19,78 @@ impl Sender<'_, '_> {
         batches: &[Batch],
         log: &mut DeployLog<'_>,
     ) -> Result<(), Raised> {
-        self.tenants(TENANTS_AT_ONCE, batches, log, Self::sysdig_tenant)
+        self.tenants(TENANTS_AT_ONCE, batches, log, Self::sysdig_tenant)?;
+        // The tenants only definitions reach (falco-1.0, #3457).
+        let definitions_only = self.definition_only_batches(batches);
+        self.tenants(TENANTS_AT_ONCE, &definitions_only, log, Self::sysdig_tenant)
     }
 
-    /// One tenant's rules of [`sysdig`](Self::sysdig).
+    /// A batch with no rule for each tenant the workspace's definitions
+    /// reach and no rule of the run does.
+    fn definition_only_batches(&self, batches: &[Batch]) -> Vec<Batch> {
+        let tables = opentide_compile::plan::tenants(
+            self.compile.config,
+            &opentide_schema::platforms::PlatformKey::new(PlatformId::Sysdig.as_str()),
+        );
+        self.definitions
+            .tenants()
+            .into_iter()
+            .filter(|tenant| !batches.iter().any(|batch| batch.tenant.name == *tenant))
+            .filter_map(|tenant| {
+                let table = tables.iter().find(|table| table.name == tenant)?;
+                Some(Batch {
+                    tenant: super::super::query::Configured {
+                        name: tenant.to_owned(),
+                        setup: table.setup.as_object().cloned().unwrap_or_default(),
+                    },
+                    table: table.clone(),
+                    rules: Vec::new(),
+                })
+            })
+            .collect()
+    }
+
+    /// One tenant's definitions and rules of [`sysdig`](Self::sysdig): the
+    /// definitions that are created or updated, the rules, then what is
+    /// deleted (sysdig-1.1 1.13, "Lifecycle").
     fn sysdig_tenant(&mut self, batch: &Batch, log: &mut DeployLog<'_>) -> Result<(), Raised> {
         const PLATFORM: &str = PlatformId::Sysdig.as_str();
         let planned = self.screen(PLATFORM, batch, log);
-        if planned.is_empty() {
+        let has_definitions = self.definitions.of(&batch.tenant.name).next().is_some();
+        if planned.is_empty() && !has_definitions {
             return Ok(());
         }
         let deployer = self.deployer(PLATFORM)?;
         let Some(connection) = self.open_or_fail(PLATFORM, batch, log, deployer)? else {
             return Ok(());
         };
+        let applied = self.definitions_apply(batch, &connection, log)?;
+        if applied.stopped {
+            return Ok(());
+        }
         // The run's policy listing: the tenant's policies are listed once,
         // when a rule first needs them, and read by id after (#3450).
         let state = opentide_connectors::sysdig::tenant_state();
-        self.run_tenant(
-            PLATFORM,
-            &batch.tenant.name,
-            &connection,
-            deployer,
-            planned,
-            log,
-            false,
-            &mut |sender, _, log, (rule, action)| {
-                sender.sysdig_prepare(batch, rule, action, &state, log)
-            },
-        )
+        if !planned.is_empty() {
+            self.run_tenant(
+                PLATFORM,
+                &batch.tenant.name,
+                &connection,
+                deployer,
+                planned,
+                log,
+                false,
+                &mut |sender, _, log, (rule, action)| {
+                    sender.sysdig_prepare(batch, rule, action, &state, log)
+                },
+            )?;
+        }
+        if self.stopped_tenants.iter().any(|(platform, tenant)| {
+            platform == PLATFORM && *tenant == batch.tenant.name
+        }) {
+            return Ok(());
+        }
+        self.definitions_finish(batch, &connection, &applied, log)
     }
 
     /// One Sysdig rule's request: compiled for the tenant, with its runtime
@@ -94,6 +137,20 @@ impl Sender<'_, '_> {
                 return Ok(Prep::Next);
             }
         };
+        // A rule that names a definition that failed on this tenant is not
+        // sent (falco-1.0, "Ordering").
+        if let Some(held) = self
+            .definitions
+            .holding(&tenant, &String::from_utf8_lossy(&request.body))
+        {
+            let raised = Raised::new(format!(
+                "{}: the rule names '{held}', a Falco definition that failed on tenant \
+                 {tenant} in this run, so it is not sent",
+                opentide_connectors::sysdig::FALCO_FAILED
+            ));
+            self.close(log, result, Err(raised))?;
+            return Ok(Prep::Next);
+        }
         let refusal = self.recreate_refusal(&rule.uuid, PLATFORM, &tenant);
         let (_, stored) = operation_of(action, strategy);
         // What the binding records beside the id: the policies reconcile
