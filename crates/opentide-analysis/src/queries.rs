@@ -1520,6 +1520,29 @@ mod tests {
         assert_eq!(span_end(0, 1, 1, 1, "x"), (0, 2));
     }
 
+    /// Lint reports an engine warning of each family below and no other:
+    /// a retired code (`microsoft_defender_xdr_schedule`, #3500) or an unknown
+    /// one is not lint's.
+    #[test]
+    fn lint_owns_each_engine_family_and_nothing_else() {
+        let yara = opentide_schema::objects::platform::harfanglab::yara::ADVISORY_CODES[0];
+        let reference = format!("{}x", ENGINE_REFERENCES[0].0);
+        for owned in [
+            yara,
+            opentide_core::codes::MICROSOFT_DEFENDER_NRT_QUERY,
+            reference.as_str(),
+            ELASTIC_ADVISORIES[0],
+            opentide_core::codes::SYSDIG_LIST_SELF_REFERENCE,
+            DECLARED_DATASET_CODES[0],
+            DEFENDER_OUTPUT_ADVISORIES[0],
+        ] {
+            assert!(lint_owned(owned), "{owned}");
+        }
+        for foreign in ["microsoft_defender_xdr_schedule", "nope", ""] {
+            assert!(!lint_owned(foreign), "{foreign}");
+        }
+    }
+
     #[test]
     fn a_span_ending_after_a_newline_ends_on_its_own_line() {
         let text = "a\n| where (\nnext\n";
