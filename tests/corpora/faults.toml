@@ -2098,18 +2098,6 @@ ops = [
 ]
 
 [[kind]]
-id = "falco-unknown-source"
-codes = ["falco_unknown_source"]
-severity = "warning"
-command = ["lint"]
-target = { family = "rule", platform = "sysdig" }
-ops = [
-    { op = "set", path = "configurations.sysdig.condition", value = "spawned_process and proc.name = bash\n" },
-    { op = "set", path = "configurations.sysdig.source", value = "my_plugin" },
-    { op = "delete", path = "configurations.sysdig.output" },
-]
-
-[[kind]]
 id = "falco-unsafe-na-check"
 codes = ["falco_unsafe_na_check"]
 severity = "warning"
@@ -3249,6 +3237,10 @@ ops = [
 ]
 isolated = true
 note = "a 30,043-character signature: one valid rule whose string is 30,000 A"
+
+[[unreachable]]
+code = "falco_unknown_source"
+reason = "reserved: every source a Sysdig custom rule may name has a field catalogue (#3454), a source Sysdig does not run is the model's sysdig_source_unknown and one only managed policies hold its sysdig_source_managed_only, and a raw .falco file is always syscall, so no CLI path emits it"
 
 [[unreachable]]
 code = "cbc_unknown_field"

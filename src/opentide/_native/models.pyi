@@ -8293,7 +8293,8 @@ class RuleConfigurations:
     @property
     def sysdig(self, /) -> SysdigConfig | None:
         """
-        Sysdig Secure or Falco rule (`platform::sysdig::1.0`).
+        Sysdig Secure or Falco rule (`platform::sysdig::1.1`; a block that
+        declares `platform::sysdig::1.0` is read under 1.1's rules).
         """
 
 @final
@@ -11077,10 +11078,12 @@ class SysdigConfig:
         Platform schema identifier, for example `platform::sentinel::1.0`.
         """
     @property
-    def policies(self, /) -> list[str] | None:
+    def policies(self, /) -> list[int] | None:
         """
-        Names of Sysdig runtime policies the rule joins. Default: the tenant
-        `policies`.
+        Sysdig policy ids the rule joins, on every tenant the block deploys
+        to: a non-empty list of distinct positive integers, which replaces the
+        tenant's `policies` for this rule (sysdig-1.1). Editors write each
+        policy's name as a trailing comment.
         """
     @property
     def priority(self, /) -> str | None:

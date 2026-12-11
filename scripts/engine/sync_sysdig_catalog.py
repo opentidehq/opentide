@@ -115,6 +115,23 @@ VALIDATORS: dict[str, str] = {
     "github": "falcocloud 0.1.5",
 }
 
+# Sources Sysdig runs no field validator for: a scratch rule naming a field
+# outside the list, a misspelt one, or one that does not parse was accepted on
+# EU3 on 2026-12-11 (azure_platformlogs, three rules). The engine reports an
+# unknown field there as a warning.
+UNVALIDATED: dict[str, str] = {
+    "azure_platformlogs": "Sysdig runs no field validator for it (EU3, 2026-12-11)",
+}
+
+# Sources whose outputs Sysdig does not validate, though it does their
+# conditions: a scratch rule whose output names a field outside the list was
+# accepted on EU3 on 2026-12-11 (awscloudtrail `%ct.time`), where k8s_audit
+# and okta refused one ("invalid formatting token"). The engine reports such
+# an output field as a warning.
+OUTPUTS_UNVALIDATED: dict[str, str] = {
+    "awscloudtrail": "Sysdig does not validate its output fields (EU3, 2026-12-11)",
+}
+
 # Fields a source's page of Sysdig's Falco reference library documents that the
 # tenant's field reference does not serve (it serves 5 for azure_platformlogs and 6
 # for gcp_auditlog). Names, and the argument a field takes, only: no description.
@@ -341,6 +358,10 @@ def render(cache: Path) -> str:
             out.append(f"upstream = {toml_str(base)}")
         if name in EXTENDS:
             out.append("extends = true")
+        if name in UNVALIDATED:
+            out.append("unvalidated = true")
+        if name in OUTPUTS_UNVALIDATED:
+            out.append("outputs_unvalidated = true")
         out.append(f"description = {toml_str(description)}")
         counts = f"{raw_count(cache, name)} entries served, {len(entries)} distinct names"
         provenance = f"GET {ENDPOINT}{name} ({REGION}, {RETRIEVED}): {counts}"
@@ -348,6 +369,10 @@ def render(cache: Path) -> str:
             provenance += f"; with the fields of {DOCS[name][0]} ({RETRIEVED})"
         if name in VALIDATORS:
             provenance += f"; Sysdig validates its rules with {VALIDATORS[name]}"
+        if name in UNVALIDATED:
+            provenance += f"; {UNVALIDATED[name]}"
+        if name in OUTPUTS_UNVALIDATED:
+            provenance += f"; {OUTPUTS_UNVALIDATED[name]}"
         out.append(f"provenance = {toml_str(provenance)}")
         out.append("fields = [")
         out.extend(f"  {toml_str(entry['name'])}," for entry in entries)

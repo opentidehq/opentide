@@ -86,7 +86,7 @@ pub use sysdig::SysdigConfig;
 macro_rules! platform_block {
     (
         $(#[$meta:meta])*
-        pub struct $name:ident [$identifier:literal] {
+        pub struct $name:ident [$identifier:literal $(, $earlier:literal)*] {
             $($body:tt)*
         }
     ) => {
@@ -107,7 +107,10 @@ macro_rules! platform_block {
             )]
             #[schemars(extend("tide.template.required" = true))]
             #[from_node(with = "platform_schema_field")]
-            #[garde(custom($crate::objects::platform::garde_platform_schema($identifier)))]
+            #[garde(custom($crate::objects::platform::garde_platform_schema(
+                $identifier,
+                &[$($earlier),*],
+            )))]
             pub platform_schema: Option<String>,
             /// Deployment status of this platform block, from the statuses in `deployment.toml`. Required:
             /// the deploy planner selects on it.
@@ -126,6 +129,7 @@ macro_rules! platform_block {
 
         impl $crate::objects::platform::PlatformBlock for $name {
             const SCHEMA_IDENTIFIER: &'static str = $identifier;
+            const EARLIER_IDENTIFIERS: &'static [&'static str] = &[$($earlier),*];
 
             fn status(&self) -> &str {
                 &self.status
@@ -140,12 +144,13 @@ macro_rules! platform_block {
             }
         }
 
-        /// `schema`: the block's registered identifier, or left out.
+        /// `schema`: the block's registered identifier, an earlier one it
+        /// still reads, or left out.
         fn platform_schema_field(
             node: $crate::tree::Node<'_>,
             cx: &mut $crate::from_node::Context,
         ) -> Option<Option<String>> {
-            $crate::objects::platform::platform_schema(node, cx, $identifier)
+            $crate::objects::platform::platform_schema(node, cx, $identifier, &[$($earlier),*])
         }
     };
 }
@@ -222,8 +227,13 @@ pub(crate) fn optional_any_list(_: &mut schemars::SchemaGenerator) -> schemars::
 
 /// What every platform block has (`PlatformConfigBase`).
 pub trait PlatformBlock {
-    /// The block's registered schema identifier.
+    /// The block's registered schema identifier: its newest revision.
     const SCHEMA_IDENTIFIER: &'static str;
+
+    /// The earlier revisions a block may still declare, oldest first: such a
+    /// block is read under this revision's model and rules
+    /// (`platform::sysdig::1.0` under sysdig-1.1). Most platforms have none.
+    const EARLIER_IDENTIFIERS: &'static [&'static str] = &[];
 
     /// `status`: the deployment status the planner selects on.
     fn status(&self) -> &str;
@@ -252,8 +262,12 @@ pub struct Registered {
     pub key: &'static str,
     /// The model's name in messages (`SentinelConfig`).
     pub model: &'static str,
-    /// The block's schema identifier (`platform::sentinel::1.0`).
+    /// The block's schema identifier (`platform::sentinel::1.0`): its newest
+    /// revision.
     pub schema: &'static str,
+    /// The earlier revisions a block may still declare, read under
+    /// [`schema`](Self::schema)'s model, oldest first.
+    pub earlier: &'static [&'static str],
 }
 
 /// `PLATFORM_CONFIG_MODELS`: the blocks, in the container's order. It is
@@ -281,6 +295,7 @@ const fn registered<T: PlatformBlock>(key: &'static str, model: &'static str) ->
         key,
         model,
         schema: T::SCHEMA_IDENTIFIER,
+        earlier: T::EARLIER_IDENTIFIERS,
     }
 }
 
@@ -811,28 +826,40 @@ pub fn garde_optional_severity(value: &Option<String>, _pins: &crate::Pins) -> g
     })
 }
 
-/// `schema` names the block's registered revision, or is left out. Nothing
-/// reads the identifier at deploy, so an unregistered one (`splunk::2.1`,
-/// another platform's) validated and said nothing true about the block.
-pub fn check_platform_schema(value: &str, expected: &str) -> Result<(), Violation> {
-    if value == expected {
-        Ok(())
-    } else {
-        Err(Violation::value_error(format!(
-            "unknown platform schema {}: this block's schema is {}",
-            repr::quote(value),
-            repr::quote(expected)
-        )))
+/// `schema` names the block's registered revision, one of the *earlier*
+/// revisions it still reads under the registered one's rules, or is left out.
+/// Nothing reads the identifier at deploy, so an unregistered one
+/// (`splunk::2.1`, another platform's) validated and said nothing true about
+/// the block.
+pub fn check_platform_schema(
+    value: &str,
+    expected: &str,
+    earlier: &[&str],
+) -> Result<(), Violation> {
+    if value == expected || earlier.contains(&value) {
+        return Ok(());
     }
+    let mut known: Vec<String> = earlier.iter().map(|id| repr::quote(id)).collect();
+    known.push(repr::quote(expected));
+    Err(Violation::value_error(format!(
+        "unknown platform schema {}: this block's schema is {}",
+        repr::quote(value),
+        known.join(" or ")
+    )))
 }
 
 /// `schema` in the conversion: `null`, or a string naming `expected`.
-pub fn platform_schema(node: Node<'_>, cx: &mut Context, expected: &str) -> Option<Option<String>> {
+pub fn platform_schema(
+    node: Node<'_>,
+    cx: &mut Context,
+    expected: &str,
+    earlier: &[&str],
+) -> Option<Option<String>> {
     if matches!(node.value(), Value::Null) {
         return Some(None);
     }
     let value = String::from_node(node, cx)?;
-    match check_platform_schema(&value, expected) {
+    match check_platform_schema(&value, expected, earlier) {
         Ok(()) => Some(Some(value)),
         Err(violation) => {
             violation.report(node, cx);
@@ -842,13 +869,16 @@ pub fn platform_schema(node: Node<'_>, cx: &mut Context, expected: &str) -> Opti
 }
 
 /// garde: [`check_platform_schema`] for a block whose identifier is
-/// `expected`.
+/// `expected`, which still reads the *earlier* revisions.
 pub fn garde_platform_schema(
     expected: &'static str,
+    earlier: &'static [&'static str],
 ) -> impl FnOnce(&Option<String>, &crate::Pins) -> garde::Result {
     move |value, _pins| match value {
         None => Ok(()),
-        Some(value) => check_platform_schema(value, expected).map_err(Violation::into_garde),
+        Some(value) => {
+            check_platform_schema(value, expected, earlier).map_err(Violation::into_garde)
+        }
     }
 }
 

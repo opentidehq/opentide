@@ -63,7 +63,7 @@ pub mod expr;
 #[doc(hidden)]
 pub use assist::hover_target;
 pub use assist::{completions, hover, output_completions};
-pub use catalog::{Catalog, DEFAULT_SOURCE, Field, Kind, Lookup};
+pub use catalog::{Catalog, DEFAULT_SOURCE, Field, Kind, Lookup, Validates};
 pub use check::near_miss;
 #[doc(hidden)]
 pub use cst::{debug_parse, tree_fields, tree_has_error};

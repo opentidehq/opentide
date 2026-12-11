@@ -1011,12 +1011,13 @@ fn sysdig_preview(
     Json::Object(entry)
 }
 
-/// `entry`'s `policies`, the block's own, when it names any.
-fn insert_policies(entry: &mut Object, policies: Option<Vec<String>>) {
+/// `entry`'s `policies`, the Sysdig policy ids the block names, when it names
+/// any (sysdig-1.1).
+fn insert_policies(entry: &mut Object, policies: Option<Vec<i64>>) {
     if let Some(policies) = policies {
         entry.insert(
             "policies".into(),
-            Json::Array(policies.into_iter().map(Json::Str).collect()),
+            Json::Array(policies.into_iter().map(Json::Int).collect()),
         );
     }
 }

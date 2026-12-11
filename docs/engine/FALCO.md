@@ -176,7 +176,7 @@ Counts agree with all 15 warnings of `compiler.json`.
 | `<NA>` checks on `ka.` / `jevt.` fields | warning | `falco_loader_warnings` |
 | event types (`ppm_event_codes`, with macros resolved): a syscall rule over more than 100 event types | warning `falco_no_evttype`, as Falco's `LOAD_NO_EVTTYPE` and Sysdig's backend | `falco_loader_warnings` |
 | `priority` (`EMERGENCY` ... `DEBUG`, case-insensitive, `INFO` for `INFORMATIONAL`) | opentide's model (`sysdig_priority`), matching `falco_common::parse_priority` | opentide |
-| `source` | known sources are checked; others are `falco_unknown_source` (warning) | `falco_rules.rs` |
+| `source` | every source a Sysdig custom rule may name has a field catalogue (`data/catalogs/sysdig/`); a source Sysdig does not run is the model's `sysdig_source_unknown`, so `falco_unknown_source` is reserved and no longer reported | `falco_rules.rs`, `sysdig_conformance.rs` |
 
 ## Known differences
 

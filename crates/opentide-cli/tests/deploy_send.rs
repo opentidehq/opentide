@@ -23,6 +23,7 @@ mod isolate;
 use std::io::Write as _;
 use std::path::Path;
 use std::sync::{Arc, Mutex};
+use std::time::Duration;
 
 use opentide_cassette::{Cassette, Mode, Proxy, Redaction};
 use opentide_cli::commands::deploy_send::{Args, Context, Lines, Sent, run};
@@ -128,6 +129,18 @@ fn deploy_into(
     now: i64,
     buffer: &Buffer,
 ) -> (Sent, String) {
+    deploy_watched(ws, args, env, (registry, now), buffer, &|| false)
+}
+
+/// [`deploy_into`], Ctrl-C pressed once *interrupted* says so.
+fn deploy_watched(
+    ws: &Path,
+    args: &Args,
+    env: &Env,
+    (registry, now): (&Registry, i64),
+    buffer: &Buffer,
+    interrupted: &(dyn Fn() -> bool + Sync),
+) -> (Sent, String) {
     let lines = Lines {
         sink: Arc::new(Mutex::new(buffer.clone())),
         console: Console {
@@ -140,7 +153,6 @@ fn deploy_into(
         terminal: false,
         live: None,
     };
-    let never = || false;
     let sent = run(
         args,
         &Context {
@@ -148,7 +160,7 @@ fn deploy_into(
             env,
             cwd: ws,
             proxy: None,
-            interrupted: &never,
+            interrupted,
             now: jiff::Timestamp::from_second(now).unwrap(),
             registry,
             lines,
@@ -1443,7 +1455,7 @@ fn sysdig_forgets_a_rule_to_disable_the_tenant_lost_and_stops_on_a_refused_read(
     );
     // Rule 42 is gone (404); the token may not read rule 401 (403), which
     // stops the tenant: rule 402 is never sent.
-    let (proxy, env, _ca) = replay("sysdig/deploy", &[19, 29], "SYSDIG_SECURE_API_TOKEN");
+    let (proxy, env, _ca) = replay("sysdig/deploy", &[20, 34], "SYSDIG_SECURE_API_TOKEN");
     let (sent, _) = deploy(
         ws.path(),
         "sysdig",
@@ -1474,15 +1486,29 @@ fn sysdig_forgets_a_rule_to_disable_the_tenant_lost_and_stops_on_a_refused_read(
     );
 }
 
-/// A Sysdig rule created, then refused its runtime policies (the listing
-/// fails): its new id is still recorded, and the rule fails with Sysdig's
-/// answer.
+/// A Sysdig rule created, then refused its runtime policy (the policy's
+/// read fails): its new id is still recorded, and the rule fails as a partial
+/// deploy (B16, #3451) with Sysdig's answer.
 #[test]
 fn sysdig_records_a_rule_created_before_its_policies_failed() {
     use wiremock::matchers::{method, path};
     let rt = tokio::runtime::Runtime::new().unwrap();
     let server = rt.block_on(wiremock::MockServer::start());
     rt.block_on(async {
+        wiremock::Mock::given(method("GET"))
+            .and(path("/api/v2/policies"))
+            .respond_with(
+                wiremock::ResponseTemplate::new(200)
+                    .set_body_string(r#"[{"id": 7, "name": "managed", "type": "falco"}]"#),
+            )
+            .mount(&server)
+            .await;
+        wiremock::Mock::given(method("GET"))
+            .and(path("/api/secure/rules/groups"))
+            .respond_with(wiremock::ResponseTemplate::new(200).set_body_string("[]"))
+            .expect(1)
+            .mount(&server)
+            .await;
         wiremock::Mock::given(method("POST"))
             .and(path("/api/secure/rules"))
             .respond_with(wiremock::ResponseTemplate::new(201).set_body_string(r#"{"id": 43}"#))
@@ -1490,7 +1516,7 @@ fn sysdig_records_a_rule_created_before_its_policies_failed() {
             .mount(&server)
             .await;
         wiremock::Mock::given(method("GET"))
-            .and(path("/api/v2/policies"))
+            .and(path("/api/v2/policies/7"))
             .respond_with(wiremock::ResponseTemplate::new(500).set_body_string("down"))
             .mount(&server)
             .await;
@@ -1529,11 +1555,10 @@ fn sysdig_records_a_rule_created_before_its_policies_failed() {
     // The code leads the row's error, as every other platform's does
     // (#1909).
     assert!(
-        rows[0]
-            .1
-            .as_deref()
-            .unwrap_or_default()
-            .starts_with("sysdig_request_failed: "),
+        rows[0].1.as_deref().unwrap_or_default().starts_with(
+            "sysdig_deploy_partial: applied: rule 43 created; not applied \
+                 (sysdig_request_failed): read policy 'managed': HTTP 500: down"
+        ),
         "{rows:?}"
     );
     let state = std::fs::read_to_string(
@@ -1542,6 +1567,101 @@ fn sysdig_records_a_rule_created_before_its_policies_failed() {
     )
     .unwrap();
     assert!(state.contains("\"lab\": \"43\""), "{state}");
+}
+
+/// A Sysdig rule created, then its token refused on the policy join (found
+/// by the #3449 session): the created rule's id is still recorded, so the
+/// next deploy updates it rather than fail on its own name; the rule fails
+/// as a partial deploy, and the refused token stops the tenant at the next
+/// rule's first request.
+#[test]
+fn sysdig_records_a_rule_created_before_its_token_was_refused() {
+    use wiremock::matchers::{method, path};
+    let rt = tokio::runtime::Runtime::new().unwrap();
+    let server = rt.block_on(wiremock::MockServer::start());
+    rt.block_on(async {
+        wiremock::Mock::given(method("GET"))
+            .and(path("/api/v2/policies"))
+            .respond_with(
+                wiremock::ResponseTemplate::new(200)
+                    .set_body_string(r#"[{"id": 7, "name": "managed", "type": "falco"}]"#),
+            )
+            .mount(&server)
+            .await;
+        wiremock::Mock::given(method("GET"))
+            .and(path("/api/secure/rules/groups"))
+            .respond_with(wiremock::ResponseTemplate::new(200).set_body_string("[]"))
+            .expect(1)
+            .mount(&server)
+            .await;
+        wiremock::Mock::given(method("POST"))
+            .and(path("/api/secure/rules"))
+            .respond_with(wiremock::ResponseTemplate::new(201).set_body_string(r#"{"id": 43}"#))
+            .expect(1)
+            .mount(&server)
+            .await;
+        // From the policy read on, the token is refused.
+        wiremock::Mock::given(method("GET"))
+            .and(path("/api/v2/policies/7"))
+            .respond_with(wiremock::ResponseTemplate::new(401).set_body_string("expired"))
+            .mount(&server)
+            .await;
+        wiremock::Mock::given(method("GET"))
+            .and(path("/api/secure/rules/42"))
+            .respond_with(wiremock::ResponseTemplate::new(401).set_body_string("expired"))
+            .mount(&server)
+            .await;
+    });
+    let created = "00000000-0000-4000-8099-00000000008b";
+    let next = "00000000-0000-4000-8099-00000000008c";
+    let block = "  sysdig:\n    schema: platform::sysdig::1.0\n    status: STAGING\n    condition: \
+                 spawned_process and container\n    tags: [container]\n";
+    let ws = workspace(
+        "sysdig",
+        "lab",
+        &format!(
+            "url = \"{}\"\napi_token = \"$SYSDIG_SECURE_API_TOKEN\"\npolicies = [\"managed\"]\n",
+            server.uri()
+        ),
+        &[
+            ("a.yaml", rule("Created rule", created, "Created.", block)),
+            ("b.yaml", rule("Next rule", next, "Next.", block)),
+        ],
+    );
+    let states = ws.path().join(".opentide/states/deployment");
+    std::fs::create_dir_all(&states).unwrap();
+    std::fs::write(
+        states.join(format!("{next}.json")),
+        format!(
+            "{{\"object_uuid\": \"{next}\", \"platforms\": {{\"sysdig\": {{\"lab\": \
+             \"42\"}}}}, \"schema\": \"deployment.state::1.0\"}}\n"
+        ),
+    )
+    .unwrap();
+    let env = Env::from_pairs([("SYSDIG_SECURE_API_TOKEN".to_owned(), "token".to_owned())]);
+    let (sent, _) = deploy(
+        ws.path(),
+        "sysdig",
+        &env,
+        &opentide_connectors::builtin(),
+        0,
+    );
+    rt.block_on(server.verify());
+    let rows = rows(&sent);
+    assert_eq!(rows[0].0, "failed", "{rows:?}");
+    assert!(
+        rows[0].1.as_deref().unwrap_or_default().starts_with(
+            "sysdig_deploy_partial: applied: rule 43 created; not applied \
+                 (sysdig_tenant_unauthorized): "
+        ),
+        "{rows:?}"
+    );
+    assert_eq!(rows[1].0, "failed", "{rows:?}");
+    assert!(
+        shard_of(ws.path(), created).contains("\"lab\": \"43\""),
+        "{}",
+        shard_of(ws.path(), created)
+    );
 }
 
 /// One deploy of [`sysdig_reports_a_lost_rule_created_again_as_a_create_with_its_reason_and_id`]:
@@ -1602,6 +1722,13 @@ fn sysdig_reports_a_lost_rule_created_again_as_a_create_with_its_reason_and_id()
         wiremock::Mock::given(method("GET"))
             .and(path("/api/secure/rules/42"))
             .respond_with(wiremock::ResponseTemplate::new(404))
+            .expect(2)
+            .mount(&server)
+            .await;
+        // The preflight's name check: no rule holds the name.
+        wiremock::Mock::given(method("GET"))
+            .and(path("/api/secure/rules/groups"))
+            .respond_with(wiremock::ResponseTemplate::new(200).set_body_string("[]"))
             .expect(2)
             .mount(&server)
             .await;
@@ -1685,6 +1812,7 @@ fn two_sysdig_creates(argv: &[&str], progress: bool) -> (String, String, String)
     let stderr = Buffer::default();
     let seen: Arc<Mutex<Option<String>>> = Arc::default();
     let calls = Arc::new(AtomicUsize::new(0));
+    rt.block_on(mount_name_free(&server));
     {
         let (stderr, seen, calls) = (stderr.clone(), Arc::clone(&seen), Arc::clone(&calls));
         rt.block_on(
@@ -1800,7 +1928,7 @@ fn each_rule_and_its_recorded_id_reach_stderr_before_the_next_rule_is_sent() {
     assert!(!err.contains("\"event\":\"rule\""), "{err}");
 }
 
-/// A Sysdig rule created, then refused its runtime policies, keeps its
+/// A Sysdig rule created, then refused its runtime policy, keeps its
 /// recorded id, and its failed row in the plain log says it: the id is in
 /// no warning any more (#3455, the review of #3463).
 #[test]
@@ -1809,6 +1937,15 @@ fn a_failed_rule_whose_id_was_recorded_names_it_on_its_row() {
     let rt = tokio::runtime::Runtime::new().unwrap();
     let server = rt.block_on(wiremock::MockServer::start());
     rt.block_on(async {
+        wiremock::Mock::given(method("GET"))
+            .and(path("/api/v2/policies"))
+            .respond_with(
+                wiremock::ResponseTemplate::new(200)
+                    .set_body_string(r#"[{"id": 8, "name": "managed", "type": "falco"}]"#),
+            )
+            .mount(&server)
+            .await;
+        mount_name_free(&server).await;
         wiremock::Mock::given(method("POST"))
             .and(path("/api/secure/rules"))
             .respond_with(wiremock::ResponseTemplate::new(201).set_body_string(r#"{"id": 4343}"#))
@@ -1816,7 +1953,7 @@ fn a_failed_rule_whose_id_was_recorded_names_it_on_its_row() {
             .mount(&server)
             .await;
         wiremock::Mock::given(method("GET"))
-            .and(path("/api/v2/policies"))
+            .and(path("/api/v2/policies/8"))
             .respond_with(wiremock::ResponseTemplate::new(500).set_body_string("down"))
             .mount(&server)
             .await;
@@ -1854,7 +1991,7 @@ fn a_failed_rule_whose_id_was_recorded_names_it_on_its_row() {
         .lines()
         .find(|line| line.contains("✗ failed") && line.contains("Created rule"))
         .unwrap_or_else(|| panic!("no failed row in {err}"));
-    assert!(row.contains("id 4343 · sysdig_request_failed: "), "{row}");
+    assert!(row.contains("id 4343 · sysdig_deploy_partial: "), "{row}");
 }
 
 /// Under `OPENTIDE_PROGRESS=json` every row of `results` has its `rule`
@@ -1865,6 +2002,7 @@ fn every_row_of_the_results_has_its_rule_event() {
     use wiremock::matchers::{method, path};
     let rt = tokio::runtime::Runtime::new().unwrap();
     let server = rt.block_on(wiremock::MockServer::start());
+    rt.block_on(mount_name_free(&server));
     rt.block_on(
         wiremock::Mock::given(method("POST"))
             .and(path("/api/secure/rules"))
@@ -2281,6 +2419,672 @@ fn only_a_bare_all_notes_the_deprecated_blocks_it_leaves_out() {
     };
     assert_eq!(noted(None), 1);
     assert_eq!(noted(Some(false)), 0);
+}
+
+/// #3415: a tenant's Datadog rules go four at a time. The creates of the
+/// first four are on the wire together and answer in reverse; the fifth is
+/// sent only once all four answered; the rows, their log lines and the ids
+/// recorded follow the plan's order whatever order the answers came in.
+#[test]
+fn datadog_sends_four_rules_at_once_and_reports_them_in_plan_order() {
+    use wiremock::matchers::{method, path};
+    let rt = tokio::runtime::Runtime::new().unwrap();
+    let server = rt.block_on(wiremock::MockServer::start());
+    let (setup, env) = datadog_stand(&server);
+    let names = ["R1", "R2", "R3", "R4", "R5", "R6"];
+    let rules: Vec<(String, String)> = names
+        .iter()
+        .enumerate()
+        .map(|(at, name)| {
+            let uuid = format!("00000000-0000-4000-8099-0000000000e{at}");
+            (
+                format!("{at}.yaml"),
+                rule(name, &uuid, &format!("{name}."), DATADOG_BLOCK),
+            )
+        })
+        .collect();
+    let files: Vec<(&str, String)> = rules
+        .iter()
+        .map(|(file, text)| (file.as_str(), text.clone()))
+        .collect();
+    let ws = workspace("datadog", "eu", &setup, &files);
+    // When each create arrived, and how long its answer took.
+    let received: Arc<Mutex<Vec<(std::time::Instant, Duration)>>> = Arc::default();
+    let seen = Arc::clone(&received);
+    rt.block_on(async {
+        wiremock::Mock::given(method("POST"))
+            .and(path("/api/v2/security_monitoring/rules/validation"))
+            .respond_with(wiremock::ResponseTemplate::new(204))
+            .expect(6)
+            .mount(&server)
+            .await;
+        wiremock::Mock::given(method("POST"))
+            .and(path("/api/v2/security_monitoring/rules"))
+            .respond_with(move |request: &wiremock::Request| {
+                let mut stored: serde_json::Value = serde_json::from_slice(&request.body).unwrap();
+                let name = stored["name"].as_str().unwrap().to_owned();
+                let at: u64 = name[1..].parse().unwrap();
+                // R1 answers last in its window, R4 first.
+                let delay = Duration::from_millis(if at <= 4 { (5 - at) * 250 } else { 100 });
+                seen.lock()
+                    .unwrap()
+                    .push((std::time::Instant::now(), delay));
+                stored["id"] = format!("id-{name}").into();
+                stored["version"] = 1.into();
+                wiremock::ResponseTemplate::new(200)
+                    .set_body_json(stored)
+                    .set_delay(delay)
+            })
+            .expect(6)
+            .mount(&server)
+            .await;
+    });
+    let buffer = Buffer::default();
+    let args = Args {
+        strategies: vec!["PREVIEW".into(), "RELEASE".into()],
+        all: true,
+        platform: Some("datadog".to_owned()),
+        keep_deprecated: Some(true),
+        ..Args::default()
+    };
+    let (sent, lines) = deploy_into(
+        ws.path(),
+        &args,
+        &env,
+        &opentide_connectors::builtin(),
+        0,
+        &buffer,
+    );
+    rt.block_on(server.verify());
+    // At most four creates were ever on the wire at once, and four were.
+    let spans = on_the_wire(&received.lock().unwrap());
+    assert_eq!(most_at_once(&spans), 4, "{spans:?}");
+    // The fifth went only after the slowest of the first four answered.
+    assert!(
+        spans[4].0 >= spans[0].0 + Duration::from_millis(1000),
+        "{spans:?}"
+    );
+    let Json::Array(results) = value(&sent, "results") else {
+        panic!("no results")
+    };
+    let order: Vec<&str> = results
+        .iter()
+        .map(|row| row.get("name").and_then(Json::as_str).unwrap())
+        .collect();
+    assert_eq!(order, names);
+    for row in results {
+        let name = row.get("name").and_then(Json::as_str).unwrap();
+        assert_eq!(
+            row.get("external_id").and_then(Json::as_str),
+            Some(format!("id-{name}").as_str()),
+            "{row:?}"
+        );
+    }
+    let printed: Vec<usize> = names
+        .iter()
+        .map(|name| lines.find(&format!("{name} ")).unwrap_or(usize::MAX))
+        .collect();
+    let mut sorted = printed.clone();
+    sorted.sort_unstable();
+    assert_eq!(printed, sorted, "{lines}");
+    assert!(!printed.contains(&usize::MAX), "{lines}");
+}
+
+/// When each request was on the wire, from its arrival and how long its
+/// answer took, in order of arrival.
+fn on_the_wire(
+    received: &[(std::time::Instant, Duration)],
+) -> Vec<(std::time::Instant, std::time::Instant)> {
+    let mut spans: Vec<_> = received
+        .iter()
+        .map(|(at, delay)| (*at, *at + *delay))
+        .collect();
+    spans.sort();
+    spans
+}
+
+/// The most requests of *spans* on the wire at one time.
+fn most_at_once(spans: &[(std::time::Instant, std::time::Instant)]) -> usize {
+    spans
+        .iter()
+        .map(|(start, _)| {
+            spans
+                .iter()
+                .filter(|(from, to)| from <= start && start < to)
+                .count()
+        })
+        .max()
+        .unwrap_or(0)
+}
+
+/// #3415: a Datadog rule that fails before it is sent (its compile for the
+/// tenant fails) is reported in its turn, between the rules sent at once
+/// around it.
+#[test]
+fn a_datadog_rule_that_fails_before_it_is_sent_is_reported_in_its_turn() {
+    use wiremock::matchers::{method, path};
+    let rt = tokio::runtime::Runtime::new().unwrap();
+    let server = rt.block_on(wiremock::MockServer::start());
+    let (setup, env) = datadog_stand(&server);
+    // An alias the tenant's notifications do not hold: the compile for the
+    // tenant fails, before any request.
+    let broken = DATADOG_BLOCK.replace("notify: [soc]", "notify: [nobody]");
+    let ws = workspace(
+        "datadog",
+        "eu",
+        &setup,
+        &[
+            (
+                "a.yaml",
+                rule(
+                    "First",
+                    "00000000-0000-4000-8099-0000000000f1",
+                    "First.",
+                    DATADOG_BLOCK,
+                ),
+            ),
+            (
+                "b.yaml",
+                rule(
+                    "Broken",
+                    "00000000-0000-4000-8099-0000000000f2",
+                    "Broken.",
+                    &broken,
+                ),
+            ),
+            (
+                "c.yaml",
+                rule(
+                    "Third",
+                    "00000000-0000-4000-8099-0000000000f3",
+                    "Third.",
+                    DATADOG_BLOCK,
+                ),
+            ),
+        ],
+    );
+    rt.block_on(async {
+        wiremock::Mock::given(method("POST"))
+            .and(path("/api/v2/security_monitoring/rules/validation"))
+            .respond_with(wiremock::ResponseTemplate::new(204))
+            .mount(&server)
+            .await;
+        wiremock::Mock::given(method("POST"))
+            .and(path("/api/v2/security_monitoring/rules"))
+            .respond_with(|request: &wiremock::Request| {
+                let mut stored: serde_json::Value = serde_json::from_slice(&request.body).unwrap();
+                let first = stored["name"] == "First";
+                stored["id"] = format!("id-{}", stored["name"].as_str().unwrap()).into();
+                stored["version"] = 1.into();
+                wiremock::ResponseTemplate::new(200)
+                    .set_body_json(stored)
+                    .set_delay(Duration::from_millis(if first { 300 } else { 0 }))
+            })
+            .expect(2)
+            .mount(&server)
+            .await;
+    });
+    let (sent, _) = deploy(
+        ws.path(),
+        "datadog",
+        &env,
+        &opentide_connectors::builtin(),
+        0,
+    );
+    rt.block_on(server.verify());
+    let Json::Array(results) = value(&sent, "results") else {
+        panic!("no results")
+    };
+    let rows: Vec<(&str, &str)> = results
+        .iter()
+        .map(|row| {
+            (
+                row.get("name").and_then(Json::as_str).unwrap(),
+                row.get("status").and_then(Json::as_str).unwrap(),
+            )
+        })
+        .collect();
+    assert_eq!(
+        rows,
+        [
+            ("First", "deployed"),
+            ("Broken", "failed"),
+            ("Third", "deployed")
+        ],
+        "{results:?}"
+    );
+}
+
+/// The id the deployment state records for *uuid* on the Datadog tenant
+/// `eu`, if any.
+fn datadog_recorded(ws: &Path, uuid: &str) -> Option<String> {
+    let text = std::fs::read_to_string(ws.join(format!(".opentide/states/deployment/{uuid}.json")))
+        .ok()?;
+    let shard: serde_json::Value = serde_json::from_str(&text).unwrap();
+    shard["platforms"]["datadog"]["eu"]
+        .as_str()
+        .map(str::to_owned)
+}
+
+/// A Datadog workspace on *server* holding one rule, *uuid*, and the
+/// environment with its keys.
+fn datadog_one(server: &wiremock::MockServer, uuid: &str) -> (tempfile::TempDir, Env) {
+    let (setup, env) = datadog_stand(server);
+    let ws = workspace(
+        "datadog",
+        "eu",
+        &setup,
+        &[(
+            "a.yaml",
+            rule("Failed logins", uuid, "Failed logins.", DATADOG_BLOCK),
+        )],
+    );
+    (ws, env)
+}
+
+/// Mounts what an unconfirmed create meets on *server*: validation, a
+/// create answered 503 then `then` (none: no second create expected), and
+/// one page of the org's rules holding *listed* (id, tag).
+async fn unconfirmed_create(
+    server: &wiremock::MockServer,
+    then: Option<&str>,
+    listed: &[(&str, String)],
+) {
+    use wiremock::matchers::{method, path};
+    wiremock::Mock::given(method("POST"))
+        .and(path("/api/v2/security_monitoring/rules/validation"))
+        .respond_with(wiremock::ResponseTemplate::new(204))
+        .mount(server)
+        .await;
+    wiremock::Mock::given(method("POST"))
+        .and(path("/api/v2/security_monitoring/rules"))
+        .respond_with(wiremock::ResponseTemplate::new(503))
+        .up_to_n_times(1)
+        .with_priority(1)
+        .expect(1)
+        .mount(server)
+        .await;
+    let second =
+        wiremock::Mock::given(method("POST")).and(path("/api/v2/security_monitoring/rules"));
+    match then {
+        Some(id) => {
+            let id = id.to_owned();
+            second
+                .respond_with(move |request: &wiremock::Request| {
+                    let mut stored: serde_json::Value =
+                        serde_json::from_slice(&request.body).unwrap();
+                    stored["id"] = id.clone().into();
+                    stored["version"] = 1.into();
+                    wiremock::ResponseTemplate::new(200).set_body_json(stored)
+                })
+                .with_priority(2)
+                .expect(1)
+                .mount(server)
+                .await;
+        }
+        None => {
+            second
+                .respond_with(wiremock::ResponseTemplate::new(500))
+                .with_priority(2)
+                .expect(0)
+                .mount(server)
+                .await;
+        }
+    }
+    let rules: Vec<serde_json::Value> = listed
+        .iter()
+        .map(|(id, tag)| serde_json::json!({"id": id, "isDefault": false, "tags": [tag]}))
+        .collect();
+    wiremock::Mock::given(method("GET"))
+        .and(path("/api/v2/security_monitoring/rules"))
+        .respond_with(
+            wiremock::ResponseTemplate::new(200)
+                .set_body_json(serde_json::json!({"data": rules, "meta": {}})),
+        )
+        .expect(1)
+        .mount(server)
+        .await;
+}
+
+/// #3433: a create answered 503 whose rule the org's listing holds once:
+/// the shard records that rule's id, through the deploy's one state write,
+/// and the row is a create with the confirmation's warning.
+#[test]
+fn datadog_records_the_rule_an_unconfirmed_create_made() {
+    let rt = tokio::runtime::Runtime::new().unwrap();
+    let server = rt.block_on(wiremock::MockServer::start());
+    let uuid = "00000000-0000-4000-8099-0000000000a1";
+    let (ws, _) = datadog_one(&server, uuid);
+    rt.block_on(unconfirmed_create(
+        &server,
+        None,
+        &[
+            ("found-id", format!("opentide_uuid:{uuid}")),
+            (
+                "other-id",
+                "opentide_uuid:00000000-0000-4000-8099-0000000000ff".to_owned(),
+            ),
+        ],
+    ));
+    let (code, out, err) = cli(
+        ws.path(),
+        &[
+            "deploy",
+            "--platform",
+            "datadog",
+            "--strategy",
+            "PREVIEW",
+            "--strategy",
+            "RELEASE",
+            "--all",
+            "--json",
+        ],
+        &[
+            ("DD_API_KEY", "api".to_owned()),
+            ("DD_APP_KEY", "app".to_owned()),
+        ],
+    );
+    rt.block_on(server.verify());
+    assert_eq!(
+        datadog_recorded(ws.path(), uuid).as_deref(),
+        Some("found-id"),
+        "{out}{err}"
+    );
+    assert!(
+        err.contains(r#""code":"datadog_create_confirmed""#),
+        "{err}"
+    );
+    let document: serde_json::Value = serde_json::from_str(&out).unwrap();
+    let row = &document["results"][0];
+    assert_eq!(row["status"], "deployed", "{out}");
+    assert_eq!(row["external_id"], "found-id", "{out}");
+    assert_ne!(code, 1, "{err}");
+}
+
+/// #3433: a create answered 503 that no rule of the org matches is sent
+/// once more, and the shard records the second create's id.
+#[test]
+fn datadog_records_the_id_of_an_unconfirmed_create_sent_once_more() {
+    let rt = tokio::runtime::Runtime::new().unwrap();
+    let server = rt.block_on(wiremock::MockServer::start());
+    let uuid = "00000000-0000-4000-8099-0000000000a2";
+    let (ws, env) = datadog_one(&server, uuid);
+    rt.block_on(unconfirmed_create(&server, Some("second-id"), &[]));
+    let (sent, _) = deploy(
+        ws.path(),
+        "datadog",
+        &env,
+        &opentide_connectors::builtin(),
+        0,
+    );
+    rt.block_on(server.verify());
+    assert_eq!(
+        datadog_recorded(ws.path(), uuid).as_deref(),
+        Some("second-id")
+    );
+    assert_eq!(rows(&sent)[0].0, "deployed");
+}
+
+/// #3433: two rules of the org hold the uuid tag: the rule fails naming
+/// both, and the deployment state records nothing.
+#[test]
+fn datadog_records_nothing_when_two_rules_hold_the_unconfirmed_create_s_tag() {
+    let rt = tokio::runtime::Runtime::new().unwrap();
+    let server = rt.block_on(wiremock::MockServer::start());
+    let uuid = "00000000-0000-4000-8099-0000000000a3";
+    let (ws, env) = datadog_one(&server, uuid);
+    let tag = format!("opentide_uuid:{uuid}");
+    rt.block_on(unconfirmed_create(
+        &server,
+        None,
+        &[("first-id", tag.clone()), ("second-id", tag)],
+    ));
+    let (sent, _) = deploy(
+        ws.path(),
+        "datadog",
+        &env,
+        &opentide_connectors::builtin(),
+        0,
+    );
+    rt.block_on(server.verify());
+    assert_eq!(datadog_recorded(ws.path(), uuid), None);
+    assert!(
+        !ws.path()
+            .join(format!(".opentide/states/deployment/{uuid}.json"))
+            .exists()
+    );
+    let rows = rows(&sent);
+    assert_eq!(rows[0].0, "failed");
+    let error = rows[0].1.as_deref().unwrap();
+    assert!(error.contains("datadog_rule_duplicated"), "{error}");
+    assert!(error.contains("first-id, second-id"), "{error}");
+}
+
+/// While git ignores deployment state, a Datadog create is refused before
+/// any request: nothing is created, so nothing is ever looked for or sent
+/// once more (#3433 recovers only a create that was sent).
+#[test]
+fn datadog_sends_no_create_while_git_ignores_deployment_state() {
+    use wiremock::matchers::any;
+    let rt = tokio::runtime::Runtime::new().unwrap();
+    let server = rt.block_on(wiremock::MockServer::start());
+    let uuid = "00000000-0000-4000-8099-0000000000a4";
+    let (ws, env) = datadog_one(&server, uuid);
+    std::fs::write(ws.path().join(".gitignore"), ".opentide/states/\n").unwrap();
+    rt.block_on(
+        wiremock::Mock::given(any())
+            .respond_with(wiremock::ResponseTemplate::new(500))
+            .expect(0)
+            .mount(&server),
+    );
+    let (sent, _) = deploy(
+        ws.path(),
+        "datadog",
+        &env,
+        &opentide_connectors::builtin(),
+        0,
+    );
+    rt.block_on(server.verify());
+    let rows = rows(&sent);
+    assert_eq!(rows[0].0, "failed");
+    assert!(
+        rows[0]
+            .1
+            .as_deref()
+            .unwrap()
+            .starts_with("git ignores .opentide/states/deployment/"),
+        "{rows:?}"
+    );
+    assert_eq!(datadog_recorded(ws.path(), uuid), None);
+}
+
+/// `deploy --platform datadog --strategy PREVIEW --strategy RELEASE --all
+/// --keep-deprecated`.
+fn datadog_args() -> Args {
+    Args {
+        strategies: vec!["PREVIEW".into(), "RELEASE".into()],
+        all: true,
+        platform: Some("datadog".to_owned()),
+        keep_deprecated: Some(true),
+        ..Args::default()
+    }
+}
+
+/// Two Datadog rules on *server*: `First` (`uuid` …b1) and `Second` (…b2).
+fn datadog_two(server: &wiremock::MockServer) -> (tempfile::TempDir, Env) {
+    let (setup, env) = datadog_stand(server);
+    let ws = workspace(
+        "datadog",
+        "eu",
+        &setup,
+        &[
+            (
+                "a.yaml",
+                rule(
+                    "First",
+                    "00000000-0000-4000-8099-0000000000b1",
+                    "First.",
+                    DATADOG_BLOCK,
+                ),
+            ),
+            (
+                "b.yaml",
+                rule(
+                    "Second",
+                    "00000000-0000-4000-8099-0000000000b2",
+                    "Second.",
+                    DATADOG_BLOCK,
+                ),
+            ),
+        ],
+    );
+    (ws, env)
+}
+
+/// Answers the create of the rule called *name* with the id `id-<name>`,
+/// after *delay*.
+async fn create_answered(server: &wiremock::MockServer, name: &str, delay: Duration) {
+    use wiremock::matchers::{body_partial_json, method, path};
+    let id = format!("id-{name}");
+    wiremock::Mock::given(method("POST"))
+        .and(path("/api/v2/security_monitoring/rules"))
+        .and(body_partial_json(serde_json::json!({"name": name})))
+        .respond_with(move |request: &wiremock::Request| {
+            let mut stored: serde_json::Value = serde_json::from_slice(&request.body).unwrap();
+            stored["id"] = id.clone().into();
+            stored["version"] = 1.into();
+            wiremock::ResponseTemplate::new(200)
+                .set_body_json(stored)
+                .set_delay(delay)
+        })
+        .mount(server)
+        .await;
+}
+
+/// #3415: a rule sent at once with one that stops the tenant (a refused
+/// key, earlier in the plan) keeps the id its create got: the shard records
+/// it, and its row says it was created.
+#[test]
+fn a_datadog_create_sent_with_a_rule_that_stops_the_tenant_keeps_its_id() {
+    use wiremock::matchers::{body_partial_json, method, path};
+    let rt = tokio::runtime::Runtime::new().unwrap();
+    let server = rt.block_on(wiremock::MockServer::start());
+    let (ws, env) = datadog_two(&server);
+    rt.block_on(async {
+        wiremock::Mock::given(method("POST"))
+            .and(path("/api/v2/security_monitoring/rules/validation"))
+            .and(body_partial_json(serde_json::json!({"name": "First"})))
+            .respond_with(
+                wiremock::ResponseTemplate::new(403)
+                    .set_body_json(serde_json::json!({"errors": ["Forbidden"]}))
+                    .set_delay(Duration::from_millis(300)),
+            )
+            .mount(&server)
+            .await;
+        wiremock::Mock::given(method("POST"))
+            .and(path("/api/v2/security_monitoring/rules/validation"))
+            .and(body_partial_json(serde_json::json!({"name": "Second"})))
+            .respond_with(wiremock::ResponseTemplate::new(204))
+            .mount(&server)
+            .await;
+        create_answered(&server, "Second", Duration::ZERO).await;
+    });
+    let (sent, _) = deploy_into(
+        ws.path(),
+        &datadog_args(),
+        &env,
+        &opentide_connectors::builtin(),
+        0,
+        &Buffer::default(),
+    );
+    assert_eq!(
+        datadog_recorded(ws.path(), "00000000-0000-4000-8099-0000000000b2").as_deref(),
+        Some("id-Second")
+    );
+    assert_eq!(
+        datadog_recorded(ws.path(), "00000000-0000-4000-8099-0000000000b1"),
+        None
+    );
+    let Json::Array(results) = value(&sent, "results") else {
+        panic!("no results")
+    };
+    // One row a rule, in plan order: Second's not-attempted row, written
+    // when First failed the tenant, is replaced by what the tenant did.
+    let names: Vec<&str> = results
+        .iter()
+        .map(|row| row.get("name").and_then(Json::as_str).unwrap())
+        .collect();
+    assert_eq!(names, ["First", "Second"], "{results:?}");
+    let second = &results[1];
+    assert_eq!(
+        second.get("status").and_then(Json::as_str),
+        Some("deployed"),
+        "{results:?}"
+    );
+    assert_eq!(
+        second.get("external_id").and_then(Json::as_str),
+        Some("id-Second")
+    );
+}
+
+/// #3415: Ctrl-C while a window is on the wire: the create that already
+/// answered keeps its id in the shard, and the one still waiting records
+/// nothing.
+#[test]
+fn a_datadog_create_that_answered_before_ctrl_c_keeps_its_id() {
+    use wiremock::matchers::{method, path};
+    let rt = tokio::runtime::Runtime::new().unwrap();
+    let server = rt.block_on(wiremock::MockServer::start());
+    let (ws, env) = datadog_two(&server);
+    // Pressed once the slow create has been waiting for half a second: the
+    // fast one answered long before.
+    let waiting: Arc<Mutex<Option<std::time::Instant>>> = Arc::default();
+    let seen = Arc::clone(&waiting);
+    rt.block_on(async {
+        wiremock::Mock::given(method("POST"))
+            .and(path("/api/v2/security_monitoring/rules/validation"))
+            .respond_with(wiremock::ResponseTemplate::new(204))
+            .mount(&server)
+            .await;
+        create_answered(&server, "First", Duration::ZERO).await;
+        wiremock::Mock::given(method("POST"))
+            .and(path("/api/v2/security_monitoring/rules"))
+            .respond_with(move |_: &wiremock::Request| {
+                *seen.lock().unwrap() = Some(std::time::Instant::now());
+                wiremock::ResponseTemplate::new(200).set_delay(Duration::from_secs(30))
+            })
+            .with_priority(10)
+            .mount(&server)
+            .await;
+    });
+    let pressed = move || {
+        waiting
+            .lock()
+            .unwrap()
+            .is_some_and(|since| since.elapsed() > Duration::from_millis(500))
+    };
+    let started = std::time::Instant::now();
+    let (sent, _) = deploy_watched(
+        ws.path(),
+        &datadog_args(),
+        &env,
+        (&opentide_connectors::builtin(), 0),
+        &Buffer::default(),
+        &pressed,
+    );
+    assert!(
+        started.elapsed() < Duration::from_secs(20),
+        "the run waited for the slow create"
+    );
+    assert_eq!(
+        datadog_recorded(ws.path(), "00000000-0000-4000-8099-0000000000b1").as_deref(),
+        Some("id-First")
+    );
+    assert_eq!(
+        datadog_recorded(ws.path(), "00000000-0000-4000-8099-0000000000b2"),
+        None
+    );
+    assert_ne!(sent.report().outcome.exit_code, ExitCode::Success);
 }
 
 /// An Exabeam rule the tenant lost, while git ignores deployment state: it
@@ -3748,6 +4552,17 @@ fn assert_sysdig_modifiers_applied(body: &str) {
     }
 }
 
+/// The preflight's name check on a stand-in Sysdig tenant (#3451): no rule
+/// holds any name.
+async fn mount_name_free(server: &wiremock::MockServer) {
+    use wiremock::matchers::{method, path};
+    wiremock::Mock::given(method("GET"))
+        .and(path("/api/secure/rules/groups"))
+        .respond_with(wiremock::ResponseTemplate::new(200).set_body_string("[]"))
+        .mount(server)
+        .await;
+}
+
 /// Policy 7 of `a_sysdig_deploy_sends_the_body_its_dry_run_shows`, read by id
 /// before its one write and after (#3450): it holds what the write sent.
 async fn mount_policy_seven(server: &wiremock::MockServer) {
@@ -3798,15 +4613,16 @@ fn a_sysdig_deploy_sends_the_body_its_dry_run_shows() {
         wiremock::Mock::given(method("GET"))
             .and(path("/api/v2/policies"))
             .respond_with(wiremock::ResponseTemplate::new(200).set_body_string(
-                r#"[{"id": 7, "name": "Blöck 😀", "ruleNames": []}, {"id": 8, "name": "managed"}]"#,
+                r#"[{"id": 7, "name": "Blöck 😀", "type": "falco", "ruleNames": []}, {"id": 8, "name": "managed", "type": "falco"}]"#,
             ))
             .mount(&server)
             .await;
+        mount_name_free(&server).await;
         mount_policy_seven(&server).await;
     });
     let block = "  sysdig:\n    schema: platform::sysdig::1.0\n    status: STAGING\n    condition: \
                  spawned_process and proc.name = \"é😀\" and m and proc.pname in (l)\n    \
-                 tags: [container]\n    policies: [\"Blöck 😀\"]\n    macros:\n      - name: m\n        \
+                 tags: [container]\n    policies: [7]  # Blöck 😀\n    macros:\n      - name: m\n        \
                  condition: proc.exe = base\n    lists:\n      - name: l\n        items: [bash]\n    \
                  exceptions:\n      - name: e\n        fields: proc.name\n        values: [sh]\n";
     let ws = workspace(
@@ -3878,7 +4694,7 @@ fn a_sysdig_deploy_sends_the_body_its_dry_run_shows() {
     assert_eq!(entry.get("tenant").and_then(Json::as_str), Some("lab"));
     assert_eq!(
         entry.get("policies").map(Json::to_compact).as_deref(),
-        Some(r#"["Blöck 😀"]"#)
+        Some("[7]")
     );
 }
 
@@ -8770,8 +9586,10 @@ fn tenants_deploying_at_once_report_and_record_in_the_plans_order() {
     assert_eq!(
         value(&sent, "error"),
         &Json::str(
-            "Deployment to sysdig failed on First: sysdig_request_failed: create rule: HTTP 500: {\"id\": 10} (and 3 \
-             more failures)"
+            "Deployment to sysdig failed on First: sysdig_create_unconfirmed: create rule: HTTP \
+             500: {\"id\": 10}; Sysdig may have created the rule, so it is not sent again. If it \
+             did, the next create of this name fails with sysdig_rule_name_taken: delete that \
+             rule in Sysdig, or record its id in deployment state (and 3 more failures)"
         )
     );
     for uuid in uuids {
@@ -8804,6 +9622,7 @@ fn sysdig_stands(
     let mut servers = Vec::new();
     for (index, (_, delay, status)) in stands.iter().enumerate() {
         let server = rt.block_on(wiremock::MockServer::start());
+        rt.block_on(mount_name_free(&server));
         rt.block_on(
             wiremock::Mock::given(method("POST"))
                 .and(path("/api/secure/rules"))

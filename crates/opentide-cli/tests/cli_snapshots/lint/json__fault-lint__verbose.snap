@@ -57,7 +57,7 @@ findings: 205
   microsoft_defender_unprojected_output | info | objects/rules/encoded-injection-rule-0074.yaml | 67 | 9
   spl_empty_stage | warning | objects/rules/encoded-injection-rule-0129.yaml | 34 | 27
   kql_table_not_declared | warning | objects/rules/encoded-injection-rule-0253.yaml | 49 | 7
-  falco_unsafe_na_check | warning | objects/rules/encoded-injection-rule-0611.yaml | 50 | 22
+  sysdig_list_self_reference | warning | objects/rules/encoded-injection-rule-0611.yaml | 53 | 9
   microsoft_defender_unprojected_output | info | objects/rules/encoded-relay-rule-0548.yaml | 41 | 9
   microsoft_defender_unprojected_output | info | objects/rules/encoded-spray-rule-0158.yaml | 60 | 9
   microsoft_defender_unprojected_output | info | objects/rules/encoded-tunnel-rule-0431.yaml | 56 | 9
@@ -135,7 +135,6 @@ findings: 205
   eql_expression_depth | warning | objects/rules/rapid-tunnel-rule-0359.yaml | 81 | 271
   microsoft_defender_unprojected_output | info | objects/rules/rapid-tunnel-rule-0486.yaml | 58 | 9
   microsoft_defender_unprojected_output | info | objects/rules/rapid-tunnel-rule-0534.yaml | 51 | 9
-  sysdig_list_self_reference | warning | objects/rules/rapid-tunnel-rule-0625.yaml | 50 | 9
   microsoft_defender_unprojected_output | info | objects/rules/remote-beacon-rule-0100.yaml | 53 | 9
   microsoft_defender_unprojected_output | info | objects/rules/remote-downgrade-rule-0319.yaml | 73 | 9
   microsoft_defender_unprojected_output | info | objects/rules/remote-dropper-rule-0380.yaml | 48 | 9
@@ -191,6 +190,7 @@ findings: 205
   microsoft_defender_unprojected_output | info | objects/rules/silent-implant-rule-0464.yaml | 51 | 9
   kuery_quoted_wildcard | info | objects/rules/silent-injection-rule-0275.yaml | 62 | 20
   microsoft_defender_unprojected_output | info | objects/rules/silent-injection-rule-0492.yaml | 56 | 9
+  falco_unsafe_na_check | warning | objects/rules/silent-loader-rule-0597.yaml | 59 | 22
   microsoft_defender_unprojected_output | info | objects/rules/silent-pivot-rule-0214.yaml | 57 | 9
   lucene_bare_term | info | objects/rules/silent-pivot-rule-0316.yaml | 39 | 20
   lucene_range_operator | warning | objects/rules/silent-pivot-rule-0316.yaml | 39 | 18

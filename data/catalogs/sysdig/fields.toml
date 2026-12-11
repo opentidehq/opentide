@@ -7,8 +7,9 @@
 [[sources]]
 name = "awscloudtrail"
 upstream = "aws_cloudtrail"
+outputs_unvalidated = true
 description = "AWS CloudTrail events, as Sysdig Secure names the source (the upstream cloudtrail plugin's aws_cloudtrail)."
-provenance = "GET /api/settings/falco/filters?eventSource=awscloudtrail (Sysdig Secure SaaS, EU3, 2026-12-10): 96 entries served, 94 distinct names"
+provenance = "GET /api/settings/falco/filters?eventSource=awscloudtrail (Sysdig Secure SaaS, EU3, 2026-12-10): 96 entries served, 94 distinct names; Sysdig does not validate its output fields (EU3, 2026-12-11)"
 fields = [
   "ct.addendum.originaleventid",
   "ct.addendum.originalrequestid",
@@ -795,8 +796,9 @@ fields = [
 
 [[sources]]
 name = "azure_platformlogs"
+unvalidated = true
 description = "Azure platform (activity and resource) logs, as Sysdig Secure reads them."
-provenance = "GET /api/settings/falco/filters?eventSource=azure_platformlogs (Sysdig Secure SaaS, EU3, 2026-12-10): 5 entries served, 23 distinct names; with the fields of https://docs.sysdig.com/en/sysdig-secure/falco-reference-library/azure/ (2026-12-10)"
+provenance = "GET /api/settings/falco/filters?eventSource=azure_platformlogs (Sysdig Secure SaaS, EU3, 2026-12-10): 5 entries served, 23 distinct names; with the fields of https://docs.sysdig.com/en/sysdig-secure/falco-reference-library/azure/ (2026-12-10); Sysdig runs no field validator for it (EU3, 2026-12-11)"
 fields = [
   "azure.compute.containerregistry",
   "azure.compute.functions",

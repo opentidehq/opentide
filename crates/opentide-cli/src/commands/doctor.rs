@@ -24,7 +24,9 @@ use std::process::Command;
 
 use opentide_compile::generate::Output;
 use opentide_connectors::ConnectorError;
-use opentide_connectors::connector::{CREDENTIALS_UNAVAILABLE, DeployError, TenantContext};
+use opentide_connectors::connector::{
+    CREDENTIALS_UNAVAILABLE, DeployError, SetupFinding, TenantContext,
+};
 use opentide_connectors::credentials::Mode as Resolve;
 use opentide_schema::configuration::lint::parse_lint_config;
 use opentide_schema::generate::catalog::CATALOG_DIR;
@@ -1366,7 +1368,13 @@ impl Doctor<'_> {
                         format!("{}: not reached, interrupted", tenant.subject),
                     )
                 } else {
-                    self.reach(platform, tenant, &registry, &environment)
+                    let (reached, setup) = self.reach(platform, tenant, &registry, &environment);
+                    if let Some(setup) = setup {
+                        checks.push(reached.subject(tenant.subject.clone()));
+                        checks.push(setup.subject(tenant.subject.clone()));
+                        continue;
+                    }
+                    reached
                 };
                 checks.push(check.subject(tenant.subject.clone()));
             }
@@ -1376,14 +1384,18 @@ impl Doctor<'_> {
 
     /// Opens `tenant` as a deploy does and runs its platform's read-only
     /// request, through the tenant's own client (its `ssl`, CA bundle,
-    /// timeouts and the run's `--proxy`).
+    /// timeouts and the run's `--proxy`), then, when it passed, the
+    /// platform's read-only checks of the tenant setup ([`Prober::audit`]:
+    /// `None` when the platform has none).
+    ///
+    /// [`Prober::audit`]: opentide_connectors::connector::Prober::audit
     fn probe(
         &self,
         platform: &str,
         tenant: &TenantEnv,
         prober: &dyn opentide_connectors::connector::Prober,
         environment: &opentide_connectors::Environment,
-    ) -> Result<(), DeployError> {
+    ) -> Result<Option<Audited>, DeployError> {
         opentide_connectors::deploy_connection(
             platform,
             &tenant.name,
@@ -1402,7 +1414,14 @@ impl Doctor<'_> {
             };
             opentide_connectors::runtime::sync_call(|| {
                 opentide_connectors::runtime::block_on(watched(
-                    async { Ok(prober.probe(context).await) },
+                    async {
+                        Ok(match prober.probe(context).await {
+                            // The tenant was reached: a failed audit is the
+                            // setup check's, not connectivity's.
+                            Ok(()) => Ok(prober.audit(context).await.transpose()),
+                            Err(failed) => Err(failed),
+                        })
+                    },
                     &cancel,
                     self.cx.interrupted,
                 ))
@@ -1420,14 +1439,39 @@ impl Doctor<'_> {
         })
     }
 
-    /// One tenant's `connectivity` check.
+    /// One tenant's `connectivity` check, and its `tenant_setup` check when
+    /// the tenant was reached and its platform checks a tenant setup.
     fn reach(
         &self,
         platform: &str,
         tenant: &TenantEnv,
         registry: &opentide_connectors::Registry,
         environment: &opentide_connectors::Environment,
-    ) -> Check {
+    ) -> (Check, Option<Check>) {
+        let (reached, findings) = self.reach_tenant(platform, tenant, registry, environment);
+        let setup = findings.map(|audited| match audited {
+            Ok(findings) => tenant_setup(&tenant.subject, &findings),
+            Err(failed) => Check::new(
+                "tenant_setup",
+                "fail",
+                format!(
+                    "{}: the tenant setup could not be checked ({}): {}",
+                    tenant.subject, failed.failure.code, failed.failure.message
+                ),
+            ),
+        });
+        (reached, setup)
+    }
+
+    /// [`reach`](Self::reach)'s `connectivity` check, and what the tenant
+    /// setup's checks found when there were any.
+    fn reach_tenant(
+        &self,
+        platform: &str,
+        tenant: &TenantEnv,
+        registry: &opentide_connectors::Registry,
+        environment: &opentide_connectors::Environment,
+    ) -> (Check, Option<Audited>) {
         let subject = &tenant.subject;
         // What the platform can check comes first: a tenant of a platform
         // with no read-only request is never told to set variables, since
@@ -1437,35 +1481,46 @@ impl Doctor<'_> {
             .and_then(|_| registry.get(platform))
             .and_then(|connector| connector.prober());
         let Some(prober) = prober else {
-            return Check::new(
-                "connectivity",
-                "skip",
-                format!(
-                    "{subject}: not supported by doctor --live: {platform} has no read-only request to make"
+            return (
+                Check::new(
+                    "connectivity",
+                    "skip",
+                    format!(
+                        "{subject}: not supported by doctor --live: {platform} has no read-only request to make"
+                    ),
                 ),
+                None,
             );
         };
         if !tenant.unset.is_empty() {
-            return Check::new(
-                "connectivity",
-                "skip",
-                format!(
-                    "{subject}: not reached, credentials not set: {}",
+            return (
+                Check::new(
+                    "connectivity",
+                    "skip",
+                    format!(
+                        "{subject}: not reached, credentials not set: {}",
+                        tenant.unset.join(", ")
+                    ),
+                )
+                .fix(format!(
+                    "set {} in the environment, then run opentide doctor --live",
                     tenant.unset.join(", ")
-                ),
-            )
-            .fix(format!(
-                "set {} in the environment, then run opentide doctor --live",
-                tenant.unset.join(", ")
-            ));
+                )),
+                None,
+            );
         }
         let outcome = self.probe(platform, tenant, prober, environment);
-        match outcome {
-            Ok(()) => Check::new(
-                "connectivity",
-                "pass",
-                format!("{subject}: reached with its credentials"),
-            ),
+        let check = match outcome {
+            Ok(findings) => {
+                return (
+                    Check::new(
+                        "connectivity",
+                        "pass",
+                        format!("{subject}: reached with its credentials"),
+                    ),
+                    findings,
+                );
+            }
             // A setup key the tenant lacks is a credential that is not there
             // (a literal value was never written, or the key is absent):
             // skipped, as an unset variable is.
@@ -1505,7 +1560,8 @@ impl Doctor<'_> {
                 &tenant.name,
                 failed.failure.code,
             )),
-        }
+        };
+        (check, None)
     }
 
     /// The `gitlab_resource_group` check (#2298): only for a workspace whose
@@ -2278,6 +2334,42 @@ pub(crate) fn on_path(name: &str, path: &str, cwd: &std::path::Path) -> Option<s
         .filter(|folder| !folder.is_empty())
         .map(|folder| cwd.join(folder).join(name))
         .find(|found| found.is_file())
+}
+
+/// What a platform's read-only checks of a tenant setup found, or why they
+/// could not run ([`opentide_connectors::connector::Prober::audit`]).
+type Audited = Result<Vec<SetupFinding>, DeployError>;
+
+/// The `tenant_setup` check of the tenant *subject* from what its platform's
+/// read-only checks of the tenant setup *found* (Sysdig's policies,
+/// sysdig-1.1): `fail` with any error, `warn` with warnings only, else
+/// `pass`. Each finding is named by its code.
+fn tenant_setup(subject: &str, found: &[SetupFinding]) -> Check {
+    if found.is_empty() {
+        return Check::new(
+            "tenant_setup",
+            "pass",
+            format!("{subject}: what the tenant setup names is on the tenant"),
+        );
+    }
+    let listed: Vec<String> = found
+        .iter()
+        .map(|finding| format!("{}: {}", finding.code, finding.message))
+        .collect();
+    let status = if found.iter().any(|finding| finding.error) {
+        "fail"
+    } else {
+        "warn"
+    };
+    Check::new(
+        "tenant_setup",
+        status,
+        format!("{subject}: {}", listed.join("; ")),
+    )
+    .fix(format!(
+        "change the tenant setup to name what the tenant holds (opentide explain {})",
+        found[0].code
+    ))
 }
 
 /// What fixes a tenant `doctor --live` could not reach, by the failure's

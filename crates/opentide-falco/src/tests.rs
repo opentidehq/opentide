@@ -1184,6 +1184,29 @@ fn the_hover_names_the_source_of_the_field() {
     );
     assert!(source_line("proc.name exists", "syscall").starts_with("Source: syscall ("));
     assert!(source_line("evt.num exists", "syscall").starts_with("Source: every source ("));
+    // In a Sysdig block, a source named as the upstream plugin's resolves
+    // against Sysdig's profile (`k8s_audit+sysdig`): a field Sysdig does not
+    // serve says so, as its diagnostic does.
+    let sysdig_line = |text: &str, source: &str| {
+        let hover = crate::hover(text, 1, &sysdig_source(source)).unwrap_or_default();
+        hover
+            .lines()
+            .find(|line| line.starts_with("Source: "))
+            .unwrap_or_default()
+            .to_owned()
+    };
+    for (text, source) in [
+        ("ka.cluster.name exists", "k8s_audit"),
+        ("okta.behaviors exists", "okta"),
+        ("github.workflow.filename exists", "github"),
+    ] {
+        let line = sysdig_line(text, source);
+        assert!(
+            line.contains(&format!("(Sysdig does not serve it for `{source}`)")),
+            "{text}: {line}"
+        );
+    }
+    assert!(sysdig_line("ka.verb exists", "k8s_audit").starts_with("Source: k8s_audit ("));
 }
 
 /// A field of another upstream source keeps naming that source: only a
@@ -1543,11 +1566,6 @@ fn every_sysdig_source_knows_its_fields_and_refuses_a_typo() {
         ("guardduty", "guardduty.type = x", "guardduty.typ = x"),
         ("azure_entra", "entra.operation = x", "entra.operaton = x"),
         (
-            "azure_platformlogs",
-            "azure.resourceGroup = x",
-            "azure.resourceGrup = x",
-        ),
-        (
             "gcp_auditlog",
             "gcp.storage.bucket = x",
             "gcp.storage.buckt = x",
@@ -1578,6 +1596,123 @@ fn every_sysdig_source_knows_its_fields_and_refuses_a_typo() {
         let key = ctx.field_source();
         assert!(Catalog::cached().source(&key).is_some(), "{}", source.name);
     }
+}
+
+/// What Sysdig validates, by source (EU3, 2026-12-11): an unknown field is
+/// an error where Sysdig refuses it, a warning where it deploys all the same
+/// (`azure_platformlogs` everywhere, `awscloudtrail` in an output); a cloud
+/// source's field takes its argument in brackets only.
+#[test]
+fn an_unknown_field_is_an_error_only_where_sysdig_validates_it() {
+    // Sysdig runs no field validator for `azure_platformlogs` (EU3,
+    // 2026-12-11: a misspelt field deploys): its typo is a warning, in a
+    // condition, an output and an exception's fields.
+    let azure = sysdig_source("azure_platformlogs");
+    assert!(errors_of("azure.resourceGroup = x", &azure).is_empty());
+    let typo = crate::analyze_with("azure.resourceGrup = x", &azure).diagnostics;
+    assert!(
+        typo.iter().any(|d| d.code == codes::FALCO_UNKNOWN_FIELD
+            && d.severity == opentide_core::Severity::Warning
+            && d.message.contains("no field validator")),
+        "{typo:?}"
+    );
+    assert!(errors_of("azure.resourceGrup = x", &azure).is_empty());
+    let output = crate::analyze_output("x %azure.resourceGrup", &azure).diagnostics;
+    assert!(
+        output
+            .iter()
+            .all(|d| d.severity != opentide_core::Severity::Error)
+            && output.iter().any(|d| d.code == codes::FALCO_UNKNOWN_FIELD),
+        "{output:?}"
+    );
+    let exception = crate::exceptions::Exception {
+        name: "e".into(),
+        fields: Some(crate::exceptions::Strs::One("azure.resourceGrup".into())),
+        comps: None,
+        values: vec![crate::exceptions::Item::Scalar("x".into())],
+    };
+    let found = crate::exceptions::check(std::slice::from_ref(&exception), &azure);
+    assert!(
+        found.iter().any(|f| f.code == codes::FALCO_UNKNOWN_FIELD)
+            && found
+                .iter()
+                .all(|f| f.level != crate::compile::Level::Error),
+        "{found:?}"
+    );
+    // The same exception on a validated source is refused.
+    let mut k8s = exception;
+    k8s.fields = Some(crate::exceptions::Strs::One("ka.vrb".into()));
+    let found = crate::exceptions::check(std::slice::from_ref(&k8s), &sysdig_source("k8s_audit"));
+    assert!(
+        found.iter().any(
+            |f| f.code == codes::FALCO_UNKNOWN_FIELD && f.level == crate::compile::Level::Error
+        ),
+        "{found:?}"
+    );
+    // Outputs (EU3, 2026-12-11): k8s_audit and okta refuse an unserved
+    // output field ("invalid formatting token"); awscloudtrail validates its
+    // conditions but not its outputs, so there it is a warning.
+    let output_levels = |text: &str, source: &str| -> Vec<(String, opentide_core::Severity)> {
+        crate::analyze_output(text, &sysdig_source(source))
+            .diagnostics
+            .into_iter()
+            .map(|d| (d.code, d.severity))
+            .collect()
+    };
+    let refused = [
+        ("x %ka.cluster.name", "k8s_audit"),
+        ("x %ka.req.pod.initContainers.image", "k8s_audit"),
+        ("y %okta.behaviors", "okta"),
+    ];
+    for (text, source) in refused {
+        assert!(
+            output_levels(text, source).contains(&(
+                codes::FALCO_UNKNOWN_FIELD.to_string(),
+                opentide_core::Severity::Error
+            )),
+            "{text}: {:?}",
+            output_levels(text, source)
+        );
+    }
+    assert!(output_levels("x %ka.user.name", "k8s_audit").is_empty());
+    let message = crate::analyze_output("x %ct.time", &sysdig_source("awscloudtrail"))
+        .diagnostics
+        .into_iter()
+        .map(|d| d.message)
+        .collect::<Vec<_>>();
+    assert!(
+        message
+            .iter()
+            .any(|m| m.contains("does not validate this source's output fields")),
+        "{message:?}"
+    );
+    let unchecked = output_levels("x %ct.time", "awscloudtrail");
+    assert_eq!(
+        unchecked,
+        vec![(
+            codes::FALCO_UNKNOWN_FIELD.to_string(),
+            opentide_core::Severity::Warning
+        )]
+    );
+    assert_eq!(
+        errors_of("ct.time exists", &sysdig_source("awscloudtrail")),
+        vec![codes::FALCO_UNKNOWN_FIELD]
+    );
+    // A cloud source's field takes its argument in brackets only: a dotted
+    // suffix is no field (EU3: "nonexistent field"), not an argument.
+    let entra = sysdig_source("azure_entra");
+    assert_eq!(
+        errors_of("entra.user.name = x", &entra),
+        vec![codes::FALCO_UNKNOWN_FIELD]
+    );
+    // libsinsp's own classes still read one after a dot.
+    assert!(
+        errors_of(
+            "evt.type = open and evt.arg.flags contains O_TRUNC",
+            &sysdig_ctx()
+        )
+        .is_empty()
+    );
 }
 
 /// A Sysdig source named as an upstream one holds exactly what the tenant

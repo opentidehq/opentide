@@ -859,11 +859,21 @@ reported before anything changes.
   means Datadog refused the request, so resending even a create is safe.
 - When the reset is more than 120 seconds away, the call is not resent and is reported as
   `datadog_rate_limited`.
-- A create that gets no answer, or a 5xx, is not resent (`datadog_create_unconfirmed`).
+- A create that gets no answer, or a 5xx, is looked for (#3433): the org's custom rules are listed
+  (`GET /security_monitoring/rules`, page by page; one listing a run per tenant, used only for the
+  creates sent before it began) and matched by the rule's `opentide_uuid:<uuid>` tag. No match: the
+  create is sent once more, and only once. One: its id is recorded as the create's
+  (`datadog_create_confirmed`). More: the rule fails naming them (`datadog_rule_duplicated`). A
+  listing that fails, or a second create unanswered too, is `datadog_create_unconfirmed`.
 - Every other call follows the shared retry policy (`docs/usage/configuration.md`, "Retries").
 
 **A stored id whose rule is gone** (404, or `isDeleted`) is recreated by a run that may create, and
 reported as `datadog_rule_recreated`.
+
+**Concurrency** (#3415). A tenant's rules are deployed four at a time: the requests of up to four
+rules are on the wire together, and each rule is settled, its id recorded and its row printed in
+plan order once the four answered. The rate limits are the org's, so each request waits out its own
+429 as above.
 
 ### 8.4 Failure codes
 
@@ -874,7 +884,9 @@ reported as `datadog_rule_recreated`.
 | `datadog_site` | A `site` outside the known list, with no `api_url` |
 | `datadog_rate_limited` | A 429 after the retries |
 | `datadog_rule_invalid` | A 400 from `/rules/validation` or a write |
-| `datadog_create_unconfirmed` | A create that got no answer, or a 5xx; it is not resent |
+| `datadog_create_unconfirmed` | A create that got no answer, or a 5xx, that the listing could not settle |
+| `datadog_create_confirmed` | (warning) A create that got no answer, or a 5xx, whose rule the listing found: its id is recorded |
+| `datadog_rule_duplicated` | A create that got no answer, or a 5xx, and more than one rule holds its uuid tag |
 | `datadog_concurrent_modification` | A 401 on a `PUT`: the rule changed since the `GET` |
 | `datadog_rule_missing` | The stored id is gone (on `DELETION`) |
 | `datadog_rule_recreated` | The stored id was gone, and deploy created a new rule |

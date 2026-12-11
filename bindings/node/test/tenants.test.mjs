@@ -224,7 +224,7 @@ test('a failed deploy rejects with its scope, status and fields (#1142)', async 
 test('a deploy takes the rule\'s policies, which only Sysdig sends', async () => {
   const connection = connect()
   const body = JSON.stringify({ data: { name: 'Example', queryType: 'events' } })
-  for (const policies of [['Default policy'], []]) {
+  for (const policies of [[101], ['101'], []]) {
     const created = await connection.deploy('22222222-2222-4222-8222-222222222222', 'create', body, { policies })
     assert.equal(created.operation, 'create')
     assert.match(created.remoteId, /^19000000000000000/)

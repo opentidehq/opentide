@@ -7,7 +7,7 @@ exit: 1
 view: diagnostics (code, severity, file, line, column and counts; a warning's text; log events by name; no other message text)
 
 ━━━ stdout · json
-findings: 111
+findings: 109
   issues_found | - | - | - | -
   unknown_key | error | <WS>/.opentide/configurations/deployment.toml | 1 | 1
   unknown_key | error | <WS>/.opentide/configurations/deployment.toml | 2 | 1
@@ -36,8 +36,6 @@ findings: 111
   ecs_type_mismatch | error | <WS>/objects/rules/encoded-downgrade-rule-0078.yaml | 60 | 20
   schema_validation | error | <WS>/objects/rules/encoded-dropper-rule-0107.yaml | 50 | 3
   invalid_uuid | error | <WS>/objects/rules/encoded-exfiltration-rule-0005.yaml | 4 | 9
-  falco_unknown_field | error | <WS>/objects/rules/encoded-injection-rule-0611.yaml | 57 | 54
-  falco_unknown_field | error | <WS>/objects/rules/encoded-injection-rule-0611.yaml | 65 | 11
   yaml_parse | error | <WS>/objects/rules/encoded-tunnel-rule-0030.yaml | 70 | 1
   schema_validation | error | <WS>/objects/rules/hidden-beacon-rule-0121.yaml | 49 | 3
   falco_field_argument | error | <WS>/objects/rules/hidden-exfiltration-rule-0191.yaml | 45 | 27
@@ -97,7 +95,7 @@ findings: 111
   kql_type_mismatch | error | <WS>/objects/rules/scheduled-tunnel-rule-0113.yaml | 52 | 26
   eql_maxspan_unit | error | <WS>/objects/rules/silent-beacon-rule-0162.yaml | 43 | 29
   kql_unknown_column | error | <WS>/objects/rules/silent-loader-rule-0125.yaml | 86 | 15
-  sysdig_source_unknown | error | <WS>/objects/rules/silent-loader-rule-0597.yaml | 70 | 13
+  falco_unknown_field | error | <WS>/objects/rules/silent-loader-rule-0597.yaml | 66 | 54
   eql_unsupported | error | <WS>/objects/rules/silent-pivot-rule-0302.yaml | 46 | 28
   schema_validation | error | <WS>/objects/rules/silent-spray-rule-0014.yaml | 9 | 13
   config_enum_unknown | error | <WS>/objects/rules/silent-spray-rule-0017.yaml | 37 | 15
@@ -121,17 +119,17 @@ findings: 111
   asset_unknown | warning | <WS>/.opentide/configurations/visibility.toml | 72 | 12
 exit_code: 1
 report.stats.objects_checked: 872
-report.stats.queries_checked: 1904
+report.stats.queries_checked: 1905
 schema_version: 1
-summary.errors: 104
-summary.files: 95
+summary.errors: 102
+summary.files: 94
 summary.fixable: 0
 summary.objects: 872
-summary.queries: 1904
+summary.queries: 1905
 summary.warning_files: 2
 summary.warnings: 6
 next_actions[]: 2 items
-report.issues[]: 104 items
+report.issues[]: 102 items
 report.warnings[]: 6 items
 warnings[]: 1 items
 warnings[]: Validation reported warnings
