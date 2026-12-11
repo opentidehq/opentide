@@ -56,7 +56,14 @@ pub const MIN_CHECKED: usize = 100;
 /// points at another spec page, or says what the spec says rather than what
 /// the model enforces, by the serialised names (`schema` for `schema_id` and
 /// `platform_schema`).
-pub const REWRITTEN: [(&str, &str); 18] = [
+pub const REWRITTEN: [(&str, &str); 22] = [
+    // transitional: removed by #3502. specifications#141 (datadog 1.2: third
+    // party, sequence and scheduled rules) merged before the models that
+    // describe those methods.
+    ("DatadogCase", "condition"),
+    ("DatadogCase", "name"),
+    ("DatadogDetection", "method"),
+    ("DatadogDetection", "window"),
     ("DetectionObjective", "metadata"),
     ("DetectionRule", "metadata"),
     // The spec calls these the rule's lifecycle status and severity; deploy
@@ -666,6 +673,10 @@ mod tests {
                 ) else {
                     continue;
                 };
+                // A rewritten row is skipped, never matched: it cannot count.
+                if REWRITTEN.contains(&(name.as_str(), key.as_str())) {
+                    continue;
+                }
                 let cell = text.replace('\n', " ").replace('|', "\\|");
                 rows.push(format!(
                     "### `x` ({name})\n\n| Key | Description |\n|-----|-------------|\n| `{key}` | {cell} |\n\n"

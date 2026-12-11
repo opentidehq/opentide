@@ -23,6 +23,7 @@ use opentide_connectors::sysdig::{
 };
 use opentide_connectors::{ConnectorError, Platform};
 use opentide_schema::vocab::Vocabularies;
+use opentide_workspace::state::sysdig::Recorded as Binding;
 use opentide_workspace::{FileSystem, MemoryFs, Options, RootOptions, Workspace};
 use tokio_util::sync::CancellationToken;
 
@@ -86,6 +87,7 @@ fn step(action: Action, status: &str, name: Option<&str>, policies: &[&str]) -> 
         tuning: falco.tuning,
         disable: strategy == StatusStrategy::Disablement,
         policies: policies.iter().map(|policy| (*policy).to_owned()).collect(),
+        recorded: None,
         // The cassette's policy, by name, as a tenant setup names it until
         // #3447 (2/2).
         tenant_names: true,
@@ -93,14 +95,23 @@ fn step(action: Action, status: &str, name: Option<&str>, policies: &[&str]) -> 
     }
 }
 
-/// A rename's outcome: nothing recorded, the rename refused (#3449).
-fn assert_renaming_fails(outcome: RuleOutcome) {
-    assert_eq!(outcome.state, IdChange::Keep);
-    let message = outcome.failure.unwrap().message;
-    assert!(
-        message.contains("a rename needs a replacement"),
-        "{message}"
-    );
+/// A clean outcome of the corpus rule, recording it in *policies*
+/// (resolved from the policy named, whose id is 7 on the tenant), with the
+/// writes that *landed*.
+fn ok(state: IdChange, policies: Option<&[i64]>, landed: &[&str]) -> RuleOutcome {
+    ok_named("Sysdig Falco Rule", state, policies, landed)
+}
+
+/// [`ok`] for the rule named *name*.
+fn ok_named(name: &str, state: IdChange, policies: Option<&[i64]>, landed: &[&str]) -> RuleOutcome {
+    RuleOutcome {
+        state,
+        binding: policies.map(|policies| Binding::new(name, policies)),
+        warnings: Vec::new(),
+        failure: None,
+        replaces: None,
+        landed: landed.iter().map(|write| (*write).to_owned()).collect(),
+    }
 }
 
 /// *rule* with its `details.output` changed, so its update is sent.
@@ -137,19 +148,15 @@ fn sysdig_deploy_sends_the_documented_requests() {
         cancel: &cancel,
     };
     let deploy = |rule: RuleDeploy| block_on(async { deploy_rule(cx, &rule).await }).unwrap();
-    let ok = |state: IdChange, landed: &[&str]| RuleOutcome {
-        state,
-        warnings: Vec::new(),
-        failure: None,
-        landed: landed.iter().map(|write| (*write).to_owned()).collect(),
-    };
-    let renamed = Some("Sysdig Falco Rule (renamed)");
+    let renamed_name = "Sysdig Falco Rule (renamed)";
+    let renamed = Some(renamed_name);
 
     // Created, recorded, then added to the tenant's policy.
     assert_eq!(
         deploy(step(Action::Create, "STAGING", None, &[POLICY])).unwrap(),
         ok(
             IdChange::Record("42".to_owned()),
+            Some(&[7]),
             &[
                 "rule 42 created",
                 "joined policy 7 ('opentide managed detections')"
@@ -166,18 +173,34 @@ fn sysdig_deploy_sends_the_documented_requests() {
             &[POLICY]
         )))
         .unwrap(),
-        ok(IdChange::Keep, &["rule 42 updated"])
+        ok(IdChange::Keep, Some(&[7]), &["rule 42 updated"])
     );
-    // Renamed: Sysdig keeps a rule's name on update, so the rule fails
-    // before any write until #3449 makes a rename a replacement.
-    assert_renaming_fails(deploy(step(update("42"), "STAGING", renamed, &[POLICY])).unwrap());
+    // Renamed: Sysdig keeps a rule's name on update, so the rule is
+    // replaced (#3449): the new name checked free, rule 43 created and added
+    // to the policy, then rule 42 taken out of it and deleted.
+    assert_eq!(
+        deploy(step(update("42"), "STAGING", renamed, &[POLICY])).unwrap(),
+        ok_named(
+            renamed_name,
+            IdChange::Record("43".to_owned()),
+            Some(&[7]),
+            &[
+                "rule 43 created",
+                "joined policy 7 ('opentide managed detections')",
+                "left policy 7 ('opentide managed detections')",
+                "rule 42 deleted"
+            ]
+        )
+    );
     // Disabled: out of the policy.
     assert_eq!(
-        deploy(step(update("42"), "DISABLED", None, &[POLICY])).unwrap(),
-        ok(
+        deploy(step(update("43"), "DISABLED", renamed, &[POLICY])).unwrap(),
+        ok_named(
+            renamed_name,
             IdChange::Keep,
+            Some(&[]),
             &[
-                "rule 42 updated",
+                "rule 43 updated",
                 "left policy 7 ('opentide managed detections')"
             ]
         )
@@ -185,17 +208,17 @@ fn sysdig_deploy_sends_the_documented_requests() {
     // Deleted: forgotten.
     assert_eq!(
         deploy(step(
-            Action::Delete("42".to_owned()),
+            Action::Delete("43".to_owned()),
             "REMOVED",
-            None,
+            renamed,
             &[POLICY]
         ))
         .unwrap(),
-        ok(IdChange::Forget, &["rule 42 deleted"])
+        ok(IdChange::Forget, None, &["rule 43 deleted"])
     );
     // The recorded rule is gone: created again, with a warning.
-    let recreated = deploy(step(update("42"), "STAGING", None, &[POLICY])).unwrap();
-    assert_eq!(recreated.state, IdChange::Record("43".to_owned()));
+    let recreated = deploy(step(update("43"), "STAGING", None, &[POLICY])).unwrap();
+    assert_eq!(recreated.state, IdChange::Record("44".to_owned()));
     assert_eq!(
         recreated.warnings,
         [Warning {
@@ -209,7 +232,7 @@ fn sysdig_deploy_sends_the_documented_requests() {
     let forgotten = deploy(step(update("99"), "DISABLED", None, &[POLICY])).unwrap();
     assert_eq!(forgotten.state, IdChange::Forget);
     assert_eq!(forgotten.warnings[0].event, "sysdig_rule_missing");
-    // Its name taken (by rule 43, created again): refused before any write.
+    // Its name taken (by rule 44, created again): refused before any write.
     let taken = deploy(step(Action::Create, "STAGING", None, &[POLICY])).unwrap();
     assert_eq!(taken.state, IdChange::Keep);
     assert_eq!(taken.landed, Vec::<String>::new());
@@ -217,7 +240,7 @@ fn sysdig_deploy_sends_the_documented_requests() {
     assert_eq!(failure.code, sysdig::RULE_NAME_TAKEN);
     assert_eq!(
         failure.message,
-        "preflight on tenant staging: the rule name 'Sysdig Falco Rule' is taken by rule 43; \
+        "preflight on tenant staging: the rule name 'Sysdig Falco Rule' is taken by rule 44; \
          nothing was written. Rename the block's rule, or, if that rule is this one, record \
          its id in deployment state"
     );
@@ -348,12 +371,14 @@ fn sysdig_the_generic_deployer_reports_a_rule_created_again() {
         cancel: &cancel,
     };
     let (_, body, _) = compiled("STAGING", None);
+    // Policy 7 holds the rule's name already: the recreated rule is in it.
+    holding_policy_7(&rt, &server, &body);
     let request = opentide_connectors::connector::DeployRequest::new(
         "42".to_owned(),
         opentide_connectors::connector::Operation::Update,
         body,
     )
-    .with_policies(Some(Vec::new()));
+    .with_policies(Some(vec!["7".to_owned()]));
     let platform = sysdig::Sysdig::default();
     let outcome = block_on(async { platform.deployer().unwrap().deploy(cx, &request).await })
         .unwrap()
@@ -406,7 +431,7 @@ fn sysdig_the_generic_deployer_refuses_to_create_again_with_the_requests_refusal
         "deployment state is not kept here, so the new id would be lost",
     );
     let request = DeployRequest::new("42".to_owned(), Operation::Update, body)
-        .with_policies(Some(Vec::new()))
+        .with_policies(Some(vec!["7".to_owned()]))
         .refusing_recreate(refusal.clone());
     let error = block_on(async {
         sysdig::Sysdig::default()
@@ -444,6 +469,8 @@ fn sysdig_a_create_answered_with_a_blank_id_fails_the_rule() {
     for answer in [r#"{"id": ""}"#, r#"{"id": "  "}"#] {
         let rt = tokio::runtime::Runtime::new().unwrap();
         let server = rt.block_on(wiremock::MockServer::start());
+        let (_, body, _) = compiled("STAGING", None);
+        holding_policy_7(&rt, &server, &body);
         rt.block_on(async {
             wiremock::Mock::given(method("GET"))
                 .and(path("/api/secure/rules/groups"))
@@ -472,9 +499,8 @@ fn sysdig_a_create_answered_with_a_blank_id_fails_the_rule() {
             http: &http,
             cancel: &cancel,
         };
-        let (_, body, _) = compiled("STAGING", None);
         let request = DeployRequest::new("42".to_owned(), Operation::Update, body)
-            .with_policies(Some(Vec::new()));
+            .with_policies(Some(vec!["7".to_owned()]));
         let error = block_on(async {
             sysdig::Sysdig::default()
                 .deployer()
@@ -864,6 +890,23 @@ fn sysdig_a_disabled_policy_is_a_warning_and_the_rule_deploys() {
     );
 }
 
+/// The raw `200` a stand-in tenant answers *request* (`VERB /path`) with:
+/// the policy listing holds policy 7, which the rule names (#3448); any
+/// other read (the name check) is an empty list.
+fn raw_answer(request: &str) -> Vec<u8> {
+    let body = if request.starts_with("GET /api/v2/policies") {
+        r#"[{"id": 7, "name": "p7", "type": "falco", "enabled": true, "isDefault": false, "templateId": 0, "version": 1, "ruleNames": [], "rules": []}]"#
+    } else {
+        "[]"
+    };
+    format!(
+        "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\
+         Connection: close\r\n\r\n{body}",
+        body.len()
+    )
+    .into_bytes()
+}
+
 /// A tenant that reads a whole request and drops the connection on a
 /// `POST`, answering the name check first: Rust's raw TCP, so the transport
 /// sees the connection close once the request was sent.
@@ -873,7 +916,7 @@ fn dropping_tenant() -> (String, std::thread::JoinHandle<Vec<String>>) {
     let url = format!("http://{}", listener.local_addr().unwrap());
     let served = std::thread::spawn(move || {
         let mut seen = Vec::new();
-        for stream in listener.incoming().take(2) {
+        for stream in listener.incoming().take(3) {
             let mut stream = stream.unwrap();
             let mut reader = BufReader::new(stream.try_clone().unwrap());
             let mut line = String::new();
@@ -902,13 +945,8 @@ fn dropping_tenant() -> (String, std::thread::JoinHandle<Vec<String>>) {
                 drop(stream);
                 break;
             }
+            stream.write_all(&raw_answer(&request)).unwrap();
             seen.push(request);
-            stream
-                .write_all(
-                    b"HTTP/1.1 200 OK\r\nContent-Type: application/json\r\n\
-                      Content-Length: 2\r\nConnection: close\r\n\r\n[]",
-                )
-                .unwrap();
         }
         seen
     });
@@ -945,7 +983,8 @@ fn sysdig_a_create_whose_connection_drops_after_sending_is_unconfirmed() {
         cancel: &cancel,
     };
     let (_, body, _) = compiled("STAGING", None);
-    let request = DeployRequest::new("", Operation::Create, body).with_policies(Some(Vec::new()));
+    let request =
+        DeployRequest::new("", Operation::Create, body).with_policies(Some(vec!["7".to_owned()]));
     let error = block_on(async { sysdig::Sysdig::default().deploy(cx, &request).await })
         .unwrap()
         .unwrap_err();
@@ -962,6 +1001,7 @@ fn sysdig_a_create_whose_connection_drops_after_sending_is_unconfirmed() {
     assert_eq!(
         served.join().unwrap(),
         [
+            "GET /api/v2/policies",
             "GET /api/secure/rules/groups?name=Sysdig+Falco+Rule",
             "POST /api/secure/rules"
         ],
@@ -979,21 +1019,21 @@ fn sysdig_a_create_that_never_left_is_the_tenant_unreachable() {
     let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
     let url = format!("http://{}", listener.local_addr().unwrap());
     let served = std::thread::spawn(move || {
-        let (mut stream, _) = listener.accept().unwrap();
-        let mut reader = BufReader::new(stream.try_clone().unwrap());
-        loop {
-            let mut line = String::new();
-            reader.read_line(&mut line).unwrap();
-            if line.trim().is_empty() {
-                break;
+        // The policy listing, then the name check.
+        for _ in 0..2 {
+            let (mut stream, _) = listener.accept().unwrap();
+            let mut reader = BufReader::new(stream.try_clone().unwrap());
+            let mut request = String::new();
+            reader.read_line(&mut request).unwrap();
+            loop {
+                let mut line = String::new();
+                reader.read_line(&mut line).unwrap();
+                if line.trim().is_empty() {
+                    break;
+                }
             }
+            stream.write_all(&raw_answer(&request)).unwrap();
         }
-        stream
-            .write_all(
-                b"HTTP/1.1 200 OK\r\nContent-Type: application/json\r\n\
-                  Content-Length: 2\r\nConnection: close\r\n\r\n[]",
-            )
-            .unwrap();
         // The listener closes with this thread: the create is refused.
     });
     let env = opentide_connectors::Environment::from_pairs([(TOKEN.0, TOKEN.1)]);
@@ -1019,7 +1059,8 @@ fn sysdig_a_create_that_never_left_is_the_tenant_unreachable() {
         cancel: &cancel,
     };
     let (_, body, _) = compiled("STAGING", None);
-    let request = DeployRequest::new("", Operation::Create, body).with_policies(Some(Vec::new()));
+    let request =
+        DeployRequest::new("", Operation::Create, body).with_policies(Some(vec!["7".to_owned()]));
     let deployed = block_on(async { sysdig::Sysdig::default().deploy(cx, &request).await });
     served.join().unwrap();
     let error = deployed.unwrap().unwrap_err();
@@ -1520,6 +1561,9 @@ fn sysdig_a_rule_id_is_one_segment_of_the_path_it_is_asked_for_by() {
     use wiremock::matchers::{method, path};
     let rt = tokio::runtime::Runtime::new().unwrap();
     let server = rt.block_on(wiremock::MockServer::start());
+    let (_, body, _) = compiled("STAGING", None);
+    // The policy the recreated rule is in, mounted before the catch-all.
+    holding_policy_7(&rt, &server, &body);
     rt.block_on(async {
         // The preflight's name check: no rule holds the name.
         wiremock::Mock::given(method("GET"))
@@ -1545,13 +1589,12 @@ fn sysdig_a_rule_id_is_one_segment_of_the_path_it_is_asked_for_by() {
         http: &http,
         cancel: &cancel,
     };
-    let (_, body, _) = compiled("STAGING", None);
     let request = opentide_connectors::connector::DeployRequest::new(
         "a/b?c#d".to_owned(),
         opentide_connectors::connector::Operation::Update,
         body,
     )
-    .with_policies(Some(Vec::new()));
+    .with_policies(Some(vec!["7".to_owned()]));
     let platform = sysdig::Sysdig::default();
     block_on(async { platform.deployer().unwrap().deploy(cx, &request).await })
         .unwrap()
@@ -1560,7 +1603,9 @@ fn sysdig_a_rule_id_is_one_segment_of_the_path_it_is_asked_for_by() {
     let read: Vec<_> = received
         .iter()
         .filter(|request| {
-            request.method.as_str() == "GET" && request.url.path() != "/api/secure/rules/groups"
+            request.method.as_str() == "GET"
+                && request.url.path() != "/api/secure/rules/groups"
+                && !request.url.path().starts_with("/api/v2/policies")
         })
         .collect();
     assert_eq!(read.len(), 1, "{received:?}");
@@ -2342,28 +2387,6 @@ fn sysdig_a_rule_that_dropped_its_exception_or_engine_version_is_updated() {
     }
 }
 
-/// A rename fails before any write until #3449 makes it a replacement: Sysdig
-/// keeps a rule's name on update, and no policy is changed.
-#[test]
-fn sysdig_a_rename_fails_before_any_write() {
-    let stand = Stand::new(&["Sysdig Falco Rule"]);
-    stand.hold_rule(42, 7);
-    let (outcomes, requests, _) = run_on(
-        &stand,
-        vec![update_of("STAGING", Some("Sysdig Falco Rule (renamed)"))],
-    );
-    let error = outcomes[0].as_ref().unwrap_err();
-    assert_eq!(error.failure.code, sysdig::REQUEST_FAILED);
-    assert_eq!(
-        error.failure.message,
-        "update rule 42: the block names the rule 'Sysdig Falco Rule (renamed)', the tenant \
-         holds it as 'Sysdig Falco Rule'; Sysdig keeps a rule's name on update, so a rename \
-         needs a replacement, which opentide does not make yet (#3449); nothing was changed"
-    );
-    assert_eq!(sent(&requests), ["GET /api/secure/rules/42"]);
-    assert_eq!(stand.rule_names(), serde_json::json!(["Sysdig Falco Rule"]));
-}
-
 /// A join writes the rule into `rules` as `{ruleName, enabled: true}`.
 #[test]
 fn sysdig_a_join_enables_the_rule_in_the_policy() {
@@ -2419,4 +2442,37 @@ fn sysdig_a_policy_is_found_by_its_id_and_a_malformed_id_is_refused() {
         assert_eq!(error.failure.code, sysdig::POLICY_ID, "{refused}");
         assert!(requests.is_empty(), "{:?}", sent(&requests));
     }
+}
+
+/// Mounts policy 7 on *server*, listed and read by id, already holding the
+/// name of the rule *body* compiles to (Sysdig policies hold rules by name).
+fn holding_policy_7(rt: &tokio::runtime::Runtime, server: &wiremock::MockServer, body: &[u8]) {
+    use wiremock::matchers::{method, path};
+    let rule: serde_json::Value = serde_json::from_slice(body).unwrap();
+    let name = rule["name"].clone();
+    let policy = serde_json::json!({
+        "id": 7, "name": "policy 7", "type": "falco", "version": 1,
+        "ruleNames": [name], "rules": [{"ruleName": name, "enabled": true}],
+        "enabled": true, "isDefault": false, "templateId": 0,
+    });
+    rt.block_on(async {
+        wiremock::Mock::given(method("GET"))
+            .and(path("/api/v2/policies"))
+            .respond_with(
+                wiremock::ResponseTemplate::new(200).set_body_json(serde_json::json!([policy])),
+            )
+            .mount(server)
+            .await;
+        wiremock::Mock::given(method("GET"))
+            .and(path("/api/v2/policies/7"))
+            .respond_with(wiremock::ResponseTemplate::new(200).set_body_json(&policy))
+            .mount(server)
+            .await;
+        // The preflight's name check (#3451): no rule holds the name.
+        wiremock::Mock::given(method("GET"))
+            .and(path("/api/secure/rules/groups"))
+            .respond_with(wiremock::ResponseTemplate::new(200).set_body_string("[]"))
+            .mount(server)
+            .await;
+    });
 }

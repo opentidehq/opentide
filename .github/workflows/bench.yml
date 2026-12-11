@@ -4,17 +4,16 @@
 # only: the python engine (the oracle, opentide 0.23.0 from PyPI) is frozen, and its
 # baselines in budgets.toml are recorded once; nothing here measures it any more.
 #
-# When: in the nightly (ci.yml's `nightly` job calls nightly.yml, whose `benchmarks`
-# job calls this workflow; the schedule
-# runs on the default branch, and Run workflow on ci.yml with scope `nightly` runs it
-# on another) and on demand (Run workflow on this one, which on a branch is how a
+# When: in the nightly (nightly.yml's `benchmarks` job calls this workflow; the schedule
+# runs on the default branch, and Run workflow on nightly.yml runs it on another) and on
+# demand (Run workflow on this one, which on a branch is how a
 # change is measured); never on a pull request or a push. A run measures each command as
 # fresh processes on one runner class, ubuntu-24.04 (4 vCPU, the class the baseline in
 # budgets.toml was recorded on): numbers from another class are not comparable.
 #
 # The comparison base (BASE_BRANCH): development, where the Rust command line is since
 # the Unified Core landed there (epic #790). The rust engine's last result is the
-# bench-rust artifact of the newest run on BASE_BRANCH, of ci.yml's nightly or of this workflow run alone, whose job for that
+# bench-rust artifact of the newest run on BASE_BRANCH, of the nightly or of this workflow run alone, whose job for that
 # engine succeeded on the same CPU model (scripts/ci/bench_reference.py). A job that failed its check is never the
 # reference, so a regression stays red until it is fixed or the budgets are
 # re-recorded on purpose. Each run keeps its own results as the bench-rust
@@ -26,8 +25,8 @@
 name: Benchmarks
 
 on:
-  # Part of the nightly: nightly.yml calls this workflow (ci.yml's `nightly` scope,
-  # .github/AGENTS.md); Run workflow runs it alone. Never on a pull request
+  # Part of the nightly: nightly.yml calls this workflow (.github/AGENTS.md); Run
+  # workflow runs it alone. Never on a pull request
   # or a push, so it never blocks a merge.
   workflow_call:
   workflow_dispatch:
@@ -44,8 +43,8 @@ jobs:
     # `Benchmarks (<engine>)`: the name scripts/ci/bench_reference.py looks
     # for in the earlier runs.
     name: Benchmarks (rust)
-    # Per run: every run (the nightly through ci.yml, or Run workflow) keeps a
-    # complete result. Called from ci.yml, github.run_id is ci.yml's run.
+    # Per run: every run (the nightly, or Run workflow) keeps a complete
+    # result. Called from nightly.yml, github.run_id is the nightly's run.
     concurrency:
       group: bench-${{ github.run_id }}-rust
       cancel-in-progress: false
@@ -79,8 +78,9 @@ jobs:
       - uses: taiki-e/install-action@ba5e746c23a7afe3397118297613968c6e2d46e6 # v2.90.16
         with:
           tool: sccache@0.19.0
-      # The compiler cache's week: its key is the toolchain and the ISO week,
-      # so a family is saved once a week (tests/test_ci/test_workflows.py).
+      # The compiler cache's week: a family's copies are keyed on the toolchain,
+      # the ISO week and the run that saved them (.github/actions/rust-setup):
+      # the newest of this week, else the newest.
       - name: Compiler cache week
         id: week
         shell: bash
@@ -89,8 +89,10 @@ jobs:
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ${{ env.SCCACHE_DIR }}
-          key: sccache-full-set-${{ runner.os }}-${{ hashFiles('rust-toolchain.toml') }}-${{ steps.week.outputs.week }}
-          restore-keys: sccache-full-set-${{ runner.os }}-${{ hashFiles('rust-toolchain.toml') }}-
+          key: sccache-full-set-${{ runner.os }}-${{ hashFiles('rust-toolchain.toml') }}-${{ steps.week.outputs.week }}-${{ github.run_id }}
+          restore-keys: |
+            sccache-full-set-${{ runner.os }}-${{ hashFiles('rust-toolchain.toml') }}-${{ steps.week.outputs.week }}-
+            sccache-full-set-${{ runner.os }}-${{ hashFiles('rust-toolchain.toml') }}-
 
       # One uv release: the oracle's Python (ORACLE_PYTHON in xtask/src/bench/oracle.rs) is
       # a uv-managed download this release knows.
@@ -144,8 +146,8 @@ jobs:
           jq -e '.ok == true' "$RUNNER_TEMP/docs.json" > /dev/null
           echo "generate docs opened no network connection."
 
-      # The newest run on BASE_BRANCH, of ci.yml's nightly (which calls this
-      # workflow, so the run and its artifacts are ci.yml's) or of this workflow
+      # The newest run on BASE_BRANCH, of the nightly (which calls this
+      # workflow, so the run and its artifacts are nightly.yml's) or of this workflow
       # run alone, whose job for this engine succeeded on this run's CPU: its
       # bench-<engine> artifact is the reference (scripts/ci/bench_reference.py).
       - name: Find the base branch's last result

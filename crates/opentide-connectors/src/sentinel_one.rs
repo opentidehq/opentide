@@ -832,6 +832,7 @@ impl Deployer for SentinelOne {
             };
             Ok(DeployOutcome {
                 id_change: None,
+                sysdig: None,
                 events: Vec::new(),
                 remote_id,
                 operation: request.operation,
