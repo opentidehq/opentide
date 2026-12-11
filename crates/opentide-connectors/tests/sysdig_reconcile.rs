@@ -831,12 +831,14 @@ fn a_rule_created_again_leaves_its_recorded_policies_no_longer_desired() {
     assert_eq!(events, ["sysdig_rule_recreated"]);
 }
 
-/// A tuning whose binding records a policy leaves none: its name is its
-/// base rule's, which stays in the policy; it records none.
+/// A tuning whose binding records a policy (one built by hand: a read
+/// refuses it) leaves none: its name is its base rule's, which stays in the
+/// policy; it records none.
 #[test]
 fn a_tuning_leaves_no_policy_its_binding_records() {
     let stand = Stand::new(&[(101, &["Base rule"])]);
-    let mut tuning = rule(update(), &[], recorded(&[101]));
+    let bound = Recorded::new("Base rule", [101]).with_tuning(true);
+    let mut tuning = rule(update(), &[], Some(bound));
     tuning.tuning = true;
     tuning.name = "Base rule".to_owned();
     tuning.body = serde_json::to_vec(&rule_body("Base rule", true)).unwrap();
@@ -869,9 +871,17 @@ fn a_prune_reads_no_rule_and_leaves_the_policies_holding_its_name() {
     done.unwrap();
     assert!(!stand.has_rule(42));
     assert_eq!(stand.holding(NAME), Vec::<i64>::new());
-    assert!(
-        !requests.contains(&"GET /api/secure/rules/42".to_owned()),
-        "{requests:?}"
+    // No `GET /api/secure/rules/42`: the listing, the leave (read, write,
+    // read back), then the delete.
+    assert_eq!(
+        requests,
+        [
+            "GET /api/v2/policies",
+            "GET /api/v2/policies/101",
+            "PUT /api/v2/policies/101",
+            "GET /api/v2/policies/101",
+            "DELETE /api/secure/rules/42",
+        ]
     );
 }
 
@@ -909,4 +919,40 @@ fn a_tuning_s_binding_says_it_is_one() {
     let tuned = outcomes[1].binding.as_ref().unwrap();
     assert!(tuned.tuning);
     assert_eq!(tuned.policies, Vec::<i64>::new());
+}
+
+/// A block that became a tuning, or stopped being one, needs a replacement
+/// (#3449): until then its update fails before any write, either way.
+#[test]
+fn an_update_flipping_tuning_is_refused_before_any_write() {
+    for (bound, block, says) in [
+        (
+            true,
+            false,
+            "records it as a tuning, and the block now makes it a rule",
+        ),
+        (
+            false,
+            true,
+            "records it as a rule, and the block now makes it a tuning",
+        ),
+    ] {
+        let stand = Stand::new(&[(101, &[NAME])]);
+        let mut update = rule(
+            update(),
+            if block { &[] } else { &[101] },
+            Some(Recorded::new(NAME, []).with_tuning(bound)),
+        );
+        update.tuning = block;
+        let (outcomes, requests) = deploy(&stand, &[update]);
+        let failure = outcomes[0].failure.as_ref().unwrap();
+        assert!(failure.message.contains(says), "{}", failure.message);
+        assert!(
+            failure.message.contains("nothing was changed"),
+            "{}",
+            failure.message
+        );
+        assert_eq!(requests, Vec::<String>::new(), "{bound} -> {block}");
+        assert_eq!(stand.holding(NAME), [101]);
+    }
 }

@@ -1393,6 +1393,27 @@ async fn run(
         Action::Create => return create(client, rule, &wanted, None, &[], outcome).await,
         Action::Update(rule_id) => rule_id,
     };
+    // A block that became a tuning, or stopped being one, needs a
+    // replacement (sysdig-1.1 1.8), which #3449 makes. Until then it fails
+    // here, before any write, as a rename does.
+    if let Some(recorded) = &rule.recorded
+        && recorded.tuning != rule.tuning
+    {
+        let (was, is) = if recorded.tuning {
+            ("a tuning", "a rule")
+        } else {
+            ("a rule", "a tuning")
+        };
+        return Err(ApiError::request(
+            None,
+            format!(
+                "update rule {rule_id}: deployment state records it as {was}, and the block now \
+                 makes it {is}; that needs a replacement, which opentide does not make yet \
+                 (#3449); nothing was changed"
+            ),
+        )
+        .into());
+    }
     let Some(remote) = client.get_rule(rule_id).await? else {
         return recreate(client, rule, &wanted, rule_id, outcome).await;
     };
@@ -2015,16 +2036,19 @@ impl Deployer for Sysdig {
         Box::pin(async move { self.open(cx).await.map(|()| tenant_state()) })
     }
 
-    /// One rule, from the compiled body alone: its name and whether it is a
-    /// tuning are read from the body (`name`, `details.append`), a
-    /// [`Operation::Disable`] disables, and the rule joins (or, disabled,
-    /// leaves) the request's runtime policies ([`DeployRequest::policies`]:
-    /// the block's), else the tenant's (its setup's `policies`), as
-    /// `opentide deploy` chooses them. A recorded rule the tenant lost is
-    /// created again and its new id returned, unless the request refuses it
-    /// ([`DeployRequest::recreate_refusal`]). A delete sent without a body
-    /// reads the rule's name from the tenant, to take it out of the
-    /// policies. A created rule's id is the [`RULE_CREATED`] event.
+    /// One rule. A create, update or disable reads its name and whether it
+    /// is a tuning from the compiled body (`name`, `details.append`); a
+    /// [`Operation::Disable`] disables. Its runtime policies are the
+    /// request's ([`DeployRequest::policies`]: the block's), else the
+    /// tenant's (its setup's `policies`), as `opentide deploy` chooses them,
+    /// reconciled against the binding ([`DeployRequest::recorded`]); an
+    /// update whose binding's `tuning` differs from the body's is refused
+    /// before any write. A recorded rule the tenant lost is created again
+    /// and its new id returned, unless the request refuses it
+    /// ([`DeployRequest::recreate_refusal`]). A delete takes the name and
+    /// whether the rule is a tuning from its binding, with no `GET`; only a
+    /// delete with neither binding nor body reads the rule. A created rule's
+    /// id is the [`RULE_CREATED`] event.
     ///
     /// A rule Sysdig refuses fails with [`REQUEST_FAILED`] and its status
     /// ([`RATE_LIMITED`], [`POLICY_WRITE_CONFLICT`] or [`RULE_WRITE_DROPPED`]
