@@ -2485,12 +2485,9 @@ fn sysdig_a_rule_takes_the_tenants_policies_of_its_sources_type() {
         let error = outcomes[0].as_ref().unwrap_err();
         assert_eq!(error.failure.code, sysdig::POLICY_REQUIRED);
         assert!(
-            error
-                .failure
-                .message
-                .starts_with(
-                    "sysdig_policy_required: the rule 'Sysdig Falco Rule' names no runtime policy"
-                ),
+            error.failure.message.starts_with(
+                "sysdig_policy_required: the rule 'Sysdig Falco Rule' names no runtime policy"
+            ),
             "{}",
             error.failure.message
         );
