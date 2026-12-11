@@ -26,7 +26,7 @@ use super::lift::plain;
 use super::methods::py_model;
 
 plain! {
-    schema::objects::falco::FalcoItem => type_hint_union!(hint::INT, hint::STR),
+    schema::objects::falco::FalcoItem => type_hint_union!(hint::INT, hint::FLOAT, hint::STR),
     schema::objects::metadata::Version => type_hint_union!(hint::STR, hint::INT),
     schema::objects::platform::bitdefender::CriterionValue => type_hint_union!(hint::STR, hint::INT),
     schema::objects::platform::bitdefender::ScanType => hint::STR,
@@ -135,8 +135,8 @@ py_model! {
     schema_alias = ;
     rule = ;
     fields {
-        macro_name: Option<String> = "The macro's name (Sysdig's `name` on `/api/secure/falco/macros`).\nSerialised as `macro`; `macro_name` in Rust and Python, where\n`macro` is reserved.",
-        list_name: Option<String> = "The list's name (Sysdig's `name` on `/api/secure/falco/lists`).\nSerialised as `list`; `list_name` in Rust and Python, where `list`\nwould shadow the builtin in the stubs.",
+        macro_name: Option<String> = "The macro's name (Sysdig's `name` on `/api/secure/falco/macros`).",
+        list_name: Option<String> = "The list's name (Sysdig's `name` on `/api/secure/falco/lists`).",
         append: bool = "`true` adds this entry to the definition of that name; `false`\ndefines it.",
         condition: Option<String> = "A macro's Falco condition; with `append`, starting with `and` or\n`or`. Sent as written, lines joined with single spaces.",
         items: Option<Vec<schema::objects::falco::FalcoItem>> = "A list's items, in order; with `append`, at least one.",

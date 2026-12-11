@@ -316,7 +316,7 @@ fn leaves() -> Vec<Leaf> {
     opentide_schema::objects::platform::bitdefender::Severity => Some("hint::STR"),
     opentide_schema::objects::metadata::Version => Some("type_hint_union!(hint::STR, hint::INT)"),
     opentide_schema::objects::threat::Killchain => Some("type_hint_union!(hint::STR, hint::STRS)"),
-    opentide_schema::objects::falco::FalcoItem => Some("type_hint_union!(hint::INT, hint::STR)"),
+    opentide_schema::objects::falco::FalcoItem => Some("type_hint_union!(hint::INT, hint::FLOAT, hint::STR)"),
     opentide_schema::objects::platform::sysdig::OneOrMany => Some("type_hint_union!(hint::STR, hint::STRS)"),
     opentide_schema::objects::platform::graylog::StringOrList => Some("type_hint_union!(hint::STR, hint::STRS)"),
     opentide_schema::objects::platform::elastic::JobId => Some("type_hint_union!(hint::STR, hint::STRS)"),

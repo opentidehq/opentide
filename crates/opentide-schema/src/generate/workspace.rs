@@ -22,10 +22,12 @@ use super::router::{router, schema_artifact_name, template_artifact_name};
 use super::snippets::{core_snippet, platform_snippet};
 use super::template::{Options, TemplateError, render};
 
-/// The Tide object families (`CORE_OBJECT_TYPES`). `falco` (draft) is an
-/// organisation's Falco macros and lists: no object names it by UUID, so it
-/// has no object vocabulary ([`crate::vocab::OBJECT_TYPES`]).
-pub const CORE_OBJECT_TYPES: [&str; 4] = ["threat", "objective", "rule", "falco"];
+/// The object families the generator writes schemas and templates for: the
+/// core families (`threat`, `objective`, `rule`) and the optional `falco`
+/// family (draft), an organisation's Falco macros and lists. No object names
+/// a Falco definition by UUID, so it has no object vocabulary
+/// ([`crate::vocab::OBJECT_TYPES`]).
+pub const OBJECT_FAMILIES: [&str; 4] = ["threat", "objective", "rule", "falco"];
 
 /// Folder under the templates directory that holds the platform templates.
 pub const PLATFORM_TEMPLATES_DIR: &str = "platforms";
@@ -266,7 +268,7 @@ pub fn templates(config: Node<'_>) -> Result<Vec<Artifact>, GenerateError> {
     };
     let mut artifacts: Vec<Artifact> = Vec::new();
     for family in &settings.metaschemas {
-        if !CORE_OBJECT_TYPES.contains(&family.as_str()) {
+        if !OBJECT_FAMILIES.contains(&family.as_str()) {
             continue;
         }
         let Some(configured) = settings.template_for(family) else {
@@ -414,7 +416,7 @@ pub fn router_artifact(config: Node<'_>) -> Artifact {
         .find(|(key, _)| key == "router")
         .and_then(|(_, value)| value.clone())
         .unwrap_or_else(|| "opentide.schema.json".to_owned());
-    let ids = identifiers_for_families(&CORE_OBJECT_TYPES);
+    let ids = identifiers_for_families(&OBJECT_FAMILIES);
     Artifact {
         path: join(&settings.schemas_dir, &name),
         text: super::json::to_text(&router(&ids)),
@@ -425,7 +427,7 @@ pub fn router_artifact(config: Node<'_>) -> Artifact {
 /// (`schema_artifact_name`): where `generate schemas` writes them.
 pub fn schema_paths(config: Node<'_>) -> Vec<(SchemaId, String)> {
     let settings = Settings::of(config);
-    identifiers_for_families(&CORE_OBJECT_TYPES)
+    identifiers_for_families(&OBJECT_FAMILIES)
         .into_iter()
         .map(|id| {
             let name = settings
@@ -681,7 +683,7 @@ enabled = true
 
     #[test]
     fn identifiers_are_the_object_revisions_sorted() {
-        let ids: Vec<String> = identifiers_for_families(&CORE_OBJECT_TYPES)
+        let ids: Vec<String> = identifiers_for_families(&OBJECT_FAMILIES)
             .iter()
             .map(ToString::to_string)
             .collect();
@@ -814,7 +816,7 @@ enabled = true
         assert_eq!(written.path, ".opentide/schemas/opentide.schema.json");
         assert_eq!(
             written.text,
-            super::super::json::to_text(&router(&identifiers_for_families(&CORE_OBJECT_TYPES)))
+            super::super::json::to_text(&router(&identifiers_for_families(&OBJECT_FAMILIES)))
         );
         assert_eq!(
             visibility_schema_path(tree.node()),

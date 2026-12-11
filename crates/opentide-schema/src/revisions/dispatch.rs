@@ -487,7 +487,8 @@ fn convert(
             TideObject::ObjectiveV1_0,
         ),
         FalcoDefinitionV1_0::SCHEMA_IDENTIFIER => boxed(
-            from_node::from_document::<FalcoDefinitionV1_0>(document),
+            from_node::from_document::<FalcoDefinitionV1_0>(document)
+                .map_err(crate::objects::falco::spec_codes),
             TideObject::FalcoV1_0,
         ),
         RuleV1_0::SCHEMA_IDENTIFIER => boxed(

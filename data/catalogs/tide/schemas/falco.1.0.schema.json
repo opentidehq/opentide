@@ -30,16 +30,16 @@
           ]
         },
         "list": {
-          "description": "The list's name (Sysdig's name on /api/secure/falco/lists). Serialised as list; list_name in Rust and Python, where list would shadow the builtin in the stubs.",
-          "markdownDescription": "The list's name (Sysdig's `name` on `/api/secure/falco/lists`).\nSerialised as `list`; `list_name` in Rust and Python, where `list`\nwould shadow the builtin in the stubs.",
+          "description": "The list's name (Sysdig's name on /api/secure/falco/lists).",
+          "markdownDescription": "The list's name (Sysdig's `name` on `/api/secure/falco/lists`).",
           "type": [
             "string",
             "null"
           ]
         },
         "macro": {
-          "description": "The macro's name (Sysdig's name on /api/secure/falco/macros). Serialised as macro; macro_name in Rust and Python, where macro is reserved.",
-          "markdownDescription": "The macro's name (Sysdig's `name` on `/api/secure/falco/macros`).\nSerialised as `macro`; `macro_name` in Rust and Python, where\n`macro` is reserved.",
+          "description": "The macro's name (Sysdig's name on /api/secure/falco/macros).",
+          "markdownDescription": "The macro's name (Sysdig's `name` on `/api/secure/falco/macros`).",
           "type": [
             "string",
             "null"
@@ -68,10 +68,13 @@
           "type": "integer"
         },
         {
+          "type": "number"
+        },
+        {
           "type": "string"
         }
       ],
-      "description": "One item of a list: Falco's loader takes text and numbers alike."
+      "description": "One item of a list: Falco's loader takes text and numbers alike (a boolean is neither, and is refused)."
     },
     "FalcoSysdig": {
       "additionalProperties": false,

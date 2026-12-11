@@ -49,10 +49,14 @@ fn constraint_codes_read_every_model_that_reports_one() {
         .map(|(name, _)| name)
         .collect();
     reporting.sort();
-    // Graylog's findings are reported by `report_finding` in `mod.rs`.
+    // Graylog's findings are reported by `report_finding` in `mod.rs`. A
+    // Falco definition's codes (`objects/falco.rs`) are an object's, not a
+    // platform block's: the `schema` check names them itself, and they are
+    // held below.
     assert_eq!(
         reporting,
         [
+            "objects/falco.rs",
             "objects/platform/bitdefender/checks.rs",
             "objects/platform/datadog.rs",
             "objects/platform/exabeam.rs",
@@ -81,4 +85,11 @@ fn constraint_codes_read_every_model_that_reports_one() {
         assert!(unique.contains(code), "{code}");
     }
     assert!(!unique.contains("unknown_key"));
+    for code in [
+        opentide_schema::objects::falco::codes::FALCO_DEFINITION_KIND,
+        opentide_schema::objects::falco::codes::FALCO_DEFINITION_PLATFORM,
+    ] {
+        assert!(opentide_core::codes::ALL.contains(&code), "{code}");
+        assert!(!unique.contains(code), "{code}");
+    }
 }

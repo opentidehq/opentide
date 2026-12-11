@@ -1854,8 +1854,8 @@ pub enum RootCommand {
     Info(InfoArgs),
     #[command(
         name = "new",
-        about = "Scaffold a threat, objective or rule from its template",
-        long_about = "Scaffold a threat, objective or rule from its template\n\nThe new file gets a fresh UUID, today's date, your git author and the organisation `opentide setup --org` configured, and is named the way opentide lint expects. Required values nobody has chosen yet are placeholders, listed in the output: replace them, then run opentide validate --file on the path.",
+        about = "Scaffold a threat, objective, rule or Falco definition from its template",
+        long_about = "Scaffold a threat, objective, rule or Falco definition from its template\n\nThe new file gets a fresh UUID, today's date, your git author and the organisation `opentide setup --org` configured, and is named the way opentide lint expects. Required values nobody has chosen yet are placeholders, listed in the output: replace them, then run opentide validate --file on the path.",
         after_help = "Examples:\n  $ opentide new threat --name \"Credential Dumping\"",
         subcommand_required = true,
         arg_required_else_help = true,

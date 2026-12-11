@@ -16,6 +16,7 @@ use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
 use crate::FromNode;
+use crate::error::{ErrorKind, SchemaError};
 use crate::objects::metadata::{ObjectMetadata, ObjectReferences};
 use crate::pins::Pins;
 
@@ -50,14 +51,21 @@ impl FalcoFinding {
     }
 }
 
-/// One item of a list: Falco's loader takes text and numbers alike.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema, FromNode)]
+/// One item of a list: Falco's loader takes text and numbers alike (a
+/// boolean is neither, and is refused).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema, FromNode)]
 #[serde(untagged)]
 #[from_node(union)]
 pub enum FalcoItem {
-    /// A number, sent as written.
+    /// A whole number, sent as written.
     #[schemars(description = "")]
     Number(i64),
+    /// A number with a fraction, sent as written.
+    #[schemars(
+        description = "",
+        schema_with = "crate::objects::platform::number_schema"
+    )]
+    Float(f64),
     /// Text: a value, or the name of another list.
     #[schemars(description = "")]
     Text(String),
@@ -68,27 +76,28 @@ impl FalcoItem {
     pub fn text(&self) -> String {
         match self {
             Self::Number(number) => number.to_string(),
+            Self::Float(number) => number.to_string(),
             Self::Text(text) => text.clone(),
         }
     }
 }
 
 /// The definition (`falco`): a macro or a list, a base or an append.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema, Validate, FromNode)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema, Validate, FromNode)]
 #[serde(deny_unknown_fields)]
 #[garde(context(Pins))]
 #[schemars(rename = "FalcoBody", description = "")]
 #[from_node(model = "FalcoBody")]
 pub struct FalcoBody {
+    // Serialised as `macro`; `macro_name` in Rust and Python, where `macro`
+    // is reserved.
     /// The macro's name (Sysdig's `name` on `/api/secure/falco/macros`).
-    /// Serialised as `macro`; `macro_name` in Rust and Python, where
-    /// `macro` is reserved.
     #[serde(rename = "macro", default, skip_serializing_if = "Option::is_none")]
     #[garde(skip)]
     pub macro_name: Option<String>,
+    // Serialised as `list`; `list_name` in Rust and Python, where `list`
+    // would shadow the builtin in the stubs.
     /// The list's name (Sysdig's `name` on `/api/secure/falco/lists`).
-    /// Serialised as `list`; `list_name` in Rust and Python, where `list`
-    /// would shadow the builtin in the stubs.
     #[serde(rename = "list", default, skip_serializing_if = "Option::is_none")]
     #[garde(skip)]
     pub list_name: Option<String>,
@@ -138,8 +147,9 @@ impl FalcoBody {
         }
     }
 
-    /// The condition as deploy sends it: its lines joined with single
-    /// spaces, trailing white space dropped.
+    /// The condition as deploy sends it: each line trimmed at both ends,
+    /// blank lines dropped, and the rest joined with single spaces (a YAML
+    /// block scalar's line breaks and indentation are not Falco's).
     pub fn joined_condition(&self) -> Option<String> {
         self.condition.as_deref().map(|condition| {
             condition
@@ -191,7 +201,7 @@ pub struct FalcoConfigurations {
 }
 
 /// A Falco macro or list an organisation owns (`falco::1.0`, draft).
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema, Validate, FromNode)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema, Validate, FromNode)]
 #[serde(deny_unknown_fields)]
 #[garde(context(Pins))]
 #[schemars(rename = "FalcoDefinition")]
@@ -229,9 +239,10 @@ impl FalcoDefinitionV1_0 {
     pub const SCHEMA_IDENTIFIER: &'static str = "falco::1.0";
 
     /// The object constraints the definition breaks, by the spec's
-    /// Constraints table, each at its field. `falco_definition_platform`
-    /// beyond a blank `status` (another platform, another key) is the
-    /// conversion's: the model is closed.
+    /// Constraints table, each at its field. The ones a closed model
+    /// refuses before there is a definition (another platform or key under
+    /// `configurations`, a missing `status`, a non-boolean `append`, items
+    /// that are not scalars) are [`spec_codes`]'s.
     pub fn findings(&self) -> Vec<FalcoFinding> {
         let mut found = Vec::new();
         let body = &self.falco;
@@ -313,6 +324,41 @@ impl FalcoDefinitionV1_0 {
     }
 }
 
+/// The conversion's errors with the spec's codes where its Constraints
+/// table names one: `falco_definition_platform` for a key other than
+/// `sysdig` under `configurations`, a key other than `enabled`, `status`,
+/// `tenants` and `flags` under `configurations.sysdig`, or a missing
+/// `configurations`, `sysdig` or `status`; `falco_definition_kind` for an
+/// `append` that is not a boolean and for `items` that are not a list of
+/// strings and numbers. Each error keeps its path and message.
+pub fn spec_codes(mut errors: Vec<SchemaError>) -> Vec<SchemaError> {
+    for error in &mut errors {
+        if let Some(code) = spec_code(error) {
+            error.kind = ErrorKind::Constraint(code);
+        }
+    }
+    errors
+}
+
+/// The spec's code for one conversion error, if its table names one.
+fn spec_code(error: &SchemaError) -> Option<&'static str> {
+    let path = error.field_path();
+    let path: Vec<&str> = path.iter().map(String::as_str).collect();
+    match (error.kind, path.as_slice()) {
+        (ErrorKind::UnknownKey, ["configurations", _] | ["configurations", "sysdig", _])
+        | (
+            ErrorKind::Missing,
+            ["configurations"]
+            | ["configurations", "sysdig"]
+            | ["configurations", "sysdig", "status"],
+        ) => Some(codes::FALCO_DEFINITION_PLATFORM),
+        (ErrorKind::InvalidType(_), ["falco", "append"] | ["falco", "items", ..]) => {
+            Some(codes::FALCO_DEFINITION_KIND)
+        }
+        _ => None,
+    }
+}
+
 /// Whether an appended condition starts with the word `and` or `or`.
 fn starts_with_join(condition: &str) -> bool {
     let word: String = condition
@@ -363,7 +409,7 @@ metadata:
 description: The CI runners' process names.
 falco:
   list: ci_runners
-  items: [gitlab-runner, buildkite-agent, 8080]
+  items: [gitlab-runner, buildkite-agent, 8080, 1.5]
 configurations:
   sysdig:
     status: PRODUCTION
@@ -423,7 +469,7 @@ configurations:
             .flatten()
             .map(FalcoItem::text)
             .collect();
-        assert_eq!(items, ["gitlab-runner", "buildkite-agent", "8080"]);
+        assert_eq!(items, ["gitlab-runner", "buildkite-agent", "8080", "1.5"]);
         assert!(!definition.configurations.sysdig.enabled);
         assert!(definition.codes().is_empty());
     }
@@ -485,6 +531,80 @@ configurations:
                 .codes()
                 .is_empty()
         );
+    }
+
+    /// `(code, field path)` of each conversion error, with the spec's
+    /// codes put in.
+    fn refused(text: &str) -> Vec<(&'static str, String)> {
+        match parse(text) {
+            Ok(_) => Vec::new(),
+            Err(errors) => spec_codes(errors)
+                .iter()
+                .map(|error| {
+                    (
+                        error.code(crate::error::Surface::Object),
+                        error.field_path().join("."),
+                    )
+                })
+                .collect(),
+        }
+    }
+
+    #[test]
+    fn what_the_closed_model_refuses_has_the_spec_codes() {
+        let platform = codes::FALCO_DEFINITION_PLATFORM;
+        let kind = codes::FALCO_DEFINITION_KIND;
+        let other = COMPLETE.replace(
+            "    flags: [tuning]\n",
+            "    flags: [tuning]\n  elastic: {}\n",
+        );
+        assert_eq!(
+            refused(&other),
+            [(platform, "configurations.elastic".to_owned())]
+        );
+        let key = COMPLETE.replace(
+            "    flags: [tuning]\n",
+            "    flags: [tuning]\n    policies: [1]\n",
+        );
+        assert_eq!(
+            refused(&key),
+            [(platform, "configurations.sysdig.policies".to_owned())]
+        );
+        let missing = LIST.replace("    status: PRODUCTION\n", "    enabled: true\n");
+        assert_eq!(
+            refused(&missing),
+            [(platform, "configurations.sysdig.status".to_owned())]
+        );
+        let no_sysdig = LIST.replace("  sysdig:\n    status: PRODUCTION\n", "  {}\n");
+        assert_eq!(
+            refused(&no_sysdig),
+            [(platform, "configurations.sysdig".to_owned())]
+        );
+        let append = LIST.replace(
+            "  list: ci_runners\n",
+            "  list: ci_runners\n  append: 'yes'\n",
+        );
+        assert_eq!(refused(&append), [(kind, "falco.append".to_owned())]);
+        let nested = LIST.replace("8080, 1.5]", "[a]]");
+        assert_eq!(refused(&nested), [(kind, "falco.items.2".to_owned())]);
+        let boolean = LIST.replace("8080, 1.5]", "true]");
+        assert_eq!(refused(&boolean), [(kind, "falco.items.2".to_owned())]);
+        let mapping = LIST.replace("[gitlab-runner, buildkite-agent, 8080, 1.5]", "{a: 1}");
+        assert_eq!(refused(&mapping), [(kind, "falco.items".to_owned())]);
+        // Outside the spec's rows the conversion's own code stays.
+        let enabled = LIST.replace(
+            "    status: PRODUCTION\n",
+            "    status: PRODUCTION\n    enabled: 'yes'\n",
+        );
+        assert_eq!(
+            refused(&enabled),
+            [(
+                "schema_validation",
+                "configurations.sysdig.enabled".to_owned()
+            )]
+        );
+        let title = LIST.replace("  tlp: clear\n", "  tlp: clear\nextra: 1\n");
+        assert_eq!(refused(&title), [("schema_validation", "extra".to_owned())]);
     }
 
     #[test]

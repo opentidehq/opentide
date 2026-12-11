@@ -58,7 +58,7 @@ Author:
   query     Run a read-only query on platform tenants and show rows
   lint      Check file names and recommended metadata
   info      Show repository and platform information
-  new       Scaffold a threat, objective or rule from its template
+  new       Scaffold a threat, objective, rule or Falco definition from its template
   generate  Generate schemas, templates, docs and exports
   rules     Detection rule maintenance
 

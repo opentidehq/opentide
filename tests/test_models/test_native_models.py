@@ -381,7 +381,7 @@ FALCO = {
         "tlp": "clear",
     },
     "description": "The CI runners' process names.",
-    "falco": {"list": "ci_runners", "items": ["gitlab-runner", 8080]},
+    "falco": {"list": "ci_runners", "items": ["gitlab-runner", 8080, 1.5]},
     "configurations": {"sysdig": {"status": "PRODUCTION", "tenants": ["eu"]}},
 }
 
@@ -392,7 +392,7 @@ def test_a_falco_definition_validates_reads_and_dumps():
     # `list` and `macro` are serialised names: the attributes are `list_name` and
     # `macro_name`, so `list` never shadows the builtin.
     assert definition.falco.list_name == "ci_runners" and definition.falco.macro_name is None
-    assert definition.falco.items == ["gitlab-runner", 8080]
+    assert definition.falco.items == ["gitlab-runner", 8080, 1.5]
     assert definition.falco.append is False
     sysdig = definition.configurations.sysdig
     assert type(sysdig) is m.FalcoSysdig
@@ -401,7 +401,7 @@ def test_a_falco_definition_validates_reads_and_dumps():
     assert by_alias["falco"] == {
         "list": "ci_runners",
         "append": False,
-        "items": ["gitlab-runner", 8080],
+        "items": ["gitlab-runner", 8080, 1.5],
     }
     assert m.FalcoDefinition.model_validate(by_alias) == definition
     # Closed: a rule key under `sysdig`, or another platform, is refused.

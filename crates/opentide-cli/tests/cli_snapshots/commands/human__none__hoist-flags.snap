@@ -11,7 +11,7 @@ exit: 0
 ␛[1mquery            Run a read-only query on platform tenants and show rows␛[0m
 ␛[1mlint             Check file names and recommended metadata␛[0m
 ␛[1minfo             Show repository and platform information␛[0m
-␛[1mnew              Scaffold a threat, objective or rule from its template␛[0m
+␛[1mnew              Scaffold a threat, objective, rule or Falco definition from its template␛[0m
 ␛[1m  threat         Scaffold a threat␛[0m
 ␛[1m  objective      Scaffold a detection objective␛[0m
 ␛[1m  rule           Scaffold a detection rule␛[0m
