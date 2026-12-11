@@ -185,6 +185,16 @@ class Workspace:
         """
         The detection rules: their rows of the catalogue, as JSON.
         """
+    def sysdig_snapshot(self, /, tenant: str) -> str | None:
+        """
+        *tenant*'s Sysdig snapshot as JSON (`meta`, `policies`, `rules`,
+        `macros`, `lists`), `None` when the workspace has none.
+        """
+    def sysdig_tenants(self, /) -> list[str]:
+        """
+        The tenants with a Sysdig snapshot in the workspace
+        (`.opentide/catalogs/sysdig/<tenant>/`), sorted.
+        """
     def tenants(self, /, platform: str) -> list[TenantConfig]:
         """
         The tenants the workspace configures for *platform*, in file order;
