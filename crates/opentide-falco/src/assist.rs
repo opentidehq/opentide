@@ -169,8 +169,40 @@ pub fn hover(text: &str, offset: usize, ctx: &Context) -> Option<String> {
         _ => KEYWORDS
             .iter()
             .find(|(k, _)| *k == word)
-            .map(|(k, d)| format!("**`{k}`** (Falco)\n\n{d}\n\n[Falco docs]({FALCO_DOCS})")),
+            .map(|(k, d)| keyword_hover(k, d, text, offset, ctx)),
     }
+}
+
+/// A keyword's hover. In a Sysdig block an operator modifier says Sysdig
+/// refuses it on every source, with `falco_modifier_unsupported`'s advice for
+/// the operator it modifies, in place of the libsinsp release that added it.
+fn keyword_hover(k: &str, doc: &str, text: &str, offset: usize, ctx: &Context) -> String {
+    if ctx.sysdig && expr::MODIFIERS.contains(&k) {
+        let what = doc.split(" Needs libsinsp").next().unwrap_or(doc);
+        // The parser reads a modifier only after an operator that takes one.
+        let refused = modifier_base(text, offset).map_or_else(
+            || format!("Sysdig does not parse the `{k}` operator modifier and refuses the rule"),
+            |base| compile::modifier_message(&base, k),
+        );
+        return format!(
+            "**`{k}`** (Falco)\n\n{what}\n\n{refused}. Sysdig refuses every operator modifier, \
+             on every source (`falco_modifier_unsupported`).\n\n[Falco docs]({FALCO_DOCS})"
+        );
+    }
+    format!("**`{k}`** (Falco)\n\n{doc}\n\n[Falco docs]({FALCO_DOCS})")
+}
+
+/// The operator the modifier at byte `offset` modifies (`=` in `= anyof`).
+fn modifier_base(text: &str, offset: usize) -> Option<String> {
+    let parsed = parse_memo(text);
+    let token = token_at(&parsed.0, TextSize::from(u32::try_from(offset).ok()?))?;
+    let modifier = token.parent()?;
+    if modifier.kind() != K::OperatorModifier {
+        return None;
+    }
+    let op = modifier.prev_sibling()?;
+    let base: String = op.text().to_string().split_whitespace().collect();
+    Some(base)
 }
 
 /// `condition` in a Markdown code block of Falco, fenced with more
@@ -557,8 +589,10 @@ fn field_item(field: &Field) -> CompletionItem {
 }
 
 /// The comparison operators a field's type accepts, with their modified forms
-/// (libsinsp's `flt_is_comparable`).
-fn operator_items(field: Option<&Field>) -> Vec<CompletionItem> {
+/// (libsinsp's `flt_is_comparable`). `modifiers` false leaves the modified
+/// forms (`= anyof`, `startswith oneof`) out: a Sysdig block refuses every one
+/// of them (`falco_modifier_unsupported`).
+fn operator_items(field: Option<&Field>, modifiers: bool) -> Vec<CompletionItem> {
     let mut items = Vec::new();
     let doc = |op: &str| {
         KEYWORDS
@@ -574,6 +608,9 @@ fn operator_items(field: Option<&Field>) -> Vec<CompletionItem> {
         let mut item = CompletionItem::new(*op, "operator");
         item.documentation = doc(op);
         items.push(item);
+    }
+    if !modifiers {
+        return items;
     }
     for op in expr::OPERATORS {
         for m in expr::MODIFIERS {
@@ -679,7 +716,7 @@ pub fn completions(text: &str, offset: usize, ctx: &Context) -> Vec<CompletionIt
         }
         Spot::Operator(at) => {
             let field = resolve_field(&toks, at, ctx);
-            items.extend(operator_items(field));
+            items.extend(operator_items(field, !ctx.sysdig));
         }
         Spot::Value(at) => {
             let field = resolve_field(&toks, at, ctx);

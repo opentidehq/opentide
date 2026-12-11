@@ -1119,7 +1119,9 @@ fn falco_completion_follows_the_cursor_over_stdio() {
     assert!(!l.contains(&"startswith".to_string()));
 
     // After a string field: the operators libsinsp's flt_is_comparable accepts
-    // for CHARBUF, with modifiers; the byte-buffer operators are not among them.
+    // for CHARBUF; the byte-buffer operators are not among them. A Sysdig
+    // block refuses every operator modifier (falco_modifier_unsupported), so
+    // no modified operator is offered (#3507).
     let l = labels(&complete_at(
         &mut lsp,
         "file:///tmp/objects/rules/c3.yaml",
@@ -1127,16 +1129,14 @@ fn falco_completion_follows_the_cursor_over_stdio() {
         "x",
         false,
     ));
-    for op in [
-        "=",
-        "startswith",
-        "startswith anyof",
-        "in",
-        "exists",
-        "regex",
-    ] {
+    for op in ["=", "startswith", "in", "exists", "regex"] {
         assert!(l.contains(&op.to_string()), "{op} in {l:?}");
     }
+    assert!(
+        !l.iter()
+            .any(|op| ["anyof", "oneof", "allof"].iter().any(|m| op.ends_with(m))),
+        "{l:?}"
+    );
     assert!(
         !l.contains(&"bcontains".to_string()) && !l.contains(&"proc.name".to_string()),
         "{l:?}"
@@ -3232,4 +3232,47 @@ fn editor_requests_read_multi_byte_documents_whole() {
         );
         assert!(folding.get("result").is_some(), "{folding}");
     }
+}
+
+/// #3507: a Sysdig block refuses every operator modifier
+/// (`falco_modifier_unsupported`): its completion offers none and the hover
+/// on one says Sysdig refuses it. A plain `.falco` file still offers them.
+#[test]
+fn falco_modifiers_over_stdio_follow_the_block() {
+    let mut lsp = Lsp::spawn();
+    lsp.request("initialize", json!({ "capabilities": {} }));
+    lsp.notify("initialized", json!({}));
+
+    let plain = "proc.name ";
+    published_codes(&mut lsp, "file:///tmp/m.falco", "falco", plain);
+    let r = lsp.request(
+        "textDocument/completion",
+        json!({
+            "textDocument": { "uri": "file:///tmp/m.falco" },
+            "position": { "line": 0, "character": plain.len() }
+        }),
+    );
+    let l = labels(&r["result"].as_array().cloned().unwrap_or_default());
+    assert!(l.contains(&"startswith anyof".to_string()), "{l:?}");
+
+    let condition = "proc.name startswith anyof (a, b)";
+    let uri = "file:///tmp/objects/rules/m1.yaml";
+    published_codes(&mut lsp, uri, "yaml", &sysdig_rule(condition, "x"));
+    let at = "    condition: ".len() + condition.find("anyof").unwrap_or(0) + 1;
+    let hover = lsp.request(
+        "textDocument/hover",
+        json!({
+            "textDocument": { "uri": uri },
+            "position": { "line": 7, "character": at }
+        }),
+    );
+    let value = hover["result"]["contents"]["value"]
+        .as_str()
+        .unwrap_or_default();
+    assert!(
+        value.contains("Sysdig does not parse the `anyof` operator modifier")
+            && value.contains("on every source (`falco_modifier_unsupported`)")
+            && !value.contains("libsinsp"),
+        "{hover}"
+    );
 }
