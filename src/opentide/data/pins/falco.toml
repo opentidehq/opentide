@@ -1,0 +1,6 @@
+# Vocabulary pins for Falco definition object schemas (falco::1.0, draft).
+# Machine-readable source of truth for falco::* pin tables.
+# See rfcs/0003-per-key-vocabulary-versioning.md
+
+["falco::1.0"]
+"metadata.tlp" = "tlp::1.0"
