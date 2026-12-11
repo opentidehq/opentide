@@ -2025,4 +2025,31 @@ mod lint {
         assert_eq!(changed.exit_code, 2);
         assert_eq!(changed.message, "--changed cannot be combined with --file");
     }
+
+    /// #3416: a queries check that reads no query file (the trait's default)
+    /// refuses a run that names one, as an engine that is not there does,
+    /// rather than pass the file unread.
+    #[test]
+    fn a_queries_check_that_reads_no_query_file_refuses_one() {
+        let fs = workspace();
+        fs.write("/ws/a.datadog", "service:web\n");
+        let engine = Engine(&["kql_unknown_table"]);
+        let report = run(
+            &fs,
+            &config(""),
+            &LintOptions {
+                query_files: vec!["a.datadog".to_owned()],
+                query_check: Some(&engine),
+                ..options()
+            },
+        );
+        assert_eq!(report.status, LintStatus::Failed);
+        assert_eq!(report.exit_code, 2);
+        assert_eq!(report.failure_code, Some("engine_unavailable"));
+        assert_eq!(
+            report.message,
+            "The queries check cannot read the query file a.datadog"
+        );
+        assert!(report.findings.is_empty());
+    }
 }

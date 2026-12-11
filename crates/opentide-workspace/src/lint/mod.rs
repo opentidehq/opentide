@@ -235,19 +235,22 @@ pub trait LintQueryCheck: Sync {
     /// The findings of a query file `--file` named ([`LintOptions::query_files`]:
     /// a `.datadog` search, #3416), its text `text`, its path as shown
     /// `relative`: the query's warnings and notes, as lint findings of the
-    /// `queries` check. The default finds nothing.
+    /// `queries` check.
     ///
     /// # Errors
     ///
-    /// As [`check`](Self::check).
+    /// As [`check`](Self::check). The default refuses: a check that reads no
+    /// query file stops the run rather than pass the file unread.
     fn check_query_file(
         &self,
         file: &Path,
         relative: &str,
         text: &str,
     ) -> Result<Vec<LintFinding>, LintCheckError> {
-        let _ = (file, relative, text);
-        Ok(Vec::new())
+        let _ = (file, text);
+        Err(LintCheckError::EngineUnavailable(format!(
+            "The queries check cannot read the query file {relative}"
+        )))
     }
 }
 
