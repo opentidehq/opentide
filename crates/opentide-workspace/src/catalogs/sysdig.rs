@@ -229,7 +229,8 @@ const RESERVED: [&str; 22] = [
 /// empty; no leading dot (`.`, `..`, a hidden folder); no path separator,
 /// `:`, control character or other character Windows refuses in a name
 /// (`<>"|?*`); no trailing dot or space, which Windows drops; not a device
-/// name Windows reserves ([`RESERVED`]).
+/// name Windows reserves (`CON`, `PRN`, `AUX`, `NUL`, `COM1` to `COM9`,
+/// `LPT1` to `LPT9`, in any case, with or without an extension).
 #[must_use]
 pub fn is_folder_name(tenant: &str) -> bool {
     let stem = tenant.split('.').next().unwrap_or_default();
