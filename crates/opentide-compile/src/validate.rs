@@ -19,7 +19,7 @@ use opentide_workspace::validate::{CompileCheck, CompileFailure, CompileRule};
 
 use crate::harfanglab;
 use crate::json::Json;
-use crate::rule::{CompileCode, CompileError, Rule};
+use crate::rule::{CompileError, Rule};
 use crate::strategy::StatusStrategy;
 use crate::{Context, Owned};
 use crate::{plan, preview};
@@ -149,12 +149,11 @@ fn sysdig_policies(cx: &Context<'_>, rule: &Rule) -> Vec<CompileFailure> {
                 &tenant.name,
             )
             .ok()?;
-            match crate::sysdig::compile_deployment(cx, &sent, Some(table)) {
-                Err(error) if error.code == CompileCode::SysdigPolicyRequired => {
-                    Some(failure(PlatformId::Sysdig.as_str(), error))
-                }
-                _ => None,
-            }
+            // Asked only once the offline compile passed, so the block's
+            // own faults are not met again here: only `sysdig_policy_required`.
+            crate::sysdig::policies_required(cx, &sent, table)
+                .err()
+                .map(|error| failure(PlatformId::Sysdig.as_str(), error))
         })
         .collect()
 }

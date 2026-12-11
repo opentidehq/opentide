@@ -1541,9 +1541,12 @@ fn tenant_setup(platform: &str, tenant: &str) -> String {
              token = \"${var}_TOKEN\"\napp = \"SplunkEnterpriseSecuritySuite\"\n\
              correlation_searches = true\nenterprise_security = true\n"
         ),
+        // sysdig-1.1: a rule joins a policy of its source's type, so the
+        // tenant names one of each type a custom rule can join.
         "sysdig" => format!(
             "ssl = true\nurl = \"https://{tenant}.sysdig.example\"\n\
-             api_token = \"${var}_API_TOKEN\"\n"
+             api_token = \"${var}_API_TOKEN\"\n{}",
+            sysdig_tenant_policies()
         ),
         "elastic" => format!(
             "ssl = true\nurl = \"https://kibana.{tenant}.example\"\n\
@@ -1698,6 +1701,18 @@ fn configuration_files(layout: Layout, platforms: &[&'static str]) -> Vec<File> 
         files.push(config_file("paths.toml", paths_toml(layout)));
     }
     files
+}
+
+/// A Sysdig tenant's `[tenants.setup.policies]` for the generated workspace:
+/// one policy of each type a custom rule can join, ids 101 and up.
+fn sysdig_tenant_policies() -> String {
+    let mut table = String::from("\n[tenants.setup.policies]\n");
+    for (offset, kind) in (101..).zip(opentide_core::sysdig::TARGET_POLICY_TYPES) {
+        table.push_str(&format!(
+            "{kind} = [{{ id = {offset}, name = \"opentide {kind} detections\" }}]\n"
+        ));
+    }
+    table
 }
 
 #[cfg(test)]

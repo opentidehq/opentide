@@ -3326,18 +3326,22 @@ mod tests {
         // (#3453): no workspace check reads a snapshot.
         ("sysdig_policy_unknown", "editor"),
         ("sysdig_policy_type", "editor"),
-        ("sysdig_policy_managed", "editor"),
-        ("sysdig_policy_disabled", "editor"),
-        // The tenant setup's policies (#3490): its model's code, from the
-        // configuration checks; a stale label, deploy's warning and the
-        // editor's (#3453).
-        ("sysdig_tenant_policies", "configuration"),
-        ("sysdig_policy_renamed", "deploy and editor"),
+        // Deploy's preflight and doctor --live, from the tenant's policies
+        // (#3451), and the editor, from the snapshots (#3453): no workspace
+        // check reads a tenant.
+        ("sysdig_policy_managed", "deploy and editor"),
+        ("sysdig_policy_disabled", "deploy and editor"),
         ("harfanglab_rule_kind", "schema_validation"),
         ("harfanglab_yara_form", "schema_validation"),
         ("harfanglab_yara_section_header", "schema_validation"),
         ("harfanglab_yara_import", "schema_validation"),
         ("harfanglab_yara_rule_name", "schema_validation"),
+        // A Sysdig tenant's `[tenants.setup.policies]`: the `configuration`
+        // check's finding, and deploy's warning on a label the tenant names
+        // otherwise (#3447).
+        ("sysdig_tenant_policies", "configuration"),
+        // And the editor's, at a label in sysdig.toml (#3453).
+        ("sysdig_policy_renamed", "deploy and editor"),
     ];
 
     /// Every platform's code in `opentide_core::codes::ALL` (named

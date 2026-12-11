@@ -1641,6 +1641,34 @@ fn sysdig_tenant_policies_are_keyed_by_policy_type() {
     );
 }
 
+/// The editor schema of a Sysdig tenant's `policies`: a table whose keys are
+/// the ten policy types a custom rule joins, each an array of `{ id, name }`,
+/// so an editor completes the types and flags another key.
+#[test]
+fn sysdig_tenant_policies_editor_schema_names_the_policy_types() {
+    let schemas = opentide_schema::generate::configuration::configuration_schemas();
+    let (_, schema) = schemas
+        .iter()
+        .find(|(name, _)| name.contains("sysdig"))
+        .expect("a sysdig configuration schema");
+    let policies = &schema["$defs"]["SysdigSetup"]["properties"]["policies"];
+    assert_eq!(policies["type"], "object", "{policies}");
+    let types: Vec<&str> = policies["propertyNames"]["enum"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(serde_json::Value::as_str)
+        .collect();
+    assert_eq!(types, opentide_core::sysdig::TARGET_POLICY_TYPES);
+    assert_eq!(policies["additionalProperties"]["type"], "array");
+    assert!(
+        policies["additionalProperties"]["items"]["$ref"]
+            .as_str()
+            .is_some_and(|reference| reference.ends_with("SysdigTenantPolicy")),
+        "{policies}"
+    );
+}
+
 /// [`sysdig_tenant_policies_are_keyed_by_policy_type`]: each shape refused,
 /// by its code, at its path.
 #[test]
