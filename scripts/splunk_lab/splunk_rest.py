@@ -1,4 +1,4 @@
-"""A minimal Splunk management-port client for the Splunk 2.0 research (RFC 0026).
+"""A minimal Splunk management-port client for the Splunk 2.0 research (RFC 0030).
 
 Lab use only: it skips TLS verification, because a lab Splunk serves a
 self-signed certificate on 127.0.0.1. Never point it at a production tenant.

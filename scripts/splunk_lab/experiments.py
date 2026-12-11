@@ -1,4 +1,4 @@
-"""Findings V1 to V12 of RFC 0026, as checks against a lab Splunk.
+"""Findings V1 to V12 of RFC 0030, as checks against a lab Splunk.
 
 Each check sends requests, compares the outcome with the RFC's research table,
 and prints `ok` or `DIFFERS`. Exit 1 when any differs. The lab apps of

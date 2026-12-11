@@ -1,4 +1,4 @@
-"""The reference mapping of RFC 0026: a `platform::splunk::2.0` block to its saved-search form.
+"""The reference mapping of RFC 0030: a `platform::splunk::2.0` block to its saved-search form.
 
 It is the executable form of the RFC's field table, small enough to read beside it.
 Every value comes from one field of the block, or from SAVED_SEARCH_DEFAULTS when the
@@ -61,7 +61,7 @@ def compact(value: Any) -> str:
     return json.dumps(value, separators=(",", ":"), ensure_ascii=False)
 
 
-# The typed notable and risk values (RFC 0026, Enterprise Security): YAML structures in the
+# The typed notable and risk values (RFC 0030, Enterprise Security): YAML structures in the
 # block, Splunk's JSON or codes on the wire.
 ENCODE = {
     "status": lambda v: STATUS[v],

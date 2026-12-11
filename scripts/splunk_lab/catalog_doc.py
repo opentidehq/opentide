@@ -1,4 +1,4 @@
-"""Print the built-in action catalog of the reference mapping as RFC 0026's Appendix C table.
+"""Print the built-in action catalog of the reference mapping as RFC 0030's Appendix C table.
 
     uv run python scripts/splunk_lab/catalog_doc.py [--json]
 

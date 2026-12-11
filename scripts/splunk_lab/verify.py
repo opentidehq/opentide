@@ -1,4 +1,4 @@
-"""V13 of RFC 0026: send the reference mapping's requests to a lab Splunk and diff the read-back.
+"""V13 of RFC 0030: send the reference mapping's requests to a lab Splunk and diff the read-back.
 
 For each fixture: create, update with the same body, then (complete block) update
 from the block with every optional field removed, disable and delete. After each

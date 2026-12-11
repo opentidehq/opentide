@@ -1,6 +1,6 @@
 # Splunk 2.0 research kit
 
-What RFC 0026 ([`../rfc-splunk-2.0.md`](../rfc-splunk-2.0.md)) was researched and verified with.
+What RFC 0030 ([`../rfc-splunk-2.0.md`](../rfc-splunk-2.0.md)) was researched and verified with.
 The scripts are in [`scripts/splunk_lab/`](../../../scripts/splunk_lab/).
 
 | Path | What it is |
@@ -10,7 +10,7 @@ The scripts are in [`scripts/splunk_lab/`](../../../scripts/splunk_lab/).
 | `apps/opentide_lab_actions/` | A Splunk app with one custom alert action, `soar_ticket`, for the extension and import findings (V5, V10) |
 | `apps/es_stub/` | A stand-in for Enterprise Security's `notable` and `risk` actions, declared as ES declares them, so ES requests can be stored and read back; it does nothing |
 | `v1-dry-run.json` | `opentide deploy --dry-run --json` (1.2.0) of the specifications' 1.0 Splunk fixture on the test corpus's tenants |
-| `specifications-rfc-0026.patch` | The RFC as a commit for opentidehq/specifications (`git am`) |
+| `specifications-rfc-0030.patch` | The RFC as a commit for opentidehq/specifications (`git am`) |
 
 Reproduce on a lab Splunk (never a production tenant: the client skips TLS verification):
 

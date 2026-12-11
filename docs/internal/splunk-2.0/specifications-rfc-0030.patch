@@ -1,33 +1,44 @@
-From a19671976a485df3ce74b2b0f1128275bcfbd2f1 Mon Sep 17 00:00:00 2001
+From fc23dead871073b5c08b9f88ef19e19554f3954b Mon Sep 17 00:00:00 2001
 From: Claude <noreply@anthropic.com>
-Date: Wed, 9 Dec 2026 16:40:36 +0000
-Subject: [PATCH] docs(rfc): 0026 Splunk 2.0, the saved search as Splunk shows
+Date: Fri, 11 Dec 2026 10:26:33 +0000
+Subject: [PATCH] docs(rfc): 0030 Splunk 2.0, the saved search as Splunk shows
  it (draft)
+
+A second Splunk block revision, platform::splunk::2.0, beside 1.0:
+every field sets one saved-search setting as written, absent fields
+are sent at Splunk's default, and nothing comes from the tenant but
+Enterprise Security as a validation switch. Actions come from a
+catalog of every built-in action that a workspace extends with
+[actions.<name>] tables; the rule's UUID is its identity on the
+tenant; ES 8 event-based and finding-based detections are typed.
+
+Researched live on Splunk 9.4.18 and 10.6.2.5. Draft: no spec,
+fixture or schema changes until accepted. Issue #151.
 
 Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
 Claude-Session: https://claude.ai/code/session_01KgFkhgLJQcYWfU4rM9NaRt
 ---
- rfcs/0026-splunk-2.0-saved-searches.md | 926 +++++++++++++++++++++++++
+ rfcs/0030-splunk-2.0-saved-searches.md | 926 +++++++++++++++++++++++++
  rfcs/README.md                         |   1 +
  2 files changed, 927 insertions(+)
- create mode 100644 rfcs/0026-splunk-2.0-saved-searches.md
+ create mode 100644 rfcs/0030-splunk-2.0-saved-searches.md
 
-diff --git a/rfcs/0026-splunk-2.0-saved-searches.md b/rfcs/0026-splunk-2.0-saved-searches.md
+diff --git a/rfcs/0030-splunk-2.0-saved-searches.md b/rfcs/0030-splunk-2.0-saved-searches.md
 new file mode 100644
-index 0000000..85a7287
+index 0000000..43bbddd
 --- /dev/null
-+++ b/rfcs/0026-splunk-2.0-saved-searches.md
++++ b/rfcs/0030-splunk-2.0-saved-searches.md
 @@ -0,0 +1,926 @@
-+# RFC 0026: Splunk 2.0, the saved search as Splunk shows it
++# RFC 0030: Splunk 2.0, the saved search as Splunk shows it
 +
-+- **RFC:** 0026
++- **RFC:** 0030
 +- **Title:** Splunk 2.0: the saved search as Splunk shows it, with no hidden rewriting
 +- **Author:** opentide maintainers
 +- **Status:** draft
 +- **Created:** 2026-12-09
 +- **Type:** platform
-+- **Issue:** to be opened in opentidehq/specifications (spec-change)
-+- **Related:** [RFC 0010](0010-deployment-external-ids.md) (deployment identity), [RFC 0024](0024-drift-detection.md) (drift: 2.0 makes Splunk's read-back exact), [RFC 0007](0007-elastic-security-platform.md) and [RFC 0017](0017-graylog-platform.md) (the live-verified platform RFC pattern this follows)
++- **Issue:** [#151](https://github.com/opentidehq/specifications/issues/151)
++- **Related:** [RFC 0026](0026-typed-tenant-modifiers.md) (typed tenant modifiers: the `unset`, `set` and `fill` this RFC's per-tenant differences use, and `splunk-1.0.md` 1.1), [RFC 0010](0010-deployment-external-ids.md) (deployment identity), [RFC 0024](0024-drift-detection.md) (drift: 2.0 makes Splunk's read-back exact), [RFC 0007](0007-elastic-security-platform.md) and [RFC 0017](0017-graylog-platform.md) (the live-verified platform RFC pattern this follows)
 +- **Implementation:** research and the reference mapping on opentidehq/opentide branch `claude/compassionate-goldberg-7k09ev` (`scripts/splunk_lab/`, `docs/internal/splunk-2.0/`); no engine change yet
 +
 +This RFC is a **draft**. It changes no spec, fixture or schema. On acceptance, the specs it names in [Affected specs](#1-affected-specs) land with their fixtures, request goldens, `SPECS.md` and `CHANGELOG.md`. `platform::splunk::1.0` is unchanged and stays fully supported until it is formally deprecated ([Upgrade](#17-upgrade)).
@@ -66,7 +77,7 @@ index 0000000..85a7287
 +
 +### The 1.0 implementation and its spec disagree
 +
-+The implementation diverges from `specs/platforms/splunk-1.0.md` in eleven places ([Appendix A](#appendix-a-splunk-10-spec-and-code-divergences)), among them `correlation_search` defaulting to `enterprise_security` rather than to the tenant's `correlation_searches` (a key that is now read nowhere), `response.responders` never reaching `alert.managedBy`, and the legacy `splunk::2.x` keys the spec says MUST be accepted being refused. A design whose behaviour is spread over tenant knobs drifts from its spec this way; 2.0 removes the knobs.
++The implementation diverged from `specs/platforms/splunk-1.0.md` in eleven places, two of which `splunk-1.0.md` 1.1 has since corrected ([Appendix A](#appendix-a-splunk-10-spec-and-code-divergences)), among them `correlation_search` defaulting to `enterprise_security` rather than to the tenant's `correlation_searches` (a key that is now read nowhere), `response.responders` never reaching `alert.managedBy`, and the legacy `splunk::2.x` keys the spec says MUST be accepted being refused. A design whose behaviour is spread over tenant knobs drifts from its spec this way; 2.0 removes the knobs.
 +
 +### Actions cannot be extended
 +
@@ -163,7 +174,7 @@ index 0000000..85a7287
 +| Path | Change |
 +|---|---|
 +| `specs/platforms/splunk-2.0.md` | **New**, `status: normative`, `schema_id: platform::splunk::2.0` |
-+| `specs/platforms/splunk-1.0.md` | Errata only, behaviour unchanged: the spec is corrected to what opentide 1.2.0 does ([Appendix A](#appendix-a-splunk-10-spec-and-code-divergences)); a History row |
++| `specs/platforms/splunk-1.0.md` | Errata only, behaviour unchanged: the spec is corrected to what opentide does for the nine divergences 1.1 left ([Appendix A](#appendix-a-splunk-10-spec-and-code-divergences)); a History row |
 +| `specs/platforms/index.md` | The `splunk` row names both revisions and which one a block without `schema` uses (1.0) |
 +| `specs/configuration.md` | `splunk.toml`: the `[actions.<name>]` tables, `[[tenants]].setup.version`, and which setup keys each revision reads |
 +| `specs/validation.md` | The `splunk_*` codes of [Validation](#8-validation) |
@@ -888,7 +899,7 @@ index 0000000..85a7287
 +
 +## Appendix A: Splunk 1.0 spec and code divergences
 +
-+The errata to `splunk-1.0.md` correct the spec to opentide 1.2.0's behaviour; no 1.0 behaviour changes.
++The errata to `splunk-1.0.md` correct the spec to opentide 1.2.0's behaviour; no 1.0 behaviour changes. Rows 8 and 9 were corrected by `splunk-1.0.md` 1.1 ([RFC 0026](0026-typed-tenant-modifiers.md)) after this research; they stay for the record.
 +
 +| # | Spec says | opentide 1.2.0 does |
 +|---|---|---|
@@ -899,8 +910,8 @@ index 0000000..85a7287
 +| 5 | (index) legacy identifiers `splunk::2.0`, `splunk::3.0` MUST be accepted | refuses any `schema` other than `platform::splunk::1.0` |
 +| 6 | `advanced` is marked deprecated in the schema | hidden from templates only |
 +| 7 | a `frequency` outside its expected range converts with a warning | converts silently |
-+| 8 | modifiers overlay `savedsearches.conf` keys after compile | modifiers edit block fields before compile |
-+| 9 | (absent) | `actions.allowed` exists |
++| 8 | modifiers overlay `savedsearches.conf` keys after compile | modifiers edit block fields before compile (corrected in 1.1) |
++| 9 | (absent) | `actions.allowed` exists (corrected in 1.1) |
 +| 10 | (absent) | an action is "triggered" when any key *contains* `action.<name>`, so `risk_custom` would trigger `risk` |
 +| 11 | `alert.severity` Informational 2 to Critical 6 | as the spec; Splunk Web shows each one level higher (V12) |
 +
@@ -945,14 +956,14 @@ index 0000000..85a7287
 +
 +Every action except `triggered_alerts` also takes `maxresults`, `maxtime`, `ttl`, `track_alert` at `action.<name>.<key>`; they are tenant-scope.
 diff --git a/rfcs/README.md b/rfcs/README.md
-index 8b3edc1..54f7717 100644
+index 1c37e1e..abfaa0a 100644
 --- a/rfcs/README.md
 +++ b/rfcs/README.md
-@@ -42,6 +42,7 @@ An RFC that adds or reworks a platform also follows the [platform-rfc skill](htt
- | [0023](0023-backtesting-and-alert-budgets.md) | Backtesting and alert budgets | draft |
- | [0024](0024-drift-detection.md) | Drift detection: reconciling tenants with the repository | draft |
- | [0025](0025-exclusions-on-every-platform.md) | Exclusions on every platform | draft |
-+| [0026](0026-splunk-2.0-saved-searches.md) | Splunk 2.0: the saved search as Splunk shows it, with no hidden rewriting | draft |
+@@ -46,6 +46,7 @@ An RFC that adds or reworks a platform also follows the [platform-rfc skill](htt
+ | [0027](0027-datadog-live-tenant-corrections.md) | Datadog 1.0 corrections from a live organisation | accepted |
+ | [0028](0028-sysdig-live-tenant-corrections.md) | Sysdig 1.1, corrected from a live tenant | accepted |
+ | [0029](0029-falco-definitions.md) | Falco definitions: an organisation's macros and lists as opentide objects | draft |
++| [0030](0030-splunk-2.0-saved-searches.md) | Splunk 2.0: the saved search as Splunk shows it | draft |
  
  ## Numbering
  
