@@ -292,14 +292,7 @@ pub fn is_query_file(target: &str) -> bool {
 
 /// The language a query file's extension names (`.KQL` as `.kql`).
 pub fn query_file_language(target: &str) -> Option<LanguageId> {
-    let extension = Path::new(target)
-        .extension()?
-        .to_str()?
-        .to_ascii_lowercase();
-    opentide_schema::platforms::query_file_suffixes()
-        .contains(&extension.as_str())
-        .then(|| LanguageId::from_extension(&extension))
-        .flatten()
+    opentide_analysis::queries::query_file_language(Path::new(target))
 }
 
 /// A failed result with the keys every refusal carries: `platform`, `mode`,
