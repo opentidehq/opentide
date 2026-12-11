@@ -26,9 +26,9 @@ Options:
           Validate only the object with this UUID (repeatable)
 
       --type <OBJECT_TYPE>
-          Validate only this type: rule, threat or objective (repeatable)
+          Validate only this type: rule, threat, objective or falco (repeatable)
           
-          [possible values: rule, threat, objective]
+          [possible values: rule, threat, objective, falco]
 
       --strict
           Fail on warnings too

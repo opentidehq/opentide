@@ -11023,14 +11023,15 @@ exit: 0
           "choices": [
             "rule",
             "threat",
-            "objective"
+            "objective",
+            "falco"
           ],
           "default": null,
           "envvars": [],
           "flags": [
             "--type"
           ],
-          "help": "Validate only this type: rule, threat or objective (repeatable)",
+          "help": "Validate only this type: rule, threat, objective or falco (repeatable)",
           "is_flag": false,
           "multiple": true,
           "name": "object_type",

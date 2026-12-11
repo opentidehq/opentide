@@ -109,6 +109,10 @@ exit: 0
                 },
                 "items": {
                     "description": "A list's items, in order; with append, at least one.",
+                    "examples": [
+                        "gitlab-runner",
+                        8080
+                    ],
                     "items": {
                         "$ref": "#/$defs/FalcoItem"
                     },

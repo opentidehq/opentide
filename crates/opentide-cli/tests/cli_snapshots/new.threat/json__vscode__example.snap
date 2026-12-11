@@ -129,6 +129,10 @@ exit: 0
                 },
                 "items": {
                     "description": "A list's items, in order; with append, at least one.",
+                    "examples": [
+                        "gitlab-runner",
+                        8080
+                    ],
                     "items": {
                         "$ref": "#/$defs/FalcoItem"
                     },
@@ -2111,7 +2115,8 @@ falco:
   #condition: |
     #...
   #items:
-    #- 3
+    #- gitlab-runner
+    #- 8080
 configurations:
   sysdig:
     #enabled: false

@@ -52,7 +52,8 @@ falco:
   #condition: |
     #...
   #items:
-    #- 3
+    #- gitlab-runner
+    #- 8080
 configurations:
   sysdig:
     #enabled: false
@@ -3528,7 +3529,8 @@ threat:
             "  #condition: |",
             "    #...",
             "  #items:",
-            "    #- 3",
+            "    #- gitlab-runner",
+            "    #- 8080",
             "configurations:",
             "  sysdig:",
             "    #enabled: false",
