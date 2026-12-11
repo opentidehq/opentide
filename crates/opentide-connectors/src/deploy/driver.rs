@@ -200,8 +200,7 @@ pub trait TenantHost {
     /// query names a rule created in the same run reads the id that rule
     /// records). A rule that waits opens the next window. By default no rule
     /// waits.
-    fn waits_for(&mut self, rule: &Self::Rule, window: &[&Self::Rule]) -> bool {
-        let _ = (rule, window);
+    fn waits_for(&mut self, _rule: &Self::Rule, _window: &[&Self::Rule]) -> bool {
         false
     }
     /// Builds the rule's request, or reports why it has none.
