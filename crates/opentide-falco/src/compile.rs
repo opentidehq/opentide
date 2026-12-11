@@ -101,9 +101,6 @@ struct Check {
     field: Option<String>,
     /// A plain field name, with no argument: `evt.type`, for the event check.
     plain: Option<String>,
-    /// The catalogue field the check reads, with or without an argument
-    /// (`evt.around` for `evt.around[T]`).
-    name: Option<String>,
 }
 
 const NUMERIC: &[&str] = &[
@@ -1176,16 +1173,19 @@ impl<'c> Compiler<'c> {
             if check.plain.as_deref() == Some("evt.type") {
                 self.event_value(&value, span);
             }
-            // `evt.around` always takes its argument (`evt.around[T]`).
-            match check.name.as_deref() {
-                Some("evt.around") if base != "=" => {
-                    self.error(
-                        codes::FALCO_OPERATOR_TYPE,
-                        "evt.around supports only '=' comparison operator",
-                        span,
-                    );
-                }
-                _ => {}
+            // `evt.around` always takes its argument (`evt.around[T]`; the
+            // bare name is refused before here): the check's field is the
+            // name as written, with it.
+            let around = check
+                .field
+                .as_deref()
+                .is_some_and(|f| f.starts_with("evt.around["));
+            if around && base != "=" {
+                self.error(
+                    codes::FALCO_OPERATOR_TYPE,
+                    "evt.around supports only '=' comparison operator",
+                    span,
+                );
             }
         }
     }
@@ -1343,7 +1343,6 @@ impl<'c> Compiler<'c> {
                     no_transformer: r.field.no_transformer,
                     field: Some(full),
                     plain: (arg.is_none()).then(|| r.field.name.clone()),
-                    name: Some(r.field.name.clone()),
                 })
             }
             Err(FieldError::Argument(message)) => {
@@ -1398,7 +1397,6 @@ impl<'c> Compiler<'c> {
             no_transformer: false,
             field: None,
             plain: None,
-            name: None,
         })
     }
 
@@ -1525,7 +1523,6 @@ fn literal(list: bool) -> Check {
         no_transformer: false,
         field: None,
         plain: None,
-        name: None,
     }
 }
 
