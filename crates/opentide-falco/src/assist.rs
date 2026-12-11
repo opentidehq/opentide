@@ -153,28 +153,40 @@ pub fn hover(text: &str, offset: usize, ctx: &Context) -> Option<String> {
         _ => KEYWORDS
             .iter()
             .find(|(k, _)| *k == word)
-            .map(|(k, d)| keyword_hover(k, d, ctx)),
+            .map(|(k, d)| keyword_hover(k, d, text, offset, ctx)),
     }
 }
 
 /// A keyword's hover. In a Sysdig block an operator modifier says Sysdig
-/// refuses it (`falco_modifier_unsupported`) in place of the libsinsp
-/// release that added it.
-fn keyword_hover(k: &str, doc: &str, ctx: &Context) -> String {
+/// refuses it on every source, with `falco_modifier_unsupported`'s advice for
+/// the operator it modifies, in place of the libsinsp release that added it.
+fn keyword_hover(k: &str, doc: &str, text: &str, offset: usize, ctx: &Context) -> String {
     if ctx.sysdig && expr::MODIFIERS.contains(&k) {
         let what = doc.split(" Needs libsinsp").next().unwrap_or(doc);
-        // What to write instead, as `falco_modifier_unsupported` says it.
-        let instead = if k == "allof" {
-            "expand it as `(field op a and field op b)`".to_string()
-        } else {
-            format!("write `in (...)` for `= {k}`, or expand it as `(field op a or field op b)`")
-        };
+        // The parser reads a modifier only after an operator that takes one.
+        let refused = modifier_base(text, offset).map_or_else(
+            || format!("Sysdig does not parse the `{k}` operator modifier and refuses the rule"),
+            |base| compile::modifier_message(&base, k),
+        );
         return format!(
-            "**`{k}`** (Falco)\n\n{what}\n\nSysdig refuses the `{k}` modifier on every source \
-             (`falco_modifier_unsupported`): {instead}.\n\n[Falco docs]({FALCO_DOCS})"
+            "**`{k}`** (Falco)\n\n{what}\n\n{refused}. Sysdig refuses every operator modifier, \
+             on every source (`falco_modifier_unsupported`).\n\n[Falco docs]({FALCO_DOCS})"
         );
     }
     format!("**`{k}`** (Falco)\n\n{doc}\n\n[Falco docs]({FALCO_DOCS})")
+}
+
+/// The operator the modifier at byte `offset` modifies (`=` in `= anyof`).
+fn modifier_base(text: &str, offset: usize) -> Option<String> {
+    let parsed = parse_memo(text);
+    let token = token_at(&parsed.0, TextSize::from(u32::try_from(offset).ok()?))?;
+    let modifier = token.parent()?;
+    if modifier.kind() != K::OperatorModifier {
+        return None;
+    }
+    let op = modifier.prev_sibling()?;
+    let base: String = op.text().to_string().split_whitespace().collect();
+    Some(base)
 }
 
 /// The differing definitions later default rules files give a name, for hover.

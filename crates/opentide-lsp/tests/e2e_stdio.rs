@@ -3270,7 +3270,8 @@ fn falco_modifiers_over_stdio_follow_the_block() {
         .as_str()
         .unwrap_or_default();
     assert!(
-        value.contains("Sysdig refuses the `anyof` modifier on every source")
+        value.contains("Sysdig does not parse the `anyof` operator modifier")
+            && value.contains("on every source (`falco_modifier_unsupported`)")
             && !value.contains("libsinsp"),
         "{hover}"
     );

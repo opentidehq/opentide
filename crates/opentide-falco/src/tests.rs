@@ -2047,24 +2047,30 @@ fn a_sysdig_block_completes_no_operator_modifier() {
 }
 
 /// #3507: the hover on a modifier in a Sysdig block says Sysdig refuses it
-/// on every source, with what to write instead, and drops the libsinsp
-/// release; plain Falco keeps the release, and other keywords are unchanged.
+/// on every source, with `falco_modifier_unsupported`'s advice for the
+/// operator it modifies, and drops the libsinsp release; plain Falco keeps
+/// the release, and other keywords are unchanged.
 #[test]
 fn a_modifier_hover_in_a_sysdig_block_says_sysdig_refuses_it() {
     let sysdig = sysdig_source("syscall");
     let plain = Context::default();
-    for (m, instead) in [
+    for (op, m, instead) in [
         (
+            "startswith",
             "anyof",
-            "write `in (...)` for `= anyof`, or expand it as `(field op a or field op b)`",
+            "expand it as `(field startswith a or field startswith b)`",
         ),
+        ("==", "anyof", "write `in (...)` (for distinct values)"),
+        ("=", "oneof", "write `in (...)` (for distinct values)"),
+        ("!=", "allof", "write `not field in (...)`"),
         (
-            "oneof",
-            "write `in (...)` for `= oneof`, or expand it as `(field op a or field op b)`",
+            "contains",
+            "allof",
+            "expand it as `(field contains a and field contains b)`",
         ),
-        ("allof", "expand it as `(field op a and field op b)`"),
+        ("endswith", "oneof", "there is no direct rewrite"),
     ] {
-        let text = format!("proc.name startswith {m} (a, b)");
+        let text = format!("proc.name {op} {m} (a, b)");
         let at = text.find(m).unwrap_or(0) + 1;
         let refused = hover(&text, at, &sysdig).unwrap_or_default();
         assert!(
@@ -2073,8 +2079,14 @@ fn a_modifier_hover_in_a_sysdig_block_says_sysdig_refuses_it() {
         );
         assert!(
             refused.contains(&format!(
-                "Sysdig refuses the `{m}` modifier on every source (`falco_modifier_unsupported`): {instead}."
+                "Sysdig does not parse the `{m}` operator modifier and refuses the rule: {instead}"
             )),
+            "{text}: {refused}"
+        );
+        assert!(
+            refused.contains(
+                ". Sysdig refuses every operator modifier, on every source (`falco_modifier_unsupported`).\n\n"
+            ),
             "{refused}"
         );
         assert!(!refused.contains("libsinsp"), "{refused}");
@@ -2086,6 +2098,15 @@ fn a_modifier_hover_in_a_sysdig_block_says_sysdig_refuses_it() {
         assert!(falco.contains("Needs libsinsp 0.25.0 or later."), "{falco}");
         assert!(!falco.contains("Sysdig"), "{falco}");
     }
+    // A modifier with no operator before it (the whole text, hovered at its
+    // end): the refusal stands, with no operator's advice.
+    let refused = hover("anyof", 5, &sysdig).unwrap_or_default();
+    assert!(
+        refused.contains(
+            "Sysdig does not parse the `anyof` operator modifier and refuses the rule. Sysdig refuses"
+        ),
+        "{refused}"
+    );
     // A keyword other than a modifier reads the same in a Sysdig block.
     let text = "proc.name startswith a";
     let at = text.find("startswith").unwrap_or(0) + 1;
