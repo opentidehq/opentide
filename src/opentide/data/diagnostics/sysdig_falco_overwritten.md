@@ -1,8 +1,8 @@
 # sysdig_falco_overwritten
 
-A Falco definition was written by someone else right after deploy's update.
+A Falco entry was written by someone else right after deploy's update.
 
-Severity: error. Reported by `opentide deploy` on a `falco::1.0` definition's Sysdig block (falco-1.0, Deploy to Sysdig). After a `PUT`, deploy read the entry back: its `version` is above the one the `PUT` answered, or its content differs from what was sent. Sysdig does not check a definition's `version`, so the last writer wins, and this is the only way a later write is seen. The binding is left as it was, so the next deploy warns `sysdig_falco_changed` and writes the workspace's content again.
+Severity: error. Reported by `opentide deploy` on an entry of `.opentide/configurations/platforms/sysdig-falco.toml` (sysdig-falco-1.0, Deploy to Sysdig). After a `PUT`, deploy read the entry back: its `version` is above the one the `PUT` answered, or its content differs from what was sent. Sysdig does not check a definition's `version`, so the last writer wins, and this is the only way a later write is seen. The state entry is left as it was, so the next deploy warns `sysdig_falco_changed` and writes the workspace's content again.
 
 ## Example
 

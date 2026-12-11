@@ -287,7 +287,13 @@ edits = [{ path = ".opentide/states/deployment/00000000-0000-4000-8047-000000000
 [fixtures.deploy-falco-definitions]
 kind = "copy"
 source = "tests/golden/fixtures/deploy-falco-definitions"
-about = "a Sysdig workspace with two tenants and `falco::1.0` definitions in every state: a list to update, an append to create on one tenant, an append and a base whose status deletes them, a list renamed since the deployment state recorded it, and a shard whose object is gone (#3457)"
+about = "a Sysdig workspace with two tenants and a `sysdig-falco.toml` whose entries are in every state: a list to update on one tenant and create on the other, an append to create, a base switched off (retirable) and an append the file dropped, with the state file of the tenant that records them (#3457)"
+
+[fixtures.deploy-falco-definitions-staging]
+kind = "copy"
+source = "tests/golden/fixtures/deploy-falco-definitions"
+about = "`deploy-falco-definitions` whose rule is in STAGING, so a PREVIEW run sends it: a narrowed run writes the entries that rule names and nothing the file dropped (#3457)"
+edits = [{ path = "objects/rules/tune-shell.yaml", find = "    status: PRODUCTION\n", replace = "    status: STAGING\n" }]
 
 [fixtures.deploy-defender-read-refused]
 kind = "copy"
@@ -2381,22 +2387,29 @@ variant = "dry-run-sysdig-replace"
 args = ["deploy", "--dry-run", "--platform", "sysdig", "--strategy", "PREVIEW", "--strategy", "RELEASE", "--all", "--keep-deprecated"]
 fixtures = ["deploy-sysdig-renamed"]
 
-# #3457: the dry run shows one row per definition and tenant (`create`,
-# `update`, `replace`, `delete`, `retirable`) with its `kind` and `append`,
-# the orphan shard of a deleted object in `retirable`, and sends nothing.
+# #3457: the dry run shows one row per entry and tenant (`create`, `update`,
+# `delete`, `retirable`) with its `kind` and `append`, and sends nothing.
 [[case]]
 command = "deploy"
 variant = "dry-run-falco-definitions"
 args = ["deploy", "--dry-run", "--platform", "sysdig", "--strategy", "PREVIEW", "--strategy", "RELEASE", "--all", "--keep-deprecated"]
 fixtures = ["deploy-falco-definitions"]
 
-# #3457: a run that retires definitions shows the base its object asks to
-# delete as a `retire` row; `--prune` shows the orphan's append as a `delete`.
+# #3457: a run that retires definitions shows the base the file dropped as a
+# `retire` row.
 [[case]]
 command = "deploy"
 variant = "dry-run-falco-definitions-retire"
-args = ["deploy", "--dry-run", "--platform", "sysdig", "--strategy", "RELEASE", "--all", "--prune", "--retire-definitions", "--keep-deprecated"]
+args = ["deploy", "--dry-run", "--platform", "sysdig", "--strategy", "RELEASE", "--all", "--retire-definitions", "--keep-deprecated"]
 fixtures = ["deploy-falco-definitions"]
+
+# #3457: a PREVIEW run is narrowed: it writes only the entries its rules name,
+# so the plan holds no delete and no retirable base.
+[[case]]
+command = "deploy"
+variant = "dry-run-falco-definitions-narrowed"
+args = ["deploy", "--dry-run", "--platform", "sysdig", "--strategy", "PREVIEW", "--all", "--keep-deprecated"]
+fixtures = ["deploy-falco-definitions-staging"]
 
 # #3457: `--retire-definitions` reads the whole workspace for what names a
 # base, so a run narrowed by `--uuid`, or one that is not a RELEASE run, is a

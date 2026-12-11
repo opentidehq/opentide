@@ -2,7 +2,7 @@
 
 A Falco base to delete is still named, or Sysdig refused the delete.
 
-Severity: error. Reported by `opentide deploy` on a `falco::1.0` definition's Sysdig block (falco-1.0, Deploy to Sysdig). On `--retire-definitions`, a base is deleted only when nothing names it: no workspace rule or definition, no macro of the snapshot, and, read live just before the `DELETE`, no append someone else made. The message lists each referrer. Separately, Sysdig refuses to delete a macro a rule names (`400`, `Undefined macro`), also reported with this code: the binding stays, and the next deploy tries again.
+Severity: error. Reported by `opentide deploy` on an entry of `.opentide/configurations/platforms/sysdig-falco.toml` (sysdig-falco-1.0, Deploy to Sysdig). On `--retire-definitions`, a base the file dropped is deleted only when nothing names it: no workspace rule, no entry of the file, no macro of the snapshot, and, read live just before the `DELETE`, no append someone else made. The message lists each referrer. Separately, Sysdig refuses to delete a macro a rule names (`400`, `Undefined macro`), also reported with this code: the state entry stays, and the next deploy tries again.
 
 ## Example
 

@@ -2,7 +2,7 @@
 
 An append to a Falco macro or list has no base on the Sysdig tenant or in the run.
 
-Severity: error. Reported by `opentide deploy` on a `falco::1.0` definition's Sysdig block (falco-1.0, Deploy to Sysdig). On a `falco::1.0` definition with `append: true`, before its create: `GET /api/secure/falco/macros/groups?name=<name>` (lists likewise) holds no entry that is not an append, and no workspace base of that name deploys to the tenant earlier in the run. Sysdig refuses such an append (`400`, `could not find the parent`), and deploy matches that message to the same code. Nothing is written.
+Severity: error. Reported by `opentide deploy` on an entry of `.opentide/configurations/platforms/sysdig-falco.toml` (sysdig-falco-1.0, Deploy to Sysdig). On an entry with `append = true`, before its create: `GET /api/secure/falco/macros/groups?name=<name>` (lists likewise) holds no entry that is not an append, and no workspace base of that name deploys to the tenant earlier in the run. Sysdig refuses such an append (`400`, `could not find the parent`), and deploy matches that message to the same code. Nothing is written.
 
 ## Example
 
@@ -12,4 +12,4 @@ sysdig_falco_base_missing: the macro 'user_hook' appends to a definition that is
 
 ## How to fix
 
-Deploy the base first: add it as a definition of its own (`append: false`) that deploys to the tenant, or, if Sysdig ships the name, check the spelling and that the tenant has the Sysdig rules that define it.
+Deploy the base first: add it to the file as an entry of its own (`append = false`) on the tenant, or, if Sysdig ships the name, check the spelling and that the tenant has the Sysdig rules that define it.

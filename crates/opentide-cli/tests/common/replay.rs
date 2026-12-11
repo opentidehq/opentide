@@ -138,6 +138,7 @@ pub const FIXTURES: &[&str] = &[
     "deploy-tenants",
     "deploy-bodies",
     "deploy-falco-definitions",
+    "deploy-falco-definitions-staging",
     "deploy-tenants-sysdig",
     "deploy-push",
     "deploy-push-production",
@@ -294,6 +295,12 @@ fn fixture_edited(name: &str, ws: &Path) {
         | "deploy-defender-read-refused"
         | "deploy-sysdig-renamed" => {
             fixture("deploy-tenants", ws);
+            apply_edits(name, ws);
+        }
+        // #3457: the Falco entries' workspace with its rule in STAGING, which
+        // a PREVIEW run sends.
+        "deploy-falco-definitions-staging" => {
+            fixture("deploy-falco-definitions", ws);
             apply_edits(name, ws);
         }
         // UC-4.4b (#834): the MISP destinations of `share`'s cases.

@@ -1966,11 +1966,11 @@ exit: 0
     },
     {
       "code": "sysdig_falco_changed",
-      "meaning": "A Falco definition on the tenant was changed since the last deploy, and deploy overwrites it."
+      "meaning": "A Falco entry on the tenant was changed since the last deploy, and deploy overwrites it."
     },
     {
       "code": "sysdig_falco_failed",
-      "meaning": "Sysdig refused a Falco definition's write, so the rules that name it are held back."
+      "meaning": "Sysdig refused a Falco entry's write, so the rules that name it are held back."
     },
     {
       "code": "sysdig_falco_in_use",
@@ -1986,11 +1986,11 @@ exit: 0
     },
     {
       "code": "sysdig_falco_overwritten",
-      "meaning": "A Falco definition was written by someone else right after deploy's update."
+      "meaning": "A Falco entry was written by someone else right after deploy's update."
     },
     {
       "code": "sysdig_falco_recreated",
-      "meaning": "A Falco definition's entry was gone from the tenant, and deploy created it again."
+      "meaning": "A Falco entry was gone from the tenant, and deploy created it again."
     },
     {
       "code": "sysdig_falco_retirable",
