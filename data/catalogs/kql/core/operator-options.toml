@@ -4,6 +4,16 @@
 #   value     — the value itself is the next token (render chart type)
 #   token     — a bare keyword in the operator prefix (`search in`)
 #   alongside — offered with ordinary completions, because an expression comes first
+#   with      — a `render ... with (name=value)` property, offered nowhere else
+# `kind` says what `opentide validate` takes as the value, as Kusto does:
+#   enum      — one of `values`, exactly, or ignoring case with `ignore_case`;
+#               with `numbers`, a number too
+#   boolean   — `true` or `false`, in any case
+#   integer   — a whole number
+#   anything else — any value; `values` are only offered
+# The names of `join`, `lookup`, `union`, `parse`, `parse-where`, `scan` and
+# of `render`'s `with` properties are all here: any other is an error. Each
+# list was checked against the KQL oracle (scripts/engine/oracles).
 
 [[options]]
 operator = "join"
@@ -20,10 +30,40 @@ operator = "join"
 name = "hint.strategy"
 kind = "enum"
 place = "equals"
-values = ["broadcast", "shuffle"]
+values = ["auto", "broadcast", "centralized", "shuffle"]
+ignore_case = true
 docs = "Join strategy hint. broadcast and shuffle are the Sentinel-documented strategies."
 citation = "https://learn.microsoft.com/kusto/query/join-operator"
 signature = "join hint.strategy=Strategy"
+
+[[options]]
+operator = "join"
+name = "hint.remote"
+kind = "enum"
+place = "equals"
+values = ["auto", "left", "local", "right", "unresolved"]
+ignore_case = true
+docs = "Where a cross-cluster join runs."
+citation = "https://learn.microsoft.com/kusto/query/join-cross-cluster"
+signature = "join hint.remote=Strategy"
+
+[[options]]
+operator = "join"
+name = "hint.num_partitions"
+kind = "integer"
+place = "equals"
+docs = "How many partitions a shuffle join uses."
+citation = "https://learn.microsoft.com/kusto/query/shuffle-query"
+signature = "join hint.num_partitions=Count"
+
+[[options]]
+operator = "join"
+name = "hint.shufflekey"
+kind = "assign"
+place = "equals"
+docs = "The column a shuffle join partitions on."
+citation = "https://learn.microsoft.com/kusto/query/shuffle-query"
+signature = "join hint.shufflekey=Column"
 
 [[options]]
 operator = "union"
@@ -47,12 +87,55 @@ signature = "union [withsource=ColumnName]"
 [[options]]
 operator = "union"
 name = "isfuzzy"
-kind = "enum"
+kind = "boolean"
 place = "equals"
 values = ["true", "false"]
 docs = "When true, unresolved union sources are dropped instead of failing the query."
 citation = "https://learn.microsoft.com/kusto/query/union-operator"
 signature = "union [isfuzzy=true|false]"
+
+[[options]]
+operator = "union"
+name = "with_source"
+kind = "assign"
+place = "equals"
+docs = "Another spelling of withsource: add a column that names the source table for each row."
+citation = "https://learn.microsoft.com/kusto/query/union-operator"
+signature = "union [with_source=ColumnName]"
+
+[[options]]
+operator = "union"
+name = "best_effort"
+kind = "boolean"
+place = "equals"
+values = ["true", "false"]
+docs = "When true, the union runs over the sources it can resolve."
+citation = "https://learn.microsoft.com/kusto/query/union-operator"
+signature = "union [best_effort=true|false]"
+
+[[options]]
+operator = "union"
+name = "hint.concurrency"
+kind = "enum"
+place = "equals"
+values = ["auto", "left", "local", "right", "unresolved"]
+ignore_case = true
+numbers = true
+docs = "How many of the union's legs run at once."
+citation = "https://learn.microsoft.com/kusto/query/union-operator"
+signature = "union [hint.concurrency=Number]"
+
+[[options]]
+operator = "union"
+name = "hint.spread"
+kind = "enum"
+place = "equals"
+values = ["auto", "local"]
+ignore_case = true
+numbers = true
+docs = "How many nodes the union's legs run on."
+citation = "https://learn.microsoft.com/kusto/query/union-operator"
+signature = "union [hint.spread=Number]"
 
 [[options]]
 operator = "parse"
@@ -67,7 +150,7 @@ signature = "parse [kind=Kind]"
 [[options]]
 operator = "parse"
 name = "flags"
-kind = "enum"
+kind = "word"
 place = "equals"
 values = ["U", "m", "s", "i"]
 docs = "Regex flags when kind=regex. U ungreedy, m multiline, s dot matches newline, i case-insensitive."
@@ -87,7 +170,7 @@ signature = "parse-where [kind=Kind]"
 [[options]]
 operator = "parse-where"
 name = "flags"
-kind = "enum"
+kind = "word"
 place = "equals"
 values = ["U", "m", "s", "i"]
 docs = "Regex flags when kind=regex."
@@ -157,10 +240,169 @@ operator = "render"
 name = "visualization"
 kind = "enum"
 place = "value"
-values = ["areachart", "barchart", "columnchart", "piechart", "scatterchart", "table", "timechart"]
-docs = "Chart type supported for Azure Monitor and Microsoft Sentinel."
+values = ["table", "list", "barchart", "piechart", "ladderchart", "timechart", "linechart", "anomalychart", "pivotchart", "areachart", "stackedareachart", "scatterchart", "timepivot", "columnchart", "timeline", "3Dchart", "card", "treemap", "plotly", "graph", "sankey"]
+docs = "Chart type. Azure Monitor and Microsoft Sentinel draw areachart, barchart, columnchart, piechart, scatterchart, table and timechart."
 citation = "https://learn.microsoft.com/kusto/query/render-operator"
 signature = "render visualization"
+
+[[options]]
+operator = "render"
+name = "kind"
+kind = "enum"
+place = "with"
+values = ["default", "unstacked", "stacked", "stacked100", "map"]
+docs = "How the chart's series are drawn."
+citation = "https://learn.microsoft.com/kusto/query/render-operator"
+signature = "render visualization with (kind=Kind)"
+
+[[options]]
+operator = "render"
+name = "accumulate"
+kind = "boolean"
+place = "with"
+values = ["true", "false"]
+docs = "Whether each value adds the values before it."
+citation = "https://learn.microsoft.com/kusto/query/render-operator"
+signature = "render visualization with (accumulate=true|false)"
+
+[[options]]
+operator = "render"
+name = "legend"
+kind = "enum"
+place = "with"
+values = ["visible", "hidden"]
+docs = "Whether the legend shows."
+citation = "https://learn.microsoft.com/kusto/query/render-operator"
+signature = "render visualization with (legend=visible|hidden)"
+
+[[options]]
+operator = "render"
+name = "xaxis"
+kind = "enum"
+place = "with"
+values = ["linear", "log"]
+docs = "The scale of the x-axis."
+citation = "https://learn.microsoft.com/kusto/query/render-operator"
+signature = "render visualization with (xaxis=linear|log)"
+
+[[options]]
+operator = "render"
+name = "yaxis"
+kind = "enum"
+place = "with"
+values = ["linear", "log"]
+docs = "The scale of the y-axis."
+citation = "https://learn.microsoft.com/kusto/query/render-operator"
+signature = "render visualization with (yaxis=linear|log)"
+
+[[options]]
+operator = "render"
+name = "ysplit"
+kind = "enum"
+place = "with"
+values = ["none", "axes", "panels"]
+docs = "How several y-axis columns are drawn."
+citation = "https://learn.microsoft.com/kusto/query/render-operator"
+signature = "render visualization with (ysplit=none|axes|panels)"
+
+[[options]]
+operator = "render"
+name = "title"
+kind = "assign"
+place = "with"
+docs = "The chart's title."
+citation = "https://learn.microsoft.com/kusto/query/render-operator"
+signature = "render visualization with (title=Value)"
+
+[[options]]
+operator = "render"
+name = "xcolumn"
+kind = "assign"
+place = "with"
+docs = "The column for the x-axis."
+citation = "https://learn.microsoft.com/kusto/query/render-operator"
+signature = "render visualization with (xcolumn=Value)"
+
+[[options]]
+operator = "render"
+name = "ycolumns"
+kind = "assign"
+place = "with"
+docs = "The columns for the y-axis."
+citation = "https://learn.microsoft.com/kusto/query/render-operator"
+signature = "render visualization with (ycolumns=Value)"
+
+[[options]]
+operator = "render"
+name = "anomalycolumns"
+kind = "assign"
+place = "with"
+docs = "The columns of anomalies, for anomalychart."
+citation = "https://learn.microsoft.com/kusto/query/render-operator"
+signature = "render visualization with (anomalycolumns=Value)"
+
+[[options]]
+operator = "render"
+name = "series"
+kind = "assign"
+place = "with"
+docs = "The columns that tell series apart."
+citation = "https://learn.microsoft.com/kusto/query/render-operator"
+signature = "render visualization with (series=Value)"
+
+[[options]]
+operator = "render"
+name = "xtitle"
+kind = "assign"
+place = "with"
+docs = "The x-axis's title."
+citation = "https://learn.microsoft.com/kusto/query/render-operator"
+signature = "render visualization with (xtitle=Value)"
+
+[[options]]
+operator = "render"
+name = "ytitle"
+kind = "assign"
+place = "with"
+docs = "The y-axis's title."
+citation = "https://learn.microsoft.com/kusto/query/render-operator"
+signature = "render visualization with (ytitle=Value)"
+
+[[options]]
+operator = "render"
+name = "xmin"
+kind = "assign"
+place = "with"
+docs = "The x-axis's least value."
+citation = "https://learn.microsoft.com/kusto/query/render-operator"
+signature = "render visualization with (xmin=Value)"
+
+[[options]]
+operator = "render"
+name = "xmax"
+kind = "assign"
+place = "with"
+docs = "The x-axis's greatest value."
+citation = "https://learn.microsoft.com/kusto/query/render-operator"
+signature = "render visualization with (xmax=Value)"
+
+[[options]]
+operator = "render"
+name = "ymin"
+kind = "assign"
+place = "with"
+docs = "The y-axis's least value."
+citation = "https://learn.microsoft.com/kusto/query/render-operator"
+signature = "render visualization with (ymin=Value)"
+
+[[options]]
+operator = "render"
+name = "ymax"
+kind = "assign"
+place = "with"
+docs = "The y-axis's greatest value."
+citation = "https://learn.microsoft.com/kusto/query/render-operator"
+signature = "render visualization with (ymax=Value)"
 
 [[options]]
 operator = "make-series"
@@ -232,6 +474,7 @@ name = "hint.strategy"
 kind = "enum"
 place = "alongside"
 values = ["shuffle"]
+ignore_case = true
 docs = "Aggregation strategy hint."
 citation = "https://learn.microsoft.com/kusto/query/summarize-operator"
 signature = "summarize hint.strategy=shuffle"
@@ -246,3 +489,103 @@ values = ["error", "replace_source", "keep_source"]
 docs = "How to resolve a bag property that collides with a source column. error is the default."
 citation = "https://learn.microsoft.com/kusto/query/bag-unpack-plugin"
 signature = "bag_unpack(Column, OutputColumnPrefix, columnsConflict, ignoredProperties)"
+
+[[options]]
+operator = "summarize"
+name = "hint.num_partitions"
+kind = "integer"
+place = "alongside"
+docs = "How many partitions a shuffle summarize uses."
+citation = "https://learn.microsoft.com/kusto/query/shuffle-query"
+signature = "summarize hint.num_partitions=Count"
+
+[[options]]
+operator = "summarize"
+name = "hint.shufflekey"
+kind = "assign"
+place = "alongside"
+docs = "The column a shuffle summarize partitions on."
+citation = "https://learn.microsoft.com/kusto/query/shuffle-query"
+signature = "summarize hint.shufflekey=Column"
+
+[[options]]
+operator = "distinct"
+name = "hint.strategy"
+kind = "enum"
+place = "alongside"
+values = ["auto", "broadcast", "centralized", "shuffle"]
+ignore_case = true
+docs = "Distinct strategy hint."
+citation = "https://learn.microsoft.com/kusto/query/distinct-operator"
+signature = "distinct hint.strategy=Strategy"
+
+[[options]]
+operator = "distinct"
+name = "hint.num_partitions"
+kind = "integer"
+place = "alongside"
+docs = "How many partitions a shuffle distinct uses."
+citation = "https://learn.microsoft.com/kusto/query/shuffle-query"
+signature = "distinct hint.num_partitions=Count"
+
+[[options]]
+operator = "sort"
+name = "hint.strategy"
+kind = "enum"
+place = "alongside"
+values = ["splitBlock", "multipleBlocks"]
+ignore_case = true
+docs = "Sort strategy hint."
+citation = "https://learn.microsoft.com/kusto/query/sort-operator"
+signature = "sort hint.strategy=Strategy"
+
+[[options]]
+operator = "evaluate"
+name = "hint.distribution"
+kind = "enum"
+place = "alongside"
+values = ["single", "per_node", "per_shard", "default"]
+ignore_case = true
+docs = "How a plugin's work is spread over the cluster."
+citation = "https://learn.microsoft.com/kusto/query/evaluate-operator"
+signature = "evaluate hint.distribution=Distribution"
+
+[[options]]
+operator = "evaluate"
+name = "hint.remote"
+kind = "enum"
+place = "alongside"
+values = ["auto", "local"]
+ignore_case = true
+docs = "Where a plugin runs in a cross-cluster query."
+citation = "https://learn.microsoft.com/kusto/query/evaluate-operator"
+signature = "evaluate hint.remote=Strategy"
+
+[[options]]
+operator = "reduce"
+name = "kind"
+kind = "enum"
+place = "alongside"
+values = ["source"]
+docs = "source adds the row's pattern's source column."
+citation = "https://learn.microsoft.com/kusto/query/reduce-operator"
+signature = "reduce [kind=source] by Expression"
+
+[[options]]
+operator = "scan"
+name = "kind"
+kind = "enum"
+place = "equals"
+values = ["partial", "full"]
+docs = "Whether a sequence must match whole."
+citation = "https://learn.microsoft.com/kusto/query/scan-operator"
+signature = "scan [kind=partial|full]"
+
+[[options]]
+operator = "scan"
+name = "with_match_id"
+kind = "assign"
+place = "equals"
+docs = "Name of the column that receives each match's id."
+citation = "https://learn.microsoft.com/kusto/query/scan-operator"
+signature = "scan [with_match_id=Name]"
