@@ -182,9 +182,8 @@ pub struct DeployOptions<'a> {
     pub signal: Option<Object<'a>>,
     /// A Sysdig rule's runtime policies, Sysdig policy ids as numbers (a
     /// plan entry's `policies`) or decimal text; unset, the tenant's, as
-    /// `opentide deploy` takes them. Before any write, a policy name fails
-    /// the rule with `sysdig_policy_name`, and a number that is not a whole
-    /// id with `sysdig_policy_id`.
+    /// `opentide deploy` takes them. Before any write, a policy name, or a
+    /// number that is not a whole id, fails the rule with `sysdig_policy_id`.
     pub policies: Option<Vec<Either<f64, String>>>,
 }
 

@@ -143,14 +143,10 @@ pub fn minimum_engine_version(node: Node<'_>, cx: &mut Context) -> Option<Option
     }
 }
 
-/// The hint every refused 1.0 shape carries (sysdig-1.1, Upgrade from 1.0).
-pub const MIGRATE_HINT: &str = "run `opentide migrate sysdig`";
-
 /// `policies` (sysdig-1.1): `null`, or a non-empty list of distinct Sysdig
-/// policy ids, each an integer of at least 1. A name (a string, the 1.0 form)
-/// is `sysdig_policy_name`, with the hint to run `opentide migrate sysdig`;
-/// any other item, or an id twice, is `sysdig_policy_id`; an empty list is
-/// `sysdig_policy_required`. Each item is reported where it is.
+/// policy ids, each an integer of at least 1. Any other item (a name, a
+/// numeric string, a float), or an id twice, is `sysdig_policy_id`; an empty
+/// list is `sysdig_policy_required`. Each item is reported where it is.
 pub fn policies(node: Node<'_>, cx: &mut Context) -> Option<Option<Vec<i64>>> {
     let items = match node.value() {
         Value::Null => return Some(None),
@@ -184,12 +180,11 @@ pub fn policies(node: Node<'_>, cx: &mut Context) -> Option<Option<Vec<i64>>> {
             Value::Int(id) if id >= 1 => {
                 ("sysdig_policy_id", format!("policy {id} is named twice"))
             }
-            Value::Str(name) => (
-                "sysdig_policy_name",
+            Value::Str(text) => (
+                "sysdig_policy_id",
                 format!(
-                    "policy {} is a name: a Sysdig policy is named by its integer id; \
-                     {MIGRATE_HINT} to resolve names to ids",
-                    crate::configuration::repr::quote(name)
+                    "policy {} is not a Sysdig policy id: an integer of at least 1",
+                    crate::configuration::repr::quote(text)
                 ),
             ),
             other => (
@@ -307,10 +302,9 @@ pub fn source_issue(raw: Node<'_>) -> Option<SourceIssue> {
 
 /// The codes a Sysdig block reports on its own `source` ([`source_issue`]),
 /// besides the named check's.
-pub const CONSTRAINT_CODES: [&str; 5] = [
+pub const CONSTRAINT_CODES: [&str; 4] = [
     "sysdig_source_unknown",
     "sysdig_source_managed_only",
-    "sysdig_policy_name",
     "sysdig_policy_id",
     "sysdig_policy_required",
 ];
