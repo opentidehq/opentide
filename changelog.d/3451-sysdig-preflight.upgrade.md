@@ -1,0 +1,1 @@
+1. If a script reads a Sysdig deploy's `failure.code`, read `sysdig_tenant_unauthorized` where it read `tenant_refused` (a `401` or `403`), `sysdig_tenant_unreachable` where it read `tenant_unreachable` or `tenant_timeout`, and the codes of #3451 where it read `sysdig_request_failed` for a missing policy, a create without an answer or a rule Sysdig refused.
