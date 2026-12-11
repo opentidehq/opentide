@@ -541,6 +541,8 @@ mod tests {
             .count();
         // Every lint kind whose code the queries check reports, none of the
         // file-name, metadata, placeholder or YAML kinds.
+        // `falco-unknown-event` is lint's since sysdig-1.1 (#3454), and
+        // `falco-unknown-source` is gone: the code is reserved.
         assert_eq!(lint, 71);
         assert!(ids.iter().any(|id| id == "kql-deprecated-function"));
         assert!(!ids.iter().any(|id| id == "lint-filename-mismatch"));

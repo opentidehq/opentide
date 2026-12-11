@@ -259,6 +259,10 @@ pub struct Shard {
     pub object_uuid: String,
     /// Each platform's tenants and their ids.
     pub platforms: IndexMap<String, IndexMap<String, String>>,
+    /// Each tenant's Sysdig binding in the object form, by tenant
+    /// ([`super::sysdig`]): its id is also in `platforms`, and an object whose
+    /// id is not the one there is stale, neither read nor written.
+    pub sysdig: serde_json::Map<String, serde_json::Value>,
     /// Root keys this version does not read, kept as written.
     pub extra: serde_json::Map<String, serde_json::Value>,
     /// Whether the file exists.
@@ -2269,6 +2273,7 @@ fn read_platforms(
     path: &Path,
     text: &str,
     raw: &serde_json::Map<String, serde_json::Value>,
+    objects: &mut serde_json::Map<String, serde_json::Value>,
 ) -> Result<IndexMap<String, IndexMap<String, String>>, StateError> {
     // The file's order is kept.
     let ordered: IndexMap<String, IndexMap<String, serde_json::Value>> =
@@ -2294,7 +2299,7 @@ fn read_platforms(
                 &format!("platforms.{platform} is not an object"),
             ));
         };
-        let entries = read_tenants(path, &platform, tenants, ordered.get(&platform))?;
+        let entries = read_tenants(path, &platform, tenants, ordered.get(&platform), objects)?;
         if !entries.is_empty() {
             platforms.insert(platform, entries);
         }
@@ -2303,12 +2308,14 @@ fn read_platforms(
 }
 
 /// One platform's tenants and their external ids, in the order the file
-/// writes them (`order`, when the file's own order could be read).
+/// writes them (`order`, when the file's own order could be read). A Sysdig
+/// binding in the object form goes to *objects* too, by tenant.
 fn read_tenants(
     path: &Path,
     platform: &str,
     tenants: &serde_json::Map<String, serde_json::Value>,
     order: Option<&IndexMap<String, serde_json::Value>>,
+    objects: &mut serde_json::Map<String, serde_json::Value>,
 ) -> Result<IndexMap<String, String>, StateError> {
     let order = order.map(|tenants| tenants.keys().cloned().collect::<Vec<String>>());
     let names: Vec<String> = order.unwrap_or_else(|| tenants.keys().cloned().collect());
@@ -2317,15 +2324,25 @@ fn read_tenants(
         let Some(value) = tenants.get(&tenant) else {
             continue;
         };
-        let serde_json::Value::String(external_id) = value else {
-            return Err(StateError::shape(
-                path,
-                &format!(
-                    "platforms.{platform}.{tenant} is {}, not a string",
-                    json_kind(value)
-                ),
-            ));
+        let (external_id, object) = if platform == super::sysdig::PLATFORM {
+            let (id, recorded) = super::sysdig::read(value).map_err(|problem| {
+                StateError::shape(path, &format!("platforms.{platform}.{tenant} {problem}"))
+            })?;
+            let object = super::sysdig::object(&id, &recorded);
+            (id, Some(object))
+        } else {
+            let serde_json::Value::String(external_id) = value else {
+                return Err(StateError::shape(
+                    path,
+                    &format!(
+                        "platforms.{platform}.{tenant} is {}, not a string",
+                        json_kind(value)
+                    ),
+                ));
+            };
+            (external_id.clone(), None)
         };
+        let external_id = &external_id;
         // The checks are `tenant_problem`'s, proved to accept exactly a
         // trimmed, non-empty tenant and an id of the platform's shape.
         match tenant_problem(platform, &tenant, external_id) {
@@ -2352,6 +2369,9 @@ fn read_tenants(
                     &format!("platforms.{platform}.{tenant}: {}", error.message),
                 ));
             }
+        }
+        if let Some(object) = object {
+            objects.insert(tenant.clone(), object);
         }
         entries.insert(tenant, external_id.clone());
     }
@@ -2464,6 +2484,7 @@ impl Shard {
                 path,
                 object_uuid: canonical,
                 platforms: IndexMap::new(),
+                sysdig: serde_json::Map::new(),
                 extra: serde_json::Map::new(),
                 exists: false,
             });
@@ -2521,7 +2542,8 @@ impl Shard {
         let Some(serde_json::Value::Object(raw)) = payload.get("platforms") else {
             return Err(StateError::shape(path, "has no platforms object"));
         };
-        let platforms = read_platforms(path, &text, raw)?;
+        let mut sysdig = serde_json::Map::new();
+        let platforms = read_platforms(path, &text, raw, &mut sysdig)?;
         let extra = payload
             .iter()
             .filter(|(key, _)| !ROOT_KEYS.contains(&key.as_str()))
@@ -2531,6 +2553,7 @@ impl Shard {
             path: path.to_path_buf(),
             object_uuid: object_uuid.to_owned(),
             platforms,
+            sysdig,
             extra,
             exists: true,
         })
@@ -2541,26 +2564,21 @@ impl Shard {
     ///
     /// # Errors
     ///
-    /// When the payload does not serialise: never an empty file in its place.
+    /// When the payload does not serialise, or a Sysdig id has no binding
+    /// object to write (it was set without [`Shard::set_sysdig`]): never an
+    /// empty file, or one the next read refuses, in its place.
     pub fn render(&self) -> std::io::Result<String> {
         let mut payload = self.extra.clone();
         payload.insert("schema".into(), SCHEMA_ID.into());
         payload.insert("object_uuid".into(), self.object_uuid.clone().into());
-        let platforms: serde_json::Map<String, serde_json::Value> = self
-            .platforms
-            .iter()
-            .map(|(platform, tenants)| {
-                (
-                    platform.clone(),
-                    serde_json::Value::Object(
-                        tenants
-                            .iter()
-                            .map(|(tenant, id)| (tenant.clone(), id.clone().into()))
-                            .collect(),
-                    ),
-                )
-            })
-            .collect();
+        let mut platforms = serde_json::Map::new();
+        for (platform, tenants) in &self.platforms {
+            let mut bindings = serde_json::Map::new();
+            for (tenant, id) in tenants {
+                bindings.insert(tenant.clone(), self.binding_json(platform, tenant, id)?);
+            }
+            platforms.insert(platform.clone(), serde_json::Value::Object(bindings));
+        }
         payload.insert("platforms".into(), serde_json::Value::Object(platforms));
         let mut text = pretty_state(&serde_json::Value::Object(payload))?;
         text.push('\n');
@@ -2784,9 +2802,9 @@ mod tests {
                 .contains("has surrounding whitespace")
         );
         assert!(
-            refused(&shard_text(r#"{"sysdig": {"t": "01"}}"#))
+            refused(&shard_text(r#"{"sentinel_one": {"t": "01"}}"#))
                 .message
-                .contains("platforms.sysdig.t: sysdig external id \"01\"")
+                .contains("platforms.sentinel_one.t: sentinel_one external id \"01\"")
         );
         assert!(
             refused(r#"{"schema": "other"}"#)
@@ -2874,7 +2892,7 @@ mod tests {
             ops in proptest::collection::vec(
                 (
                     proptest::bool::ANY,
-                    proptest::sample::select(vec!["sentinel_one", "sysdig", "crowdstrike", "acme"]),
+                    proptest::sample::select(vec!["sentinel_one", "carbon_black_cloud", "crowdstrike", "acme"]),
                     proptest::sample::select(vec!["a", " b ", "\u{e9}", "lab", "Z"]),
                     0i64..40,
                 ),
@@ -2915,7 +2933,7 @@ mod tests {
         let other = "1b4d0e4e-1c33-4f53-8a6b-4c5b6e7f8a9b";
         fs.write(
             folder.join(format!("{UUID}.json")),
-            shard_text(r#"{"sysdig": {"lab": "42"}}"#),
+            shard_text(r#"{"sentinel_one": {"lab": "42"}}"#),
         );
         fs.write(folder.join(format!("{other}.JSON")), "{ not json");
         fs.write(folder.join("notes.json"), "{}");
@@ -2923,10 +2941,10 @@ mod tests {
         uuids.sort();
         assert_eq!(recorded_uuids(&fs, Path::new("/ws")), uuids);
         assert_eq!(
-            recorded(&fs, Path::new("/ws"), "sysdig", " lab "),
+            recorded(&fs, Path::new("/ws"), "sentinel_one", " lab "),
             [UUID.to_owned()]
         );
-        assert!(recorded(&fs, Path::new("/ws"), "sysdig", "other").is_empty());
+        assert!(recorded(&fs, Path::new("/ws"), "sentinel_one", "other").is_empty());
         assert!(recorded_uuids(&fs, Path::new("/nowhere")).is_empty());
     }
 }

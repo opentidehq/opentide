@@ -374,6 +374,16 @@ fn parse_value(value: &str, ty: &str) -> Result<Option<String>, String> {
     }
 }
 
+/// A name a Falco list could have: `[A-Za-z_][A-Za-z0-9_]*`, with a letter
+/// or `_` in it (so no number, and no IP address, ever is one).
+fn is_list_name(value: &str) -> bool {
+    let mut chars = value.chars();
+    chars
+        .next()
+        .is_some_and(|first| first.is_ascii_alphabetic() || first == '_')
+        && chars.all(|ch| ch.is_ascii_alphanumeric() || ch == '_')
+}
+
 /// `sinsp_utils::unhex`: an even number of hex digits.
 fn is_hex(value: &str) -> bool {
     value.len().is_multiple_of(2) && value.bytes().all(|b| b.is_ascii_hexdigit())
@@ -395,7 +405,10 @@ fn classes_for(catalog: &Catalog, source: &str) -> Vec<String> {
         }
         seen
     };
-    if source == "syscall" {
+    // A profile of `syscall` (`syscall+sysdig`), or a Sysdig source whose
+    // fields include libsinsp's own (`windows`), resolves through libsinsp's
+    // classes too, then the plugin and Sysdig classes of its own fields.
+    if crate::catalog::display_source(source) == "syscall" || reads_libsinsp(catalog, source) {
         let mut out = catalog.classes.clone();
         out.extend(plugin_classes());
         out
@@ -404,6 +417,15 @@ fn classes_for(catalog: &Catalog, source: &str) -> Vec<String> {
         out.extend(plugin_classes());
         out
     }
+}
+
+/// Whether a Sysdig source's fields include a libsinsp field beyond the
+/// generic event class (`proc.name` for `windows`).
+fn reads_libsinsp(catalog: &Catalog, source: &str) -> bool {
+    catalog
+        .sysdig
+        .get(source)
+        .is_some_and(|sysdig| sysdig.reads_libsinsp)
 }
 
 /// Each class [`classes_for`] gives *source*, in its order, with the fields
@@ -523,17 +545,26 @@ fn class_parse<'c>(
     fields: ClassFields<'c, '_>,
     class: &str,
     full: &str,
+    keyed_args: bool,
 ) -> ClassParse<'c> {
     let scan = ClassScan {
         catalog,
         fields,
         full,
+        keyed_args,
     };
     match class {
         "event" => scan.event(),
         "thread" => scan.thread(),
         "fd" => scan.fd(),
-        _ if fields.first().is_some_and(|f| f.origin == "plugin") => plugin_parse(fields, full),
+        // Sysdig's own fields (`dns.response.domain[0]`) take their
+        // argument as a plugin's do.
+        _ if fields
+            .first()
+            .is_some_and(|f| matches!(f.origin.as_str(), "plugin" | "sysdig")) =>
+        {
+            plugin_parse(fields, full)
+        }
         _ => scan.generic(),
     }
 }
@@ -543,6 +574,9 @@ struct ClassScan<'c, 'f, 's> {
     catalog: &'c Catalog,
     fields: ClassFields<'c, 'f>,
     full: &'s str,
+    /// An event's arguments are named by the source's own agent, not by
+    /// libsinsp's syscall table (`evt.arg[filename]` on `windows`).
+    keyed_args: bool,
 }
 
 impl<'c> ClassScan<'c, '_, '_> {
@@ -588,7 +622,7 @@ impl<'c> ClassScan<'c, '_, '_> {
                     if !scanf_int(num) {
                         return ClassParse::Throw(format!("{num} is not a valid number"));
                     }
-                } else if !scanf_int(num) {
+                } else if !(scanf_int(num) || (self.keyed_args && !num.trim().is_empty())) {
                     return ClassParse::Throw(format!("{num} is not a valid number"));
                 }
                 ClassParse::Len((end + 1).min(full.len() + 1), field, None)
@@ -598,6 +632,16 @@ impl<'c> ClassScan<'c, '_, '_> {
                     return ClassParse::Throw("wrong syntax for evt.around".into());
                 }
                 let rest = self.from(name.len() + 1, full.len());
+                if self.keyed_args {
+                    // The agent's own argument name: up to the first
+                    // character no name holds.
+                    let len = rest
+                        .find(|c: char| !(c.is_ascii_alphanumeric() || c == '_'))
+                        .unwrap_or(rest.len());
+                    if len > 0 {
+                        return ClassParse::Len(name.len() + len + 1, field, None);
+                    }
+                }
                 match longest_param(self.catalog, rest) {
                     Some(p) => ClassParse::Len(
                         name.len() + p.name.len() + 1,
@@ -637,6 +681,16 @@ impl<'c> ClassScan<'c, '_, '_> {
             let Some(field) = self.named("evt.type.is") else {
                 return ClassParse::NoMatch;
             };
+            // The Windows agent writes its own event names in brackets
+            // (`evt.type.is[ReadFile]`), which libsinsp's table never holds.
+            if self.keyed_args && self.after("evt.type.is") == Some(b'[') {
+                return match full.find(']') {
+                    Some(end) if end > "evt.type.is[".len() => {
+                        ClassParse::Len(end + 1, field, None)
+                    }
+                    _ => ClassParse::Throw(format!("filter syntax error: {full}")),
+                };
+            }
             if self.after("evt.type.is") != Some(b'.') {
                 return ClassParse::Throw(format!("filter syntax error: {full}"));
             }
@@ -741,6 +795,12 @@ fn plugin_parse<'c>(fields: ClassFields<'c, '_>, full: &str) -> ClassParse<'c> {
     let res = field.name.len();
     let val = full.split(' ').next().unwrap_or(full).trim();
     let Some(arg_pos) = val.find('[') else {
+        // A plugin's field takes its argument in brackets, never after a dot:
+        // `entra.user.name` is no field (Sysdig: "nonexistent field"), not
+        // `entra.user` misused.
+        if val.as_bytes().get(res) == Some(&b'.') {
+            return ClassParse::NoMatch;
+        }
         if field.arg == ArgRule::Required {
             return ClassParse::Throw(format!(
                 "filter '{val}': {} requires an argument but none provided",
@@ -801,13 +861,17 @@ pub fn resolve<'c>(
         Some(a) => format!("{name}[{a}]"),
         None => name.to_string(),
     };
+    // A Sysdig source that reads libsinsp's event class but is not a profile
+    // of `syscall` (`windows`) names its events' arguments itself.
+    let keyed_args =
+        crate::catalog::display_source(source) != "syscall" && reads_libsinsp(catalog, source);
     for (class, indices) in class_fields(catalog, source).iter() {
         let fields = ClassFields { catalog, indices };
         // The indices come from this catalog's own fields: none is missing.
         if indices.is_empty() {
             continue;
         }
-        match class_parse(catalog, fields, class, &full) {
+        match class_parse(catalog, fields, class, &full, keyed_args) {
             ClassParse::NoMatch => {}
             ClassParse::Throw(message) => return Err(FieldError::Argument(message)),
             ClassParse::Len(len, field, ty) => {
@@ -853,7 +917,9 @@ pub struct Compiler<'c> {
     pub source: String,
     /// Report fields of the condition (false for a source the catalogue lacks).
     pub check_fields: bool,
-    /// A Sysdig block's condition: findings name sources as Sysdig does.
+    /// A Sysdig block's condition: a bare name in a value list may be one of
+    /// the tenant's lists, which Sysdig expands before the agent compiles,
+    /// and findings name sources as Sysdig does.
     pub sysdig: bool,
     pub findings: Vec<Finding>,
 }
@@ -1010,7 +1076,34 @@ impl<'c> Compiler<'c> {
             _ => Vec::new(),
         };
         let (base, _) = split_op(op);
+        let in_list = matches!(right, Expr::List(..));
+        let list_operator = in_list || opentide_core::falco::LIST_OPERATORS.contains(&base);
         for (value, span) in values {
+            // In a Sysdig rule, a name in a value position that the field's
+            // type cannot hold cleanly is most likely a tenant list
+            // (`fd.sip in (c2_server_ip_list)`): Sysdig expands tenant lists
+            // before the agent compiles the rule, and the block's and the
+            // default rules' lists are expanded already. So it is not a value
+            // of the wrong type, but a list the condition depends on, which
+            // `falco_unknown_list` reports as a warning (sysdig-1.1) until the
+            // tenant's lists are known. A bare right-hand side has that
+            // warning from the loader's checks already.
+            if self.sysdig
+                && list_operator
+                && is_list_name(&value)
+                && !matches!(parse_value(&value, &check.ty.name), Ok(None))
+            {
+                if in_list {
+                    self.warn(
+                        codes::FALCO_UNKNOWN_LIST,
+                        format!(
+                            "`{value}` is not a list of this block or of the Falco default rules: on Sysdig it must be a tenant list, or it is compared as the value '{value}'"
+                        ),
+                        span,
+                    );
+                }
+                continue;
+            }
             self.value_warnings(base, &value, span);
             if matches!(base, "bcontains" | "bstartswith") {
                 if !is_hex(&value) {
@@ -1069,16 +1162,26 @@ impl<'c> Compiler<'c> {
     }
 
     fn event_value(&mut self, value: &str, span: Span) {
-        if self.source != "syscall" {
+        if crate::catalog::display_source(&self.source) != "syscall" {
             return;
         }
         if self.catalog.event(value).is_some() || self.catalog.syscalls.contains(value) {
             return;
         }
+        // On a Sysdig agent an event type libsinsp's table lacks may be the
+        // agent's own (Sysdig's rules write `evt.type = dns`, which no
+        // reference documents): a warning (sysdig-1.1), not Falco's refusal.
+        let sysdig = self.source != crate::catalog::display_source(&self.source);
         let mut f = Finding {
             code: codes::FALCO_UNKNOWN_EVENT,
-            level: Level::Error,
-            message: format!("unknown event type {value}"),
+            level: if sysdig { Level::Warning } else { Level::Error },
+            message: if sysdig {
+                format!(
+                    "unknown event type {value}: not in libsinsp's event table, so only a Sysdig agent can know it"
+                )
+            } else {
+                format!("unknown event type {value}")
+            },
             span,
             suggestion: None,
         };

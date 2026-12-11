@@ -1937,12 +1937,13 @@ ops = [
 [[kind]]
 id = "falco-unknown-event"
 codes = ["falco_unknown_event"]
-severity = "error"
-command = ["validate"]
+severity = "warning"
+command = ["lint"]
 target = { family = "rule", platform = "sysdig" }
 ops = [
     { op = "set", path = "configurations.sysdig.condition", value = "evt.type = opne and proc.name = bash\n" },
 ]
+note = "a warning in a Sysdig block (sysdig-1.1): an event type libsinsp lacks may be the Sysdig agent's own (#3454); plain Falco refuses it, which the engine's tests hold"
 
 [[kind]]
 id = "falco-unknown-field"
@@ -2084,18 +2085,6 @@ ops = [
     { op = "set", path = "configurations.sysdig.condition", value = "and not proc.pname in (x)\n" },
     { op = "delete", path = "configurations.sysdig.tags" },
     { op = "set", path = "configurations.sysdig.append_to_rule", value = "No such rule" },
-]
-
-[[kind]]
-id = "falco-unknown-source"
-codes = ["falco_unknown_source"]
-severity = "warning"
-command = ["lint"]
-target = { family = "rule", platform = "sysdig" }
-ops = [
-    { op = "set", path = "configurations.sysdig.condition", value = "spawned_process and proc.name = bash\n" },
-    { op = "set", path = "configurations.sysdig.source", value = "my_plugin" },
-    { op = "delete", path = "configurations.sysdig.output" },
 ]
 
 [[kind]]
@@ -3238,6 +3227,10 @@ ops = [
 ]
 isolated = true
 note = "a 30,043-character signature: one valid rule whose string is 30,000 A"
+
+[[unreachable]]
+code = "falco_unknown_source"
+reason = "reserved: every source a Sysdig custom rule may name has a field catalogue (#3454), a source Sysdig does not run is the model's sysdig_source_unknown and one only managed policies hold its sysdig_source_managed_only, and a raw .falco file is always syscall, so no CLI path emits it"
 
 [[unreachable]]
 code = "cbc_unknown_field"

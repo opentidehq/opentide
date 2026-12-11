@@ -63,7 +63,7 @@ pub mod expr;
 #[doc(hidden)]
 pub use assist::hover_target;
 pub use assist::{completions, hover, output_completions};
-pub use catalog::{Catalog, DEFAULT_SOURCE, Field, Kind, Lookup};
+pub use catalog::{Catalog, DEFAULT_SOURCE, Field, Kind, Lookup, Validates};
 pub use check::near_miss;
 #[doc(hidden)]
 pub use cst::{debug_parse, tree_fields, tree_has_error};
@@ -115,15 +115,31 @@ pub struct Context {
     /// The block's list names in block order (Falco's load order for them).
     /// Empty: `lists` in name order.
     pub list_order: Vec<String>,
-    /// The condition is a Sysdig block's (sysdig-1.1): findings and hover
-    /// name a source as Sysdig does (`awscloudtrail`). `false`: plain Falco
-    /// (a raw `.falco` file).
+    /// The condition is a Sysdig block's (sysdig-1.1): its fields are the
+    /// Sysdig agent's profile of the source where one extends it
+    /// ([`Context::field_source`]), an unknown event type is a warning, a
+    /// bare name in a value list may be a tenant list, and findings and
+    /// hover name a source as Sysdig does (`awscloudtrail`). `false`: plain
+    /// Falco (a raw `.falco` file).
     pub sysdig: bool,
 }
 
 impl Context {
     pub fn source(&self) -> &str {
         self.source.as_deref().unwrap_or(DEFAULT_SOURCE)
+    }
+
+    /// The catalogue key a field is resolved against: a Sysdig block's
+    /// profile of its source when one extends it (`syscall+sysdig`),
+    /// otherwise the source.
+    pub fn field_source(&self) -> std::borrow::Cow<'_, str> {
+        if self.sysdig {
+            let key = catalog::sysdig_key(self.source());
+            if Catalog::cached().sysdig.contains_key(&key) {
+                return std::borrow::Cow::Owned(key);
+            }
+        }
+        std::borrow::Cow::Borrowed(self.source())
     }
 
     /// The block defines the macro, or the default rules do for this source: a
@@ -168,27 +184,44 @@ impl opentide_highlight::QueryEngine for Engine {
     fn analyze_for(
         &self,
         source: &str,
-        _setting: &opentide_highlight::Setting<'_>,
+        setting: &opentide_highlight::Setting<'_>,
     ) -> AnalyzeResult {
-        analyze(source)
+        analyze_with(source, &setting_context(setting))
     }
 
     fn hover(
         &self,
         source: &str,
         offset: usize,
-        _setting: &opentide_highlight::Setting<'_>,
+        setting: &opentide_highlight::Setting<'_>,
     ) -> Option<String> {
-        hover(source, offset, &Context::default())
+        hover(source, offset, &setting_context(setting))
     }
 
     fn completions(
         &self,
         source: &str,
         offset: usize,
-        _setting: &opentide_highlight::Setting<'_>,
+        setting: &opentide_highlight::Setting<'_>,
     ) -> Vec<opentide_core::CompletionItem> {
-        completions(source, offset, &Context::default())
+        completions(source, offset, &setting_context(setting))
+    }
+}
+
+/// The context a condition on its own is checked in: a Sysdig rule's
+/// (`platform: sysdig` in the rule profile) is a new rule's condition in a
+/// block with no source, macros or lists, under the Sysdig agent's profile,
+/// so it is checked as the block checks it; anything else is a raw `.falco`
+/// file.
+fn setting_context(setting: &opentide_highlight::Setting<'_>) -> Context {
+    if setting.platform == "sysdig" && setting.profile == opentide_highlight::Profile::Rule {
+        Context {
+            sysdig: true,
+            append: Some(false),
+            ..Context::default()
+        }
+    } else {
+        Context::default()
     }
 }
 

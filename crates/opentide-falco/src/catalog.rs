@@ -15,6 +15,19 @@ pub use crate::catalog_model::{
 /// The event source of a rule when its block does not name one.
 pub const DEFAULT_SOURCE: &str = "syscall";
 
+/// The catalogue key of a Sysdig profile that extends an upstream source
+/// (`syscall+sysdig`): a key of its own, so that plain Falco's `syscall`
+/// keeps libsinsp's fields alone.
+pub fn sysdig_key(source: &str) -> String {
+    format!("{source}+sysdig")
+}
+
+/// The source a catalogue key names, as a rule writes it (`syscall` for
+/// `syscall+sysdig`).
+pub fn display_source(key: &str) -> &str {
+    key.strip_suffix("+sysdig").unwrap_or(key)
+}
+
 impl Field {
     pub fn applies_to(&self, source: &str) -> bool {
         self.sources.iter().any(|s| s == "*" || s == source)
@@ -62,6 +75,26 @@ pub struct SysdigFields {
     pub provenance: String,
     /// Every field a rule of the source may name.
     pub names: BTreeSet<String>,
+    /// The upstream source's fields apply too (`syscall`'s profile).
+    pub extends: bool,
+    /// The fields Sysdig validates on create for the source.
+    pub validates: Validates,
+    /// The source serves a field of one of libsinsp's own classes (not
+    /// `gen_event`), so its fields resolve through those classes too
+    /// (`windows`): computed once, when the catalogue loads.
+    pub reads_libsinsp: bool,
+}
+
+/// What Sysdig checks a source's field names against on create.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Validates {
+    /// The condition's, the output's and the exceptions' fields.
+    Fields,
+    /// The condition's and the exceptions' fields, not the output's
+    /// (`awscloudtrail`).
+    ConditionsOnly,
+    /// No field (`azure_platformlogs`).
+    Nothing,
 }
 
 /// A field name, resolved for one event source.
@@ -119,28 +152,68 @@ impl Catalog {
             // Sysdig's sources are sources too, and the fields only Sysdig
             // has are fields: the generator writes each name once, never one
             // the Falco catalogue has (`sysdig_rows_are_new_names`).
-            fields.extend(sysdig_fields);
+            // A Sysdig source named as an upstream one (`syscall`, `k8s_audit`)
+            // has a key of its own (`k8s_audit+sysdig`), so that plain Falco
+            // keeps the upstream source's fields; its rows name that key.
+            let upstream_names: BTreeSet<String> = sources.iter().map(|s| s.name.clone()).collect();
+            let keys: BTreeMap<String, String> = sysdig_sources
+                .iter()
+                .map(|s| {
+                    let key = if s.extends || upstream_names.contains(&s.name) {
+                        sysdig_key(&s.name)
+                    } else {
+                        s.name.clone()
+                    };
+                    (s.name.clone(), key)
+                })
+                .collect();
+            fields.extend(sysdig_fields.into_iter().map(|mut field| {
+                for source in &mut field.sources {
+                    if let Some(key) = keys.get(source.as_str()) {
+                        source.clone_from(key);
+                    }
+                }
+                field
+            }));
             let mut sysdig = BTreeMap::new();
             for source in sysdig_sources {
+                let key = keys.get(&source.name).cloned().unwrap_or_default();
                 sources.push(Source {
-                    name: source.name.clone(),
+                    name: key.clone(),
                     plugin: "sysdig".to_owned(),
                     description: source.description,
                 });
                 sysdig.insert(
-                    source.name,
+                    key,
                     SysdigFields {
                         upstream: source.upstream,
                         provenance: source.provenance,
                         names: source.fields.into_iter().collect(),
+                        extends: source.extends,
+                        validates: if source.unvalidated {
+                            Validates::Nothing
+                        } else if source.outputs_unvalidated {
+                            Validates::ConditionsOnly
+                        } else {
+                            Validates::Fields
+                        },
+                        reads_libsinsp: false,
                     },
                 );
             }
-            let by_name = fields
+            let by_name: HashMap<String, usize> = fields
                 .iter()
                 .enumerate()
                 .map(|(i, f)| (f.name.clone(), i))
                 .collect();
+            for entry in sysdig.values_mut() {
+                entry.reads_libsinsp = entry.names.iter().any(|name| {
+                    by_name
+                        .get(name)
+                        .and_then(|&i| fields.get(i))
+                        .is_some_and(|f| f.origin == "libsinsp" && f.class != "gen_event")
+                });
+            }
             let all_codes = events
                 .iter()
                 .flat_map(|e| e.codes.iter().cloned())
@@ -168,7 +241,14 @@ impl Catalog {
     /// source (or every source).
     pub fn applies(&self, field: &Field, source: &str) -> bool {
         match self.sysdig.get(source) {
-            Some(sysdig) => sysdig.names.contains(&field.name),
+            Some(sysdig) => {
+                sysdig.names.contains(&field.name)
+                    || (sysdig.extends
+                        && sysdig
+                            .upstream
+                            .as_deref()
+                            .is_some_and(|upstream| field.applies_to(upstream)))
+            }
             None => field.applies_to(source),
         }
     }
@@ -187,8 +267,11 @@ impl Catalog {
         let mut candidate = name;
         let mut exact = true;
         loop {
+            // Only libsinsp's own classes read an argument after a dot
+            // (`evt.arg.flags`); a plugin's or a Sysdig cloud source's field
+            // takes it in brackets, so `entra.user.name` is no field.
             if let Some(field) = self.field(candidate)
-                && (exact || field.takes_arg())
+                && (exact || (field.takes_arg() && field.origin == "libsinsp"))
             {
                 return if self.applies(field, source) {
                     Lookup::Known(field)

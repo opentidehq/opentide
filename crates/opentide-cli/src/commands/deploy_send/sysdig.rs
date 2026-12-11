@@ -1,15 +1,15 @@
 //! Sysdig Secure's sender: the [`Sender`] methods that
 //! deploy the rules of `--platform sysdig`.
 
-use opentide_compile::Json as CJson;
 use opentide_connectors::connector::{DeployFailure, TenantState};
 use opentide_schema::platforms::PlatformId;
+use opentide_workspace::OsFs;
+use opentide_workspace::state::sysdig::Recorded;
 
 use super::{
     Batch, DeployLog, Outgoing, Planned, Prep, Raised, RuleResult, Sender, TENANTS_AT_ONCE,
     operation_of,
 };
-use crate::json::Json;
 
 impl Sender<'_, '_> {
     /// Sysdig: each rule planned from deployment state, then created and
@@ -36,11 +36,6 @@ impl Sender<'_, '_> {
         // The run's policy listing: the tenant's policies are listed once,
         // when a rule first needs them, and read by id after (#3450).
         let state = opentide_connectors::sysdig::tenant_state();
-        let tenant_policies: Vec<String> =
-            match opentide_compile::deploy::setup(&batch.table, "policies") {
-                Some(CJson::Array(items)) => items.iter().map(Json::to_text).collect(),
-                _ => Vec::new(),
-            };
         self.run_tenant(
             PLATFORM,
             &batch.tenant.name,
@@ -50,7 +45,7 @@ impl Sender<'_, '_> {
             log,
             false,
             &mut |sender, _, log, (rule, action)| {
-                sender.sysdig_prepare(batch, rule, action, &tenant_policies, &state, log)
+                sender.sysdig_prepare(batch, rule, action, &state, log)
             },
         )
     }
@@ -63,7 +58,6 @@ impl Sender<'_, '_> {
         batch: &Batch,
         rule: &opentide_compile::Rule,
         action: &Planned,
-        tenant_policies: &[String],
         state: &TenantState,
         log: &mut DeployLog<'_>,
     ) -> Result<Prep, Raised> {
@@ -80,7 +74,6 @@ impl Sender<'_, '_> {
                 &batch.table,
                 action,
                 strategy,
-                tenant_policies,
             )
             .map_err(|error| Raised::new(format!("Rule {} ({}): {error}", rule.uuid, rule.name)))
         });
@@ -93,7 +86,10 @@ impl Sender<'_, '_> {
         };
         let refusal = self.recreate_refusal(&rule.uuid, PLATFORM, &tenant);
         let (_, stored) = operation_of(action, strategy);
-        let request = request.with_state(state.clone());
+        // What the binding records beside the id: the policies reconcile
+        // leaves when they are no longer desired (#3448).
+        let recorded = stored.and_then(|_| self.sysdig_recorded(&rule.uuid, &tenant));
+        let request = request.with_state(state.clone()).with_recorded(recorded);
         let request = match &refusal {
             Some(refusal) => {
                 request.refusing_recreate(DeployFailure::new(refusal.code, refusal.message.clone()))
@@ -109,5 +105,14 @@ impl Sender<'_, '_> {
             names_rule: false,
             verb: "",
         })))
+    }
+
+    /// What the rule's Sysdig binding on *tenant* records beside the id: its
+    /// name and policies. `None` without a binding, and for a shard that
+    /// does not read (planning reported it already).
+    pub(super) fn sysdig_recorded(&self, uuid: &str, tenant: &str) -> Option<Recorded> {
+        super::deploy_state::Shard::load(&OsFs, self.workspace.root(), uuid)
+            .ok()?
+            .sysdig_recorded(tenant)
     }
 }

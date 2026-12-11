@@ -224,7 +224,7 @@ fn condition_diagnostics(text: &str, ctx: &Context, tree: &cst::Parsed) -> Vec<D
     };
 
     let catalog = Catalog::cached();
-    let mut compiler = compile::Compiler::new(catalog, ctx.source());
+    let mut compiler = compile::Compiler::new(catalog, &ctx.field_source());
     compiler.sysdig = ctx.sysdig;
     compiler.condition(ast);
     for f in compiler.findings {
@@ -350,29 +350,61 @@ pub(crate) fn unknown_field_finding(
     span: expr::Span,
 ) -> compile::Finding {
     let catalog = Catalog::cached();
+    let shown = crate::catalog::display_source(source);
     let message = match catalog.lookup(name, source) {
         // A field of the upstream plugin of a Sysdig source's own events that
         // the tenant does not serve (`ct.time` for `awscloudtrail`).
+        Lookup::OtherSource(field) if agent_only(field, sysdig) => {
+            format!("`{name}` is a Sysdig agent field, not a Falco one")
+        }
         Lookup::OtherSource(field) if serves_upstream(catalog, source, field) => {
-            format!("`{name}` is not a field Sysdig serves for the `{source}` source")
+            format!("`{name}` is not a field Sysdig serves for the `{shown}` source")
         }
         Lookup::OtherSource(field) => format!(
-            "`{name}` is a field of the {} source, not of `{source}`",
+            "`{name}` is a field of the {} source, not of `{shown}`",
             field_sources(field, sysdig)
                 .iter()
-                .map(|s| format!("`{s}`"))
+                .map(|s| format!("`{}`", crate::catalog::display_source(s)))
                 .collect::<Vec<_>>()
                 .join(", ")
         ),
-        _ => format!("`{name}` is not a Falco field of the `{source}` source"),
+        _ => format!("`{name}` is not a Falco field of the `{shown}` source"),
+    };
+    // A source Sysdig runs no field validator for deploys the rule all the
+    // same (`azure_platformlogs`): a warning, not a refusal.
+    let (level, message) = if sysdig && unvalidated(catalog, source) {
+        (
+            compile::Level::Warning,
+            format!("{message}; Sysdig runs no field validator for it, so the rule deploys"),
+        )
+    } else {
+        (compile::Level::Error, message)
     };
     compile::Finding {
         code: codes::FALCO_UNKNOWN_FIELD,
-        level: compile::Level::Error,
+        level,
         message,
         span,
         suggestion: field_near_miss(catalog, name, source),
     }
+}
+
+/// Whether Sysdig deploys an output naming a field outside the catalogue key
+/// `source`'s list: it validates no field there, or no output field.
+pub(crate) fn outputs_unvalidated(catalog: &Catalog, source: &str) -> bool {
+    catalog
+        .sysdig
+        .get(source)
+        .is_some_and(|s| s.validates != crate::catalog::Validates::Fields)
+}
+
+/// Whether Sysdig runs no field validator for the catalogue key `source`
+/// ([`crate::catalog::Validates::Nothing`]).
+pub(crate) fn unvalidated(catalog: &Catalog, source: &str) -> bool {
+    catalog
+        .sysdig
+        .get(source)
+        .is_some_and(|s| s.validates == crate::catalog::Validates::Nothing)
 }
 
 /// Whether `field` is one of the upstream plugin's fields for the events a
@@ -393,13 +425,21 @@ pub(crate) fn field_sources(field: &crate::Field, sysdig: bool) -> Vec<&str> {
         .sources
         .iter()
         .map(|source| {
+            // A profile's key (`syscall+sysdig`) is the source it profiles.
+            let source = crate::catalog::display_source(source);
             if sysdig {
                 opentide_core::sysdig::alias(source).unwrap_or(source)
             } else {
-                source.as_str()
+                source
             }
         })
         .collect()
+}
+
+/// A field only a Sysdig agent has (`dns.server_ip`), met outside a Sysdig
+/// block: plain Falco has no such field for any source.
+pub(crate) fn agent_only(field: &crate::Field, sysdig: bool) -> bool {
+    !sysdig && field.origin == "sysdig"
 }
 
 /// A source's field names, prepared once for suggestions ([`near_miss`]).
@@ -556,7 +596,7 @@ pub(crate) fn analyze_output_lines(text: &str, ctx: &Context) -> AnalyzeResult {
         let mut chosen: Option<usize> = None;
         let mut first_failure: Option<(expr::Expr, Vec<compile::Finding>)> = None;
         for (expr, consumed) in compile::output_prefixes(rest) {
-            let mut compiler = compile::Compiler::new(catalog, ctx.source());
+            let mut compiler = compile::Compiler::new(catalog, &ctx.field_source());
             compiler.sysdig = ctx.sysdig;
             let ok = compiler.output_token(&expr);
             if ok {
@@ -611,7 +651,22 @@ pub(crate) fn analyze_output_lines(text: &str, ctx: &Context) -> AnalyzeResult {
                         None,
                     ),
                 };
-                let mut d = if ctx.known_source() {
+                // Sysdig validates no output field of some sources
+                // (`awscloudtrail`): such an output deploys all the same.
+                let unchecked = code == codes::FALCO_UNKNOWN_FIELD
+                    && ctx.sysdig
+                    && outputs_unvalidated(catalog, &ctx.field_source());
+                // (An `azure_platformlogs` token never gets here: its unknown
+                // field is already a warning, so the token compiles.)
+                let mut d = if unchecked {
+                    Diagnostic::warning(
+                        code,
+                        format!(
+                            "{message}; Sysdig does not validate this source's output fields, so the rule deploys"
+                        ),
+                        range(text, span),
+                    )
+                } else if ctx.known_source() {
                     Diagnostic::error(code, message, range(text, span))
                 } else {
                     Diagnostic::warning(code, message, range(text, span))

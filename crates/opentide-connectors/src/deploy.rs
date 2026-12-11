@@ -494,7 +494,9 @@ pub fn bitdefender_request(
 }
 
 /// The request a Sysdig rule sends: the compiled rule the dry run shows, on
-/// the policies of its block, or else *tenant_policies*.
+/// the policy ids its block names, as decimal text, the one form the
+/// connector reads as ids. A block that names none sends none: the connector
+/// takes the tenant setup's `policies`.
 ///
 /// # Errors
 ///
@@ -505,20 +507,19 @@ pub fn sysdig_request(
     table: &opentide_compile::config::Tenant,
     action: &Planned,
     strategy: StatusStrategy,
-    tenant_policies: &[String],
 ) -> Result<DeployRequest, CompileError> {
     let compiled = compiler::Sysdig::compile(compile, rule, Some(table))?;
     let body = compiler::Sysdig::body(&compiled);
     let policies = compiled
         .policies
-        .unwrap_or_else(|| tenant_policies.to_vec());
+        .map(|ids| ids.into_iter().map(crate::sysdig::policy_id_text).collect());
     let (operation, stored) = operation_of(action, strategy);
     Ok(DeployRequest::new(
         stored.unwrap_or_default(),
         operation,
         serde_json::to_vec(&body).unwrap_or_default(),
     )
-    .with_policies(Some(policies)))
+    .with_policies(policies))
 }
 
 /// The request a Datadog rule sends: the compiled rule the dry run shows

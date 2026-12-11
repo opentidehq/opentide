@@ -127,6 +127,8 @@ fn the_registry_holds_every_platform_block_and_the_misp_block() {
         })
         .collect();
     let mut expected = crate::objects::RuleConfigurations::PLATFORMS.to_vec();
+    // Sysdig registers two revisions: 1.1, and the 1.0 it still reads.
+    expected.push("sysdig");
     expected.sort_unstable();
     assert_eq!(platforms, expected);
     assert_eq!(
@@ -148,6 +150,7 @@ fn the_newest_revision_of_each_family() {
         Some("platform::sentinel::1.0")
     );
     assert_eq!(newest_of("sharing::misp"), Some("sharing::misp::1.0"));
+    assert_eq!(newest_of("platform::sysdig"), Some("platform::sysdig::1.1"));
     assert_eq!(newest_of("platform"), None);
     assert_eq!(newest_of("detection"), None);
     let rule: Vec<&str> = revisions_of("rule")
@@ -155,8 +158,9 @@ fn the_newest_revision_of_each_family() {
         .map(|revision| revision.identifier)
         .collect();
     assert_eq!(rule, ["rule::1.0", "rule::1.1"]);
-    // One family per revision, but `rule`, which has two.
-    assert_eq!(families().len(), REVISIONS.len() - 1);
+    // One family per revision, but `rule` and `platform::sysdig`, which
+    // have two each.
+    assert_eq!(families().len(), REVISIONS.len() - 2);
 }
 
 #[test]

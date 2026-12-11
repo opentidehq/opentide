@@ -331,7 +331,7 @@ py_model! {
         harfanglab: Option<schema::objects::platform::harfanglab::HarfangLabConfig> = "HarfangLab Sigma or YARA rule (`platform::harfanglab::1.0`).",
         carbon_black_cloud: Option<schema::objects::platform::carbon_black::CarbonBlackConfig> = "Carbon Black Cloud watchlist report (`platform::carbon_black_cloud::1.0`).",
         elastic: Option<schema::objects::platform::elastic::ElasticConfig> = "Elastic Security detection rule (`platform::elastic::1.0`).",
-        sysdig: Option<schema::objects::platform::sysdig::SysdigConfig> = "Sysdig Secure or Falco rule (`platform::sysdig::1.0`).",
+        sysdig: Option<schema::objects::platform::sysdig::SysdigConfig> = "Sysdig Secure or Falco rule (`platform::sysdig::1.1`; a block that\ndeclares `platform::sysdig::1.0` is read under 1.1's rules).",
         bitdefender: Option<schema::objects::platform::bitdefender::BitdefenderConfig> = "Bitdefender GravityZone custom detection rule (`platform::bitdefender::1.0`).",
         graylog: Option<schema::objects::platform::graylog::GraylogConfig> = "Graylog event definition (`platform::graylog::1.0`).",
         exabeam: Option<schema::objects::platform::exabeam::ExabeamConfig> = "Exabeam New-Scale SIEM correlation rule (`platform::exabeam::1.0`).",
@@ -1908,7 +1908,7 @@ py_model! {
         exceptions: Option<Vec<schema::objects::platform::sysdig::SysdigException>> = "Falco exceptions.",
         macros: Option<Vec<schema::objects::platform::sysdig::SysdigMacro>> = "Macros only this rule uses, expanded into the condition at deploy.",
         lists: Option<Vec<schema::objects::platform::sysdig::SysdigList>> = "Lists only this rule uses, expanded into the condition at deploy.",
-        policies: Option<Vec<String>> = "Names of Sysdig runtime policies the rule joins. Default: the tenant\n`policies`.",
+        policies: Option<Vec<i64>> = "Sysdig policy ids the rule joins, on every tenant the block deploys\nto: a non-empty list of distinct positive integers, which replaces the\ntenant's `policies` for this rule (sysdig-1.1). Editors write each\npolicy's name as a trailing comment.",
         minimum_engine_version: Option<i64> = "Minimum Falco engine version the rule needs, as Sysdig's integer\n`minimumEngineVersion`. Omitted when unset.",
     }
 }

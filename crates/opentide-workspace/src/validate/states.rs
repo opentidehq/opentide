@@ -343,16 +343,27 @@ fn check_platform(path: &Path, platform: &str, tenants: &Json) -> Result<(), Sta
             &format!("platforms.{platform} is not an object"),
         ));
     };
-    for (tenant, external_id) in tenants {
-        let Json::String(external_id) = external_id else {
-            return Err(StateError::shape(
-                path,
-                &format!(
-                    "platforms.{platform}.{tenant} is {}, not a string",
-                    json_kind(external_id)
-                ),
-            ));
+    for (tenant, value) in tenants {
+        let external_id = if platform == crate::state::sysdig::PLATFORM {
+            // Always an object: a bare id is out of shape.
+            crate::state::sysdig::read(value)
+                .map_err(|problem| {
+                    StateError::shape(path, &format!("platforms.{platform}.{tenant} {problem}"))
+                })?
+                .0
+        } else {
+            let Json::String(external_id) = value else {
+                return Err(StateError::shape(
+                    path,
+                    &format!(
+                        "platforms.{platform}.{tenant} is {}, not a string",
+                        json_kind(value)
+                    ),
+                ));
+            };
+            external_id.clone()
         };
+        let external_id = &external_id;
         if tenant.trim().is_empty() {
             return Err(StateError::shape(
                 path,
@@ -456,7 +467,7 @@ mod tests {
             "deployment_state_platform"
         );
         let (fs, _) = shard(&format!(
-            r#"{{"schema":"deployment.state::1.0","object_uuid":"{UUID}","platforms":{{"sysdig":{{"t":"012"}}}}}}"#
+            r#"{{"schema":"deployment.state::1.0","object_uuid":"{UUID}","platforms":{{"sentinel_one":{{"t":"012"}}}}}}"#
         ));
         assert!(
             scan(&fs, Path::new("/w"))[0]
@@ -464,7 +475,7 @@ mod tests {
                 .contains("canonical decimal")
         );
         let (fs, _) = shard(&format!(
-            r#"{{"schema":"deployment.state::1.0","object_uuid":"{UUID}","platforms":{{"sysdig":{{"t":12}}}}}}"#
+            r#"{{"schema":"deployment.state::1.0","object_uuid":"{UUID}","platforms":{{"sentinel_one":{{"t":12}}}}}}"#
         ));
         assert!(
             scan(&fs, Path::new("/w"))[0]
@@ -483,6 +494,62 @@ mod tests {
             r#"{{"schema":"deployment.state::1.0","object_uuid":"{UUID}","platforms":{{"graylog":{{"t":"65f1c0ffee0123456789abcd"}}}}}}"#
         ));
         assert!(scan(&fs, Path::new("/w")).is_empty());
+    }
+
+    /// A Sysdig binding is the object deploy writes; a bare id, an object
+    /// out of shape, or one with its id out of shape, is
+    /// `deployment_state_shape` (#3448).
+    #[test]
+    fn a_sysdig_binding_object_passes_and_a_bare_id_does_not() {
+        let body = |binding: &str| {
+            format!(
+                r#"{{"schema":"deployment.state::1.0","object_uuid":"{UUID}","platforms":{{"sysdig":{{"t":{binding}}}}}}}"#
+            )
+        };
+        let (fs, _) = shard(&body(r#"{"id":"12","name":"Shell","policies":[103,7]}"#));
+        assert!(scan(&fs, Path::new("/w")).is_empty());
+        for (bad, says) in [
+            (
+                r#"{"id":"012","name":"n","policies":[]}"#,
+                "canonical decimal",
+            ),
+            (r#"{"id":"12","name":"n","policies":[0]}"#, "lists policy 0"),
+            (r#""12""#, "is a string, not a Sysdig binding object"),
+            (
+                r#"{"id":"12","name":"New","policies":[],"replaces":"11","replaces_name":"Old"}"#,
+                "a replacement is pending",
+            ),
+            (r#"{"id":"12","policies":[]}"#, "has no string name"),
+            (
+                r#"{"id":"12","name":"n","policies":[],"x":1}"#,
+                "has key \"x\"",
+            ),
+            ("[1]", "is an array, not a Sysdig binding object"),
+        ] {
+            let (fs, _) = shard(&body(bad));
+            let errors = scan(&fs, Path::new("/w"));
+            assert_eq!(errors.len(), 1, "{bad}");
+            assert_eq!(errors[0].code, "deployment_state_shape", "{bad}");
+            assert!(
+                errors[0].message.contains("platforms.sysdig.t"),
+                "{}",
+                errors[0].message
+            );
+            assert!(
+                errors[0].message.contains(says),
+                "{bad}: {}",
+                errors[0].message
+            );
+        }
+        // Another platform's id is never read as an object.
+        let (fs, _) = shard(&format!(
+            r#"{{"schema":"deployment.state::1.0","object_uuid":"{UUID}","platforms":{{"sentinel_one":{{"t":{{"id":"12","name":"n","policies":[]}}}}}}}}"#
+        ));
+        assert!(
+            scan(&fs, Path::new("/w"))[0]
+                .message
+                .contains("is an object, not a string")
+        );
     }
 
     /// Bitdefender stores GravityZone rule ids, 24 lowercase hex digits: its

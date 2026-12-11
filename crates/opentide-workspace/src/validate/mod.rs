@@ -3334,6 +3334,15 @@ mod tests {
         ("sysdig_definition_order", "schema_validation"),
         ("sysdig_list_in_value", "schema_validation"),
         ("sysdig_list_self_reference", "schema_validation"),
+        // The language server's checks against the tenants' snapshots
+        // (#3453): no workspace check reads a snapshot.
+        ("sysdig_policy_unknown", "editor"),
+        ("sysdig_policy_type", "editor"),
+        // Deploy's preflight and doctor --live, from the tenant's policies
+        // (#3451), and the editor, from the snapshots (#3453): no workspace
+        // check reads a tenant.
+        ("sysdig_policy_managed", "deploy and editor"),
+        ("sysdig_policy_disabled", "deploy and editor"),
         ("harfanglab_rule_kind", "schema_validation"),
         ("harfanglab_yara_form", "schema_validation"),
         ("harfanglab_yara_section_header", "schema_validation"),

@@ -23,6 +23,21 @@ pub struct SysdigSource {
     /// The upstream Falco source of the same events (`aws_cloudtrail`).
     #[serde(default)]
     pub upstream: Option<String>,
+    /// The profile extends the upstream source's fields with the names it
+    /// serves, instead of being those names alone (`syscall`): it applies to
+    /// a Sysdig block only ([`crate::catalog::sysdig_key`]).
+    #[serde(default)]
+    pub extends: bool,
+    /// Sysdig runs no field validator for the source: a rule naming a field
+    /// outside the list still deploys (`azure_platformlogs`), so an unknown
+    /// field is a warning, not an error.
+    #[serde(default)]
+    pub unvalidated: bool,
+    /// Sysdig validates the source's conditions but not its outputs: an
+    /// output naming a field outside the list still deploys
+    /// (`awscloudtrail`), so it is a warning there.
+    #[serde(default)]
+    pub outputs_unvalidated: bool,
     pub description: String,
     /// Where the field names were read, and when.
     pub provenance: String,

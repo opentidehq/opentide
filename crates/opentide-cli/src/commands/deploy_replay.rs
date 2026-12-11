@@ -91,27 +91,47 @@ fn empty(path: std::path::PathBuf, object_uuid: String) -> Shard {
         path,
         object_uuid,
         platforms: IndexMap::new(),
+        sysdig: serde_json::Map::new(),
         extra: serde_json::Map::new(),
         exists: false,
     }
 }
 
+/// One binding as a replay compares it: the id, and the Sysdig object form
+/// beside it (its name and policies, #3448), so a run that only changed a
+/// rule's policies is replayed too.
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct Bound {
+    id: String,
+    sysdig: Option<opentide_workspace::state::sysdig::SysdigBinding>,
+}
+
 /// Every `(platform, tenant)` binding of *shard*, with its id.
-fn bindings(shard: &Shard) -> IndexMap<(String, String), String> {
+fn bindings(shard: &Shard) -> IndexMap<(String, String), Bound> {
     shard
         .platforms
         .iter()
         .flat_map(|(platform, tenants)| {
-            tenants
-                .iter()
-                .map(move |(tenant, id)| ((platform.clone(), tenant.clone()), id.clone()))
+            tenants.iter().map(move |(tenant, id)| {
+                let sysdig = (platform == opentide_workspace::state::sysdig::PLATFORM)
+                    .then(|| shard.sysdig_binding(tenant))
+                    .flatten();
+                (
+                    (platform.clone(), tenant.clone()),
+                    Bound {
+                        id: id.clone(),
+                        sysdig,
+                    },
+                )
+            })
         })
         .collect()
 }
 
-/// An optional id as the conflict line prints it: quoted, or `null`.
-fn shown(value: Option<&String>) -> String {
-    value.map_or_else(|| "null".to_owned(), |value| format!("{value:?}"))
+/// An optional binding as the conflict line prints it: its id quoted, or
+/// `null`.
+fn shown(value: Option<&Bound>) -> String {
+    value.map_or_else(|| "null".to_owned(), |value| format!("{:?}", value.id))
 }
 
 /// A private folder under the system's temporary directory, removed when dropped.
@@ -193,7 +213,10 @@ pub fn replay(root: &Path, env: &Env, state_commit: &str) -> Result<Replayed, Re
             }
             let (platform, tenant) = key;
             let theirs = tip_bindings.get(key);
-            if theirs != base.get(key) && theirs != ours.get(key) {
+            // A conflict is a different id; a concurrent change of a Sysdig
+            // binding's policies alone is replaced by this run's.
+            let id = |bound: Option<&Bound>| bound.map(|bound| bound.id.clone());
+            if id(theirs) != id(base.get(key)) && id(theirs) != id(ours.get(key)) {
                 result.conflicts.push(format!(
                     "deployment_state_conflict {path} {platform}/{tenant}: kept {}, the default \
                      branch had {}",
@@ -202,14 +225,21 @@ pub fn replay(root: &Path, env: &Env, state_commit: &str) -> Result<Replayed, Re
                 ));
             }
             match ours.get(key) {
-                Some(id) => {
+                Some(Bound {
+                    sysdig: Some(binding),
+                    ..
+                }) => {
+                    tip.set_sysdig(tenant, binding)
+                        .map_err(ReplayError::State)?;
+                }
+                Some(Bound { id, sysdig: None }) => {
                     tip.platforms
                         .entry(platform.clone())
                         .or_default()
                         .insert(tenant.clone(), id.clone());
                 }
                 None => {
-                    tip.remove(platform, tenant);
+                    tip.unbind(platform, tenant);
                 }
             }
         }
@@ -374,6 +404,57 @@ mod tests {
                 .unwrap();
         assert!(text.contains("\"lab\": \"9\""), "{text}");
         assert!(text.contains("\"soc\": \"2\""), "{text}");
+    }
+
+    /// A Sysdig binding whose policies alone this run changed is replayed
+    /// whole (#3448); one a concurrent run moved to other policies under the
+    /// same id takes this run's, with no conflict; a binding this run did
+    /// not touch stays as it was.
+    #[test]
+    fn a_sysdig_binding_s_policies_are_replayed() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        let bound = |policies: &str| {
+            format!("{{\"id\": \"5\", \"name\": \"Shell\", \"policies\": [{policies}]}}")
+        };
+        git_in(root, &["init", "-q"]);
+        write(
+            root,
+            &shard(&format!(
+                "{{\"sysdig\": {{\"lab\": {}, \"old\": {{\"id\": \"8\", \"name\": \"Old\", \"policies\": []}}}}}}",
+                bound("101")
+            )),
+        );
+        git_in(root, &["add", "-A"]);
+        git_in(root, &["commit", "-qm", "base"]);
+        write(
+            root,
+            &shard(&format!(
+                "{{\"sysdig\": {{\"lab\": {}, \"old\": {{\"id\": \"8\", \"name\": \"Old\", \"policies\": []}}}}}}",
+                bound("102")
+            )),
+        );
+        git_in(root, &["commit", "-qam", "ours"]);
+        write(
+            root,
+            &shard(&format!(
+                "{{\"sysdig\": {{\"lab\": {}, \"old\": {{\"id\": \"8\", \"name\": \"Old\", \"policies\": []}}}}}}",
+                bound("103")
+            )),
+        );
+        let result = replay(root, &no_env(), "HEAD").unwrap();
+        assert!(result.conflicts.is_empty(), "{:?}", result.conflicts);
+        assert_eq!(result.written.len(), 1);
+        let tip = Shard::load(&OsFs, root, UUID).unwrap();
+        assert_eq!(
+            tip.sysdig_recorded("lab").map(|recorded| recorded.policies),
+            Some(vec![102])
+        );
+        assert_eq!(tip.get("sysdig", "old"), Some("8"));
+        assert_eq!(
+            tip.sysdig_recorded("old").map(|recorded| recorded.name),
+            Some("Old".to_owned())
+        );
     }
 
     /// The same binding changed both ways: this run's id is kept, and the

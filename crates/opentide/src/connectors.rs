@@ -50,6 +50,10 @@ pub use opentide_connectors::connector::{
     DeployRequest, DeployScope, DeployWarning, LiveCheck, MAX_QUERY_LIMIT, Operation, QueryColumn,
     QueryOutcome, QueryRequest, Row, TimeWindow,
 };
+/// A Sysdig binding as deployment state records it beside the rule id
+/// ([`DeployRequest::recorded`], [`DeployOutcome::sysdig`]): the rule's
+/// name, the policies deploy put it in, and the rule a replacement retires.
+pub use opentide_workspace::state::sysdig::{Recorded, Replaced, SysdigBinding};
 
 /// The code of an operation the platform's connector does not have (a live
 /// check on CrowdStrike), or of a platform without a connector.

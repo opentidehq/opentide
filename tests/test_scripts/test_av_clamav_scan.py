@@ -1,10 +1,11 @@
 """The ClamAV job's script (scripts/av/clamav-scan.sh, #1743), run against stub daemons.
 
-The real engine runs only in the release tier. These tests hold the script's own logic with a
-stub `clamd` and `clamdscan` first on PATH: the exit status (0 clean, 1 a detection, 2 a scan
-that cannot be trusted), the canary it must see detected (the stub opens zips, as clamd does, so
-a canary that is not the EICAR string in a zip in a zip is missed), the verdict for every file,
-the limits it gives clamd, and the daemon it leaves behind (none).
+The real engine runs only in the release check (release-check.yml) and the release train. These
+tests hold the script's own logic with a stub `clamd` and `clamdscan` first on PATH: the exit
+status (0 clean, 1 a detection, 2 a scan that cannot be trusted), the canary it must see
+detected (the stub opens zips, as clamd does, so a canary that is not the EICAR string in a zip
+in a zip is missed), the verdict for every file, the limits it gives clamd, and the daemon it
+leaves behind (none).
 """
 
 from __future__ import annotations

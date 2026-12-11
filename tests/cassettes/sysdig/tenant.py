@@ -7,10 +7,14 @@ port (printed on the first line of stdout) and routes
 custom Falco rules at ``/api/secure/rules`` (ids from 42, a version that an
 update must carry and that it bumps) and runtime policies at
 ``/api/v2/policies``, listed or read by id (#3450), whose update must carry a
-``version`` (``400`` without one, as the live tenant answers). Rule 401 is one
-the token may not read. For ``opentide sync sysdig`` (#3452) it also serves a
-synthetic catalogue: the rules', macros' and lists' summaries and their
-``groups?name=``. Standard library only; deterministic answers.
+``version`` (``400`` without one, as the live tenant answers). The rules of a
+name are at ``/api/secure/rules/groups?name=`` (matched as written, as the
+live tenant matches them: the preflight's name check, #3451). Rule 401 is one
+the token may not read; a rule named ``Rejected ...`` fails Sysdig's
+server-side validation (``400``). For ``opentide sync sysdig`` (#3452) it also
+serves a synthetic catalogue: the rules', macros' and lists' summaries and
+their ``groups?name=``, the rules created besides. Standard library only;
+deterministic answers.
 """
 
 from __future__ import annotations
@@ -125,7 +129,8 @@ class Handler(BaseHTTPRequestHandler):
             return
         if path == "/api/secure/rules" and method == "POST":
             if "Rejected" in str(body.get("name")):
-                self._answer(422, {"errors": [{"reason": "condition does not compile"}]})
+                refusal = "Error parsing condition: unexpected token at position 12"
+                self._answer(400, {"message": refusal})
                 return
             rule = {**body, "id": STATE["next_id"], "version": 1}
             RULES[STATE["next_id"]] = rule
@@ -206,7 +211,10 @@ class Handler(BaseHTTPRequestHandler):
             self._answer(200, summaries[path])
             return True
         if path in groups:
-            self._answer(200, groups[path].get(name, []))
+            held = groups[path].get(name, [])
+            if path == "/api/secure/rules/groups":
+                held = held + [rule for rule in RULES.values() if rule.get("name") == name]
+            self._answer(200, held)
             return True
         return False
 
