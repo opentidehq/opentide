@@ -94,6 +94,18 @@ pub trait WorkspaceHost {
     }
 }
 
+/// The host's Sysdig policies for `text`, `None` when `text` names no Sysdig
+/// block or the host has no snapshot: what neither has costs nothing more.
+fn sysdig_policies_for(
+    host: &dyn WorkspaceHost,
+    text: &str,
+) -> Option<std::sync::Arc<[SysdigTenantPolicies]>> {
+    if !text.contains("sysdig") {
+        return None;
+    }
+    Some(host.sysdig_policies()).filter(|policies| !policies.is_empty())
+}
+
 /// Whether `path` is the Elastic platform configuration
 /// ([`ELASTIC_CONFIGURATION`]) of a workspace.
 pub fn is_elastic_configuration(path: &str) -> bool {
@@ -201,11 +213,8 @@ pub fn analyze(host: &dyn WorkspaceHost, request: AnalyzeRequest) -> AnalyzeResp
             });
             let mut diagnostics = r.diagnostics;
             let text = opentide_core::strip_bom(&request.text);
-            if text.contains("sysdig") {
-                diagnostics.extend(crate::tide::sysdig_policies::diagnostics(
-                    text,
-                    &host.sysdig_policies(),
-                ));
+            if let Some(policies) = sysdig_policies_for(host, text) {
+                diagnostics.extend(crate::tide::sysdig_policies::diagnostics(text, &policies));
             }
             AnalyzeResponse {
                 diagnostics,
@@ -824,11 +833,15 @@ pub fn hover(
                 }
                 return query_hover(inj.language, &inj.inner, inner, &inj.platform);
             }
-            let cursor = crate::tide::yaml_cursor(text, offset);
-            if let Some(md) =
-                crate::tide::sysdig_policies::hover(text, offset, &cursor, &host.sysdig_policies())
-            {
-                return Some(md);
+            // Only a Sysdig rule, and only with snapshots, pays for the
+            // cursor and the policies (the throughput budgets).
+            if let Some(policies) = sysdig_policies_for(host, text) {
+                let cursor = crate::tide::yaml_cursor(text, offset);
+                if let Some(md) =
+                    crate::tide::sysdig_policies::hover(text, offset, &cursor, &policies)
+                {
+                    return Some(md);
+                }
             }
             let workspace = workspace_index(host);
             crate::tide::hover_tide(text, offset, &workspace)
@@ -909,14 +922,13 @@ pub fn completions(
                 let at = inner + typed.len();
                 return query_completions(inj.language, &query, at, &inj.platform);
             }
-            let cursor = crate::tide::yaml_cursor(text, offset);
-            if let Some(items) = crate::tide::sysdig_policies::completions(
-                text,
-                offset,
-                &cursor,
-                &host.sysdig_policies(),
-            ) {
-                return items;
+            if let Some(policies) = sysdig_policies_for(host, text) {
+                let cursor = crate::tide::yaml_cursor(text, offset);
+                if let Some(items) =
+                    crate::tide::sysdig_policies::completions(text, offset, &cursor, &policies)
+                {
+                    return items;
+                }
             }
             let workspace = workspace_index(host);
             crate::tide::completions_tide(text, offset, &workspace)
