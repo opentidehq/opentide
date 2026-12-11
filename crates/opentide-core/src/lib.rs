@@ -4194,6 +4194,10 @@ pub mod codes {
             => "An item of `policies` is not a Sysdig policy id (an integer of at least 1), or an id is named twice.";
         SYSDIG_POLICY_REQUIRED = "sysdig_policy_required"
             => "A new Sysdig rule joins no policy: `policies` is empty, or neither the block nor the tenant names one; Sysdig runs only the rules a policy holds.";
+        SYSDIG_TENANT_POLICIES = "sysdig_tenant_policies"
+            => "A Sysdig tenant's `policies` is not a table of the policy types a custom rule joins, each an array of `{ id, name }` with distinct integer ids.";
+        SYSDIG_POLICY_RENAMED = "sysdig_policy_renamed"
+            => "The tenant's name for a Sysdig policy differs from the label the tenant setup gives it; the policy is still addressed by its id.";
         SYSDIG_EXCEPTION_SHAPE = "sysdig_exception_shape"
             => "An exception's fields, comps, and values do not have a shape Falco's rule loader accepts (`validate_exception_info`).";
         SYSDIG_DEFINITION_NAME = "sysdig_definition_name"
@@ -4577,7 +4581,7 @@ pub mod codes {
         MICROSOFT_DEFENDER_FREQUENCY = "microsoft_defender_frequency"
             => "`schedule.frequency` is not `NRT`, `<n>H` or `<n>D`.";
         MICROSOFT_DEFENDER_LOOKBACK = "microsoft_defender_lookback"
-            => "`schedule.lookback` is not `<n>H` or `<n>D`, is set with `frequency: NRT`, or is shorter than `frequency`.";
+            => "`schedule.lookback` is not `<n>H` or `<n>D`, is set with `frequency: NRT`, is shorter than `frequency`, or is over 30 days.";
         MICROSOFT_DEFENDER_SEVERITY = "microsoft_defender_severity"
             => "`alert.severity` is not `Informational`, `Low`, `Medium`, `High`, or `Critical`.";
         MICROSOFT_DEFENDER_GROUPING = "microsoft_defender_grouping"
@@ -4589,7 +4593,7 @@ pub mod codes {
         MICROSOFT_DEFENDER_ENTITY_MAPPING = "microsoft_defender_entity_mapping"
             => "An entity kind does not hold a list, or a mapping is empty or names a field its kind does not have.";
         MICROSOFT_DEFENDER_ENTITY_IDENTIFIER = "microsoft_defender_entity_identifier"
-            => "An entity mapping lacks an identifier Graph requires of its kind (a registry value without its `key`).";
+            => "An entity mapping sets more than the four identifier fields Graph accepts.";
         MICROSOFT_DEFENDER_ACTION_KIND = "microsoft_defender_action_kind"
             => "A key of `actions` is not one of the sixteen automated actions.";
         MICROSOFT_DEFENDER_ACTION_TARGET = "microsoft_defender_action_target"
@@ -4615,15 +4619,15 @@ pub mod codes {
             => "The block maps no entity, so the alert names no device, user, or mailbox to triage or act on.";
         MICROSOFT_DEFENDER_IMPACTED_ASSET_IDENTIFIER = "microsoft_defender_impacted_asset_identifier"
             => "A device or user mapping sets no strong identifier of its impacted asset.";
-        // The limits of Microsoft's custom detection docs (#1890).
+        // The limits Graph enforces on the alert (#1890, errors since #3500).
         MICROSOFT_DEFENDER_CUSTOM_DETAILS_LIMIT = "microsoft_defender_custom_details_limit"
-            => "`alert.custom_details` has more than the 20 details Defender documents per rule, or names longer than the 4 KB beyond which Defender drops every detail from the alert.";
+            => "`alert.custom_details` has more than the 20 details Graph accepts per rule, or names longer than the 4 KB beyond which Defender drops every detail from the alert.";
         MICROSOFT_DEFENDER_PLACEHOLDER_LIMIT = "microsoft_defender_placeholder_limit"
-            => "`alert.title` or `alert.description` references more than the three `{{Column}}` columns Defender documents per field.";
+            => "`alert.title` or `alert.description` references more than the three `{{Column}}` columns Graph accepts per field.";
         MICROSOFT_DEFENDER_NRT_QUERY = "microsoft_defender_nrt_query"
             => "A `frequency: NRT` rule's query is one Defender documents it cannot run continuously: it reads more than one table or a table outside the NRT list, joins, unions, uses externaldata, has a comment, or reads `EmailEvents`' `LatestDeliveryLocation` or `LatestDeliveryAction`.";
-        MICROSOFT_DEFENDER_XDR_SCHEDULE = "microsoft_defender_xdr_schedule"
-            => "A rule whose query reads Defender XDR data has a `schedule.frequency` other than NRT, 1H, 3H, 12H or 24H, or a `schedule.lookback` other than the fixed one Defender applies to its frequency.";
+        // microsoft_defender_xdr_schedule is retired (#3500; opentide-cli's
+        // `explain::RETIRED`); its constant stays below, outside the table.
 
         // --- Datadog Cloud SIEM.
 
@@ -4713,6 +4717,11 @@ pub mod codes {
         DATADOG_MESSAGE_TEMPLATE = "datadog_message_template"
             => "A Datadog signal message holds a tag that is a conditional or a helper by its form (`{{#is_mtach ...}}`, `{{evl \"...\"}}`) which Datadog's notification pages do not list.";
     }
+
+    /// Retired in #3500 (Graph accepts any frequency and lookback): no check reports
+    /// it and it is not in [`ALL`]; the constant stays so that the API does not break.
+    #[deprecated(note = "retired: nothing reports this code")]
+    pub const MICROSOFT_DEFENDER_XDR_SCHEDULE: &str = "microsoft_defender_xdr_schedule";
 }
 
 #[derive(Debug, Error)]

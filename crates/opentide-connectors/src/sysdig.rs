@@ -336,6 +336,9 @@ struct Reply {
 #[derive(Debug, Default)]
 pub struct PolicyIndex {
     listed: Mutex<Option<Arc<Vec<Object>>>>,
+    /// The policy ids already reported `sysdig_policy_renamed` in this run:
+    /// each once a tenant run, not once a rule.
+    renamed: Mutex<std::collections::BTreeSet<String>>,
 }
 
 impl PolicyIndex {
@@ -1251,11 +1254,6 @@ pub struct RuleDeploy {
     /// `None` when state records no binding: none was recorded, so nothing
     /// is left.
     pub recorded: Option<Recorded>,
-    /// Whether `policies` are the tenant setup's, still policy names, which
-    /// are resolved by name ([`DeployRequest::policies`] unset). A request's
-    /// own are Sysdig policy ids, read strictly.
-    // transitional: removed by #3447 (2/2), when the tenant setup names ids.
-    pub tenant_names: bool,
     /// Why deployment state cannot take a rule created again, when it
     /// cannot: a recorded
     /// rule the tenant lost is then not created again.
@@ -1372,20 +1370,8 @@ impl Client<'_> {
 }
 
 /// The policies a rule joins: none for a tuning.
-fn policies(rule: &RuleDeploy) -> Wanted<'_> {
-    Wanted {
-        items: if rule.tuning { &[] } else { &rule.policies },
-        names: rule.tenant_names,
-    }
-}
-
-/// The policies a rule joins, and whether they are names
-/// ([`RuleDeploy::tenant_names`]).
-#[derive(Clone, Copy)]
-struct Wanted<'a> {
-    items: &'a [String],
-    // transitional: removed by #3447 (2/2).
-    names: bool,
+fn policies(rule: &RuleDeploy) -> &[String] {
+    if rule.tuning { &[] } else { &rule.policies }
 }
 
 async fn run(
@@ -1399,7 +1385,7 @@ async fn run(
     // A rule to run in no policy never alerts: one that names none (the
     // block's, else the tenant's) is refused before any write; a tuning
     // joins none, and a rule to disable leaves its policies.
-    if policies.items.is_empty()
+    if policies.is_empty()
         && !rule.tuning
         && !rule.disable
         && !matches!(rule.action, Action::Delete(_))
@@ -1409,8 +1395,9 @@ async fn run(
             status: None,
             message: format!(
                 "sysdig_policy_required: the rule '{}' names no runtime policy, and the tenant's \
-                 setup names none; Sysdig runs only the rules a policy holds. Name its policy \
-                 ids in the block's or the tenant's `policies`; nothing was changed",
+                 setup names none of the type its source joins; Sysdig runs only the rules a \
+                 policy holds. Name its policy ids in the block's or the tenant's `policies`; \
+                 nothing was changed",
                 rule.name
             ),
         }
@@ -1601,12 +1588,8 @@ async fn create(
 
 /// The policies a rule joins on this deploy: none for a tuning or a rule
 /// to disable.
-fn joins(rule: &RuleDeploy) -> Wanted<'_> {
-    let wanted = policies(rule);
-    Wanted {
-        items: if rule.disable { &[] } else { wanted.items },
-        names: wanted.names,
-    }
+fn joins(rule: &RuleDeploy) -> &[String] {
+    if rule.disable { &[] } else { policies(rule) }
 }
 
 /// Creates the rule from its compiled body, and the id the tenant gave it.
@@ -1682,7 +1665,7 @@ async fn replacement_targets(
     rule: &RuleDeploy,
 ) -> Result<Vec<(i64, String)>, Failure> {
     let joins = joins(rule);
-    if joins.items.is_empty() {
+    if joins.is_empty() {
         return Ok(Vec::new());
     }
     named(client, joins).await
@@ -1873,11 +1856,8 @@ async fn retire_replaced(
             .map_or(&[][..], |recorded| recorded.policies.as_slice());
         let listed = client.listed_policies().await?;
         for (id, name) in holding(&listed, &old.name) {
-            let known = recorded.contains(&id)
-                || wanted.iter().any(|wanted| match wanted {
-                    PolicyRef::Id(wanted) => *wanted == id,
-                    PolicyRef::Name(wanted) => *wanted == name,
-                });
+            let known =
+                recorded.contains(&id) || wanted.iter().any(|PolicyRef::Id(wanted)| *wanted == id);
             if report_unrecorded && !known {
                 outcome.warnings.push(Warning {
                     event: POLICY_UNRECORDED,
@@ -1932,7 +1912,7 @@ async fn reconcile(
     outcome: &mut RuleOutcome,
 ) -> Result<(), Failure> {
     let wanted = policies(rule);
-    let desired = if wanted.items.is_empty() {
+    let desired = if wanted.is_empty() {
         Vec::new()
     } else {
         named(client, wanted).await?
@@ -2105,14 +2085,12 @@ async fn recreate(
     create(client, rule, wanted, Some(bound), recorded, outcome).await
 }
 
-/// A policy a request names: a Sysdig policy id, or a name.
+/// A policy a request or a tenant setup names: a Sysdig policy id
+/// (sysdig-1.1). The preflight (`preflight`) reads policies this way.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum PolicyRef {
-    /// A Sysdig policy id (sysdig-1.1).
+    /// A Sysdig policy id.
     Id(i64),
-    /// A policy name: a tenant setup's, until its policies are ids too.
-    // transitional: removed by #3447 (2/2)
-    Name(String),
 }
 
 /// The decimal text a Sysdig policy id travels as in a request
@@ -2144,40 +2122,26 @@ fn policy_ref(item: &str) -> Result<i64, ApiError> {
     })
 }
 
-/// Each policy a rule names: ids read by [`policy_ref`], the first refused
-/// failing the rule; a tenant setup's names as they are.
-fn policy_refs(wanted: Wanted<'_>) -> Result<Vec<PolicyRef>, ApiError> {
-    if wanted.names {
-        // transitional: removed by #3447 (2/2).
-        return Ok(wanted
-            .items
-            .iter()
-            .map(|name| PolicyRef::Name(name.clone()))
-            .collect());
-    }
-    wanted
-        .items
+/// Each policy a rule names, read by [`policy_ref`]; the first refused fails
+/// the rule (`sysdig_policy_id`).
+fn policy_refs(names: &[String]) -> Result<Vec<PolicyRef>, ApiError> {
+    names
         .iter()
         .map(|item| policy_ref(item).map(PolicyRef::Id))
         .collect()
 }
 
-/// The policies named by id or, a tenant setup's, by name ([`policy_refs`]),
-/// each as its id and name, from the run's one listing;
-/// `sysdig_policy_missing` for those the tenant lacks. A name is matched as
-/// sysdig-1.0 matched it, whatever the policy's type or whether Sysdig
-/// manages it: #3447 (2/2) keys the tenant's policies by type and id.
-async fn named(client: &Client<'_>, names: Wanted<'_>) -> Result<Vec<(i64, String)>, Failure> {
+/// The policies named by id ([`policy_refs`]), each as its id and name, from
+/// the run's one listing; `sysdig_policy_missing` for those the tenant
+/// lacks.
+async fn named(client: &Client<'_>, names: &[String]) -> Result<Vec<(i64, String)>, Failure> {
     let wanted = policy_refs(names)?;
     let listed = client.listed_policies().await?;
     let find = |policy: &PolicyRef| preflight::find(&listed, policy);
     let missing: Vec<String> = wanted
         .iter()
         .filter(|policy| find(policy).is_none())
-        .map(|policy| match policy {
-            PolicyRef::Id(id) => format!("with id {id}"),
-            PolicyRef::Name(name) => format!("named '{name}'"),
-        })
+        .map(|PolicyRef::Id(id)| format!("with id {id}"))
         .collect();
     if !missing.is_empty() {
         return Err(ApiError {
@@ -2301,28 +2265,16 @@ impl Prober for Sysdig {
 
     /// The tenant setup's `policies` against the tenant's, from one `GET
     /// /api/v2/policies` (sysdig-1.1, Tenant setup): each exists, has a type
-    /// a custom rule can join, and is not Sysdig-managed ([`audit`]). A
-    /// setup's policies are read as a deploy reads them (names, until #3447
-    /// (2/2) keys them by type and id). Nothing is written.
+    /// a custom rule can join, and is not Sysdig-managed ([`audit`]). The
+    /// setup's policies are read by type, each id with its label
+    /// (`setup_policies`). Nothing is written.
     fn audit<'a>(
         &'a self,
         cx: TenantContext<'a>,
     ) -> BoxFuture<'a, Result<Option<Vec<crate::connector::SetupFinding>>, DeployError>> {
         Box::pin(async move {
-            // Read as a deploy reads the tenant's policies (`policy_refs`).
-            let entries: Vec<SetupPolicy> = policy_refs(Wanted {
-                items: cx.tenant.list("policies"),
-                // transitional: removed by #3447 (2/2), with the keyed setup.
-                names: true,
-            })
-            .map_err(|refused| rule_failure((refused, None), &cx.tenant.label.tenant))?
-            .into_iter()
-            .map(|policy| SetupPolicy {
-                kind: None,
-                policy,
-                label: None,
-            })
-            .collect();
+            let entries = setup_policies(cx.tenant)
+                .map_err(|refused| rule_failure((refused, None), &cx.tenant.label.tenant))?;
             if entries.is_empty() {
                 return Ok(Some(Vec::new()));
             }
@@ -2393,10 +2345,6 @@ impl Deployer for Sysdig {
             let own = PolicyIndex::default();
             let index = request.state.get::<PolicyIndex>().unwrap_or(&own);
             let client = Client::new(cx, index).with_clock(Arc::clone(&self.clock));
-            let mut policies = request
-                .policies
-                .clone()
-                .unwrap_or_else(|| cx.tenant.list("policies").to_vec());
             let mut body: Option<Json> = serde_json::from_slice(&request.body).ok();
             let delete = request.operation == Operation::Delete;
             let (name, tuning) = match &request.recorded {
@@ -2422,6 +2370,13 @@ impl Deployer for Sysdig {
                     identity(body.as_ref())
                 }
             };
+            // The block's policies, else the tenant's for the rule's policy
+            // type (sysdig-1.1, Policy resolution).
+            let kind = policy_type_of(body.as_ref());
+            let mut policies = request
+                .policies
+                .clone()
+                .unwrap_or_else(|| tenant_policies(cx.tenant, kind).to_vec());
             if name.is_empty() {
                 // No name to find in a policy: the rule is in none of them.
                 policies.clear();
@@ -2443,7 +2398,6 @@ impl Deployer for Sysdig {
                 disable: request.operation == Operation::Disable,
                 policies,
                 recorded: request.recorded.clone(),
-                tenant_names: request.policies.is_none(),
                 recreate_refusal: refusal.map(|refusal| refusal.message.clone()),
             };
             let outcome = client.deploy(&rule).await.map_err(tenant_failure)?;
@@ -2461,13 +2415,17 @@ impl Deployer for Sysdig {
                 &request.rule_id,
                 request.operation,
             )
-            .with_warnings(
-                outcome
+            .with_warnings({
+                let mut warnings: Vec<DeployWarning> = outcome
                     .warnings
-                    .into_iter()
-                    .map(|warning| DeployWarning::new(warning.event, warning.detail))
-                    .collect(),
-            )
+                    .iter()
+                    .map(|warning| DeployWarning::new(warning.event, warning.detail.clone()))
+                    .collect();
+                if request.policies.is_none() {
+                    warnings.extend(renamed(cx.tenant, kind, index));
+                }
+                warnings
+            })
             .with_events(
                 recorded
                     .iter()
@@ -2627,6 +2585,91 @@ fn partial_failure(failure: ApiError, landed: &[String]) -> (ApiError, Option<&'
     )
 }
 
+/// The tenant setup's key holding the ids of its `policies` of `kind`
+/// ([`crate::Tenant::from_setup`] keeps `[tenants.setup.policies]` as one
+/// list of id texts and one table of labels per policy type).
+fn tenant_policies_key(kind: &str) -> String {
+    format!("policies.{kind}")
+}
+
+/// The tenant setup's policy ids for `kind`, as decimal text; none for a
+/// policy type it names no policy of.
+fn tenant_policies<'t>(tenant: &'t crate::Tenant, kind: &str) -> &'t [String] {
+    tenant.list(&tenant_policies_key(kind))
+}
+
+/// Every policy of the tenant setup's `[tenants.setup.policies]`, by type,
+/// as `opentide doctor --live` audits them ([`audit`]): each id under the
+/// type it is keyed by, with its label. An id the configuration check would
+/// refuse is `sysdig_policy_id`.
+fn setup_policies(tenant: &crate::Tenant) -> Result<Vec<SetupPolicy>, ApiError> {
+    let mut entries = Vec::new();
+    for kind in opentide_core::sysdig::TARGET_POLICY_TYPES {
+        let labels = tenant.table(&tenant_policies_key(kind));
+        for id in tenant_policies(tenant, kind) {
+            let policy = PolicyRef::Id(policy_ref(id)?);
+            let label = labels
+                .iter()
+                .find(|(labelled, _)| labelled == id)
+                .map(|(_, label)| label.clone());
+            entries.push(SetupPolicy {
+                kind: Some(kind.to_owned()),
+                policy,
+                label,
+            });
+        }
+    }
+    Ok(entries)
+}
+
+/// The policy type a rule joins: its `details.source`'s
+/// ([`opentide_core::sysdig::policy_type`]), `falco` for a body that names
+/// none (`syscall`).
+fn policy_type_of(rule: Option<&Json>) -> &'static str {
+    let source = rule
+        .and_then(|rule| rule.get("details"))
+        .and_then(|details| details.get("source"))
+        .and_then(Json::as_str)
+        .unwrap_or(opentide_core::sysdig::DEFAULT_SOURCE);
+    opentide_core::sysdig::policy_type(source).unwrap_or("falco")
+}
+
+/// `sysdig_policy_renamed`, for each policy of the tenant setup's `kind`
+/// whose label differs from the tenant's name for it, read from the run's
+/// listing when the run made one (never a request of its own), once a tenant
+/// run: deploy addresses the policy by id, and carries on.
+fn renamed(tenant: &crate::Tenant, kind: &str, index: &PolicyIndex) -> Vec<DeployWarning> {
+    let Some(listed) = index.held() else {
+        return Vec::new();
+    };
+    tenant
+        .table(&tenant_policies_key(kind))
+        .iter()
+        .filter_map(|(id, label)| {
+            let held = listed
+                .iter()
+                .find(|policy| policy.get("id").map(Json::to_text).as_deref() == Some(id))?;
+            let name = held.get("name").map(Json::to_text).unwrap_or_default();
+            let first = name != *label
+                && index
+                    .renamed
+                    .lock()
+                    .unwrap_or_else(PoisonError::into_inner)
+                    .insert(id.clone());
+            first.then(|| {
+                DeployWarning::new(
+                    POLICY_RENAMED,
+                    format!(
+                        "policy {id} is named '{name}' on tenant {}, not '{label}' as the tenant \
+                         setup labels it; it is still addressed by its id",
+                        tenant.label.tenant
+                    ),
+                )
+            })
+        })
+        .collect()
+}
+
 /// A rule's name and whether it is a tuning, from its compiled body or the
 /// tenant's copy (`name`, `details.append`): no name without one.
 fn identity(rule: Option<&Json>) -> (String, bool) {
@@ -2659,6 +2702,39 @@ impl Platform for Sysdig {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// `doctor --live` audits `[tenants.setup.policies]` by type and id, each
+    /// id with its own label (none when the setup gives none).
+    #[test]
+    fn the_setup_policies_are_read_by_type_with_their_labels() {
+        let setup: Object = toml::from_str(
+            "url = \"https://s\"\npolicies = { okta = [{ id = 9 }], falco = [{ id = 7, name = \
+             \"runtime\" }, { id = 8, name = \"second\" }] }\n",
+        )
+        .unwrap();
+        let tenant = crate::Tenant::from_setup(
+            "sysdig",
+            "lab",
+            &setup,
+            &crate::Environment::from_pairs([("UNUSED", "")]),
+            crate::credentials::Mode::Counting,
+            &HttpSettings::default(),
+        )
+        .unwrap();
+        let entry = |kind: &str, id: i64, label: Option<&str>| SetupPolicy {
+            kind: Some(kind.to_owned()),
+            policy: PolicyRef::Id(id),
+            label: label.map(str::to_owned),
+        };
+        assert_eq!(
+            setup_policies(&tenant).unwrap(),
+            [
+                entry("falco", 7, Some("runtime")),
+                entry("falco", 8, Some("second")),
+                entry("okta", 9, None),
+            ]
+        );
+    }
 
     fn answer(status: u16, body: &str) -> Answer {
         Answer {
@@ -2987,35 +3063,9 @@ mod tests {
             );
         }
         assert_eq!(policy_id_text(7), "7");
-        let strict = |items: &[String]| {
-            policy_refs(Wanted {
-                items,
-                names: false,
-            })
-        };
-        let refused = strict(&["7".to_owned(), "007".to_owned()]).unwrap_err();
+        let refused = policy_refs(&["7".to_owned(), "007".to_owned()]).unwrap_err();
         assert_eq!(refused.code, POLICY_ID);
-        assert_eq!(strict(&["7".to_owned()]).unwrap(), [PolicyRef::Id(7)]);
-    }
-
-    /// transitional: removed by #3447 (2/2). A tenant setup's policies are
-    /// names, never read as ids: `"101"` or `"2024-12"` stays the name it
-    /// was, and nothing refuses it.
-    #[test]
-    fn transitional_a_tenant_policy_name_is_still_a_name() {
-        let items = ["101".to_owned(), "2024-12".to_owned(), String::new()];
-        assert_eq!(
-            policy_refs(Wanted {
-                items: &items,
-                names: true
-            })
-            .unwrap(),
-            [
-                PolicyRef::Name("101".to_owned()),
-                PolicyRef::Name("2024-12".to_owned()),
-                PolicyRef::Name(String::new()),
-            ]
-        );
+        assert_eq!(policy_refs(&["7".to_owned()]).unwrap(), [PolicyRef::Id(7)]);
     }
 
     #[test]

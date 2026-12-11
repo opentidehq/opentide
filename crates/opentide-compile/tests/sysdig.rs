@@ -610,7 +610,8 @@ fn workspace_with_modifiers(block: &str, modifiers: &str) -> Workspace {
         format!(
             "[platform]\nenabled = true\n\n[[tenants]]\nname = \"lab\"\n\
              strategies = [\"PREVIEW\"]\n[tenants.setup]\nurl = \"https://lab.invalid\"\n\
-             api_token = \"$SYSDIG_SECURE_API_TOKEN\"\n\n{modifiers}"
+             api_token = \"$SYSDIG_SECURE_API_TOKEN\"\npolicies = {{ falco = [{{ id = 7 }}] }}\n\n\
+             {modifiers}"
         ),
     );
     Workspace::open(

@@ -1453,7 +1453,7 @@ fn sysdig_forgets_a_rule_to_disable_the_tenant_lost_and_stops_on_a_refused_read(
     let ws = stated(
         "sysdig",
         "ssl = true\nurl = \"https://sysdig-tenant.invalid/\"\napi_token = \
-         \"$SYSDIG_SECURE_API_TOKEN\"\npolicies = [\"p7\"]\n",
+         \"$SYSDIG_SECURE_API_TOKEN\"\npolicies = { falco = [{ id = 7 }] }\n",
         &[
             ("a.yaml", lost, block("DISABLED"), "99"),
             ("b.yaml", denied, block("STAGING"), "401"),
@@ -1535,7 +1535,7 @@ fn sysdig_records_a_rule_created_before_its_policies_failed() {
         "sysdig",
         "lab",
         &format!(
-            "url = \"{}\"\napi_token = \"$SYSDIG_SECURE_API_TOKEN\"\npolicies = [\"managed\"]\n",
+            "url = \"{}\"\napi_token = \"$SYSDIG_SECURE_API_TOKEN\"\npolicies = {{ falco = [{{ id = 7, name = \"managed\" }}] }}\n",
             server.uri()
         ),
         &[("a.yaml", rule("Created rule", uuid, "Created.", block))],
@@ -1631,7 +1631,7 @@ fn sysdig_records_a_rule_created_before_its_token_was_refused() {
         "sysdig",
         "lab",
         &format!(
-            "url = \"{}\"\napi_token = \"$SYSDIG_SECURE_API_TOKEN\"\npolicies = [\"managed\"]\n",
+            "url = \"{}\"\napi_token = \"$SYSDIG_SECURE_API_TOKEN\"\npolicies = {{ falco = [{{ id = 7, name = \"managed\" }}] }}\n",
             server.uri()
         ),
         &[
@@ -1683,8 +1683,9 @@ fn sysdig_recreate_run(uri: &str, token: &str, json: bool) -> (i32, String, Stri
     let uuid = "00000000-0000-4000-8099-000000000085";
     let block = "  sysdig:\n    schema: platform::sysdig::1.0\n    status: STAGING\n    condition: \
                  spawned_process and container\n    tags: [container]\n";
-    let setup =
-        format!("url = \"{uri}\"\napi_token = \"$SYSDIG_SECURE_API_TOKEN\"\npolicies = [\"p7\"]\n");
+    let setup = format!(
+        "url = \"{uri}\"\napi_token = \"$SYSDIG_SECURE_API_TOKEN\"\npolicies = {{ falco = [{{ id = 7 }}] }}\n"
+    );
     let ws = workspace(
         "sysdig",
         "eu3-production",
@@ -1754,6 +1755,7 @@ fn sysdig_reports_a_lost_rule_created_again_as_a_create_with_its_reason_and_id()
     });
     sysdig_policy_holding(&rt, &server, &["Lost rule"]);
     let token = "sysdig-token-0123456789".to_owned();
+    rt.block_on(serve_policy_seven(&server, None));
     let run = |json: bool| sysdig_recreate_run(&server.uri(), &token, json);
     let (code, _, err, shard) = run(false);
     assert_eq!(code, 0, "{err}");
@@ -1852,7 +1854,7 @@ fn two_sysdig_creates(argv: &[&str], progress: bool) -> (String, String, String)
         "sysdig",
         "lab",
         &format!(
-            "url = \"{}\"\napi_token = \"$SYSDIG_SECURE_API_TOKEN\"\npolicies = [\"p7\"]\n",
+            "url = \"{}\"\napi_token = \"$SYSDIG_SECURE_API_TOKEN\"\npolicies = {{ falco = [{{ id = 7 }}] }}\n",
             server.uri()
         ),
         &[
@@ -1983,7 +1985,7 @@ fn a_failed_rule_whose_id_was_recorded_names_it_on_its_row() {
         "sysdig",
         "lab",
         &format!(
-            "url = \"{}\"\napi_token = \"$SYSDIG_SECURE_API_TOKEN\"\npolicies = [\"managed\"]\n",
+            "url = \"{}\"\napi_token = \"$SYSDIG_SECURE_API_TOKEN\"\npolicies = {{ falco = [{{ id = 8, name = \"managed\" }}] }}\n",
             server.uri()
         ),
         &[("a.yaml", rule("Created rule", uuid, "Created.", block))],
@@ -2012,6 +2014,110 @@ fn a_failed_rule_whose_id_was_recorded_names_it_on_its_row() {
     assert!(row.contains("id 4343 · sysdig_deploy_partial: "), "{row}");
 }
 
+/// sysdig-1.1, Tenant setup: a rule whose block names no policies joins the
+/// tenant's of its source's type, by id, and a label that is not the
+/// tenant's name for the policy is the warning `sysdig_policy_renamed` on
+/// the rule's row; the run still succeeds.
+#[test]
+fn sysdig_a_stale_tenant_policy_label_is_a_warning_and_the_rule_joins_by_id() {
+    use wiremock::matchers::{method, path};
+    let rt = tokio::runtime::Runtime::new().unwrap();
+    let server = rt.block_on(wiremock::MockServer::start());
+    rt.block_on(async {
+        wiremock::Mock::given(method("POST"))
+            .and(path("/api/secure/rules"))
+            .respond_with(wiremock::ResponseTemplate::new(201).set_body_string(r#"{"id": 51}"#))
+            .expect(1)
+            .mount(&server)
+            .await;
+        serve_policy_seven(&server, Some(1)).await;
+        mount_name_free(&server).await;
+    });
+    let uuid = "00000000-0000-4000-8099-0000000000b7";
+    let block = "  sysdig:\n    schema: platform::sysdig::1.1\n    status: STAGING\n    condition: \
+                 spawned_process and container\n    tags: [container]\n";
+    let ws = workspace(
+        "sysdig",
+        "lab",
+        &format!(
+            "url = \"{}\"\napi_token = \"$SYSDIG_SECURE_API_TOKEN\"\n\
+             policies = {{ falco = [{{ id = 7, name = \"stale label\" }}] }}\n",
+            server.uri()
+        ),
+        &[("a.yaml", rule("Labelled rule", uuid, "Labelled.", block))],
+    );
+    let (code, _, err) = cli(
+        ws.path(),
+        &[
+            "deploy",
+            "--platform",
+            "sysdig",
+            "--strategy",
+            "PREVIEW",
+            "--all",
+        ],
+        &[("SYSDIG_SECURE_API_TOKEN", "token".to_owned())],
+    );
+    rt.block_on(server.verify());
+    assert_eq!(code, 0, "{err}");
+    assert!(shard_of(ws.path(), uuid).contains("\"lab\": {\n        \"id\": \"51\","));
+    assert!(err.contains("warning: Sysdig policy renamed"), "{err}");
+    assert!(
+        err.contains("policy 7 is named 'Blöck 😀' on tenant lab, not 'stale label'"),
+        "{err}"
+    );
+}
+
+/// sysdig-1.1, Policy resolution: a rule that would join no policy (the
+/// tenant names only an `okta` one, the rule's source is `syscall`) is
+/// refused before any request, and the row's error leads with
+/// `sysdig_policy_required`, as the connector's codes do.
+#[test]
+fn sysdig_a_rule_that_would_join_no_policy_fails_its_row_by_code() {
+    let rt = tokio::runtime::Runtime::new().unwrap();
+    let server = rt.block_on(wiremock::MockServer::start());
+    let uuid = "00000000-0000-4000-8099-0000000000b8";
+    let block = "  sysdig:\n    schema: platform::sysdig::1.1\n    status: STAGING\n    condition: \
+                 spawned_process and container\n    tags: [container]\n";
+    let ws = workspace(
+        "sysdig",
+        "lab",
+        &format!(
+            "url = \"{}\"\napi_token = \"$SYSDIG_SECURE_API_TOKEN\"\n\
+             policies = {{ okta = [{{ id = 9 }}] }}\n",
+            server.uri()
+        ),
+        &[(
+            "a.yaml",
+            rule("Policyless rule", uuid, "Policyless.", block),
+        )],
+    );
+    let (code, out, err) = cli(
+        ws.path(),
+        &[
+            "--json",
+            "deploy",
+            "--platform",
+            "sysdig",
+            "--strategy",
+            "PREVIEW",
+            "--all",
+        ],
+        &[("SYSDIG_SECURE_API_TOKEN", "token".to_owned())],
+    );
+    assert_eq!(code, 1, "{err}");
+    let requests = rt.block_on(server.received_requests()).unwrap();
+    assert!(requests.is_empty(), "{requests:?}");
+    let document: serde_json::Value = serde_json::from_str(&out).unwrap();
+    let error = document["results"][0]["error"].as_str().unwrap_or_default();
+    assert!(
+        error.starts_with(&format!(
+            "Rule {uuid} (Policyless rule): sysdig_policy_required: tenant \"lab\""
+        )),
+        "{out}"
+    );
+}
+
 /// Under `OPENTIDE_PROGRESS=json` every row of `results` has its `rule`
 /// event, the rules not attempted after their tenant failed included, each
 /// with the `status`, `action`, `reason` and `error` its row has.
@@ -2021,6 +2127,7 @@ fn every_row_of_the_results_has_its_rule_event() {
     let rt = tokio::runtime::Runtime::new().unwrap();
     let server = rt.block_on(wiremock::MockServer::start());
     rt.block_on(mount_name_free(&server));
+    rt.block_on(serve_policy_seven(&server, None));
     rt.block_on(
         wiremock::Mock::given(method("POST"))
             .and(path("/api/secure/rules"))
@@ -2034,7 +2141,7 @@ fn every_row_of_the_results_has_its_rule_event() {
         "sysdig",
         "lab",
         &format!(
-            "url = \"{}\"\napi_token = \"$SYSDIG_SECURE_API_TOKEN\"\npolicies = [\"p7\"]\n",
+            "url = \"{}\"\napi_token = \"$SYSDIG_SECURE_API_TOKEN\"\npolicies = {{ falco = [{{ id = 7 }}] }}\n",
             server.uri()
         ),
         &[
@@ -4760,10 +4867,25 @@ async fn mount_name_free(server: &wiremock::MockServer) {
 /// Policy 7 of `a_sysdig_deploy_sends_the_body_its_dry_run_shows`, read by id
 /// before its one write and after (#3450): it holds what the write sent.
 async fn mount_policy_seven(server: &wiremock::MockServer) {
+    serve_policy_seven(server, Some(1)).await;
+}
+
+/// Policy 7, of type `falco`, the tenant setups' policy: listed, read by
+/// id and written, the write held, `expected` times when given.
+async fn serve_policy_seven(server: &wiremock::MockServer, expected: Option<u64>) {
     use wiremock::matchers::{method, path};
     let policy = std::sync::Arc::new(std::sync::Mutex::new(serde_json::json!(
-        {"id": 7, "name": "Blöck 😀", "version": 1, "ruleNames": []}
+        {"id": 7, "name": "Blöck 😀", "type": "falco", "version": 1, "ruleNames": []}
     )));
+    let listed = std::sync::Arc::clone(&policy);
+    wiremock::Mock::given(method("GET"))
+        .and(path("/api/v2/policies"))
+        .respond_with(move |_: &wiremock::Request| {
+            let held = listed.lock().unwrap().clone();
+            wiremock::ResponseTemplate::new(200).set_body_json(serde_json::json!([held]))
+        })
+        .mount(server)
+        .await;
     let read = std::sync::Arc::clone(&policy);
     wiremock::Mock::given(method("GET"))
         .and(path("/api/v2/policies/7"))
@@ -4772,16 +4894,17 @@ async fn mount_policy_seven(server: &wiremock::MockServer) {
         })
         .mount(server)
         .await;
-    wiremock::Mock::given(method("PUT"))
+    let write = wiremock::Mock::given(method("PUT"))
         .and(path("/api/v2/policies/7"))
         .respond_with(move |request: &wiremock::Request| {
             let sent: serde_json::Value = request.body_json().unwrap();
             *policy.lock().unwrap() = sent.clone();
             wiremock::ResponseTemplate::new(200).set_body_json(sent)
-        })
-        .expect(1)
-        .mount(server)
-        .await;
+        });
+    match expected {
+        Some(times) => write.expect(times).mount(server).await,
+        None => write.mount(server).await,
+    }
 }
 
 /// The rule body a Sysdig deploy sends is, byte for byte, the `api_request`
@@ -4823,7 +4946,7 @@ fn a_sysdig_deploy_sends_the_body_its_dry_run_shows() {
         "sysdig",
         "lab",
         &format!(
-            "url = \"{}\"\napi_token = \"$SYSDIG_SECURE_API_TOKEN\"\npolicies = [\"managed\"]\n\
+            "url = \"{}\"\napi_token = \"$SYSDIG_SECURE_API_TOKEN\"\npolicies = {{ falco = [{{ id = 8, name = \"managed\" }}] }}\n\
              tags = [\"team:é😀\"]\n\n{SYSDIG_MODIFIERS}",
             server.uri()
         ),
@@ -6986,7 +7109,9 @@ fn first_request_cases_of_the_middle_platforms() -> Vec<Case> {
         (
             "sysdig",
             |credential, address| {
-                format!("url = \"{address}\"\napi_token = \"{credential}\"\npolicies = [\"p\"]\n")
+                format!(
+                    "url = \"{address}\"\napi_token = \"{credential}\"\npolicies = {{ falco = [{{ id = 8 }}] }}\n"
+                )
             },
             fixture("sysdig-a-create.yaml"),
         ),
@@ -9844,7 +9969,7 @@ fn sysdig_stands(
         "sysdig",
         "t1",
         &format!(
-            "url = \"{}\"\napi_token = \"$SYSDIG_SECURE_API_TOKEN\"\npolicies = [\"p7\"]\n",
+            "url = \"{}\"\napi_token = \"$SYSDIG_SECURE_API_TOKEN\"\npolicies = {{ falco = [{{ id = 7 }}] }}\n",
             servers[0].uri()
         ),
         &[
@@ -9859,8 +9984,7 @@ fn sysdig_stands(
     for ((name, ..), server) in stands.iter().zip(&servers).skip(1) {
         text.push_str(&format!(
             "\n[[tenants]]\nname = \"{name}\"\nstrategies = [\"PREVIEW\", \"RELEASE\"]\n\
-             [tenants.setup]\nurl = \"{}\"\napi_token = \"$SYSDIG_SECURE_API_TOKEN\"\n\
-             policies = [\"p7\"]\n",
+             [tenants.setup]\nurl = \"{}\"\napi_token = \"$SYSDIG_SECURE_API_TOKEN\"\npolicies = {{ falco = [{{ id = 7 }}] }}\n",
             server.uri()
         ));
     }
@@ -10161,7 +10285,7 @@ fn the_registrys_deployer_sends_the_rules_of_the_platforms_that_made_their_own()
         (
             "sysdig",
             "ssl = true\nurl = \"https://sysdig-tenant.invalid/\"\napi_token = \
-             \"$SYSDIG_SECURE_API_TOKEN\"\n",
+             \"$SYSDIG_SECURE_API_TOKEN\"\npolicies = { falco = [{ id = 7 }] }\n",
             sysdig.to_owned(),
             "17",
         ),
@@ -10546,6 +10670,16 @@ fn sysdig_a_renamed_rule_is_replaced_and_a_partial_replacement_finished() {
         &opentide_connectors::builtin(),
         0,
     );
+    // #3509: the plan's row names the rule the run replaces.
+    let Json::Array(changes) = value(&sent, "changes") else {
+        panic!("no changes")
+    };
+    assert_eq!(changes[0].get("action"), Some(&Json::str("update")));
+    assert_eq!(changes[0].get("replaces"), Some(&Json::str("42")));
+    assert_eq!(
+        changes[0].get("replaces_name"),
+        Some(&Json::str("Old rule"))
+    );
     let first = rows(&sent);
     assert_eq!(first[0].0, "failed");
     let error = first[0].1.as_deref().unwrap_or_default();
@@ -10581,6 +10715,11 @@ fn sysdig_a_renamed_rule_is_replaced_and_a_partial_replacement_finished() {
         0,
     );
     assert_eq!(rows(&sent), vec![("deployed".to_owned(), None)], "{err}");
+    // Bound under its own name, the rule is replaced no more.
+    let Json::Array(changes) = value(&sent, "changes") else {
+        panic!("no changes")
+    };
+    assert_eq!(changes[0].get("replaces"), None);
     assert_eq!(stand.rules(), ["43"]);
     assert_eq!(stand.holding("Recorded rule"), ["102"]);
     let shard = shard_of(ws.path(), uuid);
@@ -10591,6 +10730,50 @@ fn sysdig_a_renamed_rule_is_replaced_and_a_partial_replacement_finished() {
         ),
         "{shard}"
     );
+}
+
+/// #3509: a real run reads the rule as the tenant is sent it, its
+/// `[[modifiers]]` applied, as the dry run does: `lab`'s modifier renames the
+/// rule bound under its file's name, so the run replaces it.
+#[test]
+fn sysdig_a_rule_a_tenants_modifier_renames_is_replaced() {
+    let rt = tokio::runtime::Runtime::new().unwrap();
+    let stand = SysdigPolicies::new("Recorded rule", &[(102, &["Recorded rule"])]);
+    let server = stand.mount(&rt);
+    let uuid = "00000000-0000-4000-8099-000000000306";
+    let ws = sysdig_bound(
+        &server,
+        uuid,
+        Some("STAGING"),
+        r#"{"id": "42", "name": "Recorded rule", "policies": [102]}"#,
+    );
+    let config = ws
+        .path()
+        .join(".opentide/configurations/platforms/sysdig.toml");
+    let mut toml = std::fs::read_to_string(&config).unwrap();
+    toml.push_str(
+        "\n[[modifiers]]\nname = \"lab\"\n[modifiers.conditions]\ntenants = [\"lab\"]\n\
+         [modifiers.set]\nname = \"Lab rule\"\n",
+    );
+    std::fs::write(&config, toml).unwrap();
+    let env = Env::from_pairs([("SYSDIG_SECURE_API_TOKEN".to_owned(), "token".to_owned())]);
+    let (sent, err) = deploy(
+        ws.path(),
+        "sysdig",
+        &env,
+        &opentide_connectors::builtin(),
+        0,
+    );
+    let Json::Array(changes) = value(&sent, "changes") else {
+        panic!("no changes: {err}")
+    };
+    assert_eq!(changes[0].get("replaces"), Some(&Json::str("42")), "{err}");
+    assert_eq!(
+        changes[0].get("replaces_name"),
+        Some(&Json::str("Recorded rule"))
+    );
+    assert_eq!(rows(&sent), vec![("deployed".to_owned(), None)], "{err}");
+    assert_eq!(stand.holding("Lab rule"), ["102"]);
 }
 
 /// T6 through `opentide deploy`: a disable leaves the recorded policy and

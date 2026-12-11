@@ -1,0 +1,232 @@
+---
+source: crates/opentide-cli/tests/common/snapshot.rs
+description: deploy/json/deploy-sysdig-renamed/dry-run-sysdig-replace
+---
+args: opentide --json deploy --dry-run --platform sysdig --strategy PREVIEW --strategy RELEASE --all --keep-deprecated
+exit: 0
+
+━━━ stdout · json, 1 lines
+{
+  "changes": [
+    {
+      "action": "create",
+      "name": "Sysdig create rule",
+      "platform": "sysdig",
+      "status": "STAGING",
+      "tenant": "lab",
+      "uuid": "00000000-0000-4000-8047-000000000031"
+    },
+    {
+      "action": "update",
+      "name": "Sysdig rule the tenant lost",
+      "platform": "sysdig",
+      "replaces": "99",
+      "replaces_name": "Sysdig rule before its rename",
+      "status": "STAGING",
+      "tenant": "lab",
+      "uuid": "00000000-0000-4000-8047-000000000032"
+    },
+    {
+      "action": "disable",
+      "name": "Sysdig rule to disable the tenant lost",
+      "platform": "sysdig",
+      "replaces": "98",
+      "replaces_name": "Sysdig rule to disable before its rename",
+      "status": "DISABLED",
+      "tenant": "lab",
+      "uuid": "00000000-0000-4000-8047-000000000033"
+    }
+  ],
+  "command": "deploy",
+  "deployed": [
+    "sysdig"
+  ],
+  "dry_run": true,
+  "duration_ms": 0,
+  "exit_code": 0,
+  "failure": null,
+  "message": "Plan: 1 to create, 1 to update, 1 to disable, 0 to delete",
+  "next_actions": [],
+  "ok": true,
+  "payloads": {
+    "sysdig": [
+      {
+        "api_request": {
+          "description": "A rule the sysdig stand-in tenant receives in a deploy that sends.",
+          "details": {
+            "append": false,
+            "condition": {
+              "components": [],
+              "condition": "spawned_process and container and proc.name in ( bash, sh, zsh )"
+            },
+            "output": "Sysdig create rule | evt_type=%evt.type user=%user.name user_uid=%user.uid process=%proc.name proc_exepath=%proc.exepath parent=%proc.pname command=%proc.cmdline terminal=%proc.tty container_id=%container.id container_name=%container.name image=%container.image.repository",
+            "priority": "error",
+            "ruleType": "FALCO",
+            "source": "syscall"
+          },
+          "name": "Sysdig create rule",
+          "tags": [
+            "container",
+            "shell",
+            "maturity_incubating"
+          ]
+        },
+        "bodies": {
+          "lab": {
+            "description": "A rule the sysdig stand-in tenant receives in a deploy that sends.",
+            "details": {
+              "append": false,
+              "condition": {
+                "components": [],
+                "condition": "spawned_process and container and proc.name in ( bash, sh, zsh )"
+              },
+              "output": "Sysdig create rule | evt_type=%evt.type user=%user.name user_uid=%user.uid process=%proc.name proc_exepath=%proc.exepath parent=%proc.pname command=%proc.cmdline terminal=%proc.tty container_id=%container.id container_name=%container.name image=%container.image.repository",
+              "priority": "error",
+              "ruleType": "FALCO",
+              "source": "syscall"
+            },
+            "name": "Sysdig create rule",
+            "tags": [
+              "container",
+              "shell",
+              "maturity_incubating"
+            ]
+          }
+        },
+        "name": "Sysdig create rule",
+        "tenant": "lab",
+        "uuid": "00000000-0000-4000-8047-000000000031"
+      },
+      {
+        "api_request": {
+          "description": "A rule the sysdig stand-in tenant receives in a deploy that sends.",
+          "details": {
+            "append": false,
+            "condition": {
+              "components": [],
+              "condition": "spawned_process and container and proc.name in ( bash, sh, zsh )"
+            },
+            "output": "Sysdig rule the tenant lost | evt_type=%evt.type user=%user.name user_uid=%user.uid process=%proc.name proc_exepath=%proc.exepath parent=%proc.pname command=%proc.cmdline terminal=%proc.tty container_id=%container.id container_name=%container.name image=%container.image.repository",
+            "priority": "error",
+            "ruleType": "FALCO",
+            "source": "syscall"
+          },
+          "name": "Sysdig rule the tenant lost",
+          "tags": [
+            "container",
+            "shell",
+            "maturity_incubating"
+          ]
+        },
+        "bodies": {
+          "lab": {
+            "description": "A rule the sysdig stand-in tenant receives in a deploy that sends.",
+            "details": {
+              "append": false,
+              "condition": {
+                "components": [],
+                "condition": "spawned_process and container and proc.name in ( bash, sh, zsh )"
+              },
+              "output": "Sysdig rule the tenant lost | evt_type=%evt.type user=%user.name user_uid=%user.uid process=%proc.name proc_exepath=%proc.exepath parent=%proc.pname command=%proc.cmdline terminal=%proc.tty container_id=%container.id container_name=%container.name image=%container.image.repository",
+              "priority": "error",
+              "ruleType": "FALCO",
+              "source": "syscall"
+            },
+            "name": "Sysdig rule the tenant lost",
+            "tags": [
+              "container",
+              "shell",
+              "maturity_incubating"
+            ]
+          }
+        },
+        "name": "Sysdig rule the tenant lost",
+        "tenant": "lab",
+        "uuid": "00000000-0000-4000-8047-000000000032"
+      },
+      {
+        "api_request": {
+          "description": "A rule the sysdig stand-in tenant receives in a deploy that sends.",
+          "details": {
+            "append": false,
+            "condition": {
+              "components": [],
+              "condition": "spawned_process and container and proc.name in ( bash, sh, zsh )"
+            },
+            "output": "Sysdig rule to disable the tenant lost | evt_type=%evt.type user=%user.name user_uid=%user.uid process=%proc.name proc_exepath=%proc.exepath parent=%proc.pname command=%proc.cmdline terminal=%proc.tty container_id=%container.id container_name=%container.name image=%container.image.repository",
+            "priority": "error",
+            "ruleType": "FALCO",
+            "source": "syscall"
+          },
+          "name": "Sysdig rule to disable the tenant lost",
+          "tags": [
+            "container",
+            "shell",
+            "maturity_sandbox"
+          ]
+        },
+        "bodies": {
+          "lab": {
+            "description": "A rule the sysdig stand-in tenant receives in a deploy that sends.",
+            "details": {
+              "append": false,
+              "condition": {
+                "components": [],
+                "condition": "spawned_process and container and proc.name in ( bash, sh, zsh )"
+              },
+              "output": "Sysdig rule to disable the tenant lost | evt_type=%evt.type user=%user.name user_uid=%user.uid process=%proc.name proc_exepath=%proc.exepath parent=%proc.pname command=%proc.cmdline terminal=%proc.tty container_id=%container.id container_name=%container.name image=%container.image.repository",
+              "priority": "error",
+              "ruleType": "FALCO",
+              "source": "syscall"
+            },
+            "name": "Sysdig rule to disable the tenant lost",
+            "tags": [
+              "container",
+              "shell",
+              "maturity_sandbox"
+            ]
+          }
+        },
+        "name": "Sysdig rule to disable the tenant lost",
+        "tenant": "lab",
+        "uuid": "00000000-0000-4000-8047-000000000033"
+      }
+    ]
+  },
+  "plan": {
+    "sysdig": [
+      "00000000-0000-4000-8047-000000000031",
+      "00000000-0000-4000-8047-000000000032",
+      "00000000-0000-4000-8047-000000000033"
+    ]
+  },
+  "schema_version": 1,
+  "status": "completed",
+  "strategies": [
+    "PREVIEW",
+    "RELEASE"
+  ],
+  "summary": {
+    "create": 1,
+    "delete": 0,
+    "disable": 1,
+    "platforms": 1,
+    "tenants": 1,
+    "update": 1,
+    "upsert": 0
+  },
+  "tenants": {
+    "sysdig": {
+      "lab": [
+        "00000000-0000-4000-8047-000000000031",
+        "00000000-0000-4000-8047-000000000032",
+        "00000000-0000-4000-8047-000000000033"
+      ]
+    }
+  },
+  "warnings": [
+    "a real deploy would need $SYSDIG_SECURE_API_TOKEN, which is unset"
+  ]
+}
+
+━━━ stderr · empty
