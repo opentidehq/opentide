@@ -1,6 +1,6 @@
-//! A workspace `falco::1.0` definition on a Sysdig tenant (falco-1.0, "Deploy
-//! to Sysdig", RFC 0029, #3457): one Falco macro or list entry per tenant,
-//! created, updated and deleted through `/api/secure/falco/macros` and
+//! An entry of `sysdig-falco.toml` on a Sysdig tenant (sysdig-falco-1.0, RFC
+//! 0029, #3457): one Falco macro or list entry per tenant, created, updated
+//! and deleted through `/api/secure/falco/macros` and
 //! `/api/secure/falco/lists`.
 //!
 //! What the tenant was seen to do (RFC 0029, F10 to F16) shapes every step:
@@ -9,21 +9,22 @@
 //!   (`400`, `could not find the parent`);
 //! - a second base of a name is refused (`without append flag`);
 //! - a write is not checked against the entry's `version`: the last writer
-//!   wins. The binding records the `version` deploy last left, an update
+//!   wins. The state file records the `version` deploy last left, an update
 //!   reads the entry first ([`CHANGED`]) and again after ([`OVERWRITTEN`]);
-//! - a name cannot change in place: a rename is a replacement;
+//! - a name cannot change in place: an entry is addressed by its kind, name
+//!   and append flag, so a rename is a new key;
 //! - a macro some rule names cannot be deleted (`Undefined macro`,
 //!   [`IN_USE`]); a list a macro names inside a value list can, and takes its
 //!   appends: so a base is deleted only when a run retires definitions, after
-//!   the checks of falco-1.0, "Retiring a base".
+//!   the checks of sysdig-falco-1.0, "Retiring a base".
 //!
-//! A run drives a definition in two steps: [`Client::apply_definition`]
-//! before the tenant's rules (create, update, replace), and
-//! [`Client::finish_definition`] after them (the delete of an append, the old
-//! entry of a replacement, a base to retire).
+//! A run drives an entry in two steps: [`Client::apply_definition`] before the
+//! tenant's rules (create, update), and [`Client::finish_definition`] after
+//! them, for an entry that left the file (the delete of an append, a base
+//! retired or left retirable).
 
 use opentide_core::json::Object;
-use opentide_workspace::state::sysdig_definition::{DefinitionBinding, EntryKind, ReplacedEntry};
+use opentide_workspace::sysdig_falco::{Key, Kind as EntryKind, StateEntry};
 use serde::Deserialize;
 
 use super::{
@@ -60,8 +61,6 @@ pub const RETIRE_SKIPPED: &str = "sysdig_falco_retire_skipped";
 pub const UNVERIFIED: &str = "sysdig_falco_unverified";
 /// The code of a delete Sysdig refused, or a base something still names.
 pub const IN_USE: &str = "sysdig_falco_in_use";
-/// The code (a warning) of a binding that is not there to delete.
-pub const EXTERNAL_ID_MISSING: &str = "external_id_missing";
 
 /// The `origin` of an entry Sysdig manages.
 const MANAGED_ORIGIN: &str = "Sysdig";
@@ -89,8 +88,8 @@ impl Content {
     }
 }
 
-/// One definition to apply to one tenant: create, update, or replace.
-/// Built with [`DefinitionDeploy::new`].
+/// One entry to apply to one tenant: create or update. Built with
+/// [`DefinitionDeploy::new`].
 #[derive(Clone, Debug, PartialEq, Eq)]
 #[non_exhaustive]
 pub struct DefinitionDeploy {
@@ -100,16 +99,18 @@ pub struct DefinitionDeploy {
     pub append: bool,
     /// What it holds.
     pub content: Content,
-    /// What deployment state records for the entry on this tenant.
-    pub recorded: Option<DefinitionBinding>,
-    /// A workspace base of this name deploys to the tenant earlier in the
-    /// run: an append's base exists then, even where the tenant lacks it yet.
+    /// What the tenant's state file records for the entry's key.
+    pub recorded: Option<StateEntry>,
+    /// A base of this name is written to the tenant earlier in the run: an
+    /// append's base exists then, even where the tenant lacks it yet.
     pub base_in_run: bool,
+    /// The base of this name is retired in the same run: it counts as absent.
+    pub base_retiring: bool,
 }
 
 impl DefinitionDeploy {
-    /// The definition *name* holding *content*, as an append when *append*,
-    /// with no binding.
+    /// The entry *name* holding *content*, as an append when *append*, with
+    /// nothing recorded.
     pub fn new(name: impl Into<String>, append: bool, content: Content) -> Self {
         Self {
             name: name.into(),
@@ -117,22 +118,40 @@ impl DefinitionDeploy {
             content,
             recorded: None,
             base_in_run: false,
+            base_retiring: false,
         }
     }
 
-    /// The same definition, bound as *recorded* says.
+    /// The same entry, recorded as *recorded* says.
     #[must_use]
-    pub fn with_recorded(mut self, recorded: Option<DefinitionBinding>) -> Self {
+    pub fn with_recorded(mut self, recorded: Option<StateEntry>) -> Self {
         self.recorded = recorded;
         self
     }
 
-    /// The same definition, its base deploying earlier in the run when
+    /// The same entry, its base written earlier in the run when
     /// *base_in_run*.
     #[must_use]
     pub fn with_base_in_run(mut self, base_in_run: bool) -> Self {
         self.base_in_run = base_in_run;
         self
+    }
+
+    /// The same entry, its base retired in the run when *base_retiring*.
+    #[must_use]
+    pub fn with_base_retiring(mut self, base_retiring: bool) -> Self {
+        self.base_retiring = base_retiring;
+        self
+    }
+
+    /// The key it is addressed by.
+    #[must_use]
+    pub fn key(&self) -> Key {
+        Key {
+            kind: self.content.kind(),
+            name: self.name.clone(),
+            append: self.append,
+        }
     }
 }
 
@@ -141,55 +160,54 @@ impl DefinitionDeploy {
 #[non_exhaustive]
 pub struct Retire {
     /// What still names the base, found by the run's checks (workspace
-    /// rules and definitions, the snapshot's macros): each a name for the
+    /// rules, entries of the file, the snapshot's macros): each a name for the
     /// message. A base with a referrer is [`IN_USE`], and nothing is sent.
     pub referrers: Vec<String>,
+    /// The ids of the appends to the base that the state file records: Sysdig
+    /// deletes them with it, so the live read does not count them as someone
+    /// else's.
+    pub own_appends: Vec<String>,
 }
 
 impl Retire {
     /// A retire with *referrers*.
     #[must_use]
     pub fn new(referrers: Vec<String>) -> Self {
-        Self { referrers }
+        Self {
+            referrers,
+            own_appends: Vec::new(),
+        }
+    }
+
+    /// The same retire, the state file's appends to the base being
+    /// *own_appends*.
+    #[must_use]
+    pub fn with_own_appends(mut self, own_appends: Vec<String>) -> Self {
+        self.own_appends = own_appends;
+        self
     }
 }
 
-/// What to do to a definition's entry after the tenant's rules: delete an
-/// append, finish a replacement, retire a base. Built with
+/// What to do to an entry that left the file, after the tenant's rules:
+/// delete an append, retire a base or leave it retirable. Built with
 /// [`DefinitionFinish::new`].
 #[derive(Clone, Debug, PartialEq, Eq)]
 #[non_exhaustive]
 pub struct DefinitionFinish {
-    /// What deployment state records for the entry (`None`: nothing).
-    pub recorded: Option<DefinitionBinding>,
-    /// The entry is to go (its status deletes or disables it, its object is
-    /// an orphan under `--prune`); else only a pending replacement is
-    /// finished.
-    pub remove: bool,
-    /// Whether the replaced entry was an append, when this run knows it (it
-    /// replaced the entry itself); else it is read.
-    pub replaced_append: Option<bool>,
+    /// What the state file records for the entry.
+    pub recorded: StateEntry,
     /// A retire of bases is asked for, with what it found.
     pub retire: Option<Retire>,
 }
 
 impl DefinitionFinish {
-    /// A finish of *recorded*, removing the entry when *remove*.
+    /// A finish of *recorded*.
     #[must_use]
-    pub fn new(recorded: Option<DefinitionBinding>, remove: bool) -> Self {
+    pub fn new(recorded: StateEntry) -> Self {
         Self {
             recorded,
-            remove,
-            replaced_append: None,
             retire: None,
         }
-    }
-
-    /// The same finish, the replaced entry known to append (or not).
-    #[must_use]
-    pub fn with_replaced_append(mut self, append: Option<bool>) -> Self {
-        self.replaced_append = append;
-        self
     }
 
     /// The same finish, retiring bases as *retire* says.
@@ -200,8 +218,8 @@ impl DefinitionFinish {
     }
 }
 
-/// What a deploy did to a definition on a tenant: the `action` of the dry
-/// run's and the result's rows.
+/// What a deploy did to an entry on a tenant: the `action` of the dry run's
+/// and the result's rows.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum DefinitionAction {
     /// The entry was created.
@@ -210,11 +228,9 @@ pub enum DefinitionAction {
     Update,
     /// The tenant already held the entry as the run would write it.
     Unchanged,
-    /// A new entry was created for a changed name, kind or append flag.
-    Replace,
-    /// An append, or the old entry of a replacement, was deleted.
+    /// An append that left the file was deleted.
     Delete,
-    /// A base is kept until a run retires definitions.
+    /// A base that left the file is kept until a run retires definitions.
     Retirable,
     /// A base was deleted by a run that retires definitions.
     Retire,
@@ -228,7 +244,6 @@ impl DefinitionAction {
             Self::Create => "create",
             Self::Update => "update",
             Self::Unchanged => "unchanged",
-            Self::Replace => "replace",
             Self::Delete => "delete",
             Self::Retirable => "retirable",
             Self::Retire => "retire",
@@ -236,31 +251,28 @@ impl DefinitionAction {
     }
 }
 
-/// What deployment state makes of a definition's deploy.
+/// What the state file makes of an entry's deploy.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum BindingChange {
-    /// The binding stays as it is.
+    /// The state entry stays as it is.
     Keep,
-    /// Record this binding (a create, an update's new `version`, a
-    /// replacement begun or finished).
-    Record(DefinitionBinding),
-    /// The entry is gone: remove the binding.
+    /// Record this entry (a create, an update's new `version`).
+    Record(StateEntry),
+    /// The entry is gone: remove its state entry.
     Forget,
 }
 
-/// What a deploy of one definition on one tenant did.
+/// What a deploy of one entry on one tenant did.
 #[derive(Clone, Debug, PartialEq, Eq)]
 #[non_exhaustive]
 pub struct DefinitionOutcome {
-    /// What was done; `None` when nothing was (no binding to delete).
+    /// What was done; `None` when nothing was.
     pub action: Option<DefinitionAction>,
-    /// The deployment-state change, made whether a later request failed or
-    /// not (a create is recorded before the old entry of a replacement is
-    /// deleted).
+    /// The state-file change, made whether a later request failed or not.
     pub state: BindingChange,
     /// Warnings raised.
     pub warnings: Vec<Warning>,
-    /// The definition's failure.
+    /// The entry's failure.
     pub failure: Option<ApiError>,
     /// The writes that landed, in order.
     pub landed: Vec<String>,
@@ -562,9 +574,9 @@ impl Client<'_> {
         Ok(())
     }
 
-    /// Creates, updates or replaces the definition's entry on the tenant, as
-    /// falco-1.0's lifecycle says. A definition's failure is in the outcome;
-    /// an `Err` is the tenant's (a refused token, an unreachable tenant).
+    /// Creates or updates the entry on the tenant, as sysdig-falco-1.0's
+    /// lifecycle says. An entry's failure is in the outcome; an `Err` is the
+    /// tenant's (a refused token, an unreachable tenant).
     ///
     /// # Errors
     ///
@@ -580,8 +592,9 @@ impl Client<'_> {
         settle(ran, outcome, &def.name)
     }
 
-    /// Finishes the definition's entry after the tenant's rules: the old
-    /// entry of a replacement, an append that is to go, a base to retire.
+    /// Finishes an entry that left the file, after the tenant's rules: an
+    /// append is deleted, a base is left retirable or, when the run retires
+    /// definitions, deleted.
     ///
     /// # Errors
     ///
@@ -594,7 +607,7 @@ impl Client<'_> {
         self.take_landed();
         let ran = self.finish(finish, &mut outcome).await;
         outcome.landed = self.take_landed();
-        settle(ran, outcome, "definition")
+        settle(ran, outcome, &finish.recorded.name)
     }
 
     async fn apply(
@@ -604,14 +617,8 @@ impl Client<'_> {
     ) -> Result<(), Failure> {
         let kind = def.content.kind();
         let Some(bound) = def.recorded.clone() else {
-            return self.create_new(def, None, outcome).await;
+            return self.create_new(def, outcome).await;
         };
-        // A changed name, kind or append flag is a replacement: the name
-        // cannot change in place (RFC 0029, F15).
-        if bound.name != def.name || bound.kind != kind || bound.append != def.append {
-            let old = ReplacedEntry::new(bound.id.clone(), bound.name.clone(), bound.kind);
-            return self.replace(def, &bound, old, outcome).await;
-        }
         let Some(held) = self.get_entry(kind, &bound.id).await? else {
             outcome.warn(
                 RECREATED,
@@ -622,8 +629,7 @@ impl Client<'_> {
                     bound.id
                 ),
             );
-            let carried = bound.replaces.clone();
-            return self.create_new(def, carried, outcome).await;
+            return self.create_new(def, outcome).await;
         };
         if held.managed() {
             return Err(managed(kind, &def.name, &bound.id).into());
@@ -633,8 +639,8 @@ impl Client<'_> {
                 code: FAILED,
                 status: None,
                 message: format!(
-                    "{} {} is '{}'{} on the tenant, not '{}'{}: the binding does not name this \
-                     definition's entry",
+                    "{} {} is '{}'{} on the tenant, not '{}'{}: the state file does not name \
+                     this entry",
                     kind.as_str(),
                     bound.id,
                     held.name,
@@ -647,17 +653,16 @@ impl Client<'_> {
         }
         let version = held.version.unwrap_or(1);
         let content = held.content(kind);
-        let carried = bound.replaces.clone();
         if same_content(&def.content, &content) {
             outcome.action = Some(DefinitionAction::Unchanged);
-            let binding = binding_of(def, &bound.id, Some(version), carried);
-            if binding != bound {
-                outcome.state = BindingChange::Record(binding);
+            let entry = state_of(def, &bound.id, Some(version));
+            if entry != bound {
+                outcome.state = BindingChange::Record(entry);
             }
             return Ok(());
         }
-        // Sysdig does not check `version`: a version above the binding's is
-        // someone else's write since the last deploy, overwritten here.
+        // Sysdig does not check `version`: a version above the recorded one
+        // is someone else's write since the last deploy, overwritten here.
         if let Some(recorded) = bound.version
             && version > recorded
         {
@@ -665,7 +670,7 @@ impl Client<'_> {
                 CHANGED,
                 format!(
                     "the {} '{}' (id {}) is at version {version} on the tenant, above the {recorded} \
-                     deploy last left: it was changed since, and is overwritten with the workspace's",
+                     deploy last left: it was changed since, and is overwritten with the file's",
                     kind.as_str(),
                     def.name,
                     bound.id
@@ -701,17 +706,14 @@ impl Client<'_> {
             .into());
         }
         outcome.action = Some(DefinitionAction::Update);
-        outcome.state =
-            BindingChange::Record(binding_of(def, &bound.id, Some(back_version), carried));
+        outcome.state = BindingChange::Record(state_of(def, &bound.id, Some(back_version)));
         Ok(())
     }
 
-    /// The preflight (falco-1.0, "Preflight"), then the create. *bound* is
-    /// the entry deployment state binds (`replaces` carries over).
+    /// The preflight (sysdig-falco-1.0, "Preflight"), then the create.
     async fn create_new(
         &self,
         def: &DefinitionDeploy,
-        carried: Option<ReplacedEntry>,
         outcome: &mut DefinitionOutcome,
     ) -> Result<(), Failure> {
         let bound = def.recorded.as_ref().map(|bound| bound.id.as_str());
@@ -728,50 +730,36 @@ impl Client<'_> {
             }
             Err(error) => return Err(error),
         };
-        let id = created.id_text();
         outcome.action = Some(DefinitionAction::Create);
-        let version = created.version.unwrap_or(1);
-        outcome.state = BindingChange::Record(binding_of(def, &id, Some(version), carried));
+        outcome.state = BindingChange::Record(state_of(
+            def,
+            &created.id_text(),
+            Some(created.version.unwrap_or(1)),
+        ));
         Ok(())
     }
 
-    /// A replacement: the new entry is created and recorded with the old one
-    /// as `replaces`; the old is finished after the rules.
-    async fn replace(
-        &self,
-        def: &DefinitionDeploy,
-        bound: &DefinitionBinding,
-        old: ReplacedEntry,
-        outcome: &mut DefinitionOutcome,
-    ) -> Result<(), Failure> {
-        // The old entry is not the one a name check counts against.
-        let held = self.get_entry(old.kind, &old.id).await?;
-        if held.as_ref().is_some_and(Entry::managed) {
-            return Err(managed(old.kind, &old.name, &old.id).into());
-        }
-        let mut def = def.clone();
-        def.recorded = Some(bound.clone());
-        self.create_new(&def, Some(old), outcome).await?;
-        outcome.action = Some(DefinitionAction::Replace);
-        Ok(())
-    }
-
-    /// falco-1.0, "Preflight": before any write for a definition.
+    /// sysdig-falco-1.0, "Preflight": before any write for an entry.
     async fn preflight(&self, def: &DefinitionDeploy, bound: Option<&str>) -> Result<(), Failure> {
         let kind = def.content.kind();
         let entries = self.entries_named(kind, &def.name).await?;
         if def.append {
-            let base = entries.iter().any(|entry| !entry.append);
+            let base = entries.iter().any(|entry| !entry.append) && !def.base_retiring;
             if !base && !def.base_in_run {
                 return Err(ApiError {
                     code: BASE_MISSING,
                     status: None,
                     message: format!(
                         "the {} '{}' appends to a definition that is on neither the tenant nor \
-                         this run; Sysdig refuses an append with no base (could not find the \
+                         this run{}; Sysdig refuses an append with no base (could not find the \
                          parent)",
                         kind.as_str(),
-                        def.name
+                        def.name,
+                        if def.base_retiring {
+                            " (its base is retired in this run)"
+                        } else {
+                            ""
+                        }
                     ),
                 }
                 .into());
@@ -785,8 +773,8 @@ impl Client<'_> {
                 status: None,
                 message: format!(
                     "the {} '{}' is already defined on the tenant (id {}{}); Sysdig refuses a \
-                     second base of a name. Append to it, or adopt it by recording its id in \
-                     deployment state",
+                     second base of a name. Append to it, or adopt it by recording its id in the \
+                     tenant's state file",
                     kind.as_str(),
                     def.name,
                     taken.id_text(),
@@ -807,99 +795,44 @@ impl Client<'_> {
         finish: &DefinitionFinish,
         outcome: &mut DefinitionOutcome,
     ) -> Result<(), Failure> {
-        let mut binding = finish.recorded.clone();
-        // The old entry of a replacement.
-        if let Some(bound) = &finish.recorded
-            && let Some(old) = &bound.replaces
-        {
-            let append = match finish.replaced_append {
-                Some(append) => Some(append),
-                None => self
-                    .get_entry(old.kind, &old.id)
-                    .await?
-                    .map(|entry| entry.append),
-            };
-            let cleared = bound.clone().replacing(None);
-            match append {
-                // Already gone.
-                None => {
-                    outcome.state = BindingChange::Record(cleared.clone());
-                    binding = Some(cleared);
-                }
-                Some(true) => {
-                    self.delete_entry(old.kind, &old.id).await?;
-                    outcome.action = Some(DefinitionAction::Delete);
-                    outcome.state = BindingChange::Record(cleared.clone());
-                    binding = Some(cleared);
-                }
-                Some(false) => match &finish.retire {
-                    Some(retire) => {
-                        self.retire_base(old.kind, &old.id, &old.name, retire, outcome)
-                            .await?;
-                        outcome.state = BindingChange::Record(cleared.clone());
-                        binding = Some(cleared);
-                    }
-                    None => {
-                        outcome.action = Some(DefinitionAction::Retirable);
-                        outcome.warn(
-                            RETIRABLE,
-                            format!(
-                                "the base {} '{}' (id {}) was replaced and is kept on the tenant \
-                                 until a run retires definitions (`opentide deploy \
-                                 --retire-definitions`)",
-                                old.kind.as_str(),
-                                old.name,
-                                old.id
-                            ),
-                        );
-                    }
-                },
-            }
-        }
-        if !finish.remove {
-            return Ok(());
-        }
-        let Some(bound) = binding else {
-            outcome.warn(
-                EXTERNAL_ID_MISSING,
-                "no Sysdig entry is recorded for this definition on the tenant, so there is \
-                 nothing to delete"
-                    .to_owned(),
-            );
+        let entry = &finish.recorded;
+        let Some(key) = entry.key() else {
             return Ok(());
         };
-        if bound.append {
-            self.delete_entry(bound.kind, &bound.id).await?;
-            outcome.action = Some(DefinitionAction::Delete);
-            outcome.state = BindingChange::Forget;
-            return Ok(());
+        if !key.append {
+            return match &finish.retire {
+                Some(retire) => {
+                    self.retire_base(key.kind, &entry.id, &key.name, retire, outcome)
+                        .await?;
+                    outcome.state = BindingChange::Forget;
+                    Ok(())
+                }
+                None => {
+                    outcome.action = Some(DefinitionAction::Retirable);
+                    outcome.warn(
+                        RETIRABLE,
+                        format!(
+                            "the base {} '{}' (id {}) left the file for this tenant: it is kept on \
+                             the tenant and in the state file until a run retires definitions \
+                             (`opentide deploy --retire-definitions`)",
+                            key.kind.as_str(),
+                            key.name,
+                            entry.id
+                        ),
+                    );
+                    Ok(())
+                }
+            };
         }
-        match &finish.retire {
-            Some(retire) => {
-                self.retire_base(bound.kind, &bound.id, &bound.name, retire, outcome)
-                    .await?;
-                outcome.state = BindingChange::Forget;
-            }
-            None => {
-                outcome.action = Some(DefinitionAction::Retirable);
-                outcome.warn(
-                    RETIRABLE,
-                    format!(
-                        "the base {} '{}' (id {}) is kept on the tenant and in deployment state \
-                         until a run retires definitions (`opentide deploy --retire-definitions`)",
-                        bound.kind.as_str(),
-                        bound.name,
-                        bound.id
-                    ),
-                );
-            }
-        }
+        self.delete_entry(key.kind, &entry.id).await?;
+        outcome.action = Some(DefinitionAction::Delete);
+        outcome.state = BindingChange::Forget;
         Ok(())
     }
 
-    /// Deletes a base after falco-1.0's checks that this client can make: the
-    /// run's referrers, then `groups?name=` read live just before the
-    /// `DELETE` for an append someone else made.
+    /// Deletes a base after the checks that this client can make: the run's
+    /// referrers, then `groups?name=` read live just before the `DELETE` for
+    /// an append someone else made.
     async fn retire_base(
         &self,
         kind: EntryKind,
@@ -910,7 +843,7 @@ impl Client<'_> {
     ) -> Result<(), Failure> {
         let mut referrers: Vec<String> = retire.referrers.clone();
         for entry in self.entries_named(kind, name).await? {
-            if entry.append {
+            if entry.append && !retire.own_appends.contains(&entry.id_text()) {
                 referrers.push(format!(
                     "append {} (not made by this workspace)",
                     entry.id_text()
@@ -935,15 +868,8 @@ impl Client<'_> {
     }
 }
 
-fn binding_of(
-    def: &DefinitionDeploy,
-    id: &str,
-    version: Option<u64>,
-    replaces: Option<ReplacedEntry>,
-) -> DefinitionBinding {
-    DefinitionBinding::new(id, def.name.clone(), def.content.kind(), def.append)
-        .with_version(version)
-        .replacing(replaces)
+fn state_of(def: &DefinitionDeploy, id: &str, version: Option<u64>) -> StateEntry {
+    StateEntry::new(&def.key(), id, version)
 }
 
 fn managed(kind: EntryKind, name: &str, id: &str) -> ApiError {
@@ -1020,24 +946,4 @@ fn settle(
         }
         Err(Failure::Tenant(error)) => Err(error),
     }
-}
-
-/// The names `condition` or `items` reads: the identifiers in *text*, as a
-/// reference to another definition looks.
-#[must_use]
-pub fn identifiers(text: &str) -> Vec<String> {
-    let mut found = Vec::new();
-    let mut word = String::new();
-    for ch in text.chars().chain(std::iter::once(' ')) {
-        if ch.is_ascii_alphanumeric() || ch == '_' {
-            word.push(ch);
-        } else if !word.is_empty() {
-            if word.starts_with(|c: char| c.is_ascii_digit()) {
-                word.clear();
-            } else {
-                found.push(std::mem::take(&mut word));
-            }
-        }
-    }
-    found
 }

@@ -18,10 +18,9 @@ use crate::fs::{EntryKind, FileSystem};
 pub mod migrate;
 pub mod shard;
 pub mod sysdig;
-pub mod sysdig_definition;
 mod write;
 
-pub use write::{record_created, record_deleted, record_sysdig, record_sysdig_definition};
+pub use write::{record_created, record_deleted, record_sysdig};
 
 /// The `schema` a shard declares.
 pub const SCHEMA_ID: &str = "deployment.state::1.0";
@@ -96,7 +95,7 @@ fn parse(stem: &str, text: &str) -> Option<Vec<Binding>> {
         for (tenant, id) in tenants {
             let id = if platform == sysdig::PLATFORM {
                 // A Sysdig binding is an object; a bare id is out of shape.
-                sysdig::read_id(&id).ok()?
+                sysdig::read(&id).ok()?.0
             } else {
                 let serde_json::Value::String(id) = id else {
                     return None;

@@ -17,7 +17,7 @@ use opentide_connectors::sysdig::{
     self, BindingChange, Client, Content, DefinitionAction, DefinitionDeploy, DefinitionFinish,
     DefinitionOutcome, PolicyIndex, Retire,
 };
-use opentide_workspace::state::sysdig_definition::{DefinitionBinding, EntryKind, ReplacedEntry};
+use opentide_workspace::sysdig_falco::{Key, Kind, StateEntry};
 use serde_json::{Value, json};
 use tokio_util::sync::CancellationToken;
 
@@ -358,8 +358,17 @@ fn macro_of(name: &str, append: bool, condition: &str) -> DefinitionDeploy {
     DefinitionDeploy::new(name, append, Content::Condition(condition.to_owned()))
 }
 
-fn bound_list(id: &str, name: &str, version: Option<u64>) -> DefinitionBinding {
-    DefinitionBinding::new(id, name, EntryKind::List, false).with_version(version)
+fn recorded(kind: Kind, name: &str, append: bool, id: &str, version: Option<u64>) -> StateEntry {
+    let key = Key {
+        kind,
+        name: name.to_owned(),
+        append,
+    };
+    StateEntry::new(&key, id, version)
+}
+
+fn bound_list(id: &str, name: &str, version: Option<u64>) -> StateEntry {
+    recorded(Kind::List, name, false, id, version)
 }
 
 fn failure_code(outcome: &DefinitionOutcome) -> &'static str {
@@ -455,10 +464,7 @@ fn an_append_needs_a_base_on_the_tenant_or_earlier_in_the_run() {
     assert_eq!(outcome.action, Some(DefinitionAction::Create));
     assert_eq!(
         outcome.state,
-        BindingChange::Record(
-            DefinitionBinding::new("7000", "user_hook", EntryKind::Macro, true)
-                .with_version(Some(1))
-        )
+        BindingChange::Record(recorded(Kind::Macro, "user_hook", true, "7000", Some(1)))
     );
 }
 
@@ -512,7 +518,7 @@ fn a_macros_trailing_white_space_is_not_a_change() {
         "Secure UI",
         2,
     );
-    let bound = DefinitionBinding::new("9", "m", EntryKind::Macro, false).with_version(Some(2));
+    let bound = recorded(Kind::Macro, "m", false, "9", Some(2));
     let (outcome, sent) = apply(
         &stand,
         &macro_of("m", false, "proc.name = sh").with_recorded(Some(bound)),
@@ -718,125 +724,6 @@ fn any_other_refusal_is_a_failed_definition_with_sysdigs_message() {
 }
 
 #[test]
-fn a_rename_creates_the_new_entry_and_records_the_old_one_as_replaced() {
-    let stand = Stand::new();
-    stand.hold(
-        "list",
-        5004,
-        "ci_images",
-        false,
-        json!({"items": ["a"]}),
-        "Secure UI",
-        1,
-    );
-    let (outcome, sent) = apply(
-        &stand,
-        &list("ci_runner_images", &["a"]).with_recorded(Some(bound_list(
-            "5004",
-            "ci_images",
-            Some(1),
-        ))),
-    );
-    assert_eq!(
-        sent,
-        [
-            "GET /api/secure/falco/lists/5004",
-            "GET /api/secure/falco/lists/groups?name=ci_runner_images",
-            "POST /api/secure/falco/lists"
-        ]
-    );
-    assert_eq!(outcome.action, Some(DefinitionAction::Replace));
-    let new = bound_list("7000", "ci_runner_images", Some(1)).replacing(Some(ReplacedEntry::new(
-        "5004",
-        "ci_images",
-        EntryKind::List,
-    )));
-    assert_eq!(outcome.state, BindingChange::Record(new.clone()));
-    // The old base stays until a run retires definitions.
-    let (done, sent) = finish(
-        &stand,
-        &DefinitionFinish::new(Some(new.clone()), false).with_replaced_append(Some(false)),
-    );
-    assert_eq!(sent, Vec::<String>::new());
-    assert_eq!(done.action, Some(DefinitionAction::Retirable));
-    assert_eq!(warning_events(&done), [sysdig::FALCO_RETIRABLE]);
-    assert_eq!(done.state, BindingChange::Keep);
-    assert_eq!(stand.ids("list"), [5004, 7000]);
-    // ...and an old append is deleted at once, the binding losing `replaces`.
-    let stand = Stand::new();
-    stand.hold(
-        "macro",
-        5,
-        "hook",
-        false,
-        json!({"condition": "(never_true)"}),
-        "Sysdig",
-        1,
-    );
-    stand.hold(
-        "macro",
-        6,
-        "hook",
-        true,
-        json!({"condition": "or a"}),
-        "Secure UI",
-        1,
-    );
-    let old = DefinitionBinding::new("7001", "hook", EntryKind::Macro, true)
-        .with_version(Some(1))
-        .replacing(Some(ReplacedEntry::new("6", "hook", EntryKind::Macro)));
-    let (done, sent) = finish(
-        &stand,
-        &DefinitionFinish::new(Some(old.clone()), false).with_replaced_append(Some(true)),
-    );
-    assert_eq!(sent, ["DELETE /api/secure/falco/macros/6"]);
-    assert_eq!(done.action, Some(DefinitionAction::Delete));
-    assert_eq!(done.state, BindingChange::Record(old.replacing(None)));
-}
-
-#[test]
-fn a_pending_replacement_reads_the_old_entry_to_know_whether_it_appends() {
-    let stand = Stand::new();
-    stand.hold(
-        "macro",
-        5,
-        "hook",
-        false,
-        json!({"condition": "(never_true)"}),
-        "Sysdig",
-        1,
-    );
-    stand.hold(
-        "macro",
-        6,
-        "hook",
-        true,
-        json!({"condition": "or a"}),
-        "Secure UI",
-        1,
-    );
-    let binding = DefinitionBinding::new("7001", "hook2", EntryKind::Macro, true)
-        .with_version(Some(1))
-        .replacing(Some(ReplacedEntry::new("6", "hook", EntryKind::Macro)));
-    let (done, sent) = finish(&stand, &DefinitionFinish::new(Some(binding.clone()), false));
-    assert_eq!(
-        sent,
-        [
-            "GET /api/secure/falco/macros/6",
-            "DELETE /api/secure/falco/macros/6"
-        ]
-    );
-    assert_eq!(
-        done.state,
-        BindingChange::Record(binding.clone().replacing(None))
-    );
-    // An old entry that is already gone finishes the replacement too.
-    let (done, sent) = finish(&stand, &DefinitionFinish::new(Some(binding.clone()), false));
-    assert_eq!(sent, ["GET /api/secure/falco/macros/6"]);
-    assert_eq!(done.state, BindingChange::Record(binding.replacing(None)));
-}
-
-#[test]
 fn an_append_is_deleted_with_its_object_and_its_binding_forgotten() {
     let stand = Stand::new();
     stand.hold(
@@ -857,25 +744,16 @@ fn an_append_is_deleted_with_its_object_and_its_binding_forgotten() {
         "Secure UI",
         1,
     );
-    let bound = DefinitionBinding::new("6", "hook", EntryKind::Macro, true).with_version(Some(1));
-    let (done, sent) = finish(&stand, &DefinitionFinish::new(Some(bound.clone()), true));
+    let bound = recorded(Kind::Macro, "hook", true, "6", Some(1));
+    let (done, sent) = finish(&stand, &DefinitionFinish::new(bound.clone()));
     assert_eq!(sent, ["DELETE /api/secure/falco/macros/6"]);
     assert_eq!(done.action, Some(DefinitionAction::Delete));
     assert_eq!(done.state, BindingChange::Forget);
     assert_eq!(stand.ids("macro"), [5]);
     // A delete the tenant already did is a success.
-    let (done, _) = finish(&stand, &DefinitionFinish::new(Some(bound), true));
+    let (done, _) = finish(&stand, &DefinitionFinish::new(bound));
     assert_eq!(done.failure, None);
     assert_eq!(done.state, BindingChange::Forget);
-}
-
-#[test]
-fn a_definition_with_no_binding_has_nothing_to_delete() {
-    let stand = Stand::new();
-    let (done, sent) = finish(&stand, &DefinitionFinish::new(None, true));
-    assert_eq!(sent, Vec::<String>::new());
-    assert_eq!(warning_events(&done), ["external_id_missing"]);
-    assert_eq!(done.action, None);
 }
 
 #[test]
@@ -891,7 +769,7 @@ fn a_base_is_only_reported_retirable_unless_the_run_retires_definitions() {
         1,
     );
     let bound = bound_list("7311", "ci_runners", Some(1));
-    let (done, sent) = finish(&stand, &DefinitionFinish::new(Some(bound), true));
+    let (done, sent) = finish(&stand, &DefinitionFinish::new(bound));
     assert_eq!(sent, Vec::<String>::new());
     assert_eq!(done.action, Some(DefinitionAction::Retirable));
     assert_eq!(warning_events(&done), [sysdig::FALCO_RETIRABLE]);
@@ -912,8 +790,7 @@ fn a_base_is_retired_after_a_live_read_that_finds_no_foreign_append() {
         1,
     );
     let bound = bound_list("7311", "ci_runners", Some(1));
-    let retire =
-        DefinitionFinish::new(Some(bound.clone()), true).with_retire(Some(Retire::default()));
+    let retire = DefinitionFinish::new(bound.clone()).with_retire(Some(Retire::default()));
     let (done, sent) = finish(&stand, &retire);
     assert_eq!(
         sent,
@@ -949,7 +826,7 @@ fn a_base_something_names_or_someone_appended_to_is_not_retired() {
     // A foreign append, found by the live read.
     let (done, sent) = finish(
         &stand,
-        &DefinitionFinish::new(Some(bound.clone()), true).with_retire(Some(Retire::default())),
+        &DefinitionFinish::new(bound.clone()).with_retire(Some(Retire::default())),
     );
     assert_eq!(sent, [GROUPS_RUNNERS]);
     assert_eq!(failure_code(&done), sysdig::FALCO_IN_USE);
@@ -968,7 +845,7 @@ fn a_base_something_names_or_someone_appended_to_is_not_retired() {
     );
     let (done, _) = finish(
         &stand,
-        &DefinitionFinish::new(Some(bound), true)
+        &DefinitionFinish::new(bound)
             .with_retire(Some(Retire::new(vec!["rule 'Shell'".to_owned()]))),
     );
     assert_eq!(failure_code(&done), sysdig::FALCO_IN_USE);
@@ -997,10 +874,101 @@ fn a_delete_a_rule_blocks_is_in_use_and_keeps_the_binding_to_be_retried() {
         1,
     );
     stand.name_a_macro_in_a_rule("hook");
-    let bound = DefinitionBinding::new("6", "hook", EntryKind::Macro, true).with_version(Some(1));
-    let (done, sent) = finish(&stand, &DefinitionFinish::new(Some(bound), true));
+    let bound = recorded(Kind::Macro, "hook", true, "6", Some(1));
+    let (done, sent) = finish(&stand, &DefinitionFinish::new(bound));
     assert_eq!(sent, ["DELETE /api/secure/falco/macros/6"]);
     assert_eq!(failure_code(&done), sysdig::FALCO_IN_USE);
     assert_eq!(done.state, BindingChange::Keep);
     assert_eq!(stand.ids("macro"), [5, 6]);
+}
+
+#[test]
+fn an_append_to_a_base_retired_in_the_run_has_no_base_and_is_not_written() {
+    let stand = Stand::new();
+    stand.hold(
+        "macro",
+        5,
+        "hook",
+        false,
+        json!({"condition": "(never_true)"}),
+        "Secure UI",
+        1,
+    );
+    let append = macro_of("hook", true, "or a").with_base_retiring(true);
+    let (outcome, sent) = apply(&stand, &append);
+    assert_eq!(sent, ["GET /api/secure/falco/macros/groups?name=hook"]);
+    assert_eq!(failure_code(&outcome), sysdig::FALCO_BASE_MISSING);
+    assert_eq!(stand.ids("macro"), [5]);
+}
+
+#[test]
+fn the_appends_the_state_file_records_go_with_the_base_and_are_no_one_elses() {
+    let stand = Stand::new();
+    stand.hold(
+        "list",
+        7311,
+        "ci_runners",
+        false,
+        json!({"items": ["a"]}),
+        "Secure UI",
+        1,
+    );
+    stand.hold(
+        "list",
+        7312,
+        "ci_runners",
+        true,
+        json!({"items": ["b"]}),
+        "Secure UI",
+        1,
+    );
+    stand.hold(
+        "list",
+        7313,
+        "ci_runners",
+        true,
+        json!({"items": ["c"]}),
+        "Secure UI",
+        1,
+    );
+    let base = bound_list("7311", "ci_runners", Some(1));
+    // Ours: 7312 is recorded; 7313 is someone else's, so it blocks.
+    let retire = Retire::default().with_own_appends(vec!["7312".to_owned()]);
+    let (done, _) = finish(
+        &stand,
+        &DefinitionFinish::new(base.clone()).with_retire(Some(retire)),
+    );
+    assert_eq!(failure_code(&done), sysdig::FALCO_IN_USE);
+    let message = done.failure.unwrap().message;
+    assert!(
+        message.contains("7313") && !message.contains("7312"),
+        "{message}"
+    );
+    // With no one else's append, the base goes, and its appends with it (F16).
+    let stand = Stand::new();
+    stand.hold(
+        "list",
+        7311,
+        "ci_runners",
+        false,
+        json!({"items": ["a"]}),
+        "Secure UI",
+        1,
+    );
+    stand.hold(
+        "list",
+        7312,
+        "ci_runners",
+        true,
+        json!({"items": ["b"]}),
+        "Secure UI",
+        1,
+    );
+    let retire = Retire::default().with_own_appends(vec!["7312".to_owned()]);
+    let (done, _) = finish(
+        &stand,
+        &DefinitionFinish::new(base).with_retire(Some(retire)),
+    );
+    assert_eq!(done.action, Some(DefinitionAction::Retire));
+    assert!(stand.ids("list").is_empty());
 }

@@ -408,25 +408,6 @@ pub fn shard_issue(
     Some(issue)
 }
 
-/// The finding on an object whose shard binds what another family binds
-/// ([`states::check_family`]), located as [`shard_issue`]'s. A definition's
-/// shard is read on every run (a handful of files); a rule's with its own
-/// shard, on a narrow run.
-fn family_issue(
-    subject: &Subject<'_>,
-    fs: &dyn FileSystem,
-    workspace: &Path,
-) -> Option<Diagnostic> {
-    let error = states::check_family(fs, workspace, subject.uuid, subject.family).err()?;
-    let shard = error.path.clone().unwrap_or_default();
-    let mut issue = Diagnostic::error(error.code, error.message)
-        .object(subject.uuid, subject.family)
-        .file(subject.path)
-        .with("shard", shard.display().to_string());
-    issue.yaml_line = subject.document.locator().yaml_line(&issue.field_path);
-    Some(issue)
-}
-
 /// Every check of one object.
 pub fn check_object(
     subject: &Subject<'_>,
@@ -659,9 +640,6 @@ fn rule_checks(
     }
     if checks.check_shard {
         found.issues.extend(shard_issue(subject, fs, workspace));
-    }
-    if checks.check_shard || subject.family == crate::validate::FALCO_FAMILY {
-        found.issues.extend(family_issue(subject, fs, workspace));
     }
     for (platform, anchored) in
         opentide_schema::objects::platform::bitdefender::checks::signature_aliases(root)

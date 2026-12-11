@@ -11,7 +11,6 @@ use std::path::{Path, PathBuf};
 
 use super::shard::{ExternalId, Shard, StateError};
 use super::sysdig::SysdigBinding;
-use super::sysdig_definition::DefinitionBinding;
 use crate::fs::WriteFs;
 
 impl Shard {
@@ -152,52 +151,6 @@ pub fn record_sysdig(
                 binding.id,
                 tenant.trim(),
                 binding.recorded.policies,
-                write_error_text(&error)
-            ),
-        )
-    })
-}
-
-/// Reads the shard, binds the tenant's Sysdig macro or list entry as
-/// *binding* says (falco-1.0, "Deployment state") and writes the rest back
-/// (`record_sysdig_definition`); the id as stored. A shard that already holds
-/// the binding is not written.
-///
-/// # Errors
-///
-/// `deployment_state_write_failed`, naming the entry id: the shard cannot be
-/// used, the binding is not in shape, or the file cannot be written through
-/// *fs*. The remote entry is not removed.
-pub fn record_sysdig_definition(
-    fs: &dyn WriteFs,
-    workspace: &Path,
-    object_uuid: &str,
-    tenant: &str,
-    binding: &DefinitionBinding,
-) -> Result<String, StateError> {
-    let written = (|| {
-        let _writing = writing();
-        let mut shard = Shard::load(fs, workspace, object_uuid).map_err(WriteError::State)?;
-        if shard.sysdig_definition(tenant).as_ref() == Some(binding) && shard.exists {
-            return Ok(binding.id.clone());
-        }
-        let stored = shard
-            .set_sysdig_definition(tenant, binding)
-            .map_err(WriteError::State)?;
-        save(fs, &mut shard)?;
-        Ok(stored)
-    })();
-    written.map_err(|error| {
-        StateError::new(
-            "deployment_state_write_failed",
-            format!(
-                "{} holds {} {} for {object_uuid} on tenant {:?}, but the deployment state \
-                 could not be written ({}). The remote entry was not removed; record the \
-                 binding in .opentide/states/deployment/ by hand before the next deploy.",
-                super::sysdig::PLATFORM,
-                binding.kind.as_str(),
-                binding.id,
-                tenant.trim(),
                 write_error_text(&error)
             ),
         )
