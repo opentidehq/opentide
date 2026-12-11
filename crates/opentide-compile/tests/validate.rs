@@ -316,6 +316,66 @@ fn a_sysdig_rule_no_tenant_policy_holds_fails_validate() {
     );
 }
 
+/// sysdig-1.1, Tenant policy checks: each policy the tenant lists is checked
+/// once against its snapshot, whatever the rules: an id the snapshot lacks is
+/// the warning `sysdig_policy_missing`, a Sysdig-managed one the error
+/// `sysdig_policy_managed`; a tenant without a snapshot is not checked.
+#[test]
+fn the_tenants_listed_policies_are_checked_once_from_the_snapshot() {
+    let no_edit: [(&str, &str, &str); 0] = [];
+    let folder = "/ws/.opentide/catalogs/sysdig/staging";
+    let with = |policies: &str| {
+        let mut files = snapshot("falco");
+        files.retain(|(path, _)| !path.ends_with("policies.json"));
+        files.push((
+            Box::leak(format!("{folder}/policies.json").into_boxed_str()),
+            policies.to_owned(),
+        ));
+        corpus_with(&no_edit, &files)
+    };
+    let warned = |validation: &Validation| -> Vec<String> {
+        let mut found: Vec<String> = validation
+            .report
+            .warnings
+            .iter()
+            .map(|warning| warning.code.clone())
+            .filter(|code| code.starts_with("sysdig_policy_"))
+            .collect();
+        found.sort_unstable();
+        found
+    };
+    // The corpus rule then also joins no policy of the type: its own error.
+    let missing = validate(&with("[]"), None);
+    assert_eq!(warned(&missing), ["sysdig_policy_missing"]);
+    let warning = &missing.report.warnings[0];
+    assert_eq!(
+        warning.field_path,
+        ["tenants", "0", "setup", "policies", "0", "id"]
+    );
+    let managed = validate(
+        &with(
+            r#"[{"enabled": true, "id": 7, "managed": true, "name": "opentide managed detections", "type": "falco"}]"#,
+        ),
+        None,
+    );
+    assert!(codes(&managed).contains(&"sysdig_policy_managed"));
+    assert!(!managed.report.ok);
+    let renamed = validate(
+        &with(
+            r#"[{"enabled": false, "id": 7, "managed": false, "name": "other", "type": "falco"}]"#,
+        ),
+        None,
+    );
+    assert_eq!(
+        warned(&renamed),
+        ["sysdig_policy_disabled", "sysdig_policy_renamed"]
+    );
+    assert!(
+        codes(&validate(&corpus(&no_edit), None)).is_empty(),
+        "no snapshot"
+    );
+}
+
 #[test]
 fn only_a_clean_run_compiles() {
     // KG-10: an unrelated error elsewhere hides every compile finding.

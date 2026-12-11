@@ -4,7 +4,6 @@
    id = 10105644
    name = "opentide runtime detections"
    description = "Custom syscall detections"
-
    [[tenants.setup.policies]]
    id = 10105645
    name = "opentide cloudtrail"
