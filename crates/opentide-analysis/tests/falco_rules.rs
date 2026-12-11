@@ -825,7 +825,7 @@ fn hover_and_completion_read_the_hosts_snapshots() {
     );
 }
 
-/// A host with workspace `falco::1.0` definitions (#3493).
+/// A host with workspace `sysdig-falco.toml` entries (#3493).
 struct Defined(std::sync::Arc<opentide_core::sysdig::FalcoWorkspace>);
 
 impl opentide_analysis::WorkspaceHost for Defined {
@@ -840,7 +840,7 @@ impl opentide_analysis::WorkspaceHost for Defined {
     }
 }
 
-/// #3493, falco-1.0: hover and completion in a Sysdig condition read the
+/// #3493, sysdig-1.1 1.13: hover and completion in a Sysdig condition read the
 /// host's workspace definitions.
 #[test]
 fn hover_and_completion_read_the_hosts_definitions() {

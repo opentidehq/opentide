@@ -6,7 +6,7 @@ use crate::cst::parse_memo;
 use crate::syntax::{SyntaxKind as K, SyntaxNode, SyntaxToken};
 use crate::{Catalog, Context, FALCO_DOCS, Field, MODIFIABLE, compile, cut, expr};
 use opentide_core::CompletionItem;
-use opentide_core::sysdig::{Definition, DefinitionKind};
+use opentide_core::sysdig::DefinitionKind;
 use rowan::{NodeOrToken, TextSize};
 
 // ---------------------------------------------------------------------------
@@ -321,86 +321,14 @@ fn tenant_item(
     item
 }
 
-/// One piece of a name's text: a macro's condition or a list's items.
-fn pieces(kind: DefinitionKind, condition: &str, items: &[String]) -> Vec<String> {
-    match kind {
-        DefinitionKind::Macro => vec![condition.to_owned()],
-        DefinitionKind::List => items.to_vec(),
-    }
-}
-
-/// The base's text on a tenant whose snapshot holds `name` but the file has
-/// no base for it (sysdig-falco 1.0, Resolution): the base's own text, then
-/// the snapshot's appends the tenant's state file does not record. With the
-/// entries absent (an older snapshot), the joined text; the second value says
-/// whether the file's own appends still follow it: they do, unless the state
-/// records an append of the name (it is then in the joined text already).
-fn snapshot_pieces(
-    ctx: &Context,
-    kind: DefinitionKind,
-    name: &str,
-    tenant: &str,
-) -> Option<(Vec<String>, bool)> {
-    let (_, names) = ctx.tenants.iter().find(|(t, _)| t == tenant)?;
-    let entries = match kind {
-        DefinitionKind::Macro => names.macro_entries.get(name),
-        DefinitionKind::List => names.list_entries.get(name),
-    };
-    let recorded = |id: Option<i64>| {
-        names.recorded.iter().any(|r| {
-            r.kind == kind
-                && r.name == name
-                && id.is_none_or(|id| r.id == id)
-                && (id.is_some() || r.append)
-        })
-    };
-    if let Some(entries) = entries {
-        let kept = entries
-            .iter()
-            .filter(|e| !e.append || !recorded(Some(e.id)))
-            .flat_map(|e| pieces(kind, &e.condition, &e.items));
-        return Some((kept.collect(), true));
-    }
-    let joined = match kind {
-        DefinitionKind::Macro => names.macros.get(name).map(|c| pieces(kind, c, &[])),
-        DefinitionKind::List => names.lists.get(name).cloned(),
-    }?;
-    Some((joined, !recorded(None)))
-}
-
 /// The text the entries of `name` for `tenant` (`None`: all of them) give
-/// it, as Sysdig joins a name's entries: the base, then the appends, each in
-/// file order (which deploy follows too); a macro's conditions joined with a
-/// space, a list's items with `, `. A name the file only appends to has its
-/// base from the tenant's snapshot ([`snapshot_pieces`]). Empty when no base
-/// is for the tenant (an append alone defines nothing).
+/// it, as Sysdig joins a name's entries ([`Context::workspace_pieces`]): a
+/// macro's conditions joined with a space, a list's items with `, `. Empty
+/// when nothing defines the name for the tenant.
 fn workspace_text(ctx: &Context, kind: DefinitionKind, name: &str, tenant: Option<&str>) -> String {
-    let definitions: Vec<&Definition> = ctx
-        .workspace_definitions(kind, name)
-        .filter(|d| tenant.is_none_or(|t| d.deploys_to(t)))
-        .collect();
-    let mut parts: Vec<String> = definitions
-        .iter()
-        .filter(|d| !d.append)
-        .flat_map(|d| pieces(kind, &d.condition, &d.items))
-        .collect();
-    let mut with_appends = true;
-    if parts.is_empty() {
-        let Some((snapshot, keep)) = tenant.and_then(|t| snapshot_pieces(ctx, kind, name, t))
-        else {
-            return String::new();
-        };
-        parts = snapshot;
-        with_appends = keep;
-    }
-    if with_appends {
-        parts.extend(
-            definitions
-                .iter()
-                .filter(|d| d.append)
-                .flat_map(|d| pieces(kind, &d.condition, &d.items)),
-        );
-    }
+    let Some(parts) = ctx.workspace_pieces(kind, name, tenant) else {
+        return String::new();
+    };
     match kind {
         DefinitionKind::Macro => parts.join(" "),
         DefinitionKind::List => parts.join(", "),
@@ -465,6 +393,15 @@ fn workspace_hover(word: &str, kind: DefinitionKind, ctx: &Context) -> Option<St
         DefinitionKind::List => "list",
     };
     let variants = workspace_variants(ctx, kind, word);
+    let verdict = match kind {
+        DefinitionKind::Macro => ctx.workspace_macro(word),
+        DefinitionKind::List => ctx.workspace_list(word),
+    };
+    // Nothing defines the name where the rule reaches (an append with no
+    // base): it is unknown, as the diagnostic says, not a definition.
+    if variants.is_empty() && !matches!(verdict, crate::WorkspaceName::NotDeployed(_)) {
+        return None;
+    }
     let body = match variants.as_slice() {
         [] => String::new(),
         [(_, text)] => shown_text(kind, text),
@@ -486,10 +423,6 @@ fn workspace_hover(word: &str, kind: DefinitionKind, ctx: &Context) -> Option<St
         out.push_str("\n\n");
     }
     out.push_str(&format!("Defined in {}.", files.join(", ")));
-    let verdict = match kind {
-        DefinitionKind::Macro => ctx.workspace_macro(word),
-        DefinitionKind::List => ctx.workspace_list(word),
-    };
     if let crate::WorkspaceName::NotDeployed(tenants) = verdict {
         out.push_str(&format!(
             "\n\nIt is not defined for {}: Sysdig has no `{word}` there.",

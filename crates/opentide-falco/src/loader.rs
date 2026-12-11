@@ -214,25 +214,19 @@ fn workspace_lists(ctx: &Context) -> Vec<(String, Vec<String>)> {
     let reached = ctx.reached();
     names
         .into_iter()
-        .filter(|name| ctx.workspace_list(name) == crate::WorkspaceName::Deployed)
+        .filter(|name| {
+            !matches!(
+                ctx.workspace_list(name),
+                crate::WorkspaceName::NotDeployed(_)
+            )
+        })
         .filter_map(|name| {
-            let items_for = |tenant: Option<&str>| -> Option<Vec<String>> {
-                let defined: Vec<_> = ctx
-                    .workspace_definitions(List, name)
-                    .filter(|d| tenant.is_none_or(|t| d.deploys_to(t)))
-                    .collect();
-                defined.iter().any(|d| !d.append).then(|| {
-                    defined
-                        .iter()
-                        .filter(|d| !d.append)
-                        .chain(defined.iter().filter(|d| d.append))
-                        .flat_map(|d| d.items.iter().cloned())
-                        .collect()
-                })
-            };
             let variants: Vec<Option<Vec<String>>> = match &reached {
-                None => vec![items_for(None)],
-                Some(reached) => reached.iter().map(|t| items_for(Some(t))).collect(),
+                None => vec![ctx.workspace_pieces(List, name, None)],
+                Some(reached) => reached
+                    .iter()
+                    .map(|t| ctx.workspace_pieces(List, name, Some(t)))
+                    .collect(),
             };
             let mut distinct: Vec<Vec<String>> = Vec::new();
             for items in variants.into_iter().flatten() {

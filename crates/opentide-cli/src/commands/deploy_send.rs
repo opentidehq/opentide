@@ -161,7 +161,7 @@ pub struct Args {
     pub persist_state_externally: bool,
     /// `--prune`: retire the rules whose file is gone (#1713).
     pub prune: bool,
-    /// `--retire-definitions`: delete the Falco bases whose object asks for
+    /// `--retire-definitions`: delete the Falco bases no enabled entry holds for the tenant any more, when asked for
     /// it (#3457).
     pub retire_definitions: bool,
     /// `--allow-bulk`.
@@ -640,7 +640,7 @@ struct Sender<'s, 'c> {
     sentinel_warned: &'s std::sync::Mutex<std::collections::HashSet<String>>,
     environment: Environment,
     cancel: CancellationToken,
-    /// The workspace's `falco::1.0` definitions the run deploys (#3457),
+    /// The workspace's `sysdig-falco.toml` entries the run deploys (#3457),
     /// shared by every tenant's sender.
     definitions: &'s super::deploy_definitions::Run,
     /// The process's network runtime, or why it could not start: a run

@@ -248,7 +248,7 @@ pub struct Profiles {
     /// `None` when no tenant has one.
     pub sysdig_tenants: Option<std::sync::Arc<opentide_core::sysdig::Tenants>>,
     /// The workspace's `sysdig-falco.toml` entries, which a Sysdig block's
-    /// names resolve against before the snapshot (falco-1.0, #3493);
+    /// names resolve against before the snapshot (sysdig-1.1 1.13, #3493);
     /// `None` when there are none.
     pub falco_definitions: Option<std::sync::Arc<opentide_core::sysdig::FalcoWorkspace>>,
 }
@@ -316,7 +316,15 @@ impl Profiles {
             .filter(|tenants| !tenants.is_empty())
             .map(std::sync::Arc::new);
         let falco_definitions = root
-            .map(|root| opentide_workspace::catalogs::falco::workspace(fs, root))
+            .and_then(|root| {
+                opentide_workspace::catalogs::falco::workspace(fs, root)
+                    .inspect_err(|error| {
+                        tracing::warn!(
+                            "the Falco definitions were not read, the configuration is not usable: {error}"
+                        );
+                    })
+                    .ok()
+            })
             .filter(|workspace| !workspace.definitions.is_empty())
             .map(std::sync::Arc::new);
         Self {
@@ -1227,7 +1235,74 @@ impl QueryCheck for EngineQueries {
                 }
             }
         }
+        falco_file_findings(&profiles, fs, root, severity, as_warnings, &mut found);
         found
+    }
+}
+
+/// What the Falco engine finds in `platforms/sysdig-falco.toml`: each macro's
+/// condition parsed (an append after its base's text) and each append's base
+/// ([`crate::sysdig_falco::falco_entry_diagnostics`]), placed at the entry's
+/// body or name. A finding the file's own reader reports (shape, tenants,
+/// names, duplicates, cycles) is `validate`'s configuration check.
+fn falco_file_findings(
+    profiles: &Profiles,
+    fs: &dyn FileSystem,
+    root: &Path,
+    severity: Severity,
+    as_warnings: bool,
+    found: &mut QueryFindings,
+) {
+    use opentide_workspace::sysdig_falco::FILE;
+    let Some(workspace) = profiles.falco_definitions.as_deref() else {
+        return;
+    };
+    let Ok(bytes) = fs.read(&root.join(FILE)) else {
+        return;
+    };
+    let text = String::from_utf8_lossy(&bytes);
+    let engine_only = crate::sysdig_falco::file_diagnostics(
+        &text,
+        &workspace.tenants,
+        profiles.sysdig_tenants.as_deref(),
+    )
+    .into_iter()
+    // What the file's reader finds is `validate`'s configuration check.
+    .filter(|finding| {
+        !matches!(
+            finding.code.as_str(),
+            "sysdig_falco_config"
+                | "sysdig_falco_tenant"
+                | "sysdig_falco_duplicate"
+                | "falco_definition_name"
+                | "falco_append_condition"
+                | "falco_definition_cycle"
+        )
+    });
+    for finding in engine_only {
+        let (line, column) =
+            opentide_workspace::validate::line_and_column(&text, finding.span.start);
+        let (end_line, end_column) =
+            opentide_workspace::validate::line_and_column(&text, finding.span.end);
+        let level = if finding.severity == EngineSeverity::Error && !as_warnings {
+            severity
+        } else {
+            Severity::Warning
+        };
+        let mut diagnostic = Diagnostic::new(finding.code, level, finding.message)
+            .object("", "configuration")
+            .with("source", ENGINE_SOURCE);
+        diagnostic.file_path = Some(root.join(FILE));
+        diagnostic.path = Some(FILE.to_owned());
+        diagnostic.line = Some(line);
+        diagnostic.column = Some(column);
+        diagnostic.end_line = Some(end_line);
+        diagnostic.end_column = Some(end_column);
+        if level == Severity::Warning {
+            found.warnings.push(diagnostic);
+        } else {
+            found.errors.push(diagnostic);
+        }
     }
 }
 
@@ -1954,7 +2029,7 @@ mod tests {
         );
     }
 
-    /// #3493, falco-1.0 Resolution: the profiles read the workspace's
+    /// #3493, sysdig-1.1 1.13: the profiles read the workspace's
     /// `sysdig-falco.toml` entries, and a Sysdig rule's names resolve against
     /// them; one that does not deploy to the rule's tenant is an error.
     #[test]

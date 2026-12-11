@@ -186,13 +186,25 @@ impl Context {
             WorkspaceName::NotDeployed(_) => return false,
             WorkspaceName::Undefined => {}
         }
-        if self.snapshotted() {
+        if self.snapshotted() || self.workspace_reach() {
             return self.lacking_macro(name).is_empty();
         }
+        self.default_macro(name)
+    }
+
+    /// A bundled default macro of this source.
+    fn default_macro(&self, name: &str) -> bool {
         Catalog::cached()
             .macros
             .get(name)
             .is_some_and(|m| !self.known_source() || m.source == self.source())
+    }
+
+    /// The rule's tenants are those of a workspace with entries: a tenant
+    /// without a snapshot is one of them, and resolves against the defaults
+    /// (sysdig-1.1 1.13 step 4).
+    fn workspace_reach(&self) -> bool {
+        self.definitions.is_some() && self.reached().is_some()
     }
 
     fn is_list(&self, name: &str) -> bool {
@@ -204,7 +216,7 @@ impl Context {
             WorkspaceName::NotDeployed(_) => return false,
             WorkspaceName::Undefined => {}
         }
-        if self.snapshotted() {
+        if self.snapshotted() || self.workspace_reach() {
             return self.lacking_list(name).is_empty();
         }
         Catalog::cached().lists.contains_key(name)
@@ -218,6 +230,8 @@ impl Context {
     pub(crate) fn unknown_listed(&self, name: &str) -> bool {
         self.snapshotted()
             && !self.is_list(name)
+            // `sysdig_falco_not_deployed` says it, once.
+            && !matches!(self.workspace_list(name), WorkspaceName::NotDeployed(_))
             && (Catalog::cached().lists.contains_key(name)
                 || self
                     .tenants
@@ -231,22 +245,48 @@ impl Context {
         !self.tenants.is_empty()
     }
 
-    /// The snapshotted tenants whose snapshot defines no macro `name`.
+    /// The tenants the rule reaches that define no macro `name` outside the
+    /// block and the workspace: a snapshotted tenant whose snapshot lacks it,
+    /// and, where the workspace has entries, one without a snapshot whose
+    /// bundled defaults lack it.
     pub fn lacking_macro(&self, name: &str) -> Vec<&str> {
-        self.tenants
-            .iter()
-            .filter(|(_, names)| !names.macros.contains_key(name))
-            .map(|(tenant, _)| tenant.as_str())
-            .collect()
+        self.lacking(name, false)
     }
 
-    /// The snapshotted tenants whose snapshot defines no list `name`.
+    /// As [`Context::lacking_macro`], for the list `name`.
     pub fn lacking_list(&self, name: &str) -> Vec<&str> {
-        self.tenants
+        self.lacking(name, true)
+    }
+
+    fn lacking(&self, name: &str, list: bool) -> Vec<&str> {
+        let held = |names: &opentide_core::sysdig::TenantNames| {
+            if list {
+                names.lists.contains_key(name)
+            } else {
+                names.macros.contains_key(name)
+            }
+        };
+        let mut out: Vec<&str> = self
+            .tenants
             .iter()
-            .filter(|(_, names)| !names.lists.contains_key(name))
+            .filter(|(_, names)| !held(names))
             .map(|(tenant, _)| tenant.as_str())
-            .collect()
+            .collect();
+        if self.workspace_reach() {
+            let default_held = if list {
+                Catalog::cached().lists.contains_key(name)
+            } else {
+                self.default_macro(name)
+            };
+            if !default_held {
+                for tenant in self.reached().unwrap_or_default() {
+                    if !self.tenants.iter().any(|(t, _)| t == tenant) && !out.contains(&tenant) {
+                        out.push(tenant);
+                    }
+                }
+            }
+        }
+        out
     }
 
     /// What the snapshotted tenants define as the macro `name`: each
@@ -297,6 +337,123 @@ impl Context {
         self.definitions.as_deref().unwrap_or_default()
     }
 
+    /// The pieces of the text `name` has on `tenant` (`None`: every entry of
+    /// the file, with no snapshot), as Sysdig joins them (sysdig-falco 1.0,
+    /// Resolution): a macro's conditions or a list's items, in this order:
+    ///
+    /// 1. the base: the file's enabled base for the tenant, else the
+    ///    snapshot's own text (its base entry, or its joined text when the
+    ///    snapshot has no entries), else, for a tenant without a snapshot, the
+    ///    bundled default's;
+    /// 2. the snapshot's appends the tenant's state file does not record (it
+    ///    holds the ones deploy wrote, which the file's entries stand for);
+    /// 3. the file's appends for the tenant, in file order (the files' own
+    ///    order, which deploy follows).
+    ///
+    /// `None` when no base defines the name for the tenant: an append alone
+    /// defines nothing.
+    pub fn workspace_pieces(
+        &self,
+        kind: opentide_core::sysdig::DefinitionKind,
+        name: &str,
+        tenant: Option<&str>,
+    ) -> Option<Vec<String>> {
+        use opentide_core::sysdig::DefinitionKind;
+        let pieces = |condition: &str, items: &[String]| -> Vec<String> {
+            match kind {
+                DefinitionKind::Macro => vec![condition.to_owned()],
+                DefinitionKind::List => items.to_vec(),
+            }
+        };
+        let entries: Vec<&opentide_core::sysdig::Definition> = self
+            .workspace_definitions(kind, name)
+            .filter(|d| tenant.is_none_or(|t| d.deploys_to(t)))
+            .collect();
+        let snapshot = tenant.and_then(|t| self.tenants.iter().find(|(s, _)| s == t));
+        let held = snapshot.and_then(|(_, names)| match kind {
+            DefinitionKind::Macro => names.macros.contains_key(name).then_some(names),
+            DefinitionKind::List => names.lists.contains_key(name).then_some(names),
+        });
+        let recorded = |names: &opentide_core::sysdig::TenantNames, id: Option<i64>| {
+            names
+                .recorded
+                .iter()
+                .any(|r| r.kind == kind && r.name == name && id.map_or(r.append, |id| r.id == id))
+        };
+        // The snapshot's entries of the name, by id; its joined text when it
+        // has none.
+        let snapshot_entries = held.and_then(|names| match kind {
+            DefinitionKind::Macro => names.macro_entries.get(name),
+            DefinitionKind::List => names.list_entries.get(name),
+        });
+        let mut parts: Vec<String> = Vec::new();
+        let mut file_appends = true;
+        let file_base: Vec<String> = entries
+            .iter()
+            .filter(|d| !d.append)
+            .flat_map(|d| pieces(&d.condition, &d.items))
+            .collect();
+        if !file_base.is_empty() || entries.iter().any(|d| !d.append) {
+            parts = file_base;
+            if let (Some(names), Some(snapshot_entries)) = (held, snapshot_entries) {
+                parts.extend(
+                    snapshot_entries
+                        .iter()
+                        .filter(|e| e.append && !recorded(names, Some(e.id)))
+                        .flat_map(|e| pieces(&e.condition, &e.items)),
+                );
+            }
+        } else if let Some(names) = held {
+            if let Some(snapshot_entries) = snapshot_entries {
+                // The base's own text, then the appends not recorded.
+                parts.extend(
+                    snapshot_entries
+                        .iter()
+                        .filter(|e| !e.append)
+                        .flat_map(|e| pieces(&e.condition, &e.items)),
+                );
+                parts.extend(
+                    snapshot_entries
+                        .iter()
+                        .filter(|e| e.append && !recorded(names, Some(e.id)))
+                        .flat_map(|e| pieces(&e.condition, &e.items)),
+                );
+            } else {
+                parts = match kind {
+                    DefinitionKind::Macro => names
+                        .macros
+                        .get(name)
+                        .map(|c| pieces(c, &[]))
+                        .unwrap_or_default(),
+                    DefinitionKind::List => names.lists.get(name).cloned().unwrap_or_default(),
+                };
+                // The joined text holds the appends deploy wrote.
+                file_appends = !recorded(names, None);
+            }
+        } else if snapshot.is_none() {
+            // A tenant without a snapshot: the bundled default is the base.
+            let catalog = Catalog::cached();
+            match kind {
+                DefinitionKind::Macro => {
+                    let default = catalog.macros.get(name)?;
+                    parts = vec![default.condition.clone()];
+                }
+                DefinitionKind::List => parts.clone_from(&catalog.lists.get(name)?.items),
+            }
+        } else {
+            return None;
+        }
+        if file_appends {
+            parts.extend(
+                entries
+                    .iter()
+                    .filter(|d| d.append)
+                    .flat_map(|d| pieces(&d.condition, &d.items)),
+            );
+        }
+        Some(parts)
+    }
+
     /// The definition `d` deploys to some tenant the rule reaches.
     pub fn workspace_reaches(&self, d: &opentide_core::sysdig::Definition) -> bool {
         self.reached()
@@ -316,20 +473,21 @@ impl Context {
     }
 
     /// The tenants the rule reaches: those its block's `tenants` names, else
-    /// every tenant the workspace configures for Sysdig together with the
-    /// snapshotted ones (a rule that names none deploys to all of them, and
-    /// a tenant without a snapshot is still one). `None` only when no tenant
-    /// is known anywhere: every tenant.
+    /// every tenant the workspace configures for Sysdig (a rule that names
+    /// none deploys to all of them, a tenant without a snapshot included; a
+    /// snapshot of a tenant that is not configured is no tenant of the rule).
+    /// Without a configuration, the snapshotted tenants; `None` when no
+    /// tenant is known anywhere: every tenant.
     pub(crate) fn reached(&self) -> Option<Vec<&str>> {
         if let Some(named) = &self.block_tenants {
             return Some(named.iter().map(String::as_str).collect());
         }
         let mut out: Vec<&str> = Vec::new();
-        let known = self
-            .configured_tenants
-            .iter()
-            .map(String::as_str)
-            .chain(self.tenants.iter().map(|(t, _)| t.as_str()));
+        let known: Box<dyn Iterator<Item = &str>> = if self.configured_tenants.is_empty() {
+            Box::new(self.tenants.iter().map(|(t, _)| t.as_str()))
+        } else {
+            Box::new(self.configured_tenants.iter().map(String::as_str))
+        };
         for tenant in known {
             if !out.contains(&tenant) {
                 out.push(tenant);

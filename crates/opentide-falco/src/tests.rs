@@ -3502,7 +3502,7 @@ fn an_append_on_a_snapshot_base_does_not_count_its_own_text_twice() {
     // A list through its entries, the same.
     let mut n = TenantNames::default();
     n.lists
-        .insert("l".to_owned(), vec!["x".to_owned(), "y".to_owned()]);
+        .insert("ws_list".to_owned(), vec!["x".to_owned(), "y".to_owned()]);
     n.list_entries.insert(
         "ws_list".to_owned(),
         vec![
@@ -3532,4 +3532,167 @@ fn an_append_on_a_snapshot_base_does_not_count_its_own_text_twice() {
         None,
     );
     assert!(hover("ws_list", 1, &ctx).unwrap().contains("`x, z`"));
+}
+
+/// A name in a value list that the file defines for some tenants gets one
+/// error: `sysdig_falco_not_deployed` for the tenants without it, and no
+/// `falco_unknown_list` that contradicts it for those that have it.
+#[test]
+fn a_value_list_name_gets_one_error_per_tenant_problem() {
+    use opentide_core::sysdig::DefinitionKind::List;
+    let empty = tenant(&[], &[], &[]);
+    let ctx = workspace_ctx(
+        vec![entry(List, "ws_ips", &["eu3"])],
+        &["eu3", "us2", "ap1"],
+        vec![
+            ("eu3", std::sync::Arc::clone(&empty)),
+            ("us2", defining(&[], &[("ws_ips", &["9.9.9.9"])])),
+            ("ap1", std::sync::Arc::clone(&empty)),
+        ],
+        None,
+    );
+    let d = analyze_with("fd.sip in (ws_ips)", &ctx).diagnostics;
+    assert_eq!(
+        d.iter().map(|d| d.code.as_str()).collect::<Vec<_>>(),
+        [codes::SYSDIG_FALCO_NOT_DEPLOYED],
+        "{d:?}"
+    );
+    assert!(d[0].message.contains("tenant `ap1`"), "{}", d[0].message);
+}
+
+/// A name no step of the workspace defines is judged for each tenant the
+/// rule reaches, one without a snapshot included: it resolves against the
+/// bundled defaults there, and a tenant that lacks it is named.
+#[test]
+fn an_undefined_name_is_judged_for_tenants_without_a_snapshot_too() {
+    use opentide_core::sysdig::DefinitionKind::Macro;
+    // The file defines another name; `hookx` is in eu3's snapshot only.
+    let ctx = workspace_ctx(
+        vec![entry(Macro, "other", &["eu3", "us2"])],
+        &["eu3", "us2"],
+        vec![("eu3", defining(&[("hookx", "proc.name = a")], &[]))],
+        None,
+    );
+    let d = analyze_with("hookx and proc.name = bash", &ctx).diagnostics;
+    assert_eq!(d.len(), 1, "{d:?}");
+    assert_eq!(d[0].code, codes::FALCO_UNKNOWN_MACRO);
+    assert!(d[0].message.contains("tenant `us2`"), "{}", d[0].message);
+    // A default is there on the tenant without a snapshot, not in eu3's.
+    let ctx = workspace_ctx(
+        vec![entry(Macro, "other", &["eu3", "us2"])],
+        &["eu3", "us2"],
+        vec![(
+            "eu3",
+            defining(&[("spawned_process", "evt.type = execve")], &[]),
+        )],
+        None,
+    );
+    assert!(codes_of("spawned_process and proc.name = bash", &ctx).is_empty());
+    // Both lack it.
+    let ctx = workspace_ctx(
+        vec![entry(Macro, "other", &["eu3", "us2"])],
+        &["eu3", "us2"],
+        vec![("eu3", tenant(&[], &[], &[]))],
+        None,
+    );
+    let d = analyze_with("hookx and proc.name = bash", &ctx).diagnostics;
+    assert!(
+        d[0].message.contains("tenants `eu3`, `us2`"),
+        "{}",
+        d[0].message
+    );
+}
+
+/// The tenants a rule that names none reaches are the configured ones; a
+/// snapshot of another is none of them, and only without a configuration do
+/// the snapshotted tenants stand for it.
+#[test]
+fn a_rule_reaches_the_configured_tenants_not_stale_snapshots() {
+    let mut ctx = Context {
+        configured_tenants: vec!["eu3".to_owned()],
+        tenants: vec![
+            ("eu3".to_owned(), tenant(&[], &[], &[])),
+            ("old1".to_owned(), tenant(&[], &[], &[])),
+        ],
+        ..Context::default()
+    };
+    assert_eq!(ctx.reached(), Some(vec!["eu3"]));
+    ctx.configured_tenants.clear();
+    assert_eq!(ctx.reached(), Some(vec!["eu3", "old1"]));
+    ctx.block_tenants = Some(vec!["us2".to_owned()]);
+    assert_eq!(ctx.reached(), Some(vec!["us2"]));
+    assert_eq!(Context::default().reached(), None);
+}
+
+/// sysdig-falco 1.0, Resolution: with a base of its own, the file's text is
+/// followed by the snapshot's appends the state file does not record, then
+/// the file's appends; a name the file only appends to has the bundled
+/// default as its base on a tenant without a snapshot.
+#[test]
+fn the_file_base_keeps_the_snapshots_unrecorded_appends() {
+    use opentide_core::sysdig::DefinitionKind::List;
+    use opentide_core::sysdig::{RecordedEntry, SnapshotEntry, TenantNames};
+    let mut n = TenantNames::default();
+    n.lists
+        .insert("ws_list".to_owned(), vec!["old".to_owned(), "c".to_owned()]);
+    n.list_entries.insert(
+        "ws_list".to_owned(),
+        vec![
+            SnapshotEntry {
+                id: 1,
+                items: vec!["old".to_owned()],
+                ..Default::default()
+            },
+            SnapshotEntry {
+                id: 5,
+                append: true,
+                items: vec!["c".to_owned()],
+                ..Default::default()
+            },
+        ],
+    );
+    n.recorded = vec![RecordedEntry {
+        kind: List,
+        name: "ws_list".to_owned(),
+        append: false,
+        id: 1,
+    }];
+    let mut base = entry(List, "ws_list", &["eu3"]);
+    base.items = vec!["a".to_owned()];
+    let ctx = workspace_ctx(
+        vec![base, append(List, "ws_list", &["eu3"], "z")],
+        &["eu3"],
+        vec![("eu3", std::sync::Arc::new(n))],
+        None,
+    );
+    assert_eq!(
+        ctx.workspace_pieces(List, "ws_list", Some("eu3")),
+        Some(vec!["a".to_owned(), "c".to_owned(), "z".to_owned()])
+    );
+    // Without a snapshot, an append to a default list is on its items.
+    let default = Catalog::cached()
+        .lists
+        .iter()
+        .find(|(_, l)| l.items.len() > 1)
+        .map(|(name, _)| name.clone())
+        .unwrap();
+    let ctx = workspace_ctx(
+        vec![append(List, &default, &["us2"], "zz")],
+        &["us2"],
+        Vec::new(),
+        None,
+    );
+    let pieces = ctx.workspace_pieces(List, &default, Some("us2")).unwrap();
+    assert_eq!(pieces.last().map(String::as_str), Some("zz"));
+    assert!(pieces.len() > 1);
+    // With a snapshot that lacks the name, an append alone defines nothing.
+    let ctx = workspace_ctx(
+        vec![append(List, "nope", &["eu3"], "zz")],
+        &["eu3"],
+        vec![("eu3", tenant(&[], &[], &[]))],
+        None,
+    );
+    assert_eq!(ctx.workspace_pieces(List, "nope", Some("eu3")), None);
+    // Hover shows no definition for such a name.
+    assert_eq!(hover("nope", 1, &ctx), None);
 }

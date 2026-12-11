@@ -167,6 +167,13 @@ impl Check {
                 "modifier_invalid",
                 "config_parse",
                 "retired_configuration_file",
+                // `platforms/sysdig-falco.toml`, read by `sysdig_falco::read`.
+                "sysdig_falco_config",
+                "sysdig_falco_tenant",
+                "sysdig_falco_duplicate",
+                "falco_definition_name",
+                "falco_append_condition",
+                "falco_definition_cycle",
             ],
         }
     }
@@ -198,6 +205,9 @@ pub const VALIDATION_CODES: &[&str] = &[
     "exabeam_name_duplicate",
     "external_id_in_rule",
     "external_id_shape",
+    "falco_append_condition",
+    "falco_definition_cycle",
+    "falco_definition_name",
     "file_not_found",
     "google_secops_name_duplicate",
     "invalid_cve",
@@ -224,6 +234,9 @@ pub const VALIDATION_CODES: &[&str] = &[
     "schema_validation",
     "scope_no_match",
     "sharing_directory",
+    "sysdig_falco_config",
+    "sysdig_falco_duplicate",
+    "sysdig_falco_tenant",
     "unknown_connector",
     "unknown_key",
     "url_invalid",
@@ -1114,7 +1127,7 @@ fn configuration_diagnostic(finding: Finding) -> Diagnostic {
 
 /// The 1-based line and column (in code points) of byte `offset` in `text`;
 /// an offset past the end, or inside a character, is the nearest before it.
-fn line_and_column(text: &str, offset: usize) -> (usize, usize) {
+pub fn line_and_column(text: &str, offset: usize) -> (usize, usize) {
     let mut line = 1;
     let mut column = 1;
     for (at, ch) in text.char_indices() {
