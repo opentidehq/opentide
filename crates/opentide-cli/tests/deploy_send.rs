@@ -2060,7 +2060,7 @@ fn sysdig_a_stale_tenant_policy_label_is_a_warning_and_the_rule_joins_by_id() {
     );
     rt.block_on(server.verify());
     assert_eq!(code, 0, "{err}");
-    assert!(shard_of(ws.path(), uuid).contains("\"lab\": \"51\""));
+    assert!(shard_of(ws.path(), uuid).contains("\"lab\": {\n        \"id\": \"51\","));
     assert!(err.contains("warning: Sysdig policy renamed"), "{err}");
     assert!(
         err.contains("policy 7 is named 'Blöck 😀' on tenant lab, not 'stale label'"),
