@@ -1912,3 +1912,16 @@ fn a_calculated_field_finding_tells_a_malformed_name_from_a_repeat() {
         );
     }
 }
+
+#[test]
+fn window_message_lists_every_window_choice() {
+    let findings =
+        block_findings(json_node(&block(&json!({"detection": {"window": "7m"}}))).node());
+    let message = &findings[0].message;
+    let every: Vec<&str> = WINDOWS.iter().map(|(text, _)| *text).collect();
+    assert_eq!(
+        *message,
+        format!("window is {}, not \"7m\"", every.join(", ")),
+        "{message}"
+    );
+}

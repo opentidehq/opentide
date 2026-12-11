@@ -1346,6 +1346,13 @@ impl Doctor<'_> {
         }
         let environment = opentide_connectors::Environment::from_pairs(self.cx.env.iter());
         let registry = opentide_connectors::builtin_with(&environment);
+        // The event sources the workspace's Sysdig rules join the tenants'
+        // listed policies by: each tenant needs a policy of their types.
+        let sources = if platforms.iter().any(|row| row.platform == "sysdig") {
+            self.sysdig_sources()
+        } else {
+            Vec::new()
+        };
         let mut checks = Vec::new();
         for PlatformTenants { platform, tenants } in platforms {
             if tenants.is_empty() {
@@ -1368,7 +1375,8 @@ impl Doctor<'_> {
                         format!("{}: not reached, interrupted", tenant.subject),
                     )
                 } else {
-                    let (reached, setup) = self.reach(platform, tenant, &registry, &environment);
+                    let (reached, setup) =
+                        self.reach(platform, tenant, &registry, &environment, &sources);
                     if let Some(setup) = setup {
                         checks.push(reached.subject(tenant.subject.clone()));
                         checks.push(setup.subject(tenant.subject.clone()));
@@ -1395,6 +1403,7 @@ impl Doctor<'_> {
         tenant: &TenantEnv,
         prober: &dyn opentide_connectors::connector::Prober,
         environment: &opentide_connectors::Environment,
+        sources: &[String],
     ) -> Result<Option<Audited>, DeployError> {
         opentide_connectors::deploy_connection(
             platform,
@@ -1418,7 +1427,7 @@ impl Doctor<'_> {
                         Ok(match prober.probe(context).await {
                             // The tenant was reached: a failed audit is the
                             // setup check's, not connectivity's.
-                            Ok(()) => Ok(prober.audit(context).await.transpose()),
+                            Ok(()) => Ok(prober.audit(context, sources).await.transpose()),
                             Err(failed) => Err(failed),
                         })
                     },
@@ -1439,6 +1448,39 @@ impl Doctor<'_> {
         })
     }
 
+    /// The event sources of the workspace's Sysdig rules that join the
+    /// tenant's listed policies by type ([`opentide_compile::sysdig::policy_sources`]);
+    /// none when the workspace does not open: `validate` says why.
+    fn sysdig_sources(&self) -> Vec<String> {
+        let options = RootOptions {
+            repo: Some(self.workspace.clone()),
+            cwd: self.cwd.clone(),
+            ..RootOptions::default()
+        };
+        let Ok(workspace) = super::open_for("doctor", options) else {
+            return Vec::new();
+        };
+        let Ok(owned) = opentide_compile::Owned::new(
+            &opentide_schema::vocab::Vocabularies::bundled(),
+            &workspace.configuration().resolved,
+        ) else {
+            return Vec::new();
+        };
+        let cx = owned.context(workspace.index());
+        let rules: Vec<opentide_compile::Rule> = workspace
+            .index()
+            .rules()
+            .filter_map(|object| {
+                let root = object.root()?;
+                Some(opentide_compile::Rule::new(
+                    root,
+                    Some(object.path.to_string_lossy().into_owned()),
+                ))
+            })
+            .collect();
+        opentide_compile::sysdig::policy_sources(&cx, &rules)
+    }
+
     /// One tenant's `connectivity` check, and its `tenant_setup` check when
     /// the tenant was reached and its platform checks a tenant setup.
     fn reach(
@@ -1447,8 +1489,10 @@ impl Doctor<'_> {
         tenant: &TenantEnv,
         registry: &opentide_connectors::Registry,
         environment: &opentide_connectors::Environment,
+        sources: &[String],
     ) -> (Check, Option<Check>) {
-        let (reached, findings) = self.reach_tenant(platform, tenant, registry, environment);
+        let (reached, findings) =
+            self.reach_tenant(platform, tenant, registry, environment, sources);
         let setup = findings.map(|audited| match audited {
             Ok(findings) => tenant_setup(&tenant.subject, &findings),
             Err(failed) => Check::new(
@@ -1471,6 +1515,7 @@ impl Doctor<'_> {
         tenant: &TenantEnv,
         registry: &opentide_connectors::Registry,
         environment: &opentide_connectors::Environment,
+        sources: &[String],
     ) -> (Check, Option<Audited>) {
         let subject = &tenant.subject;
         // What the platform can check comes first: a tenant of a platform
@@ -1509,7 +1554,7 @@ impl Doctor<'_> {
                 None,
             );
         }
-        let outcome = self.probe(platform, tenant, prober, environment);
+        let outcome = self.probe(platform, tenant, prober, environment, sources);
         let check = match outcome {
             Ok(findings) => {
                 return (

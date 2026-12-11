@@ -1,5 +1,5 @@
-- **The editor checks, shows and completes a Sysdig tenant's `[tenants.setup.policies]` against its snapshot** ([#3453](https://github.com/opentidehq/opentide/issues/3453)). In `.opentide/configurations/platforms/sysdig.toml`, each tenant's policies are read by id against what `opentide sync sysdig` wrote for that tenant:
-  - a policy of another type than its key (`sysdig_policy_type_mismatch`) and a Sysdig-managed policy are errors;
+- **The editor checks, shows and completes a Sysdig tenant's `[[tenants.setup.policies]]` against its snapshot** ([#3453](https://github.com/opentidehq/opentide/issues/3453)). In `.opentide/configurations/platforms/sysdig.toml`, each tenant's policies are read by id against what `opentide sync sysdig` wrote for that tenant:
+  - a Sysdig-managed policy is an error;
   - an id the snapshot does not have (`sysdig_policy_missing`), a disabled policy and a stale `name` label (`sysdig_policy_renamed`) are warnings;
   - hover shows a policy's name, type and state;
-  - completion lists the tenant's custom policies of the key's type by name, and inserts `{ id = N, name = "…" }`.
+  - completion lists the tenant's custom policies by name or id, and inserts `{ id = N, name = "…" }`, or the id (and a `name` line) in a `[[tenants.setup.policies]]` table.

@@ -1213,6 +1213,48 @@ impl<'c> Sender<'_, 'c> {
         Ok(Some(connection))
     }
 
+    /// [`open_or_fail`](Self::open_or_fail) through [`Deployer::begin`]: the
+    /// tenant is opened and its run state made (Sysdig's one policy listing,
+    /// whose tenant policy checks fail the tenant before any write). `None`
+    /// when either fails: each rule of the tenant is `not attempted`.
+    fn begin_or_fail(
+        &mut self,
+        platform: &str,
+        batch: &Batch,
+        log: &mut DeployLog<'_>,
+        deployer: &dyn Deployer,
+    ) -> Result<Option<(Connection, opentide_connectors::connector::TenantState)>, Raised> {
+        let Some(connection) = self.connect_or_fail(platform, batch, log)? else {
+            return Ok(None);
+        };
+        let begun = self
+            .block(async { Ok(deployer.begin(self.context(&connection)).await) })
+            .map_err(DeployError::from)
+            .and_then(|begun| begun);
+        match begun {
+            Ok(state) => {
+                connection.mark_opened();
+                Ok(Some((connection, state)))
+            }
+            Err(failed) => {
+                let raised = scoped(failed, |error| raised(&error));
+                let stops = if raised.stops == Stops::Run {
+                    Stops::Run
+                } else {
+                    Stops::Tenant
+                };
+                self.tenant_failed(
+                    platform,
+                    &batch.tenant.name,
+                    log,
+                    raised.stopping(stops),
+                    false,
+                )?;
+                Ok(None)
+            }
+        }
+    }
+
     /// The run fails, and the rule says why.
     fn rule_error(&mut self, result: &mut RuleResult, message: &str) {
         self.failed = true;

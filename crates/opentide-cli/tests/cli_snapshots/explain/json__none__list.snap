@@ -2114,7 +2114,7 @@ exit: 0
     },
     {
       "code": "sysdig_tenant_policies",
-      "meaning": "A Sysdig tenant's `policies` is not a table of policy types, each an array of `{ id, name }`."
+      "meaning": "A Sysdig tenant's `policies` is not a flat list of `{ id, name, description }` tables."
     },
     {
       "code": "sysdig_tenant_unauthorized",

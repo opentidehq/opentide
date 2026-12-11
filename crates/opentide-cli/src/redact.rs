@@ -512,7 +512,7 @@ fn walk(node: &toml::Value, env: &Env, found: &mut Found, tenant: bool) {
     }
 }
 
-/// `platforms/sysdig.toml` without each tenant's `[tenants.setup.policies]`:
+/// `platforms/sysdig.toml` without each tenant's `[[tenants.setup.policies]]`:
 /// policy ids and labels, which rule blocks commit and deploy prints, not
 /// the tenant's identity (#3447). Another platform's `policies` is walked.
 fn without_sysdig_policies(document: &mut toml::Value) {
@@ -524,7 +524,9 @@ fn without_sysdig_policies(document: &mut toml::Value) {
     };
     for tenant in tenants {
         if let Some(setup) = tenant.get_mut("setup").and_then(toml::Value::as_table_mut)
-            && setup.get("policies").is_some_and(toml::Value::is_table)
+            && setup
+                .get("policies")
+                .is_some_and(|policies| policies.is_array() || policies.is_table())
         {
             setup.remove("policies");
         }
@@ -904,7 +906,7 @@ mod tests {
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
-    /// A Sysdig tenant's `[tenants.setup.policies]` holds policy ids and
+    /// A Sysdig tenant's `[[tenants.setup.policies]]` holds policy ids and
     /// labels, which deploy prints in its warnings: none is hidden, while the
     /// tenant's own name, host and identifying keys still are (#3447).
     #[test]
@@ -918,8 +920,8 @@ mod tests {
         std::fs::write(
             platforms.join("sysdig.toml"),
             "[[tenants]]\nname = \"eu3-lab\"\n[tenants.setup]\nurl = \"https://eu3.sysdig.example\"\n\
-             account_id = 1234567890\n[tenants.setup.policies]\nfalco = [{ id = 10150401, name = \
-             \"runtime detections\" }]\n",
+             account_id = 1234567890\n[[tenants.setup.policies]]\nid = 10150401\nname = \
+             \"runtime detections\"\ndescription = \"Custom syscall detections\"\n",
         )
         .unwrap();
         let redactor = workspace_redactor(std::slice::from_ref(&dir), &Env::default());

@@ -1273,8 +1273,16 @@ pub(crate) const VIRTUAL_ROOT: &str = "C:\\opentide-virtual";
 pub(crate) const VIRTUAL_ROOT: &str = "/opentide-virtual";
 
 /// A root's Sysdig tenants' policies and the [`Session::env_epoch`] they
-/// were read in.
-type SysdigCached = (u64, Arc<[SysdigTenantPolicies]>);
+/// were read in, and what the tenants' `sysdig.toml` listed then
+/// ([`Session::sysdig_policies`]), which a changed list renews alone.
+struct SysdigCached {
+    epoch: u64,
+    /// The snapshots, without the tenants' listings.
+    snapshots: Arc<[SysdigTenantPolicies]>,
+    /// The listings read, by tenant, and the snapshots with them.
+    listed: Option<Vec<(String, Vec<i64>)>>,
+    merged: Arc<[SysdigTenantPolicies]>,
+}
 
 /// What a request sees of the workspace: the open documents, the object
 /// files of one root on disk, and their index.
@@ -2997,12 +3005,60 @@ impl Session {
     /// snapshot that cannot be read is left out, and logged once per epoch.
     pub(crate) fn sysdig_policies(&self, root: Option<usize>) -> Arc<[SysdigTenantPolicies]> {
         let epoch = self.env_epoch.get();
-        if let Some((at, kept)) = self.sysdig_cache.borrow().get(&root)
-            && *at == epoch
-        {
-            return Arc::clone(kept);
+        let held = {
+            let cache = self.sysdig_cache.borrow();
+            cache
+                .get(&root)
+                .filter(|cached| cached.epoch == epoch)
+                .map(|cached| Arc::clone(&cached.snapshots))
+        };
+        let snapshots = held.unwrap_or_else(|| self.read_sysdig_snapshots(root));
+        if snapshots.is_empty() {
+            return snapshots;
         }
-        let read: Arc<[SysdigTenantPolicies]> = match root.and_then(|root| self.roots.get(root)) {
+        // The tenants' own lists (`[[tenants.setup.policies]]` of
+        // `sysdig.toml`, as the editor has it), which a rule that names no
+        // policies joins by type: read each call, renewed on a change only.
+        let listed = self
+            .sysdig_configuration(root)
+            .map(|text| opentide_analysis::sysdig_setup::listed_policy_ids(&text));
+        let mut cache = self.sysdig_cache.borrow_mut();
+        if let Some(cached) = cache.get(&root)
+            && cached.epoch == epoch
+            && cached.listed == listed
+        {
+            return Arc::clone(&cached.merged);
+        }
+        let merged: Arc<[SysdigTenantPolicies]> = snapshots
+            .iter()
+            .map(|tenant| SysdigTenantPolicies {
+                listed: listed.as_ref().map(|read| {
+                    read.iter()
+                        .find(|(name, _)| *name == tenant.tenant)
+                        .map(|(_, ids)| ids.clone())
+                        .unwrap_or_default()
+                }),
+                ..tenant.clone()
+            })
+            .collect();
+        cache.insert(
+            root,
+            SysdigCached {
+                epoch,
+                snapshots,
+                listed,
+                merged: Arc::clone(&merged),
+            },
+        );
+        merged
+    }
+
+    /// The policies of each Sysdig tenant that has a snapshot under `root`
+    /// (`opentide sync sysdig`), sorted by tenant, read from disk; none
+    /// without a root. A snapshot that cannot be read is left out, and
+    /// logged once per epoch.
+    fn read_sysdig_snapshots(&self, root: Option<usize>) -> Arc<[SysdigTenantPolicies]> {
+        match root.and_then(|root| self.roots.get(root)) {
             None => Arc::from([]),
             Some(r) => {
                 use opentide_workspace::catalogs::sysdig;
@@ -3022,6 +3078,7 @@ impl Session {
                                     managed: policy.managed,
                                 })
                                 .collect(),
+                            listed: None,
                         }),
                         Ok(None) => None,
                         Err(error) => {
@@ -3033,11 +3090,23 @@ impl Session {
                     })
                     .collect()
             }
-        };
-        self.sysdig_cache
-            .borrow_mut()
-            .insert(root, (epoch, Arc::clone(&read)));
-        read
+        }
+    }
+
+    /// `.opentide/configurations/platforms/sysdig.toml` of a root, from the
+    /// editor when it is open, else from disk.
+    fn sysdig_configuration(&self, root: Option<usize>) -> Option<String> {
+        let r = self.roots.get(root?)?;
+        let path = r
+            .path
+            .join(".opentide/configurations")
+            .join(opentide_analysis::sysdig_setup::SYSDIG_CONFIGURATION)
+            .display()
+            .to_string();
+        if let Some(doc) = self.open_at(&path_key(&path)) {
+            return Some(doc.text.clone());
+        }
+        read_text(&path).ok()
     }
 
     /// `.opentide/configurations/platforms/elastic.toml` of a root, from the

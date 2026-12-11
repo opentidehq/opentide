@@ -1936,6 +1936,56 @@ mod tests {
         comp.findings.iter().map(|f| f.code).collect()
     }
 
+    /// #3493 (c): with a snapshot, a tenant list's name in a Sysdig value
+    /// position is an error naming the tenants that lack it, and only when
+    /// it is written in a list `(...)`: a bare name after a list operator
+    /// (`pmatch`) is no list of values, so the loader's check holds it, and
+    /// a list every tenant defines is no finding.
+    #[test]
+    fn a_snapshot_reports_a_missing_tenant_list_only_in_a_value_list() {
+        let names = |lists: &[&str]| {
+            std::sync::Arc::new(opentide_core::sysdig::TenantNames {
+                lists: lists
+                    .iter()
+                    .map(|n| ((*n).to_owned(), vec!["10.0.0.1".to_owned()]))
+                    .collect(),
+                ..opentide_core::sysdig::TenantNames::default()
+            })
+        };
+        let found = |text: &str, tenants: &[(&str, &[&str])]| {
+            let mut comp = Compiler::new(Catalog::cached(), "syscall");
+            comp.sysdig = true;
+            comp.tenants = tenants
+                .iter()
+                .map(|(t, lists)| ((*t).to_owned(), names(lists)))
+                .collect();
+            comp.condition(&parse(text).unwrap());
+            comp.findings
+                .iter()
+                .map(|f| (f.code, f.level, f.message.clone()))
+                .collect::<Vec<_>>()
+        };
+        let tenants: &[(&str, &[&str])] = &[("eu3", &["c2_servers"]), ("us2", &[])];
+        // In a list, a name one tenant lacks is an error naming that tenant.
+        let in_list = found("fd.sip in (c2_servers)", tenants);
+        assert_eq!(in_list.len(), 1, "{in_list:?}");
+        assert_eq!(in_list[0].0, codes::FALCO_UNKNOWN_LIST);
+        assert_eq!(in_list[0].1, Level::Error);
+        assert!(in_list[0].2.contains("us2"), "{}", in_list[0].2);
+        assert!(!in_list[0].2.contains("eu3"), "{}", in_list[0].2);
+        // Bare after a list operator: no finding from the compiler.
+        let bare = found("fd.sip pmatch c2_servers", tenants);
+        assert!(
+            bare.iter().all(|f| f.0 != codes::FALCO_UNKNOWN_LIST),
+            "a bare name is the loader's: {bare:?}"
+        );
+        // A list every tenant defines is known.
+        assert_eq!(
+            found("fd.sip in (c2_servers)", &[("eu3", &["c2_servers"])]),
+            []
+        );
+    }
+
     #[test]
     fn fields_resolve_with_their_arguments() {
         let c = Catalog::cached();

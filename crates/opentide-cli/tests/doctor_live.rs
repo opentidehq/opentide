@@ -711,8 +711,7 @@ fn bitdefender_is_not_supported_whatever_its_variables_are() {
     }
 }
 
-/// A Sysdig tenant whose setup names three policies, by name as a setup
-/// still lists them until they are keyed by type (stand-in variable name).
+/// A Sysdig tenant whose setup lists three policies (stand-in variable name).
 const SYSDIG: &str = r#"
 [platform]
 enabled = true
@@ -725,7 +724,7 @@ strategies = ["PREVIEW"]
 ssl = true
 url = "https://sysdig.stand-in.invalid"
 api_token = "$STAND_IN_SYSDIG_TOKEN"
-policies = { falco = [{ id = 101, name = "opentide runtime" }, { id = 102, name = "Gone" }, { id = 103, name = "Sysdig Runtime Threat Detection" }] }
+policies = [{ id = 101, name = "opentide runtime" }, { id = 102, name = "Gone" }, { id = 103, name = "Sysdig Runtime Threat Detection" }]
 "#;
 
 /// The stand-in tenant's policies: 101 a custom `falco` policy, 103 one
@@ -786,6 +785,8 @@ fn a_sysdig_tenant_setup_is_checked_against_its_policies() {
         "sysdig/eu3: what the tenant setup names is on the tenant"
     );
 
+    // A listed policy of any type passes: a rule joins it only when its
+    // source has that type (a `malware` policy is joined by no rule).
     let (_scratch, ws) = workspace();
     platform(
         &ws,
@@ -796,12 +797,25 @@ fn a_sysdig_tenant_setup_is_checked_against_its_policies() {
         ),
     );
     let ran = doctor(&ws, &["--live"], &token, Some(&wire));
+    assert_eq!(ran.status("tenant_setup", "sysdig/eu3"), "pass");
+
+    // The workspace's Sysdig rules decide which types the tenant needs: a
+    // syscall rule whose block names no policies needs a `falco` one.
+    std::fs::create_dir_all(ws.join("objects/rules")).unwrap();
+    std::fs::write(
+        ws.join("objects/rules/syscall.yaml"),
+        "name: Shell\nmetadata:\n  uuid: 00000000-0000-4000-8099-0000000000d1\n  schema: rule::1.0\n  \
+         version: 1\n  created: 2026-01-01\n  modified: 2026-01-02\n  tlp: clear\ndescription: d\n\
+         response:\n  alert_severity: High\nconfigurations:\n  sysdig:\n    schema: \
+         platform::sysdig::1.1\n    status: STAGING\n    condition: spawned_process and container\n",
+    )
+    .unwrap();
+    let ran = doctor(&ws, &["--live"], &token, Some(&wire));
     assert_eq!(ran.status("tenant_setup", "sysdig/eu3"), "fail");
-    assert!(
-        ran.message("tenant_setup", "sysdig/eu3")
-            .starts_with("sysdig/eu3: sysdig_policy_type_mismatch: policy 104 ('Malware')"),
-        "{}",
-        ran.document
+    assert_eq!(
+        ran.message("tenant_setup", "sysdig/eu3"),
+        "sysdig/eu3: sysdig_policy_required: a rule of source 'syscall' joins no policy: the \
+         tenant setup lists no policy of type 'falco' that the tenant has"
     );
 }
 
