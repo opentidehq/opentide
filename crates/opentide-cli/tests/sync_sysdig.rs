@@ -586,7 +586,9 @@ fn a_tenant_name_that_leaves_the_folder_is_refused_and_writes_nothing() {
 }
 
 /// What a write that did not finish left beside the snapshot (its staged
-/// or old folder) is cleared by the next one, and is never a tenant.
+/// or old folder) is cleared by the next one, and is never a tenant. Only
+/// those go: another tenant whose name looks like one, and a file that is
+/// not one, stay.
 #[test]
 fn a_sync_clears_what_an_unfinished_one_left() {
     let rt = tokio::runtime::Runtime::new().unwrap();
@@ -598,13 +600,18 @@ fn a_sync_clears_what_an_unfinished_one_left() {
         std::fs::create_dir_all(base.join(left)).unwrap();
         std::fs::write(base.join(left).join("meta.json"), "{}").unwrap();
     }
+    std::fs::create_dir_all(base.join("lab.old-1")).unwrap();
+    std::fs::write(base.join("lab.old-1").join("meta.json"), "{}").unwrap();
+    std::fs::write(base.join(".eu3.notes"), "mine").unwrap();
     assert_eq!(cli(ws.path(), &["sync", "sysdig"]).0, 0);
     let mut names: Vec<String> = std::fs::read_dir(&base)
         .unwrap()
         .map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned())
         .collect();
     names.sort();
-    assert_eq!(names, ["eu3"]);
+    assert_eq!(names, [".eu3.notes", "eu3", "lab.old-1"]);
+    std::fs::remove_dir_all(base.join("lab.old-1")).unwrap();
+    std::fs::remove_file(base.join(".eu3.notes")).unwrap();
     // A second sync that changes a file leaves nothing beside it either.
     rt.block_on(tenant(&server, false));
     assert_eq!(cli(ws.path(), &["sync", "sysdig"]).0, 0);
