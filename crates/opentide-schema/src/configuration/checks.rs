@@ -113,6 +113,9 @@ pub fn file_key(path: &str) -> Option<String> {
     }
     if count >= 2 && parts[count - 2] == "platforms" {
         let identifier = name.strip_suffix(".toml").unwrap_or(name);
+        if identifier == super::falco::STEM {
+            return Some(super::falco::FILE_KEY.to_owned());
+        }
         if PLATFORMS.contains(&identifier) {
             return Some(format!("platforms/{identifier}.toml"));
         }
@@ -318,6 +321,15 @@ fn merged_findings(
             ..issue
         });
     }
+    if key == super::falco::FILE_KEY {
+        // The tenants are the workspace's, not this file's: the workspace's
+        // findings ([`workspace_issues`]) check them.
+        let read = super::falco::read(merged, None, path);
+        issues.extend(read.findings.into_iter().map(|issue| Finding {
+            file_path: Some(path.to_owned()),
+            ..issue
+        }));
+    }
     if platform_file {
         let statuses = layers
             .status_names
@@ -394,6 +406,8 @@ fn validate(key: &str, merged: Node<'_>) -> Vec<Finding> {
         "platforms/harfanglab.toml" => (convert::<HarfangLabConfiguration>(merged).0, None),
         "platforms/elastic.toml" => (convert::<ElasticConfiguration>(merged).0, None),
         "platforms/sysdig.toml" => (convert::<SysdigConfiguration>(merged).0, None),
+        // Read as a whole with the workspace's tenants ([`super::falco::read`]).
+        "platforms/sysdig-falco.toml" => (Vec::new(), None),
         "platforms/bitdefender.toml" => (convert::<BitdefenderConfiguration>(merged).0, None),
         "platforms/exabeam.toml" => (convert::<ExabeamConfiguration>(merged).0, None),
         "platforms/google_secops.toml" => (convert::<GoogleSecopsConfiguration>(merged).0, None),
@@ -702,6 +716,21 @@ pub fn workspace_issues(resolved: Node<'_>) -> Vec<Finding> {
         .get("deployment")
         .map_or_else(bundled_status_names, status_names);
     let mut issues = Vec::new();
+    // The Falco macros and lists of the Sysdig tenants, against the tenants
+    // `platforms/sysdig.toml` configures.
+    if let Some(document) = resolved
+        .get("platforms")
+        .and_then(|platforms| platforms.get(super::falco::STEM))
+        && matches!(document.value(), Value::Map(_))
+    {
+        let tenants = configured_sysdig_tenants(resolved);
+        issues.extend(
+            super::falco::read(document, Some(&tenants), super::falco::FILE_KEY)
+                .findings
+                .into_iter()
+                .map(|issue| named(issue, super::falco::FILE_KEY)),
+        );
+    }
     for (file_key, document) in documents {
         if !matches!(document.value(), Value::Map(_)) {
             issues.push(
@@ -747,6 +776,28 @@ pub fn workspace_issues(resolved: Node<'_>) -> Vec<Finding> {
         }
     }
     issues
+}
+
+/// The names of the `[[tenants]]` of the resolved `platforms/sysdig.toml`.
+pub fn configured_sysdig_tenants(resolved: Node<'_>) -> Vec<String> {
+    let Some(Value::Seq(tenants)) = resolved
+        .get("platforms")
+        .and_then(|platforms| platforms.get("sysdig"))
+        .and_then(|sysdig| sysdig.get("tenants"))
+        .map(Node::value)
+    else {
+        return Vec::new();
+    };
+    let mut names: Vec<String> = Vec::new();
+    for name in tenants
+        .iter()
+        .filter_map(|tenant| tenant.get("name")?.as_str().map(str::to_owned))
+    {
+        if !names.contains(&name) {
+            names.push(name);
+        }
+    }
+    names
 }
 
 /// The file and key named in the message: a merged document has no single

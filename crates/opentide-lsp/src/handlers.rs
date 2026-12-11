@@ -1064,14 +1064,6 @@ fn watched_files_changed(session: &mut Session, params: lsp::DidChangeWatchedFil
         let path = uri_to_path(uri);
         let normalized = path.replace('\\', "/");
         if let Some(root) = session.object_root(&path) {
-            // A saved, created or removed object file may be a `falco::1.0`
-            // definition, which a Sysdig rule's names resolve against
-            // (#3493): they are read again, and when it was or is one,
-            // every analysis is out of date.
-            if session.roots[root].falco_changed(Path::new(&path)) {
-                session.touch();
-                everything = true;
-            }
             if session.docs.contains_key(uri) {
                 // The open document's text is the buffer, but the disk
                 // decides which file its path names: it became a link, was
@@ -1104,7 +1096,6 @@ fn watched_files_changed(session: &mut Session, params: lsp::DidChangeWatchedFil
                 everything = true;
             }
         } else if let Some(root) = session.folder_root(&path) {
-            session.roots[root].drop_falco();
             if session.roots[root].refresh_folder(&path) {
                 session.touch();
                 everything = true;
@@ -1139,7 +1130,6 @@ fn watched_files_changed(session: &mut Session, params: lsp::DidChangeWatchedFil
                 notified.push(root);
                 match kind {
                     ScopeKind::Objects => {
-                        session.roots[root].drop_falco();
                         session.touch_object();
                     }
                     ScopeKind::Configuration => session.touch(),

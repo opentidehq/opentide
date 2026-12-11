@@ -11915,7 +11915,7 @@ exit: 0
       "deprecated": false,
       "example": "opentide new threat --name \"Credential Dumping\"",
       "group": true,
-      "help": "Scaffold a threat, objective, rule or Falco definition from its template\n\nThe new file gets a fresh UUID, today's date, your git author and the organisation `opentide setup --org` configured, and is named the way opentide lint expects. Required values nobody has chosen yet are placeholders, listed in the output: replace them, then run opentide validate --file on the path.",
+      "help": "Scaffold a threat, objective or rule from its template\n\nThe new file gets a fresh UUID, today's date, your git author and the organisation `opentide setup --org` configured, and is named the way opentide lint expects. Required values nobody has chosen yet are placeholders, listed in the output: replace them, then run opentide validate --file on the path.",
       "name": "new",
       "options": [],
       "output_schema": {
@@ -11926,10 +11926,9 @@ exit: 0
       "subcommands": [
         "threat",
         "objective",
-        "rule",
-        "falco"
+        "rule"
       ],
-      "summary": "Scaffold a threat, objective, rule or Falco definition from its template"
+      "summary": "Scaffold a threat, objective or rule from its template"
     },
     {
       "arguments": [],
@@ -12152,51 +12151,6 @@ exit: 0
       "runs_alone": true,
       "subcommands": [],
       "summary": "Scaffold a detection rule"
-    },
-    {
-      "arguments": [],
-      "deprecated": false,
-      "example": "opentide new falco --name \"CI runner processes\"",
-      "group": false,
-      "help": "Scaffold an organisation's Falco macro or list (falco::1.0, draft), deployed to Sysdig as an entry of its own.",
-      "name": "falco",
-      "options": [
-        {
-          "choices": null,
-          "default": null,
-          "envvars": [],
-          "flags": [
-            "--name"
-          ],
-          "help": "Object name; the filename is its slug",
-          "is_flag": false,
-          "multiple": false,
-          "name": "name",
-          "required": false,
-          "secondary_flags": [],
-          "type": "string"
-        },
-        {
-          "choices": null,
-          "default": null,
-          "envvars": [],
-          "flags": [
-            "--path"
-          ],
-          "help": "File to write, or a folder to write it in (default: the family's objects folder)",
-          "is_flag": false,
-          "multiple": false,
-          "name": "path",
-          "required": false,
-          "secondary_flags": [],
-          "type": "string"
-        }
-      ],
-      "output_schema": null,
-      "path": "new falco",
-      "runs_alone": true,
-      "subcommands": [],
-      "summary": "Scaffold a Falco macro or list (draft)"
     },
     {
       "arguments": [
@@ -16575,14 +16529,14 @@ exit: 0
       "type": "boolean"
     }
   ],
-  "message": "62 commands",
+  "message": "61 commands",
   "next_actions": [],
   "ok": true,
   "program": "opentide",
   "schema_version": 1,
   "status": "completed",
   "summary": {
-    "commands": 62,
+    "commands": 61,
     "groups": 16
   },
   "version": "0.28.1"

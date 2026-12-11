@@ -1158,7 +1158,7 @@ impl<'c> Compiler<'c> {
     }
 
     /// Whether the workspace's definitions decide the list name `value`
-    /// (falco-1.0, Resolution): one that deploys to the rule's tenants is
+    /// (sysdig-1.1 1.13): one that deploys to the rule's tenants is
     /// known; one that does not is `sysdig_falco_not_deployed` inside a value
     /// list. `false`: no definition has the name.
     fn workspace_list(&mut self, value: &str, span: Span, in_list: bool) -> bool {
@@ -1215,7 +1215,7 @@ impl<'c> Compiler<'c> {
                 && is_list_name(&value)
                 && !matches!(parse_value(&value, &check.ty.name), Ok(None))
             {
-                // A workspace list definition (falco-1.0, Resolution) comes
+                // A workspace list definition (sysdig-1.1 1.13) comes
                 // before the snapshot: one that deploys to the rule's
                 // tenants is known; one that does not is an error.
                 if self.workspace_list(&value, span, in_list) {

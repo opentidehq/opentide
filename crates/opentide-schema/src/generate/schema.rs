@@ -43,7 +43,6 @@ use serde_json::{Map, Value, json};
 use crate::configuration::models::VisibilityConfig;
 use crate::configuration::types::StatusStrategy;
 use crate::keys;
-use crate::objects::falco::FalcoDefinitionV1_0;
 use crate::objects::objective::ObjectiveV1_0;
 use crate::objects::platform::schema::root_extras as platform_root_extras;
 use crate::objects::platform::{PLATFORM_CONFIG_MODELS, Registered};
@@ -84,7 +83,6 @@ pub fn revision_model_schema(identifier: &str) -> Option<Schema> {
         "rule::1.1" => model_schema::<RuleV1_1>(),
         "threat::1.0" => model_schema::<ThreatVectorV1_0>(),
         "objective::1.0" => model_schema::<ObjectiveV1_0>(),
-        "falco::1.0" => model_schema::<FalcoDefinitionV1_0>(),
         _ => return None,
     })
 }
@@ -263,13 +261,6 @@ impl Transform for RootExtras<'_> {
                 "Threat Vector Schema",
                 None,
                 &["name", "criticality", "metadata", "threat"],
-            ),
-            "falco" => (
-                "Falco Definition Schema",
-                Some(
-                    "An organisation's Falco macro or list, deployed to Sysdig as an entry of its own (draft).",
-                ),
-                &["name", "metadata", "description", "falco", "configurations"],
             ),
             _ => return,
         };

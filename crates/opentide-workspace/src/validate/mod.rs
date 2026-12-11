@@ -128,10 +128,6 @@ impl Check {
                 "deployment_state_uuid_mismatch",
                 "deployment_state_platform",
                 "deployment_state_shape",
-                opentide_core::codes::FALCO_DEFINITION_KIND,
-                opentide_core::codes::FALCO_DEFINITION_NAME,
-                opentide_core::codes::FALCO_APPEND_CONDITION,
-                opentide_core::codes::FALCO_DEFINITION_PLATFORM,
                 modified::CODE,
                 // The compile check's, which the `schema` check runs once
                 // nothing else failed (#1909).
@@ -202,10 +198,6 @@ pub const VALIDATION_CODES: &[&str] = &[
     "exabeam_name_duplicate",
     "external_id_in_rule",
     "external_id_shape",
-    "falco_append_condition",
-    "falco_definition_kind",
-    "falco_definition_name",
-    "falco_definition_platform",
     "file_not_found",
     "google_secops_name_duplicate",
     "invalid_cve",
@@ -558,11 +550,7 @@ pub struct Summary {
 pub const STRICT_EXEMPT_WARNINGS: &[&str] = &["platform_not_enabled"];
 
 /// The object families `validate --type` takes.
-pub const OBJECT_TYPES: [&str; 4] = ["rule", "threat", "objective", FALCO_FAMILY];
-
-/// An organisation's Falco macros and lists (`falco::1.0`, draft): checked
-/// as objects, though no object names them by UUID.
-pub const FALCO_FAMILY: &str = "falco";
+pub const OBJECT_TYPES: [&str; 3] = ["rule", "threat", "objective"];
 
 /// An option `validate` refuses before it runs, as the command line refuses
 /// it: the usage failure's code, the option, the first value refused, and
@@ -1768,7 +1756,7 @@ impl<'a> Run<'a> {
         index
             .objects
             .iter()
-            .filter(|(family, _)| OBJECT_TYPES.contains(&family.as_str()))
+            .filter(|(family, _)| opentide_schema::vocab::OBJECT_TYPES.contains(&family.as_str()))
             .flat_map(|(_, objects)| objects.values())
             .filter(|object| {
                 let resolve = || listed.resolve(&object.path);
@@ -3297,9 +3285,14 @@ mod tests {
         ("microsoft_defender_unprojected_output", "engine"),
         // Microsoft's documented NRT restrictions (#1890): lint's advisory.
         ("microsoft_defender_nrt_query", "engine"),
-        // A Sysdig rule's names against the workspace's falco::1.0
-        // definitions (#3493): the Falco engine's error.
+        // A Sysdig rule's names against the workspace's
+        // `sysdig-falco.toml` (#3493): the Falco engine's error, and the
+        // file's own findings from the configuration check.
         ("sysdig_falco_not_deployed", "engine"),
+        ("sysdig_falco_base_missing", "engine"),
+        ("sysdig_falco_config", "configuration"),
+        ("sysdig_falco_tenant", "configuration"),
+        ("sysdig_falco_duplicate", "configuration"),
         ("graylog_leading_wildcard", "engine"),
         ("graylog_regex_unsupported", "engine"),
         ("graylog_regex_operator", "engine"),

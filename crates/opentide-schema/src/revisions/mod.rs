@@ -87,7 +87,6 @@ const fn revision(identifier: &'static str, kind: Kind, model: &'static str) -> 
 /// Every revision, by family and then by version: the one table the
 /// registry, the dispatch and the migration chain read.
 pub const REVISIONS: &[Revision] = &[
-    revision("falco::1.0", Kind::Object, "FalcoDefinition"),
     revision("objective::1.0", Kind::Object, "DetectionObjective"),
     revision(
         "platform::bitdefender::1.0",

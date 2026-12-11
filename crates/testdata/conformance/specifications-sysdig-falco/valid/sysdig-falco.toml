@@ -1,0 +1,19 @@
+# Falco definitions for Sysdig Secure, every key (illustrative).
+# .opentide/configurations/platforms/sysdig-falco.toml (sysdig-falco-1.0)
+[[lists]]
+name = "ci_runners"
+tenants = ["sysdig-eu3"]
+description = "CI runner processes. Owner: build platform."
+items = ["gitlab-runner", "buildkite-agent"]
+append = false
+enabled = true
+
+[[macros]]
+name = "user_expected_terminal_shell_in_container_conditions"
+tenants = ["sysdig-eu3"]
+description = "CI runners open an interactive shell in build containers on every job. Ticket SEC-1234, reviewed every quarter."
+condition = """
+or (proc.pname in (ci_runners)
+and container.image.repository startswith registry.example.com/ci/)"""
+append = true
+enabled = true

@@ -1,0 +1,16 @@
+# One name, two bases on disjoint tenants, and a disabled entry that counts as absent (illustrative).
+[[lists]]
+name = "trusted_registries"
+tenants = ["sysdig-eu3"]
+items = ["registry.example.com"]
+
+[[lists]]
+name = "trusted_registries"
+tenants = ["sysdig-us2"]
+items = ["registry.example.com", "mirror.example.com"]
+
+[[lists]]
+name = "trusted_registries"
+tenants = ["sysdig-eu3"]
+items = ["old.example.com"]
+enabled = false

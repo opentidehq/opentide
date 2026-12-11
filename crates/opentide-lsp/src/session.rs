@@ -181,31 +181,14 @@ impl Root {
         self.sysdig.borrow_mut().take();
     }
 
-    /// An object file changed on disk: the `falco::1.0` definitions are
-    /// read again on the next request.
+    /// A configuration file changed on disk (`sysdig-falco.toml`, or the
+    /// `sysdig.toml` whose tenants it names): the Falco definitions are read
+    /// again on the next request.
     pub(crate) fn drop_falco(&self) {
         self.falco.borrow_mut().take();
     }
 
-    /// The object file at `path` changed on disk: the definitions are read
-    /// again on the next request ([`Root::drop_falco`]). Whether the file
-    /// was a `falco::1.0` definition or is one now, so that every analysis,
-    /// whose names resolve against the definitions, is out of date.
-    pub(crate) fn falco_changed(&self, path: &Path) -> bool {
-        let relative = path
-            .strip_prefix(&self.path)
-            .map(opentide_workspace::index::posix)
-            .unwrap_or_default();
-        let was = self.falco.borrow().as_ref().is_some_and(|read| {
-            read.as_ref()
-                .is_some_and(|workspace| workspace.definitions.iter().any(|d| d.path == relative))
-        });
-        self.drop_falco();
-        let is = std::fs::read_to_string(path).is_ok_and(|text| text.contains("falco::1.0"));
-        was || is
-    }
-
-    /// The root's `falco::1.0` definitions, read once ([`Root::falco`]).
+    /// The root's Falco definitions, read once ([`Root::falco`]).
     fn falco_definitions(&self) -> Option<Arc<opentide_core::sysdig::FalcoWorkspace>> {
         if let Some(read) = self.falco.borrow().as_ref() {
             return read.clone();

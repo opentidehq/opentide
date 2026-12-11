@@ -1,0 +1,5 @@
+# The smallest entry: a base macro on one tenant (illustrative).
+[[macros]]
+name = "ci_build_container"
+tenants = ["sysdig-eu3"]
+condition = "container.image.repository startswith registry.example.com/ci/"

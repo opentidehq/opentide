@@ -11,7 +11,7 @@ exit: 0
   "duration_ms": 0,
   "exit_code": 0,
   "failure": null,
-  "message": "Generated 24 files in <SECONDS> · 4 phases",
+  "message": "Generated 22 files in <SECONDS> · 4 phases",
   "next_actions": [],
   "ok": true,
   "phases": [
@@ -24,7 +24,7 @@ exit: 0
   "status": "completed",
   "steps": [
     {
-      "count": 9,
+      "count": 8,
       "name": "schemas",
       "seconds": 0.0,
       "status": "ok",
@@ -32,7 +32,7 @@ exit: 0
       "where": ".opentide/"
     },
     {
-      "count": 14,
+      "count": 13,
       "name": "templates",
       "seconds": 0.0,
       "status": "ok",
@@ -57,7 +57,7 @@ exit: 0
     }
   ],
   "summary": {
-    "files": 24,
+    "files": 22,
     "phases": 4,
     "removed": 0,
     "seconds": 0.0
@@ -80,9 +80,9 @@ exit: 0
 }
 
 ━━━ ws/.opentide/lsp/catalogs/generated/fields.json · created 0644
-(974332 bytes; long strings and the largest parts elided)
+(960406 bytes; long strings and the largest parts elided)
 {
-  "fields": "<elided 544558 bytes, sha256 225f925bb8d1acc3cd7c3ee93326d1a4fa4af92873b7636b131111ec69eac1fd>",
+  "fields": "<elided 534805 bytes, sha256 e6182e880b49574ec50090bdf77bd3febd368107aa75ec25affa0f81cbc2e16a>",
   "generator": "opentide.generation.lsp_catalog",
   "opentide": "0.28.1",
   "ref_leaves": {
@@ -91,10 +91,6 @@ exit: 0
     "vector": "threat"
   },
   "schemas": {
-    "falco::1.0": {
-      "closed": true,
-      "family": "falco"
-    },
     "objective::1.0": {
       "closed": true,
       "family": "objective"
@@ -112,340 +108,6 @@ exit: 0
       "family": "threat"
     }
   }
-}
-
-━━━ ws/.opentide/schemas/falco.1.0.schema.json · created 0644
-{
-    "$defs": {
-        "FalcoBody": {
-            "additionalProperties": false,
-            "properties": {
-                "append": {
-                    "default": false,
-                    "description": "true adds this entry to the definition of that name; false defines it.",
-                    "type": "boolean",
-                    "markdownDescription": "`true` adds this entry to the definition of that name; `false`\ndefines it."
-                },
-                "condition": {
-                    "description": "A macro's Falco condition; with append, starting with and or or. Sent as written, lines joined with single spaces.",
-                    "type": [
-                        "string",
-                        "null"
-                    ],
-                    "markdownDescription": "A macro's Falco condition; with `append`, starting with `and` or\n`or`. Sent as written, lines joined with single spaces."
-                },
-                "items": {
-                    "description": "A list's items, in order; with append, at least one.",
-                    "items": {
-                        "$ref": "#/$defs/FalcoItem"
-                    },
-                    "type": [
-                        "array",
-                        "null"
-                    ],
-                    "markdownDescription": "A list's items, in order; with `append`, at least one."
-                },
-                "list": {
-                    "description": "The list's name (Sysdig's name on /api/secure/falco/lists).",
-                    "type": [
-                        "string",
-                        "null"
-                    ],
-                    "markdownDescription": "The list's name (Sysdig's `name` on `/api/secure/falco/lists`)."
-                },
-                "macro": {
-                    "description": "The macro's name (Sysdig's name on /api/secure/falco/macros).",
-                    "type": [
-                        "string",
-                        "null"
-                    ],
-                    "markdownDescription": "The macro's name (Sysdig's `name` on `/api/secure/falco/macros`)."
-                }
-            },
-            "type": "object"
-        },
-        "FalcoConfigurations": {
-            "additionalProperties": false,
-            "properties": {
-                "sysdig": {
-                    "$ref": "#/$defs/FalcoSysdig",
-                    "description": "The Sysdig deployment of the definition."
-                }
-            },
-            "required": [
-                "sysdig"
-            ],
-            "type": "object"
-        },
-        "FalcoItem": {
-            "anyOf": [
-                {
-                    "format": "int64",
-                    "type": "integer"
-                },
-                {
-                    "type": "number"
-                },
-                {
-                    "type": "string"
-                }
-            ],
-            "description": "One item of a list: Falco's loader takes text and numbers alike (a boolean is neither, and is refused)."
-        },
-        "FalcoSysdig": {
-            "additionalProperties": false,
-            "properties": {
-                "enabled": {
-                    "default": false,
-                    "description": "When true, the block is active for deploy.",
-                    "type": "boolean",
-                    "markdownDescription": "When `true`, the block is active for deploy."
-                },
-                "flags": {
-                    "description": "Platform flags.",
-                    "items": {
-                        "type": "string"
-                    },
-                    "type": [
-                        "array",
-                        "null"
-                    ]
-                },
-                "status": {
-                    "description": "Deployment status, from the statuses in deployment.toml. A DISABLEMENT or DELETION status deletes an append and makes a base retirable.",
-                    "type": "string",
-                    "markdownDescription": "Deployment status, from the statuses in `deployment.toml`. A\n`DISABLEMENT` or `DELETION` status deletes an append and makes a base\nretirable."
-                },
-                "tenants": {
-                    "description": "The tenants it deploys to; every Sysdig tenant when absent.",
-                    "items": {
-                        "type": "string"
-                    },
-                    "type": [
-                        "array",
-                        "null"
-                    ]
-                }
-            },
-            "required": [
-                "status"
-            ],
-            "type": "object"
-        },
-        "ObjectMetadata": {
-            "additionalProperties": false,
-            "properties": {
-                "author": {
-                    "description": "Primary author.",
-                    "type": [
-                        "string",
-                        "null"
-                    ]
-                },
-                "contributors": {
-                    "description": "Additional contributors.",
-                    "items": {
-                        "type": "string"
-                    },
-                    "type": [
-                        "array",
-                        "null"
-                    ]
-                },
-                "created": {
-                    "description": "Creation date.",
-                    "format": "date",
-                    "type": "string"
-                },
-                "modified": {
-                    "description": "Last modification date.",
-                    "format": "date",
-                    "type": "string"
-                },
-                "organisation": {
-                    "anyOf": [
-                        {
-                            "$ref": "#/$defs/Organisation"
-                        },
-                        {
-                            "type": "null"
-                        }
-                    ],
-                    "description": "Owning organisation."
-                },
-                "schema": {
-                    "const": "falco::1.0",
-                    "description": "Schema identifier. This schema validates falco::1.0 objects only.",
-                    "title": "Schema",
-                    "type": "string",
-                    "markdownDescription": "Schema identifier. This schema validates `falco::1.0` objects only."
-                },
-                "tlp": {
-                    "description": "Traffic Light Protocol classification.",
-                    "enum": [
-                        "clear",
-                        "green",
-                        "amber",
-                        "amber+strict",
-                        "red"
-                    ],
-                    "enumDescriptions": [
-                        "Recipients can spread this to the world, there is no limit on disclosure.",
-                        "Limited disclosure, recipients can spread this within their community.",
-                        "Limited disclosure, recipients can only spread this on a need-to-know basis within their organization and its clients.",
-                        "Similar to TLP:AMBER, but restricts sharing to the organization only.",
-                        "For the eyes and ears of individual recipients only, no further disclosure."
-                    ],
-                    "markdownEnumDescriptions": [
-                        "### Clear\n\n**Identifier**: `TLP:CLEAR`\n\n_Vocabulary_ : `Traffic Light Protocol`\n\n---\n\nRecipients can spread this to the world, there is no limit on disclosure.\n",
-                        "### Green\n\n**Identifier**: `TLP:GREEN`\n\n_Vocabulary_ : `Traffic Light Protocol`\n\n---\n\nLimited disclosure, recipients can spread this within their community. Sources may use TLP:GREEN when information is useful to increase awareness within their wider community.\n",
-                        "### Amber\n\n**Identifier**: `TLP:AMBER`\n\n_Vocabulary_ : `Traffic Light Protocol`\n\n---\n\nLimited disclosure, recipients can only spread this on a need-to-know basis within their organization and its clients.\n",
-                        "### Amber+Strict\n\n**Identifier**: `TLP:AMBER+STRICT`\n\n_Vocabulary_ : `Traffic Light Protocol`\n\n---\n\nSimilar to TLP:AMBER, but restricts sharing to the organization only.\n",
-                        "### Red\n\n**Identifier**: `TLP:RED`\n\n_Vocabulary_ : `Traffic Light Protocol`\n\n---\n\nFor the eyes and ears of individual recipients only, no further disclosure.\n"
-                    ],
-                    "type": "string",
-                    "x-enumDescriptions": [
-                        "Recipients can spread this to the world, there is no limit on disclosure.",
-                        "Limited disclosure, recipients can spread this within their community.",
-                        "Limited disclosure, recipients can only spread this on a need-to-know basis within their organization and its clients.",
-                        "Similar to TLP:AMBER, but restricts sharing to the organization only.",
-                        "For the eyes and ears of individual recipients only, no further disclosure."
-                    ]
-                },
-                "uuid": {
-                    "description": "Globally unique object identifier.",
-                    "type": "string"
-                },
-                "version": {
-                    "$ref": "#/$defs/Version",
-                    "description": "Business version of this instance."
-                }
-            },
-            "required": [
-                "uuid",
-                "schema",
-                "version",
-                "created",
-                "modified",
-                "tlp"
-            ],
-            "type": "object"
-        },
-        "ObjectReferences": {
-            "additionalProperties": false,
-            "properties": {
-                "internal": {
-                    "additionalProperties": {
-                        "type": "string"
-                    },
-                    "description": "Internal reference keys to URLs.",
-                    "type": [
-                        "object",
-                        "null"
-                    ]
-                },
-                "public": {
-                    "additionalProperties": {
-                        "type": "string"
-                    },
-                    "description": "Public reference IDs to URLs (YAML int keys coerced on load).",
-                    "type": [
-                        "object",
-                        "null"
-                    ]
-                },
-                "reports": {
-                    "description": "Report links.",
-                    "items": {
-                        "type": "string"
-                    },
-                    "type": [
-                        "array",
-                        "null"
-                    ]
-                }
-            },
-            "type": "object"
-        },
-        "Organisation": {
-            "additionalProperties": false,
-            "properties": {
-                "name": {
-                    "description": "Organisation display name.",
-                    "type": "string"
-                },
-                "uuid": {
-                    "description": "Organisation UUID. Sharing uses it as the default publishing organisation.",
-                    "type": "string"
-                }
-            },
-            "required": [
-                "uuid",
-                "name"
-            ],
-            "type": "object"
-        },
-        "Version": {
-            "anyOf": [
-                {
-                    "type": "string"
-                },
-                {
-                    "format": "int64",
-                    "type": "integer"
-                }
-            ],
-            "description": "version: str | int: the business version, as the file writes it.",
-            "markdownDescription": "`version: str | int`: the business version, as the file writes it."
-        }
-    },
-    "$schema": "https://json-schema.org/draft/2020-12/schema",
-    "additionalProperties": false,
-    "description": "An organisation's Falco macro or list, deployed to Sysdig as an entry of its own (draft).",
-    "properties": {
-        "configurations": {
-            "$ref": "#/$defs/FalcoConfigurations",
-            "description": "Where it deploys: sysdig only.",
-            "markdownDescription": "Where it deploys: `sysdig` only."
-        },
-        "description": {
-            "description": "Why the definition exists: the behaviour, the owner, the review date. Not sent to Sysdig.",
-            "type": "string"
-        },
-        "falco": {
-            "$ref": "#/$defs/FalcoBody",
-            "description": "The macro or list."
-        },
-        "metadata": {
-            "$ref": "#/$defs/ObjectMetadata",
-            "description": "Object metadata: identifier, schema, version, dates and TLP."
-        },
-        "name": {
-            "description": "A title for people; not the Falco name.",
-            "type": "string"
-        },
-        "references": {
-            "anyOf": [
-                {
-                    "$ref": "#/$defs/ObjectReferences"
-                },
-                {
-                    "type": "null"
-                }
-            ],
-            "description": "External and internal references."
-        }
-    },
-    "required": [
-        "name",
-        "metadata",
-        "description",
-        "falco",
-        "configurations"
-    ],
-    "title": "Falco Definition Schema",
-    "type": "object",
-    "$comment": "Generated by opentide, spec-driven development for agentic detection engineering. Regenerate with `opentide generate schemas`; do not edit by hand."
 }
 
 ━━━ ws/.opentide/schemas/objective.1.0.schema.json · created 0644
@@ -1024,21 +686,18 @@ exit: 0
                     "description": "Schema identifier (family::major.minor). Selects the revision schema that validates this object.",
                     "type": "string",
                     "enum": [
-                        "falco::1.0",
                         "objective::1.0",
                         "rule::1.0",
                         "rule::1.1",
                         "threat::1.0"
                     ],
                     "enumDescriptions": [
-                        "Falco Definition, schema revision 1.0",
                         "Detection Objective, schema revision 1.0",
                         "Detection Rule, schema revision 1.0",
                         "Detection Rule, schema revision 1.1",
                         "Threat Vector, schema revision 1.0"
                     ],
                     "x-enumDescriptions": [
-                        "Falco Definition, schema revision 1.0",
                         "Detection Objective, schema revision 1.0",
                         "Detection Rule, schema revision 1.0",
                         "Detection Rule, schema revision 1.1",
@@ -1050,30 +709,6 @@ exit: 0
         }
     },
     "allOf": [
-        {
-            "if": {
-                "type": "object",
-                "required": [
-                    "metadata"
-                ],
-                "properties": {
-                    "metadata": {
-                        "type": "object",
-                        "required": [
-                            "schema"
-                        ],
-                        "properties": {
-                            "schema": {
-                                "const": "falco::1.0"
-                            }
-                        }
-                    }
-                }
-            },
-            "then": {
-                "$ref": "falco.1.0.schema.json"
-            }
-        },
         {
             "if": {
                 "type": "object",
@@ -2576,48 +2211,6 @@ exit: 0
     "$comment": "Generated by opentide, spec-driven development for agentic detection engineering. Regenerate with `opentide generate schemas`; do not edit by hand.",
     "markdownDescription": "Merged `visibility.toml`, with `name` unique per `system`."
 }
-
-━━━ ws/.opentide/templates/falco.1.0.template.yaml · created 0644
-name: 
-
-metadata:
-  uuid: 
-  schema: falco::1.0
-  version: 
-  created: YYYY-MM-DD
-  modified: YYYY-MM-DD
-  tlp: 
-  author: 
-  #contributors:
-    #- 
-  organisation:
-    uuid: 
-    name: 
-description: |
-  ...
-falco:
-  #macro: 
-  #list: 
-  #append: false
-  #condition: |
-    #...
-  #items:
-    #- 3
-configurations:
-  sysdig:
-    #enabled: false
-    status: 
-    #tenants:
-      #- 
-    #flags:
-      #- 
-#references:
-  #public:
-    #1: 
-  #internal:
-    #key: 
-  #reports:
-    #- 
 
 ━━━ ws/.opentide/templates/objective.1.0.template.yaml · created 0644
 name: 
@@ -6047,53 +5640,6 @@ threat:
             "    #calculated_fields:",
             "      #- name: ",
             "        #expression: "
-        ]
-    },
-    "falco Template": {
-        "prefix": "tide-falco",
-        "scope": "yaml,opentide-yaml,opentide-threat,opentide-objective,opentide-rule",
-        "description": "falco: a new object from the generated template, with a tabstop on every field to fill.",
-        "body": [
-            "name: ${1:name}",
-            "",
-            "metadata:",
-            "  uuid: ${2:uuid}",
-            "  schema: falco::1.0",
-            "  version: ${3:version}",
-            "  created: YYYY-MM-DD",
-            "  modified: YYYY-MM-DD",
-            "  tlp: ${4:tlp}",
-            "  author: ${5:author}",
-            "  #contributors:",
-            "    #- ",
-            "  organisation:",
-            "    uuid: ${6:uuid}",
-            "    name: ${7:name}",
-            "description: |",
-            "  ${8:...}",
-            "falco:",
-            "  #macro: ",
-            "  #list: ",
-            "  #append: false",
-            "  #condition: |",
-            "    #...",
-            "  #items:",
-            "    #- 3",
-            "configurations:",
-            "  sysdig:",
-            "    #enabled: false",
-            "    status: ${9:status}",
-            "    #tenants:",
-            "      #- ",
-            "    #flags:",
-            "      #- ",
-            "#references:",
-            "  #public:",
-            "    #1: ",
-            "  #internal:",
-            "    #key: ",
-            "  #reports:",
-            "    #- "
         ]
     },
     "Platform configuration : Carbon Black Cloud Enterprise EDR Template": {

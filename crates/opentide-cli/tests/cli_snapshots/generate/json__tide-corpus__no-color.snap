@@ -11,7 +11,7 @@ exit: 0
   "duration_ms": 0,
   "exit_code": 0,
   "failure": null,
-  "message": "Generated 43 files in <SECONDS> · 6 phases",
+  "message": "Generated 41 files in <SECONDS> · 6 phases",
   "next_actions": [],
   "ok": true,
   "phases": [
@@ -50,7 +50,7 @@ exit: 0
       "where": null
     },
     {
-      "count": 14,
+      "count": 13,
       "name": "templates",
       "seconds": 0.0,
       "status": "ok",
@@ -58,7 +58,7 @@ exit: 0
       "where": ".opentide/templates/"
     },
     {
-      "count": 9,
+      "count": 8,
       "name": "schemas",
       "seconds": 0.0,
       "status": "ok",
@@ -75,7 +75,7 @@ exit: 0
     }
   ],
   "summary": {
-    "files": 43,
+    "files": 41,
     "phases": 6,
     "removed": 0,
     "seconds": 0.0
@@ -100,8 +100,6 @@ exit: 0
 
 ━━━ ws/.opentide/lsp/catalogs/generated/fields.json · created 0644
 
-━━━ ws/.opentide/schemas/falco.1.0.schema.json · created 0644
-
 ━━━ ws/.opentide/schemas/objective.1.0.schema.json · created 0644
 
 ━━━ ws/.opentide/schemas/opentide.schema.json · created 0644
@@ -113,8 +111,6 @@ exit: 0
 ━━━ ws/.opentide/schemas/threat.1.0.schema.json · created 0644
 
 ━━━ ws/.opentide/schemas/visibility.1.0.schema.json · created 0644
-
-━━━ ws/.opentide/templates/falco.1.0.template.yaml · created 0644
 
 ━━━ ws/.opentide/templates/objective.1.0.template.yaml · created 0644
 

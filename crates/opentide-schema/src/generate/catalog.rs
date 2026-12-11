@@ -25,7 +25,7 @@ use serde_json::{Map, Value};
 
 use super::json::{Json, Object};
 use super::schema::{Sources, revision_model_schema, unrecomposed_revision_schema};
-use super::workspace::{OBJECT_FAMILIES, identifiers_for_families};
+use super::workspace::{CORE_OBJECT_TYPES, identifiers_for_families};
 use crate::keys;
 use crate::objects::platform::schema::all_root_extras;
 
@@ -130,7 +130,7 @@ fn deprecation_rows(extras: impl IntoIterator<Item = (&'static str, Value)>) -> 
 /// The `fields.json` document for every registered object revision, from
 /// the workspace's `sources`.
 pub fn fields_catalog(version: &str, sources: &Sources) -> Json {
-    let ids = identifiers_for_families(&OBJECT_FAMILIES);
+    let ids = identifiers_for_families(&CORE_OBJECT_TYPES);
     let mut rows: Vec<Row> = Vec::new();
     let mut roots: Vec<(String, Json)> = Vec::new();
     for id in &ids {

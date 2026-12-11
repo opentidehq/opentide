@@ -32,7 +32,8 @@ use clap::Args;
 use opentide_schema::configuration::resolve::{Instance, resolve};
 use opentide_schema::generate::schema::{Sources, revision_schema};
 use opentide_schema::generate::workspace::{
-    OBJECT_FAMILIES, identifiers_for_families, platform_template, platform_template_name, templates,
+    CORE_OBJECT_TYPES, identifiers_for_families, platform_template, platform_template_name,
+    templates,
 };
 use opentide_schema::objects::platform::PLATFORM_CONFIG_MODELS;
 use opentide_schema::vocab::Vocabularies;
@@ -78,8 +79,7 @@ pub const EDITOR_TEMPLATES: &str = "data/catalogs/tide/templates";
 /// The object templates the language server compiles in: what `opentide
 /// generate templates` writes for the bundled configuration, by file name
 /// (#814).
-pub const EDITOR_TEMPLATE_NAMES: [&str; 4] = [
-    "falco.1.0.template.yaml",
+pub const EDITOR_TEMPLATE_NAMES: [&str; 3] = [
     "objective.1.0.template.yaml",
     "rule.1.0.template.yaml",
     "threat.1.0.template.yaml",
@@ -140,7 +140,7 @@ pub fn committed_artifacts() -> Result<Vec<(String, String)>> {
             .with_context(|| format!("`generate templates` writes no {name}"))?;
         out.push((format!("{EDITOR_TEMPLATES}/{name}"), artifact.text.clone()));
     }
-    for id in identifiers_for_families(&OBJECT_FAMILIES) {
+    for id in identifiers_for_families(&CORE_OBJECT_TYPES) {
         let identifier = id.to_string();
         let schema = revision_schema(&identifier, &sources)
             .with_context(|| format!("no schema for {identifier}"))?;
@@ -310,7 +310,7 @@ pub fn engine_catalog_artifacts(version: &str) -> Result<Vec<(String, String)>> 
         }
         out.push((format!("{COMMITTED_CATALOGS}/{name}"), text));
     }
-    let identifiers = identifiers_for_families(&OBJECT_FAMILIES);
+    let identifiers = identifiers_for_families(&CORE_OBJECT_TYPES);
     out.push((
         ENGINE_ROUTER.to_owned(),
         opentide_schema::generate::catalog::dump(&engine_router(&identifiers, version)),
@@ -570,7 +570,6 @@ mod tests {
         assert_eq!(
             schemas,
             [
-                "falco.1.0.schema.json",
                 "objective.1.0.schema.json",
                 "rule.1.0.schema.json",
                 "rule.1.1.schema.json",
@@ -674,7 +673,7 @@ mod tests {
 
     #[test]
     fn the_router_picks_each_revision_by_its_metadata_schema() {
-        let identifiers = identifiers_for_families(&OBJECT_FAMILIES);
+        let identifiers = identifiers_for_families(&CORE_OBJECT_TYPES);
         let router = serde_json::to_value(engine_router(&identifiers, "9.9.9")).unwrap();
         assert_eq!(router["title"], "opentide Object Router");
         assert_eq!(router["description"], "Generated from opentide 9.9.9.");

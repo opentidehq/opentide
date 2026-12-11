@@ -1,0 +1,7 @@
+# An append whose base exists only on the tenant (in its snapshot): Sysdig's own list (illustrative).
+[[lists]]
+name = "shell_binaries"
+tenants = ["sysdig-eu3"]
+description = "Nushell is a shell on our build hosts."
+items = ["nu"]
+append = true

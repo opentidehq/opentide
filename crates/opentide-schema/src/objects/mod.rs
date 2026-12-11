@@ -1,8 +1,7 @@
 //! The Tide object models (UC-1.3, #809): metadata, references, the rule's
 //! response, the threat vector (`threat::1.0`), the detection objective
-//! (`objective::1.0`), the detection rule (`rule::1.0`, `rule::1.1`) and an
-//! organisation's Falco macro or list (`falco::1.0`, draft), with their
-//! validators.
+//! (`objective::1.0`) and the detection rule (`rule::1.0`, `rule::1.1`),
+//! with their validators.
 //!
 //! Each model follows ADR 0001: its field names, serialised names, order,
 //! optional and defaulted fields, closure and `tide.*` keys are the
@@ -16,7 +15,6 @@
 
 pub mod any;
 pub mod checks;
-pub mod falco;
 pub mod fields;
 pub mod metadata;
 pub mod objective;
@@ -27,7 +25,6 @@ pub mod rule;
 pub mod threat;
 
 pub use any::Any;
-pub use falco::{FalcoDefinition, FalcoDefinitionV1_0};
 pub use metadata::{ObjectMetadata, ObjectReferences, Organisation, RuleMetadata, Version};
 pub use objective::{
     DetectionExample, DetectionSignal, ExternalDetector, Objective, ObjectiveBody,

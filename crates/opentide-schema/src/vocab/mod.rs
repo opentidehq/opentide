@@ -52,7 +52,7 @@ pub use version::lemma_key_identifies;
 pub use version::{Contract, Version, VocabRef, parse_number, parse_version};
 
 /// The object families whose workspace objects form vocabularies of their
-/// own, keyed by UUID: the core families.
+/// own, keyed by UUID (`CORE_OBJECT_TYPES`).
 pub const OBJECT_TYPES: [&str; 3] = ["threat", "objective", "rule"];
 
 /// The vocabularies a workspace resolves values against.

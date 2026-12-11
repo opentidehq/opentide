@@ -130,8 +130,8 @@ pub fn hover(text: &str, offset: usize, ctx: &Context) -> Option<String> {
                     items.join(", ")
                 ));
             }
-            // The workspace's `falco::1.0` definitions come before the
-            // snapshot (falco-1.0, Resolution).
+            // The workspace's `sysdig-falco.toml` entries come before the
+            // snapshot (sysdig-1.1 1.13).
             if kind == "identifier"
                 && let Some(shown) = workspace_hover(word, DefinitionKind::Macro, ctx)
             {
@@ -321,65 +321,180 @@ fn tenant_item(
     item
 }
 
-/// The text the workspace's definitions of `name` give it, as Sysdig joins
-/// a name's entries: the bases first, then the appends, each in workspace
-/// order (the files sorted by name, which deploy must follow too); a macro's
-/// conditions joined with a space, a list's items with `, `.
-fn workspace_text(ctx: &Context, kind: DefinitionKind, name: &str) -> String {
-    let definitions: Vec<&Definition> = ctx.workspace_definitions(kind, name).collect();
-    // The base, then the appends that deploy to a tenant the rule reaches,
-    // in workspace order.
-    let ordered = definitions.iter().filter(|d| !d.append).chain(
-        definitions
-            .iter()
-            .filter(|d| d.append && ctx.workspace_reaches(d)),
-    );
+/// One piece of a name's text: a macro's condition or a list's items.
+fn pieces(kind: DefinitionKind, condition: &str, items: &[String]) -> Vec<String> {
     match kind {
-        DefinitionKind::Macro => ordered
-            .map(|d| d.condition.as_str())
-            .collect::<Vec<_>>()
-            .join(" "),
-        DefinitionKind::List => ordered
-            .flat_map(|d| d.items.iter().map(String::as_str))
-            .collect::<Vec<_>>()
-            .join(", "),
+        DefinitionKind::Macro => vec![condition.to_owned()],
+        DefinitionKind::List => items.to_vec(),
     }
 }
 
-/// Hover of the workspace macro or list `word` (falco-1.0): its text, the
-/// files that define it, and the tenants the rule reaches that it does not
-/// deploy to. `None` when no workspace definition has the name.
-fn workspace_hover(word: &str, kind: DefinitionKind, ctx: &Context) -> Option<String> {
-    let files: Vec<String> = ctx
-        .workspace_definitions(kind, word)
-        .map(|d| format!("`{}`", d.path))
+/// The base's text on a tenant whose snapshot holds `name` but the file has
+/// no base for it (sysdig-falco 1.0, Resolution): the base's own text, then
+/// the snapshot's appends the tenant's state file does not record. With the
+/// entries absent (an older snapshot), the joined text; the second value says
+/// whether the file's own appends still follow it: they do, unless the state
+/// records an append of the name (it is then in the joined text already).
+fn snapshot_pieces(
+    ctx: &Context,
+    kind: DefinitionKind,
+    name: &str,
+    tenant: &str,
+) -> Option<(Vec<String>, bool)> {
+    let (_, names) = ctx.tenants.iter().find(|(t, _)| t == tenant)?;
+    let entries = match kind {
+        DefinitionKind::Macro => names.macro_entries.get(name),
+        DefinitionKind::List => names.list_entries.get(name),
+    };
+    let recorded = |id: Option<i64>| {
+        names.recorded.iter().any(|r| {
+            r.kind == kind
+                && r.name == name
+                && id.is_none_or(|id| r.id == id)
+                && (id.is_some() || r.append)
+        })
+    };
+    if let Some(entries) = entries {
+        let kept = entries
+            .iter()
+            .filter(|e| !e.append || !recorded(Some(e.id)))
+            .flat_map(|e| pieces(kind, &e.condition, &e.items));
+        return Some((kept.collect(), true));
+    }
+    let joined = match kind {
+        DefinitionKind::Macro => names.macros.get(name).map(|c| pieces(kind, c, &[])),
+        DefinitionKind::List => names.lists.get(name).cloned(),
+    }?;
+    Some((joined, !recorded(None)))
+}
+
+/// The text the entries of `name` for `tenant` (`None`: all of them) give
+/// it, as Sysdig joins a name's entries: the base, then the appends, each in
+/// file order (which deploy follows too); a macro's conditions joined with a
+/// space, a list's items with `, `. A name the file only appends to has its
+/// base from the tenant's snapshot ([`snapshot_pieces`]). Empty when no base
+/// is for the tenant (an append alone defines nothing).
+fn workspace_text(ctx: &Context, kind: DefinitionKind, name: &str, tenant: Option<&str>) -> String {
+    let definitions: Vec<&Definition> = ctx
+        .workspace_definitions(kind, name)
+        .filter(|d| tenant.is_none_or(|t| d.deploys_to(t)))
         .collect();
+    let mut parts: Vec<String> = definitions
+        .iter()
+        .filter(|d| !d.append)
+        .flat_map(|d| pieces(kind, &d.condition, &d.items))
+        .collect();
+    let mut with_appends = true;
+    if parts.is_empty() {
+        let Some((snapshot, keep)) = tenant.and_then(|t| snapshot_pieces(ctx, kind, name, t))
+        else {
+            return String::new();
+        };
+        parts = snapshot;
+        with_appends = keep;
+    }
+    if with_appends {
+        parts.extend(
+            definitions
+                .iter()
+                .filter(|d| d.append)
+                .flat_map(|d| pieces(kind, &d.condition, &d.items)),
+        );
+    }
+    match kind {
+        DefinitionKind::Macro => parts.join(" "),
+        DefinitionKind::List => parts.join(", "),
+    }
+}
+
+/// The distinct texts of `name` over the tenants the rule reaches, each with
+/// the tenants that have it, in the order the tenants are reached. One
+/// variant with no tenants when the rule's tenants are not known.
+fn workspace_variants<'a>(
+    ctx: &'a Context,
+    kind: DefinitionKind,
+    name: &str,
+) -> Vec<(Vec<&'a str>, String)> {
+    let Some(reached) = ctx.reached() else {
+        let text = workspace_text(ctx, kind, name, None);
+        return if text.is_empty() {
+            Vec::new()
+        } else {
+            vec![(Vec::new(), text)]
+        };
+    };
+    let mut out: Vec<(Vec<&str>, String)> = Vec::new();
+    for tenant in reached {
+        let text = workspace_text(ctx, kind, name, Some(tenant));
+        if text.is_empty() {
+            continue;
+        }
+        match out.iter_mut().find(|(_, t)| *t == text) {
+            Some((tenants, _)) => tenants.push(tenant),
+            None => out.push((vec![tenant], text)),
+        }
+    }
+    out
+}
+
+/// A variant's text as a hover shows it.
+fn shown_text(kind: DefinitionKind, text: &str) -> String {
+    match kind {
+        DefinitionKind::Macro => format!("```falco\n{text}\n```"),
+        DefinitionKind::List => format!("`{text}`"),
+    }
+}
+
+/// Hover of the workspace macro or list `word` (sysdig-1.1 1.13): its text
+/// (per tenant, when the tenants the rule reaches have different texts), the
+/// file, and the tenants the rule reaches that it is not defined for. `None`
+/// when the file has no entry of the name.
+fn workspace_hover(word: &str, kind: DefinitionKind, ctx: &Context) -> Option<String> {
+    let mut files: Vec<String> = Vec::new();
+    for d in ctx.workspace_definitions(kind, word) {
+        let file = format!("`{}`", d.path);
+        if !files.contains(&file) {
+            files.push(file);
+        }
+    }
     if files.is_empty() {
         return None;
     }
-    let text = workspace_text(ctx, kind, word);
-    let (what, shown) = match kind {
-        DefinitionKind::Macro => ("macro", format!("```falco\n{text}\n```")),
-        DefinitionKind::List => ("list", format!("`{text}`")),
+    let what = match kind {
+        DefinitionKind::Macro => "macro",
+        DefinitionKind::List => "list",
     };
-    let mut out = format!(
-        "**`{word}`** ({what}, workspace definition)\n\n{shown}\n\nDefined in {}.",
-        files.join(", ")
-    );
+    let variants = workspace_variants(ctx, kind, word);
+    let body = match variants.as_slice() {
+        [] => String::new(),
+        [(_, text)] => shown_text(kind, text),
+        many => many
+            .iter()
+            .map(|(tenants, text)| {
+                format!(
+                    "{}:\n{}",
+                    crate::tenants_shown(tenants),
+                    shown_text(kind, text)
+                )
+            })
+            .collect::<Vec<_>>()
+            .join("\n\n"),
+    };
+    let mut out = format!("**`{word}`** ({what}, workspace definition)\n\n");
+    if !body.is_empty() {
+        out.push_str(&body);
+        out.push_str("\n\n");
+    }
+    out.push_str(&format!("Defined in {}.", files.join(", ")));
     let verdict = match kind {
         DefinitionKind::Macro => ctx.workspace_macro(word),
         DefinitionKind::List => ctx.workspace_list(word),
     };
     if let crate::WorkspaceName::NotDeployed(tenants) = verdict {
-        out.push_str("\n\n");
-        out.push_str(&if tenants.is_empty() {
-            "It deploys to no tenant: not enabled, or its status deploys nothing.".to_owned()
-        } else {
-            format!(
-                "It does not deploy to {}: Sysdig has no `{word}` there.",
-                crate::tenants_shown(&tenants)
-            )
-        });
+        out.push_str(&format!(
+            "\n\nIt is not defined for {}: Sysdig has no `{word}` there.",
+            crate::tenants_shown(&tenants)
+        ));
     }
     Some(out)
 }
@@ -412,7 +527,15 @@ fn workspace_items(ctx: &Context, kind: DefinitionKind) -> Vec<CompletionItem> {
         .map(|name| {
             let mut item = CompletionItem::new(name.to_owned(), kind_name);
             item.detail = Some(format!("{what} (workspace definition)"));
-            item.documentation = Some(workspace_text(ctx, kind, name));
+            let variants = workspace_variants(ctx, kind, name);
+            item.documentation = Some(match variants.as_slice() {
+                [(_, text)] => text.clone(),
+                many => many
+                    .iter()
+                    .map(|(tenants, text)| format!("{}: {text}", crate::tenants_shown(tenants)))
+                    .collect::<Vec<_>>()
+                    .join("\n"),
+            });
             item
         })
         .collect()

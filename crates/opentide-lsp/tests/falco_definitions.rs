@@ -1,7 +1,7 @@
-//! A Sysdig rule's bare names resolve against the workspace's `falco::1.0`
-//! definitions (falco-1.0 Resolution, #3493): the server reads a root's
-//! definitions from disk once, and again when a watcher reports an object
-//! file or, for a client that watches nothing, with each batch.
+//! A Sysdig rule's bare names resolve against the workspace's
+//! `platforms/sysdig-falco.toml` (sysdig-1.1 1.13, #3493): the server reads a
+//! root's definitions from disk once, and again when a watcher reports a
+//! configuration file or, for a client that watches nothing, with each batch.
 
 #![expect(
     clippy::string_slice,
@@ -36,15 +36,21 @@ fn rule() -> String {
     )
 }
 
-/// The definition of `ws_macro`, deploying to `tenants`, written to disk.
+/// The entry of `ws_macro` for `tenants`, written to `sysdig-falco.toml`
+/// beside a `sysdig.toml` that configures `eu3` and `us2`.
 fn define(root: &Path, tenants: &str) -> std::path::PathBuf {
-    let folder = root.join("objects/falco-definitions");
+    let folder = root.join(".opentide/configurations/platforms");
     std::fs::create_dir_all(&folder).unwrap();
-    let path = folder.join("ws-macro.yaml");
+    std::fs::write(
+        folder.join("sysdig.toml"),
+        "enabled = true\n[[tenants]]\nname = \"eu3\"\n[[tenants]]\nname = \"us2\"\n",
+    )
+    .unwrap();
+    let path = folder.join("sysdig-falco.toml");
     std::fs::write(
         &path,
         format!(
-            "name: A definition\nmetadata:\n  uuid: 00000000-0000-4000-8003-000000000172\n  schema: falco::1.0\n  version: 1\n  created: '2026-12-11'\n  modified: '2026-12-11'\n  tlp: clear\n  author: Detection Engineering\ndescription: Why.\nfalco:\n  macro: ws_macro\n  condition: evt.type = execve\nconfigurations:\n  sysdig:\n    enabled: true\n    status: PRODUCTION\n    tenants: [{tenants}]\n"
+            "[[macros]]\nname = \"ws_macro\"\ntenants = [{tenants}]\ncondition = \"evt.type = execve\"\n"
         ),
     )
     .unwrap();
@@ -71,7 +77,7 @@ fn a_saved_definition_reaches_the_open_rule() {
     let scratch = Scratch::new("falco-definitions-watched");
     let root = &scratch.0;
     std::fs::create_dir_all(root.join("objects/rules")).unwrap();
-    let definition = define(root, "eu3");
+    let definition = define(root, "\"eu3\"");
     let mut lsp = Lsp::spawn();
     lsp.request(
         "initialize",
@@ -96,14 +102,14 @@ fn a_saved_definition_reaches_the_open_rule() {
     );
 
     // It is saved with us2: the watcher's event clears the finding.
-    define(root, "eu3, us2");
+    define(root, "\"eu3\", \"us2\"");
     lsp.notify(
         "workspace/didChangeWatchedFiles",
         json!({ "changes": [{ "uri": file_uri(&definition), "type": 2 }] }),
     );
     assert_eq!(resolution_codes(&mut lsp, &uri), Vec::<String>::new());
 
-    // It is deleted: the file is no definition any more, but was one.
+    // The file is deleted: no entries are left.
     std::fs::remove_file(&definition).unwrap();
     lsp.notify(
         "workspace/didChangeWatchedFiles",
@@ -117,7 +123,7 @@ fn without_a_watcher_each_batch_reads_the_definitions_again() {
     let scratch = Scratch::new("falco-definitions-unwatched");
     let root = &scratch.0;
     std::fs::create_dir_all(root.join("objects/rules")).unwrap();
-    define(root, "us2");
+    define(root, "\"us2\"");
     let mut lsp = Lsp::spawn();
     lsp.request(
         "initialize",
@@ -130,7 +136,7 @@ fn without_a_watcher_each_batch_reads_the_definitions_again() {
     assert_eq!(resolution_codes(&mut lsp, &uri), Vec::<String>::new());
 
     // The definition leaves us2; nothing reports it, the next batch reads it.
-    define(root, "eu3");
+    define(root, "\"eu3\"");
     lsp.notify(
         "textDocument/didChange",
         json!({

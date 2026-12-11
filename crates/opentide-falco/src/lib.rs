@@ -128,7 +128,7 @@ pub struct Context {
     /// bundled Falco defaults, and one that a tenant lacks is an error that
     /// names it. Empty (no snapshot): the bundled defaults, and a warning.
     pub tenants: Vec<(String, std::sync::Arc<opentide_core::sysdig::TenantNames>)>,
-    /// The workspace's `falco::1.0` definitions (falco-1.0, Resolution;
+    /// The workspace's `sysdig-falco.toml` entries (sysdig-1.1 1.13;
     /// #3493): a bare name resolves against them after the block, before
     /// the snapshot. Empty: no definitions.
     pub definitions: Option<std::sync::Arc<[opentide_core::sysdig::Definition]>>,
@@ -299,10 +299,8 @@ impl Context {
 
     /// The definition `d` deploys to some tenant the rule reaches.
     pub fn workspace_reaches(&self, d: &opentide_core::sysdig::Definition) -> bool {
-        match self.reached() {
-            Some(reached) => reached.iter().any(|t| d.deploys_to(t)),
-            None => d.deploys(),
-        }
+        self.reached()
+            .is_none_or(|reached| reached.iter().any(|t| d.deploys_to(t)))
     }
 
     /// The workspace definitions of `kind` named `name`, in workspace order
@@ -423,11 +421,10 @@ fn setting_context(setting: &opentide_highlight::Setting<'_>) -> Context {
 
 /// Whether `definitions` define `name` (a macro or list, `kind`) for the
 /// tenants `reached` (`None`: every tenant) ([`WorkspaceName`]), resolving
-/// per tenant (falco-1.0, Resolution): the tenant has the name when a
-/// workspace definition (not an append) deploys to it, or else its snapshot
+/// per tenant (sysdig-1.1 1.13): the tenant has the name when an enabled
+/// base of `platforms/sysdig-falco.toml` is for it, or else its snapshot
 /// defines it, or, for a tenant without a snapshot, a bundled default of the
-/// name does (the lenient reading: a workspace definition that does not
-/// deploy to a tenant does not hide that tenant's own). An append is no
+/// name does (an entry for other tenants does not hide a tenant's own). An append is no
 /// definition: with no base definition at all (only appends) the workspace
 /// does not define the name: [`WorkspaceName::Undefined`], and resolution
 /// goes on, so the name is an unknown macro or list unless the snapshot or
@@ -462,40 +459,33 @@ pub(crate) fn workspace_verdict<'a>(
                 DefinitionKind::List => n.lists.contains_key(name),
             })
     };
-    let has = |tenant: &str, deploys: &dyn Fn(&opentide_core::sysdig::Definition) -> bool| {
-        defined.iter().any(|d| !d.append && deploys(d)) || snapshot(tenant).unwrap_or(default_has)
+    let has = |tenant: &str| {
+        defined.iter().any(|d| !d.append && d.deploys_to(tenant))
+            || snapshot(tenant).unwrap_or(default_has)
     };
     match reached {
         Some(reached) => {
-            let lacking: Vec<&str> = reached
-                .into_iter()
-                .filter(|tenant| !has(tenant, &|d| d.deploys_to(tenant)))
-                .collect();
+            let lacking: Vec<&str> = reached.into_iter().filter(|tenant| !has(tenant)).collect();
             if lacking.is_empty() {
                 WorkspaceName::Deployed
             } else {
                 WorkspaceName::NotDeployed(lacking)
             }
         }
-        None if has("", &|d| d.deploys()) => WorkspaceName::Deployed,
-        None => WorkspaceName::NotDeployed(Vec::new()),
+        // No tenant known anywhere: every tenant, which an entry for some
+        // tenant (the base is there) does not leave out.
+        None => WorkspaceName::Deployed,
     }
 }
 
 /// The `sysdig_falco_not_deployed` message for the macro or list (`what`)
-/// `name`, which the workspace defines but not for `tenants` (empty: for no
-/// tenant at all).
+/// `name`, which `platforms/sysdig-falco.toml` defines for other tenants but
+/// not for `tenants`, where no snapshot or default defines it either.
 pub(crate) fn not_deployed(name: &str, what: &str, tenants: &[&str]) -> String {
-    if tenants.is_empty() {
-        format!(
-            "`{name}` is a workspace Falco {what} definition that deploys to no tenant (not enabled, or its status deploys nothing): Sysdig has no `{name}` to resolve"
-        )
-    } else {
-        format!(
-            "`{name}` is a workspace Falco {what} definition that does not deploy to {}: add the tenant to its `tenants`, or define it there",
-            tenants_shown(tenants)
-        )
-    }
+    format!(
+        "`{name}` is a Falco {what} that `platforms/sysdig-falco.toml` defines for other tenants, not for {}: add the tenant to its entry's `tenants`, or define it there",
+        tenants_shown(tenants)
+    )
 }
 
 /// Tenants as a finding names them: `` tenant `eu3` `` or

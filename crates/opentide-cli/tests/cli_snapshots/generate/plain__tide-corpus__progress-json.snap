@@ -6,7 +6,7 @@ args: opentide generate
 exit: 0
 
 ━━━ stdout
-✓ Generated 43 files in <SECONDS> · 6 phases
+✓ Generated 41 files in <SECONDS> · 6 phases
 
 ━━━ stderr
 {"event":"progress","step":"docs","done":1,"total":6}
@@ -16,9 +16,9 @@ exit: 0
 {"event":"progress","step":"vocabularies","done":3,"total":6}
 ✓ vocabularies · 0 files · <SECONDS>
 {"event":"progress","step":"templates","done":4,"total":6}
-✓ templates · 14 files · <SECONDS> · .opentide/templates/
+✓ templates · 13 files · <SECONDS> · .opentide/templates/
 {"event":"progress","step":"schemas","done":5,"total":6}
-✓ schemas · 9 files · <SECONDS> · .opentide/
+✓ schemas · 8 files · <SECONDS> · .opentide/
 {"event":"progress","step":"snippets","done":6,"total":6}
 ✓ snippets · 1 file · <SECONDS> · .vscode/
 
@@ -38,8 +38,6 @@ exit: 0
 
 ━━━ ws/.opentide/lsp/catalogs/generated/fields.json · created 0644
 
-━━━ ws/.opentide/schemas/falco.1.0.schema.json · created 0644
-
 ━━━ ws/.opentide/schemas/objective.1.0.schema.json · created 0644
 
 ━━━ ws/.opentide/schemas/opentide.schema.json · created 0644
@@ -51,8 +49,6 @@ exit: 0
 ━━━ ws/.opentide/schemas/threat.1.0.schema.json · created 0644
 
 ━━━ ws/.opentide/schemas/visibility.1.0.schema.json · created 0644
-
-━━━ ws/.opentide/templates/falco.1.0.template.yaml · created 0644
 
 ━━━ ws/.opentide/templates/objective.1.0.template.yaml · created 0644
 

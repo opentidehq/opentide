@@ -247,7 +247,7 @@ pub struct Profiles {
     /// which a Sysdig block's names resolve against (sysdig-1.1 1.7, #3493);
     /// `None` when no tenant has one.
     pub sysdig_tenants: Option<std::sync::Arc<opentide_core::sysdig::Tenants>>,
-    /// The workspace's `falco::1.0` definitions, which a Sysdig block's
+    /// The workspace's `sysdig-falco.toml` entries, which a Sysdig block's
     /// names resolve against before the snapshot (falco-1.0, #3493);
     /// `None` when there are none.
     pub falco_definitions: Option<std::sync::Arc<opentide_core::sysdig::FalcoWorkspace>>,
@@ -418,7 +418,7 @@ impl Profiles {
 
 impl Profiles {
     /// Runs `f` with the workspace's Sysdig names in scope: the snapshotted
-    /// tenants and the `falco::1.0` definitions.
+    /// tenants and the `sysdig-falco.toml` entries.
     fn with_sysdig<R>(&self, f: impl FnOnce() -> R) -> R {
         crate::tide::with_sysdig_tenants(self.sysdig_tenants.clone(), || {
             crate::tide::with_falco_definitions(self.falco_definitions.clone(), f)
@@ -1955,19 +1955,23 @@ mod tests {
     }
 
     /// #3493, falco-1.0 Resolution: the profiles read the workspace's
-    /// `falco::1.0` definitions, and a Sysdig rule's names resolve against
+    /// `sysdig-falco.toml` entries, and a Sysdig rule's names resolve against
     /// them; one that does not deploy to the rule's tenant is an error.
     #[test]
     fn a_workspace_definition_resolves_a_rules_macro() {
         let fs = opentide_workspace::MemoryFs::new();
-        let definition = |tenants: &str| {
+        let falco = |tenants: &str| {
             format!(
-                "name: A definition\nmetadata:\n  uuid: 00000000-0000-4000-8003-000000000171\n  schema: falco::1.0\n  version: 1\n  created: '2026-12-11'\n  modified: '2026-12-11'\n  tlp: clear\n  author: Detection Engineering\ndescription: Why.\nfalco:\n  macro: ws_macro\n  condition: evt.type = execve\nconfigurations:\n  sysdig:\n    enabled: true\n    status: PRODUCTION\n{tenants}"
+                "[[macros]]\nname = \"ws_macro\"\ntenants = [{tenants}]\ncondition = \"evt.type = execve\"\n"
             )
         };
         fs.write(
-            "/ws/objects/falco-definitions/ws-macro.yaml",
-            definition(""),
+            "/ws/.opentide/configurations/platforms/sysdig.toml",
+            "enabled = true\n[[tenants]]\nname = \"eu3\"\n[[tenants]]\nname = \"us2\"\n",
+        );
+        fs.write(
+            "/ws/.opentide/configurations/platforms/sysdig-falco.toml",
+            falco("\"eu3\", \"us2\""),
         );
         let rule = |tenants: &str| {
             format!(
@@ -1990,10 +1994,11 @@ mod tests {
                 .map(|d| d.definitions.len()),
             Some(1)
         );
+        // No `tenants`: every configured tenant, which the entry is for.
         assert_eq!(codes(&profiles, &rule("")), []);
         fs.write(
-            "/ws/objects/falco-definitions/ws-macro.yaml",
-            definition("    tenants: [eu3]\n"),
+            "/ws/.opentide/configurations/platforms/sysdig-falco.toml",
+            falco("\"eu3\""),
         );
         let profiles = Profiles::install(&fs, Some(Path::new("/ws")));
         assert_eq!(codes(&profiles, &rule("    tenants: [eu3]\n")), []);

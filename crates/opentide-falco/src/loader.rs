@@ -198,11 +198,11 @@ fn reached_tenants(ctx: &Context) -> Vec<String> {
         .unwrap_or_default()
 }
 
-/// The workspace's list definitions that deploy to every tenant the rule
-/// reaches, by name, in workspace order, each with its base's items followed
-/// by its appends' in file order (the order deploy follows too); those the
-/// block defines itself are left out (the block comes first). A list the
-/// workspace only appends to has no base and is not one.
+/// The workspace's lists that every tenant the rule reaches has, by name, in
+/// file order, each with its base's items followed by its appends' in file
+/// order (the order deploy follows too). A list the tenants have with other
+/// items stays a name, as with snapshots; one only appended to has no base
+/// and is not one.
 fn workspace_lists(ctx: &Context) -> Vec<(String, Vec<String>)> {
     use opentide_core::sysdig::DefinitionKind::List;
     let mut names: Vec<&str> = Vec::new();
@@ -211,23 +211,39 @@ fn workspace_lists(ctx: &Context) -> Vec<(String, Vec<String>)> {
             names.push(&d.name);
         }
     }
+    let reached = ctx.reached();
     names
         .into_iter()
         .filter(|name| ctx.workspace_list(name) == crate::WorkspaceName::Deployed)
-        .filter(|name| ctx.workspace_definitions(List, name).any(|d| !d.append))
-        .map(|name| {
-            let defined: Vec<_> = ctx.workspace_definitions(List, name).collect();
-            let items = defined
-                .iter()
-                .filter(|d| !d.append)
-                .chain(
+        .filter_map(|name| {
+            let items_for = |tenant: Option<&str>| -> Option<Vec<String>> {
+                let defined: Vec<_> = ctx
+                    .workspace_definitions(List, name)
+                    .filter(|d| tenant.is_none_or(|t| d.deploys_to(t)))
+                    .collect();
+                defined.iter().any(|d| !d.append).then(|| {
                     defined
                         .iter()
-                        .filter(|d| d.append && ctx.workspace_reaches(d)),
-                )
-                .flat_map(|d| d.items.iter().cloned())
-                .collect();
-            (name.to_owned(), items)
+                        .filter(|d| !d.append)
+                        .chain(defined.iter().filter(|d| d.append))
+                        .flat_map(|d| d.items.iter().cloned())
+                        .collect()
+                })
+            };
+            let variants: Vec<Option<Vec<String>>> = match &reached {
+                None => vec![items_for(None)],
+                Some(reached) => reached.iter().map(|t| items_for(Some(t))).collect(),
+            };
+            let mut distinct: Vec<Vec<String>> = Vec::new();
+            for items in variants.into_iter().flatten() {
+                if !distinct.contains(&items) {
+                    distinct.push(items);
+                }
+            }
+            match distinct.as_slice() {
+                [items] => Some((name.to_owned(), items.clone())),
+                _ => None,
+            }
         })
         .collect()
 }
@@ -277,7 +293,7 @@ fn expand_lists_order(ctx: &Context) -> Vec<(String, Vec<String>)> {
             .map(str::to_owned)
             .collect(),
     };
-    // The workspace's definitions come between the two (falco-1.0,
+    // The workspace's definitions come between the two (sysdig-1.1 1.13,
     // Resolution): after the defaults and the tenants', before the block.
     let workspace = workspace_lists(ctx);
     for (name, _) in &workspace {
@@ -558,21 +574,13 @@ pub(crate) fn misplaced_lists(
 }
 
 /// How many items the list `name` expands to: the block's or the default
-/// one's, else the workspace definitions' (falco-1.0), else a tenant's
+/// one's, else the workspace's (sysdig-1.1 1.13, through `lists_in_order`), else a tenant's
 /// (#3493), the first snapshot that has it.
 fn list_len(ctx: &Context, name: &str) -> usize {
     lists_in_order(ctx)
         .iter()
         .find(|(n, _)| n == name)
         .map(|(_, items)| items.len())
-        .or_else(|| {
-            // A workspace definition's items: its base's and its appends'.
-            let items: usize = ctx
-                .workspace_definitions(opentide_core::sysdig::DefinitionKind::List, name)
-                .map(|d| d.items.len())
-                .sum();
-            (items > 0).then_some(items)
-        })
         .or_else(|| {
             ctx.tenants
                 .iter()
