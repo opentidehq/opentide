@@ -4221,10 +4221,10 @@ pub mod codes {
             => "A block list names itself: Falco keeps the name as a literal item, which on Sysdig resolves against a tenant list of that name, not this one.";
         // The language server's checks of `policies` against the tenants'
         // snapshots (`opentide sync sysdig`, #3453): the editor's, not validate's.
-        SYSDIG_POLICY_UNKNOWN = "sysdig_policy_unknown"
-            => "A policy id is not in a tenant's snapshot (`opentide sync sysdig`): the tenant has no such policy, or the snapshot is older than the policy.";
-        SYSDIG_POLICY_TYPE = "sysdig_policy_type"
-            => "A policy's type does not fit the block's `source` (`syscall` and `observation` fit `falco`, another source the type of its name): Sysdig refuses the rule in that policy.";
+        SYSDIG_POLICY_MISSING = "sysdig_policy_missing"
+            => "A desired Sysdig policy id is not on the tenant: deploy's preflight and `doctor --live` read the tenant, the editor a snapshot (`opentide sync sysdig`), which may predate the policy.";
+        SYSDIG_POLICY_TYPE_MISMATCH = "sysdig_policy_type_mismatch"
+            => "A desired Sysdig policy's type is not the policy type of the rule's source (`syscall` and `observation` join `falco`): Sysdig refuses the rule in that policy.";
         SYSDIG_POLICY_MANAGED = "sysdig_policy_managed"
             => "A policy is Sysdig-managed: Sysdig changes it with its own releases and does not take a custom rule into it.";
         // A desired policy switched off on the tenant (#3451's preflight and
