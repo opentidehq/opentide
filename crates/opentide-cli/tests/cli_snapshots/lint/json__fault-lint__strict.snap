@@ -58,7 +58,6 @@ findings: 206
   microsoft_defender_unprojected_output | info | objects/rules/encoded-injection-rule-0074.yaml | 67 | 9
   spl_empty_stage | warning | objects/rules/encoded-injection-rule-0129.yaml | 34 | 27
   kql_table_not_declared | warning | objects/rules/encoded-injection-rule-0253.yaml | 49 | 7
-  sysdig_list_self_reference | warning | objects/rules/encoded-injection-rule-0611.yaml | 53 | 9
   microsoft_defender_unprojected_output | info | objects/rules/encoded-relay-rule-0548.yaml | 41 | 9
   microsoft_defender_unprojected_output | info | objects/rules/encoded-spray-rule-0158.yaml | 60 | 9
   microsoft_defender_unprojected_output | info | objects/rules/encoded-tunnel-rule-0431.yaml | 56 | 9
@@ -105,6 +104,7 @@ findings: 206
   kuery_free_text | info | objects/rules/persistent-harvest-rule-0148.yaml | 64 | 7
   lucene_lowercase_operator | warning | objects/rules/persistent-harvest-rule-0246.yaml | 41 | 28
   falco_field_as_value | warning | objects/rules/persistent-implant-rule-0443.yaml | 47 | 39
+  falco_unsafe_na_check | warning | objects/rules/persistent-injection-rule-0583.yaml | 55 | 22
   kql_deprecated_operator | warning | objects/rules/persistent-loader-rule-0166.yaml | 99 | 24
   microsoft_defender_unprojected_output | info | objects/rules/persistent-pivot-rule-0613.yaml | 52 | 9
   microsoft_defender_unprojected_output | info | objects/rules/persistent-relay-rule-0478.yaml | 62 | 9
@@ -191,7 +191,7 @@ findings: 206
   microsoft_defender_unprojected_output | info | objects/rules/silent-implant-rule-0464.yaml | 51 | 9
   kuery_quoted_wildcard | info | objects/rules/silent-injection-rule-0275.yaml | 62 | 20
   microsoft_defender_unprojected_output | info | objects/rules/silent-injection-rule-0492.yaml | 56 | 9
-  falco_unsafe_na_check | warning | objects/rules/silent-loader-rule-0597.yaml | 59 | 22
+  sysdig_list_self_reference | warning | objects/rules/silent-loader-rule-0597.yaml | 62 | 9
   microsoft_defender_unprojected_output | info | objects/rules/silent-pivot-rule-0214.yaml | 57 | 9
   lucene_bare_term | info | objects/rules/silent-pivot-rule-0316.yaml | 39 | 20
   lucene_range_operator | warning | objects/rules/silent-pivot-rule-0316.yaml | 39 | 18

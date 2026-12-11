@@ -3664,6 +3664,10 @@ pub struct CompletionItem {
     /// label: a vocabulary value with its name and aliases.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub filter_text: Option<String>,
+    /// The text accepting the item inserts, when it is not the label: a
+    /// Sysdig policy listed as `<name> · <type> · <id>` inserts its id.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub insert_text: Option<String>,
 }
 
 impl CompletionItem {
@@ -3675,7 +3679,15 @@ impl CompletionItem {
             documentation: None,
             label_detail: None,
             filter_text: None,
+            insert_text: None,
         }
+    }
+
+    /// The item inserting `text` rather than its label.
+    #[must_use]
+    pub fn with_insert_text(mut self, text: impl Into<String>) -> Self {
+        self.insert_text = Some(text.into());
+        self
     }
 
     /// The item with `label_detail` shown beside its label.
@@ -4119,7 +4131,7 @@ pub mod codes {
         // Falco conditions (sysdig-1.0, "Falco language").
         FALCO_PARSE_ERROR = "falco_parse_error" => "The Falco condition does not parse.";
         FALCO_UNKNOWN_FIELD = "falco_unknown_field" suggests Replacement
-            => "The field is not one Falco or its plugins define for the rule's event source; a plugin the engine does not know may add it.";
+            => "The field is not one Falco or its plugins define for the rule's event source; in a Sysdig rule, not one Sysdig serves for the block's source. A warning where Sysdig runs no field validator for the source (`azure_platformlogs`).";
         FALCO_UNKNOWN_MACRO = "falco_unknown_macro" suggests Replacement
             => "The name is not a macro of the block or of the Falco default rules; the tenant may define it, as Sysdig does for its managed macros.";
         FALCO_UNKNOWN_LIST = "falco_unknown_list"
@@ -4158,7 +4170,7 @@ pub mod codes {
         FALCO_UNKNOWN_EVENT = "falco_unknown_event" suggests Replacement
             => "The event type is not in the driver's event table nor a syscall name; libsinsp refuses it.";
         FALCO_UNKNOWN_SOURCE = "falco_unknown_source"
-            => "The event source is not one Falco or its published plugins define, so its fields are not checked.";
+            => "Reserved: an event source the engine had no field catalogue for. No longer reported, since every source a Sysdig custom rule may name has one; an unknown source is `sysdig_source_unknown`.";
         FALCO_APPEND_CONDITION = "falco_append_condition"
             => "A tuning's condition is appended to the tuned rule's condition and must start with `and` or `or`; a new rule's condition must not.";
         FALCO_UNKNOWN_RULE = "falco_unknown_rule" suggests Replacement
@@ -4194,6 +4206,14 @@ pub mod codes {
             => "A block list name appears in an exception value where Falco's expansion would not produce a value list.";
         SYSDIG_LIST_SELF_REFERENCE = "sysdig_list_self_reference"
             => "A block list names itself: Falco keeps the name as a literal item, which on Sysdig resolves against a tenant list of that name, not this one.";
+        // The language server's checks of `policies` against the tenants'
+        // snapshots (`opentide sync sysdig`, #3453): the editor's, not validate's.
+        SYSDIG_POLICY_UNKNOWN = "sysdig_policy_unknown"
+            => "A policy id is not in a tenant's snapshot (`opentide sync sysdig`): the tenant has no such policy, or the snapshot is older than the policy.";
+        SYSDIG_POLICY_TYPE = "sysdig_policy_type"
+            => "A policy's type does not fit the block's `source` (`syscall` and `observation` fit `falco`, another source the type of its name): Sysdig refuses the rule in that policy.";
+        SYSDIG_POLICY_MANAGED = "sysdig_policy_managed"
+            => "A policy is Sysdig-managed: Sysdig changes it with its own releases and does not take a custom rule into it.";
         // A desired policy switched off on the tenant (#3451's preflight and
         // doctor --live; the editor's snapshot check, #3453, reports it too).
         SYSDIG_POLICY_DISABLED = "sysdig_policy_disabled"
@@ -4694,8 +4714,27 @@ pub enum EngineError {
 #[cfg(test)]
 mod tests {
     use super::{
-        CharLines, char_offset, end_on_last_line, nonempty_range, utf16_prefix, utf16_to_points,
+        CharLines, CompletionItem, char_offset, end_on_last_line, nonempty_range, utf16_prefix,
+        utf16_to_points,
     };
+
+    /// An item inserts its label unless it says otherwise, and its insert
+    /// text is serialised only when it has one (#3453).
+    #[test]
+    fn an_item_inserts_its_own_text_when_it_has_one() {
+        let plain = CompletionItem::new("101", "value");
+        assert_eq!(plain.insert_text, None);
+        assert!(
+            !serde_json::to_string(&plain)
+                .unwrap()
+                .contains("insert_text")
+        );
+        let policy = CompletionItem::new("Runtime · falco · 101", "value")
+            .with_insert_text("101  # Runtime");
+        assert_eq!(policy.insert_text.as_deref(), Some("101  # Runtime"));
+        let json = serde_json::to_value(&policy).unwrap();
+        assert_eq!(json["insert_text"], "101  # Runtime");
+    }
 
     const TEXTS: [&str; 6] = ["", "a", "é😀b", "a\r\nb\n", "😀😀\n\né", "x\ny😀z\n"];
 
