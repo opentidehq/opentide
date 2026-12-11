@@ -1129,7 +1129,6 @@ impl<'c> Compiler<'c> {
         }
     }
 
-    /// The values on the right of a comparison.
     /// Whether the snapshot decides the list name `value`: with a snapshot,
     /// a list each tenant defines is no value to check, and one some lack is
     /// an error naming them inside a value list (sysdig-1.1 1.7). `false`:
@@ -1190,6 +1189,7 @@ impl<'c> Compiler<'c> {
         true
     }
 
+    /// The values on the right of a comparison.
     fn right_values(&mut self, check: &Check, op: &str, right: &Expr) {
         let values: Vec<(String, Span)> = match right {
             Expr::Value(v, s) => vec![(v.clone(), *s)],
