@@ -36,6 +36,7 @@ pub mod coverage;
 pub mod diagnostic;
 pub mod discover;
 pub mod fields;
+pub mod falco_deploy;
 pub mod fix;
 pub mod fs;
 pub mod index;
