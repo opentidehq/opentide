@@ -1045,6 +1045,34 @@ async fn a_create_with_no_answer_is_looked_for_in_the_listing() {
     assert_eq!(outcome.state, IdChange::Record("found-id".to_owned()));
 }
 
+/// A create cancelled (Ctrl-C) stops the tenant as cancelled: it is not
+/// read as unconfirmed, even for a rule that carries no uuid tag to look for.
+#[tokio::test]
+async fn a_cancelled_create_stops_the_tenant_and_is_not_unconfirmed() {
+    let stand = Stand::start().await;
+    stand.validation(204, 1).await;
+    Mock::given(method("POST"))
+        .and(path(RULES))
+        .respond_with(ResponseTemplate::new(200).set_delay(Duration::from_secs(30)))
+        .mount(&stand.server)
+        .await;
+    let mut untagged = rule(Action::Create);
+    if let Json::Object(body) = &mut untagged.body {
+        body.insert("tags".into(), Json::Array(Vec::new()));
+    }
+    let cancel = stand.cancel.clone();
+    tokio::spawn(async move {
+        tokio::time::sleep(Duration::from_millis(300)).await;
+        cancel.cancel();
+    });
+    let stopped = deploy_rule(&stand.session(), &untagged).await.unwrap_err();
+    assert!(
+        matches!(stopped.error.as_deref(), Some(ConnectorError::Cancelled)),
+        "{stopped:?}"
+    );
+    assert!(stand.requests("GET", RULES).await.is_empty());
+}
+
 /// #3433: a listing that is not one keeps the create unconfirmed.
 #[tokio::test]
 async fn a_listing_that_is_not_a_list_keeps_the_create_unconfirmed() {

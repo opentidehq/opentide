@@ -557,6 +557,70 @@ mod tests {
         );
     }
 
+    /// A rule reported later that opens its window is not begun again: no
+    /// rule before it was sent with it.
+    #[test]
+    fn a_rule_reported_first_in_its_window_is_begun_once() {
+        let mut host = script(None);
+        let root = host.root.clone();
+        drive_tenant_at_once([5, 1], &mut host, &OsFs, &root, 2).unwrap();
+        assert_eq!(
+            host.calls,
+            [
+                "begin 5",
+                "prepare 5",
+                "begin 1",
+                "prepare 1",
+                "send 1",
+                "report 5",
+                "begin 1",
+                "ended 1 true"
+            ]
+        );
+    }
+
+    /// A host that keeps the default `send_all` sends a window's requests
+    /// one after another, each answered.
+    #[test]
+    fn the_default_send_all_sends_each_request_in_turn() {
+        struct OneByOne(Script);
+        impl TenantHost for OneByOne {
+            type Rule = usize;
+            type Error = String;
+            fn begin(&mut self, rule: &usize) {
+                self.0.begin(rule);
+            }
+            fn prepare(&mut self, rule: &usize) -> Result<Prepare, String> {
+                self.0.prepare(rule)
+            }
+            fn send(&mut self, request: &DeployRequest) -> Result<DeployOutcome, DeployError> {
+                self.0.send(request)
+            }
+            fn ended(&mut self, rule: &usize, driven: Driven) -> Result<Flow, String> {
+                self.0.ended(rule, driven)
+            }
+        }
+        let mut host = OneByOne(script(None));
+        let root = host.0.root.clone();
+        drive_tenant_at_once([1, 2], &mut host, &OsFs, &root, 2).unwrap();
+        assert_eq!(
+            host.0.calls,
+            [
+                "begin 1",
+                "prepare 1",
+                "begin 2",
+                "prepare 2",
+                "send",
+                "send",
+                "ended 1 true",
+                "begin 2",
+                "ended 2 true"
+            ]
+        );
+        // The default report goes on with the next rule.
+        assert_eq!(host.report(&5), Ok(Flow::Continue));
+    }
+
     /// A width of 0 is 1, and a width of 1 sends as `drive_tenant` does.
     #[test]
     fn a_width_of_one_sends_one_rule_at_a_time() {

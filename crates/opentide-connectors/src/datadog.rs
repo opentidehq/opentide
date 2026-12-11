@@ -977,10 +977,15 @@ impl Listings {
         }
         let begun = self.tick();
         let rules = Arc::new(list().await?);
+        // The listing begun last is kept: one begun earlier that ends later
+        // serves fewer creates.
         let mut taken = self.taken();
-        if taken.get(key).is_none_or(|(kept, _)| *kept < begun) {
-            taken.insert(key.to_owned(), (begun, Arc::clone(&rules)));
-        }
+        let read = (begun, Arc::clone(&rules));
+        let newest = match taken.remove(key) {
+            Some(kept) => std::cmp::max_by_key(kept, read, |(tick, _)| *tick),
+            None => read,
+        };
+        taken.insert(key.to_owned(), newest);
         Ok(rules)
     }
 }
