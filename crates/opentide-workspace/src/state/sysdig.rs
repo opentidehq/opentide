@@ -406,7 +406,7 @@ mod tests {
                 " eu3",
                 &SysdigBinding {
                     id: "20482".into(),
-                    recorded: recorded("Shell", &[103, 7, 103]),
+                    recorded: recorded("Shell", &[103, 7, 103, 1]),
                 },
             )
             .unwrap();
@@ -418,14 +418,14 @@ mod tests {
             format!(
                 "{{\n  \"object_uuid\": \"{UUID}\",\n  \"platforms\": {{\n    \"sysdig\": {{\n      \
                  \"eu3\": {{\n        \"id\": \"20482\",\n        \"name\": \"Shell\",\n        \
-                 \"policies\": [\n          7,\n          103\n        ]\n      }}\n    }}\n  }},\n  \
+                 \"policies\": [\n          1,\n          7,\n          103\n        ]\n      }}\n    }}\n  }},\n  \
                  \"schema\": \"deployment.state::1.0\"\n}}\n"
             )
         );
         let again = Shard::load(&fs, Path::new("/ws"), UUID).unwrap();
         assert_eq!(
             again.sysdig_recorded("eu3"),
-            Some(recorded("Shell", &[7, 103]))
+            Some(recorded("Shell", &[1, 7, 103]))
         );
     }
 
