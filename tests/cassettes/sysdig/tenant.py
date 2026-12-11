@@ -7,7 +7,10 @@ port (printed on the first line of stdout) and routes
 custom Falco rules at ``/api/secure/rules`` (ids from 42, a version that an
 update must carry and that it bumps) and runtime policies at
 ``/api/v2/policies``, listed or read by id (#3450), whose update must carry a
-``version`` (``400`` without one, as the live tenant answers). Rule 401 is one
+``version`` (``400`` without one, as the live tenant answers). As the live
+tenant does, an update keeps a rule's name, ``/api/secure/rules/groups?name=``
+answers the rules with exactly that name, and a rule a policy holds cannot be
+deleted (``400``, ``still being used by policies``) (#3449). Rule 401 is one
 the token may not read. Standard library only; deterministic answers.
 """
 
@@ -18,6 +21,7 @@ import os
 import sys
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from typing import Any
+from urllib.parse import parse_qs
 
 POLICY = "opentide managed detections"
 RULES: dict[int, dict[str, Any]] = {}
@@ -70,6 +74,12 @@ class Handler(BaseHTTPRequestHandler):
             STATE["next_id"] += 1
             self._answer(201, rule)
             return
+        if path == "/api/secure/rules/groups" and method == "GET":
+            # The rule-name lookup: the rules with exactly that name.
+            query = parse_qs(self.path.split("?", 1)[1] if "?" in self.path else "")
+            name = query.get("name", [""])[0]
+            self._answer(200, [rule for rule in RULES.values() if rule.get("name") == name])
+            return
         if path.startswith("/api/secure/rules/"):
             rule_id = int(parts[-1])
             if rule_id == 401:
@@ -91,6 +101,10 @@ class Handler(BaseHTTPRequestHandler):
                 self._answer(200, RULES[rule_id])
                 return
             if method == "DELETE":
+                held = any(RULES[rule_id]["name"] in policy["ruleNames"] for policy in POLICIES)
+                if held and not RULES[rule_id].get("details", {}).get("append"):
+                    self._answer(400, {"message": "Rule is still being used by policies"})
+                    return
                 del RULES[rule_id]
                 self._answer(204)
                 return

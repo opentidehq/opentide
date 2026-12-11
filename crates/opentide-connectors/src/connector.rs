@@ -150,6 +150,22 @@ pub struct DeployRequest {
     /// read something of the tenant once (Graylog's version) uses it instead
     /// of reading it again. None when the caller did not begin the tenant.
     pub state: TenantState,
+    /// Sysdig's pending replacement, as deployment state records it on the
+    /// binding (`replaces`, `replaces_name`): the deploy finishes it before
+    /// anything else (sysdig-1.1, Replacement). Other platforms read none.
+    pub replaces: Option<Replaced>,
+}
+
+/// The rule a Sysdig replacement retires. Sysdig keeps a rule's name on
+/// update, so a renamed block's rule is created anew and the old one
+/// retired (sysdig-1.1, Replacement); deployment state keeps it as the
+/// binding's `replaces` and `replaces_name` until the old rule is deleted.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Replaced {
+    /// The old rule's id.
+    pub id: String,
+    /// The old rule's name, which the policies that run it hold.
+    pub name: String,
 }
 
 impl DeployRequest {
@@ -166,6 +182,7 @@ impl DeployRequest {
             now: None,
             recreate_refusal: None,
             state: TenantState::none(),
+            replaces: None,
         }
     }
 
@@ -206,6 +223,14 @@ impl DeployRequest {
     #[must_use]
     pub fn refusing_recreate(mut self, refusal: DeployFailure) -> Self {
         self.recreate_refusal = Some(refusal);
+        self
+    }
+
+    /// The same request, finishing the Sysdig replacement of *replaced*
+    /// ([`DeployRequest::replaces`]).
+    #[must_use]
+    pub fn replacing(mut self, replaced: Replaced) -> Self {
+        self.replaces = Some(replaced);
         self
     }
 

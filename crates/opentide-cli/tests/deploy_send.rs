@@ -1436,14 +1436,14 @@ fn sysdig_forgets_a_rule_to_disable_the_tenant_lost_and_stops_on_a_refused_read(
         "ssl = true\nurl = \"https://sysdig-tenant.invalid/\"\napi_token = \
          \"$SYSDIG_SECURE_API_TOKEN\"\n",
         &[
-            ("a.yaml", lost, block("DISABLED"), "42"),
+            ("a.yaml", lost, block("DISABLED"), "99"),
             ("b.yaml", denied, block("STAGING"), "401"),
             ("c.yaml", after, block("STAGING"), "402"),
         ],
     );
-    // Rule 42 is gone (404); the token may not read rule 401 (403), which
+    // Rule 99 is gone (404); the token may not read rule 401 (403), which
     // stops the tenant: rule 402 is never sent.
-    let (proxy, env, _ca) = replay("sysdig/deploy", &[19, 29], "SYSDIG_SECURE_API_TOKEN");
+    let (proxy, env, _ca) = replay("sysdig/deploy", &[35, 39], "SYSDIG_SECURE_API_TOKEN");
     let (sent, _) = deploy(
         ws.path(),
         "sysdig",
