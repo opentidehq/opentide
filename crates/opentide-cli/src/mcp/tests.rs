@@ -233,6 +233,66 @@ fn every_resource_answers_on_the_corpus() {
     assert_eq!(error["code"], -32602);
 }
 
+/// `opentide://catalogs/sysdig/{tenant}` (#3452): the snapshot `opentide
+/// sync sysdig` wrote, or an error naming the command, as data.
+#[test]
+fn a_sysdig_snapshot_is_served_by_tenant() {
+    let scratch = tempfile::tempdir().unwrap();
+    let ws = corpus(scratch.path());
+    let folder = ws.join(".opentide/catalogs/sysdig/eu3");
+    std::fs::create_dir_all(&folder).unwrap();
+    for (name, text) in [
+        (
+            "meta.json",
+            r#"{"taken": "2026-12-10T00:00:00Z", "tenant": "eu3", "url": "https://user:hunter2@sysdig.invalid/?token=abc#f"}"#,
+        ),
+        (
+            "policies.json",
+            r#"[{"enabled": true, "id": 12, "managed": false, "name": "Runtime", "type": "falco"}]"#,
+        ),
+        (
+            "rules.json",
+            r#"[{"ids": [3, 4], "name": "Shell", "source": "syscall", "tunings": [4]}]"#,
+        ),
+        ("macros.json", r#"[{"condition": "x", "name": "m"}]"#),
+        ("lists.json", r#"[{"items": ["bash"], "name": "shells"}]"#),
+    ] {
+        std::fs::write(folder.join(name), text).unwrap();
+    }
+    let server = server(&ws);
+    let snapshot = read(&server, "opentide://catalogs/sysdig/eu3");
+    // A credential a meta.json holds is never served.
+    assert_eq!(snapshot["meta"]["url"], "https://sysdig.invalid");
+    let text = snapshot.to_string();
+    assert!(!text.contains("hunter2") && !text.contains("abc"), "{text}");
+    assert_eq!(snapshot["policies"][0]["id"], 12);
+    assert_eq!(snapshot["policies"][0]["type"], "falco");
+    assert_eq!(snapshot["rules"][0]["tunings"], json!([4]));
+    assert_eq!(snapshot["macros"][0]["name"], "m");
+    assert_eq!(snapshot["lists"][0]["items"], json!(["bash"]));
+    let missing = read(&server, "opentide://catalogs/sysdig/lab");
+    assert_eq!(
+        missing["error"],
+        r#"no Sysdig snapshot of tenant "lab": run opentide sync sysdig --tenant lab"#
+    );
+    assert_eq!(missing["available"], json!(["eu3"]));
+    // A decoded name is quoted in the command, never run as shell.
+    let quoted = read(&server, "opentide://catalogs/sysdig/x%3B%20rm%20-rf%20~");
+    assert_eq!(
+        quoted["error"],
+        r#"no Sysdig snapshot of tenant "x; rm -rf ~": run opentide sync sysdig --tenant 'x; rm -rf ~'"#
+    );
+    std::fs::write(folder.join("rules.json"), "{").unwrap();
+    let broken = read(&server, "opentide://catalogs/sysdig/eu3");
+    assert!(
+        broken["error"]
+            .as_str()
+            .unwrap()
+            .starts_with(".opentide/catalogs/sysdig/eu3/rules.json is not a Sysdig snapshot file"),
+        "{broken}"
+    );
+}
+
 #[test]
 fn generated_schemas_and_templates_are_served() {
     let scratch = tempfile::tempdir().unwrap();
