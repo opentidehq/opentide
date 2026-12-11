@@ -28,7 +28,12 @@ use tokio_util::sync::CancellationToken;
 
 const TOKEN: (&str, &str) = ("SYSDIG_SECURE_API_TOKEN", "sysdig-test-token-only");
 const UUID: &str = "00000000-0000-4000-8003-0000005d1a90";
-const POLICY: &str = "opentide managed detections";
+/// The tenant's policy, by id as a request names it, and its name.
+const POLICY: &str = "7";
+const POLICY_NAME: &str = "opentide managed detections";
+/// The tenant setup naming `POLICY` for the `falco` type.
+const TENANT_POLICIES: &str =
+    "policies = { falco = [{ id = 7, name = \"opentide managed detections\" }] }";
 const SETUP: &str = r#"
 ssl = true
 url = "https://sysdig-tenant.invalid/"
@@ -189,17 +194,11 @@ fn sysdig_deploy_sends_the_documented_requests() {
     assert_eq!(forgotten.state, IdChange::Forget);
     assert_eq!(forgotten.warnings[0].event, "sysdig_rule_missing");
     // A policy the tenant lacks: the rule is created and recorded, and fails.
-    let missing = deploy(step(
-        Action::Create,
-        "STAGING",
-        None,
-        &[POLICY, "No such policy"],
-    ))
-    .unwrap();
+    let missing = deploy(step(Action::Create, "STAGING", None, &[POLICY, "99"])).unwrap();
     assert_eq!(missing.state, IdChange::Record("44".to_owned()));
     assert_eq!(
         missing.failure.unwrap().message,
-        "sysdig_policy_missing: no runtime policy named 'No such policy' on tenant staging; \
+        "sysdig_policy_missing: no runtime policy with id 99 on tenant staging; \
          create it in Sysdig Secure, or change the block's or the tenant's policies"
     );
     // A rule the tenant rejects: nothing recorded.
@@ -235,7 +234,7 @@ fn sysdig_deploy_sends_the_documented_requests() {
 fn sysdig_the_generic_deployer_adds_a_created_rule_to_the_tenants_policies() {
     let recorded = cassette_first_step();
     let replay = cassette_support::replay_cassette(recorded, &[TOKEN]);
-    let setup = format!("{SETUP}policies = [\"{POLICY}\"]\n");
+    let setup = format!("{SETUP}{TENANT_POLICIES}\n");
     let (tenant, http) = tenant(
         &replay,
         "sysdig",
@@ -733,7 +732,7 @@ fn deploy_with_policy(
         stand.hold_rule(42, 7);
     }
     let (rt, server) = stand.serve();
-    let (tenant, http) = local_with(&server, &format!("policies = [\"{POLICY}\"]"));
+    let (tenant, http) = local_with(&server, TENANT_POLICIES);
     let cancel = CancellationToken::new();
     let cx = TenantContext {
         tenant: &tenant,
@@ -933,7 +932,7 @@ impl Stand {
         Self(Arc::new(std::sync::Mutex::new(Held {
             next_id: 42,
             policy: serde_json::json!({
-                "id": 7, "name": POLICY, "type": "falco", "version": 2,
+                "id": 7, "name": POLICY_NAME, "type": "falco", "version": 2,
                 "ruleNames": held, "rules": [],
             }),
             ..Held::default()
@@ -1126,8 +1125,26 @@ impl opentide_connectors::pace::Clock for Recorded {
 /// What a run of *requests* through the platform's [`Deployer`] on *stand*
 /// (setup naming `POLICY`) ended with, the requests sent and the clock's
 /// sleeps; the requests share one tenant run (`begin`'s state).
-fn run_on(
+fn run_on(stand: &Stand, requests: Vec<opentide_connectors::connector::DeployRequest>) -> RunOn {
+    run_on_with(stand, TENANT_POLICIES, requests)
+}
+
+/// What [`run_on`] gives.
+type RunOn = (
+    Vec<
+        Result<
+            opentide_connectors::connector::DeployOutcome,
+            opentide_connectors::connector::DeployError,
+        >,
+    >,
+    Vec<wiremock::Request>,
+    Vec<std::time::Duration>,
+);
+
+/// [`run_on`], on a tenant whose setup ends with *setup* (its `policies`).
+fn run_on_with(
     stand: &Stand,
+    setup: &str,
     requests: Vec<opentide_connectors::connector::DeployRequest>,
 ) -> (
     Vec<
@@ -1140,7 +1157,7 @@ fn run_on(
     Vec<std::time::Duration>,
 ) {
     let (rt, server) = stand.serve();
-    let (tenant, http) = local_with(&server, &format!("policies = [\"{POLICY}\"]"));
+    let (tenant, http) = local_with(&server, setup);
     let cancel = CancellationToken::new();
     let cx = TenantContext {
         tenant: &tenant,
@@ -1453,7 +1470,7 @@ fn sysdig_a_tenant_run_lists_the_policies_once() {
     stand.hold_rule(42, 7);
     let (outcome, requests) = {
         let (rt, server) = stand.serve();
-        let (tenant, http) = local_with(&server, &format!("policies = [\"{POLICY}\"]"));
+        let (tenant, http) = local_with(&server, TENANT_POLICIES);
         let cancel = CancellationToken::new();
         let cx = TenantContext {
             tenant: &tenant,
@@ -1711,10 +1728,75 @@ fn sysdig_a_policy_is_found_by_its_id_and_a_malformed_id_is_refused() {
         error.failure.message
     );
 
+    for refused in ["007", POLICY_NAME] {
+        let stand = Stand::new(&["Other rule"]);
+        let malformed = create().with_policies(Some(vec![refused.to_owned()]));
+        let (outcomes, requests, _) = run_on(&stand, vec![malformed]);
+        let error = outcomes[0].as_ref().unwrap_err();
+        assert_eq!(error.failure.code, sysdig::POLICY_NAME, "{refused}");
+        assert!(requests.is_empty(), "{:?}", sent(&requests));
+    }
+}
+
+/// sysdig-1.1, Policy resolution: a request that names no policies takes
+/// the tenant setup's for the policy type of the rule's source (`falco` for
+/// `syscall`), never another type's.
+#[test]
+fn sysdig_a_rule_takes_the_tenants_policies_of_its_sources_type() {
     let stand = Stand::new(&["Other rule"]);
-    let malformed = create().with_policies(Some(vec!["007".to_owned()]));
-    let (outcomes, requests, _) = run_on(&stand, vec![malformed]);
-    let error = outcomes[0].as_ref().unwrap_err();
-    assert_eq!(error.failure.code, sysdig::POLICY_NAME);
-    assert!(requests.is_empty(), "{:?}", sent(&requests));
+    let other_type = "policies = { awscloudtrail = [{ id = 7, name = \"opentide managed \
+                      detections\" }] }";
+    let (outcomes, requests, _) = run_on_with(&stand, other_type, vec![create()]);
+    assert!(outcomes[0].is_ok(), "{:?}", outcomes[0]);
+    assert_eq!(stand.rule_names(), serde_json::json!(["Other rule"]));
+    assert!(
+        !sent(&requests)
+            .iter()
+            .any(|line| line.contains("/policies")),
+        "{:#?}",
+        sent(&requests)
+    );
+
+    let stand = Stand::new(&["Other rule"]);
+    let both = "policies = { awscloudtrail = [{ id = 8 }], falco = [{ id = 7, name = \
+                \"opentide managed detections\" }] }";
+    let (outcomes, _, _) = run_on_with(&stand, both, vec![create()]);
+    let outcome = outcomes[0].as_ref().unwrap();
+    assert_eq!(
+        stand.rule_names(),
+        serde_json::json!(["Other rule", "Sysdig Falco Rule"])
+    );
+    assert!(outcome.warnings.is_empty(), "{:?}", outcome.warnings);
+}
+
+/// sysdig-1.1, Tenant setup: a tenant setup label that is not the tenant's
+/// name for the policy is `sysdig_policy_renamed`, a warning; the rule
+/// still joins the policy, by its id. A request that names its own
+/// policies is not checked against the setup's labels.
+#[test]
+fn sysdig_a_tenant_policy_renamed_on_the_tenant_is_a_warning() {
+    let stand = Stand::new(&["Other rule"]);
+    let stale = "policies = { falco = [{ id = 7, name = \"old label\" }] }";
+    let (outcomes, _, _) = run_on_with(&stand, stale, vec![create()]);
+    let outcome = outcomes[0].as_ref().unwrap();
+    assert_eq!(
+        stand.rule_names(),
+        serde_json::json!(["Other rule", "Sysdig Falco Rule"])
+    );
+    let codes: Vec<&str> = outcome
+        .warnings
+        .iter()
+        .map(|warning| warning.code.as_str())
+        .collect();
+    assert_eq!(codes, [sysdig::POLICY_RENAMED]);
+    assert_eq!(
+        outcome.warnings[0].message,
+        "policy 7 is named 'opentide managed detections' on tenant staging, not 'old label' \
+         as the tenant setup labels it; it is still addressed by its id"
+    );
+
+    let stand = Stand::new(&["Other rule"]);
+    let own = create().with_policies(Some(vec![POLICY.to_owned()]));
+    let (outcomes, _, _) = run_on_with(&stand, stale, vec![own]);
+    assert!(outcomes[0].as_ref().unwrap().warnings.is_empty());
 }

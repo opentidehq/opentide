@@ -9,4 +9,4 @@ strategies = ["PREVIEW"]
 ssl = true
 url = "https://eu1.app.sysdig.example"
 api_token = "$SYSDIG_SECURE_API_TOKEN"
-policies = ["opentide managed detections"]
+policies = { falco = [{ id = 7, name = "opentide managed detections" }] }

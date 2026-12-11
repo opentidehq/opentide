@@ -505,21 +505,23 @@ pub fn sysdig_request(
     table: &opentide_compile::config::Tenant,
     action: &Planned,
     strategy: StatusStrategy,
-    tenant_policies: &[String],
 ) -> Result<DeployRequest, CompileError> {
     let compiled = compiler::Sysdig::compile(compile, rule, Some(table))?;
     let body = compiler::Sysdig::body(&compiled);
-    // The block's policy ids (sysdig-1.1) go as decimal text, which the
-    // connector reads as ids; the tenant's policies are still names (#3447).
-    let policies = compiled.policies.map_or_else(
-        || tenant_policies.to_vec(),
-        |ids| {
-            ids.iter()
-                .copied()
-                .map(crate::sysdig::policy_id_text)
-                .collect()
-        },
-    );
+    // The block's policy ids, else the tenant's for the rule's policy type
+    // (sysdig-1.1, Policy resolution), go as decimal text, the one form the
+    // connector reads as ids.
+    let source = body
+        .get("details")
+        .and_then(|details| details.get("source"))
+        .and_then(Json::as_str)
+        .unwrap_or(opentide_compile::sysdig::DEFAULT_SOURCE);
+    let policies = compiled
+        .policies
+        .unwrap_or_else(|| opentide_compile::sysdig::tenant_policies(table, source))
+        .into_iter()
+        .map(crate::sysdig::policy_id_text)
+        .collect();
     let (operation, stored) = operation_of(action, strategy);
     Ok(DeployRequest::new(
         stored.unwrap_or_default(),

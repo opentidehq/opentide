@@ -19,7 +19,7 @@ use crate::config::Tenant;
 use crate::deploy;
 use crate::elastic::rule_techniques;
 use crate::json::{Json, Object};
-use crate::rule::{CompileError, Rule};
+use crate::rule::{CompileCode, CompileError, Rule};
 use crate::strategy::StatusStrategy;
 use crate::typed::set;
 use crate::{Context, attack, typed};
@@ -660,17 +660,70 @@ fn body_of(
 
 /// What a deploy sends for `rule` on `tenant` (none for a dry run): the body
 /// ([`compile_body`]) and the policies the block names ([`block_policies`]),
-/// from one read of the block.
+/// from one read of the block. On a tenant, a rule whose status joins
+/// policies (every strategy but `DISABLEMENT`) and that is not a tuning
+/// must join one: the block's, else the tenant's for its source's policy
+/// type ([`tenant_policies`]); with neither it is `sysdig_policy_required`
+/// (sysdig-1.1, Policy resolution).
 pub fn compile_deployment(
     cx: &Context<'_>,
     rule: &Rule,
     tenant: Option<&Tenant>,
 ) -> Result<SysdigRule, CompileError> {
     let config = config_of(rule)?;
+    if let Some(tenant) = tenant
+        && config.append_to_rule.is_none()
+        && status_strategy(cx, &config)? != StatusStrategy::Disablement
+        && config.policies.is_none()
+    {
+        let source = config.source.as_deref().unwrap_or(DEFAULT_SOURCE);
+        if tenant_policies(tenant, source).is_empty() {
+            return Err(policy_required(tenant, source));
+        }
+    }
     Ok(SysdigRule {
         body: body_of(cx, rule, &config, tenant)?,
         policies: config.policies,
     })
+}
+
+/// The Sysdig policy ids the tenant setup names for the policy type of
+/// `source` (`[tenants.setup.policies]`, sysdig-1.1): a rule whose block
+/// names no `policies` joins these. None for a source Sysdig does not run.
+pub fn tenant_policies(tenant: &Tenant, source: &str) -> Vec<i64> {
+    let Some(kind) = opentide_core::sysdig::policy_type(source) else {
+        return Vec::new();
+    };
+    deploy::setup(tenant, "policies")
+        .and_then(|policies| policies.get(kind))
+        .and_then(Json::as_array)
+        .map(|items| {
+            items
+                .iter()
+                .filter_map(|item| item.get("id").and_then(Json::as_i64))
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+/// `sysdig_policy_required`: a rule of `source` that would join no policy
+/// on `tenant`.
+fn policy_required(tenant: &Tenant, source: &str) -> CompileError {
+    let kind = opentide_core::sysdig::policy_type(source).unwrap_or("falco");
+    CompileError::new(
+        CompileCode::SysdigPolicyRequired,
+        format!(
+            "tenant {:?}: the rule joins no Sysdig policy: its block names no policies, and the \
+             tenant names none of type {kind} (its source is {source}); Sysdig runs only the \
+             rules a policy holds",
+            deploy::tenant_name(tenant)
+        ),
+        Some(
+            "name a policy id in the block's policies, or add one to the tenant's \
+             [tenants.setup.policies] under its type",
+        ),
+    )
+    .at(&["configurations", PLATFORM, "policies"])
 }
 
 /// What a Sysdig deploy sends for a rule on one tenant
