@@ -1113,7 +1113,7 @@ fn lint_reports_a_continuous_defender_rule_s_query_and_not_the_alert_limits() {
 fn a_defender_xdr_rule_s_frequency_and_lookback_are_not_reported() {
     let text = rule(
         "  microsoft_defender:\n    status: STAGING\n    schedule:\n      frequency: 6H\n      \
-         lookback: 7D\n    query: DeviceEvents | take 1\n    entities:\n      hosts: \
+         lookback: 7D\n    query: DeviceEvents | project Timestamp, ReportId, DeviceId | take 1\n    entities:\n      hosts: \
          [{device_id: DeviceId}]\n",
     );
     assert_eq!(lint_check(&text), []);

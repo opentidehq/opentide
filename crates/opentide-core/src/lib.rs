@@ -4621,7 +4621,7 @@ pub mod codes {
         MICROSOFT_DEFENDER_NRT_QUERY = "microsoft_defender_nrt_query"
             => "A `frequency: NRT` rule's query is one Defender documents it cannot run continuously: it reads more than one table or a table outside the NRT list, joins, unions, uses externaldata, has a comment, or reads `EmailEvents`' `LatestDeliveryLocation` or `LatestDeliveryAction`.";
         // microsoft_defender_xdr_schedule is retired (#3500; opentide-cli's
-        // `explain::RETIRED`).
+        // `explain::RETIRED`); its constant stays below, outside the table.
 
         // --- Datadog Cloud SIEM.
 
@@ -4711,6 +4711,11 @@ pub mod codes {
         DATADOG_MESSAGE_TEMPLATE = "datadog_message_template"
             => "A Datadog signal message holds a tag that is a conditional or a helper by its form (`{{#is_mtach ...}}`, `{{evl \"...\"}}`) which Datadog's notification pages do not list.";
     }
+
+    /// Retired in #3500 (Graph accepts any frequency and lookback): no check reports
+    /// it and it is not in [`ALL`]; the constant stays so that the API does not break.
+    #[deprecated(note = "retired: nothing reports this code")]
+    pub const MICROSOFT_DEFENDER_XDR_SCHEDULE: &str = "microsoft_defender_xdr_schedule";
 }
 
 #[derive(Debug, Error)]
