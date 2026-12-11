@@ -2518,6 +2518,47 @@ fn sysdig_a_rule_takes_the_tenants_listed_policies_of_its_sources_type() {
     assert!(outcomes[0].is_ok(), "{:?}", outcomes[0]);
 }
 
+/// `Prober::audit` (`doctor --live`): a listed policy the tenant lacks is a
+/// finding even when no rule needs a type, and a rule's source with no listed
+/// policy of its type is `sysdig_policy_required` even when the setup lists
+/// none to audit.
+#[test]
+fn sysdig_the_setup_audit_reports_a_missing_policy_and_a_source_without_one() {
+    let audited = |setup: &str, sources: &[String]| -> Vec<(String, bool)> {
+        let stand = Stand::new(&["Other rule"]);
+        let (_rt, server) = stand.serve();
+        let (tenant, http) = local_with(&server, setup);
+        let cancel = CancellationToken::new();
+        let cx = TenantContext {
+            tenant: &tenant,
+            http: &http,
+            cancel: &cancel,
+        };
+        let platform = sysdig::Sysdig::default();
+        block_on(platform.prober().unwrap().audit(cx, sources))
+            .unwrap()
+            .unwrap()
+            .unwrap_or_default()
+            .into_iter()
+            .map(|finding| (finding.code.to_owned(), finding.error))
+            .collect()
+    };
+    let syscall = ["syscall".to_owned()];
+    // Policy 9 is not on the tenant; no rule asks for a type.
+    assert_eq!(
+        audited("policies = [{ id = 9 }]", &[]),
+        [("sysdig_policy_missing".to_owned(), true)]
+    );
+    // Nothing listed, a syscall rule: it joins none.
+    assert_eq!(
+        audited("", &syscall),
+        [("sysdig_policy_required".to_owned(), true)]
+    );
+    // Policy 7 is a falco policy on the tenant: a syscall rule joins it.
+    assert!(audited(TENANT_POLICIES, &syscall).is_empty());
+    assert!(audited("", &[]).is_empty());
+}
+
 /// A listed policy that is disabled on the tenant is the warning
 /// `sysdig_policy_disabled` once a tenant run, not once a rule.
 #[test]

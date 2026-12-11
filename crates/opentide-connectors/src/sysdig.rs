@@ -1394,19 +1394,14 @@ fn policies(rule: &RuleDeploy) -> &[String] {
 }
 
 /// *rule* with the policies it joins by type chosen from the run's listing
-/// ([`RuleDeploy::by_type`]); `None` when it names its own, or needs none (a
-/// delete, a lost rule to disable: *forgotten*).
+/// ([`RuleDeploy::by_type`]); `None` when it names its own policies.
 async fn with_policies_by_type(
     client: &Client<'_>,
     rule: &RuleDeploy,
-    forgotten: bool,
 ) -> Result<Option<RuleDeploy>, Failure> {
     let Some(by_type) = &rule.by_type else {
         return Ok(None);
     };
-    if forgotten || matches!(rule.action, Action::Delete(_)) {
-        return Ok(None);
-    }
     // A tenant that lists none has nothing to read the types of.
     let listing = if by_type.listed.is_empty() {
         Arc::default()
@@ -1415,7 +1410,6 @@ async fn with_policies_by_type(
     };
     Ok(Some(RuleDeploy {
         policies: joined_ids(&by_type.listed, &listing, &by_type.kind),
-        by_type: None,
         ..rule.clone()
     }))
 }
@@ -1432,8 +1426,7 @@ async fn run(
         Action::Update(rule_id) => Some(client.get_rule(rule_id).await?),
         _ => None,
     };
-    let forgotten = rule.disable && matches!(remote, Some(None));
-    let resolved = with_policies_by_type(client, rule, forgotten).await?;
+    let resolved = with_policies_by_type(client, rule).await?;
     let rule = resolved.as_ref().unwrap_or(rule);
     // A policy that is no id is refused before any write (sysdig-1.1).
     let policies = policies(rule);
@@ -2496,7 +2489,7 @@ impl Deployer for Sysdig {
             // The block's policies, else the tenant's for the rule's policy
             // type (sysdig-1.1, Policy resolution).
             let kind = policy_type_of(body.as_ref());
-            let (policies, by_type) = requested_policies(cx.tenant, request, kind, delete, &name);
+            let (policies, by_type) = requested_policies(cx.tenant, request, kind, &name);
             let action = match request.operation {
                 Operation::Create => Action::Create,
                 Operation::Update | Operation::Disable => Action::Update(request.rule_id.clone()),
@@ -2572,12 +2565,11 @@ impl Deployer for Sysdig {
 }
 
 /// The policies a request names, else the tenant's listed ones to resolve by
-/// type ([`RuleDeploy::by_type`]); none for a delete or a rule with no name.
+/// type ([`RuleDeploy::by_type`]); none for a rule with no name.
 fn requested_policies(
     tenant: &crate::Tenant,
     request: &DeployRequest,
     kind: &str,
-    delete: bool,
     name: &str,
 ) -> (Vec<String>, Option<ByType>) {
     // No name to find in a policy: the rule is in none of them.
@@ -2586,7 +2578,6 @@ fn requested_policies(
     }
     match request.policies.clone() {
         Some(policies) => (policies, None),
-        None if delete => (Vec::new(), None),
         None => (
             Vec::new(),
             Some(ByType {
@@ -2966,6 +2957,62 @@ mod tests {
         assert_eq!(joined(&tenant, &listing, "falco"), ["1", "3"]);
         assert_eq!(joined(&tenant, &listing, "awscloudtrail"), ["2"]);
         assert!(joined(&tenant, &listing, "okta").is_empty());
+    }
+
+    /// `doctor --live` asks for each event source of the workspace's rules a
+    /// listed policy the tenant has of the type it joins.
+    #[test]
+    fn each_source_needs_a_listed_policy_of_its_type_on_the_tenant() {
+        let listing: Vec<Object> = [
+            json(r#"{"id": 1, "type": "falco"}"#),
+            json(r#"{"id": 2, "type": "okta"}"#),
+        ]
+        .into_iter()
+        .map(|policy| policy.as_object().cloned().unwrap())
+        .collect();
+        let entry = |id: i64| SetupPolicy {
+            policy: PolicyRef::Id(id),
+            label: None,
+        };
+        let sources = |names: &[&str]| -> Vec<String> {
+            names.iter().map(|name| (*name).to_owned()).collect()
+        };
+        let codes = |found: Vec<crate::connector::SetupFinding>| -> Vec<(&'static str, bool)> {
+            found.into_iter().map(|f| (f.code, f.error)).collect()
+        };
+        // A syscall rule joins the falco policy 1; an okta rule the okta one.
+        assert!(
+            required(
+                &listing,
+                &[entry(1), entry(2)],
+                &sources(&["syscall", "okta"])
+            )
+            .is_empty()
+        );
+        // An awscloudtrail rule has none; a tenant listing nothing has none.
+        let found = required(
+            &listing,
+            &[entry(1)],
+            &sources(&["syscall", "awscloudtrail"]),
+        );
+        assert_eq!(codes(found.clone()), [(POLICY_REQUIRED, true)]);
+        assert_eq!(
+            found[0].message,
+            "a rule of source 'awscloudtrail' joins no policy: the tenant setup lists no policy \
+             of type 'awscloudtrail' that the tenant has"
+        );
+        assert_eq!(
+            codes(required(&listing, &[], &sources(&["syscall"]))),
+            [(POLICY_REQUIRED, true)]
+        );
+        // A listed id the tenant lacks is of no type; a source Sysdig does not
+        // run is the model's finding; no source, nothing to ask.
+        assert_eq!(
+            codes(required(&listing, &[entry(9)], &sources(&["syscall"]))).len(),
+            1
+        );
+        assert!(required(&listing, &[entry(1)], &sources(&["aws_cloudtrail"])).is_empty());
+        assert!(required(&listing, &[], &[]).is_empty());
     }
 
     fn answer(status: u16, body: &str) -> Answer {

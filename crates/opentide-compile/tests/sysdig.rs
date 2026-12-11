@@ -736,3 +736,53 @@ fn a_modifier_leaves_the_untouched_keys_text_as_written() {
     assert!(details.contains("proc.name in ( bash, 1.50 )"), "{details}");
     assert!(details.contains("proc.pname = é"), "{details}");
 }
+
+/// The event sources `doctor --live` asks each tenant a policy of: those of
+/// the rules whose block names no `policies`, is no tuning and has a status
+/// a deploy puts in policies.
+#[test]
+fn the_sources_that_join_a_tenants_policies_by_type() {
+    let sources = |block: &str| -> Vec<String> {
+        let workspace = workspace(block);
+        let owned = Owned::new(
+            &Vocabularies::bundled(),
+            &workspace.configuration().resolved,
+        )
+        .unwrap();
+        let index = workspace.index().clone();
+        let cx = owned.context(&index);
+        let object = index.get("rule", UUID).unwrap();
+        let rule = Rule::new(object.root().unwrap(), None);
+        sysdig::policy_sources(&cx, &[rule])
+    };
+    let block = |extra: &str| format!("    status: STAGING\n    condition: proc.name = x\n{extra}");
+    assert_eq!(sources(&block("")), ["syscall"]);
+    assert_eq!(
+        sources(&block("    source: awscloudtrail\n")),
+        ["awscloudtrail"]
+    );
+    // The block names its own policies: nothing is asked of the tenant's.
+    assert!(sources(&block("    policies: [7]\n")).is_empty());
+    // A tuning joins none, and an inert, disabled or deleted rule is never put
+    // in a policy.
+    assert!(
+        sources("    status: STAGING\n    append_to_rule: R\n    condition: and proc.name = x\n")
+            .is_empty()
+    );
+    for status in ["DESIGN", "DISABLED", "REMOVED"] {
+        let inert = format!("    status: {status}\n    condition: proc.name = x\n");
+        assert!(sources(&inert).is_empty(), "{status}");
+    }
+    // Two rules of one source ask once.
+    let workspace = workspace(&block(""));
+    let owned = Owned::new(
+        &Vocabularies::bundled(),
+        &workspace.configuration().resolved,
+    )
+    .unwrap();
+    let index = workspace.index().clone();
+    let cx = owned.context(&index);
+    let root = index.get("rule", UUID).unwrap().root().unwrap();
+    let twice = [Rule::new(root, None), Rule::new(root, None)];
+    assert_eq!(sysdig::policy_sources(&cx, &twice), ["syscall"]);
+}
