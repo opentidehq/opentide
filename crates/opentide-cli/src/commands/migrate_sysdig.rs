@@ -506,6 +506,7 @@ mod tests {
             ("us", vec![policy(101, "Runtime", "falco", false)]),
         ]));
         let migration = migrate(dir.path(), &tenants, Some(&mut lister), true).unwrap();
+        assert!(migration.applied);
         assert_eq!(migration.changed_files, ["objects/rules/r.yaml"]);
         assert!(migration.blocked.is_empty(), "{:?}", migration.blocked);
         assert_eq!(
@@ -631,5 +632,80 @@ mod tests {
         );
         let none = migrate(dir.path(), &[], Some(&mut lister), true).unwrap();
         assert!(none.blocked["objects/rules/r.yaml"][0].starts_with("no Sysdig tenant"));
+    }
+
+    /// The command as a person runs it: the workspace's Sysdig tenants read
+    /// from `platforms/sysdig.toml`, and each one's policies listed over
+    /// HTTP with the tenant's token; nothing is written to the tenant.
+    #[test]
+    fn run_reads_the_workspaces_tenants_and_lists_their_policies() {
+        let rt = tokio::runtime::Runtime::new().unwrap();
+        let server = rt.block_on(wiremock::MockServer::start());
+        rt.block_on(
+            wiremock::Mock::given(wiremock::matchers::method("GET"))
+                .and(wiremock::matchers::path("/api/v2/policies"))
+                .and(wiremock::matchers::header(
+                    "authorization",
+                    "Bearer migrate-test-token",
+                ))
+                .respond_with(wiremock::ResponseTemplate::new(200).set_body_json(
+                    serde_json::json!([
+                        {"id": 101, "name": "Runtime", "type": "falco", "templateId": 0},
+                    ]),
+                ))
+                .mount(&server),
+        );
+        let setup = format!(
+            "[platform]\nenabled = true\nname = \"Sysdig Secure\"\n\n[[tenants]]\nname = \
+             \"eu\"\nstrategies = [\"PREVIEW\"]\n[tenants.setup]\nssl = false\nurl = \
+             \"{}\"\napi_token = \"$SYSDIG_SECURE_API_TOKEN\"\n",
+            server.uri()
+        );
+        let dir = workspace(&[
+            (".opentide/configurations/platforms/sysdig.toml", &setup),
+            ("objects/rules/r.yaml", RULE),
+        ]);
+        let env = Env::from_pairs([("SYSDIG_SECURE_API_TOKEN", "migrate-test-token")]);
+        let args = Args {
+            apply: true,
+            live: true,
+            force: false,
+        };
+        let report = run(&args, None, &env, dir.path(), None);
+        assert_eq!(report.outcome.exit_code, ExitCode::Success, "{report:?}");
+        let written = std::fs::read_to_string(dir.path().join("objects/rules/r.yaml")).unwrap();
+        assert!(written.contains("- 101  # Runtime"), "{written}");
+        let requests = rt.block_on(server.received_requests()).unwrap();
+        assert!(
+            requests.iter().all(|request| request.method.as_str() == "GET"),
+            "{requests:?}"
+        );
+    }
+
+    /// Without `--apply` the run is a plan: nothing is written, and the
+    /// outcome says so.
+    #[test]
+    fn a_run_without_apply_is_a_plan() {
+        let dir = workspace(&[("objects/rules/r.yaml", RULE)]);
+        let tenants = [tenant("eu")];
+        let mut lister = listing(BTreeMap::from([(
+            "eu",
+            vec![policy(101, "Runtime", "falco", false)],
+        )]));
+        let migration = migrate(dir.path(), &tenants, Some(&mut lister), false).unwrap();
+        assert!(!migration.applied);
+        assert_eq!(migration.changed_files, ["objects/rules/r.yaml"]);
+        assert_eq!(
+            std::fs::read_to_string(dir.path().join("objects/rules/r.yaml")).unwrap(),
+            RULE
+        );
+        let args = Args {
+            apply: false,
+            live: true,
+            force: false,
+        };
+        assert_eq!(report(&migration, &args).outcome_kind, Some(OutcomeKind::Plan));
+        let applied = Args { apply: true, ..args };
+        assert_eq!(report(&migration, &applied).outcome_kind, None);
     }
 }

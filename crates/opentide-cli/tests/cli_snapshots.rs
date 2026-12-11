@@ -88,9 +88,10 @@ const GROUPS: &[(&str, &[&str], usize)] = &[
             "new.rule",
             "new.objective",
             "migrate.vocab-scope",
+            "migrate.sysdig",
             "rules.unreviewed",
         ],
-        32,
+        36,
     ),
     // `setup` and its subcommands, the skills catalogue served from its
     // cassettes.

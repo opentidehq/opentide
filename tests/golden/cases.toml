@@ -758,6 +758,12 @@ args = ["migrate", "vocab-scope", "--help"]
 fixtures = ["none"]
 
 [[case]]
+command = "migrate sysdig"
+variant = "help"
+args = ["migrate", "sysdig", "--help"]
+fixtures = ["none"]
+
+[[case]]
 command = "tui"
 variant = "help"
 args = ["tui", "--help"]
@@ -3040,6 +3046,20 @@ command = "migrate vocab-scope"
 variant = "rewrite-force"
 args = ["migrate", "vocab-scope", "--apply", "--force"]
 fixtures = ["vscode-ambiguous"]
+
+# The corpus's Sysdig block is platform::sysdig::1.0 with no policies: a
+# report, then the schema rewritten by --apply, offline (no tenant read).
+[[case]]
+command = "migrate sysdig"
+variant = "default"
+args = ["migrate", "sysdig"]
+fixtures = ["tide-corpus", "none"]
+
+[[case]]
+command = "migrate sysdig"
+variant = "apply"
+args = ["migrate", "sysdig", "--apply"]
+fixtures = ["tide-corpus"]
 
 # Human mode starts the full-screen app, whose frames depend on timing: tui --help covers it.
 [[case]]
