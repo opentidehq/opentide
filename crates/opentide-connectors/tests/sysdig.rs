@@ -115,6 +115,7 @@ fn ok(state: IdChange, policies: Option<&[i64]>, landed: &[&str]) -> RuleOutcome
             name: "Sysdig Falco Rule".to_owned(),
             policies: policies.to_vec(),
             replaces: None,
+            tuning: false,
         }),
         warnings: Vec::new(),
         failure: None,

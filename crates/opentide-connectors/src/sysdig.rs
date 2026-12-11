@@ -1557,16 +1557,18 @@ async fn create(
     // Recorded at once, in no policy: a join that fails leaves a binding the
     // next deploy updates (sysdig-1.1, Lifecycle).
     outcome.state = IdChange::Record(id);
-    outcome.binding = Some(binding(&rule.name, BTreeSet::new()));
+    outcome.binding = Some(binding(rule, BTreeSet::new()));
     reconcile(client, rule, recorded, outcome).await
 }
 
-/// The binding of the rule *name*, recorded in *held*.
-fn binding(name: &str, held: BTreeSet<i64>) -> Recorded {
+/// The binding of *rule*, recorded in *held*: a tuning's says so
+/// (deployment-state 1.15).
+fn binding(rule: &RuleDeploy, held: BTreeSet<i64>) -> Recorded {
     Recorded {
-        name: name.to_owned(),
+        name: rule.name.clone(),
         policies: held.into_iter().collect(),
         replaces: None,
+        tuning: rule.tuning,
     }
 }
 
@@ -1604,7 +1606,7 @@ async fn reconcile(
         recorded.iter().copied().collect()
     };
     let mut held = recorded.clone();
-    outcome.binding = Some(binding(&rule.name, held.clone()));
+    outcome.binding = Some(binding(rule, held.clone()));
     let leaving: BTreeSet<i64> = if rule.disable {
         recorded.union(&desired_ids).copied().collect()
     } else {
@@ -1613,7 +1615,7 @@ async fn reconcile(
                 .edit_policy(&id.to_string(), name, Edit::Join(&rule.name))
                 .await?;
             held.insert(*id);
-            outcome.binding = Some(binding(&rule.name, held.clone()));
+            outcome.binding = Some(binding(rule, held.clone()));
         }
         recorded.difference(&desired_ids).copied().collect()
     };
@@ -1628,7 +1630,7 @@ async fn reconcile(
                     .await?;
             }
             held.remove(&id);
-            outcome.binding = Some(binding(&rule.name, held.clone()));
+            outcome.binding = Some(binding(rule, held.clone()));
         }
     }
     if !rule.tuning {
@@ -2053,25 +2055,30 @@ impl Deployer for Sysdig {
                 .clone()
                 .unwrap_or_else(|| cx.tenant.list("policies").to_vec());
             let mut body: Option<Json> = serde_json::from_slice(&request.body).ok();
-            if request.operation == Operation::Delete && identity(body.as_ref()).0.is_empty() {
-                // A delete sent without a body (a prune) reads the rule: to
-                // find the policies that hold its name, and whether it is a
-                // tuning, whose name is its base rule's.
-                body = match client.get_rule(&request.rule_id).await {
-                    Ok(body) => body,
-                    Err(Failure::Tenant(error)) => return Err(tenant_failure(error)),
-                    Err(Failure::Rule(error)) => return Err(rule_failure((error, None), tenant)),
-                };
-            }
-            let (mut name, tuning) = identity(body.as_ref());
-            if request.operation == Operation::Delete
-                && body.is_some()
-                && let Some(recorded) = &request.recorded
-            {
-                // The name it was deployed under, which a block renamed in
-                // the same change no longer gives.
-                name.clone_from(&recorded.name);
-            }
+            let delete = request.operation == Operation::Delete;
+            let (name, tuning) = match &request.recorded {
+                // A delete or a prune decides from the binding, with no
+                // `GET` (deployment-state 1.15): the name it was deployed
+                // under, which a block renamed in the same change no longer
+                // gives, and whether it is a tuning, whose name is the tuned
+                // rule's.
+                Some(recorded) if delete => (recorded.name.clone(), recorded.tuning),
+                _ => {
+                    if delete && identity(body.as_ref()).0.is_empty() {
+                        // A delete with no binding and no body (the SDK's)
+                        // reads the rule for its name and whether it is a
+                        // tuning.
+                        body = match client.get_rule(&request.rule_id).await {
+                            Ok(body) => body,
+                            Err(Failure::Tenant(error)) => return Err(tenant_failure(error)),
+                            Err(Failure::Rule(error)) => {
+                                return Err(rule_failure((error, None), tenant));
+                            }
+                        };
+                    }
+                    identity(body.as_ref())
+                }
+            };
             if name.is_empty() {
                 // No name to find in a policy: the rule is in none of them.
                 policies.clear();

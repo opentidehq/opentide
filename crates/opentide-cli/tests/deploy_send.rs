@@ -9956,6 +9956,7 @@ impl Deployer for StandIn {
                     name: "Stand-in rule".to_owned(),
                     policies: Vec::new(),
                     replaces: None,
+                    tuning: false,
                 },
             });
         }

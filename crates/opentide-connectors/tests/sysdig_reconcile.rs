@@ -267,6 +267,7 @@ fn recorded(policies: &[i64]) -> Option<Recorded> {
         name: NAME.to_owned(),
         policies: policies.to_vec(),
         replaces: None,
+        tuning: false,
     })
 }
 
@@ -607,7 +608,22 @@ fn through_deployer(
     opentide_connectors::connector::DeployOutcome,
     opentide_connectors::connector::DeployError,
 > {
-    let (_rt, server) = stand.serve();
+    through_deployer_seen(stand, setup, request).0
+}
+
+/// [`through_deployer`], and the requests the tenant received.
+fn through_deployer_seen(
+    stand: &Stand,
+    setup: &str,
+    request: DeployRequest,
+) -> (
+    Result<
+        opentide_connectors::connector::DeployOutcome,
+        opentide_connectors::connector::DeployError,
+    >,
+    Vec<String>,
+) {
+    let (rt, server) = stand.serve();
     let (tenant, http) = tenant(&server, setup);
     let cancel = CancellationToken::new();
     let cx = TenantContext {
@@ -616,7 +632,14 @@ fn through_deployer(
         cancel: &cancel,
     };
     let platform = sysdig::Sysdig::default();
-    block_on(platform.deployer().unwrap().deploy(cx, &request)).unwrap()
+    let result = block_on(platform.deployer().unwrap().deploy(cx, &request)).unwrap();
+    let requests = rt
+        .block_on(server.received_requests())
+        .unwrap()
+        .iter()
+        .map(|request| format!("{} {}", request.method, request.url.path()))
+        .collect();
+    (result, requests)
 }
 
 /// T17: `--prune` of a rule whose file is gone sends no body and no
@@ -767,6 +790,7 @@ fn an_update_joins_under_the_block_s_name() {
         name: "Old name".to_owned(),
         policies: vec![],
         replaces: None,
+        tuning: false,
     }));
     through_deployer(&stand, "", request).unwrap();
     assert_eq!(stand.holding(NAME), [101]);
@@ -842,4 +866,62 @@ fn a_tuning_leaves_no_policy_its_binding_records() {
             .any(|request| request.starts_with("PUT /api/v2")),
         "{requests:?}"
     );
+}
+
+/// A prune decides from the binding, with no `GET` of the rule
+/// (deployment-state 1.15): one that is no tuning leaves every policy
+/// holding its recorded name, then is deleted.
+#[test]
+fn a_prune_reads_no_rule_and_leaves_the_policies_holding_its_name() {
+    let stand = Stand::new(&[(101, &[NAME])]);
+    let request = DeployRequest::delete("42").with_recorded(recorded(&[101]));
+    let (done, requests) = through_deployer_seen(&stand, "", request);
+    done.unwrap();
+    assert!(!stand.has_rule(42));
+    assert_eq!(stand.holding(NAME), Vec::<i64>::new());
+    assert!(
+        !requests.contains(&"GET /api/secure/rules/42".to_owned()),
+        "{requests:?}"
+    );
+}
+
+/// A prune of a tuning, which its binding says it is, leaves no policy (they
+/// hold the tuned rule, by the same name) and reads no rule.
+#[test]
+fn a_pruned_tuning_leaves_the_tuned_rules_policies_alone() {
+    let stand = Stand::new(&[(101, &["Base rule"])]).with(|held| {
+        let mut tuning = rule_body("Base rule", true);
+        tuning["id"] = 42.into();
+        tuning["version"] = 1.into();
+        held.rules.insert(42, tuning);
+    });
+    let binding = Recorded {
+        name: "Base rule".to_owned(),
+        policies: vec![],
+        replaces: None,
+        tuning: true,
+    };
+    let request = DeployRequest::delete("42").with_recorded(Some(binding));
+    let (done, requests) = through_deployer_seen(&stand, "", request);
+    done.unwrap();
+    assert!(!stand.has_rule(42));
+    assert_eq!(stand.holding("Base rule"), [101]);
+    assert_eq!(requests, ["DELETE /api/secure/rules/42"]);
+}
+
+/// A tuning's create records `tuning`, and a rule's does not.
+#[test]
+fn a_tuning_s_binding_says_it_is_one() {
+    let stand = Stand::new(&[(101, &[])]).with(|held| {
+        held.rules.remove(&42);
+    });
+    let mut tuning = rule(Action::Create, &[], None);
+    tuning.tuning = true;
+    tuning.name = "Base rule".to_owned();
+    tuning.body = serde_json::to_vec(&rule_body("Base rule", true)).unwrap();
+    let (outcomes, _) = deploy(&stand, &[rule(Action::Create, &[101], None), tuning]);
+    assert!(!outcomes[0].binding.as_ref().unwrap().tuning);
+    let tuned = outcomes[1].binding.as_ref().unwrap();
+    assert!(tuned.tuning);
+    assert_eq!(tuned.policies, Vec::<i64>::new());
 }
