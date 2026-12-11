@@ -90,6 +90,16 @@ mod tests {
     }
 
     #[test]
+    fn the_condition_is_checked_as_a_sysdig_macro() {
+        // Sysdig takes an event type Falco does not know: a warning there,
+        // an error in plain Falco.
+        let found = condition_findings("evt.type = nosuchevent", false);
+        assert_eq!(found.len(), 1);
+        assert_eq!(found[0].code, "falco_unknown_event");
+        assert_eq!(found[0].severity, opentide_core::Severity::Warning);
+    }
+
+    #[test]
     fn falco_checks_a_condition_whole_or_as_a_fragment() {
         assert_eq!(codes("container.nope = 1", false), ["falco_unknown_field"]);
         assert!(codes("container.id != host", false).is_empty());

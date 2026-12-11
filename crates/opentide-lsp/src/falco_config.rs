@@ -17,8 +17,11 @@ use opentide_core::{ByteSpan, CompletionItem, Diagnostic, Severity, span_to_rang
 use opentide_workspace::fs::MemoryFs;
 use opentide_workspace::sysdig_falco::{self, Body, Entry, Read};
 
-/// The file `text` is, read by the workspace's parser against `tenants`.
-pub(crate) fn read(text: &str, root: &Path, tenants: &[String]) -> Read {
+/// The file `text` is, read by the workspace's parser against `tenants`. The
+/// buffer is the only file of an in-memory workspace: where the real one is
+/// does not change what the file says.
+pub(crate) fn read(text: &str, tenants: &[String]) -> Read {
+    let root = Path::new("/workspace");
     let fs = MemoryFs::new();
     fs.write(root.join(sysdig_falco::FILE), text.as_bytes());
     sysdig_falco::read(&fs, root, tenants)
@@ -52,8 +55,8 @@ fn diagnostic(
 }
 
 /// The file's findings: the parser's, then Falco's on each macro.
-pub(crate) fn diagnostics(text: &str, root: &Path, tenants: &[String]) -> Vec<Diagnostic> {
-    let read = read(text, root, tenants);
+pub(crate) fn diagnostics(text: &str, tenants: &[String]) -> Vec<Diagnostic> {
+    let read = read(text, tenants);
     let mut out: Vec<Diagnostic> = read
         .issues
         .iter()
@@ -124,8 +127,8 @@ fn describe(entry: &Entry) -> String {
 }
 
 /// What hovering over the `name` of an entry says.
-pub(crate) fn hover(text: &str, offset: usize, root: &Path, tenants: &[String]) -> Option<String> {
-    read(text, root, tenants)
+pub(crate) fn hover(text: &str, offset: usize, tenants: &[String]) -> Option<String> {
+    read(text, tenants)
         .entries
         .iter()
         .find(|entry| inside(&entry.name_span, offset))
@@ -137,10 +140,9 @@ pub(crate) fn hover(text: &str, offset: usize, root: &Path, tenants: &[String]) 
 pub(crate) fn completions(
     text: &str,
     offset: usize,
-    root: &Path,
     tenants: &[String],
 ) -> Option<Vec<CompletionItem>> {
-    let read = read(text, root, tenants);
+    let read = read(text, tenants);
     let entry = read
         .entries
         .iter()
@@ -166,12 +168,8 @@ mod tests {
         vec!["eu3".to_owned(), "lab".to_owned()]
     }
 
-    fn root() -> &'static Path {
-        Path::new("/ws")
-    }
-
     fn found(text: &str) -> Vec<(String, u32)> {
-        diagnostics(text, root(), &tenants())
+        diagnostics(text, &tenants())
             .into_iter()
             .map(|d| (d.code, d.range.start.line))
             .collect()
@@ -202,25 +200,32 @@ mod tests {
         let text = "[[lists]]\nname = \"ci_runners\"\ntenants = [\"eu3\"]\nitems = [1, 2]\n[[macros]]\nname = \"m\"\nappend = true\nenabled = false\ntenants = [\"eu3\", \"lab\"]\ncondition = \"and container.id != host\"\n";
         let at = |needle: &str| text.find(needle).unwrap() + 1;
         assert_eq!(
-            hover(text, at("ci_runners"), root(), &tenants()).unwrap(),
+            hover(text, at("ci_runners"), &tenants()).unwrap(),
             "**ci_runners** · Falco list, 2 items\n\ndeploys to `eu3`"
         );
         assert_eq!(
-            hover(text, at("\"m\""), root(), &tenants()).unwrap(),
+            hover(text, at("\"m\""), &tenants()).unwrap(),
             "**m** · Falco macro, an append (disabled)\n\ndeploys to `eu3`, `lab`"
         );
-        assert_eq!(hover(text, at("items"), root(), &tenants()), None);
+        assert_eq!(hover(text, at("items"), &tenants()), None);
     }
 
     #[test]
     fn a_tenants_array_offers_the_configured_tenants_not_yet_named() {
         let text = "[[lists]]\nname = \"a\"\ntenants = [\"eu3\", ]\nitems = [1]\n";
         let at = text.find(", ]").unwrap() + 2;
-        let items = completions(text, at, root(), &tenants()).unwrap();
+        let items = completions(text, at, &tenants()).unwrap();
         let labels: Vec<&str> = items.iter().map(|item| item.label.as_str()).collect();
         assert_eq!(labels, ["lab"]);
         assert_eq!(items[0].insert_text.as_deref(), Some("\"lab\""));
-        assert!(completions(text, 3, root(), &tenants()).is_none());
-        assert!(completions(text, text.find("items").unwrap() + 3, root(), &tenants()).is_none());
+        assert!(completions(text, 3, &tenants()).is_none());
+        // Not on the `[` or past the `]`: inside the array only.
+        let open = text.find("[\"eu3").unwrap();
+        let close = text.find(", ]").unwrap() + 3;
+        assert!(completions(text, open, &tenants()).is_none());
+        assert!(completions(text, close, &tenants()).is_none());
+        assert!(completions(text, open + 1, &tenants()).is_some());
+        assert!(completions(text, close - 1, &tenants()).is_some());
+        assert!(completions(text, text.find("items").unwrap() + 3, &tenants()).is_none());
     }
 }
