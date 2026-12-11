@@ -176,8 +176,12 @@ pub fn reference_order(rules: &[(String, Vec<String>)]) -> Vec<usize> {
             })
         })
     };
-    while let Some(next) = (0..rules.len()).find(|&index| !placed[index] && !needs(index, &placed))
-    {
+    // Each pass places one rule, so there are at most as many passes as rules.
+    for _ in 0..rules.len() {
+        let Some(next) = (0..rules.len()).find(|&index| !placed[index] && !needs(index, &placed))
+        else {
+            break;
+        };
         placed[next] = true;
         order.push(next);
     }
@@ -1204,18 +1208,8 @@ fn tags(
 
 /// The body of `rule` under `strategy` on `tenant` (none for a dry run,
 /// which shows a notification alias as `<tenant:notifications.ALIAS>` and no
-/// tenant tags), RFC §7.2.
-pub fn compile_body(
-    cx: &Context<'_>,
-    rule: &Rule,
-    strategy: StatusStrategy,
-    tenant: Option<&Tenant>,
-) -> Result<Json, CompileError> {
-    compile_body_with(cx, rule, strategy, tenant, References::Placeholders)
-}
-
-/// [`compile_body`], with the ids of the rules `from: signals` queries name
-/// read as `references` says.
+/// tenant tags), RFC §7.2, with the ids of the rules `from: signals` queries
+/// name read as `references` says.
 pub fn compile_body_with(
     cx: &Context<'_>,
     rule: &Rule,

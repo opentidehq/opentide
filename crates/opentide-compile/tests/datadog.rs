@@ -892,6 +892,34 @@ fn rule_references_resolve_or_fail() {
             .contains("Deploy rule 00000000-0000-4000-8003-000000000141 to that tenant first"),
         "{error}"
     );
+    // A named rule the workspace holds is named with its name (here the rule
+    // itself, which only the workspace check refuses).
+    let named = text.replace(
+        "rules: [00000000-0000-4000-8003-000000000141]",
+        "rules: [00000000-0000-4000-8003-000000000143]",
+    );
+    assert_ne!(named, text);
+    let error = with_rule(&named, |cx, rule| {
+        datadog::compile_rule_with(
+            cx,
+            rule,
+            StatusStrategy::Release,
+            Some(&spec_tenant()),
+            datadog::References::Tenant {
+                tenant: "datadog-eu",
+                ids: &ids,
+            },
+        )
+        .unwrap_err()
+    });
+    assert!(
+        error.reason.contains(
+            "counts the signals of rule 00000000-0000-4000-8003-000000000143 (Okta brute force \
+             signal"
+        ),
+        "{}",
+        error.reason
+    );
     // Two rules named in one query are ORed, in the order of `rules`, and an
     // upper-case UUID finds its id.
     let two = block_rule(
