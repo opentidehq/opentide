@@ -1748,7 +1748,7 @@ class DefenderAlert:
     @property
     def custom_details(self, /) -> dict[str, str] | None:
         """
-        Alert custom details: detail name to result column. Not sent when unset.
+        Alert custom details: detail name to result column. Unset: not sent on create, `{}` on update.
         """
     @property
     def description(self, /) -> str | None:
@@ -3222,7 +3222,8 @@ class DefenderSchedule:
     @property
     def lookback(self, /) -> str | None:
         """
-        **Beta-only.** `<n>H` or `<n>D`. Omitted, Defender derives the lookback from the frequency.
+        **Beta-only.** `<n>H` or `<n>D`. Omitted, Defender derives the lookback from the frequency;
+        an update then sends the one Defender applies, when it has one (Request body).
         """
     def model_copy(self, /, update: dict | None = None, *, deep: bool = False) -> DefenderSchedule:
         """
