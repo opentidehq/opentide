@@ -11,7 +11,9 @@ update must carry and that it bumps) and runtime policies at
 tenant does, an update keeps a rule's name, ``/api/secure/rules/groups?name=``
 answers the rules with exactly that name, and a rule a policy holds cannot be
 deleted (``400``, ``still being used by policies``) (#3449). Rule 401 is one
-the token may not read. Standard library only; deterministic answers.
+the token may not read. For ``opentide sync sysdig`` (#3452) it also serves a
+synthetic catalogue: the rules', macros' and lists' summaries and their
+``groups?name=``. Standard library only; deterministic answers.
 """
 
 from __future__ import annotations
@@ -21,7 +23,6 @@ import os
 import sys
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from typing import Any
-from urllib.parse import parse_qs
 
 POLICY = "opentide managed detections"
 RULES: dict[int, dict[str, Any]] = {}
@@ -30,6 +31,64 @@ POLICIES: list[dict[str, Any]] = [
     {"id": 8, "name": "Ünïcode policy", "ruleNames": [], "type": "falco", "version": 1},
 ]
 STATE = {"next_id": 42}
+
+# The catalogue `opentide sync sysdig` reads (#3452), synthetic: one rule name
+# two rules share (a base rule and its tuning), one rule of its own, one macro
+# with an appending definition, one list. One name of each kind is read by
+# `groups?name=`, so the requests come in one order whatever runs at once.
+RULE_SUMMARIES = [
+    {
+        "ids": [3, 5],
+        "name": "Shell in container",
+        "ruleType": "FALCO",
+        "publishedBys": [{"origin": "Secure UI", "versionId": ""}],
+    },
+    {
+        "ids": [9],
+        "name": "Cloud trail tampering",
+        "source": "awscloudtrail",
+        "ruleType": "FALCO",
+        "publishedBys": [{"origin": "Sysdig", "versionId": "1.0.0"}],
+    },
+]
+RULE_GROUPS = {
+    "Shell in container": [
+        {"id": 3, "name": "Shell in container", "details": {"append": False}},
+        {"id": 5, "name": "Shell in container", "details": {"append": True}},
+    ],
+}
+MACROS = {
+    "spawned": [
+        {
+            "id": 11,
+            "name": "spawned",
+            "origin": "Sysdig",
+            "versionId": "1.2.0",
+            "append": False,
+            "condition": {"condition": "evt.type = execve"},
+        },
+        {
+            "id": 12,
+            "name": "spawned",
+            "origin": "Secure UI",
+            "versionId": None,
+            "append": True,
+            "condition": {"condition": "and proc.name != ünïcode"},
+        },
+    ],
+}
+LISTS = {
+    "shells": [
+        {
+            "id": 21,
+            "name": "shells",
+            "origin": "Sysdig",
+            "versionId": "1.2.0",
+            "append": False,
+            "items": {"items": ["bash", "sh"]},
+        },
+    ],
+}
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -65,6 +124,8 @@ class Handler(BaseHTTPRequestHandler):
         body = self._body() if method in ("POST", "PUT") else None
         path = self.path.split("?", 1)[0]
         parts = path.strip("/").split("/")
+        if method == "GET" and self._catalogue(path):
+            return
         if path == "/api/secure/rules" and method == "POST":
             if "Rejected" in str(body.get("name")):
                 self._answer(422, {"errors": [{"reason": "condition does not compile"}]})
@@ -73,12 +134,6 @@ class Handler(BaseHTTPRequestHandler):
             RULES[STATE["next_id"]] = rule
             STATE["next_id"] += 1
             self._answer(201, rule)
-            return
-        if path == "/api/secure/rules/groups" and method == "GET":
-            # The rule-name lookup: the rules with exactly that name.
-            query = parse_qs(self.path.split("?", 1)[1] if "?" in self.path else "")
-            name = query.get("name", [""])[0]
-            self._answer(200, [rule for rule in RULES.values() if rule.get("name") == name])
             return
         if path.startswith("/api/secure/rules/"):
             rule_id = int(parts[-1])
@@ -131,6 +186,41 @@ class Handler(BaseHTTPRequestHandler):
                     self._answer(200, POLICIES[index])
                     return
         self._answer(404, {"message": f"no route for {method} {path}"})
+
+    def _catalogue(self, path: str) -> bool:
+        """The catalogue's summaries and groups; whether *path* was one."""
+        from urllib.parse import parse_qs, urlsplit
+
+        name = parse_qs(urlsplit(self.path).query).get("name", [""])[0]
+
+        def summary(named: dict[str, list[dict[str, Any]]]) -> list[dict[str, Any]]:
+            return [
+                {"ids": [each["id"] for each in definitions], "name": key, "publishedBys": []}
+                for key, definitions in named.items()
+            ]
+
+        summaries = {
+            "/api/secure/rules/summaries": RULE_SUMMARIES,
+            "/api/secure/falco/macros/summaries": summary(MACROS),
+            "/api/secure/falco/lists/summaries": summary(LISTS),
+        }
+        groups = {
+            "/api/secure/rules/groups": RULE_GROUPS,
+            "/api/secure/falco/macros/groups": MACROS,
+            "/api/secure/falco/lists/groups": LISTS,
+        }
+        if path in summaries:
+            self._answer(200, summaries[path])
+            return True
+        if path in groups:
+            held = groups[path].get(name, [])
+            if path == "/api/secure/rules/groups":
+                # The rule-name lookup (#3449): the rules a deploy created
+                # with exactly that name too.
+                held = held + [rule for rule in RULES.values() if rule.get("name") == name]
+            self._answer(200, held)
+            return True
+        return False
 
     def do_GET(self) -> None:
         self._handle("GET")

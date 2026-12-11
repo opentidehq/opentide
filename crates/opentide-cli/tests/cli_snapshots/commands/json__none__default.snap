@@ -9626,6 +9626,230 @@ exit: 0
       "title": "StateBinding",
       "type": "object"
     },
+    "SyncSysdigCounts": {
+      "properties": {
+        "lists": {
+          "title": "Lists",
+          "type": "integer"
+        },
+        "macros": {
+          "title": "Macros",
+          "type": "integer"
+        },
+        "policies": {
+          "title": "Policies",
+          "type": "integer"
+        },
+        "rules": {
+          "title": "Rules",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "policies",
+        "macros",
+        "lists",
+        "rules"
+      ],
+      "title": "SyncSysdigCounts",
+      "type": "object"
+    },
+    "SyncSysdigResult": {
+      "additionalProperties": true,
+      "description": "``opentide sync sysdig``: each Sysdig tenant's snapshot, written or checked.",
+      "properties": {
+        "check": {
+          "description": "Whether the run was --check: nothing written",
+          "title": "Check",
+          "type": "boolean"
+        },
+        "command": {
+          "description": "The command that ran, such as 'validate query'",
+          "title": "Command",
+          "type": "string"
+        },
+        "duration_ms": {
+          "description": "Wall time of the command",
+          "title": "Duration Ms",
+          "type": "integer"
+        },
+        "error": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "On a failure: the error message",
+          "title": "Error"
+        },
+        "exit_code": {
+          "description": "The process exit code",
+          "title": "Exit Code",
+          "type": "integer"
+        },
+        "failure": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/FailureModel"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "null exactly when exit_code is 0"
+        },
+        "message": {
+          "description": "The outcome in one sentence",
+          "title": "Message",
+          "type": "string"
+        },
+        "next_actions": {
+          "description": "Commands worth running next",
+          "items": {
+            "$ref": "#/$defs/NextActionModel"
+          },
+          "title": "Next Actions",
+          "type": "array"
+        },
+        "ok": {
+          "description": "false when the command failed",
+          "title": "Ok",
+          "type": "boolean"
+        },
+        "platform": {
+          "const": "sysdig",
+          "title": "Platform",
+          "type": "string"
+        },
+        "schema_version": {
+          "const": 1,
+          "description": "Version of the envelope",
+          "title": "Schema Version",
+          "type": "integer"
+        },
+        "status": {
+          "description": "completed, passed, issues, skipped or failed",
+          "title": "Status",
+          "type": "string"
+        },
+        "summary": {
+          "additionalProperties": true,
+          "description": "Counts behind the outcome line",
+          "title": "Summary",
+          "type": "object"
+        },
+        "tenants": {
+          "items": {
+            "$ref": "#/$defs/SyncSysdigTenant"
+          },
+          "title": "Tenants",
+          "type": "array"
+        },
+        "warnings": {
+          "description": "Present when the command has warnings",
+          "items": {
+            "type": "string"
+          },
+          "title": "Warnings",
+          "type": "array"
+        }
+      },
+      "required": [
+        "ok",
+        "status",
+        "message",
+        "schema_version",
+        "command",
+        "duration_ms",
+        "exit_code",
+        "summary",
+        "next_actions",
+        "failure"
+      ],
+      "title": "SyncSysdigResult",
+      "type": "object"
+    },
+    "SyncSysdigTenant": {
+      "description": "One tenant's sync.",
+      "properties": {
+        "changed": {
+          "description": "The files written, or under --check that would be, in the order written",
+          "items": {
+            "type": "string"
+          },
+          "title": "Changed",
+          "type": "array"
+        },
+        "counts": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/SyncSysdigCounts"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "What the tenant holds; null when it could not be read"
+        },
+        "error": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Why the tenant failed",
+          "title": "Error"
+        },
+        "folder": {
+          "description": "The snapshot's folder, relative to the workspace",
+          "title": "Folder",
+          "type": "string"
+        },
+        "requests": {
+          "description": "GET requests sent to the tenant",
+          "title": "Requests",
+          "type": "integer"
+        },
+        "seconds": {
+          "title": "Seconds",
+          "type": "number"
+        },
+        "status": {
+          "description": "changed, unchanged, drift (--check) or failed",
+          "enum": [
+            "changed",
+            "unchanged",
+            "drift",
+            "failed"
+          ],
+          "title": "Status",
+          "type": "string"
+        },
+        "tenant": {
+          "title": "Tenant",
+          "type": "string"
+        }
+      },
+      "required": [
+        "tenant",
+        "folder",
+        "status",
+        "counts",
+        "changed",
+        "requests",
+        "seconds",
+        "error"
+      ],
+      "title": "SyncSysdigTenant",
+      "type": "object"
+    },
     "TechniqueCoverage": {
       "additionalProperties": true,
       "description": "The rules that cover a technique: listed by the rule, or inherited from its objective.",
@@ -13625,6 +13849,78 @@ exit: 0
     {
       "arguments": [],
       "deprecated": false,
+      "example": "opentide sync sysdig",
+      "group": true,
+      "help": "Read a tenant's catalogue into the workspace\n\nWrites what a platform's tenant holds (for Sysdig Secure: its runtime\npolicies, macros, lists and rule names) under .opentide/catalogs/, for\nvalidation and the editor to read. Read-only on the tenant.",
+      "name": "sync",
+      "options": [],
+      "output_schema": {
+        "$ref": "#/$defs/CommandError"
+      },
+      "path": "sync",
+      "runs_alone": false,
+      "subcommands": [
+        "sysdig"
+      ],
+      "summary": "Read a tenant's catalogue into the workspace"
+    },
+    {
+      "arguments": [],
+      "deprecated": false,
+      "example": "opentide sync sysdig",
+      "group": false,
+      "help": "Write each Sysdig tenant's policies, macros, lists and rule names into the workspace\n\nReads each Sysdig Secure tenant with GET requests only and writes its snapshot\nto .opentide/catalogs/sysdig/<tenant>/: policies.json, macros.json, lists.json,\nrules.json and meta.json, sorted, so a sync shows what changed on the tenant as\na git diff. A file is written only when it changes. --check writes nothing and\nexits 1 when the snapshot differs from the tenant.",
+      "name": "sysdig",
+      "options": [
+        {
+          "choices": null,
+          "default": null,
+          "envvars": [],
+          "flags": [
+            "--tenant"
+          ],
+          "help": "Tenant to sync (repeatable; default: every Sysdig tenant)",
+          "is_flag": false,
+          "multiple": true,
+          "name": "tenant",
+          "required": false,
+          "secondary_flags": [],
+          "type": "string"
+        },
+        {
+          "choices": null,
+          "default": false,
+          "envvars": [],
+          "flags": [
+            "--check"
+          ],
+          "help": "Write nothing; exit 1 when the snapshot differs from the tenant",
+          "is_flag": true,
+          "multiple": false,
+          "name": "check",
+          "required": false,
+          "secondary_flags": [],
+          "type": "boolean"
+        }
+      ],
+      "output_schema": {
+        "anyOf": [
+          {
+            "$ref": "#/$defs/SyncSysdigResult"
+          },
+          {
+            "$ref": "#/$defs/CommandError"
+          }
+        ]
+      },
+      "path": "sync sysdig",
+      "runs_alone": true,
+      "subcommands": [],
+      "summary": "Write each Sysdig tenant's policies, macros, lists and rule names into the workspace"
+    },
+    {
+      "arguments": [],
+      "deprecated": false,
       "example": "opentide setup",
       "group": true,
       "help": "Set up a detection repository and its tooling",
@@ -16274,15 +16570,15 @@ exit: 0
       "type": "boolean"
     }
   ],
-  "message": "60 commands",
+  "message": "62 commands",
   "next_actions": [],
   "ok": true,
   "program": "opentide",
   "schema_version": 1,
   "status": "completed",
   "summary": {
-    "commands": 60,
-    "groups": 15
+    "commands": 62,
+    "groups": 16
   },
   "version": "0.28.1"
 }

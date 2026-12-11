@@ -24,6 +24,7 @@ facade (`xtask/layers.toml`), above the applications: its features reach opentid
 | `src/queries.rs` | The queries checks: the engines (`queries` feature, from opentide-analysis's `queries`), else a stand-in that reports `engine_unavailable` |
 | `src/deploy.rs` | `Workspace::deploy_plan` over `opentide_compile::dry_run`; `Strategy`, `DeployPlanOptions`, `DeployPlan` |
 | `src/models.rs`, `catalog.rs`, `validate.rs`, `lint.rs` | Curated re-exports of the internal crates' types |
+| `src/sysdig.rs` | A Sysdig tenant's snapshot (`opentide sync sysdig`, #3452): `Workspace::sysdig_tenants`, `Workspace::sysdig_snapshot`, the snapshot's types re-exported from opentide-workspace's `catalogs::sysdig` |
 | `src/cli.rs` | `cli` feature: `main`, `main_with_version` (a host whose version is its package's: the Python binding), `exit`, `run_json`, `VERSION` |
 | `src/analysis.rs` | `analysis` feature: `analyze_query`, `highlight`, `legend` and their types, over `opentide-analysis` (the Python binding's `analyze_query` and `highlight`, the browser build) |
 | `src/plugins.rs` | `plugins` feature: the platform plugin host, `set_host`, `configurations` and the connectors' traits a plugin implements (the Python binding's plugin host, UC-4.5) |
