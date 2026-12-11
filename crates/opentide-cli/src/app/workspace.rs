@@ -27,15 +27,6 @@ impl Run<'_> {
                 self.env,
                 &self.cwd,
             ),
-            RootCommand::Migrate(MigrateArgs {
-                command: Some(MigrateCommand::Sysdig(args)),
-            }) => crate::commands::migrate_sysdig::run(
-                &crate::commands::migrate_sysdig::Args::from(args),
-                self.globals.repo.as_deref(),
-                self.env,
-                &self.cwd,
-                self.globals.proxy.as_deref(),
-            ),
             RootCommand::Sync(SyncArgs {
                 command: Some(SyncCommand::Sysdig(args)),
             }) => self.sync_sysdig(args),

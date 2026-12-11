@@ -341,10 +341,11 @@ pub fn tenant_state() -> TenantState {
 }
 
 /// What a listed policy is kept as: its `id`, `name`, `type` and
-/// `ruleNames`, and whether Sysdig manages it (`isDefault`, `templateId`).
+/// `ruleNames`, which reconcile and a retire read to find the policies that
+/// hold a rule.
 fn summary(policy: &Object) -> Object {
     let mut kept = Object::new();
-    for key in ["id", "name", "type", "ruleNames", "isDefault", "templateId"] {
+    for key in ["id", "name", "type", "ruleNames"] {
         if let Some(value) = policy.get(key) {
             kept.insert(key.into(), value.clone());
         }
@@ -1845,10 +1846,9 @@ pub fn policy_id_text(id: i64) -> String {
 
 /// A request's policy read strictly (sysdig-1.1): only canonical decimal
 /// text of an id of at least 1 (no sign, no leading zeros, no white space,
-/// within `i64`) is an id. Other text that looks like a number (`0`, `-1`,
-/// `007`, ` 7`, `1e3`, `1.5`, one past `i64::MAX`) is `sysdig_policy_id`, as
-/// the block's own `0` or `-1` is; any other text is a name, the sysdig-1.0
-/// form, `sysdig_policy_name`.
+/// within `i64`) is an id. Any other text (`0`, `-1`, `007`, ` 7`, `1e3`,
+/// `1.5`, one past `i64::MAX`, a name) is `sysdig_policy_id`, as the block's
+/// own `0` or `"p"` is.
 fn policy_ref(item: &str) -> Result<i64, ApiError> {
     let canonical = !item.is_empty()
         && !item.starts_with('0')
@@ -1856,35 +1856,13 @@ fn policy_ref(item: &str) -> Result<i64, ApiError> {
     if canonical && let Ok(id) = item.parse::<i64>() {
         return Ok(id);
     }
-    let trimmed = item.trim();
-    let numeric = trimmed
-        .bytes()
-        .next()
-        .is_some_and(|first| first.is_ascii_digit() || b"+-.".contains(&first))
-        && trimmed
-            .bytes()
-            .all(|byte| byte.is_ascii_digit() || b"+-.eE_".contains(&byte));
-    let (code, message) = if numeric {
-        (
-            POLICY_ID,
-            format!(
-                "sysdig_policy_id: policy '{item}' is not a Sysdig policy id: an id is written \
-                 as decimal digits, at least 1, with no sign, leading zero or space"
-            ),
-        )
-    } else {
-        (
-            POLICY_NAME,
-            format!(
-                "sysdig_policy_name: policy '{item}' is a name: a Sysdig policy is named by its \
-                 integer id; `opentide migrate sysdig` resolves names to ids"
-            ),
-        )
-    };
     Err(ApiError {
-        code,
+        code: POLICY_ID,
         status: None,
-        message,
+        message: format!(
+            "sysdig_policy_id: policy '{item}' is not a Sysdig policy id: an integer of at \
+             least 1, written as decimal digits with no sign, leading zero or space"
+        ),
     })
 }
 
@@ -1987,53 +1965,6 @@ fn with_rule_names(policy: &Object, names: Vec<Json>, joined: Option<&str>) -> O
     }
     updated.insert("ruleNames".into(), Json::Array(names));
     updated
-}
-
-/// A runtime policy as [`list_policies`] gives it.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct PolicySummary {
-    /// Its Sysdig id.
-    pub id: i64,
-    /// Its name; names are unique only per type.
-    pub name: String,
-    /// Its policy type (`falco`, `awscloudtrail`, ...).
-    pub kind: String,
-    /// Whether Sysdig manages it (`isDefault`, or a `templateId` other than
-    /// 0): it cannot take a custom rule (sysdig-1.1, Preflight).
-    pub managed: bool,
-}
-
-/// The tenant's runtime policies, listed once (`GET /api/v2/policies`):
-/// what `opentide migrate sysdig --live` resolves policy names against. It
-/// writes nothing.
-///
-/// # Errors
-///
-/// The tenant's failure (a refused token, an unreachable tenant), or the
-/// listing's (`sysdig_request_failed`, `sysdig_rate_limited`).
-pub async fn list_policies(cx: TenantContext<'_>) -> Result<Vec<PolicySummary>, DeployError> {
-    let index = PolicyIndex::default();
-    let client = Client::new(cx, &index);
-    let listed = match client.listed_policies().await {
-        Ok(listed) => listed,
-        Err(Failure::Tenant(error)) => return Err(tenant_failure(error)),
-        Err(Failure::Rule(error)) => return Err(rule_failure(error, &cx.tenant.label.tenant)),
-    };
-    Ok(listed
-        .iter()
-        .filter_map(|policy| {
-            Some(PolicySummary {
-                id: policy.get("id").and_then(Json::as_i64)?,
-                name: policy.get("name").map(Json::to_text).unwrap_or_default(),
-                kind: policy.get("type").map(Json::to_text).unwrap_or_default(),
-                managed: policy.get("isDefault").is_some_and(Json::is_true)
-                    || policy
-                        .get("templateId")
-                        .and_then(Json::as_i64)
-                        .is_some_and(|template| template != 0),
-            })
-        })
-        .collect())
 }
 
 /// The platform: a deployer. No live validator and no query runner.
@@ -2246,12 +2177,8 @@ pub const RULE_CREATED: &str = "sysdig_rule_created";
 /// The code of a rule Sysdig refused, or answered without what it needs.
 pub const REQUEST_FAILED: &str = "sysdig_request_failed";
 
-/// The code of a policy given by name where a Sysdig policy id is due
-/// (sysdig-1.1).
-pub const POLICY_NAME: &str = "sysdig_policy_name";
-
-/// The code of a policy given as numeric text that is not a Sysdig policy
-/// id's canonical form (sysdig-1.1): `0`, `-1`, `007` and the like.
+/// The code of a policy given as text that is not a Sysdig policy id's
+/// canonical form (sysdig-1.1): `0`, `-1`, `007`, a name and the like.
 pub const POLICY_ID: &str = "sysdig_policy_id";
 
 /// The code of a request still refused for the tenant's rate limit after
@@ -2632,9 +2559,8 @@ mod tests {
     }
 
     /// A request's policy is an id only as canonical decimal text of at least
-    /// 1 that fits in `i64`; other numeric text is `sysdig_policy_id`, as the
-    /// block's own `0` or `-1` is, and a name is `sysdig_policy_name`, each
-    /// naming it.
+    /// 1 that fits in `i64`; any other text, numeric or a name, is
+    /// `sysdig_policy_id`, naming it.
     #[test]
     fn a_policy_id_is_canonical_decimal_text() {
         assert_eq!(policy_ref("7"), Ok(7));
@@ -2652,6 +2578,10 @@ mod tests {
             ".5",
             "9223372036854775808",
             "18446744073709551615",
+            "opentide managed detections",
+            "",
+            "7a",
+            "2024-12-a",
         ] {
             let error = policy_ref(refused).unwrap_err();
             assert_eq!(error.code, POLICY_ID, "{refused}");
@@ -2660,17 +2590,6 @@ mod tests {
                     .message
                     .starts_with(&format!("sysdig_policy_id: policy '{refused}'")),
                 "{refused}: {}",
-                error.message
-            );
-        }
-        for name in ["opentide managed detections", "", "7a", "2024-12-a"] {
-            let error = policy_ref(name).unwrap_err();
-            assert_eq!(error.code, POLICY_NAME, "{name}");
-            assert!(
-                error
-                    .message
-                    .starts_with(&format!("sysdig_policy_name: policy '{name}' is a name")),
-                "{name}: {}",
                 error.message
             );
         }
@@ -2716,15 +2635,6 @@ mod tests {
         assert_eq!(
             Json::Object(summary(&policy)),
             json(r#"{"id":7,"name":"p","type":"falco","ruleNames":["a"]}"#)
-        );
-        let Json::Object(managed) =
-            json(r#"{"id":8,"name":"m","type":"falco","isDefault":true,"templateId":3,"x":1}"#)
-        else {
-            panic!()
-        };
-        assert_eq!(
-            Json::Object(summary(&managed)),
-            json(r#"{"id":8,"name":"m","type":"falco","isDefault":true,"templateId":3}"#)
         );
     }
 

@@ -131,10 +131,9 @@ pub struct DeployRequest {
     /// canonical decimal text (`"101"`, sysdig-1.1;
     /// [`DeployRequest::with_policy_ids`] writes them from integers): `Some`
     /// exactly these, read strictly, as `opentide deploy` takes a block's
-    /// own `policies` (a deploy plan's Sysdig entry carries them). A policy
-    /// name fails the rule with `sysdig_policy_name`, and numeric text that
-    /// is not an id's canonical form with `sysdig_policy_id`, before any
-    /// write. `None` takes the tenant setup's `policies`. Other platforms
+    /// own `policies` (a deploy plan's Sysdig entry carries them). Text
+    /// that is not an id's canonical form, a name included, fails the rule
+    /// with `sysdig_policy_id` before any write. `None` takes the tenant setup's `policies`. Other platforms
     /// read none.
     pub policies: Option<Vec<String>>,
     /// What deployment state records for the rule beside its id, on Sysdig
