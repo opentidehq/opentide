@@ -30,7 +30,7 @@ use opentide_workspace::falco_deploy::{self, Body, DeployDefinition};
 use opentide_workspace::state::sysdig_definition::{DefinitionBinding, EntryKind};
 use opentide_workspace::{OsFs, Workspace};
 
-use super::deploy_state::{self, Shard};
+use super::deploy_state::Shard;
 use crate::json::Json;
 
 /// The platform definitions deploy to.
@@ -238,10 +238,6 @@ impl Run {
 }
 
 /// What the plan reads.
-#[expect(
-    clippy::struct_excessive_bools,
-    reason = "the command's flags, each its own option"
-)]
 pub(crate) struct Search<'a> {
     /// The workspace.
     pub workspace: &'a Workspace,
@@ -257,11 +253,10 @@ pub(crate) struct Search<'a> {
     pub retire: bool,
     /// `--prune`.
     pub prune: bool,
-    /// Whether the run reads every shard (`--all`): orphan definitions are
-    /// found there.
-    pub orphans: bool,
-    /// The UUIDs of the workspace's rules, which a shard is not an orphan of.
-    pub rules: &'a HashSet<String>,
+    /// The shards of definitions whose object may be gone, which the rules'
+    /// retirement search found (`--all` reads every shard; a run that does
+    /// not passes none).
+    pub shards: &'a [Shard],
 }
 
 /// The run's definitions.
@@ -322,9 +317,9 @@ pub(crate) fn plan(search: &Search<'_>) -> Run {
             items.push(item_of(definition, strategy, &tenant.name, shard.as_ref()));
         }
     }
-    if search.orphans {
+    if !search.shards.is_empty() {
         if read.unread.is_empty() {
-            orphans(search, &tenants, &present, &mut items);
+            orphans(search.shards, &tenants, &present, &mut items);
         } else {
             run.warnings.push(format!(
                 "{} in the Falco definitions folder could not be read, so deploy cannot tell a \
@@ -375,36 +370,18 @@ fn item_of(
     }
 }
 
-/// The shards of definitions whose object is gone (`--all`): each is a
-/// `DELETION` on the tenants it records. A shard that holds a rule's binding
-/// is a rule's, and the rules' retirement reads it.
-fn orphans(
-    search: &Search<'_>,
-    tenants: &[Tenant],
-    present: &HashSet<&str>,
-    items: &mut Vec<Item>,
-) {
-    let root = search.workspace.root();
-    for uuid in deploy_state::recorded_uuids(&OsFs, root) {
-        if present.contains(uuid.as_str()) || search.rules.contains(&uuid) {
-            continue;
-        }
-        let Ok(shard) = Shard::load(&OsFs, root, &uuid) else {
-            continue;
-        };
-        if !shard.is_definition_shard() {
+/// The shards of definitions whose object is gone: each is a `DELETION` on
+/// the tenants it records.
+fn orphans(shards: &[Shard], tenants: &[Tenant], present: &HashSet<&str>, items: &mut Vec<Item>) {
+    for shard in shards {
+        let uuid = &shard.object_uuid;
+        if present.contains(uuid.as_str()) {
             continue;
         }
         for tenant in tenants {
             let Some(bound) = shard.sysdig_definition(&tenant.name) else {
                 continue;
             };
-            if items
-                .iter()
-                .any(|item| item.uuid == uuid && item.tenant == tenant.name)
-            {
-                continue;
-            }
             items.push(Item {
                 uuid: uuid.clone(),
                 name: bound.name.clone(),

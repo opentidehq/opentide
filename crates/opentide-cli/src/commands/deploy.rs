@@ -408,8 +408,8 @@ fn finish(
     workspace: &opentide_workspace::Workspace,
     owned: &Owned,
 ) {
-    with_retirements(dry, args, cx, workspace, owned);
-    with_definitions(dry, args, cx, workspace, owned);
+    let shards = with_retirements(dry, args, cx, workspace, owned);
+    with_definitions(dry, args, &shards, workspace, owned);
     super::deploy_replace::with_replacements(dry, workspace);
     with_bulk(dry, args, cx, owned);
     super::deploy_read::with_stored(dry, cx, owned);
@@ -502,11 +502,11 @@ fn with_retirements(
     cx: &Context<'_>,
     workspace: &opentide_workspace::Workspace,
     owned: &Owned,
-) {
+) -> Vec<super::deploy_state::Shard> {
     if !dry.outcome.ok() {
-        return;
+        return Vec::new();
     }
-    let found = &retirements(args, cx, workspace, owned);
+    let found = retirements(args, cx, workspace, owned);
     dry.warnings.extend(found.warnings.iter().cloned());
     // What `--prune` would retire, sent nowhere.
     if let Some(retirable) = found.retirable_json() {
@@ -518,7 +518,7 @@ fn with_retirements(
         }
     }
     if found.retirements.is_empty() {
-        return;
+        return found.definition_shards;
     }
     let rows: Vec<Json> = found
         .retirements
@@ -531,6 +531,7 @@ fn with_retirements(
         .map(super::deploy_retire::Retirement::change)
         .collect();
     append_changes(dry, rows, counted);
+    found.definition_shards
 }
 
 /// The Falco definitions in the plan (#3457): one row per definition and
@@ -539,7 +540,7 @@ fn with_retirements(
 fn with_definitions(
     dry: &mut DryRun,
     args: &Args,
-    cx: &Context<'_>,
+    shards: &[super::deploy_state::Shard],
     workspace: &opentide_workspace::Workspace,
     owned: &Owned,
 ) {
@@ -553,13 +554,7 @@ fn with_definitions(
     ) else {
         return;
     };
-    let _ = cx;
     let selecting = !args.uuids.is_empty() || !args.files.is_empty();
-    let rules: std::collections::HashSet<String> = workspace
-        .index()
-        .rules()
-        .map(|object| opentide_compile::rule::canonical_uuid(&object.uuid))
-        .collect();
     let mut run = super::deploy_definitions::plan(&super::deploy_definitions::Search {
         workspace,
         owned,
@@ -568,8 +563,7 @@ fn with_definitions(
         platform: args.platform.as_deref(),
         retire: args.retire_definitions,
         prune: args.prune,
-        orphans: args.all && !selecting,
-        rules: &rules,
+        shards,
     });
     if selecting {
         let uuids: Vec<String> = args

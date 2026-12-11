@@ -423,14 +423,10 @@ fn falco_definitions(
     workspace: &Workspace,
     owned: &opentide_compile::Owned,
     runs: &[StatusStrategy],
+    shards: &[deploy_state::Shard],
     plan_warnings: &mut Vec<String>,
     retirable: &mut Option<Json>,
 ) -> deploy_definitions::Run {
-    let rules: std::collections::HashSet<String> = workspace
-        .index()
-        .rules()
-        .map(|object| opentide_compile::rule::canonical_uuid(&object.uuid))
-        .collect();
     let mut run = deploy_definitions::plan(&deploy_definitions::Search {
         workspace,
         owned,
@@ -439,8 +435,7 @@ fn falco_definitions(
         platform: args.platform.as_deref(),
         retire: args.retire_definitions,
         prune: args.prune,
-        orphans: args.all && args.uuids.is_empty() && args.files.is_empty(),
-        rules: &rules,
+        shards,
     });
     if !args.uuids.is_empty() || !args.files.is_empty() {
         let uuids: Vec<String> = args
@@ -529,7 +524,15 @@ fn deploy(
     let found = retirements(args, cx, workspace, &owned, plan_warnings, retirable);
     // The workspace's Falco definitions (#3457): a run with none plans and
     // sends what it did before.
-    let definitions = falco_definitions(args, workspace, &owned, &runs, plan_warnings, retirable);
+    let definitions = falco_definitions(
+        args,
+        workspace,
+        &owned,
+        &runs,
+        &found.definition_shards,
+        plan_warnings,
+        retirable,
+    );
     let refused = !selection.refused.is_empty();
     let deployment = deployment(
         args,
