@@ -121,30 +121,6 @@ pub struct Macro {
     pub managed: Vec<i64>,
     /// The name.
     pub name: String,
-    /// Each entry's own condition, in ascending id; absent in a snapshot
-    /// taken before entries were recorded.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub entries: Vec<MacroEntry>,
-}
-
-/// One entry of a [`Macro`]: its id and its own condition.
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[non_exhaustive]
-pub struct MacroEntry {
-    /// Sysdig's id.
-    pub id: i64,
-    /// The entry's own condition.
-    pub condition: String,
-}
-
-/// One entry of a [`List`]: its id and its own items.
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[non_exhaustive]
-pub struct ListEntry {
-    /// Sysdig's id.
-    pub id: i64,
-    /// The entry's own items.
-    pub items: Vec<String>,
 }
 
 /// A Falco list.
@@ -172,10 +148,6 @@ pub struct List {
     pub managed: Vec<i64>,
     /// The name.
     pub name: String,
-    /// Each entry's own items, in ascending id; absent in a snapshot taken
-    /// before entries were recorded.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub entries: Vec<ListEntry>,
 }
 
 /// `meta.json`.
@@ -649,7 +621,6 @@ mod tests {
                     ids: vec![],
                     managed: vec![],
                     name: "z".into(),
-                    entries: vec![],
                 },
                 Macro {
                     appends: vec![12],
@@ -658,16 +629,6 @@ mod tests {
                     ids: vec![4, 12],
                     managed: vec![4],
                     name: "m".into(),
-                    entries: vec![
-                        MacroEntry {
-                            id: 4,
-                            condition: "x".into(),
-                        },
-                        MacroEntry {
-                            id: 12,
-                            condition: String::new(),
-                        },
-                    ],
                 },
             ],
             lists: vec![List {
@@ -677,7 +638,6 @@ mod tests {
                 items: vec!["z".into(), "a".into()],
                 managed: vec![],
                 name: "l".into(),
-                entries: vec![],
             }],
         }
     }
@@ -902,16 +862,45 @@ mod tests {
         assert_eq!(macros, [("m", "x"), ("z", "y")]);
         assert_eq!(eu3.lists["l"], ["z", "a"]);
         assert_eq!(eu3.rules.iter().collect::<Vec<_>>(), ["a", "b"]);
-        // Each entry of a macro the snapshot lists, with its append flag;
-        // an older snapshot (no entries) has none.
-        let entries = &eu3.macro_entries["m"];
-        assert_eq!(
-            entries.iter().map(|e| (e.id, e.append)).collect::<Vec<_>>(),
-            [(4, false), (12, true)]
-        );
-        assert!(!eu3.macro_entries.contains_key("z"));
-        assert!(eu3.recorded.is_empty());
         assert!(tenant_names(&MemoryFs::new(), root, |_, _| {}).is_empty());
+    }
+
+    /// The snapshot's entries reach the names with their append flag (the
+    /// ids among `appends`); a name with none has none.
+    #[test]
+    fn names_carry_each_entry_of_a_name_with_its_append_flag() {
+        let mut snapshot = snapshot();
+        snapshot.macros[1].entries = vec![
+            MacroEntry {
+                condition: "x".into(),
+                id: 4,
+            },
+            MacroEntry {
+                condition: "or y".into(),
+                id: 12,
+            },
+        ];
+        snapshot.lists[0].entries = vec![ListEntry {
+            id: 7,
+            items: vec!["z".into()],
+        }];
+        let names = snapshot.names();
+        let entries = &names.macro_entries["m"];
+        assert_eq!(
+            entries
+                .iter()
+                .map(|e| (e.id, e.append, e.condition.as_str()))
+                .collect::<Vec<_>>(),
+            [(4, false, "x"), (12, true, "or y")]
+        );
+        let list = &names.list_entries["l"];
+        assert_eq!(list[0].items, ["z"]);
+        assert_eq!(list[0].condition, "");
+        assert!(!list[0].append);
+        // A name without entries (an older snapshot) has none.
+        assert!(!names.macro_entries.contains_key("z"));
+        assert_eq!(names.macro_entries.len(), 1);
+        assert_eq!(names.list_entries.len(), 1);
     }
 
     /// sysdig-falco 1.0, Deployment state: the tenant's state file says which
