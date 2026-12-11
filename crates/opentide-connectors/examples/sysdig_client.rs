@@ -94,6 +94,7 @@ fn step(
         tuning: falco.tuning,
         disable: strategy == StatusStrategy::Disablement,
         policies: policies.iter().map(|policy| (*policy).to_owned()).collect(),
+        recorded: None,
         // The cassette's policy, by name, as a tenant setup names it until
         // #3447 (2/2).
         tenant_names: true,

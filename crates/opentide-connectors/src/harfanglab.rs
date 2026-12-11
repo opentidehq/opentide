@@ -498,6 +498,7 @@ impl Deployer for HarfangLab {
             }
             Ok(DeployOutcome {
                 id_change: None,
+                sysdig: None,
                 events: Vec::new(),
                 remote_id: None,
                 operation: request.operation,
