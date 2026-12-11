@@ -134,12 +134,14 @@ impl Catalog {
             // Sysdig's sources are sources too, and the fields only Sysdig
             // has are fields: the generator writes each name once, never one
             // the Falco catalogue has (`sysdig_rows_are_new_names`).
-            // A profile that extends its upstream source has a key of its own
-            // (`syscall+sysdig`); its rows name that key.
+            // A Sysdig source named as an upstream one (`syscall`, `k8s_audit`)
+            // has a key of its own (`k8s_audit+sysdig`), so that plain Falco
+            // keeps the upstream source's fields; its rows name that key.
+            let upstream_names: BTreeSet<String> = sources.iter().map(|s| s.name.clone()).collect();
             let keys: BTreeMap<String, String> = sysdig_sources
                 .iter()
                 .map(|s| {
-                    let key = if s.extends {
+                    let key = if s.extends || upstream_names.contains(&s.name) {
                         sysdig_key(&s.name)
                     } else {
                         s.name.clone()

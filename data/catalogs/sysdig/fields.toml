@@ -417,6 +417,973 @@ fields = [
   "user.uid",
 ]
 
+[[sources]]
+name = "windows"
+description = "Windows events, as Sysdig's Windows agent captures them: libsinsp's process, file, user and container fields, and the agent's own."
+provenance = "GET /api/settings/falco/filters?eventSource=windows (Sysdig Secure SaaS, EU3, 2026-12-10): 154 entries served, 154 distinct names"
+fields = [
+  "container.cni.json",
+  "container.duration",
+  "container.full_id",
+  "container.healthcheck",
+  "container.id",
+  "container.image",
+  "container.image.digest",
+  "container.image.id",
+  "container.image.repository",
+  "container.image.tag",
+  "container.ip",
+  "container.liveness_probe",
+  "container.mount",
+  "container.mount.dest",
+  "container.mount.mode",
+  "container.mount.propagation",
+  "container.mount.rdwr",
+  "container.mount.source",
+  "container.mounts",
+  "container.name",
+  "container.readiness_probe",
+  "container.start_ts",
+  "container.type",
+  "evt.abspath",
+  "evt.arg",
+  "evt.args",
+  "evt.around",
+  "evt.asynctype",
+  "evt.buffer",
+  "evt.buflen",
+  "evt.category",
+  "evt.count",
+  "evt.count.error",
+  "evt.count.error.file",
+  "evt.count.error.memory",
+  "evt.count.error.net",
+  "evt.count.error.other",
+  "evt.cpu",
+  "evt.datetime",
+  "evt.datetime.s",
+  "evt.failed",
+  "evt.hostname",
+  "evt.info",
+  "evt.io_dir",
+  "evt.io_io_write",
+  "evt.is_async",
+  "evt.is_io",
+  "evt.is_io_read",
+  "evt.is_open_exec",
+  "evt.is_open_read",
+  "evt.is_open_write",
+  "evt.is_wait",
+  "evt.num",
+  "evt.plugininfo",
+  "evt.pluginname",
+  "evt.rawarg",
+  "evt.rawres",
+  "evt.rawtime",
+  "evt.rawtime.ns",
+  "evt.rawtime.s",
+  "evt.reltime",
+  "evt.reltime.ns",
+  "evt.reltime.s",
+  "evt.res",
+  "evt.source",
+  "evt.time",
+  "evt.time.iso8601",
+  "evt.time.s",
+  "evt.type",
+  "evt.type.is",
+  "fd.cip",
+  "fd.cip.name",
+  "fd.cnet",
+  "fd.connected",
+  "fd.containerdirectory",
+  "fd.containername",
+  "fd.cport",
+  "fd.cproto",
+  "fd.dev",
+  "fd.directory",
+  "fd.filename",
+  "fd.ino",
+  "fd.is_server",
+  "fd.l4proto",
+  "fd.lip",
+  "fd.lip.name",
+  "fd.lnet",
+  "fd.lport",
+  "fd.lproto",
+  "fd.name",
+  "fd.num",
+  "fd.rip",
+  "fd.rip.name",
+  "fd.rnet",
+  "fd.rport",
+  "fd.rproto",
+  "fd.sip",
+  "fd.sip.name",
+  "fd.snet",
+  "fd.sockfamily",
+  "fd.sport",
+  "fd.sproto",
+  "fd.type",
+  "fd.typechar",
+  "fd.uid",
+  "group.name",
+  "group.uid",
+  "k8s.ns.name",
+  "k8s.pod.cni.json",
+  "k8s.pod.full_sandbox_id",
+  "k8s.pod.ip",
+  "k8s.pod.label",
+  "k8s.pod.labels",
+  "k8s.pod.name",
+  "k8s.pod.sandbox_id",
+  "k8s.pod.uid",
+  "proc.aname",
+  "proc.apid",
+  "proc.args",
+  "proc.cmdline",
+  "proc.cwd",
+  "proc.duration",
+  "proc.env",
+  "proc.exe",
+  "proc.exeline",
+  "proc.exepath",
+  "proc.fdopencount",
+  "proc.is_container_healthcheck",
+  "proc.is_container_liveness_probe",
+  "proc.is_container_readiness_probe",
+  "proc.is_exe_writable",
+  "proc.name",
+  "proc.nchilds",
+  "proc.nthreads",
+  "proc.pcmdline",
+  "proc.pid",
+  "proc.pname",
+  "proc.ppid",
+  "proc.privileges_inherited",
+  "proc.privileges_permitted",
+  "proc.sid",
+  "proc.sname",
+  "proc.tty",
+  "syscall.type",
+  "thread.ismain",
+  "thread.tid",
+  "user.domain",
+  "user.homedir",
+  "user.loginname",
+  "user.logintype",
+  "user.loginuid",
+  "user.name",
+  "user.shell",
+  "user.uid",
+]
+
+[[sources]]
+name = "guardduty"
+description = "Amazon GuardDuty findings, as Sysdig Secure reads them."
+provenance = "GET /api/settings/falco/filters?eventSource=guardduty (Sysdig Secure SaaS, EU3, 2026-12-10): 105 entries served, 105 distinct names"
+fields = [
+  "evt.asynctype",
+  "evt.datetime",
+  "evt.datetime.s",
+  "evt.hostname",
+  "evt.is_async",
+  "evt.num",
+  "evt.plugininfo",
+  "evt.pluginname",
+  "evt.rawtime",
+  "evt.rawtime.ns",
+  "evt.rawtime.s",
+  "evt.reltime",
+  "evt.reltime.ns",
+  "evt.reltime.s",
+  "evt.source",
+  "evt.time",
+  "evt.time.iso8601",
+  "evt.time.s",
+  "guardduty.EBS.highestThreatName",
+  "guardduty.EBS.maliciousFilesCount",
+  "guardduty.EBS.scanId",
+  "guardduty.EBS.scanSeverity",
+  "guardduty.EBS.scanType",
+  "guardduty.EBS.scannedVolumes",
+  "guardduty.EBS.skippedVolumes",
+  "guardduty.EBS.threats",
+  "guardduty.EC2.instanceId",
+  "guardduty.EC2.instanceType",
+  "guardduty.ECS.clusterName",
+  "guardduty.ECS.clusterStatus",
+  "guardduty.ECS.containers",
+  "guardduty.ECS.task",
+  "guardduty.EKS.clusterName",
+  "guardduty.EKS.containers",
+  "guardduty.EKS.namespace",
+  "guardduty.EKS.serviceAccount",
+  "guardduty.EKS.userName",
+  "guardduty.EKS.workloadName",
+  "guardduty.IAM.principalId",
+  "guardduty.IAM.userName",
+  "guardduty.RDS.application",
+  "guardduty.RDS.database",
+  "guardduty.RDS.dbInstanceId",
+  "guardduty.RDS.userName",
+  "guardduty.S3.bucketNames",
+  "guardduty.S3.permissions",
+  "guardduty.accountId",
+  "guardduty.actionType",
+  "guardduty.archived",
+  "guardduty.arn",
+  "guardduty.awsApiAction.api",
+  "guardduty.awsApiAction.ip",
+  "guardduty.awsApiAction.srcInstance",
+  "guardduty.container.image",
+  "guardduty.container.name",
+  "guardduty.container.privileged",
+  "guardduty.container.runtime",
+  "guardduty.count",
+  "guardduty.description",
+  "guardduty.dnsAction.blocked",
+  "guardduty.dnsAction.domain",
+  "guardduty.dnsAction.protocol",
+  "guardduty.eventFirstSeen",
+  "guardduty.eventLastSeen",
+  "guardduty.id",
+  "guardduty.k8sApiAction.ip",
+  "guardduty.k8sApiAction.namespace",
+  "guardduty.k8sApiAction.resourceName",
+  "guardduty.k8sApiAction.uri",
+  "guardduty.lambda.functionName",
+  "guardduty.lambda.role",
+  "guardduty.networkAction.blocked",
+  "guardduty.networkAction.direction",
+  "guardduty.networkAction.ip",
+  "guardduty.networkAction.port",
+  "guardduty.networkAction.protocol",
+  "guardduty.portProbeAction.blocked",
+  "guardduty.portProbeAction.ports",
+  "guardduty.portProbeAction.srcIPs",
+  "guardduty.rdsLoginAction.apps",
+  "guardduty.rdsLoginAction.ip",
+  "guardduty.region",
+  "guardduty.resourceRole",
+  "guardduty.resourceType",
+  "guardduty.runtime.cmdline",
+  "guardduty.runtime.euid",
+  "guardduty.runtime.exepath",
+  "guardduty.runtime.pid",
+  "guardduty.runtime.procname",
+  "guardduty.runtime.scriptPath",
+  "guardduty.runtime.threatFilePath",
+  "guardduty.runtime.toolCategory",
+  "guardduty.runtime.toolName",
+  "guardduty.runtime.user",
+  "guardduty.severity",
+  "guardduty.threatFilesSha256",
+  "guardduty.time",
+  "guardduty.title",
+  "guardduty.type",
+  "jevt.obj",
+  "jevt.rawtime",
+  "jevt.value",
+  "json.obj",
+  "json.rawtime",
+  "json.value",
+]
+
+[[sources]]
+name = "azure_entra"
+description = "Microsoft Entra ID sign-in and audit logs, as Sysdig Secure reads them."
+provenance = "GET /api/settings/falco/filters?eventSource=azure_entra (Sysdig Secure SaaS, EU3, 2026-12-10): 96 entries served, 96 distinct names"
+fields = [
+  "entra.additionalDetail",
+  "entra.aggrRisk",
+  "entra.app",
+  "entra.appId",
+  "entra.appServicePrincipalId",
+  "entra.asn",
+  "entra.authDetails",
+  "entra.authProcDetails",
+  "entra.authProtocol",
+  "entra.authReq",
+  "entra.authReqPolicies",
+  "entra.authStrengths",
+  "entra.clientApp",
+  "entra.condAccess",
+  "entra.condAccessPolicies",
+  "entra.correlationId",
+  "entra.crossTenantType",
+  "entra.device.browser",
+  "entra.device.deviceId",
+  "entra.device.displayName",
+  "entra.device.operatingSystem",
+  "entra.errorCode",
+  "entra.eventCategory",
+  "entra.flaggedFailure",
+  "entra.geo.city",
+  "entra.geo.country_or_region",
+  "entra.geo.lat",
+  "entra.geo.lon",
+  "entra.geo.state",
+  "entra.homeTenantId",
+  "entra.idProvider",
+  "entra.idProviderType",
+  "entra.isInteractive",
+  "entra.logCategory",
+  "entra.networkDetails",
+  "entra.operation",
+  "entra.operationType",
+  "entra.resServicePrincipalId",
+  "entra.resourceId",
+  "entra.result",
+  "entra.resultReason",
+  "entra.risk",
+  "entra.riskEvents",
+  "entra.service",
+  "entra.servicePrincipalId",
+  "entra.sessionPolicies",
+  "entra.severity",
+  "entra.signinResource",
+  "entra.signinRisk",
+  "entra.srcip",
+  "entra.targetIds",
+  "entra.targetNames",
+  "entra.targetResourceOfType.displayName",
+  "entra.targetResourceOfType.id",
+  "entra.targetResourceOfType.propertyWithDisplayName.displayName",
+  "entra.targetResourceOfType.propertyWithDisplayName.newValue",
+  "entra.targetResourceOfType.propertyWithDisplayName.oldValue",
+  "entra.targetResourceOfType.userPrincipalName",
+  "entra.targetResources.propertyNewValue",
+  "entra.targetResources.propertyOldValue",
+  "entra.targetTypes",
+  "entra.targetUsers",
+  "entra.tenantId",
+  "entra.time",
+  "entra.tokenProtection",
+  "entra.tokenType",
+  "entra.transferMethod",
+  "entra.user",
+  "entra.userAgent",
+  "entra.userDisplayName",
+  "entra.userRoles",
+  "entra.userType",
+  "evt.asynctype",
+  "evt.datetime",
+  "evt.datetime.s",
+  "evt.hostname",
+  "evt.is_async",
+  "evt.num",
+  "evt.plugininfo",
+  "evt.pluginname",
+  "evt.rawtime",
+  "evt.rawtime.ns",
+  "evt.rawtime.s",
+  "evt.reltime",
+  "evt.reltime.ns",
+  "evt.reltime.s",
+  "evt.source",
+  "evt.time",
+  "evt.time.iso8601",
+  "evt.time.s",
+  "jevt.obj",
+  "jevt.rawtime",
+  "jevt.value",
+  "json.obj",
+  "json.rawtime",
+  "json.value",
+]
+
+[[sources]]
+name = "azure_platformlogs"
+description = "Azure platform (activity and resource) logs, as Sysdig Secure reads them."
+provenance = "GET /api/settings/falco/filters?eventSource=azure_platformlogs (Sysdig Secure SaaS, EU3, 2026-12-10): 5 entries served, 23 distinct names; with the fields of https://docs.sysdig.com/en/sysdig-secure/falco-reference-library/azure/ (2026-12-10)"
+fields = [
+  "azure.compute.containerregistry",
+  "azure.compute.functions",
+  "azure.databases.sqlserver",
+  "azure.location",
+  "azure.networking.virtualnetwork",
+  "azure.requestBody",
+  "azure.resourceGroup",
+  "azure.resourceId",
+  "azure.resourceType",
+  "azure.responseBody",
+  "azure.statusMessage",
+  "azure.storage.blobservices.container",
+  "azure.storage.storageaccounts",
+  "azure.subscriptionId",
+  "azure.tenantId",
+  "azure.time",
+  "azure.user",
+  "jevt.obj",
+  "jevt.rawtime",
+  "jevt.value",
+  "json.obj",
+  "json.rawtime",
+  "json.value",
+]
+
+[[sources]]
+name = "gcp_auditlog"
+upstream = "gcp_auditlog"
+description = "Google Cloud audit logs, as Sysdig Secure reads them."
+provenance = "GET /api/settings/falco/filters?eventSource=gcp_auditlog (Sysdig Secure SaaS, EU3, 2026-12-10): 6 entries served, 31 distinct names; with the fields of https://docs.sysdig.com/en/sysdig-secure/falco-reference-library/gcp-audit/ (2026-12-10)"
+fields = [
+  "gcp.authorizationInfo",
+  "gcp.callerIP",
+  "gcp.cloudfunctions.function",
+  "gcp.cloudsql.databaseId",
+  "gcp.compute.instanceId",
+  "gcp.compute.networkId",
+  "gcp.compute.subnetwork",
+  "gcp.compute.subnetworkId",
+  "gcp.dns.zone",
+  "gcp.iam.serviceAccount",
+  "gcp.iam.serviceAccountId",
+  "gcp.location",
+  "gcp.logging.sink",
+  "gcp.methodName",
+  "gcp.policyDelta",
+  "gcp.projectId",
+  "gcp.request",
+  "gcp.resourceLabels",
+  "gcp.resourceName",
+  "gcp.resourceType",
+  "gcp.serviceName",
+  "gcp.storage.bucket",
+  "gcp.time",
+  "gcp.user",
+  "gcp.userAgent",
+  "jevt.obj",
+  "jevt.rawtime",
+  "jevt.value",
+  "json.obj",
+  "json.rawtime",
+  "json.value",
+]
+
+[[sources]]
+name = "k8s_audit"
+upstream = "k8s_audit"
+description = "Kubernetes audit events, as Sysdig Secure reads them."
+provenance = "GET /api/settings/falco/filters?eventSource=k8s_audit (Sysdig Secure SaaS, EU3, 2026-12-10): 81 entries served, 81 distinct names"
+fields = [
+  "evt.asynctype",
+  "evt.datetime",
+  "evt.datetime.s",
+  "evt.hostname",
+  "evt.is_async",
+  "evt.num",
+  "evt.plugininfo",
+  "evt.pluginname",
+  "evt.rawtime",
+  "evt.rawtime.ns",
+  "evt.rawtime.s",
+  "evt.reltime",
+  "evt.reltime.ns",
+  "evt.reltime.s",
+  "evt.source",
+  "evt.time",
+  "evt.time.iso8601",
+  "evt.time.s",
+  "jevt.obj",
+  "jevt.rawtime",
+  "jevt.value",
+  "json.obj",
+  "json.rawtime",
+  "json.value",
+  "ka.auditid",
+  "ka.auth.decision",
+  "ka.auth.reason",
+  "ka.impuser.name",
+  "ka.req.binding.role",
+  "ka.req.binding.subject.has_name",
+  "ka.req.binding.subjects",
+  "ka.req.configmap.name",
+  "ka.req.configmap.obj",
+  "ka.req.container.host_network",
+  "ka.req.container.image",
+  "ka.req.container.image.repository",
+  "ka.req.container.privileged",
+  "ka.req.pod.containers.add_capabilities",
+  "ka.req.pod.containers.allow_privilege_escalation",
+  "ka.req.pod.containers.eff_run_as_group",
+  "ka.req.pod.containers.eff_run_as_user",
+  "ka.req.pod.containers.host_port",
+  "ka.req.pod.containers.image",
+  "ka.req.pod.containers.image.repository",
+  "ka.req.pod.containers.privileged",
+  "ka.req.pod.containers.proc_mount",
+  "ka.req.pod.containers.read_only_fs",
+  "ka.req.pod.containers.run_as_group",
+  "ka.req.pod.containers.run_as_user",
+  "ka.req.pod.fs_group",
+  "ka.req.pod.host_ipc",
+  "ka.req.pod.host_network",
+  "ka.req.pod.host_pid",
+  "ka.req.pod.run_as_group",
+  "ka.req.pod.run_as_user",
+  "ka.req.pod.supplemental_groups",
+  "ka.req.pod.volumes.flexvolume_driver",
+  "ka.req.pod.volumes.hostpath",
+  "ka.req.pod.volumes.volume_type",
+  "ka.req.role.rules",
+  "ka.req.role.rules.apiGroups",
+  "ka.req.role.rules.nonResourceURLs",
+  "ka.req.role.rules.resources",
+  "ka.req.role.rules.verbs",
+  "ka.req.service.ports",
+  "ka.req.service.type",
+  "ka.req.volume.hostpath",
+  "ka.resp.name",
+  "ka.response.code",
+  "ka.response.reason",
+  "ka.stage",
+  "ka.target.name",
+  "ka.target.namespace",
+  "ka.target.resource",
+  "ka.target.subresource",
+  "ka.uri",
+  "ka.uri.param",
+  "ka.user.groups",
+  "ka.user.name",
+  "ka.useragent",
+  "ka.verb",
+]
+
+[[sources]]
+name = "okta"
+upstream = "okta"
+description = "Okta System Log events, as Sysdig Secure reads them."
+provenance = "GET /api/settings/falco/filters?eventSource=okta (Sysdig Secure SaaS, EU3, 2026-12-10): 70 entries served, 70 distinct names"
+fields = [
+  "evt.asynctype",
+  "evt.datetime",
+  "evt.datetime.s",
+  "evt.hostname",
+  "evt.is_async",
+  "evt.num",
+  "evt.plugininfo",
+  "evt.pluginname",
+  "evt.rawtime",
+  "evt.rawtime.ns",
+  "evt.rawtime.s",
+  "evt.reltime",
+  "evt.reltime.ns",
+  "evt.reltime.s",
+  "evt.source",
+  "evt.time",
+  "evt.time.iso8601",
+  "evt.time.s",
+  "jevt.obj",
+  "jevt.rawtime",
+  "jevt.value",
+  "json.obj",
+  "json.rawtime",
+  "json.value",
+  "okta.actor.Type",
+  "okta.actor.alternateid",
+  "okta.actor.id",
+  "okta.actor.name",
+  "okta.app",
+  "okta.authentication.sessionid",
+  "okta.authentication.step",
+  "okta.client.device",
+  "okta.client.geo.city",
+  "okta.client.geo.country",
+  "okta.client.geo.lat",
+  "okta.client.geo.lon",
+  "okta.client.geo.postalcode",
+  "okta.client.geo.state",
+  "okta.client.id",
+  "okta.client.ip",
+  "okta.client.zone",
+  "okta.evt.legacytype",
+  "okta.evt.type",
+  "okta.message",
+  "okta.org",
+  "okta.principal.alternateid",
+  "okta.principal.id",
+  "okta.principal.name",
+  "okta.principal.type",
+  "okta.published",
+  "okta.reason",
+  "okta.requesturi",
+  "okta.result",
+  "okta.security.asnumber",
+  "okta.security.asorg",
+  "okta.security.domain",
+  "okta.security.isp",
+  "okta.severity",
+  "okta.target.app.alternateid",
+  "okta.target.group.alternateid",
+  "okta.target.group.id",
+  "okta.target.group.name",
+  "okta.target.user.alternateid",
+  "okta.target.user.id",
+  "okta.target.user.name",
+  "okta.transaction.id",
+  "okta.transaction.type",
+  "okta.useragent.browser",
+  "okta.useragent.os",
+  "okta.useragent.raw",
+]
+
+[[sources]]
+name = "github"
+upstream = "github"
+description = "GitHub webhook events, as Sysdig Secure reads them."
+provenance = "GET /api/settings/falco/filters?eventSource=github (Sysdig Secure SaaS, EU3, 2026-12-10): 41 entries served, 41 distinct names"
+fields = [
+  "evt.asynctype",
+  "evt.datetime",
+  "evt.datetime.s",
+  "evt.hostname",
+  "evt.is_async",
+  "evt.num",
+  "evt.plugininfo",
+  "evt.pluginname",
+  "evt.rawtime",
+  "evt.rawtime.ns",
+  "evt.rawtime.s",
+  "evt.reltime",
+  "evt.reltime.ns",
+  "evt.reltime.s",
+  "evt.source",
+  "evt.time",
+  "evt.time.iso8601",
+  "evt.time.s",
+  "github.action",
+  "github.collaborator.name",
+  "github.collaborator.role",
+  "github.commit.added",
+  "github.commit.modified",
+  "github.commit.removed",
+  "github.org",
+  "github.owner",
+  "github.repo",
+  "github.repo.description",
+  "github.repo.name",
+  "github.repo.public",
+  "github.repo.url",
+  "github.type",
+  "github.user",
+  "github.webhook.id",
+  "github.webhook.type",
+  "jevt.obj",
+  "jevt.rawtime",
+  "jevt.value",
+  "json.obj",
+  "json.rawtime",
+  "json.value",
+]
+
+[[fields]]
+name = "azure.compute.containerregistry"
+type = "CHARBUF"
+list = false
+kind = "string"
+class = "sysdig"
+origin = "sysdig"
+sources = ["azure_platformlogs"]
+arg = "none"
+arg_index = false
+arg_key = false
+no_rhs = false
+no_transformer = false
+filter_only = false
+print_only = false
+deprecated = false
+description = ""
+
+[[fields]]
+name = "azure.compute.functions"
+type = "CHARBUF"
+list = false
+kind = "string"
+class = "sysdig"
+origin = "sysdig"
+sources = ["azure_platformlogs"]
+arg = "none"
+arg_index = false
+arg_key = false
+no_rhs = false
+no_transformer = false
+filter_only = false
+print_only = false
+deprecated = false
+description = ""
+
+[[fields]]
+name = "azure.databases.sqlserver"
+type = "CHARBUF"
+list = false
+kind = "string"
+class = "sysdig"
+origin = "sysdig"
+sources = ["azure_platformlogs"]
+arg = "none"
+arg_index = false
+arg_key = false
+no_rhs = false
+no_transformer = false
+filter_only = false
+print_only = false
+deprecated = false
+description = ""
+
+[[fields]]
+name = "azure.location"
+type = "CHARBUF"
+list = false
+kind = "string"
+class = "sysdig"
+origin = "sysdig"
+sources = ["azure_platformlogs"]
+arg = "none"
+arg_index = false
+arg_key = false
+no_rhs = false
+no_transformer = false
+filter_only = false
+print_only = false
+deprecated = false
+description = ""
+
+[[fields]]
+name = "azure.networking.virtualnetwork"
+type = "CHARBUF"
+list = false
+kind = "string"
+class = "sysdig"
+origin = "sysdig"
+sources = ["azure_platformlogs"]
+arg = "none"
+arg_index = false
+arg_key = false
+no_rhs = false
+no_transformer = false
+filter_only = false
+print_only = false
+deprecated = false
+description = ""
+
+[[fields]]
+name = "azure.requestBody"
+type = "CHARBUF"
+list = false
+kind = "string"
+class = "sysdig"
+origin = "sysdig"
+sources = ["azure_platformlogs"]
+arg = "allowed"
+arg_index = false
+arg_key = true
+no_rhs = false
+no_transformer = false
+filter_only = false
+print_only = false
+deprecated = false
+description = ""
+
+[[fields]]
+name = "azure.resourceGroup"
+type = "CHARBUF"
+list = false
+kind = "string"
+class = "sysdig"
+origin = "sysdig"
+sources = ["azure_platformlogs"]
+arg = "none"
+arg_index = false
+arg_key = false
+no_rhs = false
+no_transformer = false
+filter_only = false
+print_only = false
+deprecated = false
+description = ""
+
+[[fields]]
+name = "azure.resourceId"
+type = "CHARBUF"
+list = false
+kind = "string"
+class = "sysdig"
+origin = "sysdig"
+sources = ["azure_platformlogs"]
+arg = "none"
+arg_index = false
+arg_key = false
+no_rhs = false
+no_transformer = false
+filter_only = false
+print_only = false
+deprecated = false
+description = ""
+
+[[fields]]
+name = "azure.resourceType"
+type = "CHARBUF"
+list = false
+kind = "string"
+class = "sysdig"
+origin = "sysdig"
+sources = ["azure_platformlogs"]
+arg = "none"
+arg_index = false
+arg_key = false
+no_rhs = false
+no_transformer = false
+filter_only = false
+print_only = false
+deprecated = false
+description = ""
+
+[[fields]]
+name = "azure.responseBody"
+type = "CHARBUF"
+list = false
+kind = "string"
+class = "sysdig"
+origin = "sysdig"
+sources = ["azure_platformlogs"]
+arg = "allowed"
+arg_index = false
+arg_key = true
+no_rhs = false
+no_transformer = false
+filter_only = false
+print_only = false
+deprecated = false
+description = ""
+
+[[fields]]
+name = "azure.statusMessage"
+type = "CHARBUF"
+list = false
+kind = "string"
+class = "sysdig"
+origin = "sysdig"
+sources = ["azure_platformlogs"]
+arg = "allowed"
+arg_index = false
+arg_key = true
+no_rhs = false
+no_transformer = false
+filter_only = false
+print_only = false
+deprecated = false
+description = ""
+
+[[fields]]
+name = "azure.storage.blobservices.container"
+type = "CHARBUF"
+list = false
+kind = "string"
+class = "sysdig"
+origin = "sysdig"
+sources = ["azure_platformlogs"]
+arg = "none"
+arg_index = false
+arg_key = false
+no_rhs = false
+no_transformer = false
+filter_only = false
+print_only = false
+deprecated = false
+description = ""
+
+[[fields]]
+name = "azure.storage.storageaccounts"
+type = "CHARBUF"
+list = false
+kind = "string"
+class = "sysdig"
+origin = "sysdig"
+sources = ["azure_platformlogs"]
+arg = "none"
+arg_index = false
+arg_key = false
+no_rhs = false
+no_transformer = false
+filter_only = false
+print_only = false
+deprecated = false
+description = ""
+
+[[fields]]
+name = "azure.subscriptionId"
+type = "CHARBUF"
+list = false
+kind = "string"
+class = "sysdig"
+origin = "sysdig"
+sources = ["azure_platformlogs"]
+arg = "none"
+arg_index = false
+arg_key = false
+no_rhs = false
+no_transformer = false
+filter_only = false
+print_only = false
+deprecated = false
+description = ""
+
+[[fields]]
+name = "azure.tenantId"
+type = "CHARBUF"
+list = false
+kind = "string"
+class = "sysdig"
+origin = "sysdig"
+sources = ["azure_platformlogs"]
+arg = "none"
+arg_index = false
+arg_key = false
+no_rhs = false
+no_transformer = false
+filter_only = false
+print_only = false
+deprecated = false
+description = ""
+
+[[fields]]
+name = "azure.time"
+type = "CHARBUF"
+list = false
+kind = "string"
+class = "sysdig"
+origin = "sysdig"
+sources = ["azure_platformlogs"]
+arg = "none"
+arg_index = false
+arg_key = false
+no_rhs = false
+no_transformer = false
+filter_only = false
+print_only = false
+deprecated = false
+description = ""
+
+[[fields]]
+name = "azure.user"
+type = "CHARBUF"
+list = false
+kind = "string"
+class = "sysdig"
+origin = "sysdig"
+sources = ["azure_platformlogs"]
+arg = "none"
+arg_index = false
+arg_key = false
+no_rhs = false
+no_transformer = false
+filter_only = false
+print_only = false
+deprecated = false
+description = ""
+
 [[fields]]
 name = "connect.domains"
 type = "CHARBUF"
@@ -443,9 +1410,9 @@ kind = "string"
 class = "cloudtrail"
 origin = "sysdig"
 sources = ["awscloudtrail"]
-arg = "none"
-arg_index = false
-arg_key = false
+arg = "allowed"
+arg_index = true
+arg_key = true
 no_rhs = false
 no_transformer = false
 filter_only = false
@@ -461,9 +1428,9 @@ kind = "string"
 class = "cloudtrail"
 origin = "sysdig"
 sources = ["awscloudtrail"]
-arg = "none"
-arg_index = false
-arg_key = false
+arg = "allowed"
+arg_index = true
+arg_key = true
 no_rhs = false
 no_transformer = false
 filter_only = false
@@ -479,9 +1446,9 @@ kind = "string"
 class = "cloudtrail"
 origin = "sysdig"
 sources = ["awscloudtrail"]
-arg = "none"
-arg_index = false
-arg_key = false
+arg = "allowed"
+arg_index = true
+arg_key = true
 no_rhs = false
 no_transformer = false
 filter_only = false
@@ -1012,6 +1979,1320 @@ deprecated = false
 description = ""
 
 [[fields]]
+name = "entra.additionalDetail"
+type = "CHARBUF"
+list = false
+kind = "string"
+class = "sysdig"
+origin = "sysdig"
+sources = ["azure_entra"]
+arg = "allowed"
+arg_index = true
+arg_key = true
+no_rhs = false
+no_transformer = false
+filter_only = false
+print_only = false
+deprecated = false
+description = ""
+
+[[fields]]
+name = "entra.aggrRisk"
+type = "CHARBUF"
+list = false
+kind = "string"
+class = "sysdig"
+origin = "sysdig"
+sources = ["azure_entra"]
+arg = "allowed"
+arg_index = true
+arg_key = true
+no_rhs = false
+no_transformer = false
+filter_only = false
+print_only = false
+deprecated = false
+description = ""
+
+[[fields]]
+name = "entra.app"
+type = "CHARBUF"
+list = false
+kind = "string"
+class = "sysdig"
+origin = "sysdig"
+sources = ["azure_entra"]
+arg = "allowed"
+arg_index = true
+arg_key = true
+no_rhs = false
+no_transformer = false
+filter_only = false
+print_only = false
+deprecated = false
+description = ""
+
+[[fields]]
+name = "entra.appId"
+type = "CHARBUF"
+list = false
+kind = "string"
+class = "sysdig"
+origin = "sysdig"
+sources = ["azure_entra"]
+arg = "allowed"
+arg_index = true
+arg_key = true
+no_rhs = false
+no_transformer = false
+filter_only = false
+print_only = false
+deprecated = false
+description = ""
+
+[[fields]]
+name = "entra.appServicePrincipalId"
+type = "CHARBUF"
+list = false
+kind = "string"
+class = "sysdig"
+origin = "sysdig"
+sources = ["azure_entra"]
+arg = "allowed"
+arg_index = true
+arg_key = true
+no_rhs = false
+no_transformer = false
+filter_only = false
+print_only = false
+deprecated = false
+description = ""
+
+[[fields]]
+name = "entra.asn"
+type = "CHARBUF"
+list = false
+kind = "string"
+class = "sysdig"
+origin = "sysdig"
+sources = ["azure_entra"]
+arg = "allowed"
+arg_index = true
+arg_key = true
+no_rhs = false
+no_transformer = false
+filter_only = false
+print_only = false
+deprecated = false
+description = ""
+
+[[fields]]
+name = "entra.authDetails"
+type = "CHARBUF"
+list = false
+kind = "string"
+class = "sysdig"
+origin = "sysdig"
+sources = ["azure_entra"]
+arg = "allowed"
+arg_index = true
+arg_key = true
+no_rhs = false
+no_transformer = false
+filter_only = false
+print_only = false
+deprecated = false
+description = ""
+
+[[fields]]
+name = "entra.authProcDetails"
+type = "CHARBUF"
+list = false
+kind = "string"
+class = "sysdig"
+origin = "sysdig"
+sources = ["azure_entra"]
+arg = "allowed"
+arg_index = true
+arg_key = true
+no_rhs = false
+no_transformer = false
+filter_only = false
+print_only = false
+deprecated = false
+description = ""
+
+[[fields]]
+name = "entra.authProtocol"
+type = "CHARBUF"
+list = false
+kind = "string"
+class = "sysdig"
+origin = "sysdig"
+sources = ["azure_entra"]
+arg = "allowed"
+arg_index = true
+arg_key = true
+no_rhs = false
+no_transformer = false
+filter_only = false
+print_only = false
+deprecated = false
+description = ""
+
+[[fields]]
+name = "entra.authReq"
+type = "CHARBUF"
+list = false
+kind = "string"
+class = "sysdig"
+origin = "sysdig"
+sources = ["azure_entra"]
+arg = "allowed"
+arg_index = true
+arg_key = true
+no_rhs = false
+no_transformer = false
+filter_only = false
+print_only = false
+deprecated = false
+description = ""
+
+[[fields]]
+name = "entra.authReqPolicies"
+type = "CHARBUF"
+list = false
+kind = "string"
+class = "sysdig"
+origin = "sysdig"
+sources = ["azure_entra"]
+arg = "allowed"
+arg_index = true
+arg_key = true
+no_rhs = false
+no_transformer = false
+filter_only = false
+print_only = false
+deprecated = false
+description = ""
+
+[[fields]]
+name = "entra.authStrengths"
+type = "CHARBUF"
+list = false
+kind = "string"
+class = "sysdig"
+origin = "sysdig"
+sources = ["azure_entra"]
+arg = "allowed"
+arg_index = true
+arg_key = true
+no_rhs = false
+no_transformer = false
+filter_only = false
+print_only = false
+deprecated = false
+description = ""
+
+[[fields]]
+name = "entra.clientApp"
+type = "CHARBUF"
+list = false
+kind = "string"
+class = "sysdig"
+origin = "sysdig"
+sources = ["azure_entra"]
+arg = "allowed"
+arg_index = true
+arg_key = true
+no_rhs = false
+no_transformer = false
+filter_only = false
+print_only = false
+deprecated = false
+description = ""
+
+[[fields]]
+name = "entra.condAccess"
+type = "CHARBUF"
+list = false
+kind = "string"
+class = "sysdig"
+origin = "sysdig"
+sources = ["azure_entra"]
+arg = "allowed"
+arg_index = true
+arg_key = true
+no_rhs = false
+no_transformer = false
+filter_only = false
+print_only = false
+deprecated = false
+description = ""
+
+[[fields]]
+name = "entra.condAccessPolicies"
+type = "CHARBUF"
+list = false
+kind = "string"
+class = "sysdig"
+origin = "sysdig"
+sources = ["azure_entra"]
+arg = "allowed"
+arg_index = true
+arg_key = true
+no_rhs = false
+no_transformer = false
+filter_only = false
+print_only = false
+deprecated = false
+description = ""
+
+[[fields]]
+name = "entra.correlationId"
+type = "CHARBUF"
+list = false
+kind = "string"
+class = "sysdig"
+origin = "sysdig"
+sources = ["azure_entra"]
+arg = "allowed"
+arg_index = true
+arg_key = true
+no_rhs = false
+no_transformer = false
+filter_only = false
+print_only = false
+deprecated = false
+description = ""
+
+[[fields]]
+name = "entra.crossTenantType"
+type = "CHARBUF"
+list = false
+kind = "string"
+class = "sysdig"
+origin = "sysdig"
+sources = ["azure_entra"]
+arg = "allowed"
+arg_index = true
+arg_key = true
+no_rhs = false
+no_transformer = false
+filter_only = false
+print_only = false
+deprecated = false
+description = ""
+
+[[fields]]
+name = "entra.device.browser"
+type = "CHARBUF"
+list = false
+kind = "string"
+class = "sysdig"
+origin = "sysdig"
+sources = ["azure_entra"]
+arg = "allowed"
+arg_index = true
+arg_key = true
+no_rhs = false
+no_transformer = false
+filter_only = false
+print_only = false
+deprecated = false
+description = ""
+
+[[fields]]
+name = "entra.device.deviceId"
+type = "CHARBUF"
+list = false
+kind = "string"
+class = "sysdig"
+origin = "sysdig"
+sources = ["azure_entra"]
+arg = "allowed"
+arg_index = true
+arg_key = true
+no_rhs = false
+no_transformer = false
+filter_only = false
+print_only = false
+deprecated = false
+description = ""
+
+[[fields]]
+name = "entra.device.displayName"
+type = "CHARBUF"
+list = false
+kind = "string"
+class = "sysdig"
+origin = "sysdig"
+sources = ["azure_entra"]
+arg = "allowed"
+arg_index = true
+arg_key = true
+no_rhs = false
+no_transformer = false
+filter_only = false
+print_only = false
+deprecated = false
+description = ""
+
+[[fields]]
+name = "entra.device.operatingSystem"
+type = "CHARBUF"
+list = false
+kind = "string"
+class = "sysdig"
+origin = "sysdig"
+sources = ["azure_entra"]
+arg = "allowed"
+arg_index = true
+arg_key = true
+no_rhs = false
+no_transformer = false
+filter_only = false
+print_only = false
+deprecated = false
+description = ""
+
+[[fields]]
+name = "entra.errorCode"
+type = "CHARBUF"
+list = false
+kind = "string"
+class = "sysdig"
+origin = "sysdig"
+sources = ["azure_entra"]
+arg = "allowed"
+arg_index = true
+arg_key = true
+no_rhs = false
+no_transformer = false
+filter_only = false
+print_only = false
+deprecated = false
+description = ""
+
+[[fields]]
+name = "entra.eventCategory"
+type = "CHARBUF"
+list = false
+kind = "string"
+class = "sysdig"
+origin = "sysdig"
+sources = ["azure_entra"]
+arg = "allowed"
+arg_index = true
+arg_key = true
+no_rhs = false
+no_transformer = false
+filter_only = false
+print_only = false
+deprecated = false
+description = ""
+
+[[fields]]
+name = "entra.flaggedFailure"
+type = "CHARBUF"
+list = false
+kind = "string"
+class = "sysdig"
+origin = "sysdig"
+sources = ["azure_entra"]
+arg = "allowed"
+arg_index = true
+arg_key = true
+no_rhs = false
+no_transformer = false
+filter_only = false
+print_only = false
+deprecated = false
+description = ""
+
+[[fields]]
+name = "entra.geo.city"
+type = "CHARBUF"
+list = false
+kind = "string"
+class = "sysdig"
+origin = "sysdig"
+sources = ["azure_entra"]
+arg = "allowed"
+arg_index = true
+arg_key = true
+no_rhs = false
+no_transformer = false
+filter_only = false
+print_only = false
+deprecated = false
+description = ""
+
+[[fields]]
+name = "entra.geo.country_or_region"
+type = "CHARBUF"
+list = false
+kind = "string"
+class = "sysdig"
+origin = "sysdig"
+sources = ["azure_entra"]
+arg = "allowed"
+arg_index = true
+arg_key = true
+no_rhs = false
+no_transformer = false
+filter_only = false
+print_only = false
+deprecated = false
+description = ""
+
+[[fields]]
+name = "entra.geo.lat"
+type = "CHARBUF"
+list = false
+kind = "string"
+class = "sysdig"
+origin = "sysdig"
+sources = ["azure_entra"]
+arg = "allowed"
+arg_index = true
+arg_key = true
+no_rhs = false
+no_transformer = false
+filter_only = false
+print_only = false
+deprecated = false
+description = ""
+
+[[fields]]
+name = "entra.geo.lon"
+type = "CHARBUF"
+list = false
+kind = "string"
+class = "sysdig"
+origin = "sysdig"
+sources = ["azure_entra"]
+arg = "allowed"
+arg_index = true
+arg_key = true
+no_rhs = false
+no_transformer = false
+filter_only = false
+print_only = false
+deprecated = false
+description = ""
+
+[[fields]]
+name = "entra.geo.state"
+type = "CHARBUF"
+list = false
+kind = "string"
+class = "sysdig"
+origin = "sysdig"
+sources = ["azure_entra"]
+arg = "allowed"
+arg_index = true
+arg_key = true
+no_rhs = false
+no_transformer = false
+filter_only = false
+print_only = false
+deprecated = false
+description = ""
+
+[[fields]]
+name = "entra.homeTenantId"
+type = "CHARBUF"
+list = false
+kind = "string"
+class = "sysdig"
+origin = "sysdig"
+sources = ["azure_entra"]
+arg = "allowed"
+arg_index = true
+arg_key = true
+no_rhs = false
+no_transformer = false
+filter_only = false
+print_only = false
+deprecated = false
+description = ""
+
+[[fields]]
+name = "entra.idProvider"
+type = "CHARBUF"
+list = false
+kind = "string"
+class = "sysdig"
+origin = "sysdig"
+sources = ["azure_entra"]
+arg = "allowed"
+arg_index = true
+arg_key = true
+no_rhs = false
+no_transformer = false
+filter_only = false
+print_only = false
+deprecated = false
+description = ""
+
+[[fields]]
+name = "entra.idProviderType"
+type = "CHARBUF"
+list = false
+kind = "string"
+class = "sysdig"
+origin = "sysdig"
+sources = ["azure_entra"]
+arg = "allowed"
+arg_index = true
+arg_key = true
+no_rhs = false
+no_transformer = false
+filter_only = false
+print_only = false
+deprecated = false
+description = ""
+
+[[fields]]
+name = "entra.isInteractive"
+type = "CHARBUF"
+list = false
+kind = "string"
+class = "sysdig"
+origin = "sysdig"
+sources = ["azure_entra"]
+arg = "allowed"
+arg_index = true
+arg_key = true
+no_rhs = false
+no_transformer = false
+filter_only = false
+print_only = false
+deprecated = false
+description = ""
+
+[[fields]]
+name = "entra.logCategory"
+type = "CHARBUF"
+list = false
+kind = "string"
+class = "sysdig"
+origin = "sysdig"
+sources = ["azure_entra"]
+arg = "allowed"
+arg_index = true
+arg_key = true
+no_rhs = false
+no_transformer = false
+filter_only = false
+print_only = false
+deprecated = false
+description = ""
+
+[[fields]]
+name = "entra.networkDetails"
+type = "CHARBUF"
+list = false
+kind = "string"
+class = "sysdig"
+origin = "sysdig"
+sources = ["azure_entra"]
+arg = "allowed"
+arg_index = true
+arg_key = true
+no_rhs = false
+no_transformer = false
+filter_only = false
+print_only = false
+deprecated = false
+description = ""
+
+[[fields]]
+name = "entra.operation"
+type = "CHARBUF"
+list = false
+kind = "string"
+class = "sysdig"
+origin = "sysdig"
+sources = ["azure_entra"]
+arg = "allowed"
+arg_index = true
+arg_key = true
+no_rhs = false
+no_transformer = false
+filter_only = false
+print_only = false
+deprecated = false
+description = ""
+
+[[fields]]
+name = "entra.operationType"
+type = "CHARBUF"
+list = false
+kind = "string"
+class = "sysdig"
+origin = "sysdig"
+sources = ["azure_entra"]
+arg = "allowed"
+arg_index = true
+arg_key = true
+no_rhs = false
+no_transformer = false
+filter_only = false
+print_only = false
+deprecated = false
+description = ""
+
+[[fields]]
+name = "entra.resServicePrincipalId"
+type = "CHARBUF"
+list = false
+kind = "string"
+class = "sysdig"
+origin = "sysdig"
+sources = ["azure_entra"]
+arg = "allowed"
+arg_index = true
+arg_key = true
+no_rhs = false
+no_transformer = false
+filter_only = false
+print_only = false
+deprecated = false
+description = ""
+
+[[fields]]
+name = "entra.resourceId"
+type = "CHARBUF"
+list = false
+kind = "string"
+class = "sysdig"
+origin = "sysdig"
+sources = ["azure_entra"]
+arg = "allowed"
+arg_index = true
+arg_key = true
+no_rhs = false
+no_transformer = false
+filter_only = false
+print_only = false
+deprecated = false
+description = ""
+
+[[fields]]
+name = "entra.result"
+type = "CHARBUF"
+list = false
+kind = "string"
+class = "sysdig"
+origin = "sysdig"
+sources = ["azure_entra"]
+arg = "allowed"
+arg_index = true
+arg_key = true
+no_rhs = false
+no_transformer = false
+filter_only = false
+print_only = false
+deprecated = false
+description = ""
+
+[[fields]]
+name = "entra.resultReason"
+type = "CHARBUF"
+list = false
+kind = "string"
+class = "sysdig"
+origin = "sysdig"
+sources = ["azure_entra"]
+arg = "allowed"
+arg_index = true
+arg_key = true
+no_rhs = false
+no_transformer = false
+filter_only = false
+print_only = false
+deprecated = false
+description = ""
+
+[[fields]]
+name = "entra.risk"
+type = "CHARBUF"
+list = false
+kind = "string"
+class = "sysdig"
+origin = "sysdig"
+sources = ["azure_entra"]
+arg = "allowed"
+arg_index = true
+arg_key = true
+no_rhs = false
+no_transformer = false
+filter_only = false
+print_only = false
+deprecated = false
+description = ""
+
+[[fields]]
+name = "entra.riskEvents"
+type = "CHARBUF"
+list = false
+kind = "string"
+class = "sysdig"
+origin = "sysdig"
+sources = ["azure_entra"]
+arg = "allowed"
+arg_index = true
+arg_key = true
+no_rhs = false
+no_transformer = false
+filter_only = false
+print_only = false
+deprecated = false
+description = ""
+
+[[fields]]
+name = "entra.service"
+type = "CHARBUF"
+list = false
+kind = "string"
+class = "sysdig"
+origin = "sysdig"
+sources = ["azure_entra"]
+arg = "allowed"
+arg_index = true
+arg_key = true
+no_rhs = false
+no_transformer = false
+filter_only = false
+print_only = false
+deprecated = false
+description = ""
+
+[[fields]]
+name = "entra.servicePrincipalId"
+type = "CHARBUF"
+list = false
+kind = "string"
+class = "sysdig"
+origin = "sysdig"
+sources = ["azure_entra"]
+arg = "allowed"
+arg_index = true
+arg_key = true
+no_rhs = false
+no_transformer = false
+filter_only = false
+print_only = false
+deprecated = false
+description = ""
+
+[[fields]]
+name = "entra.sessionPolicies"
+type = "CHARBUF"
+list = false
+kind = "string"
+class = "sysdig"
+origin = "sysdig"
+sources = ["azure_entra"]
+arg = "allowed"
+arg_index = true
+arg_key = true
+no_rhs = false
+no_transformer = false
+filter_only = false
+print_only = false
+deprecated = false
+description = ""
+
+[[fields]]
+name = "entra.severity"
+type = "CHARBUF"
+list = false
+kind = "string"
+class = "sysdig"
+origin = "sysdig"
+sources = ["azure_entra"]
+arg = "allowed"
+arg_index = true
+arg_key = true
+no_rhs = false
+no_transformer = false
+filter_only = false
+print_only = false
+deprecated = false
+description = ""
+
+[[fields]]
+name = "entra.signinResource"
+type = "CHARBUF"
+list = false
+kind = "string"
+class = "sysdig"
+origin = "sysdig"
+sources = ["azure_entra"]
+arg = "allowed"
+arg_index = true
+arg_key = true
+no_rhs = false
+no_transformer = false
+filter_only = false
+print_only = false
+deprecated = false
+description = ""
+
+[[fields]]
+name = "entra.signinRisk"
+type = "CHARBUF"
+list = false
+kind = "string"
+class = "sysdig"
+origin = "sysdig"
+sources = ["azure_entra"]
+arg = "allowed"
+arg_index = true
+arg_key = true
+no_rhs = false
+no_transformer = false
+filter_only = false
+print_only = false
+deprecated = false
+description = ""
+
+[[fields]]
+name = "entra.srcip"
+type = "CHARBUF"
+list = false
+kind = "string"
+class = "sysdig"
+origin = "sysdig"
+sources = ["azure_entra"]
+arg = "allowed"
+arg_index = true
+arg_key = true
+no_rhs = false
+no_transformer = false
+filter_only = false
+print_only = false
+deprecated = false
+description = ""
+
+[[fields]]
+name = "entra.targetIds"
+type = "CHARBUF"
+list = false
+kind = "string"
+class = "sysdig"
+origin = "sysdig"
+sources = ["azure_entra"]
+arg = "allowed"
+arg_index = true
+arg_key = true
+no_rhs = false
+no_transformer = false
+filter_only = false
+print_only = false
+deprecated = false
+description = ""
+
+[[fields]]
+name = "entra.targetNames"
+type = "CHARBUF"
+list = false
+kind = "string"
+class = "sysdig"
+origin = "sysdig"
+sources = ["azure_entra"]
+arg = "allowed"
+arg_index = true
+arg_key = true
+no_rhs = false
+no_transformer = false
+filter_only = false
+print_only = false
+deprecated = false
+description = ""
+
+[[fields]]
+name = "entra.targetResourceOfType.displayName"
+type = "CHARBUF"
+list = false
+kind = "string"
+class = "sysdig"
+origin = "sysdig"
+sources = ["azure_entra"]
+arg = "allowed"
+arg_index = true
+arg_key = true
+no_rhs = false
+no_transformer = false
+filter_only = false
+print_only = false
+deprecated = false
+description = ""
+
+[[fields]]
+name = "entra.targetResourceOfType.id"
+type = "CHARBUF"
+list = false
+kind = "string"
+class = "sysdig"
+origin = "sysdig"
+sources = ["azure_entra"]
+arg = "allowed"
+arg_index = true
+arg_key = true
+no_rhs = false
+no_transformer = false
+filter_only = false
+print_only = false
+deprecated = false
+description = ""
+
+[[fields]]
+name = "entra.targetResourceOfType.propertyWithDisplayName.displayName"
+type = "CHARBUF"
+list = false
+kind = "string"
+class = "sysdig"
+origin = "sysdig"
+sources = ["azure_entra"]
+arg = "allowed"
+arg_index = true
+arg_key = true
+no_rhs = false
+no_transformer = false
+filter_only = false
+print_only = false
+deprecated = false
+description = ""
+
+[[fields]]
+name = "entra.targetResourceOfType.propertyWithDisplayName.newValue"
+type = "CHARBUF"
+list = false
+kind = "string"
+class = "sysdig"
+origin = "sysdig"
+sources = ["azure_entra"]
+arg = "allowed"
+arg_index = true
+arg_key = true
+no_rhs = false
+no_transformer = false
+filter_only = false
+print_only = false
+deprecated = false
+description = ""
+
+[[fields]]
+name = "entra.targetResourceOfType.propertyWithDisplayName.oldValue"
+type = "CHARBUF"
+list = false
+kind = "string"
+class = "sysdig"
+origin = "sysdig"
+sources = ["azure_entra"]
+arg = "allowed"
+arg_index = true
+arg_key = true
+no_rhs = false
+no_transformer = false
+filter_only = false
+print_only = false
+deprecated = false
+description = ""
+
+[[fields]]
+name = "entra.targetResourceOfType.userPrincipalName"
+type = "CHARBUF"
+list = false
+kind = "string"
+class = "sysdig"
+origin = "sysdig"
+sources = ["azure_entra"]
+arg = "allowed"
+arg_index = true
+arg_key = true
+no_rhs = false
+no_transformer = false
+filter_only = false
+print_only = false
+deprecated = false
+description = ""
+
+[[fields]]
+name = "entra.targetResources.propertyNewValue"
+type = "CHARBUF"
+list = false
+kind = "string"
+class = "sysdig"
+origin = "sysdig"
+sources = ["azure_entra"]
+arg = "allowed"
+arg_index = true
+arg_key = true
+no_rhs = false
+no_transformer = false
+filter_only = false
+print_only = false
+deprecated = false
+description = ""
+
+[[fields]]
+name = "entra.targetResources.propertyOldValue"
+type = "CHARBUF"
+list = false
+kind = "string"
+class = "sysdig"
+origin = "sysdig"
+sources = ["azure_entra"]
+arg = "allowed"
+arg_index = true
+arg_key = true
+no_rhs = false
+no_transformer = false
+filter_only = false
+print_only = false
+deprecated = false
+description = ""
+
+[[fields]]
+name = "entra.targetTypes"
+type = "CHARBUF"
+list = false
+kind = "string"
+class = "sysdig"
+origin = "sysdig"
+sources = ["azure_entra"]
+arg = "allowed"
+arg_index = true
+arg_key = true
+no_rhs = false
+no_transformer = false
+filter_only = false
+print_only = false
+deprecated = false
+description = ""
+
+[[fields]]
+name = "entra.targetUsers"
+type = "CHARBUF"
+list = false
+kind = "string"
+class = "sysdig"
+origin = "sysdig"
+sources = ["azure_entra"]
+arg = "allowed"
+arg_index = true
+arg_key = true
+no_rhs = false
+no_transformer = false
+filter_only = false
+print_only = false
+deprecated = false
+description = ""
+
+[[fields]]
+name = "entra.tenantId"
+type = "CHARBUF"
+list = false
+kind = "string"
+class = "sysdig"
+origin = "sysdig"
+sources = ["azure_entra"]
+arg = "allowed"
+arg_index = true
+arg_key = true
+no_rhs = false
+no_transformer = false
+filter_only = false
+print_only = false
+deprecated = false
+description = ""
+
+[[fields]]
+name = "entra.time"
+type = "CHARBUF"
+list = false
+kind = "string"
+class = "sysdig"
+origin = "sysdig"
+sources = ["azure_entra"]
+arg = "allowed"
+arg_index = true
+arg_key = true
+no_rhs = false
+no_transformer = false
+filter_only = false
+print_only = false
+deprecated = false
+description = ""
+
+[[fields]]
+name = "entra.tokenProtection"
+type = "CHARBUF"
+list = false
+kind = "string"
+class = "sysdig"
+origin = "sysdig"
+sources = ["azure_entra"]
+arg = "allowed"
+arg_index = true
+arg_key = true
+no_rhs = false
+no_transformer = false
+filter_only = false
+print_only = false
+deprecated = false
+description = ""
+
+[[fields]]
+name = "entra.tokenType"
+type = "CHARBUF"
+list = false
+kind = "string"
+class = "sysdig"
+origin = "sysdig"
+sources = ["azure_entra"]
+arg = "allowed"
+arg_index = true
+arg_key = true
+no_rhs = false
+no_transformer = false
+filter_only = false
+print_only = false
+deprecated = false
+description = ""
+
+[[fields]]
+name = "entra.transferMethod"
+type = "CHARBUF"
+list = false
+kind = "string"
+class = "sysdig"
+origin = "sysdig"
+sources = ["azure_entra"]
+arg = "allowed"
+arg_index = true
+arg_key = true
+no_rhs = false
+no_transformer = false
+filter_only = false
+print_only = false
+deprecated = false
+description = ""
+
+[[fields]]
+name = "entra.user"
+type = "CHARBUF"
+list = false
+kind = "string"
+class = "sysdig"
+origin = "sysdig"
+sources = ["azure_entra"]
+arg = "allowed"
+arg_index = true
+arg_key = true
+no_rhs = false
+no_transformer = false
+filter_only = false
+print_only = false
+deprecated = false
+description = ""
+
+[[fields]]
+name = "entra.userAgent"
+type = "CHARBUF"
+list = false
+kind = "string"
+class = "sysdig"
+origin = "sysdig"
+sources = ["azure_entra"]
+arg = "allowed"
+arg_index = true
+arg_key = true
+no_rhs = false
+no_transformer = false
+filter_only = false
+print_only = false
+deprecated = false
+description = ""
+
+[[fields]]
+name = "entra.userDisplayName"
+type = "CHARBUF"
+list = false
+kind = "string"
+class = "sysdig"
+origin = "sysdig"
+sources = ["azure_entra"]
+arg = "allowed"
+arg_index = true
+arg_key = true
+no_rhs = false
+no_transformer = false
+filter_only = false
+print_only = false
+deprecated = false
+description = ""
+
+[[fields]]
+name = "entra.userRoles"
+type = "CHARBUF"
+list = false
+kind = "string"
+class = "sysdig"
+origin = "sysdig"
+sources = ["azure_entra"]
+arg = "allowed"
+arg_index = true
+arg_key = true
+no_rhs = false
+no_transformer = false
+filter_only = false
+print_only = false
+deprecated = false
+description = ""
+
+[[fields]]
+name = "entra.userType"
+type = "CHARBUF"
+list = false
+kind = "string"
+class = "sysdig"
+origin = "sysdig"
+sources = ["azure_entra"]
+arg = "allowed"
+arg_index = true
+arg_key = true
+no_rhs = false
+no_transformer = false
+filter_only = false
+print_only = false
+deprecated = false
+description = ""
+
+[[fields]]
+name = "evt.io_io_write"
+type = "CHARBUF"
+list = false
+kind = "string"
+class = "sysdig"
+origin = "sysdig"
+sources = ["windows"]
+arg = "allowed"
+arg_index = true
+arg_key = true
+no_rhs = false
+no_transformer = false
+filter_only = false
+print_only = false
+deprecated = false
+description = ""
+
+[[fields]]
 name = "fd.hash.category"
 type = "CHARBUF"
 list = false
@@ -1174,6 +3455,1482 @@ deprecated = false
 description = ""
 
 [[fields]]
+name = "group.uid"
+type = "CHARBUF"
+list = false
+kind = "string"
+class = "sysdig"
+origin = "sysdig"
+sources = ["windows"]
+arg = "allowed"
+arg_index = true
+arg_key = true
+no_rhs = false
+no_transformer = false
+filter_only = false
+print_only = false
+deprecated = false
+description = ""
+
+[[fields]]
+name = "guardduty.EBS.highestThreatName"
+type = "CHARBUF"
+list = false
+kind = "string"
+class = "sysdig"
+origin = "sysdig"
+sources = ["guardduty"]
+arg = "allowed"
+arg_index = true
+arg_key = true
+no_rhs = false
+no_transformer = false
+filter_only = false
+print_only = false
+deprecated = false
+description = ""
+
+[[fields]]
+name = "guardduty.EBS.maliciousFilesCount"
+type = "CHARBUF"
+list = false
+kind = "string"
+class = "sysdig"
+origin = "sysdig"
+sources = ["guardduty"]
+arg = "allowed"
+arg_index = true
+arg_key = true
+no_rhs = false
+no_transformer = false
+filter_only = false
+print_only = false
+deprecated = false
+description = ""
+
+[[fields]]
+name = "guardduty.EBS.scanId"
+type = "CHARBUF"
+list = false
+kind = "string"
+class = "sysdig"
+origin = "sysdig"
+sources = ["guardduty"]
+arg = "allowed"
+arg_index = true
+arg_key = true
+no_rhs = false
+no_transformer = false
+filter_only = false
+print_only = false
+deprecated = false
+description = ""
+
+[[fields]]
+name = "guardduty.EBS.scanSeverity"
+type = "CHARBUF"
+list = false
+kind = "string"
+class = "sysdig"
+origin = "sysdig"
+sources = ["guardduty"]
+arg = "allowed"
+arg_index = true
+arg_key = true
+no_rhs = false
+no_transformer = false
+filter_only = false
+print_only = false
+deprecated = false
+description = ""
+
+[[fields]]
+name = "guardduty.EBS.scanType"
+type = "CHARBUF"
+list = false
+kind = "string"
+class = "sysdig"
+origin = "sysdig"
+sources = ["guardduty"]
+arg = "allowed"
+arg_index = true
+arg_key = true
+no_rhs = false
+no_transformer = false
+filter_only = false
+print_only = false
+deprecated = false
+description = ""
+
+[[fields]]
+name = "guardduty.EBS.scannedVolumes"
+type = "CHARBUF"
+list = false
+kind = "string"
+class = "sysdig"
+origin = "sysdig"
+sources = ["guardduty"]
+arg = "allowed"
+arg_index = true
+arg_key = true
+no_rhs = false
+no_transformer = false
+filter_only = false
+print_only = false
+deprecated = false
+description = ""
+
+[[fields]]
+name = "guardduty.EBS.skippedVolumes"
+type = "CHARBUF"
+list = false
+kind = "string"
+class = "sysdig"
+origin = "sysdig"
+sources = ["guardduty"]
+arg = "allowed"
+arg_index = true
+arg_key = true
+no_rhs = false
+no_transformer = false
+filter_only = false
+print_only = false
+deprecated = false
+description = ""
+
+[[fields]]
+name = "guardduty.EBS.threats"
+type = "CHARBUF"
+list = false
+kind = "string"
+class = "sysdig"
+origin = "sysdig"
+sources = ["guardduty"]
+arg = "allowed"
+arg_index = true
+arg_key = true
+no_rhs = false
+no_transformer = false
+filter_only = false
+print_only = false
+deprecated = false
+description = ""
+
+[[fields]]
+name = "guardduty.EC2.instanceId"
+type = "CHARBUF"
+list = false
+kind = "string"
+class = "sysdig"
+origin = "sysdig"
+sources = ["guardduty"]
+arg = "allowed"
+arg_index = true
+arg_key = true
+no_rhs = false
+no_transformer = false
+filter_only = false
+print_only = false
+deprecated = false
+description = ""
+
+[[fields]]
+name = "guardduty.EC2.instanceType"
+type = "CHARBUF"
+list = false
+kind = "string"
+class = "sysdig"
+origin = "sysdig"
+sources = ["guardduty"]
+arg = "allowed"
+arg_index = true
+arg_key = true
+no_rhs = false
+no_transformer = false
+filter_only = false
+print_only = false
+deprecated = false
+description = ""
+
+[[fields]]
+name = "guardduty.ECS.clusterName"
+type = "CHARBUF"
+list = false
+kind = "string"
+class = "sysdig"
+origin = "sysdig"
+sources = ["guardduty"]
+arg = "allowed"
+arg_index = true
+arg_key = true
+no_rhs = false
+no_transformer = false
+filter_only = false
+print_only = false
+deprecated = false
+description = ""
+
+[[fields]]
+name = "guardduty.ECS.clusterStatus"
+type = "CHARBUF"
+list = false
+kind = "string"
+class = "sysdig"
+origin = "sysdig"
+sources = ["guardduty"]
+arg = "allowed"
+arg_index = true
+arg_key = true
+no_rhs = false
+no_transformer = false
+filter_only = false
+print_only = false
+deprecated = false
+description = ""
+
+[[fields]]
+name = "guardduty.ECS.containers"
+type = "CHARBUF"
+list = false
+kind = "string"
+class = "sysdig"
+origin = "sysdig"
+sources = ["guardduty"]
+arg = "allowed"
+arg_index = true
+arg_key = true
+no_rhs = false
+no_transformer = false
+filter_only = false
+print_only = false
+deprecated = false
+description = ""
+
+[[fields]]
+name = "guardduty.ECS.task"
+type = "CHARBUF"
+list = false
+kind = "string"
+class = "sysdig"
+origin = "sysdig"
+sources = ["guardduty"]
+arg = "allowed"
+arg_index = true
+arg_key = true
+no_rhs = false
+no_transformer = false
+filter_only = false
+print_only = false
+deprecated = false
+description = ""
+
+[[fields]]
+name = "guardduty.EKS.clusterName"
+type = "CHARBUF"
+list = false
+kind = "string"
+class = "sysdig"
+origin = "sysdig"
+sources = ["guardduty"]
+arg = "allowed"
+arg_index = true
+arg_key = true
+no_rhs = false
+no_transformer = false
+filter_only = false
+print_only = false
+deprecated = false
+description = ""
+
+[[fields]]
+name = "guardduty.EKS.containers"
+type = "CHARBUF"
+list = false
+kind = "string"
+class = "sysdig"
+origin = "sysdig"
+sources = ["guardduty"]
+arg = "allowed"
+arg_index = true
+arg_key = true
+no_rhs = false
+no_transformer = false
+filter_only = false
+print_only = false
+deprecated = false
+description = ""
+
+[[fields]]
+name = "guardduty.EKS.namespace"
+type = "CHARBUF"
+list = false
+kind = "string"
+class = "sysdig"
+origin = "sysdig"
+sources = ["guardduty"]
+arg = "allowed"
+arg_index = true
+arg_key = true
+no_rhs = false
+no_transformer = false
+filter_only = false
+print_only = false
+deprecated = false
+description = ""
+
+[[fields]]
+name = "guardduty.EKS.serviceAccount"
+type = "CHARBUF"
+list = false
+kind = "string"
+class = "sysdig"
+origin = "sysdig"
+sources = ["guardduty"]
+arg = "allowed"
+arg_index = true
+arg_key = true
+no_rhs = false
+no_transformer = false
+filter_only = false
+print_only = false
+deprecated = false
+description = ""
+
+[[fields]]
+name = "guardduty.EKS.userName"
+type = "CHARBUF"
+list = false
+kind = "string"
+class = "sysdig"
+origin = "sysdig"
+sources = ["guardduty"]
+arg = "allowed"
+arg_index = true
+arg_key = true
+no_rhs = false
+no_transformer = false
+filter_only = false
+print_only = false
+deprecated = false
+description = ""
+
+[[fields]]
+name = "guardduty.EKS.workloadName"
+type = "CHARBUF"
+list = false
+kind = "string"
+class = "sysdig"
+origin = "sysdig"
+sources = ["guardduty"]
+arg = "allowed"
+arg_index = true
+arg_key = true
+no_rhs = false
+no_transformer = false
+filter_only = false
+print_only = false
+deprecated = false
+description = ""
+
+[[fields]]
+name = "guardduty.IAM.principalId"
+type = "CHARBUF"
+list = false
+kind = "string"
+class = "sysdig"
+origin = "sysdig"
+sources = ["guardduty"]
+arg = "allowed"
+arg_index = true
+arg_key = true
+no_rhs = false
+no_transformer = false
+filter_only = false
+print_only = false
+deprecated = false
+description = ""
+
+[[fields]]
+name = "guardduty.IAM.userName"
+type = "CHARBUF"
+list = false
+kind = "string"
+class = "sysdig"
+origin = "sysdig"
+sources = ["guardduty"]
+arg = "allowed"
+arg_index = true
+arg_key = true
+no_rhs = false
+no_transformer = false
+filter_only = false
+print_only = false
+deprecated = false
+description = ""
+
+[[fields]]
+name = "guardduty.RDS.application"
+type = "CHARBUF"
+list = false
+kind = "string"
+class = "sysdig"
+origin = "sysdig"
+sources = ["guardduty"]
+arg = "allowed"
+arg_index = true
+arg_key = true
+no_rhs = false
+no_transformer = false
+filter_only = false
+print_only = false
+deprecated = false
+description = ""
+
+[[fields]]
+name = "guardduty.RDS.database"
+type = "CHARBUF"
+list = false
+kind = "string"
+class = "sysdig"
+origin = "sysdig"
+sources = ["guardduty"]
+arg = "allowed"
+arg_index = true
+arg_key = true
+no_rhs = false
+no_transformer = false
+filter_only = false
+print_only = false
+deprecated = false
+description = ""
+
+[[fields]]
+name = "guardduty.RDS.dbInstanceId"
+type = "CHARBUF"
+list = false
+kind = "string"
+class = "sysdig"
+origin = "sysdig"
+sources = ["guardduty"]
+arg = "allowed"
+arg_index = true
+arg_key = true
+no_rhs = false
+no_transformer = false
+filter_only = false
+print_only = false
+deprecated = false
+description = ""
+
+[[fields]]
+name = "guardduty.RDS.userName"
+type = "CHARBUF"
+list = false
+kind = "string"
+class = "sysdig"
+origin = "sysdig"
+sources = ["guardduty"]
+arg = "allowed"
+arg_index = true
+arg_key = true
+no_rhs = false
+no_transformer = false
+filter_only = false
+print_only = false
+deprecated = false
+description = ""
+
+[[fields]]
+name = "guardduty.S3.bucketNames"
+type = "CHARBUF"
+list = false
+kind = "string"
+class = "sysdig"
+origin = "sysdig"
+sources = ["guardduty"]
+arg = "allowed"
+arg_index = true
+arg_key = true
+no_rhs = false
+no_transformer = false
+filter_only = false
+print_only = false
+deprecated = false
+description = ""
+
+[[fields]]
+name = "guardduty.S3.permissions"
+type = "CHARBUF"
+list = false
+kind = "string"
+class = "sysdig"
+origin = "sysdig"
+sources = ["guardduty"]
+arg = "allowed"
+arg_index = true
+arg_key = true
+no_rhs = false
+no_transformer = false
+filter_only = false
+print_only = false
+deprecated = false
+description = ""
+
+[[fields]]
+name = "guardduty.accountId"
+type = "CHARBUF"
+list = false
+kind = "string"
+class = "sysdig"
+origin = "sysdig"
+sources = ["guardduty"]
+arg = "allowed"
+arg_index = true
+arg_key = true
+no_rhs = false
+no_transformer = false
+filter_only = false
+print_only = false
+deprecated = false
+description = ""
+
+[[fields]]
+name = "guardduty.actionType"
+type = "CHARBUF"
+list = false
+kind = "string"
+class = "sysdig"
+origin = "sysdig"
+sources = ["guardduty"]
+arg = "allowed"
+arg_index = true
+arg_key = true
+no_rhs = false
+no_transformer = false
+filter_only = false
+print_only = false
+deprecated = false
+description = ""
+
+[[fields]]
+name = "guardduty.archived"
+type = "CHARBUF"
+list = false
+kind = "string"
+class = "sysdig"
+origin = "sysdig"
+sources = ["guardduty"]
+arg = "allowed"
+arg_index = true
+arg_key = true
+no_rhs = false
+no_transformer = false
+filter_only = false
+print_only = false
+deprecated = false
+description = ""
+
+[[fields]]
+name = "guardduty.arn"
+type = "CHARBUF"
+list = false
+kind = "string"
+class = "sysdig"
+origin = "sysdig"
+sources = ["guardduty"]
+arg = "allowed"
+arg_index = true
+arg_key = true
+no_rhs = false
+no_transformer = false
+filter_only = false
+print_only = false
+deprecated = false
+description = ""
+
+[[fields]]
+name = "guardduty.awsApiAction.api"
+type = "CHARBUF"
+list = false
+kind = "string"
+class = "sysdig"
+origin = "sysdig"
+sources = ["guardduty"]
+arg = "allowed"
+arg_index = true
+arg_key = true
+no_rhs = false
+no_transformer = false
+filter_only = false
+print_only = false
+deprecated = false
+description = ""
+
+[[fields]]
+name = "guardduty.awsApiAction.ip"
+type = "CHARBUF"
+list = false
+kind = "string"
+class = "sysdig"
+origin = "sysdig"
+sources = ["guardduty"]
+arg = "allowed"
+arg_index = true
+arg_key = true
+no_rhs = false
+no_transformer = false
+filter_only = false
+print_only = false
+deprecated = false
+description = ""
+
+[[fields]]
+name = "guardduty.awsApiAction.srcInstance"
+type = "CHARBUF"
+list = false
+kind = "string"
+class = "sysdig"
+origin = "sysdig"
+sources = ["guardduty"]
+arg = "allowed"
+arg_index = true
+arg_key = true
+no_rhs = false
+no_transformer = false
+filter_only = false
+print_only = false
+deprecated = false
+description = ""
+
+[[fields]]
+name = "guardduty.container.image"
+type = "CHARBUF"
+list = false
+kind = "string"
+class = "sysdig"
+origin = "sysdig"
+sources = ["guardduty"]
+arg = "allowed"
+arg_index = true
+arg_key = true
+no_rhs = false
+no_transformer = false
+filter_only = false
+print_only = false
+deprecated = false
+description = ""
+
+[[fields]]
+name = "guardduty.container.name"
+type = "CHARBUF"
+list = false
+kind = "string"
+class = "sysdig"
+origin = "sysdig"
+sources = ["guardduty"]
+arg = "allowed"
+arg_index = true
+arg_key = true
+no_rhs = false
+no_transformer = false
+filter_only = false
+print_only = false
+deprecated = false
+description = ""
+
+[[fields]]
+name = "guardduty.container.privileged"
+type = "CHARBUF"
+list = false
+kind = "string"
+class = "sysdig"
+origin = "sysdig"
+sources = ["guardduty"]
+arg = "allowed"
+arg_index = true
+arg_key = true
+no_rhs = false
+no_transformer = false
+filter_only = false
+print_only = false
+deprecated = false
+description = ""
+
+[[fields]]
+name = "guardduty.container.runtime"
+type = "CHARBUF"
+list = false
+kind = "string"
+class = "sysdig"
+origin = "sysdig"
+sources = ["guardduty"]
+arg = "allowed"
+arg_index = true
+arg_key = true
+no_rhs = false
+no_transformer = false
+filter_only = false
+print_only = false
+deprecated = false
+description = ""
+
+[[fields]]
+name = "guardduty.count"
+type = "CHARBUF"
+list = false
+kind = "string"
+class = "sysdig"
+origin = "sysdig"
+sources = ["guardduty"]
+arg = "allowed"
+arg_index = true
+arg_key = true
+no_rhs = false
+no_transformer = false
+filter_only = false
+print_only = false
+deprecated = false
+description = ""
+
+[[fields]]
+name = "guardduty.description"
+type = "CHARBUF"
+list = false
+kind = "string"
+class = "sysdig"
+origin = "sysdig"
+sources = ["guardduty"]
+arg = "allowed"
+arg_index = true
+arg_key = true
+no_rhs = false
+no_transformer = false
+filter_only = false
+print_only = false
+deprecated = false
+description = ""
+
+[[fields]]
+name = "guardduty.dnsAction.blocked"
+type = "CHARBUF"
+list = false
+kind = "string"
+class = "sysdig"
+origin = "sysdig"
+sources = ["guardduty"]
+arg = "allowed"
+arg_index = true
+arg_key = true
+no_rhs = false
+no_transformer = false
+filter_only = false
+print_only = false
+deprecated = false
+description = ""
+
+[[fields]]
+name = "guardduty.dnsAction.domain"
+type = "CHARBUF"
+list = false
+kind = "string"
+class = "sysdig"
+origin = "sysdig"
+sources = ["guardduty"]
+arg = "allowed"
+arg_index = true
+arg_key = true
+no_rhs = false
+no_transformer = false
+filter_only = false
+print_only = false
+deprecated = false
+description = ""
+
+[[fields]]
+name = "guardduty.dnsAction.protocol"
+type = "CHARBUF"
+list = false
+kind = "string"
+class = "sysdig"
+origin = "sysdig"
+sources = ["guardduty"]
+arg = "allowed"
+arg_index = true
+arg_key = true
+no_rhs = false
+no_transformer = false
+filter_only = false
+print_only = false
+deprecated = false
+description = ""
+
+[[fields]]
+name = "guardduty.eventFirstSeen"
+type = "CHARBUF"
+list = false
+kind = "string"
+class = "sysdig"
+origin = "sysdig"
+sources = ["guardduty"]
+arg = "allowed"
+arg_index = true
+arg_key = true
+no_rhs = false
+no_transformer = false
+filter_only = false
+print_only = false
+deprecated = false
+description = ""
+
+[[fields]]
+name = "guardduty.eventLastSeen"
+type = "CHARBUF"
+list = false
+kind = "string"
+class = "sysdig"
+origin = "sysdig"
+sources = ["guardduty"]
+arg = "allowed"
+arg_index = true
+arg_key = true
+no_rhs = false
+no_transformer = false
+filter_only = false
+print_only = false
+deprecated = false
+description = ""
+
+[[fields]]
+name = "guardduty.id"
+type = "CHARBUF"
+list = false
+kind = "string"
+class = "sysdig"
+origin = "sysdig"
+sources = ["guardduty"]
+arg = "allowed"
+arg_index = true
+arg_key = true
+no_rhs = false
+no_transformer = false
+filter_only = false
+print_only = false
+deprecated = false
+description = ""
+
+[[fields]]
+name = "guardduty.k8sApiAction.ip"
+type = "CHARBUF"
+list = false
+kind = "string"
+class = "sysdig"
+origin = "sysdig"
+sources = ["guardduty"]
+arg = "allowed"
+arg_index = true
+arg_key = true
+no_rhs = false
+no_transformer = false
+filter_only = false
+print_only = false
+deprecated = false
+description = ""
+
+[[fields]]
+name = "guardduty.k8sApiAction.namespace"
+type = "CHARBUF"
+list = false
+kind = "string"
+class = "sysdig"
+origin = "sysdig"
+sources = ["guardduty"]
+arg = "allowed"
+arg_index = true
+arg_key = true
+no_rhs = false
+no_transformer = false
+filter_only = false
+print_only = false
+deprecated = false
+description = ""
+
+[[fields]]
+name = "guardduty.k8sApiAction.resourceName"
+type = "CHARBUF"
+list = false
+kind = "string"
+class = "sysdig"
+origin = "sysdig"
+sources = ["guardduty"]
+arg = "allowed"
+arg_index = true
+arg_key = true
+no_rhs = false
+no_transformer = false
+filter_only = false
+print_only = false
+deprecated = false
+description = ""
+
+[[fields]]
+name = "guardduty.k8sApiAction.uri"
+type = "CHARBUF"
+list = false
+kind = "string"
+class = "sysdig"
+origin = "sysdig"
+sources = ["guardduty"]
+arg = "allowed"
+arg_index = true
+arg_key = true
+no_rhs = false
+no_transformer = false
+filter_only = false
+print_only = false
+deprecated = false
+description = ""
+
+[[fields]]
+name = "guardduty.lambda.functionName"
+type = "CHARBUF"
+list = false
+kind = "string"
+class = "sysdig"
+origin = "sysdig"
+sources = ["guardduty"]
+arg = "allowed"
+arg_index = true
+arg_key = true
+no_rhs = false
+no_transformer = false
+filter_only = false
+print_only = false
+deprecated = false
+description = ""
+
+[[fields]]
+name = "guardduty.lambda.role"
+type = "CHARBUF"
+list = false
+kind = "string"
+class = "sysdig"
+origin = "sysdig"
+sources = ["guardduty"]
+arg = "allowed"
+arg_index = true
+arg_key = true
+no_rhs = false
+no_transformer = false
+filter_only = false
+print_only = false
+deprecated = false
+description = ""
+
+[[fields]]
+name = "guardduty.networkAction.blocked"
+type = "CHARBUF"
+list = false
+kind = "string"
+class = "sysdig"
+origin = "sysdig"
+sources = ["guardduty"]
+arg = "allowed"
+arg_index = true
+arg_key = true
+no_rhs = false
+no_transformer = false
+filter_only = false
+print_only = false
+deprecated = false
+description = ""
+
+[[fields]]
+name = "guardduty.networkAction.direction"
+type = "CHARBUF"
+list = false
+kind = "string"
+class = "sysdig"
+origin = "sysdig"
+sources = ["guardduty"]
+arg = "allowed"
+arg_index = true
+arg_key = true
+no_rhs = false
+no_transformer = false
+filter_only = false
+print_only = false
+deprecated = false
+description = ""
+
+[[fields]]
+name = "guardduty.networkAction.ip"
+type = "CHARBUF"
+list = false
+kind = "string"
+class = "sysdig"
+origin = "sysdig"
+sources = ["guardduty"]
+arg = "allowed"
+arg_index = true
+arg_key = true
+no_rhs = false
+no_transformer = false
+filter_only = false
+print_only = false
+deprecated = false
+description = ""
+
+[[fields]]
+name = "guardduty.networkAction.port"
+type = "CHARBUF"
+list = false
+kind = "string"
+class = "sysdig"
+origin = "sysdig"
+sources = ["guardduty"]
+arg = "allowed"
+arg_index = true
+arg_key = true
+no_rhs = false
+no_transformer = false
+filter_only = false
+print_only = false
+deprecated = false
+description = ""
+
+[[fields]]
+name = "guardduty.networkAction.protocol"
+type = "CHARBUF"
+list = false
+kind = "string"
+class = "sysdig"
+origin = "sysdig"
+sources = ["guardduty"]
+arg = "allowed"
+arg_index = true
+arg_key = true
+no_rhs = false
+no_transformer = false
+filter_only = false
+print_only = false
+deprecated = false
+description = ""
+
+[[fields]]
+name = "guardduty.portProbeAction.blocked"
+type = "CHARBUF"
+list = false
+kind = "string"
+class = "sysdig"
+origin = "sysdig"
+sources = ["guardduty"]
+arg = "allowed"
+arg_index = true
+arg_key = true
+no_rhs = false
+no_transformer = false
+filter_only = false
+print_only = false
+deprecated = false
+description = ""
+
+[[fields]]
+name = "guardduty.portProbeAction.ports"
+type = "CHARBUF"
+list = false
+kind = "string"
+class = "sysdig"
+origin = "sysdig"
+sources = ["guardduty"]
+arg = "allowed"
+arg_index = true
+arg_key = true
+no_rhs = false
+no_transformer = false
+filter_only = false
+print_only = false
+deprecated = false
+description = ""
+
+[[fields]]
+name = "guardduty.portProbeAction.srcIPs"
+type = "CHARBUF"
+list = false
+kind = "string"
+class = "sysdig"
+origin = "sysdig"
+sources = ["guardduty"]
+arg = "allowed"
+arg_index = true
+arg_key = true
+no_rhs = false
+no_transformer = false
+filter_only = false
+print_only = false
+deprecated = false
+description = ""
+
+[[fields]]
+name = "guardduty.rdsLoginAction.apps"
+type = "CHARBUF"
+list = false
+kind = "string"
+class = "sysdig"
+origin = "sysdig"
+sources = ["guardduty"]
+arg = "allowed"
+arg_index = true
+arg_key = true
+no_rhs = false
+no_transformer = false
+filter_only = false
+print_only = false
+deprecated = false
+description = ""
+
+[[fields]]
+name = "guardduty.rdsLoginAction.ip"
+type = "CHARBUF"
+list = false
+kind = "string"
+class = "sysdig"
+origin = "sysdig"
+sources = ["guardduty"]
+arg = "allowed"
+arg_index = true
+arg_key = true
+no_rhs = false
+no_transformer = false
+filter_only = false
+print_only = false
+deprecated = false
+description = ""
+
+[[fields]]
+name = "guardduty.region"
+type = "CHARBUF"
+list = false
+kind = "string"
+class = "sysdig"
+origin = "sysdig"
+sources = ["guardduty"]
+arg = "allowed"
+arg_index = true
+arg_key = true
+no_rhs = false
+no_transformer = false
+filter_only = false
+print_only = false
+deprecated = false
+description = ""
+
+[[fields]]
+name = "guardduty.resourceRole"
+type = "CHARBUF"
+list = false
+kind = "string"
+class = "sysdig"
+origin = "sysdig"
+sources = ["guardduty"]
+arg = "allowed"
+arg_index = true
+arg_key = true
+no_rhs = false
+no_transformer = false
+filter_only = false
+print_only = false
+deprecated = false
+description = ""
+
+[[fields]]
+name = "guardduty.resourceType"
+type = "CHARBUF"
+list = false
+kind = "string"
+class = "sysdig"
+origin = "sysdig"
+sources = ["guardduty"]
+arg = "allowed"
+arg_index = true
+arg_key = true
+no_rhs = false
+no_transformer = false
+filter_only = false
+print_only = false
+deprecated = false
+description = ""
+
+[[fields]]
+name = "guardduty.runtime.cmdline"
+type = "CHARBUF"
+list = false
+kind = "string"
+class = "sysdig"
+origin = "sysdig"
+sources = ["guardduty"]
+arg = "allowed"
+arg_index = true
+arg_key = true
+no_rhs = false
+no_transformer = false
+filter_only = false
+print_only = false
+deprecated = false
+description = ""
+
+[[fields]]
+name = "guardduty.runtime.euid"
+type = "CHARBUF"
+list = false
+kind = "string"
+class = "sysdig"
+origin = "sysdig"
+sources = ["guardduty"]
+arg = "allowed"
+arg_index = true
+arg_key = true
+no_rhs = false
+no_transformer = false
+filter_only = false
+print_only = false
+deprecated = false
+description = ""
+
+[[fields]]
+name = "guardduty.runtime.exepath"
+type = "CHARBUF"
+list = false
+kind = "string"
+class = "sysdig"
+origin = "sysdig"
+sources = ["guardduty"]
+arg = "allowed"
+arg_index = true
+arg_key = true
+no_rhs = false
+no_transformer = false
+filter_only = false
+print_only = false
+deprecated = false
+description = ""
+
+[[fields]]
+name = "guardduty.runtime.pid"
+type = "CHARBUF"
+list = false
+kind = "string"
+class = "sysdig"
+origin = "sysdig"
+sources = ["guardduty"]
+arg = "allowed"
+arg_index = true
+arg_key = true
+no_rhs = false
+no_transformer = false
+filter_only = false
+print_only = false
+deprecated = false
+description = ""
+
+[[fields]]
+name = "guardduty.runtime.procname"
+type = "CHARBUF"
+list = false
+kind = "string"
+class = "sysdig"
+origin = "sysdig"
+sources = ["guardduty"]
+arg = "allowed"
+arg_index = true
+arg_key = true
+no_rhs = false
+no_transformer = false
+filter_only = false
+print_only = false
+deprecated = false
+description = ""
+
+[[fields]]
+name = "guardduty.runtime.scriptPath"
+type = "CHARBUF"
+list = false
+kind = "string"
+class = "sysdig"
+origin = "sysdig"
+sources = ["guardduty"]
+arg = "allowed"
+arg_index = true
+arg_key = true
+no_rhs = false
+no_transformer = false
+filter_only = false
+print_only = false
+deprecated = false
+description = ""
+
+[[fields]]
+name = "guardduty.runtime.threatFilePath"
+type = "CHARBUF"
+list = false
+kind = "string"
+class = "sysdig"
+origin = "sysdig"
+sources = ["guardduty"]
+arg = "allowed"
+arg_index = true
+arg_key = true
+no_rhs = false
+no_transformer = false
+filter_only = false
+print_only = false
+deprecated = false
+description = ""
+
+[[fields]]
+name = "guardduty.runtime.toolCategory"
+type = "CHARBUF"
+list = false
+kind = "string"
+class = "sysdig"
+origin = "sysdig"
+sources = ["guardduty"]
+arg = "allowed"
+arg_index = true
+arg_key = true
+no_rhs = false
+no_transformer = false
+filter_only = false
+print_only = false
+deprecated = false
+description = ""
+
+[[fields]]
+name = "guardduty.runtime.toolName"
+type = "CHARBUF"
+list = false
+kind = "string"
+class = "sysdig"
+origin = "sysdig"
+sources = ["guardduty"]
+arg = "allowed"
+arg_index = true
+arg_key = true
+no_rhs = false
+no_transformer = false
+filter_only = false
+print_only = false
+deprecated = false
+description = ""
+
+[[fields]]
+name = "guardduty.runtime.user"
+type = "CHARBUF"
+list = false
+kind = "string"
+class = "sysdig"
+origin = "sysdig"
+sources = ["guardduty"]
+arg = "allowed"
+arg_index = true
+arg_key = true
+no_rhs = false
+no_transformer = false
+filter_only = false
+print_only = false
+deprecated = false
+description = ""
+
+[[fields]]
+name = "guardduty.severity"
+type = "CHARBUF"
+list = false
+kind = "string"
+class = "sysdig"
+origin = "sysdig"
+sources = ["guardduty"]
+arg = "allowed"
+arg_index = true
+arg_key = true
+no_rhs = false
+no_transformer = false
+filter_only = false
+print_only = false
+deprecated = false
+description = ""
+
+[[fields]]
+name = "guardduty.threatFilesSha256"
+type = "CHARBUF"
+list = false
+kind = "string"
+class = "sysdig"
+origin = "sysdig"
+sources = ["guardduty"]
+arg = "allowed"
+arg_index = true
+arg_key = true
+no_rhs = false
+no_transformer = false
+filter_only = false
+print_only = false
+deprecated = false
+description = ""
+
+[[fields]]
+name = "guardduty.time"
+type = "CHARBUF"
+list = false
+kind = "string"
+class = "sysdig"
+origin = "sysdig"
+sources = ["guardduty"]
+arg = "allowed"
+arg_index = true
+arg_key = true
+no_rhs = false
+no_transformer = false
+filter_only = false
+print_only = false
+deprecated = false
+description = ""
+
+[[fields]]
+name = "guardduty.title"
+type = "CHARBUF"
+list = false
+kind = "string"
+class = "sysdig"
+origin = "sysdig"
+sources = ["guardduty"]
+arg = "allowed"
+arg_index = true
+arg_key = true
+no_rhs = false
+no_transformer = false
+filter_only = false
+print_only = false
+deprecated = false
+description = ""
+
+[[fields]]
+name = "guardduty.type"
+type = "CHARBUF"
+list = false
+kind = "string"
+class = "sysdig"
+origin = "sysdig"
+sources = ["guardduty"]
+arg = "allowed"
+arg_index = true
+arg_key = true
+no_rhs = false
+no_transformer = false
+filter_only = false
+print_only = false
+deprecated = false
+description = ""
+
+[[fields]]
 name = "proc.hash.category"
 type = "CHARBUF"
 list = false
@@ -1220,6 +4977,42 @@ sources = ["syscall"]
 arg = "none"
 arg_index = false
 arg_key = false
+no_rhs = false
+no_transformer = false
+filter_only = false
+print_only = false
+deprecated = false
+description = ""
+
+[[fields]]
+name = "proc.privileges_inherited"
+type = "CHARBUF"
+list = false
+kind = "string"
+class = "sysdig"
+origin = "sysdig"
+sources = ["windows"]
+arg = "allowed"
+arg_index = true
+arg_key = true
+no_rhs = false
+no_transformer = false
+filter_only = false
+print_only = false
+deprecated = false
+description = ""
+
+[[fields]]
+name = "proc.privileges_permitted"
+type = "CHARBUF"
+list = false
+kind = "string"
+class = "sysdig"
+origin = "sysdig"
+sources = ["windows"]
+arg = "allowed"
+arg_index = true
+arg_key = true
 no_rhs = false
 no_transformer = false
 filter_only = false
@@ -1310,6 +5103,42 @@ sources = ["syscall"]
 arg = "none"
 arg_index = false
 arg_key = false
+no_rhs = false
+no_transformer = false
+filter_only = false
+print_only = false
+deprecated = false
+description = ""
+
+[[fields]]
+name = "user.domain"
+type = "CHARBUF"
+list = false
+kind = "string"
+class = "sysdig"
+origin = "sysdig"
+sources = ["windows"]
+arg = "allowed"
+arg_index = true
+arg_key = true
+no_rhs = false
+no_transformer = false
+filter_only = false
+print_only = false
+deprecated = false
+description = ""
+
+[[fields]]
+name = "user.logintype"
+type = "CHARBUF"
+list = false
+kind = "string"
+class = "sysdig"
+origin = "sysdig"
+sources = ["windows"]
+arg = "allowed"
+arg_index = true
+arg_key = true
 no_rhs = false
 no_transformer = false
 filter_only = false

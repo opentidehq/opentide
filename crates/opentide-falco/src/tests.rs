@@ -1501,3 +1501,145 @@ fn the_agents_proc_hash_fields_are_in_the_sysdig_class() {
         );
     }
 }
+
+fn sysdig_source(source: &str) -> crate::Context {
+    crate::Context {
+        source: Some(source.into()),
+        sysdig: true,
+        ..crate::Context::default()
+    }
+}
+
+fn errors_of(text: &str, ctx: &crate::Context) -> Vec<String> {
+    crate::analyze_with(text, ctx)
+        .diagnostics
+        .into_iter()
+        .filter(|d| d.severity == opentide_core::Severity::Error)
+        .map(|d| d.code)
+        .collect()
+}
+
+/// #3454 part 2: every source a custom Sysdig rule may name checks its
+/// fields: one it serves is known, a typo of it is `falco_unknown_field`.
+#[test]
+fn every_sysdig_source_knows_its_fields_and_refuses_a_typo() {
+    let cases = [
+        ("syscall", "proc.hash.sha256 = x", "proc.hash.sha265 = x"),
+        (
+            "awscloudtrail",
+            "ct.targetaccountid = x",
+            "ct.targetacountid = x",
+        ),
+        (
+            "windows",
+            "proc.privileges_permitted contains x",
+            "proc.privileges_permited contains x",
+        ),
+        ("guardduty", "guardduty.type = x", "guardduty.typ = x"),
+        ("azure_entra", "entra.operation = x", "entra.operaton = x"),
+        (
+            "azure_platformlogs",
+            "azure.resourceGroup = x",
+            "azure.resourceGrup = x",
+        ),
+        (
+            "gcp_auditlog",
+            "gcp.storage.bucket = x",
+            "gcp.storage.buckt = x",
+        ),
+        ("k8s_audit", "ka.verb = get", "ka.vrb = get"),
+        ("okta", "okta.evt.type = x", "okta.evt.typ = x"),
+        ("github", "github.action = x", "github.acton = x"),
+    ];
+    for (source, good, typo) in cases {
+        let ctx = sysdig_source(source);
+        assert!(
+            errors_of(good, &ctx).is_empty(),
+            "{source}: {good}: {:?}",
+            errors_of(good, &ctx)
+        );
+        assert!(
+            errors_of(typo, &ctx).contains(&codes::FALCO_UNKNOWN_FIELD.to_string()),
+            "{source}: {typo}: {:?}",
+            errors_of(typo, &ctx)
+        );
+    }
+    // Every source a custom rule may name has a catalogue now.
+    for source in opentide_core::sysdig::SOURCES
+        .iter()
+        .filter(|s| s.custom_rules)
+    {
+        let ctx = sysdig_source(source.name);
+        let key = ctx.field_source();
+        assert!(Catalog::cached().source(&key).is_some(), "{}", source.name);
+    }
+}
+
+/// A Sysdig source named as an upstream one holds exactly what the tenant
+/// serves; plain Falco keeps the plugin's fields.
+#[test]
+fn a_sysdig_source_named_as_a_plugins_is_the_served_list_alone() {
+    for (source, unserved) in [
+        ("k8s_audit", "ka.cluster.name = x"),
+        ("okta", "okta.behaviors = x"),
+        ("github", "github.workflow.filename = x"),
+    ] {
+        let sysdig = errors_of(unserved, &sysdig_source(source));
+        assert!(
+            sysdig.contains(&codes::FALCO_UNKNOWN_FIELD.to_string()),
+            "{source}: {sysdig:?}"
+        );
+        let plain = crate::Context {
+            source: Some(source.into()),
+            ..crate::Context::default()
+        };
+        assert!(
+            errors_of(unserved, &plain).is_empty(),
+            "{source} in plain Falco"
+        );
+    }
+}
+
+/// `windows` reads libsinsp's process and file fields, and names its events'
+/// arguments itself; `azure_entra`'s fields take the arguments Sysdig's rules
+/// give them; `azure_platformlogs` reads its JSON pointers.
+#[test]
+fn sysdig_sources_take_their_own_arguments() {
+    let windows = sysdig_source("windows");
+    for text in [
+        "proc.name = x and fd.name contains y",
+        "evt.arg[filename] contains x",
+        "evt.arg.key_name = x",
+        "evt.type.is[ReadFile] = 1",
+    ] {
+        assert!(
+            errors_of(text, &windows).is_empty(),
+            "{text}: {:?}",
+            errors_of(text, &windows)
+        );
+    }
+    // `syscall` keeps libsinsp's own argument rules.
+    assert!(!errors_of("evt.type = open and evt.arg[filename] = x", &sysdig_ctx()).is_empty());
+    let entra = sysdig_source("azure_entra");
+    for text in [
+        "entra.targetResourceOfType.userPrincipalName[User] = x",
+        "entra.targetResourceOfType.propertyWithDisplayName.newValue[User,Role.DisplayName] = x",
+    ] {
+        assert!(
+            errors_of(text, &entra).is_empty(),
+            "{text}: {:?}",
+            errors_of(text, &entra)
+        );
+    }
+    let azure = sysdig_source("azure_platformlogs");
+    for text in [
+        "jevt.value[/operationName] = x",
+        "azure.requestBody[/properties/x] = y",
+    ] {
+        assert!(
+            errors_of(text, &azure).is_empty(),
+            "{text}: {:?}",
+            errors_of(text, &azure)
+        );
+    }
+}
