@@ -262,3 +262,91 @@ fn a_finding_is_located_at_its_key() {
     let missing = vec!["lists".to_owned(), "0".to_owned(), "condition".to_owned()];
     assert_eq!(falco::locate(tree.node(), &missing).0.line(), 1);
 }
+
+use opentide_schema::configuration::checks::{
+    Layers, configured_sysdig_tenants, file_key, text_issues, workspace_issues,
+};
+
+/// The resolved configuration of a workspace with these Sysdig tenants and
+/// this `sysdig-falco.toml`.
+fn resolved(tenants: &[&str], falco_toml: &str) -> opentide_core::tree::NodeRef {
+    let mut text = String::from("[platforms.sysdig]\nenabled = true\n");
+    for tenant in tenants {
+        text.push_str(&format!(
+            "[[platforms.sysdig.tenants]]\nname = \"{tenant}\"\n"
+        ));
+    }
+    // The file's own tables, under `platforms."sysdig-falco"`.
+    for line in falco_toml.lines() {
+        text.push_str(
+            &line
+                .replace("[[lists]]", "[[platforms.\"sysdig-falco\".lists]]")
+                .replace("[[macros]]", "[[platforms.\"sysdig-falco\".macros]]"),
+        );
+        text.push('\n');
+    }
+    toml::parse(&text).expect("TOML")
+}
+
+#[test]
+fn the_configured_tenants_are_the_sysdig_tenants_once_each() {
+    let tree = resolved(&["eu3", "us2", "eu3"], "");
+    assert_eq!(configured_sysdig_tenants(tree.node()), ["eu3", "us2"]);
+    assert!(configured_sysdig_tenants(resolved(&[], "").node()).is_empty());
+}
+
+/// The workspace's findings read the file against the configured tenants,
+/// each named after the file.
+#[test]
+fn the_workspace_checks_the_file_against_the_configured_tenants() {
+    let entry = "[[lists]]\nname = \"l\"\ntenants = [\"eu3\", \"ap1\"]\nitems = [\"x\"]\n";
+    let tree = resolved(&["eu3", "us2"], entry);
+    let found = workspace_issues(tree.node());
+    let ours: Vec<_> = found
+        .iter()
+        .filter(|f| f.code.starts_with("sysdig_falco"))
+        .collect();
+    assert_eq!(ours.len(), 1, "{found:?}");
+    assert_eq!(ours[0].code, "sysdig_falco_tenant");
+    assert_eq!(ours[0].field_path, ["lists", "0", "tenants", "1"]);
+    assert!(
+        ours[0]
+            .message
+            .starts_with("platforms/sysdig-falco.toml.lists.0.tenants.1: "),
+        "{}",
+        ours[0].message
+    );
+    // The same file against tenants that include ap1: nothing.
+    let tree = resolved(&["eu3", "ap1"], entry);
+    assert!(
+        workspace_issues(tree.node())
+            .iter()
+            .all(|f| !f.code.starts_with("sysdig_falco")),
+    );
+    // No Sysdig tenants configured: every entry's tenant is unknown.
+    let tree = resolved(&[], entry);
+    assert!(
+        workspace_issues(tree.node())
+            .iter()
+            .any(|f| f.code == "sysdig_falco_tenant")
+    );
+}
+
+/// The file is its own configuration file: its key, and its shape findings
+/// per file (the tenants are the workspace's to check).
+#[test]
+fn the_file_has_its_own_key_and_per_file_findings() {
+    assert_eq!(
+        file_key(".opentide/configurations/platforms/sysdig-falco.toml").as_deref(),
+        Some("platforms/sysdig-falco.toml")
+    );
+    let layers = Layers::default();
+    let path = ".opentide/configurations/platforms/sysdig-falco.toml";
+    let ok = "[[lists]]\nname = \"l\"\ntenants = [\"anywhere\"]\nitems = [\"x\"]\n";
+    assert!(text_issues(path, ok, &layers).is_empty());
+    let bad = "[[lists]]\nname = \"l\"\ntenants = [\"a\"]\nitems = [\"x\"]\nstatus = 1\n";
+    let found = text_issues(path, bad, &layers);
+    assert_eq!(found.len(), 1, "{found:?}");
+    assert_eq!(found[0].code, "sysdig_falco_config");
+    assert_eq!(found[0].file_path.as_deref(), Some(path));
+}

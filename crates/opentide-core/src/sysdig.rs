@@ -335,6 +335,22 @@ impl Definition {
 mod tests {
     use super::*;
 
+    /// An entry is for the tenants it names, and for no other.
+    #[test]
+    fn a_definition_is_for_the_tenants_it_names() {
+        let entry = Definition {
+            kind: DefinitionKind::List,
+            name: "l".to_owned(),
+            append: false,
+            condition: String::new(),
+            items: Vec::new(),
+            tenants: vec!["eu3".to_owned(), "us2".to_owned()],
+            path: "f".to_owned(),
+        };
+        assert!(entry.deploys_to("eu3") && entry.deploys_to("us2"));
+        assert!(!entry.deploys_to("ap1") && !entry.deploys_to(""));
+    }
+
     #[test]
     fn every_source_joins_a_policy_type_and_names_are_unique() {
         for source in &SOURCES {
