@@ -3324,8 +3324,8 @@ mod tests {
         ("sysdig_list_self_reference", "schema_validation"),
         // The language server's checks against the tenants' snapshots
         // (#3453): no workspace check reads a snapshot.
-        ("sysdig_policy_unknown", "editor"),
-        ("sysdig_policy_type", "editor"),
+        ("sysdig_policy_missing", "deploy and editor"),
+        ("sysdig_policy_type_mismatch", "deploy and editor"),
         // Deploy's preflight and doctor --live, from the tenant's policies
         // (#3451), and the editor, from the snapshots (#3453): no workspace
         // check reads a tenant.

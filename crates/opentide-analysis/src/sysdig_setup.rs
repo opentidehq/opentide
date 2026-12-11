@@ -4,8 +4,8 @@
 //! sysdig`, #3453), as [`crate::tide::sysdig_policies`] checks a rule's:
 //!
 //! - findings, at the entry's `id` (or `name`): an id the tenant's snapshot
-//!   does not have (`sysdig_policy_unknown`), a policy of another type than
-//!   its key (`sysdig_policy_type`), a Sysdig-managed policy
+//!   does not have (`sysdig_policy_missing`), a policy of another type than
+//!   its key (`sysdig_policy_type_mismatch`), a Sysdig-managed policy
 //!   (`sysdig_policy_managed`), a disabled one (`sysdig_policy_disabled`, a
 //!   warning), and a `name` that is not the policy's name on the tenant
 //!   (`sysdig_policy_renamed`, a warning: the name is only a label);
@@ -140,8 +140,8 @@ pub fn issues(text: &str, tenants: &[SysdigTenantPolicies]) -> Vec<ConfigIssue> 
         let tenant = &snapshot.tenant;
         let Some(found) = policy(snapshot, id) else {
             out.push(issue(
-                codes::SYSDIG_POLICY_UNKNOWN,
-                Severity::Error,
+                codes::SYSDIG_POLICY_MISSING,
+                Severity::Warning,
                 format!(
                     "policy {id} is not in the snapshot of `{tenant}`: name a policy the tenant has, or run `opentide sync sysdig` if it was created since"
                 ),
@@ -151,7 +151,7 @@ pub fn issues(text: &str, tenants: &[SysdigTenantPolicies]) -> Vec<ConfigIssue> 
         };
         if found.kind != entry.kind {
             out.push(issue(
-                codes::SYSDIG_POLICY_TYPE,
+                codes::SYSDIG_POLICY_TYPE_MISMATCH,
                 Severity::Error,
                 format!(
                     "policy {id} ({}) is a `{}` policy on `{tenant}`, listed under `{}`",
@@ -236,13 +236,90 @@ pub fn hover(text: &str, offset: usize, tenants: &[SysdigTenantPolicies]) -> Opt
     })
 }
 
+/// Which bytes of `text` are TOML code: not inside a string (basic,
+/// literal, or their multi-line forms) and not in a `#` comment. A policy
+/// name is anyone's text: a bracket or an `id` in a label is no structure.
+fn code_mask(text: &str) -> Vec<bool> {
+    let bytes = text.as_bytes();
+    let mut mask = vec![true; bytes.len()];
+    let mut at = 0;
+    while at < bytes.len() {
+        match bytes[at] {
+            b'#' => {
+                while at < bytes.len() && bytes[at] != b'\n' {
+                    mask[at] = false;
+                    at += 1;
+                }
+            }
+            quote @ (b'"' | b'\'') => {
+                let triple = bytes.get(at..at + 3) == Some(&[quote, quote, quote][..]);
+                let width = if triple { 3 } else { 1 };
+                for flag in mask.iter_mut().skip(at).take(width) {
+                    *flag = false;
+                }
+                at += width;
+                while at < bytes.len() {
+                    if quote == b'"' && bytes[at] == b'\\' {
+                        for flag in mask.iter_mut().skip(at).take(2) {
+                            *flag = false;
+                        }
+                        at += 2;
+                        continue;
+                    }
+                    let closes = if triple {
+                        bytes.get(at..at + 3) == Some(&[quote, quote, quote][..])
+                    } else {
+                        bytes[at] == quote || bytes[at] == b'\n'
+                    };
+                    if closes {
+                        let end = if triple {
+                            3
+                        } else {
+                            usize::from(bytes[at] == quote)
+                        };
+                        for flag in mask.iter_mut().skip(at).take(end) {
+                            *flag = false;
+                        }
+                        at += end.max(1);
+                        break;
+                    }
+                    mask[at] = false;
+                    at += 1;
+                }
+            }
+            _ => at += 1,
+        }
+    }
+    mask
+}
+
+/// `line` without its comment, trimmed.
+fn uncommented(line: &str) -> &str {
+    let mask = code_mask(line);
+    let end = line
+        .char_indices()
+        .find(|(at, c)| *c == '#' && !mask[*at])
+        .map_or(line.len(), |(at, _)| at);
+    line.get(..end).unwrap_or(line).trim()
+}
+
+/// Whether `line` is a table header (`[a.b]` or `[[a]]`), its comment aside.
+fn is_header(line: &str) -> bool {
+    let line = uncommented(line);
+    line.starts_with('[') && line.ends_with(']') && !line.contains('=')
+}
+
 /// The policy type whose array the cursor is in, when it is between two
 /// entries (not inside an inline table), with the text of the array so far.
 fn array_at(before: &str) -> Option<(&str, &str)> {
+    let mask = code_mask(before);
     // The array's opening: the last `<type> = [` whose bracket is still open.
     let mut depth_square = 0_i32;
     let mut depth_brace = 0_i32;
     for (at, character) in before.char_indices().rev() {
+        if !mask[at] {
+            continue;
+        }
         match character {
             ']' => depth_square += 1,
             '}' => depth_brace += 1,
@@ -253,21 +330,21 @@ fn array_at(before: &str) -> Option<(&str, &str)> {
                     return None;
                 }
                 let head = before.get(..at)?.trim_end().strip_suffix('=')?.trim_end();
-                let key_start = head
-                    .rfind(|c: char| !(c.is_ascii_alphanumeric() || c == '_'))
-                    .map_or(0, |at| at + 1);
-                let kind = head.get(key_start..)?;
+                // A bare key, or a quoted one (`"falco" = [`).
+                let kind = if let Some(quoted) = head.strip_suffix('"') {
+                    quoted.get(quoted.rfind('"')? + 1..)?
+                } else {
+                    let key_start = head
+                        .rfind(|c: char| !(c.is_ascii_alphanumeric() || c == '_'))
+                        .map_or(0, |at| at + 1);
+                    head.get(key_start..)?
+                };
                 return (!kind.is_empty()).then_some((kind, before.get(at..)?));
             }
             '\n' if depth_square == 0 && depth_brace == 0 => {
                 // A line that is a table header ends the search.
-                let line = before
-                    .get(at + 1..)?
-                    .lines()
-                    .next()
-                    .unwrap_or_default()
-                    .trim();
-                if line.starts_with('[') && !line.contains('=') {
+                let line = before.get(at + 1..)?.lines().next().unwrap_or_default();
+                if is_header(line) {
                     return None;
                 }
             }
@@ -285,12 +362,11 @@ fn tenant_at(text: &str, offset: usize) -> Option<String> {
     let section = text.get(start + "[[tenants]]".len()..)?;
     let end = section.find("[[tenants]]").unwrap_or(section.len());
     section.get(..end)?.lines().find_map(|line| {
-        let value = line
-            .trim()
+        let value = uncommented(line)
             .strip_prefix("name")?
             .trim_start()
-            .strip_prefix('=')?;
-        let value = value.split(" #").next().unwrap_or(value).trim();
+            .strip_prefix('=')?
+            .trim();
         Some(value.trim_matches(['"', '\'']).to_owned())
     })
 }
@@ -300,9 +376,68 @@ fn in_policies_table(before: &str) -> bool {
     before
         .lines()
         .rev()
-        .map(str::trim)
-        .find(|line| line.starts_with('[') && !line.contains('='))
-        .is_some_and(|header| header.replace(' ', "") == "[tenants.setup.policies]")
+        .find(|line| is_header(line))
+        .is_some_and(|header| {
+            uncommented(header).replace([' ', '\t'], "") == "[tenants.setup.policies]"
+        })
+}
+
+/// The ids written as an `id` key in `text`, outside strings and comments.
+fn ids_in(text: &str) -> Vec<i64> {
+    let mask = code_mask(text);
+    text.match_indices("id")
+        .filter(|(at, _)| mask[*at])
+        .filter(|(at, _)| {
+            text.get(..*at)
+                .and_then(|before| before.chars().next_back())
+                .is_none_or(|c| matches!(c, '{' | ',' | ' ' | '\t' | '\n'))
+        })
+        .filter_map(|(at, _)| {
+            let digits: String = text
+                .get(at + 2..)?
+                .trim_start()
+                .strip_prefix('=')?
+                .trim_start()
+                .chars()
+                .take_while(char::is_ascii_digit)
+                .collect();
+            digits.parse().ok()
+        })
+        .collect()
+}
+
+/// The ids `kind`'s array of `tenant` lists: from the parsed file when it
+/// parses (every line of the array), else from the array's text around the
+/// cursor, up to its closing bracket.
+fn listed_ids(text: &str, offset: usize, tenant: &str, kind: &str, array: &str) -> Vec<i64> {
+    if let Ok(document) = Document::parse(text) {
+        let (names, entries) = entries(&document);
+        return entries
+            .iter()
+            .filter(|entry| names.get(entry.tenant).copied().flatten() == Some(tenant))
+            .filter(|entry| entry.kind == kind)
+            .filter_map(|entry| entry.id)
+            .collect();
+    }
+    let after = text.get(offset..).unwrap_or_default();
+    let mask = code_mask(after);
+    let mut depth = 0_i32;
+    let end = after
+        .char_indices()
+        .find(|(at, c)| {
+            if !mask[*at] {
+                return false;
+            }
+            match c {
+                '[' => depth += 1,
+                ']' if depth == 0 => return true,
+                ']' => depth -= 1,
+                _ => {}
+            }
+            false
+        })
+        .map_or(after.len(), |(at, _)| at);
+    ids_in(&format!("{array}{}", after.get(..end).unwrap_or_default()))
 }
 
 /// `text` as a TOML basic string's contents.
@@ -329,25 +464,7 @@ pub fn completions(
     let snapshot = tenants
         .iter()
         .find(|candidate| candidate.tenant == tenant)?;
-    // The ids already listed: in the array so far, and on the rest of the line.
-    let rest = text
-        .get(offset..)
-        .and_then(|after| after.lines().next())
-        .unwrap_or_default();
-    let listed: Vec<i64> = format!("{array}{rest}")
-        .split("id")
-        .skip(1)
-        .filter_map(|part| {
-            let digits: String = part
-                .trim_start()
-                .strip_prefix('=')?
-                .trim_start()
-                .chars()
-                .take_while(char::is_ascii_digit)
-                .collect();
-            digits.parse().ok()
-        })
-        .collect();
+    let listed = listed_ids(text, offset, &tenant, kind, array);
     Some(
         snapshot
             .policies
@@ -444,8 +561,8 @@ falco = [{ id = 5 }]
             [
                 ("sysdig_policy_renamed".to_owned(), at("0", "name")),
                 ("sysdig_policy_managed".to_owned(), at("1", "id")),
-                ("sysdig_policy_type".to_owned(), at("2", "id")),
-                ("sysdig_policy_unknown".to_owned(), at("3", "id")),
+                ("sysdig_policy_type_mismatch".to_owned(), at("2", "id")),
+                ("sysdig_policy_missing".to_owned(), at("3", "id")),
                 ("sysdig_policy_disabled".to_owned(), at("4", "id")),
             ]
         );
@@ -460,8 +577,11 @@ falco = [{ id = 5 }]
                 .find(|issue| issue.code == code)
                 .map(|issue| issue.severity)
         };
-        assert_eq!(severity("sysdig_policy_unknown"), Some(Severity::Error));
-        assert_eq!(severity("sysdig_policy_type"), Some(Severity::Error));
+        assert_eq!(severity("sysdig_policy_missing"), Some(Severity::Warning));
+        assert_eq!(
+            severity("sysdig_policy_type_mismatch"),
+            Some(Severity::Error)
+        );
         assert_eq!(severity("sysdig_policy_managed"), Some(Severity::Error));
         assert_eq!(severity("sysdig_policy_disabled"), Some(Severity::Warning));
         assert_eq!(severity("sysdig_policy_renamed"), Some(Severity::Warning));
@@ -475,7 +595,7 @@ falco = [{ id = 5 }]
         );
         let typed = found
             .iter()
-            .find(|issue| issue.code == "sysdig_policy_type")
+            .find(|issue| issue.code == "sysdig_policy_type_mismatch")
             .unwrap();
         assert!(
             typed
@@ -580,6 +700,84 @@ falco = [{ id = 5 }]
         assert!(completions(tags, tags.len(), &tenants()).is_none());
         assert!(!in_policies_table(tags));
         assert!(in_policies_table(&format!("{HEAD}falco = [")));
+    }
+
+    /// A bracket, a brace or an `id` inside a string or a comment is no
+    /// structure: a label such as `[Team] runtime`, which completion itself
+    /// inserts, does not end completion (#3495's review).
+    #[test]
+    fn strings_and_comments_are_not_structure() {
+        for typed in [
+            "falco = [{ id = 101, name = \"a [b\" }, ",
+            "falco = [{ id = 101, name = \"a ]b\" }, ",
+            "falco = [{ id = 101, name = '{x' }, ",
+            "falco = [{ id = 101, name = \"q \\\" ]\" }, ",
+            "falco = [ # note [\n  ",
+            "falco = [ # note ]\n  ",
+        ] {
+            let text = format!("{HEAD}{typed}");
+            assert_eq!(
+                array_at(&text).map(|(kind, _)| kind),
+                Some("falco"),
+                "{typed:?}"
+            );
+        }
+        // An `id` inside a label is not a listed id.
+        let label = format!("{HEAD}falco = [{{ id = 101, name = \"id = 102\" }}, ");
+        let labels: Vec<String> = complete(&label)
+            .into_iter()
+            .map(|item| item.label)
+            .collect();
+        assert!(labels.iter().any(|l| l.ends_with("· 102")), "{labels:?}");
+        // A label completion inserts keeps the next completion working.
+        let inserted = format!("{HEAD}falco = [{{ id = 7, name = \"[Team] runtime\" }}, ");
+        assert_eq!(array_at(&inserted).map(|(kind, _)| kind), Some("falco"));
+    }
+
+    /// A header may carry a comment and blanks; a key may be quoted.
+    #[test]
+    fn headers_with_comments_and_quoted_keys() {
+        let head = "[[tenants]]\nname = \"eu3\"#prod\n[tenants.setup]\n[ tenants.setup.policies ] # prod = yes\n";
+        let text = format!("{head}falco = [");
+        assert!(in_policies_table(&text));
+        assert_eq!(tenant_at(&text, text.len()).as_deref(), Some("eu3"));
+        // eu3's custom falco policies: 101, 102 and 104 (103 is managed).
+        assert_eq!(complete(&text).len(), 3);
+        let quoted = format!("{head}\"falco\" = [");
+        assert_eq!(array_at(&quoted).map(|(kind, _)| kind), Some("falco"));
+        // A commented header with `=` still ends the search.
+        let above =
+            "[tenants.setup]\ntags = [\n[tenants.setup.policies] # a = b\nfalco = [{ id = 1 }]\n";
+        assert_eq!(array_at(above), None);
+        assert!(is_header("[[tenants]] # x"));
+        assert!(!is_header("falco = [ # [x]"));
+    }
+
+    /// An id listed on a later line of the array is not offered again.
+    #[test]
+    fn ids_on_later_lines_are_listed() {
+        let text = format!("{HEAD}falco = [\n  \n  {{ id = 104 }},\n]\n");
+        let offset = text.find("[\n  \n").unwrap() + 4;
+        let labels: Vec<String> = completions(&text, offset, &tenants())
+            .unwrap()
+            .into_iter()
+            .map(|item| item.label)
+            .collect();
+        assert!(!labels.iter().any(|l| l.ends_with("· 104")), "{labels:?}");
+        // While the file does not parse, the rest of the array counts too.
+        let typing = format!("{HEAD}falco = [{{ id = 101 }}, \n  {{ id = 104 }}, name\n");
+        let offset = typing.find("}, \n").unwrap() + 3;
+        let ids = listed_ids(
+            &typing,
+            offset,
+            "eu3",
+            "falco",
+            typing
+                .get(typing.find('[').unwrap()..offset)
+                .unwrap_or_default(),
+        );
+        assert!(ids.contains(&101) && ids.contains(&104), "{ids:?}");
+        assert_eq!(ids_in("{ id = 3 }, { xid = 4 }, \"id = 5\", # id = 6"), [3]);
     }
 
     #[test]

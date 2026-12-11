@@ -9,8 +9,8 @@
 //!   `falco`), managed ones left out, as `<name> · <type> · <id>`; accepting
 //!   one inserts the id, with `  # <name>` after it in a block list;
 //! - hover over an id names the policy and its state on each tenant;
-//! - diagnostics: an id a tenant does not have (`sysdig_policy_unknown`), a
-//!   type that does not fit the source (`sysdig_policy_type`), a managed
+//! - diagnostics: an id a tenant does not have (`sysdig_policy_missing`), a
+//!   type that does not fit the source (`sysdig_policy_type_mismatch`), a managed
 //!   policy (`sysdig_policy_managed`), and a disabled one
 //!   (`sysdig_policy_disabled`, a warning: the rule deploys but raises no
 //!   event there);
@@ -216,8 +216,8 @@ pub fn diagnostics(source: &str, tenants: &[SysdigTenantPolicies]) -> Vec<Diagno
             .map(|tenant| tenant.tenant.as_str())
             .collect();
         if !missing.is_empty() {
-            push(Diagnostic::error(
-                codes::SYSDIG_POLICY_UNKNOWN,
+            push(Diagnostic::warning(
+                codes::SYSDIG_POLICY_MISSING,
                 format!(
                     "policy {id} is not in the snapshot of {}: name a policy the tenant has, or run `opentide sync sysdig` if it was created since",
                     quoted(&missing)
@@ -238,7 +238,7 @@ pub fn diagnostics(source: &str, tenants: &[SysdigTenantPolicies]) -> Vec<Diagno
             let wanted = opentide_core::sysdig::policy_type(&block.source).unwrap_or_default();
             let on: Vec<&str> = misfit.iter().map(|(tenant, _)| *tenant).collect();
             push(Diagnostic::error(
-                codes::SYSDIG_POLICY_TYPE,
+                codes::SYSDIG_POLICY_TYPE_MISMATCH,
                 format!(
                     "policy {id} ({}) is a `{}` policy on {}: a rule of source `{}` joins a `{wanted}` policy",
                     one_line(&policy.name),
@@ -609,14 +609,14 @@ mod tests {
         };
         // 101 is disabled on lab, and missing nowhere.
         assert!(has("sysdig_policy_disabled", 0), "{codes:?}");
-        assert!(!has("sysdig_policy_unknown", 0), "{codes:?}");
+        assert!(!has("sysdig_policy_missing", 0), "{codes:?}");
         // 103 is managed, and lab has no 103.
         assert!(has("sysdig_policy_managed", 1), "{codes:?}");
-        assert!(has("sysdig_policy_unknown", 1), "{codes:?}");
+        assert!(has("sysdig_policy_missing", 1), "{codes:?}");
         // 201 is a cloudtrail policy for a syscall rule.
-        assert!(has("sysdig_policy_type", 2), "{codes:?}");
+        assert!(has("sysdig_policy_type_mismatch", 2), "{codes:?}");
         // 999 is nowhere.
-        assert!(has("sysdig_policy_unknown", 3), "{codes:?}");
+        assert!(has("sysdig_policy_missing", 3), "{codes:?}");
         assert_eq!(codes.len(), 6, "{codes:?}");
     }
 
@@ -766,7 +766,7 @@ mod tests {
             .push(policy(201, "Cloud", "awscloudtrail", true, false));
         let messages: Vec<String> = diagnostics(&rule("    policies: [201]\n"), &both)
             .into_iter()
-            .filter(|d| d.code == "sysdig_policy_type")
+            .filter(|d| d.code == "sysdig_policy_type_mismatch")
             .map(|d| d.message)
             .collect();
         assert_eq!(

@@ -24,8 +24,8 @@ falco = [{ id = 101, name = "Old name" }, { id = 103 }, { id = 201 }, { id = 999
 "#;
 
 const CODES: [&str; 5] = [
-    "sysdig_policy_unknown",
-    "sysdig_policy_type",
+    "sysdig_policy_missing",
+    "sysdig_policy_type_mismatch",
     "sysdig_policy_managed",
     "sysdig_policy_disabled",
     "sysdig_policy_renamed",
@@ -130,13 +130,13 @@ fn a_tenants_policies_are_checked_completed_and_shown_against_its_snapshot() {
             column(line, "id = 103"),
         ),
         (
-            "sysdig_policy_type".to_owned(),
+            "sysdig_policy_type_mismatch".to_owned(),
             error,
             column(line, "id = 201"),
         ),
         (
-            "sysdig_policy_unknown".to_owned(),
-            error,
+            "sysdig_policy_missing".to_owned(),
+            warning,
             column(line, "id = 999"),
         ),
         (
