@@ -496,7 +496,10 @@ pub fn bitdefender_request(
 /// The request a Sysdig rule sends: the compiled rule the dry run shows, on
 /// the policy ids its block names, as decimal text, the one form the
 /// connector reads as ids. A block that names none sends none: the connector
-/// takes the tenant setup's `policies`.
+/// takes the tenant's for the rule's policy type (sysdig-1.1, Policy
+/// resolution) and warns when one's label is not the tenant's name for it
+/// (`sysdig_policy_renamed`); the compile has already refused a rule that
+/// would join none (`sysdig_policy_required`).
 ///
 /// # Errors
 ///

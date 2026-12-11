@@ -435,7 +435,59 @@ fn without_a_checkout_the_changed_rules_fail_with_the_baselines_message() {
 
 const SYSDIG: &str = "[platform]\nenabled = true\n\n[[tenants]]\nname = \"one\"\n\
     description = \"d\"\n[tenants.setup]\nssl = true\nurl = \"https://s.example.org\"\n\
-    api_token = \"$SYSDIG_TOKEN\"\n";
+    api_token = \"$SYSDIG_TOKEN\"\n\
+    policies = { falco = [{ id = 7 }] }\n";
+
+/// sysdig-1.1, Policy resolution: on a tenant that names no policy of the
+/// rule's type, a rule whose block names none would join no policy; the dry
+/// run reports it as `sysdig_policy_required` at the block's `policies`,
+/// and a rule that names its own, or a tuning, compiles.
+#[test]
+fn a_sysdig_rule_that_would_join_no_policy_is_a_diagnostic_of_the_plan() {
+    let without = SYSDIG.replace("policies = { falco = [{ id = 7 }] }\n", "");
+    let ws = workspace(&[
+        (".opentide/configurations/platforms/sysdig.toml", &without),
+        (
+            "objects/rules/none.yaml",
+            &rule(
+                "00000000-0000-4000-8000-0000000000c1",
+                "sysdig",
+                "STAGING",
+                "    condition: proc.name = x\n",
+            ),
+        ),
+        (
+            "objects/rules/own.yaml",
+            &rule(
+                "00000000-0000-4000-8000-0000000000c2",
+                "sysdig",
+                "STAGING",
+                "    condition: proc.name = y\n    policies: [7]\n",
+            ),
+        ),
+        (
+            "objects/rules/tuning.yaml",
+            &rule(
+                "00000000-0000-4000-8000-0000000000c3",
+                "sysdig",
+                "STAGING",
+                "    append_to_rule: Terminal shell in container\n    condition: and proc.name = z\n",
+            ),
+        ),
+    ]);
+    let outcome = run(&ws, all(&["PREVIEW"]), &["SYSDIG_TOKEN"]);
+    assert_eq!(outcome.exit_code, 1);
+    assert_eq!(text(&outcome, "error"), "\"1 rule would fail to deploy\"");
+    let diagnostics = text(&outcome, "diagnostics");
+    assert!(
+        diagnostics.contains("\"code\":\"sysdig_policy_required\""),
+        "{diagnostics}"
+    );
+    assert!(
+        diagnostics.contains("00000000-0000-4000-8000-0000000000c1"),
+        "{diagnostics}"
+    );
+}
 
 #[test]
 fn a_block_that_cannot_compile_is_a_diagnostic_of_the_plan() {

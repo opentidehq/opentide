@@ -276,7 +276,6 @@ fn rule(action: Action, desired: &[i64], recorded: Option<Recorded>) -> RuleDepl
         disable: false,
         policies: desired.iter().map(i64::to_string).collect(),
         recorded,
-        tenant_names: false,
         recreate_refusal: None,
     }
 }
@@ -644,7 +643,7 @@ fn through_deployer_seen(
 fn a_prune_leaves_every_holding_policy_and_deletes() {
     let stand = Stand::new(&[(101, &[NAME]), (102, &[NAME])]);
     let request = DeployRequest::delete("42").with_recorded(recorded(&[101]));
-    let done = through_deployer(&stand, "policies = [\"102\"]", request).unwrap();
+    let done = through_deployer(&stand, "policies = { falco = [{ id = 102 }] }", request).unwrap();
     assert_eq!(done.remote_id, None);
     assert_eq!(done.sysdig(), None, "a delete leaves no binding");
     assert!(!stand.has_rule(42));

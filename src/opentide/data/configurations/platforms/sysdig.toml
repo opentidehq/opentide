@@ -16,8 +16,11 @@ description = "Custom Falco rules for Sysdig Secure runtime detection."
 #[modifiers.set]
 #priority = "INFORMATIONAL"
 
-# Custom Falco rules in Sysdig Secure, added to runtime policies by name. The
-# Sysdig rule id is kept in .opentide/states/deployment/ (commit it). url is the
+# Custom Falco rules in Sysdig Secure, added to runtime policies by their Sysdig
+# policy id: a block's own policies, else the tenant's policies of the type its
+# source joins (falco for syscall). name is a label for readers; when the
+# tenant's name differs, deploy warns (sysdig_policy_renamed). The Sysdig rule
+# id is kept in .opentide/states/deployment/ (commit it). url is the
 # account's region: https://secure.sysdig.com, https://us2.app.sysdig.com,
 # https://us4.app.sysdig.com, https://eu1.app.sysdig.com, https://app.au1.sysdig.com,
 # https://app.me2.sysdig.com, or an on-premises URL.
@@ -29,5 +32,7 @@ description = "Custom Falco rules for Sysdig Secure runtime detection."
 #ssl = true
 #url = "https://eu1.app.sysdig.com"
 #api_token = "$SYSDIG_SECURE_API_TOKEN"
-#policies = ["opentide managed detections"]
 #tags = ["opentide"]
+#[tenants.setup.policies]
+#falco = [{ id = 101, name = "opentide runtime detections" }]
+#awscloudtrail = [{ id = 102, name = "opentide AWS detections" }]

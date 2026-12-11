@@ -8,7 +8,7 @@ description = "Adds tenant tags, one of them a block tag already"
 ssl = true
 url = "https://secure.sysdig.example.org"
 api_token = "$SYSDIG_SECURE_API_TOKEN"
-policies = ["opentide managed detections"]
+policies = { falco = [{ id = 7, name = "opentide managed detections" }], k8s_audit = [{ id = 9 }], okta = [{ id = 10 }] }
 tags = ["tenant_tag", "container"]
 
 [[tenants]]
@@ -18,3 +18,4 @@ description = "Adds nothing"
 ssl = true
 url = "https://secure2.sysdig.example.org"
 api_token = "$SYSDIG_SECURE_API_TOKEN"
+policies = { falco = [{ id = 11 }], k8s_audit = [{ id = 12 }], okta = [{ id = 13 }] }

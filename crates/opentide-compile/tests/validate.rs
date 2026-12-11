@@ -259,6 +259,35 @@ fn the_codes_are_the_compilers() {
     }
 }
 
+/// sysdig-1.1, Requirements: with a tenant configured, validation resolves a
+/// new rule's policies on each tenant it reaches. The corpus's syscall rule
+/// on a tenant that names only an `okta` policy would join none:
+/// `sysdig_policy_required`, at the block's `policies`. A tenant whose
+/// strategies the rule's status does not reach is not asked.
+#[test]
+fn a_sysdig_rule_no_tenant_policy_holds_fails_validate() {
+    const SYSDIG_TENANT: &str = "/ws/.opentide/configurations/platforms/sysdig.toml";
+    const POLICIES: &str =
+        "policies = { falco = [{ id = 7, name = \"opentide managed detections\" }] }";
+    let okta_only = (
+        SYSDIG_TENANT,
+        POLICIES,
+        "policies = { okta = [{ id = 9 }] }",
+    );
+    let validation = validate(&corpus(&[okta_only]), None);
+    assert_eq!(codes(&validation), ["sysdig_policy_required"]);
+    let issue = &validation.report.issues[0];
+    assert_eq!(issue.field_path, ["configurations", "sysdig", "policies"]);
+    assert!(issue.message.contains("type falco"), "{}", issue.message);
+    // The same tenant, taking only RELEASE: the STAGING rule never reaches it.
+    let release_only = (
+        SYSDIG_TENANT,
+        "strategies = [\"PREVIEW\"]",
+        "strategies = [\"RELEASE\"]",
+    );
+    assert!(codes(&validate(&corpus(&[okta_only, release_only]), None)).is_empty());
+}
+
 #[test]
 fn only_a_clean_run_compiles() {
     // KG-10: an unrelated error elsewhere hides every compile finding.
