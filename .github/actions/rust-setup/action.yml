@@ -3,13 +3,19 @@
 # tools and, given a family, its compiler cache restored.
 #
 # The cache (ci.yml's header lists the families): sccache's directory
-# (SCCACHE_DIR, which the job sets with RUSTC_WRAPPER) under
-# `sccache-<family>-<hash of rust-toolchain.toml>-<ISO week>`, restored with the
-# family and toolchain as restore-keys. The key is the one every job wrote
-# before this action, so a week's saved copy stays warm. Give the step the id
-# `sccache`: `steps.sccache.outputs.cache-hit` and `.cache-matched-key` read as
-# actions/cache/restore's. Saving is the job's (./.github/actions/sccache-save),
-# behind the policy the job states.
+# (SCCACHE_DIR, which the job sets with RUSTC_WRAPPER), saved under
+# `sccache-<family>-<hash of rust-toolchain.toml>-<ISO week>-<run>` and restored
+# by prefix, newest first: this week's newest copy, else the family's newest.
+# The restore never names an exact key, so a copy saved mid-week (below) is the
+# one the next run takes. Give the step the id `sccache`:
+# `steps.sccache.outputs.cache-matched-key` reads as actions/cache/restore's.
+#
+# Saving is ./.github/actions/sccache-save's, behind the policy the job states
+# (`save`, this action's output, with the job's success): a push, Run workflow or
+# the nightly saves when no copy of this week was found, or when the build's
+# Rust hit rate shows the copy went stale (a Cargo.lock change recompiles every
+# crate above the one it bumped; the week's first copy then served a third of a
+# push's compiles in 2026-12); any run saves when no copy of the family was found.
 name: Rust setup
 description: The pinned toolchain, targets, tools and the restored compiler cache.
 
@@ -33,7 +39,7 @@ inputs:
 
 outputs:
   key:
-    description: The family's key this week; empty without a cache.
+    description: The key a save of this run uses (this week's prefix and the run); empty without a cache.
     value: ${{ steps.key.outputs.key }}
   cache-hit:
     description: actions/cache/restore's `cache-hit`.
@@ -43,9 +49,10 @@ outputs:
     value: ${{ steps.restore.outputs.cache-matched-key }}
   save:
     description: >-
-      Whether the base-branch policy saves the family: the key missed, and
-      this is a push or Run workflow, or no copy of the family was found.
-    value: ${{ inputs.cache != '' && steps.restore.outputs.cache-hit != 'true' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch' || steps.restore.outputs.cache-matched-key == '') }}
+      Whether this run may save the family (sccache-save then decides whether
+      it does): a push, Run workflow or the nightly, or any run that found no
+      copy of the family.
+    value: ${{ inputs.cache != '' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch' || github.event_name == 'schedule' || steps.restore.outputs.cache-matched-key == '') }}
 
 runs:
   using: composite
@@ -76,10 +83,14 @@ runs:
       env:
         PREFIX: sccache-${{ inputs.cache }}-${{ hashFiles('rust-toolchain.toml') }}-
       run: |
+        week="${PREFIX}$(date -u +%G-W%V)-"
         {
           echo "prefix=${PREFIX}"
-          echo "key=${PREFIX}$(date -u +%G-W%V)"
+          echo "week=${week}"
+          echo "key=${week}${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
         } >> "$GITHUB_OUTPUT"
+        # For sccache-save: which copy this run restored, and this week's prefix.
+        echo "SCCACHE_WEEK_PREFIX=${week}" >> "$GITHUB_ENV"
 
     - name: Restore the compiler cache
       id: restore
@@ -87,5 +98,15 @@ runs:
       uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
       with:
         path: ${{ env.SCCACHE_DIR }}
+        # This run's own key never exists: the prefixes pick the newest copy.
         key: ${{ steps.key.outputs.key }}
-        restore-keys: ${{ steps.key.outputs.prefix }}
+        restore-keys: |
+          ${{ steps.key.outputs.week }}
+          ${{ steps.key.outputs.prefix }}
+
+    - name: The copy restored
+      if: inputs.cache != ''
+      shell: bash
+      env:
+        MATCHED: ${{ steps.restore.outputs.cache-matched-key }}
+      run: echo "SCCACHE_MATCHED_KEY=${MATCHED}" >> "$GITHUB_ENV"

@@ -432,7 +432,7 @@ day's merges bring thousands of mutants (5,064 in the 24 hours to 2026-12-03).
 - **Never a nightly failure for a survivor.** cargo-mutants' missed (2) and timeout (3) exits and
   the time box's (124, or 137 for its kill) are a shard's success; only another exit (a build or
   baseline failure) fails it, and the nightly's report files that as any failure.
-- **Only development's nights file issues and move the base.** Run workflow (`scope: nightly`) on
+- **Only development's nights file issues and move the base.** Run workflow on nightly.yml on
   another branch tests and summarises, and files nothing.
 
 An issue's mutant is closed by a test that fails on it, or as equivalent with the reason (an
