@@ -305,7 +305,11 @@ impl Profiles {
             _ => Vec::new(),
         };
         let sysdig_tenants = root
-            .map(|root| opentide_workspace::catalogs::sysdig::tenant_names(fs, root))
+            .map(|root| {
+                opentide_workspace::catalogs::sysdig::tenant_names(fs, root, |tenant, error| {
+                    tracing::warn!("the Sysdig snapshot of {tenant} was not read: {error}");
+                })
+            })
             .filter(|tenants| !tenants.is_empty())
             .map(std::sync::Arc::new);
         Self {

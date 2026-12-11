@@ -18,7 +18,7 @@
 //!   item the text breaks on, refuses the rule.
 
 use crate::compile::{Compiler, Level};
-use crate::loader::expand_lists;
+use crate::loader::{collect_listed_names, expand_lists};
 use crate::{Catalog, Context, expr};
 use opentide_core::codes;
 
@@ -372,24 +372,48 @@ pub fn check(exceptions: &[Exception], ctx: &Context) -> Vec<ExceptionFinding> {
                 ),
             ),
             Ok(ast) => {
-                if !known_source {
-                    continue;
-                }
-                // Compiled as the block's condition is: a Sysdig block's
-                // profile, where a source Sysdig runs no field validator for
-                // makes an unknown field a warning.
-                let mut compiler = Compiler::new(Catalog::cached(), source);
-                compiler.sysdig = ctx.sysdig;
-                compiler.condition(&ast);
-                for f in compiler.findings {
-                    if f.level == Level::Error {
-                        push(
-                            "values",
-                            codes::FALCO_EXCEPTION,
-                            Level::Error,
-                            format!("{} (in `{icond}`)", f.message),
-                        );
+                // Where the compiler already names a list a tenant lacks.
+                let mut reported = Vec::new();
+                if known_source {
+                    // Compiled as the block's condition is: a Sysdig block's
+                    // profile, where a source Sysdig runs no field validator
+                    // for makes an unknown field a warning, and with a
+                    // snapshot the tenants' lists.
+                    let mut compiler = Compiler::new(Catalog::cached(), source);
+                    compiler.sysdig = ctx.sysdig;
+                    compiler.tenants.clone_from(&ctx.tenants);
+                    compiler.condition(&ast);
+                    for f in compiler.findings {
+                        if f.level == Level::Error {
+                            if f.code == codes::FALCO_UNKNOWN_LIST {
+                                reported.push(f.span);
+                            }
+                            push(
+                                "values",
+                                codes::FALCO_EXCEPTION,
+                                Level::Error,
+                                format!("{} (in `{icond}`)", f.message),
+                            );
+                        }
                     }
+                }
+                // With a snapshot, a list name in parentheses some tenant
+                // lacks, as in the block's condition (sysdig-1.1 1.7).
+                let mut listed = Vec::new();
+                collect_listed_names(&ast, expanded.text(), &mut listed);
+                for (name, span) in listed {
+                    if reported.contains(&span) || !ctx.unknown_listed(&name) {
+                        continue;
+                    }
+                    push(
+                        "values",
+                        codes::FALCO_EXCEPTION,
+                        Level::Error,
+                        format!(
+                            "`{name}` is not a list of this block nor of the snapshot of {}: it is compared as the value '{name}' (in `{icond}`)",
+                            crate::tenants_shown(&ctx.lacking_list(&name))
+                        ),
+                    );
                 }
             }
         }
@@ -515,5 +539,71 @@ mod tests {
             )),
             [("values", codes::FALCO_EXCEPTION)]
         );
+    }
+
+    /// #3493 (c), sysdig-1.1 1.7: an exception's values are written into the
+    /// condition, so with a snapshot their list names resolve against the
+    /// block and the tenants, as the condition's do.
+    #[test]
+    fn with_a_snapshot_an_exceptions_lists_resolve_against_the_tenants() {
+        let names = |lists: &[(&str, &[&str])]| {
+            std::sync::Arc::new(opentide_core::sysdig::TenantNames {
+                lists: lists
+                    .iter()
+                    .map(|(n, items)| {
+                        (
+                            (*n).to_owned(),
+                            items.iter().map(|i| (*i).to_owned()).collect(),
+                        )
+                    })
+                    .collect(),
+                ..opentide_core::sysdig::TenantNames::default()
+            })
+        };
+        let ctx =
+            |tenants: Vec<(&str, std::sync::Arc<opentide_core::sysdig::TenantNames>)>| Context {
+                sysdig: true,
+                tenants: tenants
+                    .into_iter()
+                    .map(|(t, n)| (t.to_owned(), n))
+                    .collect(),
+                ..Context::default()
+            };
+        let on = |field: &str, value: &str| Exception {
+            name: "e".into(),
+            fields: Some(Strs::One(field.into())),
+            comps: None,
+            values: vec![s(value)],
+        };
+        let eu3 = names(&[("c2_servers", &["10.0.0.1"])]);
+        let one = ctx(vec![("eu3", std::sync::Arc::clone(&eu3))]);
+        // A default list the snapshot lacks, on a string field.
+        let found = check(&[on("proc.name", "shell_binaries")], &one);
+        assert_eq!(found.len(), 1, "{found:?}");
+        assert_eq!(
+            (found[0].key, found[0].code),
+            ("values", codes::FALCO_EXCEPTION)
+        );
+        assert_eq!(found[0].level, Level::Error);
+        assert!(
+            found[0].message.contains("tenant `eu3`"),
+            "{}",
+            found[0].message
+        );
+        // A tenant list on a typed field is known: the compiler gets the tenants.
+        assert!(check(&[on("fd.sip", "c2_servers")], &one).is_empty());
+        // One a tenant lacks is named once, on a typed field too.
+        let two = ctx(vec![("eu3", eu3), ("us2", names(&[]))]);
+        for field in ["proc.name", "fd.sip"] {
+            let found = check(&[on(field, "c2_servers")], &two);
+            assert_eq!(found.len(), 1, "{field}: {found:?}");
+            assert!(
+                found[0].message.contains("tenant `us2`"),
+                "{}",
+                found[0].message
+            );
+        }
+        // Without a snapshot, the default list expands as before.
+        assert!(check(&[on("proc.name", "shell_binaries")], &ctx(Vec::new())).is_empty());
     }
 }

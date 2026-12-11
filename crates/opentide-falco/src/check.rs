@@ -9,8 +9,8 @@ use crate::catalog::Lookup;
 use crate::event_types::EventCodes;
 use crate::highlight::{self, Element};
 use crate::loader::{
-    TUNED, collect_identifiers, collect_list_identifiers, expand_in_ast, expand_lists,
-    leading_bool_op, misplaced_lists,
+    TUNED, collect_identifiers, collect_list_identifiers, collect_listed_names, expand_in_ast,
+    expand_lists, leading_bool_op, misplaced_lists,
 };
 use crate::{AnalyzeResult, Catalog, Context, compile, cst, cut, expr, lower};
 use opentide_core::{ByteSpan, Diagnostic, Range, Severity, codes, span_to_range};
@@ -308,6 +308,33 @@ fn condition_diagnostics(text: &str, ctx: &Context, tree: &cst::Parsed) -> Vec<D
                 at,
             )
         });
+    }
+
+    // With a snapshot, a list name in parentheses some tenant lacks: the
+    // compiler reports one on a typed field already.
+    let mut listed = Vec::new();
+    if let Ok(original) = &original {
+        collect_listed_names(original, &full, &mut listed);
+    }
+    for (name, span) in listed {
+        if !ctx.unknown_listed(&name) {
+            continue;
+        }
+        let at = range(text, to_text((span.start, span.end)));
+        if out
+            .iter()
+            .any(|d| d.code == codes::FALCO_UNKNOWN_LIST && d.range == at)
+        {
+            continue;
+        }
+        out.push(Diagnostic::error(
+            codes::FALCO_UNKNOWN_LIST,
+            format!(
+                "`{name}` is not a list of this block nor of the snapshot of {}: it is compared as the value '{name}'",
+                crate::tenants_shown(&ctx.lacking_list(&name))
+            ),
+            at,
+        ));
     }
 
     let mut newer = Vec::new();

@@ -119,7 +119,8 @@ pub fn hover(text: &str, offset: usize, ctx: &Context) -> Option<String> {
         "identifier" | "bare_string" => {
             if let Some(condition) = ctx.macros.get(word) {
                 return Some(format!(
-                    "**`{word}`** (macro, this block)\n\n```falco\n{condition}\n```"
+                    "**`{word}`** (macro, this block)\n\n{}",
+                    fenced(condition)
                 ));
             }
             if let Some(items) = ctx.lists.get(word) {
@@ -147,8 +148,8 @@ pub fn hover(text: &str, offset: usize, ctx: &Context) -> Option<String> {
                 && let Some(m) = catalog.macros.get(word)
             {
                 return Some(format!(
-                    "**`{word}`** (macro, Falco default rules)\n\n```falco\n{}\n```\n\nDefined in `{}`.{}",
-                    m.condition,
+                    "**`{word}`** (macro, Falco default rules)\n\n{}\n\nDefined in `{}`.{}",
+                    fenced(&m.condition),
                     m.origin,
                     also_defined(&m.also)
                 ));
@@ -172,13 +173,26 @@ pub fn hover(text: &str, offset: usize, ctx: &Context) -> Option<String> {
     }
 }
 
+/// `condition` in a Markdown code block of Falco, fenced with more
+/// backticks than any run of them it holds, so a condition from a snapshot
+/// cannot close the block early.
+fn fenced(condition: &str) -> String {
+    let longest = condition
+        .split(|c| c != '`')
+        .map(str::len)
+        .max()
+        .unwrap_or(0);
+    let fence = "`".repeat(longest.max(2) + 1);
+    format!("{fence}falco\n{condition}\n{fence}")
+}
+
 /// Hover of the tenant macro or list (`what`) `word`: each distinct
 /// definition with the tenants whose snapshot gives it, then the tenants
 /// whose snapshot lacks it. `None` when no tenant defines it.
 fn tenant_hover(word: &str, what: &str, ctx: &Context) -> Option<String> {
     let shown = |definition: String| -> String {
         if what == "macro" {
-            format!("```falco\n{definition}\n```")
+            fenced(&definition)
         } else {
             format!("`{definition}`")
         }

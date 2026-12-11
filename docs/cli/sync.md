@@ -7,7 +7,11 @@ description: Read a tenant's catalogue into the workspace — for Sysdig Secure,
 
 Reads what a platform's tenant holds into the workspace, so validation and the editor can use it
 without a connection. The language server completes and checks a rule's Sysdig `policies` against
-the snapshot ([Sysdig policies](./lsp.md#sysdig-policies)). `sync` only reads the tenant: every request is a `GET`.
+the snapshot ([Sysdig policies](./lsp.md#sysdig-policies)). With a snapshot, the macros and lists a
+Sysdig block names resolve against the block and the snapshots of the tenants it deploys to, never
+the bundled Falco defaults: `opentide validate`, `lint`, the TUI and the editor report one a tenant
+lacks as an error, and the editor's hover and completion show the tenants' macros and lists.
+`sync` only reads the tenant: every request is a `GET`.
 
 ```bash
 opentide sync sysdig

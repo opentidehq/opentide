@@ -1973,8 +1973,22 @@ fn with_a_snapshot_names_resolve_against_the_tenants_only() {
     );
     assert!(d[0].message.contains("tenant `eu3`"), "{}", d[0].message);
     // A bare right-hand side naming a one-item tenant list expands to its
-    // item; a tenant list used as a macro is misplaced.
-    assert!(codes_of("fd.sip in c2_servers", &one).is_empty());
+    // item, as the block's list of the same items does (Falco then reads
+    // `fd.sip in 10.0.0.1`); a tenant list used as a macro is misplaced.
+    let mut own = with(Vec::new());
+    own.lists
+        .insert("c2_servers".into(), vec!["10.0.0.1".into()]);
+    assert_eq!(
+        codes_of("fd.sip in c2_servers", &one),
+        codes_of("fd.sip in c2_servers", &own)
+    );
+    assert!(
+        codes_of(
+            "proc.name in my_shell",
+            &with(vec![("eu3", tenant(&[], &[("my_shell", &["zsh"])], &[]))])
+        )
+        .is_empty()
+    );
     assert_eq!(codes_of("c2_servers", &one), [codes::FALCO_MISPLACED_LIST]);
     // A default macro the tenant lacks gets a suggestion from the tenant's
     // macros: with a snapshot, being a Falco default is no excuse.
@@ -2203,5 +2217,132 @@ fn with_a_snapshot_completion_offers_what_every_tenant_defines() {
         offered(&none, "proc.name in (shell_b", "variable")
             .iter()
             .any(|(label, ..)| label == "shell_binaries")
+    );
+}
+
+/// [`on_tenants`] for a macro's condition, which needs no event type.
+fn in_macro(tenants: Vec<(&str, std::sync::Arc<opentide_core::sysdig::TenantNames>)>) -> Context {
+    Context {
+        macro_condition: true,
+        ..on_tenants(tenants)
+    }
+}
+
+/// #3493 (c), sysdig-1.1 1.7: with a snapshot, a list name inside
+/// parentheses resolves against the block and the tenants only. A bundled
+/// default list the snapshot lacks is not expanded to the default's items:
+/// it is an error naming the tenant, as Sysdig compares the name itself.
+#[test]
+fn with_a_snapshot_a_list_in_parentheses_resolves_against_the_tenants() {
+    let eu3 = defining(&[], &[("c2_servers", &["10.0.0.1"])]);
+    let one = in_macro(vec![("eu3", std::sync::Arc::clone(&eu3))]);
+    let d = analyze_with("proc.name in (bash, shell_binaries)", &one).diagnostics;
+    assert_eq!(d.len(), 1, "{d:?}");
+    assert_eq!(
+        (d[0].code.as_str(), d[0].severity),
+        (codes::FALCO_UNKNOWN_LIST, Severity::Error)
+    );
+    assert!(d[0].message.contains("tenant `eu3`"), "{}", d[0].message);
+    let at = "proc.name in (bash, ".len();
+    assert_eq!(
+        (d[0].range.start.character, d[0].range.end.character),
+        (
+            u32::try_from(at).unwrap_or_default(),
+            u32::try_from(at + "shell_binaries".len()).unwrap_or_default()
+        )
+    );
+    // `bash` is no list anywhere: a value. A quoted name is a literal.
+    let d = analyze_with("proc.name in (bash, sh)", &one).diagnostics;
+    assert!(d.is_empty(), "{d:?}");
+    assert!(codes_of("proc.name in (bash, \"shell_binaries\")", &one).is_empty());
+    // A list some tenant defines and another lacks names the one lacking it,
+    // on a string field as on a typed one, once.
+    let us2 = defining(&[], &[]);
+    let two = in_macro(vec![("eu3", eu3), ("us2", us2)]);
+    for text in ["proc.name in (c2_servers)", "fd.sip in (c2_servers)"] {
+        let d = analyze_with(text, &two).diagnostics;
+        assert_eq!(d.len(), 1, "{text}: {d:?}");
+        assert_eq!(d[0].code, codes::FALCO_UNKNOWN_LIST);
+        assert!(
+            d[0].message.contains("tenant `us2`") && !d[0].message.contains("eu3"),
+            "{}",
+            d[0].message
+        );
+    }
+    // The block's own list is known.
+    let mut block = in_macro(vec![("eu3", defining(&[], &[]))]);
+    block
+        .lists
+        .insert("shell_binaries".into(), vec!["bash".into()]);
+    assert!(codes_of("proc.name in (shell_binaries)", &block).is_empty());
+    // Without a snapshot a default list in parentheses is the default's.
+    assert!(codes_of("proc.name in (shell_binaries)", &in_macro(Vec::new())).is_empty());
+}
+
+/// A tenant list of a default's name expands to the tenant's items, not the
+/// default's (#3493 (c)): `fd.sport` reads them as ports.
+#[test]
+fn with_a_snapshot_a_tenant_list_shadows_the_default_of_its_name() {
+    // The default `shell_binaries` holds names: a port field refuses them.
+    let ports = in_macro(vec![(
+        "eu3",
+        defining(&[], &[("shell_binaries", &["22", "2222"])]),
+    )]);
+    assert!(codes_of("fd.sport in (shell_binaries)", &ports).is_empty());
+    let defaults = in_macro(Vec::new());
+    let found = codes_of("fd.sport in (shell_binaries)", &defaults);
+    assert!(
+        !found.is_empty() && found.iter().all(|c| c == codes::FALCO_UNKNOWN_LIST),
+        "{found:?}"
+    );
+    // The expansion follows the tenant's items.
+    let expanded = crate::loader::expand_lists("proc.name in (shell_binaries)", &ports);
+    assert_eq!(expanded.text(), "proc.name in ( 22, 2222 )");
+    // Tenants that disagree leave the name as it is, a list each defines.
+    let apart = in_macro(vec![
+        ("eu3", defining(&[], &[("shell_binaries", &["22"])])),
+        ("us2", defining(&[], &[("shell_binaries", &["23"])])),
+    ]);
+    let expanded = crate::loader::expand_lists("proc.name in (shell_binaries)", &apart);
+    assert_eq!(expanded.text(), "proc.name in (shell_binaries)");
+    assert!(codes_of("proc.name in (shell_binaries)", &apart).is_empty());
+    // An item naming another tenant list loaded before it takes its items.
+    let nested = in_macro(vec![(
+        "eu3",
+        defining(
+            &[],
+            &[
+                ("shell_binaries", &["bash"]),
+                ("zz_more", &["shell_binaries", "zsh"]),
+            ],
+        ),
+    )]);
+    let expanded = crate::loader::expand_lists("proc.name in (zz_more)", &nested);
+    assert_eq!(expanded.text(), "proc.name in ( bash, zsh )");
+}
+
+/// A macro's condition is fenced with more backticks than it holds in a
+/// row, so a snapshot's condition cannot close the hover's code block.
+#[test]
+fn a_hovered_condition_cannot_close_its_code_block() {
+    let ctx = on_tenants(vec![(
+        "eu3",
+        defining(&[("odd", "proc.name = \"```\" or proc.name = \"`\"")], &[]),
+    )]);
+    let text = "odd and proc.name = bash";
+    let shown = hover(text, 1, &ctx).unwrap_or_default();
+    assert!(
+        shown.contains("\n````falco\nproc.name = \"```\" or proc.name = \"`\"\n````"),
+        "{shown}"
+    );
+    // A plain condition keeps three.
+    let mut block = on_tenants(Vec::new());
+    block
+        .macros
+        .insert("mine".into(), "proc.name = bash".into());
+    let shown = hover("mine", 1, &block).unwrap_or_default();
+    assert!(
+        shown.ends_with("\n```falco\nproc.name = bash\n```"),
+        "{shown}"
     );
 }

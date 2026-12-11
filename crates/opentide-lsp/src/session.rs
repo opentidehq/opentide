@@ -172,14 +172,16 @@ impl Root {
         self.sysdig.borrow_mut().take();
     }
 
-    /// The root's snapshotted Sysdig tenants, read once ([`Root::sysdig`]).
-    fn sysdig_tenants(&self) -> Option<Arc<opentide_core::sysdig::Tenants>> {
+    /// The root's snapshotted Sysdig tenants, read once ([`Root::sysdig`]);
+    /// `warn` hears of each snapshot that does not read, once per read.
+    fn sysdig_tenants(&self, warn: impl Fn(&str)) -> Option<Arc<opentide_core::sysdig::Tenants>> {
         if let Some(read) = self.sysdig.borrow().as_ref() {
             return read.clone();
         }
         let tenants = opentide_workspace::catalogs::sysdig::tenant_names(
             &opentide_workspace::OsFs,
             &self.path,
+            |tenant, error| warn(&format!("Sysdig snapshot of {tenant} not read: {error}")),
         );
         let read = (!tenants.is_empty()).then(|| Arc::new(tenants));
         *self.sysdig.borrow_mut() = Some(read.clone());
@@ -1309,7 +1311,7 @@ impl WorkspaceHost for SessionHost<'_> {
     fn sysdig_tenants(&self) -> Option<Arc<opentide_core::sysdig::Tenants>> {
         self.root
             .and_then(|i| self.session.roots.get(i))
-            .and_then(Root::sysdig_tenants)
+            .and_then(|root| root.sysdig_tenants(|message| self.session.log_warning(message)))
     }
 }
 
@@ -3459,7 +3461,7 @@ mod tests {
         write("macros.json", r#"[{"condition": "x", "name": "first"}]"#);
         let root = Root::new(dir.clone());
         let macros = |root: &Root| -> Vec<String> {
-            root.sysdig_tenants()
+            root.sysdig_tenants(|message| panic!("{message}"))
                 .map(|t| t["eu3"].macros.keys().cloned().collect())
                 .unwrap_or_default()
         };
@@ -3471,7 +3473,21 @@ mod tests {
         assert_eq!(macros(&root), ["second"]);
         std::fs::remove_dir_all(dir.join(".opentide")).unwrap();
         root.drop_sysdig();
-        assert!(root.sysdig_tenants().is_none());
+        assert!(root.sysdig_tenants(|message| panic!("{message}")).is_none());
+        // A snapshot that does not read is logged, once per read.
+        std::fs::create_dir_all(&tenant).unwrap();
+        write("meta.json", "{");
+        root.drop_sysdig();
+        let warned = std::cell::RefCell::new(Vec::new());
+        let warn = |message: &str| warned.borrow_mut().push(message.to_owned());
+        assert!(root.sysdig_tenants(warn).is_none());
+        assert!(root.sysdig_tenants(warn).is_none());
+        let warned = warned.into_inner();
+        assert_eq!(warned.len(), 1, "{warned:?}");
+        assert!(
+            warned[0].starts_with("Sysdig snapshot of eu3 not read"),
+            "{warned:?}"
+        );
         let _ = std::fs::remove_dir_all(&dir);
     }
 

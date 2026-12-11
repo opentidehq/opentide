@@ -1,2 +1,0 @@
-#### `opentide-falco`
-- **A Sysdig rule's names resolve against the tenant's snapshot** ([#3493](https://github.com/opentidehq/opentide/issues/3493)). `Context::tenants` holds the snapshotted tenants a rule deploys to (`opentide_core::sysdig::TenantNames`): a bare macro or list name then resolves against the block and every one of those snapshots, never the bundled Falco defaults, and one a tenant lacks is `falco_unknown_macro` or `falco_unknown_list` as an error that names the tenants, with suggestions drawn from their names. Without a snapshot nothing changes.

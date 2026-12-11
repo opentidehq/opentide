@@ -175,6 +175,21 @@ impl Context {
         Catalog::cached().lists.contains_key(name)
     }
 
+    /// With a snapshot, a name among a list operator's values in
+    /// parentheses that reads as a list, one of the bundled defaults or of
+    /// some tenant, but that the block or some tenant lacks: that tenant
+    /// compares it as the value itself (sysdig-1.1 1.7). Without a snapshot
+    /// a name in parentheses is a value.
+    pub(crate) fn unknown_listed(&self, name: &str) -> bool {
+        self.snapshotted()
+            && !self.is_list(name)
+            && (Catalog::cached().lists.contains_key(name)
+                || self
+                    .tenants
+                    .iter()
+                    .any(|(_, names)| names.lists.contains_key(name)))
+    }
+
     /// Some tenant the rule deploys to has a committed snapshot
     /// ([`Context::tenants`]).
     pub fn snapshotted(&self) -> bool {

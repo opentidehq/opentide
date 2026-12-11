@@ -346,14 +346,23 @@ impl Snapshot {
 
 /// Every tenant with a committed snapshot in the workspace at `root`, with
 /// what its snapshot defines ([`Snapshot::names`]). A snapshot that cannot be
-/// read is left out: its tenant's names then resolve as without one, and
+/// read is left out, and given to `unread` with why, for the caller to log:
+/// its tenant's names then resolve as without one, and
 /// `opentide sync sysdig --check` and the SDK report the file.
-pub fn tenant_names(fs: &dyn FileSystem, root: &Path) -> opentide_core::sysdig::Tenants {
+pub fn tenant_names(
+    fs: &dyn FileSystem,
+    root: &Path,
+    mut unread: impl FnMut(&str, &SnapshotError),
+) -> opentide_core::sysdig::Tenants {
     tenants(fs, root)
         .into_iter()
         .filter_map(|tenant| match read(fs, root, &tenant) {
             Ok(Some((snapshot, _))) => Some((tenant, std::sync::Arc::new(snapshot.names()))),
-            _ => None,
+            Ok(None) => None,
+            Err(error) => {
+                unread(&tenant, &error);
+                None
+            }
         })
         .collect()
 }
@@ -623,8 +632,11 @@ mod tests {
         let root = Path::new("/ws");
         let fs = written(&snapshot(), "eu3");
         fs.write(folder(root, "broken").join(META_FILE), "{");
-        let names = tenant_names(&fs, root);
+        let mut unread = Vec::new();
+        let names = tenant_names(&fs, root, |tenant, _| unread.push(tenant.to_owned()));
         assert_eq!(names.keys().collect::<Vec<_>>(), ["eu3"]);
+        // The snapshot that does not read is reported, not dropped quietly.
+        assert_eq!(unread, ["broken"]);
         let eu3 = &names["eu3"];
         let macros: Vec<(&str, &str)> = eu3
             .macros
@@ -634,7 +646,7 @@ mod tests {
         assert_eq!(macros, [("m", "x"), ("z", "y")]);
         assert_eq!(eu3.lists["l"], ["z", "a"]);
         assert_eq!(eu3.rules.iter().collect::<Vec<_>>(), ["a", "b"]);
-        assert!(tenant_names(&MemoryFs::new(), root).is_empty());
+        assert!(tenant_names(&MemoryFs::new(), root, |_, _| {}).is_empty());
     }
 
     #[test]
