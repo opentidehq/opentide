@@ -5480,6 +5480,26 @@
           "default": null,
           "description": "true for a rule whose file is gone, retired by --prune (#1713); absent otherwise",
           "title": "Retired"
+        },
+        "outcome": {
+          "description": "Dry run with a Microsoft Defender tenant's credentials: what a deploy would do, from the rule read on the tenant (#3437); absent when the rule was not read",
+          "enum": [
+            "create",
+            "update",
+            "disable",
+            "unchanged",
+            "absent"
+          ],
+          "title": "Outcome",
+          "type": "string"
+        },
+        "changed": {
+          "description": "With outcome update or disable: the paths, in the platform's names, a write would replace (#3437)",
+          "items": {
+            "type": "string"
+          },
+          "title": "Changed",
+          "type": "array"
         }
       },
       "required": [

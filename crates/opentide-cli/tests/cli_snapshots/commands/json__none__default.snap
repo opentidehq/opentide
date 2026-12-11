@@ -4775,6 +4775,14 @@ exit: 0
           "title": "Action",
           "type": "string"
         },
+        "changed": {
+          "description": "With outcome update or disable: the paths, in the platform's names, a write would replace (#3437)",
+          "items": {
+            "type": "string"
+          },
+          "title": "Changed",
+          "type": "array"
+        },
         "fails": {
           "anyOf": [
             {
@@ -4790,6 +4798,18 @@ exit: 0
         },
         "name": {
           "title": "Name",
+          "type": "string"
+        },
+        "outcome": {
+          "description": "Dry run with a Microsoft Defender tenant's credentials: what a deploy would do, from the rule read on the tenant (#3437); absent when the rule was not read",
+          "enum": [
+            "create",
+            "update",
+            "disable",
+            "unchanged",
+            "absent"
+          ],
+          "title": "Outcome",
           "type": "string"
         },
         "platform": {
@@ -11506,7 +11526,7 @@ exit: 0
           "flags": [
             "--from"
           ],
-          "help": "Start of the window, ISO-8601 (UTC unless it names an offset)",
+          "help": "Start of the window: ISO-8601 (UTC unless it names an offset), or relative to now (now-7d, now-15m)",
           "is_flag": false,
           "multiple": false,
           "name": "start",
@@ -11521,7 +11541,7 @@ exit: 0
           "flags": [
             "--to"
           ],
-          "help": "End of the window, ISO-8601. Default: now",
+          "help": "End of the window: ISO-8601, now, or relative to now (now-1h). Default: now",
           "is_flag": false,
           "multiple": false,
           "name": "end",

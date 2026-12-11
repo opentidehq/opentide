@@ -92,7 +92,8 @@ Every finding `opentide validate` and `opentide lint` report carries a stable `c
 | [`datadog_concurrent_modification`](#datadog_concurrent_modification) | The Datadog rule changed between deploy's read and its update. |
 | [`datadog_condition`](#datadog_condition) | A case's condition does not parse, names an unknown query, does not suit the method or the window, or a query is in no condition. |
 | [`datadog_condition_mixed`](#datadog_condition_mixed) | A condition mixes `&&` and `||` without parentheses, and Datadog does not document their precedence in a condition. |
-| [`datadog_create_unconfirmed`](#datadog_create_unconfirmed) | A Datadog create got no answer, or a server error, so it may or may not have happened. |
+| [`datadog_create_confirmed`](#datadog_create_confirmed) | A Datadog create went unconfirmed, and the org's rules held the rule it made: its id is recorded. |
+| [`datadog_create_unconfirmed`](#datadog_create_unconfirmed) | A Datadog create got no answer, or a server error, and deploy could not find out whether it happened. |
 | [`datadog_curly_quote`](#datadog_curly_quote) | A Datadog search holds a curly quote, which is not a quote: the words around it are searched as separate terms. |
 | [`datadog_detached_operator`](#datadog_detached_operator) | A Datadog exclusion `-` is followed by a space. |
 | [`datadog_detection_option`](#datadog_detection_option) | A `detection` key the method does not take, or a `new_value` setting Datadog refuses. |
@@ -114,6 +115,7 @@ Every finding `opentide validate` and `opentide lint` report carries a stable `c
 | [`datadog_regex`](#datadog_regex) | A Datadog search term holds `~` or `^`: the search syntax has no regular expression, fuzzy or boost operator. |
 | [`datadog_request_failed`](#datadog_request_failed) | Datadog answered a rule's request with an error other than a refusal of the rule. |
 | [`datadog_rule_default`](#datadog_rule_default) | The id a deployment state names is a Datadog default rule, which opentide never changes. |
+| [`datadog_rule_duplicated`](#datadog_rule_duplicated) | A Datadog create went unconfirmed, and more than one of the org's rules holds the rule's uuid tag. |
 | [`datadog_rule_invalid`](#datadog_rule_invalid) | Datadog refused the rule: its validation, or a write, answered `400`. |
 | [`datadog_rule_missing`](#datadog_rule_missing) | The rule a deployment state names no longer exists on the Datadog tenant. |
 | [`datadog_rule_recreated`](#datadog_rule_recreated) | The rule a deployment state names was gone, and deploy created it again. |
@@ -2031,11 +2033,27 @@ configurations:
 
 Add parentheses (`a > 1 || (b > 1 && c > 1)`), split the condition into two cases, which Datadog tests in order, or keep to one operator.
 
+## datadog_create_confirmed
+
+A Datadog create went unconfirmed, and the org's rules held the rule it made: its id is recorded.
+
+Severity: warning. Reported by `opentide deploy` on a `datadog` block (`platform::datadog::1.0`). The create timed out, the connection was reset, or Datadog answered `5xx`. Deploy then listed the org's custom rules and found exactly one tagged `opentide_uuid:<uuid>` with the rule's uuid, so it recorded that rule's id as the create's, and sent nothing again.
+
+### Example
+
+```text illustrative
+datadog_create_confirmed: the create of 'Okta brute force followed by a successful login' was not confirmed, and the org's rules hold one tagged opentide_uuid:2b0d7c1e-0b55-4f0e-9d0b-3c0f2a8f9a11: Datadog rule abc-def-ghi, whose id is recorded
+```
+
+### How to fix
+
+Nothing to fix: commit the updated `.opentide/states/deployment/` shard. The next deploy compares the recorded rule with the block and updates it if they differ.
+
 ## datadog_create_unconfirmed
 
-A Datadog create got no answer, or a server error, so it may or may not have happened.
+A Datadog create got no answer, or a server error, and deploy could not find out whether it happened.
 
-Severity: error. Reported by `opentide deploy` on a `datadog` block (`platform::datadog::1.0`). The create timed out, the connection was reset, or Datadog answered `5xx`. Datadog may have created the rule, but its id never reached opentide. Deploy never sends a create again.
+Severity: error. Reported by `opentide deploy` on a `datadog` block (`platform::datadog::1.0`). The create timed out, the connection was reset, or Datadog answered `5xx`, so Datadog may have created the rule without its id reaching opentide. Deploy then lists the org's custom rules to look for one tagged `opentide_uuid:<uuid>` (`datadog_create_confirmed`, `datadog_rule_duplicated`); this code is reported when that listing fails (its error is the line's `listing`), or when no rule was listed and the create sent once more went unanswered too. Deploy sends a create at most twice.
 
 ### Example
 
@@ -2437,6 +2455,22 @@ datadog_rule_default: Datadog rule def-000-u7q is a default rule, which opentide
 ### How to fix
 
 Remove the id from `.opentide/states/deployment/<uuid>.json`: the next deploy creates a rule of its own.
+
+## datadog_rule_duplicated
+
+A Datadog create went unconfirmed, and more than one of the org's rules holds the rule's uuid tag.
+
+Severity: error. Reported by `opentide deploy` on a `datadog` block (`platform::datadog::1.0`). The create timed out, the connection was reset, or Datadog answered `5xx`. Deploy then listed the org's custom rules and found several tagged `opentide_uuid:<uuid>` with the rule's uuid, so it cannot tell which one is the rule. It records none, and sends nothing again.
+
+### Example
+
+```text illustrative
+datadog_rule_duplicated: the create of 'Okta brute force followed by a successful login' was not confirmed, and the org's rules hold 2 tagged opentide_uuid:2b0d7c1e-0b55-4f0e-9d0b-3c0f2a8f9a11: abc-def-ghi, jkl-mno-pqr. Delete all but one in Datadog and record its id in .opentide/states/deployment/, or delete them all and deploy again
+```
+
+### How to fix
+
+In Datadog, delete every rule the message names but one, and record that one's id under `platforms.datadog.<tenant>` in `.opentide/states/deployment/<uuid>.json`. Or delete them all and deploy again.
 
 ## datadog_rule_invalid
 

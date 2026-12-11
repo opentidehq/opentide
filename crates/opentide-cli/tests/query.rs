@@ -290,7 +290,8 @@ const REFUSALS_OF_THE_WINDOW: &[Refusal] = &[
         ],
         "usage_invalid_value",
         "--to",
-        "--to \"soon\" is not an ISO-8601 time, such as 2026-10-27T08:00:00Z",
+        "--to \"soon\" is not an ISO-8601 time or one relative to now, such as \
+         2026-10-27T08:00:00Z or now-7d",
     ),
     (
         &[
@@ -489,6 +490,50 @@ fn a_tenants_progress_event_goes_to_the_hosts_stderr() {
     assert_eq!(event["platform"], "elastic");
     assert_eq!(event["tenant"], "down");
     assert_eq!(event["status"], "failed");
+}
+
+/// #3416: `--from` and `--to` take Datadog's relative times (`now-2h`,
+/// `now-1h`): the window is an hour, ending an hour before the run.
+#[test]
+fn a_window_relative_to_now_is_resolved_at_the_run() {
+    let (server, _) = elasticsearch("200 OK", ANSWER);
+    let (_scratch, ws) = workspace(&tenant("good", &server));
+    let before = jiff::Timestamp::now();
+    let ran = run_at(
+        &ws,
+        &[
+            "--json",
+            "query",
+            "--platform",
+            "elastic",
+            "--from",
+            "now-2h",
+            "--to",
+            "now-1h",
+            "FROM logs-* | KEEP host.name",
+        ],
+        &[],
+    );
+    let after = jiff::Timestamp::now();
+    assert_eq!(ran.code, 0, "{}", ran.stdout);
+    let document = ran.document();
+    let at = |key: &str| -> jiff::Timestamp {
+        document["window"][key].as_str().unwrap().parse().unwrap()
+    };
+    let (from, to) = (at("from"), at("to"));
+    assert_eq!(to.duration_since(from), jiff::SignedDuration::from_hours(1));
+    let hour = jiff::SignedDuration::from_hours(1);
+    // Milliseconds are what the window keeps.
+    let slack = jiff::SignedDuration::from_millis(1);
+    assert!(
+        to >= before
+            .checked_sub(hour)
+            .unwrap()
+            .checked_sub(slack)
+            .unwrap(),
+        "{to}"
+    );
+    assert!(to <= after.checked_sub(hour).unwrap(), "{to}");
 }
 
 /// Three tenants: one answers, one refuses the query, one cannot be
