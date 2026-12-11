@@ -1635,6 +1635,24 @@
           "name": "variable.other.enummember.tide support.constant.enum.tide"
         }
       },
+      "comment": "tide:enum:default_severity",
+      "match": "^(\\s*)(?:(-)(\\s+))?(default_severity)(\\s*)(:)([ \\t]+)(critical|medium|high|info|low)(?=[ \\t]*(?:#.*)?$)"
+    },
+    {
+      "captures": {
+        "2": {
+          "name": "punctuation.definition.list.begin.tide"
+        },
+        "4": {
+          "name": "entity.name.tag.yaml.tide"
+        },
+        "6": {
+          "name": "punctuation.separator.key-value.tide"
+        },
+        "8": {
+          "name": "variable.other.enummember.tide support.constant.enum.tide"
+        }
+      },
       "comment": "tide:enum:direction",
       "match": "^(\\s*)(?:(-)(\\s+))?(direction)(\\s*)(:)([ \\t]+)(before|after)(?=[ \\t]*(?:#.*)?$)"
     },
@@ -1780,7 +1798,7 @@
         }
       },
       "comment": "tide:enum:method",
-      "match": "^(\\s*)(?:(-)(\\s+))?(method)(\\s*)(:)([ \\t]+)(impossible_travel|new_value|threshold|anomaly)(?=[ \\t]*(?:#.*)?$)"
+      "match": "^(\\s*)(?:(-)(\\s+))?(method)(\\s*)(:)([ \\t]+)(impossible_travel|third_party|new_value|threshold|sequence|anomaly)(?=[ \\t]*(?:#.*)?$)"
     },
     {
       "captures": {

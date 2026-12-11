@@ -115,6 +115,18 @@ impl<R: Ruled> TenantHost for Run<'_, '_, '_, '_, '_, R> {
         self.connection.rule_begins();
     }
 
+    /// A Datadog rule whose `from: signals` queries name a rule of its
+    /// window waits for it: it reads the id that rule records.
+    fn waits_for(&mut self, rule: &R, window: &[&R]) -> bool {
+        if self.platform != opentide_compile::datadog::PLATFORM {
+            return false;
+        }
+        let named = opentide_compile::datadog::referenced_rules(rule.rule());
+        window
+            .iter()
+            .any(|before| named.iter().any(|uuid| *uuid == before.rule().uuid))
+    }
+
     fn prepare(&mut self, rule: &R) -> Result<Prepare, Raised> {
         let out = match (self.prepare)(self.sender, self.connection, self.log, rule)? {
             Prep::Next => return Ok(Prepare::Next),
