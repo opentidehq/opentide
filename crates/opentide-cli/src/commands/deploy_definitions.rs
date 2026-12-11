@@ -277,12 +277,12 @@ pub(crate) fn plan(search: &Search<'_>) -> Run {
     let names: Vec<String> = tenants.iter().map(|tenant| tenant.name.clone()).collect();
     let root = workspace.root();
     let read = sysdig_falco::read(workspace.fs().as_ref(), root, &names);
-    run.issues = read.issues.clone();
+    run.issues.clone_from(&read.issues);
     if !run.issues.is_empty() {
         return run;
     }
     let full = search.runs.contains(&StatusStrategy::Release) && !search.selecting;
-    run.file = read.entries.clone();
+    run.file.clone_from(&read.entries);
     let mut items: Vec<Item> = Vec::new();
     for tenant in &tenants {
         let state = sysdig_falco::load_state(workspace.fs().as_ref(), root, &tenant.name);
@@ -306,7 +306,7 @@ pub(crate) fn plan(search: &Search<'_>) -> Run {
         if file.is_empty() && state.entries.is_empty() {
             continue;
         }
-        let named: Option<BTreeSet<String>> = (!full).then(|| {
+        let wanted: Option<BTreeSet<String>> = (!full).then(|| {
             named_by_rules(
                 workspace,
                 search
@@ -317,9 +317,9 @@ pub(crate) fn plan(search: &Search<'_>) -> Run {
             )
         });
         for entry in &file {
-            if named
+            if wanted
                 .as_ref()
-                .is_some_and(|named| !named.contains(&entry.name))
+                .is_some_and(|wanted| !wanted.contains(&entry.name))
             {
                 continue;
             }
@@ -508,7 +508,7 @@ pub(crate) fn referrers(item: &Item, run: &Run, workspace: &Workspace) -> Vec<St
         }
     }
     for entry in &run.file {
-        if !entry.enabled || !entry.tenants.iter().any(|named| *named == item.tenant) {
+        if !entry.enabled || !entry.tenants.contains(&item.tenant) {
             continue;
         }
         if (entry.append && entry.name == name && entry.kind() == item.key.kind)

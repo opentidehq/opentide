@@ -655,11 +655,7 @@ pub fn load_state(fs: &dyn FileSystem, root: &Path, tenant: &str) -> Result<Stat
                 &format!("has name {:?}, which is no Falco name", entry.name),
             ));
         }
-        if !(entry.id == "0"
-            || (!entry.id.starts_with('0')
-                && !entry.id.is_empty()
-                && entry.id.chars().all(|ch| ch.is_ascii_digit())))
-        {
+        if !canonical_decimal(&entry.id) {
             return Err(shape(
                 &path,
                 &format!(
@@ -689,6 +685,13 @@ pub fn load_state(fs: &dyn FileSystem, root: &Path, tenant: &str) -> Result<Stat
         previous = Some(here);
     }
     Ok(state)
+}
+
+/// Whether *id* is a canonical decimal integer: `0`, or digits with no
+/// leading zero.
+fn canonical_decimal(id: &str) -> bool {
+    id == "0"
+        || (!id.is_empty() && !id.starts_with('0') && id.chars().all(|ch| ch.is_ascii_digit()))
 }
 
 fn is_name_pattern(name: &str) -> bool {

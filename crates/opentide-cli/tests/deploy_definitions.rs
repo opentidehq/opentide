@@ -42,6 +42,11 @@ impl std::io::Write for Buffer {
 
 /// Runs `opentide <argv>` in `ws`: the exit code, stdout and stderr.
 fn cli(ws: &Path, argv: &[&str]) -> (i32, String, String) {
+    cli_in(ws, argv, &[])
+}
+
+/// [`cli`] with *extra* variables, as CI sets them.
+fn cli_in(ws: &Path, argv: &[&str], extra: &[(&str, &str)]) -> (i32, String, String) {
     use opentide_cli::logging::Sink;
     use opentide_cli::{Host, run as run_cli};
     let stderr = Buffer::default();
@@ -61,7 +66,12 @@ fn cli(ws: &Path, argv: &[&str]) -> (i32, String, String) {
     let env = Env::from_pairs(
         isolate::env()
             .into_iter()
-            .chain([("SYSDIG_SECURE_API_TOKEN".to_owned(), TOKEN.to_owned())]),
+            .chain([("SYSDIG_SECURE_API_TOKEN".to_owned(), TOKEN.to_owned())])
+            .chain(
+                extra
+                    .iter()
+                    .map(|(name, value)| ((*name).to_owned(), (*value).to_owned())),
+            ),
     );
     let code = run_cli(&argv, &env, &host, &mut out, &mut err);
     let text = String::from_utf8(stderr.0.lock().unwrap().clone()).unwrap();
@@ -717,4 +727,64 @@ fn the_dry_run_shows_one_row_per_entry_and_tenant_and_sends_nothing() {
         .unwrap();
     assert_eq!(append.get("append"), Some(&Json::Bool(true)));
     assert!(sent(&rt, &server).is_empty(), "a dry run sends nothing");
+}
+
+#[test]
+fn a_create_in_ci_that_cannot_keep_its_id_is_refused_before_any_request() {
+    let tenant = Tenant::new();
+    let (rt, server) = serve(&tenant);
+    let ws = workspace(&server.uri(), CI_RUNNERS, &[]);
+    // A pull request run: only the production job commits the state files.
+    let (code, out, _) = cli_in(
+        ws.path(),
+        &[
+            "--json",
+            "deploy",
+            "--platform",
+            "sysdig",
+            "--strategy",
+            "RELEASE",
+            "--all",
+        ],
+        &[
+            ("GITHUB_ACTIONS", "true"),
+            ("GITHUB_EVENT_NAME", "pull_request"),
+        ],
+    );
+    assert_eq!(code, 1, "{out}");
+    let document = Json::parse(&out).unwrap();
+    let results = rows(&document, "results");
+    let row = results
+        .iter()
+        .find(|row| text(row, "name") == "ci_runners")
+        .unwrap();
+    assert!(
+        text(row, "error").starts_with("deployment_state_unpersisted:"),
+        "{row:?}"
+    );
+    assert!(
+        sent(&rt, &server).is_empty(),
+        "refused before any vendor call"
+    );
+    assert!(state(ws.path()).is_none());
+    // The same run passes where the pipeline commits the state itself.
+    let (code, out, _) = cli_in(
+        ws.path(),
+        &[
+            "--json",
+            "deploy",
+            "--platform",
+            "sysdig",
+            "--strategy",
+            "RELEASE",
+            "--all",
+            "--persist-state-externally",
+        ],
+        &[
+            ("GITHUB_ACTIONS", "true"),
+            ("GITHUB_EVENT_NAME", "pull_request"),
+        ],
+    );
+    assert_eq!(code, 0, "{out}");
+    assert_eq!(tenant.ids("list"), [7000]);
 }

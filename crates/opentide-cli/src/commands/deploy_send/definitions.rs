@@ -50,7 +50,8 @@ impl Sender<'_, '_> {
             )
             .with_recorded(item.recorded.clone())
             .with_base_in_run(item.base_in_run)
-            .with_base_retiring(item.base_retiring);
+            .with_base_retiring(item.base_retiring)
+            .with_create_refusal(self.create_refusal(tenant));
             let indexed = PolicyIndex::default();
             let outcome = self.block(async {
                 Client::new(self.context(connection), &indexed)
@@ -135,6 +136,27 @@ impl Sender<'_, '_> {
             log.finished(result);
         }
         Ok(())
+    }
+
+    /// Why a create on *tenant* is refused before any vendor call: the state
+    /// is ignored by git, or this run in CI cannot keep the id it would return
+    /// (deployment-state 1.16, "The run cannot persist state").
+    fn create_refusal(&self, tenant: &str) -> Option<(&'static str, String)> {
+        let error = self.with_planning(|planning| {
+            planning.recreate_refusal("sysdig-falco", PLATFORM, tenant)
+        })?;
+        let message = if error.code == "deployment_state_unpersisted" {
+            format!(
+                "a create of a Sysdig Falco entry on tenant {tenant:?} in this CI run cannot \
+                 keep its id: only the generated production job (--strategy RELEASE on the \
+                 default branch) commits .opentide/states/. The create was refused before any \
+                 vendor call. Deploy it from the production job, or pass \
+                 --persist-state-externally if this pipeline commits .opentide/states/ itself."
+            )
+        } else {
+            error.message
+        };
+        Some((error.code, message))
     }
 
     /// What retiring bases asks of the entry *item*, which left the file.

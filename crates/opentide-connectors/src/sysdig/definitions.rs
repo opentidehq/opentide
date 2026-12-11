@@ -106,6 +106,11 @@ pub struct DefinitionDeploy {
     pub base_in_run: bool,
     /// The base of this name is retired in the same run: it counts as absent.
     pub base_retiring: bool,
+    /// Why a create must not be sent: its id could not be kept
+    /// (`deployment_state_ignored`, `deployment_state_unpersisted`), the code
+    /// and the message. It refuses a create, and the create again of a lost
+    /// entry, before any vendor call.
+    pub create_refusal: Option<(&'static str, String)>,
 }
 
 impl DefinitionDeploy {
@@ -119,7 +124,16 @@ impl DefinitionDeploy {
             recorded: None,
             base_in_run: false,
             base_retiring: false,
+            create_refusal: None,
         }
+    }
+
+    /// The same entry, a create of it refused with *refusal* (the code and
+    /// the message) when its id could not be kept.
+    #[must_use]
+    pub fn with_create_refusal(mut self, refusal: Option<(&'static str, String)>) -> Self {
+        self.create_refusal = refusal;
+        self
     }
 
     /// The same entry, recorded as *recorded* says.
@@ -716,6 +730,14 @@ impl Client<'_> {
         def: &DefinitionDeploy,
         outcome: &mut DefinitionOutcome,
     ) -> Result<(), Failure> {
+        if let Some((code, message)) = &def.create_refusal {
+            return Err(ApiError {
+                code,
+                status: None,
+                message: message.clone(),
+            }
+            .into());
+        }
         let bound = def.recorded.as_ref().map(|bound| bound.id.as_str());
         self.preflight(def, bound).await?;
         let kind = def.content.kind();
