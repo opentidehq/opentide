@@ -9592,3 +9592,31 @@ fn sysdig_a_pruned_rule_leaves_every_policy_holding_it() {
             .exists()
     );
 }
+
+/// A prune leaves the policies holding the name the binding records, which
+/// comes first: the tenant's rule answers another name here, which no policy
+/// holds.
+#[test]
+fn sysdig_a_pruned_rule_leaves_the_policies_holding_its_recorded_name() {
+    let rt = tokio::runtime::Runtime::new().unwrap();
+    let stand = SysdigPolicies::new("Renamed on the tenant", &[(101, &["Recorded rule"])]);
+    let server = stand.mount(&rt);
+    let uuid = "00000000-0000-4000-8099-000000000306";
+    let ws = sysdig_bound(
+        &server,
+        uuid,
+        None,
+        r#"{"id": "42", "name": "Recorded rule", "policies": [101]}"#,
+    );
+    let env = Env::from_pairs([("SYSDIG_SECURE_API_TOKEN".to_owned(), "token".to_owned())]);
+    let args = Args {
+        strategies: vec!["RELEASE".into()],
+        all: true,
+        platform: Some("sysdig".to_owned()),
+        prune: true,
+        ..Args::default()
+    };
+    let (sent, err) = deploy_with(ws.path(), &args, &env, &opentide_connectors::builtin(), 0);
+    assert_eq!(rows(&sent), vec![("deployed".to_owned(), None)], "{err}");
+    assert_eq!(stand.holding("Recorded rule"), Vec::<String>::new());
+}
