@@ -1277,6 +1277,11 @@ fn the_sysdig_syscall_profile_extends_libsinsp_and_falco_stays_strict() {
         "evt.type = connect and dns.response.domain[0] = example.com",
         "evt.type = execve and fd.hash.has_match = true",
         "evt.type = connect and connect.domains intersects (a, b)",
+        // The live oracle's cases (#3456): fields Sysdig accepts on EU3.
+        "evt.type = open and fd.hash.sha256 = abc",
+        "evt.type = open and fim.path = /etc/passwd",
+        "evt.type = open and fim.type = modify",
+        "evt.type = connect and dns.query.domain[0] = example.com",
     ] {
         assert!(
             levels(text, &sysdig)
