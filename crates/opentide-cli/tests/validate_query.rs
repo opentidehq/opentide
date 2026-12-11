@@ -700,6 +700,68 @@ fn datadog_queries_and_datadog_files_are_checked_offline() {
     assert_eq!(file.json()["queries"][0]["language"], "datadog");
 }
 
+/// #3416: `lint --file` takes a `.datadog` search: its warnings are lint's,
+/// at their place in the file, as a search (`*:term` is no warning there, as
+/// Logs Search takes it); its errors stay `validate`'s. The file counts as
+/// one linted, beside the object files `--file` names.
+#[test]
+fn lint_reports_a_datadog_search_files_warnings() {
+    let (_scratch, ws) = corpus();
+    std::fs::write(
+        ws.join("hunt.datadog"),
+        "*:mimikatz service:web and status:error\n",
+    )
+    .unwrap();
+    std::fs::write(ws.join("broken.datadog"), "service:(web OR api\n").unwrap();
+    let ran = opentide(&ws, &["--json", "lint", "--file", "hunt.datadog"], &[]);
+    let document = ran.json();
+    assert_eq!(ran.code, 0, "{}", ran.stdout);
+    let found: Vec<(&str, &str, &str, u64, u64)> = document["findings"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|item| {
+            (
+                item["code"].as_str().unwrap(),
+                item["severity"].as_str().unwrap(),
+                item["path"].as_str().unwrap(),
+                item["line"].as_u64().unwrap(),
+                item["column"].as_u64().unwrap(),
+            )
+        })
+        .collect();
+    assert_eq!(
+        found,
+        [(
+            "datadog_lowercase_operator",
+            "warning",
+            "hunt.datadog",
+            1,
+            24
+        )],
+        "{}",
+        ran.stdout
+    );
+    assert_eq!(document["summary"]["files"], 1);
+    assert_eq!(document["scope"], "selected");
+    let strict = opentide(
+        &ws,
+        &["--json", "lint", "--strict", "--file", "hunt.datadog"],
+        &[],
+    );
+    assert_eq!(strict.code, 1, "{}", strict.stdout);
+    // An error is validate's: lint passes the file.
+    let broken = opentide(&ws, &["--json", "lint", "--file", "broken.datadog"], &[]);
+    assert_eq!(broken.code, 0, "{}", broken.stdout);
+    assert_eq!(broken.json()["count"], 0, "{}", broken.stdout);
+    let missing = opentide(&ws, &["--json", "lint", "--file", "gone.datadog"], &[]);
+    assert_eq!(missing.code, 1, "{}", missing.stdout);
+    assert_eq!(
+        missing.json()["unmatched"],
+        serde_json::json!(["gone.datadog"])
+    );
+}
+
 #[test]
 fn bitdefender_signatures_and_yar_files_are_checked_offline_as_yara() {
     let (_scratch, ws) = corpus();

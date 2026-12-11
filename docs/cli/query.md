@@ -27,7 +27,7 @@ opentide --json query --platform microsoft_defender --file objects/rules/suspici
 | `--file` | Run the query of the rule in this YAML file, saved or not: a path from the current directory or the repository root |
 | `--query-file` | Read the query from this file |
 | `--since` | Look back this far from `--to` or now: `15m`, `24h`, `7d`, `PT1H`. Default `24h` |
-| `--from`, `--to` | An explicit window, ISO-8601. A time without an offset is UTC. `--since` and `--from` exclude each other |
+| `--from`, `--to` | An explicit window: ISO-8601 (a time without an offset is UTC), or a time relative to now as Datadog writes one, `now` or `now-` and a duration as `--since` takes it (`now-7d`, `now-15m`, `now-PT1H`), on every platform. `--since` and `--from` exclude each other. Through 1.2 only ISO-8601 was taken |
 | `--limit` | Rows per tenant, 1–5000. Default `100` |
 | `--language` | Elastic only: `esql` (default), `eql`, `lucene` or `kuery` |
 | `--index` | Elastic index pattern, CrowdStrike repository, Graylog stream alias or Datadog log index (repeatable) |

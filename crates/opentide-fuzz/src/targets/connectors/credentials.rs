@@ -57,6 +57,17 @@ const SETUP_KEYS: &[&str] = &[
 /// A value that is no key, planted in the credentials value that names none.
 const PLANTED_VALUE: &str = "PLANTED-value-0xC0FFEE";
 
+/// What every marker planted in Google's credentials starts with.
+const PLANTED: &str = "PLANTED-";
+
+/// `text` with every planted marker defused, for a value the connectors show
+/// as it is (a host, a client id, a variable's name): the fuzzer learns the
+/// markers from `no_secret`'s comparisons and spells them in drawn text, and a
+/// marker there is no leak (#3496: a `GCE_METADATA_HOST` that held one).
+fn unplanted(text: &str) -> String {
+    text.replace(PLANTED, "planted-")
+}
+
 /// The setup keys that hold a secret.
 const SECRET_KEYS: &[&str] = &[
     "azure_client_secret",
@@ -255,6 +266,13 @@ fn adc(u: &mut Unstructured<'_>) -> arbitrary::Result<()> {
             "project_id",
         ],
     )?;
+    // A member the credentials show (`client_email`, `token_uri`, `type`)
+    // holds no marker of its own.
+    for (_, value) in &mut members {
+        if let Json::Str(text) = value {
+            *text = unplanted(text);
+        }
+    }
     // The private parts are unique markers, so a match is a leak and not a
     // generated word that the message happens to hold.
     for name in ["private_key", "client_secret", "refresh_token"] {
@@ -272,7 +290,7 @@ fn adc(u: &mut Unstructured<'_>) -> arbitrary::Result<()> {
     let key_text = if u.arbitrary::<bool>()? {
         key.to_compact()
     } else {
-        string(u)?
+        unplanted(&string(u)?)
     };
     if std::fs::write(&key_file, &key_text).is_err() {
         return Ok(());
@@ -283,7 +301,7 @@ fn adc(u: &mut Unstructured<'_>) -> arbitrary::Result<()> {
         pairs.push((auth::credentials_variable(), path.clone()));
     }
     if u.ratio(1, 4)? {
-        pairs.push(("GCE_METADATA_HOST".to_owned(), string(u)?));
+        pairs.push(("GCE_METADATA_HOST".to_owned(), unplanted(&string(u)?)));
     }
     let env = Environment::from_pairs(pairs);
     let value = adc_value(u, &path, &key_text)?;
@@ -321,7 +339,7 @@ fn adc_value(
             string(u)?
         )))),
         _ => Some(Credential::Placeholder {
-            variable: string(u)?,
+            variable: unplanted(&string(u)?),
         }),
     })
 }
@@ -657,6 +675,21 @@ mod tests {
             }
             assert!(most > 10, "arm {arm} read at most {most} bytes");
         }
+    }
+
+    #[test]
+    fn a_drawn_value_holds_no_planted_marker() {
+        // #3496: the fuzzer spelled the marker in `GCE_METADATA_HOST`.
+        let drawn = format!("Hbg\n{PLANTED_VALUE}e8 PLANTED-private_key-0xC0FFEE");
+        assert_eq!(
+            unplanted(&drawn),
+            "Hbg\nplanted-value-0xC0FFEEe8 planted-private_key-0xC0FFEE"
+        );
+        assert!(!unplanted(&drawn).contains(PLANTED));
+        assert_eq!(
+            unplanted("metadata.google.internal"),
+            "metadata.google.internal"
+        );
     }
 
     #[test]
