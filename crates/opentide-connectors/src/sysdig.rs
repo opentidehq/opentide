@@ -257,7 +257,7 @@ fn http_failure(action: &str, answer: &Answer) -> ApiError {
 /// The wait a `429` asks before it is sent again, in nanoseconds:
 /// `Retry-After` (seconds or an HTTP-date), else `X-RateLimit-Reset`
 /// ([`reset_wait`]); `None` when neither reads, so the policy's 5 s is waited.
-fn rate_limit_wait(
+pub(crate) fn rate_limit_wait(
     retry_after: Option<&str>,
     reset: Option<&str>,
     now: jiff::Timestamp,
@@ -274,7 +274,7 @@ fn rate_limit_wait(
 /// The wait an `X-RateLimit-Reset` asks: a number of seconds, or, from
 /// [`EPOCH_RESET`] up, the Unix time in seconds the window resets at (what the
 /// tenant sends; zero when past). `None` when it is not a whole number.
-fn reset_wait(value: &str, now: jiff::Timestamp) -> Option<Duration> {
+pub(crate) fn reset_wait(value: &str, now: jiff::Timestamp) -> Option<Duration> {
     let seconds: u64 = value.trim().parse().ok()?;
     if seconds < EPOCH_RESET {
         return Some(Duration::from_secs(seconds));

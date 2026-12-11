@@ -1420,7 +1420,8 @@
           "additionalProperties": {
             "type": "string"
           },
-          "description": "Alert custom details: detail name to result column. Not sent when unset.",
+          "description": "Alert custom details: detail name to result column. Unset: not sent on create, {} on update.",
+          "markdownDescription": "Alert custom details: detail name to result column. Unset: not sent on create, `{}` on update.",
           "type": [
             "object",
             "null"
@@ -2185,8 +2186,8 @@
           "type": "string"
         },
         "lookback": {
-          "description": "Beta-only. <n>H or <n>D. Omitted, Defender derives the lookback from the frequency.",
-          "markdownDescription": "**Beta-only.** `<n>H` or `<n>D`. Omitted, Defender derives the lookback from the frequency.",
+          "description": "Beta-only. <n>H or <n>D. Omitted, Defender derives the lookback from the frequency; an update then sends the one Defender applies, when it has one (Request body).",
+          "markdownDescription": "**Beta-only.** `<n>H` or `<n>D`. Omitted, Defender derives the lookback from the frequency;\nan update then sends the one Defender applies, when it has one (Request body).",
           "type": [
             "string",
             "null"

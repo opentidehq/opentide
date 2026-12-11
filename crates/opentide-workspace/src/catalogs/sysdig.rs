@@ -1,0 +1,641 @@
+//! A Sysdig Secure tenant's snapshot (#3452, sysdig-1.1 "Tenant snapshot"):
+//! what `opentide sync sysdig` reads from the tenant and writes into the
+//! workspace, at `.opentide/catalogs/sysdig/<tenant>/`, for validation, the
+//! editor and the SDKs to read as data.
+//!
+//! Five files, each UTF-8 JSON as [`Snapshot::files`] writes it: sorted keys
+//! (each type's fields are declared in that order), two spaces of
+//! indentation, one newline at the end, so that the same tenant gives the
+//! same bytes and a sync after Sysdig changed shows that change as a git
+//! diff:
+//!
+//! - `meta.json`: the tenant, its URL and when the snapshot was taken
+//!   ([`Meta`]);
+//! - `policies.json`: the runtime policies ([`Policy`]), by id;
+//! - `rules.json`: one entry per rule name ([`Rule`]): its source, the ids of
+//!   every rule of that name and those among them that are tunings, by
+//!   name; never a rule's condition;
+//! - `macros.json` and `lists.json`: one entry per macro ([`Macro`]) and
+//!   list ([`List`]), by name.
+//!
+//! The snapshot holds what the tenant serves to the user's own workspace:
+//! it is never bundled with opentide.
+
+use std::path::{Path, PathBuf};
+
+use serde::{Deserialize, Serialize};
+
+use crate::fs::{EntryKind, FileSystem};
+use crate::root::OPENTIDE_DIR;
+
+/// The folder under `.opentide/` that holds every tenant's snapshot.
+pub const FOLDER: &str = "catalogs/sysdig";
+
+/// The data files, in the order a sync writes and a check compares them.
+pub const DATA_FILES: [&str; 4] = ["policies.json", "rules.json", "macros.json", "lists.json"];
+
+/// The file that names the tenant and says when the snapshot was taken.
+pub const META_FILE: &str = "meta.json";
+
+/// The source a rule has when Sysdig names none: Falco's system calls.
+pub const DEFAULT_SOURCE: &str = "syscall";
+
+/// A runtime policy. Its fields are declared in the order of their keys.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[non_exhaustive]
+pub struct Policy {
+    /// Whether it is enabled.
+    pub enabled: bool,
+    /// The policy's id: what a rule's block names.
+    pub id: i64,
+    /// Whether Sysdig manages it (its `isDefault` is true or its
+    /// `templateId` is not 0): it cannot take custom rules.
+    pub managed: bool,
+    /// Its name, unique only within its type.
+    pub name: String,
+    /// Its type: the event source family it holds rules of (`falco`,
+    /// `awscloudtrail`, `k8s_audit`, ...).
+    #[serde(rename = "type")]
+    pub kind: String,
+}
+
+/// The rules of one name.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[non_exhaustive]
+pub struct Rule {
+    /// The ids of every rule of the name, sorted.
+    pub ids: Vec<i64>,
+    /// The name.
+    pub name: String,
+    /// Its event source ([`DEFAULT_SOURCE`] when Sysdig names none).
+    pub source: String,
+    /// The ids among [`ids`](Self::ids) that are tunings (`append: true`):
+    /// they share their base rule's name, which is no clash. Sorted.
+    pub tunings: Vec<i64>,
+}
+
+/// A Falco macro.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[non_exhaustive]
+pub struct Macro {
+    /// Its condition: a definition's, with those that append to it after
+    /// it, as Falco joins them.
+    pub condition: String,
+    /// The name.
+    pub name: String,
+}
+
+/// A Falco list.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[non_exhaustive]
+pub struct List {
+    /// Its items, in the tenant's order, those of an appending definition
+    /// after them.
+    pub items: Vec<String>,
+    /// The name.
+    pub name: String,
+}
+
+/// `meta.json`.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[non_exhaustive]
+pub struct Meta {
+    /// When the snapshot was taken (RFC 3339, UTC): the sync that last
+    /// changed it.
+    pub taken: String,
+    /// The tenant's name in the workspace.
+    pub tenant: String,
+    /// The tenant's URL.
+    pub url: String,
+}
+
+impl Meta {
+    #[doc(hidden)] // The sync writes with it; not the facade's API (#3474).
+    /// The `meta.json` of `tenant`'s snapshot, at `url`, taken at `taken`.
+    #[must_use]
+    pub fn new(taken: String, tenant: String, url: String) -> Self {
+        Self { taken, tenant, url }
+    }
+}
+
+/// How many of each a snapshot holds.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[non_exhaustive]
+pub struct Counts {
+    /// Policies.
+    pub policies: usize,
+    /// Rule names.
+    pub rules: usize,
+    /// Macros.
+    pub macros: usize,
+    /// Lists.
+    pub lists: usize,
+}
+
+/// A tenant's snapshot.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[non_exhaustive]
+pub struct Snapshot {
+    /// The runtime policies.
+    pub policies: Vec<Policy>,
+    /// The rules, one per name.
+    pub rules: Vec<Rule>,
+    /// The macros.
+    pub macros: Vec<Macro>,
+    /// The lists.
+    pub lists: Vec<List>,
+}
+
+impl Snapshot {
+    #[doc(hidden)] // The sync writes with it; not the facade's API (#3474).
+    /// The snapshot in its order: policies by id; rules, macros and lists
+    /// by name (each rule's ids and tunings sorted).
+    #[must_use]
+    pub fn sorted(mut self) -> Self {
+        self.policies.sort_by_key(|policy| policy.id);
+        for rule in &mut self.rules {
+            rule.ids.sort_unstable();
+            rule.tunings.sort_unstable();
+        }
+        self.rules.sort_by(|a, b| a.name.cmp(&b.name));
+        self.macros.sort_by(|a, b| a.name.cmp(&b.name));
+        self.lists.sort_by(|a, b| a.name.cmp(&b.name));
+        self
+    }
+
+    #[doc(hidden)] // The sync writes with it; not the facade's API (#3474).
+    /// The counts.
+    #[must_use]
+    pub fn counts(&self) -> Counts {
+        Counts {
+            policies: self.policies.len(),
+            rules: self.rules.len(),
+            macros: self.macros.len(),
+            lists: self.lists.len(),
+        }
+    }
+
+    #[doc(hidden)] // The sync writes with it; not the facade's API (#3474).
+    /// The data files' names and texts, in [`DATA_FILES`]' order, of the
+    /// snapshot as [`sorted`](Self::sorted) orders it.
+    #[must_use]
+    pub fn files(&self) -> Vec<(&'static str, String)> {
+        let sorted = self.clone().sorted();
+        vec![
+            (DATA_FILES[0], text(&sorted.policies)),
+            (DATA_FILES[1], text(&sorted.rules)),
+            (DATA_FILES[2], text(&sorted.macros)),
+            (DATA_FILES[3], text(&sorted.lists)),
+        ]
+    }
+
+    /// The policies whose type is `kind`.
+    pub fn policies_of<'a>(&'a self, kind: &'a str) -> impl Iterator<Item = &'a Policy> + 'a {
+        self.policies
+            .iter()
+            .filter(move |policy| policy.kind == kind)
+    }
+
+    /// The policy with this id.
+    #[must_use]
+    pub fn policy(&self, id: i64) -> Option<&Policy> {
+        self.policies.iter().find(|policy| policy.id == id)
+    }
+
+    /// The rules of this name.
+    #[must_use]
+    pub fn rule(&self, name: &str) -> Option<&Rule> {
+        self.rules.iter().find(|rule| rule.name == name)
+    }
+}
+
+/// `value` as a snapshot file writes it.
+#[must_use]
+pub fn text<T: Serialize + ?Sized>(value: &T) -> String {
+    // Serialising these types cannot fail: their maps have string keys.
+    let mut out = serde_json::to_string_pretty(value).unwrap_or_default();
+    out.push('\n');
+    out
+}
+
+/// The names Windows reserves for devices, whatever their case or
+/// extension (`con`, `NUL.json`): a folder of one cannot be made there.
+const RESERVED: [&str; 22] = [
+    "CON", "PRN", "AUX", "NUL", "COM1", "COM2", "COM3", "COM4", "COM5", "COM6", "COM7", "COM8",
+    "COM9", "LPT1", "LPT2", "LPT3", "LPT4", "LPT5", "LPT6", "LPT7", "LPT8", "LPT9",
+];
+
+/// Whether `tenant` can name a snapshot's folder on every system: not
+/// empty; no leading dot (`.`, `..`, a hidden folder); no path separator,
+/// `:`, control character or other character Windows refuses in a name
+/// (`<>"|?*`); no trailing dot or space, which Windows drops; not a device
+/// name Windows reserves (`CON`, `PRN`, `AUX`, `NUL`, `COM1` to `COM9`,
+/// `LPT1` to `LPT9`, in any case, with or without an extension).
+#[must_use]
+pub fn is_folder_name(tenant: &str) -> bool {
+    let stem = tenant.split('.').next().unwrap_or_default();
+    !tenant.is_empty()
+        && !tenant.starts_with('.')
+        && !tenant.ends_with(['.', ' '])
+        && !tenant.chars().any(|c| {
+            matches!(c, '/' | '\\' | ':' | '<' | '>' | '"' | '|' | '?' | '*') || c.is_control()
+        })
+        && !RESERVED
+            .iter()
+            .any(|reserved| reserved.eq_ignore_ascii_case(stem.trim_end()))
+}
+
+/// The folder of `tenant`'s snapshot in the workspace at `root`.
+#[must_use]
+pub fn folder(root: &Path, tenant: &str) -> PathBuf {
+    root.join(OPENTIDE_DIR).join(FOLDER).join(tenant)
+}
+
+/// Why a snapshot could not be read.
+#[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
+pub enum SnapshotError {
+    /// The tenant's name cannot name a folder.
+    #[error("the tenant name {0:?} cannot name a snapshot folder")]
+    Name(String),
+    /// A file is missing or unreadable.
+    #[error("{path}: {message}")]
+    Read {
+        /// The file, relative to the workspace.
+        path: String,
+        /// What went wrong.
+        message: String,
+    },
+    /// A file is not the JSON a sync writes.
+    #[error("{path} is not a Sysdig snapshot file: {message}")]
+    Parse {
+        /// The file, relative to the workspace.
+        path: String,
+        /// What went wrong.
+        message: String,
+    },
+}
+
+/// The tenants that have a snapshot in the workspace at `root`, sorted: the
+/// folders that hold a `meta.json`, so [`read`] finds a snapshot (or a
+/// broken one) for each, never `None`.
+pub fn tenants(fs: &dyn FileSystem, root: &Path) -> Vec<String> {
+    let Ok(entries) = fs.read_dir(&root.join(OPENTIDE_DIR).join(FOLDER)) else {
+        return Vec::new();
+    };
+    let mut out: Vec<String> = entries
+        .into_iter()
+        .filter(|entry| entry.kind == EntryKind::Dir && is_folder_name(&entry.name))
+        .filter(|entry| {
+            fs.kind(&folder(root, &entry.name).join(META_FILE))
+                .is_ok_and(|kind| kind == EntryKind::File)
+        })
+        .map(|entry| entry.name)
+        .collect();
+    out.sort();
+    out
+}
+
+fn shown(tenant: &str, file: &str) -> String {
+    format!("{OPENTIDE_DIR}/{FOLDER}/{tenant}/{file}")
+}
+
+fn read_file<T: for<'de> Deserialize<'de>>(
+    fs: &dyn FileSystem,
+    root: &Path,
+    tenant: &str,
+    file: &str,
+) -> Result<Option<T>, SnapshotError> {
+    let path = folder(root, tenant).join(file);
+    let bytes = match fs.read(&path) {
+        Ok(bytes) => bytes,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(error) => {
+            return Err(SnapshotError::Read {
+                path: shown(tenant, file),
+                message: error.to_string(),
+            });
+        }
+    };
+    serde_json::from_slice(&bytes)
+        .map(Some)
+        .map_err(|error| SnapshotError::Parse {
+            path: shown(tenant, file),
+            message: error.to_string(),
+        })
+}
+
+/// `tenant`'s snapshot in the workspace at `root`, `None` when it has none
+/// (no `meta.json`).
+///
+/// # Errors
+///
+/// A tenant name that cannot name a folder, or a file that cannot be read
+/// or is not what a sync writes.
+pub fn read(
+    fs: &dyn FileSystem,
+    root: &Path,
+    tenant: &str,
+) -> Result<Option<(Snapshot, Meta)>, SnapshotError> {
+    if !is_folder_name(tenant) {
+        return Err(SnapshotError::Name(tenant.to_owned()));
+    }
+    let Some(meta) = read_file::<Meta>(fs, root, tenant, META_FILE)? else {
+        return Ok(None);
+    };
+    let required = |file: &str| SnapshotError::Read {
+        path: shown(tenant, file),
+        message: "missing: run opentide sync sysdig again".to_owned(),
+    };
+    let snapshot = Snapshot {
+        policies: read_file(fs, root, tenant, "policies.json")?
+            .ok_or_else(|| required("policies.json"))?,
+        rules: read_file(fs, root, tenant, "rules.json")?.ok_or_else(|| required("rules.json"))?,
+        macros: read_file(fs, root, tenant, "macros.json")?
+            .ok_or_else(|| required("macros.json"))?,
+        lists: read_file(fs, root, tenant, "lists.json")?.ok_or_else(|| required("lists.json"))?,
+    };
+    let url = shown_url(&meta.url);
+    Ok(Some((snapshot, Meta { url, ..meta })))
+}
+
+/// *url* as a snapshot records and shows it: no user, password, query or
+/// fragment, and no trailing `/`; empty when it is not an `http` or `https`
+/// URL (`u:p@host` parses as the scheme `u`). A sync writes
+/// `meta.json`'s `url` this way, and [`read`] applies it again, so a
+/// `meta.json` written by hand or by an earlier build never hands a
+/// credential to a reader.
+#[must_use]
+pub fn shown_url(url: &str) -> String {
+    let parsed = url::Url::parse(url.trim())
+        .ok()
+        .filter(|url| matches!(url.scheme(), "http" | "https"));
+    parsed.map_or_else(String::new, |mut url| {
+        url.set_query(None);
+        url.set_fragment(None);
+        let _ = url.set_username("");
+        let _ = url.set_password(None);
+        url.as_str().trim_end_matches('/').to_owned()
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::MemoryFs;
+
+    fn policy(id: i64, name: &str, kind: &str, managed: bool) -> Policy {
+        Policy {
+            enabled: true,
+            id,
+            managed,
+            name: name.to_owned(),
+            kind: kind.to_owned(),
+        }
+    }
+
+    fn rule(name: &str, ids: &[i64], tunings: &[i64]) -> Rule {
+        Rule {
+            ids: ids.to_vec(),
+            name: name.to_owned(),
+            source: DEFAULT_SOURCE.to_owned(),
+            tunings: tunings.to_vec(),
+        }
+    }
+
+    fn snapshot() -> Snapshot {
+        Snapshot {
+            policies: vec![
+                policy(3, "Zeta", "falco", false),
+                policy(2, "Alpha", "okta", true),
+                policy(10, "Beta", "falco", false),
+            ],
+            rules: vec![rule("b", &[9, 4], &[9]), rule("a", &[7], &[])],
+            macros: vec![
+                Macro {
+                    condition: "y".into(),
+                    name: "z".into(),
+                },
+                Macro {
+                    condition: "x".into(),
+                    name: "m".into(),
+                },
+            ],
+            lists: vec![List {
+                items: vec!["z".into(), "a".into()],
+                name: "l".into(),
+            }],
+        }
+    }
+
+    #[test]
+    fn policies_sort_by_id_and_the_rest_by_name() {
+        let sorted = snapshot().sorted();
+        let ids: Vec<i64> = sorted.policies.iter().map(|policy| policy.id).collect();
+        assert_eq!(ids, [2, 3, 10]);
+        let names: Vec<&str> = sorted.rules.iter().map(|rule| rule.name.as_str()).collect();
+        assert_eq!(names, ["a", "b"]);
+        assert_eq!(sorted.rules[1].ids, [4, 9]);
+        let macros: Vec<&str> = sorted.macros.iter().map(|m| m.name.as_str()).collect();
+        assert_eq!(macros, ["m", "z"]);
+        // A list keeps the tenant's order of its items.
+        assert_eq!(sorted.lists[0].items, ["z", "a"]);
+    }
+
+    #[test]
+    fn the_files_have_sorted_keys_and_the_same_bytes_whatever_the_order_given() {
+        let mut shuffled = snapshot();
+        shuffled.policies.reverse();
+        shuffled.rules.reverse();
+        shuffled.macros.reverse();
+        assert_eq!(snapshot().files(), shuffled.files());
+        let files = snapshot().files();
+        let names: Vec<&str> = files.iter().map(|(name, _)| *name).collect();
+        assert_eq!(names, DATA_FILES);
+        let (_, policies) = &files[0];
+        assert!(policies.ends_with("}\n]\n"), "{policies}");
+        assert!(
+            policies.starts_with(
+                "[\n  {\n    \"enabled\": true,\n    \"id\": 2,\n    \"managed\": true,\n    \
+                 \"name\": \"Alpha\",\n    \"type\": \"okta\"\n  },"
+            ),
+            "{policies}"
+        );
+        let (_, rules) = &files[1];
+        assert!(
+            rules.contains(
+                "\"ids\": [\n      4,\n      9\n    ],\n    \"name\": \"b\",\n    \
+                 \"source\": \"syscall\",\n    \"tunings\": [\n      9\n    ]"
+            ),
+            "{rules}"
+        );
+        // Every object's keys are sorted, the meta's too.
+        let meta = text(&Meta::new("t".into(), "eu3".into(), "u".into()));
+        assert_eq!(
+            meta,
+            "{\n  \"taken\": \"t\",\n  \"tenant\": \"eu3\",\n  \"url\": \"u\"\n}\n"
+        );
+        for (_, text) in &files {
+            let value: serde_json::Value = serde_json::from_str(text).unwrap();
+            for item in value.as_array().unwrap() {
+                let keys: Vec<&String> = item.as_object().unwrap().keys().collect();
+                let mut sorted = keys.clone();
+                sorted.sort();
+                assert_eq!(keys, sorted);
+            }
+        }
+    }
+
+    #[test]
+    fn counts_and_lookups() {
+        let snapshot = snapshot();
+        assert_eq!(
+            snapshot.counts(),
+            Counts {
+                policies: 3,
+                rules: 2,
+                macros: 2,
+                lists: 1,
+            }
+        );
+        assert_eq!(snapshot.policies_of("falco").count(), 2);
+        assert_eq!(snapshot.policies_of("okta").count(), 1);
+        assert_eq!(snapshot.policy(2).map(|p| p.name.as_str()), Some("Alpha"));
+        assert!(snapshot.policy(99).is_none());
+        assert_eq!(
+            snapshot.rule("b").map(|rule| rule.tunings.clone()),
+            Some(vec![9])
+        );
+        assert!(snapshot.rule("c").is_none());
+    }
+
+    #[test]
+    fn only_a_plain_name_names_a_folder() {
+        for good in [
+            "eu3", "prod-eu", "Prod EU", "é", "console", "com10", "nul-eu", "a.b",
+        ] {
+            assert!(is_folder_name(good), "{good}");
+        }
+        for bad in [
+            "", ".", "..", ".hidden", "a/b", "a\\b", "c:", "a\nb", "a<b", "a>b", "a\"b", "a|b",
+            "a?b", "a*b", "prod.", "prod ", "CON", "con", "Nul.json", "com1", "LPT9", "aux .x",
+        ] {
+            assert!(!is_folder_name(bad), "{bad:?}");
+        }
+    }
+
+    fn written(snapshot: &Snapshot, tenant: &str) -> MemoryFs {
+        let root = Path::new("/ws");
+        let fs = MemoryFs::new();
+        for (name, text) in snapshot.files() {
+            fs.write(folder(root, tenant).join(name), text);
+        }
+        let meta = Meta::new(
+            "2026-12-10T00:00:00Z".into(),
+            tenant.into(),
+            "https://sysdig.invalid".into(),
+        );
+        fs.write(folder(root, tenant).join(META_FILE), text(&meta));
+        fs
+    }
+
+    #[test]
+    fn a_snapshot_reads_back_as_written() {
+        let fs = written(&snapshot(), "eu3");
+        let root = Path::new("/ws");
+        let (read_back, meta) = read(&fs, root, "eu3").unwrap().unwrap();
+        assert_eq!(read_back, snapshot().sorted());
+        assert_eq!(meta.tenant, "eu3");
+        assert_eq!(meta.url, "https://sysdig.invalid");
+        assert_eq!(tenants(&fs, root), ["eu3"]);
+        assert_eq!(read(&fs, root, "other").unwrap(), None);
+        assert!(matches!(
+            read(&fs, root, "../x"),
+            Err(SnapshotError::Name(_))
+        ));
+    }
+
+    #[test]
+    fn a_url_with_credentials_reads_back_without_them() {
+        let root = Path::new("/ws");
+        let fs = written(&snapshot(), "eu3");
+        let meta = Meta::new(
+            "2026-12-10T00:00:00Z".into(),
+            "eu3".into(),
+            "https://user:secret@sysdig.invalid/api/?token=t#f".into(),
+        );
+        fs.write(folder(root, "eu3").join(META_FILE), text(&meta));
+        let (_, meta) = read(&fs, root, "eu3").unwrap().unwrap();
+        assert_eq!(meta.url, "https://sysdig.invalid/api");
+    }
+
+    #[test]
+    fn a_shown_url_drops_credentials_and_a_trailing_slash() {
+        assert_eq!(
+            shown_url(" https://u:p@app.eu3.sysdig.com/?q=1#x "),
+            "https://app.eu3.sysdig.com"
+        );
+        assert_eq!(
+            shown_url("https://app.eu3.sysdig.com"),
+            "https://app.eu3.sysdig.com"
+        );
+        assert_eq!(shown_url("https://u@host:8443/a/"), "https://host:8443/a");
+        assert_eq!(shown_url("u:p@not a url"), "");
+        assert_eq!(shown_url("user:secret@sysdig.invalid"), "");
+        assert_eq!(shown_url("ftp://u:p@host/"), "");
+        assert_eq!(shown_url("http://127.0.0.1:8080/"), "http://127.0.0.1:8080");
+    }
+
+    #[test]
+    fn only_a_folder_a_tenant_can_name_is_a_tenant() {
+        let root = Path::new("/ws");
+        let fs = written(&snapshot(), "eu3");
+        let base = root.join(OPENTIDE_DIR).join(FOLDER);
+        fs.write(base.join("README.md"), "not a tenant");
+        fs.create_dir(base.join(".hidden"));
+        fs.write(base.join(".hidden").join(META_FILE), "{}");
+        fs.write(base.join("lab").join(META_FILE), "{}");
+        // A folder without meta.json has no snapshot: read answers None.
+        fs.create_dir(base.join("stale"));
+        fs.write(base.join("half").join("policies.json"), "[]");
+        // A meta.json that is a folder is not a snapshot either.
+        fs.create_dir(base.join("odd").join(META_FILE));
+        assert_eq!(tenants(&fs, root), ["eu3", "lab"]);
+        assert_eq!(read(&fs, root, "stale").unwrap(), None);
+    }
+
+    #[test]
+    fn a_meta_that_cannot_be_read_is_an_error_not_no_snapshot() {
+        let root = Path::new("/ws");
+        let fs = MemoryFs::new();
+        // A folder where meta.json should be: read fails, and not as
+        // NotFound.
+        fs.create_dir(folder(root, "eu3").join(META_FILE));
+        assert!(matches!(
+            read(&fs, root, "eu3"),
+            Err(SnapshotError::Read { .. })
+        ));
+    }
+
+    #[test]
+    fn a_missing_or_broken_data_file_is_an_error_naming_it() {
+        let root = Path::new("/ws");
+        let meta = text(&Meta::default());
+        let fs = MemoryFs::new();
+        fs.write(folder(root, "eu3").join(META_FILE), meta.clone());
+        let error = read(&fs, root, "eu3").unwrap_err();
+        assert_eq!(
+            error.to_string(),
+            ".opentide/catalogs/sysdig/eu3/policies.json: missing: run opentide sync sysdig again"
+        );
+        let fs = MemoryFs::new();
+        fs.write(folder(root, "eu3").join(META_FILE), meta);
+        fs.write(folder(root, "eu3").join("policies.json"), "{");
+        let error = read(&fs, root, "eu3").unwrap_err();
+        assert!(
+            error.to_string().starts_with(
+                ".opentide/catalogs/sysdig/eu3/policies.json is not a Sysdig snapshot file"
+            ),
+            "{error}"
+        );
+    }
+}
