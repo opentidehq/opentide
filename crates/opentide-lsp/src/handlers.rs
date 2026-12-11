@@ -792,8 +792,9 @@ fn initialized(session: &mut Session) {
         "**/.opentide/states".to_string(),
         "**/.opentide/states/deployment".to_string(),
         // The Sysdig tenants' snapshots `opentide sync sysdig` writes, which
-        // a rule's `policies` is completed and checked against (#3453), and
-        // their folders: a sync swaps a tenant's folder in whole.
+        // a rule's `policies` is completed and checked against (#3453) and a
+        // Sysdig block's names resolve against (#3493), and their folders: a
+        // sync swaps a tenant's folder in whole.
         "**/.opentide/catalogs/sysdig/**".to_string(),
         "**/.opentide/catalogs".to_string(),
         "**/.opentide/catalogs/sysdig".to_string(),
@@ -1158,7 +1159,11 @@ fn watched_files_changed(session: &mut Session, params: lsp::DidChangeWatchedFil
             everything = true;
         } else if is_sysdig_snapshot(&normalized) {
             // Every open Sysdig rule reads the snapshots: its analysis is
-            // out of date ([`Session::sysdig_policies`] reads them again).
+            // out of date ([`Session::sysdig_policies`] reads them again), and
+            // its names resolve against them (#3493).
+            if let Some(root) = session.root_for(&path).and_then(|i| session.roots.get(i)) {
+                root.drop_sysdig();
+            }
             session.touch();
             everything = true;
         }

@@ -65,32 +65,46 @@ pub(crate) fn resolve_list(t: &mut Expanded, name: &str, items: &[String]) {
 }
 
 /// The lists Falco would expand, items expanded through other lists, the
-/// block's after the default rules' (a later definition replaces). Without
-/// lists of the block's own they are the default rules' alone, expanded once
-/// per process; with them, the last block's are kept per thread. Expanding
-/// every default list for each condition was most of its analysis.
+/// block's after the default rules' (a later definition replaces), or with a
+/// snapshot after the tenants' ([`expand_lists_order`]). Without lists of the
+/// block's own nor a snapshot they are the default rules' alone, expanded
+/// once per process; otherwise, the last block's are kept per thread.
+/// Expanding every default list for each condition was most of its analysis.
 fn lists_in_order(ctx: &Context) -> std::sync::Arc<Lists> {
     static DEFAULTS: std::sync::OnceLock<std::sync::Arc<Lists>> = std::sync::OnceLock::new();
+    type Tenants = Vec<(String, std::sync::Arc<opentide_core::sysdig::TenantNames>)>;
     type Last = Option<(
         BTreeMap<String, Vec<String>>,
         Vec<String>,
+        Tenants,
         std::sync::Arc<Lists>,
     )>;
     thread_local! {
-        /// The last block's lists and their order, and what they expand to:
-        /// a block's conditions, exceptions and tunings expand them in turn.
+        /// The last block's lists, their order and its snapshotted tenants,
+        /// and what they expand to: a block's conditions, exceptions and
+        /// tunings expand them in turn.
         static LAST: std::cell::RefCell<Last> = const { std::cell::RefCell::new(None) };
     }
-    if ctx.lists.is_empty() {
+    if ctx.lists.is_empty() && !ctx.snapshotted() {
         return std::sync::Arc::clone(
             DEFAULTS.get_or_init(|| std::sync::Arc::new(expand_lists_in_order(ctx))),
         );
     }
+    // The expansion reads the tenants' lists, not their names.
+    let same_tenants = |tenants: &Tenants| {
+        tenants.len() == ctx.tenants.len()
+            && tenants
+                .iter()
+                .zip(&ctx.tenants)
+                .all(|((_, x), (_, y))| std::sync::Arc::ptr_eq(x, y))
+    };
     if let Some(hit) = LAST.with(|last| {
         last.borrow()
             .as_ref()
-            .filter(|(lists, order, _)| *lists == ctx.lists && *order == ctx.list_order)
-            .map(|(_, _, expanded)| std::sync::Arc::clone(expanded))
+            .filter(|(lists, order, tenants, _)| {
+                *lists == ctx.lists && *order == ctx.list_order && same_tenants(tenants)
+            })
+            .map(|(_, _, _, expanded)| std::sync::Arc::clone(expanded))
     }) {
         return hit;
     }
@@ -99,6 +113,7 @@ fn lists_in_order(ctx: &Context) -> std::sync::Arc<Lists> {
         *last.borrow_mut() = Some((
             ctx.lists.clone(),
             ctx.list_order.clone(),
+            ctx.tenants.clone(),
             std::sync::Arc::clone(&expanded),
         ));
     });
@@ -166,7 +181,14 @@ fn expand_lists_order(ctx: &Context) -> Vec<(String, Vec<String>)> {
     // order (a block list of a default's name replaces it in place). An item
     // names a list only when that list is loaded before it; otherwise it stays
     // a literal item, so a list naming itself or a later list keeps the name.
+    //
+    // With a snapshot the bundled defaults are not consulted (sysdig-1.1
+    // 1.7): the tenants' lists stand in their place, a tenant list of a
+    // default's name with the tenant's items. Only a list every tenant
+    // defines with the same items expands; one they define otherwise keeps
+    // its name, and one some tenant lacks is `falco_unknown_list`.
     let catalog = Catalog::cached();
+    let tenant_lists = tenant_lists(ctx);
     let block_order: Vec<String> = if ctx.list_order.is_empty() {
         ctx.lists.keys().cloned().collect()
     } else {
@@ -176,7 +198,24 @@ fn expand_lists_order(ctx: &Context) -> Vec<(String, Vec<String>)> {
             .cloned()
             .collect()
     };
-    let mut order: Vec<String> = catalog.list_order.clone();
+    let mut order: Vec<String> = match &tenant_lists {
+        None => catalog.list_order.clone(),
+        // The tenants' lists of a default's name in the defaults' load
+        // order, then the others in name order.
+        Some(lists) => catalog
+            .list_order
+            .iter()
+            .map(String::as_str)
+            .filter(|n| lists.contains_key(n))
+            .chain(
+                lists
+                    .keys()
+                    .copied()
+                    .filter(|n| !catalog.lists.contains_key(*n)),
+            )
+            .map(str::to_owned)
+            .collect(),
+    };
     for name in &block_order {
         if !order.contains(name) {
             order.push(name.clone());
@@ -186,7 +225,10 @@ fn expand_lists_order(ctx: &Context) -> Vec<(String, Vec<String>)> {
         ctx.lists
             .get(name)
             .cloned()
-            .or_else(|| catalog.lists.get(name).map(|l| l.items.clone()))
+            .or_else(|| match &tenant_lists {
+                None => catalog.lists.get(name).map(|l| l.items.clone()),
+                Some(lists) => lists.get(name).map(|items| items.to_vec()),
+            })
             .unwrap_or_default()
     };
     let mut flat: BTreeMap<String, Vec<String>> = BTreeMap::new();
@@ -203,6 +245,23 @@ fn expand_lists_order(ctx: &Context) -> Vec<(String, Vec<String>)> {
         out.push((name, items));
     }
     out
+}
+
+/// With a snapshot, the lists every snapshotted tenant defines with the
+/// same items, by name; `None` without one.
+fn tenant_lists(ctx: &Context) -> Option<BTreeMap<&str, &[String]>> {
+    let ((_, first), rest) = ctx.tenants.split_first()?;
+    Some(
+        first
+            .lists
+            .iter()
+            .filter(|(name, items)| {
+                rest.iter()
+                    .all(|(_, names)| names.lists.get(*name) == Some(*items))
+            })
+            .map(|(name, items)| (name.as_str(), items.as_slice()))
+            .collect(),
+    )
 }
 
 pub(crate) fn expand_lists(text: &str, ctx: &Context) -> Expanded {
@@ -423,11 +482,19 @@ pub(crate) fn misplaced_lists(
     (!out.is_empty()).then_some(out)
 }
 
+/// How many items the list `name` expands to: the block's or the default
+/// one's, else a tenant's (#3493), the first snapshot that has it.
 fn list_len(ctx: &Context, name: &str) -> usize {
     lists_in_order(ctx)
         .iter()
         .find(|(n, _)| n == name)
-        .map_or(0, |(_, items)| items.len())
+        .map(|(_, items)| items.len())
+        .or_else(|| {
+            ctx.tenants
+                .iter()
+                .find_map(|(_, names)| names.lists.get(name).map(Vec::len))
+        })
+        .unwrap_or(0)
 }
 
 /// The bare names in check positions of *text* (the macros it uses), after the
@@ -468,6 +535,36 @@ pub(crate) fn collect_identifiers(e: &expr::Expr, out: &mut Vec<(String, expr::S
         Expr::And(c, _) | Expr::Or(c, _) => c.iter().for_each(|x| collect_identifiers(x, out)),
         Expr::Not(c, _) => collect_identifiers(c, out),
         Expr::Identifier(name, span) => out.push((name.clone(), *span)),
+        _ => {}
+    }
+}
+
+/// The names among a list operator's values in parentheses
+/// (`proc.name in (shell_binaries)`), each with its span, written bare in
+/// `text` (a quoted item is a literal: Falco expands no list there).
+pub(crate) fn collect_listed_names(
+    e: &expr::Expr,
+    text: &str,
+    out: &mut Vec<(String, expr::Span)>,
+) {
+    use expr::Expr;
+    match e {
+        Expr::And(c, _) | Expr::Or(c, _) => {
+            for x in c {
+                collect_listed_names(x, text, out);
+            }
+        }
+        Expr::Not(c, _) => collect_listed_names(c, text, out),
+        Expr::Binary { op, right, .. } => {
+            let list_op = expr::LIST_OPERATORS.contains(&op.as_str()) || op.contains(' ');
+            if list_op && let Expr::List(items, _) = &**right {
+                for (item, span) in items {
+                    if text.get(span.start..span.end) == Some(item.as_str()) {
+                        out.push((item.clone(), *span));
+                    }
+                }
+            }
+        }
         _ => {}
     }
 }
