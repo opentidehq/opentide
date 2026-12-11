@@ -1177,7 +1177,7 @@ pub fn with_defaults(compiled: &Json) -> Json {
         }
     }
     // A `PUT` that leaves a schedule out keeps it: a rule without one clears
-    // it (RFC 0030, probed).
+    // it (RFC 0031, probed).
     if !fields.contains_key("schedulingOptions") {
         fields.insert("schedulingOptions".to_owned(), Json::Null);
         fields
@@ -1199,7 +1199,7 @@ pub fn with_defaults(compiled: &Json) -> Json {
 /// 1800 on every anomaly rule it creates, whatever was sent, and an older
 /// rule keeps its own (#3409), so comparing it would update the rule on
 /// every deploy. A third-party rule's `queries` and `cases` are Datadog's,
-/// derived from its `thirdPartyCases` (RFC 0030), and not compared.
+/// derived from its `thirdPartyCases` (RFC 0031), and not compared.
 pub fn differences(compiled: &Json, stored: &Object) -> Vec<&'static str> {
     let mut compiled = with_defaults(compiled);
     let method = compiled

@@ -809,7 +809,7 @@ fn spec_ids() -> datadog::RuleIds {
     .collect()
 }
 
-/// Datadog 1.2 (specifications RFC 0030): each new form's first deploy is
+/// Datadog 1.2 (specifications RFC 0031): each new form's first deploy is
 /// the spec's golden, byte for byte in its key order.
 #[test]
 fn the_1_2_forms_compile_to_the_spec_s_requests() {

@@ -361,7 +361,7 @@ async fn a_changed_rule_is_validated_and_put_with_the_version_read() {
     for query in expected["queries"].as_array_mut().unwrap() {
         query["hasOptionalGroupByFields"] = false.into();
     }
-    // A rule without a schedule clears one the tenant's rule has (RFC 0030).
+    // A rule without a schedule clears one the tenant's rule has (RFC 0031).
     expected["schedulingOptions"] = serde_json::Value::Null;
     expected["calculatedFields"] = serde_json::json!([]);
     expected["version"] = 7.into();
@@ -1963,7 +1963,7 @@ fn fixture_body(name: &str) -> Json {
 
 /// `body` as Datadog holds it once created: with its id, version and what
 /// it adds, and a third-party rule's derived queries and cases as it stores
-/// them (RFC 0030, read back from the rules created).
+/// them (RFC 0031, read back from the rules created).
 fn stored_form(body: &Json, version: i64) -> serde_json::Value {
     let mut rule = as_json(body);
     let fields = rule.as_object_mut().unwrap();
@@ -1977,7 +1977,7 @@ fn stored_form(body: &Json, version: i64) -> serde_json::Value {
         .entry("groupSignalsBy")
         .or_insert_with(|| serde_json::json!([]));
     // A third-party rule is sent without `queries` and `cases`; Datadog
-    // derives them from its `thirdPartyCases` (RFC 0030, read back).
+    // derives them from its `thirdPartyCases` (RFC 0031, read back).
     let third_party = fields
         .get("thirdPartyCases")
         .and_then(serde_json::Value::as_array)
@@ -2012,7 +2012,7 @@ fn stored_form(body: &Json, version: i64) -> serde_json::Value {
     rule
 }
 
-/// Each 1.2 form (RFC 0030) records its id on create, and a redeploy reads
+/// Each 1.2 form (RFC 0031) records its id on create, and a redeploy reads
 /// it by that id: unchanged, it sends nothing; changed, it is updated in
 /// place with a `PUT`, never created again.
 #[tokio::test]
