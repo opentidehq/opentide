@@ -374,6 +374,16 @@ fn parse_value(value: &str, ty: &str) -> Result<Option<String>, String> {
     }
 }
 
+/// A name a Falco list could have: `[A-Za-z_][A-Za-z0-9_]*`, with a letter
+/// or `_` in it (so no number, and no IP address, ever is one).
+fn is_list_name(value: &str) -> bool {
+    let mut chars = value.chars();
+    chars
+        .next()
+        .is_some_and(|first| first.is_ascii_alphabetic() || first == '_')
+        && chars.all(|ch| ch.is_ascii_alphanumeric() || ch == '_')
+}
+
 /// `sinsp_utils::unhex`: an even number of hex digits.
 fn is_hex(value: &str) -> bool {
     value.len().is_multiple_of(2) && value.bytes().all(|b| b.is_ascii_hexdigit())
@@ -386,13 +396,18 @@ fn classes_for(catalog: &Catalog, source: &str) -> Vec<String> {
     let plugin_classes = || {
         let mut seen: Vec<String> = Vec::new();
         for f in &catalog.fields {
-            if f.origin == "plugin" && f.applies_to(source) && !seen.contains(&f.class) {
+            if matches!(f.origin.as_str(), "plugin" | "sysdig")
+                && catalog.applies(f, source)
+                && !seen.contains(&f.class)
+            {
                 seen.push(f.class.clone());
             }
         }
         seen
     };
-    if source == "syscall" {
+    // A profile of `syscall` (`syscall+sysdig`) resolves through libsinsp's
+    // classes too, then the plugin and Sysdig classes of its own fields.
+    if crate::catalog::display_source(source) == "syscall" {
         let mut out = catalog.classes.clone();
         out.extend(plugin_classes());
         out
@@ -443,7 +458,7 @@ fn scan_classes(catalog: &Catalog, source: &str) -> Classes {
                 .fields
                 .iter()
                 .enumerate()
-                .filter(|(_, f)| f.class == class && f.applies_to(source))
+                .filter(|(_, f)| f.class == class && catalog.applies(f, source))
                 .map(|(i, _)| i)
                 .collect();
             (class, fields)
@@ -530,7 +545,14 @@ fn class_parse<'c>(
         "event" => scan.event(),
         "thread" => scan.thread(),
         "fd" => scan.fd(),
-        _ if fields.first().is_some_and(|f| f.origin == "plugin") => plugin_parse(fields, full),
+        // Sysdig's own fields (`dns.response.domain[0]`) take their
+        // argument as a plugin's do.
+        _ if fields
+            .first()
+            .is_some_and(|f| matches!(f.origin.as_str(), "plugin" | "sysdig")) =>
+        {
+            plugin_parse(fields, full)
+        }
         _ => scan.generic(),
     }
 }
@@ -850,6 +872,10 @@ pub struct Compiler<'c> {
     pub source: String,
     /// Report fields of the condition (false for a source the catalogue lacks).
     pub check_fields: bool,
+    /// A Sysdig block's condition: a bare name in a value list may be one of
+    /// the tenant's lists, which Sysdig expands before the agent compiles,
+    /// and findings name sources as Sysdig does.
+    pub sysdig: bool,
     pub findings: Vec<Finding>,
 }
 
@@ -859,6 +885,7 @@ impl<'c> Compiler<'c> {
             catalog,
             source: source.to_string(),
             check_fields: catalog.source(source).is_some(),
+            sysdig: false,
             findings: Vec::new(),
         }
     }
@@ -1004,7 +1031,34 @@ impl<'c> Compiler<'c> {
             _ => Vec::new(),
         };
         let (base, _) = split_op(op);
+        let in_list = matches!(right, Expr::List(..));
+        let list_operator = in_list || opentide_core::falco::LIST_OPERATORS.contains(&base);
         for (value, span) in values {
+            // In a Sysdig rule, a name in a value position that the field's
+            // type cannot hold cleanly is most likely a tenant list
+            // (`fd.sip in (c2_server_ip_list)`): Sysdig expands tenant lists
+            // before the agent compiles the rule, and the block's and the
+            // default rules' lists are expanded already. So it is not a value
+            // of the wrong type, but a list the condition depends on, which
+            // `falco_unknown_list` reports as a warning (sysdig-1.1) until the
+            // tenant's lists are known. A bare right-hand side has that
+            // warning from the loader's checks already.
+            if self.sysdig
+                && list_operator
+                && is_list_name(&value)
+                && !matches!(parse_value(&value, &check.ty.name), Ok(None))
+            {
+                if in_list {
+                    self.warn(
+                        codes::FALCO_UNKNOWN_LIST,
+                        format!(
+                            "`{value}` is not a list of this block or of the Falco default rules: on Sysdig it must be a tenant list, or it is compared as the value '{value}'"
+                        ),
+                        span,
+                    );
+                }
+                continue;
+            }
             self.value_warnings(base, &value, span);
             if matches!(base, "bcontains" | "bstartswith") {
                 if !is_hex(&value) {
@@ -1063,16 +1117,26 @@ impl<'c> Compiler<'c> {
     }
 
     fn event_value(&mut self, value: &str, span: Span) {
-        if self.source != "syscall" {
+        if crate::catalog::display_source(&self.source) != "syscall" {
             return;
         }
         if self.catalog.event(value).is_some() || self.catalog.syscalls.contains(value) {
             return;
         }
+        // On a Sysdig agent an event type libsinsp's table lacks may be the
+        // agent's own (Sysdig's rules write `evt.type = dns`, which no
+        // reference documents): a warning (sysdig-1.1), not Falco's refusal.
+        let sysdig = self.source != crate::catalog::display_source(&self.source);
         let mut f = Finding {
             code: codes::FALCO_UNKNOWN_EVENT,
-            level: Level::Error,
-            message: format!("unknown event type {value}"),
+            level: if sysdig { Level::Warning } else { Level::Error },
+            message: if sysdig {
+                format!(
+                    "unknown event type {value}: not in libsinsp's event table, so only a Sysdig agent can know it"
+                )
+            } else {
+                format!("unknown event type {value}")
+            },
             span,
             suggestion: None,
         };
@@ -1212,7 +1276,8 @@ impl<'c> Compiler<'c> {
                 None
             }
             Err(FieldError::Unknown) => {
-                let f = crate::check::unknown_field_finding(name, &self.source, name_span);
+                let f =
+                    crate::check::unknown_field_finding(name, &self.source, self.sysdig, name_span);
                 self.findings.push(f);
                 None
             }
@@ -1559,6 +1624,46 @@ pub fn output_prefixes(rest: &str) -> Vec<(Expr, usize)> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::collections::BTreeSet;
+
+    /// A plugin source resolves names through `gen_event` and the classes
+    /// of its own plugin and Sysdig fields, each once: a Sysdig source's
+    /// classes include Sysdig's own (`ct.targetaccountid`), and never one
+    /// whose fields belong to another source (#3446).
+    #[test]
+    fn a_source_has_its_own_classes_once() {
+        let catalog = Catalog::cached();
+        for source in ["awscloudtrail", "aws_cloudtrail", "k8s_audit", "okta"] {
+            let classes = classes_for(catalog, source);
+            assert_eq!(classes.first().map(String::as_str), Some("gen_event"));
+            let unique: BTreeSet<&String> = classes.iter().collect();
+            assert_eq!(unique.len(), classes.len(), "{source}: {classes:?}");
+            for class in &classes[1..] {
+                assert!(
+                    catalog
+                        .fields
+                        .iter()
+                        .any(|f| &f.class == class && catalog.applies(f, source)),
+                    "{source}: {class} has no field of the source"
+                );
+            }
+        }
+        // A Sysdig-only field resolves, though the plugin's `ct.request`
+        // is a prefix of it in the same class; under the plugin's source it
+        // is not a field.
+        for name in ["ct.request.rolename", "ct.targetaccountid", "ct.db"] {
+            assert!(
+                resolve(catalog, "awscloudtrail", name, None).is_ok(),
+                "{name}"
+            );
+            assert!(
+                resolve(catalog, "aws_cloudtrail", name, None).is_err(),
+                "{name}"
+            );
+        }
+        assert!(resolve(catalog, "awscloudtrail", "ct.request", None).is_ok());
+        assert!(resolve(catalog, "awscloudtrail", "ct.time", None).is_err());
+    }
 
     /// A source's classes and fields, kept from their first use, are what a
     /// scan gives: for every source the catalog lists, and one it does not.

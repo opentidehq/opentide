@@ -1,0 +1,256 @@
+{
+  "format": 1,
+  "scenario": "golden/dry-run-defender-read-refused",
+  "recorded_from": [
+    "/bin/sh",
+    "-c",
+    "cp -R tests/golden/fixtures/deploy-tenants \"$HOME/ws\" && sed -i 's/0000000000d1$/0000000000d9/' \"$HOME/ws/objects/rules/microsoft-defender-a-create.yaml\" && exec opentide --repo \"$HOME/ws\" --json deploy --dry-run --platform microsoft_defender --strategy PREVIEW --strategy RELEASE --all --keep-deprecated"
+  ],
+  "digest": "sha256:cea36a4499312aa8d53587e0054e224ed364f84d6a915f0bd9d52a10a7d051f7",
+  "interactions": [
+    {
+      "request": {
+        "method": "POST",
+        "url": "https://login.microsoftonline.com/00000000-0000-4000-8000-00000000de1d/oauth2/v2.0/token",
+        "headers": [
+          [
+            "content-type",
+            "application/x-www-form-urlencoded"
+          ]
+        ],
+        "body": "grant_type=client_credentials&client_id=00000000-0000-4000-8000-00000000c11d&client_secret=REDACTED&scope=https%3A%2F%2Fgraph.microsoft.com%2F.default"
+      },
+      "response": {
+        "status": 200,
+        "headers": [
+          [
+            "server",
+            "defender-tenant"
+          ],
+          [
+            "content-type",
+            "application/json"
+          ]
+        ],
+        "body": "{\"token_type\": \"REDACTED\", \"expires_in\": 3599, \"ext_expires_in\": 3599, \"access_token\": \"REDACTED\"}"
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "url": "https://graph.microsoft.com/beta/security/rules/detectionRules/opentide-00000000-0000-4000-8047-0000000000d9",
+        "headers": [
+          [
+            "authorization",
+            "Bearer REDACTED"
+          ],
+          [
+            "content-type",
+            "application/json"
+          ]
+        ],
+        "body": ""
+      },
+      "response": {
+        "status": 403,
+        "headers": [
+          [
+            "server",
+            "defender-tenant"
+          ],
+          [
+            "content-type",
+            "application/json"
+          ]
+        ],
+        "body": "{\"error\": {\"code\": \"REDACTED\", \"message\": \"Insufficient privileges to complete the operation.\"}}"
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "url": "https://graph.microsoft.com/beta/security/rules/detectionRules/opentide-00000000-0000-4000-8047-0000000000d2",
+        "headers": [
+          [
+            "authorization",
+            "Bearer REDACTED"
+          ],
+          [
+            "content-type",
+            "application/json"
+          ]
+        ],
+        "body": ""
+      },
+      "response": {
+        "status": 200,
+        "headers": [
+          [
+            "server",
+            "defender-tenant"
+          ],
+          [
+            "content-type",
+            "application/json"
+          ]
+        ],
+        "body": "{\"id\": \"opentide-00000000-0000-4000-8047-0000000000d2\", \"displayName\": \"Defender update rule\", \"description\": \"A rule the Microsoft Defender stand-in tenant receives in a deploy that sends; the tenant holds it with its frequency and host mapping changed on the tenant: a GET, then one PATCH naming both.\\n\", \"status\": \"enabled\", \"queryCondition\": {\"queryText\": \"DeviceProcessEvents\\n| take 1\\n\", \"lastModifiedDateTime\": \"2099-01-01T00:00:00Z\"}, \"schedule\": {\"frequency\": \"PT3H\", \"lookback\": \"PT4H\", \"period\": \"3H\", \"nextRunDateTime\": \"2099-01-01T01:00:00Z\"}, \"detectionAction\": {\"alertTemplate\": {\"title\": \"Defender update rule\", \"description\": \"A rule the Microsoft Defender stand-in tenant receives in a deploy that sends; the tenant holds it with its frequency and host mapping changed on the tenant: a GET, then one PATCH naming both.\\n\", \"severity\": \"high\", \"entityMappings\": {\"hosts\": [{\"deviceIdColumn\": \"DeviceId\", \"nameColumn\": \"DeviceName\"}]}, \"customDetails\": {}, \"eventGroupingKind\": \"alertPerEvent\", \"category\": null, \"mitreTechniques\": [], \"impactedAssets\": [{\"@odata.type\": \"#microsoft.graph.security.impactedDeviceAsset\", \"identifier\": \"deviceId\"}]}, \"incidentConfiguration\": {\"isExcludedFromIncidentCorrelation\": false}}, \"isEnabled\": true, \"detectorId\": \"00000000-0000-0000-0000-000000000000\", \"contentProvenance\": null, \"createdBy\": \"00000000-0000-4000-8000-00000000c11d\", \"createdDateTime\": \"2099-01-01T00:00:00Z\", \"lastModifiedBy\": \"00000000-0000-4000-8000-00000000c11d\", \"lastModifiedDateTime\": \"2099-01-01T00:00:00Z\", \"lastRunDetails\": null}"
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "url": "https://graph.microsoft.com/beta/security/rules/detectionRules/opentide-00000000-0000-4000-8047-0000000000d3",
+        "headers": [
+          [
+            "authorization",
+            "Bearer REDACTED"
+          ],
+          [
+            "content-type",
+            "application/json"
+          ]
+        ],
+        "body": ""
+      },
+      "response": {
+        "status": 404,
+        "headers": [
+          [
+            "server",
+            "defender-tenant"
+          ],
+          [
+            "content-type",
+            "application/json"
+          ]
+        ],
+        "body": "{\"error\": {\"code\": \"REDACTED\", \"message\": \"Detection rule opentide-00000000-0000-4000-8047-0000000000d3 was not found.\"}}"
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "url": "https://graph.microsoft.com/beta/security/rules/detectionRules/opentide-00000000-0000-4000-8047-0000000000d4",
+        "headers": [
+          [
+            "authorization",
+            "Bearer REDACTED"
+          ],
+          [
+            "content-type",
+            "application/json"
+          ]
+        ],
+        "body": ""
+      },
+      "response": {
+        "status": 404,
+        "headers": [
+          [
+            "server",
+            "defender-tenant"
+          ],
+          [
+            "content-type",
+            "application/json"
+          ]
+        ],
+        "body": "{\"error\": {\"code\": \"REDACTED\", \"message\": \"Detection rule opentide-00000000-0000-4000-8047-0000000000d4 was not found.\"}}"
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "url": "https://graph.microsoft.com/beta/security/rules/detectionRules/opentide-00000000-0000-4000-8047-0000000000d6",
+        "headers": [
+          [
+            "authorization",
+            "Bearer REDACTED"
+          ],
+          [
+            "content-type",
+            "application/json"
+          ]
+        ],
+        "body": ""
+      },
+      "response": {
+        "status": 200,
+        "headers": [
+          [
+            "server",
+            "defender-tenant"
+          ],
+          [
+            "content-type",
+            "application/json"
+          ]
+        ],
+        "body": "{\"id\": \"opentide-00000000-0000-4000-8047-0000000000d6\", \"displayName\": \"Defender refused rule\", \"description\": \"A rule the Microsoft Defender stand-in tenant receives in a deploy that sends; the tenant holds an earlier query and refuses the update (400): the rule fails and the run goes on.\\n\", \"status\": \"enabled\", \"queryCondition\": {\"queryText\": \"DeviceProcessEvents\\n| take 1\\n\", \"lastModifiedDateTime\": \"2099-01-01T00:00:00Z\"}, \"schedule\": {\"frequency\": \"PT1H\", \"lookback\": \"PT4H\", \"period\": \"1H\", \"nextRunDateTime\": \"2099-01-01T01:00:00Z\"}, \"detectionAction\": {\"alertTemplate\": {\"title\": \"Defender refused rule\", \"description\": \"A rule the Microsoft Defender stand-in tenant receives in a deploy that sends; the tenant holds an earlier query and refuses the update (400): the rule fails and the run goes on.\\n\", \"severity\": \"high\", \"entityMappings\": {\"hosts\": [{\"deviceIdColumn\": \"DeviceId\"}]}, \"customDetails\": {}, \"eventGroupingKind\": \"alertPerEvent\", \"category\": null, \"mitreTechniques\": [], \"impactedAssets\": [{\"@odata.type\": \"#microsoft.graph.security.impactedDeviceAsset\", \"identifier\": \"deviceId\"}]}, \"incidentConfiguration\": {\"isExcludedFromIncidentCorrelation\": false}}, \"isEnabled\": true, \"detectorId\": \"00000000-0000-0000-0000-000000000000\", \"contentProvenance\": null, \"createdBy\": \"00000000-0000-4000-8000-00000000c11d\", \"createdDateTime\": \"2099-01-01T00:00:00Z\", \"lastModifiedBy\": \"00000000-0000-4000-8000-00000000c11d\", \"lastModifiedDateTime\": \"2099-01-01T00:00:00Z\", \"lastRunDetails\": null}"
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "url": "https://graph.microsoft.com/beta/security/rules/detectionRules/opentide-00000000-0000-4000-8047-0000000000d7",
+        "headers": [
+          [
+            "authorization",
+            "Bearer REDACTED"
+          ],
+          [
+            "content-type",
+            "application/json"
+          ]
+        ],
+        "body": ""
+      },
+      "response": {
+        "status": 404,
+        "headers": [
+          [
+            "server",
+            "defender-tenant"
+          ],
+          [
+            "content-type",
+            "application/json"
+          ]
+        ],
+        "body": "{\"error\": {\"code\": \"REDACTED\", \"message\": \"Detection rule opentide-00000000-0000-4000-8047-0000000000d7 was not found.\"}}"
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "url": "https://graph.microsoft.com/beta/security/rules/detectionRules/opentide-00000000-0000-4000-8047-0000000000d8",
+        "headers": [
+          [
+            "authorization",
+            "Bearer REDACTED"
+          ],
+          [
+            "content-type",
+            "application/json"
+          ]
+        ],
+        "body": ""
+      },
+      "response": {
+        "status": 200,
+        "headers": [
+          [
+            "server",
+            "defender-tenant"
+          ],
+          [
+            "content-type",
+            "application/json"
+          ]
+        ],
+        "body": "{\"id\": \"opentide-00000000-0000-4000-8047-0000000000d8\", \"displayName\": \"Defender unchanged rule\", \"description\": \"A rule the Microsoft Defender stand-in tenant receives in a deploy that sends; the tenant holds it as the body has it, in Graph's own form (P1D for 24 hours, empty kinds dropped, the members Graph writes): a GET, and nothing written.\\n\", \"status\": \"enabled\", \"queryCondition\": {\"queryText\": \"DeviceProcessEvents\\n| take 1\\n\", \"lastModifiedDateTime\": \"2099-01-01T00:00:00Z\"}, \"schedule\": {\"frequency\": \"P1D\", \"lookback\": \"P30D\", \"period\": \"24H\", \"nextRunDateTime\": \"2099-01-01T01:00:00Z\"}, \"detectionAction\": {\"alertTemplate\": {\"title\": \"Defender unchanged rule\", \"description\": \"A rule the Microsoft Defender stand-in tenant receives in a deploy that sends; the tenant holds it as the body has it, in Graph's own form (P1D for 24 hours, empty kinds dropped, the members Graph writes): a GET, and nothing written.\\n\", \"severity\": \"high\", \"entityMappings\": {\"hosts\": [{\"deviceIdColumn\": \"DeviceId\"}]}, \"customDetails\": {}, \"eventGroupingKind\": \"alertPerEvent\", \"category\": null, \"mitreTechniques\": [], \"impactedAssets\": [{\"@odata.type\": \"#microsoft.graph.security.impactedDeviceAsset\", \"identifier\": \"deviceId\"}]}, \"incidentConfiguration\": {\"isExcludedFromIncidentCorrelation\": false}}, \"isEnabled\": true, \"detectorId\": \"00000000-0000-0000-0000-000000000000\", \"contentProvenance\": null, \"createdBy\": \"00000000-0000-4000-8000-00000000c11d\", \"createdDateTime\": \"2099-01-01T00:00:00Z\", \"lastModifiedBy\": \"00000000-0000-4000-8000-00000000c11d\", \"lastModifiedDateTime\": \"2099-01-01T00:00:00Z\", \"lastRunDetails\": null}"
+      }
+    }
+  ]
+}

@@ -1,4 +1,5 @@
-//! Sysdig Secure or Falco rule, `platform::sysdig::1.0` (`SysdigConfig` and
+//! Sysdig Secure or Falco rule, `platform::sysdig::1.1`, which also reads a
+//! block that declares `platform::sysdig::1.0` under 1.1's rules (`SysdigConfig` and
 //! its nested models), with the named check `sysdig_rule_shape`
 //! ([`block_codes`]): the block's constraint codes, its macros' and lists'
 //! included, judged on the raw block before its fields.
@@ -12,8 +13,9 @@ use garde::Validate;
 use opentide_core::falco::{
     EXPANSION_LIMIT, LIST_OPERATORS, TUNING_FORBIDDEN, definition_name_ok, flatten_lists, is_blank,
     is_exception_operator, is_list_comparison, is_modified_operator, list_inside, normalize_comp,
-    priority_ok, source_ok, upsert, value_passes,
+    priority_ok, upsert, value_passes,
 };
+use opentide_core::sysdig::{self, Verdict};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
@@ -141,6 +143,86 @@ pub fn minimum_engine_version(node: Node<'_>, cx: &mut Context) -> Option<Option
     }
 }
 
+/// `policies` (sysdig-1.1): `null`, or a non-empty list of distinct Sysdig
+/// policy ids, each an integer of at least 1. Any other item (a name, a
+/// numeric string, a float), or an id twice, is `sysdig_policy_id`; an empty
+/// list is `sysdig_policy_required`. Each item is reported where it is.
+pub fn policies(node: Node<'_>, cx: &mut Context) -> Option<Option<Vec<i64>>> {
+    let items = match node.value() {
+        Value::Null => return Some(None),
+        Value::Seq(items) => items,
+        _ => {
+            cx.error(
+                ErrorKind::InvalidType(ExpectedType::List),
+                crate::from_node::messages::LIST_TYPE,
+                node,
+            );
+            return None;
+        }
+    };
+    if items.iter().next().is_none() {
+        cx.error(
+            ErrorKind::Constraint("sysdig_policy_required"),
+            "policies is empty: a rule must join at least one Sysdig policy; name its id, or \
+             leave policies out to take the tenant's",
+            node,
+        );
+        return None;
+    }
+    let mut ids = Vec::new();
+    let mut valid = true;
+    for (index, item) in items.iter().enumerate() {
+        let issue = match item.value() {
+            Value::Int(id) if id >= 1 && !ids.contains(&id) => {
+                ids.push(id);
+                continue;
+            }
+            Value::Int(id) if id >= 1 => {
+                ("sysdig_policy_id", format!("policy {id} is named twice"))
+            }
+            Value::Str(text) => (
+                "sysdig_policy_id",
+                format!(
+                    "policy {} is not a Sysdig policy id: an integer of at least 1",
+                    crate::configuration::repr::quote(text)
+                ),
+            ),
+            other => (
+                "sysdig_policy_id",
+                format!(
+                    "a Sysdig policy id is an integer of at least 1, not {}",
+                    other.type_name()
+                ),
+            ),
+        };
+        valid = false;
+        cx.at_index(index, |cx| {
+            cx.error(ErrorKind::Constraint(issue.0), issue.1, item);
+        });
+    }
+    valid.then_some(Some(ids))
+}
+
+/// garde: [`policies`]' rules on a block built in memory.
+pub fn garde_policies(value: &Option<Vec<i64>>, _pins: &Pins) -> garde::Result {
+    let Some(ids) = value else {
+        return Ok(());
+    };
+    if ids.is_empty() {
+        return Err(garde::Error::new(
+            "sysdig_policy_required: policies is empty",
+        ));
+    }
+    for (index, id) in ids.iter().enumerate() {
+        if *id < 1 || ids[..index].contains(id) {
+            return Err(garde::Error::new(format!(
+                "sysdig_policy_id: policy {id} is not a positive id named once"
+            )));
+        }
+    }
+    Ok(())
+}
+
 /// garde: `minimum_engine_version` is at least 0.
 pub fn garde_minimum_engine_version(value: &Option<i64>, _pins: &Pins) -> garde::Result {
     match value {
@@ -152,11 +234,126 @@ pub fn garde_minimum_engine_version(value: &Option<i64>, _pins: &Pins) -> garde:
 }
 
 fn garde_block(block: &SysdigConfig, _pins: &Pins) -> garde::Result {
-    crate::objects::platform::garde_named("SysdigConfig", block)
+    crate::objects::platform::garde_named("SysdigConfig", block)?;
+    let source = block.source.as_deref().filter(|_| !block.is_tuning());
+    match source.and_then(source_issue_of) {
+        Some(issue) => Err(garde::Error::new(format!(
+            "{}: source: {}",
+            issue.code, issue.message
+        ))),
+        None => Ok(()),
+    }
 }
 
 fn raw_block(node: Node<'_>, cx: &mut Context) -> bool {
-    crate::objects::platform::before("SysdigConfig", node, cx)
+    let converts = crate::objects::platform::before("SysdigConfig", node, cx);
+    if let Some(issue) = source_issue(node)
+        && let Some(source) = get(Some(node), "source")
+    {
+        let context: Vec<(&str, String)> = issue
+            .suggestion
+            .iter()
+            .map(|suggestion| ("suggestion", (*suggestion).to_owned()))
+            .collect();
+        cx.at_key("source", |cx| {
+            cx.error_with(
+                ErrorKind::Constraint(issue.code),
+                issue.message,
+                source,
+                &context,
+            );
+        });
+    }
+    converts
+}
+
+/// A block's `source` that is not one a custom Sysdig rule may name
+/// ([`opentide_core::sysdig`], sysdig-1.1).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SourceIssue {
+    /// `sysdig_source_unknown` or `sysdig_source_managed_only`.
+    pub code: &'static str,
+    /// What is wrong, and what to write instead.
+    pub message: String,
+    /// The source to write instead, when one is known: the fix of
+    /// `validate --fix` and the editor.
+    pub suggestion: Option<&'static str>,
+}
+
+/// The [`SourceIssue`] of a raw block, judged as [`block_codes`] judges the
+/// block (a mapping with a `status`, within the budget); `None` when the
+/// block names no `source` or a source a custom rule may name, or tunes a
+/// rule (`append_to_rule`): a tuning must not set `source` at all
+/// (`sysdig_tuning_keys`), so suggesting another value would be wrong. A
+/// malformed name (`K8s-Audit`) is unknown too, with its closest source
+/// suggested.
+pub fn source_issue(raw: Node<'_>) -> Option<SourceIssue> {
+    if !is_map(Some(raw)) || !present(get(Some(raw), "status")) || !super::within_budget(raw) {
+        return None;
+    }
+    if get(Some(raw), "append_to_rule").is_some_and(|node| present(Some(node))) {
+        return None;
+    }
+    let name = get(Some(raw), "source")
+        .filter(|node| present(Some(*node)))?
+        .as_str()?;
+    source_issue_of(name)
+}
+
+/// The codes a Sysdig block reports on its own `source` ([`source_issue`]),
+/// besides the named check's.
+pub const CONSTRAINT_CODES: [&str; 4] = [
+    "sysdig_source_unknown",
+    "sysdig_source_managed_only",
+    "sysdig_policy_id",
+    "sysdig_policy_required",
+];
+
+/// The [`SourceIssue`] of a source name, `None` for one a custom rule may
+/// name.
+pub fn source_issue_of(name: &str) -> Option<SourceIssue> {
+    match sysdig::judge(name) {
+        Verdict::Custom(_) => None,
+        Verdict::ManagedOnly(source) => Some(SourceIssue {
+            code: "sysdig_source_managed_only",
+            message: format!(
+                "`{name}` rules are Sysdig-managed: Sysdig refuses a custom rule of this \
+                 source (they join `{}` policies Sysdig maintains)",
+                source.policy_type
+            ),
+            suggestion: None,
+        }),
+        Verdict::Unknown { suggestion } => {
+            // A near miss's "did you mean" is the finding's help, which the
+            // suggestion writes.
+            let message = match sysdig::alias(name) {
+                Some(target) => format!(
+                    "`{name}` is the upstream Falco plugin's name, which Sysdig stores but \
+                     never validates nor runs (the rule cannot join a policy): Sysdig names \
+                     this source `{target}`"
+                ),
+                None => format!(
+                    "`{name}` is not an event source Sysdig runs (one of {})",
+                    custom_sources()
+                ),
+            };
+            Some(SourceIssue {
+                code: "sysdig_source_unknown",
+                message,
+                suggestion,
+            })
+        }
+    }
+}
+
+/// The sources a custom rule may name, quoted, for a message.
+fn custom_sources() -> String {
+    sysdig::SOURCES
+        .iter()
+        .filter(|source| source.custom_rules)
+        .map(|source| format!("`{}`", source.name))
+        .collect::<Vec<_>>()
+        .join(", ")
 }
 
 impl SysdigConfig {
@@ -177,7 +374,7 @@ platform_block! {
     #[garde(custom(garde_block))]
     #[schemars(rename = "SysdigConfig", description = "")]
     #[from_node(model = "SysdigConfig", before = "raw_block")]
-    pub struct SysdigConfig ["platform::sysdig::1.0"] {
+    pub struct SysdigConfig ["platform::sysdig::1.1", "platform::sysdig::1.0"] {
         /// Falco condition. Required for a new rule. With `append_to_rule`, the text appended to the
         /// tuned rule's condition, usually starting with `and not`. Multiline; deploy joins lines with
         /// single spaces.
@@ -191,8 +388,10 @@ platform_block! {
         /// Name of an existing Falco or Sysdig rule this block tunes.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         pub append_to_rule: Option<String>,
-        /// Falco event source: `syscall` (the default), `k8s_audit`, `aws_cloudtrail`,
-        /// `gcp_auditlog`, `azure_platformlogs`, `okta`, `github`, or another plugin's source.
+        /// Event source, as Sysdig names it: `syscall` (the default), `awscloudtrail`,
+        /// `azure_platformlogs`, `azure_entra`, `gcp_auditlog`, `k8s_audit`, `okta`, `github`,
+        /// `guardduty` or `windows`. Not the upstream plugin's `aws_cloudtrail`, which Sysdig
+        /// never runs, nor `observation`, which only Sysdig-managed policies hold.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         pub source: Option<String>,
         /// Falco output template, with `%field` references. Derived from the event source when
@@ -215,10 +414,15 @@ platform_block! {
         /// Lists only this rule uses, expanded into the condition at deploy.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         pub lists: Option<Vec<SysdigList>>,
-        /// Names of Sysdig runtime policies the rule joins. Default: the tenant
-        /// `policies`.
+        /// Sysdig policy ids the rule joins, on every tenant the block deploys
+        /// to: a non-empty list of distinct positive integers, which replaces the
+        /// tenant's `policies` for this rule (sysdig-1.1). Editors write each
+        /// policy's name as a trailing comment.
         #[serde(default, skip_serializing_if = "Option::is_none")]
-        pub policies: Option<Vec<String>>,
+        #[schemars(length(min = 1), inner(range(min = 1)), extend("uniqueItems" = true))]
+        #[from_node(with = "policies")]
+        #[garde(custom(garde_policies))]
+        pub policies: Option<Vec<i64>>,
         /// Minimum Falco engine version the rule needs, as Sysdig's integer
         /// `minimumEngineVersion`. Omitted when unset.
         #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -629,11 +833,6 @@ pub fn block_codes(raw: Node<'_>) -> BTreeSet<&'static str> {
         && !priority.as_str().is_some_and(priority_ok)
     {
         codes.insert("sysdig_priority");
-    }
-    if let Some(source) = field("source").filter(|node| present(Some(*node)))
-        && !source.as_str().is_some_and(source_ok)
-    {
-        codes.insert("sysdig_source");
     }
     let exceptions = field("exceptions").filter(|node| present(Some(*node)));
     if let Some(exceptions) = exceptions {

@@ -4885,85 +4885,27 @@ expression: "serde_json::to_string_pretty(&results).unwrap()"
     ]
   },
   "platform-sysdig-full": {
-    "value": {
-      "configurations": {
-        "sysdig": {
-          "condition": "spawned_process and proc.name = sh",
-          "enabled": false,
-          "exceptions": [
-            {
-              "comps": "in",
-              "fields": "proc.name",
-              "name": "e1",
-              "values": [
-                "sh",
-                "bash"
-              ]
-            },
-            {
-              "comps": [
-                "=",
-                "startswith oneof"
-              ],
-              "fields": [
-                "proc.pname",
-                "fd.name"
-              ],
-              "name": "e2",
-              "values": [
-                [
-                  "a",
-                  [
-                    "/tmp",
-                    "/var"
-                  ]
-                ]
-              ]
-            }
-          ],
-          "lists": [
-            {
-              "items": [
-                "sh",
-                1,
-                2.5
-              ],
-              "name": "l1"
-            }
-          ],
-          "macros": [
-            {
-              "condition": "proc.name = sh",
-              "name": "m1"
-            }
-          ],
-          "minimum_engine_version": 0,
-          "name": "",
-          "output": "shell %proc.name",
-          "policies": [
-            "p"
-          ],
-          "priority": "WARNING",
-          "source": "syscall",
-          "status": "STAGING",
-          "tags": [
-            "t"
-          ]
-        }
-      },
-      "description": "d",
-      "metadata": {
-        "created": "2026-01-01",
-        "modified": "2026-01-02",
-        "schema": "rule::1.1",
-        "tlp": "clear",
-        "uuid": "00000000-0000-4000-8000-000000000001",
-        "version": 1
-      },
-      "name": "Rule",
-      "platforms": {},
-      "techniques": []
-    }
+    "errors": [
+      {
+        "ctx": {},
+        "field_path": [
+          "configurations",
+          "sysdig",
+          "policies",
+          "0"
+        ],
+        "input": "p",
+        "msg": "policy \"p\" is not a Sysdig policy id: an integer of at least 1",
+        "span": [
+          23,
+          16,
+          17,
+          true
+        ],
+        "type": "sysdig_policy_id",
+        "yaml_line": 22
+      }
+    ]
   },
   "platform-sysdig-list-flattened": {
     "errors": [
@@ -5456,45 +5398,45 @@ expression: "serde_json::to_string_pretty(&results).unwrap()"
     "errors": [
       {
         "ctx": {
-          "error": "SysdigConfig validation failed with code(s): sysdig_source"
+          "suggestion": "k8s_audit"
         },
         "field_path": [
           "configurations",
-          "sysdig"
+          "sysdig",
+          "source"
         ],
-        "input": null,
-        "msg": "SysdigConfig validation failed with code(s): sysdig_source",
+        "input": "k8s-audit",
+        "msg": "`k8s-audit` is not an event source Sysdig runs (one of `syscall`, `awscloudtrail`, `azure_platformlogs`, `gcp_auditlog`, `k8s_audit`, `windows`, `okta`, `azure_entra`, `github`, `guardduty`)",
         "span": [
-          11,
-          3,
-          9,
+          14,
+          13,
+          22,
           true
         ],
-        "type": "value_error",
-        "yaml_line": 11
+        "type": "sysdig_source_unknown",
+        "yaml_line": 13
       }
     ]
   },
   "platform-sysdig-source-digit": {
     "errors": [
       {
-        "ctx": {
-          "error": "SysdigConfig validation failed with code(s): sysdig_source"
-        },
+        "ctx": {},
         "field_path": [
           "configurations",
-          "sysdig"
+          "sysdig",
+          "source"
         ],
-        "input": null,
-        "msg": "SysdigConfig validation failed with code(s): sysdig_source",
+        "input": "1abc",
+        "msg": "`1abc` is not an event source Sysdig runs (one of `syscall`, `awscloudtrail`, `azure_platformlogs`, `gcp_auditlog`, `k8s_audit`, `windows`, `okta`, `azure_entra`, `github`, `guardduty`)",
         "span": [
-          11,
-          3,
-          9,
+          14,
+          13,
+          17,
           true
         ],
-        "type": "value_error",
-        "yaml_line": 11
+        "type": "sysdig_source_unknown",
+        "yaml_line": 13
       }
     ]
   },
@@ -5502,22 +5444,23 @@ expression: "serde_json::to_string_pretty(&results).unwrap()"
     "errors": [
       {
         "ctx": {
-          "error": "SysdigConfig validation failed with code(s): sysdig_source"
+          "suggestion": "syscall"
         },
         "field_path": [
           "configurations",
-          "sysdig"
+          "sysdig",
+          "source"
         ],
-        "input": null,
-        "msg": "SysdigConfig validation failed with code(s): sysdig_source",
+        "input": "Syscall",
+        "msg": "`Syscall` is not an event source Sysdig runs (one of `syscall`, `awscloudtrail`, `azure_platformlogs`, `gcp_auditlog`, `k8s_audit`, `windows`, `okta`, `azure_entra`, `github`, `guardduty`)",
         "span": [
-          11,
-          3,
-          9,
+          14,
+          13,
+          20,
           true
         ],
-        "type": "value_error",
-        "yaml_line": 11
+        "type": "sysdig_source_unknown",
+        "yaml_line": 13
       }
     ]
   },
@@ -5629,14 +5572,14 @@ expression: "serde_json::to_string_pretty(&results).unwrap()"
     "errors": [
       {
         "ctx": {
-          "error": "SysdigConfig validation failed with code(s): sysdig_source, sysdig_tuning_keys"
+          "error": "SysdigConfig validation failed with code(s): sysdig_tuning_keys"
         },
         "field_path": [
           "configurations",
           "sysdig"
         ],
         "input": null,
-        "msg": "SysdigConfig validation failed with code(s): sysdig_source, sysdig_tuning_keys",
+        "msg": "SysdigConfig validation failed with code(s): sysdig_tuning_keys",
         "span": [
           11,
           3,

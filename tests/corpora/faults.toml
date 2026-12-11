@@ -168,14 +168,23 @@ note = "sysdig_priority, reported as schema_validation naming it"
 
 [[kind]]
 id = "sysdig-constraint-source"
-codes = ["schema_validation"]
+codes = ["sysdig_source_unknown"]
 severity = "error"
 target = { family = "rule", platform = "sysdig" }
 ops = [
     { op = "set", path = "configurations.sysdig.source", value = "not a source!" },
 ]
-covers = ["sysdig_source"]
-note = "sysdig_source, reported as schema_validation naming it"
+note = "a source Sysdig does not run (sysdig-1.1), reported under its own code at `source`"
+
+[[kind]]
+id = "sysdig-constraint-source-managed"
+codes = ["sysdig_source_managed_only"]
+severity = "error"
+target = { family = "rule", platform = "sysdig" }
+ops = [
+    { op = "set", path = "configurations.sysdig.source", value = "observation" },
+]
+note = "a source only Sysdig-managed policies hold (sysdig-1.1), reported under its own code at `source`"
 
 [[kind]]
 id = "sysdig-constraint-rule-shape"
@@ -1928,12 +1937,13 @@ ops = [
 [[kind]]
 id = "falco-unknown-event"
 codes = ["falco_unknown_event"]
-severity = "error"
-command = ["validate"]
+severity = "warning"
+command = ["lint"]
 target = { family = "rule", platform = "sysdig" }
 ops = [
     { op = "set", path = "configurations.sysdig.condition", value = "evt.type = opne and proc.name = bash\n" },
 ]
+note = "a warning in a Sysdig block (sysdig-1.1): an event type libsinsp lacks may be the Sysdig agent's own (#3454); plain Falco refuses it, which the engine's tests hold"
 
 [[kind]]
 id = "falco-unknown-field"
@@ -3357,6 +3367,10 @@ reason = "an engine warning lint's query filter drops; language server only (KG-
 [[unreachable]]
 code = "yaral_meta_duplicate"
 reason = "deploy writes a Google SecOps rule's meta: a block's meta keys are YAML keys (a repeated one is yaml_parse), the keys deploy writes itself and values that are not strings are google_secops_meta_key, and the oracle reports nothing in the meta it generates (contributors repeat author there); a search's meta is not checked (yara-l engine: Google ignores it), so only a YARA-L rule the language server reads on its own reports it"
+
+[[unreachable]]
+code = "sysdig_source"
+reason = "retired with #3446 (sysdig-1.1): a source Sysdig does not run, malformed or not, is sysdig_source_unknown at `source` (the sysdig-constraint-source kind), and opentide explain keeps its page as a retired code"
 
 [[unreachable]]
 code = "yara_x_incompatible"

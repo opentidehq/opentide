@@ -47,6 +47,21 @@ pub struct Retired {
 /// The retired codes: codes nothing reports any more, each with its page.
 pub const RETIRED: &[Retired] = &[
     Retired {
+        code: "sysdig_source",
+        retired_in: "opentide 1.3.0",
+        successor: "`sysdig_source_unknown`, at the block's `source`, with the source to write \
+            (sysdig-1.1)",
+        meaning: "The Sysdig block's `source` was not an event source name \
+            (`[a-z][a-z0-9_]*`).",
+        reported_by: "Until opentide 1.3.0, `opentide validate` named it in the Sysdig block's \
+            `schema_validation` finding (`SysdigConfig validation failed with code(s): ...`). \
+            sysdig-1.1 names the sources Sysdig runs, so any other value, malformed or not, is \
+            `sysdig_source_unknown` at `configurations.sysdig.source`, with the closest source \
+            suggested (`K8s-Audit`: `k8s_audit`). No command reports `sysdig_source` now.",
+        example: "opentide explain sysdig_source_unknown",
+        level: "error",
+    },
+    Retired {
         code: "crowdstrike_unsupported",
         retired_in: "engine 0.12.0",
         successor: "CrowdStrike queries are now checked as CQL: see the `cql_*` codes",
@@ -183,10 +198,6 @@ const ENGINE_REPORTED_BY: &[(&str, &str)] = &[
     ),
     (
         "sysdig_rule_shape",
-        "Named by `opentide validate`: the Sysdig block's model check reports a `schema_validation` finding on the object whose message lists the codes it broke (`SysdigConfig validation failed with code(s): ...`), and an editor running `opentide lsp start` shows that finding. The analysis engine reported it a second time until UC-2.6; `opentide validate` is the one authority for the block's constraints.",
-    ),
-    (
-        "sysdig_source",
         "Named by `opentide validate`: the Sysdig block's model check reports a `schema_validation` finding on the object whose message lists the codes it broke (`SysdigConfig validation failed with code(s): ...`), and an editor running `opentide lsp start` shows that finding. The analysis engine reported it a second time until UC-2.6; `opentide validate` is the one authority for the block's constraints.",
     ),
     (

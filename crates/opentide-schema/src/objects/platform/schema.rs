@@ -44,9 +44,12 @@ const fn required_by(platform: PlatformId) -> &'static [&'static str] {
 }
 
 /// `platform_schema_identifiers`: the `schema` identifiers a block accepts,
-/// its registered revision.
+/// its registered one first (the default offered, which a template writes)
+/// and then its earlier revisions, newest first.
 pub fn schema_identifiers(entry: &Registered) -> Vec<&'static str> {
-    vec![entry.schema]
+    let mut identifiers = vec![entry.schema];
+    identifiers.extend(entry.earlier.iter().rev());
+    identifiers
 }
 
 /// The block's root-level schema extras, `required`
@@ -67,7 +70,7 @@ pub fn root_extras(entry: &Registered) -> Value {
             "schema": {
                 "title": "Schema identifier and version",
                 "enum": choices,
-                "default": identifiers.last().copied(),
+                "default": identifiers.first().copied(),
             },
         },
     })

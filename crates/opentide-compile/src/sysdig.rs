@@ -73,25 +73,11 @@ fn api_priority(priority: &str) -> Option<&'static str> {
     })
 }
 
-/// The fields written after the rule name when `output` is omitted.
+/// The fields written after the rule name when `output` is omitted: the
+/// source's own in Sysdig's source registry (`opentide_core::sysdig`), none
+/// for a source it does not run.
 fn default_output_fields(source: &str) -> &'static str {
-    match source {
-        "syscall" => {
-            " | evt_type=%evt.type user=%user.name user_uid=%user.uid process=%proc.name \
-             proc_exepath=%proc.exepath parent=%proc.pname command=%proc.cmdline \
-             terminal=%proc.tty container_id=%container.id container_name=%container.name \
-             image=%container.image.repository"
-        }
-        "k8s_audit" => {
-            " | user=%ka.user.name verb=%ka.verb uri=%ka.uri resource=%ka.target.resource \
-             namespace=%ka.target.namespace name=%ka.target.name response=%ka.response.code"
-        }
-        "aws_cloudtrail" => {
-            " | user=%ct.user region=%ct.region event=%ct.name source_ip=%ct.srcip \
-             account=%ct.user.accountid"
-        }
-        _ => "",
-    }
+    opentide_core::sysdig::source(source).map_or("", |source| source.output_fields)
 }
 
 /// The Falco maturity tag of a status strategy.
@@ -644,9 +630,9 @@ pub fn tenant_tags(tenant: &Tenant) -> Vec<String> {
     deploy::texts(tenant.setup.get("tags"))
 }
 
-/// The runtime policies the rule's block names (`policies`), which a deploy
-/// takes before the tenant's; `None` when it names none.
-pub fn block_policies(rule: &Rule) -> Result<Option<Vec<String>>, CompileError> {
+/// The Sysdig policy ids the rule's block names (`policies`, sysdig-1.1),
+/// which a deploy takes instead of the tenant's; `None` when it names none.
+pub fn block_policies(rule: &Rule) -> Result<Option<Vec<i64>>, CompileError> {
     Ok(config_of(rule)?.policies)
 }
 
@@ -693,10 +679,10 @@ pub fn compile_deployment(
 pub struct SysdigRule {
     /// The `/api/secure/rules` body ([`compile_body`]).
     pub body: Json,
-    /// The runtime policies the block names ([`block_policies`]), which the
-    /// deploy adds the rule to before the tenant's; `None` when it names
+    /// The Sysdig policy ids the block names ([`block_policies`]), which the
+    /// deploy adds the rule to instead of the tenant's; `None` when it names
     /// none, and the tenant's `policies` are taken.
-    pub policies: Option<Vec<String>>,
+    pub policies: Option<Vec<i64>>,
 }
 
 /// The `/api/secure/rules` payload (`api_body`, sysdig-1.0 "Deploy: api").

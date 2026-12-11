@@ -1748,7 +1748,7 @@ class DefenderAlert:
     @property
     def custom_details(self, /) -> dict[str, str] | None:
         """
-        Alert custom details: detail name to result column. Not sent when unset.
+        Alert custom details: detail name to result column. Unset: not sent on create, `{}` on update.
         """
     @property
     def description(self, /) -> str | None:
@@ -3222,7 +3222,8 @@ class DefenderSchedule:
     @property
     def lookback(self, /) -> str | None:
         """
-        **Beta-only.** `<n>H` or `<n>D`. Omitted, Defender derives the lookback from the frequency.
+        **Beta-only.** `<n>H` or `<n>D`. Omitted, Defender derives the lookback from the frequency;
+        an update then sends the one Defender applies, when it has one (Request body).
         """
     def model_copy(self, /, update: dict | None = None, *, deep: bool = False) -> DefenderSchedule:
         """
@@ -8292,7 +8293,8 @@ class RuleConfigurations:
     @property
     def sysdig(self, /) -> SysdigConfig | None:
         """
-        Sysdig Secure or Falco rule (`platform::sysdig::1.0`).
+        Sysdig Secure or Falco rule (`platform::sysdig::1.1`; a block that
+        declares `platform::sysdig::1.0` is read under 1.1's rules).
         """
 
 @final
@@ -11076,10 +11078,12 @@ class SysdigConfig:
         Platform schema identifier, for example `platform::sentinel::1.0`.
         """
     @property
-    def policies(self, /) -> list[str] | None:
+    def policies(self, /) -> list[int] | None:
         """
-        Names of Sysdig runtime policies the rule joins. Default: the tenant
-        `policies`.
+        Sysdig policy ids the rule joins, on every tenant the block deploys
+        to: a non-empty list of distinct positive integers, which replaces the
+        tenant's `policies` for this rule (sysdig-1.1). Editors write each
+        policy's name as a trailing comment.
         """
     @property
     def priority(self, /) -> str | None:
@@ -11101,8 +11105,10 @@ class SysdigConfig:
     @property
     def source(self, /) -> str | None:
         """
-        Falco event source: `syscall` (the default), `k8s_audit`, `aws_cloudtrail`,
-        `gcp_auditlog`, `azure_platformlogs`, `okta`, `github`, or another plugin's source.
+        Event source, as Sysdig names it: `syscall` (the default), `awscloudtrail`,
+        `azure_platformlogs`, `azure_entra`, `gcp_auditlog`, `k8s_audit`, `okta`, `github`,
+        `guardduty` or `windows`. Not the upstream plugin's `aws_cloudtrail`, which Sysdig
+        never runs, nor `observation`, which only Sysdig-managed policies hold.
         """
     @property
     def status(self, /) -> str:

@@ -4,8 +4,10 @@
 //! as its snapshot ([`opentide_workspace::catalogs::sysdig`]).
 //!
 //! A file is written only when its text changes, and `meta.json` (its
-//! `taken`) only when a data file, the tenant's name or its URL changed: a sync of a tenant
-//! that did not change writes nothing, so the snapshot's git history is the
+//! `taken`) only when a data file, the tenant's name or its URL changed
+//! (sysdig-1.1's "Tenant snapshot", as opentidehq/specifications#139
+//! amended it; the URL carries no credentials): a sync of a tenant that did
+//! not change writes nothing, so the snapshot's git history is the
 //! tenant's. `--check` writes nothing and fails (`sysdig_snapshot_drift`)
 //! when a file would change. A tenant whose read fails keeps its snapshot
 //! as it was: nothing is written of a partial read.
@@ -152,8 +154,9 @@ fn holds(path: &Path, text: &str) -> bool {
 
 /// The files of `snapshot` that differ from what `folder` holds, by name,
 /// in the order they are written, then `meta.json` when one of them does,
-/// when its `tenant` or `url` is not the run's, or when it is missing or
-/// unreadable (without it the workspace has no snapshot of the tenant). A
+/// when its `tenant` or `url` is not the run's (specifications#139), or
+/// when it is missing or unreadable (without it the workspace has no
+/// snapshot of the tenant). A
 /// sync of an unchanged tenant writes nothing, `taken` included.
 fn differing(folder: &Path, files: &[(&'static str, String)], meta: &Meta) -> Vec<String> {
     let mut changed: Vec<String> = files
@@ -180,23 +183,68 @@ fn beside(folder: &Path, kind: &str) -> Option<PathBuf> {
     Some(parent.join(format!(".{name}.{kind}-{}", std::process::id())))
 }
 
-/// Removes what an earlier write of `folder` that did not finish left
-/// beside it.
-fn clear_leftovers(folder: &Path) {
+/// Which of the hidden folders [`beside`] makes for the tenant folder
+/// `name` the entry `entry` is: exactly `.<name>.staging-<pid>` or
+/// `.<name>.old-<pid>`, never another tenant's (`.<name>.b.staging-1` is
+/// tenant `<name>.b`'s) nor a file of the user's.
+fn leftover<'a>(name: &str, entry: &'a str) -> Option<&'a str> {
+    let rest = entry
+        .strip_prefix('.')?
+        .strip_prefix(name)?
+        .strip_prefix('.')?;
+    let (kind, pid) = rest.split_once('-')?;
+    let pid_ok = !pid.is_empty() && pid.bytes().all(|byte| byte.is_ascii_digit());
+    (pid_ok && matches!(kind, "staging" | "old")).then_some(kind)
+}
+
+/// The leftovers beside `folder`, as (kind, path), sorted by name.
+fn leftovers(folder: &Path) -> Vec<(String, PathBuf)> {
     let (Some(parent), Some(name)) = (folder.parent(), folder.file_name()) else {
-        return;
+        return Vec::new();
     };
-    let prefix = format!(".{}.", name.to_string_lossy());
+    let name = name.to_string_lossy();
     let Ok(entries) = std::fs::read_dir(parent) else {
-        return;
+        return Vec::new();
     };
-    for entry in entries.filter_map(Result::ok) {
-        let entry_name = entry.file_name().to_string_lossy().into_owned();
-        if entry_name.starts_with(&prefix)
-            && (entry_name.contains(".staging-") || entry_name.contains(".old-"))
-        {
-            let _ = std::fs::remove_dir_all(entry.path());
-        }
+    let mut found: Vec<(String, PathBuf)> = entries
+        .filter_map(Result::ok)
+        .filter_map(|entry| {
+            let entry_name = entry.file_name().to_string_lossy().into_owned();
+            leftover(&name, &entry_name).map(|kind| (kind.to_owned(), entry.path()))
+        })
+        .collect();
+    found.sort_by(|a, b| a.1.cmp(&b.1));
+    found
+}
+
+/// The snapshot a write that stopped between its two renames left: with
+/// `folder` gone, its `.old-<pid>` copy is the snapshot as last written.
+fn interrupted(folder: &Path) -> Option<PathBuf> {
+    if folder.exists() {
+        return None;
+    }
+    leftovers(folder)
+        .into_iter()
+        .rev()
+        .find(|(kind, _)| kind == "old")
+        .map(|(_, path)| path)
+}
+
+/// Puts back the snapshot a write that stopped between its two renames
+/// moved aside ([`interrupted`]), so it is compared and kept, not lost.
+fn restore(folder: &Path) -> std::io::Result<()> {
+    match interrupted(folder) {
+        Some(old) => std::fs::rename(old, folder),
+        None => Ok(()),
+    }
+}
+
+/// Removes what an earlier write of `folder` that did not finish left
+/// beside it. [`restore`] runs first, so a snapshot moved aside is put
+/// back, not removed.
+fn clear_leftovers(folder: &Path) {
+    for (_, path) in leftovers(folder) {
+        let _ = std::fs::remove_dir_all(path);
     }
 }
 
@@ -218,7 +266,6 @@ fn write(
     if let Some(parent) = folder.parent() {
         std::fs::create_dir_all(parent)?;
     }
-    clear_leftovers(folder);
     let staged = stage(folder, &staging, files, meta, changed);
     if let Err(error) = staged {
         let _ = std::fs::remove_dir_all(&staging);
@@ -389,7 +436,19 @@ fn run_tenant(
         configured.name.clone(),
         url,
     );
-    synced.changed = differing(folder, &files, &meta);
+    // A write that stopped between its renames left the snapshot aside:
+    // a sync puts it back first, and --check, which writes nothing, reads it
+    // where it is.
+    let kept = if args.check {
+        interrupted(folder).unwrap_or_else(|| folder.to_path_buf())
+    } else {
+        restore(folder).map_err(|error| {
+            format!("cannot restore the snapshot of {}: {error}", synced.folder)
+        })?;
+        clear_leftovers(folder);
+        folder.to_path_buf()
+    };
+    synced.changed = differing(&kept, &files, &meta);
     if synced.changed.is_empty() {
         return Ok(());
     }
@@ -587,6 +646,25 @@ fn line(tenant: &TenantSync, check: bool) -> Text {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_leftover_is_this_tenants_staged_or_old_folder_exactly() {
+        assert_eq!(leftover("a", ".a.staging-12"), Some("staging"));
+        assert_eq!(leftover("a", ".a.old-7"), Some("old"));
+        for not_ours in [
+            ".a.b.staging-1",
+            ".a.b.old-1",
+            ".a.old-",
+            ".a.old-1x",
+            ".a.stale-1",
+            ".a.notes",
+            "a.old-1",
+            ".ab.old-1",
+            ".a.old",
+        ] {
+            assert_eq!(leftover("a", not_ours), None, "{not_ours}");
+        }
+    }
 
     fn synced(came: Came, seconds: f64) -> TenantSync {
         TenantSync {

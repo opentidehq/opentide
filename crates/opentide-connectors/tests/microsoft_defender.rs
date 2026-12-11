@@ -757,6 +757,17 @@ enum Call {
 
 /// A tenant answering the sign-in, then *calls* on the fixture rule.
 fn fixture_tenant(calls: Vec<Call>) -> Replayed {
+    Replayed::start_with(
+        fixture_cassette(calls),
+        microsoft_defender::PLATFORM,
+        GOLDEN_SETUP,
+        "DEFENDER_CLIENT_SECRET",
+        &microsoft_defender::http_settings(),
+    )
+}
+
+/// The cassette of [`fixture_tenant`].
+fn fixture_cassette(calls: Vec<Call>) -> opentide_cassette::Cassette {
     let full = support::cassette("golden/deploy-defender-continues");
     let url = opentide_compile::microsoft_defender::rule_url(FIXTURE_ID);
     let mut interactions = vec![full.interactions[0].clone()];
@@ -787,13 +798,7 @@ fn fixture_tenant(calls: Vec<Call>) -> Replayed {
         }
         interactions.push(interaction);
     }
-    Replayed::start_with(
-        opentide_cassette::Cassette::new(&full.scenario, full.recorded_from, interactions),
-        microsoft_defender::PLATFORM,
-        GOLDEN_SETUP,
-        "DEFENDER_CLIENT_SECRET",
-        &microsoft_defender::http_settings(),
-    )
+    opentide_cassette::Cassette::new(&full.scenario, full.recorded_from, interactions)
 }
 
 /// The deploy of the fixture rule with *body* as *operation*, against
@@ -1111,4 +1116,137 @@ fn microsoft_defender_a_disablement_reads_before_it_writes() {
     );
     assert_eq!(event(&done.unwrap()).0, RULE_ABSENT);
     assert_eq!(methods, ["GET", "PATCH"]);
+}
+
+/// What a dry run with credentials learns of the fixture rule with *body*
+/// (#3437, microsoft-defender-1.5, Dry run), against *calls* on a tenant
+/// whose retries wait a millisecond: the preview, and the methods the
+/// tenant received after the sign-in, which are only `GET`s.
+fn preview_fixture(
+    body: &Json,
+    disabling: bool,
+    calls: Vec<Call>,
+) -> (
+    Result<microsoft_defender::Deployed, opentide_connectors::connector::DeployError>,
+    Vec<String>,
+) {
+    use opentide_connectors::connector::Deployer;
+    let cassette = fixture_cassette(calls);
+    let mut settings = microsoft_defender::http_settings();
+    settings.retry.base_delay = std::time::Duration::from_millis(1);
+    let tenant = Replayed::start_with(
+        cassette,
+        microsoft_defender::PLATFORM,
+        GOLDEN_SETUP,
+        "DEFENDER_CLIENT_SECRET",
+        &settings,
+    );
+    let connector = MicrosoftDefender::new();
+    let done = block_on(async {
+        connector.open(tenant.cx()).await.unwrap();
+        connector
+            .preview(tenant.cx(), FIXTURE_ID, body, disabling)
+            .await
+    })
+    .unwrap();
+    assert_eq!(tenant.verify(), Vec::new());
+    let methods = tenant
+        .proxy
+        .requests()
+        .into_iter()
+        .skip(1)
+        .map(|request| request.method)
+        .collect();
+    (done, methods)
+}
+
+/// The dry run's three outcomes of an active rule, and a DISABLEMENT's
+/// `absent` and `disable`, each from one `GET` and nothing written: the
+/// comparison is the deploy's.
+#[test]
+fn microsoft_defender_a_dry_run_reads_and_never_writes() {
+    use microsoft_defender::{Deployed, Sent};
+    let just = |sent: Sent, changed: &[&str]| Deployed {
+        sent,
+        changed: changed.iter().map(|path| (*path).to_owned()).collect(),
+    };
+    // 404: a real run creates it; a DISABLEMENT finds nothing to disable.
+    let (done, methods) = preview_fixture(&update(), false, vec![Call::Get(404, String::new())]);
+    assert_eq!(done.unwrap(), just(Sent::Created, &[]));
+    assert_eq!(methods, ["GET"]);
+    let (done, _) = preview_fixture(&update(), true, vec![Call::Get(404, String::new())]);
+    assert_eq!(done.unwrap(), just(Sent::Absent, &[]));
+    // Held as the body has it, in Graph's own form: unchanged.
+    let (done, methods) = preview_fixture(&update(), false, vec![Call::Get(200, stored(|_| {}))]);
+    assert_eq!(done.unwrap(), just(Sent::Unchanged, &[]));
+    assert_eq!(methods, ["GET"]);
+    // Changed on the tenant: an update naming the paths, and no PATCH.
+    let held = stored(|rule| {
+        rule["schedule"]["frequency"] = "PT3H".into();
+        rule["detectionAction"]["alertTemplate"]["entityMappings"]["hosts"][0]["nameColumn"] =
+            "HostName".into();
+    });
+    let (done, methods) = preview_fixture(&update(), false, vec![Call::Get(200, held)]);
+    assert_eq!(
+        done.unwrap(),
+        just(
+            Sent::Updated,
+            &[
+                "schedule.frequency",
+                "detectionAction.alertTemplate.entityMappings"
+            ]
+        )
+    );
+    assert_eq!(methods, ["GET"]);
+    // A DISABLEMENT of an enabled rule: the status would change.
+    let mut disabled = update();
+    disabled
+        .as_object_mut()
+        .unwrap()
+        .insert("status".into(), Json::str("disabled"));
+    let (done, methods) = preview_fixture(&disabled, true, vec![Call::Get(200, stored(|_| {}))]);
+    assert_eq!(done.unwrap(), just(Sent::Updated, &["status"]));
+    assert_eq!(methods, ["GET"]);
+}
+
+/// A `GET` Graph refuses (403) is the read's failure, `tenant_refused` with
+/// Graph's status and message, and nothing is written.
+#[test]
+fn microsoft_defender_a_refused_read_fails_and_writes_nothing() {
+    let refusal = r#"{"error":{"code":"Forbidden","message":"Insufficient privileges to complete the operation."}}"#;
+    let (done, methods) = preview_fixture(&update(), false, vec![Call::Get(403, refusal.into())]);
+    let failed = done.unwrap_err();
+    assert_eq!(failed.failure.code, "tenant_refused");
+    assert_eq!(failed.failure.status, Some(403));
+    assert!(
+        failed.failure.message.starts_with(&format!(
+            "Graph refused to read detection rule {FIXTURE_ID} on tenant "
+        )),
+        "{failed:?}"
+    );
+    assert!(
+        failed
+            .failure
+            .message
+            .ends_with("HTTP 403 (Insufficient privileges to complete the operation.)"),
+        "{failed:?}"
+    );
+    assert_eq!(methods, ["GET"]);
+}
+
+/// The dry run's `GET` is idempotent: a gateway's `503` is sent again, and
+/// the read after it decides.
+#[test]
+fn microsoft_defender_a_dry_run_read_is_retried() {
+    let (done, methods) = preview_fixture(
+        &update(),
+        false,
+        vec![
+            Call::Get(503, String::new()),
+            Call::Get(503, String::new()),
+            Call::Get(200, stored(|_| {})),
+        ],
+    );
+    assert_eq!(done.unwrap().sent, microsoft_defender::Sent::Unchanged);
+    assert_eq!(methods, ["GET", "GET", "GET"]);
 }

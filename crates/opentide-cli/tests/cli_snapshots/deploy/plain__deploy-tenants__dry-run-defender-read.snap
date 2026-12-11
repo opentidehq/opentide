@@ -1,0 +1,25 @@
+---
+source: crates/opentide-cli/tests/common/snapshot.rs
+description: deploy/plain/deploy-tenants/dry-run-defender-read
+---
+args: opentide deploy --dry-run --platform microsoft_defender --strategy PREVIEW --strategy RELEASE --all --keep-deprecated
+exit: 0
+
+━━━ stdout
+Deploy plan · strategy PREVIEW RELEASE · 1 platform, 1 tenant · dry run, nothing is sent
+
+microsoft_defender · 1 tenant
+  lab
+    + create     Defender create rule             …0000000000d1  status STAGING
+    ~ update     Defender update rule             …0000000000d2  status STAGING · changes schedule.frequency, detectionAction.alertTemplate.entityMappings
+    + create     Defender concurrent create rule  …0000000000d3  status STAGING
+    ○ absent     Defender disable absent rule     …0000000000d4  status DISABLED
+    × delete     Defender delete absent rule      …0000000000d5  status REMOVED
+    ~ update     Defender refused rule            …0000000000d6  status STAGING · changes queryCondition.queryText
+    + create     Defender name held rule          …0000000000d7  status STAGING
+    ✓ unchanged  Defender unchanged rule          …0000000000d8  status STAGING
+
+Plan: 0 to create, 0 to update, 6 to create or update, 1 to disable, 1 to delete
+dry run, nothing sent
+
+━━━ stderr · empty

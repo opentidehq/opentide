@@ -12,7 +12,7 @@ use std::path::PathBuf;
 ///
 /// | Variant | Code |
 /// |---------|------|
-/// | [`Error::Configuration`] | the configuration's own code (`config_parse`, `retired_configuration_file`, ...), else `configuration_invalid` |
+/// | [`Error::Configuration`] | the configuration's own code (`config_parse`, `retired_configuration_file`, ...), else `configuration_invalid`; `sysdig_snapshot_invalid` for a Sysdig snapshot file that is not what `opentide sync sysdig` writes |
 /// | [`Error::Io`] | `io_error` |
 /// | [`Error::Usage`] | the command line's usage code (`usage_missing_option`, `usage_invalid_choice`, `usage_invalid_value`) |
 /// | [`Error::NoDocument`] | `no_json_document` |

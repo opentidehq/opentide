@@ -585,6 +585,46 @@ impl opentide_workspace::lint::LintQueryCheck for EngineLintQueries {
     {
         Ok(self.findings(file, relative, uuid, text, Some(document)))
     }
+
+    /// A query file's warnings and notes (#3416): checked as `validate
+    /// --file` checks it without `--platform`, in the language its extension
+    /// names, as a search. Its errors are `validate`'s, as an object's are.
+    fn check_query_file(
+        &self,
+        file: &Path,
+        relative: &str,
+        text: &str,
+    ) -> Result<Vec<opentide_workspace::lint::LintFinding>, opentide_workspace::lint::LintCheckError>
+    {
+        let Some(language) = query_file_language(file) else {
+            return Ok(Vec::new());
+        };
+        Ok(self
+            .profiles
+            .check_query(text, language, None, None, crate::QueryPosition::Search)
+            .iter()
+            .filter(|item| item.severity != EngineSeverity::Error && lint_owned(&item.code))
+            .map(|item| {
+                let severity = if item.severity == EngineSeverity::Warning {
+                    Severity::Warning
+                } else {
+                    Severity::Info
+                };
+                let diagnostic = engine_diagnostic(item, severity, file, relative.to_owned());
+                opentide_workspace::lint::LintFinding::from_engine(relative, None, diagnostic)
+            })
+            .collect())
+    }
+}
+
+/// The language a query file's extension names, in any case (`.KQL` as
+/// `.kql`): one of the platforms' query file suffixes, or none.
+pub fn query_file_language(file: &Path) -> Option<crate::LanguageId> {
+    let extension = file.extension()?.to_str()?.to_ascii_lowercase();
+    opentide_schema::platforms::query_file_suffixes()
+        .contains(&extension.as_str())
+        .then(|| crate::LanguageId::from_extension(&extension))
+        .flatten()
 }
 
 impl EngineLintQueries {
@@ -1161,6 +1201,63 @@ impl QueryCheck for EngineQueries {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// #3416: a query file's language is its extension's, in any case, among
+    /// the platforms' query file suffixes; any other file has none.
+    #[test]
+    fn a_query_files_language_is_its_extensions() {
+        let of = |name: &str| query_file_language(Path::new(name));
+        assert_eq!(of("hunt.datadog"), Some(crate::LanguageId::Datadog));
+        assert_eq!(of("a/b.KQL"), Some(crate::LanguageId::Kql));
+        assert_eq!(of("r.yaml"), None);
+        assert_eq!(of("datadog"), None);
+        assert_eq!(of("notes.txt"), None);
+    }
+
+    /// #3416: lint's check of a query file keeps the search's warnings, as
+    /// warnings, at their place, under the path shown; its errors are
+    /// validate's, and a file of no query language gets nothing.
+    #[test]
+    fn lint_checks_a_query_file_as_a_search() {
+        use opentide_workspace::lint::LintQueryCheck as _;
+        let fs = opentide_workspace::MemoryFs::new();
+        let check = EngineLintQueries::install(&fs, Path::new("/ws"));
+        let found = check
+            .check_query_file(
+                Path::new("/ws/h.datadog"),
+                "h.datadog",
+                "*:x service:web and status:error\n",
+            )
+            .unwrap();
+        let [finding] = found.as_slice() else {
+            panic!("{found:?}")
+        };
+        assert_eq!(
+            (finding.code(), finding.severity(), finding.path()),
+            ("datadog_lowercase_operator", "warning", "h.datadog")
+        );
+        assert_eq!(
+            (finding.entry.line, finding.entry.column),
+            (Some(1), Some(17))
+        );
+        // An unclosed group is an error: validate's, not lint's.
+        assert!(
+            check
+                .check_query_file(
+                    Path::new("/ws/b.datadog"),
+                    "b.datadog",
+                    "service:(web OR api\n"
+                )
+                .unwrap()
+                .is_empty()
+        );
+        assert!(
+            check
+                .check_query_file(Path::new("/ws/h.txt"), "h.txt", "a and b\n")
+                .unwrap()
+                .is_empty()
+        );
+    }
 
     /// #3125 (review of #3178): each shown fix finds its offset through the
     /// file's line table; `position_to_offset` scanned the file from its

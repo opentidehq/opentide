@@ -105,16 +105,10 @@ pub fn http_settings() -> HttpSettings {
 
 /// The tenant's `url` as a snapshot records it: scheme, host, port and
 /// path, without user, password, query or fragment, and without a trailing
-/// `/`; empty when it is not a URL.
+/// `/`; empty when it is not a URL. The snapshot's readers apply the same
+/// rule ([`opentide_workspace::catalogs::sysdig::shown_url`]).
 pub fn shown_url(url: &str) -> String {
-    url::Url::parse(url.trim()).map_or_else(
-        |_| String::new(),
-        |url| {
-            crate::transport::url_shown(&url)
-                .trim_end_matches('/')
-                .to_owned()
-        },
-    )
+    opentide_workspace::catalogs::sysdig::shown_url(url)
 }
 
 /// A pacer for one sync ([`PACED_CALLS`] in [`PACE_WINDOW`]).

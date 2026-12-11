@@ -8,10 +8,25 @@
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::sync::OnceLock;
 
-pub use crate::catalog_model::{ArgRule, Event, Field, Kind, List, Macro, Param, Rule, Source};
+pub use crate::catalog_model::{
+    ArgRule, Event, Field, Kind, List, Macro, Param, Rule, Source, SysdigSource,
+};
 
 /// The event source of a rule when its block does not name one.
 pub const DEFAULT_SOURCE: &str = "syscall";
+
+/// The catalogue key of a Sysdig profile that extends an upstream source
+/// (`syscall+sysdig`): a key of its own, so that plain Falco's `syscall`
+/// keeps libsinsp's fields alone.
+pub fn sysdig_key(source: &str) -> String {
+    format!("{source}+sysdig")
+}
+
+/// The source a catalogue key names, as a rule writes it (`syscall` for
+/// `syscall+sysdig`).
+pub fn display_source(key: &str) -> &str {
+    key.strip_suffix("+sysdig").unwrap_or(key)
+}
 
 impl Field {
     pub fn applies_to(&self, source: &str) -> bool {
@@ -46,6 +61,22 @@ pub struct Catalog {
     pub syscalls: BTreeSet<String>,
     /// Every event code of the table.
     pub all_codes: BTreeSet<String>,
+    /// Sysdig Secure's sources (`data/catalogs/sysdig/`), by name: each
+    /// one's fields are the names the tenant serves for it, and nothing else.
+    pub sysdig: BTreeMap<String, SysdigFields>,
+}
+
+/// A Sysdig source's fields ([`SysdigSource`]), as the engine reads them.
+#[derive(Debug, Clone)]
+pub struct SysdigFields {
+    /// The upstream Falco source of the same events (`aws_cloudtrail`).
+    pub upstream: Option<String>,
+    /// Where the names were read, and when.
+    pub provenance: String,
+    /// Every field a rule of the source may name.
+    pub names: BTreeSet<String>,
+    /// The upstream source's fields apply too (`syscall`'s profile).
+    pub extends: bool,
 }
 
 /// A field name, resolved for one event source.
@@ -72,6 +103,8 @@ type Model = (
     Vec<String>,
     Vec<Event>,
     Vec<Param>,
+    Vec<SysdigSource>,
+    Vec<Field>,
 );
 
 /// The Falco catalogs, pre-parsed by `build.rs` and decoded on first use.
@@ -85,8 +118,61 @@ impl Catalog {
     pub fn cached() -> &'static Catalog {
         static CATALOG: OnceLock<Catalog> = OnceLock::new();
         CATALOG.get_or_init(|| {
-            let (sources, classes, fields, macros, lists, rules, syscalls, events, params) =
-                model();
+            let (
+                mut sources,
+                classes,
+                mut fields,
+                macros,
+                lists,
+                rules,
+                syscalls,
+                events,
+                params,
+                sysdig_sources,
+                sysdig_fields,
+            ) = model();
+            // Sysdig's sources are sources too, and the fields only Sysdig
+            // has are fields: the generator writes each name once, never one
+            // the Falco catalogue has (`sysdig_rows_are_new_names`).
+            // A profile that extends its upstream source has a key of its own
+            // (`syscall+sysdig`); its rows name that key.
+            let keys: BTreeMap<String, String> = sysdig_sources
+                .iter()
+                .map(|s| {
+                    let key = if s.extends {
+                        sysdig_key(&s.name)
+                    } else {
+                        s.name.clone()
+                    };
+                    (s.name.clone(), key)
+                })
+                .collect();
+            fields.extend(sysdig_fields.into_iter().map(|mut field| {
+                for source in &mut field.sources {
+                    if let Some(key) = keys.get(source.as_str()) {
+                        source.clone_from(key);
+                    }
+                }
+                field
+            }));
+            let mut sysdig = BTreeMap::new();
+            for source in sysdig_sources {
+                let key = keys.get(&source.name).cloned().unwrap_or_default();
+                sources.push(Source {
+                    name: key.clone(),
+                    plugin: "sysdig".to_owned(),
+                    description: source.description,
+                });
+                sysdig.insert(
+                    key,
+                    SysdigFields {
+                        upstream: source.upstream,
+                        provenance: source.provenance,
+                        names: source.fields.into_iter().collect(),
+                        extends: source.extends,
+                    },
+                );
+            }
             let by_name = fields
                 .iter()
                 .enumerate()
@@ -109,8 +195,26 @@ impl Catalog {
                 lists: lists.into_iter().map(|l| (l.name.clone(), l)).collect(),
                 rules: rules.into_iter().map(|r| (r.name.clone(), r)).collect(),
                 events: events.into_iter().map(|e| (e.name.clone(), e)).collect(),
+                sysdig,
             }
         })
+    }
+
+    /// Whether `field` is one of `source`'s: for a Sysdig source, one of the
+    /// names the tenant serves for it; otherwise one whose row lists the
+    /// source (or every source).
+    pub fn applies(&self, field: &Field, source: &str) -> bool {
+        match self.sysdig.get(source) {
+            Some(sysdig) => {
+                sysdig.names.contains(&field.name)
+                    || (sysdig.extends
+                        && sysdig
+                            .upstream
+                            .as_deref()
+                            .is_some_and(|upstream| field.applies_to(upstream)))
+            }
+            None => field.applies_to(source),
+        }
     }
 
     pub fn source(&self, name: &str) -> Option<&Source> {
@@ -130,7 +234,7 @@ impl Catalog {
             if let Some(field) = self.field(candidate)
                 && (exact || field.takes_arg())
             {
-                return if field.applies_to(source) {
+                return if self.applies(field, source) {
                     Lookup::Known(field)
                 } else {
                     Lookup::OtherSource(field)
@@ -148,7 +252,7 @@ impl Catalog {
 
     /// Fields that apply to `source`, in name order.
     pub fn fields_for<'c>(&'c self, source: &'c str) -> impl Iterator<Item = &'c Field> + 'c {
-        self.fields.iter().filter(move |f| f.applies_to(source))
+        self.fields.iter().filter(move |f| self.applies(f, source))
     }
 
     /// The category of an event of the table (`file`, `process`, `net`, ...).
@@ -169,7 +273,7 @@ impl Catalog {
     pub fn field_names_for(&self, source: &str) -> BTreeSet<&str> {
         self.fields
             .iter()
-            .filter(|f| f.applies_to(source))
+            .filter(|f| self.applies(f, source))
             .map(|f| f.name.as_str())
             .collect()
     }
@@ -188,6 +292,16 @@ mod tests {
     }
     fn events_toml() -> &'static str {
         opentide_dataset::text!("data/catalogs/falco/events.toml")
+    }
+    fn sysdig_toml() -> &'static str {
+        opentide_dataset::text!("data/catalogs/sysdig/fields.toml")
+    }
+
+    #[derive(Deserialize)]
+    struct SysdigFile {
+        sources: Vec<SysdigSource>,
+        #[serde(default)]
+        fields: Vec<Field>,
     }
 
     #[derive(Deserialize)]
@@ -218,7 +332,28 @@ mod tests {
     /// (#1743).
     #[test]
     fn the_stored_catalogs_are_the_whole_files() {
-        let (sources, classes, fields, macros, lists, rules, syscalls, events, params) = model();
+        let (
+            sources,
+            classes,
+            fields,
+            macros,
+            lists,
+            rules,
+            syscalls,
+            events,
+            params,
+            sysdig_sources,
+            sysdig_fields,
+        ) = model();
+        let whole_sysdig: SysdigFile = toml::from_str(sysdig_toml()).unwrap();
+        assert_eq!(
+            format!("{sysdig_sources:?}"),
+            format!("{:?}", whole_sysdig.sources)
+        );
+        assert_eq!(
+            format!("{sysdig_fields:?}"),
+            format!("{:?}", whole_sysdig.fields)
+        );
         let whole_fields: FieldsFile = toml::from_str(fields_toml()).unwrap();
         let whole_defaults: DefaultsFile = toml::from_str(defaults_toml()).unwrap();
         let whole_events: EventsFile = toml::from_str(events_toml()).unwrap();
@@ -260,6 +395,85 @@ mod tests {
         assert!(c.syscalls.contains("execveat"));
         assert!(c.params.iter().any(|p| p.name == "flags"));
         assert_eq!(c.classes.first().map(String::as_str), Some("gen_event"));
+    }
+
+    #[test]
+    fn sysdig_rows_are_new_names() {
+        let (_, _, fields, ..) = model();
+        let whole: SysdigFile = toml::from_str(sysdig_toml()).unwrap();
+        let upstream: BTreeSet<&str> = fields.iter().map(|f| f.name.as_str()).collect();
+        let mut seen = BTreeSet::new();
+        for field in &whole.fields {
+            assert!(!upstream.contains(field.name.as_str()), "{}", field.name);
+            assert!(seen.insert(field.name.as_str()), "{} twice", field.name);
+            for source in &field.sources {
+                let sysdig = whole.sources.iter().find(|s| &s.name == source);
+                assert!(
+                    sysdig.is_some_and(|s| s.fields.contains(&field.name)),
+                    "{} of {source}",
+                    field.name
+                );
+            }
+        }
+        for source in &whole.sources {
+            assert!(
+                opentide_core::sysdig::source(&source.name).is_some(),
+                "{} is a source Sysdig runs",
+                source.name
+            );
+            for name in &source.fields {
+                assert!(
+                    upstream.contains(name.as_str()) || seen.contains(name.as_str()),
+                    "{name} of {} has a row",
+                    source.name
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn a_sysdig_source_has_the_fields_the_tenant_serves() {
+        let c = Catalog::cached();
+        assert!(c.source("awscloudtrail").is_some());
+        // Shared with the upstream plugin, with its row.
+        assert!(
+            matches!(c.lookup("ct.name", "awscloudtrail"), Lookup::Known(f) if f.origin == "plugin")
+        );
+        assert!(matches!(
+            c.lookup("json.value", "awscloudtrail"),
+            Lookup::Known(_)
+        ));
+        // Only Sysdig has it, and only for its own source.
+        assert!(
+            matches!(c.lookup("ct.targetaccountid", "awscloudtrail"), Lookup::Known(f) if f.origin == "sysdig")
+        );
+        assert!(matches!(
+            c.lookup("ct.targetaccountid", "aws_cloudtrail"),
+            Lookup::OtherSource(_)
+        ));
+        // Upstream has it; the tenant does not serve it.
+        assert!(matches!(
+            c.lookup("ct.time", "awscloudtrail"),
+            Lookup::OtherSource(_)
+        ));
+        assert!(matches!(
+            c.lookup("ct.time", "aws_cloudtrail"),
+            Lookup::Known(_)
+        ));
+        assert!(matches!(
+            c.lookup("ct.nme", "awscloudtrail"),
+            Lookup::Unknown
+        ));
+        assert!(matches!(
+            c.lookup("proc.name", "awscloudtrail"),
+            Lookup::OtherSource(_)
+        ));
+        assert_eq!(
+            c.sysdig["awscloudtrail"].upstream.as_deref(),
+            Some("aws_cloudtrail")
+        );
+        assert!(c.field_names_for("awscloudtrail").contains("ct.db"));
+        assert!(!c.field_names_for("awscloudtrail").contains("s3.bytes.in"));
     }
 
     #[test]

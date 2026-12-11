@@ -19,12 +19,13 @@
 #[path = "src/catalog_model.rs"]
 mod catalog_model;
 
-use catalog_model::{Event, Field, List, Macro, Param, Rule, Source};
+use catalog_model::{Event, Field, List, Macro, Param, Rule, Source, SysdigSource};
 use serde::Deserialize;
 
 const FIELDS: &str = "data/catalogs/falco/fields.toml";
 const DEFAULTS: &str = "data/catalogs/falco/defaults.toml";
 const EVENTS: &str = "data/catalogs/falco/events.toml";
+const SYSDIG: &str = "data/catalogs/sysdig/fields.toml";
 
 /// `fields.toml`.
 #[derive(Deserialize)]
@@ -43,6 +44,14 @@ struct DefaultsFile {
     lists: Vec<List>,
     #[serde(default)]
     rules: Vec<Rule>,
+}
+
+/// `sysdig/fields.toml`.
+#[derive(Deserialize)]
+struct SysdigFile {
+    sources: Vec<SysdigSource>,
+    #[serde(default)]
+    fields: Vec<Field>,
 }
 
 /// `events.toml`.
@@ -67,9 +76,11 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         toml::from_str(&read(DEFAULTS)?).map_err(|error| format!("{DEFAULTS}: {error}"))?;
     let events: EventsFile =
         toml::from_str(&read(EVENTS)?).map_err(|error| format!("{EVENTS}: {error}"))?;
+    let sysdig: SysdigFile =
+        toml::from_str(&read(SYSDIG)?).map_err(|error| format!("{SYSDIG}: {error}"))?;
     datasets.value(
         "falco-catalog",
-        &[FIELDS, DEFAULTS, EVENTS],
+        &[FIELDS, DEFAULTS, EVENTS, SYSDIG],
         &(
             fields.sources,
             fields.classes,
@@ -80,6 +91,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             events.syscalls,
             events.events,
             events.params,
+            sysdig.sources,
+            sysdig.fields,
         ),
     )?;
     Ok(())
