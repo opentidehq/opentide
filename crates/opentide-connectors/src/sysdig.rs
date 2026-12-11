@@ -1681,8 +1681,8 @@ impl Prober for Sysdig {
     /// The tenant setup's `policies` against the tenant's, from one `GET
     /// /api/v2/policies` (sysdig-1.1, Tenant setup): each exists, has a type
     /// a custom rule can join, and is not Sysdig-managed ([`audit`]). A
-    /// policy that is no id or name is `sysdig_policy_name`. Nothing is
-    /// written.
+    /// policy a deploy would refuse to read is reported under the code the
+    /// deploy refuses it with. Nothing is written.
     fn audit<'a>(
         &'a self,
         cx: TenantContext<'a>,
@@ -1691,16 +1691,19 @@ impl Prober for Sysdig {
             let mut found = Vec::new();
             let mut entries = Vec::new();
             for item in cx.tenant.list("policies") {
-                match policy_ref(item) {
-                    Ok(policy) => entries.push(SetupPolicy {
-                        kind: None,
-                        policy,
-                        label: None,
-                    }),
-                    Err(message) => found.push(Finding {
-                        code: POLICY_NAME,
+                // Read as a deploy reads a request's policies, under its code.
+                match policy_refs(std::slice::from_ref(item)) {
+                    Ok(policies) => {
+                        entries.extend(policies.into_iter().map(|policy| SetupPolicy {
+                            kind: None,
+                            policy,
+                            label: None,
+                        }));
+                    }
+                    Err(refused) => found.push(Finding {
+                        code: refused.code,
                         error: true,
-                        message,
+                        message: refused.message,
                     }),
                 }
             }
