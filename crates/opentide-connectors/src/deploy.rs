@@ -494,7 +494,12 @@ pub fn bitdefender_request(
 }
 
 /// The request a Sysdig rule sends: the compiled rule the dry run shows, on
-/// the policies of its block, or else *tenant_policies*.
+/// the policy ids its block names, as decimal text, the one form the
+/// connector reads as ids. A block that names none sends none: the connector
+/// takes the tenant's for the rule's policy type (sysdig-1.1, Policy
+/// resolution) and warns when one's label is not the tenant's name for it
+/// (`sysdig_policy_renamed`); the compile has already refused a rule that
+/// would join none (`sysdig_policy_required`).
 ///
 /// # Errors
 ///
@@ -508,27 +513,16 @@ pub fn sysdig_request(
 ) -> Result<DeployRequest, CompileError> {
     let compiled = compiler::Sysdig::compile(compile, rule, Some(table))?;
     let body = compiler::Sysdig::body(&compiled);
-    // The block's policy ids, else the tenant's for the rule's policy type
-    // (sysdig-1.1, Policy resolution), go as decimal text, the one form the
-    // connector reads as ids.
-    let source = body
-        .get("details")
-        .and_then(|details| details.get("source"))
-        .and_then(Json::as_str)
-        .unwrap_or(opentide_compile::sysdig::DEFAULT_SOURCE);
     let policies = compiled
         .policies
-        .unwrap_or_else(|| opentide_compile::sysdig::tenant_policies(table, source))
-        .into_iter()
-        .map(crate::sysdig::policy_id_text)
-        .collect();
+        .map(|ids| ids.into_iter().map(crate::sysdig::policy_id_text).collect());
     let (operation, stored) = operation_of(action, strategy);
     Ok(DeployRequest::new(
         stored.unwrap_or_default(),
         operation,
         serde_json::to_vec(&body).unwrap_or_default(),
     )
-    .with_policies(Some(policies)))
+    .with_policies(policies))
 }
 
 /// The request a Datadog rule sends: the compiled rule the dry run shows

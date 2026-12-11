@@ -1861,6 +1861,59 @@ fn a_failed_rule_whose_id_was_recorded_names_it_on_its_row() {
     assert!(row.contains("id 4343 · sysdig_request_failed: "), "{row}");
 }
 
+/// sysdig-1.1, Tenant setup: a rule whose block names no policies joins the
+/// tenant's of its source's type, by id, and a label that is not the
+/// tenant's name for the policy is the warning `sysdig_policy_renamed` on
+/// the rule's row; the run still succeeds.
+#[test]
+fn sysdig_a_stale_tenant_policy_label_is_a_warning_and_the_rule_joins_by_id() {
+    use wiremock::matchers::{method, path};
+    let rt = tokio::runtime::Runtime::new().unwrap();
+    let server = rt.block_on(wiremock::MockServer::start());
+    rt.block_on(async {
+        wiremock::Mock::given(method("POST"))
+            .and(path("/api/secure/rules"))
+            .respond_with(wiremock::ResponseTemplate::new(201).set_body_string(r#"{"id": 51}"#))
+            .expect(1)
+            .mount(&server)
+            .await;
+        serve_policy_seven(&server, Some(1)).await;
+    });
+    let uuid = "00000000-0000-4000-8099-0000000000b7";
+    let block = "  sysdig:\n    schema: platform::sysdig::1.1\n    status: STAGING\n    condition: \
+                 spawned_process and container\n    tags: [container]\n";
+    let ws = workspace(
+        "sysdig",
+        "lab",
+        &format!(
+            "url = \"{}\"\napi_token = \"$SYSDIG_SECURE_API_TOKEN\"\n\
+             policies = {{ falco = [{{ id = 7, name = \"stale label\" }}] }}\n",
+            server.uri()
+        ),
+        &[("a.yaml", rule("Labelled rule", uuid, "Labelled.", block))],
+    );
+    let (code, _, err) = cli(
+        ws.path(),
+        &[
+            "deploy",
+            "--platform",
+            "sysdig",
+            "--strategy",
+            "PREVIEW",
+            "--all",
+        ],
+        &[("SYSDIG_SECURE_API_TOKEN", "token".to_owned())],
+    );
+    rt.block_on(server.verify());
+    assert_eq!(code, 0, "{err}");
+    assert!(shard_of(ws.path(), uuid).contains("\"lab\": \"51\""));
+    assert!(err.contains("warning: Sysdig policy renamed"), "{err}");
+    assert!(
+        err.contains("policy 7 is named 'Blöck 😀' on tenant lab, not 'stale label'"),
+        "{err}"
+    );
+}
+
 /// Under `OPENTIDE_PROGRESS=json` every row of `results` has its `rule`
 /// event, the rules not attempted after their tenant failed included, each
 /// with the `status`, `action`, `reason` and `error` its row has.

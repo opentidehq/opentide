@@ -480,6 +480,10 @@ fn walk(node: &toml::Value, env: &Env, found: &mut Found, tenant: bool) {
         toml::Value::Table(table) => {
             for (key, value) in table {
                 match value {
+                    // A Sysdig tenant's `[tenants.setup.policies]`: policy ids
+                    // and labels, which rule blocks commit and deploy prints,
+                    // not the tenant's identity (#3447).
+                    toml::Value::Table(_) if tenant && key == "policies" => {}
                     toml::Value::Table(_) | toml::Value::Array(_) => {
                         walk(value, env, found, tenant || key == "tenants");
                     }
@@ -878,6 +882,38 @@ mod tests {
         assert_eq!(
             redactor.redact("4242424 777 1234567890 lab"),
             "4242424 777 *** ***"
+        );
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// A Sysdig tenant's `[tenants.setup.policies]` holds policy ids and
+    /// labels, which deploy prints in its warnings: none is hidden, while the
+    /// tenant's own name, host and identifying keys still are (#3447).
+    #[test]
+    fn a_sysdig_tenants_policy_ids_and_labels_stay_readable() {
+        let dir = std::env::temp_dir().join(format!(
+            "opentide-cli-redact-policies-{}",
+            std::process::id()
+        ));
+        let platforms = dir.join(".opentide/configurations/platforms");
+        std::fs::create_dir_all(&platforms).unwrap();
+        std::fs::write(
+            platforms.join("sysdig.toml"),
+            "[[tenants]]\nname = \"eu3-lab\"\n[tenants.setup]\nurl = \"https://eu3.sysdig.example\"\n\
+             account_id = 1234567890\n[tenants.setup.policies]\nfalco = [{ id = 10150401, name = \
+             \"runtime detections\" }]\n",
+        )
+        .unwrap();
+        let redactor = workspace_redactor(std::slice::from_ref(&dir), &Env::default());
+        assert_eq!(
+            redactor.redact("policy 10150401 'runtime detections' eu3.sysdig.example 1234567890"),
+            "policy 10150401 'runtime detections' *** ***"
+        );
+        assert!(
+            !redactor
+                .names
+                .iter()
+                .any(|name| name == "runtime detections")
         );
         std::fs::remove_dir_all(&dir).unwrap();
     }
