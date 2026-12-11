@@ -422,13 +422,10 @@ fn classes_for(catalog: &Catalog, source: &str) -> Vec<String> {
 /// Whether a Sysdig source's fields include a libsinsp field beyond the
 /// generic event class (`proc.name` for `windows`).
 fn reads_libsinsp(catalog: &Catalog, source: &str) -> bool {
-    catalog.sysdig.get(source).is_some_and(|sysdig| {
-        sysdig.names.iter().any(|name| {
-            catalog
-                .field(name)
-                .is_some_and(|f| f.origin == "libsinsp" && f.class != "gen_event")
-        })
-    })
+    catalog
+        .sysdig
+        .get(source)
+        .is_some_and(|sysdig| sysdig.reads_libsinsp)
 }
 
 /// Each class [`classes_for`] gives *source*, in its order, with the fields
@@ -798,6 +795,12 @@ fn plugin_parse<'c>(fields: ClassFields<'c, '_>, full: &str) -> ClassParse<'c> {
     let res = field.name.len();
     let val = full.split(' ').next().unwrap_or(full).trim();
     let Some(arg_pos) = val.find('[') else {
+        // A plugin's field takes its argument in brackets, never after a dot:
+        // `entra.user.name` is no field (Sysdig: "nonexistent field"), not
+        // `entra.user` misused.
+        if val.as_bytes().get(res) == Some(&b'.') {
+            return ClassParse::NoMatch;
+        }
         if field.arg == ArgRule::Required {
             return ClassParse::Throw(format!(
                 "filter '{val}': {} requires an argument but none provided",
