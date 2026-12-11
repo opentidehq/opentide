@@ -1484,3 +1484,20 @@ fn output_completion_offers_the_profiles_fields() {
         .collect();
     assert!(proc.iter().any(|n| n == "proc.name"), "{proc:?}");
 }
+
+/// The agent's own `proc.hash.*` rows sit in the `sysdig` class, not a
+/// plugin's (`container` shared their `proc.` prefix).
+#[test]
+fn the_agents_proc_hash_fields_are_in_the_sysdig_class() {
+    for name in [
+        "proc.hash.sha256",
+        "proc.hash.category",
+        "proc.hash.has_match",
+    ] {
+        let hover = crate::hover(&format!("{name} exists"), 1, &sysdig_ctx()).unwrap_or_default();
+        assert!(
+            hover.contains("Source: syscall (sysdig)"),
+            "{name}: {hover}"
+        );
+    }
+}
