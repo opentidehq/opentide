@@ -241,13 +241,13 @@ fn completion_offers_the_falco_family_to_validate() {
     let (code, document) = json(&ws, &["new", "falco", "--name", "CI runners"]);
     assert_eq!(code, Some(0), "{document}");
 
-    let types = complete(&ws, &["opentide", "validate", "--type", ""]);
+    let all = complete(&ws, &["opentide", "validate", "--type", ""]);
     assert!(
-        types.contains(&("falco".to_owned(), "objects/falco-definitions/".to_owned())),
-        "{types:?}"
+        all.contains(&("falco".to_owned(), "objects/falco-definitions/".to_owned())),
+        "{all:?}"
     );
-    let typed = complete(&ws, &["opentide", "validate", "--type", "fa"]);
-    assert_eq!(typed.len(), 1, "{typed:?}");
+    let prefixed = complete(&ws, &["opentide", "validate", "--type", "fa"]);
+    assert_eq!(prefixed.len(), 1, "{prefixed:?}");
 
     let files = complete(
         &ws,

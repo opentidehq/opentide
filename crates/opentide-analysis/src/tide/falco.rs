@@ -96,7 +96,21 @@ pub fn falco_context(source: &str, field_path: &[String]) -> Context {
 /// with `and` or `or`. The names it uses resolve against the bundled
 /// defaults; the workspace's definitions and the snapshot are the resolution
 /// overlay's (#3493 (c)).
-pub(crate) fn definition_context(source: &str) -> Context {
+/// The context of the Falco text at `field_path`: an organisation's macro
+/// (`falco.condition`), else a Sysdig block's.
+pub(crate) fn injection_context(
+    source: &str,
+    configurations: Option<Node<'_>>,
+    field_path: &[String],
+) -> Context {
+    if field_path.first().map(String::as_str) == Some("falco") {
+        definition_context(source)
+    } else {
+        context_for(configurations.and_then(|c| c.get("sysdig")), field_path)
+    }
+}
+
+fn definition_context(source: &str) -> Context {
     let object = crate::tide::yaml::parse(opentide_core::strip_bom(source));
     let append = object
         .as_ref()
