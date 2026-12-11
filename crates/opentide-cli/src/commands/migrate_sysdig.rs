@@ -73,10 +73,11 @@ struct Migration {
     blocked: IndexMap<String, Vec<String>>,
     /// Relative path -> why it could not be rewritten safely.
     failed_files: IndexMap<String, String>,
-    /// Policy names resolved, `name -> id`, across the run.
-    resolved: BTreeMap<String, i64>,
-    /// Matches skipped because Sysdig manages them, as messages.
-    skipped: Vec<String>,
+    /// Policy names resolved, per file: relative path -> `name -> id`. One
+    /// name can be two policies, of two types, in two files.
+    resolved: BTreeMap<String, BTreeMap<String, i64>>,
+    /// Matches skipped because Sysdig manages them, as messages, each once.
+    skipped: std::collections::BTreeSet<String>,
 }
 
 /// Runs the command in the workspace `repo`, `env` and `cwd` place.
@@ -164,7 +165,7 @@ fn resolve(
     block: &Block,
     tenants: &[SysdigTenant],
     listings: &mut Listings<'_, '_>,
-    skipped: &mut Vec<String>,
+    skipped: &mut std::collections::BTreeSet<String>,
 ) -> Result<BTreeMap<String, i64>, Vec<String>> {
     // The source the block has once migrated: its fix, else as written, else
     // `syscall` (sysdig-1.1, Source registry).
@@ -216,7 +217,7 @@ fn resolve(
                 .filter(|policy| policy.name == *name && policy.kind == kind)
                 .collect();
             for managed in matches.iter().filter(|policy| policy.managed) {
-                skipped.push(format!(
+                skipped.insert(format!(
                     "tenant {}: policy {name:?} ({}) is Sysdig-managed and cannot take a custom \
                      rule; skipped",
                     tenant.name, managed.id
@@ -304,7 +305,7 @@ fn migrate(
             let offline = listings.lister.is_none();
             match resolve(&found, tenants, &mut listings, &mut migration.skipped) {
                 Ok(ids) => {
-                    migration.resolved.extend(ids.clone());
+                    migration.resolved.insert(relative.clone(), ids.clone());
                     plan.ids = ids;
                 }
                 Err(problems) => {
@@ -345,6 +346,23 @@ fn migrate(
     Ok(migration)
 }
 
+/// `--json`'s `policies`: per file, each name resolved with its id.
+fn resolved_document(migration: &Migration) -> Json {
+    Json::Object(
+        migration
+            .resolved
+            .iter()
+            .map(|(path, ids)| {
+                let ids = ids
+                    .iter()
+                    .map(|(name, id)| (name.clone(), Json::Int(*id)))
+                    .collect();
+                (path.clone(), Json::Object(ids))
+            })
+            .collect(),
+    )
+}
+
 fn report(migration: &Migration, args: &Args) -> Report {
     let data = vec![
         ("applied".to_owned(), Json::Bool(migration.applied)),
@@ -379,19 +397,10 @@ fn report(migration: &Migration, args: &Args) -> Report {
                     .collect(),
             ),
         ),
-        (
-            "policies".to_owned(),
-            Json::Object(
-                migration
-                    .resolved
-                    .iter()
-                    .map(|(name, id)| (name.clone(), Json::Int(*id)))
-                    .collect(),
-            ),
-        ),
+        ("policies".to_owned(), resolved_document(migration)),
     ];
     let mut report = Report::completed(COMMAND, data);
-    let mut warnings: Vec<String> = migration.skipped.clone();
+    let mut warnings: Vec<String> = migration.skipped.iter().cloned().collect();
     warnings.extend(migration.blocked.iter().flat_map(|(path, problems)| {
         problems
             .iter()
@@ -511,7 +520,10 @@ mod tests {
         assert!(migration.blocked.is_empty(), "{:?}", migration.blocked);
         assert_eq!(
             migration.resolved,
-            BTreeMap::from([("Runtime".to_owned(), 101)])
+            BTreeMap::from([(
+                "objects/rules/r.yaml".to_owned(),
+                BTreeMap::from([("Runtime".to_owned(), 101)])
+            )])
         );
         assert_eq!(migration.skipped.len(), 1, "{:?}", migration.skipped);
         let written = std::fs::read_to_string(dir.path().join("objects/rules/r.yaml")).unwrap();
@@ -715,5 +727,52 @@ mod tests {
             ..args
         };
         assert_eq!(report(&migration, &applied).outcome_kind, None);
+    }
+
+    /// One name, two policies of two types: each file keeps its own id in
+    /// `--json`'s `policies`, and a managed match seen from both files is
+    /// reported once.
+    #[test]
+    fn each_file_keeps_its_own_ids_and_a_managed_match_is_reported_once() {
+        let aws = RULE.replace(
+            "    status: STAGING\n",
+            "    status: STAGING\n    source: awscloudtrail\n",
+        );
+        let dir = workspace(&[
+            ("objects/rules/a.yaml", RULE),
+            ("objects/rules/b.yaml", &aws),
+            ("objects/rules/c.yaml", RULE),
+        ]);
+        let mut lister = listing(BTreeMap::from([(
+            "eu",
+            vec![
+                policy(101, "Runtime", "falco", false),
+                policy(102, "Runtime", "awscloudtrail", false),
+                policy(6, "Runtime", "falco", true),
+            ],
+        )]));
+        let migration = migrate(dir.path(), &[tenant("eu")], Some(&mut lister), false).unwrap();
+        let ids = |id: i64| BTreeMap::from([("Runtime".to_owned(), id)]);
+        assert_eq!(
+            migration.resolved,
+            BTreeMap::from([
+                ("objects/rules/a.yaml".to_owned(), ids(101)),
+                ("objects/rules/b.yaml".to_owned(), ids(102)),
+                ("objects/rules/c.yaml".to_owned(), ids(101)),
+            ])
+        );
+        assert_eq!(migration.skipped.len(), 1, "{:?}", migration.skipped);
+        let args = Args {
+            apply: false,
+            live: true,
+            force: false,
+        };
+        let shown = report(&migration, &args);
+        let warnings = shown
+            .warnings
+            .iter()
+            .filter(|warning| warning.contains("Sysdig-managed"))
+            .count();
+        assert_eq!(warnings, 1);
     }
 }

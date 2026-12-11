@@ -264,6 +264,7 @@ fn rule(action: Action, desired: &[i64], recorded: Option<Recorded>) -> RuleDepl
         disable: false,
         policies: desired.iter().map(i64::to_string).collect(),
         recorded,
+        tenant_names: false,
         recreate_refusal: None,
     }
 }

@@ -58,11 +58,20 @@ impl Block {
     }
 }
 
-/// Whether *scalar*, as *text* holds it, is a policy name: anything but a
-/// plain integer (a quoted `'102'` is a name: its quotes are not digits).
-fn is_name(text: &str, scalar: &Scalar) -> bool {
-    let written = text.get(scalar.start..scalar.end).unwrap_or_default();
-    written.is_empty() || !written.bytes().all(|byte| byte.is_ascii_digit())
+/// The policy names of a Sysdig block: the `policies` items YAML reads as a
+/// string (a quoted `'102'` included). An item it reads as an integer,
+/// `0x10` and `+1` too, is an id, as the schema reads it.
+fn written_names(sysdig: &serde_json::Value) -> Vec<String> {
+    sysdig
+        .get("policies")
+        .and_then(serde_json::Value::as_array)
+        .map(|items| {
+            items
+                .iter()
+                .filter_map(|item| item.as_str().map(str::to_owned))
+                .collect()
+        })
+        .unwrap_or_default()
 }
 
 /// The document's Sysdig block, or `None` when it has none.
@@ -75,7 +84,6 @@ pub fn block(document: &node::Document) -> Option<Block> {
     if !sysdig.is_object() {
         return None;
     }
-    let text = document.source();
     let old_schema = scalars(document, SCHEMA)
         .into_iter()
         .find(|scalar| scalar.value == FROM);
@@ -91,9 +99,10 @@ pub fn block(document: &node::Document) -> Option<Block> {
         .filter(|_| !tuning)
         .and_then(source_issue_of)
         .and_then(|issue| issue.suggestion);
+    let written = written_names(&sysdig);
     let mut names: Vec<String> = Vec::new();
     for scalar in scalars(document, POLICIES) {
-        if is_name(text, &scalar) && !names.contains(&scalar.value) {
+        if written.contains(&scalar.value) && !names.contains(&scalar.value) {
             names.push(scalar.value);
         }
     }
@@ -159,8 +168,18 @@ pub fn rewrite(document: &node::Document, plan: &Plan) -> String {
     }
     // The names each line lost, by the offset of the line's end.
     let mut comments: BTreeMap<usize, Vec<String>> = BTreeMap::new();
+    let written = document
+        .root_node()
+        .and_then(|root| {
+            crate::configuration::merge::to_json(root)
+                .get("configurations")?
+                .get("sysdig")
+                .cloned()
+        })
+        .map(|sysdig| written_names(&sysdig))
+        .unwrap_or_default();
     for scalar in scalars(document, POLICIES) {
-        if !is_name(text, &scalar) {
+        if !written.contains(&scalar.value) {
             continue;
         }
         let Some(id) = plan.ids.get(&scalar.value) else {
@@ -276,6 +295,14 @@ mod tests {
         ))
         .unwrap();
         assert!(!done.needs_migration(), "{done:?}");
+        // YAML's other integers are ids, as the schema reads them.
+        let integers = block(&document(
+            "configurations:\n  sysdig:\n    schema: platform::sysdig::1.1\n    status: S\n    \
+             condition: c\n    policies: [0x10, +1, 0o7]\n",
+        ))
+        .unwrap();
+        assert!(integers.names.is_empty(), "{integers:?}");
+        assert!(!integers.needs_migration(), "{integers:?}");
         assert_eq!(block(&document("name: R\n")), None);
         assert_eq!(block(&document("configurations:\n  sysdig: x\n")), None);
         // A tuning's source is not the block's to fix (sysdig_tuning_keys).
