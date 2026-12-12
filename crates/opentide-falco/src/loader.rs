@@ -2046,3 +2046,71 @@ fn right_edge(b: &[u8], end: usize, Ghost(t): Ghost<Seq<char>>, Ghost(j): Ghost<
 }
 
 } // verus!
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use opentide_core::sysdig::{Definition, DefinitionKind};
+    use std::sync::Arc;
+
+    fn list(name: &str, tenants: &[&str]) -> Definition {
+        Definition {
+            kind: DefinitionKind::List,
+            name: name.to_owned(),
+            append: false,
+            condition: String::new(),
+            items: vec!["a".to_owned()],
+            tenants: tenants.iter().map(|t| (*t).to_owned()).collect(),
+            path: "f".to_owned(),
+        }
+    }
+
+    fn context(definitions: &Arc<[Definition]>, block: &[&str]) -> Context {
+        Context {
+            sysdig: true,
+            definitions: Some(Arc::clone(definitions)),
+            block_tenants: Some(block.iter().map(|t| (*t).to_owned()).collect()),
+            configured_tenants: vec!["eu3".to_owned(), "us2".to_owned()],
+            ..Context::default()
+        }
+    }
+
+    fn names(lists: &Lists) -> Vec<&str> {
+        lists.order.iter().map(|(name, _)| name.as_str()).collect()
+    }
+
+    /// The expansion of the workspace's lists is kept for the next condition
+    /// of the same block (the same entries, the same tenants reached), and
+    /// worked out again for a block that reaches other tenants.
+    #[test]
+    fn the_expansion_is_kept_per_block_and_tenants_reached() {
+        let definitions: Arc<[Definition]> = Arc::from(vec![list("ws_eu3_list", &["eu3"])]);
+        let eu3 = context(&definitions, &["eu3"]);
+        let first = lists_in_order(&eu3);
+        assert!(names(&first).contains(&"ws_eu3_list"));
+        assert!(Arc::ptr_eq(&first, &lists_in_order(&eu3)));
+        // Other tenants: the list is not theirs, so it is not expanded.
+        let us2 = context(&definitions, &["us2"]);
+        let other = lists_in_order(&us2);
+        assert!(!names(&other).contains(&"ws_eu3_list"));
+        // Back to the first: worked out again, the same.
+        assert!(names(&lists_in_order(&eu3)).contains(&"ws_eu3_list"));
+        // Entries read from another file are other entries.
+        let same_text: Arc<[Definition]> = Arc::from(vec![list("ws_eu3_list", &["eu3"])]);
+        let again = lists_in_order(&context(&same_text, &["eu3"]));
+        assert!(!Arc::ptr_eq(&first, &again));
+    }
+
+    /// Without entries, the expansion is the one of the defaults and the
+    /// block's own lists, kept as well.
+    #[test]
+    fn a_block_without_entries_keeps_its_expansion() {
+        let mut ctx = Context::default();
+        ctx.lists.insert("own".to_owned(), vec!["x".to_owned()]);
+        let first = lists_in_order(&ctx);
+        assert!(Arc::ptr_eq(&first, &lists_in_order(&ctx)));
+        assert!(!reached_tenants(&ctx).iter().any(|_| true));
+        let definitions: Arc<[Definition]> = Arc::from(vec![list("l", &["eu3"])]);
+        assert_eq!(reached_tenants(&context(&definitions, &["eu3"])), ["eu3"]);
+    }
+}
