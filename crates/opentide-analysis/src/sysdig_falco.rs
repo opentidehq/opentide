@@ -39,7 +39,8 @@ fn here() -> Range {
 ///
 /// A macro has no source of its own, so its fields are checked against every
 /// custom source's: the condition is judged by the source that finds the
-/// fewest errors in it, and a field no source has is `falco_unknown_field`.
+/// fewest unknown fields in it (`syscall` on a tie), and a field no source has
+/// is `falco_unknown_field`.
 /// An appended macro is parsed after its base's text (the file's base on one
 /// of its tenants, else a snapshot's, else a bundled default's), or after the
 /// placeholder `(never_true)` without one, as Sysdig joins them.
@@ -164,11 +165,13 @@ fn condition_diagnostics(
         block_tenants: Some(definition.tenants.clone()),
         ..Context::default()
     };
-    // A macro names no source: `syscall`, the default, unless another source
-    // alone knows its fields. A field no source has is an unknown field on
-    // each, and some sources only warn of it (Sysdig runs no validator for
-    // them): every unknown field counts, whatever its severity, so that the
-    // tie is `syscall`'s, which reports the field.
+    // A macro names no source, so each custom source judges its condition
+    // and the one with the fewest unknown fields wins (`syscall`, the
+    // default, on a tie). A field only another source knows picks that
+    // source, even when its operator or argument is wrong there: the
+    // finding then names the real problem. Some sources only warn of an
+    // unknown field (Sysdig runs no validator for them), so every unknown
+    // field counts, whatever its severity.
     let faults = |found: &[Diagnostic]| {
         found
             .iter()
@@ -346,6 +349,15 @@ mod tests {
             unknown[0].diagnostic.message.contains("syscall"),
             "{}",
             unknown[0].diagnostic.message
+        );
+        // A field only one source knows picks that source, and its fault is
+        // the one reported, though the operator or argument is wrong there.
+        let aws = check("ec2.imageids = x");
+        assert_eq!(codes_of(&aws), [("falco_operator_type", "condition")]);
+        let k8s_argument = check("ka.req.binding.subject.has_name exists");
+        assert_eq!(
+            codes_of(&k8s_argument),
+            [("falco_field_argument", "condition")]
         );
         let parse = check("evt.type = = execve");
         assert_eq!(parse[0].diagnostic.code, "falco_parse_error");
