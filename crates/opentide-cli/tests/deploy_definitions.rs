@@ -1399,7 +1399,7 @@ fn a_rule_and_the_definitions_it_depends_on_are_retired_in_one_run_in_dependency
     // The rule's file and both entries go; one inert rule stays, so the run
     // reads a rule at all.
     std::fs::remove_file(ws.path().join("objects/rules/shell.yaml")).unwrap();
-    let inert = tuning_rule("INERT")
+    let inert = tuning_rule("DESIGN")
         .replace(RULE, "00000000-0000-4000-8099-000000000204")
         .replace("(ci_runners)", "(bash)");
     std::fs::write(ws.path().join("objects/rules/inert.yaml"), inert).unwrap();
@@ -1416,7 +1416,10 @@ fn a_rule_and_the_definitions_it_depends_on_are_retired_in_one_run_in_dependency
     let rule_gone = at(&requests, "DELETE /api/secure/rules/7002");
     let macro_gone = at(&requests, "DELETE /api/secure/falco/macros/7001");
     let list_gone = at(&requests, "DELETE /api/secure/falco/lists/7000");
-    assert!(rule_gone < macro_gone && macro_gone < list_gone, "{requests:?}");
+    assert!(
+        rule_gone < macro_gone && macro_gone < list_gone,
+        "{requests:?}"
+    );
     assert!(tenant.ids("list").is_empty() && tenant.ids("macro").is_empty());
     assert!(!shard.exists());
     assert!(state(ws.path()).is_none_or(|held| held["entries"].as_array().unwrap().is_empty()));
