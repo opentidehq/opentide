@@ -1,0 +1,6 @@
+# sysdig_falco_config: an appended list with no item.
+[[lists]]
+name = "shell_binaries"
+tenants = ["sysdig-eu3"]
+items = []
+append = true

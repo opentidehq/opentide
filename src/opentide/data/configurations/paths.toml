@@ -1,4 +1,4 @@
-objects = ["threat", "objective", "rule", "falco"]
+objects = ["threat", "objective", "rule"]
 
 [paths.opentide]
 root = ".opentide/"
@@ -9,7 +9,6 @@ templates = ".opentide/templates/"
 threat = "objects/threats/"
 objective = "objects/objectives/"
 rule = "objects/rules/"
-falco = "objects/falco-definitions/"
 snippet_file = ".vscode/model-templates.code-snippets"
 
 [paths.exports]
@@ -25,7 +24,6 @@ threats = "docs/threats/"
 threat = "threat.1.0.schema.json"
 objective = "objective.1.0.schema.json"
 rule = "rule.1.0.schema.json"
-falco = "falco.1.0.schema.json"
 visibility = "visibility.1.0.schema.json"
 router = "opentide.schema.json"
 
@@ -33,7 +31,6 @@ router = "opentide.schema.json"
 threat = "threat.1.0.template.yaml"
 objective = "objective.1.0.template.yaml"
 rule = "rule.1.0.template.yaml"
-falco = "falco.1.0.template.yaml"
 
 [artifacts.exports]
 revisions = "revisions.export.json"
@@ -44,5 +41,4 @@ attack_layer = "attack-navigator.json"
 threat = "threat"
 objective = "objective"
 rule = "rule"
-falco = "falco"
 

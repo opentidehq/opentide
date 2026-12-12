@@ -58,7 +58,6 @@ def test_the_classes_have_their_pydantic_names_and_identifiers():
         ("DetectionRule_v1_1", "rule::1.1"),
         ("DetectionObjective", "objective::1.0"),
         ("ThreatVector", "threat::1.0"),
-        ("FalcoDefinition", "falco::1.0"),
         ("SentinelConfig", "platform::sentinel::1.0"),
         ("SysdigConfig", "platform::sysdig::1.1"),
     ):
@@ -368,45 +367,3 @@ def test_the_deprecated_pydantic_methods_are_gone():
     assert next(iter(m.DetectionRule_v1_1.__tide_fields__)) == ("name", "name"), (
         m.DetectionRule_v1_1.__tide_fields__
     )
-
-
-FALCO = {
-    "name": "CI runner processes",
-    "metadata": {
-        "uuid": "00000000-0000-4000-8003-000000000152",
-        "schema": "falco::1.0",
-        "version": 1,
-        "created": "2026-12-11",
-        "modified": "2026-12-11",
-        "tlp": "clear",
-    },
-    "description": "The CI runners' process names.",
-    "falco": {"list": "ci_runners", "items": ["gitlab-runner", 8080, 1.5]},
-    "configurations": {"sysdig": {"status": "PRODUCTION", "tenants": ["eu"]}},
-}
-
-
-def test_a_falco_definition_validates_reads_and_dumps():
-    definition = m.FalcoDefinition.model_validate(FALCO)
-    assert type(definition.falco) is m.FalcoBody
-    # `list` and `macro` are serialised names: the attributes are `list_name` and
-    # `macro_name`, so `list` never shadows the builtin.
-    assert definition.falco.list_name == "ci_runners" and definition.falco.macro_name is None
-    assert definition.falco.items == ["gitlab-runner", 8080, 1.5]
-    assert definition.falco.append is False
-    sysdig = definition.configurations.sysdig
-    assert type(sysdig) is m.FalcoSysdig
-    assert (sysdig.status, sysdig.enabled, sysdig.tenants) == ("PRODUCTION", False, ["eu"])
-    by_alias = definition.model_dump(by_alias=True, exclude_none=True)
-    assert by_alias["falco"] == {
-        "list": "ci_runners",
-        "append": False,
-        "items": ["gitlab-runner", 8080, 1.5],
-    }
-    assert m.FalcoDefinition.model_validate(by_alias) == definition
-    # Closed: a rule key under `sysdig`, or another platform, is refused.
-    sysdig_policies = dict(
-        FALCO, configurations={"sysdig": {"status": "PRODUCTION", "policies": [1]}}
-    )
-    assert fails(m.FalcoDefinition, sysdig_policies).errors()
-    assert fails(m.FalcoDefinition, dict(FALCO, configurations={"elastic": {}})).errors()

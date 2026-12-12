@@ -948,6 +948,12 @@ pub struct Compiler<'c> {
     /// The snapshotted tenants the rule deploys to ([`crate::Context::tenants`]):
     /// a tenant list's name in a value list is then known, or an error.
     pub tenants: Vec<(String, std::sync::Arc<opentide_core::sysdig::TenantNames>)>,
+    /// The workspace's definitions ([`crate::Context::definitions`]): a list
+    /// one of them defines for the rule's tenants is known.
+    pub definitions: Option<std::sync::Arc<[opentide_core::sysdig::Definition]>>,
+    /// The tenants the rule reaches (`Context::reached`); `None`:
+    /// every tenant.
+    pub reached: Option<Vec<String>>,
     pub findings: Vec<Finding>,
 }
 
@@ -959,6 +965,8 @@ impl<'c> Compiler<'c> {
             check_fields: catalog.source(source).is_some(),
             sysdig: false,
             tenants: Vec::new(),
+            definitions: None,
+            reached: None,
             findings: Vec::new(),
         }
     }
@@ -1121,6 +1129,67 @@ impl<'c> Compiler<'c> {
         }
     }
 
+    /// Whether the snapshot decides the list name `value`: with a snapshot,
+    /// a list each tenant defines is no value to check, and one some lack is
+    /// an error naming them inside a value list (sysdig-1.1 1.7). `false`:
+    /// no snapshot.
+    fn snapshot_list(&mut self, value: &str, span: Span, in_list: bool) -> bool {
+        if self.tenants.is_empty() {
+            return false;
+        }
+        let lacking: Vec<String> = self
+            .tenants
+            .iter()
+            .filter(|(_, names)| !names.lists.contains_key(value))
+            .map(|(tenant, _)| tenant.clone())
+            .collect();
+        if in_list && !lacking.is_empty() {
+            let lacking: Vec<&str> = lacking.iter().map(String::as_str).collect();
+            self.error(
+                codes::FALCO_UNKNOWN_LIST,
+                format!(
+                    "`{value}` is not a list of this block nor of the snapshot of {}: it is compared as the value '{value}'",
+                    crate::tenants_shown(&lacking)
+                ),
+                span,
+            );
+        }
+        true
+    }
+
+    /// Whether the workspace's definitions decide the list name `value`
+    /// (sysdig-1.1 1.13): one that deploys to the rule's tenants is
+    /// known; one that does not is `sysdig_falco_not_deployed` inside a value
+    /// list. `false`: no definition has the name.
+    fn workspace_list(&mut self, value: &str, span: Span, in_list: bool) -> bool {
+        let reached: Option<Vec<&str>> = self
+            .reached
+            .as_ref()
+            .map(|r| r.iter().map(String::as_str).collect());
+        let lacking: Vec<String> = match crate::workspace_verdict(
+            self.definitions.as_deref().unwrap_or_default(),
+            &self.tenants,
+            opentide_core::sysdig::DefinitionKind::List,
+            value,
+            reached,
+        ) {
+            crate::WorkspaceName::Undefined => return false,
+            crate::WorkspaceName::Deployed => return true,
+            crate::WorkspaceName::NotDeployed(tenants) => {
+                tenants.into_iter().map(str::to_owned).collect()
+            }
+        };
+        if in_list {
+            let lacking: Vec<&str> = lacking.iter().map(String::as_str).collect();
+            self.error(
+                codes::SYSDIG_FALCO_NOT_DEPLOYED,
+                crate::not_deployed(value, "list", &lacking),
+                span,
+            );
+        }
+        true
+    }
+
     /// The values on the right of a comparison.
     fn right_values(&mut self, check: &Check, op: &str, right: &Expr) {
         let values: Vec<(String, Span)> = match right {
@@ -1146,26 +1215,14 @@ impl<'c> Compiler<'c> {
                 && is_list_name(&value)
                 && !matches!(parse_value(&value, &check.ty.name), Ok(None))
             {
-                // With a snapshot the tenants' lists are known: a list each
-                // of them defines is no value to check, and one some lack
-                // is an error naming them (sysdig-1.1 1.7).
-                if !self.tenants.is_empty() {
-                    let lacking: Vec<&str> = self
-                        .tenants
-                        .iter()
-                        .filter(|(_, names)| !names.lists.contains_key(&value))
-                        .map(|(tenant, _)| tenant.as_str())
-                        .collect();
-                    if in_list && !lacking.is_empty() {
-                        self.error(
-                            codes::FALCO_UNKNOWN_LIST,
-                            format!(
-                                "`{value}` is not a list of this block nor of the snapshot of {}: it is compared as the value '{value}'",
-                                crate::tenants_shown(&lacking)
-                            ),
-                            span,
-                        );
-                    }
+                // A workspace list definition (sysdig-1.1 1.13) comes
+                // before the snapshot: one that deploys to the rule's
+                // tenants is known; one that does not is an error.
+                if self.workspace_list(&value, span, in_list) {
+                    continue;
+                }
+                // With a snapshot the tenants' lists are known (sysdig-1.1 1.7).
+                if self.snapshot_list(&value, span, in_list) {
                     continue;
                 }
                 if in_list {

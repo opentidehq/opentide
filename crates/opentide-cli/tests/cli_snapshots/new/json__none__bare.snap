@@ -9,16 +9,16 @@ exit: 2
 {
   "command": "new",
   "duration_ms": 0,
-  "error": "missing command: choose from threat, objective, rule, falco",
+  "error": "missing command: choose from threat, objective, rule",
   "exit_code": 2,
   "failure": {
     "argument": null,
     "code": "usage_error",
     "crash_log": null,
-    "message": "missing command: choose from threat, objective, rule, falco",
+    "message": "missing command: choose from threat, objective, rule",
     "suggestion": null
   },
-  "message": "missing command: choose from threat, objective, rule, falco",
+  "message": "missing command: choose from threat, objective, rule",
   "next_actions": [],
   "ok": false,
   "schema_version": 1,

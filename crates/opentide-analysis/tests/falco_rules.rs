@@ -824,3 +824,67 @@ fn hover_and_completion_read_the_hosts_snapshots() {
         "{defaults:?}"
     );
 }
+
+/// A host with workspace `sysdig-falco.toml` entries (#3493).
+struct Defined(std::sync::Arc<opentide_core::sysdig::FalcoWorkspace>);
+
+impl opentide_analysis::WorkspaceHost for Defined {
+    fn document(&self, _uri: &str) -> Option<String> {
+        None
+    }
+    fn documents(&self) -> Vec<(String, String)> {
+        Vec::new()
+    }
+    fn falco_definitions(&self) -> Option<std::sync::Arc<opentide_core::sysdig::FalcoWorkspace>> {
+        Some(std::sync::Arc::clone(&self.0))
+    }
+}
+
+/// #3493, sysdig-1.1 1.13: hover and completion in a Sysdig condition read the
+/// host's workspace definitions.
+#[test]
+fn hover_and_completion_read_the_hosts_definitions() {
+    let text = "name: R\nconfigurations:\n  sysdig:\n    source: syscall\n    condition: ws_macro and proc.name = bash\n";
+    let host = Defined(std::sync::Arc::new(opentide_core::sysdig::FalcoWorkspace {
+        tenants: vec!["eu3".to_owned()],
+        definitions: std::sync::Arc::from(vec![opentide_core::sysdig::Definition {
+            kind: opentide_core::sysdig::DefinitionKind::Macro,
+            name: "ws_macro".to_owned(),
+            append: false,
+            condition: "evt.type = execve".to_owned(),
+            items: Vec::new(),
+            tenants: vec!["eu3".to_owned()],
+            path: ".opentide/configurations/platforms/sysdig-falco.toml".to_owned(),
+        }]),
+    }));
+    let at = text.find("ws_macro").unwrap() + 1;
+    assert_eq!(
+        opentide_analysis::hover(&host, LanguageId::TideYaml, text, at).as_deref(),
+        Some(
+            "**`ws_macro`** (macro, workspace definition)\n\n```falco\nevt.type = execve\n```\n\nDefined in `.opentide/configurations/platforms/sysdig-falco.toml`."
+        )
+    );
+    let typed = text.replacen("ws_macro and proc.name = bash", "proc.name = x and ws_", 1);
+    let end = typed.trim_end_matches('\n').len();
+    let macros: Vec<String> =
+        opentide_analysis::completions(&host, LanguageId::TideYaml, &typed, end)
+            .into_iter()
+            .filter(|item| item.kind == "macro")
+            .map(|item| item.label)
+            .collect();
+    assert_eq!(macros, ["ws_macro"]);
+    // And the diagnostics: the name is known.
+    let found = opentide_analysis::analyze(
+        &host,
+        AnalyzeRequest {
+            uri: "objects/rules/r.yaml".into(),
+            language: LanguageId::TideYaml,
+            text: text.into(),
+        },
+    )
+    .diagnostics;
+    assert!(
+        !found.iter().any(|d| d.code.starts_with("falco_unknown")),
+        "{found:?}"
+    );
+}

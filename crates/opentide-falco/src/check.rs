@@ -252,6 +252,12 @@ fn condition_diagnostics(text: &str, ctx: &Context, tree: &cst::Parsed) -> Vec<D
     let mut compiler = compile::Compiler::new(catalog, &ctx.field_source());
     compiler.sysdig = ctx.sysdig;
     compiler.tenants.clone_from(&ctx.tenants);
+    compiler.definitions.clone_from(&ctx.definitions);
+    if ctx.definitions.is_some() {
+        compiler.reached = ctx
+            .reached()
+            .map(|r| r.into_iter().map(str::to_owned).collect());
+    }
     compiler.condition(ast);
     for f in compiler.findings {
         let mut d = match f.level {
@@ -269,6 +275,16 @@ fn condition_diagnostics(text: &str, ctx: &Context, tree: &cst::Parsed) -> Vec<D
     collect_identifiers(ast, &mut identifiers);
     for (name, span) in identifiers {
         if name == TUNED && lead.is_some() {
+            continue;
+        }
+        if let crate::WorkspaceName::NotDeployed(tenants) = ctx.workspace_macro(&name)
+            && !ctx.macros.contains_key(&name)
+        {
+            out.push(Diagnostic::error(
+                codes::SYSDIG_FALCO_NOT_DEPLOYED,
+                crate::not_deployed(&name, "macro", &tenants),
+                range(text, to_text(place(span))),
+            ));
             continue;
         }
         if !ctx.is_macro(&name) {
@@ -313,6 +329,14 @@ fn condition_diagnostics(text: &str, ctx: &Context, tree: &cst::Parsed) -> Vec<D
     for (name, span) in list_values {
         // Already an error where Sysdig refuses the bare name.
         if ctx.is_list(&name) || bare.iter().any(|(_, _, at)| *at == span) {
+            continue;
+        }
+        if let crate::WorkspaceName::NotDeployed(tenants) = ctx.workspace_list(&name) {
+            out.push(Diagnostic::error(
+                codes::SYSDIG_FALCO_NOT_DEPLOYED,
+                crate::not_deployed(&name, "list", &tenants),
+                range(text, to_text((span.start, span.end))),
+            ));
             continue;
         }
         let at = range(text, to_text((span.start, span.end)));
@@ -694,6 +718,12 @@ pub(crate) fn analyze_output_lines(text: &str, ctx: &Context) -> AnalyzeResult {
             let mut compiler = compile::Compiler::new(catalog, &ctx.field_source());
             compiler.sysdig = ctx.sysdig;
             compiler.tenants.clone_from(&ctx.tenants);
+            compiler.definitions.clone_from(&ctx.definitions);
+            if ctx.definitions.is_some() {
+                compiler.reached = ctx
+                    .reached()
+                    .map(|r| r.into_iter().map(str::to_owned).collect());
+            }
             let ok = compiler.output_token(&expr);
             if ok {
                 for f in compiler

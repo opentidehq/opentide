@@ -100,7 +100,6 @@ impl Settings {
                             ObjectFamily::Threat => "threat",
                             ObjectFamily::Objective => "objective",
                             ObjectFamily::Rule => "rule",
-                            ObjectFamily::Falco => "falco",
                         }
                         .to_owned()
                     })

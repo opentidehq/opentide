@@ -247,6 +247,10 @@ pub struct Profiles {
     /// which a Sysdig block's names resolve against (sysdig-1.1 1.7, #3493);
     /// `None` when no tenant has one.
     pub sysdig_tenants: Option<std::sync::Arc<opentide_core::sysdig::Tenants>>,
+    /// The workspace's `sysdig-falco.toml` entries, which a Sysdig block's
+    /// names resolve against before the snapshot (sysdig-1.1 1.13, #3493);
+    /// `None` when there are none.
+    pub falco_definitions: Option<std::sync::Arc<opentide_core::sysdig::FalcoWorkspace>>,
 }
 
 /// Why a workspace file that sets a profile could not be read
@@ -311,12 +315,25 @@ impl Profiles {
             })
             .filter(|tenants| !tenants.is_empty())
             .map(std::sync::Arc::new);
+        let falco_definitions = root
+            .and_then(|root| {
+                opentide_workspace::catalogs::falco::workspace(fs, root)
+                    .inspect_err(|error| {
+                        tracing::warn!(
+                            "the Falco definitions were not read, the configuration is not usable: {error}"
+                        );
+                    })
+                    .ok()
+            })
+            .filter(|workspace| !workspace.definitions.is_empty())
+            .map(std::sync::Arc::new);
         Self {
             host: MemoryWorkspace { files },
             datasets,
             visibility_problem,
             graylog_tenants,
             sysdig_tenants,
+            falco_definitions,
         }
     }
 
@@ -326,11 +343,9 @@ impl Profiles {
         let text = universal_newlines(text);
         let lines = LineStarts::new(&text);
         let styles = crate::tide::ShownStyles::new(&text);
-        let reports = self.datasets.scope(|| {
-            crate::tide::with_sysdig_tenants(self.sysdig_tenants.clone(), || {
-                crate::analyze_queries(&self.host, &text)
-            })
-        });
+        let reports = self
+            .datasets
+            .scope(|| self.with_sysdig(|| crate::analyze_queries(&self.host, &text)));
         let mut checked: Vec<CheckedQuery> = reports
             .into_iter()
             .map(|report| {
@@ -410,6 +425,14 @@ impl Profiles {
 }
 
 impl Profiles {
+    /// Runs `f` with the workspace's Sysdig names in scope: the snapshotted
+    /// tenants and the `sysdig-falco.toml` entries.
+    fn with_sysdig<R>(&self, f: impl FnOnce() -> R) -> R {
+        crate::tide::with_sysdig_tenants(self.sysdig_tenants.clone(), || {
+            crate::tide::with_falco_definitions(self.falco_definitions.clone(), f)
+        })
+    }
+
     /// Everything the engine reports for the object file `text` at `path`
     /// (`check_file`): its queries' findings and the platform blocks'
     /// advisories. The language server publishes `validate`'s and `lint`'s
@@ -420,7 +443,7 @@ impl Profiles {
         let lines = LineStarts::new(&text);
         let styles = crate::tide::ShownStyles::new(&text);
         let (response, blocks) = self.datasets.scope(|| {
-            crate::tide::with_sysdig_tenants(self.sysdig_tenants.clone(), || {
+            self.with_sysdig(|| {
                 (
                     crate::analyze(
                         &self.host,
@@ -455,7 +478,7 @@ impl Profiles {
         let styles = crate::tide::ShownStyles::new(text);
         // The workspace's datasets, on the thread of lint's job (#1142).
         let (response, blocks) = self.datasets.scope(|| {
-            crate::tide::with_sysdig_tenants(self.sysdig_tenants.clone(), || {
+            self.with_sysdig(|| {
                 (
                     crate::analyze_tide_parsed(&self.host, &path.to_string_lossy(), text, document),
                     crate::analyze_blocks_parsed(&self.host, text, document),
@@ -1212,7 +1235,74 @@ impl QueryCheck for EngineQueries {
                 }
             }
         }
+        falco_file_findings(&profiles, fs, root, severity, as_warnings, &mut found);
         found
+    }
+}
+
+/// What the Falco engine finds in `platforms/sysdig-falco.toml`: each macro's
+/// condition parsed (an append after its base's text) and each append's base
+/// ([`crate::sysdig_falco::falco_entry_diagnostics`]), placed at the entry's
+/// body or name. A finding the file's own reader reports (shape, tenants,
+/// names, duplicates, cycles) is `validate`'s configuration check.
+fn falco_file_findings(
+    profiles: &Profiles,
+    fs: &dyn FileSystem,
+    root: &Path,
+    severity: Severity,
+    as_warnings: bool,
+    found: &mut QueryFindings,
+) {
+    use opentide_workspace::sysdig_falco::FILE;
+    let Some(workspace) = profiles.falco_definitions.as_deref() else {
+        return;
+    };
+    let Ok(bytes) = fs.read(&root.join(FILE)) else {
+        return;
+    };
+    let text = String::from_utf8_lossy(&bytes);
+    let engine_only = crate::sysdig_falco::diagnostics(
+        &text,
+        &workspace.tenants,
+        profiles.sysdig_tenants.as_deref(),
+    )
+    .into_iter()
+    // What the file's reader finds is `validate`'s configuration check.
+    .filter(|finding| {
+        !matches!(
+            finding.code.as_str(),
+            "sysdig_falco_config"
+                | "sysdig_falco_tenant"
+                | "sysdig_falco_duplicate"
+                | "falco_definition_name"
+                | "falco_append_condition"
+                | "falco_definition_cycle"
+        )
+    });
+    for finding in engine_only {
+        let (line, column) =
+            opentide_workspace::validate::line_and_column(&text, finding.span.start);
+        let (end_line, end_column) =
+            opentide_workspace::validate::line_and_column(&text, finding.span.end);
+        let level = if finding.severity == EngineSeverity::Error && !as_warnings {
+            severity
+        } else {
+            Severity::Warning
+        };
+        let mut diagnostic = Diagnostic::new(finding.code, level, finding.message)
+            .object("", "configuration")
+            .with("source", ENGINE_SOURCE);
+        diagnostic.file_path = Some(root.join(FILE));
+        diagnostic.path = Some(FILE.to_owned());
+        diagnostic.line = Some(line);
+        diagnostic.column = Some(column);
+        diagnostic.end_line = Some(end_line);
+        diagnostic.end_column = Some(end_column);
+        if level == Severity::Warning {
+            found.warnings.push(diagnostic);
+        } else {
+            found.errors.push(diagnostic);
+        }
     }
 }
 
@@ -1312,6 +1402,7 @@ mod tests {
             visibility_problem: None,
             graylog_tenants: Vec::new(),
             sysdig_tenants: None,
+            falco_definitions: None,
         };
         let queries = profiles.check_object(text);
         assert_eq!(queries.len(), 2, "{queries:?}");
@@ -1353,6 +1444,7 @@ mod tests {
             visibility_problem: None,
             graylog_tenants: Vec::new(),
             sysdig_tenants: None,
+            falco_definitions: None,
         };
         let queries = profiles.check_object(text);
         let rule = queries
@@ -1804,6 +1896,7 @@ mod tests {
             visibility_problem: None,
             graylog_tenants: Vec::new(),
             sysdig_tenants: None,
+            falco_definitions: None,
         };
         let workspace = profiles(Some(&declares("Declared_CL")));
         let objects: Vec<String> = (0..64)
@@ -1934,6 +2027,174 @@ mod tests {
             unknown_rule(&none),
             [("falco_unknown_rule".to_owned(), EngineSeverity::Warning)]
         );
+    }
+
+    /// #3493, sysdig-1.1 1.13: the profiles read the workspace's
+    /// `sysdig-falco.toml` entries, and a Sysdig rule's names resolve against
+    /// them; one that does not deploy to the rule's tenant is an error.
+    #[test]
+    fn a_workspace_definition_resolves_a_rules_macro() {
+        let fs = opentide_workspace::MemoryFs::new();
+        let falco = |tenants: &str| {
+            format!(
+                "[[macros]]\nname = \"ws_macro\"\ntenants = [{tenants}]\ncondition = \"evt.type = execve\"\n"
+            )
+        };
+        fs.write(
+            "/ws/.opentide/configurations/platforms/sysdig.toml",
+            "enabled = true\n[[tenants]]\nname = \"eu3\"\n[[tenants]]\nname = \"us2\"\n",
+        );
+        fs.write(
+            "/ws/.opentide/configurations/platforms/sysdig-falco.toml",
+            falco("\"eu3\", \"us2\""),
+        );
+        let rule = |tenants: &str| {
+            format!(
+                "name: R\nconfigurations:\n  sysdig:\n    status: DESIGN\n    source: syscall\n{tenants}    condition: ws_macro and proc.name = bash\n"
+            )
+        };
+        let codes = |profiles: &Profiles, text: &str| -> Vec<(String, EngineSeverity)> {
+            profiles
+                .check_object(text)
+                .into_iter()
+                .flat_map(|query| query.findings)
+                .map(|finding| (finding.code, finding.severity))
+                .collect()
+        };
+        let profiles = Profiles::install(&fs, Some(Path::new("/ws")));
+        assert_eq!(
+            profiles
+                .falco_definitions
+                .as_ref()
+                .map(|d| d.definitions.len()),
+            Some(1)
+        );
+        // No `tenants`: every configured tenant, which the entry is for.
+        assert_eq!(codes(&profiles, &rule("")), []);
+        fs.write(
+            "/ws/.opentide/configurations/platforms/sysdig-falco.toml",
+            falco("\"eu3\""),
+        );
+        let profiles = Profiles::install(&fs, Some(Path::new("/ws")));
+        assert_eq!(codes(&profiles, &rule("    tenants: [eu3]\n")), []);
+        assert_eq!(
+            codes(&profiles, &rule("    tenants: [us2]\n")),
+            [(
+                "sysdig_falco_not_deployed".to_owned(),
+                EngineSeverity::Error
+            )]
+        );
+        // Without the definition, the macro is unknown, as before.
+        let none = Profiles::install(&opentide_workspace::MemoryFs::new(), Some(Path::new("/ws")));
+        assert!(none.falco_definitions.is_none());
+        assert_eq!(
+            codes(&none, &rule("")),
+            [("falco_unknown_macro".to_owned(), EngineSeverity::Warning)]
+        );
+    }
+
+    /// #3493: what the Falco engine finds in `sysdig-falco.toml` is placed at
+    /// its entry: an error as an error (a warning under `as_warnings`), a
+    /// warning as a warning, and what the file's reader finds is left to
+    /// `validate`'s configuration check.
+    #[test]
+    fn the_falco_files_engine_findings_are_placed_at_their_entries() {
+        let fs = opentide_workspace::MemoryFs::new();
+        fs.write(
+            "/ws/.opentide/configurations/platforms/sysdig.toml",
+            "enabled = true\n[[tenants]]\nname = \"eu3\"\n",
+        );
+        fs.write(
+            "/ws/.opentide/configurations/platforms/sysdig-falco.toml",
+            "[[macros]]\nname = \"m\"\ntenants = [\"eu3\", \"nope\"]\ncondition = \"evt.type = = execve\"\n\n[[macros]]\nname = \"hook\"\ntenants = [\"eu3\"]\nappend = true\ncondition = \"and proc.name = x\"\n",
+        );
+        let profiles = Profiles::install(&fs, Some(Path::new("/ws")));
+        let run = |severity: Severity, as_warnings: bool| {
+            let mut found = QueryFindings::default();
+            falco_file_findings(
+                &profiles,
+                &fs,
+                Path::new("/ws"),
+                severity,
+                as_warnings,
+                &mut found,
+            );
+            found
+        };
+        let codes =
+            |list: &[Diagnostic]| -> Vec<String> { list.iter().map(|d| d.code.clone()).collect() };
+        // An error as an error, a warning as a warning; the reader's finding
+        // (the tenant `nope`) is not repeated.
+        let found = run(Severity::Error, false);
+        assert_eq!(codes(&found.errors), ["falco_parse_error"]);
+        assert_eq!(codes(&found.warnings), ["sysdig_falco_base_missing"]);
+        let parse = &found.errors[0];
+        assert_eq!(
+            parse.path.as_deref(),
+            Some(".opentide/configurations/platforms/sysdig-falco.toml")
+        );
+        assert_eq!(parse.line, Some(4));
+        assert!(parse.end_line >= parse.line);
+        assert_eq!(
+            parse.file_path.as_deref(),
+            Some(Path::new(
+                "/ws/.opentide/configurations/platforms/sysdig-falco.toml"
+            ))
+        );
+        // Reported as warnings: both are.
+        let found = run(Severity::Warning, true);
+        assert!(found.errors.is_empty());
+        assert_eq!(
+            codes(&found.warnings),
+            ["falco_parse_error", "sysdig_falco_base_missing"]
+        );
+        // No file, or no definitions: nothing.
+        let empty = opentide_workspace::MemoryFs::new();
+        let none = Profiles::install(&empty, Some(Path::new("/ws")));
+        let mut found = QueryFindings::default();
+        falco_file_findings(
+            &none,
+            &empty,
+            Path::new("/ws"),
+            Severity::Error,
+            false,
+            &mut found,
+        );
+        assert!(found.errors.is_empty() && found.warnings.is_empty());
+        let mut found = QueryFindings::default();
+        falco_file_findings(
+            &profiles,
+            &empty,
+            Path::new("/ws"),
+            Severity::Error,
+            false,
+            &mut found,
+        );
+        assert!(found.errors.is_empty() && found.warnings.is_empty());
+    }
+
+    /// #3493: a rule that names no tenants reaches the workspace's
+    /// configured tenants: a definition for another is not deployed to it.
+    #[test]
+    fn a_rule_with_no_tenants_reaches_only_the_configured_ones() {
+        let fs = opentide_workspace::MemoryFs::new();
+        fs.write(
+            "/ws/.opentide/configurations/platforms/sysdig.toml",
+            "enabled = true\n[[tenants]]\nname = \"eu3\"\n",
+        );
+        fs.write(
+            "/ws/.opentide/configurations/platforms/sysdig-falco.toml",
+            "[[macros]]\nname = \"ws_macro\"\ntenants = [\"us2\"]\ncondition = \"evt.type = execve\"\n",
+        );
+        let profiles = Profiles::install(&fs, Some(Path::new("/ws")));
+        let rule = "name: R\nconfigurations:\n  sysdig:\n    status: DESIGN\n    source: syscall\n    condition: ws_macro and proc.name = bash\n";
+        let codes: Vec<String> = profiles
+            .check_object(rule)
+            .into_iter()
+            .flat_map(|query| query.findings)
+            .map(|finding| finding.code)
+            .collect();
+        assert_eq!(codes, ["sysdig_falco_not_deployed"]);
     }
 
     /// #1950: why the declared datasets could not be read is a typed error

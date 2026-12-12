@@ -28,7 +28,6 @@ fn family_label(family: &str) -> String {
         "threat" => "Threat Vector".to_owned(),
         "objective" => "Detection Objective".to_owned(),
         "rule" => "Detection Rule".to_owned(),
-        "falco" => "Falco Definition".to_owned(),
         // `str.capitalize()`: the first character upper-cased, the rest lower.
         other => {
             let mut characters = other.chars();

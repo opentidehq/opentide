@@ -27,48 +27,6 @@ exit: 0
 
 ━━━ stderr · empty
 
-━━━ ws/.opentide/templates/falco.1.0.template.yaml · created 0644
-name: 
-
-metadata:
-  uuid: 
-  schema: falco::1.0
-  version: 
-  created: YYYY-MM-DD
-  modified: YYYY-MM-DD
-  tlp: 
-  author: 
-  #contributors:
-    #- 
-  organisation:
-    uuid: 
-    name: 
-description: |
-  ...
-falco:
-  #macro: 
-  #list: 
-  #append: false
-  #condition: |
-    #...
-  #items:
-    #- 3
-configurations:
-  sysdig:
-    #enabled: false
-    status: 
-    #tenants:
-      #- 
-    #flags:
-      #- 
-#references:
-  #public:
-    #1: 
-  #internal:
-    #key: 
-  #reports:
-    #- 
-
 ━━━ ws/.opentide/templates/objective.1.0.template.yaml · created 0644
 name: 
 
@@ -3497,53 +3455,6 @@ threat:
             "    #calculated_fields:",
             "      #- name: ",
             "        #expression: "
-        ]
-    },
-    "falco Template": {
-        "prefix": "tide-falco",
-        "scope": "yaml,opentide-yaml,opentide-threat,opentide-objective,opentide-rule",
-        "description": "falco: a new object from the generated template, with a tabstop on every field to fill.",
-        "body": [
-            "name: ${1:name}",
-            "",
-            "metadata:",
-            "  uuid: ${2:uuid}",
-            "  schema: falco::1.0",
-            "  version: ${3:version}",
-            "  created: YYYY-MM-DD",
-            "  modified: YYYY-MM-DD",
-            "  tlp: ${4:tlp}",
-            "  author: ${5:author}",
-            "  #contributors:",
-            "    #- ",
-            "  organisation:",
-            "    uuid: ${6:uuid}",
-            "    name: ${7:name}",
-            "description: |",
-            "  ${8:...}",
-            "falco:",
-            "  #macro: ",
-            "  #list: ",
-            "  #append: false",
-            "  #condition: |",
-            "    #...",
-            "  #items:",
-            "    #- 3",
-            "configurations:",
-            "  sysdig:",
-            "    #enabled: false",
-            "    status: ${9:status}",
-            "    #tenants:",
-            "      #- ",
-            "    #flags:",
-            "      #- ",
-            "#references:",
-            "  #public:",
-            "    #1: ",
-            "  #internal:",
-            "    #key: ",
-            "  #reports:",
-            "    #- "
         ]
     },
     "Platform configuration : Carbon Black Cloud Enterprise EDR Template": {

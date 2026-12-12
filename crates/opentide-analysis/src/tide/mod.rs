@@ -51,7 +51,7 @@ use std::sync::Arc;
 use yaml::YamlNode;
 
 pub use elastic::{ElasticTenant, duration_millis, elastic_query_language, elastic_tenants};
-pub use falco::{falco_context, with_sysdig_tenants};
+pub use falco::{falco_context, with_falco_definitions, with_sysdig_tenants};
 pub use field_tokens::{FieldSyntax, platform_field_syntax};
 pub use injection::hunt_query_language;
 pub use intel::{
@@ -79,9 +79,6 @@ fn objective_template() -> &'static str {
 }
 fn threat_template() -> &'static str {
     opentide_dataset::text!("data/catalogs/tide/templates/threat.1.0.template.yaml")
-}
-fn falco_template() -> &'static str {
-    opentide_dataset::text!("data/catalogs/tide/templates/falco.1.0.template.yaml")
 }
 
 /// Map a `configurations` field path to an injected query language.
@@ -2010,7 +2007,6 @@ pub fn snippet(kind: &str) -> Option<&'static str> {
         "rule" => Some(rule_template()),
         "objective" => Some(objective_template()),
         "threat" => Some(threat_template()),
-        "falco" => Some(falco_template()),
         _ => None,
     }
 }

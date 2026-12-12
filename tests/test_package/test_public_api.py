@@ -134,7 +134,6 @@ def test_the_console_script_is_the_launcher() -> None:
 @pytest.mark.parametrize(
     "module",
     [
-        "falco",
         "metadata",
         "objective",
         "platform",

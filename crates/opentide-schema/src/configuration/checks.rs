@@ -23,6 +23,13 @@ use crate::platforms::PlatformId;
 use crate::tree::{Builder, Node, NodeRef, Value};
 use opentide_core::json::Json;
 
+/// The name stem of `platforms/sysdig-falco.toml`: the Falco macros and lists
+/// of the Sysdig tenants, which is no platform's configuration.
+pub const FALCO_FILE_STEM: &str = "sysdig-falco";
+
+/// The key of `platforms/sysdig-falco.toml`.
+pub const FALCO_FILE_KEY: &str = "platforms/sysdig-falco.toml";
+
 /// Router key of a platform file opentide has no dedicated model for.
 pub const GENERIC_PLATFORM_FILE: &str = "platforms/*.toml";
 
@@ -113,6 +120,9 @@ pub fn file_key(path: &str) -> Option<String> {
     }
     if count >= 2 && parts[count - 2] == "platforms" {
         let identifier = name.strip_suffix(".toml").unwrap_or(name);
+        if identifier == FALCO_FILE_STEM {
+            return Some(FALCO_FILE_KEY.to_owned());
+        }
         if PLATFORMS.contains(&identifier) {
             return Some(format!("platforms/{identifier}.toml"));
         }
@@ -747,6 +757,28 @@ pub fn workspace_issues(resolved: Node<'_>) -> Vec<Finding> {
         }
     }
     issues
+}
+
+/// The names of the `[[tenants]]` of the resolved `platforms/sysdig.toml`.
+pub fn configured_sysdig_tenants(resolved: Node<'_>) -> Vec<String> {
+    let Some(Value::Seq(tenants)) = resolved
+        .get("platforms")
+        .and_then(|platforms| platforms.get("sysdig"))
+        .and_then(|sysdig| sysdig.get("tenants"))
+        .map(Node::value)
+    else {
+        return Vec::new();
+    };
+    let mut names: Vec<String> = Vec::new();
+    for name in tenants
+        .iter()
+        .filter_map(|tenant| tenant.get("name")?.as_str().map(str::to_owned))
+    {
+        if !names.contains(&name) {
+            names.push(name);
+        }
+    }
+    names
 }
 
 /// The file and key named in the message: a merged document has no single

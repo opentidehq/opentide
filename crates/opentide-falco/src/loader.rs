@@ -77,6 +77,8 @@ fn lists_in_order(ctx: &Context) -> std::sync::Arc<Lists> {
         BTreeMap<String, Vec<String>>,
         Vec<String>,
         Tenants,
+        Option<std::sync::Arc<[opentide_core::sysdig::Definition]>>,
+        Vec<String>,
         std::sync::Arc<Lists>,
     )>;
     thread_local! {
@@ -85,7 +87,7 @@ fn lists_in_order(ctx: &Context) -> std::sync::Arc<Lists> {
         /// tunings expand them in turn.
         static LAST: std::cell::RefCell<Last> = const { std::cell::RefCell::new(None) };
     }
-    if ctx.lists.is_empty() && !ctx.snapshotted() {
+    if ctx.lists.is_empty() && !ctx.snapshotted() && workspace_lists(ctx).is_empty() {
         return std::sync::Arc::clone(
             DEFAULTS.get_or_init(|| std::sync::Arc::new(expand_lists_in_order(ctx))),
         );
@@ -101,10 +103,14 @@ fn lists_in_order(ctx: &Context) -> std::sync::Arc<Lists> {
     if let Some(hit) = LAST.with(|last| {
         last.borrow()
             .as_ref()
-            .filter(|(lists, order, tenants, _)| {
-                *lists == ctx.lists && *order == ctx.list_order && same_tenants(tenants)
+            .filter(|(lists, order, tenants, definitions, reached, _)| {
+                *lists == ctx.lists
+                    && *order == ctx.list_order
+                    && same_tenants(tenants)
+                    && same_definitions(definitions.as_ref(), ctx.definitions.as_ref())
+                    && *reached == reached_tenants(ctx)
             })
-            .map(|(_, _, _, expanded)| std::sync::Arc::clone(expanded))
+            .map(|(_, _, _, _, _, expanded)| std::sync::Arc::clone(expanded))
     }) {
         return hit;
     }
@@ -114,6 +120,8 @@ fn lists_in_order(ctx: &Context) -> std::sync::Arc<Lists> {
             ctx.lists.clone(),
             ctx.list_order.clone(),
             ctx.tenants.clone(),
+            ctx.definitions.clone(),
+            reached_tenants(ctx),
             std::sync::Arc::clone(&expanded),
         ));
     });
@@ -171,6 +179,75 @@ impl Lists {
     }
 }
 
+/// Both hold no definitions, or the same ones.
+fn same_definitions(
+    a: Option<&std::sync::Arc<[opentide_core::sysdig::Definition]>>,
+    b: Option<&std::sync::Arc<[opentide_core::sysdig::Definition]>>,
+) -> bool {
+    match (a, b) {
+        (None, None) => true,
+        (Some(a), Some(b)) => std::sync::Arc::ptr_eq(a, b),
+        _ => false,
+    }
+}
+
+/// The tenants the rule reaches, as the cache of the expansion keys on them.
+fn reached_tenants(ctx: &Context) -> Vec<String> {
+    if ctx.definitions.is_none() {
+        return Vec::new();
+    }
+    ctx.reached()
+        .map(|r| r.into_iter().map(str::to_owned).collect())
+        .unwrap_or_default()
+}
+
+/// The workspace's lists that every tenant the rule reaches has, by name, in
+/// file order, each with its base's items followed by its appends' in file
+/// order (the order deploy follows too). A list the tenants have with other
+/// items stays a name, as with snapshots; one only appended to has no base
+/// and is not one.
+fn workspace_lists(ctx: &Context) -> Vec<(String, Vec<String>)> {
+    use opentide_core::sysdig::DefinitionKind::List;
+    if ctx.definitions.is_none() {
+        return Vec::new();
+    }
+    let mut names: Vec<&str> = Vec::new();
+    for d in ctx.definitions().iter().filter(|d| d.kind == List) {
+        if !names.contains(&d.name.as_str()) {
+            names.push(&d.name);
+        }
+    }
+    let reached = ctx.reached();
+    names
+        .into_iter()
+        .filter(|name| {
+            !matches!(
+                ctx.workspace_list(name),
+                crate::WorkspaceName::NotDeployed(_)
+            )
+        })
+        .filter_map(|name| {
+            let variants: Vec<Option<Vec<String>>> = match &reached {
+                None => vec![ctx.workspace_pieces(List, name, None)],
+                Some(reached) => reached
+                    .iter()
+                    .map(|t| ctx.workspace_pieces(List, name, Some(t)))
+                    .collect(),
+            };
+            let mut distinct: Vec<Vec<String>> = Vec::new();
+            for items in variants.into_iter().flatten() {
+                if !distinct.contains(&items) {
+                    distinct.push(items);
+                }
+            }
+            match distinct.as_slice() {
+                [items] => Some((name.to_owned(), items.clone())),
+                _ => None,
+            }
+        })
+        .collect()
+}
+
 fn expand_lists_in_order(ctx: &Context) -> Lists {
     Lists::new(expand_lists_order(ctx))
 }
@@ -216,6 +293,14 @@ fn expand_lists_order(ctx: &Context) -> Vec<(String, Vec<String>)> {
             .map(str::to_owned)
             .collect(),
     };
+    // The workspace's definitions come between the two (sysdig-1.1 1.13,
+    // Resolution): after the defaults and the tenants', before the block.
+    let workspace = workspace_lists(ctx);
+    for (name, _) in &workspace {
+        if !order.contains(name) {
+            order.push(name.clone());
+        }
+    }
     for name in &block_order {
         if !order.contains(name) {
             order.push(name.clone());
@@ -225,6 +310,12 @@ fn expand_lists_order(ctx: &Context) -> Vec<(String, Vec<String>)> {
         ctx.lists
             .get(name)
             .cloned()
+            .or_else(|| {
+                workspace
+                    .iter()
+                    .find(|(n, _)| n == name)
+                    .map(|(_, items)| items.clone())
+            })
             .or_else(|| match &tenant_lists {
                 None => catalog.lists.get(name).map(|l| l.items.clone()),
                 Some(lists) => lists.get(name).map(|items| items.to_vec()),
@@ -483,7 +574,8 @@ pub(crate) fn misplaced_lists(
 }
 
 /// How many items the list `name` expands to: the block's or the default
-/// one's, else a tenant's (#3493), the first snapshot that has it.
+/// one's, else the workspace's (sysdig-1.1 1.13, through `lists_in_order`), else a tenant's
+/// (#3493), the first snapshot that has it.
 fn list_len(ctx: &Context, name: &str) -> usize {
     lists_in_order(ctx)
         .iter()
@@ -1954,3 +2046,71 @@ fn right_edge(b: &[u8], end: usize, Ghost(t): Ghost<Seq<char>>, Ghost(j): Ghost<
 }
 
 } // verus!
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use opentide_core::sysdig::{Definition, DefinitionKind};
+    use std::sync::Arc;
+
+    fn list(name: &str, tenants: &[&str]) -> Definition {
+        Definition {
+            kind: DefinitionKind::List,
+            name: name.to_owned(),
+            append: false,
+            condition: String::new(),
+            items: vec!["a".to_owned()],
+            tenants: tenants.iter().map(|t| (*t).to_owned()).collect(),
+            path: "f".to_owned(),
+        }
+    }
+
+    fn context(definitions: &Arc<[Definition]>, block: &[&str]) -> Context {
+        Context {
+            sysdig: true,
+            definitions: Some(Arc::clone(definitions)),
+            block_tenants: Some(block.iter().map(|t| (*t).to_owned()).collect()),
+            configured_tenants: vec!["eu3".to_owned(), "us2".to_owned()],
+            ..Context::default()
+        }
+    }
+
+    fn names(lists: &Lists) -> Vec<&str> {
+        lists.order.iter().map(|(name, _)| name.as_str()).collect()
+    }
+
+    /// The expansion of the workspace's lists is kept for the next condition
+    /// of the same block (the same entries, the same tenants reached), and
+    /// worked out again for a block that reaches other tenants.
+    #[test]
+    fn the_expansion_is_kept_per_block_and_tenants_reached() {
+        let definitions: Arc<[Definition]> = Arc::from(vec![list("ws_eu3_list", &["eu3"])]);
+        let eu3 = context(&definitions, &["eu3"]);
+        let first = lists_in_order(&eu3);
+        assert!(names(&first).contains(&"ws_eu3_list"));
+        assert!(Arc::ptr_eq(&first, &lists_in_order(&eu3)));
+        // Other tenants: the list is not theirs, so it is not expanded.
+        let us2 = context(&definitions, &["us2"]);
+        let other = lists_in_order(&us2);
+        assert!(!names(&other).contains(&"ws_eu3_list"));
+        // Back to the first: worked out again, the same.
+        assert!(names(&lists_in_order(&eu3)).contains(&"ws_eu3_list"));
+        // Entries read from another file are other entries.
+        let same_text: Arc<[Definition]> = Arc::from(vec![list("ws_eu3_list", &["eu3"])]);
+        let again = lists_in_order(&context(&same_text, &["eu3"]));
+        assert!(!Arc::ptr_eq(&first, &again));
+    }
+
+    /// Without entries, the expansion is the one of the defaults and the
+    /// block's own lists, kept as well.
+    #[test]
+    fn a_block_without_entries_keeps_its_expansion() {
+        let mut ctx = Context::default();
+        ctx.lists.insert("own".to_owned(), vec!["x".to_owned()]);
+        let first = lists_in_order(&ctx);
+        assert!(Arc::ptr_eq(&first, &lists_in_order(&ctx)));
+        assert!(!reached_tenants(&ctx).iter().any(|_| true));
+        let definitions: Arc<[Definition]> = Arc::from(vec![list("l", &["eu3"])]);
+        assert_eq!(reached_tenants(&context(&definitions, &["eu3"])), ["eu3"]);
+    }
+}

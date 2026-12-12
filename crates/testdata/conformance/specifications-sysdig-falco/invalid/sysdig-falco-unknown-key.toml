@@ -1,0 +1,6 @@
+# sysdig_falco_config: a key the table does not have.
+[[lists]]
+name = "ci_runners"
+tenants = ["sysdig-eu3"]
+items = ["gitlab-runner"]
+status = "PRODUCTION"

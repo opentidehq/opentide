@@ -150,7 +150,7 @@ const PLATFORM_VALUES: [(&str, &[KnownValue]); 5] = [
 /// `opentide new <family>`'s arguments.
 #[derive(Debug, Clone, Default)]
 pub struct NewArgs {
-    /// `threat`, `objective`, `rule` or `falco`.
+    /// `threat`, `objective` or `rule`.
     pub family: String,
     /// `--name`.
     pub name: Option<String>,
@@ -175,7 +175,6 @@ impl From<&crate::tree::NewCommand> for NewArgs {
         };
         match command {
             NewCommand::Threat(args) => new("threat", &args.name, &args.path),
-            NewCommand::Falco(args) => new("falco", &args.name, &args.path),
             NewCommand::Objective(args) => Self {
                 threats: args.threat.clone(),
                 ..new("objective", &args.name, &args.path)

@@ -236,6 +236,42 @@ pub struct TenantNames {
     pub lists: std::collections::BTreeMap<String, Vec<String>>,
     /// The rules' names.
     pub rules: std::collections::BTreeSet<String>,
+    /// Each macro's own entries, by name, in ascending id: empty for a
+    /// snapshot taken before `entries` was recorded, whose joined `macros`
+    /// text is all there is.
+    pub macro_entries: std::collections::BTreeMap<String, Vec<SnapshotEntry>>,
+    /// Each list's own entries, by name, as [`Self::macro_entries`].
+    pub list_entries: std::collections::BTreeMap<String, Vec<SnapshotEntry>>,
+    /// The entries deploy recorded for the tenant
+    /// (`.opentide/states/sysdig-falco/<tenant>.json`): their ids say which
+    /// of the snapshot's entries the file's own entries already account for.
+    pub recorded: Vec<RecordedEntry>,
+}
+
+/// One entry of a macro or list in a tenant's snapshot.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct SnapshotEntry {
+    /// Sysdig's id.
+    pub id: i64,
+    /// Whether the entry appends.
+    pub append: bool,
+    /// A macro entry's condition.
+    pub condition: String,
+    /// A list entry's items.
+    pub items: Vec<String>,
+}
+
+/// One entry of a tenant's Falco state file.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RecordedEntry {
+    /// Macro or list.
+    pub kind: DefinitionKind,
+    /// The name.
+    pub name: String,
+    /// Whether it appends.
+    pub append: bool,
+    /// Sysdig's id.
+    pub id: i64,
 }
 
 /// Every snapshotted tenant's [`TenantNames`], by tenant name.
@@ -254,9 +290,79 @@ pub fn joins(source: &str, held: &str) -> bool {
     policy_type(source) == Some(held)
 }
 
+/// Whether a Falco definition of the workspace is a macro or a list.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DefinitionKind {
+    /// A macro.
+    Macro,
+    /// A list.
+    List,
+}
+
+/// A macro or list entry of the workspace's `platforms/sysdig-falco.toml`
+/// as name resolution reads it (sysdig-1.1 1.13; opentidehq/opentide#3493):
+/// a rule's bare name resolves, for each tenant the rule deploys to, against
+/// the block, then that tenant's entries, then its snapshot (the bundled
+/// defaults only without one). Disabled entries are not read.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Definition {
+    /// A macro or a list.
+    pub kind: DefinitionKind,
+    /// The macro's or list's name.
+    pub name: String,
+    /// The entry appends to the definition of that name.
+    pub append: bool,
+    /// A macro's condition, lines joined with single spaces; empty for a
+    /// list.
+    pub condition: String,
+    /// A list's items; empty for a macro.
+    pub items: Vec<String>,
+    /// The tenants it is for: at least one.
+    pub tenants: Vec<String>,
+    /// The file, workspace-relative, for messages and hover.
+    pub path: String,
+}
+
+/// What a Sysdig rule's names resolve against in the workspace beside the
+/// snapshots: the `sysdig-falco.toml` definitions, and the Sysdig tenants the
+/// workspace configures (`platforms/sysdig.toml`), which a rule that names no
+/// `tenants` reaches.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct FalcoWorkspace {
+    /// The definitions, in workspace order (sorted by file path): appends to
+    /// a name are joined in this order.
+    pub definitions: std::sync::Arc<[Definition]>,
+    /// The configured Sysdig tenants' names, in the configuration's order.
+    pub tenants: Vec<String>,
+}
+
+impl Definition {
+    /// The entry is for `tenant`.
+    #[must_use]
+    pub fn deploys_to(&self, tenant: &str) -> bool {
+        self.tenants.iter().any(|t| t == tenant)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// An entry is for the tenants it names, and for no other.
+    #[test]
+    fn a_definition_is_for_the_tenants_it_names() {
+        let entry = Definition {
+            kind: DefinitionKind::List,
+            name: "l".to_owned(),
+            append: false,
+            condition: String::new(),
+            items: Vec::new(),
+            tenants: vec!["eu3".to_owned(), "us2".to_owned()],
+            path: "f".to_owned(),
+        };
+        assert!(entry.deploys_to("eu3") && entry.deploys_to("us2"));
+        assert!(!entry.deploys_to("ap1") && !entry.deploys_to(""));
+    }
 
     #[test]
     fn every_source_joins_a_policy_type_and_names_are_unique() {

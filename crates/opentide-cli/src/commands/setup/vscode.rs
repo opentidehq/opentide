@@ -16,7 +16,7 @@
 
 use std::path::Path;
 
-use opentide_schema::generate::workspace::{OBJECT_FAMILIES, snippets, templates};
+use opentide_schema::generate::workspace::{CORE_OBJECT_TYPES, snippets, templates};
 use opentide_schema::tree::{Node, Value};
 use opentide_workspace::Workspace;
 
@@ -530,7 +530,7 @@ impl Mappings {
                 .iter()
                 .filter_map(|item| item.as_str().map(str::to_owned))
                 .collect(),
-            _ => OBJECT_FAMILIES
+            _ => CORE_OBJECT_TYPES
                 .iter()
                 .map(|&family| family.to_owned())
                 .collect(),
