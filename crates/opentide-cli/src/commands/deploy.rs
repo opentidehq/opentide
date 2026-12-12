@@ -426,8 +426,8 @@ fn finish(
 ) {
     with_retirements(dry, args, cx, workspace, owned);
     with_definitions(dry, args, workspace, owned);
-    super::deploy_bindings::with_policies(dry, workspace, owned);
     super::deploy_replace::with_replacements(dry, workspace);
+    super::deploy_bindings::with_policies(dry, workspace, owned);
     with_bulk(dry, args, cx, owned);
     super::deploy_read::with_stored(dry, cx, owned);
 }

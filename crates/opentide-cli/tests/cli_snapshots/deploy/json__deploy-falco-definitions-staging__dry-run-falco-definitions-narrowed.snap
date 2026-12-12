@@ -21,6 +21,11 @@ exit: 0
       "action": "create",
       "name": "Tune the terminal shell rule",
       "platform": "sysdig",
+      "policies": {
+        "join": [],
+        "leave": [],
+        "unrecorded": []
+      },
       "status": "STAGING",
       "tenant": "eu3",
       "uuid": "00000000-0000-4000-8099-000000000310"

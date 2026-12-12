@@ -767,8 +767,9 @@ fn snapshot_of_policies(ws: &Path, policies: &[(i64, &str)]) {
 
 /// #3548: a tenant's definitions are listed before its rules, the order a
 /// real run sends them, in `--json` `changes` and in the human plan; a rule's
-/// row says which policies it binds to (`policies`, the ids), and the human
-/// plan names them from the snapshot where it knows them.
+/// row says which policies it would join and leave (`policies`, sysdig-1.1's
+/// `join`, `leave` and `unrecorded`), and the human plan names them from the
+/// snapshot where it knows them.
 #[test]
 fn the_dry_run_lists_definitions_before_rules_and_the_policies_a_rule_binds_to() {
     let tenant = Tenant::new();
@@ -795,11 +796,18 @@ fn the_dry_run_lists_definitions_before_rules_and_the_policies_a_rule_binds_to()
     let names: Vec<&str> = changes.iter().map(|row| text(row, "name")).collect();
     assert_eq!(names, ["ci_runners", "Watch the runners"], "{document:?}");
     assert_eq!(changes[0].get("policies"), None, "{document:?}");
+    let policies =
+        |row: &Json, key: &str| -> Json { row.get("policies").unwrap().get(key).cloned().unwrap() };
+    let ids = |ids: &[i64]| Json::Array(ids.iter().map(|id| Json::Int(*id)).collect());
+    // A new rule joins both of its policies, and the tenant alone can say
+    // which others hold it.
     assert_eq!(
-        changes[1].get("policies"),
-        Some(&Json::Array(vec![Json::Int(102), Json::Int(103)])),
+        policies(changes[1], "join"),
+        ids(&[102, 103]),
         "{document:?}"
     );
+    assert_eq!(policies(changes[1], "leave"), ids(&[]));
+    assert_eq!(policies(changes[1], "unrecorded"), ids(&[]));
     let (code, plan, err) = cli(ws.path(), &argv);
     assert_eq!(code, 0, "{plan}\n{err}");
     let (list, rule) = (
@@ -808,9 +816,30 @@ fn the_dry_run_lists_definitions_before_rules_and_the_policies_a_rule_binds_to()
     );
     assert!(list < rule, "{plan}");
     assert!(
-        plan.contains("policies 102 (Runtime Policy), 103 (Other)"),
+        plan.contains("joins 102 (Runtime Policy), 103 (Other)"),
         "{plan}"
     );
+    // Deployed before into 101 and 102: it joins 103 and leaves 101.
+    let shards = ws.path().join(".opentide/states/deployment");
+    std::fs::create_dir_all(&shards).unwrap();
+    std::fs::write(
+        shards.join(format!("{RULE}.json")),
+        format!(
+            "{{\"object_uuid\": \"{RULE}\", \"platforms\": {{\"sysdig\": {{\"eu3\": \
+             {{\"id\": \"41\", \"name\": \"Watch the runners\", \"policies\": [101, 102]}}}}}}, \
+             \"schema\": \"deployment.state::1.0\"}}\n"
+        ),
+    )
+    .unwrap();
+    let (code, out, err) = cli(ws.path(), &[&["--json"][..], &argv[..]].concat());
+    assert_eq!(code, 0, "{out}\n{err}");
+    let document = Json::parse(&out).unwrap();
+    let changes = rows(&document, "changes");
+    assert_eq!(text(changes[1], "action"), "update");
+    assert_eq!(policies(changes[1], "join"), ids(&[103]), "{document:?}");
+    assert_eq!(policies(changes[1], "leave"), ids(&[101]));
+    let (_, plan, _) = cli(ws.path(), &argv);
+    assert!(plan.contains("joins 103 (Other) · leaves 101"), "{plan}");
     assert!(sent(&rt, &server).is_empty(), "a dry run sends nothing");
 }
 

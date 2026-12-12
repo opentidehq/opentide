@@ -85,9 +85,13 @@ exit: 0
       "action": "create",
       "name": "Sysdig Falco Rule",
       "platform": "sysdig",
-      "policies": [
-        7
-      ],
+      "policies": {
+        "join": [
+          7
+        ],
+        "leave": [],
+        "unrecorded": []
+      },
       "status": "STAGING",
       "tenant": "staging",
       "uuid": "00000000-0000-4000-8003-0000005d1a90"

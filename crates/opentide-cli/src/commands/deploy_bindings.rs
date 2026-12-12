@@ -40,10 +40,11 @@ pub(crate) fn place(changes: &mut Vec<Json>, rows: Vec<Json>) {
     }
 }
 
-/// Each Sysdig rule row of the plan with `policies`, the ids it binds to on
-/// its tenant, and the names the tenant's snapshot gives them kept in
-/// [`DryRun::policy_names`]. A rule that binds to none (a tuning, a rule to
-/// disable) has no `policies`.
+/// Each Sysdig rule row of the plan with `policies` (sysdig-1.1, Plan, dry
+/// run, and `--json`): `join`, the policies the rule would be added to,
+/// `leave`, those it would be taken out of, and `unrecorded`, which only the
+/// tenant can say (a dry run reads none), so always empty. The names the
+/// tenant's snapshot gives them are kept in [`DryRun::policy_names`].
 pub(crate) fn with_policies(
     dry: &mut DryRun,
     workspace: &opentide_workspace::Workspace,
@@ -59,18 +60,28 @@ pub(crate) fn with_policies(
     let rows: Vec<Json> = changes
         .iter()
         .map(|row| {
-            let Some(ids) = bound(row, workspace, tenants, &cx) else {
+            let Some((join, leave)) = moves(row, workspace, tenants, &cx) else {
                 return row.clone();
             };
             let Json::Object(members) = row else {
                 return row.clone();
             };
             let tenant = row.get("tenant").and_then(Json::as_str).unwrap_or_default();
-            names_of(workspace, tenant, &ids, &mut names);
+            names_of(
+                workspace,
+                tenant,
+                &[&join[..], &leave[..]].concat(),
+                &mut names,
+            );
+            let ids = |ids: Vec<i64>| Json::Array(ids.into_iter().map(Json::Int).collect());
             let mut members = members.clone();
             members.insert(
                 "policies".to_owned(),
-                Json::Array(ids.into_iter().map(Json::Int).collect()),
+                Json::object([
+                    ("join", ids(join)),
+                    ("leave", ids(leave)),
+                    ("unrecorded", Json::Array(Vec::new())),
+                ]),
             );
             Json::Object(members)
         })
@@ -85,28 +96,62 @@ pub(crate) fn with_policies(
     }
 }
 
-/// The policy ids the rule of *row* binds to; `None` when it is no Sysdig
-/// rule to deploy, or binds to none.
-fn bound(
+/// The policies the rule of *row* would join and leave, from the policies it
+/// binds to and those deployment state records for it (none for a rule a
+/// replacement creates anew); a rule to disable leaves every recorded or
+/// named one. `None` when *row* is no Sysdig rule to create, update or
+/// disable.
+fn moves(
     row: &Json,
     workspace: &opentide_workspace::Workspace,
     tenants: &[opentide_compile::config::Tenant],
     cx: &opentide_compile::Context<'_>,
-) -> Option<Vec<i64>> {
+) -> Option<(Vec<i64>, Vec<i64>)> {
     let text = |key: &str| row.get(key).and_then(Json::as_str);
+    let action = text("action")?;
     if text("platform") != Some(PLATFORM)
         || row.get("kind").is_some()
         || row.get("fails") == Some(&Json::Bool(true))
-        || !matches!(text("action"), Some("create" | "update" | "unchanged"))
+        || row.get("retired") == Some(&Json::Bool(true))
+        || !matches!(action, "create" | "update" | "disable")
     {
         return None;
     }
-    let tenant = tenants
+    let (uuid, name) = (text("uuid")?, text("tenant")?);
+    let tenant = tenants.iter().find(|held| held.name == name)?;
+    let rule = super::validate_live::rule_of(workspace, uuid)?;
+    let recorded: Vec<i64> = if action == "create" || row.get("replaces").is_some() {
+        Vec::new()
+    } else {
+        super::deploy_state::Shard::load(workspace.fs().as_ref(), workspace.root(), uuid)
+            .ok()?
+            .sysdig_recorded(name)
+            .map(|held| held.policies)
+            .unwrap_or_default()
+    };
+    if action == "disable" {
+        let mut leave: Vec<i64> = recorded;
+        leave.extend(
+            opentide_compile::sysdig::block_policies(&rule)
+                .ok()?
+                .unwrap_or_default(),
+        );
+        leave.sort_unstable();
+        leave.dedup();
+        return Some((Vec::new(), leave));
+    }
+    let desired = opentide_compile::sysdig::bound_policies(cx, &rule, tenant).ok()?;
+    let join = desired
         .iter()
-        .find(|held| Some(held.name.as_str()) == text("tenant"))?;
-    let rule = super::validate_live::rule_of(workspace, text("uuid")?)?;
-    let ids = opentide_compile::sysdig::bound_policies(cx, &rule, tenant).ok()?;
-    (!ids.is_empty()).then_some(ids)
+        .copied()
+        .filter(|id| !recorded.contains(id))
+        .collect();
+    let leave = recorded
+        .iter()
+        .copied()
+        .filter(|id| !desired.contains(id))
+        .collect();
+    Some((join, leave))
 }
 
 /// *names* with the names *tenant*'s snapshot gives *ids*; none for a tenant
@@ -129,23 +174,31 @@ fn names_of(
     }
 }
 
-/// How the plan shows the policies of *row*: `policies 102 (Name), 103`; the
-/// name is the snapshot's, left out where it gives none. `None` for a row
-/// that binds to none.
+/// How the plan shows the policies of *row*: `joins 102 (Name), 103 · leaves
+/// 101`; the name is the snapshot's, left out where it gives none. `None`
+/// for a row that joins and leaves none.
 pub(crate) fn policies_shown(row: &Json, names: &Names) -> Option<String> {
-    let Some(Json::Array(ids)) = row.get("policies") else {
-        return None;
-    };
+    let policies = row.get("policies")?;
     let tenant = row.get("tenant").and_then(Json::as_str).unwrap_or_default();
-    let shown: Vec<String> = ids
+    let list = |key: &str| -> Option<String> {
+        let Some(Json::Array(ids)) = policies.get(key) else {
+            return None;
+        };
+        let shown: Vec<String> = ids
+            .iter()
+            .filter_map(Json::as_i64)
+            .map(|id| match names.get(&(tenant.to_owned(), id)) {
+                Some(name) => format!("{id} ({name})"),
+                None => id.to_string(),
+            })
+            .collect();
+        (!shown.is_empty()).then(|| format!("{key}s {}", shown.join(", ")))
+    };
+    let parts: Vec<String> = ["join", "leave"]
         .iter()
-        .filter_map(Json::as_i64)
-        .map(|id| match names.get(&(tenant.to_owned(), id)) {
-            Some(name) => format!("{id} ({name})"),
-            None => id.to_string(),
-        })
+        .filter_map(|key| list(key))
         .collect();
-    (!shown.is_empty()).then(|| format!("policies {}", shown.join(", ")))
+    (!parts.is_empty()).then(|| parts.join(&format!(" {} ", crate::render::glyphs::SEPARATOR)))
 }
 
 #[cfg(test)]
@@ -231,11 +284,12 @@ mod tests {
         let mut names = Names::new();
         names.insert(("a".to_owned(), 102), "Runtime".to_owned());
         names.insert(("b".to_owned(), 103), "Other tenant's".to_owned());
-        let row =
-            row(r#"{"platform":"sysdig","tenant":"a","action":"update","policies":[102,103]}"#);
+        let row = row(
+            r#"{"platform":"sysdig","tenant":"a","action":"update","policies":{"join":[102,103],"leave":[7],"unrecorded":[]}}"#,
+        );
         assert_eq!(
             policies_shown(&row, &names).as_deref(),
-            Some("policies 102 (Runtime), 103")
+            Some("joins 102 (Runtime), 103 · leaves 7")
         );
         assert_eq!(policies_shown(&rule_row("a"), &names), None);
         let none = row_none();
@@ -243,6 +297,8 @@ mod tests {
     }
 
     fn row_none() -> Json {
-        row(r#"{"platform":"sysdig","tenant":"a","action":"update","policies":[]}"#)
+        row(
+            r#"{"platform":"sysdig","tenant":"a","action":"update","policies":{"join":[],"leave":[],"unrecorded":[]}}"#,
+        )
     }
 }
