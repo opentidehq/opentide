@@ -85,11 +85,7 @@ impl Sender<'_, '_> {
                 },
             )?;
         }
-        if self
-            .stopped_tenants
-            .iter()
-            .any(|(platform, tenant)| platform == PLATFORM && *tenant == batch.tenant.name)
-        {
+        if is_stopped(&self.stopped_tenants, PLATFORM, &batch.tenant.name) {
             return Ok(());
         }
         self.definitions_finish(batch, &connection, log)
@@ -180,5 +176,30 @@ impl Sender<'_, '_> {
         super::deploy_state::Shard::load(&OsFs, self.workspace.root(), uuid)
             .ok()?
             .sysdig_recorded(tenant)
+    }
+}
+
+/// Whether *tenant* of *platform* is among the tenants the run stopped.
+fn is_stopped(stopped: &[(String, String)], platform: &str, tenant: &str) -> bool {
+    stopped
+        .iter()
+        .any(|(held, name)| held == platform && name == tenant)
+}
+
+#[cfg(test)]
+mod stopped_tests {
+    use super::is_stopped;
+
+    #[test]
+    fn a_tenant_is_stopped_only_on_its_own_platform() {
+        let stopped = vec![
+            ("sysdig".to_owned(), "a".to_owned()),
+            ("elastic".to_owned(), "b".to_owned()),
+        ];
+        assert!(is_stopped(&stopped, "sysdig", "a"));
+        assert!(!is_stopped(&stopped, "sysdig", "b"));
+        assert!(!is_stopped(&stopped, "elastic", "a"));
+        assert!(!is_stopped(&stopped, "sysdig", "c"));
+        assert!(!is_stopped(&[], "sysdig", "a"));
     }
 }

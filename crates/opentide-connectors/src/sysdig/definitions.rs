@@ -104,8 +104,6 @@ pub struct DefinitionDeploy {
     /// A base of this name is written to the tenant earlier in the run: an
     /// append's base exists then, even where the tenant lacks it yet.
     pub base_in_run: bool,
-    /// The base of this name is retired in the same run: it counts as absent.
-    pub base_retiring: bool,
     /// Why a create must not be sent: its id could not be kept
     /// (`deployment_state_ignored`, `deployment_state_unpersisted`), the code
     /// and the message. It refuses a create, and the create again of a lost
@@ -123,7 +121,6 @@ impl DefinitionDeploy {
             content,
             recorded: None,
             base_in_run: false,
-            base_retiring: false,
             create_refusal: None,
         }
     }
@@ -148,13 +145,6 @@ impl DefinitionDeploy {
     #[must_use]
     pub fn with_base_in_run(mut self, base_in_run: bool) -> Self {
         self.base_in_run = base_in_run;
-        self
-    }
-
-    /// The same entry, its base retired in the run when *base_retiring*.
-    #[must_use]
-    pub fn with_base_retiring(mut self, base_retiring: bool) -> Self {
-        self.base_retiring = base_retiring;
         self
     }
 
@@ -773,17 +763,8 @@ impl Client<'_> {
         let bound = def.recorded.as_ref().map(|bound| bound.id.as_str());
         self.preflight(def, bound).await?;
         let kind = def.content.kind();
-        let created = match self.create_entry(kind, &def.name, &body(def, None)).await {
-            Ok(created) => created,
-            Err(Failure::Rule(error)) if error.status == Some(400) => {
-                return Err(ApiError {
-                    code: refusal_code(&error.message),
-                    ..error
-                }
-                .into());
-            }
-            Err(error) => return Err(error),
-        };
+        // A `400` is already mapped to its code (`refused`).
+        let created = self.create_entry(kind, &def.name, &body(def, None)).await?;
         outcome.action = Some(DefinitionAction::Create);
         outcome.state = BindingChange::Record(state_of(
             def,
@@ -798,22 +779,17 @@ impl Client<'_> {
         let kind = def.content.kind();
         let entries = self.entries_named(kind, &def.name).await?;
         if def.append {
-            let base = entries.iter().any(|entry| !entry.append) && !def.base_retiring;
+            let base = entries.iter().any(|entry| !entry.append);
             if !base && !def.base_in_run {
                 return Err(ApiError {
                     code: BASE_MISSING,
                     status: None,
                     message: format!(
                         "the {} '{}' appends to a definition that is on neither the tenant nor \
-                         this run{}; Sysdig refuses an append with no base (could not find the \
+                         this run; Sysdig refuses an append with no base (could not find the \
                          parent)",
                         kind.as_str(),
                         def.name,
-                        if def.base_retiring {
-                            " (its base is retired in this run)"
-                        } else {
-                            ""
-                        }
                     ),
                 }
                 .into());
@@ -1000,9 +976,9 @@ fn settle(
             outcome.failure = Some(error);
             Ok(outcome)
         }
-        Err(Failure::Tenant(error))
-            if !matches!(outcome.state, BindingChange::Keep) || !outcome.landed.is_empty() =>
-        {
+        // A write that landed makes the tenant's failure the definition's
+        // (state is only ever set after a write has landed).
+        Err(Failure::Tenant(error)) if !outcome.landed.is_empty() => {
             outcome.failure = Some(ApiError {
                 code: super::tenant_code(&error).unwrap_or(REQUEST_FAILED),
                 status: None,

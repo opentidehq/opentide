@@ -433,10 +433,7 @@ fn with_bulk(dry: &mut DryRun, args: &Args, cx: &Context<'_>, owned: &Owned) {
         // or not it differs: the bulk guard counts creates and deletes only.
         Some(Json::Array(rows)) => rows
             .iter()
-            .filter(|row| {
-                !(row.get("kind").is_some()
-                    && row.get("action").and_then(Json::as_str) == Some("update"))
-            })
+            .filter(|row| counts_toward_bulk(row))
             .filter_map(change_of)
             .collect(),
         _ => return,
@@ -456,6 +453,13 @@ fn with_bulk(dry: &mut DryRun, args: &Args, cx: &Context<'_>, owned: &Owned) {
     if let Json::Object(members) = &mut dry.result {
         members.insert("bulk".to_owned(), found);
     }
+}
+
+/// Whether a plan row counts toward the bulk guard: a Falco definition's
+/// `update` does not (every recorded entry is one on every run, whether or
+/// not it differs).
+fn counts_toward_bulk(row: &Json) -> bool {
+    !(row.get("kind").is_some() && row.get("action").and_then(Json::as_str) == Some("update"))
 }
 
 /// `--prune` needs a RELEASE run and no selection; an unknown strategy is
@@ -1278,6 +1282,55 @@ mod tests {
                 "create or update",
                 AnsiColor::Green.on_default().bold()
             )
+        );
+    }
+
+    #[test]
+    fn only_a_definitions_update_is_left_out_of_the_bulk_count() {
+        let row = |json: &str| Json::parse(json).unwrap();
+        assert!(!counts_toward_bulk(&row(
+            r#"{"kind":"list","action":"update"}"#
+        )));
+        assert!(counts_toward_bulk(&row(
+            r#"{"kind":"list","action":"create"}"#
+        )));
+        assert!(counts_toward_bulk(&row(
+            r#"{"kind":"list","action":"delete"}"#
+        )));
+        assert!(counts_toward_bulk(&row(r#"{"action":"update"}"#)));
+        assert!(counts_toward_bulk(&row(r#"{"uuid":"u"}"#)));
+    }
+
+    #[test]
+    fn a_falco_definitions_actions_have_their_own_glyph_and_label() {
+        assert_eq!(row_style("replace").0, "~");
+        assert_eq!(row_style("replace").1, "replace");
+        assert_eq!(row_style("retire").0, "×");
+        assert_eq!(row_style("retire").1, "retire");
+        assert_eq!(row_style("retirable").0, glyphs::SKIP);
+        assert_eq!(row_style("retirable").1, "retirable");
+    }
+
+    #[test]
+    fn a_retired_definition_row_says_its_definition_file_is_gone_and_a_rule_row_its_rule_file() {
+        let cells = |json: &str| row_cells(json, None).join(" | ");
+        assert!(
+            cells(
+                r#"{"platform":"sysdig","action":"delete","retired":true,"kind":"list","name":"x"}"#
+            )
+            .contains("definition file deleted")
+        );
+        let rule = cells(r#"{"platform":"sysdig","action":"delete","retired":true,"name":"x"}"#);
+        assert!(
+            rule.contains("rule file deleted") && !rule.contains("definition"),
+            "{rule}"
+        );
+        let kept = cells(
+            r#"{"platform":"sysdig","action":"update","kind":"list","name":"x","status":"PRODUCTION"}"#,
+        );
+        assert!(
+            kept.contains("status PRODUCTION") && !kept.contains("deleted"),
+            "{kept}"
         );
     }
 

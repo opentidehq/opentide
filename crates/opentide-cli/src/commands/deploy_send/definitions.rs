@@ -50,7 +50,6 @@ impl Sender<'_, '_> {
             )
             .with_recorded(item.recorded.clone())
             .with_base_in_run(item.base_in_run)
-            .with_base_retiring(item.base_retiring)
             .with_create_refusal(self.create_refusal(tenant));
             let indexed = PolicyIndex::default();
             let outcome = self.block(async {
@@ -88,11 +87,7 @@ impl Sender<'_, '_> {
         let definitions = self.definitions;
         // A rule of the run that failed, was held back, or ended partial on
         // the tenant: no base is retired there.
-        let rule_failed = log.results.iter().any(|result| {
-            result.platform == PLATFORM
-                && result.tenant.as_deref() == Some(tenant)
-                && result.status == "failed"
-        });
+        let rule_failed = rule_failed_on(&log.results, tenant);
         let mut skipped_retire = false;
         for item in definitions.of(tenant).filter(|item| !item.writes()) {
             if self.interrupted() {
@@ -284,4 +279,34 @@ fn row(item: &Item) -> RuleResult {
         referrers: None,
     });
     result
+}
+
+/// Whether a Sysdig rule of the run failed (or was held back) on *tenant*.
+fn rule_failed_on(results: &[super::log::RuleResult], tenant: &str) -> bool {
+    results.iter().any(|result| {
+        result.platform == PLATFORM
+            && result.tenant.as_deref() == Some(tenant)
+            && result.status == "failed"
+    })
+}
+
+#[cfg(test)]
+mod failed_tests {
+    use super::{PLATFORM, rule_failed_on};
+    use crate::commands::deploy_send::log::RuleResult;
+
+    fn result(platform: &str, tenant: &str, status: &'static str) -> RuleResult {
+        let mut result = RuleResult::new(platform, Some(tenant), "id", "name");
+        result.status = status;
+        result
+    }
+
+    #[test]
+    fn only_a_failed_sysdig_rule_of_the_tenant_counts() {
+        assert!(rule_failed_on(&[result(PLATFORM, "a", "failed")], "a"));
+        assert!(!rule_failed_on(&[result("elastic", "a", "failed")], "a"));
+        assert!(!rule_failed_on(&[result(PLATFORM, "b", "failed")], "a"));
+        assert!(!rule_failed_on(&[result(PLATFORM, "a", "deployed")], "a"));
+        assert!(!rule_failed_on(&[], "a"));
+    }
 }

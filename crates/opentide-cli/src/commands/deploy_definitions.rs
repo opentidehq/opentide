@@ -51,8 +51,6 @@ pub(crate) struct Item {
     pub recorded: Option<StateEntry>,
     /// A base of this name is written earlier on this tenant.
     pub base_in_run: bool,
-    /// The base of this name is retired on this tenant in this run.
-    pub base_retiring: bool,
 }
 
 impl Item {
@@ -299,13 +297,28 @@ pub(crate) struct Search<'a> {
 /// Whether the run opens *tenant*: a full run, when it carries one of the
 /// tenant's strategies; a narrowed one, when a selected rule goes there.
 fn tenant_opened(search: &Search<'_>, tenant: &Tenant, full: bool) -> bool {
+    opened(
+        full,
+        &tenant.strategies,
+        search.runs,
+        search.rules.contains_key(&tenant.name),
+    )
+}
+
+/// [`tenant_opened`]'s rule: a full run opens a tenant that has one of the
+/// run's strategies; a narrowed one, a tenant a selected rule goes to.
+fn opened(
+    full: bool,
+    tenant_strategies: &[StatusStrategy],
+    run_strategies: &[StatusStrategy],
+    has_rules: bool,
+) -> bool {
     if full {
-        tenant
-            .strategies
+        tenant_strategies
             .iter()
-            .any(|held| search.runs.contains(held))
+            .any(|held| run_strategies.contains(held))
     } else {
-        search.rules.contains_key(&tenant.name)
+        has_rules
     }
 }
 
@@ -387,7 +400,6 @@ pub(crate) fn plan(search: &Search<'_>) -> Run {
                 key,
                 want: Some((*entry).clone()),
                 base_in_run: false,
-                base_retiring: false,
             });
         }
         if full {
@@ -402,12 +414,11 @@ pub(crate) fn plan(search: &Search<'_>) -> Run {
                     want: None,
                     recorded: Some(recorded.clone()),
                     base_in_run: false,
-                    base_retiring: false,
                 });
             }
         }
     }
-    run.items = order(items, search.retire);
+    run.items = order(items);
     run
 }
 
@@ -446,7 +457,7 @@ fn named_by_rules(workspace: &Workspace, uuids: &[String], file: &[&Entry]) -> B
 /// "Ordering"): per tenant the writes, lists before macros, bases before
 /// appends, then by name, each after the entries its text names; then what
 /// left the file.
-pub(crate) fn order(items: Vec<Item>, retire: bool) -> Vec<Item> {
+pub(crate) fn order(items: Vec<Item>) -> Vec<Item> {
     let mut tenants: Vec<String> = Vec::new();
     for item in &items {
         if !tenants.contains(&item.tenant) {
@@ -472,33 +483,16 @@ pub(crate) fn order(items: Vec<Item>, retire: bool) -> Vec<Item> {
             };
             (rank(a), &a.key.name).cmp(&(rank(b), &b.key.name))
         });
-        // A base written earlier in the run is what an append needs; a base
-        // retired in it counts as absent.
+        // A base written earlier in the run is what an append needs.
         let written: BTreeSet<(Kind, String)> = mine
             .iter()
             .filter(|item| item.writes() && !item.key.append)
-            .map(|item| (item.key.kind, item.key.name.clone()))
-            .collect();
-        let retiring: BTreeSet<(Kind, String)> = mine
-            .iter()
-            .filter(|item| retire && !item.writes() && !item.key.append)
-            // A base the file still appends to is never retired: its own
-            // append names it (`referrers`), so the retire is refused.
-            .filter(|base| {
-                !mine.iter().any(|item| {
-                    item.writes()
-                        && item.key.append
-                        && item.key.kind == base.key.kind
-                        && item.key.name == base.key.name
-                })
-            })
             .map(|item| (item.key.kind, item.key.name.clone()))
             .collect();
         for item in &mut mine {
             let base = (item.key.kind, item.key.name.clone());
             if item.writes() && item.key.append {
                 item.base_in_run = written.contains(&base);
-                item.base_retiring = retiring.contains(&base) && !item.base_in_run;
             }
         }
         ordered.extend(after_what_they_name(mine));
@@ -780,7 +774,6 @@ mod tests {
             want,
             recorded,
             base_in_run: false,
-            base_retiring: false,
         }
     }
 
@@ -805,15 +798,380 @@ mod tests {
     }
 
     #[test]
-    fn removals_go_after_writes_and_an_append_before_its_base() {
-        let ordered = order(
-            vec![
-                removes("hook", Kind::Macro, false),
-                removes("hook", Kind::Macro, true),
-                writes("fresh", Kind::List, false, "a"),
+    fn a_full_run_opens_a_tenant_with_a_run_strategy_and_a_narrowed_one_a_tenant_with_rules() {
+        use StatusStrategy::{Preview, Release};
+        assert!(opened(true, &[Release], &[Preview, Release], false));
+        assert!(!opened(true, &[Release], &[Preview], true));
+        assert!(!opened(true, &[], &[Release], true));
+        assert!(opened(false, &[Release], &[Preview], true));
+        assert!(!opened(false, &[Release], &[Release], false));
+    }
+
+    #[test]
+    fn the_bulk_count_holds_creates_and_deletes_but_not_updates() {
+        let mut update = writes("u", Kind::List, false, "1");
+        update.recorded = Some(StateEntry::new(&update.key, "5", Some(1)));
+        let run = Run {
+            items: vec![
+                writes("c", Kind::List, false, "1"),
+                update,
+                removes("d", Kind::List, true),
+                removes("r", Kind::List, false),
             ],
-            true,
+            ..Run::default()
+        };
+        let counted: Vec<(String, &str)> = run
+            .bulk_changes()
+            .into_iter()
+            .map(|change| (change.name, change.action))
+            .collect();
+        assert_eq!(
+            counted,
+            [("c".to_owned(), "create"), ("d".to_owned(), "delete")]
         );
+        assert_eq!(run.changes().len(), 3);
+    }
+
+    #[test]
+    fn the_appends_of_a_base_are_those_of_its_kind_and_name_only() {
+        let key = |kind: Kind, name: &str, append: bool| Key {
+            kind,
+            name: name.to_owned(),
+            append,
+        };
+        let mut state = sysdig_falco::State::empty("eu3");
+        for (kind, name, append, id) in [
+            (Kind::List, "a", false, "1"),
+            (Kind::List, "a", true, "2"),
+            (Kind::List, "b", true, "3"),
+            (Kind::Macro, "a", true, "4"),
+        ] {
+            state.put(StateEntry::new(&key(kind, name, append), id, None));
+        }
+        let base = removes("a", Kind::List, false);
+        let ids: Vec<String> = Run::default()
+            .appends_of(&base, &state)
+            .into_iter()
+            .map(|entry| entry.id)
+            .collect();
+        assert_eq!(ids, ["2"]);
+    }
+
+    #[test]
+    fn names_are_read_from_strings_inside_arrays_too() {
+        let json = CJson::parse(r#"{"a": ["x_one", {"b": ["y_two"]}], "c": "z_three"}"#).unwrap();
+        assert_eq!(words_of(&json), ["x_one", "y_two", "z_three"]);
+        let body = br#"{"a": ["x_one", {"b": ["y_two"]}], "c": "z_three", "n": 7}"#;
+        assert_eq!(words_of_body(body), ["x_one", "y_two", "z_three"]);
+        assert_eq!(
+            words_of_body(b"not json at all"),
+            ["not", "json", "at", "all"]
+        );
+    }
+
+    const RULE_UUID: &str = "00000000-0000-4000-8099-000000000203";
+
+    /// A temporary workspace with a Sysdig tenant `eu3`, a tuning rule that
+    /// names `in_rule`, and a snapshot of the tenant.
+    fn snapshot_workspace(macros: &str, lists: &str) -> (tempfile::TempDir, Workspace) {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        let platforms = root.join(".opentide/configurations/platforms");
+        std::fs::create_dir_all(&platforms).unwrap();
+        std::fs::write(
+            platforms.join("sysdig.toml"),
+            "[platform]\nenabled = true\nname = \"Sysdig\"\n\n[[tenants]]\nname = \"eu3\"\n[tenants.setup]\nurl = \"https://sysdig.invalid\"\napi_token = \"$T\"\n",
+        )
+        .unwrap();
+        std::fs::create_dir_all(root.join("objects/rules")).unwrap();
+        std::fs::write(
+            root.join("objects/rules/shell.yaml"),
+            format!(
+                "name: Tune the shell rule\nmetadata:\n  uuid: {RULE_UUID}\n  schema: rule::1.0\n  version: 1\n  created: 2026-01-01\n  modified: 2026-01-02\n  tlp: clear\ndescription: Tunes it.\nresponse:\n  alert_severity: High\nconfigurations:\n  sysdig:\n    schema: platform::sysdig::1.0\n    status: PRODUCTION\n    append_to_rule: Terminal shell in container\n    condition: and not proc.name in (in_rule)\n"
+            ),
+        )
+        .unwrap();
+        let folder = root.join(".opentide/catalogs/sysdig/eu3");
+        std::fs::create_dir_all(&folder).unwrap();
+        for (file, body) in [
+            (
+                "meta.json",
+                r#"{"taken":"2026-12-11T00:00:00Z","tenant":"eu3","url":"https://sysdig.invalid"}"#,
+            ),
+            ("policies.json", "[]"),
+            ("rules.json", "[]"),
+            ("macros.json", macros),
+            ("lists.json", lists),
+        ] {
+            std::fs::write(folder.join(file), body).unwrap();
+        }
+        let workspace = Workspace::open_os(Some(root.to_path_buf())).unwrap();
+        (dir, workspace)
+    }
+
+    fn recorded_item(name: &str, kind: Kind, append: bool, text: &str, id: &str) -> Item {
+        let mut item = writes(name, kind, append, text);
+        item.recorded = Some(StateEntry::new(&item.key, id, Some(1)));
+        item
+    }
+
+    #[test]
+    fn an_entry_equal_to_the_snapshot_by_kind_name_id_and_text_is_unchanged() {
+        let (_dir, workspace) = snapshot_workspace(
+            r#"[{"appends":[],"condition":"x and y","entries":[],"ids":[8],"managed":[],"name":"m"}]"#,
+            r#"[{"appends":[],"entries":[],"ids":[7],"items":["a","b"],"managed":[],"name":"l"}]"#,
+        );
+        let same = |item: &Item| unchanged_in_snapshot(item, &workspace);
+        assert!(same(&recorded_item("l", Kind::List, false, "a,b", "7")));
+        assert!(!same(&recorded_item("l", Kind::List, false, "a,c", "7")));
+        assert!(!same(&recorded_item("l", Kind::List, false, "a,b", "9")));
+        assert!(!same(&recorded_item("k", Kind::List, false, "a,b", "7")));
+        assert!(!same(&recorded_item("l", Kind::List, true, "a,b", "7")));
+        // The snapshot holds `l` as a list only.
+        assert!(!same(&recorded_item(
+            "l",
+            Kind::Macro,
+            false,
+            "x and y",
+            "7"
+        )));
+        assert!(same(&recorded_item(
+            "m",
+            Kind::Macro,
+            false,
+            "x and y",
+            "8"
+        )));
+        assert!(same(&recorded_item(
+            "m",
+            Kind::Macro,
+            false,
+            "x and y  ",
+            "8"
+        )));
+        assert!(!same(&recorded_item(
+            "m",
+            Kind::Macro,
+            false,
+            "x or y",
+            "8"
+        )));
+        assert!(!same(&recorded_item(
+            "m",
+            Kind::Macro,
+            false,
+            "x and y",
+            "9"
+        )));
+        assert!(!same(&recorded_item(
+            "n",
+            Kind::Macro,
+            false,
+            "x and y",
+            "8"
+        )));
+        // A list is not a macro of the same id and text.
+        assert!(!same(&recorded_item(
+            "m",
+            Kind::List,
+            false,
+            "x and y",
+            "8"
+        )));
+        // No recorded id, or no wanted entry: nothing to compare.
+        assert!(!same(&writes("l", Kind::List, false, "a,b")));
+        assert!(!same(&removes("l", Kind::List, false)));
+        // A recorded id that is no number matches nothing.
+        assert!(!same(&recorded_item("l", Kind::List, false, "a,b", "x")));
+    }
+
+    #[test]
+    fn a_dry_runs_update_reads_unchanged_only_when_the_snapshot_holds_the_same() {
+        let (_dir, workspace) = snapshot_workspace(
+            "[]",
+            r#"[{"appends":[],"entries":[],"ids":[7],"items":["a"],"managed":[],"name":"l"}]"#,
+        );
+        let run = Run {
+            items: vec![
+                recorded_item("l", Kind::List, false, "a", "7"),
+                recorded_item("o", Kind::List, false, "a", "9"),
+            ],
+            ..Run::default()
+        };
+        let actions: Vec<String> = rows(&run, &workspace)
+            .iter()
+            .map(|row| row.get("action").and_then(Json::as_str).unwrap().to_owned())
+            .collect();
+        assert_eq!(actions, ["unchanged", "update"]);
+    }
+
+    #[test]
+    fn a_retirable_base_names_what_still_reads_it_and_nothing_else_does() {
+        let (_dir, workspace) = snapshot_workspace(
+            r#"[{"appends":[],"condition":"proc.name in (gone)","entries":[],"ids":[8],"managed":[],"name":"other"},{"appends":[],"condition":"gone","entries":[],"ids":[9],"managed":[],"name":"gone"}]"#,
+            "[]",
+        );
+        let read = sysdig_falco::parse(
+            "[[macros]]\nname = \"on_eu3\"\ntenants = [\"eu3\"]\ncondition = \"gone and x\"\n\
+             [[macros]]\nname = \"elsewhere\"\ntenants = [\"us2\"]\ncondition = \"gone\"\n\
+             [[macros]]\nname = \"off\"\ntenants = [\"eu3\"]\nenabled = false\ncondition = \"gone\"\n\
+             [[macros]]\nname = \"gone\"\ntenants = [\"eu3\"]\nappend = true\ncondition = \"or z\"\n\
+             [[lists]]\nname = \"gone\"\ntenants = [\"eu3\"]\nappend = true\nitems = [\"q\"]\n",
+            &["eu3".to_owned(), "us2".to_owned()],
+        );
+        assert!(
+            read.issues.is_empty()
+                || read
+                    .issues
+                    .iter()
+                    .all(|issue| issue.code != "sysdig_falco_config"),
+            "{:?}",
+            read.issues
+        );
+        let run = Run {
+            file: read.entries,
+            ..Run::default()
+        };
+        let base = removes("gone", Kind::Macro, false);
+        let found = referrers(&base, &run, &workspace);
+        assert!(
+            found.contains(
+                &"macro 'on_eu3' of .opentide/configurations/platforms/sysdig-falco.toml"
+                    .to_owned()
+            ),
+            "{found:?}"
+        );
+        assert!(
+            found.contains(
+                &"macro 'gone' (append) of .opentide/configurations/platforms/sysdig-falco.toml"
+                    .to_owned()
+            ),
+            "{found:?}"
+        );
+        assert!(
+            found.contains(&"macro other (snapshot)".to_owned()),
+            "{found:?}"
+        );
+        assert!(
+            !found
+                .iter()
+                .any(|line| line.contains("elsewhere") || line.contains("off")),
+            "{found:?}"
+        );
+        // The snapshot's own macro of the base's name is not its referrer, and
+        // a list append of the same name is no append of the macro.
+        assert!(
+            !found
+                .iter()
+                .any(|line| line.contains("macro gone (snapshot)")),
+            "{found:?}"
+        );
+        assert!(
+            !found.iter().any(|line| line.starts_with("list gone")),
+            "{found:?}"
+        );
+        // A rule names a list in its Sysdig block.
+        let listed = referrers(&removes("in_rule", Kind::List, false), &run, &workspace);
+        assert!(
+            listed
+                .iter()
+                .any(|line| line.starts_with(&format!("rule {RULE_UUID} ("))),
+            "{listed:?}"
+        );
+        assert!(
+            referrers(
+                &removes("not_named", Kind::List, false),
+                &Run::default(),
+                &workspace
+            )
+            .is_empty()
+        );
+    }
+
+    #[test]
+    fn a_retirable_or_retired_row_carries_referrers_and_other_rows_do_not() {
+        let (_dir, workspace) = snapshot_workspace("[]", "[]");
+        let mut run = Run {
+            items: vec![
+                removes("gone", Kind::List, false),
+                removes("old", Kind::List, true),
+            ],
+            ..Run::default()
+        };
+        let keys = |run: &Run| -> Vec<(String, bool)> {
+            rows(run, &workspace)
+                .iter()
+                .map(|row| {
+                    (
+                        row.get("action").and_then(Json::as_str).unwrap().to_owned(),
+                        row.get("referrers").is_some(),
+                    )
+                })
+                .collect()
+        };
+        assert_eq!(
+            keys(&run),
+            [("retirable".to_owned(), true), ("delete".to_owned(), false)]
+        );
+        run.retire = true;
+        assert_eq!(
+            keys(&run),
+            [("retire".to_owned(), true), ("delete".to_owned(), false)]
+        );
+    }
+
+    #[test]
+    fn a_definitions_rows_replace_only_the_plans_rows_of_sysdig_for_the_same_id() {
+        let (_dir, workspace) = snapshot_workspace("[]", "[]");
+        let run = Run {
+            items: vec![writes("a", Kind::List, false, "x")],
+            ..Run::default()
+        };
+        let row = |platform: &str, uuid: &str| {
+            Json::parse(&format!(r#"{{"platform":"{platform}","uuid":"{uuid}"}}"#)).unwrap()
+        };
+        let mut shown = vec![
+            row("sysdig", "list/a"),
+            row("elastic", "list/a"),
+            row("sysdig", RULE_UUID),
+        ];
+        replace_rows(&mut shown, &run, &workspace);
+        let kept: Vec<(String, String)> = shown
+            .iter()
+            .map(|row| {
+                (
+                    row.get("platform")
+                        .and_then(Json::as_str)
+                        .unwrap_or("")
+                        .to_owned(),
+                    row.get("uuid")
+                        .and_then(Json::as_str)
+                        .unwrap_or("")
+                        .to_owned(),
+                )
+            })
+            .collect();
+        assert_eq!(
+            kept,
+            [
+                ("elastic".to_owned(), "list/a".to_owned()),
+                ("sysdig".to_owned(), RULE_UUID.to_owned()),
+                ("sysdig".to_owned(), String::new()),
+            ]
+        );
+        // A run with no entry leaves the rows as they are.
+        let mut untouched = vec![row("sysdig", "list/a")];
+        replace_rows(&mut untouched, &Run::default(), &workspace);
+        assert_eq!(untouched.len(), 1);
+    }
+
+    #[test]
+    fn removals_go_after_writes_and_an_append_before_its_base() {
+        let ordered = order(vec![
+            removes("hook", Kind::Macro, false),
+            removes("hook", Kind::Macro, true),
+            writes("fresh", Kind::List, false, "a"),
+        ]);
         assert_eq!(
             names(&ordered),
             ["list/fresh", "macro/hook/append", "macro/hook"]
@@ -822,14 +1180,11 @@ mod tests {
 
     #[test]
     fn lists_go_before_macros_and_bases_before_their_appends() {
-        let ordered = order(
-            vec![
-                writes("hook", Kind::Macro, true, "or a"),
-                writes("hook", Kind::Macro, false, "b"),
-                writes("ips", Kind::List, false, "1"),
-            ],
-            false,
-        );
+        let ordered = order(vec![
+            writes("hook", Kind::Macro, true, "or a"),
+            writes("hook", Kind::Macro, false, "b"),
+            writes("ips", Kind::List, false, "1"),
+        ]);
         assert_eq!(
             names(&ordered),
             ["list/ips", "macro/hook", "macro/hook/append"]
@@ -840,15 +1195,12 @@ mod tests {
 
     #[test]
     fn an_entry_follows_the_entries_it_names() {
-        let ordered = order(
-            vec![
-                writes("a_macro", Kind::Macro, false, "b_macro and c"),
-                writes("b_macro", Kind::Macro, false, "proc.name in (a_list)"),
-                writes("a_list", Kind::List, false, "x,b_list"),
-                writes("b_list", Kind::List, false, "y"),
-            ],
-            false,
-        );
+        let ordered = order(vec![
+            writes("a_macro", Kind::Macro, false, "b_macro and c"),
+            writes("b_macro", Kind::Macro, false, "proc.name in (a_list)"),
+            writes("a_list", Kind::List, false, "x,b_list"),
+            writes("b_list", Kind::List, false, "y"),
+        ]);
         assert_eq!(
             names(&ordered),
             [
@@ -862,39 +1214,38 @@ mod tests {
 
     #[test]
     fn a_cycle_does_not_loop_and_removals_follow_the_writes() {
-        let ordered = order(
-            vec![
-                removes("old", Kind::List, true),
-                writes("a", Kind::Macro, false, "b"),
-                writes("b", Kind::Macro, false, "a"),
-            ],
-            false,
-        );
+        let ordered = order(vec![
+            removes("old", Kind::List, true),
+            writes("a", Kind::Macro, false, "b"),
+            writes("b", Kind::Macro, false, "a"),
+        ]);
         assert_eq!(ordered.len(), 3);
         assert_eq!(ordered[2].id(), "list/old/append");
     }
 
     #[test]
-    fn a_base_the_file_still_appends_to_is_not_retired_in_the_run() {
-        let ordered = order(
-            vec![
-                removes("hook", Kind::Macro, false),
-                writes("hook", Kind::Macro, true, "or a"),
-            ],
-            true,
+    fn an_append_has_its_base_in_the_run_only_when_the_run_writes_that_base() {
+        let ordered = order(vec![
+            writes("hook", Kind::Macro, true, "or a"),
+            writes("hook", Kind::Macro, false, "(never_true)"),
+            writes("other", Kind::Macro, true, "or b"),
+            writes("l", Kind::List, true, "x"),
+            writes("l", Kind::Macro, false, "y"),
+        ]);
+        let found: Vec<(String, bool)> = ordered
+            .iter()
+            .filter(|item| item.key.append)
+            .map(|item| (item.key.name.clone(), item.base_in_run))
+            .collect();
+        assert!(found.contains(&("hook".to_owned(), true)), "{found:?}");
+        assert!(found.contains(&("other".to_owned(), false)), "{found:?}");
+        assert!(found.contains(&("l".to_owned(), false)), "{found:?}");
+        assert!(
+            ordered
+                .iter()
+                .filter(|item| !item.key.append)
+                .all(|item| !item.base_in_run)
         );
-        // The file still appends to the base, so it is never retired: the
-        // append keeps its base (the retire is refused as in use).
-        assert!(!ordered[0].base_retiring, "{ordered:?}");
-        // Without a retire, the base stays, and the append has its base.
-        let ordered = order(
-            vec![
-                removes("hook", Kind::Macro, false),
-                writes("hook", Kind::Macro, true, "or a"),
-            ],
-            false,
-        );
-        assert!(!ordered[0].base_retiring);
     }
 
     #[test]

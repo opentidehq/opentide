@@ -546,6 +546,38 @@ mod tests {
         );
     }
 
+    /// An entry both sides changed to different ids is a conflict; one the tip
+    /// still has as the base had it, or already as this run has it, is not.
+    #[test]
+    fn a_falco_entry_both_sides_changed_is_a_conflict() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        let file = |ids: [&str; 3]| {
+            let text = format!(
+                "{{\"entries\": [{{\"append\": false, \"id\": \"{}\", \"kind\": \"list\", \"name\": \"a\"}}, {{\"append\": false, \"id\": \"{}\", \"kind\": \"list\", \"name\": \"d\"}}, {{\"append\": false, \"id\": \"{}\", \"kind\": \"list\", \"name\": \"e\"}}], \"schema\": \"sysdig.falco.state::1.0\", \"tenant\": \"eu3\"}}\n",
+                ids[0], ids[1], ids[2]
+            );
+            let path = root.join(".opentide/states/sysdig-falco/eu3.json");
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(path, text).unwrap();
+        };
+        git_in(root, &["init", "-q"]);
+        file(["1", "1", "1"]);
+        git_in(root, &["add", "-A"]);
+        git_in(root, &["commit", "-qm", "base"]);
+        file(["5", "6", "7"]);
+        git_in(root, &["commit", "-qam", "ours"]);
+        // The tip: `a` another id, `d` as the base had it, `e` as we have it.
+        file(["9", "1", "7"]);
+        let result = replay(root, &no_env(), "HEAD").unwrap();
+        assert_eq!(result.conflicts.len(), 1, "{:?}", result.conflicts);
+        assert!(
+            result.conflicts[0].contains("list/a"),
+            "{:?}",
+            result.conflicts
+        );
+    }
+
     /// A Sysdig binding whose policies alone this run changed is replayed
     /// whole (#3448); one a concurrent run moved to other policies under the
     /// same id takes this run's, with no conflict; a binding this run did
