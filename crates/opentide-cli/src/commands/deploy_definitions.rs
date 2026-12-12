@@ -277,14 +277,6 @@ fn words_of_body(body: &[u8]) -> Vec<String> {
     }
 }
 
-/// Whether the workspace has a `sysdig-falco.toml`.
-pub(crate) fn file_present(workspace: &Workspace) -> bool {
-    workspace
-        .fs()
-        .read(&workspace.root().join(sysdig_falco::FILE))
-        .is_ok()
-}
-
 /// What the plan reads.
 pub(crate) struct Search<'a> {
     /// The workspace.
@@ -302,6 +294,19 @@ pub(crate) struct Search<'a> {
     /// The rules the run sends to Sysdig, by tenant: what a narrowed run's
     /// entries are named by.
     pub rules: &'a IndexMap<String, Vec<String>>,
+}
+
+/// Whether the run opens *tenant*: a full run, when it carries one of the
+/// tenant's strategies; a narrowed one, when a selected rule goes there.
+fn tenant_opened(search: &Search<'_>, tenant: &Tenant, full: bool) -> bool {
+    if full {
+        tenant
+            .strategies
+            .iter()
+            .any(|held| search.runs.contains(held))
+    } else {
+        search.rules.contains_key(&tenant.name)
+    }
 }
 
 /// The run's entries.
@@ -336,23 +341,24 @@ pub(crate) fn plan(search: &Search<'_>) -> Run {
     run.file.clone_from(&read.entries);
     let mut items: Vec<Item> = Vec::new();
     for tenant in &tenants {
-        let state = sysdig_falco::load_state(workspace.fs().as_ref(), root, &tenant.name);
-        let Ok(state) = state else {
-            // An unreadable state file: the run reports it when it opens the
-            // tenant (`deployment_state_shape`).
-            continue;
-        };
-        let opened = if full {
-            tenant
-                .strategies
-                .iter()
-                .any(|held| search.runs.contains(held))
-        } else {
-            search.rules.contains_key(&tenant.name)
-        };
-        if !opened {
+        if !tenant_opened(search, tenant, full) {
             continue;
         }
+        let state = sysdig_falco::load_state(workspace.fs().as_ref(), root, &tenant.name);
+        let state = match state {
+            Ok(state) => state,
+            Err(error) => {
+                // A state file out of shape is refused, not skipped: a run
+                // that planned nothing for the tenant would send rules that
+                // name entries it never wrote.
+                run.issues.push(Issue {
+                    code: error.code,
+                    message: error.message.clone(),
+                    span: 0..0,
+                });
+                continue;
+            }
+        };
         let file: Vec<&Entry> = read.on(&tenant.name).collect();
         if file.is_empty() && state.entries.is_empty() {
             continue;
@@ -476,6 +482,16 @@ pub(crate) fn order(items: Vec<Item>, retire: bool) -> Vec<Item> {
         let retiring: BTreeSet<(Kind, String)> = mine
             .iter()
             .filter(|item| retire && !item.writes() && !item.key.append)
+            // A base the file still appends to is never retired: its own
+            // append names it (`referrers`), so the retire is refused.
+            .filter(|base| {
+                !mine.iter().any(|item| {
+                    item.writes()
+                        && item.key.append
+                        && item.key.kind == base.key.kind
+                        && item.key.name == base.key.name
+                })
+            })
             .map(|item| (item.key.kind, item.key.name.clone()))
             .collect();
         for item in &mut mine {
@@ -859,7 +875,7 @@ mod tests {
     }
 
     #[test]
-    fn a_base_retired_in_the_run_counts_as_absent_to_its_appends() {
+    fn a_base_the_file_still_appends_to_is_not_retired_in_the_run() {
         let ordered = order(
             vec![
                 removes("hook", Kind::Macro, false),
@@ -867,7 +883,9 @@ mod tests {
             ],
             true,
         );
-        assert!(ordered[0].base_retiring, "{ordered:?}");
+        // The file still appends to the base, so it is never retired: the
+        // append keeps its base (the retire is refused as in use).
+        assert!(!ordered[0].base_retiring, "{ordered:?}");
         // Without a retire, the base stays, and the append has its base.
         let ordered = order(
             vec![

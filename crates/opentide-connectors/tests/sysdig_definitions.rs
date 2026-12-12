@@ -43,6 +43,10 @@ struct Held {
     named_by_rule: Vec<String>,
     /// A console write that lands right after the next `PUT` of this id.
     race_after_put: Option<i64>,
+    /// The next `GET` of this id answers `500` (the read-back after a `PUT`).
+    fail_get_of: Option<i64>,
+    /// A `PUT` of this id arms [`fail_get_of`](Self::fail_get_of).
+    fail_get_after_put: Option<i64>,
 }
 
 /// The stand-in tenant.
@@ -111,6 +115,10 @@ impl Stand {
 
     fn name_a_macro_in_a_rule(&self, name: &str) {
         self.0.lock().unwrap().named_by_rule.push(name.to_owned());
+    }
+
+    fn fail_the_get_after_put(&self, id: i64) {
+        self.0.lock().unwrap().fail_get_after_put = Some(id);
     }
 
     fn race_after_put(&self, id: i64) {
@@ -239,6 +247,10 @@ impl wiremock::Respond for Stand {
             return answer(404, &json!({"message": "not found"}));
         };
         match verb {
+            "GET" if held.fail_get_of == Some(id) => {
+                held.fail_get_of = None;
+                answer(500, &json!({"message": "down"}))
+            }
             "GET" => answer(200, &entry),
             "PUT" => {
                 let sent: Value = request.body_json().unwrap();
@@ -251,6 +263,9 @@ impl wiremock::Respond for Stand {
                 taken["version"] = (entry["version"].as_i64().unwrap() + 1).into();
                 taken["origin"] = entry["origin"].clone();
                 held.entries.insert(key.clone(), taken.clone());
+                if held.fail_get_after_put == Some(id) {
+                    held.fail_get_of = Some(id);
+                }
                 if held.race_after_put == Some(id) {
                     held.race_after_put = None;
                     let mut console = taken.clone();
@@ -1218,4 +1233,136 @@ fn a_tenant_that_is_gone_before_any_write_is_the_tenants_failure() {
     )));
     let (result, _) = apply_with_replies(Vec::new(), &def);
     assert!(result.is_err());
+}
+
+#[test]
+fn a_create_answered_without_a_usable_id_is_unconfirmed_and_never_recorded() {
+    for body in [
+        r#"{"name":"ci_runners","version":1}"#,
+        r#"{"id":null,"name":"ci_runners","version":1}"#,
+        r#"{"id":"007","name":"ci_runners","version":1}"#,
+        r#"{"id":7000.0,"name":"ci_runners","version":1}"#,
+        r#"{"id":7000,"name":"ci_runners","version":0}"#,
+    ] {
+        let stand = Stand::new();
+        stand.fail("POST", "/api/secure/falco/lists", 200, body, 1);
+        let (outcome, _) = apply(&stand, &list("ci_runners", &["a"]));
+        assert_eq!(failure_code(&outcome), sysdig::CREATE_UNCONFIRMED, "{body}");
+        assert_eq!(outcome.state, BindingChange::Keep, "{body}");
+        assert_eq!(outcome.landed.len(), 1, "{body}");
+    }
+}
+
+#[test]
+fn a_null_field_in_an_answer_does_not_make_it_unreadable() {
+    let stand = Stand::new();
+    stand.fail(
+        "GET",
+        "/api/secure/falco/lists/groups?name=ci_runners",
+        200,
+        r#"[{"id":1,"name":null,"append":null,"origin":null,"version":null,"items":null}]"#,
+        1,
+    );
+    let (outcome, _) = apply(&stand, &list("ci_runners", &["a"]));
+    assert_eq!(outcome.failure, None);
+    assert_eq!(outcome.action, Some(DefinitionAction::Create));
+}
+
+#[test]
+fn a_put_that_landed_records_its_version_even_when_the_read_back_fails() {
+    let stand = Stand::new();
+    stand.hold(
+        "list",
+        7311,
+        "ci_runners",
+        false,
+        json!({"items": ["old"]}),
+        "Secure UI",
+        2,
+    );
+    stand.fail_the_get_after_put(7311);
+    let (outcome, _) = apply(
+        &stand,
+        &list("ci_runners", &["a"]).with_recorded(Some(bound_list("7311", "ci_runners", Some(2)))),
+    );
+    assert!(outcome.failure.is_some());
+    assert_eq!(
+        outcome.state,
+        BindingChange::Record(bound_list("7311", "ci_runners", Some(3)))
+    );
+}
+
+#[test]
+fn a_version_at_the_top_of_its_range_does_not_overflow() {
+    let stand = Stand::new();
+    stand.hold(
+        "list",
+        7311,
+        "ci_runners",
+        false,
+        json!({"items": ["old"]}),
+        "Secure UI",
+        2,
+    );
+    stand
+        .0
+        .lock()
+        .unwrap()
+        .entries
+        .get_mut(&("list".to_owned(), 7311))
+        .unwrap()["version"] = json!(u64::MAX);
+    stand.fail(
+        "PUT",
+        "/api/secure/falco/lists/7311",
+        200,
+        r#"{"id":7311,"name":"ci_runners"}"#,
+        1,
+    );
+    let (outcome, _) = apply(
+        &stand,
+        &list("ci_runners", &["a"]).with_recorded(Some(bound_list("7311", "ci_runners", Some(2)))),
+    );
+    assert_eq!(failure_code(&outcome), sysdig::FALCO_OVERWRITTEN);
+}
+
+#[test]
+fn a_binding_that_points_at_a_sysdig_managed_entry_is_never_deleted() {
+    let stand = Stand::new();
+    stand.hold(
+        "macro",
+        5,
+        "hook",
+        false,
+        json!({"condition": "x"}),
+        "Sysdig",
+        1,
+    );
+    stand.hold(
+        "macro",
+        6,
+        "hook",
+        true,
+        json!({"condition": "or a"}),
+        "Sysdig",
+        1,
+    );
+    // A retire of the base, and the delete of an append, each by its id.
+    let base = recorded(Kind::Macro, "hook", false, "5", Some(1));
+    let (done, sent) = finish(
+        &stand,
+        &DefinitionFinish::new(base).with_retire(Some(Retire::new(Vec::new()))),
+    );
+    assert_eq!(failure_code(&done), sysdig::FALCO_MANAGED);
+    assert!(
+        !sent.iter().any(|line| line.starts_with("DELETE")),
+        "{sent:?}"
+    );
+    let append = recorded(Kind::Macro, "hook", true, "6", Some(1));
+    let (done, sent) = finish(&stand, &DefinitionFinish::new(append));
+    assert_eq!(failure_code(&done), sysdig::FALCO_MANAGED);
+    assert!(
+        !sent.iter().any(|line| line.starts_with("DELETE")),
+        "{sent:?}"
+    );
+    assert_eq!(stand.ids("macro"), [5, 6]);
 }

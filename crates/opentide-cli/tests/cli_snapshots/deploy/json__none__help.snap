@@ -57,7 +57,7 @@ Options:
           With --strategy RELEASE: retire (delete) the rules deployed earlier whose rule file is gone: those the run's diff deleted, or with --all those deployment state records and no file holds. Without it, deploy only warns about them
 
       --retire-definitions
-          With --strategy RELEASE and no --uuid or --file: also delete the Falco bases (macros and lists of `sysdig-falco.toml`) that no enabled entry holds for the tenant any more, once the checks of sysdig-falco-1.0 hold on the tenant: a committed snapshot, no failed rule, and nothing that names them. Without it a base is only reported retirable
+          With --strategy RELEASE and no --uuid or --file: also delete the Falco macros and lists (bases) that left sysdig-falco.toml, once the checks of falco-1.0 hold on the tenant: a committed snapshot, no failed rule, and nothing that names them. Without it a base is only reported retirable
 
       --help
           Print help

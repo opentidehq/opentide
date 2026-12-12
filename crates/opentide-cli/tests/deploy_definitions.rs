@@ -917,6 +917,15 @@ fn a_rule_that_names_a_base_at_the_start_of_a_line_keeps_it_from_being_retired()
 
 #[test]
 fn a_production_run_without_all_does_not_count_recorded_entries_as_bulk() {
+    recorded_entries_are_no_bulk(false);
+}
+
+#[test]
+fn a_dry_run_without_all_shows_no_bulk_warning_for_recorded_entries() {
+    recorded_entries_are_no_bulk(true);
+}
+
+fn recorded_entries_are_no_bulk(dry: bool) {
     let tenant = Tenant::new();
     let mut file = String::new();
     let mut recorded = Vec::new();
@@ -959,6 +968,36 @@ fn a_production_run_without_all_does_not_count_recorded_entries_as_bulk() {
             .unwrap();
         assert!(status.success());
     }
+    let mut argv = vec![
+        "--json",
+        "deploy",
+        "--platform",
+        "sysdig",
+        "--strategy",
+        "RELEASE",
+    ];
+    if dry {
+        argv.push("--dry-run");
+    }
+    let (code, out, err) = cli(ws.path(), &argv);
+    assert_eq!(code, 0, "{out}\n{err}");
+    assert!(!out.contains("deploy_bulk_refused"), "{out}");
+    assert!(!out.contains("a real deploy would stop"), "{out}");
+    assert!(!out.contains("\"bulk\""), "{out}");
+}
+
+#[test]
+fn a_state_file_out_of_shape_is_refused_and_nothing_is_sent() {
+    let tenant = Tenant::new();
+    let (rt, server) = serve(&tenant);
+    let ws = workspace(
+        &server.uri(),
+        CI_RUNNERS,
+        &[("shell.yaml", tuning_rule("PRODUCTION"))],
+    );
+    let folder = ws.path().join(".opentide/states/sysdig-falco");
+    std::fs::create_dir_all(&folder).unwrap();
+    std::fs::write(folder.join("eu3.json"), "{ not json").unwrap();
     let (code, out, err) = cli(
         ws.path(),
         &[
@@ -967,9 +1006,89 @@ fn a_production_run_without_all_does_not_count_recorded_entries_as_bulk() {
             "--platform",
             "sysdig",
             "--strategy",
+            "PREVIEW",
+            "--strategy",
             "RELEASE",
+            "--all",
         ],
     );
-    assert_eq!(code, 0, "{out}\n{err}");
-    assert!(!out.contains("deploy_bulk_refused"), "{out}");
+    assert_ne!(code, 0, "{out}\n{err}");
+    assert!(out.contains("deployment_state_shape"), "{out}");
+    assert!(sent(&rt, &server).is_empty(), "nothing is sent");
+}
+
+#[test]
+fn a_base_with_an_append_in_the_file_is_not_retired_and_its_append_is_not_blamed() {
+    let tenant = Tenant::new();
+    tenant.hold("list", 13, "gone", false, json!({"items": ["x"]}));
+    tenant.hold("list", 14, "gone", true, json!({"items": ["z"]}));
+    let (_rt, server) = serve(&tenant);
+    let file = "[[lists]]\nname = \"gone\"\ntenants = [\"eu3\"]\nitems = [\"x\"]\nenabled = false\n\
+                [[lists]]\nname = \"gone\"\ntenants = [\"eu3\"]\nitems = [\"z\"]\nappend = true\n";
+    let ws = workspace(&server.uri(), file, &[]);
+    record(
+        ws.path(),
+        &[
+            json!({"append": false, "id": "13", "kind": "list", "name": "gone", "version": 1}),
+            json!({"append": true, "id": "14", "kind": "list", "name": "gone", "version": 1}),
+        ],
+    );
+    snapshot(
+        ws.path(),
+        r#"[{"appends":[14],"ids":[13,14],"items":["x","z"],"managed":[],"name":"gone"}]"#,
+    );
+    let (_, document, _) = json_run(ws.path(), &["--retire-definitions"]);
+    let results = rows(&document, "results");
+    let append = results
+        .iter()
+        .find(|row| text(row, "name") == "gone" && row.get("append") == Some(&Json::Bool(true)))
+        .unwrap();
+    assert_ne!(text(append, "status"), "failed", "{append:?}");
+    let base = results
+        .iter()
+        .find(|row| text(row, "name") == "gone" && row.get("append") == Some(&Json::Bool(false)))
+        .unwrap();
+    assert!(
+        text(base, "error").starts_with("sysdig_falco_in_use"),
+        "{base:?}"
+    );
+    assert!(tenant.ids("list").contains(&13));
+}
+
+#[test]
+fn retiring_a_base_drops_the_state_entries_of_appends_that_stayed_recorded() {
+    let tenant = Tenant::new();
+    tenant.hold("list", 13, "gone", false, json!({"items": ["x"]}));
+    tenant.hold("list", 14, "gone", true, json!({"items": ["z"]}));
+    // The append's own delete is refused, so its state entry stays; the base
+    // then goes, and Sysdig takes the append with it.
+    tenant.fail("DELETE", "/api/secure/falco/lists/14", 400);
+    let (_rt, server) = serve(&tenant);
+    let ws = workspace(&server.uri(), CI_RUNNERS, &[]);
+    record(
+        ws.path(),
+        &[
+            json!({"append": false, "id": "13", "kind": "list", "name": "gone", "version": 1}),
+            json!({"append": true, "id": "14", "kind": "list", "name": "gone", "version": 1}),
+        ],
+    );
+    snapshot(
+        ws.path(),
+        r#"[{"appends":[14],"ids":[13,14],"items":["x","z"],"managed":[],"name":"gone"}]"#,
+    );
+    let (_, document, err) = json_run(ws.path(), &["--retire-definitions"]);
+    let held = state(ws.path()).unwrap();
+    let names: Vec<(&str, bool)> = held["entries"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|entry| {
+            (
+                entry["name"].as_str().unwrap(),
+                entry["append"].as_bool().unwrap(),
+            )
+        })
+        .collect();
+    assert!(!tenant.ids("list").contains(&13), "{document:?}\n{err}");
+    assert_eq!(names, [("ci_runners", false)], "{held}");
 }

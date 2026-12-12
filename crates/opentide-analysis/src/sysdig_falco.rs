@@ -66,7 +66,7 @@ pub fn falco_entry_diagnostics(
 }
 
 /// The text of `definition`'s base, for an append to be parsed after: the
-/// file's base, else a snapshot's on one of its tenants, else (only for a
+/// file's base for one of its tenants, else a snapshot's on one of its tenants, else (only for a
 /// tenant with no snapshot) a bundled default's; `None` when there is none.
 fn base_text(
     workspace: &FalcoWorkspace,
@@ -76,7 +76,13 @@ fn base_text(
     let in_file = workspace
         .definitions
         .iter()
-        .find(|d| !d.append && d.kind == definition.kind && d.name == definition.name)
+        .find(|d| {
+            !d.append
+                && d.kind == definition.kind
+                && d.name == definition.name
+                // The base defined for the same tenant, not for another.
+                && definition.tenants.iter().any(|t| d.deploys_to(t))
+        })
         .map(|d| d.condition.clone());
     let in_snapshot = || {
         definition.tenants.iter().find_map(|tenant| {
@@ -157,25 +163,29 @@ fn condition_diagnostics(
         configured_tenants: workspace.tenants.clone(),
         ..Context::default()
     };
-    // Fewest errors, then fewest findings.
-    let errors = |found: &[Diagnostic]| {
-        (
-            found
-                .iter()
-                .filter(|d| d.severity == Severity::Error)
-                .count(),
-            found.len(),
-        )
+    // A macro names no source: `syscall`, the default, unless another source
+    // alone knows its fields. A field no source has is an unknown field on
+    // each, and some sources only warn of it (Sysdig runs no validator for
+    // them): those warnings count as errors here, so that the tie is
+    // `syscall`'s, which reports the field.
+    let faults = |found: &[Diagnostic]| {
+        found
+            .iter()
+            .filter(|d| d.severity == Severity::Error || d.code == codes::FALCO_UNKNOWN_FIELD)
+            .count()
     };
-    let mut best: Option<Vec<Diagnostic>> = None;
-    for source in opentide_core::sysdig::SOURCES
+    let mut sources: Vec<&str> = opentide_core::sysdig::SOURCES
         .iter()
         .filter(|source| source.custom_rules)
-    {
-        let found = opentide_falco::analyze_with(&text, &context(source.name)).diagnostics;
+        .map(|source| source.name)
+        .collect();
+    sources.sort_by_key(|name| *name != opentide_core::sysdig::DEFAULT_SOURCE);
+    let mut best: Option<Vec<Diagnostic>> = None;
+    for source in sources {
+        let found = opentide_falco::analyze_with(&text, &context(source)).diagnostics;
         if best
             .as_ref()
-            .is_none_or(|kept| errors(&found) < errors(kept))
+            .is_none_or(|kept| faults(&found) < faults(kept))
         {
             best = Some(found);
         }
@@ -328,6 +338,14 @@ mod tests {
         );
         let unknown = check("proc.nmae = x");
         assert_eq!(codes_of(&unknown), [("falco_unknown_field", "condition")]);
+        // The source that reports it is `syscall`'s: not one that only
+        // warns of an unknown field.
+        assert_eq!(unknown[0].diagnostic.severity, Severity::Error);
+        assert!(
+            !unknown[0].diagnostic.message.contains("azure_platformlogs"),
+            "{}",
+            unknown[0].diagnostic.message
+        );
         let parse = check("evt.type = = execve");
         assert_eq!(parse[0].diagnostic.code, "falco_parse_error");
     }
@@ -643,6 +661,27 @@ mod file_tests {
             .find(|f| f.code == "falco_unknown_field" && f.message.contains("container.nope"))
             .unwrap_or_else(|| panic!("{found:?}"));
         assert_eq!(covered(text, field), "\"and container.nope = 1\"");
+    }
+
+    /// An append is parsed after the base of its own tenant: another
+    /// tenant's base is no base for it.
+    #[test]
+    fn an_append_is_parsed_after_its_tenants_base() {
+        let tenants = vec!["eu3".to_owned(), "us2".to_owned()];
+        let text = |base_tenant: &str| {
+            format!(
+                "[[macros]]\nname = \"ws_hook\"\ntenants = [\"{base_tenant}\"]\ncondition = \"evt.type = execve\"\n\n[[macros]]\nname = \"ws_hook\"\ntenants = [\"eu3\"]\nappend = true\ncondition = \"and proc.name = x\"\n"
+            )
+        };
+        let codes = |text: &str| -> Vec<String> {
+            diagnostics(text, &tenants, None)
+                .into_iter()
+                .map(|f| f.code)
+                .collect()
+        };
+        assert!(codes(&text("eu3")).is_empty());
+        // The base is for us2 only: eu3's append has none.
+        assert_eq!(codes(&text("us2")), ["sysdig_falco_base_missing"]);
     }
 
     /// An append is one finding for one fault, counting every code: one that
