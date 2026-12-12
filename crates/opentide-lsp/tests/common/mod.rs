@@ -232,8 +232,15 @@ pub fn published_codes(lsp: &mut Lsp, uri: &str, language_id: &str, text: &str) 
 pub struct Scratch(pub PathBuf);
 
 impl Scratch {
+    /// A fresh directory of its own. Tests of one binary run on threads of one
+    /// process, so the process id and the name do not tell two calls apart:
+    /// a counter does, or two tests with the same name would remove and
+    /// rewrite each other's workspace (#3549).
     pub fn new(name: &str) -> Self {
-        let dir = std::env::temp_dir().join(format!("opentide-e2e-{name}-{}", std::process::id()));
+        static NEXT: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+        let n = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        let dir =
+            std::env::temp_dir().join(format!("opentide-e2e-{name}-{}-{n}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         Self(dir)
