@@ -1,4 +1,4 @@
-//! Sysdig's macros and lists, deployed from `platforms/sysdig-falco.toml`
+//! Sysdig's macros and lists, deployed from the `[[macros]]` and `[[lists]]` of `platforms/sysdig.toml`
 //! (sysdig-falco 1.0, "Deploy to Sysdig", RFC 0029, #3457), against a stand-in
 //! tenant that does what the live one was seen to do on 11 December 2026
 //! (F10 to F16): an append needs a base, a second base is refused, a `PUT`

@@ -3878,23 +3878,26 @@ pub mod codes {
         CHAINING_RELATION_UNKNOWN = "chaining_relation_unknown"
             => "A threat chaining relation is not in the chaining_relations vocabulary.";
         DEPRECATED_FIELD = "deprecated_field" => "The field is deprecated in its schema revision.";
-        // The Sysdig Falco definitions of `platforms/sysdig-falco.toml` (sysdig-1.1 1.13).
+        // The Sysdig Falco definitions, the `[[macros]]` and `[[lists]]` of
+        // `platforms/sysdig.toml` (sysdig-1.1 1.13; sysdig-falco-1.0 rev. 3).
         FALCO_DEFINITION_NAME = "falco_definition_name"
             => "A Falco macro's or list's name is not `[A-Za-z_][A-Za-z0-9_]*`, or is a Falco operator or keyword.";
         SYSDIG_FALCO_CONFIG = "sysdig_falco_config"
-            => "An entry of `platforms/sysdig-falco.toml` has a shape the file does not allow: an unknown key, a missing or mistyped `name`, `tenants`, `condition` or `items`, an empty `tenants`, a macro with `items`, a list with `condition`, or an appended list with no items.";
+            => "A `[[macros]]` or `[[lists]]` entry of `platforms/sysdig.toml` has a shape the entry does not allow: an unknown key, a missing or mistyped `name`, `tenants`, `condition` or `items`, an empty `tenants`, a macro with `items`, a list with `condition`, or an appended list with no items.";
         SYSDIG_FALCO_TENANT = "sysdig_falco_tenant"
-            => "An entry of `platforms/sysdig-falco.toml` names a tenant that `platforms/sysdig.toml` does not configure.";
+            => "A `[[macros]]` or `[[lists]]` entry of `platforms/sysdig.toml` names a tenant that no `[[tenants]]` table of the file configures.";
         SYSDIG_FALCO_DUPLICATE = "sysdig_falco_duplicate"
-            => "Two enabled entries of `platforms/sysdig-falco.toml` share a kind, name, append and tenant: a name has one base and one append per tenant, and a variant for another tenant lists that tenant only.";
+            => "Two enabled `[[macros]]` or `[[lists]]` entries of `platforms/sysdig.toml` share a kind, name, append and tenant: a name has one base and one append per tenant, and a variant for another tenant lists that tenant only.";
         FALCO_DEFINITION_CYCLE = "falco_definition_cycle"
-            => "On a Sysdig tenant, the entries of `platforms/sysdig-falco.toml` name each other in a cycle (macros through their conditions, lists through their items), so no order deploys them.";
+            => "On a Sysdig tenant, the `[[macros]]` and `[[lists]]` entries of `platforms/sysdig.toml` name each other in a cycle (macros through their conditions, lists through their items), so no order deploys them.";
         SYSDIG_FALCO_BASE_MISSING = "sysdig_falco_base_missing"
-            => "An appending entry of `platforms/sysdig-falco.toml` has no base on its tenant: no enabled entry of the name, and neither the tenant's snapshot nor (without a snapshot) the Falco defaults define it, so Sysdig refuses the append.";
+            => "An appending `[[macros]]` or `[[lists]]` entry of `platforms/sysdig.toml` has no base on its tenant: no enabled entry of the name, and neither the tenant's snapshot nor (without a snapshot) the Falco defaults define it, so Sysdig refuses the append.";
         SYSDIG_FALCO_NAME_TAKEN = "sysdig_falco_name_taken"
-            => "A base entry of `platforms/sysdig-falco.toml` has a name its tenant already defines with another base (Sysdig's own, or one the tenant's state file does not record), so Sysdig refuses a second base of the name.";
+            => "A base `[[macros]]` or `[[lists]]` entry of `platforms/sysdig.toml` has a name its tenant already defines with another base (Sysdig's own, or one the tenant's state file does not record), so Sysdig refuses a second base of the name.";
         SYSDIG_FALCO_NOT_DEPLOYED = "sysdig_falco_not_deployed"
-            => "A rule names a macro or list that `platforms/sysdig-falco.toml` defines for other tenants but not for one the rule reaches (and that tenant's snapshot or the Falco defaults lack), so the name is undefined there.";
+            => "A rule names a macro or list that `platforms/sysdig.toml` defines for other tenants but not for one the rule reaches (and that tenant's snapshot or the Falco defaults lack), so the name is undefined there.";
+        SYSDIG_FALCO_FILE_MOVED = "sysdig_falco_file_moved"
+            => "The workspace still has `platforms/sysdig-falco.toml`, which opentide no longer reads: its `[[macros]]` and `[[lists]]` belong in `platforms/sysdig.toml`, and deploy sends nothing for Sysdig while the file stands.";
 
         // --- A query, whatever its language.
         // A query on its own at the `rule` position names no platform (#1993).

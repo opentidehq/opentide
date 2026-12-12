@@ -130,7 +130,7 @@ pub fn hover(text: &str, offset: usize, ctx: &Context) -> Option<String> {
                     items.join(", ")
                 ));
             }
-            // The workspace's `sysdig-falco.toml` entries come before the
+            // The workspace's `[[macros]]` and `[[lists]]` of `sysdig.toml` come before the
             // snapshot (sysdig-1.1 1.13).
             if kind == "identifier"
                 && let Some(shown) = workspace_hover(word, DefinitionKind::Macro, ctx)

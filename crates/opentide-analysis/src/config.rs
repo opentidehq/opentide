@@ -68,8 +68,15 @@ fn place(
 ) -> Diagnostic {
     let (span, resolved) = match parsed {
         Ok(document) => locate(document.as_table(), &issue.field_path),
-        // Not TOML: only the parse error itself has a place.
-        Err(error) if issue.field_path.is_empty() => (error.span(), true),
+        // Not TOML: only the parse error itself has a place. A finding
+        // about the file whatever it holds (a `platforms/sysdig-falco.toml`
+        // that is no longer read, #3560) goes on its first line.
+        Err(error)
+            if issue.field_path.is_empty()
+                && issue.code != opentide_core::codes::SYSDIG_FALCO_FILE_MOVED =>
+        {
+            (error.span(), true)
+        }
         Err(_) => (None, false),
     };
     // A finding the buffer cannot hold at its key says which key it is about,
@@ -979,6 +986,31 @@ mod tests {
         );
         assert_eq!(toml_value(&serde_json::json!("a")), r#""a""#);
         assert_eq!(toml_value(&serde_json::json!(null)), "null");
+    }
+
+    /// The refusal of a `platforms/sysdig-falco.toml` is about the file,
+    /// whatever it holds: on its first line, never at the TOML's parse
+    /// error, which the parse error itself is placed at (#3560).
+    #[test]
+    fn a_finding_about_the_moved_falco_file_is_on_its_first_line() {
+        let issue = |code: &str| ConfigIssue {
+            code: code.to_owned(),
+            field_path: Vec::new(),
+            severity: Severity::Error,
+            message: "m".to_owned(),
+        };
+        let text = "[[lists\nname = 1\n";
+        let placed = place_configuration_issues(
+            text,
+            vec![
+                issue(opentide_core::codes::SYSDIG_FALCO_FILE_MOVED),
+                issue("config_parse"),
+            ],
+        );
+        assert_eq!(placed[0].range.start.line, 0);
+        assert_eq!(placed[0].range.start.character, 0);
+        assert_eq!(placed[0].range.end.character, 7);
+        assert_ne!(placed[1].range, placed[0].range, "{placed:?}");
     }
 
     #[test]

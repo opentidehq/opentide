@@ -1,5 +1,6 @@
 //! A Sysdig rule's bare names resolve against the workspace's
-//! `platforms/sysdig-falco.toml` (sysdig-1.1 1.13, #3493): the server reads a
+//! `[[macros]]` and `[[lists]]` of `platforms/sysdig.toml` (sysdig-1.1 1.13,
+//! #3493, #3560): the server reads a
 //! root's definitions from disk once, and again when a watcher reports a
 //! configuration file or, for a client that watches nothing, with each batch.
 
@@ -36,21 +37,19 @@ fn rule() -> String {
     )
 }
 
-/// The entry of `ws_macro` for `tenants`, written to `sysdig-falco.toml`
-/// beside a `sysdig.toml` that configures `eu3` and `us2`.
+/// The `sysdig.toml` that configures `eu3` and `us2`.
+const TENANTS: &str = "enabled = true\n[[tenants]]\nname = \"eu3\"\n[[tenants]]\nname = \"us2\"\n";
+
+/// The `sysdig.toml` of `eu3` and `us2` with the entry of `ws_macro` for
+/// `tenants`.
 fn define(root: &Path, tenants: &str) -> std::path::PathBuf {
     let folder = root.join(".opentide/configurations/platforms");
     std::fs::create_dir_all(&folder).unwrap();
-    std::fs::write(
-        folder.join("sysdig.toml"),
-        "enabled = true\n[[tenants]]\nname = \"eu3\"\n[[tenants]]\nname = \"us2\"\n",
-    )
-    .unwrap();
-    let path = folder.join("sysdig-falco.toml");
+    let path = folder.join("sysdig.toml");
     std::fs::write(
         &path,
         format!(
-            "[[macros]]\nname = \"ws_macro\"\ntenants = [{tenants}]\ncondition = \"evt.type = execve\"\n"
+            "{TENANTS}\n[[macros]]\nname = \"ws_macro\"\ntenants = [{tenants}]\ncondition = \"evt.type = execve\"\n"
         ),
     )
     .unwrap();
@@ -109,11 +108,11 @@ fn a_saved_definition_reaches_the_open_rule() {
     );
     assert_eq!(resolution_codes(&mut lsp, &uri), Vec::<String>::new());
 
-    // The file is deleted: no entries are left.
-    std::fs::remove_file(&definition).unwrap();
+    // The entry is removed: no entries are left.
+    std::fs::write(&definition, TENANTS).unwrap();
     lsp.notify(
         "workspace/didChangeWatchedFiles",
-        json!({ "changes": [{ "uri": file_uri(&definition), "type": 3 }] }),
+        json!({ "changes": [{ "uri": file_uri(&definition), "type": 2 }] }),
     );
     assert_eq!(resolution_codes(&mut lsp, &uri), ["falco_unknown_macro"]);
 }
@@ -162,12 +161,7 @@ fn a_falco_state_file_change_reaches_the_hover() {
     std::fs::create_dir_all(&platforms).unwrap();
     std::fs::write(
         platforms.join("sysdig.toml"),
-        "enabled = true\n[[tenants]]\nname = \"eu3\"\n",
-    )
-    .unwrap();
-    std::fs::write(
-        platforms.join("sysdig-falco.toml"),
-        "[[macros]]\nname = \"ws_hook\"\ntenants = [\"eu3\"]\nappend = true\ncondition = \"or mine\"\n",
+        "enabled = true\n[[tenants]]\nname = \"eu3\"\n\n[[macros]]\nname = \"ws_hook\"\ntenants = [\"eu3\"]\nappend = true\ncondition = \"or mine\"\n",
     )
     .unwrap();
     let snapshot = root.join(".opentide/catalogs/sysdig/eu3");

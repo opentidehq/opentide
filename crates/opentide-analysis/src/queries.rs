@@ -247,7 +247,7 @@ pub struct Profiles {
     /// which a Sysdig block's names resolve against (sysdig-1.1 1.7, #3493);
     /// `None` when no tenant has one.
     pub sysdig_tenants: Option<std::sync::Arc<opentide_core::sysdig::Tenants>>,
-    /// The workspace's `sysdig-falco.toml` entries, which a Sysdig block's
+    /// The workspace's `[[macros]]` and `[[lists]]` of `sysdig.toml`, which a Sysdig block's
     /// names resolve against before the snapshot (sysdig-1.1 1.13, #3493);
     /// `None` when there are none.
     pub falco_definitions: Option<std::sync::Arc<opentide_core::sysdig::FalcoWorkspace>>,
@@ -426,7 +426,7 @@ impl Profiles {
 
 impl Profiles {
     /// Runs `f` with the workspace's Sysdig names in scope: the snapshotted
-    /// tenants and the `sysdig-falco.toml` entries.
+    /// tenants and the `[[macros]]` and `[[lists]]` of `sysdig.toml`.
     fn with_sysdig<R>(&self, f: impl FnOnce() -> R) -> R {
         crate::tide::with_sysdig_tenants(self.sysdig_tenants.clone(), || {
             crate::tide::with_falco_definitions(self.falco_definitions.clone(), f)
@@ -1240,7 +1240,7 @@ impl QueryCheck for EngineQueries {
     }
 }
 
-/// What the Falco engine finds in `platforms/sysdig-falco.toml`: each macro's
+/// What the Falco engine finds in `platforms/sysdig.toml`: each macro's
 /// condition parsed (an append after its base's text) and each append's base
 /// ([`crate::sysdig_falco::falco_entry_diagnostics`]), placed at the entry's
 /// body or name. A finding the file's own reader reports (shape, tenants,
@@ -2030,22 +2030,19 @@ mod tests {
     }
 
     /// #3493, sysdig-1.1 1.13: the profiles read the workspace's
-    /// `sysdig-falco.toml` entries, and a Sysdig rule's names resolve against
+    /// `[[macros]]` and `[[lists]]` of `sysdig.toml`, and a Sysdig rule's names resolve against
     /// them; one that does not deploy to the rule's tenant is an error.
     #[test]
     fn a_workspace_definition_resolves_a_rules_macro() {
         let fs = opentide_workspace::MemoryFs::new();
+        // The tenants and the entry, in the one platform file (#3560).
         let falco = |tenants: &str| {
             format!(
-                "[[macros]]\nname = \"ws_macro\"\ntenants = [{tenants}]\ncondition = \"evt.type = execve\"\n"
+                "enabled = true\n[[tenants]]\nname = \"eu3\"\n[[tenants]]\nname = \"us2\"\n[[macros]]\nname = \"ws_macro\"\ntenants = [{tenants}]\ncondition = \"evt.type = execve\"\n"
             )
         };
         fs.write(
             "/ws/.opentide/configurations/platforms/sysdig.toml",
-            "enabled = true\n[[tenants]]\nname = \"eu3\"\n[[tenants]]\nname = \"us2\"\n",
-        );
-        fs.write(
-            "/ws/.opentide/configurations/platforms/sysdig-falco.toml",
             falco("\"eu3\", \"us2\""),
         );
         let rule = |tenants: &str| {
@@ -2072,7 +2069,7 @@ mod tests {
         // No `tenants`: every configured tenant, which the entry is for.
         assert_eq!(codes(&profiles, &rule("")), []);
         fs.write(
-            "/ws/.opentide/configurations/platforms/sysdig-falco.toml",
+            "/ws/.opentide/configurations/platforms/sysdig.toml",
             falco("\"eu3\""),
         );
         let profiles = Profiles::install(&fs, Some(Path::new("/ws")));
@@ -2101,11 +2098,7 @@ mod tests {
         let fs = opentide_workspace::MemoryFs::new();
         fs.write(
             "/ws/.opentide/configurations/platforms/sysdig.toml",
-            "enabled = true\n[[tenants]]\nname = \"eu3\"\n",
-        );
-        fs.write(
-            "/ws/.opentide/configurations/platforms/sysdig-falco.toml",
-            "[[macros]]\nname = \"spawned_process\"\ntenants = [\"eu3\"]\ncondition = \"evt.type = execve\"\n",
+            "enabled = true\n[[tenants]]\nname = \"eu3\"\n[[macros]]\nname = \"spawned_process\"\ntenants = [\"eu3\"]\ncondition = \"evt.type = execve\"\n",
         );
         let profiles = Profiles::install(&fs, Some(Path::new("/ws")));
         let mut found = QueryFindings::default();
@@ -2121,10 +2114,11 @@ mod tests {
         assert_eq!(found.warnings.len(), 1, "{:?}", found.warnings);
         let taken = &found.warnings[0];
         assert_eq!(taken.code, "sysdig_falco_name_taken");
-        assert_eq!(taken.line, Some(2));
+        // The entry's `name`, after the file's three lines of tenants.
+        assert_eq!(taken.line, Some(5));
     }
 
-    /// #3493: what the Falco engine finds in `sysdig-falco.toml` is placed at
+    /// #3493: what the Falco engine finds in `sysdig.toml`'s entries is placed at
     /// its entry: an error as an error (a warning under `as_warnings`), a
     /// warning as a warning, and what the file's reader finds is left to
     /// `validate`'s configuration check.
@@ -2133,11 +2127,7 @@ mod tests {
         let fs = opentide_workspace::MemoryFs::new();
         fs.write(
             "/ws/.opentide/configurations/platforms/sysdig.toml",
-            "enabled = true\n[[tenants]]\nname = \"eu3\"\n",
-        );
-        fs.write(
-            "/ws/.opentide/configurations/platforms/sysdig-falco.toml",
-            "[[macros]]\nname = \"m\"\ntenants = [\"eu3\", \"nope\"]\ncondition = \"evt.type = = execve\"\n\n[[macros]]\nname = \"hook\"\ntenants = [\"eu3\"]\nappend = true\ncondition = \"and proc.name = x\"\n",
+            "enabled = true\n[[tenants]]\nname = \"eu3\"\n[[macros]]\nname = \"m\"\ntenants = [\"eu3\", \"nope\"]\ncondition = \"evt.type = = execve\"\n\n[[macros]]\nname = \"hook\"\ntenants = [\"eu3\"]\nappend = true\ncondition = \"and proc.name = x\"\n",
         );
         let profiles = Profiles::install(&fs, Some(Path::new("/ws")));
         let run = |severity: Severity, as_warnings: bool| {
@@ -2162,14 +2152,15 @@ mod tests {
         let parse = &found.errors[0];
         assert_eq!(
             parse.path.as_deref(),
-            Some(".opentide/configurations/platforms/sysdig-falco.toml")
+            Some(".opentide/configurations/platforms/sysdig.toml")
         );
-        assert_eq!(parse.line, Some(4));
+        // The macro's `condition`, after the file's three lines of tenants.
+        assert_eq!(parse.line, Some(7));
         assert!(parse.end_line >= parse.line);
         assert_eq!(
             parse.file_path.as_deref(),
             Some(Path::new(
-                "/ws/.opentide/configurations/platforms/sysdig-falco.toml"
+                "/ws/.opentide/configurations/platforms/sysdig.toml"
             ))
         );
         // Reported as warnings: both are.
@@ -2211,11 +2202,7 @@ mod tests {
         let fs = opentide_workspace::MemoryFs::new();
         fs.write(
             "/ws/.opentide/configurations/platforms/sysdig.toml",
-            "enabled = true\n[[tenants]]\nname = \"eu3\"\n",
-        );
-        fs.write(
-            "/ws/.opentide/configurations/platforms/sysdig-falco.toml",
-            "[[macros]]\nname = \"ws_macro\"\ntenants = [\"us2\"]\ncondition = \"evt.type = execve\"\n",
+            "enabled = true\n[[tenants]]\nname = \"eu3\"\n[[macros]]\nname = \"ws_macro\"\ntenants = [\"us2\"]\ncondition = \"evt.type = execve\"\n",
         );
         let profiles = Profiles::install(&fs, Some(Path::new("/ws")));
         let rule = "name: R\nconfigurations:\n  sysdig:\n    status: DESIGN\n    source: syscall\n    condition: ws_macro and proc.name = bash\n";

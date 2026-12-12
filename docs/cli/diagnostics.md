@@ -244,7 +244,7 @@ Every finding `opentide validate` and `opentide lint` report carries a stable `c
 | [`external_id_shape`](#external_id_shape) | A vendor rule id in deployment state has the wrong form. |
 | [`falco_append_condition`](#falco_append_condition) | An appended condition has to start with `and` or `or`; a new rule's condition must not. |
 | [`falco_bare_list_operand`](#falco_bare_list_operand) | In a Sysdig rule of source `k8s_audit`, `in`, `intersects` or `pmatch` takes a bare word or list name instead of a list in parentheses: libsinsp accepts it, but Sysdig's `k8s_audit` validator refuses the rule at deploy. Write `in (create)`. |
-| [`falco_definition_cycle`](#falco_definition_cycle) | Entries of `platforms/sysdig-falco.toml` name each other in a cycle on a tenant. |
+| [`falco_definition_cycle`](#falco_definition_cycle) | The `[[macros]]` and `[[lists]]` entries of `platforms/sysdig.toml` name each other in a cycle on a tenant. |
 | [`falco_definition_name`](#falco_definition_name) | A Falco macro's or list's name is not a Falco identifier. |
 | [`falco_deprecated_field`](#falco_deprecated_field) | A field Falco deprecates (`evt.dir`, `evt.latency`): it no longer carries the value it used to. |
 | [`falco_exception`](#falco_exception) | A rule exception Falco refuses: comparison operators, field and value counts, or a value the field's type cannot hold. |
@@ -501,18 +501,19 @@ Every finding `opentide validate` and `opentide lint` report carries a stable `c
 | [`sysdig_exception_shape`](#sysdig_exception_shape) | An exception's fields, comps, and values do not have a shape Falco's rule loader accepts (`validate_exception_info`). |
 | [`sysdig_falco_base_missing`](#sysdig_falco_base_missing) | An append to a Falco macro or list has no base on the Sysdig tenant or in the run. |
 | [`sysdig_falco_changed`](#sysdig_falco_changed) | A Falco entry on the tenant was changed since the last deploy, and deploy overwrites it. |
-| [`sysdig_falco_config`](#sysdig_falco_config) | `platforms/sysdig-falco.toml` has a shape the file does not allow. |
-| [`sysdig_falco_duplicate`](#sysdig_falco_duplicate) | Two enabled entries of `platforms/sysdig-falco.toml` are one entry on a tenant. |
+| [`sysdig_falco_config`](#sysdig_falco_config) | A `[[macros]]` or `[[lists]]` entry of `platforms/sysdig.toml` has a shape the entry does not allow. |
+| [`sysdig_falco_duplicate`](#sysdig_falco_duplicate) | Two enabled `[[macros]]` or `[[lists]]` entries of `platforms/sysdig.toml` are one entry on a tenant. |
 | [`sysdig_falco_failed`](#sysdig_falco_failed) | Sysdig refused a Falco entry's write, so the rules that name it are held back. |
+| [`sysdig_falco_file_moved`](#sysdig_falco_file_moved) | The workspace still has `platforms/sysdig-falco.toml`, whose Falco macros and lists now belong in `platforms/sysdig.toml`. |
 | [`sysdig_falco_in_use`](#sysdig_falco_in_use) | A Falco base to delete is still named, or Sysdig refused the delete. |
 | [`sysdig_falco_managed`](#sysdig_falco_managed) | A Falco macro or list that deploy would write is managed by Sysdig. |
 | [`sysdig_falco_name_taken`](#sysdig_falco_name_taken) | A Falco macro or list base is already defined on the Sysdig tenant. |
-| [`sysdig_falco_not_deployed`](#sysdig_falco_not_deployed) | A Sysdig rule names a macro or list that `platforms/sysdig-falco.toml` defines for other tenants, not for one the rule reaches. |
+| [`sysdig_falco_not_deployed`](#sysdig_falco_not_deployed) | A Sysdig rule names a macro or list that `platforms/sysdig.toml` defines for other tenants, not for one the rule reaches. |
 | [`sysdig_falco_overwritten`](#sysdig_falco_overwritten) | A Falco entry was written by someone else right after deploy's update. |
 | [`sysdig_falco_recreated`](#sysdig_falco_recreated) | A Falco entry was gone from the tenant, and deploy created it again. |
 | [`sysdig_falco_retirable`](#sysdig_falco_retirable) | A Falco base is kept on the tenant until a run retires definitions. |
 | [`sysdig_falco_retire_skipped`](#sysdig_falco_retire_skipped) | A Falco base was not retired because a rule of the run failed on the tenant. |
-| [`sysdig_falco_tenant`](#sysdig_falco_tenant) | An entry of `platforms/sysdig-falco.toml` names a tenant that is not a Sysdig tenant of `platforms/sysdig.toml`. |
+| [`sysdig_falco_tenant`](#sysdig_falco_tenant) | A `[[macros]]` or `[[lists]]` entry of `platforms/sysdig.toml` names a tenant that is not one of its `[[tenants]]`. |
 | [`sysdig_falco_unverified`](#sysdig_falco_unverified) | A Falco base to retire is on a tenant with no committed snapshot. |
 | [`sysdig_list_in_value`](#sysdig_list_in_value) | A block list name appears in an exception value where Falco's expansion would not produce a value list. |
 | [`sysdig_list_self_reference`](#sysdig_list_self_reference) | A block list names itself as one of its items, so its own name stays in the expanded condition. |
@@ -4681,7 +4682,7 @@ An appended condition has to start with `and` or `or`; a new rule's condition mu
 Severity: error. Reported at the place in the condition:
 
 - by the analysis engine in a rule's `append_to_rule` tuning and in a block macro's `condition`: the tuning's condition is appended to the tuned rule's, and a new rule's condition must not start with `and` or `or`. It is an error by `opentide validate` (its `queries` check) and `opentide validate query`, a warning or a note by `opentide lint`; an editor running `opentide lsp start` shows both;
-- by `opentide validate` (its `configuration` check) at the `condition` of an entry of `platforms/sysdig-falco.toml` with `append = true`: Sysdig joins a name's entries with a single space, base first.
+- by `opentide validate` (its `configuration` check) at the `condition` of a `[[macros]]` entry of `platforms/sysdig.toml` with `append = true`: Sysdig joins a name's entries with a single space, base first.
 
 ### Example
 
@@ -4711,7 +4712,7 @@ Change the query where the frame points, then run `opentide validate query` (`--
 
 ## falco_definition_cycle
 
-Entries of `platforms/sysdig-falco.toml` name each other in a cycle on a tenant.
+The `[[macros]]` and `[[lists]]` entries of `platforms/sysdig.toml` name each other in a cycle on a tenant.
 
 Severity: error. Reported by `opentide validate` (its `configuration` check) at the first entry of the cycle: on one tenant, a macro's condition names another entry whose text names it back (a list through its items), so no order deploys them.
 
@@ -4729,7 +4730,7 @@ Break the cycle: remove the name from one entry's text, or define the name for a
 
 A Falco macro's or list's name is not a Falco identifier.
 
-Severity: error. Reported by `opentide validate` (its `configuration` check) at the `name` of an entry of `platforms/sysdig-falco.toml`: the name has to match `[A-Za-z_][A-Za-z0-9_]*` and not be a Falco operator or keyword (`and`, `or`, `not`, `in`, `exists`, `val`, `contains`, and the rest).
+Severity: error. Reported by `opentide validate` (its `configuration` check) at the `name` of a `[[macros]]` or `[[lists]]` entry of `platforms/sysdig.toml`: the name has to match `[A-Za-z_][A-Za-z0-9_]*` and not be a Falco operator or keyword (`and`, `or`, `not`, `in`, `exists`, `val`, `contains`, and the rest).
 
 ### Example
 
@@ -7733,7 +7734,7 @@ Write `single_alert` or `alert_per_event`, or remove the key: Defender then crea
 
 A Microsoft Defender device or user mapping sets no strong identifier of its impacted asset.
 
-Severity: warning, which `opentide validate --strict` reports without failing. Reported by `opentide validate`, `opentide lint` (its `queries` check) and an editor running `opentide lsp start`, on a `microsoft_defender` block (microsoft-defender-1.0). `hosts` and `accounts` map the alert's impacted devices and users. Microsoft's custom detection page lists the result columns its rule wizard maps to an impacted asset by itself, each a strong identifier: for a device `DeviceId` (`device_id`) or `DeviceName`, `RemoteDeviceName` (`name`); for a user `AccountObjectId` (`aad_user_id`), `AccountSid`, `InitiatingProcessAccountSid` (`sid`) or `AccountUpn`, `InitiatingProcessAccountUpn` (`upn`). Microsoft Sentinel's entity reference adds the strong combinations: a user's `name` with `nt_domain`, `dns_domain` or `upn_suffix`, and a device's `netbios_name` with `nt_domain` or `dns_domain`. A mapping with none of these (an account's `name` alone, a device's `dns_domain` alone) may not tell Defender which device or user the alert is about. Neither page says Graph refuses such a mapping, so the rule validates and deploys. The finding is on `entities.<kind>.<N>`.
+Severity: warning; `opentide validate --strict` fails on it, as on every warning. Reported by `opentide validate`, `opentide lint` (its `queries` check) and an editor running `opentide lsp start`, on a `microsoft_defender` block (microsoft-defender-1.0). `hosts` and `accounts` map the alert's impacted devices and users. Microsoft's custom detection page lists the result columns its rule wizard maps to an impacted asset by itself, each a strong identifier: for a device `DeviceId` (`device_id`) or `DeviceName`, `RemoteDeviceName` (`name`); for a user `AccountObjectId` (`aad_user_id`), `AccountSid`, `InitiatingProcessAccountSid` (`sid`) or `AccountUpn`, `InitiatingProcessAccountUpn` (`upn`). Microsoft Sentinel's entity reference adds the strong combinations: a user's `name` with `nt_domain`, `dns_domain` or `upn_suffix`, and a device's `netbios_name` with `nt_domain` or `dns_domain`. A mapping with none of these (an account's `name` alone, a device's `dns_domain` alone) may not tell Defender which device or user the alert is about. Neither page says Graph refuses such a mapping, so the rule validates and deploys. The finding is on `entities.<kind>.<N>`.
 
 ### Example
 
@@ -9320,7 +9321,7 @@ Change the file where the frame points, then run `opentide validate` again.
 
 An append to a Falco macro or list has no base on the Sysdig tenant or in the run.
 
-Severity: error. Reported by `opentide deploy` on an entry of `.opentide/configurations/platforms/sysdig-falco.toml` (sysdig-falco-1.0, Deploy to Sysdig). On an entry with `append = true`, before its create: `GET /api/secure/falco/macros/groups?name=<name>` (lists likewise) holds no entry that is not an append, and no workspace base of that name deploys to the tenant earlier in the run. Sysdig refuses such an append (`400`, `could not find the parent`), and deploy matches that message to the same code. Nothing is written.
+Severity: error. Reported by `opentide deploy` on a `[[macros]]` or `[[lists]]` entry of `.opentide/configurations/platforms/sysdig.toml` (sysdig-falco-1.0, Deploy to Sysdig). On an entry with `append = true`, before its create: `GET /api/secure/falco/macros/groups?name=<name>` (lists likewise) holds no entry that is not an append, and no workspace base of that name deploys to the tenant earlier in the run. Sysdig refuses such an append (`400`, `could not find the parent`), and deploy matches that message to the same code. Nothing is written.
 
 ### Example
 
@@ -9336,7 +9337,7 @@ Deploy the base first: add it to the file as an entry of its own (`append = fals
 
 A Falco entry on the tenant was changed since the last deploy, and deploy overwrites it.
 
-Severity: warning. Reported by `opentide deploy` on an entry of `.opentide/configurations/platforms/sysdig-falco.toml` (sysdig-falco-1.0, Deploy to Sysdig). Before an update, deploy reads the entry: its `version` is above the one the state file records, so someone wrote it since the last deploy. Sysdig does not check `version`, so deploy goes on and replaces the entry with the workspace's content. A state entry with no `version` (an adopted entry) gives no warning.
+Severity: warning. Reported by `opentide deploy` on a `[[macros]]` or `[[lists]]` entry of `.opentide/configurations/platforms/sysdig.toml` (sysdig-falco-1.0, Deploy to Sysdig). Before an update, deploy reads the entry: its `version` is above the one the state file records, so someone wrote it since the last deploy. Sysdig does not check `version`, so deploy goes on and replaces the entry with the workspace's content. A state entry with no `version` (an adopted entry) gives no warning.
 
 ### Example
 
@@ -9346,18 +9347,18 @@ sysdig_falco_changed: the list 'ci_runners' (id 5120) is at version 5 on the ten
 
 ### How to fix
 
-If the console edit should stay, copy it into `sysdig-falco.toml` before the next deploy.
+If the console edit should stay, copy it into the entry in `sysdig.toml` before the next deploy.
 
 ## sysdig_falco_config
 
-`platforms/sysdig-falco.toml` has a shape the file does not allow.
+A `[[macros]]` or `[[lists]]` entry of `platforms/sysdig.toml` has a shape the entry does not allow.
 
-Severity: error. Reported by `opentide validate` (its `configuration` check) and every command that loads the configuration, at the key or table it concerns: an unknown key, a missing or mistyped `name`, `tenants`, `condition` or `items`, an empty `tenants`, a macro with `items`, a list with `condition`, an appended list with no item, a flag that is no boolean, or a file that is not TOML. Deploy sends nothing for Sysdig while one stands.
+Severity: error. Reported by `opentide validate` (its `configuration` check) and every command that loads the configuration, at the key or table it concerns: an unknown key, a missing or mistyped `name`, `tenants`, `condition` or `items`, an empty `tenants`, a macro with `items`, a list with `condition`, an appended list with no item, a flag that is no boolean, or a `macros` or `lists` that is no array of tables. The rest of the file is its model's to check (`unknown_key`, `missing_field`). Deploy sends nothing for Sysdig while one stands.
 
 ### Example
 
 ```text illustrative
-sysdig_falco_config: .opentide/configurations/platforms/sysdig-falco.toml: unknown field `status`
+sysdig_falco_config: unknown key `status` in [[lists]]; it takes name, tenants, items, description, append, enabled
 ```
 
 ### How to fix
@@ -9366,7 +9367,7 @@ Give each `[[macros]]` entry a `name`, its `tenants` and a `condition`, and each
 
 ## sysdig_falco_duplicate
 
-Two enabled entries of `platforms/sysdig-falco.toml` are one entry on a tenant.
+Two enabled `[[macros]]` or `[[lists]]` entries of `platforms/sysdig.toml` are one entry on a tenant.
 
 Severity: error. Reported by `opentide validate` (its `configuration` check) at the second entry's `name`: two entries of one kind, name and `append` flag name the same tenant, or a macro and a list of one name do. A name has one base and one append per tenant.
 
@@ -9384,7 +9385,7 @@ Give each variant of a name its own tenants (`tenants = ["sysdig-eu3"]` in one e
 
 Sysdig refused a Falco entry's write, so the rules that name it are held back.
 
-Severity: error. Reported by `opentide deploy` on an entry of `.opentide/configurations/platforms/sysdig-falco.toml` (sysdig-falco-1.0, Deploy to Sysdig). An entry's create, update or delete was refused with a `400` that no other `sysdig_falco_*` code names, or the entry recorded in the state file is not the entry's (its name or append flag differs). The message carries Sysdig's own. For the rest of the run, every rule that names the entry on that tenant is not sent, and fails with this code too.
+Severity: error. Reported by `opentide deploy` on a `[[macros]]` or `[[lists]]` entry of `.opentide/configurations/platforms/sysdig.toml` (sysdig-falco-1.0, Deploy to Sysdig). An entry's create, update or delete was refused with a `400` that no other `sysdig_falco_*` code names, or the entry recorded in the state file is not the entry's (its name or append flag differs). The message carries Sysdig's own. For the rest of the run, every rule that names the entry on that tenant is not sent, and fails with this code too.
 
 ### Example
 
@@ -9396,11 +9397,27 @@ sysdig_falco_failed: create macro 'm': Sysdig refused it (HTTP 400): syntax erro
 
 Read Sysdig's message, fix the entry, and deploy again. Sysdig does not validate a macro's fields, so `opentide validate` checks them first (`falco_unknown_field`).
 
+## sysdig_falco_file_moved
+
+The workspace still has `platforms/sysdig-falco.toml`, whose Falco macros and lists now belong in `platforms/sysdig.toml`.
+
+Severity: error. Reported by `opentide validate` (its `configuration` check), by `opentide deploy` and in an editor running `opentide lsp start`, at the start of `.opentide/configurations/platforms/sysdig-falco.toml`. opentide 1.3.0 kept an organisation's Falco macros and lists for Sysdig in that file; since 1.3.1 they are the top-level `[[macros]]` and `[[lists]]` of `platforms/sysdig.toml`, beside the `[[tenants]]` they name. The old file is never read, whatever it holds, so its entries are not deployed, and deploy sends nothing for Sysdig while it stands. The deploy state of the entries, in `.opentide/states/sysdig-falco/`, stays where it is.
+
+### Example
+
+```text illustrative
+sysdig_falco_file_moved: `platforms/sysdig-falco.toml` is no longer read: move its `[[macros]]` and `[[lists]]` into `platforms/sysdig.toml`, then delete it
+```
+
+### How to fix
+
+Copy every `[[macros]]` and `[[lists]]` table of `.opentide/configurations/platforms/sysdig-falco.toml`, unchanged, to the end of `.opentide/configurations/platforms/sysdig.toml`, then delete `sysdig-falco.toml`. Each entry keeps its keys (`name`, `tenants`, `condition` or `items`, `description`, `append`, `enabled`); `opentide validate --check configuration` then checks them where they are.
+
 ## sysdig_falco_in_use
 
 A Falco base to delete is still named, or Sysdig refused the delete.
 
-Severity: error. Reported by `opentide deploy` on an entry of `.opentide/configurations/platforms/sysdig-falco.toml` (sysdig-falco-1.0, Deploy to Sysdig). On `--retire-definitions`, a base the file dropped is deleted only when nothing names it: no workspace rule, no entry of the file, no macro of the snapshot, and, read live just before the `DELETE`, no append someone else made. The message lists each referrer. Separately, Sysdig refuses to delete a macro a rule names (`400`, `Undefined macro`), also reported with this code: the state entry stays, and the next deploy tries again.
+Severity: error. Reported by `opentide deploy` on a `[[macros]]` or `[[lists]]` entry of `.opentide/configurations/platforms/sysdig.toml` (sysdig-falco-1.0, Deploy to Sysdig). On `--retire-definitions`, a base the file dropped is deleted only when nothing names it: no workspace rule, no entry of the file, no macro of the snapshot, and, read live just before the `DELETE`, no append someone else made. The message lists each referrer. Separately, Sysdig refuses to delete a macro a rule names (`400`, `Undefined macro`), also reported with this code: the state entry stays, and the next deploy tries again.
 
 ### Example
 
@@ -9416,7 +9433,7 @@ Remove the references, or leave the base where it is. A rule only the console ho
 
 A Falco macro or list that deploy would write is managed by Sysdig.
 
-Severity: error. Reported by `opentide deploy` on an entry of `.opentide/configurations/platforms/sysdig-falco.toml` (sysdig-falco-1.0, Deploy to Sysdig). The entry the tenant's state file records, or one adopted by hand, has `origin` `Sysdig`. Deploy never creates, updates or deletes a Sysdig-managed entry; it may append to one. Nothing is written.
+Severity: error. Reported by `opentide deploy` on a `[[macros]]` or `[[lists]]` entry of `.opentide/configurations/platforms/sysdig.toml` (sysdig-falco-1.0, Deploy to Sysdig). The entry the tenant's state file records, or one adopted by hand, has `origin` `Sysdig`. Deploy never creates, updates or deletes a Sysdig-managed entry; it may append to one. Nothing is written.
 
 ### Example
 
@@ -9432,7 +9449,7 @@ Remove the entry from the tenant's state file and make it an append to the manag
 
 A Falco macro or list base is already defined on the Sysdig tenant.
 
-Severity: error. Reported by `opentide deploy` on an entry of `.opentide/configurations/platforms/sysdig-falco.toml` (sysdig-falco-1.0, Deploy to Sysdig). On an entry that is not an append, before its create: `groups?name=` holds a base of that name, Sysdig's own included, other than the one deployment state binds. Sysdig refuses a second base (`400`, `without append flag`), and deploy matches that message to the same code. Deploy never adopts an entry by itself. Nothing is written.
+Severity: error. Reported by `opentide deploy` on a `[[macros]]` or `[[lists]]` entry of `.opentide/configurations/platforms/sysdig.toml` (sysdig-falco-1.0, Deploy to Sysdig). On an entry that is not an append, before its create: `groups?name=` holds a base of that name, Sysdig's own included, other than the one deployment state binds. Sysdig refuses a second base (`400`, `without append flag`), and deploy matches that message to the same code. Deploy never adopts an entry by itself. Nothing is written.
 
 ### Example
 
@@ -9446,14 +9463,14 @@ Make the entry an append (`append = true`) to the base the tenant has, rename it
 
 ## sysdig_falco_not_deployed
 
-A Sysdig rule names a macro or list that `platforms/sysdig-falco.toml` defines for other tenants, not for one the rule reaches.
+A Sysdig rule names a macro or list that `platforms/sysdig.toml` defines for other tenants, not for one the rule reaches.
 
 Severity: error. Reported by the analysis engine on the rule's condition (and a macro's), by `opentide validate` (its `queries` check) and in an editor running `opentide lsp start`. A bare name resolves for each tenant the rule deploys to (its `tenants`, else every Sysdig tenant of `platforms/sysdig.toml`): the block's own macros and lists, then that tenant's enabled entries, then its snapshot, then (only without a snapshot) the Falco defaults. The finding names each tenant where none of them defines the name.
 
 ### Example
 
 ```text illustrative
-sysdig_falco_not_deployed: `ci_runners` is a Falco list that `platforms/sysdig-falco.toml` defines for other tenants, not for tenant `sysdig-us2`
+sysdig_falco_not_deployed: `ci_runners` is a Falco list that `platforms/sysdig.toml` defines for other tenants, not for tenant `sysdig-us2`
 ```
 
 ### How to fix
@@ -9464,7 +9481,7 @@ Add the tenant to the entry's `tenants`, or define the name for it in another en
 
 A Falco entry was written by someone else right after deploy's update.
 
-Severity: error. Reported by `opentide deploy` on an entry of `.opentide/configurations/platforms/sysdig-falco.toml` (sysdig-falco-1.0, Deploy to Sysdig). After a `PUT`, deploy read the entry back: its `version` is above the one the `PUT` answered, or its content differs from what was sent. Sysdig does not check a definition's `version`, so the last writer wins, and this is the only way a later write is seen. The state entry is left as it was, so the next deploy warns `sysdig_falco_changed` and writes the workspace's content again.
+Severity: error. Reported by `opentide deploy` on a `[[macros]]` or `[[lists]]` entry of `.opentide/configurations/platforms/sysdig.toml` (sysdig-falco-1.0, Deploy to Sysdig). After a `PUT`, deploy read the entry back: its `version` is above the one the `PUT` answered, or its content differs from what was sent. Sysdig does not check a definition's `version`, so the last writer wins, and this is the only way a later write is seen. The state entry is left as it was, so the next deploy warns `sysdig_falco_changed` and writes the workspace's content again.
 
 ### Example
 
@@ -9480,7 +9497,7 @@ Find who edits the entry in the console, and make the workspace its only writer;
 
 A Falco entry was gone from the tenant, and deploy created it again.
 
-Severity: warning. Reported by `opentide deploy` on an entry of `.opentide/configurations/platforms/sysdig-falco.toml` (sysdig-falco-1.0, Deploy to Sysdig). The entry deployment state binds answered `404`, so deploy created it again and recorded the new id (for an entry the file no longer holds, it only removes the state entry).
+Severity: warning. Reported by `opentide deploy` on a `[[macros]]` or `[[lists]]` entry of `.opentide/configurations/platforms/sysdig.toml` (sysdig-falco-1.0, Deploy to Sysdig). The entry deployment state binds answered `404`, so deploy created it again and recorded the new id (for an entry the file no longer holds, it only removes the state entry).
 
 ### Example
 
@@ -9496,7 +9513,7 @@ Nothing, unless the entry was deleted on purpose: then remove it from the file.
 
 A Falco base is kept on the tenant until a run retires definitions.
 
-Severity: warning. Reported by `opentide deploy` on an entry of `.opentide/configurations/platforms/sysdig-falco.toml` (sysdig-falco-1.0, Deploy to Sysdig). A base the file no longer holds for a tenant (the entry was removed, set `enabled = false`, or lost the tenant) is never deleted as a side effect: Sysdig deletes a list a macro names inside a value list, with its appends, and a deploy cannot read the tenant's rule conditions. A full run reports it, and the dry run and `--json` list it with its known `referrers`.
+Severity: warning. Reported by `opentide deploy` on a `[[macros]]` or `[[lists]]` entry of `.opentide/configurations/platforms/sysdig.toml` (sysdig-falco-1.0, Deploy to Sysdig). A base the file no longer holds for a tenant (the entry was removed, set `enabled = false`, or lost the tenant) is never deleted as a side effect: Sysdig deletes a list a macro names inside a value list, with its appends, and a deploy cannot read the tenant's rule conditions. A full run reports it, and the dry run and `--json` list it with its known `referrers`.
 
 ### Example
 
@@ -9512,7 +9529,7 @@ Check the `referrers`, then run `opentide deploy --strategy RELEASE --all --reti
 
 A Falco base was not retired because a rule of the run failed on the tenant.
 
-Severity: warning. Reported by `opentide deploy` on an entry of `.opentide/configurations/platforms/sysdig-falco.toml` (sysdig-falco-1.0, Deploy to Sysdig). `--retire-definitions` deletes a base only when no rule of the run on the tenant failed, was held back, or ended in `sysdig_deploy_partial`: a rule that fails may be the one that names it.
+Severity: warning. Reported by `opentide deploy` on a `[[macros]]` or `[[lists]]` entry of `.opentide/configurations/platforms/sysdig.toml` (sysdig-falco-1.0, Deploy to Sysdig). `--retire-definitions` deletes a base only when no rule of the run on the tenant failed, was held back, or ended in `sysdig_deploy_partial`: a rule that fails may be the one that names it.
 
 ### Example
 
@@ -9526,7 +9543,7 @@ Fix the failed rule and deploy again.
 
 ## sysdig_falco_tenant
 
-An entry of `platforms/sysdig-falco.toml` names a tenant that is not a Sysdig tenant of `platforms/sysdig.toml`.
+A `[[macros]]` or `[[lists]]` entry of `platforms/sysdig.toml` names a tenant that is not one of its `[[tenants]]`.
 
 Severity: error. Reported by `opentide validate` (its `configuration` check) at the entry's `tenants`. An entry is defined on the tenants it names, and Sysdig only has the ones the workspace configures.
 
@@ -9544,7 +9561,7 @@ Name a tenant by the `name` of a `[[tenants]]` table of `platforms/sysdig.toml`,
 
 A Falco base to retire is on a tenant with no committed snapshot.
 
-Severity: error. Reported by `opentide deploy` on an entry of `.opentide/configurations/platforms/sysdig-falco.toml` (sysdig-falco-1.0, Deploy to Sysdig). `--retire-definitions` checks that no macro of the tenant names the base, which it reads from the tenant's committed snapshot (`opentide sync sysdig`). Without one deploy cannot check, and sends nothing.
+Severity: error. Reported by `opentide deploy` on a `[[macros]]` or `[[lists]]` entry of `.opentide/configurations/platforms/sysdig.toml` (sysdig-falco-1.0, Deploy to Sysdig). `--retire-definitions` checks that no macro of the tenant names the base, which it reads from the tenant's committed snapshot (`opentide sync sysdig`). Without one deploy cannot check, and sends nothing.
 
 ### Example
 

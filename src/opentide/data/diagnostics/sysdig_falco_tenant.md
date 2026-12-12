@@ -1,6 +1,6 @@
 # sysdig_falco_tenant
 
-An entry of `platforms/sysdig-falco.toml` names a tenant that is not a Sysdig tenant of `platforms/sysdig.toml`.
+A `[[macros]]` or `[[lists]]` entry of `platforms/sysdig.toml` names a tenant that is not one of its `[[tenants]]`.
 
 Severity: error. Reported by `opentide validate` (its `configuration` check) at the entry's `tenants`. An entry is defined on the tenants it names, and Sysdig only has the ones the workspace configures.
 

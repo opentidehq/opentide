@@ -938,7 +938,7 @@ exit: 0
     },
     {
       "code": "falco_definition_cycle",
-      "meaning": "Entries of `platforms/sysdig-falco.toml` name each other in a cycle on a tenant."
+      "meaning": "The `[[macros]]` and `[[lists]]` entries of `platforms/sysdig.toml` name each other in a cycle on a tenant."
     },
     {
       "code": "falco_definition_name",
@@ -1966,15 +1966,19 @@ exit: 0
     },
     {
       "code": "sysdig_falco_config",
-      "meaning": "`platforms/sysdig-falco.toml` has a shape the file does not allow."
+      "meaning": "A `[[macros]]` or `[[lists]]` entry of `platforms/sysdig.toml` has a shape the entry does not allow."
     },
     {
       "code": "sysdig_falco_duplicate",
-      "meaning": "Two enabled entries of `platforms/sysdig-falco.toml` are one entry on a tenant."
+      "meaning": "Two enabled `[[macros]]` or `[[lists]]` entries of `platforms/sysdig.toml` are one entry on a tenant."
     },
     {
       "code": "sysdig_falco_failed",
       "meaning": "Sysdig refused a Falco entry's write, so the rules that name it are held back."
+    },
+    {
+      "code": "sysdig_falco_file_moved",
+      "meaning": "The workspace still has `platforms/sysdig-falco.toml`, whose Falco macros and lists now belong in `platforms/sysdig.toml`."
     },
     {
       "code": "sysdig_falco_in_use",
@@ -1990,7 +1994,7 @@ exit: 0
     },
     {
       "code": "sysdig_falco_not_deployed",
-      "meaning": "A Sysdig rule names a macro or list that `platforms/sysdig-falco.toml` defines for other tenants, not for one the rule reaches."
+      "meaning": "A Sysdig rule names a macro or list that `platforms/sysdig.toml` defines for other tenants, not for one the rule reaches."
     },
     {
       "code": "sysdig_falco_overwritten",
@@ -2010,7 +2014,7 @@ exit: 0
     },
     {
       "code": "sysdig_falco_tenant",
-      "meaning": "An entry of `platforms/sysdig-falco.toml` names a tenant that is not a Sysdig tenant of `platforms/sysdig.toml`."
+      "meaning": "A `[[macros]]` or `[[lists]]` entry of `platforms/sysdig.toml` names a tenant that is not one of its `[[tenants]]`."
     },
     {
       "code": "sysdig_falco_unverified",
@@ -2461,13 +2465,13 @@ exit: 0
   "duration_ms": 0,
   "exit_code": 0,
   "failure": null,
-  "message": "612 diagnostic codes",
+  "message": "613 diagnostic codes",
   "next_actions": [],
   "ok": true,
   "schema_version": 1,
   "status": "completed",
   "summary": {
-    "codes": 612
+    "codes": 613
   }
 }
 

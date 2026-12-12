@@ -2878,7 +2878,7 @@ fn the_kept_expansion_follows_the_blocks_list_order() {
     assert!(!misplaced(&block(["zz_b", "zz_a"])));
 }
 
-/// An entry of `platforms/sysdig-falco.toml` of `kind`, for `tenants`.
+/// An entry of `platforms/sysdig.toml` of `kind`, for `tenants`.
 fn entry(
     kind: opentide_core::sysdig::DefinitionKind,
     name: &str,
@@ -2899,7 +2899,7 @@ fn entry(
             Vec::new()
         },
         tenants: tenants.iter().map(|t| (*t).to_owned()).collect(),
-        path: ".opentide/configurations/platforms/sysdig-falco.toml".to_owned(),
+        path: ".opentide/configurations/platforms/sysdig.toml".to_owned(),
     }
 }
 
@@ -3315,7 +3315,7 @@ fn hover_shows_each_tenants_text() {
             "**`ws_m`** (macro, workspace definition)\n\n\
              tenant `eu3`:\n```falco\nevt.type = execve or a or b\n```\n\n\
              tenant `us2`:\n```falco\nevt.type = execve or a\n```\n\n\
-             Defined in `.opentide/configurations/platforms/sysdig-falco.toml`, `first`."
+             Defined in `.opentide/configurations/platforms/sysdig.toml`, `first`."
         )
     );
     // One tenant: one text.
@@ -3325,7 +3325,7 @@ fn hover_shows_each_tenants_text() {
         Some(
             "**`ws_m`** (macro, workspace definition)\n\n\
              ```falco\nevt.type = execve or a or b\n```\n\n\
-             Defined in `.opentide/configurations/platforms/sysdig-falco.toml`, `first`."
+             Defined in `.opentide/configurations/platforms/sysdig.toml`, `first`."
         )
     );
     // A list for eu3 only, hovered where the rule reaches us2 too.

@@ -164,8 +164,12 @@ fn read_folder(
                     .map_err(|error| unreadable(&path, error.to_string()))?;
                 nested.sort_by(|a, b| a.name.cmp(&b.name));
                 for file in nested {
-                    // Only TOML files are ever parsed; nothing else is read.
-                    if file.kind == EntryKind::File && is_toml(&file.name) {
+                    // Only TOML files are ever parsed; nothing else is read,
+                    // nor 1.3.0's `platforms/sysdig-falco.toml`, which is
+                    // refused unread (`sysdig_falco::moved`, #3560).
+                    let moved = format!("{}/{}", entry.name, file.name)
+                        == opentide_schema::configuration::checks::MOVED_FALCO_FILE_KEY;
+                    if file.kind == EntryKind::File && is_toml(&file.name) && !moved {
                         let text = read(&path.join(&file.file_name))?;
                         folder
                             .files

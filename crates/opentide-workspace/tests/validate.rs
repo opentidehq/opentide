@@ -960,21 +960,18 @@ mod validate {
         assert_eq!(validation.summary.files, 1);
     }
 
-    /// sysdig-falco 1.0: what the reader of `platforms/sysdig-falco.toml`
-    /// finds wrong is a configuration finding on that file, against the
-    /// Sysdig tenants of `platforms/sysdig.toml`.
+    /// sysdig-falco 1.0 rev. 3 (#3560): what the reader of the `[[macros]]`
+    /// and `[[lists]]` of `platforms/sysdig.toml` finds wrong is a
+    /// configuration finding on that file, at the value, against the Sysdig
+    /// tenants of the same file.
     #[test]
-    fn the_falco_file_is_checked_by_the_configuration_check() {
+    fn the_falco_entries_are_checked_by_the_configuration_check() {
         let fs = workspace();
-        fs.write(
-            "/ws/.opentide/configurations/platforms/sysdig.toml",
-            "enabled = true\n[[tenants]]\nname = \"eu3\"\n",
-        );
         fs.write("/ws/objects/rules/a.yaml", rule(U1, "A"));
         let check = |falco: &str| {
             fs.write(
-                "/ws/.opentide/configurations/platforms/sysdig-falco.toml",
-                falco,
+                "/ws/.opentide/configurations/platforms/sysdig.toml",
+                format!("enabled = true\n[[tenants]]\nname = \"eu3\"\n{falco}"),
             );
             run(
                 &fs,
@@ -992,14 +989,68 @@ mod validate {
         assert_eq!(found.len(), 1, "{found:?}");
         assert_eq!(
             found[0].path.as_deref(),
-            Some(".opentide/configurations/platforms/sysdig-falco.toml")
+            Some(".opentide/configurations/platforms/sysdig.toml")
         );
         assert_eq!(bad.checks, [(Check::Configuration, "failed")]);
-        // It points at the tenant `us2`, on line 3.
-        assert_eq!(found[0].line, Some(3), "{:?}", found[0]);
+        // It points at the tenant `us2`, on line 6 of `sysdig.toml`.
+        assert_eq!(found[0].line, Some(6), "{:?}", found[0]);
         assert_eq!(found[0].column, Some(12), "{:?}", found[0]);
-        assert_eq!(found[0].end_line, Some(3));
+        assert_eq!(found[0].end_line, Some(6));
         assert_eq!(found[0].end_column, Some(17));
+        // A fault in an entry is the reader's, once: not the model's too.
+        let shape =
+            check("[[lists]]\nname = \"l\"\ntenants = [\"eu3\"]\nitems = [\"x\"]\nbogus = 1\n");
+        assert_eq!(with_code(&shape, "sysdig_falco_config").len(), 1);
+        assert!(
+            shape
+                .report
+                .issues
+                .iter()
+                .all(|d| d.code != "unknown_key" || !d.message.contains("lists")),
+            "{:?}",
+            shape.report.issues
+        );
+    }
+
+    /// #3560: a workspace that still has 1.3.0's
+    /// `platforms/sysdig-falco.toml` fails the configuration check at the
+    /// start of that file, whatever it holds: it is never read, not even as
+    /// TOML, so no other command stops on it.
+    #[test]
+    fn the_moved_falco_file_is_refused_by_the_configuration_check() {
+        let fs = workspace();
+        fs.write("/ws/objects/rules/a.yaml", rule(U1, "A"));
+        fs.write(
+            "/ws/.opentide/configurations/platforms/sysdig.toml",
+            "enabled = true\n[[tenants]]\nname = \"eu3\"\n",
+        );
+        fs.write(
+            "/ws/.opentide/configurations/platforms/sysdig-falco.toml",
+            "[[lists\nnot toml at all",
+        );
+        let found = run(
+            &fs,
+            &Options {
+                check: Some(Check::Configuration),
+                ..Options::default()
+            },
+        );
+        assert_eq!(found.checks, [(Check::Configuration, "failed")]);
+        let moved = with_code(&found, "sysdig_falco_file_moved");
+        assert_eq!(moved.len(), 1, "{:?}", found.report.issues);
+        assert_eq!(
+            moved[0].path.as_deref(),
+            Some(".opentide/configurations/platforms/sysdig-falco.toml")
+        );
+        assert_eq!((moved[0].line, moved[0].column), (Some(1), Some(1)));
+        assert!(
+            moved[0]
+                .message
+                .contains("move its `[[macros]]` and `[[lists]]` into `platforms/sysdig.toml`"),
+            "{}",
+            moved[0].message
+        );
+        assert!(with_code(&found, "config_parse").is_empty());
     }
 
     #[test]

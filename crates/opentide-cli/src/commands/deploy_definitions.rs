@@ -1,4 +1,5 @@
-//! The Falco macros and lists of `sysdig-falco.toml` in `opentide deploy`
+//! The Falco macros and lists of `sysdig.toml` (its `[[macros]]` and
+//! `[[lists]]`) in `opentide deploy`
 //! (sysdig-falco-1.0, RFC 0029, #3457): which entries a run writes to which
 //! Sysdig tenants, in what order, what each does, and the rows the dry run
 //! and `--json` show for them.
@@ -1158,14 +1159,13 @@ mod tests {
         let found = referrers(&base, &run, &workspace);
         assert!(
             found.contains(
-                &"macro 'on_eu3' of .opentide/configurations/platforms/sysdig-falco.toml"
-                    .to_owned()
+                &"macro 'on_eu3' of .opentide/configurations/platforms/sysdig.toml".to_owned()
             ),
             "{found:?}"
         );
         assert!(
             found.contains(
-                &"macro 'gone' (append) of .opentide/configurations/platforms/sysdig-falco.toml"
+                &"macro 'gone' (append) of .opentide/configurations/platforms/sysdig.toml"
                     .to_owned()
             ),
             "{found:?}"

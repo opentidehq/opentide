@@ -1541,10 +1541,97 @@ tenant!(
     /// `[[tenants]]` for Sysdig Secure.
     SysdigTenant, "SysdigTenant", SysdigSetup
 );
-platform!(
-    /// Merged `platforms/sysdig.toml`.
-    SysdigConfiguration, "SysdigConfiguration", SysdigTenant
-);
+/// A list item of a `[[lists]]` entry of `platforms/sysdig.toml`: a string,
+/// or a number kept as the file writes it.
+#[derive(Debug, Clone, PartialEq, Serialize, FromNode, JsonSchema)]
+#[serde(untagged)]
+#[from_node(union)]
+pub enum SysdigFalcoItem {
+    /// A string.
+    Str(String),
+    /// An integer.
+    Int(i64),
+    /// A number.
+    Float(f64),
+}
+
+fn falco_entry_enabled() -> bool {
+    true
+}
+
+/// A `[[macros]]` entry of `platforms/sysdig.toml` (sysdig-falco-1.0 rev. 3,
+/// #3560): an organisation's Falco macro, defined on the Sysdig tenants it
+/// names. `opentide_workspace::sysdig_falco` reads and checks it, under the
+/// `sysdig_falco_*` codes; this model is its shape for the editor's schema.
+#[derive(Debug, Clone, PartialEq, Serialize, FromNode, JsonSchema)]
+#[serde(deny_unknown_fields)]
+#[from_node(model = "SysdigFalcoMacro")]
+pub struct SysdigFalcoMacro {
+    /// The macro's name, a Falco identifier.
+    pub name: String,
+    /// The names of the `[[tenants]]` it is defined on.
+    pub tenants: NonEmptyList<String>,
+    /// Its condition; an appending one starts with `and` or `or`.
+    pub condition: String,
+    /// Why it exists; never sent.
+    #[serde(default)]
+    pub description: Option<String>,
+    /// Append the condition to the macro of that name on the tenant.
+    #[serde(default)]
+    pub append: bool,
+    /// `false` reads the entry as absent: deploy keeps no copy of it.
+    #[serde(default = "falco_entry_enabled")]
+    pub enabled: bool,
+}
+
+/// A `[[lists]]` entry of `platforms/sysdig.toml` (sysdig-falco-1.0 rev. 3,
+/// #3560): an organisation's Falco list, defined on the Sysdig tenants it
+/// names. `opentide_workspace::sysdig_falco` reads and checks it, under the
+/// `sysdig_falco_*` codes; this model is its shape for the editor's schema.
+#[derive(Debug, Clone, PartialEq, Serialize, FromNode, JsonSchema)]
+#[serde(deny_unknown_fields)]
+#[from_node(model = "SysdigFalcoList")]
+pub struct SysdigFalcoList {
+    /// The list's name, a Falco identifier.
+    pub name: String,
+    /// The names of the `[[tenants]]` it is defined on.
+    pub tenants: NonEmptyList<String>,
+    /// Its items, strings or numbers; an appending list has at least one.
+    pub items: Vec<SysdigFalcoItem>,
+    /// Why it exists; never sent.
+    #[serde(default)]
+    pub description: Option<String>,
+    /// Append the items to the list of that name on the tenant.
+    #[serde(default)]
+    pub append: bool,
+    /// `false` reads the entry as absent: deploy keeps no copy of it.
+    #[serde(default = "falco_entry_enabled")]
+    pub enabled: bool,
+}
+
+/// Merged `platforms/sysdig.toml`: `[platform]`, `[[modifiers]]`, its
+/// `[[tenants]]`, and the organisation's Falco `[[macros]]` and `[[lists]]`
+/// for those tenants (#3560).
+#[derive(Debug, Clone, PartialEq, Serialize, FromNode, JsonSchema)]
+#[serde(deny_unknown_fields)]
+#[from_node(model = "SysdigConfiguration")]
+pub struct SysdigConfiguration {
+    /// Platform identity.
+    #[serde(default)]
+    pub platform: PlatformIdentity,
+    /// Deploy-time rule modifiers.
+    #[serde(default)]
+    pub modifiers: Vec<Modifier>,
+    /// The platform's `[[tenants]]`: one per tenant a rule can be deployed to.
+    #[serde(default)]
+    pub tenants: Vec<SysdigTenant>,
+    /// The organisation's Falco macros, each on the tenants it names.
+    #[serde(default)]
+    pub macros: Vec<SysdigFalcoMacro>,
+    /// The organisation's Falco lists, each on the tenants it names.
+    #[serde(default)]
+    pub lists: Vec<SysdigFalcoList>,
+}
 
 /// A GravityZone id, 24 lower-case hex digits (`GravityZoneId`).
 pub type GravityZoneId = Matching<GravityZoneIdPattern>;

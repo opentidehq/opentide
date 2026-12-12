@@ -1,11 +1,11 @@
 //! The workspace's Falco macros and lists for Sysdig, as name resolution
 //! reads them (sysdig-1.1 1.13; opentidehq/opentide#3493): a Sysdig rule's
 //! bare name resolves, for each tenant the rule deploys to, against its block,
-//! then the enabled entries of `platforms/sysdig-falco.toml` for that tenant,
-//! then the tenant's snapshot ([`super::sysdig`]).
+//! then the enabled `[[macros]]` and `[[lists]]` of `platforms/sysdig.toml`
+//! for that tenant, then the tenant's snapshot ([`super::sysdig`]).
 //!
-//! The file is read only through [`crate::sysdig_falco::read`]: the one parser
-//! of the file, whose issues `opentide validate` and the editor report. A
+//! The entries are read only through [`crate::sysdig_falco::read`]: the one
+//! parser of them, whose issues `opentide validate` and the editor report. A
 //! disabled entry is left out. The entries stay in file order. A name has one
 //! append per (kind, name, tenant), a second being `sysdig_falco_duplicate`,
 //! so a name's text on a tenant is its base, then the snapshot's unrecorded
@@ -20,7 +20,8 @@ use crate::fs::FileSystem;
 use crate::root::Roots;
 use crate::sysdig_falco::{self, Body, Entry};
 
-/// The file, relative to the workspace root.
+/// The file that holds the entries (`platforms/sysdig.toml`), relative to the
+/// workspace root.
 pub const FILE: &str = sysdig_falco::FILE;
 
 /// The workspace at `root`: its Falco entries, in file order, and the Sysdig
@@ -81,12 +82,13 @@ mod tests {
 
     const SYSDIG: &str = "enabled = true\n[[tenants]]\nname = \"eu3\"\n[[tenants]]\nname = \"us2\"\n[[tenants]]\nname = \"eu3\"\n";
 
+    /// A workspace whose `sysdig.toml` holds [`SYSDIG`]'s tenants, then
+    /// `falco`'s `[[macros]]` and `[[lists]]` (#3560).
     fn fs_with(falco: &str) -> MemoryFs {
         let fs = MemoryFs::new();
-        fs.write("/ws/.opentide/configurations/platforms/sysdig.toml", SYSDIG);
         fs.write(
-            "/ws/.opentide/configurations/platforms/sysdig-falco.toml",
-            falco,
+            "/ws/.opentide/configurations/platforms/sysdig.toml",
+            format!("{SYSDIG}{falco}"),
         );
         fs
     }

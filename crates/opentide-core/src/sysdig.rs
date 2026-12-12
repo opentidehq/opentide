@@ -299,8 +299,8 @@ pub enum DefinitionKind {
     List,
 }
 
-/// A macro or list entry of the workspace's `platforms/sysdig-falco.toml`
-/// as name resolution reads it (sysdig-1.1 1.13; opentidehq/opentide#3493):
+/// A `[[macros]]` or `[[lists]]` entry of the workspace's
+/// `platforms/sysdig.toml` as name resolution reads it (sysdig-1.1 1.13; opentidehq/opentide#3493):
 /// a rule's bare name resolves, for each tenant the rule deploys to, against
 /// the block, then that tenant's entries, then its snapshot (the bundled
 /// defaults only without one). Disabled entries are not read.
@@ -324,7 +324,7 @@ pub struct Definition {
 }
 
 /// What a Sysdig rule's names resolve against in the workspace beside the
-/// snapshots: the `sysdig-falco.toml` definitions, and the Sysdig tenants the
+/// snapshots: the `[[macros]]` and `[[lists]]` of `platforms/sysdig.toml`, and the Sysdig tenants the
 /// workspace configures (`platforms/sysdig.toml`), which a rule that names no
 /// `tenants` reaches.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]

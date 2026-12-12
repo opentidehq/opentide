@@ -22,7 +22,7 @@ thread_local! {
     /// The workspace's snapshotted Sysdig tenants for the analysis running
     /// on this thread ([`with_sysdig_tenants`]).
     static SYSDIG_TENANTS: RefCell<Option<Arc<Tenants>>> = const { RefCell::new(None) };
-    /// The workspace's `sysdig-falco.toml` entries for the analysis running on
+    /// The workspace's `[[macros]]` and `[[lists]]` of `sysdig.toml` for the analysis running on
     /// this thread ([`with_falco_definitions`]).
     static FALCO_DEFINITIONS: RefCell<Option<Arc<FalcoWorkspace>>> = const { RefCell::new(None) };
 }
@@ -59,7 +59,7 @@ pub fn with_sysdig_tenants<R>(tenants: Option<Arc<Tenants>>, f: impl FnOnce() ->
     f()
 }
 
-/// Runs `f` with `workspace` as the workspace's `sysdig-falco.toml` entries and
+/// Runs `f` with `workspace` as the workspace's `[[macros]]` and `[[lists]]` of `sysdig.toml` and
 /// configured Sysdig tenants (sysdig-1.1 1.13; #3493): a Sysdig
 /// block's bare names resolve against the definitions that deploy to the
 /// tenants it reaches (its `tenants`, else the configured ones) after the

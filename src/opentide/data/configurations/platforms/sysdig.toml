@@ -41,3 +41,21 @@ description = "Custom Falco rules for Sysdig Secure runtime detection."
 #[[tenants.setup.policies]]
 #id = 102
 #name = "opentide AWS detections"
+
+# The organisation's Falco macros and lists, deployed to the tenants each entry
+# names (its `tenants`, names of the [[tenants]] above) before the rules that
+# use them. A macro has a condition, a list its items; append = true adds to
+# the definition of that name on the tenant (a macro's condition then starts
+# with and or or), and enabled = false reads the entry as absent. Deploy keeps
+# their Sysdig ids in .opentide/states/sysdig-falco/ (commit it).
+#[[lists]]
+#name = "ci_runners"
+#tenants = ["sysdig-prod"]
+#description = "CI runner processes"
+#items = ["gitlab-runner", "buildkite-agent"]
+#
+#[[macros]]
+#name = "user_expected_terminal_shell_in_container_conditions"
+#tenants = ["sysdig-prod"]
+#append = true
+#condition = "or proc.pname in (ci_runners)"

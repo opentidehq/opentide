@@ -203,7 +203,7 @@ fn platform_step(
         }
         other => other,
     };
-    // Then what left `sysdig-falco.toml`: after the rules, retired ones
+    // Then what left `sysdig.toml`'s entries: after the rules, retired ones
     // included, so a definition no rule names any more can go (#3547).
     let deployed_here = match deployed_here {
         Ok(()) if definitions_here && !sender.interrupted() => sender.definitions_finish_all(log),

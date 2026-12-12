@@ -1,50 +1,69 @@
-//! `.opentide/configurations/platforms/sysdig-falco.toml` in the editor
-//! (#3493): an open buffer, or a closed file of a workspace pull, reports what
-//! `opentide validate` reports of it, because both call the one composition,
-//! `opentide_analysis::sysdig_falco::diagnostics`: the parser's findings
-//! (`opentide_workspace::sysdig_falco::parse`: shape, tenants, names,
+//! The Falco macros and lists of `.opentide/configurations/platforms/sysdig.toml`
+//! in the editor (#3493, #3560): its top-level `[[macros]]` and `[[lists]]`,
+//! in an open buffer, or a closed file of a workspace pull, report what
+//! `opentide validate` reports of them, because both call the one
+//! composition, `opentide_analysis::sysdig_falco::diagnostics`: the parser's
+//! findings (`opentide_workspace::sysdig_falco::parse`: shape, tenants, names,
 //! duplicates, cycles) and the Falco engine's on each macro's condition and
-//! each append's base, each at its span.
+//! each append's base, each at its span in `sysdig.toml`.
 //!
-//! - completion of a `tenants` array offers the configured Sysdig tenants not
-//!   yet named, in an array still being typed too, and inside a started string;
-//! - hover over a `name` says what the entry is and where it deploys.
+//! - completion of an entry's `tenants` array offers the configured Sysdig
+//!   tenants not yet named, in an array still being typed too, and inside a
+//!   started string;
+//! - hover over an entry's `name` says what the entry is and where it deploys.
 //!
-//! The file is read from the text the editor holds. The tenants are those of
-//! the root's `sysdig.toml`, read in an in-memory workspace, so the real root's
-//! place does not matter; a `sysdig.toml` that cannot be used (being typed)
-//! judges no tenant.
+//! The entries are read from the text the editor holds, and so are the
+//! tenants they name: the `[[tenants]]` of the same text, read in an
+//! in-memory workspace, so the real root's place does not matter; a
+//! `sysdig.toml` that cannot be used (being typed) judges no tenant, and one
+//! that is no TOML has its `config_parse` and nothing from here.
+//!
+//! 1.3.0's `platforms/sysdig-falco.toml` is never read: it is
+//! `sysdig_falco_file_moved` at its start ([`moved_diagnostics`]), open (the
+//! configuration checks') or closed (a workspace pull's).
 
 use std::path::Path;
 
 use opentide_analysis::sysdig_falco::diagnostics as file_diagnostics;
 use opentide_core::sysdig::Tenants;
 use opentide_core::{ByteSpan, CompletionItem, Diagnostic, Severity, span_to_range};
-use opentide_schema::configuration::checks::FALCO_FILE_KEY;
-use opentide_schema::configuration::checks::configured_sysdig_tenants;
+use opentide_schema::configuration::checks::{MOVED_FALCO_FILE_MESSAGE, configured_sysdig_tenants};
 use opentide_workspace::MemoryFs;
 use opentide_workspace::config;
 use opentide_workspace::root::Roots;
 use opentide_workspace::sysdig_falco::{self, Body, Entry};
 
-/// Whether `path` is a workspace's Sysdig Falco configuration.
+/// The configuration key of the file that holds the entries.
+const FALCO_FILE_KEY: &str = "platforms/sysdig.toml";
+
+/// Whether `path` is a workspace's Sysdig platform file, which holds the
+/// Falco entries.
 pub(crate) fn is_falco_configuration(path: &str) -> bool {
     opentide_analysis::configuration_path(path).as_deref() == Some(FALCO_FILE_KEY)
 }
 
-/// The tenants the root's `sysdig.toml` configures, or `None` when it cannot
-/// be used (a file being typed): no tenant is known then, and the file's
-/// tenants are not judged. `None` for a root without a `sysdig.toml` too,
-/// which names none: that is a configuration with no tenant.
-fn tenants_of(sysdig_toml: Option<&str>) -> Option<Vec<String>> {
+/// What a workspace pull reports of `platforms/sysdig-falco.toml` on disk:
+/// `sysdig_falco_file_moved`, at its start, whatever it holds.
+pub(crate) fn moved_diagnostics() -> Vec<Diagnostic> {
+    vec![diagnostic(
+        "",
+        &(0..0),
+        opentide_core::codes::SYSDIG_FALCO_FILE_MOVED,
+        Severity::Error,
+        MOVED_FALCO_FILE_MESSAGE.to_owned(),
+    )]
+}
+
+/// The tenants the `sysdig.toml` text configures, or `None` when it cannot
+/// be used (a file being typed): no tenant is known then, and the entries'
+/// tenants are not judged.
+fn tenants_of(sysdig_toml: &str) -> Option<Vec<String>> {
     let root = Path::new("/workspace");
     let fs = MemoryFs::new();
-    if let Some(sysdig) = sysdig_toml {
-        fs.write(
-            root.join(".opentide/configurations/platforms/sysdig.toml"),
-            sysdig.as_bytes(),
-        );
-    }
+    fs.write(
+        root.join(".opentide/configurations/platforms/sysdig.toml"),
+        sysdig_toml.as_bytes(),
+    );
     let roots = Roots {
         repo: root.to_path_buf(),
         workspace: root.to_path_buf(),
@@ -79,16 +98,17 @@ fn diagnostic(
     }
 }
 
-/// Every finding of the file, from `opentide_analysis::sysdig_falco::diagnostics`
-/// (`opentide validate`'s own composition), each at its span. Without a
-/// configuration to judge them by, the tenants are not wrong: `opentide
-/// validate` stops at the configuration itself.
-pub(crate) fn diagnostics(
-    text: &str,
-    sysdig_toml: Option<&str>,
-    snapshots: Option<&Tenants>,
-) -> Vec<Diagnostic> {
-    let tenants = tenants_of(sysdig_toml);
+/// Every finding of the entries of `sysdig.toml`'s `text`, from
+/// `opentide_analysis::sysdig_falco::diagnostics` (`opentide validate`'s own
+/// composition), each at its span, against the tenants the same text
+/// configures. Without a configuration to judge them by, the tenants are not
+/// wrong: `opentide validate` stops at the configuration itself. Text that is
+/// no TOML has none: the configuration checks report it (`config_parse`).
+pub(crate) fn diagnostics(text: &str, snapshots: Option<&Tenants>) -> Vec<Diagnostic> {
+    if opentide_schema::configuration::toml::parse(text).is_err() {
+        return Vec::new();
+    }
+    let tenants = tenants_of(text);
     let configured = tenants.is_some();
     file_diagnostics(text, &tenants.unwrap_or_default(), snapshots)
         .into_iter()
@@ -158,7 +178,19 @@ struct TenantsArray {
     open_string: Option<(char, bool)>,
 }
 
-/// The `tenants = [` the cursor is inside, read from the text alone, so that
+/// Whether a line that starts with `[` is the header of a `[[macros]]` or
+/// `[[lists]]` table, spaces and a comment after it allowed.
+fn is_entry_header(line: &str) -> bool {
+    let header = line.split('#').next().unwrap_or_default().trim_end();
+    let inner = header
+        .strip_prefix("[[")
+        .and_then(|rest| rest.strip_suffix("]]"))
+        .map(str::trim);
+    matches!(inner, Some("macros" | "lists"))
+}
+
+/// The `tenants = [` of a `[[macros]]` or `[[lists]]` entry the cursor is
+/// inside, read from the text alone, so that
 /// an array still being typed (unclosed, a string unfinished) is found as
 /// well as a closed one. `None` outside one.
 fn tenants_array_at(text: &str, offset: usize) -> Option<TenantsArray> {
@@ -167,16 +199,20 @@ fn tenants_array_at(text: &str, offset: usize) -> Option<TenantsArray> {
     // array, and what follows its `[` up to the cursor.
     let mut open_at = None;
     let mut line_start = 0;
+    // Whether the lines are in a `[[macros]]` or `[[lists]]` table: a
+    // tenant's or a modifier's own keys are the platform file's.
+    let mut in_entry = false;
     for line in before.split_inclusive('\n') {
         let trimmed = line.trim_start();
         if let Some(rest) = trimmed.strip_prefix("tenants")
             && let Some(rest) = rest.trim_start().strip_prefix('=')
             && let Some(rest) = rest.trim_start().strip_prefix('[')
         {
-            open_at = Some(line_start + (line.len() - rest.len()));
+            open_at = in_entry.then(|| line_start + (line.len() - rest.len()));
         } else if trimmed.starts_with('[') {
             // A table header: any array before it is over.
             open_at = None;
+            in_entry = is_entry_header(trimmed);
         }
         line_start += line.len();
     }
@@ -231,20 +267,56 @@ fn tenants_array_at(text: &str, offset: usize) -> Option<TenantsArray> {
     Some(TenantsArray { named, open_string })
 }
 
-/// Completion in a `tenants` array: the configured tenants it does not name
-/// yet. Typed after a quote the item is the name that quote opened (and the
+/// The `name` of each `[[tenants]]` table of `text`, read line by line, for a
+/// file that is no TOML while an entry is being typed: a `name = "..."` or
+/// `name = '...'` line under a `[[tenants]]` header, once each.
+fn written_tenants(text: &str) -> Vec<String> {
+    let mut names: Vec<String> = Vec::new();
+    let mut in_tenant = false;
+    for line in text.lines() {
+        let trimmed = line.trim();
+        if trimmed.starts_with('[') {
+            let header = trimmed.split('#').next().unwrap_or_default().trim_end();
+            in_tenant = header
+                .strip_prefix("[[")
+                .and_then(|rest| rest.strip_suffix("]]"))
+                .is_some_and(|inner| inner.trim() == "tenants");
+            continue;
+        }
+        let Some(value) = trimmed
+            .strip_prefix("name")
+            .and_then(|rest| rest.trim_start().strip_prefix('='))
+            .map(str::trim_start)
+        else {
+            continue;
+        };
+        let Some(quote) = value.chars().next().filter(|ch| *ch == '"' || *ch == '\'') else {
+            continue;
+        };
+        if let Some((name, _)) = value.get(1..).and_then(|rest| rest.split_once(quote))
+            && in_tenant
+            && !name.is_empty()
+            && !name.contains('\\')
+            && !names.iter().any(|known| known == name)
+        {
+            names.push(name.to_owned());
+        }
+    }
+    names
+}
+
+/// Completion in an entry's `tenants` array: the tenants the same
+/// `sysdig.toml` configures that it does not name yet. Typed after a quote the item is the name that quote opened (and the
 /// closing one, unless it is there already); typed apart from one, a quoted
 /// string. Found whether the array is closed or still being typed; `None`
 /// outside one.
-pub(crate) fn completions(
-    text: &str,
-    offset: usize,
-    sysdig_toml: Option<&str>,
-) -> Option<Vec<CompletionItem>> {
+pub(crate) fn completions(text: &str, offset: usize) -> Option<Vec<CompletionItem>> {
     let array = tenants_array_at(text, offset)?;
+    // An array still being typed makes the file no TOML: its tenants are then
+    // read from the text's `[[tenants]]` tables alone.
     Some(
-        tenants_of(sysdig_toml)
-            .unwrap_or_default()
+        tenants_of(text)
+            .unwrap_or_else(|| written_tenants(text))
             .into_iter()
             .filter(|tenant| !array.named.contains(tenant))
             .map(|tenant| {
@@ -268,28 +340,43 @@ pub(crate) fn completions(
 mod tests {
     use super::*;
 
+    /// The tenants of the platform file, before its entries.
     const SYSDIG: &str =
         "enabled = true\n[[tenants]]\nname = \"eu3\"\n[[tenants]]\nname = \"lab\"\n";
+    /// The lines of [`SYSDIG`].
+    const SYSDIG_LINES: u32 = 5;
 
-    fn found(text: &str) -> Vec<(String, u32)> {
-        diagnostics(text, Some(SYSDIG), None)
+    /// The diagnostics of `entries` in a `sysdig.toml` after [`SYSDIG`]'s
+    /// tenants.
+    fn diagnose(entries: &str) -> Vec<Diagnostic> {
+        diagnostics(&format!("{SYSDIG}{entries}"), None)
+    }
+
+    /// Each code of [`diagnose`], with its line in `entries`.
+    fn found(entries: &str) -> Vec<(String, u32)> {
+        diagnose(entries)
             .into_iter()
-            .map(|d| (d.code, d.range.start.line))
+            .map(|d| (d.code, d.range.start.line - SYSDIG_LINES))
             .collect()
     }
 
     #[test]
-    fn the_path_is_the_platforms_sysdig_falco_file() {
+    fn the_path_is_the_platforms_sysdig_file_and_the_moved_one_is_one_finding() {
         assert!(is_falco_configuration(
-            "/w/.opentide/configurations/platforms/sysdig-falco.toml"
-        ));
-        assert!(is_falco_configuration(
-            "C:\\w\\.opentide\\configurations\\platforms\\sysdig-falco.toml"
-        ));
-        assert!(!is_falco_configuration(
             "/w/.opentide/configurations/platforms/sysdig.toml"
         ));
-        assert!(!is_falco_configuration("/w/platforms/sysdig-falco.toml"));
+        assert!(is_falco_configuration(
+            "C:\\w\\.opentide\\configurations\\platforms\\sysdig.toml"
+        ));
+        assert!(!is_falco_configuration(
+            "/w/.opentide/configurations/platforms/sysdig-falco.toml"
+        ));
+        assert!(!is_falco_configuration("/w/platforms/sysdig.toml"));
+        let moved = moved_diagnostics();
+        assert_eq!(moved.len(), 1);
+        assert_eq!(moved[0].code, "sysdig_falco_file_moved");
+        assert_eq!(moved[0].range.start.line, 0);
+        assert!(moved[0].message.contains("into `platforms/sysdig.toml`"));
     }
 
     #[test]
@@ -355,7 +442,7 @@ mod tests {
     #[test]
     fn an_engine_finding_is_at_the_token_it_names_where_the_text_is_the_files() {
         let text = "[[macros]]\nname = \"m\"\ntenants = [\"eu3\"]\ncondition = \"evt.type = open and container.nope = 1\"\n";
-        let found = diagnostics(text, Some(SYSDIG), None);
+        let found = diagnose(text);
         let field = found
             .iter()
             .find(|d| d.code == "falco_unknown_field" && d.message.contains("container.nope"))
@@ -363,17 +450,17 @@ mod tests {
         let line = text.lines().nth(3).unwrap();
         let from = usize::try_from(field.range.start.character).unwrap();
         let to = usize::try_from(field.range.end.character).unwrap();
-        assert_eq!(field.range.start.line, 3);
+        assert_eq!(field.range.start.line, SYSDIG_LINES + 3);
         assert_eq!(line.get(from..to), Some("container.nope"));
         // A condition written over several lines, or an append, is the whole value.
         let many = "[[macros]]\nname = \"m\"\ntenants = [\"eu3\"]\ncondition = \"\"\"\n  evt.type = open\n  and container.nope = 1\n\"\"\"\n";
-        let found = diagnostics(many, Some(SYSDIG), None);
+        let found = diagnose(many);
         let field = found
             .iter()
             .find(|d| d.code == "falco_unknown_field" && d.message.contains("container.nope"))
             .unwrap();
-        assert_eq!(field.range.start.line, 3);
-        assert_eq!(field.range.end.line, 6);
+        assert_eq!(field.range.start.line, SYSDIG_LINES + 3);
+        assert_eq!(field.range.end.line, SYSDIG_LINES + 6);
     }
 
     #[test]
@@ -381,7 +468,7 @@ mod tests {
         // `container` is a macro of the Falco defaults: the engine reads its
         // text and then the fragment, so its columns are not the file's.
         let text = "[[macros]]\nname = \"container\"\nappend = true\ntenants = [\"eu3\"]\ncondition = \"and container.nope = 1\"\n";
-        let found = diagnostics(text, Some(SYSDIG), None);
+        let found = diagnose(text);
         let field = found
             .iter()
             .find(|d| d.code == "falco_unknown_field" && d.message.contains("container.nope"))
@@ -393,39 +480,43 @@ mod tests {
     }
 
     #[test]
-    fn a_configuration_that_is_being_typed_judges_no_tenant() {
+    fn the_tenants_are_the_files_own_and_text_that_is_no_toml_has_no_finding() {
         let text = "[[lists]]\nname = \"a\"\ntenants = [\"eu3\", \"nope\"]\nitems = [1]\n";
         assert_eq!(codes(text), ["sysdig_falco_tenant"]);
-        // `[[tenants]` is not TOML: the tenants are not known, so not wrong.
-        let typing = "enabled = true\n[[tenants]\nname = \"eu3\"\n";
-        assert!(diagnostics(text, Some(typing), None).is_empty());
-        // No `sysdig.toml` at all is a configuration with no tenant: wrong.
-        let none = diagnostics(text, None, None);
+        // No `[[tenants]]` at all is a configuration with no tenant: wrong.
+        let none = diagnostics(text, None);
         assert_eq!(none.len(), 2);
         assert!(none.iter().all(|d| d.code == "sysdig_falco_tenant"));
+        // Text that is no TOML is the configuration checks' `config_parse`.
+        assert!(diagnostics(&format!("{SYSDIG}[[tenants]\n{text}"), None).is_empty());
     }
 
     #[test]
     fn hover_over_a_name_says_what_it_is_and_where_it_deploys() {
-        let text = "[[lists]]\nname = \"ci_runners\"\ntenants = [\"eu3\"]\nitems = [1, 2]\n[[macros]]\nname = \"m\"\nappend = true\nenabled = false\ntenants = [\"eu3\", \"lab\"]\ncondition = \"and container.id != host\"\n";
+        let text = format!(
+            "{SYSDIG}[[lists]]\nname = \"ci_runners\"\ntenants = [\"eu3\"]\nitems = [1, 2]\n[[macros]]\nname = \"m\"\nappend = true\nenabled = false\ntenants = [\"eu3\", \"lab\"]\ncondition = \"and container.id != host\"\n"
+        );
         let at = |needle: &str| text.find(needle).unwrap() + 1;
         assert_eq!(
-            hover(text, at("ci_runners")).unwrap(),
+            hover(&text, at("ci_runners")).unwrap(),
             "**ci_runners** · Falco list, 2 items\n\ndeploys to `eu3`"
         );
         assert_eq!(
-            hover(text, at("\"m\"")).unwrap(),
+            hover(&text, at("\"m\"")).unwrap(),
             "**m** · Falco macro, an append (disabled)\n\ndeploys to `eu3`, `lab`"
         );
-        assert_eq!(hover(text, at("items")), None);
+        assert_eq!(hover(&text, at("items")), None);
+        // A tenant's `name` is no entry's.
+        assert_eq!(hover(&text, at("\"eu3\"\n[[tenants]]")), None);
     }
 
-    /// The completion inserted at `|` in `with_cursor`, if any: the labels,
-    /// and the insert text of the first.
+    /// The completion inserted at `|` in `with_cursor`, after [`SYSDIG`]'s
+    /// tenants, if any: the labels, and the insert text of the first.
     fn complete(with_cursor: &str) -> Option<(Vec<String>, Option<String>)> {
+        let with_cursor = format!("{SYSDIG}{with_cursor}");
         let offset = with_cursor.find('|').unwrap();
         let text = with_cursor.replacen('|', "", 1);
-        let items = completions(&text, offset, Some(SYSDIG))?;
+        let items = completions(&text, offset)?;
         Some((
             items.iter().map(|item| item.label.clone()).collect(),
             items.first().and_then(|item| item.insert_text.clone()),
@@ -449,6 +540,21 @@ mod tests {
             ))
             .is_none()
         );
+    }
+
+    /// #3560: only an entry's `tenants`: the platform file's own tables (a
+    /// modifier's conditions, a tenant) and the top level are not entries.
+    #[test]
+    fn only_an_entrys_tenants_array_completes() {
+        assert!(complete("[[modifiers]]\n[modifiers.conditions]\ntenants = [|]\n").is_none());
+        assert!(complete("tenants = [|]\n").is_none());
+        assert!(complete("[[tenants]]\ntenants = [|]\n").is_none());
+        let (labels, _) = complete("[[macros]] # ours\ntenants = [|]\n").unwrap();
+        assert_eq!(labels, ["eu3", "lab"]);
+        let (labels, _) = complete("[[ lists ]]\ntenants = [\"lab\", |]\n").unwrap();
+        assert_eq!(labels, ["eu3"]);
+        // A sub-table of an entry is not the entry.
+        assert!(complete("[[lists]]\n[lists.x]\ntenants = [|]\n").is_none());
     }
 
     #[test]
@@ -488,7 +594,8 @@ mod tests {
         // A `]` on an earlier line is not the end of this array.
         let (labels, _) = complete("[[lists]]\nitems = [1]\ntenants = [|\n").unwrap();
         assert_eq!(labels, ["eu3", "lab"]);
-        let (labels, _) = complete("name = \"x\"\nitems = [1]\ntenants = [\"eu3\", |]\n").unwrap();
+        let (labels, _) =
+            complete("[[lists]]\nname = \"x\"\nitems = [1]\ntenants = [\"eu3\", |]\n").unwrap();
         assert_eq!(labels, ["lab"]);
         // An array over several lines names every member, before the cursor
         // and after it.
@@ -521,10 +628,19 @@ mod tests {
         // A name already in the array is not offered again, before or after.
         let (labels, _) = complete(&format!("{head}tenants = [|, \"lab\"]\n")).unwrap();
         assert_eq!(labels, ["eu3"]);
-        // A configuration that cannot be used offers none.
-        let offset = format!("{head}tenants = [").len();
+        // The array being typed makes the file no TOML: the tenants are read
+        // from its `[[tenants]]` tables' `name` lines.
+        let text =
+            format!("{SYSDIG}[[tenants]] # more\nname = 'us2'\n{head}tenants = [\"lab\", \n");
+        assert!(opentide_schema::configuration::toml::parse(&text).is_err());
+        let labels: Vec<String> = completions(&text, text.len() - 1)
+            .unwrap()
+            .into_iter()
+            .map(|item| item.label)
+            .collect();
+        assert_eq!(labels, ["eu3", "us2"]);
+        // A file with no tenant offers none.
         let text = format!("{head}tenants = [\n");
-        let none = completions(&text, offset, Some("[[tenants]\n")).unwrap();
-        assert!(none.is_empty());
+        assert!(completions(&text, text.len() - 1).unwrap().is_empty());
     }
 }

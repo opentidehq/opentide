@@ -1,7 +1,8 @@
-//! `opentide validate` and the Falco engine over `platforms/sysdig-falco.toml`
-//! (sysdig-falco 1.0, #3493): a macro's condition is parsed, an append is
-//! parsed after its base and has to have one, and an offline run reports
-//! the missing base as a warning.
+//! `opentide validate` and the Falco engine over the `[[macros]]` and
+//! `[[lists]]` of `platforms/sysdig.toml` (sysdig-falco 1.0, #3493, #3560): a
+//! macro's condition is parsed, an append is parsed after its base and has
+//! to have one, and an offline run reports the missing base as a warning.
+//! 1.3.0's `platforms/sysdig-falco.toml` is refused.
 
 #![cfg(feature = "queries")]
 #![expect(
@@ -15,33 +16,73 @@ use opentide::{Options, ValidateOptions, Workspace};
 
 const SYSDIG: &str = "enabled = true\n[[tenants]]\nname = \"eu3\"\n[[tenants]]\nname = \"us2\"\n";
 
-/// The codes of the findings at the Falco file, errors then warnings, each
-/// with its line.
+/// The lines of [`SYSDIG`], before the entries.
+const SYSDIG_LINES: usize = 5;
+
 /// Each finding's code and line.
 type Found = Vec<(String, Option<usize>)>;
 
-fn findings(falco: &str) -> (Found, Found) {
+/// The findings at `file` of a workspace whose `sysdig.toml` is [`SYSDIG`]'s
+/// tenants, then `falco`'s entries, and that has `moved`, when given, as its
+/// `platforms/sysdig-falco.toml`: errors then warnings, each with its line
+/// (in `falco`, for `sysdig.toml`).
+fn findings_at(file: &str, falco: &str, moved: Option<&str>) -> (Found, Found) {
     let dir = common::tide_corpus();
     let platforms = dir.path().join(".opentide/configurations/platforms");
     std::fs::create_dir_all(&platforms).unwrap();
-    std::fs::write(platforms.join("sysdig.toml"), SYSDIG).unwrap();
-    std::fs::write(platforms.join("sysdig-falco.toml"), falco).unwrap();
+    std::fs::write(platforms.join("sysdig.toml"), format!("{SYSDIG}{falco}")).unwrap();
+    if let Some(moved) = moved {
+        std::fs::write(platforms.join("sysdig-falco.toml"), moved).unwrap();
+    }
     let ws = Workspace::open(dir.path(), &Options::default()).unwrap();
     let validation = ws.validate(&ValidateOptions::default());
+    let shift = if file == "sysdig.toml" {
+        SYSDIG_LINES
+    } else {
+        0
+    };
     let ours = |list: &[opentide::Diagnostic]| {
         list.iter()
             .filter(|d| {
                 d.path
                     .as_deref()
-                    .is_some_and(|p| p.ends_with("sysdig-falco.toml"))
+                    .is_some_and(|p| p.ends_with(&format!("platforms/{file}")))
+                    // The entries' codes: the platform file's own (its
+                    // tenants have no `setup` here) are not these tests'.
+                    && (d.code.starts_with("sysdig_falco") || d.code.starts_with("falco_"))
             })
-            .map(|d| (d.code.clone(), d.line))
+            .map(|d| (d.code.clone(), d.line.map(|line| line - shift)))
             .collect::<Vec<_>>()
     };
     (
         ours(&validation.report.issues),
         ours(&validation.report.warnings),
     )
+}
+
+fn findings(falco: &str) -> (Found, Found) {
+    findings_at("sysdig.toml", falco, None)
+}
+
+/// #3560: a workspace that still has 1.3.0's file is refused, at the start of
+/// it, whatever it holds, and its entries are not read: a rule-free workspace
+/// with no other finding there.
+#[test]
+fn the_moved_file_is_refused_and_not_read() {
+    let entry =
+        "[[macros]]\nname = \"m\"\ntenants = [\"eu3\"]\ncondition = \"evt.type = = execve\"\n";
+    for moved in [entry, "not [[ toml", ""] {
+        let (errors, warnings) = findings_at("sysdig-falco.toml", "", Some(moved));
+        assert_eq!(
+            errors,
+            [("sysdig_falco_file_moved".to_owned(), Some(1))],
+            "{moved:?}"
+        );
+        assert!(warnings.is_empty(), "{warnings:?}");
+    }
+    // The entries of `sysdig.toml` are still read beside it.
+    let (errors, _) = findings_at("sysdig.toml", entry, Some(entry));
+    assert_eq!(errors, [("falco_parse_error".to_owned(), Some(4))]);
 }
 
 #[test]
