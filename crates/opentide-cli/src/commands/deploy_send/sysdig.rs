@@ -140,10 +140,7 @@ impl Sender<'_, '_> {
         };
         // A rule that names a definition that failed on this tenant is not
         // sent (falco-1.0, "Ordering").
-        if let Some(held) = self
-            .definitions
-            .holding(&tenant, &String::from_utf8_lossy(&request.body))
-        {
+        if let Some(held) = self.definitions.holding(&tenant, &request.body) {
             let raised = Raised::new(format!(
                 "{}: the rule names '{held}', a Falco definition that failed on tenant \
                  {tenant} in this run, so it is not sent",

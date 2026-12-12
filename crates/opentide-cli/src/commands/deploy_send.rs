@@ -536,6 +536,7 @@ fn deploy(
             .iter()
             .map(super::deploy_retire::Retirement::change),
     );
+    let guarded = [changes.clone(), definitions.bulk_changes()].concat();
     changes.extend(definitions.changes());
     // Each platform the run sends to: those it deploys, then those it only
     // retires on.
@@ -548,7 +549,7 @@ fn deploy(
             .entry(deploy_definitions::PLATFORM.to_owned())
             .or_default();
     }
-    bulk_guard(args, cx, &owned, &changes)?;
+    bulk_guard(args, cx, &owned, &guarded)?;
     // The Sysdig rules the run replaces, read before it sends anything and
     // writes the bindings (#3509).
     let mut replacing = super::deploy_replace::sent_replacements(

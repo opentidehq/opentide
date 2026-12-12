@@ -585,7 +585,7 @@ fn a_version_above_the_bindings_is_a_warning_and_the_entry_is_overwritten() {
         stand.entry("list", 7311).unwrap()["items"],
         json!({"items": ["a"]})
     );
-    // A binding with no version (an adopted entry) gives no warning.
+    // A binding with no version (a hand-written binding) gives no warning.
     let stand = Stand::new();
     stand.hold(
         "list",
@@ -670,7 +670,7 @@ fn an_entry_sysdig_manages_is_never_written() {
 }
 
 #[test]
-fn an_adopted_entry_that_is_not_the_definitions_is_refused() {
+fn a_hand_written_binding_that_is_not_the_definitions_is_refused() {
     let stand = Stand::new();
     stand.hold(
         "list",
@@ -746,7 +746,13 @@ fn an_append_is_deleted_with_its_object_and_its_binding_forgotten() {
     );
     let bound = recorded(Kind::Macro, "hook", true, "6", Some(1));
     let (done, sent) = finish(&stand, &DefinitionFinish::new(bound.clone()));
-    assert_eq!(sent, ["DELETE /api/secure/falco/macros/6"]);
+    assert_eq!(
+        sent,
+        [
+            "GET /api/secure/falco/macros/6",
+            "DELETE /api/secure/falco/macros/6"
+        ]
+    );
     assert_eq!(done.action, Some(DefinitionAction::Delete));
     assert_eq!(done.state, BindingChange::Forget);
     assert_eq!(stand.ids("macro"), [5]);
@@ -876,7 +882,13 @@ fn a_delete_a_rule_blocks_is_in_use_and_keeps_the_binding_to_be_retried() {
     stand.name_a_macro_in_a_rule("hook");
     let bound = recorded(Kind::Macro, "hook", true, "6", Some(1));
     let (done, sent) = finish(&stand, &DefinitionFinish::new(bound));
-    assert_eq!(sent, ["DELETE /api/secure/falco/macros/6"]);
+    assert_eq!(
+        sent,
+        [
+            "GET /api/secure/falco/macros/6",
+            "DELETE /api/secure/falco/macros/6"
+        ]
+    );
     assert_eq!(failure_code(&done), sysdig::FALCO_IN_USE);
     assert_eq!(done.state, BindingChange::Keep);
     assert_eq!(stand.ids("macro"), [5, 6]);

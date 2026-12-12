@@ -189,6 +189,17 @@ impl Run {
             .collect()
     }
 
+    /// The plan's changes that count toward the bulk guard: creates and
+    /// deletes. A recorded entry is an `update` on every run whether or not
+    /// its text differs (only the tenant knows), so counting those would
+    /// refuse every production push of a tenant with many entries.
+    pub(crate) fn bulk_changes(&self) -> Vec<Change> {
+        self.changes()
+            .into_iter()
+            .filter(|change| change.action != "update")
+            .collect()
+    }
+
     /// *name* failed on *tenant*: the rules that name it are held back.
     pub(crate) fn hold(&self, tenant: &str, name: &str) {
         self.held
@@ -199,15 +210,15 @@ impl Run {
             .insert(name.to_owned());
     }
 
-    /// The entry that failed on *tenant* that *text* (a rule's compiled body)
+    /// The entry that failed on *tenant* that *body* (a rule's request body)
     /// names, if any.
-    pub(crate) fn holding(&self, tenant: &str, text: &str) -> Option<String> {
+    pub(crate) fn holding(&self, tenant: &str, body: &[u8]) -> Option<String> {
         let held = self
             .held
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
         let names = held.get(tenant)?;
-        identifiers(text)
+        words_of_body(body)
             .into_iter()
             .find(|word| names.contains(word))
     }
@@ -223,6 +234,46 @@ impl Run {
             })
             .cloned()
             .collect()
+    }
+}
+
+/// The identifiers of every string in *json*, read from the parsed values: in
+/// the serialised text a newline is `\n`, which would join the `n` to the
+/// name after it.
+pub(crate) fn words_of(json: &CJson) -> Vec<String> {
+    fn walk(json: &CJson, out: &mut Vec<String>) {
+        match json {
+            CJson::Str(text) => out.extend(identifiers(text)),
+            CJson::Array(items) => items.iter().for_each(|item| walk(item, out)),
+            CJson::Object(members) => members.values().for_each(|item| walk(item, out)),
+            _ => {}
+        }
+    }
+    let mut out = Vec::new();
+    walk(json, &mut out);
+    out
+}
+
+/// The identifiers of every string of a request *body* (JSON); of the text
+/// itself when it is no JSON.
+fn words_of_body(body: &[u8]) -> Vec<String> {
+    fn walk(json: &serde_json::Value, out: &mut Vec<String>) {
+        match json {
+            serde_json::Value::String(text) => out.extend(identifiers(text)),
+            serde_json::Value::Array(items) => items.iter().for_each(|item| walk(item, out)),
+            serde_json::Value::Object(members) => {
+                members.values().for_each(|item| walk(item, out));
+            }
+            _ => {}
+        }
+    }
+    match serde_json::from_slice::<serde_json::Value>(body) {
+        Ok(json) => {
+            let mut out = Vec::new();
+            walk(&json, &mut out);
+            out
+        }
+        Err(_) => identifiers(&String::from_utf8_lossy(body)),
     }
 }
 
@@ -368,7 +419,7 @@ fn named_by_rules(workspace: &Workspace, uuids: &[String], file: &[&Entry]) -> B
             .get("configurations")
             .and_then(|configurations| configurations.get(PLATFORM))
         {
-            named.extend(identifiers(&block.to_compact()));
+            named.extend(words_of(block));
         }
     }
     loop {
@@ -500,10 +551,7 @@ pub(crate) fn referrers(item: &Item, run: &Run, workspace: &Workspace) -> Vec<St
         else {
             continue;
         };
-        if identifiers(&block.to_compact())
-            .iter()
-            .any(|word| word == name)
-        {
+        if words_of(block).iter().any(|word| word == name) {
             let title = data
                 .get("name")
                 .and_then(CJson::as_str)
