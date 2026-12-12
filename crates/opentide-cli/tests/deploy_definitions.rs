@@ -92,6 +92,16 @@ struct Held {
     faults: Vec<(String, String, u16)>,
 }
 
+impl Held {
+    /// Whether a rule the tenant holds names the macro (Sysdig then refuses
+    /// to delete it).
+    fn names_macro(&self, name: &str) -> bool {
+        self.rules
+            .values()
+            .any(|rule| rule.to_string().contains(name))
+    }
+}
+
 impl Tenant {
     fn new() -> Self {
         let tenant = Self::default();
@@ -223,12 +233,7 @@ impl wiremock::Respond for Tenant {
                 ok(taken)
             }
             "DELETE" => {
-                // Sysdig refuses a macro a rule still names.
-                let named = held
-                    .rules
-                    .values()
-                    .any(|rule| rule.to_string().contains(entry["name"].as_str().unwrap()));
-                if kind == "macro" && named {
+                if kind == "macro" && held.names_macro(entry["name"].as_str().unwrap()) {
                     return ResponseTemplate::new(400).set_body_json(json!({
                         "message": "Undefined macro used in filter"
                     }));
