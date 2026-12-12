@@ -1435,3 +1435,46 @@ fn a_rule_and_the_definitions_it_depends_on_are_retired_in_one_run_in_dependency
         .collect();
     assert_eq!(retired, ["ci_shell_noise", "ci_runners"], "{document:?}");
 }
+
+/// A rule that names no policy and is no tuning, so it joins the tenant's
+/// listed policies by type.
+fn joining_rule() -> String {
+    format!(
+        "name: Shell in a container\nmetadata:\n  uuid: {RULE}\n  schema: rule::1.0\n  version: 1\n  \
+         created: 2026-01-01\n  modified: 2026-01-02\n  tlp: clear\ndescription: Alerts.\n\
+         response:\n  alert_severity: High\nconfigurations:\n  sysdig:\n    \
+         schema: platform::sysdig::1.1\n    status: PRODUCTION\n    condition: spawned_process and container\n"
+    )
+}
+
+/// sysdig-1.1, Policy resolution (#3531): a tenant that lists no policy has
+/// none for a rule to join; the rule's row leads its error with the code
+/// (`sysdig_policy_required: …`), as the connector's own codes do, so a
+/// script keys on it, and nothing is written for it.
+#[test]
+fn a_rule_that_joins_no_policy_leads_its_error_with_the_code() {
+    let tenant = Tenant::new();
+    let (rt, server) = serve(&tenant);
+    let ws = workspace(&server.uri(), "", &[("shell.yaml", joining_rule())]);
+    let (code, document, err) = json_run(ws.path(), &[]);
+    assert_eq!(code, 1, "{document:?}\n{err}");
+    let failed: Vec<&str> = rows(&document, "results")
+        .into_iter()
+        .map(|row| text(row, "error"))
+        .filter(|error| !error.is_empty())
+        .collect();
+    assert_eq!(failed.len(), 1, "{document:?}");
+    assert!(
+        failed[0].starts_with(&format!(
+            "Rule {RULE} (Shell in a container): sysdig_policy_required: "
+        )),
+        "{}",
+        failed[0]
+    );
+    assert!(
+        !sent(&rt, &server)
+            .iter()
+            .any(|line| line == "POST /api/secure/rules"),
+        "no rule is written for it"
+    );
+}

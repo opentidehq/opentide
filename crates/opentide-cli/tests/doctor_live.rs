@@ -347,6 +347,18 @@ fn run_doctor(
     wire: Option<&Wire>,
     interrupt: &Interrupt,
 ) -> Raw {
+    run_doctor_from(ws, ws, args, env, wire, interrupt)
+}
+
+/// [`run_doctor`] with the working directory `cwd`, which need not be `ws`.
+fn run_doctor_from(
+    cwd: &Path,
+    ws: &Path,
+    args: &[&str],
+    env: &[(&str, &str)],
+    wire: Option<&Wire>,
+    interrupt: &Interrupt,
+) -> Raw {
     let _held: MutexGuard<'_, ()> = WIRE.lock().unwrap_or_else(|held| held.into_inner());
     let _installed = wire.map(|wire| transport::install(Arc::new(wire.clone())));
     let stderr = Buffer::default();
@@ -356,7 +368,7 @@ fn run_doctor(
         stdout_tty: false,
         stderr_tty: false,
         log_sink: sink,
-        cwd: Some(ws.to_path_buf()),
+        cwd: Some(cwd.to_path_buf()),
         width: None,
         interrupt: interrupt.clone(),
     };
@@ -389,6 +401,23 @@ fn run_doctor(
 /// [`run_doctor`] for a run that prints its one JSON document.
 fn doctor(ws: &Path, args: &[&str], env: &[(&str, &str)], wire: Option<&Wire>) -> Ran {
     let raw = run_doctor(ws, args, env, wire, &Interrupt::default());
+    let document = serde_json::from_str(&raw.stdout)
+        .unwrap_or_else(|error| panic!("{error}: not one JSON document: {}", raw.stdout));
+    Ran {
+        code: raw.code,
+        document,
+    }
+}
+
+/// [`doctor`] from the working directory `cwd`.
+fn doctor_from(
+    cwd: &Path,
+    ws: &Path,
+    args: &[&str],
+    env: &[(&str, &str)],
+    wire: Option<&Wire>,
+) -> Ran {
+    let raw = run_doctor_from(cwd, ws, args, env, wire, &Interrupt::default());
     let document = serde_json::from_str(&raw.stdout)
         .unwrap_or_else(|error| panic!("{error}: not one JSON document: {}", raw.stdout));
     Ran {
@@ -816,6 +845,70 @@ fn a_sysdig_tenant_setup_is_checked_against_its_policies() {
         ran.message("tenant_setup", "sysdig/eu3"),
         "sysdig/eu3: sysdig_policy_required: a rule of source 'syscall' joins no policy: the \
          tenant setup lists no policy of type 'falco' that the tenant has"
+    );
+}
+
+/// A syscall rule whose block names no policies, so the tenant needs a
+/// `falco` policy for it (`sysdig_policy_required`).
+const SYSCALL_RULE: &str = "name: Shell\nmetadata:\n  uuid: 00000000-0000-4000-8099-0000000000d1\n  \
+    schema: rule::1.0\n  version: 1\n  created: 2026-01-01\n  modified: 2026-01-02\n  tlp: clear\n\
+    description: d\nresponse:\n  alert_severity: High\nconfigurations:\n  sysdig:\n    schema: \
+    platform::sysdig::1.1\n    status: STAGING\n    condition: spawned_process and container\n";
+
+/// The tenant setup that lists a `malware` policy only, so a syscall rule
+/// finds no policy of its source's type (`falco`) on it.
+fn malware_only() -> String {
+    SYSDIG.replace(
+        r#"[{ id = 101, name = "opentide runtime" }, { id = 102, name = "Gone" }, { id = 103, name = "Sysdig Runtime Threat Detection" }]"#,
+        r#"[{ id = 104, name = "Malware" }]"#,
+    )
+}
+
+/// The workspace's Sysdig rules are read when Sysdig is the only platform
+/// enabled: the other platforms' tenants do not stand in for it (#3531).
+#[test]
+fn the_rules_event_sources_are_read_when_sysdig_is_the_only_platform() {
+    let token = [("STAND_IN_SYSDIG_TOKEN", "stand-in-token-value")];
+    let (_scratch, ws) = workspace();
+    let folder = ws.join(".opentide/configurations/platforms");
+    for entry in std::fs::read_dir(&folder).unwrap() {
+        std::fs::remove_file(entry.unwrap().path()).unwrap();
+    }
+    platform(&ws, "sysdig", &malware_only());
+    std::fs::create_dir_all(ws.join("objects/rules")).unwrap();
+    std::fs::write(ws.join("objects/rules/syscall.yaml"), SYSCALL_RULE).unwrap();
+    let wire = Wire::new(Read::Body(SYSDIG_POLICIES));
+    let ran = doctor(&ws, &["--live"], &token, Some(&wire));
+    assert_eq!(ran.status("connectivity", "sysdig/eu3"), "pass");
+    assert_eq!(ran.status("tenant_setup", "sysdig/eu3"), "fail");
+    assert_eq!(
+        ran.message("tenant_setup", "sysdig/eu3"),
+        "sysdig/eu3: sysdig_policy_required: a rule of source 'syscall' joins no policy: the \
+         tenant setup lists no policy of type 'falco' that the tenant has"
+    );
+}
+
+/// The rules are read from the workspace `OPENTIDE_REPO_ROOT` names, not from the
+/// working directory the run starts in.
+#[test]
+fn the_rules_event_sources_are_read_from_the_repo_the_run_names() {
+    let token = [("STAND_IN_SYSDIG_TOKEN", "stand-in-token-value")];
+    let (scratch, ws) = workspace();
+    platform(&ws, "sysdig", &malware_only());
+    std::fs::create_dir_all(ws.join("objects/rules")).unwrap();
+    std::fs::write(ws.join("objects/rules/syscall.yaml"), SYSCALL_RULE).unwrap();
+    let elsewhere = scratch.path().join("elsewhere");
+    std::fs::create_dir_all(&elsewhere).unwrap();
+    let repo = ws.display().to_string();
+    let env = [token[0], ("OPENTIDE_REPO_ROOT", repo.as_str())];
+    let wire = Wire::new(Read::Body(SYSDIG_POLICIES));
+    let ran = doctor_from(&elsewhere, &ws, &["--live"], &env, Some(&wire));
+    assert_eq!(ran.status("tenant_setup", "sysdig/eu3"), "fail");
+    assert!(
+        ran.message("tenant_setup", "sysdig/eu3")
+            .contains("sysdig_policy_required: a rule of source 'syscall' joins no policy"),
+        "{}",
+        ran.document
     );
 }
 
