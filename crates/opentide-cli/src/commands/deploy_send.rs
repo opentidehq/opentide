@@ -161,8 +161,8 @@ pub struct Args {
     pub persist_state_externally: bool,
     /// `--prune`: retire the rules whose file is gone (#1713).
     pub prune: bool,
-    /// `--retire-definitions`: delete the Falco bases whose object asks for
-    /// it (#3457).
+    /// `--retire-definitions`: delete the Falco bases that left
+    /// `sysdig-falco.toml` (#3457).
     pub retire_definitions: bool,
     /// `--allow-bulk`.
     pub allow_bulk: bool,
@@ -510,10 +510,14 @@ fn deploy(
     // before.
     // Only a full run reconciles the file; a narrowed one writes what its
     // rules name and has nothing to send when no rule changed.
-    let falco = deploy_definitions::file_present(workspace)
-        && runs.contains(&StatusStrategy::Release)
+    // What there is to deploy is what the plan holds (it honours `--platform`
+    // and whether Sysdig is enabled); a file that breaks a constraint is
+    // reported by the run itself.
+    let falco = runs.contains(&StatusStrategy::Release)
         && args.uuids.is_empty()
-        && args.files.is_empty();
+        && args.files.is_empty()
+        && falco_definitions(args, workspace, &owned, &runs, &IndexMap::new())
+            .map_or(true, |run| !run.is_empty());
     let deployment = deployment(
         args,
         &reads,

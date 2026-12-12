@@ -1228,7 +1228,7 @@ pub struct DeployArgs {
     pub prune: bool,
     #[arg(
         long = "retire-definitions",
-        help = "With --strategy RELEASE and no --uuid or --file: also delete the Falco macros and lists (falco::1.0 bases) whose object asks for it, once the checks of falco-1.0 hold on the tenant: a committed snapshot, no failed rule, and nothing that names them. Without it a base is only reported retirable"
+        help = "With --strategy RELEASE and no --uuid or --file: also delete the Falco macros and lists (bases) that left sysdig-falco.toml, once the checks of falco-1.0 hold on the tenant: a committed snapshot, no failed rule, and nothing that names them. Without it a base is only reported retirable"
     )]
     pub retire_definitions: bool,
     #[command(subcommand)]
