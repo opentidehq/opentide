@@ -55,7 +55,7 @@ A real (non-dry-run) deploy contacts the platform API, so it needs:
 | `--skip-unconfigured` | Exit 0 when every platform with rules to deploy has no `[[tenants]]` block |
 | `--prune` | With `--strategy RELEASE`: retire (delete) the rules deployed earlier whose rule file is gone, shown first in the dry run's plan. Without it, deploy only warns about them. Not with `--uuid` or `--file`. See [Deleted rule files](#deleted-rule-files) |
 | `--retire-definitions` | With `--strategy RELEASE`, not with `--uuid` or `--file`: also delete the Falco macros and lists (bases) that left the `[[macros]]` and `[[lists]]` of `platforms/sysdig.toml`, once the checks of [Retiring a base](#falco-macros-and-lists) hold on the tenant. Without it a base is only reported `retirable`. A run that is not a `RELEASE` run, or is narrowed, is a usage error (exit `2`) |
-| `--persist-state-externally` | In CI, allow a run other than `--strategy RELEASE` on a push to create rules on the platforms that keep vendor ids (Microsoft Defender, SentinelOne, CrowdStrike, Sysdig, Bitdefender, Graylog, Exabeam, Google SecOps and Datadog, and platform plugins). Pass it only when the pipeline commits `.opentide/states/deployment/` itself; see [Creates outside the production job](../usage/concepts/deployment-state.md#creates-outside-the-production-job) |
+| `--persist-state-externally` | In CI, allow a run other than `--strategy RELEASE` on a push to create rules on the platforms that keep vendor ids (SentinelOne, CrowdStrike, Sysdig, Bitdefender, Graylog, Exabeam, Google SecOps and Datadog, and platform plugins). Pass it only when the pipeline commits `.opentide/states/deployment/` itself; see [Creates outside the production job](../usage/concepts/deployment-state.md#creates-outside-the-production-job) |
 | `--allow-bulk` | Deploy even when a tenant would have more rules changed than `max_changed_rules` allows (50 by default; see [Bulk changes](#bulk-changes)). `OPENTIDE_ALLOW_BULK=1` does the same, for CI. `--all` needs neither |
 
 ### Bulk changes
@@ -422,7 +422,7 @@ opentide deploy --strategy RELEASE --prune             # the job `setup ci` gene
 opentide retires only what it can show it deployed, from two kinds of evidence:
 
 - **The run's diff.** A change-detection run (no `--all`, `--uuid` or `--file`) reads the rule files its commits deleted directly in the rules folder, as the diff's base commit held them: the rule's UUID, its name and its platform blocks. A block whose status maps to `DELETION` (already retired) or `INERT` (never deployed) is left alone; any other block is retired on the tenants it reached.
-- **Deployment state.** On the platforms that keep vendor ids (Microsoft Defender, SentinelOne, CrowdStrike, Sysdig, Bitdefender, Graylog, Exabeam, Google SecOps, Datadog, and platform plugins), only the tenants and ids the rule's [shard](../usage/concepts/deployment-state.md) records are retired, then forgotten. An `--all` run reads every shard: a shard whose rule no file in the workspace holds is retired.
+- **Deployment state.** On the platforms that keep vendor ids (SentinelOne, CrowdStrike, Sysdig, Bitdefender, Graylog, Exabeam, Google SecOps, Datadog, and platform plugins), only the tenants and ids the rule's [shard](../usage/concepts/deployment-state.md) records are retired, then forgotten. An `--all` run reads every shard: a shard whose rule no file in the workspace holds is retired.
 
 | Platform | Retired by |
 |---|---|
