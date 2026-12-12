@@ -3891,6 +3891,8 @@ pub mod codes {
             => "On a Sysdig tenant, the entries of `platforms/sysdig-falco.toml` name each other in a cycle (macros through their conditions, lists through their items), so no order deploys them.";
         SYSDIG_FALCO_BASE_MISSING = "sysdig_falco_base_missing"
             => "An appending entry of `platforms/sysdig-falco.toml` has no base on its tenant: no enabled entry of the name, and neither the tenant's snapshot nor (without a snapshot) the Falco defaults define it, so Sysdig refuses the append.";
+        SYSDIG_FALCO_NAME_TAKEN = "sysdig_falco_name_taken"
+            => "A base entry of `platforms/sysdig-falco.toml` has a name its tenant already defines with another base (Sysdig's own, or one the tenant's state file does not record), so Sysdig refuses a second base of the name.";
         SYSDIG_FALCO_NOT_DEPLOYED = "sysdig_falco_not_deployed"
             => "A rule names a macro or list that `platforms/sysdig-falco.toml` defines for other tenants but not for one the rule reaches (and that tenant's snapshot or the Falco defaults lack), so the name is undefined there.";
 

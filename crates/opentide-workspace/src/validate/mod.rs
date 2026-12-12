@@ -3490,6 +3490,7 @@ mod tests {
         // file's own findings from the configuration check.
         ("sysdig_falco_not_deployed", "engine"),
         ("sysdig_falco_base_missing", "engine"),
+        ("sysdig_falco_name_taken", "engine"),
         ("sysdig_falco_config", "configuration"),
         ("sysdig_falco_tenant", "configuration"),
         ("sysdig_falco_duplicate", "configuration"),

@@ -2093,6 +2093,37 @@ mod tests {
         );
     }
 
+    /// #3493: `sysdig_falco_name_taken` reaches `validate`'s queries check
+    /// like the file's other engine findings: a base named after a bundled
+    /// Falco default, on a tenant with no snapshot, is a warning at its entry.
+    #[test]
+    fn a_base_named_after_a_falco_default_is_a_warning_at_its_entry() {
+        let fs = opentide_workspace::MemoryFs::new();
+        fs.write(
+            "/ws/.opentide/configurations/platforms/sysdig.toml",
+            "enabled = true\n[[tenants]]\nname = \"eu3\"\n",
+        );
+        fs.write(
+            "/ws/.opentide/configurations/platforms/sysdig-falco.toml",
+            "[[macros]]\nname = \"spawned_process\"\ntenants = [\"eu3\"]\ncondition = \"evt.type = execve\"\n",
+        );
+        let profiles = Profiles::install(&fs, Some(Path::new("/ws")));
+        let mut found = QueryFindings::default();
+        falco_file_findings(
+            &profiles,
+            &fs,
+            Path::new("/ws"),
+            Severity::Error,
+            false,
+            &mut found,
+        );
+        assert!(found.errors.is_empty(), "{:?}", found.errors);
+        assert_eq!(found.warnings.len(), 1, "{:?}", found.warnings);
+        let taken = &found.warnings[0];
+        assert_eq!(taken.code, "sysdig_falco_name_taken");
+        assert_eq!(taken.line, Some(2));
+    }
+
     /// #3493: what the Falco engine finds in `sysdig-falco.toml` is placed at
     /// its entry: an error as an error (a warning under `as_warnings`), a
     /// warning as a warning, and what the file's reader finds is left to
