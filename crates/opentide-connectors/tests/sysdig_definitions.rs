@@ -43,6 +43,10 @@ struct Held {
     named_by_rule: Vec<String>,
     /// A console write that lands right after the next `PUT` of this id.
     race_after_put: Option<i64>,
+    /// The next `GET` of this id answers `500` (the read-back after a `PUT`).
+    fail_get_of: Option<i64>,
+    /// A `PUT` of this id arms [`fail_get_of`](Self::fail_get_of).
+    fail_get_after_put: Option<i64>,
 }
 
 /// The stand-in tenant.
@@ -111,6 +115,10 @@ impl Stand {
 
     fn name_a_macro_in_a_rule(&self, name: &str) {
         self.0.lock().unwrap().named_by_rule.push(name.to_owned());
+    }
+
+    fn fail_the_get_after_put(&self, id: i64) {
+        self.0.lock().unwrap().fail_get_after_put = Some(id);
     }
 
     fn race_after_put(&self, id: i64) {
@@ -239,6 +247,10 @@ impl wiremock::Respond for Stand {
             return answer(404, &json!({"message": "not found"}));
         };
         match verb {
+            "GET" if held.fail_get_of == Some(id) => {
+                held.fail_get_of = None;
+                answer(500, &json!({"message": "down"}))
+            }
             "GET" => answer(200, &entry),
             "PUT" => {
                 let sent: Value = request.body_json().unwrap();
@@ -251,6 +263,9 @@ impl wiremock::Respond for Stand {
                 taken["version"] = (entry["version"].as_i64().unwrap() + 1).into();
                 taken["origin"] = entry["origin"].clone();
                 held.entries.insert(key.clone(), taken.clone());
+                if held.fail_get_after_put == Some(id) {
+                    held.fail_get_of = Some(id);
+                }
                 if held.race_after_put == Some(id) {
                     held.race_after_put = None;
                     let mut console = taken.clone();
@@ -585,7 +600,7 @@ fn a_version_above_the_bindings_is_a_warning_and_the_entry_is_overwritten() {
         stand.entry("list", 7311).unwrap()["items"],
         json!({"items": ["a"]})
     );
-    // A binding with no version (an adopted entry) gives no warning.
+    // A binding with no version (a hand-written binding) gives no warning.
     let stand = Stand::new();
     stand.hold(
         "list",
@@ -670,7 +685,7 @@ fn an_entry_sysdig_manages_is_never_written() {
 }
 
 #[test]
-fn an_adopted_entry_that_is_not_the_definitions_is_refused() {
+fn a_hand_written_binding_that_is_not_the_definitions_is_refused() {
     let stand = Stand::new();
     stand.hold(
         "list",
@@ -746,7 +761,13 @@ fn an_append_is_deleted_with_its_object_and_its_binding_forgotten() {
     );
     let bound = recorded(Kind::Macro, "hook", true, "6", Some(1));
     let (done, sent) = finish(&stand, &DefinitionFinish::new(bound.clone()));
-    assert_eq!(sent, ["DELETE /api/secure/falco/macros/6"]);
+    assert_eq!(
+        sent,
+        [
+            "GET /api/secure/falco/macros/6",
+            "DELETE /api/secure/falco/macros/6"
+        ]
+    );
     assert_eq!(done.action, Some(DefinitionAction::Delete));
     assert_eq!(done.state, BindingChange::Forget);
     assert_eq!(stand.ids("macro"), [5]);
@@ -876,7 +897,13 @@ fn a_delete_a_rule_blocks_is_in_use_and_keeps_the_binding_to_be_retried() {
     stand.name_a_macro_in_a_rule("hook");
     let bound = recorded(Kind::Macro, "hook", true, "6", Some(1));
     let (done, sent) = finish(&stand, &DefinitionFinish::new(bound));
-    assert_eq!(sent, ["DELETE /api/secure/falco/macros/6"]);
+    assert_eq!(
+        sent,
+        [
+            "GET /api/secure/falco/macros/6",
+            "DELETE /api/secure/falco/macros/6"
+        ]
+    );
     assert_eq!(failure_code(&done), sysdig::FALCO_IN_USE);
     assert_eq!(done.state, BindingChange::Keep);
     assert_eq!(stand.ids("macro"), [5, 6]);
@@ -971,4 +998,371 @@ fn the_appends_the_state_file_records_go_with_the_base_and_are_no_one_elses() {
     );
     assert_eq!(done.action, Some(DefinitionAction::Retire));
     assert!(stand.ids("list").is_empty());
+}
+
+#[test]
+fn an_action_names_itself_as_its_row_does() {
+    use opentide_connectors::sysdig::DefinitionAction as A;
+    for (action, name) in [
+        (A::Create, "create"),
+        (A::Update, "update"),
+        (A::Unchanged, "unchanged"),
+        (A::Delete, "delete"),
+        (A::Retirable, "retirable"),
+        (A::Retire, "retire"),
+    ] {
+        assert_eq!(action.as_str(), name);
+    }
+}
+
+/// Applies a new macro to a tenant that answers the name lookup, then either
+/// drops the connection after reading the create (`drop_create`) or stops
+/// listening, so the create never leaves.
+fn apply_to_a_tenant_that_goes_away(
+    drop_create: bool,
+) -> (
+    Result<DefinitionOutcome, opentide_connectors::ConnectorError>,
+    Vec<String>,
+) {
+    use std::io::{BufRead, BufReader, Read, Write};
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let url = format!("http://{}", listener.local_addr().unwrap());
+    let served = std::thread::spawn(move || {
+        let mut seen = Vec::new();
+        loop {
+            let Ok((mut stream, _)) = listener.accept() else {
+                break;
+            };
+            let mut reader = BufReader::new(stream.try_clone().unwrap());
+            let mut line = String::new();
+            reader.read_line(&mut line).unwrap();
+            let mut length = 0;
+            loop {
+                let mut header = String::new();
+                reader.read_line(&mut header).unwrap();
+                if header.trim().is_empty() {
+                    break;
+                }
+                if let Some(value) = header.to_ascii_lowercase().strip_prefix("content-length:") {
+                    length = value.trim().parse().unwrap();
+                }
+            }
+            let mut body = vec![0; length];
+            reader.read_exact(&mut body).unwrap();
+            let request = line
+                .split_whitespace()
+                .take(2)
+                .collect::<Vec<_>>()
+                .join(" ");
+            seen.push(request.clone());
+            if request.starts_with("POST") {
+                drop(stream);
+                break;
+            }
+            stream
+                .write_all(
+                    b"HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: 2\r\nConnection: close\r\n\r\n[]",
+                )
+                .unwrap();
+            if !drop_create {
+                // The listener closes with this thread: the create is refused.
+                break;
+            }
+        }
+        seen
+    });
+    let env = opentide_connectors::Environment::from_pairs([(TOKEN.0, TOKEN.1)]);
+    let setup: opentide_core::json::Object = toml::from_str(&format!(
+        "url = \"{url}\"\napi_token = \"$SYSDIG_SECURE_API_TOKEN\"\n"
+    ))
+    .unwrap();
+    let tenant = opentide_connectors::Tenant::from_setup(
+        "sysdig",
+        "staging",
+        &setup,
+        &env,
+        opentide_connectors::credentials::Mode::Required,
+        &sysdig::http_defaults(),
+    )
+    .unwrap();
+    let http =
+        opentide_connectors::HttpClient::new(&tenant.label, &tenant.http, &env, None).unwrap();
+    let cancel = CancellationToken::new();
+    let cx = TenantContext {
+        tenant: &tenant,
+        http: &http,
+        cancel: &cancel,
+    };
+    let policies = PolicyIndex::default();
+    let client = Client::new(cx, &policies);
+    let outcome = block_on(async {
+        client
+            .apply_definition(&macro_of("m", false, "proc.name = sh"))
+            .await
+    })
+    .unwrap();
+    (outcome, served.join().unwrap())
+}
+
+#[test]
+fn a_create_whose_connection_drops_after_sending_is_unconfirmed_and_sent_once() {
+    let (outcome, seen) = apply_to_a_tenant_that_goes_away(true);
+    assert_eq!(failure_code(&outcome.unwrap()), sysdig::CREATE_UNCONFIRMED);
+    assert_eq!(
+        seen.iter().filter(|line| line.starts_with("POST")).count(),
+        1,
+        "{seen:?}"
+    );
+}
+
+#[test]
+fn a_create_that_never_left_is_not_unconfirmed() {
+    let (outcome, _) = apply_to_a_tenant_that_goes_away(false);
+    assert!(
+        matches!(
+            outcome,
+            Err(opentide_connectors::ConnectorError::Unreachable { .. })
+        ),
+        "{outcome:?}"
+    );
+}
+
+/// A tenant that answers each request with the next of `replies`, then
+/// stops listening; what it was asked.
+fn apply_with_replies(
+    replies: Vec<String>,
+    def: &DefinitionDeploy,
+) -> (
+    Result<DefinitionOutcome, opentide_connectors::ConnectorError>,
+    Vec<String>,
+) {
+    use std::io::{BufRead, BufReader, Read, Write};
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let url = format!("http://{}", listener.local_addr().unwrap());
+    let served = std::thread::spawn(move || {
+        let mut seen = Vec::new();
+        for reply in replies {
+            let (mut stream, _) = listener.accept().unwrap();
+            let mut reader = BufReader::new(stream.try_clone().unwrap());
+            let mut line = String::new();
+            reader.read_line(&mut line).unwrap();
+            let mut length = 0;
+            loop {
+                let mut header = String::new();
+                reader.read_line(&mut header).unwrap();
+                if header.trim().is_empty() {
+                    break;
+                }
+                if let Some(value) = header.to_ascii_lowercase().strip_prefix("content-length:") {
+                    length = value.trim().parse().unwrap();
+                }
+            }
+            let mut body = vec![0; length];
+            reader.read_exact(&mut body).unwrap();
+            seen.push(
+                line.split_whitespace()
+                    .take(2)
+                    .collect::<Vec<_>>()
+                    .join(" "),
+            );
+            let answer = format!(
+                "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{reply}",
+                reply.len()
+            );
+            stream.write_all(answer.as_bytes()).unwrap();
+        }
+        seen
+    });
+    let env = opentide_connectors::Environment::from_pairs([(TOKEN.0, TOKEN.1)]);
+    let setup: opentide_core::json::Object = toml::from_str(&format!(
+        "url = \"{url}\"\napi_token = \"$SYSDIG_SECURE_API_TOKEN\"\n"
+    ))
+    .unwrap();
+    let tenant = opentide_connectors::Tenant::from_setup(
+        "sysdig",
+        "staging",
+        &setup,
+        &env,
+        opentide_connectors::credentials::Mode::Required,
+        &sysdig::http_defaults(),
+    )
+    .unwrap();
+    let http =
+        opentide_connectors::HttpClient::new(&tenant.label, &tenant.http, &env, None).unwrap();
+    let cancel = CancellationToken::new();
+    let cx = TenantContext {
+        tenant: &tenant,
+        http: &http,
+        cancel: &cancel,
+    };
+    let policies = PolicyIndex::default();
+    let client = Client::new(cx, &policies);
+    let result = block_on(async { client.apply_definition(def).await }).unwrap();
+    (result, served.join().unwrap())
+}
+
+#[test]
+fn a_tenant_that_goes_away_after_a_write_landed_is_the_definitions_failure() {
+    let entry = |version: u64| {
+        json!({"id": 7, "name": "m", "append": false, "version": version,
+               "origin": "Secure UI", "condition": {"condition": "proc.name = sh"}})
+        .to_string()
+    };
+    let def = macro_of("m", false, "proc.name = bash").with_recorded(Some(recorded(
+        Kind::Macro,
+        "m",
+        false,
+        "7",
+        Some(3),
+    )));
+    // The read and the write are answered; the read-back finds nobody.
+    let (result, seen) = apply_with_replies(vec![entry(3), entry(4)], &def);
+    let outcome = result.expect("a landed write keeps the failure with the definition");
+    assert!(outcome.failure.is_some(), "{seen:?}");
+    assert_eq!(outcome.landed.len(), 1, "{seen:?}");
+}
+
+#[test]
+fn a_tenant_that_is_gone_before_any_write_is_the_tenants_failure() {
+    let def = macro_of("m", false, "proc.name = bash").with_recorded(Some(recorded(
+        Kind::Macro,
+        "m",
+        false,
+        "7",
+        Some(3),
+    )));
+    let (result, _) = apply_with_replies(Vec::new(), &def);
+    assert!(result.is_err());
+}
+
+#[test]
+fn a_create_answered_without_a_usable_id_is_unconfirmed_and_never_recorded() {
+    for body in [
+        r#"{"name":"ci_runners","version":1}"#,
+        r#"{"id":null,"name":"ci_runners","version":1}"#,
+        r#"{"id":"007","name":"ci_runners","version":1}"#,
+        r#"{"id":7000.0,"name":"ci_runners","version":1}"#,
+        r#"{"id":7000,"name":"ci_runners","version":0}"#,
+    ] {
+        let stand = Stand::new();
+        stand.fail("POST", "/api/secure/falco/lists", 200, body, 1);
+        let (outcome, _) = apply(&stand, &list("ci_runners", &["a"]));
+        assert_eq!(failure_code(&outcome), sysdig::CREATE_UNCONFIRMED, "{body}");
+        assert_eq!(outcome.state, BindingChange::Keep, "{body}");
+        assert_eq!(outcome.landed.len(), 1, "{body}");
+    }
+}
+
+#[test]
+fn a_null_field_in_an_answer_does_not_make_it_unreadable() {
+    let stand = Stand::new();
+    stand.fail(
+        "GET",
+        "/api/secure/falco/lists/groups?name=ci_runners",
+        200,
+        r#"[{"id":1,"name":null,"append":null,"origin":null,"version":null,"items":null}]"#,
+        1,
+    );
+    let (outcome, _) = apply(&stand, &list("ci_runners", &["a"]));
+    assert_eq!(outcome.failure, None);
+    assert_eq!(outcome.action, Some(DefinitionAction::Create));
+}
+
+#[test]
+fn a_put_that_landed_records_its_version_even_when_the_read_back_fails() {
+    let stand = Stand::new();
+    stand.hold(
+        "list",
+        7311,
+        "ci_runners",
+        false,
+        json!({"items": ["old"]}),
+        "Secure UI",
+        2,
+    );
+    stand.fail_the_get_after_put(7311);
+    let (outcome, _) = apply(
+        &stand,
+        &list("ci_runners", &["a"]).with_recorded(Some(bound_list("7311", "ci_runners", Some(2)))),
+    );
+    assert!(outcome.failure.is_some());
+    assert_eq!(
+        outcome.state,
+        BindingChange::Record(bound_list("7311", "ci_runners", Some(3)))
+    );
+}
+
+#[test]
+fn a_version_at_the_top_of_its_range_does_not_overflow() {
+    let stand = Stand::new();
+    stand.hold(
+        "list",
+        7311,
+        "ci_runners",
+        false,
+        json!({"items": ["old"]}),
+        "Secure UI",
+        2,
+    );
+    stand
+        .0
+        .lock()
+        .unwrap()
+        .entries
+        .get_mut(&("list".to_owned(), 7311))
+        .unwrap()["version"] = json!(u64::MAX);
+    stand.fail(
+        "PUT",
+        "/api/secure/falco/lists/7311",
+        200,
+        r#"{"id":7311,"name":"ci_runners"}"#,
+        1,
+    );
+    let (outcome, _) = apply(
+        &stand,
+        &list("ci_runners", &["a"]).with_recorded(Some(bound_list("7311", "ci_runners", Some(2)))),
+    );
+    assert_eq!(failure_code(&outcome), sysdig::FALCO_OVERWRITTEN);
+}
+
+#[test]
+fn a_binding_that_points_at_a_sysdig_managed_entry_is_never_deleted() {
+    let stand = Stand::new();
+    stand.hold(
+        "macro",
+        5,
+        "hook",
+        false,
+        json!({"condition": "x"}),
+        "Sysdig",
+        1,
+    );
+    stand.hold(
+        "macro",
+        6,
+        "hook",
+        true,
+        json!({"condition": "or a"}),
+        "Sysdig",
+        1,
+    );
+    // A retire of the base, and the delete of an append, each by its id.
+    let base = recorded(Kind::Macro, "hook", false, "5", Some(1));
+    let (done, sent) = finish(
+        &stand,
+        &DefinitionFinish::new(base).with_retire(Some(Retire::new(Vec::new()))),
+    );
+    assert_eq!(failure_code(&done), sysdig::FALCO_MANAGED);
+    assert!(
+        !sent.iter().any(|line| line.starts_with("DELETE")),
+        "{sent:?}"
+    );
+    let append = recorded(Kind::Macro, "hook", true, "6", Some(1));
+    let (done, sent) = finish(&stand, &DefinitionFinish::new(append));
+    assert_eq!(failure_code(&done), sysdig::FALCO_MANAGED);
+    assert!(
+        !sent.iter().any(|line| line.starts_with("DELETE")),
+        "{sent:?}"
+    );
+    assert_eq!(stand.ids("macro"), [5, 6]);
 }

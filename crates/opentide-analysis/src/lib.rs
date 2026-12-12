@@ -1083,6 +1083,7 @@ mod tests {
         let host = SnapshotHost(std::sync::Arc::from([SysdigTenantPolicies {
             tenant: "eu3".to_owned(),
             policies: vec![policy(101, "Runtime", true), policy(102, "Quiet", false)],
+            ..SysdigTenantPolicies::default()
         }]));
         let empty = SnapshotHost(std::sync::Arc::from([]));
         let text = "name: r\nconfigurations:\n  sysdig:\n    policies:\n      - 102\n      - \n";

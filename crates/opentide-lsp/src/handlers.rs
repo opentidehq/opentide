@@ -1777,13 +1777,7 @@ fn handle_hover(session: &mut Session, params: lsp::HoverParams) -> Option<lsp::
     .flatten()
     .or_else(|| {
         crate::falco_config::is_falco_configuration(&path)
-            .then(|| {
-                crate::falco_config::hover(
-                    &doc.text,
-                    offset,
-                    session.sysdig_toml(doc.root).as_deref(),
-                )
-            })
+            .then(|| crate::falco_config::hover(&doc.text, offset))
             .flatten()
     });
     let value = if let Some(value) = setup {

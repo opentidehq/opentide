@@ -61,15 +61,16 @@ impl Sender<'_, '_> {
             return Ok(());
         }
         let deployer = self.deployer(PLATFORM)?;
-        let Some(connection) = self.open_or_fail(PLATFORM, batch, log, deployer)? else {
+        // The tenant begun through the registry's deployer: its listed
+        // policies are checked once against the tenant's one policy listing
+        // before any write (a missing or Sysdig-managed one stops the
+        // tenant), and the listing is the run's state (#3450).
+        let Some((connection, state)) = self.begin_or_fail(PLATFORM, batch, log, deployer)? else {
             return Ok(());
         };
         if self.definitions_apply(batch, &connection, log)? {
             return Ok(());
         }
-        // The run's policy listing: the tenant's policies are listed once,
-        // when a rule first needs them, and read by id after (#3450).
-        let state = opentide_connectors::sysdig::tenant_state();
         if !planned.is_empty() {
             self.run_tenant(
                 PLATFORM,
@@ -140,10 +141,7 @@ impl Sender<'_, '_> {
         };
         // A rule that names a definition that failed on this tenant is not
         // sent (falco-1.0, "Ordering").
-        if let Some(held) = self
-            .definitions
-            .holding(&tenant, &String::from_utf8_lossy(&request.body))
-        {
+        if let Some(held) = self.definitions.holding(&tenant, &request.body) {
             let raised = Raised::new(format!(
                 "{}: the rule names '{held}', a Falco definition that failed on tenant \
                  {tenant} in this run, so it is not sent",

@@ -57,7 +57,7 @@ pub fn decode(raw: &str, base: usize) -> Option<Decoded> {
     };
     let width = if multi { 3 } else { 1 };
     let delimiter = raw.get(..width)?;
-    if raw.len() < 2 * width || !raw.ends_with(delimiter) {
+    if !raw.ends_with(delimiter) {
         return None;
     }
     let body_start = width;
@@ -177,6 +177,34 @@ mod tests {
         assert_eq!(decoded.source_span(accent, accent + 2), Some(20..26));
         assert_eq!(decoded.source_span(accent, accent + 1), Some(20..26));
         assert_eq!(raw.get(10..16), Some("\\u00e9"));
+    }
+
+    #[test]
+    fn every_escape_of_a_basic_string_is_decoded() {
+        let decoded = decode(r#""\b\t\n\f\r\e\"\\""#, 0).unwrap();
+        assert_eq!(decoded.text, "\u{8}\t\n\u{c}\r\u{1b}\"\\");
+        // An escape at the end of the text ends where the quote begins.
+        let raw = r#""a\n""#;
+        let decoded = decode(raw, 7).unwrap();
+        assert_eq!(decoded.source_span(1, 2), Some(9..11));
+        assert_eq!(decoded.source_span(0, 2), Some(8..11));
+        // A string with only a delimiter, or none closed, is none.
+        assert_eq!(decode("\"", 0), None);
+        assert_eq!(decode("\"\"\"", 0), None);
+        assert_eq!(decode("'''", 0), None);
+    }
+
+    #[test]
+    fn a_line_ending_backslash_takes_the_white_space_and_newlines_after_it() {
+        // A backslash, blank lines and indentation: nothing between the words.
+        assert_eq!(decode("\"\"\"a\\\n\n\n  b\"\"\"", 0).unwrap().text, "ab");
+        // White space before the newline, and carriage returns among them.
+        assert_eq!(decode("\"\"\"a\\ \t\nb\"\"\"", 0).unwrap().text, "ab");
+        assert_eq!(decode("\"\"\"a\\\r\n\r\n b\"\"\"", 0).unwrap().text, "ab");
+        assert_eq!(decode("\"\"\"a\\\n\r\n b\"\"\"", 0).unwrap().text, "ab");
+        // Only a multi-line string has one.
+        assert_eq!(decode("\"a\\\nb\"", 0), None);
+        assert_eq!(decode("\"a\\ \nb\"", 0), None);
     }
 
     #[test]

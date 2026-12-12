@@ -5,7 +5,7 @@
 //! tenant in `.opentide/states/sysdig-falco/<tenant>.json`
 //! (`sysdig.falco.state::1.0`, keyed by kind, name and append flag).
 //!
-//! [`read`] loads the file and reports every constraint the spec lists
+//! [`read`] (and [`parse`], for text not on disk) loads the file and reports every constraint the spec lists
 //! ([`Issue`]); a run deploys nothing for Sysdig while one stands.
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -91,6 +91,19 @@ pub struct Entry {
     pub body_span: Span,
     /// The bytes of its `tenants` value.
     pub tenants_span: Span,
+    /// The bytes of each tenant, in the order of `tenants`.
+    pub tenant_spans: Vec<Span>,
+    /// The bytes of each item of a list, in the order of its items.
+    pub item_spans: Vec<Span>,
+    /// Whether a condition is a TOML literal string (`'...'`, no escapes)
+    /// rather than a basic one (`"..."`); `body_span` is the whole value.
+    pub literal: bool,
+    /// The bytes of its `description` value.
+    pub description_span: Option<Span>,
+    /// The bytes of its `append` value.
+    pub append_span: Option<Span>,
+    /// The bytes of its `enabled` value.
+    pub enabled_span: Option<Span>,
 }
 
 impl Entry {
@@ -117,8 +130,13 @@ impl Entry {
     #[must_use]
     pub fn reads(&self) -> Vec<String> {
         match &self.body {
-            Body::Condition(text) => identifiers(text),
-            Body::Items(items) => items.iter().flat_map(|item| identifiers(item)).collect(),
+            Body::Condition(text) => references(text),
+            // Falco reads an item as a name only when it is one whole.
+            Body::Items(items) => items
+                .iter()
+                .filter(|item| is_name_pattern(item))
+                .cloned()
+                .collect(),
         }
     }
 }
@@ -192,91 +210,42 @@ impl Read {
     }
 }
 
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct File {
-    #[serde(default)]
-    lists: Vec<toml::Spanned<RawList>>,
-    #[serde(default)]
-    macros: Vec<toml::Spanned<RawMacro>>,
+/// The file of the workspace at *root*, checked against *sysdig_tenants*, the
+/// Sysdig tenants of `platforms/sysdig.toml`. A missing file defines nothing;
+/// a file that cannot be read is an issue.
+pub fn read(fs: &dyn FileSystem, root: &Path, sysdig_tenants: &[String]) -> Read {
+    let bytes = match fs.read(&root.join(FILE)) {
+        Ok(bytes) => bytes,
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Read::default(),
+        Err(error) => return unreadable(&error),
+    };
+    match String::from_utf8(bytes) {
+        Ok(text) => parse(&text, sysdig_tenants),
+        Err(error) => unreadable(&error),
+    }
 }
 
-#[derive(Deserialize)]
-#[serde(untagged)]
-enum RawItem {
-    Text(String),
-    Int(i64),
-    Float(f64),
+fn unreadable(error: &dyn std::fmt::Display) -> Read {
+    let mut found = Read::default();
+    found.issues.push(Issue::new(
+        "sysdig_falco_config",
+        format!("{FILE}: {error}"),
+        &(0..0),
+    ));
+    found
 }
 
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct RawList {
-    name: toml::Spanned<String>,
-    tenants: toml::Spanned<Vec<String>>,
-    description: Option<String>,
-    items: toml::Spanned<Vec<RawItem>>,
-    #[serde(default)]
-    append: bool,
-    #[serde(default = "yes")]
-    enabled: bool,
-}
-
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct RawMacro {
-    name: toml::Spanned<String>,
-    tenants: toml::Spanned<Vec<String>>,
-    description: Option<String>,
-    condition: toml::Spanned<String>,
-    #[serde(default)]
-    append: bool,
-    #[serde(default = "yes")]
-    enabled: bool,
-}
-
-fn yes() -> bool {
-    true
-}
-
-/// Falco's operators and keywords: not a name (`falco_definition_name`).
-const KEYWORDS: [&str; 22] = [
-    "and",
-    "or",
-    "not",
-    "in",
-    "exists",
-    "val",
-    "contains",
-    "icontains",
-    "startswith",
-    "endswith",
-    "glob",
-    "iglob",
-    "pmatch",
-    "bcontains",
-    "bstartswith",
-    "intersects",
-    "in_cidr",
-    "regex",
-    "len",
-    "all",
-    "any",
-    "none",
-];
-
-/// Whether *name* is a Falco identifier that is no operator or keyword.
+/// Whether *name* is a Falco identifier that is no operator or keyword: the
+/// engine's `sysdig_definition_name` rule, so a rule block's `macros` and
+/// this file agree.
 #[must_use]
 pub fn is_name(name: &str) -> bool {
-    let mut chars = name.chars();
-    chars
-        .next()
-        .is_some_and(|first| first.is_ascii_alphabetic() || first == '_')
-        && chars.all(|ch| ch.is_ascii_alphanumeric() || ch == '_')
-        && !KEYWORDS.contains(&name)
+    opentide_core::falco::definition_name_ok(name)
 }
 
-/// The identifiers in *text*, as a reference to another entry looks.
+/// The identifiers in *text*: every word, quoted or not. This is the wide net
+/// for a caller that must not miss a reference (a rule's text). Entries read
+/// each other through [`references`].
 #[must_use]
 pub fn identifiers(text: &str) -> Vec<String> {
     let mut found = Vec::new();
@@ -295,26 +264,55 @@ pub fn identifiers(text: &str) -> Vec<String> {
     found
 }
 
-/// The file of the workspace at *root*, checked against *sysdig_tenants*, the
-/// Sysdig tenants of `platforms/sysdig.toml`. A missing file defines nothing.
-pub fn read(fs: &dyn FileSystem, root: &Path, sysdig_tenants: &[String]) -> Read {
-    let Ok(bytes) = fs.read(&root.join(FILE)) else {
-        return Read::default();
-    };
-    let mut found = Read::default();
-    let text = match String::from_utf8(bytes) {
-        Ok(text) => text,
-        Err(error) => {
-            found.issues.push(Issue::new(
-                "sysdig_falco_config",
-                format!("{FILE}: {error}"),
-                &(0..0),
-            ));
-            return found;
+/// Whether *ch* can be part of one Falco token (a name, a field, a path, a
+/// value written bare).
+fn token_char(ch: char) -> bool {
+    ch.is_ascii_alphanumeric()
+        || matches!(
+            ch,
+            '_' | '.' | '-' | '/' | ':' | '*' | '@' | '%' | '[' | ']'
+        )
+}
+
+/// The names a condition reads: its bare tokens that are identifiers. A
+/// quoted string, a field (`proc.name`), a path or a number is no name.
+#[must_use]
+pub fn references(condition: &str) -> Vec<String> {
+    let mut found = Vec::new();
+    let mut chars = condition.chars().peekable();
+    while let Some(ch) = chars.next() {
+        if ch == '"' || ch == '\'' {
+            while let Some(next) = chars.next() {
+                if next == '\\' {
+                    chars.next();
+                } else if next == ch {
+                    break;
+                }
+            }
+        } else if token_char(ch) {
+            let mut token = String::from(ch);
+            while let Some(next) = chars.next_if(|next| token_char(*next)) {
+                token.push(next);
+            }
+            if is_name_pattern(&token) {
+                found.push(token);
+            }
         }
-    };
-    let file = match toml::from_str::<File>(&text) {
-        Ok(file) => file,
+    }
+    found
+}
+
+/// The file's *text* (the disk's or an editor buffer's), checked against
+/// *sysdig_tenants*, the Sysdig tenants of `platforms/sysdig.toml`.
+///
+/// Every fault is its own [`Issue`], and the entries that are well formed
+/// are kept, so one typo does not hide the rest of the file. Text that is no
+/// TOML at all yields one issue and no entry.
+#[must_use]
+pub fn parse(text: &str, sysdig_tenants: &[String]) -> Read {
+    let mut found = Read::default();
+    let doc = match toml_edit::Document::parse(text) {
+        Ok(doc) => doc,
         Err(error) => {
             found.issues.push(Issue::new(
                 "sysdig_falco_config",
@@ -324,50 +322,267 @@ pub fn read(fs: &dyn FileSystem, root: &Path, sysdig_tenants: &[String]) -> Read
             return found;
         }
     };
-    for table in file.lists {
-        let span = table.span();
-        let list = table.into_inner();
-        found.entries.push(Entry {
-            name_span: list.name.span(),
-            tenants_span: list.tenants.span(),
-            body_span: list.items.span(),
-            span,
-            name: list.name.into_inner(),
-            tenants: list.tenants.into_inner(),
-            description: list.description,
-            body: Body::Items(
-                list.items
-                    .into_inner()
-                    .into_iter()
-                    .map(|item| match item {
-                        RawItem::Text(text) => text,
-                        RawItem::Int(number) => number.to_string(),
-                        RawItem::Float(number) => number.to_string(),
-                    })
-                    .collect(),
-            ),
-            append: list.append,
-            enabled: list.enabled,
-        });
+    let root = doc.as_table();
+    for (key, item) in root {
+        if key != "lists" && key != "macros" {
+            let at = root
+                .get_key_value(key)
+                .and_then(|(held, _)| held.span())
+                .or_else(|| item.span())
+                .unwrap_or(0..0);
+            found.issues.push(Issue::new(
+                "sysdig_falco_config",
+                format!("unknown key `{key}`: the file holds `[[lists]]` and `[[macros]]`"),
+                &at,
+            ));
+        }
     }
-    for table in file.macros {
-        let span = table.span();
-        let item = table.into_inner();
-        found.entries.push(Entry {
-            name_span: item.name.span(),
-            tenants_span: item.tenants.span(),
-            body_span: item.condition.span(),
-            span,
-            name: item.name.into_inner(),
-            tenants: item.tenants.into_inner(),
-            description: item.description,
-            body: Body::Condition(join_lines(item.condition.get_ref())),
-            append: item.append,
-            enabled: item.enabled,
-        });
+    for (key, kind) in [("lists", Kind::List), ("macros", Kind::Macro)] {
+        let Some(item) = root.get(key) else { continue };
+        for (table, span) in tables(item, key, &mut found.issues) {
+            if let Some(entry) = entry(kind, table, &span, text, &mut found.issues) {
+                found.entries.push(entry);
+            }
+        }
     }
     check(&found.entries, sysdig_tenants, &mut found.issues);
     found
+}
+
+/// The tables of *item* (an array of tables, or an array of inline tables),
+/// each with its span.
+fn tables<'a>(
+    item: &'a toml_edit::Item,
+    key: &str,
+    issues: &mut Vec<Issue>,
+) -> Vec<(&'a dyn toml_edit::TableLike, Span)> {
+    let mut out: Vec<(&dyn toml_edit::TableLike, Span)> = Vec::new();
+    if let Some(array) = item.as_array_of_tables() {
+        for table in array {
+            out.push((table, table.span().unwrap_or(0..0)));
+        }
+    } else if let Some(array) = item.as_value().and_then(toml_edit::Value::as_array) {
+        for value in array {
+            if let Some(table) = value.as_inline_table() {
+                out.push((table, table.span().unwrap_or(0..0)));
+            } else {
+                issues.push(Issue::new(
+                    "sysdig_falco_config",
+                    format!("`{key}` holds tables"),
+                    &value.span().unwrap_or(0..0),
+                ));
+            }
+        }
+    } else {
+        issues.push(Issue::new(
+            "sysdig_falco_config",
+            format!("`{key}` is an array of tables (`[[{key}]]`)"),
+            &item.span().unwrap_or(0..0),
+        ));
+    }
+    out
+}
+
+/// A string value: its text, its span, and whether it is a literal string
+/// (`'...'` or `'''...'''`, no escapes) rather than a basic one.
+fn string_of(item: &toml_edit::Item, text: &str) -> Option<(String, Span, bool)> {
+    let value = item.as_value()?;
+    let at = value.span()?;
+    let literal = text.get(at.clone())?.starts_with('\'');
+    Some((value.as_str()?.to_owned(), at, literal))
+}
+
+/// One `[[lists]]` or `[[macros]]` table; `None` (with its issues) when it
+/// cannot be an entry.
+#[expect(
+    clippy::too_many_lines,
+    reason = "one pass over the keys of a table, one arm per key"
+)]
+fn entry(
+    kind: Kind,
+    table: &dyn toml_edit::TableLike,
+    table_span: &Span,
+    text: &str,
+    issues: &mut Vec<Issue>,
+) -> Option<Entry> {
+    let header = match kind {
+        Kind::List => "[[lists]]",
+        Kind::Macro => "[[macros]]",
+    };
+    // The header is the entry's own span: a table's span runs on to its last
+    // key.
+    let span = if text
+        .get(table_span.start..)
+        .is_some_and(|rest| rest.starts_with(header))
+    {
+        table_span.start..table_span.start + header.len()
+    } else {
+        table_span.clone()
+    };
+    let mut fault = |message: String, at: &Span| {
+        issues.push(Issue::new("sysdig_falco_config", message, at));
+    };
+    let mut ok = true;
+    let mut name = None;
+    let mut tenants: Vec<String> = Vec::new();
+    let mut tenant_spans: Vec<Span> = Vec::new();
+    let mut tenants_span = None;
+    let mut description = None;
+    let mut description_span = None;
+    let mut body = None;
+    let mut body_span = None;
+    let mut item_spans: Vec<Span> = Vec::new();
+    let mut literal = false;
+    let mut append = (false, None);
+    let mut enabled = (true, None);
+    for (key, item) in table.iter() {
+        let key_at = table
+            .get_key_value(key)
+            .and_then(|(held, _)| held.span())
+            .unwrap_or_else(|| span.clone());
+        let value_at = item.span().unwrap_or_else(|| key_at.clone());
+        match (key, kind) {
+            ("name", _) => match string_of(item, text) {
+                Some((value, at, _)) => name = Some((value, at)),
+                None => {
+                    ok = false;
+                    fault("`name` is a string".to_owned(), &value_at);
+                }
+            },
+            ("description", _) => match string_of(item, text) {
+                Some((value, at, _)) => {
+                    description = Some(value);
+                    description_span = Some(at);
+                }
+                None => {
+                    ok = false;
+                    fault("`description` is a string".to_owned(), &value_at);
+                }
+            },
+            ("append" | "enabled", _) => {
+                match (item.as_value().and_then(toml_edit::Value::as_bool), key) {
+                    (Some(value), "append") => append = (value, Some(value_at)),
+                    (Some(value), _) => enabled = (value, Some(value_at)),
+                    (None, _) => {
+                        ok = false;
+                        fault(format!("`{key}` is true or false"), &value_at);
+                    }
+                }
+            }
+            ("tenants", _) => {
+                tenants_span = Some(value_at.clone());
+                let array = item.as_value().and_then(toml_edit::Value::as_array);
+                let Some(array) = array else {
+                    ok = false;
+                    fault(
+                        "`tenants` is an array of tenant names".to_owned(),
+                        &value_at,
+                    );
+                    continue;
+                };
+                for element in array {
+                    let at = element.span().unwrap_or_else(|| value_at.clone());
+                    match element.as_str() {
+                        Some(tenant) if tenants.iter().any(|held| held == tenant) => {
+                            ok = false;
+                            fault(format!("tenant '{tenant}' is named twice"), &at);
+                        }
+                        Some(tenant) => {
+                            tenants.push(tenant.to_owned());
+                            tenant_spans.push(at);
+                        }
+                        None => {
+                            ok = false;
+                            fault("a tenant is a string".to_owned(), &at);
+                        }
+                    }
+                }
+            }
+            ("items", Kind::List) => {
+                body_span = Some(value_at.clone());
+                let array = item.as_value().and_then(toml_edit::Value::as_array);
+                let Some(array) = array else {
+                    ok = false;
+                    fault("`items` is an array".to_owned(), &value_at);
+                    continue;
+                };
+                let mut items = Vec::new();
+                for element in array {
+                    let at = element.span().unwrap_or_else(|| value_at.clone());
+                    // A number is kept as the file writes it: `1.50`, `0x1F`.
+                    let kept = match element {
+                        toml_edit::Value::String(string) => Some(string.value().clone()),
+                        toml_edit::Value::Integer(_) | toml_edit::Value::Float(_) => {
+                            text.get(at.clone()).map(|source| source.trim().to_owned())
+                        }
+                        _ => None,
+                    };
+                    if let Some(kept) = kept {
+                        items.push(kept);
+                        item_spans.push(at);
+                    } else {
+                        ok = false;
+                        fault("an item is a string or a number".to_owned(), &at);
+                    }
+                }
+                body = Some(Body::Items(items));
+            }
+            ("condition", Kind::Macro) => match string_of(item, text) {
+                Some((value, at, is_literal)) => {
+                    literal = is_literal;
+                    body_span = Some(at);
+                    body = Some(Body::Condition(join_lines(&value)));
+                }
+                None => {
+                    ok = false;
+                    fault("`condition` is a string".to_owned(), &value_at);
+                }
+            },
+            (other, _) => {
+                ok = false;
+                let known = match kind {
+                    Kind::List => "name, tenants, items, description, append, enabled",
+                    Kind::Macro => "name, tenants, condition, description, append, enabled",
+                };
+                fault(
+                    format!("unknown key `{other}` in {header}; it takes {known}"),
+                    &key_at,
+                );
+            }
+        }
+    }
+    let wants = match kind {
+        Kind::List => "items",
+        Kind::Macro => "condition",
+    };
+    for needed in ["name", "tenants", wants] {
+        if table.get(needed).is_none() {
+            ok = false;
+            fault(format!("{header} needs `{needed}`"), &span);
+        }
+    }
+    if !ok {
+        return None;
+    }
+    let (name, name_span) = name?;
+    Some(Entry {
+        name,
+        tenants,
+        description,
+        body: body?,
+        append: append.0,
+        enabled: enabled.0,
+        name_span,
+        body_span: body_span?,
+        tenants_span: tenants_span?,
+        tenant_spans,
+        item_spans,
+        literal,
+        description_span,
+        append_span: append.1,
+        enabled_span: enabled.1,
+        span,
+    })
 }
 
 /// A multi-line condition with its lines joined by single spaces.
@@ -390,8 +605,10 @@ fn check(entries: &[Entry], sysdig_tenants: &[String], issues: &mut Vec<Issue>) 
                 &entry.tenants_span,
             ));
         }
+        let blank =
+            matches!(&entry.body, Body::Condition(condition) if condition.trim().is_empty());
         match &entry.body {
-            Body::Condition(condition) if condition.trim().is_empty() => issues.push(Issue::new(
+            Body::Condition(_) if blank => issues.push(Issue::new(
                 "sysdig_falco_config",
                 format!("the {label} has a blank `condition`"),
                 &entry.body_span,
@@ -403,12 +620,12 @@ fn check(entries: &[Entry], sysdig_tenants: &[String], issues: &mut Vec<Issue>) 
             )),
             _ => {}
         }
-        for tenant in &entry.tenants {
+        for (tenant, at) in entry.tenants.iter().zip(&entry.tenant_spans) {
             if !sysdig_tenants.contains(tenant) {
                 issues.push(Issue::new(
                     "sysdig_falco_tenant",
                     format!("the {label} names tenant '{tenant}', which is no Sysdig tenant of platforms/sysdig.toml"),
-                    &entry.tenants_span,
+                    at,
                 ));
             }
         }
@@ -422,8 +639,12 @@ fn check(entries: &[Entry], sysdig_tenants: &[String], issues: &mut Vec<Issue>) 
                 &entry.name_span,
             ));
         }
-        if let (true, Body::Condition(condition)) = (entry.append, &entry.body) {
-            let first = condition.split_whitespace().next().unwrap_or_default();
+        if let (true, false, Body::Condition(condition)) = (entry.append, blank, &entry.body) {
+            let first: String = condition
+                .trim_start()
+                .chars()
+                .take_while(|ch| ch.is_ascii_alphanumeric() || *ch == '_')
+                .collect();
             if first != "and" && first != "or" {
                 issues.push(Issue::new(
                     "falco_append_condition",
@@ -505,19 +726,17 @@ fn cycles(entries: &[Entry], issues: &mut Vec<Issue>) {
             edges
                 .entry(entry.name.as_str())
                 .or_default()
-                .extend(entry.reads().into_iter().filter(|read| {
-                    *read != entry.name && mine.iter().any(|other| other.name == *read)
-                }));
+                .extend(entry.reads().into_iter().filter(|read| *read != entry.name));
         }
         let mut state: BTreeMap<&str, u8> = BTreeMap::new();
         for start in edges.keys().copied() {
-            if cyclic(start, &edges, &mut state) {
+            if let Some(back) = cyclic(start, &edges, &mut state) {
                 issues.push(Issue::new(
                     "falco_definition_cycle",
-                    format!("the entries on tenant '{tenant}' name each other in a cycle through '{start}'"),
+                    format!("the entries on tenant '{tenant}' name each other in a cycle through '{back}'"),
                     &mine
                         .iter()
-                        .find(|entry| entry.name == start)
+                        .find(|entry| entry.name == back)
                         .map_or(0..0, |entry| entry.name_span.clone()),
                 ));
                 break;
@@ -526,28 +745,30 @@ fn cycles(entries: &[Entry], issues: &mut Vec<Issue>) {
     }
 }
 
+/// The name a depth-first walk from *at* meets again while it is still on
+/// the path: a node of a cycle.
 fn cyclic<'a>(
     at: &'a str,
     edges: &'a BTreeMap<&'a str, BTreeSet<String>>,
     state: &mut BTreeMap<&'a str, u8>,
-) -> bool {
+) -> Option<&'a str> {
     match state.get(at) {
-        Some(1) => return true,
-        Some(_) => return false,
+        Some(1) => return Some(at),
+        Some(_) => return None,
         None => {}
     }
     state.insert(at, 1);
     if let Some(next) = edges.get(at) {
         for name in next {
             if let Some((key, _)) = edges.get_key_value(name.as_str())
-                && cyclic(key, edges, state)
+                && let Some(back) = cyclic(key, edges, state)
             {
-                return true;
+                return Some(back);
             }
         }
     }
     state.insert(at, 2);
-    false
+    None
 }
 
 // --------------------------------------------------------------- state file
@@ -841,6 +1062,14 @@ mod tests {
     }
 
     #[test]
+    fn a_cycle_is_reported_at_the_name_it_starts_from() {
+        let text = "[[macros]]\nname = \"a\"\ntenants = [\"eu3\"]\ncondition = \"b\"\n[[macros]]\nname = \"b\"\ntenants = [\"eu3\"]\ncondition = \"a\"\n";
+        let read = config(text);
+        let issue = &read.issues[0];
+        assert_eq!(text.get(issue.span.clone()), Some("\"a\""));
+    }
+
+    #[test]
     fn an_empty_list_is_an_issue_only_when_it_appends() {
         let list = |append: bool| {
             config(&format!(
@@ -869,7 +1098,217 @@ mod tests {
             .iter()
             .find(|issue| issue.code == "sysdig_falco_tenant")
             .expect("a tenant issue");
-        assert_eq!(at(&issue.span), "[\"nope\"]");
+        assert_eq!(at(&issue.span), "\"nope\"");
+    }
+
+    #[test]
+    fn each_tenant_item_and_scalar_has_its_own_span() {
+        let text = "[[lists]]\nname = \"a\"\ntenants = [\"eu3\", \"nope\", \"gone\"]\nitems = [\"x\", 7, 1.50]\ndescription = \"d\"\nappend = true\nenabled = false\n[[macros]]\nname = \"m\"\ntenants = [\"eu3\"]\ncondition = 'a\\b'\n";
+        let at = |span: &Span| text.get(span.clone()).unwrap_or("<out of range>");
+        let read = config(text);
+        let list = &read.entries[0];
+        let tenants: Vec<&str> = list.tenant_spans.iter().map(at).collect();
+        assert_eq!(tenants, ["\"eu3\"", "\"nope\"", "\"gone\""]);
+        let items: Vec<&str> = list.item_spans.iter().map(at).collect();
+        assert_eq!(items, ["\"x\"", "7", "1.50"]);
+        assert_eq!(
+            list.body,
+            Body::Items(vec!["x".into(), "7".into(), "1.50".into()])
+        );
+        assert_eq!(at(list.description_span.as_ref().unwrap()), "\"d\"");
+        assert_eq!(at(list.append_span.as_ref().unwrap()), "true");
+        assert_eq!(at(list.enabled_span.as_ref().unwrap()), "false");
+        let bad: Vec<&str> = read
+            .issues
+            .iter()
+            .filter(|issue| issue.code == "sysdig_falco_tenant")
+            .map(|issue| at(&issue.span))
+            .collect();
+        assert_eq!(bad, ["\"nope\"", "\"gone\""]);
+        assert!(!read.entries[0].literal);
+        let mac = &read.entries[1];
+        assert!(mac.literal);
+        assert_eq!(at(&mac.body_span), "'a\\b'");
+        assert_eq!(mac.body, Body::Condition("a\\b".into()));
+    }
+
+    #[test]
+    fn every_fault_is_reported_and_the_good_entries_are_kept() {
+        let text = "[[lists]]\nname = \"a\"\ntenants = [\"eu3\"]\nitems = [\"x\"]\nbogus = 1\n[[lists]]\nname = \"and\"\ntenants = [\"nope\"]\nitems = []\nappend = true\n[[macros]]\nname = \"good\"\ntenants = [\"eu3\"]\ncondition = \"x\"\n[[macros]]\nname = \"m\"\ntenants = [\"eu3\"]\nitems = [\"y\"]\n";
+        let read = config(text);
+        let names: Vec<&str> = read
+            .entries
+            .iter()
+            .map(|entry| entry.name.as_str())
+            .collect();
+        assert_eq!(names, ["and", "good"]);
+        let code_at: Vec<(&str, &str)> = read
+            .issues
+            .iter()
+            .map(|issue| (issue.code, text.get(issue.span.clone()).unwrap_or("?")))
+            .collect();
+        assert!(
+            code_at.contains(&("sysdig_falco_config", "bogus")),
+            "{code_at:?}"
+        );
+        assert!(
+            code_at.contains(&("sysdig_falco_config", "items")),
+            "{code_at:?}"
+        );
+        assert!(
+            code_at.contains(&("sysdig_falco_tenant", "\"nope\"")),
+            "{code_at:?}"
+        );
+        assert!(
+            code_at.contains(&("falco_definition_name", "\"and\"")),
+            "{code_at:?}"
+        );
+        assert!(
+            code_at
+                .iter()
+                .any(|(code, at)| *code == "sysdig_falco_config" && *at == "[[macros]]"),
+            "a macro without a condition: {code_at:?}"
+        );
+    }
+
+    #[test]
+    fn wrong_types_and_repeats_are_issues_at_the_element() {
+        let text = "[[lists]]\nname = \"a\"\ntenants = [\"eu3\", \"eu3\", 4]\nitems = [true]\n[[lists]]\nname = 7\ntenants = \"eu3\"\nitems = \"x\"\nappend = 1\n";
+        let read = config(text);
+        assert!(read.entries.is_empty());
+        let at: Vec<&str> = read
+            .issues
+            .iter()
+            .map(|issue| text.get(issue.span.clone()).unwrap_or("?"))
+            .collect();
+        for expected in ["\"eu3\"", "4", "true", "7", "1"] {
+            assert!(at.contains(&expected), "{expected}: {at:?}");
+        }
+        assert!(!codes(&read).contains(&"sysdig_falco_duplicate"));
+    }
+
+    #[test]
+    fn text_that_is_no_toml_is_one_issue_and_parse_takes_a_buffer() {
+        let read = parse("[[lists\nname", &[]);
+        assert_eq!(codes(&read), ["sysdig_falco_config"]);
+        assert!(read.entries.is_empty());
+        let ok = parse(
+            "[[lists]]\nname = \"a\"\ntenants = [\"eu3\"]\nitems = []\n",
+            &["eu3".into()],
+        );
+        assert!(ok.issues.is_empty() && ok.entries.len() == 1);
+    }
+
+    #[test]
+    fn a_file_that_cannot_be_read_is_an_issue_but_a_missing_one_is_not() {
+        let fs = MemoryFs::new();
+        fs.write(format!("/ws/{FILE}"), vec![0xFF, 0xFE]);
+        let read = read(&fs, Path::new("/ws"), &[]);
+        assert_eq!(codes(&read), ["sysdig_falco_config"]);
+    }
+
+    #[test]
+    fn cycles_follow_names_not_word_fragments() {
+        let one = |text: &str| codes(&config(text));
+        let list = |name: &str, item: &str| {
+            format!("[[lists]]\nname = \"{name}\"\ntenants = [\"eu3\"]\nitems = [\"{item}\"]\n")
+        };
+        let mac = |name: &str, cond: &str| {
+            format!("[[macros]]\nname = \"{name}\"\ntenants = [\"eu3\"]\ncondition = '{cond}'\n")
+        };
+        assert!(one(&(list("a", "/opt/b") + &list("b", "/opt/a"))).is_empty());
+        assert!(one(&(mac("a", "proc.name = \"b\"") + &mac("b", "proc.name = \"a\""))).is_empty());
+        assert!(one(&(mac("m", "x in (l)") + &list("l", "/m"))).is_empty());
+        assert!(one(&(mac("a", "proc.b = 1") + &mac("b", "proc.a = 1"))).is_empty());
+        assert_eq!(
+            one(&(mac("m", "x in (l)") + &list("l", "m"))),
+            ["falco_definition_cycle"]
+        );
+        assert_eq!(
+            references("a and b.c in (d, \"e\", f-g) or 7 and h/i"),
+            ["a", "and", "in", "d", "or", "and"]
+        );
+    }
+
+    #[test]
+    fn a_cycle_is_reported_at_a_node_of_the_cycle() {
+        let text = "[[macros]]\nname = \"a\"\ntenants = [\"eu3\"]\ncondition = \"b\"\n[[macros]]\nname = \"b\"\ntenants = [\"eu3\"]\ncondition = \"c\"\n[[macros]]\nname = \"c\"\ntenants = [\"eu3\"]\ncondition = \"b\"\n";
+        let read = config(text);
+        let issue = &read.issues[0];
+        assert_eq!(issue.code, "falco_definition_cycle");
+        assert!(issue.message.contains("through 'b'"), "{}", issue.message);
+        assert_eq!(text.get(issue.span.clone()), Some("\"b\""));
+    }
+
+    #[test]
+    fn an_append_may_start_with_or_followed_by_a_paren_and_a_blank_one_is_one_issue() {
+        let mac = |cond: &str| {
+            config(&format!(
+                "[[macros]]\nname = \"a\"\ntenants = [\"eu3\"]\nappend = true\ncondition = \"{cond}\"\n"
+            ))
+        };
+        assert!(mac("or(proc.name = x)").issues.is_empty());
+        assert!(mac("and(proc.name = x)").issues.is_empty());
+        assert_eq!(codes(&mac("orx = 1")), ["falco_append_condition"]);
+        assert_eq!(codes(&mac(" ")), ["sysdig_falco_config"]);
+    }
+
+    #[test]
+    fn identifiers_are_the_words_that_start_with_a_letter_or_underscore() {
+        assert_eq!(
+            identifiers("a_b 12x c9 -d_ (e,f) 7 _g"),
+            ["a_b", "c9", "d_", "e", "f", "_g"]
+        );
+        assert!(identifiers("").is_empty());
+        assert_eq!(identifiers("x"), ["x"]);
+    }
+
+    #[test]
+    fn references_skip_quoted_text_of_either_quote() {
+        assert_eq!(
+            references("a = 'b' and c = \"d\" or e"),
+            ["a", "and", "c", "or", "e"]
+        );
+        assert_eq!(references("'x \\' y' z"), ["z"]);
+        assert_eq!(references("\"x \\\" y\" z"), ["z"]);
+    }
+
+    #[test]
+    fn a_directory_where_the_file_belongs_is_an_issue_not_no_file() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::create_dir_all(dir.path().join(FILE)).unwrap();
+        let read = read(&crate::OsFs, dir.path(), &[]);
+        assert_eq!(codes(&read), ["sysdig_falco_config"]);
+    }
+
+    #[test]
+    fn a_tenant_named_twice_is_one_issue_at_the_second_and_drops_the_entry() {
+        let text = "[[lists]]\nname = \"a\"\ntenants = [\"eu3\", \"eu3\"]\nitems = [\"x\"]\n";
+        let read = config(text);
+        assert!(read.entries.is_empty());
+        assert_eq!(codes(&read), ["sysdig_falco_config"]);
+        assert!(read.issues[0].message.contains("named twice"));
+        let second = text.rfind("\"eu3\"").unwrap();
+        assert_eq!(read.issues[0].span, second..second + 5);
+    }
+
+    #[test]
+    fn names_follow_the_engines_rule() {
+        for word in ["len", "all", "any", "none", "in_cidr"] {
+            assert!(is_name(word), "{word}");
+        }
+        for word in [
+            "and",
+            "or",
+            "not",
+            "in",
+            "exists",
+            "val",
+            "contains",
+            "startswith",
+        ] {
+            assert!(!is_name(word), "{word}");
+        }
     }
 
     #[test]

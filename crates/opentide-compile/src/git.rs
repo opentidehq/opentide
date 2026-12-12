@@ -3136,11 +3136,15 @@ struct Decided {
 
 /// The folder deploy keeps its state in, and a shard inside it, relative to
 /// the workspace (`deployment_state_ignore`'s probes).
-const STATE_PROBES: [&str; 4] = [
+/// The Sysdig Falco definitions' state (`.opentide/states/sysdig-falco/`) is
+/// probed as well: ids lost to an ignore rule would duplicate every append.
+const STATE_PROBES: [&str; 6] = [
     ".opentide/",
     ".opentide/states/",
     ".opentide/states/deployment/",
     ".opentide/states/deployment/00000000-0000-4000-8000-000000000000.json",
+    ".opentide/states/sysdig-falco/",
+    ".opentide/states/sysdig-falco/tenant.json",
 ];
 
 /// The ignore rule that hides `.opentide/states/deployment/` of the
@@ -3194,7 +3198,7 @@ pub fn state_ignore(workspace: &Path, env: OsEnv<'_>) -> Option<IgnoreRule> {
         .map(|path| decided_pattern(&mut stack, &path))
         .collect();
     let ignored = |found: &Option<Decided>| found.as_ref().is_some_and(|found| found.excluded);
-    if !(ignored(&results[2]) || ignored(&results[3])) {
+    if ![2, 3, 4, 5].iter().any(|at| ignored(&results[*at])) {
         return None;
     }
     if let Some(decided) = results.iter().flatten().find(|decided| decided.excluded) {
@@ -3709,10 +3713,14 @@ mod tests {
         // A negation for the shards keeps them.
         std::fs::write(
             root.join(".gitignore"),
-            ".opentide/states/*\n!.opentide/states/deployment/\n",
+            ".opentide/states/*\n!.opentide/states/deployment/\n!.opentide/states/sysdig-falco/\n",
         )
         .unwrap();
         assert_eq!(state_ignore(root, &no_env), None);
+        // The Falco definitions' state is probed too: hiding it alone counts.
+        std::fs::write(root.join(".gitignore"), ".opentide/states/sysdig-falco/\n").unwrap();
+        let rule = state_ignore(root, &no_env).unwrap();
+        assert_eq!(rule.pattern, ".opentide/states/sysdig-falco/");
         // The shards themselves.
         std::fs::write(root.join(".gitignore"), "*.json\n").unwrap();
         let rule = state_ignore(root, &no_env).unwrap();

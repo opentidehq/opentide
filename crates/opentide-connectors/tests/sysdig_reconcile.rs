@@ -275,6 +275,7 @@ fn rule(action: Action, desired: &[i64], recorded: Option<Recorded>) -> RuleDepl
         tuning: false,
         disable: false,
         policies: desired.iter().map(i64::to_string).collect(),
+        by_type: None,
         recorded,
         recreate_refusal: None,
     }
@@ -643,7 +644,7 @@ fn through_deployer_seen(
 fn a_prune_leaves_every_holding_policy_and_deletes() {
     let stand = Stand::new(&[(101, &[NAME]), (102, &[NAME])]);
     let request = DeployRequest::delete("42").with_recorded(recorded(&[101]));
-    let done = through_deployer(&stand, "policies = { falco = [{ id = 102 }] }", request).unwrap();
+    let done = through_deployer(&stand, "policies = [{ id = 102 }]", request).unwrap();
     assert_eq!(done.remote_id, None);
     assert_eq!(done.sysdig(), None, "a delete leaves no binding");
     assert!(!stand.has_rule(42));
@@ -804,7 +805,11 @@ fn a_rule_to_run_in_no_policy_is_refused_before_any_write() {
         assert_eq!(failure.code, "sysdig_policy_required", "{failure:?}");
         assert_eq!(outcome.binding, None);
     }
-    assert_eq!(requests, Vec::<String>::new());
+    // Reads only (the rule, the policies): nothing is written.
+    assert!(
+        requests.iter().all(|request| request.starts_with("GET ")),
+        "{requests:?}"
+    );
     assert_eq!(stand.holding(NAME), [101, 102]);
 }
 

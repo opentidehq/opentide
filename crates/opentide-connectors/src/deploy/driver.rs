@@ -494,6 +494,81 @@ mod tests {
         ));
     }
 
+    fn sysdig_plan(refusal: Option<&DeployFailure>) -> Plan<'_> {
+        Plan {
+            stored: None,
+            keeps: Keeps {
+                id: IdKind::Number,
+                gone_without_id: true,
+            },
+            refusal,
+            absent_on_not_found: false,
+        }
+    }
+
+    fn sysdig_outcome() -> DeployOutcome {
+        use opentide_workspace::state::sysdig::Recorded;
+        DeployOutcome::new(Some("42".into()), Operation::Create).with_sysdig(SysdigBinding::new(
+            "42",
+            Recorded::new("Shell in container", vec![7, 9]),
+        ))
+    }
+
+    /// The shard a Sysdig rule's deploy wrote, after driving *deployed*.
+    fn sysdig_shard(
+        deployed: Result<DeployOutcome, DeployError>,
+        plan: &Plan<'_>,
+    ) -> (Driven, String) {
+        let dir = tempfile::tempdir().unwrap();
+        let target = target(dir.path(), "sysdig");
+        let driven = drive(deployed, plan, &target);
+        let shard = std::fs::read_to_string(
+            opentide_workspace::state::shard::state_dir(dir.path()).join(format!("{UUID}.json")),
+        )
+        .unwrap();
+        (driven, shard)
+    }
+
+    /// Each outcome that can carry a Sysdig binding writes it in the object
+    /// form, with the policies and the name; a bare id would lose them.
+    #[test]
+    fn a_sysdig_binding_is_written_from_a_deploy_a_failure_and_a_refusal() {
+        let held = |shard: &str| {
+            shard.contains("Shell in container") && shard.contains('7') && shard.contains('9')
+        };
+        // A deploy that took the rule.
+        let (driven, shard) = sysdig_shard(Ok(sysdig_outcome()), &sysdig_plan(None));
+        assert!(matches!(driven.outcome, RuleOutcome::Done { .. }));
+        assert!(held(&shard), "{shard}");
+        // A rule that failed after it was created: the partial's binding.
+        let failed = DeployError::rule(DeployFailure::new("sysdig_policy_failed", "m"))
+            .with_partial(sysdig_outcome());
+        let (driven, shard) = sysdig_shard(Err(failed), &sysdig_plan(None));
+        assert!(matches!(driven.outcome, RuleOutcome::RuleFailed { .. }));
+        assert!(held(&shard), "{shard}");
+        // A refused recreate that left a partial.
+        let refusal = DeployFailure::new("sysdig_refused", "m");
+        let refused = DeployError::rule(DeployFailure::new("sysdig_refused", "m"))
+            .with_partial(sysdig_outcome());
+        let (driven, shard) = sysdig_shard(Err(refused), &sysdig_plan(Some(&refusal)));
+        assert!(matches!(driven.outcome, RuleOutcome::Refused { .. }));
+        assert!(held(&shard), "{shard}");
+    }
+
+    /// A Sysdig id is never recorded alone: a deploy that carries no binding
+    /// is refused by the state, and nothing is written.
+    #[test]
+    fn a_sysdig_outcome_without_a_binding_is_not_recorded_as_a_bare_id() {
+        let dir = tempfile::tempdir().unwrap();
+        let target = target(dir.path(), "sysdig");
+        let created = Ok(DeployOutcome::new(Some("42".into()), Operation::Create));
+        let driven = drive(created, &sysdig_plan(None), &target);
+        assert!(
+            matches!(driven.effect, Some(StateEffect::Refused(_))),
+            "{driven:?}"
+        );
+    }
+
     /// A host that scripts what each rule does and records the order of the
     /// calls.
     struct Script {

@@ -441,6 +441,24 @@ impl Snapshot {
     }
 }
 
+/// The policy types of every tenant with a committed snapshot in the
+/// workspace at `root` (`policies.json`): each policy id to its type, by
+/// tenant. A snapshot that cannot be read is left out, as a tenant without
+/// one: a check that needs the types stays silent for it.
+pub fn policy_types(fs: &dyn FileSystem, root: &Path) -> opentide_core::sysdig::PolicyTypes {
+    tenants(fs, root)
+        .into_iter()
+        .filter_map(|tenant| {
+            let policies = policies(fs, root, &tenant).ok().flatten()?;
+            let types = policies
+                .into_iter()
+                .map(|policy| (policy.id, policy.kind))
+                .collect();
+            Some((tenant, types))
+        })
+        .collect()
+}
+
 /// Every tenant with a committed snapshot in the workspace at `root`, with
 /// what its snapshot defines ([`Snapshot::names`]). A snapshot that cannot be
 /// read is left out, and given to `unread` with why, for the caller to log:

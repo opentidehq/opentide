@@ -245,6 +245,14 @@ fn owned_of(workspace: &opentide_workspace::Workspace) -> Result<Owned, Box<DryR
         &Vocabularies::bundled(),
         &workspace.configuration().resolved,
     )
+    // A dry run resolves a Sysdig rule's policies from the tenants'
+    // snapshots (`opentide sync sysdig`): it reads no tenant.
+    .map(|owned| {
+        owned.with_sysdig_policy_types(opentide_workspace::catalogs::sysdig::policy_types(
+            workspace.fs().as_ref(),
+            workspace.root(),
+        ))
+    })
     .map_err(|error| Box::new(failed_with(error.code(), error.to_string())))
 }
 
@@ -421,7 +429,16 @@ fn finish(
 /// when the run is allowed to ([`bulk_counted`]).
 fn with_bulk(dry: &mut DryRun, args: &Args, cx: &Context<'_>, owned: &Owned) {
     let planned: Vec<opentide_compile::plan::Change> = match dry.result.get("changes") {
-        Some(Json::Array(rows)) => rows.iter().filter_map(change_of).collect(),
+        // A definition's `update` is every recorded entry on every run, whether
+        // or not it differs: the bulk guard counts creates and deletes only.
+        Some(Json::Array(rows)) => rows
+            .iter()
+            .filter(|row| {
+                !(row.get("kind").is_some()
+                    && row.get("action").and_then(Json::as_str) == Some("update"))
+            })
+            .filter_map(change_of)
+            .collect(),
         _ => return,
     };
     let counted = bulk_counted(args.allow_bulk, args.all, cx.env, &planned);

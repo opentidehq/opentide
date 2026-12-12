@@ -361,3 +361,86 @@ fn unwatched_a_synced_snapshot_reaches_the_next_request() {
         "the snapshot read before the sync"
     );
 }
+
+/// A rule whose block names no `policies` joins the policies the tenant's
+/// `sysdig.toml` lists whose type, in the snapshot, is its source's:
+/// `sysdig_policy_required` at the block's `status` when none is, on each
+/// tenant the snapshots give the types of, and none while the listed policy
+/// is of the type (or the snapshot is absent).
+#[test]
+fn a_rule_that_joins_no_listed_policy_is_flagged_only_where_the_snapshot_says() {
+    let (_scratch, root) = workspace("required");
+    let bare = RULE.replace("    policies:\n      - 101  # Old name\n      - 103\n      - 201\n      - 999\n      - 102\n      - \n", "");
+    assert!(!bare.contains("policies"));
+    let rule_path = root.join("objects/rules/bare.yaml");
+    std::fs::write(&rule_path, &bare).unwrap();
+    let toml = |ids: &[u32]| {
+        let mut tables = String::new();
+        for id in ids {
+            tables.push_str(&format!("\n[[tenants.setup.policies]]\nid = {id}\n"));
+        }
+        format!(
+            "[[tenants]]\nname = \"eu3\"\n[tenants.setup]\nurl = \"https://x\"\napi_token = \"$X\"\n{tables}\n[[tenants]]\nname = \"lab\"\n[tenants.setup]\nurl = \"https://y\"\napi_token = \"$Y\"\n\n[[tenants.setup.policies]]\nid = 101\n"
+        )
+    };
+    let platforms = root.join(".opentide/configurations/platforms");
+    std::fs::create_dir_all(&platforms).unwrap();
+    // eu3 lists only 201, an `awscloudtrail` policy: no falco policy for a
+    // syscall rule. `lab` lists 101, a falco one.
+    std::fs::write(platforms.join("sysdig.toml"), toml(&[201])).unwrap();
+    let uri = file_uri(&rule_path);
+    let mut lsp = start(&root);
+    open(&mut lsp, &uri, &bare);
+    let required = |lsp: &mut Lsp| -> Vec<(u64, String, u64)> {
+        let reply = lsp.request(
+            "textDocument/diagnostic",
+            json!({ "textDocument": { "uri": uri } }),
+        );
+        reply["result"]["items"]
+            .as_array()
+            .unwrap_or_else(|| panic!("{reply}"))
+            .iter()
+            .filter(|d| d["code"] == "sysdig_policy_required")
+            .map(|d| {
+                (
+                    d["range"]["start"]["line"].as_u64().unwrap(),
+                    d["message"].as_str().unwrap().to_owned(),
+                    d["severity"].as_u64().unwrap(),
+                )
+            })
+            .collect()
+    };
+    let found = required(&mut lsp);
+    assert_eq!(found.len(), 1, "{found:?}");
+    assert_eq!(found[0].0, 7, "at the block's status line");
+    assert!(
+        found[0]
+            .1
+            .starts_with("the rule joins no policy on `eu3`: "),
+        "{}",
+        found[0].1
+    );
+    assert_eq!(found[0].2, 1, "an error");
+
+    // The tenant lists a falco policy as well: nothing is flagged.
+    let changed = |lsp: &mut Lsp| {
+        lsp.notify(
+            "workspace/didChangeWatchedFiles",
+            json!({ "changes": [{ "uri": file_uri(&platforms.join("sysdig.toml")), "type": 2 }] }),
+        );
+    };
+    std::fs::write(platforms.join("sysdig.toml"), toml(&[201, 101])).unwrap();
+    changed(&mut lsp);
+    assert!(required(&mut lsp).is_empty());
+
+    // No snapshot, no types: silent, never a guess.
+    std::fs::write(platforms.join("sysdig.toml"), toml(&[])).unwrap();
+    changed(&mut lsp);
+    assert_eq!(required(&mut lsp).len(), 1, "eu3 lists none now");
+    std::fs::remove_dir_all(root.join(".opentide/catalogs")).unwrap();
+    lsp.notify(
+        "workspace/didChangeWatchedFiles",
+        json!({ "changes": [{ "uri": file_uri(&root.join(".opentide/catalogs/sysdig")), "type": 3 }] }),
+    );
+    assert!(required(&mut lsp).is_empty());
+}

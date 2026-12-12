@@ -1703,16 +1703,17 @@ fn configuration_files(layout: Layout, platforms: &[&'static str]) -> Vec<File> 
     files
 }
 
-/// A Sysdig tenant's `[tenants.setup.policies]` for the generated workspace:
-/// one policy of each type a custom rule can join, ids 101 and up.
+/// A Sysdig tenant's `[[tenants.setup.policies]]` for the generated
+/// workspace: one policy for each type a custom rule can join, ids 101 and
+/// up.
 fn sysdig_tenant_policies() -> String {
-    let mut table = String::from("\n[tenants.setup.policies]\n");
+    let mut tables = String::new();
     for (offset, kind) in (101..).zip(opentide_core::sysdig::TARGET_POLICY_TYPES) {
-        table.push_str(&format!(
-            "{kind} = [{{ id = {offset}, name = \"opentide {kind} detections\" }}]\n"
+        tables.push_str(&format!(
+            "\n[[tenants.setup.policies]]\nid = {offset}\nname = \"opentide {kind} detections\"\n"
         ));
     }
-    table
+    tables
 }
 
 #[cfg(test)]

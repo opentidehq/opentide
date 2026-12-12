@@ -85,6 +85,11 @@ pub struct Context<'a> {
     /// The resolved configuration: the platforms' tenants and modifiers, and
     /// what `deployment.toml` sets, read once ([`config::Config`]).
     pub config: &'a config::Config,
+    /// The policy types of each Sysdig tenant's snapshot (`opentide sync
+    /// sysdig`), which a Sysdig rule's policies are resolved against offline
+    /// (`sysdig_policy_required`); empty where the caller reads none, and the
+    /// check is then silent.
+    pub sysdig_policy_types: &'a opentide_core::sysdig::PolicyTypes,
 }
 
 /// Everything a [`Context`] borrows, owned.
@@ -95,6 +100,9 @@ pub struct Owned {
     pub statuses: strategy::Statuses,
     /// The resolved configuration, typed.
     pub config: config::Config,
+    /// The Sysdig tenants' policy types ([`Context::sysdig_policy_types`]);
+    /// none until [`Owned::with_sysdig_policy_types`].
+    pub sysdig_policy_types: opentide_core::sysdig::PolicyTypes,
 }
 
 impl Owned {
@@ -113,7 +121,16 @@ impl Owned {
             attack: attack::Attack::new(vocabularies),
             statuses: strategy::Statuses::from_resolved(resolved),
             config: config::Config::from_resolved(resolved)?,
+            sysdig_policy_types: opentide_core::sysdig::PolicyTypes::new(),
         })
+    }
+
+    /// The same, resolving a Sysdig rule's policies offline against
+    /// `types`, the tenants' snapshots' policy types.
+    #[must_use]
+    pub fn with_sysdig_policy_types(mut self, types: opentide_core::sysdig::PolicyTypes) -> Self {
+        self.sysdig_policy_types = types;
+        self
     }
 
     /// The context over `index`.
@@ -123,6 +140,7 @@ impl Owned {
             attack: &self.attack,
             statuses: &self.statuses,
             config: &self.config,
+            sysdig_policy_types: &self.sysdig_policy_types,
         }
     }
 }

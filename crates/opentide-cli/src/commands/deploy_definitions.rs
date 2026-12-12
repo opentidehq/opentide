@@ -189,6 +189,17 @@ impl Run {
             .collect()
     }
 
+    /// The plan's changes that count toward the bulk guard: creates and
+    /// deletes. A recorded entry is an `update` on every run whether or not
+    /// its text differs (only the tenant knows), so counting those would
+    /// refuse every production push of a tenant with many entries.
+    pub(crate) fn bulk_changes(&self) -> Vec<Change> {
+        self.changes()
+            .into_iter()
+            .filter(|change| change.action != "update")
+            .collect()
+    }
+
     /// *name* failed on *tenant*: the rules that name it are held back.
     pub(crate) fn hold(&self, tenant: &str, name: &str) {
         self.held
@@ -199,15 +210,15 @@ impl Run {
             .insert(name.to_owned());
     }
 
-    /// The entry that failed on *tenant* that *text* (a rule's compiled body)
+    /// The entry that failed on *tenant* that *body* (a rule's request body)
     /// names, if any.
-    pub(crate) fn holding(&self, tenant: &str, text: &str) -> Option<String> {
+    pub(crate) fn holding(&self, tenant: &str, body: &[u8]) -> Option<String> {
         let held = self
             .held
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
         let names = held.get(tenant)?;
-        identifiers(text)
+        words_of_body(body)
             .into_iter()
             .find(|word| names.contains(word))
     }
@@ -226,12 +237,44 @@ impl Run {
     }
 }
 
-/// Whether the workspace has a `sysdig-falco.toml`.
-pub(crate) fn file_present(workspace: &Workspace) -> bool {
-    workspace
-        .fs()
-        .read(&workspace.root().join(sysdig_falco::FILE))
-        .is_ok()
+/// The identifiers of every string in *json*, read from the parsed values: in
+/// the serialised text a newline is `\n`, which would join the `n` to the
+/// name after it.
+pub(crate) fn words_of(json: &CJson) -> Vec<String> {
+    fn walk(json: &CJson, out: &mut Vec<String>) {
+        match json {
+            CJson::Str(text) => out.extend(identifiers(text)),
+            CJson::Array(items) => items.iter().for_each(|item| walk(item, out)),
+            CJson::Object(members) => members.values().for_each(|item| walk(item, out)),
+            _ => {}
+        }
+    }
+    let mut out = Vec::new();
+    walk(json, &mut out);
+    out
+}
+
+/// The identifiers of every string of a request *body* (JSON); of the text
+/// itself when it is no JSON.
+fn words_of_body(body: &[u8]) -> Vec<String> {
+    fn walk(json: &serde_json::Value, out: &mut Vec<String>) {
+        match json {
+            serde_json::Value::String(text) => out.extend(identifiers(text)),
+            serde_json::Value::Array(items) => items.iter().for_each(|item| walk(item, out)),
+            serde_json::Value::Object(members) => {
+                members.values().for_each(|item| walk(item, out));
+            }
+            _ => {}
+        }
+    }
+    match serde_json::from_slice::<serde_json::Value>(body) {
+        Ok(json) => {
+            let mut out = Vec::new();
+            walk(&json, &mut out);
+            out
+        }
+        Err(_) => identifiers(&String::from_utf8_lossy(body)),
+    }
 }
 
 /// What the plan reads.
@@ -251,6 +294,19 @@ pub(crate) struct Search<'a> {
     /// The rules the run sends to Sysdig, by tenant: what a narrowed run's
     /// entries are named by.
     pub rules: &'a IndexMap<String, Vec<String>>,
+}
+
+/// Whether the run opens *tenant*: a full run, when it carries one of the
+/// tenant's strategies; a narrowed one, when a selected rule goes there.
+fn tenant_opened(search: &Search<'_>, tenant: &Tenant, full: bool) -> bool {
+    if full {
+        tenant
+            .strategies
+            .iter()
+            .any(|held| search.runs.contains(held))
+    } else {
+        search.rules.contains_key(&tenant.name)
+    }
 }
 
 /// The run's entries.
@@ -285,23 +341,24 @@ pub(crate) fn plan(search: &Search<'_>) -> Run {
     run.file.clone_from(&read.entries);
     let mut items: Vec<Item> = Vec::new();
     for tenant in &tenants {
-        let state = sysdig_falco::load_state(workspace.fs().as_ref(), root, &tenant.name);
-        let Ok(state) = state else {
-            // An unreadable state file: the run reports it when it opens the
-            // tenant (`deployment_state_shape`).
-            continue;
-        };
-        let opened = if full {
-            tenant
-                .strategies
-                .iter()
-                .any(|held| search.runs.contains(held))
-        } else {
-            search.rules.contains_key(&tenant.name)
-        };
-        if !opened {
+        if !tenant_opened(search, tenant, full) {
             continue;
         }
+        let state = sysdig_falco::load_state(workspace.fs().as_ref(), root, &tenant.name);
+        let state = match state {
+            Ok(state) => state,
+            Err(error) => {
+                // A state file out of shape is refused, not skipped: a run
+                // that planned nothing for the tenant would send rules that
+                // name entries it never wrote.
+                run.issues.push(Issue {
+                    code: error.code,
+                    message: error.message.clone(),
+                    span: 0..0,
+                });
+                continue;
+            }
+        };
         let file: Vec<&Entry> = read.on(&tenant.name).collect();
         if file.is_empty() && state.entries.is_empty() {
             continue;
@@ -368,7 +425,7 @@ fn named_by_rules(workspace: &Workspace, uuids: &[String], file: &[&Entry]) -> B
             .get("configurations")
             .and_then(|configurations| configurations.get(PLATFORM))
         {
-            named.extend(identifiers(&block.to_compact()));
+            named.extend(words_of(block));
         }
     }
     loop {
@@ -425,6 +482,16 @@ pub(crate) fn order(items: Vec<Item>, retire: bool) -> Vec<Item> {
         let retiring: BTreeSet<(Kind, String)> = mine
             .iter()
             .filter(|item| retire && !item.writes() && !item.key.append)
+            // A base the file still appends to is never retired: its own
+            // append names it (`referrers`), so the retire is refused.
+            .filter(|base| {
+                !mine.iter().any(|item| {
+                    item.writes()
+                        && item.key.append
+                        && item.key.kind == base.key.kind
+                        && item.key.name == base.key.name
+                })
+            })
             .map(|item| (item.key.kind, item.key.name.clone()))
             .collect();
         for item in &mut mine {
@@ -500,10 +567,7 @@ pub(crate) fn referrers(item: &Item, run: &Run, workspace: &Workspace) -> Vec<St
         else {
             continue;
         };
-        if identifiers(&block.to_compact())
-            .iter()
-            .any(|word| word == name)
-        {
+        if words_of(block).iter().any(|word| word == name) {
             let title = data
                 .get("name")
                 .and_then(CJson::as_str)
@@ -811,7 +875,7 @@ mod tests {
     }
 
     #[test]
-    fn a_base_retired_in_the_run_counts_as_absent_to_its_appends() {
+    fn a_base_the_file_still_appends_to_is_not_retired_in_the_run() {
         let ordered = order(
             vec![
                 removes("hook", Kind::Macro, false),
@@ -819,7 +883,9 @@ mod tests {
             ],
             true,
         );
-        assert!(ordered[0].base_retiring, "{ordered:?}");
+        // The file still appends to the base, so it is never retired: the
+        // append keeps its base (the retire is refused as in use).
+        assert!(!ordered[0].base_retiring, "{ordered:?}");
         // Without a retire, the base stays, and the append has its base.
         let ordered = order(
             vec![
