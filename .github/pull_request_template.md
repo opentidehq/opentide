@@ -6,7 +6,6 @@
 
 - [ ] A regression test fails without this change and passes with it (or: why none applies)
 - [ ] `scripts/ci-local.sh --full` passes locally
-- [ ] Rust changed: `cargo mutants --in-diff: N caught, 0 missed` (or `not needed: <reason>`), the run on this diff ([`mutants`](../.agents/skills/mutants/SKILL.md) section 6; `PR gate` checks the line)
 
 ## Checklist
 

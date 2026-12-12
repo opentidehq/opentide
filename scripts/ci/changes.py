@@ -342,16 +342,6 @@ CHECKS: Mapping[str, tuple[str, ...]] = {
         "tests/bench/verus.toml",
         "scripts/verus-install.sh",
     ),
-    # `cargo xtask fuzz smoke` (the `fuzz-smoke` job, #2761, ADR 0020): the engine
-    # and the command that builds and runs it, and the toolchain they are pinned to
-    # (the hooks and the wrapper's flags are rustc's: a new release can break them).
-    "fuzz": (
-        "crates/opentide-fuzz-engine/*",
-        # The targets and seeds the smoke test runs (`magic`, `kql`) and `all()`.
-        "crates/opentide-fuzz/*",
-        "xtask/src/fuzz/*",
-        "rust-toolchain.toml",
-    ),
 }
 
 #: The crates with Verus proofs, as xtask/verus.toml lists them: a change to a

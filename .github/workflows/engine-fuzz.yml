@@ -192,20 +192,6 @@ jobs:
         env:
           SHARD: ${{ matrix.shard }}
         run: python3 scripts/ci/nightly_fuzz.py shard --plan fuzz-plan --shard "${SHARD}" --carried fuzz-carried
-      # The engine this night built (every crate instrumented), once: the PR tier replays a new
-      # crash's input on it, so a crash development already has does not fail a pull request
-      # (#2976, scripts/ci/pr_fuzz.py). A nightly's only, on the first shard (every shard builds
-      # the same binary); the weekly's deep targets add nothing to it.
-      - name: Upload the engine
-        if: >-
-          always() && needs.plan.outputs.mode == 'nightly'
-          && matrix.shard == fromJSON(needs.plan.outputs.shards).include[0].shard
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: fuzz-engine
-          path: target/*/fuzz/opentide-fuzz-engine
-          if-no-files-found: ignore
-          retention-days: 7
       # A step that failed or was cancelled by the time box still leaves what
       # it had: the corpus and the triage.
       - name: Upload the minimised corpus

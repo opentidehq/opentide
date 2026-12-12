@@ -1,6 +1,6 @@
 ---
 name: mutants
-description: Mutation testing of opentide's Rust with cargo-mutants - what a mutant, a survivor and the score are, the settings in .cargo/mutants.toml, running it by hand on a file, a function or a diff (in place, on a warm target pool), how the nightly plans, shards, time-boxes and reports each night's new code, and how to answer an issue labelled mutants - kill each survivor with a test in the mutated package, or show it is equivalent, gone or platform-only - and prove it with a second run. Use when a mutants issue is assigned, when the nightly's mutants jobs or scripts/ci/nightly_mutants.py change, or when checking how strong the tests of a change are before review.
+description: Mutation testing of opentide's Rust with cargo-mutants - what a mutant, a survivor and the score are, the settings in .cargo/mutants.toml, running it by hand on a file, a function or a diff (in place, on a warm target pool), how the nightly plans, shards, time-boxes and reports each night's new code, and how to answer an issue labelled mutants - kill each survivor with a test in the mutated package, or show it is equivalent, gone or platform-only - and prove it with a second run. Use when a mutants issue is assigned, when the nightly's mutants jobs or scripts/ci/nightly_mutants.py change, or when writing tests that a mutant would break. Pull requests run none (nightly only).
 license: EUPL-1.2
 metadata:
   author: opentidehq
@@ -53,8 +53,8 @@ code is excluded in [`.cargo/mutants.toml`](../../../.cargo/mutants.toml).
 - `cap_lints = true`: a mutant that only trips a lint (an unused variable) still builds and is tested.
 - `exclude_globs`: each grammar's `src/generated/` and the binding's generated models, and the
   fuzz targets' oracles (`opentide-fuzz`'s `src/targets/**` and `src/oracles.rs`; "What is not
-  mutated" below). The PR gate reads this list from the file, so a pull request that changes only
-  excluded Rust owes no counts.
+  mutated" below). The nightly's plan reads this list too: a night whose diff touches only
+  excluded Rust tests nothing.
 - `exclude_re`: mutants no Linux test can observe, each with its reason (`paths::prefix_of`, see
   "Platform-only" below).
 
@@ -295,64 +295,21 @@ you mark killed must now be `caught`. Put the run's counts in the PR body, as #1
 
 ## 6. Before review: how strong are this change's tests?
 
-**Required for a pull request that adds or changes Rust logic** (a function with a branch, a
-comparison, arithmetic or a `match`), test tooling included: `opentide-fuzz`, `opentide-fuzz-engine`
-and `xtask` are held to the same bar. Not needed for a change proven behaviour-preserving with
-`scripts/ast_equivalence.py` (a rename, a move), a doc or comment change, or a change to tests only
-(code under `#[test]` or `#[cfg(test)]` is never mutated). Run cargo-mutants on your own diff before you ask for review, and kill what
-survives, so the nightly files nothing:
+**Mutation testing is the nightly's, never a pull request's** (since 2026-12-12). A pull request
+runs no cargo-mutants, needs no counts line, and `PR gate` checks none: the `--in-diff` run each
+pull request owed, sharded across sessions for the CLI and the connectors, held the Sysdig
+pull requests back for hours, and the nightly (section 4) mutates every night's diff anyway and
+files what survives. The bar for the tests does not move: write them to kill mutants in the first
+place (the habits below), so the nightly files nothing.
+
+An author may still run it by hand on one function they doubt (section 3, minutes with `-F`):
 
 ```bash
 git diff origin/development... -- '*.rs' > /tmp/change.diff
-# once per crate the change touches
-cargo mutants --in-place --cap-lints false --in-diff /tmp/change.diff -p <crate>
+cargo mutants --in-place --cap-lints false --in-diff /tmp/change.diff -p <crate> -F '<fn>'
 ```
 
-Every `missed` either gets a test or a written verdict (section 5's table), and the PR body has
-the run's counts: `cargo mutants --in-diff: N caught, 0 missed, M unviable`. **`PR gate` checks the
-line** (a step of the gate, `scripts/ci/pr_mutants.py`; it costs a pull request no job) on any
-pull request that changes Rust under `crates/`, `xtask/` or `bindings/` outside test files. The
-counts are cargo-mutants' summary as it prints it, in any order (`missed` is 0 when absent,
-timeouts count with the caught), and at least one mutant was tested. The forms it takes:
-
-```text
-cargo mutants --in-diff: 41 caught, 0 missed, 3 unviable
-cargo mutants --in-diff (-F 'assist::values_at'): 12 caught, 0 missed
-`cargo mutants --in-place --in-diff x.diff`: 1 missed, 22 caught, 1 timeouts (equivalent: both arms write the same text)
-cargo mutants --in-diff: 20 mutants tested in 3m: 20 caught
-cargo mutants --in-diff: not needed: a move, proven with scripts/ast_equivalence.py
-```
-
-A mutant a pull request's own run calls equivalent is in no issue, so the nightly files it the
-next time the code changes: remove the code (section 5, "Gone (removed here)"), or, where no
-simpler form exists, give it its `exclude_re` in the same pull request. `PR gate` fails a
-description that calls a mutant equivalent, on the line or anywhere else, when the pull request
-leaves `.cargo/mutants.toml` alone: #3354 put its three on the line, #3385 left its three out of
-the count and wrote `0 missed`, and the next night filed both again (#3420, #3421). Leaving a
-mutant out of the count is the same as calling it caught: the count is every mutant the run
-tested.
-
-What the run must cover, or the nightly finds what it skipped:
-
-- **Every function the diff adds or changes.** A `-F` narrowed to some of them leaves the rest to
-  the nightly. Name the functions covered in the line.
-- **A miss counts only from every test of the package.** The nightly runs the integration tests
-  too; a `-- --lib` run reports as missed what an integration test catches, and the author then
-  writes a test or a verdict for a mutant that was never alive. Its unit tests are a subset of the
-  package's, so a `--lib` run with `0 missed` is a proof (and the cheap one where a package's
-  integration tests are slow); a miss from it is not: run that mutant again without `--lib`.
-  `PR gate` fails a `--lib` line with a miss or an equivalence.
-- **`not needed` only for what is not mutated**: tests, a move or rename proven with
-  `ast_equivalence.py`, comments and docs. Code inside `verus!` is not mutated, but its callers
-  and everything else the diff touches outside the macro is (#3208 wrote "not run: the kernels
-  are inside `verus!`"; the nightly filed 6 survivors in its callers as #3362).
-- **The survivors a run finds outside the diff**, in the files it touched, are killed or removed
-  in the same pull request or a follow-up: they are filed the next time anyone edits those lines. The check reads the description through the API: after editing it, **Re-run failed
-jobs** (never an empty commit, nor a close and reopen). It is not a substitute for the run: a line written without one is found the next night, with the
-pull request's number on the issue. A run that is too slow
-for the whole diff (`opentide-cli`, the connectors) is narrowed with `-F` to the functions the
-change adds or changes, and the body says so. If even that runs past about an hour, stop, give the
-functions you covered, and leave the rest to the nightly.
+Optional, and never a reason to hold a merge: what it misses, the nightly files.
 
 ### Write the tests to kill mutants in the first place
 
@@ -471,10 +428,8 @@ So, while writing the code, for each function you add or change:
 - Reading `Found 0 mutants` (a filter that matched nothing) as a clean run.
 - Expecting mutants inside `verus!`: cargo-mutants does not mutate proved code, so `--in-diff` of a
   change that only touches a proved function lists 0. The proof is the check there
-  (`cargo xtask verify`); the unproved glue around it is what a run reports. With nothing tested,
-  the PR body's line is `cargo mutants --in-diff: not needed: <reason>` (section 6), naming the
-  proof that holds the change.
-- A `cargo mutants --in-diff` line in a PR description with no run behind it.
+  (`cargo xtask verify`); the unproved glue around it is what a run reports.
+- Holding a pull request for a mutants run: the nightly mutates its diff (section 6).
 - A generator choice written as `match d.below(n)` or `match *weighted(…)`, or logic inside a
   `choose!` arm where no mutant can reach it.
 - A comment that says a branch is equivalent, where a simpler form of the code has no such branch
