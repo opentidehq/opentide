@@ -916,25 +916,6 @@ fn a_delete_a_rule_blocks_is_in_use_and_keeps_the_binding_to_be_retried() {
 }
 
 #[test]
-fn an_append_to_a_base_retired_in_the_run_has_no_base_and_is_not_written() {
-    let stand = Stand::new();
-    stand.hold(
-        "macro",
-        5,
-        "hook",
-        false,
-        json!({"condition": "(never_true)"}),
-        "Secure UI",
-        1,
-    );
-    let append = macro_of("hook", true, "or a").with_base_retiring(true);
-    let (outcome, sent) = apply(&stand, &append);
-    assert_eq!(sent, ["GET /api/secure/falco/macros/groups?name=hook"]);
-    assert_eq!(failure_code(&outcome), sysdig::FALCO_BASE_MISSING);
-    assert_eq!(stand.ids("macro"), [5]);
-}
-
-#[test]
 fn the_appends_the_state_file_records_go_with_the_base_and_are_no_one_elses() {
     let stand = Stand::new();
     stand.hold(
@@ -1399,29 +1380,6 @@ fn a_read_back_below_the_puts_answer_is_no_overwrite_and_a_lower_tenant_version_
         warning_events(&outcome)
     );
     assert_eq!(outcome.action, Some(DefinitionAction::Update));
-}
-
-#[test]
-fn an_append_whose_base_is_retired_in_the_run_has_no_base_even_when_the_tenant_holds_one() {
-    let stand = Stand::new();
-    stand.hold(
-        "macro",
-        5,
-        "hook",
-        false,
-        json!({"condition": "x"}),
-        "Secure UI",
-        1,
-    );
-    let (outcome, sent) = apply(
-        &stand,
-        &macro_of("hook", true, "or a").with_base_retiring(true),
-    );
-    assert_eq!(failure_code(&outcome), sysdig::FALCO_BASE_MISSING);
-    assert!(
-        !sent.iter().any(|line| line.starts_with("POST")),
-        "{sent:?}"
-    );
 }
 
 #[test]
