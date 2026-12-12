@@ -30,12 +30,47 @@ fn options() -> ParseOptions {
     }
 }
 
+/// A position in the text, counted in characters from 1 as the parser's own
+/// are: `\n`, `\r\n` and a bare `\r` each end one line.
+struct Cursor {
+    line: usize,
+    column: usize,
+    /// The last character was a `\r`, so a `\n` after it is the same line break.
+    after_cr: bool,
+}
+
+impl Cursor {
+    fn new() -> Self {
+        Self {
+            line: 1,
+            column: 1,
+            after_cr: false,
+        }
+    }
+
+    /// Advances the position over `ch`.
+    fn step(&mut self, ch: char) {
+        match ch {
+            '\r' => {
+                self.line += 1;
+                self.column = 1;
+            }
+            '\n' if self.after_cr => {}
+            '\n' => {
+                self.line += 1;
+                self.column = 1;
+            }
+            _ => self.column += 1,
+        }
+        self.after_cr = ch == '\r';
+    }
+}
+
 /// Moves past the rest of a string whose opening quote is read: a raw
 /// control character in it is an error at its position.
 fn scan_string(
     chars: &mut std::iter::Peekable<std::str::Chars<'_>>,
-    line: &mut usize,
-    column: &mut usize,
+    cursor: &mut Cursor,
 ) -> Result<(), String> {
     let fail = |line: usize, column: usize| {
         Err(format!(
@@ -45,9 +80,9 @@ fn scan_string(
     let mut escaped = false;
     for next in chars.by_ref() {
         if next < '\u{20}' {
-            return fail(*line, *column);
+            return fail(cursor.line, cursor.column);
         }
-        *column += 1;
+        cursor.step(next);
         if escaped {
             escaped = false;
         } else if next == '\\' {
@@ -114,20 +149,11 @@ fn check_strict(body: &str) -> Result<(), String> {
         Err(format!("{what} on line {line} column {column}"))
     };
     let mut chars = body.chars().peekable();
-    let (mut line, mut column) = (1_usize, 1_usize);
+    let mut cursor = Cursor::new();
     let mut last = Last::Open;
-    // Advances the position over `ch`.
-    let step = |ch: char, line: &mut usize, column: &mut usize| {
-        if ch == '\n' {
-            *line += 1;
-            *column = 1;
-        } else {
-            *column += 1;
-        }
-    };
     while let Some(ch) = chars.next() {
-        let (at_line, at_column) = (line, column);
-        step(ch, &mut line, &mut column);
+        let (at_line, at_column) = (cursor.line, cursor.column);
+        cursor.step(ch);
         match ch {
             ' ' | '\t' | '\n' | '\r' => {}
             // JSON's whitespace is these four: a vertical tab, a form feed
@@ -140,19 +166,20 @@ fn check_strict(body: &str) -> Result<(), String> {
                 );
             }
             '/' if chars.peek() == Some(&'/') => {
+                // A line comment ends at `\n` or a bare `\r`, as the parser's does.
                 for next in chars.by_ref() {
-                    step(next, &mut line, &mut column);
-                    if next == '\n' {
+                    cursor.step(next);
+                    if next == '\n' || next == '\r' {
                         break;
                     }
                 }
             }
             '/' if chars.peek() == Some(&'*') => {
-                step('*', &mut line, &mut column);
+                cursor.step('*');
                 chars.next();
                 let mut previous = '\0';
                 for next in chars.by_ref() {
-                    step(next, &mut line, &mut column);
+                    cursor.step(next);
                     if previous == '*' && next == '/' {
                         break;
                     }
@@ -164,7 +191,7 @@ fn check_strict(body: &str) -> Result<(), String> {
                 if last == Last::Value {
                     return fail("Expected a comma", at_line, at_column);
                 }
-                scan_string(&mut chars, &mut line, &mut column)?;
+                scan_string(&mut chars, &mut cursor)?;
                 last = Last::Value;
             }
             ',' | ':' => last = Last::Open,
@@ -192,7 +219,7 @@ fn check_strict(body: &str) -> Result<(), String> {
                         break;
                     }
                     token.push(next);
-                    step(next, &mut line, &mut column);
+                    cursor.step(next);
                     chars.next();
                 }
                 if numeric {
@@ -553,6 +580,80 @@ pub fn dumps(value: &Json, newline: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_line_comment_ends_at_a_bare_cr_a_lf_or_a_crlf_and_at_the_end_of_the_text() {
+        // #3540: the member after a `// c\r` comment is read, as the parser reads it.
+        let text =
+            " { \"a b\":false // c1\r,\"// not a comment\": // c6\r\n\"quote\\\"\" // c7\r\n}\r\n";
+        assert_eq!(
+            parse(text).unwrap(),
+            serde_json::json!({"a b": false, "// not a comment": "quote\""})
+        );
+        for end in ["\r", "\n", "\r\n"] {
+            // Hidden in the comment, the comma is missing before the string on the next line.
+            let text = format!("[1 // c{end}, // d\n\"a\"]");
+            assert_eq!(
+                parse(&text).unwrap(),
+                serde_json::json!([1, "a"]),
+                "{text:?}"
+            );
+        }
+        // A comment at the end of the text has no line end to wait for.
+        assert_eq!(parse("[1] // c").unwrap(), serde_json::json!([1]));
+        assert_eq!(parse("[1] //").unwrap(), serde_json::json!([1]));
+        // The comment hides everything up to its line end, quotes and a `\r` in a block comment included.
+        assert_eq!(parse("[1 // 'x\r, 2]").unwrap(), serde_json::json!([1, 2]));
+        assert_eq!(
+            parse("[1 /* a\r// b\r */, 2 // 'x\n]").unwrap(),
+            serde_json::json!([1, 2])
+        );
+        // The comment ends at the first line end only: what follows is read again.
+        assert_eq!(
+            check_strict("[1 // c\r'x']"),
+            Err("Single-quoted strings are not allowed on line 2 column 1".to_owned())
+        );
+        // A `\r` inside a string is a control character, refused where it stands.
+        assert_eq!(
+            check_strict("[\"a\rb\"]"),
+            Err("A control character in a string must be escaped on line 1 column 4".to_owned())
+        );
+    }
+
+    #[test]
+    fn a_file_with_bare_cr_line_endings_merges_and_keeps_every_byte() {
+        // #3540: the comment ends at the `\r`, the file is read, and nothing but the merge changes.
+        let text = "{ // c1\r\"a\": 1, // c2\r\"b\": 2 // c3\r}\r";
+        assert_eq!(merge(text, &Json::Object(Object::new())).unwrap(), text);
+        let merged = merge(text, &Json::parse("{\"c\":3}").unwrap()).unwrap();
+        // The new member is written with the file's own line ending, a bare `\r`.
+        assert_eq!(
+            merged,
+            "{ // c1\r\"a\": 1, // c2\r\"b\": 2, // c3\r  \"c\": 3\r}\r"
+        );
+        assert!(!merged.contains('\n'), "{merged:?}");
+        assert_eq!(
+            parse(&merged).unwrap(),
+            serde_json::json!({"a": 1, "b": 2, "c": 3})
+        );
+    }
+
+    #[test]
+    fn a_bare_cr_ends_a_line_in_an_error_position_and_a_crlf_ends_one() {
+        // jsonc-parser counts `\n`, `\r\n` and a bare `\r` as one line break each.
+        for (text, position) in [
+            ("[1\n 2]", "line 2 column 2"),
+            ("[1\r\n 2]", "line 2 column 2"),
+            ("[1\r 2]", "line 2 column 2"),
+            ("[1\r\r 2]", "line 3 column 2"),
+            ("[1\r\n\r\n 2]", "line 3 column 2"),
+            ("[1\n\r 2]", "line 3 column 2"),
+            ("[1 // c\r 2]", "line 2 column 2"),
+        ] {
+            let error = parse(text).expect_err(text);
+            assert_eq!(error, format!("Expected a comma on {position}"), "{text:?}");
+        }
+    }
 
     #[test]
     fn a_slash_that_starts_no_comment_is_a_token_and_what_follows_is_still_checked() {
