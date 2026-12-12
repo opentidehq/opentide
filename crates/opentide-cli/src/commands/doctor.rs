@@ -1452,9 +1452,10 @@ impl Doctor<'_> {
     /// tenant's listed policies by type ([`opentide_compile::sysdig::policy_sources`]);
     /// none when the workspace does not open: `validate` says why.
     fn sysdig_sources(&self) -> Vec<String> {
+        // The workspace is absolute: the working directory only shows paths
+        // from where the run started, and no path is read from the index here.
         let options = RootOptions {
             repo: Some(self.workspace.clone()),
-            cwd: self.cwd.clone(),
             ..RootOptions::default()
         };
         let Ok(workspace) = super::open_for("doctor", options) else {
