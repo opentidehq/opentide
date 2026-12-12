@@ -404,9 +404,6 @@ fn validate(key: &str, merged: Node<'_>) -> Vec<Finding> {
         "platforms/harfanglab.toml" => (convert::<HarfangLabConfiguration>(merged).0, None),
         "platforms/elastic.toml" => (convert::<ElasticConfiguration>(merged).0, None),
         "platforms/sysdig.toml" => (convert::<SysdigConfiguration>(merged).0, None),
-        // The file has no model here: `opentide_workspace::sysdig_falco`
-        // reads it, with the workspace's tenants.
-        "platforms/sysdig-falco.toml" => (Vec::new(), None),
         "platforms/bitdefender.toml" => (convert::<BitdefenderConfiguration>(merged).0, None),
         "platforms/exabeam.toml" => (convert::<ExabeamConfiguration>(merged).0, None),
         "platforms/google_secops.toml" => (convert::<GoogleSecopsConfiguration>(merged).0, None),

@@ -66,7 +66,7 @@ pub fn falco_entry_diagnostics(
 }
 
 /// The text of `definition`'s base, for an append to be parsed after: the
-/// file's base, else a snapshot's on one of its tenants, else (only for a
+/// file's base for one of its tenants, else a snapshot's on one of its tenants, else (only for a
 /// tenant with no snapshot) a bundled default's; `None` when there is none.
 fn base_text(
     workspace: &FalcoWorkspace,
@@ -76,7 +76,13 @@ fn base_text(
     let in_file = workspace
         .definitions
         .iter()
-        .find(|d| !d.append && d.kind == definition.kind && d.name == definition.name)
+        .find(|d| {
+            !d.append
+                && d.kind == definition.kind
+                && d.name == definition.name
+                // The base defined for the same tenant, not for another.
+                && definition.tenants.iter().any(|t| d.deploys_to(t))
+        })
         .map(|d| d.condition.clone());
     let in_snapshot = || {
         definition.tenants.iter().find_map(|tenant| {
@@ -548,6 +554,27 @@ mod file_tests {
             )
             .is_empty()
         );
+    }
+
+    /// An append is parsed after the base of its own tenant: another
+    /// tenant's base is no base for it.
+    #[test]
+    fn an_append_is_parsed_after_its_tenants_base() {
+        let tenants = vec!["eu3".to_owned(), "us2".to_owned()];
+        let text = |base_tenant: &str| {
+            format!(
+                "[[macros]]\nname = \"ws_hook\"\ntenants = [\"{base_tenant}\"]\ncondition = \"evt.type = execve\"\n\n[[macros]]\nname = \"ws_hook\"\ntenants = [\"eu3\"]\nappend = true\ncondition = \"and proc.name = x\"\n"
+            )
+        };
+        let codes = |text: &str| -> Vec<String> {
+            diagnostics(text, &tenants, None)
+                .into_iter()
+                .map(|f| f.code)
+                .collect()
+        };
+        assert!(codes(&text("eu3")).is_empty());
+        // The base is for us2 only: eu3's append has none.
+        assert_eq!(codes(&text("us2")), ["sysdig_falco_base_missing"]);
     }
 
     /// An append is one finding for one fault, counting every code: one that
