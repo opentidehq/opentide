@@ -296,6 +296,19 @@ pub(crate) struct Search<'a> {
     pub rules: &'a IndexMap<String, Vec<String>>,
 }
 
+/// Whether the run opens *tenant*: a full run, when it carries one of the
+/// tenant's strategies; a narrowed one, when a selected rule goes there.
+fn tenant_opened(search: &Search<'_>, tenant: &Tenant, full: bool) -> bool {
+    if full {
+        tenant
+            .strategies
+            .iter()
+            .any(|held| search.runs.contains(held))
+    } else {
+        search.rules.contains_key(&tenant.name)
+    }
+}
+
 /// The run's entries.
 pub(crate) fn plan(search: &Search<'_>) -> Run {
     let mut run = Run {
@@ -328,15 +341,7 @@ pub(crate) fn plan(search: &Search<'_>) -> Run {
     run.file.clone_from(&read.entries);
     let mut items: Vec<Item> = Vec::new();
     for tenant in &tenants {
-        let opened = if full {
-            tenant
-                .strategies
-                .iter()
-                .any(|held| search.runs.contains(held))
-        } else {
-            search.rules.contains_key(&tenant.name)
-        };
-        if !opened {
+        if !tenant_opened(search, tenant, full) {
             continue;
         }
         let state = sysdig_falco::load_state(workspace.fs().as_ref(), root, &tenant.name);
@@ -870,7 +875,7 @@ mod tests {
     }
 
     #[test]
-    fn a_base_retired_in_the_run_counts_as_absent_to_its_appends() {
+    fn a_base_the_file_still_appends_to_is_not_retired_in_the_run() {
         let ordered = order(
             vec![
                 removes("hook", Kind::Macro, false),
@@ -878,7 +883,9 @@ mod tests {
             ],
             true,
         );
-        assert!(ordered[0].base_retiring, "{ordered:?}");
+        // The file still appends to the base, so it is never retired: the
+        // append keeps its base (the retire is refused as in use).
+        assert!(!ordered[0].base_retiring, "{ordered:?}");
         // Without a retire, the base stays, and the append has its base.
         let ordered = order(
             vec![

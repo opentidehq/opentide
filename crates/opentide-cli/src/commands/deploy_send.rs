@@ -448,6 +448,22 @@ fn falco_definitions(
     Ok(run)
 }
 
+/// Whether a full `RELEASE` run has definitions to deploy: what there is to
+/// deploy is what the plan holds (it honours `--platform` and whether Sysdig
+/// is enabled); a file that breaks a constraint is reported by the run itself.
+fn falco_pending(
+    args: &Args,
+    workspace: &Workspace,
+    owned: &opentide_compile::Owned,
+    runs: &[StatusStrategy],
+) -> bool {
+    runs.contains(&StatusStrategy::Release)
+        && args.uuids.is_empty()
+        && args.files.is_empty()
+        && falco_definitions(args, workspace, owned, runs, &IndexMap::new())
+            .map_or(true, |run| !run.is_empty())
+}
+
 /// A run that would change more rules on a tenant than `max_changed_rules`
 /// allows stops before it sends anything (`deploy_bulk_refused`, exit 2),
 /// unless it is asked to go on: a migration, rename or reformat that touches
@@ -510,14 +526,7 @@ fn deploy(
     // before.
     // Only a full run reconciles the file; a narrowed one writes what its
     // rules name and has nothing to send when no rule changed.
-    // What there is to deploy is what the plan holds (it honours `--platform`
-    // and whether Sysdig is enabled); a file that breaks a constraint is
-    // reported by the run itself.
-    let falco = runs.contains(&StatusStrategy::Release)
-        && args.uuids.is_empty()
-        && args.files.is_empty()
-        && falco_definitions(args, workspace, &owned, &runs, &IndexMap::new())
-            .map_or(true, |run| !run.is_empty());
+    let falco = falco_pending(args, workspace, &owned, &runs);
     let deployment = deployment(
         args,
         &reads,
