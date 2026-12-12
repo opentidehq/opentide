@@ -917,6 +917,15 @@ fn a_rule_that_names_a_base_at_the_start_of_a_line_keeps_it_from_being_retired()
 
 #[test]
 fn a_production_run_without_all_does_not_count_recorded_entries_as_bulk() {
+    recorded_entries_are_no_bulk(false);
+}
+
+#[test]
+fn a_dry_run_without_all_shows_no_bulk_warning_for_recorded_entries() {
+    recorded_entries_are_no_bulk(true);
+}
+
+fn recorded_entries_are_no_bulk(dry: bool) {
     let tenant = Tenant::new();
     let mut file = String::new();
     let mut recorded = Vec::new();
@@ -959,19 +968,22 @@ fn a_production_run_without_all_does_not_count_recorded_entries_as_bulk() {
             .unwrap();
         assert!(status.success());
     }
-    let (code, out, err) = cli(
-        ws.path(),
-        &[
-            "--json",
-            "deploy",
-            "--platform",
-            "sysdig",
-            "--strategy",
-            "RELEASE",
-        ],
-    );
+    let mut argv = vec![
+        "--json",
+        "deploy",
+        "--platform",
+        "sysdig",
+        "--strategy",
+        "RELEASE",
+    ];
+    if dry {
+        argv.push("--dry-run");
+    }
+    let (code, out, err) = cli(ws.path(), &argv);
     assert_eq!(code, 0, "{out}\n{err}");
     assert!(!out.contains("deploy_bulk_refused"), "{out}");
+    assert!(!out.contains("a real deploy would stop"), "{out}");
+    assert!(!out.contains("\"bulk\""), "{out}");
 }
 
 #[test]

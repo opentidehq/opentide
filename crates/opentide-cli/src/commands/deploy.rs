@@ -421,7 +421,16 @@ fn finish(
 /// when the run is allowed to ([`bulk_counted`]).
 fn with_bulk(dry: &mut DryRun, args: &Args, cx: &Context<'_>, owned: &Owned) {
     let planned: Vec<opentide_compile::plan::Change> = match dry.result.get("changes") {
-        Some(Json::Array(rows)) => rows.iter().filter_map(change_of).collect(),
+        // A definition's `update` is every recorded entry on every run, whether
+        // or not it differs: the bulk guard counts creates and deletes only.
+        Some(Json::Array(rows)) => rows
+            .iter()
+            .filter(|row| {
+                !(row.get("kind").is_some()
+                    && row.get("action").and_then(Json::as_str) == Some("update"))
+            })
+            .filter_map(change_of)
+            .collect(),
         _ => return,
     };
     let counted = bulk_counted(args.allow_bulk, args.all, cx.env, &planned);
