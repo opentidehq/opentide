@@ -467,11 +467,8 @@ pub fn diagnostics(
     tenants: &[String],
     snapshots: Option<&Tenants>,
 ) -> Vec<FileDiagnostic> {
-    use opentide_workspace::sysdig_falco::{FILE, read};
-    let fs = opentide_workspace::MemoryFs::new();
-    let root = std::path::Path::new("/file");
-    fs.write(root.join(FILE), text);
-    let read = read(&fs, root, tenants);
+    // Parsed from the text, so an unsaved buffer is checked as it is.
+    let read = opentide_workspace::sysdig_falco::parse(text, tenants);
     let mut out: Vec<FileDiagnostic> = read
         .issues
         .iter()
