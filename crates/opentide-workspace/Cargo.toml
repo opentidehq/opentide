@@ -26,6 +26,7 @@ vstd.workspace = true
 schemars.workspace = true
 serde.workspace = true
 toml.workspace = true
+toml_edit.workspace = true
 # Canonical paths without Windows' verbatim (`\\?\`) prefix.
 dunce.workspace = true
 # Objects in the order the registry meets them, looked up by UUID.

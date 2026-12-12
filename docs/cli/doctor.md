@@ -114,15 +114,15 @@ The requests go through the tenant's own HTTP client, as a deploy's do: its `ssl
 
 ### Tenant setup
 
-After a tenant's `connectivity` passed, `doctor --live` checks what its setup names against the tenant, reading only, as the `tenant_setup` check (one line per tenant, `subject` `sysdig/eu3`). Only Sysdig has such checks (sysdig-1.1, Tenant setup): from one `GET /api/v2/policies`, each policy of the setup's `policies`
+After a tenant's `connectivity` passed, `doctor --live` checks what its setup names against the tenant, reading only, as the `tenant_setup` check (one line per tenant, `subject` `sysdig/eu3`). Only Sysdig has such checks (sysdig-1.1, Tenant setup): from one `GET /api/v2/policies`, each policy of the setup's `[[tenants.setup.policies]]`
 
 | Finding | `status` |
 |---------|----------|
 | is on the tenant, else `sysdig_policy_missing` | `fail` |
-| has a type a custom rule can join (not `malware` or `awscloudtrail_stateful`; once policies are keyed by type, the type it is keyed under), else `sysdig_policy_type_mismatch` | `fail` |
 | is not Sysdig-managed (`isDefault`, or a `templateId` other than 0), else `sysdig_policy_managed` | `fail` |
 | is enabled, else `sysdig_policy_disabled`: a rule deploys into it, but raises no event there | `warn` |
-| carries its label's name, else `sysdig_policy_renamed`, once the setup gives policies labels (`{ id, name }`, keyed by type); a setup that lists its policies has none to compare | `warn` |
+| carries its `name` label's name on the tenant, else `sysdig_policy_renamed` (a `description` is never compared) | `warn` |
+| and, for each event source of the workspace's Sysdig rules whose block names no `policies`, a listed policy of the type that source joins (`falco` for `syscall`) is on the tenant, else `sysdig_policy_required` | `fail` |
 
 When the checks cannot read the tenant's policies (an answer that is no list), the line fails with that error's code, and `connectivity` still passes: the tenant was reached. The message names every finding with its code (`sysdig/eu3: sysdig_policy_missing: policy 102 is not on the tenant; …`), and `opentide explain <code>` says how to fix each. With none, the line passes. These are the checks [`deploy`](./deploy.md) makes before it writes a Sysdig rule, so a tenant that passes here is not refused by them there.
 

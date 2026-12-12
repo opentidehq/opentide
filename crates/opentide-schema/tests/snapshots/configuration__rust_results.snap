@@ -2712,7 +2712,7 @@ expression: "serde_json::to_string_pretty(&results).unwrap()"
         "policies"
       ],
       "file_path": "/w/.opentide/configurations/platforms/sysdig.toml",
-      "message": "policies is a table of policy types, each an array of { id, name }",
+      "message": "policies is a list of { id, name, description } tables, written [[tenants.setup.policies]]",
       "severity": "error"
     }
   ],

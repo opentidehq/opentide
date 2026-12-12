@@ -259,33 +259,135 @@ fn the_codes_are_the_compilers() {
     }
 }
 
+/// The snapshot of tenant `staging` (`opentide sync sysdig`), whose policy 7
+/// has type `kind`.
+fn snapshot(kind: &str) -> Vec<(&'static str, String)> {
+    let folder = "/ws/.opentide/catalogs/sysdig/staging";
+    let leaked =
+        |file: &str| -> &'static str { Box::leak(format!("{folder}/{file}").into_boxed_str()) };
+    vec![
+        (
+            leaked("meta.json"),
+            r#"{"taken": "t", "tenant": "staging", "url": "https://s.example"}"#.to_owned(),
+        ),
+        (
+            leaked("policies.json"),
+            format!(
+                r#"[{{"enabled": true, "id": 7, "managed": false, "name": "p", "type": "{kind}"}}]"#
+            ),
+        ),
+        (leaked("rules.json"), "[]".to_owned()),
+        (leaked("macros.json"), "[]".to_owned()),
+        (leaked("lists.json"), "[]".to_owned()),
+    ]
+}
+
 /// sysdig-1.1, Requirements: with a tenant configured, validation resolves a
-/// new rule's policies on each tenant it reaches. The corpus's syscall rule
-/// on a tenant that names only an `okta` policy would join none:
-/// `sysdig_policy_required`, at the block's `policies`. A tenant whose
-/// strategies the rule's status does not reach is not asked.
+/// new rule's policies on each tenant it reaches, where the tenant's snapshot
+/// gives the policy types. The corpus's syscall rule on a tenant that lists
+/// only policy 7, an `okta` policy on the tenant, would join none:
+/// `sysdig_policy_required`, at the block's `policies`. A `falco` policy
+/// passes, and a tenant without a snapshot is not asked: the type is the
+/// tenant's to say. A tenant whose strategies the rule's status does not
+/// reach is not asked either.
 #[test]
 fn a_sysdig_rule_no_tenant_policy_holds_fails_validate() {
     const SYSDIG_TENANT: &str = "/ws/.opentide/configurations/platforms/sysdig.toml";
-    const POLICIES: &str =
-        "policies = { falco = [{ id = 7, name = \"opentide managed detections\" }] }";
-    let okta_only = (
-        SYSDIG_TENANT,
-        POLICIES,
-        "policies = { okta = [{ id = 9 }] }",
-    );
-    let validation = validate(&corpus(&[okta_only]), None);
+    let no_edit: [(&str, &str, &str); 0] = [];
+    let validation = validate(&corpus_with(&no_edit, &snapshot("okta")), None);
     assert_eq!(codes(&validation), ["sysdig_policy_required"]);
     let issue = &validation.report.issues[0];
     assert_eq!(issue.field_path, ["configurations", "sysdig", "policies"]);
     assert!(issue.message.contains("type falco"), "{}", issue.message);
+    assert!(codes(&validate(&corpus_with(&no_edit, &snapshot("falco")), None)).is_empty());
+    assert!(codes(&validate(&corpus(&no_edit), None)).is_empty());
+    // A tenant that lists no policy at all is the certain case, reported
+    // with no snapshot to say.
+    let none = (
+        SYSDIG_TENANT,
+        "\n[[tenants.setup.policies]]\nid = 7\nname = \"opentide managed detections\"",
+        "",
+    );
+    let validation = validate(&corpus(&[none]), None);
+    assert_eq!(codes(&validation), ["sysdig_policy_required"]);
+    assert!(
+        !validation.report.issues[0].message.contains("snapshot"),
+        "{}",
+        validation.report.issues[0].message
+    );
     // The same tenant, taking only RELEASE: the STAGING rule never reaches it.
     let release_only = (
         SYSDIG_TENANT,
         "strategies = [\"PREVIEW\"]",
         "strategies = [\"RELEASE\"]",
     );
-    assert!(codes(&validate(&corpus(&[okta_only, release_only]), None)).is_empty());
+    assert!(
+        codes(&validate(
+            &corpus_with(&[release_only], &snapshot("okta")),
+            None
+        ))
+        .is_empty()
+    );
+}
+
+/// sysdig-1.1, Tenant policy checks: each policy the tenant lists is checked
+/// once against its snapshot, whatever the rules: an id the snapshot lacks is
+/// the warning `sysdig_policy_missing`, a Sysdig-managed one the error
+/// `sysdig_policy_managed`; a tenant without a snapshot is not checked.
+#[test]
+fn the_tenants_listed_policies_are_checked_once_from_the_snapshot() {
+    let no_edit: [(&str, &str, &str); 0] = [];
+    let folder = "/ws/.opentide/catalogs/sysdig/staging";
+    let with = |policies: &str| {
+        let mut files = snapshot("falco");
+        files.retain(|(path, _)| !path.ends_with("policies.json"));
+        files.push((
+            Box::leak(format!("{folder}/policies.json").into_boxed_str()),
+            policies.to_owned(),
+        ));
+        corpus_with(&no_edit, &files)
+    };
+    let warned = |validation: &Validation| -> Vec<String> {
+        let mut found: Vec<String> = validation
+            .report
+            .warnings
+            .iter()
+            .map(|warning| warning.code.clone())
+            .filter(|code| code.starts_with("sysdig_policy_"))
+            .collect();
+        found.sort_unstable();
+        found
+    };
+    // The corpus rule then also joins no policy of the type: its own error.
+    let missing = validate(&with("[]"), None);
+    assert_eq!(warned(&missing), ["sysdig_policy_missing"]);
+    let warning = &missing.report.warnings[0];
+    assert_eq!(
+        warning.field_path,
+        ["tenants", "0", "setup", "policies", "0", "id"]
+    );
+    let managed = validate(
+        &with(
+            r#"[{"enabled": true, "id": 7, "managed": true, "name": "opentide managed detections", "type": "falco"}]"#,
+        ),
+        None,
+    );
+    assert!(codes(&managed).contains(&"sysdig_policy_managed"));
+    assert!(!managed.report.ok);
+    let renamed = validate(
+        &with(
+            r#"[{"enabled": false, "id": 7, "managed": false, "name": "other", "type": "falco"}]"#,
+        ),
+        None,
+    );
+    assert_eq!(
+        warned(&renamed),
+        ["sysdig_policy_disabled", "sysdig_policy_renamed"]
+    );
+    assert!(
+        codes(&validate(&corpus(&no_edit), None)).is_empty(),
+        "no snapshot"
+    );
 }
 
 #[test]

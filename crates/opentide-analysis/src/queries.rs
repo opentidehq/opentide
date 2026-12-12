@@ -1261,7 +1261,7 @@ fn falco_file_findings(
         return;
     };
     let text = String::from_utf8_lossy(&bytes);
-    let engine_only = crate::sysdig_falco::file_diagnostics(
+    let engine_only = crate::sysdig_falco::diagnostics(
         &text,
         &workspace.tenants,
         profiles.sysdig_tenants.as_deref(),

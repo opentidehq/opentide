@@ -193,6 +193,9 @@ fn same_definitions(
 
 /// The tenants the rule reaches, as the cache of the expansion keys on them.
 fn reached_tenants(ctx: &Context) -> Vec<String> {
+    if ctx.definitions.is_none() {
+        return Vec::new();
+    }
     ctx.reached()
         .map(|r| r.into_iter().map(str::to_owned).collect())
         .unwrap_or_default()
@@ -205,6 +208,9 @@ fn reached_tenants(ctx: &Context) -> Vec<String> {
 /// and is not one.
 fn workspace_lists(ctx: &Context) -> Vec<(String, Vec<String>)> {
     use opentide_core::sysdig::DefinitionKind::List;
+    if ctx.definitions.is_none() {
+        return Vec::new();
+    }
     let mut names: Vec<&str> = Vec::new();
     for d in ctx.definitions().iter().filter(|d| d.kind == List) {
         if !names.contains(&d.name.as_str()) {

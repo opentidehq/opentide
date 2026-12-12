@@ -536,6 +536,7 @@ fn deploy(
             .iter()
             .map(super::deploy_retire::Retirement::change),
     );
+    let guarded = [changes.clone(), definitions.bulk_changes()].concat();
     changes.extend(definitions.changes());
     // Each platform the run sends to: those it deploys, then those it only
     // retires on.
@@ -548,7 +549,7 @@ fn deploy(
             .entry(deploy_definitions::PLATFORM.to_owned())
             .or_default();
     }
-    bulk_guard(args, cx, &owned, &changes)?;
+    bulk_guard(args, cx, &owned, &guarded)?;
     // The Sysdig rules the run replaces, read before it sends anything and
     // writes the bindings (#3509).
     let mut replacing = super::deploy_replace::sent_replacements(
@@ -1211,6 +1212,48 @@ impl<'c> Sender<'_, 'c> {
         }
         connection.mark_opened();
         Ok(Some(connection))
+    }
+
+    /// [`open_or_fail`](Self::open_or_fail) through [`Deployer::begin`]: the
+    /// tenant is opened and its run state made (Sysdig's one policy listing,
+    /// whose tenant policy checks fail the tenant before any write). `None`
+    /// when either fails: each rule of the tenant is `not attempted`.
+    fn begin_or_fail(
+        &mut self,
+        platform: &str,
+        batch: &Batch,
+        log: &mut DeployLog<'_>,
+        deployer: &dyn Deployer,
+    ) -> Result<Option<(Connection, opentide_connectors::connector::TenantState)>, Raised> {
+        let Some(connection) = self.connect_or_fail(platform, batch, log)? else {
+            return Ok(None);
+        };
+        let begun = self
+            .block(async { Ok(deployer.begin(self.context(&connection)).await) })
+            .map_err(DeployError::from)
+            .and_then(|begun| begun);
+        match begun {
+            Ok(state) => {
+                connection.mark_opened();
+                Ok(Some((connection, state)))
+            }
+            Err(failed) => {
+                let raised = scoped(failed, |error| raised(&error));
+                let stops = if raised.stops == Stops::Run {
+                    Stops::Run
+                } else {
+                    Stops::Tenant
+                };
+                self.tenant_failed(
+                    platform,
+                    &batch.tenant.name,
+                    log,
+                    raised.stopping(stops),
+                    false,
+                )?;
+                Ok(None)
+            }
+        }
     }
 
     /// The run fails, and the rule says why.

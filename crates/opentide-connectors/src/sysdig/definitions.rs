@@ -40,7 +40,7 @@ use crate::transport::Method;
 pub const BASE_MISSING: &str = "sysdig_falco_base_missing";
 /// The code of a base whose name the tenant already defines.
 pub const NAME_TAKEN: &str = "sysdig_falco_name_taken";
-/// The code of a bound or adopted entry that Sysdig manages.
+/// The code of a bound entry that Sysdig manages.
 pub const MANAGED: &str = "sysdig_falco_managed";
 /// The code of a definition's write that was refused: the rules that name it
 /// are held back for the run.
@@ -314,29 +314,39 @@ impl DefinitionOutcome {
 struct Entry {
     #[serde(default)]
     id: serde_json::Value,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "or_default")]
     name: String,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "or_default")]
     append: bool,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "or_default")]
     origin: Option<String>,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "or_default")]
     version: Option<u64>,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "or_default")]
     condition: Option<ConditionIn>,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "or_default")]
     items: Option<ItemsIn>,
+}
+
+/// A field that is `null` reads as its default, as one that is missing does:
+/// one `null` must not make a whole answer unreadable.
+fn or_default<'de, D, T>(deserializer: D) -> Result<T, D::Error>
+where
+    D: serde::Deserializer<'de>,
+    T: Deserialize<'de> + Default,
+{
+    Ok(Option::<T>::deserialize(deserializer)?.unwrap_or_default())
 }
 
 #[derive(Clone, Debug, Default, Deserialize)]
 struct ConditionIn {
-    #[serde(default)]
+    #[serde(default, deserialize_with = "or_default")]
     condition: String,
 }
 
 #[derive(Clone, Debug, Default, Deserialize)]
 struct ItemsIn {
-    #[serde(default)]
+    #[serde(default, deserialize_with = "or_default")]
     items: Vec<serde_json::Value>,
 }
 
@@ -346,6 +356,14 @@ impl Entry {
             serde_json::Value::String(text) => text.clone(),
             other => other.to_string(),
         }
+    }
+
+    /// Whether the id is a canonical decimal integer, as a state file keeps
+    /// it.
+    fn id_is_canonical(&self) -> bool {
+        let id = self.id_text();
+        id == "0"
+            || (!id.is_empty() && !id.starts_with('0') && id.chars().all(|ch| ch.is_ascii_digit()))
     }
 
     fn managed(&self) -> bool {
@@ -510,7 +528,7 @@ impl Client<'_> {
             status,
             message: format!(
                 "{action}: {why}; Sysdig may have created the {}, so it is not sent again. If it \
-                 did, find it in Sysdig Secure and record its id in deployment state, or delete it",
+                 did, find it in Sysdig Secure and delete it, or write its id into the tenant's state file by hand",
                 kind.as_str()
             ),
         };
@@ -539,6 +557,17 @@ impl Client<'_> {
         }
         refused(&action, &answer)?;
         let entry = entry_of(&action, &answer)?;
+        if !entry.id_is_canonical() || entry.version == Some(0) {
+            self.landed(format!("{} created (its id is unreadable)", kind.as_str()));
+            return Err(unconfirmed(
+                Some(answer.status),
+                format!(
+                    "the answer carries no usable id ({}) or version",
+                    entry.id_text()
+                ),
+            )
+            .into());
+        }
         self.landed(format!("{} {} created", kind.as_str(), entry.id_text()));
         Ok(entry)
     }
@@ -693,31 +722,34 @@ impl Client<'_> {
         }
         let payload = body(def, Some((&bound.id, version)));
         let answered = self.put_entry(kind, &bound.id, &payload).await?;
-        let put_version = answered.version.unwrap_or(version + 1);
-        let back = self
-            .get_entry(kind, &bound.id)
-            .await?
-            .ok_or_else(|| overwritten(kind, &def.name, &bound.id, "it is gone"))?;
+        let put_version = answered
+            .version
+            .unwrap_or_else(|| version.saturating_add(1));
+        // The PUT landed: its version is what the file now holds, whatever
+        // the read-back says.
+        outcome.action = Some(DefinitionAction::Update);
+        outcome.state = BindingChange::Record(state_of(def, &bound.id, Some(put_version)));
+        let back = self.get_entry(kind, &bound.id).await?;
+        let fail = |outcome: &mut DefinitionOutcome, why: &str| {
+            // Someone else wrote right after: the binding is left as it was.
+            outcome.action = None;
+            outcome.state = BindingChange::Keep;
+            Failure::from(overwritten(kind, &def.name, &bound.id, why))
+        };
+        let Some(back) = back else {
+            return Err(fail(outcome, "it is gone"));
+        };
         let back_version = back.version.unwrap_or(put_version);
         if back_version > put_version {
-            return Err(overwritten(
-                kind,
-                &def.name,
-                &bound.id,
+            return Err(fail(
+                outcome,
                 &format!(
                     "it is at version {back_version}, above the {put_version} the update answered"
                 ),
-            )
-            .into());
+            ));
         }
         if !same_content(&def.content, &back.content(kind)) {
-            return Err(overwritten(
-                kind,
-                &def.name,
-                &bound.id,
-                "its content differs from what was sent",
-            )
-            .into());
+            return Err(fail(outcome, "its content differs from what was sent"));
         }
         outcome.action = Some(DefinitionAction::Update);
         outcome.state = BindingChange::Record(state_of(def, &bound.id, Some(back_version)));
@@ -795,8 +827,8 @@ impl Client<'_> {
                 status: None,
                 message: format!(
                     "the {} '{}' is already defined on the tenant (id {}{}); Sysdig refuses a \
-                     second base of a name. Append to it, or adopt it by recording its id in the \
-                     tenant's state file",
+                     second base of a name. Append to it, or write its id into the \
+                     tenant's state file by hand",
                     kind.as_str(),
                     def.name,
                     taken.id_text(),
@@ -846,6 +878,11 @@ impl Client<'_> {
                 }
             };
         }
+        if let Some(held) = self.get_entry(key.kind, &entry.id).await?
+            && held.managed()
+        {
+            return Err(managed(key.kind, &key.name, &entry.id).into());
+        }
         self.delete_entry(key.kind, &entry.id).await?;
         outcome.action = Some(DefinitionAction::Delete);
         outcome.state = BindingChange::Forget;
@@ -864,7 +901,14 @@ impl Client<'_> {
         outcome: &mut DefinitionOutcome,
     ) -> Result<(), Failure> {
         let mut referrers: Vec<String> = retire.referrers.clone();
-        for entry in self.entries_named(kind, name).await? {
+        let named = self.entries_named(kind, name).await?;
+        if named
+            .iter()
+            .any(|entry| entry.managed() && entry.id_text() == id)
+        {
+            return Err(managed(kind, name, id).into());
+        }
+        for entry in named {
             if entry.append && !retire.own_appends.contains(&entry.id_text()) {
                 referrers.push(format!(
                     "append {} (not made by this workspace)",

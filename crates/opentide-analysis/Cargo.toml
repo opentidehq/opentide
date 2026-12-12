@@ -56,7 +56,12 @@ rayon = { workspace = true, optional = true }
 
 [features]
 # The queries checks on a workspace (`opentide_analysis::queries`).
-queries = ["dep:opentide-workspace", "dep:indexmap", "dep:rayon"]
+queries = ["sysdig-falco", "dep:indexmap", "dep:rayon"]
+# Every diagnostic of `platforms/sysdig-falco.toml` from its text
+# (`sysdig_falco::diagnostics`), which `validate` and the language server
+# share: it reads the file with `opentide-workspace`, which the browser build
+# does not have.
+sysdig-falco = ["dep:opentide-workspace"]
 
 [dev-dependencies]
 # The fuzz targets (crates/opentide-fuzz) assert that no parse took a repair (`repairs`).
