@@ -1277,3 +1277,121 @@ fn a_retirable_base_keeps_the_state_of_an_append_whose_delete_failed() {
         "{held}"
     );
 }
+
+#[test]
+fn a_tenant_the_run_does_not_open_gets_no_definition_request_and_the_other_gets_its_own() {
+    let (one, other) = (Tenant::new(), Tenant::new());
+    let ((rt_one, server_one), (rt_other, server_other)) = (serve(&one), serve(&other));
+    let file = "[[lists]]\nname = \"ci_runners\"\ntenants = [\"eu3\", \"us2\"]\nitems = [\"gitlab-runner\"]\n";
+    let ws = workspace(&server_one.uri(), file, &[]);
+    // `us2` is deployed by `PREVIEW` runs only; this is a `RELEASE` run.
+    std::fs::write(
+        ws.path().join(".opentide/configurations/platforms/sysdig.toml"),
+        format!(
+            "[platform]\nenabled = true\nname = \"Sysdig\"\n\n\
+             [[tenants]]\nname = \"eu3\"\nstrategies = [\"RELEASE\"]\n[tenants.setup]\nurl = \"{}\"\napi_token = \"$SYSDIG_SECURE_API_TOKEN\"\n\n\
+             [[tenants]]\nname = \"us2\"\nstrategies = [\"PREVIEW\"]\n[tenants.setup]\nurl = \"{}\"\napi_token = \"$SYSDIG_SECURE_API_TOKEN\"\n",
+            server_one.uri(),
+            server_other.uri()
+        ),
+    )
+    .unwrap();
+    let dry = cli(
+        ws.path(),
+        &[
+            "--json",
+            "deploy",
+            "--platform",
+            "sysdig",
+            "--strategy",
+            "RELEASE",
+            "--all",
+            "--dry-run",
+        ],
+    );
+    assert_eq!(dry.0, 0, "{}\n{}", dry.1, dry.2);
+    assert!(dry.1.contains("eu3") && !dry.1.contains("us2"), "{}", dry.1);
+    let (code, out, err) = cli(
+        ws.path(),
+        &[
+            "--json",
+            "deploy",
+            "--platform",
+            "sysdig",
+            "--strategy",
+            "RELEASE",
+            "--all",
+        ],
+    );
+    assert_eq!(code, 0, "{out}\n{err}");
+    assert!(
+        sent(&rt_one, &server_one)
+            .iter()
+            .any(|line| line == "POST /api/secure/falco/lists")
+    );
+    assert!(
+        sent(&rt_other, &server_other).is_empty(),
+        "no request reaches us2"
+    );
+    assert_eq!(one.ids("list"), [7000]);
+    assert!(other.ids("list").is_empty());
+}
+
+#[test]
+fn a_tenant_the_run_does_not_open_gets_no_definition_request_and_the_other_gets_its_own() {
+    let (one, other) = (Tenant::new(), Tenant::new());
+    let ((rt_one, server_one), (rt_other, server_other)) = (serve(&one), serve(&other));
+    let file = "[[lists]]\nname = \"ci_runners\"\ntenants = [\"eu3\", \"us2\"]\nitems = [\"gitlab-runner\"]\n";
+    let ws = workspace(&server_one.uri(), file, &[]);
+    // `us2` is deployed by `PREVIEW` runs only; this is a `RELEASE` run.
+    std::fs::write(
+        ws.path().join(".opentide/configurations/platforms/sysdig.toml"),
+        format!(
+            "[platform]\nenabled = true\nname = \"Sysdig\"\n\n\
+             [[tenants]]\nname = \"eu3\"\nstrategies = [\"RELEASE\"]\n[tenants.setup]\nurl = \"{}\"\napi_token = \"$SYSDIG_SECURE_API_TOKEN\"\n\n\
+             [[tenants]]\nname = \"us2\"\nstrategies = [\"PREVIEW\"]\n[tenants.setup]\nurl = \"{}\"\napi_token = \"$SYSDIG_SECURE_API_TOKEN\"\n",
+            server_one.uri(),
+            server_other.uri()
+        ),
+    )
+    .unwrap();
+    let dry = cli(
+        ws.path(),
+        &[
+            "--json",
+            "deploy",
+            "--platform",
+            "sysdig",
+            "--strategy",
+            "RELEASE",
+            "--all",
+            "--dry-run",
+        ],
+    );
+    assert_eq!(dry.0, 0, "{}\n{}", dry.1, dry.2);
+    assert!(dry.1.contains("eu3") && !dry.1.contains("us2"), "{}", dry.1);
+    let (code, out, err) = cli(
+        ws.path(),
+        &[
+            "--json",
+            "deploy",
+            "--platform",
+            "sysdig",
+            "--strategy",
+            "RELEASE",
+            "--all",
+        ],
+    );
+    assert_eq!(code, 0, "{out}\n{err}");
+    assert!(
+        sent(&rt_one, &server_one)
+            .iter()
+            .any(|line| line == "POST /api/secure/falco/lists")
+    );
+    assert!(
+        sent(&rt_other, &server_other).is_empty(),
+        "no request reaches us2"
+    );
+    assert_eq!(one.ids("list"), [7000]);
+    assert!(other.ids("list").is_empty());
+}
