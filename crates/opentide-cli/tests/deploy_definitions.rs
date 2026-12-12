@@ -788,3 +788,188 @@ fn a_create_in_ci_that_cannot_keep_its_id_is_refused_before_any_request() {
     assert_eq!(code, 0, "{out}");
     assert_eq!(tenant.ids("list"), [7000]);
 }
+
+/// [`tuning_rule`] with the list on its own line of a `|` block: the name
+/// starts a line of the condition.
+fn multi_line_rule(status: &str, name: &str) -> String {
+    tuning_rule(status).replace(
+        "    condition: and not proc.name in (ci_runners)\n",
+        &format!("    condition: |-\n      and not proc.name in (\n      {name})\n"),
+    )
+}
+
+/// A committed snapshot of tenant `eu3` that holds *lists* (raw JSON).
+fn snapshot(ws: &Path, lists: &str) {
+    let folder = ws.join(".opentide/catalogs/sysdig/eu3");
+    std::fs::create_dir_all(&folder).unwrap();
+    for (file, body) in [
+        (
+            "meta.json",
+            r#"{"taken":"2026-12-11T00:00:00Z","tenant":"eu3","url":"https://sysdig.invalid"}"#,
+        ),
+        ("policies.json", "[]"),
+        ("rules.json", "[]"),
+        ("macros.json", "[]"),
+        ("lists.json", lists),
+    ] {
+        std::fs::write(folder.join(file), body).unwrap();
+    }
+}
+
+#[test]
+fn a_name_at_the_start_of_a_line_of_a_rule_condition_holds_back_the_rule() {
+    let tenant = Tenant::new();
+    tenant.fail("POST", "/api/secure/falco/lists", 400);
+    let (rt, server) = serve(&tenant);
+    let ws = workspace(
+        &server.uri(),
+        CI_RUNNERS,
+        &[("shell.yaml", multi_line_rule("PRODUCTION", "ci_runners"))],
+    );
+    let (code, document, _) = json_run(ws.path(), &[]);
+    assert_eq!(code, 1);
+    assert!(
+        !sent(&rt, &server)
+            .iter()
+            .any(|line| line == "POST /api/secure/rules"),
+        "the rule is not sent"
+    );
+    let results = rows(&document, "results");
+    let rule = results.iter().find(|row| text(row, "id") == RULE).unwrap();
+    assert!(
+        text(rule, "error").contains("sysdig_falco_failed"),
+        "{rule:?}"
+    );
+}
+
+#[test]
+fn a_narrowed_run_writes_the_entry_a_rule_names_at_the_start_of_a_line() {
+    let tenant = Tenant::new();
+    let (rt, server) = serve(&tenant);
+    let file = format!(
+        "{CI_RUNNERS}\n[[lists]]\nname = \"unrelated\"\ntenants = [\"eu3\"]\nitems = [\"y\"]\n"
+    );
+    let ws = workspace(
+        &server.uri(),
+        &file,
+        &[("shell.yaml", multi_line_rule("STAGING", "ci_runners"))],
+    );
+    let (code, out, err) = cli(
+        ws.path(),
+        &[
+            "--json",
+            "deploy",
+            "--platform",
+            "sysdig",
+            "--strategy",
+            "PREVIEW",
+            "--all",
+        ],
+    );
+    assert_eq!(code, 0, "{out}\n{err}");
+    let requests = sent(&rt, &server);
+    assert!(
+        at(&requests, "POST /api/secure/falco/lists") < at(&requests, "POST /api/secure/rules"),
+        "{requests:?}"
+    );
+    assert_eq!(tenant.ids("list"), [7000], "only the named list");
+}
+
+#[test]
+fn a_rule_that_names_a_base_at_the_start_of_a_line_keeps_it_from_being_retired() {
+    let tenant = Tenant::new();
+    tenant.hold("list", 13, "ci_runners", false, json!({"items": ["x"]}));
+    let (rt, server) = serve(&tenant);
+    // The file no longer holds the list; the rule still names it.
+    let ws = workspace(
+        &server.uri(),
+        "",
+        &[("shell.yaml", multi_line_rule("PRODUCTION", "ci_runners"))],
+    );
+    record(
+        ws.path(),
+        &[json!({"append": false, "id": "13", "kind": "list", "name": "ci_runners", "version": 1})],
+    );
+    snapshot(
+        ws.path(),
+        r#"[{"appends":[],"ids":[13],"items":["x"],"managed":[],"name":"ci_runners"}]"#,
+    );
+    let (code, document, _) = json_run(ws.path(), &["--retire-definitions"]);
+    let requests = sent(&rt, &server);
+    assert!(
+        !requests
+            .iter()
+            .any(|line| line.starts_with("DELETE /api/secure/falco")),
+        "{requests:?}"
+    );
+    assert!(tenant.ids("list").contains(&13));
+    let results = rows(&document, "results");
+    let row = results
+        .iter()
+        .find(|row| text(row, "name") == "ci_runners" && text(row, "kind") == "list")
+        .unwrap();
+    assert!(
+        text(row, "error").starts_with("sysdig_falco_in_use"),
+        "{row:?}"
+    );
+    assert_eq!(code, 1);
+}
+
+#[test]
+fn a_production_run_without_all_does_not_count_recorded_entries_as_bulk() {
+    let tenant = Tenant::new();
+    let mut file = String::new();
+    let mut recorded = Vec::new();
+    for at in 0..60 {
+        let id = 100 + at;
+        let name = format!("list_{at}");
+        file.push_str(&format!(
+            "[[lists]]\nname = \"{name}\"\ntenants = [\"eu3\"]\nitems = [\"x\"]\n"
+        ));
+        tenant.hold("list", id, &name, false, json!({"items": ["x"]}));
+        recorded.push(
+            json!({"append": false, "id": id.to_string(), "kind": "list",
+                             "name": name, "version": 1}),
+        );
+    }
+    let (_rt, server) = serve(&tenant);
+    let ws = workspace(&server.uri(), &file, &[]);
+    recorded.sort_by(|a, b| a["name"].as_str().cmp(&b["name"].as_str()));
+    record(ws.path(), &recorded);
+    // Without `--all` deploy reads the changed rule files, which needs a
+    // checkout.
+    for args in [
+        &["init", "-q"][..],
+        &["add", "-A"],
+        &[
+            "-c",
+            "user.name=t",
+            "-c",
+            "user.email=t@example.invalid",
+            "commit",
+            "-q",
+            "-m",
+            "x",
+        ],
+    ] {
+        let status = std::process::Command::new("git")
+            .args(args)
+            .current_dir(ws.path())
+            .status()
+            .unwrap();
+        assert!(status.success());
+    }
+    let (code, out, err) = cli(
+        ws.path(),
+        &[
+            "--json",
+            "deploy",
+            "--platform",
+            "sysdig",
+            "--strategy",
+            "RELEASE",
+        ],
+    );
+    assert_eq!(code, 0, "{out}\n{err}");
+    assert!(!out.contains("deploy_bulk_refused"), "{out}");
+}
