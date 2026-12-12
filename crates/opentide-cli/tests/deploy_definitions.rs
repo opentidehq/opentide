@@ -1235,3 +1235,45 @@ fn a_create_whose_state_is_hidden_by_gitignore_is_refused_as_ignored_before_any_
             .all(|line| !line.starts_with("POST"))
     );
 }
+
+#[test]
+fn a_retirable_base_keeps_the_state_of_an_append_whose_delete_failed() {
+    let tenant = Tenant::new();
+    tenant.hold("list", 13, "gone", false, json!({"items": ["x"]}));
+    tenant.hold("list", 14, "gone", true, json!({"items": ["z"]}));
+    tenant.fail("DELETE", "/api/secure/falco/lists/14", 400);
+    let (_rt, server) = serve(&tenant);
+    let ws = workspace(&server.uri(), CI_RUNNERS, &[]);
+    record(
+        ws.path(),
+        &[
+            json!({"append": false, "id": "13", "kind": "list", "name": "gone", "version": 1}),
+            json!({"append": true, "id": "14", "kind": "list", "name": "gone", "version": 1}),
+        ],
+    );
+    // No `--retire-definitions`: the base is only reported retirable, and the
+    // append whose delete the tenant refused stays recorded with it.
+    let (_, document, _) = json_run(ws.path(), &[]);
+    let results = rows(&document, "results");
+    let base = results
+        .iter()
+        .find(|row| text(row, "name") == "gone" && row.get("append") == Some(&Json::Bool(false)))
+        .unwrap();
+    assert_eq!(text(base, "action"), "retirable", "{base:?}");
+    let held = state(ws.path()).unwrap();
+    let kept: Vec<(&str, bool)> = held["entries"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|entry| {
+            (
+                entry["name"].as_str().unwrap(),
+                entry["append"].as_bool().unwrap(),
+            )
+        })
+        .collect();
+    assert!(
+        kept.contains(&("gone", true)) && kept.contains(&("gone", false)),
+        "{held}"
+    );
+}
