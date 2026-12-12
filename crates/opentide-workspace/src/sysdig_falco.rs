@@ -411,13 +411,14 @@ fn entry(
     };
     // The header is the entry's own span: a table's span runs on to its last
     // key.
-    let span = text
-        .get(table_span.clone())
-        .and_then(|own| own.find(header))
-        .map_or_else(
-            || table_span.clone(),
-            |at| table_span.start + at..table_span.start + at + header.len(),
-        );
+    let span = if text
+        .get(table_span.start..)
+        .is_some_and(|rest| rest.starts_with(header))
+    {
+        table_span.start..table_span.start + header.len()
+    } else {
+        table_span.clone()
+    };
     let mut fault = |message: String, at: &Span| {
         issues.push(Issue::new("sysdig_falco_config", message, at));
     };
@@ -1250,6 +1251,45 @@ mod tests {
         assert!(mac("and(proc.name = x)").issues.is_empty());
         assert_eq!(codes(&mac("orx = 1")), ["falco_append_condition"]);
         assert_eq!(codes(&mac(" ")), ["sysdig_falco_config"]);
+    }
+
+    #[test]
+    fn identifiers_are_the_words_that_start_with_a_letter_or_underscore() {
+        assert_eq!(
+            identifiers("a_b 12x c9 -d_ (e,f) 7 _g"),
+            ["a_b", "c9", "d_", "e", "f", "_g"]
+        );
+        assert!(identifiers("").is_empty());
+        assert_eq!(identifiers("x"), ["x"]);
+    }
+
+    #[test]
+    fn references_skip_quoted_text_of_either_quote() {
+        assert_eq!(
+            references("a = 'b' and c = \"d\" or e"),
+            ["a", "and", "c", "or", "e"]
+        );
+        assert_eq!(references("'x \\' y' z"), ["z"]);
+        assert_eq!(references("\"x \\\" y\" z"), ["z"]);
+    }
+
+    #[test]
+    fn a_directory_where_the_file_belongs_is_an_issue_not_no_file() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::create_dir_all(dir.path().join(FILE)).unwrap();
+        let read = read(&crate::OsFs, dir.path(), &[]);
+        assert_eq!(codes(&read), ["sysdig_falco_config"]);
+    }
+
+    #[test]
+    fn a_tenant_named_twice_is_one_issue_at_the_second_and_drops_the_entry() {
+        let text = "[[lists]]\nname = \"a\"\ntenants = [\"eu3\", \"eu3\"]\nitems = [\"x\"]\n";
+        let read = config(text);
+        assert!(read.entries.is_empty());
+        assert_eq!(codes(&read), ["sysdig_falco_config"]);
+        assert!(read.issues[0].message.contains("named twice"));
+        let second = text.rfind("\"eu3\"").unwrap();
+        assert_eq!(read.issues[0].span, second..second + 5);
     }
 
     #[test]
