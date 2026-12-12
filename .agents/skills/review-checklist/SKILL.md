@@ -143,24 +143,12 @@ and the lint policy: [`rust`](../rust/SKILL.md), [`crates/AGENTS.md`](../../../c
       exact result asserted, every arm and each side of a condition and boundary taken, every
       oracle or checker seen to fail, in the package that holds the code, test tooling included
       ([`mutants`](../mutants/SKILL.md) section 6 has the seven habits and why: #2872).
-- [ ] **The PR body has its mutation counts, from a run on this diff** for new or changed Rust
-      logic: `cargo mutants --in-diff` (narrowed with `-F` where slow, to **every** function the
-      diff changes; a miss counts only from a run without `-- --lib`), `0 missed` or each miss
-      with `equivalent:` and its reason.
-      `PR gate` checks that the line is
-      there; the reviewer checks that it is true: **run it on the one function of the diff whose
-      breakage would cost most** (`cargo mutants -p <crate> -F '<fn>'`, minutes), and on any test
-      that only touches a line. A miss the author did not report is a finding, and the line is
-      re-run before merging. `not needed` is only for tests, proven moves, comments and docs
-      (callers of a `verus!` kernel are mutated: #3362).
 - [ ] **No equivalent mutant is left where the code can be simpler.** An `equivalent:` miss
       means the mutated guard, operator or arm does nothing: ask for the code without it (a
       guard a later `get` repeats, a clamp applied twice, an `i + 1` whose value does not matter)
       before accepting the verdict. A comment in the code explaining an equivalent mutant is a
       finding: it holds nothing, and the nightly files the mutant again when the line changes
-      ([`mutants`](../mutants/SKILL.md) section 5, "Equivalent mutants"; #3315 → #3367). `PR
-      gate` fails a description that calls a mutant equivalent without an `exclude_re` in the
-      same pull request (#3385 → #3421); a count that leaves mutants out is a finding.
+      ([`mutants`](../mutants/SKILL.md) section 5, "Equivalent mutants"; #3315 → #3367).
 - [ ] **A fuzz generator's choices are `choose!` or `dispatch!`**, each arm a `format!` or a call
       (a condition or a loop in a named function), and its file's census test still passes and
       sees each guard both ways, with its pinned digest unchanged unless the PR says the
@@ -244,9 +232,8 @@ contract, the files a command writes, exit codes and a small rendering set; the 
 ## Definition of done
 
 1. A regression test that **fails without the fix** (prove it: stash the fix, run the test)
-   and passes with it, next to the existing tests for that module. New or changed Rust logic
-   also passes `cargo mutants --in-diff` with no unanswered survivor, its counts in the PR body
-   ([`mutants`](../mutants/SKILL.md) section 6).
+   and passes with it, next to the existing tests for that module. Mutation testing and fuzzing
+   are the nightly's: a pull request runs neither ([`mutants`](../mutants/SKILL.md) section 6).
 2. `scripts/ci-local.sh` green (`--full` before pushing anything that touches `src/` or tests).
    A Rust change also passes `cargo fmt --all --check`,
    `cargo clippy --workspace --all-targets -- -D warnings`, `cargo xtask check-layers`,
