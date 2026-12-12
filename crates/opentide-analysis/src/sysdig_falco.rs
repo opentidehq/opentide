@@ -630,6 +630,21 @@ mod file_tests {
         assert_eq!(covered(append, field), "\"and container.nope = 1\"");
     }
 
+    /// An append is read after its base's text, so the engine's columns are
+    /// the base's and the fragment's together: its finding is at the whole
+    /// value, whatever the length of the base in the file.
+    #[test]
+    fn an_append_is_marked_whole_even_after_a_short_base_in_the_file() {
+        let tenants = vec!["eu3".to_owned()];
+        let text = "[[macros]]\nname = \"b\"\ntenants = [\"eu3\"]\ncondition = \"a\"\n\n[[macros]]\nname = \"b\"\nappend = true\ntenants = [\"eu3\"]\ncondition = \"and container.nope = 1\"\n";
+        let found = diagnostics(text, &tenants, None);
+        let field = found
+            .iter()
+            .find(|f| f.code == "falco_unknown_field" && f.message.contains("container.nope"))
+            .unwrap_or_else(|| panic!("{found:?}"));
+        assert_eq!(covered(text, field), "\"and container.nope = 1\"");
+    }
+
     /// An append is one finding for one fault, counting every code: one that
     /// does not join is `falco_append_condition` and nothing else, one with
     /// no base is `sysdig_falco_base_missing` and no unknown placeholder,

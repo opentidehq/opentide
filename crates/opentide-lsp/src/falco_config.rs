@@ -1,18 +1,19 @@
 //! `.opentide/configurations/platforms/sysdig-falco.toml` in the editor
 //! (#3493): an open buffer, or a closed file of a workspace pull, reports what
-//! `opentide validate` reports of it, at the spans the one parser gives
-//! (`opentide_workspace::sysdig_falco::read`).
+//! `opentide validate` reports of it, because both call the one composition,
+//! `opentide_analysis::sysdig_falco::diagnostics`: the parser's findings
+//! (`opentide_workspace::sysdig_falco::parse`: shape, tenants, names,
+//! duplicates, cycles) and the Falco engine's on each macro's condition and
+//! each append's base, each at its span.
 //!
-//! - findings: the parser's ([`Issue`](opentide_workspace::sysdig_falco::Issue):
-//!   the file's shape, tenants, names, duplicates, cycles), and the Falco
-//!   engine's on each macro's condition and each append's base
-//!   ([`falco_entry_diagnostics`]), against the tenants' snapshots;
 //! - completion of a `tenants` array offers the configured Sysdig tenants not
-//!   yet named;
+//!   yet named, in an array still being typed too, and inside a started string;
 //! - hover over a `name` says what the entry is and where it deploys.
 //!
-//! The file is read from the text the editor holds, in an in-memory workspace
-//! beside the root's `sysdig.toml`, so the real root's place does not matter.
+//! The file is read from the text the editor holds. The tenants are those of
+//! the root's `sysdig.toml`, read in an in-memory workspace, so the real root's
+//! place does not matter; a `sysdig.toml` that cannot be used (being typed)
+//! judges no tenant.
 
 use std::path::Path;
 
@@ -180,40 +181,52 @@ fn tenants_array_at(text: &str, offset: usize) -> Option<TenantsArray> {
         line_start += line.len();
     }
     let from = open_at?;
-    // Strings and brackets from the `[` to the cursor: a `]` outside a
-    // string closes the array.
-    let mut quote: Option<char> = None;
-    for ch in before.get(from..)?.chars() {
-        match quote {
-            Some(open) if ch == open => quote = None,
-            Some(_) => {}
-            None if ch == '"' || ch == '\'' => quote = Some(ch),
-            None if ch == ']' => return None,
-            None => {}
-        }
-    }
-    // What the array names, to its end (or the end of the line, unclosed).
+    // One pass over what follows the `[`: strings, comments and the `]` that
+    // closes the array (outside both). The state at the cursor says whether it
+    // is inside the array, inside a string, or inside a comment.
     let rest = text.get(from..)?;
-    let end = rest
-        .find(']')
-        .unwrap_or_else(|| rest.find('\n').unwrap_or(rest.len()));
+    let cursor = offset - from;
     let mut named = Vec::new();
-    let mut current: Option<(char, String)> = None;
-    for ch in rest.get(..end)?.chars() {
-        match current.take() {
-            Some((open, mut name)) => {
-                if ch == open {
-                    named.push(name);
-                } else {
-                    name.push(ch);
-                    current = Some((open, name));
-                }
-            }
-            None if ch == '"' || ch == '\'' => current = Some((ch, String::new())),
-            None => {}
+    let mut name = String::new();
+    let mut quote: Option<char> = None;
+    let mut comment = false;
+    let mut at_cursor: Option<(Option<char>, bool)> = None;
+    let mut line_start = true;
+    for (at, ch) in rest.char_indices() {
+        if at == cursor {
+            at_cursor = Some((quote, comment));
         }
+        if at < cursor && ch == ']' && quote.is_none() && !comment {
+            // Closed before the cursor.
+            return None;
+        }
+        if comment {
+            comment = ch != '\n';
+        } else if let Some(open) = quote {
+            if ch == open {
+                named.push(std::mem::take(&mut name));
+                quote = None;
+            } else {
+                name.push(ch);
+            }
+        } else if ch == '"' || ch == '\'' {
+            quote = Some(ch);
+        } else if ch == '#' {
+            comment = true;
+        } else if ch == ']' {
+            break;
+        } else if ch == '[' && line_start {
+            // A table header: the array was never closed.
+            break;
+        }
+        line_start = ch == '\n' || (line_start && ch.is_whitespace());
     }
-    let open_string = quote.map(|open| {
+    // The cursor at the very end of the text.
+    let (open, in_comment) = at_cursor.unwrap_or((quote, comment));
+    if in_comment {
+        return None;
+    }
+    let open_string = open.map(|open| {
         let after = text.get(offset..).unwrap_or_default();
         let line = after.split('\n').next().unwrap_or_default();
         (open, line.contains(open))
@@ -452,6 +465,25 @@ mod tests {
         assert_eq!(insert.as_deref(), Some("\"lab\""));
         let (_, insert) = complete(&format!("{head}tenants = ['l|']\n")).unwrap();
         assert_eq!(insert.as_deref(), Some("'eu3"));
+    }
+
+    #[test]
+    fn a_bracket_in_a_comment_does_not_end_the_array() {
+        let head = "[[lists]]\nname = \"a\"\n";
+        // A `]` in a comment on an earlier line, and a `#` in a name.
+        let (labels, _) = complete(&format!(
+            "{head}tenants = [\"eu3\", # lab] is for later\n  |\n]\n"
+        ))
+        .unwrap();
+        assert_eq!(labels, ["lab"]);
+        let (labels, _) = complete(&format!("{head}tenants = [\"e#u3\", |]\n")).unwrap();
+        assert_eq!(labels, ["eu3", "lab"]);
+        // A name in a comment is not named; the cursor in a comment offers none.
+        let (labels, _) = complete(&format!("{head}tenants = [ # \"eu3\"\n  |\n]\n")).unwrap();
+        assert_eq!(labels, ["eu3", "lab"]);
+        assert!(complete(&format!("{head}tenants = [\"eu3\", # la|\n]\n")).is_none());
+        // A table header ends an array that was never closed.
+        assert!(complete(&format!("{head}tenants = [\"eu3\"\n[[macros]]\n|\n")).is_none());
     }
 
     #[test]
