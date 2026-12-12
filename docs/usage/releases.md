@@ -7,6 +7,36 @@ description: Public package versions of opentide on PyPI.
 
 Every version of the [`opentide`](https://pypi.org/project/opentide/) package, newest first. Each opens with what it does for you, then the steps to take after upgrading, then what changed, under the same headings every time: Breaking, Added, Changed, Deprecated, Removed, Fixed and Security. Pin a version in CI. [`CHANGELOG.md`](https://github.com/opentidehq/opentide/blob/development/CHANGELOG.md) records every change in full; GitHub Releases are tagged `v*` and publish to PyPI.
 
+## 1.3.1 — 12 December 2026
+
+Sysdig's Falco macros and lists move into `platforms/sysdig.toml`.
+
+**Install**
+
+```bash
+pip install opentide==1.3.1
+export OPENTIDE_REPO_ROOT=/path/to/detection-repo
+opentide validate --strict
+```
+
+**Upgrade**
+
+1. If you have `.opentide/configurations/platforms/sysdig-falco.toml`, move its `[[macros]]` and `[[lists]]` tables, unchanged, to the end of `.opentide/configurations/platforms/sysdig.toml`, then delete `sysdig-falco.toml`.
+
+**Breaking**
+
+- **Falco macros and lists for Sysdig live in `platforms/sysdig.toml`**, as top-level `[[macros]]` and `[[lists]]` beside its `[[tenants]]`, with the same keys and checks. 1.3.0 put them in a separate `platforms/sysdig-falco.toml`, which is no longer read: while it stands, `validate`, the editor and `deploy` report `sysdig_falco_file_moved`, and deploy sends nothing for Sysdig. The state in `.opentide/states/sysdig-falco/` is unchanged ([#3560](https://github.com/opentidehq/opentide/issues/3560)).
+
+See the [CHANGELOG](https://github.com/opentidehq/opentide/blob/development/CHANGELOG.md#131--2026-12-12) for every change.
+
+**Links**
+
+- [PyPI](https://pypi.org/project/opentide/1.3.1/)
+- [crates.io](https://crates.io/crates/opentide/1.3.1)
+- [npm](https://www.npmjs.com/package/@opentide/opentide/v/1.3.1)
+- [GitHub Release](https://github.com/opentidehq/opentide/releases/tag/v1.3.1)
+- [CHANGELOG](https://github.com/opentidehq/opentide/blob/development/CHANGELOG.md)
+
 ## 1.3.0 — 12 December 2026
 
 Complete Datadog support, better Defender, Sentinel and Sysdig deploys, and formal verification of the core.

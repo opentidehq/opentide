@@ -6,6 +6,18 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Eac
 
 ## [Unreleased]
 
+## [1.3.1] — 2026-12-12
+
+Sysdig's Falco macros and lists move into `platforms/sysdig.toml`.
+
+### Upgrade
+
+1. If you have `.opentide/configurations/platforms/sysdig-falco.toml`, move its `[[macros]]` and `[[lists]]` tables, unchanged, to the end of `.opentide/configurations/platforms/sysdig.toml`, then delete `sysdig-falco.toml`.
+
+### Breaking
+
+- **Falco macros and lists for Sysdig move into `platforms/sysdig.toml`** ([#3560](https://github.com/opentidehq/opentide/issues/3560)). They are the top-level `[[macros]]` and `[[lists]]` of `.opentide/configurations/platforms/sysdig.toml`, beside its `[[tenants]]`, with the same keys and checks as before. `platforms/sysdig-falco.toml` is no longer read: while it stands, `validate`, the editor and `deploy` report `sysdig_falco_file_moved`, and deploy sends nothing for Sysdig. The state files in `.opentide/states/sysdig-falco/` stay where they are.
+
 ## [1.3.0] — 2026-12-12
 
 Complete Datadog support, better Defender, Sentinel and Sysdig deploys, and formal verification of the core.
@@ -3188,7 +3200,8 @@ export OPENTIDE_REPO_ROOT=/path/to/detection-repo
 opentide validate --strict
 ```
 
-[Unreleased]: https://github.com/opentidehq/opentide/compare/v1.3.0...HEAD
+[Unreleased]: https://github.com/opentidehq/opentide/compare/v1.3.1...HEAD
+[1.3.1]: https://github.com/opentidehq/opentide/releases/tag/v1.3.1
 [1.3.0]: https://github.com/opentidehq/opentide/releases/tag/v1.3.0
 [1.2.0]: https://github.com/opentidehq/opentide/releases/tag/v1.2.0
 [1.1.0]: https://github.com/opentidehq/opentide/releases/tag/v1.1.0

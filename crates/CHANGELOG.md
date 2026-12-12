@@ -6,6 +6,30 @@ Each version's first paragraph is its summary: the GitHub Release and [opentide.
 
 ## [Unreleased]
 
+## [1.3.1] - 2026-12-12
+
+Sysdig's Falco macros and lists are read from `platforms/sysdig.toml`.
+
+### Breaking
+
+#### `opentide-lsp`
+
+- **Falco macros and lists are read from `platforms/sysdig.toml`** ([opentide#3560](https://github.com/opentidehq/opentide/issues/3560)). Diagnostics, semantic tokens, tenant completion and hover now apply to the top-level `[[macros]]` and `[[lists]]` of `platforms/sysdig.toml`, at their place in that file, open or closed. `platforms/sysdig-falco.toml` is no longer read: open or closed, it gets one `sysdig_falco_file_moved` at its start.
+
+#### `opentide-workspace`
+
+- **`sysdig_falco::FILE` is `platforms/sysdig.toml`** ([opentide#3560](https://github.com/opentidehq/opentide/issues/3560)). `sysdig_falco::read` reads the entries from the platform file and, while `sysdig_falco::MOVED_FILE` exists, adds the issue `sysdig_falco_file_moved`; `Issue::file` names the file an issue is about.
+
+#### `opentide-schema`
+
+- **`configuration::checks::FALCO_FILE_STEM` and `FALCO_FILE_KEY` are `MOVED_FALCO_FILE_STEM` and `MOVED_FALCO_FILE_KEY`** ([opentide#3560](https://github.com/opentidehq/opentide/issues/3560)). The Sysdig configuration model takes `macros` and `lists`, and `text_issues` and `file_issues` report the moved file with `MOVED_FALCO_FILE_MESSAGE`.
+
+### Added
+
+#### `opentide-core`
+
+- **`codes::SYSDIG_FALCO_FILE_MOVED`** ([opentide#3560](https://github.com/opentidehq/opentide/issues/3560)): a workspace still has `platforms/sysdig-falco.toml`, which is no longer read.
+
 ## [1.3.0] - 2026-12-12
 
 Sysdig policies, macros and lists in the editor, and formal verification of the core.
@@ -1847,7 +1871,8 @@ The first working server serves KQL, SPL and Tide YAML over stdio and WASM, with
 - **A frozen HighlightSpec with generated editor maps.** Semantic tokens use the standard LSP legend.
 - **Stdio and WASM hosts, with Zed, Helix and Neovim samples.**
 
-[Unreleased]: https://github.com/opentidehq/opentide/compare/v1.3.0...HEAD
+[Unreleased]: https://github.com/opentidehq/opentide/compare/v1.3.1...HEAD
+[1.3.1]: https://github.com/opentidehq/opentide/releases/tag/v1.3.1
 [1.3.0]: https://github.com/opentidehq/opentide/releases/tag/v1.3.0
 [1.2.0]: https://github.com/opentidehq/opentide/releases/tag/v1.2.0
 [1.1.0]: https://github.com/opentidehq/opentide/releases/tag/v1.1.0
