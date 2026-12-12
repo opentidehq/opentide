@@ -8,7 +8,7 @@ Each version's first paragraph is its summary: the GitHub Release and [opentide.
 
 ## [1.3.0] - 2026-12-12
 
-The editor completes and checks Sysdig policies, macros and lists against the tenants' snapshots. The Tide grammar's scopes are a YAML file's.
+Sysdig policies, macros and lists in the editor, and formal verification of the core.
 
 ### Upgrade
 

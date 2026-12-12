@@ -20,7 +20,7 @@ Detection content in opentide is a small graph of typed objects. Understanding t
   <Card title="How opentide works" href="./how-it-works.md" description="The full lifecycle: author → generate → validate → deploy → document." />
   <Card title="Object model" href="./concepts/object-model.md" description="Threats, objectives, and rules — and how they chain together." />
   <Card title="Platforms" href="./concepts/platforms.md" description="Which SIEM/EDR platforms deploy and which support query validation." />
-  <Card title="1.3.0 release" href="./releases.md" description="Current PyPI release — pin opentide==1.3.0. Sysdig deploys join policies by id and manage your Falco macros and lists. Datadog blocks take every rule form Datadog creates." />
+  <Card title="1.3.0 release" href="./releases.md" description="Current PyPI release — pin opentide==1.3.0. Complete Datadog support, better Defender, Sentinel and Sysdig deploys, and formal verification of the core." />
 </Cards>
 
 ## Pick your path

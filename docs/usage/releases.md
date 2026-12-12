@@ -9,7 +9,7 @@ Every version of the [`opentide`](https://pypi.org/project/opentide/) package, n
 
 ## 1.3.0 — 12 December 2026
 
-Sysdig deploys join policies by id and manage your Falco macros and lists. Datadog blocks take every rule form Datadog creates.
+Complete Datadog support, better Defender, Sentinel and Sysdig deploys, and formal verification of the core.
 
 **Install**
 

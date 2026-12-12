@@ -8,7 +8,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Eac
 
 ## [1.3.0] — 2026-12-12
 
-Sysdig deploys join policies by id and manage your Falco macros and lists. Datadog blocks take every rule form Datadog creates.
+Complete Datadog support, better Defender, Sentinel and Sysdig deploys, and formal verification of the core.
 
 ### Upgrade
 
