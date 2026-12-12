@@ -16,40 +16,28 @@
 
 use std::path::Path;
 
-use opentide_analysis::sysdig_falco::falco_entry_diagnostics;
-use opentide_analysis::toml_string::decode;
-use opentide_core::sysdig::{FalcoWorkspace, Tenants};
-use opentide_core::{ByteSpan, CompletionItem, Diagnostic, LineIndex, Severity, span_to_range};
+use opentide_analysis::sysdig_falco::diagnostics as file_diagnostics;
+use opentide_core::sysdig::Tenants;
+use opentide_core::{ByteSpan, CompletionItem, Diagnostic, Severity, span_to_range};
 use opentide_schema::configuration::checks::FALCO_FILE_KEY;
 use opentide_schema::configuration::checks::configured_sysdig_tenants;
 use opentide_workspace::MemoryFs;
-use opentide_workspace::catalogs::falco as catalog;
 use opentide_workspace::config;
 use opentide_workspace::root::Roots;
-use opentide_workspace::sysdig_falco::{self, Body, Entry, Read};
+use opentide_workspace::sysdig_falco::{self, Body, Entry};
 
 /// Whether `path` is a workspace's Sysdig Falco configuration.
 pub(crate) fn is_falco_configuration(path: &str) -> bool {
     opentide_analysis::configuration_path(path).as_deref() == Some(FALCO_FILE_KEY)
 }
 
-/// The file as the parser reads it, and the workspace name resolution reads.
-pub(crate) struct Loaded {
-    read: Read,
-    workspace: FalcoWorkspace,
-    /// Whether the configuration could be used: when it could not (a
-    /// `sysdig.toml` being typed), no tenant is known, and the file's tenants
-    /// are not judged.
-    configured: bool,
-}
-
-/// `text` as the file, beside `sysdig_toml` (the root's `platforms/sysdig.toml`,
-/// when it has one), whose `[[tenants]]` the entries are checked against. The
-/// file is parsed once.
-pub(crate) fn load(text: &str, sysdig_toml: Option<&str>) -> Loaded {
+/// The tenants the root's `sysdig.toml` configures, or `None` when it cannot
+/// be used (a file being typed): no tenant is known then, and the file's
+/// tenants are not judged. `None` for a root without a `sysdig.toml` too,
+/// which names none: that is a configuration with no tenant.
+fn tenants_of(sysdig_toml: Option<&str>) -> Option<Vec<String>> {
     let root = Path::new("/workspace");
     let fs = MemoryFs::new();
-    fs.write(root.join(sysdig_falco::FILE), text.as_bytes());
     if let Some(sysdig) = sysdig_toml {
         fs.write(
             root.join(".opentide/configurations/platforms/sysdig.toml"),
@@ -62,25 +50,9 @@ pub(crate) fn load(text: &str, sysdig_toml: Option<&str>) -> Loaded {
         tide_workspace: false,
         ceilings: Vec::new(),
     };
-    let tenants = config::load(&fs, &roots)
-        .map(|configuration| configured_sysdig_tenants(configuration.resolved.tree.node()));
-    let configured = tenants.is_ok();
-    let tenants = tenants.unwrap_or_default();
-    let read = sysdig_falco::read(&fs, root, &tenants);
-    let workspace = FalcoWorkspace {
-        definitions: read
-            .entries
-            .iter()
-            .filter(|entry| entry.enabled)
-            .map(catalog::definition)
-            .collect(),
-        tenants,
-    };
-    Loaded {
-        read,
-        workspace,
-        configured,
-    }
+    config::load(&fs, &roots)
+        .ok()
+        .map(|configuration| configured_sysdig_tenants(configuration.resolved.tree.node()))
 }
 
 fn diagnostic(
@@ -106,91 +78,30 @@ fn diagnostic(
     }
 }
 
-/// Where in the file the engine's finding on a macro's condition is: the
-/// token it names, when the condition is the text the engine read (a whole
-/// condition on one line); else the whole value.
-fn condition_span(text: &str, entry: &Entry, found: &Diagnostic) -> sysdig_falco::Span {
-    let narrowed = (|| {
-        let Body::Condition(joined) = &entry.body else {
-            return None;
-        };
-        let decoded = decode(text.get(entry.body_span.clone())?, entry.body_span.start)?;
-        // The engine read the condition with its lines joined: the offsets
-        // of the text are the file's only where the two are one text.
-        if entry.append || decoded.text != *joined {
-            return None;
-        }
-        let lines = LineIndex::new(&decoded.text);
-        let start = lines.offset(found.range.start);
-        let end = lines.offset(found.range.end);
-        decoded.source_span(start, end.min(decoded.text.len()))
-    })();
-    narrowed.unwrap_or_else(|| entry.body_span.clone())
-}
-
-/// Every finding of the file: the parser's, then the engine's. An engine
-/// finding on a condition is dropped where the parser has already refused
-/// that value (an append that starts with neither `and` nor `or`, a blank
-/// condition): the rest of its findings are about text the author has yet to
-/// mend.
+/// Every finding of the file, from `opentide_analysis::sysdig_falco::diagnostics`
+/// (`opentide validate`'s own composition), each at its span. Without a
+/// configuration to judge them by, the tenants are not wrong: `opentide
+/// validate` stops at the configuration itself.
 pub(crate) fn diagnostics(
     text: &str,
     sysdig_toml: Option<&str>,
     snapshots: Option<&Tenants>,
 ) -> Vec<Diagnostic> {
-    let loaded = load(text, sysdig_toml);
-    let mut out: Vec<Diagnostic> = loaded
-        .read
-        .issues
-        .iter()
-        // Without a configuration to judge them by, the tenants are not
-        // wrong: `opentide validate` stops at the configuration itself.
-        .filter(|issue| loaded.configured || issue.code != "sysdig_falco_tenant")
-        .map(|issue| {
+    let tenants = tenants_of(sysdig_toml);
+    let configured = tenants.is_some();
+    file_diagnostics(text, &tenants.unwrap_or_default(), snapshots)
+        .into_iter()
+        .filter(|found| configured || found.code != "sysdig_falco_tenant")
+        .map(|found| {
             diagnostic(
                 text,
-                &issue.span,
-                issue.code,
-                Severity::Error,
-                issue.message.clone(),
+                &found.span,
+                &found.code,
+                found.severity,
+                found.message,
             )
         })
-        .collect();
-    // The workspace holds the enabled entries, in file order; a finding names
-    // its entry by that index.
-    let enabled: Vec<&Entry> = loaded
-        .read
-        .entries
-        .iter()
-        .filter(|entry| entry.enabled)
-        .collect();
-    for finding in falco_entry_diagnostics(&loaded.workspace, snapshots) {
-        let Some(entry) = enabled.get(finding.entry) else {
-            continue;
-        };
-        let found = finding.diagnostic;
-        let span = if finding.field == "name" {
-            entry.name_span.clone()
-        } else {
-            if loaded
-                .read
-                .issues
-                .iter()
-                .any(|issue| issue.span == entry.body_span)
-            {
-                continue;
-            }
-            condition_span(text, entry, &found)
-        };
-        out.push(diagnostic(
-            text,
-            &span,
-            &found.code,
-            found.severity,
-            found.message,
-        ));
-    }
-    out
+        .collect()
 }
 
 fn inside(span: &sysdig_falco::Span, offset: usize) -> bool {
@@ -229,9 +140,8 @@ fn describe(entry: &Entry) -> String {
 }
 
 /// What hovering over the `name` of an entry says.
-pub(crate) fn hover(text: &str, offset: usize, sysdig_toml: Option<&str>) -> Option<String> {
-    load(text, sysdig_toml)
-        .read
+pub(crate) fn hover(text: &str, offset: usize) -> Option<String> {
+    sysdig_falco::parse(text, &[])
         .entries
         .iter()
         .find(|entry| inside(&entry.name_span, offset))
@@ -311,29 +221,6 @@ fn tenants_array_at(text: &str, offset: usize) -> Option<TenantsArray> {
     Some(TenantsArray { named, open_string })
 }
 
-/// The tenants the root's `sysdig.toml` configures: none when it cannot be
-/// used.
-fn configured_tenants(sysdig_toml: Option<&str>) -> Vec<String> {
-    let Some(sysdig) = sysdig_toml else {
-        return Vec::new();
-    };
-    let root = Path::new("/workspace");
-    let fs = MemoryFs::new();
-    fs.write(
-        root.join(".opentide/configurations/platforms/sysdig.toml"),
-        sysdig.as_bytes(),
-    );
-    let roots = Roots {
-        repo: root.to_path_buf(),
-        workspace: root.to_path_buf(),
-        tide_workspace: false,
-        ceilings: Vec::new(),
-    };
-    config::load(&fs, &roots)
-        .map(|configuration| configured_sysdig_tenants(configuration.resolved.tree.node()))
-        .unwrap_or_default()
-}
-
 /// Completion in a `tenants` array: the configured tenants it does not name
 /// yet. Typed after a quote the item is the name that quote opened (and the
 /// closing one, unless it is there already); typed apart from one, a quoted
@@ -346,7 +233,8 @@ pub(crate) fn completions(
 ) -> Option<Vec<CompletionItem>> {
     let array = tenants_array_at(text, offset)?;
     Some(
-        configured_tenants(sysdig_toml)
+        tenants_of(sysdig_toml)
+            .unwrap_or_default()
             .into_iter()
             .filter(|tenant| !array.named.contains(tenant))
             .map(|tenant| {
@@ -512,14 +400,14 @@ mod tests {
         let text = "[[lists]]\nname = \"ci_runners\"\ntenants = [\"eu3\"]\nitems = [1, 2]\n[[macros]]\nname = \"m\"\nappend = true\nenabled = false\ntenants = [\"eu3\", \"lab\"]\ncondition = \"and container.id != host\"\n";
         let at = |needle: &str| text.find(needle).unwrap() + 1;
         assert_eq!(
-            hover(text, at("ci_runners"), Some(SYSDIG)).unwrap(),
+            hover(text, at("ci_runners")).unwrap(),
             "**ci_runners** · Falco list, 2 items\n\ndeploys to `eu3`"
         );
         assert_eq!(
-            hover(text, at("\"m\""), Some(SYSDIG)).unwrap(),
+            hover(text, at("\"m\"")).unwrap(),
             "**m** · Falco macro, an append (disabled)\n\ndeploys to `eu3`, `lab`"
         );
-        assert_eq!(hover(text, at("items"), Some(SYSDIG)), None);
+        assert_eq!(hover(text, at("items")), None);
     }
 
     /// The completion inserted at `|` in `with_cursor`, if any: the labels,
