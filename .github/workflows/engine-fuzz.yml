@@ -191,6 +191,11 @@ jobs:
       - name: Fuzz the shard
         env:
           SHARD: ${{ matrix.shard }}
+          # Every target's scratch folders (`tempfile::tempdir()`) go to memory, not the
+          # runner's disk: a save syncs its file, and on the disk a sync waited past the
+          # engine's 2 s timeout (#3352, #3424). Only they use it: the corpus, the crashes
+          # and the cargo target directory stay under the workspace. Linux only (this job).
+          TMPDIR: /dev/shm
         run: python3 scripts/ci/nightly_fuzz.py shard --plan fuzz-plan --shard "${SHARD}" --carried fuzz-carried
       # A step that failed or was cancelled by the time box still leaves what
       # it had: the corpus and the triage.
