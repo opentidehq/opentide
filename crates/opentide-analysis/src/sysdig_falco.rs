@@ -61,54 +61,47 @@ pub fn falco_entry_diagnostics(
         }
         if definition.append {
             out.extend(base_missing(workspace, snapshots, entry, definition));
+        } else {
+            out.extend(name_taken(snapshots, entry, definition));
         }
     }
     out
 }
 
-/// The text of `definition`'s base, for an append to be parsed after: the
-/// file's base for one of its tenants, else a snapshot's on one of its tenants, else (only for a
-/// tenant with no snapshot) a bundled default's; `None` when there is none.
+/// The text of `definition`'s base, for an append to be parsed after, as
+/// Sysdig joins it on the first of the append's tenants that has one: the
+/// base's own text (the file's base for the tenant, else the snapshot's base
+/// entry, else (only for a tenant with no snapshot) a bundled default's),
+/// then the snapshot's appends the tenant's state file does not record. The
+/// deployed copy of this very append is one of the recorded ones, so it is
+/// not in the text; the caller puts the file's append after it. `None` when
+/// no tenant has a base. It is the rule side's resolution
+/// (`Context::workspace_pieces`), so both read a name alike.
 fn base_text(
     workspace: &FalcoWorkspace,
     snapshots: Option<&Tenants>,
     definition: &Definition,
 ) -> Option<String> {
-    let in_file = workspace
+    // The file's bases only: its appends are not part of the base.
+    let bases: std::sync::Arc<[Definition]> = workspace
         .definitions
         .iter()
-        .find(|d| {
-            !d.append
-                && d.kind == definition.kind
-                && d.name == definition.name
-                // The base defined for the same tenant, not for another.
-                && definition.tenants.iter().any(|t| d.deploys_to(t))
-        })
-        .map(|d| d.condition.clone());
-    let in_snapshot = || {
-        definition.tenants.iter().find_map(|tenant| {
-            snapshots?
-                .get(tenant)?
-                .macros
-                .get(&definition.name)
-                .cloned()
-        })
-    };
-    let in_defaults = || {
-        // Step 4 is only for a tenant without a snapshot.
-        let unsnapshotted = definition
-            .tenants
-            .iter()
-            .any(|tenant| snapshots.is_none_or(|all| !all.contains_key(tenant)));
-        if !unsnapshotted {
-            return None;
-        }
-        Catalog::cached()
-            .macros
-            .get(&definition.name)
-            .map(|m| m.condition.clone())
-    };
-    in_file.or_else(in_snapshot).or_else(in_defaults)
+        .filter(|d| !d.append)
+        .cloned()
+        .collect();
+    definition.tenants.iter().find_map(|tenant| {
+        let context = Context {
+            tenants: snapshots
+                .and_then(|all| all.get(tenant))
+                .map(|names| vec![(tenant.clone(), std::sync::Arc::clone(names))])
+                .unwrap_or_default(),
+            definitions: Some(std::sync::Arc::clone(&bases)),
+            ..Context::default()
+        };
+        context
+            .workspace_pieces(definition.kind, &definition.name, Some(tenant))
+            .map(|pieces| pieces.join(" "))
+    })
 }
 
 fn condition_diagnostics(
@@ -254,6 +247,87 @@ fn base_missing(
         let diagnostic = match severity {
             Severity::Error => Diagnostic::error(codes::SYSDIG_FALCO_BASE_MISSING, message, here()),
             _ => Diagnostic::warning(codes::SYSDIG_FALCO_BASE_MISSING, message, here()),
+        };
+        Some(EntryFinding {
+            entry,
+            field: "name",
+            diagnostic,
+        })
+    };
+    [
+        finding(errors, Severity::Error),
+        finding(warnings, Severity::Warning),
+    ]
+    .into_iter()
+    .flatten()
+    .collect()
+}
+
+/// `sysdig_falco_name_taken` for `definition`, a base, on each of its tenants
+/// whose snapshot already holds a base of the name that is not its own: a
+/// non-append entry the tenant's state file does not record, Sysdig's own
+/// included. Sysdig refuses a second base of a name, and deploy's preflight
+/// says the same. An error naming the tenants with a snapshot; without one
+/// the bundled Falco defaults stand in (they are Sysdig's own bases), and the
+/// finding is a warning. A snapshot taken before entries were recorded has no
+/// ids to tell its bases apart, so it says nothing.
+fn name_taken(
+    snapshots: Option<&Tenants>,
+    entry: usize,
+    definition: &Definition,
+) -> Vec<EntryFinding> {
+    let catalog = Catalog::cached();
+    let mut errors: Vec<&str> = Vec::new();
+    let mut warnings: Vec<&str> = Vec::new();
+    for tenant in &definition.tenants {
+        match snapshots.and_then(|all| all.get(tenant)) {
+            Some(names) => {
+                let entries = match definition.kind {
+                    DefinitionKind::Macro => names.macro_entries.get(&definition.name),
+                    DefinitionKind::List => names.list_entries.get(&definition.name),
+                };
+                let taken = entries.is_some_and(|entries| {
+                    entries.iter().any(|e| {
+                        !e.append
+                            && !names.recorded.iter().any(|r| {
+                                !r.append
+                                    && r.kind == definition.kind
+                                    && r.name == definition.name
+                                    && r.id == e.id
+                            })
+                    })
+                });
+                if taken {
+                    errors.push(tenant);
+                }
+            }
+            None => {
+                let held = match definition.kind {
+                    DefinitionKind::Macro => catalog.macros.contains_key(&definition.name),
+                    DefinitionKind::List => catalog.lists.contains_key(&definition.name),
+                };
+                if held {
+                    warnings.push(tenant);
+                }
+            }
+        }
+    }
+    let finding = |tenants: Vec<&str>, severity: Severity| {
+        if tenants.is_empty() {
+            return None;
+        }
+        let message = format!(
+            "the {} `{}` is already defined for {}, by another base (Sysdig's own, or one this workspace has not deployed): Sysdig refuses a second base of a name. Append to it, rename this entry, or record the existing entry's id in the tenant's state file",
+            match definition.kind {
+                DefinitionKind::Macro => "macro",
+                DefinitionKind::List => "list",
+            },
+            definition.name,
+            opentide_falco::tenants_shown(&tenants)
+        );
+        let diagnostic = match severity {
+            Severity::Error => Diagnostic::error(codes::SYSDIG_FALCO_NAME_TAKEN, message, here()),
+            _ => Diagnostic::warning(codes::SYSDIG_FALCO_NAME_TAKEN, message, here()),
         };
         Some(EntryFinding {
             entry,
@@ -477,6 +551,137 @@ mod tests {
                 .insert((*name).to_owned(), (*condition).to_owned());
         }
         [(tenant.to_owned(), Arc::new(names))].into_iter().collect()
+    }
+
+    /// A snapshot of `tenant` holding `name` as entries: a base (id 1), the
+    /// deployed copy of this workspace's append (id 2, recorded in the state
+    /// file) and one append nothing recorded (id 3).
+    fn entries_snapshot(tenant: &str, name: &str, recorded: &[(bool, i64)]) -> Tenants {
+        use opentide_core::sysdig::{RecordedEntry, SnapshotEntry};
+        let mut names = TenantNames::default();
+        names.macros.insert(
+            name.to_owned(),
+            "evt.type = open and proc.name = old and proc.name = other".to_owned(),
+        );
+        let item = |id: i64, append: bool, condition: &str| SnapshotEntry {
+            id,
+            append,
+            condition: condition.to_owned(),
+            items: Vec::new(),
+        };
+        names.macro_entries.insert(
+            name.to_owned(),
+            vec![
+                item(1, false, "evt.type = open"),
+                item(2, true, "and proc.name = old"),
+                item(3, true, "and proc.name = other"),
+            ],
+        );
+        names.recorded = recorded
+            .iter()
+            .map(|(append, id)| RecordedEntry {
+                kind: DefinitionKind::Macro,
+                name: name.to_owned(),
+                append: *append,
+                id: *id,
+            })
+            .collect();
+        [(tenant.to_owned(), Arc::new(names))].into_iter().collect()
+    }
+
+    /// #3493: an append's base text is the base entry's own text and the
+    /// snapshot's appends the state file does not record: the deployed copy
+    /// of this very append (recorded) is not in it, so the append is not
+    /// parsed after itself. It fails on the snapshot's joined text.
+    #[test]
+    fn an_appends_base_text_leaves_out_its_own_deployed_copy() {
+        let append = entry(
+            DefinitionKind::Macro,
+            "hook",
+            "and proc.name = new",
+            true,
+            &["eu3"],
+        );
+        let snapshots = entries_snapshot("eu3", "hook", &[(true, 2)]);
+        let ws = workspace(vec![append.clone()]);
+        assert_eq!(
+            base_text(&ws, Some(&snapshots), &append).as_deref(),
+            Some("evt.type = open and proc.name = other")
+        );
+        // Nothing recorded: every snapshot append is another's.
+        let snapshots = entries_snapshot("eu3", "hook", &[]);
+        assert_eq!(
+            base_text(&ws, Some(&snapshots), &append).as_deref(),
+            Some("evt.type = open and proc.name = old and proc.name = other")
+        );
+        // With a base of its own, the file's text replaces the snapshot's.
+        let base = entry(
+            DefinitionKind::Macro,
+            "hook",
+            "evt.type = execve",
+            false,
+            &["eu3"],
+        );
+        let ws = workspace(vec![base, append.clone()]);
+        let snapshots = entries_snapshot("eu3", "hook", &[(true, 2)]);
+        assert_eq!(
+            base_text(&ws, Some(&snapshots), &append).as_deref(),
+            Some("evt.type = execve and proc.name = other")
+        );
+    }
+
+    /// `sysdig_falco_name_taken`: a base whose name the tenant's snapshot
+    /// holds with another base is an error; a base the state file records is
+    /// its own; an append is never one; without a snapshot, a bundled
+    /// default's name is a warning.
+    #[test]
+    fn a_base_whose_name_is_taken_is_reported_per_kind_of_tenant() {
+        let base = entry(
+            DefinitionKind::Macro,
+            "hook",
+            "evt.type = execve",
+            false,
+            &["eu3", "us2"],
+        );
+        let snapshots = entries_snapshot("eu3", "hook", &[]);
+        let found = falco_entry_diagnostics(&workspace(vec![base.clone()]), Some(&snapshots));
+        assert_eq!(codes_of(&found), [("sysdig_falco_name_taken", "name")]);
+        assert_eq!(found[0].diagnostic.severity, Severity::Error);
+        assert!(found[0].diagnostic.message.contains("eu3"));
+        // The base the state file records is this entry's own.
+        let snapshots = entries_snapshot("eu3", "hook", &[(false, 1)]);
+        assert!(
+            falco_entry_diagnostics(&workspace(vec![base.clone()]), Some(&snapshots)).is_empty()
+        );
+        // An append is not a second base; a list is not a macro.
+        let append = entry(
+            DefinitionKind::Macro,
+            "hook",
+            "and proc.name = x",
+            true,
+            &["eu3"],
+        );
+        let snapshots = entries_snapshot("eu3", "hook", &[]);
+        assert!(falco_entry_diagnostics(&workspace(vec![append]), Some(&snapshots)).is_empty());
+        let list = entry(DefinitionKind::List, "hook", "x", false, &["eu3"]);
+        assert!(falco_entry_diagnostics(&workspace(vec![list]), Some(&snapshots)).is_empty());
+        // No snapshot: a bundled default's name warns.
+        let name = Catalog::cached()
+            .macros
+            .keys()
+            .next()
+            .expect("a default macro")
+            .clone();
+        let taken = entry(
+            DefinitionKind::Macro,
+            &name,
+            "evt.type = execve",
+            false,
+            &["eu3"],
+        );
+        let found = falco_entry_diagnostics(&workspace(vec![taken]), None);
+        assert_eq!(codes_of(&found), [("sysdig_falco_name_taken", "name")]);
+        assert_eq!(found[0].diagnostic.severity, Severity::Warning);
     }
 
     /// An append's base text: the file's base of the same kind and name
@@ -812,6 +1017,46 @@ mod file_tests {
             )
             .is_empty()
         );
+    }
+
+    /// `sysdig_falco_name_taken` through the file's one composition, at the
+    /// entry's name: an error on a tenant whose snapshot holds another base,
+    /// nothing once the state file records that base.
+    #[test]
+    fn a_taken_base_name_is_reported_at_the_entry() {
+        use opentide_core::sysdig::{RecordedEntry, SnapshotEntry};
+        let text =
+            "[[macros]]\nname = \"hook\"\ntenants = [\"eu3\"]\ncondition = \"evt.type = execve\"\n";
+        let tenants = vec!["eu3".to_owned()];
+        let mut names = TenantNames::default();
+        names
+            .macros
+            .insert("hook".to_owned(), "evt.type = open".to_owned());
+        names.macro_entries.insert(
+            "hook".to_owned(),
+            vec![SnapshotEntry {
+                id: 7,
+                condition: "evt.type = open".to_owned(),
+                ..Default::default()
+            }],
+        );
+        let snapshot = |names: &TenantNames| -> Tenants {
+            [("eu3".to_owned(), Arc::new(names.clone()))]
+                .into_iter()
+                .collect()
+        };
+        let found = diagnostics(text, &tenants, Some(&snapshot(&names)));
+        assert_eq!(found.len(), 1, "{found:?}");
+        assert_eq!(found[0].code, "sysdig_falco_name_taken");
+        assert_eq!(found[0].severity, Severity::Error);
+        assert_eq!(text.get(found[0].span.clone()), Some("\"hook\""));
+        names.recorded.push(RecordedEntry {
+            kind: DefinitionKind::Macro,
+            name: "hook".to_owned(),
+            append: false,
+            id: 7,
+        });
+        assert!(diagnostics(text, &tenants, Some(&snapshot(&names))).is_empty());
     }
 
     /// The text a diagnostic of `text` is at.
