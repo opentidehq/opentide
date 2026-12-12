@@ -1516,7 +1516,8 @@ fn pulled_diagnostics(
         let id = result_id(&found);
         Some(Arc::new((file_uri(path)?, id, found)))
     };
-    let entries = session.closed_entries(root, &open, &host, &build, Some(&key));
+    let mut entries = session.closed_entries(root, &open, &host, &build, Some(&key));
+    entries.extend(session.closed_falco_entry(root, &open, &build, Some(&key)));
     let Some(entry) = entries.first() else {
         return Err(format!(
             "{uri} is not open and is no object file the workspace holds (yet): ask again"
@@ -1753,6 +1754,7 @@ fn workspace_report(session: &Session) -> Vec<crate::session::ReportEntry> {
             Some(Arc::new((uri, id, found)))
         };
         entries.extend(session.closed_entries(root, &open, &host, &build, None));
+        entries.extend(session.closed_falco_entry(root, &open, &build, None));
     }
     entries
 }
@@ -1772,7 +1774,12 @@ fn handle_hover(session: &mut Session, params: lsp::HoverParams) -> Option<lsp::
             &session.sysdig_policies(doc.root),
         )
     })
-    .flatten();
+    .flatten()
+    .or_else(|| {
+        crate::falco_config::is_falco_configuration(&path)
+            .then(|| crate::falco_config::hover(&doc.text, offset))
+            .flatten()
+    });
     let value = if let Some(value) = setup {
         value
     } else if doc.language == LanguageId::Config {
@@ -1982,6 +1989,15 @@ fn candidates(
             &doc.text,
             offset,
             &session.sysdig_policies(doc.root),
+        )
+    {
+        return items;
+    }
+    if crate::falco_config::is_falco_configuration(&path)
+        && let Some(items) = crate::falco_config::completions(
+            &doc.text,
+            offset,
+            session.sysdig_toml(doc.root).as_deref(),
         )
     {
         return items;

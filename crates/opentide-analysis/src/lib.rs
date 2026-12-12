@@ -29,6 +29,7 @@ pub mod queries;
 pub mod sysdig_falco;
 pub mod sysdig_setup;
 pub mod tide;
+pub mod toml_string;
 mod yara;
 pub use crate::tide::sysdig_policies::{PolicyHint, SysdigPolicy, SysdigTenantPolicies};
 pub use crate::tide::{DocumentSymbol, ElasticTenant, IndexEntry, IndexedObject};
