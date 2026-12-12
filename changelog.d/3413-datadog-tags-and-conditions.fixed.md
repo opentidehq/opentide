@@ -1,5 +1,0 @@
-- **Datadog blocks no longer refuse tags and conditions Datadog accepts** ([#3413](https://github.com/opentidehq/opentide/issues/3413)). Datadog's own content was refused on 912 of 994 rules.
-  - `datadog_tag` accepts upper case and a leading digit: Datadog keeps a rule tag as written (`Team:SecOps`, `technique:T1098-account-manipulation`); only signals show it in lower case. It still refuses a space, a trailing `:`, characters other than ASCII letters, digits and `_-:./`, and tags over 200 characters, for the block's tags and the tenant's.
-  - `datadog_condition` accepts parentheses and a query on the right of a comparison (`exits > enters`), and refuses what Datadog refuses that it took before: a decimal under `threshold` (`a > 0.5`), and a query no case's condition uses.
-  - `datadog_condition_mixed` no longer warns when parentheses order `&&` and `||`.
-  - `datadog_window_order` also refuses a `signal.max_duration` shorter than `signal.keep_alive`, and a threshold `window: 0` whose signal keys are not `0`, which Datadog refuses.

@@ -1,2 +1,0 @@
-- **Sysdig deploy warns when a tenant's policy label is out of date** ([#3447](https://github.com/opentidehq/opentide/issues/3447)). `sysdig_policy_renamed` says the tenant names a policy otherwise than the `name` label `[[tenants.setup.policies]]` gives it; the rule still joins the policy by id.
-- **The Python and Node.js SDKs take Sysdig policy ids as numbers** ([#3447](https://github.com/opentidehq/opentide/issues/3447)), as the deploy plan's `policies` holds them, as well as decimal text.

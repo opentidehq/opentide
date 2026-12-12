@@ -1,2 +1,0 @@
-#### `opentide-falco`
-- **A default macro of another source is now an unknown macro** ([#2986](https://github.com/opentidehq/opentide/issues/2986)). `kall` belongs to the `k8s_audit` default rules, yet a `syscall` rule that used it got no `falco_unknown_macro` warning, alone or in a larger condition, in the editor and in `opentide validate`. A default macro now counts as defined only for its own source, or when the block defines it.

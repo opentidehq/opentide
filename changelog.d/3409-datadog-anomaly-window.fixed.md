@@ -1,3 +1,0 @@
-- **Datadog `anomaly` rules stop updating on every deploy** ([#3409](https://github.com/opentidehq/opentide/issues/3409)). Datadog stores a 30-minute window on every anomaly rule, whatever is sent, so a rule with another window always differed from its compiled body. An anomaly block's `detection.window` now defaults to `30m`, and any other value is refused offline (`datadog_duration`).
-  - Anomaly conditions compare with the percentiles Datadog takes, `0.95`, `0.99`, `0.995` or `0.999`; any other is refused offline (`datadog_condition`).
-  - An anomaly case may have no condition, as Datadog's partner rules do.

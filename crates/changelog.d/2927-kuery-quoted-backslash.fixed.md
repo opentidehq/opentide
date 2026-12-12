@@ -1,2 +1,0 @@
-#### `opentide-kuery`
-- **A quoted literal is decoded as Kibana's `QuotedCharacter` decodes it** ([#2927](https://github.com/opentidehq/opentide/issues/2927)). `\t`, `\r`, `\n`, `\uXXXX`, `\\` and `\"` are escapes inside quotes. A backslash before any other character, or before a `u` without four hex digits, is now kept; it was dropped, as in an unquoted value. The value the ECS checks compare changes for such strings.

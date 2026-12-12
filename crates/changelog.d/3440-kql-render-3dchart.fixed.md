@@ -1,2 +1,0 @@
-#### `opentide-kql`
-- **`render 3Dchart` parses** ([opentide#3440](https://github.com/opentidehq/opentide/issues/3440)). The lexer reads Kusto's one chart type that starts with a digit as the number `3` and the word `Dchart`. `render` now takes the two tokens, written together, as its chart name: two `IDENT` tokens in `RENDER_OPERATOR`. Before, it reported `kql_parse_error: expected a name`. `3dchart`, `3 Dchart` and `3Dchart` outside `render` stay errors, as in Kusto.

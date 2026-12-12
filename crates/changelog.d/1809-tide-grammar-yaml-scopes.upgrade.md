@@ -1,2 +1,0 @@
-#### `opentide-highlight`
-- If your editor, theme or `semanticTokenScopes` keys on the Tide grammar's scopes `variable.other.property.tide`, `string.unquoted.plain.tide`, `string.unquoted.block.tide` or `string.quoted.opentide`, key on `entity.name.tag.yaml.tide`, `string.unquoted.plain.out.yaml.tide`, `string.unquoted.block.yaml.tide` and `string.quoted.opentide` (now with `string.unquoted.plain.out.yaml.tide` innermost). Regenerate the grammar with `opentide-lsp generate-highlights`, and take `highlights/spec.toml` at 0.3.4 if you keep a copy.

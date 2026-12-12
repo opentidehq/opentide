@@ -1,1 +1,0 @@
-- **A mistyped command no longer prints a credential back** ([#2996](https://github.com/opentidehq/opentide/issues/2996)). The usage error repeats what was typed (`unrecognized subcommand '…'`); when that held the value of a credential variable such as `OPENTIDE_API_TOKEN`, it was printed in clear, in the text modes and under `--json`. It is masked now, as every other output is.

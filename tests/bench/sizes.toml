@@ -3,6 +3,14 @@
 # (opentide-dataset), which took 9 to 10 MB off each binary; a dataset stored loose again, or a
 # decoder that grew, fails here. Move a budget in a change that says why.
 #
+# Measured again for 1.3.0 (#3556), in the release pull request's build (run 48970671721), +3%:
+# every artifact but the WASI language server had grown past its budget, the binaries and wheels by
+# 4 to 7% against 1.2.0's (Sysdig policies, Falco definitions and snapshots, Datadog's rule forms,
+# the KQL checks). The marker scan found nothing stored loose. The sdist grew 24% (6.30 to 7.84 MB;
+# 31.7 to 38.6 MB unpacked): source spread across the crates, 4.8 MB in existing files and 2.1 MB in
+# 144 new ones, led by the lexers and core modules that carry the Verus proofs in place; the largest
+# new file is data/catalogs/sysdig/fields.toml (96 KB).
+#
 # Measured again for 1.2.0 (#2583), in the release pull request's build (run 47197092276), +3%:
 # every artifact but the WASI language server had grown past its budget, by 3 to 6% against the
 # 1.1.0 release's assets (the Datadog language and platform, and this release's other features).
@@ -20,11 +28,11 @@
 
 [[artifact]]
 glob = "opentide-v*-x86_64-unknown-linux-gnu"
-max_bytes = 46_270_000
+max_bytes = 49_200_000
 
 [[artifact]]
 glob = "opentide-lsp-v*-x86_64-unknown-linux-gnu"
-max_bytes = 21_720_000
+max_bytes = 22_740_000
 
 [[artifact]]
 glob = "opentide-lsp-wasm32-wasip1.wasm"
@@ -35,38 +43,38 @@ max_bytes = 15_900_000
 # to the .vsix's 15 MiB by the script; 18,952,428 at `z`, before), +3%.
 [[artifact]]
 glob = "opentide-wasm32-wasip1.wasm"
-max_bytes = 24_340_000
+max_bytes = 26_090_000
 
 # The browser build (`opentide-wasm-web`): 5,826,470 bytes in the 1.0.0-rc.4 publish run (45252808101),
 # after the ATT&CK 20.1 and MISP actor data (#1827) and this round's fixes; 5,800,000 before. +3%.
 [[artifact]]
 glob = "opentide-wasm-web-v*.zip"
-max_bytes = 6_350_000
+max_bytes = 6_660_000
 
 [[artifact]]
 glob = "opentide-*-cp311-abi3-win_amd64.whl"
-max_bytes = 25_690_000
+max_bytes = 27_170_000
 
 [[artifact]]
 glob = "opentide-*-cp311-abi3-win_arm64.whl"
-max_bytes = 23_810_000
+max_bytes = 25_150_000
 
 [[artifact]]
 glob = "opentide-*-cp311-abi3-manylinux_2_28_x86_64.whl"
-max_bytes = 23_960_000
+max_bytes = 25_440_000
 
 [[artifact]]
 glob = "opentide-*-cp311-abi3-manylinux_2_28_aarch64.whl"
-max_bytes = 22_410_000
+max_bytes = 23_780_000
 
 [[artifact]]
 glob = "opentide-*-cp311-abi3-macosx_10_12_x86_64.whl"
-max_bytes = 23_310_000
+max_bytes = 24_680_000
 
 [[artifact]]
 glob = "opentide-*-cp311-abi3-macosx_11_0_arm64.whl"
-max_bytes = 21_990_000
+max_bytes = 23_270_000
 
 [[artifact]]
 glob = "opentide-*.tar.gz"
-max_bytes = 6_490_000
+max_bytes = 8_080_000

@@ -48,6 +48,15 @@ and for most readers it is the only thing they read.
 - **Start with the biggest change, in a few words**: "Graylog support." "`pip install opentide`
   works again." "First release."
 - **A second sentence only for the second-biggest change.** The lists below carry the rest.
+- **Name what shipped; never explain it.** Platforms, products and features by the names people
+  know: "Datadog", "Defender", "formal verification". How a change works ("join policies by id",
+  "every rule form Datadog creates", "against the tenants' snapshots") is an entry's job, never
+  the headline's. If a reader needs the entries to understand the headline, rewrite it.
+- **A release of many changes lists its themes, not its details**: "Complete Datadog support,
+  better Defender, Sentinel and Sysdig deploys, and formal verification of the core." One clause
+  per theme, a few words each, the biggest first.
+- **Write it as the line you would post to announce the release.** Read it aloud: if it sounds
+  like a summary of the changelog rather than news, start again from the themes.
 - **Leave out** upgrade steps, issue links, the versions of other products, which tools run a
   check, supported version ranges beyond the headline one, and "minor", "patch" or "pre-release"
   (the page shows those).
@@ -57,6 +66,7 @@ and for most readers it is the only thing they read.
 | Graylog event definitions deploy from a `configurations.graylog` block on Graylog 6.3 to 7.2, checked by `validate`, the editor and `opentide tui`. Generated documentation is redesigned, with kill-chain maps and ATT&CK coverage. The engine is language-server 0.14.0. | Graylog support: deploy rules to Graylog 6.3–7.2 as event definitions. Generated documentation is redesigned, with kill-chain maps and ATT&CK coverage. |
 | YARA is a language: `.yar` files and the YARA in HarfangLab and Bitdefender rules are checked as YARA-X 1.x compiles them, and syntax only YARA-X takes is refused under those platforms' profiles, and Bitdefender GravityZone rules are checked against GravityZone's criteria. | YARA support: `.yar` files and the YARA in HarfangLab and Bitdefender rules are checked as you type. |
 | `npx @opentide/explorer serve` works: 0.5.0 shipped two commands, so npx could not tell which to run and stopped with "could not determine executable to run". | Fixes `npx @opentide/explorer serve`, which failed with "could not determine executable to run". |
+| Sysdig deploys join policies by id and manage your Falco macros and lists. Datadog blocks take every rule form Datadog creates. | Complete Datadog support, better Defender, Sentinel and Sysdig deploys, and formal verification of the core. |
 
 ## The parts of a version
 

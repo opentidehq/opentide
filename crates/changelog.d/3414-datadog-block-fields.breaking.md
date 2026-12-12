@@ -1,2 +1,0 @@
-#### `opentide`
-- **The Datadog block's models gain three fields** ([opentide#3414](https://github.com/opentidehq/opentide/issues/3414)). `DatadogQuery` gains `location` (the field `impossible_travel` compares), and `DatadogDetection` gains `learning_threshold` (`new_value`) and `baseline_user_locations` (`impossible_travel`), all `Option`s that Datadog's own rules use. Reached through `opentide::models::RuleConfigurations`, both structs can be built with a struct expression, so one that lists every field no longer compiles. See Upgrade.
