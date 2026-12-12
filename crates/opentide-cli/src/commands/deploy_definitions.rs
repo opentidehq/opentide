@@ -51,8 +51,6 @@ pub(crate) struct Item {
     pub recorded: Option<StateEntry>,
     /// A base of this name is written earlier on this tenant.
     pub base_in_run: bool,
-    /// The base of this name is retired on this tenant in this run.
-    pub base_retiring: bool,
 }
 
 impl Item {
@@ -299,13 +297,28 @@ pub(crate) struct Search<'a> {
 /// Whether the run opens *tenant*: a full run, when it carries one of the
 /// tenant's strategies; a narrowed one, when a selected rule goes there.
 fn tenant_opened(search: &Search<'_>, tenant: &Tenant, full: bool) -> bool {
+    opened(
+        full,
+        &tenant.strategies,
+        search.runs,
+        search.rules.contains_key(&tenant.name),
+    )
+}
+
+/// [`tenant_opened`]'s rule: a full run opens a tenant that has one of the
+/// run's strategies; a narrowed one, a tenant a selected rule goes to.
+fn opened(
+    full: bool,
+    tenant_strategies: &[StatusStrategy],
+    run_strategies: &[StatusStrategy],
+    has_rules: bool,
+) -> bool {
     if full {
-        tenant
-            .strategies
+        tenant_strategies
             .iter()
-            .any(|held| search.runs.contains(held))
+            .any(|held| run_strategies.contains(held))
     } else {
-        search.rules.contains_key(&tenant.name)
+        has_rules
     }
 }
 
@@ -387,7 +400,6 @@ pub(crate) fn plan(search: &Search<'_>) -> Run {
                 key,
                 want: Some((*entry).clone()),
                 base_in_run: false,
-                base_retiring: false,
             });
         }
         if full {
@@ -402,12 +414,11 @@ pub(crate) fn plan(search: &Search<'_>) -> Run {
                     want: None,
                     recorded: Some(recorded.clone()),
                     base_in_run: false,
-                    base_retiring: false,
                 });
             }
         }
     }
-    run.items = order(items, search.retire);
+    run.items = order(items);
     run
 }
 
@@ -446,7 +457,7 @@ fn named_by_rules(workspace: &Workspace, uuids: &[String], file: &[&Entry]) -> B
 /// "Ordering"): per tenant the writes, lists before macros, bases before
 /// appends, then by name, each after the entries its text names; then what
 /// left the file.
-pub(crate) fn order(items: Vec<Item>, retire: bool) -> Vec<Item> {
+pub(crate) fn order(items: Vec<Item>) -> Vec<Item> {
     let mut tenants: Vec<String> = Vec::new();
     for item in &items {
         if !tenants.contains(&item.tenant) {
@@ -472,33 +483,16 @@ pub(crate) fn order(items: Vec<Item>, retire: bool) -> Vec<Item> {
             };
             (rank(a), &a.key.name).cmp(&(rank(b), &b.key.name))
         });
-        // A base written earlier in the run is what an append needs; a base
-        // retired in it counts as absent.
+        // A base written earlier in the run is what an append needs.
         let written: BTreeSet<(Kind, String)> = mine
             .iter()
             .filter(|item| item.writes() && !item.key.append)
-            .map(|item| (item.key.kind, item.key.name.clone()))
-            .collect();
-        let retiring: BTreeSet<(Kind, String)> = mine
-            .iter()
-            .filter(|item| retire && !item.writes() && !item.key.append)
-            // A base the file still appends to is never retired: its own
-            // append names it (`referrers`), so the retire is refused.
-            .filter(|base| {
-                !mine.iter().any(|item| {
-                    item.writes()
-                        && item.key.append
-                        && item.key.kind == base.key.kind
-                        && item.key.name == base.key.name
-                })
-            })
             .map(|item| (item.key.kind, item.key.name.clone()))
             .collect();
         for item in &mut mine {
             let base = (item.key.kind, item.key.name.clone());
             if item.writes() && item.key.append {
                 item.base_in_run = written.contains(&base);
-                item.base_retiring = retiring.contains(&base) && !item.base_in_run;
             }
         }
         ordered.extend(after_what_they_name(mine));
@@ -780,7 +774,6 @@ mod tests {
             want,
             recorded,
             base_in_run: false,
-            base_retiring: false,
         }
     }
 
@@ -805,15 +798,84 @@ mod tests {
     }
 
     #[test]
-    fn removals_go_after_writes_and_an_append_before_its_base() {
-        let ordered = order(
-            vec![
-                removes("hook", Kind::Macro, false),
-                removes("hook", Kind::Macro, true),
-                writes("fresh", Kind::List, false, "a"),
+    fn a_full_run_opens_a_tenant_with_a_run_strategy_and_a_narrowed_one_a_tenant_with_rules() {
+        use StatusStrategy::{Preview, Release};
+        assert!(opened(true, &[Release], &[Preview, Release], false));
+        assert!(!opened(true, &[Release], &[Preview], true));
+        assert!(!opened(true, &[], &[Release], true));
+        assert!(opened(false, &[Release], &[Preview], true));
+        assert!(!opened(false, &[Release], &[Release], false));
+    }
+
+    #[test]
+    fn the_bulk_count_holds_creates_and_deletes_but_not_updates() {
+        let mut update = writes("u", Kind::List, false, "1");
+        update.recorded = Some(StateEntry::new(&update.key, "5", Some(1)));
+        let run = Run {
+            items: vec![
+                writes("c", Kind::List, false, "1"),
+                update,
+                removes("d", Kind::List, true),
+                removes("r", Kind::List, false),
             ],
-            true,
+            ..Run::default()
+        };
+        let counted: Vec<(String, &str)> = run
+            .bulk_changes()
+            .into_iter()
+            .map(|change| (change.name, change.action))
+            .collect();
+        assert_eq!(
+            counted,
+            [("c".to_owned(), "create"), ("d".to_owned(), "delete")]
         );
+        assert_eq!(run.changes().len(), 3);
+    }
+
+    #[test]
+    fn the_appends_of_a_base_are_those_of_its_kind_and_name_only() {
+        let key = |kind: Kind, name: &str, append: bool| Key {
+            kind,
+            name: name.to_owned(),
+            append,
+        };
+        let mut state = sysdig_falco::State::empty("eu3");
+        for (kind, name, append, id) in [
+            (Kind::List, "a", false, "1"),
+            (Kind::List, "a", true, "2"),
+            (Kind::List, "b", true, "3"),
+            (Kind::Macro, "a", true, "4"),
+        ] {
+            state.put(StateEntry::new(&key(kind, name, append), id, None));
+        }
+        let base = removes("a", Kind::List, false);
+        let ids: Vec<String> = Run::default()
+            .appends_of(&base, &state)
+            .into_iter()
+            .map(|entry| entry.id)
+            .collect();
+        assert_eq!(ids, ["2"]);
+    }
+
+    #[test]
+    fn names_are_read_from_strings_inside_arrays_too() {
+        let json = CJson::parse(r#"{"a": ["x_one", {"b": ["y_two"]}], "c": "z_three"}"#).unwrap();
+        assert_eq!(words_of(&json), ["x_one", "y_two", "z_three"]);
+        let body = br#"{"a": ["x_one", {"b": ["y_two"]}], "c": "z_three", "n": 7}"#;
+        assert_eq!(words_of_body(body), ["x_one", "y_two", "z_three"]);
+        assert_eq!(
+            words_of_body(b"not json at all"),
+            ["not", "json", "at", "all"]
+        );
+    }
+
+    #[test]
+    fn removals_go_after_writes_and_an_append_before_its_base() {
+        let ordered = order(vec![
+            removes("hook", Kind::Macro, false),
+            removes("hook", Kind::Macro, true),
+            writes("fresh", Kind::List, false, "a"),
+        ]);
         assert_eq!(
             names(&ordered),
             ["list/fresh", "macro/hook/append", "macro/hook"]
@@ -822,14 +884,11 @@ mod tests {
 
     #[test]
     fn lists_go_before_macros_and_bases_before_their_appends() {
-        let ordered = order(
-            vec![
-                writes("hook", Kind::Macro, true, "or a"),
-                writes("hook", Kind::Macro, false, "b"),
-                writes("ips", Kind::List, false, "1"),
-            ],
-            false,
-        );
+        let ordered = order(vec![
+            writes("hook", Kind::Macro, true, "or a"),
+            writes("hook", Kind::Macro, false, "b"),
+            writes("ips", Kind::List, false, "1"),
+        ]);
         assert_eq!(
             names(&ordered),
             ["list/ips", "macro/hook", "macro/hook/append"]
@@ -840,15 +899,12 @@ mod tests {
 
     #[test]
     fn an_entry_follows_the_entries_it_names() {
-        let ordered = order(
-            vec![
-                writes("a_macro", Kind::Macro, false, "b_macro and c"),
-                writes("b_macro", Kind::Macro, false, "proc.name in (a_list)"),
-                writes("a_list", Kind::List, false, "x,b_list"),
-                writes("b_list", Kind::List, false, "y"),
-            ],
-            false,
-        );
+        let ordered = order(vec![
+            writes("a_macro", Kind::Macro, false, "b_macro and c"),
+            writes("b_macro", Kind::Macro, false, "proc.name in (a_list)"),
+            writes("a_list", Kind::List, false, "x,b_list"),
+            writes("b_list", Kind::List, false, "y"),
+        ]);
         assert_eq!(
             names(&ordered),
             [
@@ -862,39 +918,38 @@ mod tests {
 
     #[test]
     fn a_cycle_does_not_loop_and_removals_follow_the_writes() {
-        let ordered = order(
-            vec![
-                removes("old", Kind::List, true),
-                writes("a", Kind::Macro, false, "b"),
-                writes("b", Kind::Macro, false, "a"),
-            ],
-            false,
-        );
+        let ordered = order(vec![
+            removes("old", Kind::List, true),
+            writes("a", Kind::Macro, false, "b"),
+            writes("b", Kind::Macro, false, "a"),
+        ]);
         assert_eq!(ordered.len(), 3);
         assert_eq!(ordered[2].id(), "list/old/append");
     }
 
     #[test]
-    fn a_base_the_file_still_appends_to_is_not_retired_in_the_run() {
-        let ordered = order(
-            vec![
-                removes("hook", Kind::Macro, false),
-                writes("hook", Kind::Macro, true, "or a"),
-            ],
-            true,
+    fn an_append_has_its_base_in_the_run_only_when_the_run_writes_that_base() {
+        let ordered = order(vec![
+            writes("hook", Kind::Macro, true, "or a"),
+            writes("hook", Kind::Macro, false, "(never_true)"),
+            writes("other", Kind::Macro, true, "or b"),
+            writes("l", Kind::List, true, "x"),
+            writes("l", Kind::Macro, false, "y"),
+        ]);
+        let found: Vec<(String, bool)> = ordered
+            .iter()
+            .filter(|item| item.key.append)
+            .map(|item| (item.key.name.clone(), item.base_in_run))
+            .collect();
+        assert!(found.contains(&("hook".to_owned(), true)), "{found:?}");
+        assert!(found.contains(&("other".to_owned(), false)), "{found:?}");
+        assert!(found.contains(&("l".to_owned(), false)), "{found:?}");
+        assert!(
+            ordered
+                .iter()
+                .filter(|item| !item.key.append)
+                .all(|item| !item.base_in_run)
         );
-        // The file still appends to the base, so it is never retired: the
-        // append keeps its base (the retire is refused as in use).
-        assert!(!ordered[0].base_retiring, "{ordered:?}");
-        // Without a retire, the base stays, and the append has its base.
-        let ordered = order(
-            vec![
-                removes("hook", Kind::Macro, false),
-                writes("hook", Kind::Macro, true, "or a"),
-            ],
-            false,
-        );
-        assert!(!ordered[0].base_retiring);
     }
 
     #[test]
