@@ -109,12 +109,7 @@ fn diagnostic(
 /// Where in the file the engine's finding on a macro's condition is: the
 /// token it names, when the condition is the text the engine read (a whole
 /// condition on one line); else the whole value.
-fn condition_span(
-    text: &str,
-    entry: &Entry,
-    condition: &str,
-    found: &Diagnostic,
-) -> sysdig_falco::Span {
+fn condition_span(text: &str, entry: &Entry, found: &Diagnostic) -> sysdig_falco::Span {
     let narrowed = (|| {
         let Body::Condition(joined) = &entry.body else {
             return None;
@@ -122,12 +117,12 @@ fn condition_span(
         let decoded = decode(text.get(entry.body_span.clone())?, entry.body_span.start)?;
         // The engine read the condition with its lines joined: the offsets
         // of the text are the file's only where the two are one text.
-        if entry.append || decoded.text != *joined || decoded.text != condition {
+        if entry.append || decoded.text != *joined {
             return None;
         }
         let lines = LineIndex::new(&decoded.text);
         let start = lines.offset(found.range.start);
-        let end = lines.offset(found.range.end).max(start + 1);
+        let end = lines.offset(found.range.end);
         decoded.source_span(start, end.min(decoded.text.len()))
     })();
     narrowed.unwrap_or_else(|| entry.body_span.clone())
@@ -185,12 +180,7 @@ pub(crate) fn diagnostics(
             {
                 continue;
             }
-            let condition = loaded
-                .workspace
-                .definitions
-                .get(finding.entry)
-                .map_or("", |definition| definition.condition.as_str());
-            condition_span(text, entry, condition, &found)
+            condition_span(text, entry, &found)
         };
         out.push(diagnostic(
             text,
@@ -486,6 +476,22 @@ mod tests {
             .unwrap();
         assert_eq!(field.range.start.line, 3);
         assert_eq!(field.range.end.line, 6);
+    }
+
+    #[test]
+    fn an_appended_condition_is_marked_whole_because_the_engine_read_its_base_before_it() {
+        // `container` is a macro of the Falco defaults: the engine reads its
+        // text and then the fragment, so its columns are not the file's.
+        let text = "[[macros]]\nname = \"container\"\nappend = true\ntenants = [\"eu3\"]\ncondition = \"and container.nope = 1\"\n";
+        let found = diagnostics(text, Some(SYSDIG), None);
+        let field = found
+            .iter()
+            .find(|d| d.code == "falco_unknown_field" && d.message.contains("container.nope"))
+            .unwrap_or_else(|| panic!("{found:?}"));
+        let line = text.lines().nth(4).unwrap();
+        let from = usize::try_from(field.range.start.character).unwrap();
+        let to = usize::try_from(field.range.end.character).unwrap();
+        assert_eq!(line.get(from..to), Some("\"and container.nope = 1\""));
     }
 
     #[test]
