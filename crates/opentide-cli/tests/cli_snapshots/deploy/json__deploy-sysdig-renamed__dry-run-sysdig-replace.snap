@@ -12,6 +12,9 @@ exit: 0
       "action": "create",
       "name": "Sysdig create rule",
       "platform": "sysdig",
+      "policies": [
+        7
+      ],
       "status": "STAGING",
       "tenant": "lab",
       "uuid": "00000000-0000-4000-8047-000000000031"
@@ -20,6 +23,9 @@ exit: 0
       "action": "update",
       "name": "Sysdig rule the tenant lost",
       "platform": "sysdig",
+      "policies": [
+        7
+      ],
       "replaces": "99",
       "replaces_name": "Sysdig rule before its rename",
       "status": "STAGING",

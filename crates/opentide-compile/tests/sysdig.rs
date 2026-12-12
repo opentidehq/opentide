@@ -786,3 +786,55 @@ fn the_sources_that_join_a_tenants_policies_by_type() {
     let twice = [Rule::new(root, None), Rule::new(root, None)];
     assert_eq!(sysdig::policy_sources(&cx, &twice), ["syscall"]);
 }
+
+/// #3548: the policies a rule binds to on a tenant, as a dry run says them:
+/// the block's own, else the tenant's listed ones of the type its source
+/// joins (all of them without a snapshot to say the types), none for a
+/// tuning or a rule to disable.
+#[test]
+fn the_policies_a_rule_binds_to_on_a_tenant() {
+    use std::collections::BTreeMap;
+    let tenant = opentide_compile::config::Tenant {
+        name: "lab".to_owned(),
+        setup: Json::parse(r#"{"policies": [{"id": 1}, {"id": 2}, {"id": 3}]}"#).unwrap(),
+        ..Default::default()
+    };
+    let bound = |block: &str, typed: bool| -> Vec<i64> {
+        let workspace = workspace(block);
+        let owned = Owned::new(
+            &Vocabularies::bundled(),
+            &workspace.configuration().resolved,
+        )
+        .unwrap();
+        let owned = if typed {
+            let types: BTreeMap<i64, String> = [(1, "falco"), (2, "awscloudtrail"), (3, "falco")]
+                .into_iter()
+                .map(|(id, kind)| (id, kind.to_owned()))
+                .collect();
+            owned.with_sysdig_policy_types([("lab".to_owned(), types)].into_iter().collect())
+        } else {
+            owned
+        };
+        let index = workspace.index().clone();
+        let cx = owned.context(&index);
+        let rule = Rule::new(index.get("rule", UUID).unwrap().root().unwrap(), None);
+        sysdig::bound_policies(&cx, &rule, &tenant).unwrap()
+    };
+    let block = |extra: &str| format!("    status: STAGING\n    condition: proc.name = x\n{extra}");
+    assert_eq!(bound(&block("    policies: [9, 4]\n"), true), [9, 4]);
+    assert_eq!(bound(&block(""), true), [1, 3]);
+    assert_eq!(
+        bound(&block("    source: awscloudtrail\n"), true),
+        [2],
+        "the tenant's type of each listed policy picks the ones its source joins"
+    );
+    assert_eq!(bound(&block(""), false), [1, 2, 3]);
+    assert!(
+        bound(
+            "    status: STAGING\n    append_to_rule: R\n    condition: and proc.name = x\n",
+            true
+        )
+        .is_empty()
+    );
+    assert!(bound("    status: DISABLED\n    condition: proc.name = x\n", true).is_empty());
+}

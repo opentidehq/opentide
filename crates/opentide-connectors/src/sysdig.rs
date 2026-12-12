@@ -51,7 +51,8 @@ use serde::de::IgnoredAny;
 use crate::answer::Answer;
 use crate::connector::{
     BoxFuture, DeployError, DeployEvent, DeployFailure, DeployOutcome, DeployRequest, DeployScope,
-    DeployWarning, Deployer, Operation, Platform, Prober, TenantContext, TenantState,
+    DeployWarning, Deployer, Operation, Platform, Prober, RULE_UNCHANGED, TenantContext,
+    TenantState,
 };
 use crate::error::ConnectorError;
 use crate::http::HttpSettings;
@@ -2551,6 +2552,10 @@ impl Deployer for Sysdig {
                 recorded
                     .iter()
                     .map(|id| DeployEvent::new(RULE_CREATED).with_field("rule_id", id.as_str()))
+                    .chain(
+                        held_as_requested(request, &outcome)
+                            .then(|| DeployEvent::new(RULE_UNCHANGED)),
+                    )
                     .collect(),
             );
             done.sysdig = bound
@@ -2573,6 +2578,20 @@ impl Deployer for Sysdig {
             Err(error.with_partial(partial))
         })
     }
+}
+
+/// Whether an update wrote nothing and left its binding as recorded (#3548):
+/// no rule `PUT`, no policy edit, and the rule's binding (its name, its
+/// policies) as deployment state holds it, so the tenant already held the
+/// rule as requested ([`RULE_UNCHANGED`]). A rule created, replaced, disabled
+/// or failed is never unchanged.
+fn held_as_requested(request: &DeployRequest, outcome: &RuleOutcome) -> bool {
+    request.operation == Operation::Update
+        && outcome.failure.is_none()
+        && outcome.landed.is_empty()
+        && outcome.state == IdChange::Keep
+        && request.recorded.is_some()
+        && outcome.binding == request.recorded
 }
 
 /// The policies a request names, else the tenant's listed ones to resolve by

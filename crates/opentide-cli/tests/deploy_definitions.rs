@@ -729,6 +729,91 @@ fn the_dry_run_shows_one_row_per_entry_and_tenant_and_sends_nothing() {
     assert!(sent(&rt, &server).is_empty(), "a dry run sends nothing");
 }
 
+/// A rule that names `ci_runners` and binds to policies 102 and 103.
+fn policy_rule(status: &str) -> String {
+    format!(
+        "name: Watch the runners\nmetadata:\n  uuid: {RULE}\n  schema: rule::1.0\n  version: 1\n  \
+         created: 2026-01-01\n  modified: 2026-01-02\n  tlp: clear\ndescription: Watches them.\n\
+         response:\n  alert_severity: High\nconfigurations:\n  sysdig:\n    \
+         schema: platform::sysdig::1.0\n    status: {status}\n    \
+         condition: proc.name in (ci_runners)\n    policies: [102, 103]\n"
+    )
+}
+
+/// Commits a snapshot of tenant `eu3` that lists *policies* (`(id, name)`).
+fn snapshot_of_policies(ws: &Path, policies: &[(i64, &str)]) {
+    let folder = ws.join(".opentide/catalogs/sysdig/eu3");
+    std::fs::create_dir_all(&folder).unwrap();
+    let listed: Vec<Value> = policies
+        .iter()
+        .map(|(id, name)| {
+            json!({"enabled": true, "id": id, "managed": false, "name": name, "type": "falco"})
+        })
+        .collect();
+    for (file, body) in [
+        (
+            "meta.json",
+            r#"{"taken":"2026-12-11T00:00:00Z","tenant":"eu3","url":"https://sysdig.invalid"}"#
+                .to_owned(),
+        ),
+        ("policies.json", serde_json::to_string(&listed).unwrap()),
+        ("rules.json", "[]".to_owned()),
+        ("macros.json", "[]".to_owned()),
+        ("lists.json", "[]".to_owned()),
+    ] {
+        std::fs::write(folder.join(file), body).unwrap();
+    }
+}
+
+/// #3548: a tenant's definitions are listed before its rules, the order a
+/// real run sends them, in `--json` `changes` and in the human plan; a rule's
+/// row says which policies it binds to (`policies`, the ids), and the human
+/// plan names them from the snapshot where it knows them.
+#[test]
+fn the_dry_run_lists_definitions_before_rules_and_the_policies_a_rule_binds_to() {
+    let tenant = Tenant::new();
+    let (rt, server) = serve(&tenant);
+    let ws = workspace(
+        &server.uri(),
+        CI_RUNNERS,
+        &[("watch.yaml", policy_rule("PRODUCTION"))],
+    );
+    snapshot_of_policies(ws.path(), &[(102, "Runtime Policy"), (103, "Other")]);
+    let argv = [
+        "deploy",
+        "--dry-run",
+        "--platform",
+        "sysdig",
+        "--strategy",
+        "RELEASE",
+        "--all",
+    ];
+    let (code, out, err) = cli(ws.path(), &[&["--json"][..], &argv[..]].concat());
+    assert_eq!(code, 0, "{out}\n{err}");
+    let document = Json::parse(&out).unwrap();
+    let changes = rows(&document, "changes");
+    let names: Vec<&str> = changes.iter().map(|row| text(row, "name")).collect();
+    assert_eq!(names, ["ci_runners", "Watch the runners"], "{document:?}");
+    assert_eq!(changes[0].get("policies"), None, "{document:?}");
+    assert_eq!(
+        changes[1].get("policies"),
+        Some(&Json::Array(vec![Json::Int(102), Json::Int(103)])),
+        "{document:?}"
+    );
+    let (code, plan, err) = cli(ws.path(), &argv);
+    assert_eq!(code, 0, "{plan}\n{err}");
+    let (list, rule) = (
+        plan.find("ci_runners").unwrap(),
+        plan.find("Watch the runners").unwrap(),
+    );
+    assert!(list < rule, "{plan}");
+    assert!(
+        plan.contains("policies 102 (Runtime Policy), 103 (Other)"),
+        "{plan}"
+    );
+    assert!(sent(&rt, &server).is_empty(), "a dry run sends nothing");
+}
+
 #[test]
 fn a_create_in_ci_that_cannot_keep_its_id_is_refused_before_any_request() {
     let tenant = Tenant::new();

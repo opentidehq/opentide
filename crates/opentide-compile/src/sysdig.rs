@@ -740,6 +740,45 @@ fn joins_a_policy(
     }
 }
 
+/// The policy ids `rule` binds to on `tenant` (sysdig-1.1, Policy
+/// resolution), as a dry run can say them: the block's `policies`, else the
+/// tenant's listed ones whose type, read from the tenant's snapshot
+/// ([`Context::sysdig_policy_types`]), is the one its source joins. Without a
+/// snapshot the types are the tenant's to say and are not guessed: every
+/// listed policy is named, as [`policies_required`] passes it. A tuning
+/// and a rule to disable join none.
+///
+/// # Errors
+///
+/// The block's own fault (its model, its status).
+pub fn bound_policies(
+    cx: &Context<'_>,
+    rule: &Rule,
+    tenant: &Tenant,
+) -> Result<Vec<i64>, CompileError> {
+    let config = config_of(rule)?;
+    if config.append_to_rule.is_some()
+        || status_strategy(cx, &config)? == StatusStrategy::Disablement
+    {
+        return Ok(Vec::new());
+    }
+    if let Some(policies) = config.policies {
+        return Ok(policies);
+    }
+    let listed = listed_policies(tenant);
+    let source = config.source.as_deref().unwrap_or(DEFAULT_SOURCE);
+    let (Some(kind), Some(types)) = (
+        opentide_core::sysdig::policy_type(source),
+        cx.sysdig_policy_types.get(deploy::tenant_name(tenant)),
+    ) else {
+        return Ok(listed);
+    };
+    Ok(listed
+        .into_iter()
+        .filter(|id| types.get(id).is_some_and(|held| held == kind))
+        .collect())
+}
+
 /// The event sources of the workspace's Sysdig rules that join the tenant's
 /// listed policies by type (sysdig-1.1, Policy resolution): the sources of
 /// each rule whose block names no `policies`, is no tuning and has a status

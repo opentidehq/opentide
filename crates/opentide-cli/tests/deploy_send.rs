@@ -10488,6 +10488,17 @@ impl SysdigPolicies {
         Self(Arc::new(Mutex::new((rules, policies))), Arc::default())
     }
 
+    /// Renames policy *id*, as a person does in the console.
+    fn rename_policy(&self, id: &str, name: &str) {
+        let mut held = self.0.lock().unwrap();
+        let Json::Object(policies) = &mut held.1 else {
+            return;
+        };
+        if let Some(Json::Object(policy)) = policies.get_mut(id) {
+            policy.insert("name".into(), Json::str(name));
+        }
+    }
+
     /// Answers the next *times* rule deletes `500`.
     fn fail_deletes(&self, times: u32) {
         *self.1.lock().unwrap() = times;
@@ -10728,6 +10739,68 @@ fn sysdig_a_rule_moved_to_another_policy_leaves_the_one_state_records() {
         ),
         "{shard}"
     );
+}
+
+/// Each result row's `action`.
+fn actions(sent: &Sent) -> Vec<String> {
+    let Json::Array(results) = value(sent, "results") else {
+        panic!("no results")
+    };
+    results
+        .iter()
+        .map(|row| row.get("action").and_then(Json::as_str).unwrap().to_owned())
+        .collect()
+}
+
+/// #3548 through `opentide deploy`: a rule whose text the tenant already
+/// holds and whose policies need no change reports `unchanged` (nothing is
+/// written), also after a console rename of its policy; moving it to another
+/// policy is still an `update`.
+#[test]
+fn sysdig_a_rule_that_needs_no_write_is_unchanged_and_a_policy_move_is_an_update() {
+    let rt = tokio::runtime::Runtime::new().unwrap();
+    let stand = SysdigPolicies::new("Recorded rule", &[(102, &["Recorded rule"]), (103, &[])]);
+    let server = stand.mount(&rt);
+    let uuid = "00000000-0000-4000-8099-000000000306";
+    let ws = sysdig_bound(
+        &server,
+        uuid,
+        Some("STAGING"),
+        r#"{"id": "42", "name": "Recorded rule", "policies": [102]}"#,
+    );
+    let env = Env::from_pairs([("SYSDIG_SECURE_API_TOKEN".to_owned(), "token".to_owned())]);
+    let run = || {
+        deploy(
+            ws.path(),
+            "sysdig",
+            &env,
+            &opentide_connectors::builtin(),
+            0,
+        )
+    };
+    // The stand-in's rule 42 holds no text yet: the first run writes it.
+    let (first, err) = run();
+    assert_eq!(rows(&first), vec![("deployed".to_owned(), None)], "{err}");
+    assert_eq!(actions(&first), ["update"]);
+    // Nothing changed: nothing is written, and the row says so.
+    let (second, err) = run();
+    assert_eq!(rows(&second), vec![("deployed".to_owned(), None)], "{err}");
+    assert_eq!(actions(&second), ["unchanged"]);
+    assert_eq!(summary(&second, "unchanged"), Some(&Json::Int(1)));
+    assert_eq!(summary(&second, "update"), Some(&Json::Int(0)));
+    // The policy renamed in the console, then a re-sync: still nothing to write.
+    stand.rename_policy("102", "Renamed in the console");
+    let (third, err) = run();
+    assert_eq!(rows(&third), vec![("deployed".to_owned(), None)], "{err}");
+    assert_eq!(actions(&third), ["unchanged"]);
+    // A real binding change is an update.
+    let file = ws.path().join("objects/rules/a.yaml");
+    let text = std::fs::read_to_string(&file).unwrap();
+    std::fs::write(&file, text.replace("policies: [102]", "policies: [103]")).unwrap();
+    let (moved, err) = run();
+    assert_eq!(rows(&moved), vec![("deployed".to_owned(), None)], "{err}");
+    assert_eq!(actions(&moved), ["update"]);
+    assert_eq!(stand.holding("Recorded rule"), ["103"]);
 }
 
 /// #3449 through `opentide deploy`: the block renamed its rule, so rule 42

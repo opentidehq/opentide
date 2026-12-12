@@ -36,7 +36,7 @@ elastic · 1 tenant
 
 sysdig · 1 tenant
   staging
-    + create  Sysdig Falco Rule  …0000005d1a90  status STAGING
+    + create  Sysdig Falco Rule  …0000005d1a90  status STAGING · policies 7
 
 Plan: 3 to create, 0 to update, 7 to create or update, 0 to disable, 0 to delete
   note: splunk: once a rule's saved search is written or deleted, any other saved search in the tenant's app whose description ends with the line `opentide rule <uuid>` for the rule (one an earlier name of the rule left) is deleted

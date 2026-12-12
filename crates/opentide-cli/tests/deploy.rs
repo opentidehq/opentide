@@ -141,7 +141,7 @@ fn a_dry_run_prints_the_plan_the_failing_rule_the_tally_and_the_note() {
          sysdig · 1 tenant\n  \
            one\n    \
              ✗ would fail  Rule b1  …0000000000b1  status STAGING\n    \
-             + create      Rule b2  …0000000000b2  status STAGING\n\
+             + create      Rule b2  …0000000000b2  status STAGING · policies 7\n\
          \n\
          Plan: 1 to create, 0 to update, 0 to disable, 0 to delete, 1 would fail\n\
          dry run, nothing sent\n"
@@ -724,7 +724,7 @@ fn a_dry_run_shows_a_renamed_sysdig_rule_as_a_replacement() {
     assert!(
         ran.stdout.contains(
             "~ replace (rename)  Rule b2  …0000000000b2  status STAGING · replaces 'Old name' \
-             with 'Rule b2'\n"
+             with 'Rule b2' · policies 7\n"
         ),
         "{}",
         ran.stdout
@@ -756,7 +756,7 @@ fn a_dry_run_shows_a_renamed_sysdig_rule_as_a_replacement() {
     let ran = deploy(&ws, &args, &[("SYSDIG_TOKEN", "set".to_owned())]);
     assert!(
         ran.stdout
-            .contains("~ update  Rule b2  …0000000000b2  status STAGING\n"),
+            .contains("~ update  Rule b2  …0000000000b2  status STAGING · policies 7\n"),
         "{}",
         ran.stdout
     );

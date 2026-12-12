@@ -134,6 +134,10 @@ pub struct Context<'a> {
     pub proxy: Option<&'a str>,
 }
 
+/// The names the snapshots give policies, by tenant and policy id
+/// ([`DryRun::policy_names`]).
+pub(crate) type Names = std::collections::BTreeMap<(String, i64), String>;
+
 /// A dry run's result, as every mode prints it.
 #[derive(Clone, Debug)]
 pub struct DryRun {
@@ -155,6 +159,10 @@ pub struct DryRun {
     /// Whether the run was refused before it started: no plan, no summary,
     /// no closing note.
     pub refused: bool,
+    /// The names the tenants' snapshots give the policies a rule's row binds
+    /// to (#3548), by tenant and policy id: what the human plan shows beside
+    /// the ids.
+    pub policy_names: Names,
 }
 
 impl DryRun {
@@ -208,7 +216,7 @@ impl DryRun {
     /// a terminal wraps it (`None`: never wrapped). Empty when the run
     /// planned nothing.
     pub fn plan_lines(&self) -> Vec<(Text, Option<usize>)> {
-        plan_view(&self.result, &self.outcome.summary)
+        plan_view(&self.result, &self.outcome.summary, &self.policy_names)
     }
 }
 
@@ -418,6 +426,7 @@ fn finish(
 ) {
     with_retirements(dry, args, cx, workspace, owned);
     with_definitions(dry, args, workspace, owned);
+    super::deploy_bindings::with_policies(dry, workspace, owned);
     super::deploy_replace::with_replacements(dry, workspace);
     with_bulk(dry, args, cx, owned);
     super::deploy_read::with_stored(dry, cx, owned);
@@ -632,7 +641,7 @@ fn append_changes(dry: &mut DryRun, rows: Vec<Json>, counted: Vec<opentide_compi
     };
     let mut planned: Vec<opentide_compile::plan::Change> =
         changes.iter().filter_map(change_of).collect();
-    changes.extend(rows);
+    super::deploy_bindings::place(&mut changes, rows);
     planned.extend(counted);
     let mut platforms: Vec<&str> = planned.iter().map(|c| c.platform.as_str()).collect();
     platforms.sort_unstable();
@@ -784,6 +793,7 @@ fn refused(message: String, failure_code: &str, argument: &str) -> DryRun {
         diagnostics: Vec::new(),
         compiled: Vec::new(),
         refused: true,
+        policy_names: Names::new(),
     }
 }
 
@@ -811,6 +821,7 @@ fn failed_with(code: &str, message: String) -> DryRun {
         diagnostics: Vec::new(),
         compiled: Vec::new(),
         refused: false,
+        policy_names: Names::new(),
     }
 }
 
@@ -915,6 +926,7 @@ fn from_outcome(outcome: dry_run::Outcome, at_root: bool) -> DryRun {
         diagnostics,
         compiled,
         refused: false,
+        policy_names: Names::new(),
     }
 }
 
@@ -1070,7 +1082,7 @@ fn plan_header(result: &Json, summary: &Object) -> Text {
 
 /// One change as the cells of its row: action, name, short UUID, status;
 /// *payloads* name a replaced Sysdig rule's new name (#3509).
-fn plan_row(row: &Json, payloads: Option<&Json>) -> Vec<Text> {
+fn plan_row(row: &Json, payloads: Option<&Json>, names: &Names) -> Vec<Text> {
     let (bold, dim) = (Style::new().bold(), Style::new().dimmed());
     // A rule a dry run read (#3437) shows what a real run would do.
     let action = json_text(row.get("outcome").or_else(|| row.get("action")));
@@ -1119,6 +1131,13 @@ fn plan_row(row: &Json, payloads: Option<&Json>) -> Vec<Text> {
         }
         status.push_str(&replace);
     }
+    // The policies a Sysdig rule binds to (#3548), with the snapshot's names.
+    if let Some(bound) = super::deploy_bindings::policies_shown(row, names) {
+        if !status.is_empty() {
+            status.push_str(&format!(" {} ", glyphs::SEPARATOR));
+        }
+        status.push_str(&bound);
+    }
     vec![
         Text::styled(&format!("{glyph} {label}"), &style),
         Text::styled(&name, &bold),
@@ -1131,24 +1150,24 @@ fn plan_row(row: &Json, payloads: Option<&Json>) -> Vec<Text> {
 fn plan_platform(
     platform: &str,
     rows: &[&Json],
-    result: &Json,
+    (result, names): (&Json, &Names),
     lines: &mut Vec<(Text, Option<usize>)>,
 ) {
     let tenants = result.get("tenants");
     let (bold, dim) = (Style::new().bold(), Style::new().dimmed());
     let separator = format!(" {} ", glyphs::SEPARATOR);
-    let mut names: Vec<String> = rows
+    let mut tenant_names: Vec<String> = rows
         .iter()
         .filter_map(|row| match row.get("tenant") {
             Some(Json::Str(tenant)) if !tenant.is_empty() => Some(tenant.clone()),
             _ => None,
         })
         .collect();
-    names.sort();
-    names.dedup();
+    tenant_names.sort();
+    tenant_names.dedup();
     let configured = match tenants.and_then(|tenants| tenants.get(platform)) {
         Some(Json::Object(members)) if !members.is_empty() => members.len(),
-        _ => names.len(),
+        _ => tenant_names.len(),
     };
     lines.push((Text::default(), Some(4)));
     let mut title = Text::styled(platform, &bold);
@@ -1175,7 +1194,10 @@ fn plan_platform(
             lines.push((line, Some(6)));
         }
         let payloads = result.get("payloads");
-        let cells: Vec<Vec<Text>> = members.iter().map(|row| plan_row(row, payloads)).collect();
+        let cells: Vec<Vec<Text>> = members
+            .iter()
+            .map(|row| plan_row(row, payloads, names))
+            .collect();
         let indent = if tenant.is_some() { 4 } else { 2 };
         for line in columns(&cells, 2, indent, &[]) {
             lines.push((line, None));
@@ -1184,7 +1206,7 @@ fn plan_platform(
 }
 
 /// The plan grouped by platform, then tenant (`plan_view`).
-fn plan_view(result: &Json, summary: &Object) -> Vec<(Text, Option<usize>)> {
+fn plan_view(result: &Json, summary: &Object, names: &Names) -> Vec<(Text, Option<usize>)> {
     let Some(Json::Array(changes)) = result.get("changes") else {
         return Vec::new();
     };
@@ -1201,7 +1223,7 @@ fn plan_view(result: &Json, summary: &Object) -> Vec<(Text, Option<usize>)> {
         }
     }
     for (platform, rows) in &platforms {
-        plan_platform(platform, rows, result, &mut lines);
+        plan_platform(platform, rows, (result, names), &mut lines);
     }
     lines.push((Text::default(), Some(4)));
     lines
@@ -1337,7 +1359,7 @@ mod tests {
     /// The plain text of a change's row cells.
     fn row_cells(row: &str, payloads: Option<&Json>) -> Vec<String> {
         let row = Json::parse(row).unwrap_or(Json::Null);
-        plan_row(&row, payloads)
+        plan_row(&row, payloads, &Names::new())
             .iter()
             .map(Text::as_plain)
             .collect()
