@@ -191,7 +191,6 @@ fn tenants_array_at(text: &str, offset: usize) -> Option<TenantsArray> {
     let mut quote: Option<char> = None;
     let mut comment = false;
     let mut at_cursor: Option<(Option<char>, bool)> = None;
-    let mut line_start = true;
     for (at, ch) in rest.char_indices() {
         if at == cursor {
             at_cursor = Some((quote, comment));
@@ -214,12 +213,10 @@ fn tenants_array_at(text: &str, offset: usize) -> Option<TenantsArray> {
         } else if ch == '#' {
             comment = true;
         } else if ch == ']' {
-            break;
-        } else if ch == '[' && line_start {
-            // A table header: the array was never closed.
+            // The array's end; for one never closed, the `]` of the next
+            // table's header.
             break;
         }
-        line_start = ch == '\n' || (line_start && ch.is_whitespace());
     }
     // The cursor at the very end of the text.
     let (open, in_comment) = at_cursor.unwrap_or((quote, comment));
@@ -484,6 +481,33 @@ mod tests {
         assert!(complete(&format!("{head}tenants = [\"eu3\", # la|\n]\n")).is_none());
         // A table header ends an array that was never closed.
         assert!(complete(&format!("{head}tenants = [\"eu3\"\n[[macros]]\n|\n")).is_none());
+    }
+
+    #[test]
+    fn the_array_is_found_after_other_lines_and_across_lines() {
+        // A `]` on an earlier line is not the end of this array.
+        let (labels, _) = complete("[[lists]]\nitems = [1]\ntenants = [|\n").unwrap();
+        assert_eq!(labels, ["eu3", "lab"]);
+        let (labels, _) = complete("name = \"x\"\nitems = [1]\ntenants = [\"eu3\", |]\n").unwrap();
+        assert_eq!(labels, ["lab"]);
+        // An array over several lines names every member, before the cursor
+        // and after it.
+        let (labels, _) =
+            complete("[[lists]]\ntenants = [\n  \"eu3\",\n  |\n  \"lab\",\n]\n").unwrap();
+        assert!(labels.is_empty(), "{labels:?}");
+        let (labels, _) = complete("[[lists]]\ntenants = [\n  \"eu3\",\n  |\n]\n").unwrap();
+        assert_eq!(labels, ["lab"]);
+    }
+
+    #[test]
+    fn a_table_header_after_an_unclosed_array_names_no_tenant_of_the_array() {
+        // The next table's own `name` is not a member of the array.
+        let text = "[[lists]]\ntenants = [|\n\n[[macros]]\nname = \"lab\"\n";
+        let (labels, _) = complete(text).unwrap();
+        assert_eq!(labels, ["eu3", "lab"]);
+        // A `[` that is not a header (a nested array) is no end of it.
+        let (labels, _) = complete("[[lists]]\ntenants = [|, [\"lab\"]]\n").unwrap();
+        assert_eq!(labels, ["eu3"]);
     }
 
     #[test]
