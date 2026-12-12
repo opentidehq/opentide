@@ -570,17 +570,10 @@ version = "2.0"
         assert!(!pins.is_empty());
         for pin in &pins {
             // #1614: defined exactly when a revision of the vocabulary is
-            // the pinned one, and `tlp` is not a scoped field. `falco::1.0`
-            // is pinned before a model declares it (RFC 0029, #3493): no
-            // model says whether its field is scoped.
+            // the pinned one, and `tlp` is not a scoped field.
             let defined = ["1.0", "1.1", "2.0"].contains(&pin.revision.as_str());
             assert_eq!(pin.defined, defined, "{pin:?}");
-            let scoped = if pin.schema == "falco::1.0" {
-                None
-            } else {
-                Some(false)
-            };
-            assert_eq!(pin.scoped, scoped, "{pin:?}");
+            assert_eq!(pin.scoped, Some(false), "{pin:?}");
         }
         // #1614: every bundled pin of `tlp` is 1.0, which a vocabulary
         // starting at 1.1 does not define.

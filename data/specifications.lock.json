@@ -38,7 +38,6 @@
     "violation.vocab.toml"
   ],
   "managed_pin_files": [
-    "falco.toml",
     "objective.toml",
     "rule.toml",
     "threat.toml"
