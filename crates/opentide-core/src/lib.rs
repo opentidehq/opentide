@@ -4200,11 +4200,11 @@ pub mod codes {
         SYSDIG_POLICY_ID = "sysdig_policy_id"
             => "An item of `policies` is not a Sysdig policy id (an integer of at least 1), or an id is named twice.";
         SYSDIG_POLICY_REQUIRED = "sysdig_policy_required"
-            => "A new Sysdig rule joins no policy: `policies` is empty, or neither the block nor the tenant names one; Sysdig runs only the rules a policy holds.";
+            => "A new Sysdig rule joins no policy: `policies` is empty, or the block names none and the tenant lists no policy of the type its source joins (`syscall` joins `falco`, any other source its own name); Sysdig runs only the rules a policy holds.";
         SYSDIG_TENANT_POLICIES = "sysdig_tenant_policies"
-            => "A Sysdig tenant's `policies` is not a table of the policy types a custom rule joins, each an array of `{ id, name }` with distinct integer ids.";
+            => "A Sysdig tenant's `policies` is not a flat list of `{ id, name, description }` tables (`[[tenants.setup.policies]]`) with distinct integer ids of at least 1, `name` and `description` strings; the table keyed by policy type of earlier releases is refused.";
         SYSDIG_POLICY_RENAMED = "sysdig_policy_renamed"
-            => "The tenant's name for a Sysdig policy differs from the label the tenant setup gives it; the policy is still addressed by its id.";
+            => "The tenant's name for a Sysdig policy differs from the `name` the tenant setup gives it; the policy is still addressed by its id.";
         SYSDIG_EXCEPTION_SHAPE = "sysdig_exception_shape"
             => "An exception's fields, comps, and values do not have a shape Falco's rule loader accepts (`validate_exception_info`).";
         SYSDIG_DEFINITION_NAME = "sysdig_definition_name"

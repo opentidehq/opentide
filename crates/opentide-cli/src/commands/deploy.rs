@@ -245,6 +245,14 @@ fn owned_of(workspace: &opentide_workspace::Workspace) -> Result<Owned, Box<DryR
         &Vocabularies::bundled(),
         &workspace.configuration().resolved,
     )
+    // A dry run resolves a Sysdig rule's policies from the tenants'
+    // snapshots (`opentide sync sysdig`): it reads no tenant.
+    .map(|owned| {
+        owned.with_sysdig_policy_types(opentide_workspace::catalogs::sysdig::policy_types(
+            workspace.fs().as_ref(),
+            workspace.root(),
+        ))
+    })
     .map_err(|error| Box::new(failed_with(error.code(), error.to_string())))
 }
 
