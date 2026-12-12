@@ -483,14 +483,17 @@ impl Context {
             return Some(named.iter().map(String::as_str).collect());
         }
         let mut out: Vec<&str> = Vec::new();
-        let known: Box<dyn Iterator<Item = &str>> = if self.configured_tenants.is_empty() {
-            Box::new(self.tenants.iter().map(|(t, _)| t.as_str()))
+        if self.configured_tenants.is_empty() {
+            for (tenant, _) in &self.tenants {
+                if !out.contains(&tenant.as_str()) {
+                    out.push(tenant);
+                }
+            }
         } else {
-            Box::new(self.configured_tenants.iter().map(String::as_str))
-        };
-        for tenant in known {
-            if !out.contains(&tenant) {
-                out.push(tenant);
+            for tenant in &self.configured_tenants {
+                if !out.contains(&tenant.as_str()) {
+                    out.push(tenant);
+                }
             }
         }
         (!out.is_empty()).then_some(out)
@@ -501,6 +504,11 @@ impl Context {
         kind: opentide_core::sysdig::DefinitionKind,
         name: &str,
     ) -> WorkspaceName<'_> {
+        // Nothing the workspace defines: nothing to work out, which costs
+        // every name of every rule nothing.
+        if self.definitions.is_none() {
+            return WorkspaceName::Undefined;
+        }
         workspace_verdict(
             self.definitions(),
             &self.tenants,
