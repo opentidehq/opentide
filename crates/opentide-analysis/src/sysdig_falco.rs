@@ -163,25 +163,29 @@ fn condition_diagnostics(
         configured_tenants: workspace.tenants.clone(),
         ..Context::default()
     };
-    // Fewest errors, then fewest findings.
-    let errors = |found: &[Diagnostic]| {
-        (
-            found
-                .iter()
-                .filter(|d| d.severity == Severity::Error)
-                .count(),
-            found.len(),
-        )
+    // A macro names no source: `syscall`, the default, unless another source
+    // alone knows its fields. A field no source has is an unknown field on
+    // each, and some sources only warn of it (Sysdig runs no validator for
+    // them): those warnings count as errors here, so that the tie is
+    // `syscall`'s, which reports the field.
+    let faults = |found: &[Diagnostic]| {
+        found
+            .iter()
+            .filter(|d| d.severity == Severity::Error || d.code == codes::FALCO_UNKNOWN_FIELD)
+            .count()
     };
-    let mut best: Option<Vec<Diagnostic>> = None;
-    for source in opentide_core::sysdig::SOURCES
+    let mut sources: Vec<&str> = opentide_core::sysdig::SOURCES
         .iter()
         .filter(|source| source.custom_rules)
-    {
-        let found = opentide_falco::analyze_with(&text, &context(source.name)).diagnostics;
+        .map(|source| source.name)
+        .collect();
+    sources.sort_by_key(|name| *name != opentide_core::sysdig::DEFAULT_SOURCE);
+    let mut best: Option<Vec<Diagnostic>> = None;
+    for source in sources {
+        let found = opentide_falco::analyze_with(&text, &context(source)).diagnostics;
         if best
             .as_ref()
-            .is_none_or(|kept| errors(&found) < errors(kept))
+            .is_none_or(|kept| faults(&found) < faults(kept))
         {
             best = Some(found);
         }
@@ -334,6 +338,14 @@ mod tests {
         );
         let unknown = check("proc.nmae = x");
         assert_eq!(codes_of(&unknown), [("falco_unknown_field", "condition")]);
+        // The source that reports it is `syscall`'s: not one that only
+        // warns of an unknown field.
+        assert_eq!(unknown[0].diagnostic.severity, Severity::Error);
+        assert!(
+            !unknown[0].diagnostic.message.contains("azure_platformlogs"),
+            "{}",
+            unknown[0].diagnostic.message
+        );
         let parse = check("evt.type = = execve");
         assert_eq!(parse[0].diagnostic.code, "falco_parse_error");
     }
