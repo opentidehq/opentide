@@ -309,7 +309,12 @@ fn fetch(folder: &Folder, parsed: &mut usize) -> Result<NodeRef, ResolveError> {
             .iter()
             .filter_map(|(path, text)| {
                 let file = path.strip_prefix(&prefix)?;
-                (!file.contains('/') && checks::is_toml(file)).then_some((file, text.as_str()))
+                // 1.3.0's `platforms/sysdig-falco.toml` is never read: its
+                // entries belong in `platforms/sysdig.toml`, and the file is
+                // refused (`sysdig_falco_file_moved`) by their reader (#3560).
+                let moved = path == checks::MOVED_FALCO_FILE_KEY;
+                (!moved && !file.contains('/') && checks::is_toml(file))
+                    .then_some((file, text.as_str()))
             })
             .collect();
         nested.sort_unstable_by_key(|(file, _)| *file);

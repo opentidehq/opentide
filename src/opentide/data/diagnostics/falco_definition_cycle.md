@@ -1,6 +1,6 @@
 # falco_definition_cycle
 
-Entries of `platforms/sysdig-falco.toml` name each other in a cycle on a tenant.
+The `[[macros]]` and `[[lists]]` entries of `platforms/sysdig.toml` name each other in a cycle on a tenant.
 
 Severity: error. Reported by `opentide validate` (its `configuration` check) at the first entry of the cycle: on one tenant, a macro's condition names another entry whose text names it back (a list through its items), so no order deploys them.
 

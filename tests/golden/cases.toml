@@ -287,7 +287,7 @@ edits = [{ path = ".opentide/states/deployment/00000000-0000-4000-8047-000000000
 [fixtures.deploy-falco-definitions]
 kind = "copy"
 source = "tests/golden/fixtures/deploy-falco-definitions"
-about = "a Sysdig workspace with two tenants and a `sysdig-falco.toml` whose entries are in every state: a list to update on one tenant and create on the other, an append to create, a base switched off (retirable) and an append the file dropped, with the state file of the tenant that records them (#3457)"
+about = "a Sysdig workspace with two tenants and `[[macros]]` and `[[lists]]` in `sysdig.toml` (#3560) whose entries are in every state: a list to update on one tenant and create on the other, an append to create, a base switched off (retirable) and an append the file dropped, with the state file of the tenant that records them (#3457)"
 
 [fixtures.deploy-falco-definitions-staging]
 kind = "copy"

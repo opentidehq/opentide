@@ -162,7 +162,7 @@ pub struct Args {
     /// `--prune`: retire the rules whose file is gone (#1713).
     pub prune: bool,
     /// `--retire-definitions`: delete the Falco bases that left
-    /// `sysdig-falco.toml` (#3457).
+    /// `sysdig.toml`'s `[[macros]]` and `[[lists]]` (#3457).
     pub retire_definitions: bool,
     /// `--allow-bulk`.
     pub allow_bulk: bool,
@@ -414,7 +414,7 @@ pub fn retire_definitions_refusal(
     }
 }
 
-/// The entries of `sysdig-falco.toml` this run deploys to Sysdig
+/// The `[[macros]]` and `[[lists]]` of `sysdig.toml` this run deploys to Sysdig
 /// ([`deploy_definitions::plan`]), with the plan's warnings added to
 /// *plan_warnings*. A run narrowed by `--uuid` or `--file` writes only the
 /// entries its rules name, so it needs the rules' tenants first
@@ -521,7 +521,7 @@ fn deploy(
     )?;
     let found = retirements(args, cx, workspace, &owned, plan_warnings, retirable);
     let refused = !selection.refused.is_empty();
-    // A workspace with a `sysdig-falco.toml` has entries to deploy even when
+    // A workspace whose `sysdig.toml` has entries has them to deploy even when
     // no rule file changed (#3457); one without plans and sends what it did
     // before.
     // Only a full run reconciles the file; a narrowed one writes what its
@@ -654,7 +654,7 @@ struct Sender<'s, 'c> {
     sentinel_warned: &'s std::sync::Mutex<std::collections::HashSet<String>>,
     environment: Environment,
     cancel: CancellationToken,
-    /// The workspace's `sysdig-falco.toml` entries the run deploys (#3457),
+    /// The workspace's `[[macros]]` and `[[lists]]` of `sysdig.toml` the run deploys (#3457),
     /// shared by every tenant's sender.
     definitions: &'s super::deploy_definitions::Run,
     /// The process's network runtime, or why it could not start: a run

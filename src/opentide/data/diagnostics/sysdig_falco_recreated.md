@@ -2,7 +2,7 @@
 
 A Falco entry was gone from the tenant, and deploy created it again.
 
-Severity: warning. Reported by `opentide deploy` on an entry of `.opentide/configurations/platforms/sysdig-falco.toml` (sysdig-falco-1.0, Deploy to Sysdig). The entry deployment state binds answered `404`, so deploy created it again and recorded the new id (for an entry the file no longer holds, it only removes the state entry).
+Severity: warning. Reported by `opentide deploy` on a `[[macros]]` or `[[lists]]` entry of `.opentide/configurations/platforms/sysdig.toml` (sysdig-falco-1.0, Deploy to Sysdig). The entry deployment state binds answered `404`, so deploy created it again and recorded the new id (for an entry the file no longer holds, it only removes the state entry).
 
 ## Example
 

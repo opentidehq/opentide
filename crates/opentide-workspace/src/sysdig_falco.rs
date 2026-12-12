@@ -1,12 +1,18 @@
 //! An organisation's Falco macros and lists for Sysdig, as deploy reads them
-//! (sysdig-falco-1.0, `sysdig.falco::1.0`, RFC 0029, #3457): the entries of
-//! `.opentide/configurations/platforms/sysdig-falco.toml`, each naming the
-//! Sysdig tenants it is defined on, and the Sysdig ids deploy keeps per
-//! tenant in `.opentide/states/sysdig-falco/<tenant>.json`
-//! (`sysdig.falco.state::1.0`, keyed by kind, name and append flag).
+//! (sysdig-falco-1.0 rev. 3, `sysdig.falco::1.0`, RFC 0029, #3457, #3560):
+//! the top-level `[[macros]]` and `[[lists]]` of
+//! `.opentide/configurations/platforms/sysdig.toml`, beside the `[[tenants]]`
+//! they name, each entry naming the Sysdig tenants it is defined on, and the
+//! Sysdig ids deploy keeps per tenant in
+//! `.opentide/states/sysdig-falco/<tenant>.json` (`sysdig.falco.state::1.0`,
+//! keyed by kind, name and append flag).
 //!
-//! [`read`] (and [`parse`], for text not on disk) loads the file and reports every constraint the spec lists
-//! ([`Issue`]); a run deploys nothing for Sysdig while one stands.
+//! [`read`] (and [`parse`], for text not on disk) loads the entries and
+//! reports every constraint the spec lists ([`Issue`]); a run deploys nothing
+//! for Sysdig while one stands. The rest of `sysdig.toml` is the platform
+//! file's model's to check. 1.3.0 kept the entries in a file of their own,
+//! `platforms/sysdig-falco.toml` ([`MOVED_FILE`]): a workspace that still has
+//! it is refused (`sysdig_falco_file_moved`), and the file is never read.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::io;
@@ -17,14 +23,20 @@ use serde::{Deserialize, Serialize};
 use crate::fs::{FileSystem, WriteFs};
 use crate::state::shard::StateError;
 
-/// The file, relative to the workspace.
-pub const FILE: &str = ".opentide/configurations/platforms/sysdig-falco.toml";
+/// The file that holds the entries, relative to the workspace: the Sysdig
+/// platform file.
+pub const FILE: &str = ".opentide/configurations/platforms/sysdig.toml";
+/// The file 1.3.0 kept the entries in, relative to the workspace: never
+/// read, and refused while it stands (`sysdig_falco_file_moved`).
+pub const MOVED_FILE: &str = ".opentide/configurations/platforms/sysdig-falco.toml";
+/// The code of a workspace that still has [`MOVED_FILE`].
+pub const MOVED_CODE: &str = opentide_core::codes::SYSDIG_FALCO_FILE_MOVED;
 /// The folder of the per-tenant state files, relative to the workspace.
 pub const STATE_DIR: &str = ".opentide/states/sysdig-falco";
 /// The state file's `schema`.
 pub const STATE_SCHEMA: &str = "sysdig.falco.state::1.0";
 
-/// A byte range of `sysdig-falco.toml`.
+/// A byte range of `sysdig.toml`.
 pub type Span = std::ops::Range<usize>;
 
 /// A macro or a list. Ordered as the state file sorts them: `list`, `macro`.
@@ -159,16 +171,28 @@ pub struct Key {
 pub struct Issue {
     /// The code (`sysdig_falco_config`, `sysdig_falco_tenant`,
     /// `falco_definition_name`, `falco_append_condition`,
-    /// `sysdig_falco_duplicate`, `falco_definition_cycle`).
+    /// `sysdig_falco_duplicate`, `falco_definition_cycle`,
+    /// `sysdig_falco_file_moved`).
     pub code: &'static str,
     /// What is wrong.
     pub message: String,
-    /// The bytes of the file it points at: the offending key or value, or the
-    /// entry's table when there is no finer place.
+    /// The bytes of the file it points at ([`Issue::file`]): the offending
+    /// key or value, or the entry's table when there is no finer place.
     pub span: Span,
 }
 
 impl Issue {
+    /// The file the issue is in, relative to the workspace: [`MOVED_FILE`]
+    /// for `sysdig_falco_file_moved` (at its start), [`FILE`] for the rest.
+    #[must_use]
+    pub fn file(&self) -> &'static str {
+        if self.code == MOVED_CODE {
+            MOVED_FILE
+        } else {
+            FILE
+        }
+    }
+
     fn new(code: &'static str, message: impl Into<String>, span: &Span) -> Self {
         Self {
             code,
@@ -210,20 +234,41 @@ impl Read {
     }
 }
 
-/// The file of the workspace at *root*, checked against *sysdig_tenants*, the
-/// Sysdig tenants of `platforms/sysdig.toml`. A missing file defines nothing;
-/// a file that cannot be read is an issue.
+/// The entries of the workspace at *root*, checked against *sysdig_tenants*,
+/// the Sysdig tenants of `platforms/sysdig.toml`. A missing file defines
+/// nothing; a file that cannot be read is an issue. A workspace that still
+/// has [`MOVED_FILE`] has the issue [`moved`] first; that file is never read.
 pub fn read(fs: &dyn FileSystem, root: &Path, sysdig_tenants: &[String]) -> Read {
-    let bytes = match fs.read(&root.join(FILE)) {
-        Ok(bytes) => bytes,
-        Err(error) if error.kind() == io::ErrorKind::NotFound => return Read::default(),
-        Err(error) => return unreadable(&error),
-    };
-    match String::from_utf8(bytes) {
-        Ok(text) => parse(&text, sysdig_tenants),
+    let mut found = match fs.read(&root.join(FILE)) {
+        Ok(bytes) => match String::from_utf8(bytes) {
+            Ok(text) => parse(&text, sysdig_tenants),
+            Err(error) => unreadable(&error),
+        },
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Read::default(),
         Err(error) => unreadable(&error),
+    };
+    if let Some(issue) = moved(fs, root) {
+        found.issues.insert(0, issue);
     }
+    found
 }
+
+/// The issue of a workspace at *root* that still has [`MOVED_FILE`]
+/// (`sysdig_falco_file_moved`), at its start; `None` without one. Only
+/// whether the file is there is looked at: it is never read.
+#[must_use]
+pub fn moved(fs: &dyn FileSystem, root: &Path) -> Option<Issue> {
+    fs.is_file(&root.join(MOVED_FILE)).then(moved_issue)
+}
+
+/// The `sysdig_falco_file_moved` issue, at the start of [`MOVED_FILE`].
+#[must_use]
+pub fn moved_issue() -> Issue {
+    Issue::new(MOVED_CODE, MOVED_MESSAGE, &(0..0))
+}
+
+/// What `sysdig_falco_file_moved` says.
+pub const MOVED_MESSAGE: &str = opentide_schema::configuration::checks::MOVED_FALCO_FILE_MESSAGE;
 
 fn unreadable(error: &dyn std::fmt::Display) -> Read {
     let mut found = Read::default();
@@ -302,8 +347,10 @@ pub fn references(condition: &str) -> Vec<String> {
     found
 }
 
-/// The file's *text* (the disk's or an editor buffer's), checked against
-/// *sysdig_tenants*, the Sysdig tenants of `platforms/sysdig.toml`.
+/// The `[[macros]]` and `[[lists]]` of `sysdig.toml`'s *text* (the disk's or
+/// an editor buffer's), checked against *sysdig_tenants*, the Sysdig tenants
+/// of `platforms/sysdig.toml`. The file's other keys (`[platform]`,
+/// `[[tenants]]`, `[[modifiers]]`) are its model's to check, not read here.
 ///
 /// Every fault is its own [`Issue`], and the entries that are well formed
 /// are kept, so one typo does not hide the rest of the file. Text that is no
@@ -323,20 +370,6 @@ pub fn parse(text: &str, sysdig_tenants: &[String]) -> Read {
         }
     };
     let root = doc.as_table();
-    for (key, item) in root {
-        if key != "lists" && key != "macros" {
-            let at = root
-                .get_key_value(key)
-                .and_then(|(held, _)| held.span())
-                .or_else(|| item.span())
-                .unwrap_or(0..0);
-            found.issues.push(Issue::new(
-                "sysdig_falco_config",
-                format!("unknown key `{key}`: the file holds `[[lists]]` and `[[macros]]`"),
-                &at,
-            ));
-        }
-    }
     for (key, kind) in [("lists", Kind::List), ("macros", Kind::Macro)] {
         let Some(item) = root.get(key) else { continue };
         for (table, span) in tables(item, key, &mut found.issues) {
@@ -1348,6 +1381,66 @@ and container.image.repository startswith registry.example.com/ci/)"""
         assert_eq!(read.entries[1].key().kind, Kind::Macro);
     }
 
+    /// #3560: the entries are the top-level `[[macros]]` and `[[lists]]` of
+    /// the Sysdig platform file; its other keys are the model's, not read
+    /// here, and every span is the platform file's.
+    #[test]
+    fn the_entries_are_read_beside_the_platform_files_own_keys() {
+        let text = "[platform]\nenabled = true\n\n[[modifiers]]\nname = \"m\"\n[modifiers.conditions]\ntenants = [\"eu3\"]\n\n[[tenants]]\nname = \"eu3\"\n[tenants.setup]\nurl = \"https://eu3.invalid\"\n\n[[lists]]\nname = \"ci_runners\"\ntenants = [\"eu3\"]\nitems = [\"gitlab-runner\"]\n\n[[macros]]\nname = \"ci_shell\"\ntenants = [\"eu3\", \"nope\"]\ncondition = \"proc.pname in (ci_runners)\"\n";
+        let read = config(text);
+        let names: Vec<&str> = read.entries.iter().map(|e| e.name.as_str()).collect();
+        assert_eq!(names, ["ci_runners", "ci_shell"]);
+        let at = |span: &Span| text.get(span.clone()).unwrap_or("<out of range>");
+        assert_eq!(at(&read.entries[0].span), "[[lists]]");
+        assert_eq!(at(&read.entries[1].name_span), "\"ci_shell\"");
+        let issues: Vec<(&str, &str)> = read
+            .issues
+            .iter()
+            .map(|issue| (issue.code, at(&issue.span)))
+            .collect();
+        assert_eq!(issues, [("sysdig_falco_tenant", "\"nope\"")]);
+        assert!(read.issues.iter().all(|issue| issue.file() == FILE));
+    }
+
+    /// #3560: 1.3.0's `platforms/sysdig-falco.toml` is refused while it
+    /// stands, whatever it holds (it is never read), before the entries of
+    /// `sysdig.toml`, which are still read.
+    #[test]
+    fn a_workspace_that_still_has_the_moved_file_is_refused_and_the_file_is_not_read() {
+        let fs = MemoryFs::new();
+        let root = Path::new("/ws");
+        // Not UTF-8, not TOML: it would be an issue of its own if read.
+        fs.write(format!("/ws/{MOVED_FILE}"), vec![0xFF, b'[', b'[']);
+        fs.write(
+            format!("/ws/{FILE}"),
+            "[[lists]]\nname = \"a\"\ntenants = [\"eu3\"]\nitems = [\"x\"]\n",
+        );
+        let found = read(&fs, root, &["eu3".to_owned()]);
+        assert_eq!(codes(&found), [MOVED_CODE]);
+        let issue = &found.issues[0];
+        assert_eq!(issue.file(), MOVED_FILE);
+        assert_eq!(issue.span, 0..0);
+        assert!(
+            issue
+                .message
+                .contains("`platforms/sysdig-falco.toml` is no longer read")
+                && issue.message.contains("into `platforms/sysdig.toml`"),
+            "{}",
+            issue.message
+        );
+        assert_eq!(found.entries.len(), 1);
+        assert_eq!(moved(&fs, root), Some(moved_issue()));
+        // Without `sysdig.toml`, the moved file is still the one issue.
+        let alone = MemoryFs::new();
+        alone.write(format!("/ws/{MOVED_FILE}"), "[[lists]]\n");
+        assert_eq!(codes(&read(&alone, root, &[])), [MOVED_CODE]);
+        // A folder of that name is no file.
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::create_dir_all(dir.path().join(MOVED_FILE)).unwrap();
+        assert!(moved(&crate::OsFs, dir.path()).is_none());
+        assert!(moved(&MemoryFs::new(), root).is_none());
+    }
+
     #[test]
     fn a_missing_file_defines_nothing() {
         let read = read(&MemoryFs::new(), Path::new("/ws"), &[]);
@@ -1369,7 +1462,8 @@ and container.image.repository startswith registry.example.com/ci/)"""
                 "[[lists]]\nname = \"a\"\ntenants = [\"eu3\"]\nitems = [\"x\"]\nbogus = 1\n",
                 "sysdig_falco_config",
             ),
-            ("[other]\nx = 1\n", "sysdig_falco_config"),
+            ("macros = 1\n", "sysdig_falco_config"),
+            ("lists = [1]\n", "sysdig_falco_config"),
             (
                 "[[macros]]\nname = \"a\"\ntenants = [\"eu3\"]\ncondition = \" \"\n",
                 "sysdig_falco_config",

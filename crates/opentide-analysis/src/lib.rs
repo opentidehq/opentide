@@ -99,7 +99,7 @@ pub trait WorkspaceHost {
         None
     }
 
-    /// The workspace's `sysdig-falco.toml` entries (`.opentide/configurations/platforms/sysdig-falco.toml`,
+    /// The workspace's Falco entries (the `[[macros]]` and `[[lists]]` of `.opentide/configurations/platforms/sysdig.toml`,
     /// read by `opentide_workspace::catalogs::falco::workspace`): a Sysdig
     /// block's bare names resolve against them after the block, before the
     /// snapshot, and one that does not deploy to the rule's tenant is
@@ -119,7 +119,7 @@ pub trait WorkspaceHost {
 }
 
 /// Runs `f` with the host's Sysdig names in scope: its snapshotted tenants
-/// ([`WorkspaceHost::sysdig_tenants`]) and its `sysdig-falco.toml` entries
+/// ([`WorkspaceHost::sysdig_tenants`]) and its `[[macros]]` and `[[lists]]` of `sysdig.toml`
 /// ([`WorkspaceHost::falco_definitions`]).
 pub(crate) fn with_sysdig<R>(host: &dyn WorkspaceHost, f: impl FnOnce() -> R) -> R {
     crate::tide::with_sysdig_tenants(host.sysdig_tenants(), || {

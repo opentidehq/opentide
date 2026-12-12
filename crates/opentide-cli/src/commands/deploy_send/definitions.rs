@@ -1,4 +1,4 @@
-//! The entries of `sysdig-falco.toml` on a Sysdig tenant (sysdig-falco-1.0,
+//! The `[[macros]]` and `[[lists]]` of `sysdig.toml` on a Sysdig tenant (sysdig-falco-1.0,
 //! RFC 0029, #3457): the [`Sender`] methods that create and update each
 //! tenant's Falco macros and lists before its rules, and delete or retire
 //! what left the file after them.

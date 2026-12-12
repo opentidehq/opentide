@@ -128,7 +128,7 @@ pub struct Context {
     /// bundled Falco defaults, and one that a tenant lacks is an error that
     /// names it. Empty (no snapshot): the bundled defaults, and a warning.
     pub tenants: Vec<(String, std::sync::Arc<opentide_core::sysdig::TenantNames>)>,
-    /// The workspace's `sysdig-falco.toml` entries (sysdig-1.1 1.13;
+    /// The workspace's `[[macros]]` and `[[lists]]` of `sysdig.toml` (sysdig-1.1 1.13;
     /// #3493): a bare name resolves against them after the block, before
     /// the snapshot. Empty: no definitions.
     pub definitions: Option<std::sync::Arc<[opentide_core::sysdig::Definition]>>,
@@ -588,7 +588,7 @@ fn setting_context(setting: &opentide_highlight::Setting<'_>) -> Context {
 /// Whether `definitions` define `name` (a macro or list, `kind`) for the
 /// tenants `reached` (`None`: every tenant) ([`WorkspaceName`]), resolving
 /// per tenant (sysdig-1.1 1.13): the tenant has the name when an enabled
-/// base of `platforms/sysdig-falco.toml` is for it, or else its snapshot
+/// base of `platforms/sysdig.toml` is for it, or else its snapshot
 /// defines it, or, for a tenant without a snapshot, a bundled default of the
 /// name does (an entry for other tenants does not hide a tenant's own). An append is no
 /// definition: with no base definition at all (only appends) the workspace
@@ -645,11 +645,11 @@ pub(crate) fn workspace_verdict<'a>(
 }
 
 /// The `sysdig_falco_not_deployed` message for the macro or list (`what`)
-/// `name`, which `platforms/sysdig-falco.toml` defines for other tenants but
+/// `name`, which `platforms/sysdig.toml` defines for other tenants but
 /// not for `tenants`, where no snapshot or default defines it either.
 pub(crate) fn not_deployed(name: &str, what: &str, tenants: &[&str]) -> String {
     format!(
-        "`{name}` is a Falco {what} that `platforms/sysdig-falco.toml` defines for other tenants, not for {}: add the tenant to its entry's `tenants`, or define it there",
+        "`{name}` is a Falco {what} that `platforms/sysdig.toml` defines for other tenants, not for {}: add the tenant to its entry's `tenants`, or define it there",
         tenants_shown(tenants)
     )
 }

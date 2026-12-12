@@ -67,7 +67,7 @@ deployed again: delete it in Splunk if the rule was renamed before then.
 
 ## Sysdig Falco definitions state
 
-The organisation's Falco macros and lists for Sysdig ([`sysdig-falco.toml`](../../cli/deploy.md#falco-macros-and-lists)) are tenant configuration, not objects: they have no UUID and no shard. Each Sysdig tenant that holds entries has one state file, `.opentide/states/sysdig-falco/<tenant>.json` (`sysdig.falco.state::1.0`), committed with the shards:
+The organisation's Falco macros and lists for Sysdig (the [`[[macros]]` and `[[lists]]` of `platforms/sysdig.toml`](../../cli/deploy.md#falco-macros-and-lists)) are tenant configuration, not objects: they have no UUID and no shard. Each Sysdig tenant that holds entries has one state file, `.opentide/states/sysdig-falco/<tenant>.json` (`sysdig.falco.state::1.0`), committed with the shards:
 
 ```json
 {

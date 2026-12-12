@@ -303,8 +303,10 @@ fn enabled_first(left: &toml_edit::Key, right: &toml_edit::Key) -> std::cmp::Ord
     (left.get() != "enabled").cmp(&(right.get() != "enabled"))
 }
 
-/// The top-level keys of a platform file that hold the user's entries.
-const USER_DATA_KEYS: [&str; 2] = ["tenants", "modifiers"];
+/// The top-level keys of a platform file that hold the user's entries: its
+/// tenants and modifiers, and the Falco `[[macros]]` and `[[lists]]` of
+/// `sysdig.toml` (#3560).
+const USER_DATA_KEYS: [&str; 4] = ["tenants", "modifiers", "macros", "lists"];
 
 /// Keys of a platform file the model defaults (`PlatformIdentity`), and
 /// `enabled`, which `setup` sets itself: a file without one is complete, so
@@ -317,8 +319,8 @@ const DEFAULTED_KEYS: [&str; 3] = ["platform.enabled", "platform.name", "platfor
 /// template's shape: it is left out.
 fn key_paths(table: &dyn toml_edit::TableLike, prefix: &str, out: &mut Vec<String>) {
     for (key, item) in table.iter() {
-        // `tenants` and `modifiers` are the user's data, in whatever form
-        // (`[[tenants]]`, `tenants = [{ ... }]`).
+        // `tenants`, `modifiers`, `macros` and `lists` are the user's data,
+        // in whatever form (`[[tenants]]`, `tenants = [{ ... }]`).
         if prefix.is_empty() && USER_DATA_KEYS.contains(&key) {
             continue;
         }
@@ -1832,6 +1834,46 @@ mod tests {
             written(stage, &file),
             old.replace("enabled = false", "enabled = true")
         );
+    }
+
+    /// #3560: `setup --sysdig` over a `sysdig.toml` that holds the
+    /// organisation's Falco `[[macros]]` and `[[lists]]` keeps them as they
+    /// are written (only `enabled` flips), and does not name them as keys the
+    /// template removes, in either TOML form.
+    #[test]
+    fn enabling_sysdig_keeps_its_macros_and_lists() {
+        let relative = ".opentide/configurations/platforms/sysdig.toml";
+        let dir = tempfile::tempdir().unwrap();
+        let target = dir.path();
+        let file = target.join(relative);
+        std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+        let chosen = ["sysdig".to_owned()];
+        let template =
+            opentide_schema::configuration::bundled::text("platforms/sysdig.toml").unwrap();
+        let entries = "\n[[tenants]]\nname = \"eu3\"\n[tenants.setup]\nurl = \"https://eu3.invalid\"\n\n\
+                       # CI runners.\n[[lists]]\nname = \"ci_runners\"\ntenants = [\"eu3\"]\nitems = [\"gitlab-runner\", 7]\n\n\
+                       [[macros]]\nname = \"ci_shell\" # ours\ntenants = [\"eu3\"]\nappend = true\nenabled = false\n\
+                       condition = \"\"\"\nor (proc.pname in (ci_runners)\n  and container.id != host)\"\"\"\n";
+        let old = format!("{template}{entries}");
+        std::fs::write(&file, &old).unwrap();
+        let mut stage = Stage::new();
+        let result = platforms(&mut stage, target, &chosen).unwrap();
+        assert!(result.strings("warnings").is_empty(), "{result:?}");
+        assert_eq!(result.strings("updated"), [relative], "{result:?}");
+        assert_eq!(
+            written(stage, &file),
+            old.replacen("enabled = false", "enabled = true", 1)
+        );
+        // Inline, and already enabled: nothing to write, nothing to say.
+        let inline = "macros = [{ name = \"m\", tenants = [\"eu3\"], condition = \"x\" }]\n\
+                      lists = [{ name = \"l\", tenants = [\"eu3\"], items = [] }]\n\
+                      [platform]\nenabled = true\nname = \"Sysdig Secure\"\n";
+        std::fs::write(&file, inline).unwrap();
+        let mut stage = Stage::new();
+        let result = platforms(&mut stage, target, &chosen).unwrap();
+        assert!(result.strings("warnings").is_empty(), "{result:?}");
+        assert_eq!(result.strings("skipped"), [relative], "{result:?}");
+        assert_eq!(std::fs::read_to_string(&file).unwrap(), inline);
     }
 
     /// The diff itself, against a template with a key the model does not

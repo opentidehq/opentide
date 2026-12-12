@@ -1,5 +1,5 @@
-//! `opentide deploy` of the Falco macros and lists of `sysdig-falco.toml`
-//! (sysdig-falco-1.0, RFC 0029, #3457) through the command line, against a
+//! `opentide deploy` of the Falco macros and lists of `platforms/sysdig.toml`
+//! (sysdig-falco-1.0, RFC 0029, #3457, #3560) through the command line, against a
 //! stand-in Sysdig tenant (wiremock): the order of a tenant's run (entries
 //! before the rules that name them, deletes after), the state file each run
 //! leaves, an entry that fails holding back its rules, a narrowed run that
@@ -246,7 +246,7 @@ impl wiremock::Respond for Tenant {
     }
 }
 
-/// `sysdig-falco.toml`'s list `ci_runners` on tenant `eu3`.
+/// `sysdig.toml`'s list `ci_runners` on tenant `eu3`.
 const CI_RUNNERS: &str =
     "[[lists]]\nname = \"ci_runners\"\ntenants = [\"eu3\"]\nitems = [\"gitlab-runner\"]\n";
 
@@ -262,8 +262,12 @@ fn tuning_rule(status: &str) -> String {
     )
 }
 
-/// A workspace with one Sysdig tenant, `eu3`, the file `falco` (when not
-/// empty) and `rules` of the rules folder.
+/// Where `sysdig.toml`'s `[[macros]]` and `[[lists]]` start, in the files
+/// these tests write.
+const ENTRIES: &str = "\n# The Falco entries.\n";
+
+/// A workspace with one Sysdig tenant, `eu3`, the `[[macros]]` and
+/// `[[lists]]` `falco` of its `sysdig.toml`, and `rules` of the rules folder.
 fn workspace(url: &str, falco: &str, rules: &[(&str, String)]) -> tempfile::TempDir {
     let dir = tempfile::tempdir().unwrap();
     let platforms = dir.path().join(".opentide/configurations/platforms");
@@ -272,18 +276,24 @@ fn workspace(url: &str, falco: &str, rules: &[(&str, String)]) -> tempfile::Temp
         platforms.join("sysdig.toml"),
         format!(
             "[platform]\nenabled = true\nname = \"Sysdig\"\n\n[[tenants]]\nname = \"eu3\"\n\
-             [tenants.setup]\nurl = \"{url}\"\napi_token = \"$SYSDIG_SECURE_API_TOKEN\"\n"
+             [tenants.setup]\nurl = \"{url}\"\napi_token = \"$SYSDIG_SECURE_API_TOKEN\"\n{ENTRIES}{falco}"
         ),
     )
     .unwrap();
-    if !falco.is_empty() {
-        std::fs::write(platforms.join("sysdig-falco.toml"), falco).unwrap();
-    }
     std::fs::create_dir_all(dir.path().join("objects/rules")).unwrap();
     for (name, text) in rules {
         std::fs::write(dir.path().join("objects/rules").join(name), text).unwrap();
     }
     dir
+}
+
+/// Replaces the `[[macros]]` and `[[lists]]` of the workspace's
+/// `sysdig.toml` with `falco`.
+fn set_entries(ws: &Path, falco: &str) {
+    let path = ws.join(".opentide/configurations/platforms/sysdig.toml");
+    let text = std::fs::read_to_string(&path).unwrap();
+    let (tenants, _) = text.split_once(ENTRIES).unwrap();
+    std::fs::write(&path, format!("{tenants}{ENTRIES}{falco}")).unwrap();
 }
 
 /// The tenant's state file as the workspace holds it.
@@ -613,6 +623,42 @@ fn a_file_that_breaks_a_constraint_stops_every_send_for_sysdig() {
     );
     assert_ne!(code, 0, "{out}");
     assert!(out.contains("falco_definition_name"), "{out}");
+}
+
+/// A workspace that still has the `platforms/sysdig-falco.toml` 1.3.0 read
+/// sends nothing for Sysdig, a dry run included, and the file is not read:
+/// its list is no row (#3560).
+#[test]
+fn a_workspace_that_still_has_sysdig_falco_toml_sends_nothing_for_sysdig() {
+    let tenant = Tenant::new();
+    let (rt, server) = serve(&tenant);
+    let ws = workspace(
+        &server.uri(),
+        CI_RUNNERS,
+        &[("shell.yaml", tuning_rule("PRODUCTION"))],
+    );
+    std::fs::write(
+        ws.path()
+            .join(".opentide/configurations/platforms/sysdig-falco.toml"),
+        "[[lists]]\nname = \"only_there\"\ntenants = [\"eu3\"]\nitems = [\"x\"]\n",
+    )
+    .unwrap();
+    for dry in [false, true] {
+        let mut argv = vec!["--json", "deploy"];
+        if dry {
+            argv.push("--dry-run");
+        }
+        argv.extend(["--platform", "sysdig", "--strategy", "RELEASE", "--all"]);
+        let (code, out, _) = cli(ws.path(), &argv);
+        assert_ne!(code, 0, "{out}");
+        assert!(out.contains("sysdig_falco_file_moved"), "{out}");
+        assert!(!out.contains("only_there"), "{out}");
+    }
+    assert!(
+        sent(&rt, &server).is_empty(),
+        "nothing is sent while the file stands"
+    );
+    assert!(state(ws.path()).is_none());
 }
 
 #[test]
@@ -1517,7 +1563,7 @@ fn a_tenant_the_run_does_not_open_gets_no_definition_request_and_the_other_gets_
         format!(
             "[platform]\nenabled = true\nname = \"Sysdig\"\n\n\
              [[tenants]]\nname = \"eu3\"\nstrategies = [\"RELEASE\"]\n[tenants.setup]\nurl = \"{}\"\napi_token = \"$SYSDIG_SECURE_API_TOKEN\"\n\n\
-             [[tenants]]\nname = \"us2\"\nstrategies = [\"PREVIEW\"]\n[tenants.setup]\nurl = \"{}\"\napi_token = \"$SYSDIG_SECURE_API_TOKEN\"\n",
+             [[tenants]]\nname = \"us2\"\nstrategies = [\"PREVIEW\"]\n[tenants.setup]\nurl = \"{}\"\napi_token = \"$SYSDIG_SECURE_API_TOKEN\"\n{ENTRIES}{file}",
             server_one.uri(),
             server_other.uri()
         ),
@@ -1620,12 +1666,7 @@ fn a_rule_and_the_definitions_it_depends_on_are_retired_in_one_run_in_dependency
         .replace(RULE, "00000000-0000-4000-8099-000000000204")
         .replace("(ci_runners)", "(bash)");
     std::fs::write(ws.path().join("objects/rules/inert.yaml"), inert).unwrap();
-    std::fs::write(
-        ws.path()
-            .join(".opentide/configurations/platforms/sysdig-falco.toml"),
-        "",
-    )
-    .unwrap();
+    set_entries(ws.path(), "");
     noise_snapshot(ws.path());
     let (code, document, err) = json_run(ws.path(), &["--prune", "--retire-definitions"]);
     assert_eq!(code, 0, "{document:?}\n{err}");

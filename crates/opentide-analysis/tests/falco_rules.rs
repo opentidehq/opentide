@@ -825,7 +825,7 @@ fn hover_and_completion_read_the_hosts_snapshots() {
     );
 }
 
-/// A host with workspace `sysdig-falco.toml` entries (#3493).
+/// A host with workspace entries of `sysdig.toml` (#3493, #3560).
 struct Defined(std::sync::Arc<opentide_core::sysdig::FalcoWorkspace>);
 
 impl opentide_analysis::WorkspaceHost for Defined {
@@ -854,14 +854,14 @@ fn hover_and_completion_read_the_hosts_definitions() {
             condition: "evt.type = execve".to_owned(),
             items: Vec::new(),
             tenants: vec!["eu3".to_owned()],
-            path: ".opentide/configurations/platforms/sysdig-falco.toml".to_owned(),
+            path: ".opentide/configurations/platforms/sysdig.toml".to_owned(),
         }]),
     }));
     let at = text.find("ws_macro").unwrap() + 1;
     assert_eq!(
         opentide_analysis::hover(&host, LanguageId::TideYaml, text, at).as_deref(),
         Some(
-            "**`ws_macro`** (macro, workspace definition)\n\n```falco\nevt.type = execve\n```\n\nDefined in `.opentide/configurations/platforms/sysdig-falco.toml`."
+            "**`ws_macro`** (macro, workspace definition)\n\n```falco\nevt.type = execve\n```\n\nDefined in `.opentide/configurations/platforms/sysdig.toml`."
         )
     );
     let typed = text.replacen("ws_macro and proc.name = bash", "proc.name = x and ws_", 1);

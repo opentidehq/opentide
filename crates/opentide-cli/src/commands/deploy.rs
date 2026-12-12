@@ -563,7 +563,7 @@ fn with_retirements(
     append_changes(dry, rows, counted);
 }
 
-/// The entries of `sysdig-falco.toml` in the plan (#3457): one row per entry
+/// The `[[macros]]` and `[[lists]]` of `sysdig.toml` in the plan (#3457): one row per entry
 /// and tenant in `changes`, the ones a run writes or deletes counted in the
 /// tally. A file that breaks a constraint fails the plan, as a run would stop.
 fn with_definitions(

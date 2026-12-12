@@ -167,13 +167,15 @@ impl Check {
                 "modifier_invalid",
                 "config_parse",
                 "retired_configuration_file",
-                // `platforms/sysdig-falco.toml`, read by `sysdig_falco::read`.
+                // The `[[macros]]` and `[[lists]]` of `platforms/sysdig.toml`,
+                // read by `sysdig_falco::read`, and 1.3.0's file of them.
                 "sysdig_falco_config",
                 "sysdig_falco_tenant",
                 "sysdig_falco_duplicate",
                 "falco_definition_name",
                 "falco_append_condition",
                 "falco_definition_cycle",
+                "sysdig_falco_file_moved",
             ],
         }
     }
@@ -236,6 +238,7 @@ pub const VALIDATION_CODES: &[&str] = &[
     "sharing_directory",
     "sysdig_falco_config",
     "sysdig_falco_duplicate",
+    "sysdig_falco_file_moved",
     "sysdig_falco_tenant",
     "unknown_connector",
     "unknown_key",
@@ -1991,10 +1994,11 @@ impl<'a> Run<'a> {
                 warnings.push(diagnostic);
             }
         }
-        // The Falco macros and lists of the Sysdig tenants
-        // (`platforms/sysdig-falco.toml`, sysdig-falco-1.0): what the one
-        // reader of the file finds wrong, against the Sysdig tenants of
-        // `platforms/sysdig.toml`.
+        // The Falco macros and lists of the Sysdig tenants (the `[[macros]]`
+        // and `[[lists]]` of `platforms/sysdig.toml`, sysdig-falco-1.0): what
+        // the one reader of them finds wrong, against the Sysdig tenants of
+        // the same file, and 1.3.0's `platforms/sysdig-falco.toml`, which is
+        // refused at its start and never read (#3560).
         let tenants = opentide_schema::configuration::checks::configured_sysdig_tenants(
             self.ws.configuration().resolved.tree.node(),
         );
@@ -2004,23 +2008,31 @@ impl<'a> Run<'a> {
             .and_then(|bytes| String::from_utf8(bytes).ok())
             .unwrap_or_default();
         for issue in crate::sysdig_falco::read(fs, root, &tenants).issues {
+            let file = issue.file();
             let finding = opentide_schema::configuration::Finding::new(
                 issue.code,
                 opentide_schema::configuration::Severity::Error,
                 Vec::new(),
                 issue.message,
-                Some(crate::sysdig_falco::FILE),
+                Some(file),
             )
             .with(
                 "file",
-                opentide_schema::configuration::checks::FALCO_FILE_KEY,
+                file.strip_prefix(".opentide/configurations/")
+                    .unwrap_or(file),
             );
             let mut diagnostic = configuration_diagnostic(finding);
-            diagnostic.file_path = Some(root.join(crate::sysdig_falco::FILE));
-            diagnostic.path = Some(crate::sysdig_falco::FILE.to_owned());
-            // Where the issue points: 1-based, in code points.
-            let (line, column) = line_and_column(&falco_text, issue.span.start);
-            let (end_line, end_column) = line_and_column(&falco_text, issue.span.end);
+            diagnostic.file_path = Some(root.join(file));
+            diagnostic.path = Some(file.to_owned());
+            // Where the issue points: 1-based, in code points. The moved
+            // file's issue is at its start, which needs no text.
+            let text = if file == crate::sysdig_falco::FILE {
+                falco_text.as_str()
+            } else {
+                ""
+            };
+            let (line, column) = line_and_column(text, issue.span.start);
+            let (end_line, end_column) = line_and_column(text, issue.span.end);
             diagnostic.line = Some(line);
             diagnostic.column = Some(column);
             diagnostic.end_line = Some(end_line);
@@ -3485,15 +3497,16 @@ mod tests {
         ("microsoft_defender_unprojected_output", "engine"),
         // Microsoft's documented NRT restrictions (#1890): lint's advisory.
         ("microsoft_defender_nrt_query", "engine"),
-        // A Sysdig rule's names against the workspace's
-        // `sysdig-falco.toml` (#3493): the Falco engine's error, and the
-        // file's own findings from the configuration check.
+        // A Sysdig rule's names against the workspace's `[[macros]]` and
+        // `[[lists]]` of `sysdig.toml` (#3493, #3560): the Falco engine's
+        // error, and the entries' own findings from the configuration check.
         ("sysdig_falco_not_deployed", "engine"),
         ("sysdig_falco_base_missing", "engine"),
         ("sysdig_falco_name_taken", "engine"),
         ("sysdig_falco_config", "configuration"),
         ("sysdig_falco_tenant", "configuration"),
         ("sysdig_falco_duplicate", "configuration"),
+        ("sysdig_falco_file_moved", "configuration"),
         ("graylog_leading_wildcard", "engine"),
         ("graylog_regex_unsupported", "engine"),
         ("graylog_regex_operator", "engine"),

@@ -1237,8 +1237,8 @@ fn layered_roots_changed(session: &Session, path: &str, skip: &[usize]) -> bool 
 fn configuration_changed(session: &Session, path: &str) {
     session.touch();
     if let Some(root) = session.root_for(path).and_then(|i| session.roots.get(i)) {
-        // The configured Sysdig tenants a rule that names none reaches are
-        // read with the `sysdig-falco.toml` entries.
+        // The Falco entries are `sysdig.toml`'s, and so are the configured
+        // Sysdig tenants a rule that names none reaches.
         root.drop_falco();
         root.checks.borrow_mut().changed([PathBuf::from(path)]);
     }
@@ -1517,7 +1517,7 @@ fn pulled_diagnostics(
         Some(Arc::new((file_uri(path)?, id, found)))
     };
     let mut entries = session.closed_entries(root, &open, &host, &build, Some(&key));
-    entries.extend(session.closed_falco_entry(root, &open, &build, Some(&key)));
+    entries.extend(session.closed_falco_entries(root, &open, &build, Some(&key)));
     let Some(entry) = entries.first() else {
         return Err(format!(
             "{uri} is not open and is no object file the workspace holds (yet): ask again"
@@ -1754,7 +1754,7 @@ fn workspace_report(session: &Session) -> Vec<crate::session::ReportEntry> {
             Some(Arc::new((uri, id, found)))
         };
         entries.extend(session.closed_entries(root, &open, &host, &build, None));
-        entries.extend(session.closed_falco_entry(root, &open, &build, None));
+        entries.extend(session.closed_falco_entries(root, &open, &build, None));
     }
     entries
 }
@@ -1994,11 +1994,7 @@ fn candidates(
         return items;
     }
     if crate::falco_config::is_falco_configuration(&path)
-        && let Some(items) = crate::falco_config::completions(
-            &doc.text,
-            offset,
-            session.sysdig_toml(doc.root).as_deref(),
-        )
+        && let Some(items) = crate::falco_config::completions(&doc.text, offset)
     {
         return items;
     }

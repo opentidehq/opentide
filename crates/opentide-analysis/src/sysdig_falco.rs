@@ -1,4 +1,4 @@
-//! What the Falco engine says of the entries of `platforms/sysdig-falco.toml`
+//! What the Falco engine says of the entries of `platforms/sysdig.toml`
 //! (sysdig-1.1 1.13, #3493): a macro's condition checked offline, and an
 //! append's base. The file's shape, tenants, names, duplicates and cycles are
 //! `opentide_workspace::sysdig_falco::read`'s issues; these need the engine
@@ -876,7 +876,7 @@ mod tests {
     }
 }
 
-/// The semantic tokens of the Falco in `platforms/sysdig-falco.toml`: each
+/// The semantic tokens of the Falco in `platforms/sysdig.toml`: each
 /// macro's `condition` as the Falco engine highlights it, and each list item
 /// as a value (`number` or `string`), every token at the bytes of the file
 /// that wrote it, whether the string is basic or literal, on one line or
@@ -965,7 +965,7 @@ const FALCO_CAPTURES: [&str; 11] = [
     "boolean", "variable", "comment",
 ];
 
-/// One diagnostic of `platforms/sysdig-falco.toml`, at a byte span of its
+/// One diagnostic of `platforms/sysdig.toml`, at a byte span of its
 /// text.
 #[cfg(feature = "sysdig-falco")]
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -1380,6 +1380,20 @@ mod highlight_tests {
             .collect::<Vec<_>>();
         // Only the good macro's condition (line 12), not the one without a tenant (line 7).
         assert_eq!(at, [12]);
+    }
+
+    /// #3560: the entries are `sysdig.toml`'s: its own tables (a tenant's
+    /// `name`, a modifier's `tenants`) get no token, and the entries' tokens
+    /// are at their lines of the platform file.
+    #[test]
+    fn only_the_entries_of_the_platform_file_are_highlighted() {
+        let text = "[platform]\nenabled = true\n[[modifiers]]\nname = \"proc.name\"\n[modifiers.conditions]\ntenants = [\"eu3\"]\n[[tenants]]\nname = \"eu3\"\n[[macros]]\nname = \"m\"\ntenants = [\"eu3\"]\ncondition = \"proc.name = b\"\n";
+        let lines: Vec<u32> = highlight_tokens(text)
+            .iter()
+            .map(|t| t.range.start.line)
+            .collect();
+        assert!(!lines.is_empty());
+        assert!(lines.iter().all(|line| *line == 11), "{lines:?}");
     }
 
     #[test]

@@ -1,4 +1,4 @@
-//! An entry of `sysdig-falco.toml` on a Sysdig tenant (sysdig-falco-1.0, RFC
+//! A `[[macros]]` or `[[lists]]` entry of `sysdig.toml` on a Sysdig tenant (sysdig-falco-1.0, RFC
 //! 0029, #3457): one Falco macro or list entry per tenant, created, updated
 //! and deleted through `/api/secure/falco/macros` and
 //! `/api/secure/falco/lists`.

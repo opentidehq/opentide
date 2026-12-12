@@ -1,6 +1,6 @@
 # sysdig_falco_duplicate
 
-Two enabled entries of `platforms/sysdig-falco.toml` are one entry on a tenant.
+Two enabled `[[macros]]` or `[[lists]]` entries of `platforms/sysdig.toml` are one entry on a tenant.
 
 Severity: error. Reported by `opentide validate` (its `configuration` check) at the second entry's `name`: two entries of one kind, name and `append` flag name the same tenant, or a macro and a list of one name do. A name has one base and one append per tenant.
 
