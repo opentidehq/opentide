@@ -1,1 +1,0 @@
-1. If you have `.opentide/configurations/platforms/sysdig-falco.toml`, move its `[[macros]]` and `[[lists]]` tables, unchanged, to the end of `.opentide/configurations/platforms/sysdig.toml`, then delete `sysdig-falco.toml`.
