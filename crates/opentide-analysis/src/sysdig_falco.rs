@@ -686,6 +686,36 @@ pub struct FileDiagnostic {
     pub span: std::ops::Range<usize>,
 }
 
+/// Where in the file the engine's finding on a macro's condition is: the
+/// token it names, when the condition is the text the engine read (a whole
+/// condition, its lines as written); else the whole value. An append is read
+/// after its base's text, so its columns are not the file's.
+#[cfg(feature = "sysdig-falco")]
+fn condition_span(
+    text: &str,
+    entry: &opentide_workspace::sysdig_falco::Entry,
+    found: &opentide_core::Diagnostic,
+) -> std::ops::Range<usize> {
+    use opentide_workspace::sysdig_falco::Body;
+    let narrowed = (|| {
+        let Body::Condition(joined) = &entry.body else {
+            return None;
+        };
+        let decoded =
+            crate::toml_string::decode(text.get(entry.body_span.clone())?, entry.body_span.start)?;
+        // The engine read the condition with its lines joined: the offsets
+        // of the text are the file's only where the two are one text.
+        if entry.append || decoded.text != *joined {
+            return None;
+        }
+        let lines = opentide_core::LineIndex::new(&decoded.text);
+        let start = lines.offset(found.range.start);
+        let end = lines.offset(found.range.end);
+        decoded.source_span(start, end.min(decoded.text.len()))
+    })();
+    narrowed.unwrap_or_else(|| entry.body_span.clone())
+}
+
 /// Every diagnostic of the file's `text`, one composition for `opentide
 /// validate` and the editor: what its reader finds wrong
 /// (`opentide_workspace::sysdig_falco::read`: shape, tenants, names,
@@ -725,15 +755,15 @@ pub fn diagnostics(
             continue;
         };
         let span = if finding.field == "condition" {
-            &entry.body_span
+            condition_span(text, entry, &finding.diagnostic)
         } else {
-            &entry.name_span
+            entry.name_span.clone()
         };
         out.push(FileDiagnostic {
             code: finding.diagnostic.code,
             severity: finding.diagnostic.severity,
             message: finding.diagnostic.message,
-            span: span.clone(),
+            span,
         });
     }
     out
@@ -768,7 +798,9 @@ mod file_tests {
         );
         let at = |i: usize| FILE_TEXT.get(found[i].span.clone()).unwrap_or_default();
         assert!(at(0).contains("nope"), "{}", at(0));
-        assert!(at(1).contains("= ="), "{}", at(1));
+        // At the second `=`, the token the engine names, not the whole value.
+        assert_eq!(at(1), "=");
+        assert_eq!(found[1].span.start, FILE_TEXT.find("= =").unwrap() + 2);
         assert_eq!(at(2), "\"hook\"");
         // A clean file has none; a file that is not there has none.
         assert!(diagnostics("", &tenants, None).is_empty());
@@ -780,6 +812,69 @@ mod file_tests {
             )
             .is_empty()
         );
+    }
+
+    /// The text a diagnostic of `text` is at.
+    fn covered<'a>(text: &'a str, found: &FileDiagnostic) -> &'a str {
+        text.get(found.span.clone()).unwrap_or_default()
+    }
+
+    /// An unknown tenant is found at its own element, and an engine finding
+    /// on a whole one-line condition at the token it names; a condition over
+    /// several lines, or an append (read after its base), at the whole value.
+    #[test]
+    fn a_finding_is_at_the_smallest_place_that_is_the_files() {
+        let tenants = vec!["eu3".to_owned()];
+        let one = "[[macros]]\nname = \"m\"\ntenants = [\"eu3\", \"nope\", \"other\"]\ncondition = \"evt.type = open and container.nope = 1\"\n";
+        let found = diagnostics(one, &tenants, None);
+        let tenant: Vec<&str> = found
+            .iter()
+            .filter(|f| f.code == "sysdig_falco_tenant")
+            .map(|f| covered(one, f))
+            .collect();
+        assert_eq!(tenant, ["\"nope\"", "\"other\""]);
+        let field = found
+            .iter()
+            .find(|f| f.code == "falco_unknown_field" && f.message.contains("container.nope"))
+            .unwrap();
+        assert_eq!(covered(one, field), "container.nope");
+
+        let many = "[[macros]]\nname = \"m\"\ntenants = [\"eu3\"]\ncondition = \"\"\"\n  evt.type = open\n  and container.nope = 1\n\"\"\"\n";
+        let found = diagnostics(many, &tenants, None);
+        let field = found
+            .iter()
+            .find(|f| f.code == "falco_unknown_field" && f.message.contains("container.nope"))
+            .unwrap();
+        assert!(
+            covered(many, field).starts_with("\"\"\"\n"),
+            "{}",
+            covered(many, field)
+        );
+
+        // `container` is a macro of the Falco defaults: an append to it is
+        // read after its text, and marked whole.
+        let append = "[[macros]]\nname = \"container\"\nappend = true\ntenants = [\"eu3\"]\ncondition = \"and container.nope = 1\"\n";
+        let found = diagnostics(append, &tenants, None);
+        let field = found
+            .iter()
+            .find(|f| f.code == "falco_unknown_field" && f.message.contains("container.nope"))
+            .unwrap();
+        assert_eq!(covered(append, field), "\"and container.nope = 1\"");
+    }
+
+    /// An append is read after its base's text, so the engine's columns are
+    /// the base's and the fragment's together: its finding is at the whole
+    /// value, whatever the length of the base in the file.
+    #[test]
+    fn an_append_is_marked_whole_even_after_a_short_base_in_the_file() {
+        let tenants = vec!["eu3".to_owned()];
+        let text = "[[macros]]\nname = \"b\"\ntenants = [\"eu3\"]\ncondition = \"a\"\n\n[[macros]]\nname = \"b\"\nappend = true\ntenants = [\"eu3\"]\ncondition = \"and container.nope = 1\"\n";
+        let found = diagnostics(text, &tenants, None);
+        let field = found
+            .iter()
+            .find(|f| f.code == "falco_unknown_field" && f.message.contains("container.nope"))
+            .unwrap_or_else(|| panic!("{found:?}"));
+        assert_eq!(covered(text, field), "\"and container.nope = 1\"");
     }
 
     /// An append is parsed after the base of its own tenant: another
