@@ -799,7 +799,7 @@ fn the_policies_a_rule_binds_to_on_a_tenant() {
         setup: Json::parse(r#"{"policies": [{"id": 1}, {"id": 2}, {"id": 3}]}"#).unwrap(),
         ..Default::default()
     };
-    let bound = |block: &str, typed: bool| -> Vec<i64> {
+    let bound = |block: &str, typed: bool| -> (Vec<i64>, Vec<i64>) {
         let workspace = workspace(block);
         let owned = Owned::new(
             &Vocabularies::bundled(),
@@ -818,23 +818,36 @@ fn the_policies_a_rule_binds_to_on_a_tenant() {
         let index = workspace.index().clone();
         let cx = owned.context(&index);
         let rule = Rule::new(index.get("rule", UUID).unwrap().root().unwrap(), None);
-        sysdig::bound_policies(&cx, &rule, &tenant).unwrap()
+        let bound = sysdig::bound_policies(&cx, &rule, &tenant).unwrap();
+        (bound.named, bound.unresolved)
     };
     let block = |extra: &str| format!("    status: STAGING\n    condition: proc.name = x\n{extra}");
-    assert_eq!(bound(&block("    policies: [9, 4]\n"), true), [9, 4]);
-    assert_eq!(bound(&block(""), true), [1, 3]);
+    assert_eq!(
+        bound(&block("    policies: [9, 4]\n"), true),
+        (vec![9, 4], vec![])
+    );
+    assert_eq!(
+        bound(&block("    policies: [9, 4]\n"), false),
+        (vec![9, 4], vec![])
+    );
+    assert_eq!(bound(&block(""), true), (vec![1, 3], vec![]));
     assert_eq!(
         bound(&block("    source: awscloudtrail\n"), true),
-        [2],
+        (vec![2], vec![]),
         "the tenant's type of each listed policy picks the ones its source joins"
     );
-    assert_eq!(bound(&block(""), false), [1, 2, 3]);
-    assert!(
+    // No snapshot to say the types: the tenant's listed ones are not named.
+    assert_eq!(bound(&block(""), false), (vec![], vec![1, 2, 3]));
+    // A tuning joins none; a rule to disable still names what it would leave.
+    assert_eq!(
         bound(
             "    status: STAGING\n    append_to_rule: R\n    condition: and proc.name = x\n",
             true
-        )
-        .is_empty()
+        ),
+        (vec![], vec![])
     );
-    assert!(bound("    status: DISABLED\n    condition: proc.name = x\n", true).is_empty());
+    assert_eq!(
+        bound("    status: DISABLED\n    condition: proc.name = x\n", true),
+        (vec![1, 3], vec![])
+    );
 }

@@ -13,11 +13,12 @@ exit: 0
       "name": "Sysdig create rule",
       "platform": "sysdig",
       "policies": {
-        "join": [
-          7
-        ],
+        "join": [],
         "leave": [],
-        "unrecorded": []
+        "unrecorded": [],
+        "unresolved": [
+          7
+        ]
       },
       "status": "STAGING",
       "tenant": "lab",
@@ -28,11 +29,12 @@ exit: 0
       "name": "Sysdig rule the tenant lost",
       "platform": "sysdig",
       "policies": {
-        "join": [
-          7
-        ],
+        "join": [],
         "leave": [],
-        "unrecorded": []
+        "unrecorded": [],
+        "unresolved": [
+          7
+        ]
       },
       "replaces": "99",
       "replaces_name": "Sysdig rule before its rename",
@@ -47,7 +49,10 @@ exit: 0
       "policies": {
         "join": [],
         "leave": [],
-        "unrecorded": []
+        "unrecorded": [],
+        "unresolved": [
+          7
+        ]
       },
       "replaces": "98",
       "replaces_name": "Sysdig rule to disable before its rename",

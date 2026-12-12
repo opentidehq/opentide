@@ -86,11 +86,12 @@ exit: 0
       "name": "Sysdig Falco Rule",
       "platform": "sysdig",
       "policies": {
-        "join": [
-          7
-        ],
+        "join": [],
         "leave": [],
-        "unrecorded": []
+        "unrecorded": [],
+        "unresolved": [
+          7
+        ]
       },
       "status": "STAGING",
       "tenant": "staging",

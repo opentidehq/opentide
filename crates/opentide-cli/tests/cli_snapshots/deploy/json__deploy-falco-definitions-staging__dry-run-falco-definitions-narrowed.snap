@@ -24,7 +24,8 @@ exit: 0
       "policies": {
         "join": [],
         "leave": [],
-        "unrecorded": []
+        "unrecorded": [],
+        "unresolved": []
       },
       "status": "STAGING",
       "tenant": "eu3",

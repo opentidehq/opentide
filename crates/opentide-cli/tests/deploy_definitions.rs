@@ -808,6 +808,7 @@ fn the_dry_run_lists_definitions_before_rules_and_the_policies_a_rule_binds_to()
     );
     assert_eq!(policies(changes[1], "leave"), ids(&[]));
     assert_eq!(policies(changes[1], "unrecorded"), ids(&[]));
+    assert_eq!(policies(changes[1], "unresolved"), ids(&[]));
     let (code, plan, err) = cli(ws.path(), &argv);
     assert_eq!(code, 0, "{plan}\n{err}");
     let (list, rule) = (
@@ -841,6 +842,103 @@ fn the_dry_run_lists_definitions_before_rules_and_the_policies_a_rule_binds_to()
     let (_, plan, _) = cli(ws.path(), &argv);
     assert!(plan.contains("joins 103 (Other) · leaves 101"), "{plan}");
     assert!(sent(&rt, &server).is_empty(), "a dry run sends nothing");
+}
+
+/// Records rule `RULE` as deployed to `eu3` as rule 41 into *policies*.
+fn bind_rule(ws: &Path, policies: &str) {
+    let shards = ws.join(".opentide/states/deployment");
+    std::fs::create_dir_all(&shards).unwrap();
+    std::fs::write(
+        shards.join(format!("{RULE}.json")),
+        format!(
+            "{{\"object_uuid\": \"{RULE}\", \"platforms\": {{\"sysdig\": {{\"eu3\": \
+             {{\"id\": \"41\", \"name\": \"Watch the runners\", \"policies\": {policies}}}}}}}, \
+             \"schema\": \"deployment.state::1.0\"}}\n"
+        ),
+    )
+    .unwrap();
+}
+
+/// The `policies` member of the one rule row of a dry run of *ws*, as
+/// (join, leave, unrecorded, unresolved) ids.
+fn plan_policies(ws: &Path, strategy: &str) -> [Vec<i64>; 4] {
+    let (code, out, err) = cli(
+        ws,
+        &[
+            "--json",
+            "deploy",
+            "--dry-run",
+            "--platform",
+            "sysdig",
+            "--strategy",
+            strategy,
+            "--all",
+            "--keep-deprecated",
+        ],
+    );
+    assert_eq!(code, 0, "{out}\n{err}");
+    let document = Json::parse(&out).unwrap();
+    let rule = rows(&document, "changes")
+        .into_iter()
+        .find(|row| row.get("kind").is_none() && text(row, "uuid") == RULE)
+        .unwrap_or_else(|| panic!("{out}"))
+        .clone();
+    let policies = rule.get("policies").unwrap_or_else(|| panic!("{out}"));
+    ["join", "leave", "unrecorded", "unresolved"].map(|key| {
+        let Some(Json::Array(ids)) = policies.get(key) else {
+            panic!("no {key} in {out}")
+        };
+        ids.iter().filter_map(Json::as_i64).collect()
+    })
+}
+
+/// #3548, sysdig-1.1 Disable: a rule to disable joins none and leaves every
+/// policy recorded or named, a tuning moves none, and a rule that names none
+/// of its own leaves the tenant's listed policies unresolved without the
+/// tenant's snapshot (the dry run reads no tenant, so it does not name them
+/// as joins).
+#[test]
+fn the_dry_run_plans_a_disable_a_tuning_and_policies_resolved_at_deploy() {
+    let v = |ids: &[i64]| ids.to_vec();
+    let tenant = Tenant::new();
+    let (_rt, server) = serve(&tenant);
+    // A rule to disable, recorded in 101 and 102 and naming 102 and 103.
+    let ws = workspace(
+        &server.uri(),
+        CI_RUNNERS,
+        &[("w.yaml", policy_rule("DISABLED"))],
+    );
+    bind_rule(ws.path(), "[101, 102]");
+    assert_eq!(
+        plan_policies(ws.path(), "RELEASE"),
+        [v(&[]), v(&[101, 102, 103]), v(&[]), v(&[])]
+    );
+    // A tuning moves none, whatever the binding records.
+    let ws = workspace(
+        &server.uri(),
+        CI_RUNNERS,
+        &[("t.yaml", tuning_rule("PRODUCTION"))],
+    );
+    assert_eq!(
+        plan_policies(ws.path(), "RELEASE"),
+        [v(&[]), v(&[]), v(&[]), v(&[])]
+    );
+    // No policies of its own and no snapshot: the tenant's listed policies are
+    // picked by type at deploy; the one the binding records stays out of
+    // `leave`.
+    let rule = policy_rule("PRODUCTION").replace("    policies: [102, 103]\n", "");
+    let ws = workspace(&server.uri(), CI_RUNNERS, &[("w.yaml", rule)]);
+    let config = ws
+        .path()
+        .join(".opentide/configurations/platforms/sysdig.toml");
+    let mut text = std::fs::read_to_string(&config).unwrap();
+    text.push_str("[[tenants.setup.policies]]\nid = 7\n[[tenants.setup.policies]]\nid = 8\n");
+    std::fs::write(&config, text).unwrap();
+    bind_rule(ws.path(), "[7, 55]");
+    assert_eq!(
+        plan_policies(ws.path(), "RELEASE"),
+        [v(&[]), v(&[55]), v(&[]), v(&[7, 8])]
+    );
 }
 
 #[test]
