@@ -12,6 +12,7 @@ use opentide_connectors::sysdig::{
     self, BindingChange, Client, DefinitionAction, DefinitionDeploy, DefinitionFinish,
     DefinitionOutcome, PolicyIndex, Retire,
 };
+use opentide_schema::platforms::PlatformId;
 
 use super::{Batch, Connection, DeployLog, Raised, RuleResult, Sender, Stops};
 use crate::commands::deploy_definitions::{self, Item, PLATFORM};
@@ -74,10 +75,37 @@ impl Sender<'_, '_> {
         Ok(false)
     }
 
+    /// What left the file, on each tenant that has such entries, once the
+    /// rules, and the rules whose file is gone (`--prune`), are sent: a rule
+    /// that names a definition is deleted before the definition (#3547).
+    pub(super) fn definitions_finish_all(&mut self, log: &mut DeployLog<'_>) -> Result<(), Raised> {
+        const PLATFORM: &str = PlatformId::Sysdig.as_str();
+        let definitions = self.definitions;
+        let tables: Vec<opentide_compile::config::Tenant> = opentide_compile::plan::tenants(
+            self.compile.config,
+            &opentide_schema::platforms::PlatformKey::new(PLATFORM),
+        )
+        .to_vec();
+        for tenant in definitions.tenants() {
+            if super::sysdig::is_stopped(&self.stopped_tenants, PLATFORM, tenant)
+                || !definitions.of(tenant).any(|item| !item.writes())
+            {
+                continue;
+            }
+            let deployer = self.deployer(PLATFORM)?;
+            let batch = super::tenant_batch(&tables, tenant);
+            let Some(connection) = self.open_or_fail(PLATFORM, &batch, log, deployer)? else {
+                continue;
+            };
+            self.definitions_finish(&batch, &connection, log)?;
+        }
+        Ok(())
+    }
+
     /// The tenant's entries that left the file, after its rules: the appends
     /// deleted, the bases left retirable or, when the run retires definitions,
     /// retired.
-    pub(super) fn definitions_finish(
+    fn definitions_finish(
         &mut self,
         batch: &Batch,
         connection: &Connection,
@@ -121,6 +149,9 @@ impl Sender<'_, '_> {
             self.settle(item, &mut result, &outcome);
             if outcome.action == Some(DefinitionAction::Retire) && outcome.failure.is_none() {
                 self.forget_appends_of(item);
+                // Gone from the tenant: what the snapshot, taken before the
+                // run, shows of it no longer holds the entries it names.
+                definitions.retired(&item.tenant, item.key.kind, &item.key.name);
             }
             if matches!(
                 outcome.action,
