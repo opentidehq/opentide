@@ -1792,6 +1792,100 @@ fn elastic_tenant_failure(error: ElasticError, tenant: &str) -> DeployError {
     }
 }
 
+/// What Kibana does to a rule between the write and the lookup, as
+/// [`holds`] reads it (`opentide drift`): the members Kibana writes itself
+/// ([`KIBANA_WRITES`]) and the defaults it gives a member the rule leaves out
+/// ([`kibana_default`]). A replace writes the whole rule, so a member set by
+/// hand in Kibana is a difference.
+pub const DRIFT: crate::drift::Profile = crate::drift::Profile {
+    owned: None,
+    server: &KIBANA_WRITES,
+    report_added: true,
+    default: drift_default,
+    durations: &[],
+    seconds: crate::drift::no_seconds,
+    sets: &[],
+    trim_end: false,
+    secrets: &[],
+};
+
+/// [`DRIFT`]'s defaults: Kibana's, at the top of the rule.
+fn drift_default(pattern: &str, value: &Json) -> bool {
+    kibana_default(pattern).is_some_and(|default| same(&default, value))
+}
+
+/// The rule a replace would leave on the tenant, from the dry run's body
+/// (`{"payload", "block"}`, or a bare Kibana rule) and the tenant's rule
+/// (`remote`): the payload, its `enabled` from the status, and the fields
+/// a replace keeps from the tenant ([`PRESERVED_FIELDS`]), as the deploy
+/// builds it.
+pub fn replaced(body: &Json, disabled: bool, remote: Option<&Json>) -> Json {
+    let payload = body.get("payload").unwrap_or(body);
+    let mut compiled = payload.as_object().cloned().unwrap_or_default();
+    compiled.insert("enabled".into(), Json::Bool(!disabled));
+    if let Some(remote) = remote {
+        for key in PRESERVED_FIELDS {
+            if !compiled.contains_key(key)
+                && let Some(value) = remote.get(key)
+            {
+                compiled.insert(key.into(), value.clone());
+            }
+        }
+    }
+    Json::Object(compiled)
+}
+
+impl crate::connector::Auditor for Elastic {
+    /// The rule lookup a deploy makes before it writes (`GET
+    /// .../api/detection_engine/rules?rule_id=`), compared as the deploy
+    /// compares it ([`DRIFT`], [`replaced`]). A `404` is a missing rule; a
+    /// refused key or a gateway fails the tenant.
+    fn audit<'a>(
+        &'a self,
+        cx: TenantContext<'a>,
+        request: &'a crate::connector::AuditRequest,
+    ) -> BoxFuture<'a, Result<crate::connector::Audit, ConnectorError>> {
+        Box::pin(async move {
+            let tenant = cx.tenant.label.tenant.clone();
+            let client = client(cx)?;
+            let get = client.get_rule(cx, &request.rule_id).await?;
+            if let Err(error) = tenant_refused_lookup(cx, &get) {
+                return Err(match error {
+                    ElasticError::Connector(error) => error,
+                    other => ConnectorError::refused(PLATFORM, &tenant, other.to_string(), None),
+                });
+            }
+            let remote = match get.status {
+                404 => None,
+                200 => Some(get.json().ok_or_else(|| ConnectorError::Answer {
+                    platform: PLATFORM.into(),
+                    tenant: tenant.clone(),
+                    address: client.kibana_base.clone(),
+                    reason: "Kibana answered the rule lookup with a body that is not JSON".into(),
+                })?),
+                status => {
+                    return Err(ConnectorError::refused(
+                        PLATFORM,
+                        &tenant,
+                        format!(
+                            "the rule lookup answered HTTP {status}: {}",
+                            kibana_error(&get)
+                        ),
+                        None,
+                    ));
+                }
+            };
+            let expected = replaced(&request.body, request.disabled, remote.as_ref());
+            Ok(crate::connector::Audit::of(
+                request.expect,
+                &expected,
+                remote.as_ref(),
+                &DRIFT,
+            ))
+        })
+    }
+}
+
 impl Platform for Elastic {
     fn id(&self) -> &'static str {
         PLATFORM
@@ -1810,6 +1904,10 @@ impl Platform for Elastic {
     }
 
     fn query_runner(&self) -> Option<&dyn QueryRunner> {
+        Some(self)
+    }
+
+    fn auditor(&self) -> Option<&dyn crate::connector::Auditor> {
         Some(self)
     }
 }
@@ -3628,6 +3726,15 @@ mod tests {
             r#""technique": [{"id": "T1059"}, {"id": "T1027"}]"#,
         );
         assert!(!holds(&rule_json(&more), &rule_json(sent)));
+        // `opentide drift` agrees with the deploy on each of them.
+        for held in [held, &*changed, &*stale, &*raised, &*missing, &*more] {
+            let (held, sent) = (rule_json(held), rule_json(sent));
+            assert_eq!(
+                crate::drift::diff(&sent, &held, &DRIFT).is_empty(),
+                holds(&held, &sent),
+                "{held:?}"
+            );
+        }
     }
 
     /// #1142: a rule write Kibana answers with a redirect the client could

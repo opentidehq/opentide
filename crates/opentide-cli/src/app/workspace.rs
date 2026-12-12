@@ -3,7 +3,9 @@
 use super::Run;
 use super::dispatch::Line;
 use crate::mode::Mode;
-use crate::tree::{DoctorArgs, MigrateArgs, MigrateCommand, RootCommand, SyncArgs, SyncCommand};
+use crate::tree::{
+    DoctorArgs, DriftArgs, MigrateArgs, MigrateCommand, RootCommand, SyncArgs, SyncCommand,
+};
 use std::io::Write;
 
 impl Run<'_> {
@@ -19,6 +21,7 @@ impl Run<'_> {
         let report = match command {
             RootCommand::Setup(args) => self.setup(args, &line.matches),
             RootCommand::Doctor(args) => self.doctor(args),
+            RootCommand::Drift(args) => self.drift(args),
             RootCommand::Migrate(MigrateArgs {
                 command: Some(MigrateCommand::VocabScope(args)),
             }) => crate::commands::migrate::run(
@@ -67,6 +70,29 @@ impl Run<'_> {
                 version: &self.host.version,
                 text: self.mode != Mode::Json && !self.globals.quiet,
                 proxy: self.globals.proxy.as_deref(),
+                interrupted: &interrupted,
+            },
+        )
+    }
+
+    /// `opentide drift`, from its parsed arguments.
+    fn drift(&self, args: &DriftArgs) -> crate::commands::Report {
+        let interrupt = self.host.interrupt.clone();
+        let interrupted = || interrupt.requested();
+        crate::commands::drift::run(
+            &crate::commands::drift::Args {
+                platform: args.platform.as_ref().map(|platform| platform.0.clone()),
+                tenants: args.tenants.clone(),
+                format: args.format.clone(),
+                output: args.output.clone(),
+                allow_drift: args.allow_drift,
+            },
+            &crate::commands::drift::Context {
+                repo: self.globals.repo.as_deref(),
+                env: self.env,
+                cwd: &self.cwd,
+                proxy: self.globals.proxy.as_deref(),
+                version: &self.host.version,
                 interrupted: &interrupted,
             },
         )

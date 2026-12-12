@@ -89,6 +89,8 @@ pub struct CiArgs {
     pub app_token: Option<bool>,
     /// `--prune/--no-prune`; `None` keeps the existing pipeline's.
     pub prune: Option<bool>,
+    /// `--drift/--no-drift`; `None` keeps the existing pipeline's.
+    pub drift: Option<bool>,
     /// `--stdout`: print the pipeline, write nothing.
     pub stdout: bool,
     /// `--default-branch`; `None` detects it.
@@ -743,6 +745,27 @@ fn app_token(
     kept
 }
 
+/// Whether the pipeline has the nightly drift run: `--drift` or
+/// `--no-drift`, or, when neither is given, what the existing pipeline
+/// opentide wrote records (`warnings` says so when it is kept).
+fn drift(
+    args: &CiArgs,
+    pipeline: &str,
+    before: &Result<Option<String>, String>,
+    warnings: &mut Vec<String>,
+) -> bool {
+    if let Some(choice) = args.drift {
+        return choice;
+    }
+    let kept = matches!(before, Ok(Some(old)) if generated(old) && ci::drift(old));
+    if kept {
+        warnings.push(format!(
+            "keeping --drift from {pipeline}: the nightly drift run stays; pass --no-drift to turn it off"
+        ));
+    }
+    kept
+}
+
 /// Whether the production job passes `--prune` (#1713): `--prune` or
 /// `--no-prune`, or, when neither is given, what the existing pipeline
 /// opentide wrote records (`warnings` says so when that is `--no-prune`).
@@ -1008,6 +1031,7 @@ pub(crate) fn prepare(
         variable_groups: Vec::new(),
         app_token: false,
         prune: true,
+        drift: false,
         user_region: None,
     };
     let pipeline = args.provider.path();
@@ -1016,6 +1040,7 @@ pub(crate) fn prepare(
     options.variable_groups = variable_groups(args, pipeline, &before, &mut warnings);
     options.app_token = app_token(args, pipeline, &before, &mut warnings);
     options.prune = prune(args, pipeline, &before, &mut warnings);
+    options.drift = drift(args, pipeline, &before, &mut warnings);
     let region = user_region(&before);
     options.user_region = region.clone().unwrap_or(None);
     let text = ci::render(&options)
@@ -1024,6 +1049,18 @@ pub(crate) fn prepare(
     let rendered = text.clone();
     let bytes = written_bytes(args, pipeline, &region, before, text, &mut warnings);
     let mut files = vec![(pipeline.to_owned(), bytes, exists)];
+    // The nightly drift run's own file (GitHub, Azure): written whole, as
+    // opentide owns it; `--stdout` prints only the pipeline.
+    if let Some((path, text)) = ci::render_drift(&options)
+        .map_err(|error| Box::new(Report::error(COMMAND, error.to_string())))?
+    {
+        let target = root.join(path);
+        files.push((
+            path.to_owned(),
+            (!args.stdout).then(|| text.into_bytes()),
+            target.exists(),
+        ));
+    }
     if let Some(promotion) = promotion
         && let Some(content) = promotion.content
     {
@@ -1304,7 +1341,12 @@ fn stdout_report(args: &CiArgs, root: &Path, cx: &Context<'_>) -> Report {
 
 /// What a written file is for, as the summary lists it.
 fn purpose(path: &str) -> &'static str {
-    const PURPOSES: [(&str, &str); 3] = [
+    const PURPOSES: [(&str, &str); 5] = [
+        (
+            ".github/workflows/opentide-drift.yml",
+            "GitHub Actions nightly drift run",
+        ),
+        ("opentide-drift.yml", "Azure Pipelines nightly drift run"),
         (".github/workflows/", "GitHub Actions pipeline"),
         (".gitlab-ci.yml", "GitLab CI pipeline"),
         ("azure-pipelines", "Azure Pipelines pipeline"),
@@ -1536,6 +1578,7 @@ mod tests {
             variable_group: Vec::new(),
             app_token: None,
             prune: None,
+            drift: None,
             stdout: false,
             default_branch: None,
             plan: false,
@@ -1602,6 +1645,7 @@ mod tests {
             variable_group: Vec::new(),
             app_token: None,
             prune: None,
+            drift: None,
             stdout: false,
             default_branch: None,
             plan: false,
@@ -1680,6 +1724,7 @@ mod tests {
             variable_group: Vec::new(),
             app_token: None,
             prune: None,
+            drift: None,
             stdout: false,
             default_branch: None,
             plan: false,

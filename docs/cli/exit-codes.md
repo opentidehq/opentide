@@ -29,6 +29,8 @@ There is no soft-failure exit code. Warnings are listed under `warnings` in JSON
 
 `validate query --live` also exits `2` (`failure.code` `no_tenant_reached`) when it reports `skipped` because the plan's rules reached no configured tenant, so no query was sent. That is a check that did not run, not a pass. See [Which tenants are checked](./validate.md#which-tenants-are-checked). It exits `2` too (`failure.code` `query_unverified`) when its only failures are queries a tenant answered with a server error or a rate limit: those say nothing about the query, so the check could not tell whether it runs. A rejected query or a timeout still exits `1`. See [Server errors and rate limits](./validate.md#server-errors-and-rate-limits).
 
+[`opentide drift`](./drift.md#exit-codes) exits `1` with `drift_found` when a tenant is out of step with the repository (`--allow-drift` exits `0`), and with `drift_incomplete` when nothing drifted but some rules could not be read.
+
 `migrate vocab-scope` exits `2` (`needs_human_decision`) when values are defined under several stages and need a person to choose; `--force` makes that a success.
 
 ## How warnings vs errors work

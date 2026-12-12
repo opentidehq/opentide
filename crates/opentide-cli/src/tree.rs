@@ -86,6 +86,14 @@ toggle::pair! {
 }
 
 toggle::pair! {
+    /// `--drift` / `--no-drift`.
+    Drift {
+        on: ("drift", "drift", "Add the nightly drift run: opentide drift on a schedule, one issue kept open while a tenant is out of step (a file of its own on GitHub and Azure, a scheduled job on GitLab); omit to keep what the existing pipeline has"),
+        off: ("no_drift", "no-drift", "Turn --drift off, including one the existing pipeline records"),
+    }
+}
+
+toggle::pair! {
     /// `--prune` / `--no-prune`.
     Prune {
         on: ("prune", "prune", "The production job's RELEASE deploy retires the rules whose file the push deleted (deploy --prune); the default, unless the existing pipeline records --no-prune"),
@@ -641,6 +649,42 @@ pub struct MigrateVocabScopeArgs {
     pub force: bool,
 }
 
+/// `opentide drift`.
+#[derive(Debug, Args)]
+pub struct DriftArgs {
+    #[arg(
+        long = "platform",
+        help = "Only this platform: sentinel, microsoft_defender, splunk, sentinel_one, crowdstrike, harfanglab, carbon_black_cloud, elastic, sysdig, bitdefender, graylog, exabeam, google_secops, datadog",
+        value_name = "PLATFORM",
+        value_parser = PlatformName
+    )]
+    pub platform: Option<PlatformValue>,
+    #[arg(
+        long = "tenant",
+        help = "Only this tenant, by name (repeatable)",
+        action = clap::ArgAction::Append,
+        value_name = "NAME"
+    )]
+    pub tenants: Vec<String>,
+    #[arg(
+        long = "format",
+        help = "Report format: text, markdown (an issue's body) or json (the report alone)",
+        value_name = "FORMAT"
+    )]
+    pub format: Option<String>,
+    #[arg(
+        long = "output",
+        help = "Write the --format report to this file instead of stdout",
+        value_name = "FILE"
+    )]
+    pub output: Option<String>,
+    #[arg(
+        long = "allow-drift",
+        help = "Report drift and exit 0 (a tenant that could not be read still exits 1)"
+    )]
+    pub allow_drift: bool,
+}
+
 /// `opentide doctor`.
 #[derive(Debug, Args)]
 pub struct DoctorArgs {
@@ -759,6 +803,8 @@ pub struct SetupPipelineFields {
     pub app_token: Toggle<AppToken>,
     #[command(flatten)]
     pub prune: Toggle<Prune>,
+    #[command(flatten)]
+    pub drift: Toggle<Drift>,
     #[arg(
         long = "default-branch",
         help = "Branch that deploys and receives inflight shards (default: origin/HEAD, then the checked-out branch, then init.defaultBranch, then main; GitLab uses $CI_DEFAULT_BRANCH)"
@@ -1879,6 +1925,13 @@ pub enum RootCommand {
         subcommand_value_name = "COMMAND"
     )]
     Deploy(DeployArgs),
+    #[command(
+        name = "drift",
+        about = "Compare each tenant's rules with the repository and report drift",
+        long_about = "Compare each tenant's rules with the repository and report drift\n\nEvery rule the repository deploys is compiled for each tenant it reaches,\nas deploy --dry-run compiles it, then read back from the tenant and\ncompared field by field, as a deploy compares it before it writes. A rule\nis in sync when the next deploy would send it nothing. Nothing is written\nto a tenant. Exits 1 when a rule drifted or could not be read.",
+        after_help = "Examples:\n  $ opentide drift\n  $ opentide drift --platform sentinel --tenant prod\n  $ opentide --json drift --format markdown --output drift.md"
+    )]
+    Drift(DriftArgs),
     #[command(
         name = "share",
         about = "Publish objects to intelligence platforms",

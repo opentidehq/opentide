@@ -32,6 +32,7 @@ fn options(provider: Provider) -> Options {
         variable_groups: Vec::new(),
         app_token: false,
         prune: true,
+        drift: false,
         user_region: None,
     }
 }

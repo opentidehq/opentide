@@ -19,6 +19,7 @@
     "lint",
     "rules",
     "deploy",
+    "drift",
     "share",
     "sync",
     "info",

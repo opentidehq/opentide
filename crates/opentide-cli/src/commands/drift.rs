@@ -1,0 +1,751 @@
+//! `opentide drift`: the rules each tenant holds, compared with the rules
+//! the repository would deploy there, and every difference reported.
+//!
+//! The expected state is the dry run's (`opentide_compile::dry_run`): every
+//! rule (`--all`) under both strategies (`PREVIEW` and `RELEASE`), its
+//! DISABLEMENT and DELETION blocks kept, each compiled for each tenant it
+//! reaches, as `opentide deploy --dry-run` shows it. The remote id is the
+//! one a deploy addresses: the rule's UUID, or the vendor id deployment
+//! state records. Each rule is then read back through its platform's
+//! [`Auditor`], which makes only the read a deploy makes before it writes
+//! and compares as that deploy compares (`opentide_connectors::drift`): a
+//! rule is in sync exactly when the next deploy would send it nothing.
+//!
+//! Nothing is written to a tenant. A platform with no read-back is reported
+//! `supported: false`, never as a pass. The report prints as text, as the
+//! `--json` document, or as Markdown (`--format markdown`) for an issue's
+//! body, to stdout or to `--output`.
+
+use std::path::Path;
+
+use indexmap::IndexMap;
+use opentide_compile::Owned;
+use opentide_compile::dry_run::{self, Request};
+use opentide_connectors::connector::{Audit, AuditRequest, Auditor, Expect, TenantContext};
+use opentide_connectors::credentials::Mode as Resolve;
+use opentide_connectors::drift::Difference;
+use opentide_connectors::{ConnectorError, Environment, Registry};
+use opentide_schema::platforms::PlatformKey;
+use opentide_schema::vocab::Vocabularies;
+use opentide_workspace::OsFs;
+use tokio_util::sync::CancellationToken;
+
+use super::interrupt::watched;
+use super::result::{ExitCode, Status};
+use super::{Block, Report, placement};
+use crate::env::Env;
+use crate::envelope::{Failure, NextAction};
+use crate::json::{Json, Object};
+use crate::render::text::Text;
+
+pub mod markdown;
+
+/// The command path.
+pub const COMMAND: &str = "drift";
+
+/// `failure.code` of a run that found drift.
+pub const DRIFT_FOUND: &str = "drift_found";
+/// `failure.code` of a run that could not read some tenant or rule, and
+/// found no drift in what it read.
+pub const DRIFT_INCOMPLETE: &str = "drift_incomplete";
+
+/// `--format`'s values.
+pub const FORMATS: [&str; 3] = ["text", "markdown", "json"];
+
+/// The command's arguments.
+#[derive(Clone, Debug, Default)]
+pub struct Args {
+    /// `--platform`: only this platform.
+    pub platform: Option<String>,
+    /// `--tenant`: only these tenants (by name).
+    pub tenants: Vec<String>,
+    /// `--format`: `text` (default), `markdown` or `json` (the report
+    /// alone, without the envelope).
+    pub format: Option<String>,
+    /// `--output`: where `--format`'s report is written instead of stdout.
+    pub output: Option<String>,
+    /// `--allow-drift`: drift is reported and exits 0 (a run that could not
+    /// read a tenant still exits 1).
+    pub allow_drift: bool,
+}
+
+/// What the command reads besides its arguments.
+pub struct Context<'a> {
+    /// `--repo`.
+    pub repo: Option<&'a str>,
+    /// The environment.
+    pub env: &'a Env,
+    /// The working directory.
+    pub cwd: &'a Path,
+    /// `--proxy`.
+    pub proxy: Option<&'a str>,
+    /// The running opentide's version, for the Markdown's footer.
+    pub version: &'a str,
+    /// Whether Ctrl-C was pressed.
+    pub interrupted: &'a (dyn Fn() -> bool + Sync),
+}
+
+/// One rule on one tenant, as the dry run plans it.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Expected {
+    /// The platform.
+    pub platform: String,
+    /// The tenant's name.
+    pub tenant: String,
+    /// The rule's UUID.
+    pub uuid: String,
+    /// The rule's name.
+    pub name: String,
+    /// The rule's status in the repository.
+    pub status: String,
+    /// The plan's action: `create`, `update`, `disable` or `delete`.
+    pub action: String,
+    /// The compiled body for the tenant (`null` for a delete).
+    pub body: Json,
+}
+
+/// What drift found of one rule on one tenant.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Finding {
+    /// The rule, as expected.
+    pub expected: Expected,
+    /// The id the tenant was asked for.
+    pub remote_id: Option<String>,
+    /// The verdict: an [`AuditState`]'s name, or `not_deployed` (no vendor
+    /// id recorded), `unreadable` (the read failed), `not_reached` (the
+    /// tenant was not opened) or `unsupported` (no read-back).
+    pub state: &'static str,
+    /// The fields that differ, for `drifted`.
+    pub differences: Vec<Difference>,
+    /// Why, for `unreadable`, `not_reached`, `not_deployed` and
+    /// `unsupported`.
+    pub reason: Option<String>,
+}
+
+impl Finding {
+    /// Whether the finding is drift: the tenant does not hold what the
+    /// repository says.
+    pub fn is_drift(&self) -> bool {
+        matches!(
+            self.state,
+            "drifted" | "missing" | "lingering" | "not_deployed"
+        )
+    }
+
+    /// Whether the rule could not be checked although it should have been.
+    pub fn is_unchecked(&self) -> bool {
+        matches!(self.state, "unreadable" | "not_reached")
+    }
+
+    /// The finding as the document holds it.
+    pub fn to_json(&self) -> Json {
+        let mut row = Object::new();
+        row.insert("platform".into(), Json::str(&self.expected.platform));
+        row.insert("tenant".into(), Json::str(&self.expected.tenant));
+        row.insert("uuid".into(), Json::str(&self.expected.uuid));
+        row.insert("name".into(), Json::str(&self.expected.name));
+        row.insert("status".into(), Json::str(&self.expected.status));
+        row.insert(
+            "expect".into(),
+            Json::str(expect_name(&self.expected.action)),
+        );
+        row.insert(
+            "remote_id".into(),
+            self.remote_id.as_deref().map_or(Json::Null, Json::str),
+        );
+        row.insert("state".into(), Json::str(self.state));
+        row.insert(
+            "differences".into(),
+            Json::Array(self.differences.iter().map(Difference::to_json).collect()),
+        );
+        row.insert(
+            "reason".into(),
+            self.reason.as_deref().map_or(Json::Null, Json::str),
+        );
+        Json::Object(row)
+    }
+}
+
+/// What the plan's action expects of the tenant.
+pub fn expect_name(action: &str) -> &'static str {
+    match action {
+        "delete" => "absent",
+        "disable" => "disabled",
+        _ => "enabled",
+    }
+}
+
+/// The states a report counts, in the order it prints them.
+pub const STATES: [&str; 8] = [
+    "in_sync",
+    "drifted",
+    "missing",
+    "lingering",
+    "not_deployed",
+    "unreadable",
+    "not_reached",
+    "unsupported",
+];
+
+/// The rules the dry run's `payload` plans, each with its compiled body for
+/// its tenant, in the plan's order.
+pub fn expectations(payload: &Object) -> Vec<Expected> {
+    let empty = Vec::new();
+    let changes = payload
+        .get("changes")
+        .and_then(Json::as_array)
+        .unwrap_or(&empty);
+    let payloads = payload.get("payloads").and_then(Json::as_object);
+    changes
+        .iter()
+        .filter_map(|change| {
+            let text = |key: &str| change.get(key).and_then(Json::as_str).map(str::to_owned);
+            let (platform, tenant, uuid) = (text("platform")?, text("tenant")?, text("uuid")?);
+            let body = payloads
+                .and_then(|payloads| payloads.get(&platform))
+                .and_then(Json::as_array)
+                .and_then(|items| {
+                    items
+                        .iter()
+                        .find(|item| item.get("uuid").and_then(Json::as_str) == Some(&uuid))
+                })
+                .map_or(Json::Null, |item| body_for(item, &tenant));
+            Some(Expected {
+                platform,
+                tenant,
+                name: text("name").unwrap_or_default(),
+                status: text("status").unwrap_or_default(),
+                action: text("action").unwrap_or_default(),
+                uuid,
+                body,
+            })
+        })
+        .collect()
+}
+
+/// The body a payload's item compiles for `tenant`: its `bodies` entry for
+/// the tenant, else its `api_request`; a `{"method", "path", "body"}`
+/// request is its `body`.
+fn body_for(item: &Json, tenant: &str) -> Json {
+    let entry = item
+        .get("bodies")
+        .and_then(|bodies| bodies.get(tenant))
+        .or_else(|| item.get("api_request"))
+        .cloned()
+        .unwrap_or(Json::Null);
+    match entry.get("body") {
+        Some(body) if entry.get("method").is_some() || entry.get("path").is_some() => body.clone(),
+        _ => entry,
+    }
+}
+
+/// The id a deploy addresses the rule by on the tenant: the vendor id
+/// deployment state records, for a platform that keeps one; the rule's
+/// UUID otherwise.
+fn remote_id(root: &Path, expected: &Expected) -> Option<String> {
+    if opentide_workspace::state::stores_ids(&expected.platform) {
+        opentide_compile::plan::state_id(
+            &OsFs,
+            root,
+            &expected.uuid,
+            &expected.platform,
+            &expected.tenant,
+        )
+    } else {
+        Some(expected.uuid.clone())
+    }
+}
+
+/// Runs `opentide drift` with the built-in platforms.
+pub fn run(args: &Args, cx: &Context<'_>) -> Report {
+    let environment = Environment::from_pairs(cx.env.iter());
+    run_with(args, cx, &opentide_connectors::builtin_with(&environment))
+}
+
+/// Runs `opentide drift`, each rule read back through its platform in
+/// `registry` (the built-in platforms, or a test's scripted ones).
+pub fn run_with(args: &Args, cx: &Context<'_>, registry: &Registry) -> Report {
+    if let Some(format) = args.format.as_deref()
+        && !FORMATS.contains(&format)
+    {
+        return Report::usage(
+            COMMAND,
+            format!(
+                "--format must be one of {}, not {format}",
+                FORMATS.join(", ")
+            ),
+            "usage_invalid_choice",
+            "--format",
+            Some(format),
+            &FORMATS,
+        );
+    }
+    let (_, options) = placement(cx.repo, cx.env, cx.cwd);
+    let workspace = match super::open_for(COMMAND, options) {
+        Ok(workspace) => workspace,
+        Err(refused) => return *refused,
+    };
+    let owned = match Owned::new(
+        &Vocabularies::bundled(),
+        &workspace.configuration().resolved,
+    ) {
+        Ok(owned) => owned,
+        Err(error) => {
+            return Report::failed(
+                COMMAND,
+                ExitCode::Failure,
+                Failure::new(error.code(), error.to_string()),
+            );
+        }
+    };
+    let request = Request {
+        strategies: vec!["PREVIEW".into(), "RELEASE".into()],
+        all: true,
+        platform: args.platform.clone(),
+        keep_deprecated: Some(true),
+        cwd: cx.cwd.to_path_buf(),
+        plugins: crate::plugins::plugin_ids(),
+        ..Request::default()
+    };
+    let env = |name: &str| cx.env.get(name).map(str::to_owned);
+    let root = workspace.root().to_path_buf();
+    let changed =
+        |rules: &Path, folder: &str| dry_run::git_scope(&root, cx.cwd, &env, rules, folder);
+    let is_set = |name: &str| cx.env.get(name).is_some();
+    let outcome = dry_run::run(&workspace, &owned, &request, &changed, &is_set);
+    if let Some(usage) = &outcome.usage {
+        let _ = usage;
+        let message = outcome
+            .payload
+            .get("message")
+            .and_then(Json::as_str)
+            .unwrap_or("the plan could not be made")
+            .to_owned();
+        return Report::failed(
+            COMMAND,
+            ExitCode::Usage,
+            Failure::new("usage_error", message),
+        );
+    }
+    if outcome.exit_code != 0 {
+        let message = outcome
+            .payload
+            .get("message")
+            .and_then(Json::as_str)
+            .unwrap_or("the plan could not be made")
+            .to_owned();
+        return Report::failed(
+            COMMAND,
+            ExitCode::Failure,
+            Failure::new(
+                super::COMMAND_FAILED,
+                format!("drift needs the deploy plan: {message}"),
+            ),
+        );
+    }
+    let expected: Vec<Expected> = expectations(&outcome.payload)
+        .into_iter()
+        .filter(|rule| args.tenants.is_empty() || args.tenants.contains(&rule.tenant))
+        .collect();
+    let findings = audit_all(&expected, &owned, &root, cx, registry);
+    crate::app::release(workspace);
+    report(args, cx, &findings)
+}
+
+/// Reads back every expected rule, tenant by tenant.
+fn audit_all(
+    expected: &[Expected],
+    owned: &Owned,
+    root: &Path,
+    cx: &Context<'_>,
+    registry: &Registry,
+) -> Vec<Finding> {
+    let environment = Environment::from_pairs(cx.env.iter());
+    let mut by_tenant: IndexMap<(String, String), Vec<&Expected>> = IndexMap::new();
+    for rule in expected {
+        // A disable or a delete with no id recorded: nothing is known to
+        // exist there, and the plan sends nothing.
+        if matches!(rule.action.as_str(), "delete" | "disable") && remote_id(root, rule).is_none() {
+            continue;
+        }
+        by_tenant
+            .entry((rule.platform.clone(), rule.tenant.clone()))
+            .or_default()
+            .push(rule);
+    }
+    let mut findings = Vec::new();
+    for ((platform, tenant), rules) in by_tenant {
+        let auditor = registry
+            .get(&platform)
+            .and_then(|connector| connector.auditor());
+        let Some(auditor) = auditor else {
+            findings.extend(rules.into_iter().map(|rule| Finding {
+                expected: rule.clone(),
+                remote_id: None,
+                state: "unsupported",
+                differences: Vec::new(),
+                reason: Some(format!(
+                    "{platform} has no read-back yet: drift cannot compare its rules (supported: false)"
+                )),
+            }));
+            continue;
+        };
+        let setup = opentide_compile::plan::tenants(&owned.config, &PlatformKey::new(&platform))
+            .iter()
+            .find(|table| table.name == tenant)
+            .and_then(|table| table.setup.as_object().cloned())
+            .unwrap_or_default();
+        findings.extend(audit_tenant(
+            &platform,
+            &tenant,
+            &setup,
+            &rules,
+            auditor,
+            &environment,
+            root,
+            cx,
+        ));
+    }
+    findings
+}
+
+/// One tenant: opened as a deploy opens it, then each rule read back.
+#[expect(
+    clippy::too_many_arguments,
+    reason = "one tenant's inputs, each its own; a struct would only rename them"
+)]
+fn audit_tenant(
+    platform: &str,
+    tenant: &str,
+    setup: &opentide_core::json::Object,
+    rules: &[&Expected],
+    auditor: &dyn Auditor,
+    environment: &Environment,
+    root: &Path,
+    cx: &Context<'_>,
+) -> Vec<Finding> {
+    let unchecked = |state: &'static str, reason: String| -> Vec<Finding> {
+        rules
+            .iter()
+            .map(|rule| Finding {
+                expected: (*rule).clone(),
+                remote_id: None,
+                state,
+                differences: Vec::new(),
+                reason: Some(reason.clone()),
+            })
+            .collect()
+    };
+    if (cx.interrupted)() {
+        return unchecked("not_reached", "interrupted".into());
+    }
+    let (connected, http) = match opentide_connectors::deploy_connection(
+        platform,
+        tenant,
+        setup,
+        environment,
+        Resolve::Required,
+        cx.proxy,
+    ) {
+        Ok(connection) => connection,
+        Err(error) => return unchecked("not_reached", error.to_string()),
+    };
+    let cancel = CancellationToken::new();
+    let context = TenantContext {
+        tenant: &connected,
+        http: &http,
+        cancel: &cancel,
+    };
+    let mut findings = Vec::new();
+    for rule in rules {
+        let Some(id) = remote_id(root, rule) else {
+            findings.push(Finding {
+                expected: (*rule).clone(),
+                remote_id: None,
+                state: "not_deployed",
+                differences: Vec::new(),
+                reason: Some(
+                    "deployment state records no id for the rule on this tenant: it was never \
+                     deployed, or its state was lost (a rule created then would be a duplicate)"
+                        .into(),
+                ),
+            });
+            continue;
+        };
+        let request = AuditRequest {
+            rule_id: id.clone(),
+            expect: if rule.action == "delete" {
+                Expect::Absent
+            } else {
+                Expect::Present
+            },
+            disabled: rule.action == "disable",
+            body: rule.body.clone(),
+        };
+        let audited = read_one(auditor, context, &request, &cancel, cx);
+        findings.push(match audited {
+            Ok(Audit { state, differences }) => Finding {
+                expected: (*rule).clone(),
+                remote_id: Some(id),
+                state: state.name(),
+                differences,
+                reason: None,
+            },
+            Err(error) => {
+                let stop = matches!(error, ConnectorError::Cancelled);
+                let finding = Finding {
+                    expected: (*rule).clone(),
+                    remote_id: Some(id),
+                    state: if stop { "not_reached" } else { "unreadable" },
+                    differences: Vec::new(),
+                    reason: Some(error.to_string()),
+                };
+                if stop {
+                    findings.push(finding);
+                    break;
+                }
+                finding
+            }
+        });
+    }
+    findings
+}
+
+/// One read, on the shared runtime, Ctrl-C watched.
+fn read_one(
+    auditor: &dyn Auditor,
+    context: TenantContext<'_>,
+    request: &AuditRequest,
+    cancel: &CancellationToken,
+    cx: &Context<'_>,
+) -> Result<Audit, ConnectorError> {
+    let ran = opentide_connectors::runtime::sync_call(|| {
+        opentide_connectors::runtime::block_on(watched(
+            auditor.audit(context, request),
+            cancel,
+            cx.interrupted,
+        ))
+    });
+    match ran {
+        Ok(Ok(result)) => result,
+        Ok(Err(error)) => Err(ConnectorError::Crashed {
+            platform: context.tenant.label.platform.clone(),
+            tenant: context.tenant.label.tenant.clone(),
+            message: error.to_string(),
+        }),
+        Err(_) => Err(ConnectorError::Crashed {
+            platform: context.tenant.label.platform.clone(),
+            tenant: context.tenant.label.tenant.clone(),
+            message: "the read stopped unexpectedly".into(),
+        }),
+    }
+}
+
+/// How many findings are in each state, in [`STATES`]' order.
+pub fn counts(findings: &[Finding]) -> IndexMap<&'static str, usize> {
+    let mut counts: IndexMap<&'static str, usize> =
+        STATES.iter().map(|state| (*state, 0)).collect();
+    for finding in findings {
+        *counts.entry(finding.state).or_default() += 1;
+    }
+    counts
+}
+
+/// The report's document: `summary`, `platforms` and `findings` (every
+/// rule that is not in sync).
+pub fn document(findings: &[Finding]) -> Object {
+    let mut data = Object::new();
+    let counts = counts(findings);
+    let mut summary = Object::new();
+    summary.insert("rules".into(), Json::from(findings.len()));
+    for (state, count) in &counts {
+        summary.insert((*state).into(), Json::from(*count));
+    }
+    data.insert("summary".into(), Json::Object(summary));
+    let mut platforms: IndexMap<&str, (bool, Vec<&str>)> = IndexMap::new();
+    for finding in findings {
+        let entry = platforms
+            .entry(finding.expected.platform.as_str())
+            .or_insert((finding.state != "unsupported", Vec::new()));
+        if !entry.1.contains(&finding.expected.tenant.as_str()) {
+            entry.1.push(&finding.expected.tenant);
+        }
+    }
+    data.insert(
+        "platforms".into(),
+        Json::Array(
+            platforms
+                .into_iter()
+                .map(|(platform, (supported, tenants))| {
+                    let mut row = Object::new();
+                    row.insert("platform".into(), Json::str(platform));
+                    row.insert("supported".into(), Json::Bool(supported));
+                    row.insert(
+                        "tenants".into(),
+                        Json::Array(tenants.into_iter().map(Json::str).collect()),
+                    );
+                    Json::Object(row)
+                })
+                .collect(),
+        ),
+    );
+    data.insert(
+        "findings".into(),
+        Json::Array(
+            findings
+                .iter()
+                .filter(|finding| finding.state != "in_sync")
+                .map(Finding::to_json)
+                .collect(),
+        ),
+    );
+    data
+}
+
+/// The run's status, exit code, failure and message: drift first, then
+/// rules that could not be read, then a run that compared nothing.
+fn outcome(
+    args: &Args,
+    drift: usize,
+    unchecked: usize,
+    checked: usize,
+) -> (Status, ExitCode, Option<Failure>, String) {
+    if drift > 0 {
+        let message = format!(
+            "{} out of step with the repository",
+            crate::render::progress::plural(drift, "rule", None)
+        );
+        (
+            Status::Issues,
+            if args.allow_drift {
+                ExitCode::Success
+            } else {
+                ExitCode::Failure
+            },
+            (!args.allow_drift).then(|| Failure::new(DRIFT_FOUND, message.clone())),
+            message,
+        )
+    } else if unchecked > 0 {
+        let message = format!(
+            "{} could not be read back; {} in sync",
+            crate::render::progress::plural(unchecked, "rule", None),
+            crate::render::progress::plural(checked, "other", None)
+        );
+        (
+            Status::Failed,
+            ExitCode::Failure,
+            Some(Failure::new(DRIFT_INCOMPLETE, message.clone())),
+            message,
+        )
+    } else if checked == 0 {
+        (
+            Status::Skipped,
+            ExitCode::Success,
+            None,
+            "No rule could be compared: no tenant with a read-back is configured".to_owned(),
+        )
+    } else {
+        (
+            Status::Passed,
+            ExitCode::Success,
+            None,
+            format!(
+                "{} in sync with the repository",
+                crate::render::progress::plural(checked, "rule", None)
+            ),
+        )
+    }
+}
+
+/// The run's report, from its findings.
+fn report(args: &Args, cx: &Context<'_>, findings: &[Finding]) -> Report {
+    let data = document(findings);
+    let drift = findings.iter().filter(|finding| finding.is_drift()).count();
+    let unchecked = findings
+        .iter()
+        .filter(|finding| finding.is_unchecked())
+        .count();
+    let checked = findings
+        .iter()
+        .filter(|finding| !finding.is_unchecked() && finding.state != "unsupported")
+        .count();
+    let markdown = markdown::render(findings, cx.version);
+    let mut report = Report::completed(COMMAND, data.clone());
+    report.outcome.summary = data
+        .get("summary")
+        .and_then(Json::as_object)
+        .cloned()
+        .unwrap_or_default();
+    let (status, exit, failure, message) = outcome(args, drift, unchecked, checked);
+    report.outcome.status = status;
+    report.outcome.exit_code = exit;
+    report.outcome.failure = failure;
+    report.outcome.message = message;
+    if drift > 0 {
+        report.outcome.next_actions.push(NextAction::new(
+            "opentide deploy --strategy RELEASE --all --dry-run",
+            "preview what a deploy would put back on the drifted tenants",
+        ));
+    }
+    let text = match args.format.as_deref() {
+        Some("markdown") => Some(markdown),
+        Some("json") => Some(crate::json::document_text(&Json::Object(data), true)),
+        _ => None,
+    };
+    match (text, args.output.as_deref()) {
+        (Some(text), Some(output)) => {
+            match super::findings::write_report(Path::new(output), cx.cwd, &text) {
+                Ok(path) => {
+                    report
+                        .outcome
+                        .data
+                        .insert("output".into(), Json::str(path.to_string_lossy().as_ref()));
+                }
+                Err(error) => {
+                    return Report::failed(
+                        COMMAND,
+                        ExitCode::Failure,
+                        Failure::new(
+                            "output_not_written",
+                            format!("{output} could not be written: {error}"),
+                        ),
+                    );
+                }
+            }
+            report.body = text_body(findings);
+        }
+        (Some(text), None) => report.whole_stdout = Some(text),
+        (None, _) => report.body = text_body(findings),
+    }
+    report
+}
+
+/// The text modes' body: one line per rule that is not in sync, and its
+/// fields.
+fn text_body(findings: &[Finding]) -> Vec<Block> {
+    let mut lines = Vec::new();
+    for finding in findings.iter().filter(|finding| finding.state != "in_sync") {
+        let rule = &finding.expected;
+        lines.push(Text::plain(&format!(
+            "{:<12} {}/{}  {} ({})",
+            finding.state, rule.platform, rule.tenant, rule.name, rule.uuid
+        )));
+        for difference in &finding.differences {
+            lines.push(Text::plain(&format!(
+                "             {} {}",
+                difference.kind.name(),
+                difference.path
+            )));
+        }
+        if let Some(reason) = &finding.reason
+            && finding.state != "unsupported"
+        {
+            lines.push(Text::plain(&format!("             {reason}")));
+        }
+    }
+    if lines.is_empty() {
+        Vec::new()
+    } else {
+        vec![Block::Lines(lines)]
+    }
+}

@@ -61,6 +61,8 @@ Every document carries these keys next to the command's own. From 1.0 on, the en
 | `no_tenant_reached` | 2 | `validate query --live` sent no query because no configured tenant takes the rules |
 | `query_unverified` | 2 | `validate query --live`: no query was rejected and none timed out, but a tenant answered at least one with a server error or a rate limit, which says nothing about the query. `unverified` lists them |
 | `deploy_bulk_refused` | 2 | `deploy` would change more rules on a tenant than `max_changed_rules` allows, and was not asked to ([Bulk changes](./deploy.md#bulk-changes)); `bulk` names each tenant, its count and the limit |
+| `drift_found` | 1 | `drift`: at least one rule on a tenant differs from what the next deploy would send ([drift](./drift.md#exit-codes)); `--allow-drift` exits `0` |
+| `drift_incomplete` | 1 | `drift`: no drift was found, but some rules could not be read back |
 | `query_rejected` | 1 | `validate query --live`: a tenant refused at least one query as invalid. `rejected` lists them, each with the rule's `file` and `line` |
 | `credential_unset` | 1 | `validate query --live`: a tenant's setup names an environment variable that is not set |
 | `tenant_unreachable` | 1 | `validate query --live`: a tenant did not answer, so nothing was checked on it |

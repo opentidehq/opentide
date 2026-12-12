@@ -2289,6 +2289,65 @@ impl Platform for Datadog {
     fn query_runner(&self) -> Option<&dyn QueryRunner> {
         Some(self)
     }
+
+    fn auditor(&self) -> Option<&dyn crate::connector::Auditor> {
+        Some(self)
+    }
+}
+
+/// What Datadog does to a rule between the write and the read, as
+/// [`differences`] reads it (`opentide drift`): only the members opentide
+/// owns ([`OWNED`]) are compared, tags as a set, a member Datadog leaves out
+/// equals its zero value, a string's trailing whitespace is Datadog's, and
+/// what Datadog adds inside a member (`hasOptionalGroupByFields`, ...) is
+/// never a difference, since an update sends the member whole.
+pub const DRIFT: crate::drift::Profile = crate::drift::Profile {
+    owned: Some(&OWNED),
+    server: &[],
+    report_added: false,
+    default: drift_default,
+    durations: &[],
+    seconds: crate::drift::no_seconds,
+    sets: &["tags"],
+    trim_end: true,
+    secrets: &[],
+};
+
+/// [`DRIFT`]'s defaults: Datadog's zero values ([`default_like`]).
+fn drift_default(_: &str, value: &Json) -> bool {
+    default_like(value)
+}
+
+impl crate::connector::Auditor for Datadog {
+    /// `GET /security_monitoring/rules/{id}`, the read a deploy makes before
+    /// it updates, compared as the deploy compares ([`DRIFT`], the body with
+    /// Datadog's defaults written in, [`with_defaults`]). A rule `GET` finds
+    /// gone (`404`, `isDeleted`) is missing.
+    fn audit<'a>(
+        &'a self,
+        cx: TenantContext<'a>,
+        request: &'a crate::connector::AuditRequest,
+    ) -> BoxFuture<'a, Result<crate::connector::Audit, ConnectorError>> {
+        Box::pin(async move {
+            let tenant = cx.tenant.label.tenant.clone();
+            let session = match self.session(cx) {
+                Ok(session) => session,
+                Err(Failure::NoAnswer(error)) => return Err(error),
+                Err(failure) => return Err(TenantFailure::of(failure).into_error(&tenant)),
+            };
+            let held = session
+                .get_rule(&request.rule_id)
+                .await
+                .map_err(|failure| connector_error(failure, &tenant, "read the rule"))?
+                .map(Json::Object);
+            Ok(crate::connector::Audit::of(
+                request.expect,
+                &with_defaults(&request.body),
+                held.as_ref(),
+                &DRIFT,
+            ))
+        })
+    }
 }
 
 #[cfg(test)]
@@ -2637,6 +2696,12 @@ mod tests {
                 "type": "log_detection"}"#,
         );
         assert_eq!(differences(&compiled, &stored), Vec::<&str>::new());
+        // `opentide drift` agrees with the deploy: nothing to report.
+        let held = Json::Object(stored);
+        assert_eq!(
+            crate::drift::diff(&with_defaults(&compiled), &held, &DRIFT),
+            Vec::new()
+        );
     }
 
     #[test]
@@ -2664,6 +2729,35 @@ mod tests {
                 "tags",
                 "groupSignalsBy",
                 "hasExtendedTitle"
+            ]
+        );
+        // `opentide drift` names the same members, each at its path.
+        let held = Json::Object(stored);
+        let found = crate::drift::diff(&with_defaults(&compiled), &held, &DRIFT);
+        let mut tops: Vec<String> = found
+            .iter()
+            .map(|difference| {
+                difference
+                    .path
+                    .split(['.', '['])
+                    .next()
+                    .unwrap_or_default()
+                    .to_owned()
+            })
+            .collect();
+        tops.dedup();
+        assert_eq!(
+            tops,
+            vec![
+                "name",
+                "isEnabled",
+                "queries",
+                "cases",
+                "options",
+                "message",
+                "tags",
+                "hasExtendedTitle",
+                "groupSignalsBy"
             ]
         );
     }
