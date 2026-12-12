@@ -869,6 +869,302 @@ mod tests {
         );
     }
 
+    const RULE_UUID: &str = "00000000-0000-4000-8099-000000000203";
+
+    /// A temporary workspace with a Sysdig tenant `eu3`, a tuning rule that
+    /// names `in_rule`, and a snapshot of the tenant.
+    fn snapshot_workspace(macros: &str, lists: &str) -> (tempfile::TempDir, Workspace) {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        let platforms = root.join(".opentide/configurations/platforms");
+        std::fs::create_dir_all(&platforms).unwrap();
+        std::fs::write(
+            platforms.join("sysdig.toml"),
+            "[platform]\nenabled = true\nname = \"Sysdig\"\n\n[[tenants]]\nname = \"eu3\"\n[tenants.setup]\nurl = \"https://sysdig.invalid\"\napi_token = \"$T\"\n",
+        )
+        .unwrap();
+        std::fs::create_dir_all(root.join("objects/rules")).unwrap();
+        std::fs::write(
+            root.join("objects/rules/shell.yaml"),
+            format!(
+                "name: Tune the shell rule\nmetadata:\n  uuid: {RULE_UUID}\n  schema: rule::1.0\n  version: 1\n  created: 2026-01-01\n  modified: 2026-01-02\n  tlp: clear\ndescription: Tunes it.\nresponse:\n  alert_severity: High\nconfigurations:\n  sysdig:\n    schema: platform::sysdig::1.0\n    status: PRODUCTION\n    append_to_rule: Terminal shell in container\n    condition: and not proc.name in (in_rule)\n"
+            ),
+        )
+        .unwrap();
+        let folder = root.join(".opentide/catalogs/sysdig/eu3");
+        std::fs::create_dir_all(&folder).unwrap();
+        for (file, body) in [
+            (
+                "meta.json",
+                r#"{"taken":"2026-12-11T00:00:00Z","tenant":"eu3","url":"https://sysdig.invalid"}"#,
+            ),
+            ("policies.json", "[]"),
+            ("rules.json", "[]"),
+            ("macros.json", macros),
+            ("lists.json", lists),
+        ] {
+            std::fs::write(folder.join(file), body).unwrap();
+        }
+        let workspace = Workspace::open_os(Some(root.to_path_buf())).unwrap();
+        (dir, workspace)
+    }
+
+    fn recorded_item(name: &str, kind: Kind, append: bool, text: &str, id: &str) -> Item {
+        let mut item = writes(name, kind, append, text);
+        item.recorded = Some(StateEntry::new(&item.key, id, Some(1)));
+        item
+    }
+
+    #[test]
+    fn an_entry_equal_to_the_snapshot_by_kind_name_id_and_text_is_unchanged() {
+        let (_dir, workspace) = snapshot_workspace(
+            r#"[{"appends":[],"condition":"x and y","entries":[],"ids":[8],"managed":[],"name":"m"}]"#,
+            r#"[{"appends":[],"entries":[],"ids":[7],"items":["a","b"],"managed":[],"name":"l"}]"#,
+        );
+        let same = |item: &Item| unchanged_in_snapshot(item, &workspace);
+        assert!(same(&recorded_item("l", Kind::List, false, "a,b", "7")));
+        assert!(!same(&recorded_item("l", Kind::List, false, "a,c", "7")));
+        assert!(!same(&recorded_item("l", Kind::List, false, "a,b", "9")));
+        assert!(!same(&recorded_item("k", Kind::List, false, "a,b", "7")));
+        assert!(!same(&recorded_item("l", Kind::List, true, "a,b", "7")));
+        // The snapshot holds `l` as a list only.
+        assert!(!same(&recorded_item(
+            "l",
+            Kind::Macro,
+            false,
+            "x and y",
+            "7"
+        )));
+        assert!(same(&recorded_item(
+            "m",
+            Kind::Macro,
+            false,
+            "x and y",
+            "8"
+        )));
+        assert!(same(&recorded_item(
+            "m",
+            Kind::Macro,
+            false,
+            "x and y  ",
+            "8"
+        )));
+        assert!(!same(&recorded_item(
+            "m",
+            Kind::Macro,
+            false,
+            "x or y",
+            "8"
+        )));
+        assert!(!same(&recorded_item(
+            "m",
+            Kind::Macro,
+            false,
+            "x and y",
+            "9"
+        )));
+        assert!(!same(&recorded_item(
+            "n",
+            Kind::Macro,
+            false,
+            "x and y",
+            "8"
+        )));
+        // A list is not a macro of the same id and text.
+        assert!(!same(&recorded_item(
+            "m",
+            Kind::List,
+            false,
+            "x and y",
+            "8"
+        )));
+        // No recorded id, or no wanted entry: nothing to compare.
+        assert!(!same(&writes("l", Kind::List, false, "a,b")));
+        assert!(!same(&removes("l", Kind::List, false)));
+        // A recorded id that is no number matches nothing.
+        assert!(!same(&recorded_item("l", Kind::List, false, "a,b", "x")));
+    }
+
+    #[test]
+    fn a_dry_runs_update_reads_unchanged_only_when_the_snapshot_holds_the_same() {
+        let (_dir, workspace) = snapshot_workspace(
+            "[]",
+            r#"[{"appends":[],"entries":[],"ids":[7],"items":["a"],"managed":[],"name":"l"}]"#,
+        );
+        let run = Run {
+            items: vec![
+                recorded_item("l", Kind::List, false, "a", "7"),
+                recorded_item("o", Kind::List, false, "a", "9"),
+            ],
+            ..Run::default()
+        };
+        let actions: Vec<String> = rows(&run, &workspace)
+            .iter()
+            .map(|row| row.get("action").and_then(Json::as_str).unwrap().to_owned())
+            .collect();
+        assert_eq!(actions, ["unchanged", "update"]);
+    }
+
+    #[test]
+    fn a_retirable_base_names_what_still_reads_it_and_nothing_else_does() {
+        let (_dir, workspace) = snapshot_workspace(
+            r#"[{"appends":[],"condition":"proc.name in (gone)","entries":[],"ids":[8],"managed":[],"name":"other"},{"appends":[],"condition":"gone","entries":[],"ids":[9],"managed":[],"name":"gone"}]"#,
+            "[]",
+        );
+        let read = sysdig_falco::parse(
+            "[[macros]]\nname = \"on_eu3\"\ntenants = [\"eu3\"]\ncondition = \"gone and x\"\n\
+             [[macros]]\nname = \"elsewhere\"\ntenants = [\"us2\"]\ncondition = \"gone\"\n\
+             [[macros]]\nname = \"off\"\ntenants = [\"eu3\"]\nenabled = false\ncondition = \"gone\"\n\
+             [[macros]]\nname = \"gone\"\ntenants = [\"eu3\"]\nappend = true\ncondition = \"or z\"\n\
+             [[lists]]\nname = \"gone\"\ntenants = [\"eu3\"]\nappend = true\nitems = [\"q\"]\n",
+            &["eu3".to_owned(), "us2".to_owned()],
+        );
+        assert!(
+            read.issues.is_empty()
+                || read
+                    .issues
+                    .iter()
+                    .all(|issue| issue.code != "sysdig_falco_config"),
+            "{:?}",
+            read.issues
+        );
+        let run = Run {
+            file: read.entries,
+            ..Run::default()
+        };
+        let base = removes("gone", Kind::Macro, false);
+        let found = referrers(&base, &run, &workspace);
+        assert!(
+            found.contains(
+                &"macro 'on_eu3' of .opentide/configurations/platforms/sysdig-falco.toml"
+                    .to_owned()
+            ),
+            "{found:?}"
+        );
+        assert!(
+            found.contains(
+                &"macro 'gone' (append) of .opentide/configurations/platforms/sysdig-falco.toml"
+                    .to_owned()
+            ),
+            "{found:?}"
+        );
+        assert!(
+            found.contains(&"macro other (snapshot)".to_owned()),
+            "{found:?}"
+        );
+        assert!(
+            !found
+                .iter()
+                .any(|line| line.contains("elsewhere") || line.contains("off")),
+            "{found:?}"
+        );
+        // The snapshot's own macro of the base's name is not its referrer, and
+        // a list append of the same name is no append of the macro.
+        assert!(
+            !found
+                .iter()
+                .any(|line| line.contains("macro gone (snapshot)")),
+            "{found:?}"
+        );
+        assert!(
+            !found.iter().any(|line| line.starts_with("list gone")),
+            "{found:?}"
+        );
+        // A rule names a list in its Sysdig block.
+        let listed = referrers(&removes("in_rule", Kind::List, false), &run, &workspace);
+        assert!(
+            listed
+                .iter()
+                .any(|line| line.starts_with(&format!("rule {RULE_UUID} ("))),
+            "{listed:?}"
+        );
+        assert!(
+            referrers(
+                &removes("not_named", Kind::List, false),
+                &Run::default(),
+                &workspace
+            )
+            .is_empty()
+        );
+    }
+
+    #[test]
+    fn a_retirable_or_retired_row_carries_referrers_and_other_rows_do_not() {
+        let (_dir, workspace) = snapshot_workspace("[]", "[]");
+        let mut run = Run {
+            items: vec![
+                removes("gone", Kind::List, false),
+                removes("old", Kind::List, true),
+            ],
+            ..Run::default()
+        };
+        let keys = |run: &Run| -> Vec<(String, bool)> {
+            rows(run, &workspace)
+                .iter()
+                .map(|row| {
+                    (
+                        row.get("action").and_then(Json::as_str).unwrap().to_owned(),
+                        row.get("referrers").is_some(),
+                    )
+                })
+                .collect()
+        };
+        assert_eq!(
+            keys(&run),
+            [("retirable".to_owned(), true), ("delete".to_owned(), false)]
+        );
+        run.retire = true;
+        assert_eq!(
+            keys(&run),
+            [("retire".to_owned(), true), ("delete".to_owned(), false)]
+        );
+    }
+
+    #[test]
+    fn a_definitions_rows_replace_only_the_plans_rows_of_sysdig_for_the_same_id() {
+        let (_dir, workspace) = snapshot_workspace("[]", "[]");
+        let run = Run {
+            items: vec![writes("a", Kind::List, false, "x")],
+            ..Run::default()
+        };
+        let row = |platform: &str, uuid: &str| {
+            Json::parse(&format!(r#"{{"platform":"{platform}","uuid":"{uuid}"}}"#)).unwrap()
+        };
+        let mut shown = vec![
+            row("sysdig", "list/a"),
+            row("elastic", "list/a"),
+            row("sysdig", RULE_UUID),
+        ];
+        replace_rows(&mut shown, &run, &workspace);
+        let kept: Vec<(String, String)> = shown
+            .iter()
+            .map(|row| {
+                (
+                    row.get("platform")
+                        .and_then(Json::as_str)
+                        .unwrap_or("")
+                        .to_owned(),
+                    row.get("uuid")
+                        .and_then(Json::as_str)
+                        .unwrap_or("")
+                        .to_owned(),
+                )
+            })
+            .collect();
+        assert_eq!(
+            kept,
+            [
+                ("elastic".to_owned(), "list/a".to_owned()),
+                ("sysdig".to_owned(), RULE_UUID.to_owned()),
+                ("sysdig".to_owned(), String::new()),
+            ]
+        );
+        // A run with no entry leaves the rows as they are.
+        let mut untouched = vec![row("sysdig", "list/a")];
+        replace_rows(&mut untouched, &Run::default(), &workspace);
+        assert_eq!(untouched.len(), 1);
+    }
+
     #[test]
     fn removals_go_after_writes_and_an_append_before_its_base() {
         let ordered = order(vec![
