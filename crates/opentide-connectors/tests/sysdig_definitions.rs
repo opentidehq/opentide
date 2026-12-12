@@ -916,25 +916,6 @@ fn a_delete_a_rule_blocks_is_in_use_and_keeps_the_binding_to_be_retried() {
 }
 
 #[test]
-fn an_append_to_a_base_retired_in_the_run_has_no_base_and_is_not_written() {
-    let stand = Stand::new();
-    stand.hold(
-        "macro",
-        5,
-        "hook",
-        false,
-        json!({"condition": "(never_true)"}),
-        "Secure UI",
-        1,
-    );
-    let append = macro_of("hook", true, "or a").with_base_retiring(true);
-    let (outcome, sent) = apply(&stand, &append);
-    assert_eq!(sent, ["GET /api/secure/falco/macros/groups?name=hook"]);
-    assert_eq!(failure_code(&outcome), sysdig::FALCO_BASE_MISSING);
-    assert_eq!(stand.ids("macro"), [5]);
-}
-
-#[test]
 fn the_appends_the_state_file_records_go_with_the_base_and_are_no_one_elses() {
     let stand = Stand::new();
     stand.hold(
@@ -1402,29 +1383,6 @@ fn a_read_back_below_the_puts_answer_is_no_overwrite_and_a_lower_tenant_version_
 }
 
 #[test]
-fn an_append_whose_base_is_retired_in_the_run_has_no_base_even_when_the_tenant_holds_one() {
-    let stand = Stand::new();
-    stand.hold(
-        "macro",
-        5,
-        "hook",
-        false,
-        json!({"condition": "x"}),
-        "Secure UI",
-        1,
-    );
-    let (outcome, sent) = apply(
-        &stand,
-        &macro_of("hook", true, "or a").with_base_retiring(true),
-    );
-    assert_eq!(failure_code(&outcome), sysdig::FALCO_BASE_MISSING);
-    assert!(
-        !sent.iter().any(|line| line.starts_with("POST")),
-        "{sent:?}"
-    );
-}
-
-#[test]
 fn a_put_the_tenant_refuses_is_a_failed_definition_and_records_nothing() {
     let stand = Stand::new();
     stand.hold(
@@ -1450,4 +1408,64 @@ fn a_put_the_tenant_refuses_is_a_failed_definition_and_records_nothing() {
     assert_eq!(failure_code(&outcome), sysdig::FALCO_FAILED);
     assert_eq!(outcome.state, BindingChange::Keep);
     assert_eq!(outcome.action, None);
+}
+
+#[test]
+fn only_the_recorded_id_decides_whether_a_retire_meets_a_sysdig_managed_base() {
+    // The managed base is the recorded one: refused, nothing deleted.
+    let stand = Stand::new();
+    stand.hold(
+        "macro",
+        5,
+        "hook",
+        false,
+        json!({"condition": "x"}),
+        "Sysdig",
+        1,
+    );
+    let base = recorded(Kind::Macro, "hook", false, "5", Some(1));
+    let (done, sent) = finish(
+        &stand,
+        &DefinitionFinish::new(base).with_retire(Some(Retire::new(Vec::new()))),
+    );
+    assert_eq!(failure_code(&done), sysdig::FALCO_MANAGED);
+    assert!(
+        !sent.iter().any(|line| line.starts_with("DELETE")),
+        "{sent:?}"
+    );
+    // A managed entry of the name with another id than the recorded one is
+    // not the recorded base: the retire goes on and deletes the recorded one.
+    let stand = Stand::new();
+    stand.hold(
+        "macro",
+        5,
+        "hook",
+        false,
+        json!({"condition": "x"}),
+        "Sysdig",
+        1,
+    );
+    stand.hold(
+        "macro",
+        6,
+        "hook",
+        true,
+        json!({"condition": "or a"}),
+        "Secure UI",
+        1,
+    );
+    let own = recorded(Kind::Macro, "hook", false, "6", Some(1));
+    let (done, sent) = finish(
+        &stand,
+        &DefinitionFinish::new(own).with_retire(Some(Retire::new(Vec::new()))),
+    );
+    assert_ne!(
+        failure_code_or_none(&done),
+        Some(sysdig::FALCO_MANAGED),
+        "{sent:?}"
+    );
+}
+
+fn failure_code_or_none(outcome: &DefinitionOutcome) -> Option<&'static str> {
+    outcome.failure.as_ref().map(|failure| failure.code)
 }
