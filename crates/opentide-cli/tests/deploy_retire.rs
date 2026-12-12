@@ -733,7 +733,9 @@ fn an_all_run_of_a_workspace_with_no_rule_retires_nothing() {
     assert!(recorder.seen.lock().unwrap().is_empty());
     assert!(
         warnings(&sent).iter().any(|warning| warning
-            .starts_with("the workspace holds no rule, so the 2 deployment state shards")),
+            .starts_with("the workspace holds no rule, so the 2 deployment state shards")
+            && warning.contains("deploy it with a DELETION status and delete its file after")
+            && warning.contains("keep one other rule file")),
         "{:?}",
         warnings(&sent)
     );

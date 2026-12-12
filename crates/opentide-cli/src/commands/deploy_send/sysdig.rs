@@ -51,8 +51,9 @@ impl Sender<'_, '_> {
     }
 
     /// One tenant's definitions and rules of [`sysdig`](Self::sysdig): the
-    /// definitions that are created or updated, the rules, then what is
-    /// deleted (sysdig-1.1 1.13, "Lifecycle").
+    /// definitions that are created or updated, then the rules. What is
+    /// deleted follows the run's retirements ([`Sender::definitions_finish_all`],
+    /// sysdig-1.1 1.13, "Lifecycle").
     fn sysdig_tenant(&mut self, batch: &Batch, log: &mut DeployLog<'_>) -> Result<(), Raised> {
         const PLATFORM: &str = PlatformId::Sysdig.as_str();
         let planned = self.screen(PLATFORM, batch, log);
@@ -85,10 +86,7 @@ impl Sender<'_, '_> {
                 },
             )?;
         }
-        if is_stopped(&self.stopped_tenants, PLATFORM, &batch.tenant.name) {
-            return Ok(());
-        }
-        self.definitions_finish(batch, &connection, log)
+        Ok(())
     }
 
     /// One Sysdig rule's request: compiled for the tenant, with its runtime
@@ -180,7 +178,7 @@ impl Sender<'_, '_> {
 }
 
 /// Whether *tenant* of *platform* is among the tenants the run stopped.
-fn is_stopped(stopped: &[(String, String)], platform: &str, tenant: &str) -> bool {
+pub(super) fn is_stopped(stopped: &[(String, String)], platform: &str, tenant: &str) -> bool {
     stopped
         .iter()
         .any(|(held, name)| held == platform && name == tenant)

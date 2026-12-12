@@ -154,6 +154,10 @@ pub(crate) struct Run {
     /// The names of the entries that failed on each tenant: a rule that names
     /// one is held back for the run (sysdig-falco-1.0, "Ordering").
     held: std::sync::Mutex<BTreeMap<String, BTreeSet<String>>>,
+    /// The bases this run has retired on each tenant (tenant, kind, name):
+    /// what the committed snapshot, taken before the run, still shows, but
+    /// the tenant no longer holds, so nothing it names is held by them.
+    retired: std::sync::Mutex<BTreeSet<(String, Kind, String)>>,
 }
 
 impl Run {
@@ -206,6 +210,22 @@ impl Run {
             .entry(tenant.to_owned())
             .or_default()
             .insert(name.to_owned());
+    }
+
+    /// The base *name* of *kind* was retired on *tenant* by this run.
+    pub(crate) fn retired(&self, tenant: &str, kind: Kind, name: &str) {
+        self.retired
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .insert((tenant.to_owned(), kind, name.to_owned()));
+    }
+
+    /// Whether this run retired the base *name* of *kind* on *tenant*.
+    fn has_retired(&self, tenant: &str, kind: Kind, name: &str) -> bool {
+        self.retired
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .contains(&(tenant.to_owned(), kind, name.to_owned()))
     }
 
     /// The entry that failed on *tenant* that *body* (a rule's request body)
@@ -418,8 +438,106 @@ pub(crate) fn plan(search: &Search<'_>) -> Run {
             }
         }
     }
-    run.items = order(items);
+    run.items = removals_after_their_readers(order(items), workspace);
     run
+}
+
+/// *items* with each tenant's removals reordered so that an entry goes before
+/// the entries it names (sysdig-falco-1.0, "Ordering"): the committed
+/// snapshot says what a removed entry names, since the file no longer does.
+/// Writes keep their places; an append stays before the base it hangs on.
+fn removals_after_their_readers(items: Vec<Item>, workspace: &Workspace) -> Vec<Item> {
+    let mut tenants: Vec<String> = Vec::new();
+    for item in &items {
+        if !tenants.contains(&item.tenant) {
+            tenants.push(item.tenant.clone());
+        }
+    }
+    let mut ordered: Vec<Item> = Vec::with_capacity(items.len());
+    for tenant in tenants {
+        let (writes, removals): (Vec<Item>, Vec<Item>) = items
+            .iter()
+            .filter(|item| item.tenant == tenant)
+            .cloned()
+            .partition(Item::writes);
+        ordered.extend(writes);
+        if removals.len() < 2 {
+            ordered.extend(removals);
+            continue;
+        }
+        let Ok(Some((snapshot, _))) = opentide_workspace::catalogs::sysdig::read(
+            workspace.fs().as_ref(),
+            workspace.root(),
+            &tenant,
+        ) else {
+            ordered.extend(removals);
+            continue;
+        };
+        let mut reads: BTreeMap<(Kind, &str), BTreeSet<String>> = BTreeMap::new();
+        for entry in &snapshot.macros {
+            reads
+                .entry((Kind::Macro, entry.name.as_str()))
+                .or_default()
+                .extend(identifiers(&entry.condition));
+        }
+        for entry in &snapshot.lists {
+            reads
+                .entry((Kind::List, entry.name.as_str()))
+                .or_default()
+                .extend(entry.items.iter().cloned());
+        }
+        ordered.extend(readers_first(removals, &reads));
+    }
+    ordered
+}
+
+/// *removals* with each entry before the entries its snapshot text *reads*
+/// names, every append before its base; otherwise in the order given.
+fn readers_first(
+    removals: Vec<Item>,
+    reads: &BTreeMap<(Kind, &str), BTreeSet<String>>,
+) -> Vec<Item> {
+    fn visit(
+        at: usize,
+        removals: &[Item],
+        reads: &BTreeMap<(Kind, &str), BTreeSet<String>>,
+        state: &mut [u8],
+        out: &mut Vec<usize>,
+    ) {
+        // 0 not seen, 1 being visited (a cycle ends here), 2 emitted.
+        if state[at] != 0 {
+            return;
+        }
+        state[at] = 1;
+        let item = &removals[at];
+        if !item.key.append {
+            for (other, candidate) in removals.iter().enumerate() {
+                if candidate.key.append
+                    && candidate.key.kind == item.key.kind
+                    && candidate.key.name == item.key.name
+                {
+                    visit(other, removals, reads, state, out);
+                }
+            }
+        }
+        for (other, candidate) in removals.iter().enumerate() {
+            let names = reads
+                .get(&(candidate.key.kind, candidate.key.name.as_str()))
+                .is_some_and(|words| words.contains(&item.key.name));
+            if names && candidate.key.name != item.key.name {
+                visit(other, removals, reads, state, out);
+            }
+        }
+        state[at] = 2;
+        out.push(at);
+    }
+    let mut state = vec![0_u8; removals.len()];
+    let mut out: Vec<usize> = Vec::with_capacity(removals.len());
+    for at in 0..removals.len() {
+        visit(at, &removals, reads, &mut state, &mut out);
+    }
+    let mut slots: Vec<Option<Item>> = removals.into_iter().map(Some).collect();
+    out.into_iter().filter_map(|at| slots[at].take()).collect()
 }
 
 /// The names the rules of *uuids* name on a tenant, and, transitively, the
@@ -471,13 +589,14 @@ pub(crate) fn order(items: Vec<Item>) -> Vec<Item> {
             .filter(|item| item.tenant == tenant)
             .cloned()
             .collect();
-        // Writes first, bases before appends; removals after, appends before
-        // the bases they hang on.
+        // Writes first, lists before macros, bases before appends; removals
+        // after, macros before lists (a macro may name a list, never the
+        // other way round) and appends before the bases they hang on.
         mine.sort_by(|a, b| {
             let rank = |item: &Item| {
                 (
                     !item.writes(),
-                    item.key.kind,
+                    (item.key.kind == Kind::Macro) == item.writes(),
                     item.key.append == item.writes(),
                 )
             };
@@ -591,7 +710,10 @@ pub(crate) fn referrers(item: &Item, run: &Run, workspace: &Workspace) -> Vec<St
         &item.tenant,
     ) {
         for entry in &snapshot.macros {
+            // A macro this run retired is gone from the tenant, whatever the
+            // snapshot, taken before the run, shows.
             if entry.name != name
+                && !run.has_retired(&item.tenant, Kind::Macro, &entry.name)
                 && identifiers(&entry.condition)
                     .iter()
                     .any(|word| word == name)

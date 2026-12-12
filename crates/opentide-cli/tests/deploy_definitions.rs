@@ -92,6 +92,16 @@ struct Held {
     faults: Vec<(String, String, u16)>,
 }
 
+impl Held {
+    /// Whether a rule the tenant holds names the macro (Sysdig then refuses
+    /// to delete it).
+    fn names_macro(&self, name: &str) -> bool {
+        self.rules
+            .values()
+            .any(|rule| rule.to_string().contains(name))
+    }
+}
+
 impl Tenant {
     fn new() -> Self {
         let tenant = Self::default();
@@ -223,6 +233,11 @@ impl wiremock::Respond for Tenant {
                 ok(taken)
             }
             "DELETE" => {
+                if kind == "macro" && held.names_macro(entry["name"].as_str().unwrap()) {
+                    return ResponseTemplate::new(400).set_body_json(json!({
+                        "message": "Undefined macro used in filter"
+                    }));
+                }
                 held.entries.remove(&key);
                 ResponseTemplate::new(204)
             }
@@ -1547,6 +1562,90 @@ fn a_tenant_the_run_does_not_open_gets_no_definition_request_and_the_other_gets_
     );
     assert_eq!(one.ids("list"), [7000]);
     assert!(other.ids("list").is_empty());
+}
+
+/// The macro `ci_shell_noise`, which names the list `ci_runners`, and the
+/// rule that names the macro.
+const NOISE: &str = "[[macros]]\nname = \"ci_shell_noise\"\ntenants = [\"eu3\"]\n\
+                     condition = \"proc.name in (ci_runners)\"\n";
+
+/// A committed snapshot of tenant `eu3` that holds the macro and the list
+/// as the first deploy left them (ids 7001 and 7000).
+fn noise_snapshot(ws: &Path) {
+    let folder = ws.join(".opentide/catalogs/sysdig/eu3");
+    std::fs::create_dir_all(&folder).unwrap();
+    for (file, body) in [
+        (
+            "meta.json",
+            r#"{"taken":"2026-12-11T00:00:00Z","tenant":"eu3","url":"https://sysdig.invalid"}"#,
+        ),
+        ("policies.json", "[]"),
+        ("rules.json", "[]"),
+        (
+            "macros.json",
+            r#"[{"appends":[],"condition":"proc.name in (ci_runners)","ids":[7001],"name":"ci_shell_noise"}]"#,
+        ),
+        (
+            "lists.json",
+            r#"[{"appends":[],"ids":[7000],"items":["gitlab-runner"],"managed":[],"name":"ci_runners"}]"#,
+        ),
+    ] {
+        std::fs::write(folder.join(file), body).unwrap();
+    }
+}
+
+/// #3547: a list, a macro that names it and a rule that names the macro are
+/// retired in one run: the rule first, then the macro, then the list, though
+/// the snapshot, taken before the run, shows the rule's macro naming the list.
+#[test]
+fn a_rule_and_the_definitions_it_depends_on_are_retired_in_one_run_in_dependency_order() {
+    let tenant = Tenant::new();
+    let (rt, server) = serve(&tenant);
+    let both = format!("{CI_RUNNERS}\n{NOISE}");
+    let rule = tuning_rule("PRODUCTION").replace("(ci_runners)", "(ci_shell_noise)");
+    let ws = workspace(&server.uri(), &both, &[("shell.yaml", rule.clone())]);
+    // The first deploy creates the list, the macro and the rule.
+    let (code, document, err) = json_run(ws.path(), &[]);
+    assert_eq!(code, 0, "{document:?}\n{err}");
+    assert_eq!(tenant.ids("list"), [7000]);
+    assert_eq!(tenant.ids("macro"), [7001]);
+    let shard = ws
+        .path()
+        .join(format!(".opentide/states/deployment/{RULE}.json"));
+    assert!(shard.exists());
+    // The rule's file and both entries go; one inert rule stays, so the run
+    // reads a rule at all.
+    std::fs::remove_file(ws.path().join("objects/rules/shell.yaml")).unwrap();
+    let inert = tuning_rule("DESIGN")
+        .replace(RULE, "00000000-0000-4000-8099-000000000204")
+        .replace("(ci_runners)", "(bash)");
+    std::fs::write(ws.path().join("objects/rules/inert.yaml"), inert).unwrap();
+    std::fs::write(
+        ws.path()
+            .join(".opentide/configurations/platforms/sysdig-falco.toml"),
+        "",
+    )
+    .unwrap();
+    noise_snapshot(ws.path());
+    let (code, document, err) = json_run(ws.path(), &["--prune", "--retire-definitions"]);
+    assert_eq!(code, 0, "{document:?}\n{err}");
+    let requests = sent(&rt, &server);
+    let rule_gone = at(&requests, "DELETE /api/secure/rules/7002");
+    let macro_gone = at(&requests, "DELETE /api/secure/falco/macros/7001");
+    let list_gone = at(&requests, "DELETE /api/secure/falco/lists/7000");
+    assert!(
+        rule_gone < macro_gone && macro_gone < list_gone,
+        "{requests:?}"
+    );
+    assert!(tenant.ids("list").is_empty() && tenant.ids("macro").is_empty());
+    assert!(!shard.exists());
+    assert!(state(ws.path()).is_none_or(|held| held["entries"].as_array().unwrap().is_empty()));
+    let retired: Vec<&str> = rows(&document, "results")
+        .into_iter()
+        .filter(|row| text(row, "action") == "retire")
+        .map(|row| text(row, "name"))
+        .collect();
+    assert_eq!(retired, ["ci_shell_noise", "ci_runners"], "{document:?}");
 }
 
 /// A rule that names no policy and is no tuning, so it joins the tenant's

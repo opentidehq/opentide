@@ -41,6 +41,15 @@ exit: 0
       "uuid": "00000000-0000-4000-8099-000000000310"
     },
     {
+      "action": "delete",
+      "append": true,
+      "id": "macro/user_known_write_below_etc_activities/append",
+      "kind": "macro",
+      "name": "user_known_write_below_etc_activities",
+      "platform": "sysdig",
+      "tenant": "eu3"
+    },
+    {
       "action": "retire",
       "append": false,
       "id": "list/old_images",
@@ -48,15 +57,6 @@ exit: 0
       "name": "old_images",
       "platform": "sysdig",
       "referrers": [],
-      "tenant": "eu3"
-    },
-    {
-      "action": "delete",
-      "append": true,
-      "id": "macro/user_known_write_below_etc_activities/append",
-      "kind": "macro",
-      "name": "user_known_write_below_etc_activities",
-      "platform": "sysdig",
       "tenant": "eu3"
     },
     {
