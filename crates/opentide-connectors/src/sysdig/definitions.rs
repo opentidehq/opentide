@@ -773,17 +773,8 @@ impl Client<'_> {
         let bound = def.recorded.as_ref().map(|bound| bound.id.as_str());
         self.preflight(def, bound).await?;
         let kind = def.content.kind();
-        let created = match self.create_entry(kind, &def.name, &body(def, None)).await {
-            Ok(created) => created,
-            Err(Failure::Rule(error)) if error.status == Some(400) => {
-                return Err(ApiError {
-                    code: refusal_code(&error.message),
-                    ..error
-                }
-                .into());
-            }
-            Err(error) => return Err(error),
-        };
+        // A `400` is already mapped to its code (`refused`).
+        let created = self.create_entry(kind, &def.name, &body(def, None)).await?;
         outcome.action = Some(DefinitionAction::Create);
         outcome.state = BindingChange::Record(state_of(
             def,
@@ -1000,9 +991,9 @@ fn settle(
             outcome.failure = Some(error);
             Ok(outcome)
         }
-        Err(Failure::Tenant(error))
-            if !matches!(outcome.state, BindingChange::Keep) || !outcome.landed.is_empty() =>
-        {
+        // A write that landed makes the tenant's failure the definition's
+        // (state is only ever set after a write has landed).
+        Err(Failure::Tenant(error)) if !outcome.landed.is_empty() => {
             outcome.failure = Some(ApiError {
                 code: super::tenant_code(&error).unwrap_or(REQUEST_FAILED),
                 status: None,

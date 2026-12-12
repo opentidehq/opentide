@@ -47,6 +47,8 @@ struct Held {
     fail_get_of: Option<i64>,
     /// A `PUT` of this id arms [`fail_get_of`](Self::fail_get_of).
     fail_get_after_put: Option<i64>,
+    /// The version a `PUT` answers (the entry itself is at the next one).
+    put_answer_version: Option<i64>,
 }
 
 /// The stand-in tenant.
@@ -277,7 +279,11 @@ impl wiremock::Respond for Stand {
                     };
                     held.entries.insert(key, console);
                 }
-                answer(200, &taken)
+                let mut said = taken;
+                if let Some(version) = held.put_answer_version {
+                    said["version"] = version.into();
+                }
+                answer(200, &said)
             }
             "DELETE" => {
                 let name = entry["name"].as_str().unwrap().to_owned();
@@ -1365,4 +1371,83 @@ fn a_binding_that_points_at_a_sysdig_managed_entry_is_never_deleted() {
         "{sent:?}"
     );
     assert_eq!(stand.ids("macro"), [5, 6]);
+}
+
+#[test]
+fn a_read_back_below_the_puts_answer_is_no_overwrite_and_a_lower_tenant_version_no_warning() {
+    let stand = Stand::new();
+    stand.hold(
+        "list",
+        7311,
+        "ci_runners",
+        false,
+        json!({"items": ["old"]}),
+        "Secure UI",
+        2,
+    );
+    stand.0.lock().unwrap().put_answer_version = Some(9);
+    // The tenant is at 2, below the 5 the state records: no `changed`
+    // warning; the read-back (3) is below the PUT's answer (9): no overwrite.
+    let (outcome, _) = apply(
+        &stand,
+        &list("ci_runners", &["a"]).with_recorded(Some(bound_list("7311", "ci_runners", Some(5)))),
+    );
+    assert_eq!(outcome.failure, None);
+    assert!(
+        outcome.warnings.is_empty(),
+        "{:?}",
+        warning_events(&outcome)
+    );
+    assert_eq!(outcome.action, Some(DefinitionAction::Update));
+}
+
+#[test]
+fn an_append_whose_base_is_retired_in_the_run_has_no_base_even_when_the_tenant_holds_one() {
+    let stand = Stand::new();
+    stand.hold(
+        "macro",
+        5,
+        "hook",
+        false,
+        json!({"condition": "x"}),
+        "Secure UI",
+        1,
+    );
+    let (outcome, sent) = apply(
+        &stand,
+        &macro_of("hook", true, "or a").with_base_retiring(true),
+    );
+    assert_eq!(failure_code(&outcome), sysdig::FALCO_BASE_MISSING);
+    assert!(
+        !sent.iter().any(|line| line.starts_with("POST")),
+        "{sent:?}"
+    );
+}
+
+#[test]
+fn a_put_the_tenant_refuses_is_a_failed_definition_and_records_nothing() {
+    let stand = Stand::new();
+    stand.hold(
+        "list",
+        7311,
+        "ci_runners",
+        false,
+        json!({"items": ["old"]}),
+        "Secure UI",
+        2,
+    );
+    stand.fail(
+        "PUT",
+        "/api/secure/falco/lists/7311",
+        400,
+        r#"{"message":"boom"}"#,
+        1,
+    );
+    let (outcome, _) = apply(
+        &stand,
+        &list("ci_runners", &["a"]).with_recorded(Some(bound_list("7311", "ci_runners", Some(2)))),
+    );
+    assert_eq!(failure_code(&outcome), sysdig::FALCO_FAILED);
+    assert_eq!(outcome.state, BindingChange::Keep);
+    assert_eq!(outcome.action, None);
 }
