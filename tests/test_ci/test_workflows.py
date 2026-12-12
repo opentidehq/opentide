@@ -725,6 +725,16 @@ def test_mutation_testing_runs_in_the_nightly_only_on_the_nights_diff() -> None:
     assert upload["if"].startswith("github.ref == 'refs/heads/development'")
 
 
+def test_the_fuzz_shard_keeps_its_scratch_folders_in_memory_on_linux() -> None:
+    """#3352, #3424: a save syncs its file and on the runner's disk a sync waited past the
+    engine's 2 s timeout, so the shard step's `tempfile::tempdir()` folders live in `/dev/shm`
+    (Linux only: the job must not run elsewhere, which has no such folder)."""
+    job = load(WORKFLOWS / "engine-fuzz.yml")["jobs"]["fuzz"]
+    assert str(job["runs-on"]).startswith("ubuntu-")
+    step = next(s for s in job["steps"] if s.get("name") == "Fuzz the shard")
+    assert step["env"]["TMPDIR"] == "/dev/shm"
+
+
 def test_the_nightly_fuzz_is_planned_from_the_classes_and_files_issues_in_one_job() -> None:
     """Every target runs through the plan (xtask/fuzz.toml, held to the harness by a Rust test),
     only `report` writes, and nothing in it runs on a pull request or a push."""
