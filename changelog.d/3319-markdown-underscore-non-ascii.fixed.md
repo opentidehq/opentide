@@ -1,1 +1,0 @@
-- **A generated docs name such as `Ⓐ_a_Ⓐ` no longer renders as emphasis** ([#3319](https://github.com/opentidehq/opentide/issues/3319)). The writer left an underscore bare between any two alphanumeric characters, but Markdown only treats it as part of a word between ASCII letters and digits; between other characters, such as a circled letter, it is now escaped.

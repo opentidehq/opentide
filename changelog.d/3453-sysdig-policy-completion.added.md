@@ -1,6 +1,0 @@
-- **The editor completes and checks a rule's Sysdig `policies` against the tenants' snapshots** ([#3453](https://github.com/opentidehq/opentide/issues/3453)). In `configurations.sysdig.policies`, the language server reads what `opentide sync sysdig` wrote under `.opentide/catalogs/sysdig/`:
-  - completion lists the policies that fit the block's `source`, as `<name> · <type> · <id>`, and inserts the id with `  # <name>`;
-  - hover shows a policy's name and its state on each tenant;
-  - `sysdig_policy_type_mismatch` and `sysdig_policy_managed` are errors, and `sysdig_policy_missing` (the snapshot may predate the policy) and `sysdig_policy_disabled` warnings, as sysdig-1.1 names them offline;
-  - an inlay hint gives the current name when the `# <name>` comment is stale;
-  - the tenants are the block's `tenants`, else every tenant with a snapshot. See [Sysdig policies](https://opentide.org/docs/cli/lsp/#sysdig-policies).

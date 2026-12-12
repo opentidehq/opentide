@@ -1,2 +1,0 @@
-#### `opentide-kql`
-- **A function call takes a `datatable` or `externaldata` as an argument** ([opentide#3462](https://github.com/opentidehq/opentide/issues/3462)). `f(datatable(A:long)[1])` gave a `kql_parse_error`, though Kusto takes a tabular literal as the argument of a function's tabular parameter. The grammar's `Argument` now has `DatatableExpression` and `ExternaldataExpression` arms; a pipe, `print`, `range` or `union` there is still an error, as in Kusto. New oracle probe: `datatable_argument.kql`.

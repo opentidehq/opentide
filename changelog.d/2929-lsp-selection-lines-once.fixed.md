@@ -1,1 +1,0 @@
-- **A selection-range request for many positions reads the document's lines once** ([#2929](https://github.com/opentidehq/opentide/issues/2929)). The language server split the text and measured every line's indent again for each requested position, so a request for P positions on an n-line file did P × n work; it now does it once per request. The ranges are the same.

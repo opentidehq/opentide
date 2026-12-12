@@ -1,1 +1,0 @@
-- **serde_json 1.0.157, past two advisories** ([#3090](https://github.com/opentidehq/opentide/issues/3090)). RUSTSEC-2026-0649 (a `RawValue` read from a JSON map skipped validation; the connectors read API responses with `RawValue`) and RUSTSEC-2026-0650 (a deeply nested JSON value could overflow the stack) are fixed in serde_json 1.0.157, which opentide now requires.

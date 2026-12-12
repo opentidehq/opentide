@@ -7,6 +7,93 @@ description: Public package versions of opentide on PyPI.
 
 Every version of the [`opentide`](https://pypi.org/project/opentide/) package, newest first. Each opens with what it does for you, then the steps to take after upgrading, then what changed, under the same headings every time: Breaking, Added, Changed, Deprecated, Removed, Fixed and Security. Pin a version in CI. [`CHANGELOG.md`](https://github.com/opentidehq/opentide/blob/development/CHANGELOG.md) records every change in full; GitHub Releases are tagged `v*` and publish to PyPI.
 
+## 1.3.0 — 12 December 2026
+
+Sysdig deploys join policies by id and manage your Falco macros and lists. Datadog blocks take every rule form Datadog creates.
+
+**Install**
+
+```bash
+pip install opentide==1.3.0
+export OPENTIDE_REPO_ROOT=/path/to/detection-repo
+opentide validate --strict
+```
+
+**Upgrade**
+
+1. If a platform file has a `[[modifiers]]` entry, run `opentide validate` and rewrite each `modifications` table it reports, as the message says ([Modifiers](https://opentide.org/docs/usage/configuration/#modifiers)). Until then, `opentide deploy` refuses to run. A Splunk file also moves its `savedsearches.conf` keys under `advanced`, `default = true` to `fill`, and `allowed_actions` to `actions.allowed`.
+2. If you deploy to Sysdig, run `opentide validate --fix`: it rewrites `source: aws_cloudtrail` to `awscloudtrail`, the name Sysdig runs. Fix each `falco_unknown_field` and `falco_modifier_unsupported` it then reports.
+3. If a Sysdig block names its `policies`, replace each name with the policy's id (`policies: [101]  # opentide managed detections`) and set its `schema` to `platform::sysdig::1.1`.
+4. If a Sysdig tenant in `.opentide/configurations/platforms/sysdig.toml` lists `policies = ["Name"]`, list each policy by id instead, in a `[[tenants.setup.policies]]` table with `id` and `name`. Sysdig Secure shows a policy's id in its URL.
+5. If `.opentide/states/deployment/` holds a Sysdig binding written as a bare id (`"eu3": "20482"`), write it as an object: `"eu3": {"id": "20482", "name": "<rule name>", "policies": [103]}`.
+6. If a `lint.toml`, a suppression or a SARIF baseline names `sysdig_source`, rename it to `sysdig_source_unknown`. If a script reads a Sysdig deploy's `failure.code`, read `sysdig_tenant_unauthorized` and `sysdig_tenant_unreachable` where it read `tenant_refused`, `tenant_unreachable` or `tenant_timeout`.
+7. If you deploy to Microsoft Defender, run `opentide validate` and split each entity mapping it reports as `microsoft_defender_entity_identifier` into mappings of at most four fields.
+8. If `opentide validate` reports a KQL name with "KQL names are case-sensitive", write it as the message suggests: Kusto rejects it as it stands.
+9. If you deploy to Datadog, remove `detection.window` from each `anomaly` rule (or write `30m`), and fix each `datadog_full_text_in_rule`, `datadog_unescaped_colon` and `datadog_comparison_without_colon` that `opentide validate` reports.
+10. If your editor theme or `semanticTokenScopes` keys on the Tide grammar's scopes, key on the YAML scopes instead: `entity.name.tag.yaml.tide` for a key, `string.unquoted.plain.out.yaml.tide` for a value.
+11. If you pass Sysdig `policies` to an SDK's `deploy`, pass policy ids.
+12. If you use the Rust SDK, follow the [CHANGELOG](https://github.com/opentidehq/opentide/blob/development/CHANGELOG.md#130--2026-12-12)'s Upgrade steps for it: `jiff = "1"`, the new Datadog fields and variants, and a wildcard arm for `ConnectorError`.
+
+**Breaking**
+
+- **`[[modifiers]]` edit a block through typed tables.** `set`, `fill`, `prefix`, `suffix` and `unset` replace `modifications` and its `prefix::`, `suffix::` and `NONE` markers. `validate` reports the old form as `modifier_legacy_syntax`, and `deploy` refuses to run until it is rewritten ([#2672](https://github.com/opentidehq/opentide/issues/2672)).
+- **Sysdig blocks name their policies by id**, under `platform::sysdig::1.1`. A policy name is refused with `sysdig_policy_id`. Policy names are unique only per type, so deploy could join the wrong one ([#3447](https://github.com/opentidehq/opentide/issues/3447)).
+- **A Sysdig tenant lists its policies by id.** `[[tenants.setup.policies]]` takes an `id` and labels; the 1.2 list of names is refused with `sysdig_tenant_policies` ([#3447](https://github.com/opentidehq/opentide/issues/3447), [#3459](https://github.com/opentidehq/opentide/issues/3459)).
+- **A Sysdig binding in deployment state is an object** with the rule's id, name and policies. A bare id fails `validate` and `deploy` with `deployment_state_shape` ([#3448](https://github.com/opentidehq/opentide/issues/3448)).
+- **`validate` refuses a Sysdig source or field Sysdig does not run.** `aws_cloudtrail` is `sysdig_source_unknown`, an unknown field `falco_unknown_field`, and `anyof`, `allof` and `oneof` `falco_modifier_unsupported` ([#3446](https://github.com/opentidehq/opentide/issues/3446), [#3454](https://github.com/opentidehq/opentide/issues/3454)).
+- **`validate` refuses KQL names written in the wrong case**, such as `| WHERE` or `ToLower(…)`, which Kusto rejects ([#3405](https://github.com/opentidehq/opentide/issues/3405)).
+- **Datadog query forms Datadog refuses are errors**: `*:term` in a rule, an unescaped `:` in a value, and an open range bound in a search ([#3412](https://github.com/opentidehq/opentide/issues/3412), [#3418](https://github.com/opentidehq/opentide/issues/3418)).
+- **The Tide grammar's scopes are those of a YAML file**, so a theme that keyed on the 1.0 scopes no longer matches ([#1809](https://github.com/opentidehq/opentide/issues/1809)).
+- **The Rust SDK moves to jiff 1 and grows Datadog and connector types.** `connectors::Timestamp` is jiff 1's, the Datadog block's structs gain fields, and `ConnectorError` gains `Inconclusive` ([#3356](https://github.com/opentidehq/opentide/issues/3356), [#3414](https://github.com/opentidehq/opentide/issues/3414), [#3425](https://github.com/opentidehq/opentide/issues/3425)).
+
+**Added**
+
+- **Sysdig deploys your Falco macros and lists.** Write them in `.opentide/configurations/platforms/sysdig-falco.toml`; `deploy` creates, updates and deletes them on each tenant, before and after the rules that use them ([#3457](https://github.com/opentidehq/opentide/issues/3457), [#3493](https://github.com/opentidehq/opentide/issues/3493)).
+- **`opentide sync sysdig` saves each tenant's policies, macros, lists and rules** under `.opentide/catalogs/sysdig/`. `validate`, the editor and MCP then check rules against them ([#3452](https://github.com/opentidehq/opentide/issues/3452)).
+- **The editor completes and checks Sysdig policies, macros and lists** against the synced tenants, with hover and stale-name hints ([#3453](https://github.com/opentidehq/opentide/issues/3453), [#3493](https://github.com/opentidehq/opentide/issues/3493)).
+- **Datadog blocks take every rule form Datadog creates**: third-party, sequence and scheduled rules, calculated fields, and queries over other rules' signals ([#3414](https://github.com/opentidehq/opentide/issues/3414)).
+- **`validate query --live` checks Datadog searches and hunts on Logs Search** ([#3416](https://github.com/opentidehq/opentide/issues/3416)).
+- **`opentide lint --file` takes query files**, such as a `.datadog` search ([#3416](https://github.com/opentidehq/opentide/issues/3416)).
+- **`opentide query --from` and `--to` take relative times**, such as `now-7d` ([#3416](https://github.com/opentidehq/opentide/issues/3416)).
+- **Warnings on Datadog queries that Datadog accepts but never matches**: durations, CIDR blocks and regular expressions written as values ([#3417](https://github.com/opentidehq/opentide/issues/3417)).
+- **`deploy --dry-run` reads each Microsoft Defender rule from the tenant** when credentials are set, and says `create`, `update` or `unchanged` ([#3437](https://github.com/opentidehq/opentide/issues/3437)).
+- **A deploy's rows show the vendor id they recorded**, and `OPENTIDE_PROGRESS=json` adds a `rule` event per row ([#3455](https://github.com/opentidehq/opentide/issues/3455)).
+
+**Changed**
+
+- **Microsoft Defender limits Graph enforces are errors**: more than four fields in an entity mapping, 20 custom details, three title columns, or a 30-day lookback. `microsoft_defender_xdr_schedule` is retired ([#3500](https://github.com/opentidehq/opentide/issues/3500)).
+- **`opentide deploy` skips a Microsoft Defender rule the tenant already holds**, and reads `unchanged` ([#3404](https://github.com/opentidehq/opentide/issues/3404)).
+- **Datadog deploys four rules at a time** and says what each update changed ([#3415](https://github.com/opentidehq/opentide/issues/3415)).
+- **`deploy`'s summary reads `Applied N rules`**, and log lines name the tenant ([#3415](https://github.com/opentidehq/opentide/issues/3415)).
+- **Clearer messages for configuration TOML that does not parse** ([#3235](https://github.com/opentidehq/opentide/pull/3235)).
+
+**Fixed**
+
+- **Sysdig deploys keep policies in step**, replace a renamed rule, and check the tenant before they write ([#3448](https://github.com/opentidehq/opentide/issues/3448), [#3449](https://github.com/opentidehq/opentide/issues/3449), [#3450](https://github.com/opentidehq/opentide/issues/3450), [#3451](https://github.com/opentidehq/opentide/issues/3451)).
+- **Sysdig `syscall` rules are checked as the Sysdig agent runs them**: 316 of Sysdig's own 354 rules failed `validate` before, none do now ([#3454](https://github.com/opentidehq/opentide/issues/3454)).
+- **Datadog `new_value` rules deploy, and `anomaly` rules stop updating on every deploy** ([#3408](https://github.com/opentidehq/opentide/issues/3408), [#3409](https://github.com/opentidehq/opentide/issues/3409)).
+- **`validate` reads KQL as Kusto does**: operator options, `take_any` columns, `typeof(…)` names and reals such as `1.` ([#3379](https://github.com/opentidehq/opentide/issues/3379), [#3439](https://github.com/opentidehq/opentide/issues/3439), [#3441](https://github.com/opentidehq/opentide/issues/3441), [#3464](https://github.com/opentidehq/opentide/issues/3464)).
+- **`validate query --live` no longer reports a server error or a rate limit as a rejected query** ([#3425](https://github.com/opentidehq/opentide/issues/3425)).
+- **A failed run never exits 0**, and its `--json` document always has an `error` ([#2633](https://github.com/opentidehq/opentide/issues/2633)).
+- **The editor and `validate` no longer stall** on dozens of pathological ES|QL, SPL, KQL, EQL, Lucene and YARA inputs ([#2639](https://github.com/opentidehq/opentide/issues/2639), [#2737](https://github.com/opentidehq/opentide/issues/2737), [#2896](https://github.com/opentidehq/opentide/issues/2896), [#2948](https://github.com/opentidehq/opentide/issues/2948)).
+- **Generated documentation no longer passes a rule's text through as HTML or Markdown** ([#2800](https://github.com/opentidehq/opentide/issues/2800), [#2820](https://github.com/opentidehq/opentide/issues/2820)).
+- **A name or id of `..` no longer sends a tenant call to another path** ([#2602](https://github.com/opentidehq/opentide/issues/2602), [#2662](https://github.com/opentidehq/opentide/issues/2662)).
+
+**Security**
+
+- **Credentials no longer appear in debug output or error messages**: Datadog keys a tenant echoes, transport debug prints, proxy URLs, refreshed tokens and mistyped commands ([#2793](https://github.com/opentidehq/opentide/issues/2793), [#2832](https://github.com/opentidehq/opentide/issues/2832), [#2847](https://github.com/opentidehq/opentide/issues/2847), [#2933](https://github.com/opentidehq/opentide/issues/2933), [#2996](https://github.com/opentidehq/opentide/issues/2996)). Upgrade promptly if you share CI logs.
+- **serde_json 1.0.157**, past RUSTSEC-2026-0649 and RUSTSEC-2026-0650 ([#3090](https://github.com/opentidehq/opentide/issues/3090)).
+
+See the [CHANGELOG](https://github.com/opentidehq/opentide/blob/development/CHANGELOG.md#130--2026-12-12) for every change.
+
+**Links**
+
+- [PyPI](https://pypi.org/project/opentide/1.3.0/)
+- [crates.io](https://crates.io/crates/opentide/1.3.0)
+- [npm](https://www.npmjs.com/package/@opentide/opentide/v/1.3.0)
+- [GitHub Release](https://github.com/opentidehq/opentide/releases/tag/v1.3.0)
+- [CHANGELOG](https://github.com/opentidehq/opentide/blob/development/CHANGELOG.md)
+
 ## 1.2.0 — 3 December 2026
 
 Datadog Cloud SIEM support: deploy rules to Datadog, the fourteenth platform. `validate` and `deploy` catch more rules a platform would refuse.

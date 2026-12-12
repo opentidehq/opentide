@@ -1,2 +1,0 @@
-#### `opentide-lucene`
-- **The Lucene parser's lexemes are proved to tile the query** ([#2944](https://github.com/opentidehq/opentide/issues/2944)). `lex` is inside `verus!` and ensures `tiled`: it is `opentide_parse::lex_tokens` over the hand-driven `Lexer`, built by a trusted `lexer` that starts it at the source's first byte. The parser builds its `Input` in a verified `input`, so `Input::new`'s precondition is proved there, as for the other languages. The trusted-base row that said Lucene's lexer had no tiling proof now covers Exabeam alone.

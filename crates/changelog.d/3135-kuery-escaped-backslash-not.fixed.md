@@ -1,2 +1,0 @@
-#### `opentide-kuery`
-- **`embedded_not` and the `\not` warning read backslashes as pairs** ([#3135](https://github.com/opentidehq/opentide/issues/3135)). A `not` after an escaped backslash (`a\\not run`) is reported as the `kuery_parse_error` Kibana raises, and the `kuery_escape` warning no longer fires on the second backslash of a pair. The embedded-`not` message names the letter and escape its suggestion writes (`n`/`\u006E` or `N`/`\u004E`).

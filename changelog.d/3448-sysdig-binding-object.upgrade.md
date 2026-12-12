@@ -1,1 +1,0 @@
-1. If `.opentide/states/deployment/` holds a Sysdig binding written as a bare id (`"sysdig": {"eu3": "20482"}`), write it as the object, with the rule's name and the policy ids it is in (`"eu3": {"id": "20482", "name": "Terminal shell in container", "policies": [103]}`); or remove that tenant's entry, delete the rule in Sysdig Secure, and deploy it again.

@@ -1,3 +1,0 @@
-- **`platforms/sysdig-falco.toml` in the editor** ([#3493](https://github.com/opentidehq/opentide/issues/3493)). The language server reports every finding `opentide validate` reports of the file, for the open buffer and for the closed file in a workspace pull, each at its value.
-  - The file's own checks (`sysdig_falco_config`, `sysdig_falco_tenant`, `falco_definition_name`, `falco_append_condition`, `sysdig_falco_duplicate`, `falco_definition_cycle`), Falco's findings on each macro's `condition`, and `sysdig_falco_base_missing` on an append with no base
-  - A `tenants` array completes with the configured Sysdig tenants, and hovering a `name` says what the entry is and where it deploys

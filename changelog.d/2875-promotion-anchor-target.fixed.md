@@ -1,1 +1,0 @@
-- **`opentide deploy` promotes a status whose target starts with `&`** ([#2875](https://github.com/opentidehq/opentide/issues/2875)). A promotion target such as `&x` was written as a plain scalar, which YAML reads as an anchor with no value (null), so the run failed with "promotion would change more than the platform statuses"; it is now written as a double-quoted string.

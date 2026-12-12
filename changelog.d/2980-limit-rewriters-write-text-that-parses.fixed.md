@@ -1,4 +1,0 @@
-- **`opentide query` limits a query without breaking it, or adding a second limit** ([#2980](https://github.com/opentidehq/opentide/issues/2980), [#2981](https://github.com/opentidehq/opentide/issues/2981), [#2983](https://github.com/opentidehq/opentide/issues/2983)). The row limit it adds to a query is written once and reads back as part of the query.
-  - KQL (Sentinel, Defender): a query that ends in a `let` with no query after it is sent as written, and a `;` before a trailing comment (`T; // done`) is taken out, where the stage `| take N` after either did not parse
-  - SentinelOne PowerQuery: a `~~~` is no multi-line string, so a limit already written is seen and not written again
-  - CrowdStrike CQL: a `//` inside a word (`%//H|`) is part of the word, so a trailing `|` there takes the limit without a second pipe; the fuzz target's model now reads it so

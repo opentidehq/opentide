@@ -1,1 +1,0 @@
-- **Kibana KQL's ECS checks read a quoted value with a backslash as Kibana does** ([#2927](https://github.com/opentidehq/opentide/issues/2927)). Inside quotes, Kibana keeps a backslash before a character it does not escape: `"a\:b"` searches `a\:b`. OpenTide dropped the backslash, as it would for an unquoted value, and so checked `a:b` against the field's ECS type.

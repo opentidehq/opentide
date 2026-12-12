@@ -1,3 +1,0 @@
-- **Datadog `new_value` rules deploy** ([#3408](https://github.com/opentidehq/opentide/issues/3408)). Datadog refused every one: the body carried a 5-minute `evaluationWindow`, and new value rules take none. They now send `evaluationWindow: 0`, as Datadog's own rules store it.
-  - `detection.window` under `method: new_value` is refused offline (`datadog_detection_option`), and `datadog_window_order` no longer compares a new value rule with a window it does not have, so `signal.keep_alive: 0` and `signal.max_duration: 0` validate.
-  - `forget_after` shorter than `learning` is refused offline (`datadog_detection_option`), as Datadog refuses it; so is a condition on a `new_value` case (`datadog_condition`).

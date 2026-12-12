@@ -1,2 +1,0 @@
-#### `opentide-analysis`
-- **Tide editor requests no longer scan the document from its start** ([#2825](https://github.com/opentidehq/opentide/issues/2825)). Hover, completion and signature help indexed the workspace's objects placing each name by a scan of its file from the start; the index now uses the file's line table, so a request does no from-start scan whatever the rule's size. Positions are unchanged (UTF-16 columns); a lone `\r` still does not end a line ([#2849](https://github.com/opentidehq/opentide/issues/2849)).
