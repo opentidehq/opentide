@@ -9,14 +9,6 @@ exit: 0
 {
   "changes": [
     {
-      "action": "create",
-      "name": "Tune the terminal shell rule",
-      "platform": "sysdig",
-      "status": "STAGING",
-      "tenant": "eu3",
-      "uuid": "00000000-0000-4000-8099-000000000310"
-    },
-    {
       "action": "update",
       "append": false,
       "id": "list/ci_runners",
@@ -24,6 +16,20 @@ exit: 0
       "name": "ci_runners",
       "platform": "sysdig",
       "tenant": "eu3"
+    },
+    {
+      "action": "create",
+      "name": "Tune the terminal shell rule",
+      "platform": "sysdig",
+      "policies": {
+        "join": [],
+        "leave": [],
+        "unrecorded": [],
+        "unresolved": []
+      },
+      "status": "STAGING",
+      "tenant": "eu3",
+      "uuid": "00000000-0000-4000-8099-000000000310"
     }
   ],
   "command": "deploy",

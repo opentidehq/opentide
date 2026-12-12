@@ -12,6 +12,14 @@ exit: 0
       "action": "create",
       "name": "Sysdig create rule",
       "platform": "sysdig",
+      "policies": {
+        "join": [],
+        "leave": [],
+        "unrecorded": [],
+        "unresolved": [
+          7
+        ]
+      },
       "status": "STAGING",
       "tenant": "lab",
       "uuid": "00000000-0000-4000-8047-000000000031"
@@ -20,6 +28,14 @@ exit: 0
       "action": "update",
       "name": "Sysdig rule the tenant lost",
       "platform": "sysdig",
+      "policies": {
+        "join": [],
+        "leave": [],
+        "unrecorded": [],
+        "unresolved": [
+          7
+        ]
+      },
       "replaces": "99",
       "replaces_name": "Sysdig rule before its rename",
       "status": "STAGING",
@@ -30,6 +46,14 @@ exit: 0
       "action": "disable",
       "name": "Sysdig rule to disable the tenant lost",
       "platform": "sysdig",
+      "policies": {
+        "join": [],
+        "leave": [],
+        "unrecorded": [],
+        "unresolved": [
+          7
+        ]
+      },
       "replaces": "98",
       "replaces_name": "Sysdig rule to disable before its rename",
       "status": "DISABLED",
