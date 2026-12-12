@@ -39,7 +39,8 @@ fn here() -> Range {
 ///
 /// A macro has no source of its own, so its fields are checked against every
 /// custom source's: the condition is judged by the source that finds the
-/// fewest errors in it, and a field no source has is `falco_unknown_field`.
+/// fewest unknown fields in it (`syscall` on a tie), and a field no source has
+/// is `falco_unknown_field`.
 /// An appended macro is parsed after its base's text (the file's base on one
 /// of its tenants, else a snapshot's, else a bundled default's), or after the
 /// placeholder `(never_true)` without one, as Sysdig joins them.
@@ -159,19 +160,22 @@ fn condition_diagnostics(
             })
             .unwrap_or_default(),
         definitions: Some(std::sync::Arc::clone(&workspace.definitions)),
+        // The macro's own tenants are the ones it reaches: the workspace's
+        // configured tenants only stand in when a block names none.
         block_tenants: Some(definition.tenants.clone()),
-        configured_tenants: workspace.tenants.clone(),
         ..Context::default()
     };
-    // A macro names no source: `syscall`, the default, unless another source
-    // alone knows its fields. A field no source has is an unknown field on
-    // each, and some sources only warn of it (Sysdig runs no validator for
-    // them): those warnings count as errors here, so that the tie is
-    // `syscall`'s, which reports the field.
+    // A macro names no source, so each custom source judges its condition
+    // and the one with the fewest unknown fields wins (`syscall`, the
+    // default, on a tie). A field only another source knows picks that
+    // source, even when its operator or argument is wrong there: the
+    // finding then names the real problem. Some sources only warn of an
+    // unknown field (Sysdig runs no validator for them), so every unknown
+    // field counts, whatever its severity.
     let faults = |found: &[Diagnostic]| {
         found
             .iter()
-            .filter(|d| d.severity == Severity::Error || d.code == codes::FALCO_UNKNOWN_FIELD)
+            .filter(|d| d.code == codes::FALCO_UNKNOWN_FIELD)
             .count()
     };
     let mut sources: Vec<&str> = opentide_core::sysdig::SOURCES
@@ -342,9 +346,18 @@ mod tests {
         // warns of an unknown field.
         assert_eq!(unknown[0].diagnostic.severity, Severity::Error);
         assert!(
-            !unknown[0].diagnostic.message.contains("azure_platformlogs"),
+            unknown[0].diagnostic.message.contains("syscall"),
             "{}",
             unknown[0].diagnostic.message
+        );
+        // A field only one source knows picks that source, and its fault is
+        // the one reported, though the operator or argument is wrong there.
+        let aws = check("ec2.imageids = x");
+        assert_eq!(codes_of(&aws), [("falco_operator_type", "condition")]);
+        let k8s_argument = check("ka.req.binding.subject.has_name exists");
+        assert_eq!(
+            codes_of(&k8s_argument),
+            [("falco_field_argument", "condition")]
         );
         let parse = check("evt.type = = execve");
         assert_eq!(parse[0].diagnostic.code, "falco_parse_error");
@@ -455,6 +468,207 @@ mod tests {
             falco_entry_diagnostics(&workspace(vec![append(&default_list, &["us2"])]), None);
         assert!(found.is_empty());
     }
+
+    fn snapshot_of(tenant: &str, macros: &[(&str, &str)]) -> Tenants {
+        let mut names = TenantNames::default();
+        for (name, condition) in macros {
+            names
+                .macros
+                .insert((*name).to_owned(), (*condition).to_owned());
+        }
+        [(tenant.to_owned(), Arc::new(names))].into_iter().collect()
+    }
+
+    /// An append's base text: the file's base of the same kind and name
+    /// that deploys to one of its tenants, else a snapshot's, else (only for
+    /// a tenant with no snapshot) the bundled default's.
+    #[test]
+    fn an_appends_base_text_is_the_first_base_that_reaches_it() {
+        let append = entry(DefinitionKind::Macro, "hook", "and a = b", true, &["eu3"]);
+        // Nothing anywhere: none.
+        assert_eq!(
+            base_text(&workspace(vec![append.clone()]), None, &append),
+            None
+        );
+        // A list of the same name is no macro's base; another name is none.
+        let list = entry(DefinitionKind::List, "hook", "x", false, &["eu3"]);
+        let other = entry(
+            DefinitionKind::Macro,
+            "other",
+            "evt.type = open",
+            false,
+            &["eu3"],
+        );
+        let base = entry(
+            DefinitionKind::Macro,
+            "hook",
+            "evt.type = execve",
+            false,
+            &["eu3"],
+        );
+        let ws = workspace(vec![list, other, base, append.clone()]);
+        assert_eq!(
+            base_text(&ws, None, &append).as_deref(),
+            Some("evt.type = execve")
+        );
+        // The file's base wins over a snapshot's.
+        let snapshots = snapshot_of("eu3", &[("hook", "evt.type = snap")]);
+        assert_eq!(
+            base_text(&ws, Some(&snapshots), &append).as_deref(),
+            Some("evt.type = execve")
+        );
+        // Without one in the file, the snapshot's.
+        let ws = workspace(vec![append.clone()]);
+        assert_eq!(
+            base_text(&ws, Some(&snapshots), &append).as_deref(),
+            Some("evt.type = snap")
+        );
+        // A bundled default is a base for a tenant with no snapshot only.
+        let (name, condition) = {
+            let catalog = Catalog::cached();
+            let (name, m) = catalog.macros.iter().next().expect("a default macro");
+            (name.clone(), m.condition.clone())
+        };
+        let default_append = entry(DefinitionKind::Macro, &name, "and a = b", true, &["eu3"]);
+        let ws = workspace(vec![default_append.clone()]);
+        assert_eq!(
+            base_text(&ws, None, &default_append).as_deref(),
+            Some(condition.as_str())
+        );
+        let elsewhere = snapshot_of("us2", &[]);
+        assert_eq!(
+            base_text(&ws, Some(&elsewhere), &default_append).as_deref(),
+            Some(condition.as_str())
+        );
+        let held = snapshot_of("eu3", &[]);
+        assert_eq!(base_text(&ws, Some(&held), &default_append), None);
+    }
+
+    /// A macro's condition is parsed with what its tenants know: their
+    /// snapshots' macros, the file's other definitions and where they
+    /// deploy, and Sysdig's own rules for a `k8s_audit` list operator.
+    #[test]
+    fn a_macro_condition_sees_its_tenants_names() {
+        let check = |condition: &str, others: Vec<Definition>, snapshots: Option<&Tenants>| {
+            let mut all = vec![entry(
+                DefinitionKind::Macro,
+                "m",
+                condition,
+                false,
+                &["eu3"],
+            )];
+            all.extend(others);
+            codes_of(&falco_entry_diagnostics(&workspace(all), snapshots))
+                .into_iter()
+                .map(|(code, _)| code.to_owned())
+                .collect::<Vec<_>>()
+        };
+        // The tenant's snapshot knows `tenant_spawn`; without it the name is
+        // unknown.
+        let snapshots = snapshot_of("eu3", &[("tenant_spawn", "evt.type = execve")]);
+        assert!(check("tenant_spawn and proc.name = x", vec![], Some(&snapshots)).is_empty());
+        assert_eq!(
+            check("tenant_spawn and proc.name = x", vec![], None),
+            ["falco_unknown_macro"]
+        );
+        // The file's definition resolves a name, where it deploys.
+        let ws_macro = |tenants: &[&str]| {
+            entry(
+                DefinitionKind::Macro,
+                "ws_macro",
+                "evt.type = open",
+                false,
+                tenants,
+            )
+        };
+        assert!(check("ws_macro and proc.name = x", vec![ws_macro(&["eu3"])], None).is_empty());
+        // A definition for another tenant is not deployed to this macro's.
+        assert_eq!(
+            check("ws_macro and proc.name = x", vec![ws_macro(&["us2"])], None),
+            ["sysdig_falco_not_deployed"]
+        );
+        // Sysdig's `k8s_audit` refuses a bare list operand; a field only
+        // that source knows is judged by it.
+        assert_eq!(
+            check("ka.verb in create", vec![], None),
+            ["falco_bare_list_operand"]
+        );
+    }
+
+    /// An append is judged when it joins (`and`, `or`) and is the reader's
+    /// otherwise.
+    #[test]
+    fn an_append_joins_with_and_or_or() {
+        let found = |text: &str| {
+            falco_entry_diagnostics(
+                &workspace(vec![
+                    entry(
+                        DefinitionKind::Macro,
+                        "hook",
+                        "evt.type = execve",
+                        false,
+                        &["eu3"],
+                    ),
+                    entry(DefinitionKind::Macro, "hook", text, true, &["eu3"]),
+                ]),
+                None,
+            )
+            .into_iter()
+            .filter(|f| f.entry == 1)
+            .map(|f| f.diagnostic.code)
+            .collect::<Vec<_>>()
+        };
+        assert_eq!(found("and proc.nmae = x"), ["falco_unknown_field"]);
+        assert_eq!(found("or proc.nmae = x"), ["falco_unknown_field"]);
+        assert!(found("proc.nmae = x").is_empty());
+    }
+
+    /// An append's base that is broken is broken in the append's text too,
+    /// and only the base of the same kind and name counts.
+    #[test]
+    fn an_append_is_parsed_after_the_right_base() {
+        let found = |others: Vec<Definition>| {
+            let mut all = others;
+            all.push(entry(
+                DefinitionKind::Macro,
+                "hook",
+                "and proc.name = x",
+                true,
+                &["eu3"],
+            ));
+            let at = all.len() - 1;
+            falco_entry_diagnostics(&workspace(all), None)
+                .into_iter()
+                .filter(|f| f.entry == at)
+                .map(|f| f.diagnostic.code)
+                .collect::<Vec<_>>()
+        };
+        let broken = |name: &str| {
+            entry(
+                DefinitionKind::Macro,
+                name,
+                "evt.type = = a",
+                false,
+                &["eu3"],
+            )
+        };
+        let good = entry(
+            DefinitionKind::Macro,
+            "hook",
+            "evt.type = execve",
+            false,
+            &["eu3"],
+        );
+        assert!(found(vec![broken("other"), good.clone()]).is_empty());
+        assert!(
+            found(vec![
+                entry(DefinitionKind::List, "hook", "a", false, &["eu3"]),
+                good,
+            ])
+            .is_empty()
+        );
+        assert_eq!(found(vec![broken("hook")]), ["falco_parse_error"]);
+    }
 }
 
 /// One diagnostic of `platforms/sysdig-falco.toml`, at a byte span of its
@@ -470,36 +684,6 @@ pub struct FileDiagnostic {
     pub message: String,
     /// Where, in bytes of the file's text.
     pub span: std::ops::Range<usize>,
-}
-
-/// Where in the file the engine's finding on a macro's condition is: the
-/// token it names, when the condition is the text the engine read (a whole
-/// condition, its lines as written); else the whole value. An append is read
-/// after its base's text, so its columns are not the file's.
-#[cfg(feature = "sysdig-falco")]
-fn condition_span(
-    text: &str,
-    entry: &opentide_workspace::sysdig_falco::Entry,
-    found: &opentide_core::Diagnostic,
-) -> std::ops::Range<usize> {
-    use opentide_workspace::sysdig_falco::Body;
-    let narrowed = (|| {
-        let Body::Condition(joined) = &entry.body else {
-            return None;
-        };
-        let decoded =
-            crate::toml_string::decode(text.get(entry.body_span.clone())?, entry.body_span.start)?;
-        // The engine read the condition with its lines joined: the offsets
-        // of the text are the file's only where the two are one text.
-        if entry.append || decoded.text != *joined {
-            return None;
-        }
-        let lines = opentide_core::LineIndex::new(&decoded.text);
-        let start = lines.offset(found.range.start);
-        let end = lines.offset(found.range.end);
-        decoded.source_span(start, end.min(decoded.text.len()))
-    })();
-    narrowed.unwrap_or_else(|| entry.body_span.clone())
 }
 
 /// Every diagnostic of the file's `text`, one composition for `opentide
@@ -541,15 +725,15 @@ pub fn diagnostics(
             continue;
         };
         let span = if finding.field == "condition" {
-            condition_span(text, entry, &finding.diagnostic)
+            &entry.body_span
         } else {
-            entry.name_span.clone()
+            &entry.name_span
         };
         out.push(FileDiagnostic {
             code: finding.diagnostic.code,
             severity: finding.diagnostic.severity,
             message: finding.diagnostic.message,
-            span,
+            span: span.clone(),
         });
     }
     out
@@ -584,9 +768,7 @@ mod file_tests {
         );
         let at = |i: usize| FILE_TEXT.get(found[i].span.clone()).unwrap_or_default();
         assert!(at(0).contains("nope"), "{}", at(0));
-        // At the second `=`, the token the engine names, not the whole value.
-        assert_eq!(at(1), "=");
-        assert_eq!(found[1].span.start, FILE_TEXT.find("= =").unwrap() + 2);
+        assert!(at(1).contains("= ="), "{}", at(1));
         assert_eq!(at(2), "\"hook\"");
         // A clean file has none; a file that is not there has none.
         assert!(diagnostics("", &tenants, None).is_empty());
@@ -598,69 +780,6 @@ mod file_tests {
             )
             .is_empty()
         );
-    }
-
-    /// The text a diagnostic of `text` is at.
-    fn covered<'a>(text: &'a str, found: &FileDiagnostic) -> &'a str {
-        text.get(found.span.clone()).unwrap_or_default()
-    }
-
-    /// An unknown tenant is found at its own element, and an engine finding
-    /// on a whole one-line condition at the token it names; a condition over
-    /// several lines, or an append (read after its base), at the whole value.
-    #[test]
-    fn a_finding_is_at_the_smallest_place_that_is_the_files() {
-        let tenants = vec!["eu3".to_owned()];
-        let one = "[[macros]]\nname = \"m\"\ntenants = [\"eu3\", \"nope\", \"other\"]\ncondition = \"evt.type = open and container.nope = 1\"\n";
-        let found = diagnostics(one, &tenants, None);
-        let tenant: Vec<&str> = found
-            .iter()
-            .filter(|f| f.code == "sysdig_falco_tenant")
-            .map(|f| covered(one, f))
-            .collect();
-        assert_eq!(tenant, ["\"nope\"", "\"other\""]);
-        let field = found
-            .iter()
-            .find(|f| f.code == "falco_unknown_field" && f.message.contains("container.nope"))
-            .unwrap();
-        assert_eq!(covered(one, field), "container.nope");
-
-        let many = "[[macros]]\nname = \"m\"\ntenants = [\"eu3\"]\ncondition = \"\"\"\n  evt.type = open\n  and container.nope = 1\n\"\"\"\n";
-        let found = diagnostics(many, &tenants, None);
-        let field = found
-            .iter()
-            .find(|f| f.code == "falco_unknown_field" && f.message.contains("container.nope"))
-            .unwrap();
-        assert!(
-            covered(many, field).starts_with("\"\"\"\n"),
-            "{}",
-            covered(many, field)
-        );
-
-        // `container` is a macro of the Falco defaults: an append to it is
-        // read after its text, and marked whole.
-        let append = "[[macros]]\nname = \"container\"\nappend = true\ntenants = [\"eu3\"]\ncondition = \"and container.nope = 1\"\n";
-        let found = diagnostics(append, &tenants, None);
-        let field = found
-            .iter()
-            .find(|f| f.code == "falco_unknown_field" && f.message.contains("container.nope"))
-            .unwrap();
-        assert_eq!(covered(append, field), "\"and container.nope = 1\"");
-    }
-
-    /// An append is read after its base's text, so the engine's columns are
-    /// the base's and the fragment's together: its finding is at the whole
-    /// value, whatever the length of the base in the file.
-    #[test]
-    fn an_append_is_marked_whole_even_after_a_short_base_in_the_file() {
-        let tenants = vec!["eu3".to_owned()];
-        let text = "[[macros]]\nname = \"b\"\ntenants = [\"eu3\"]\ncondition = \"a\"\n\n[[macros]]\nname = \"b\"\nappend = true\ntenants = [\"eu3\"]\ncondition = \"and container.nope = 1\"\n";
-        let found = diagnostics(text, &tenants, None);
-        let field = found
-            .iter()
-            .find(|f| f.code == "falco_unknown_field" && f.message.contains("container.nope"))
-            .unwrap_or_else(|| panic!("{found:?}"));
-        assert_eq!(covered(text, field), "\"and container.nope = 1\"");
     }
 
     /// An append is parsed after the base of its own tenant: another

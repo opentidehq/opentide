@@ -1092,3 +1092,247 @@ fn retiring_a_base_drops_the_state_entries_of_appends_that_stayed_recorded() {
     assert!(!tenant.ids("list").contains(&13), "{document:?}\n{err}");
     assert_eq!(names, [("ci_runners", false)], "{held}");
 }
+
+#[test]
+fn a_dry_run_narrowed_by_uuid_or_file_plans_no_removal() {
+    let tenant = Tenant::new();
+    tenant.hold("list", 13, "gone_list", false, json!({"items": ["x"]}));
+    let (_rt, server) = serve(&tenant);
+    for narrow in [["--uuid", RULE], ["--file", "objects/rules/shell.yaml"]] {
+        let ws = workspace(
+            &server.uri(),
+            CI_RUNNERS,
+            &[("shell.yaml", tuning_rule("PRODUCTION"))],
+        );
+        record(
+            ws.path(),
+            &[
+                json!({"append": false, "id": "13", "kind": "list", "name": "gone_list", "version": 1}),
+            ],
+        );
+        let (code, out, err) = cli(
+            ws.path(),
+            &[
+                "--json",
+                "deploy",
+                "--strategy",
+                "RELEASE",
+                "--dry-run",
+                narrow[0],
+                narrow[1],
+            ],
+        );
+        assert_eq!(code, 0, "{narrow:?}: {out}\n{err}");
+        assert!(
+            !out.contains("gone_list"),
+            "{narrow:?}: a narrowed run plans no removal: {out}"
+        );
+    }
+}
+
+#[test]
+fn a_failed_rule_leaves_every_base_in_place_with_one_retire_skipped_warning() {
+    let tenant = Tenant::new();
+    tenant.hold("list", 13, "gone_a", false, json!({"items": ["x"]}));
+    tenant.hold("list", 14, "gone_b", false, json!({"items": ["y"]}));
+    tenant.fail("POST", "/api/secure/rules", 400);
+    let (_rt, server) = serve(&tenant);
+    let ws = workspace(
+        &server.uri(),
+        CI_RUNNERS,
+        &[("shell.yaml", tuning_rule("PRODUCTION"))],
+    );
+    record(
+        ws.path(),
+        &[
+            json!({"append": false, "id": "13", "kind": "list", "name": "gone_a", "version": 1}),
+            json!({"append": false, "id": "14", "kind": "list", "name": "gone_b", "version": 1}),
+        ],
+    );
+    snapshot(
+        ws.path(),
+        r#"[{"appends":[],"ids":[13],"items":["x"],"managed":[],"name":"gone_a"},{"appends":[],"ids":[14],"items":["y"],"managed":[],"name":"gone_b"}]"#,
+    );
+    let (_, _, err) = json_run(ws.path(), &["--retire-definitions"]);
+    assert_eq!(
+        err.matches("sysdig_falco_retire_skipped").count(),
+        1,
+        "{err}"
+    );
+    assert!(tenant.ids("list").contains(&13) && tenant.ids("list").contains(&14));
+}
+
+#[test]
+fn a_real_run_narrowed_by_uuid_or_file_deletes_and_retires_nothing() {
+    for narrow in [["--uuid", RULE], ["--file", "objects/rules/shell.yaml"]] {
+        let tenant = Tenant::new();
+        tenant.hold("list", 13, "gone_list", false, json!({"items": ["x"]}));
+        tenant.hold("macro", 12, "hook", true, json!({"condition": "or a"}));
+        let (rt, server) = serve(&tenant);
+        let ws = workspace(
+            &server.uri(),
+            CI_RUNNERS,
+            &[("shell.yaml", tuning_rule("PRODUCTION"))],
+        );
+        record(
+            ws.path(),
+            &[
+                json!({"append": false, "id": "13", "kind": "list", "name": "gone_list", "version": 1}),
+                json!({"append": true, "id": "12", "kind": "macro", "name": "hook", "version": 1}),
+            ],
+        );
+        let (code, out, err) = cli(
+            ws.path(),
+            &[
+                "--json",
+                "deploy",
+                "--platform",
+                "sysdig",
+                "--strategy",
+                "RELEASE",
+                narrow[0],
+                narrow[1],
+            ],
+        );
+        assert_eq!(code, 0, "{narrow:?}: {out}\n{err}");
+        let requests = sent(&rt, &server);
+        assert!(
+            !requests.iter().any(|line| line.starts_with("DELETE")),
+            "{narrow:?}: {requests:?}"
+        );
+        assert_eq!(
+            state(ws.path()).unwrap()["entries"]
+                .as_array()
+                .unwrap()
+                .len(),
+            3
+        );
+    }
+}
+
+#[test]
+fn a_create_whose_state_is_hidden_by_gitignore_is_refused_as_ignored_before_any_request() {
+    let tenant = Tenant::new();
+    let (rt, server) = serve(&tenant);
+    let ws = workspace(&server.uri(), CI_RUNNERS, &[]);
+    std::fs::write(ws.path().join(".gitignore"), ".opentide/states/\n").unwrap();
+    let (code, out, err) = json_run(ws.path(), &[]);
+    assert_eq!(code, 1, "{out:?}\n{err}");
+    let results = rows(&out, "results");
+    let row = results
+        .iter()
+        .find(|row| text(row, "name") == "ci_runners")
+        .unwrap();
+    let error = text(row, "error");
+    assert!(
+        error.contains("deployment_state_ignored") || error.contains("ignore"),
+        "{error}"
+    );
+    assert!(!error.contains("in this CI run"), "{error}");
+    assert!(
+        sent(&rt, &server)
+            .iter()
+            .all(|line| !line.starts_with("POST"))
+    );
+}
+
+#[test]
+fn a_retirable_base_keeps_the_state_of_an_append_whose_delete_failed() {
+    let tenant = Tenant::new();
+    tenant.hold("list", 13, "gone", false, json!({"items": ["x"]}));
+    tenant.hold("list", 14, "gone", true, json!({"items": ["z"]}));
+    tenant.fail("DELETE", "/api/secure/falco/lists/14", 400);
+    let (_rt, server) = serve(&tenant);
+    let ws = workspace(&server.uri(), CI_RUNNERS, &[]);
+    record(
+        ws.path(),
+        &[
+            json!({"append": false, "id": "13", "kind": "list", "name": "gone", "version": 1}),
+            json!({"append": true, "id": "14", "kind": "list", "name": "gone", "version": 1}),
+        ],
+    );
+    // No `--retire-definitions`: the base is only reported retirable, and the
+    // append whose delete the tenant refused stays recorded with it.
+    let (_, document, _) = json_run(ws.path(), &[]);
+    let results = rows(&document, "results");
+    let base = results
+        .iter()
+        .find(|row| text(row, "name") == "gone" && row.get("append") == Some(&Json::Bool(false)))
+        .unwrap();
+    assert_eq!(text(base, "action"), "retirable", "{base:?}");
+    let held = state(ws.path()).unwrap();
+    let kept: Vec<(&str, bool)> = held["entries"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|entry| {
+            (
+                entry["name"].as_str().unwrap(),
+                entry["append"].as_bool().unwrap(),
+            )
+        })
+        .collect();
+    assert!(
+        kept.contains(&("gone", true)) && kept.contains(&("gone", false)),
+        "{held}"
+    );
+}
+
+#[test]
+fn a_tenant_the_run_does_not_open_gets_no_definition_request_and_the_other_gets_its_own() {
+    let (one, other) = (Tenant::new(), Tenant::new());
+    let ((rt_one, server_one), (rt_other, server_other)) = (serve(&one), serve(&other));
+    let file = "[[lists]]\nname = \"ci_runners\"\ntenants = [\"eu3\", \"us2\"]\nitems = [\"gitlab-runner\"]\n";
+    let ws = workspace(&server_one.uri(), file, &[]);
+    // `us2` is deployed by `PREVIEW` runs only; this is a `RELEASE` run.
+    std::fs::write(
+        ws.path().join(".opentide/configurations/platforms/sysdig.toml"),
+        format!(
+            "[platform]\nenabled = true\nname = \"Sysdig\"\n\n\
+             [[tenants]]\nname = \"eu3\"\nstrategies = [\"RELEASE\"]\n[tenants.setup]\nurl = \"{}\"\napi_token = \"$SYSDIG_SECURE_API_TOKEN\"\n\n\
+             [[tenants]]\nname = \"us2\"\nstrategies = [\"PREVIEW\"]\n[tenants.setup]\nurl = \"{}\"\napi_token = \"$SYSDIG_SECURE_API_TOKEN\"\n",
+            server_one.uri(),
+            server_other.uri()
+        ),
+    )
+    .unwrap();
+    let dry = cli(
+        ws.path(),
+        &[
+            "--json",
+            "deploy",
+            "--platform",
+            "sysdig",
+            "--strategy",
+            "RELEASE",
+            "--all",
+            "--dry-run",
+        ],
+    );
+    assert_eq!(dry.0, 0, "{}\n{}", dry.1, dry.2);
+    assert!(dry.1.contains("eu3") && !dry.1.contains("us2"), "{}", dry.1);
+    let (code, out, err) = cli(
+        ws.path(),
+        &[
+            "--json",
+            "deploy",
+            "--platform",
+            "sysdig",
+            "--strategy",
+            "RELEASE",
+            "--all",
+        ],
+    );
+    assert_eq!(code, 0, "{out}\n{err}");
+    assert!(
+        sent(&rt_one, &server_one)
+            .iter()
+            .any(|line| line == "POST /api/secure/falco/lists")
+    );
+    assert!(
+        sent(&rt_other, &server_other).is_empty(),
+        "no request reaches us2"
+    );
+    assert_eq!(one.ids("list"), [7000]);
+    assert!(other.ids("list").is_empty());
+}
