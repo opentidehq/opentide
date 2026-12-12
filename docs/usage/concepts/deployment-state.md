@@ -65,6 +65,27 @@ deployed again: delete it in Splunk if the rule was renamed before then.
 - A platform plugin's ids sit under its identifier (`platforms.acme`). Any platform identifier that is not a built-in platform's is accepted, whether or not the plugin is installed where the shard is read.
 - Keys are sorted, the indent is two spaces, and the file ends with one newline, so a deploy that touches one tenant changes one line in review.
 
+## Sysdig Falco definitions state
+
+The organisation's Falco macros and lists for Sysdig ([`sysdig-falco.toml`](../../cli/deploy.md#falco-macros-and-lists)) are tenant configuration, not objects: they have no UUID and no shard. Each Sysdig tenant that holds entries has one state file, `.opentide/states/sysdig-falco/<tenant>.json` (`sysdig.falco.state::1.0`), committed with the shards:
+
+```json
+{
+  "entries": [
+    {"append": false, "id": "7311", "kind": "list", "name": "ci_runners", "version": 2},
+    {"append": true, "id": "7302", "kind": "macro", "name": "user_expected_terminal_shell_in_container_conditions", "version": 1}
+  ],
+  "schema": "sysdig.falco.state::1.0",
+  "tenant": "sysdig-eu3"
+}
+```
+
+- An entry is addressed by its `kind` (`macro` or `list`), `name` and `append` flag, which appear once: a renamed entry is a new key, and nothing records a replacement.
+- `id` is the Sysdig id, a canonical decimal integer in a string. `version` is the entry's version as deploy last left it, at least 1 (absent on an adopted entry until its first write): Sysdig does not check a definition's `version`, so deploy compares it before and after an update ([`sysdig_falco_changed`](../../cli/diagnostics.md#sysdig_falco_changed), [`sysdig_falco_overwritten`](../../cli/diagnostics.md#sysdig_falco_overwritten)).
+- Keys are sorted, the indent is two spaces, the file ends with one newline, and a file whose last entry is removed is deleted. `deployment_state_shape` refuses a file that is not this schema, whose `tenant` is not its file name, that holds a key twice, or whose entries are not sorted by kind, name, then append (`false` first). The files are not read as shards: `.opentide/states/deployment/` holds shards only.
+- To adopt an entry made in the console, write `{"append": false, "id": "5120", "kind": "list", "name": "ci_runners"}` into the tenant's file by hand; the next deploy reads it and updates it from then on. A base that left the file stays recorded until `deploy --retire-definitions` retires it, which removes its appends' entries too.
+- The files are deployment state like the shards: a create of an entry in a CI run that cannot keep its id is refused before the vendor call with `deployment_state_unpersisted` (or `deployment_state_ignored` while git ignores the state), the generated production job's write-back stages and pushes `.opentide/states/sysdig-falco/` with `.opentide/states/deployment/`, and `deploy replay-state` replays a commit's changes to them entry by entry.
+
 ## What deploy does with it
 
 For each rule and tenant, before any HTTP call:

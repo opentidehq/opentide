@@ -1,0 +1,145 @@
+---
+source: crates/opentide-cli/tests/common/snapshot.rs
+description: deploy/json/deploy-falco-definitions/dry-run-falco-definitions-retire
+---
+args: opentide --json deploy --dry-run --platform sysdig --strategy RELEASE --all --retire-definitions --keep-deprecated
+exit: 0
+
+━━━ stdout · json, 1 lines
+{
+  "changes": [
+    {
+      "action": "create",
+      "name": "Tune the terminal shell rule",
+      "platform": "sysdig",
+      "status": "PRODUCTION",
+      "tenant": "eu3",
+      "uuid": "00000000-0000-4000-8099-000000000310"
+    },
+    {
+      "action": "update",
+      "append": false,
+      "id": "list/ci_runners",
+      "kind": "list",
+      "name": "ci_runners",
+      "platform": "sysdig",
+      "tenant": "eu3"
+    },
+    {
+      "action": "create",
+      "append": true,
+      "id": "macro/user_expected_terminal_shell_in_container_conditions/append",
+      "kind": "macro",
+      "name": "user_expected_terminal_shell_in_container_conditions",
+      "platform": "sysdig",
+      "tenant": "eu3"
+    },
+    {
+      "action": "retire",
+      "append": false,
+      "id": "list/old_images",
+      "kind": "list",
+      "name": "old_images",
+      "platform": "sysdig",
+      "referrers": [],
+      "tenant": "eu3"
+    },
+    {
+      "action": "delete",
+      "append": true,
+      "id": "macro/user_known_write_below_etc_activities/append",
+      "kind": "macro",
+      "name": "user_known_write_below_etc_activities",
+      "platform": "sysdig",
+      "tenant": "eu3"
+    },
+    {
+      "action": "create",
+      "append": false,
+      "id": "list/ci_runners",
+      "kind": "list",
+      "name": "ci_runners",
+      "platform": "sysdig",
+      "tenant": "us2"
+    }
+  ],
+  "command": "deploy",
+  "deployed": [
+    "sysdig"
+  ],
+  "dry_run": true,
+  "duration_ms": 0,
+  "exit_code": 0,
+  "failure": null,
+  "message": "Plan: 3 to create, 1 to update, 0 to disable, 2 to delete",
+  "next_actions": [],
+  "ok": true,
+  "payloads": {
+    "sysdig": [
+      {
+        "api_request": {
+          "description": "",
+          "details": {
+            "append": true,
+            "condition": {
+              "components": [],
+              "condition": "and not proc.name in (ci_runners)"
+            },
+            "ruleType": "FALCO"
+          },
+          "name": "Terminal shell in container",
+          "tags": []
+        },
+        "bodies": {
+          "eu3": {
+            "description": "",
+            "details": {
+              "append": true,
+              "condition": {
+                "components": [],
+                "condition": "and not proc.name in (ci_runners)"
+              },
+              "ruleType": "FALCO"
+            },
+            "name": "Terminal shell in container",
+            "tags": []
+          }
+        },
+        "name": "Tune the terminal shell rule",
+        "tenant": "eu3",
+        "uuid": "00000000-0000-4000-8099-000000000310"
+      }
+    ]
+  },
+  "plan": {
+    "sysdig": [
+      "00000000-0000-4000-8099-000000000310"
+    ]
+  },
+  "schema_version": 1,
+  "status": "completed",
+  "strategies": [
+    "RELEASE"
+  ],
+  "summary": {
+    "create": 3,
+    "delete": 2,
+    "disable": 0,
+    "platforms": 1,
+    "tenants": 2,
+    "update": 1,
+    "upsert": 0
+  },
+  "tenants": {
+    "sysdig": {
+      "eu3": [
+        "00000000-0000-4000-8099-000000000310"
+      ]
+    }
+  },
+  "warnings": [
+    "a real deploy would need $SYSDIG_SECURE_API_TOKEN, which is unset"
+  ]
+}
+
+━━━ stderr · empty

@@ -137,6 +137,8 @@ pub const FIXTURES: &[&str] = &[
     "defender-output",
     "deploy-tenants",
     "deploy-bodies",
+    "deploy-falco-definitions",
+    "deploy-falco-definitions-staging",
     "deploy-tenants-sysdig",
     "deploy-push",
     "deploy-push-production",
@@ -226,6 +228,10 @@ pub fn fixture(name: &str, ws: &Path) {
         "defender-output" => copy_tree(&repo().join("tests/golden/fixtures/defender-output"), ws),
         "deploy-tenants" => copy_tree(&repo().join("tests/golden/fixtures/deploy-tenants"), ws),
         "deploy-bodies" => copy_tree(&repo().join("tests/golden/fixtures/deploy-bodies"), ws),
+        "deploy-falco-definitions" => copy_tree(
+            &repo().join("tests/golden/fixtures/deploy-falco-definitions"),
+            ws,
+        ),
         // Every platform but Sysdig disabled (UC-4.4c): a deploy without
         // --platform sends to Sysdig's stand-in alone.
         "deploy-tenants-sysdig" => {
@@ -289,6 +295,12 @@ fn fixture_edited(name: &str, ws: &Path) {
         | "deploy-defender-read-refused"
         | "deploy-sysdig-renamed" => {
             fixture("deploy-tenants", ws);
+            apply_edits(name, ws);
+        }
+        // #3457: the Falco entries' workspace with its rule in STAGING, which
+        // a PREVIEW run sends.
+        "deploy-falco-definitions-staging" => {
+            fixture("deploy-falco-definitions", ws);
             apply_edits(name, ws);
         }
         // UC-4.4b (#834): the MISP destinations of `share`'s cases.

@@ -19,14 +19,45 @@ impl Sender<'_, '_> {
         batches: &[Batch],
         log: &mut DeployLog<'_>,
     ) -> Result<(), Raised> {
-        self.tenants(TENANTS_AT_ONCE, batches, log, Self::sysdig_tenant)
+        self.tenants(TENANTS_AT_ONCE, batches, log, Self::sysdig_tenant)?;
+        // The tenants only definitions reach (falco-1.0, #3457).
+        let definitions_only = self.definition_only_batches(batches);
+        self.tenants(TENANTS_AT_ONCE, &definitions_only, log, Self::sysdig_tenant)
     }
 
-    /// One tenant's rules of [`sysdig`](Self::sysdig).
+    /// A batch with no rule for each tenant the workspace's definitions
+    /// reach and no rule of the run does.
+    fn definition_only_batches(&self, batches: &[Batch]) -> Vec<Batch> {
+        let tables = opentide_compile::plan::tenants(
+            self.compile.config,
+            &opentide_schema::platforms::PlatformKey::new(PlatformId::Sysdig.as_str()),
+        );
+        self.definitions
+            .tenants()
+            .into_iter()
+            .filter(|tenant| !batches.iter().any(|batch| batch.tenant.name == *tenant))
+            .filter_map(|tenant| {
+                let table = tables.iter().find(|table| table.name == tenant)?;
+                Some(Batch {
+                    tenant: super::super::query::Configured {
+                        name: tenant.to_owned(),
+                        setup: table.setup.as_object().cloned().unwrap_or_default(),
+                    },
+                    table: table.clone(),
+                    rules: Vec::new(),
+                })
+            })
+            .collect()
+    }
+
+    /// One tenant's definitions and rules of [`sysdig`](Self::sysdig): the
+    /// definitions that are created or updated, the rules, then what is
+    /// deleted (sysdig-1.1 1.13, "Lifecycle").
     fn sysdig_tenant(&mut self, batch: &Batch, log: &mut DeployLog<'_>) -> Result<(), Raised> {
         const PLATFORM: &str = PlatformId::Sysdig.as_str();
         let planned = self.screen(PLATFORM, batch, log);
-        if planned.is_empty() {
+        let has_definitions = self.definitions.of(&batch.tenant.name).next().is_some();
+        if planned.is_empty() && !has_definitions {
             return Ok(());
         }
         let deployer = self.deployer(PLATFORM)?;
@@ -37,18 +68,27 @@ impl Sender<'_, '_> {
         let Some((connection, state)) = self.begin_or_fail(PLATFORM, batch, log, deployer)? else {
             return Ok(());
         };
-        self.run_tenant(
-            PLATFORM,
-            &batch.tenant.name,
-            &connection,
-            deployer,
-            planned,
-            log,
-            false,
-            &mut |sender, _, log, (rule, action)| {
-                sender.sysdig_prepare(batch, rule, action, &state, log)
-            },
-        )
+        if self.definitions_apply(batch, &connection, log)? {
+            return Ok(());
+        }
+        if !planned.is_empty() {
+            self.run_tenant(
+                PLATFORM,
+                &batch.tenant.name,
+                &connection,
+                deployer,
+                planned,
+                log,
+                false,
+                &mut |sender, _, log, (rule, action)| {
+                    sender.sysdig_prepare(batch, rule, action, &state, log)
+                },
+            )?;
+        }
+        if is_stopped(&self.stopped_tenants, PLATFORM, &batch.tenant.name) {
+            return Ok(());
+        }
+        self.definitions_finish(batch, &connection, log)
     }
 
     /// One Sysdig rule's request: compiled for the tenant, with its runtime
@@ -95,6 +135,17 @@ impl Sender<'_, '_> {
                 return Ok(Prep::Next);
             }
         };
+        // A rule that names a definition that failed on this tenant is not
+        // sent (falco-1.0, "Ordering").
+        if let Some(held) = self.definitions.holding(&tenant, &request.body) {
+            let raised = Raised::new(format!(
+                "{}: the rule names '{held}', a Falco definition that failed on tenant \
+                 {tenant} in this run, so it is not sent",
+                opentide_connectors::sysdig::FALCO_FAILED
+            ));
+            self.close(log, result, Err(raised))?;
+            return Ok(Prep::Next);
+        }
         let refusal = self.recreate_refusal(&rule.uuid, PLATFORM, &tenant);
         let (_, stored) = operation_of(action, strategy);
         // What the binding records beside the id: the policies reconcile
@@ -125,5 +176,30 @@ impl Sender<'_, '_> {
         super::deploy_state::Shard::load(&OsFs, self.workspace.root(), uuid)
             .ok()?
             .sysdig_recorded(tenant)
+    }
+}
+
+/// Whether *tenant* of *platform* is among the tenants the run stopped.
+fn is_stopped(stopped: &[(String, String)], platform: &str, tenant: &str) -> bool {
+    stopped
+        .iter()
+        .any(|(held, name)| held == platform && name == tenant)
+}
+
+#[cfg(test)]
+mod stopped_tests {
+    use super::is_stopped;
+
+    #[test]
+    fn a_tenant_is_stopped_only_on_its_own_platform() {
+        let stopped = vec![
+            ("sysdig".to_owned(), "a".to_owned()),
+            ("elastic".to_owned(), "b".to_owned()),
+        ];
+        assert!(is_stopped(&stopped, "sysdig", "a"));
+        assert!(!is_stopped(&stopped, "sysdig", "b"));
+        assert!(!is_stopped(&stopped, "elastic", "a"));
+        assert!(!is_stopped(&stopped, "sysdig", "c"));
+        assert!(!is_stopped(&[], "sysdig", "a"));
     }
 }

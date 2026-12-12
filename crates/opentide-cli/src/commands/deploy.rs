@@ -72,6 +72,9 @@ pub struct Args {
     /// `--prune`: the plan shows the rules whose file is gone, retired
     /// (#1713).
     pub prune: bool,
+    /// `--retire-definitions`: the plan shows the Falco bases it would
+    /// delete (#3457).
+    pub retire_definitions: bool,
     /// `--allow-bulk`.
     pub allow_bulk: bool,
 }
@@ -87,6 +90,7 @@ impl From<&crate::tree::DeployArgs> for Args {
             plan: args.plan.clone(),
             skip_promotion: args.skip_promotion,
             prune: args.prune,
+            retire_definitions: args.retire_definitions,
             allow_bulk: args.allow_bulk,
             wide: args.wide,
             keep_deprecated: args.keep_deprecated.get(),
@@ -413,6 +417,7 @@ fn finish(
     owned: &Owned,
 ) {
     with_retirements(dry, args, cx, workspace, owned);
+    with_definitions(dry, args, workspace, owned);
     super::deploy_replace::with_replacements(dry, workspace);
     with_bulk(dry, args, cx, owned);
     super::deploy_read::with_stored(dry, cx, owned);
@@ -424,7 +429,13 @@ fn finish(
 /// when the run is allowed to ([`bulk_counted`]).
 fn with_bulk(dry: &mut DryRun, args: &Args, cx: &Context<'_>, owned: &Owned) {
     let planned: Vec<opentide_compile::plan::Change> = match dry.result.get("changes") {
-        Some(Json::Array(rows)) => rows.iter().filter_map(change_of).collect(),
+        // A definition's `update` is every recorded entry on every run, whether
+        // or not it differs: the bulk guard counts creates and deletes only.
+        Some(Json::Array(rows)) => rows
+            .iter()
+            .filter(|row| counts_toward_bulk(row))
+            .filter_map(change_of)
+            .collect(),
         _ => return,
     };
     let counted = bulk_counted(args.allow_bulk, args.all, cx.env, &planned);
@@ -444,6 +455,13 @@ fn with_bulk(dry: &mut DryRun, args: &Args, cx: &Context<'_>, owned: &Owned) {
     }
 }
 
+/// Whether a plan row counts toward the bulk guard: a Falco definition's
+/// `update` does not (every recorded entry is one on every run, whether or
+/// not it differs).
+fn counts_toward_bulk(row: &Json) -> bool {
+    !(row.get("kind").is_some() && row.get("action").and_then(Json::as_str) == Some("update"))
+}
+
 /// `--prune` needs a RELEASE run and no selection; an unknown strategy is
 /// the plan's own usage error.
 fn prune_refused(args: &Args, owned: &Owned) -> Option<DryRun> {
@@ -453,8 +471,22 @@ fn prune_refused(args: &Args, owned: &Owned) -> Option<DryRun> {
         "--strategy",
     )
     .ok()?;
-    let message = super::deploy_send::prune_refusal(args.prune, &runs, &args.uuids, &args.files)?;
-    Some(refused(message.to_owned(), code::USAGE_ERROR, "--prune"))
+    if let Some(message) =
+        super::deploy_send::prune_refusal(args.prune, &runs, &args.uuids, &args.files)
+    {
+        return Some(refused(message.to_owned(), code::USAGE_ERROR, "--prune"));
+    }
+    let message = super::deploy_send::retire_definitions_refusal(
+        args.retire_definitions,
+        &runs,
+        &args.uuids,
+        &args.files,
+    )?;
+    Some(refused(
+        message.to_owned(),
+        code::USAGE_ERROR,
+        "--retire-definitions",
+    ))
 }
 
 /// The rules deployed earlier whose file is gone (#1713).
@@ -514,13 +546,94 @@ fn with_retirements(
         .iter()
         .map(|retirement| retirement.change().to_json())
         .collect();
+    let counted = found
+        .retirements
+        .iter()
+        .map(super::deploy_retire::Retirement::change)
+        .collect();
+    append_changes(dry, rows, counted);
+}
+
+/// The entries of `sysdig-falco.toml` in the plan (#3457): one row per entry
+/// and tenant in `changes`, the ones a run writes or deletes counted in the
+/// tally. A file that breaks a constraint fails the plan, as a run would stop.
+fn with_definitions(
+    dry: &mut DryRun,
+    args: &Args,
+    workspace: &opentide_workspace::Workspace,
+    owned: &Owned,
+) {
+    if !dry.outcome.ok() {
+        return;
+    }
+    let Ok(runs) = opentide_compile::strategy::parse_strategies(
+        &args.strategies,
+        &owned.statuses,
+        "--strategy",
+    ) else {
+        return;
+    };
+    // The rules the plan sends to each Sysdig tenant: what a narrowed run's
+    // entries are named by.
+    let mut rules: indexmap::IndexMap<String, Vec<String>> = indexmap::IndexMap::new();
+    if let Some(Json::Object(tenants)) = dry
+        .result
+        .get("tenants")
+        .and_then(|platforms| platforms.get(super::deploy_definitions::PLATFORM))
+    {
+        for (tenant, uuids) in tenants {
+            if let Json::Array(uuids) = uuids {
+                rules.insert(
+                    tenant.clone(),
+                    uuids
+                        .iter()
+                        .filter_map(Json::as_str)
+                        .map(str::to_owned)
+                        .collect(),
+                );
+            }
+        }
+    }
+    let run = super::deploy_definitions::plan(&super::deploy_definitions::Search {
+        workspace,
+        owned,
+        runs: &runs,
+        platform: args.platform.as_deref(),
+        retire: args.retire_definitions,
+        selecting: !args.uuids.is_empty() || !args.files.is_empty(),
+        rules: &rules,
+    });
+    if let Some(issue) = run.issues.first() {
+        let message = run
+            .issues
+            .iter()
+            .map(|issue| format!("{}: {}", issue.code, issue.message))
+            .collect::<Vec<_>>()
+            .join("; ");
+        *dry = failed_with(issue.code, message);
+        return;
+    }
+    if run.is_empty() {
+        return;
+    }
+    let rows = super::deploy_definitions::rows(&run, workspace);
+    if rows.is_empty() {
+        return;
+    }
+    append_changes(dry, rows, run.changes());
+}
+
+/// *rows* added to the plan's `changes`, *counted* added to its tally: the
+/// message, the summary and a plan of these rows alone, not a skipped run.
+fn append_changes(dry: &mut DryRun, rows: Vec<Json>, counted: Vec<opentide_compile::plan::Change>) {
     let mut changes: Vec<Json> = match dry.result.get("changes") {
         Some(Json::Array(items)) => items.clone(),
         _ => Vec::new(),
     };
-    changes.extend(rows);
-    let planned: Vec<opentide_compile::plan::Change> =
+    let mut planned: Vec<opentide_compile::plan::Change> =
         changes.iter().filter_map(change_of).collect();
+    changes.extend(rows);
+    planned.extend(counted);
     let mut platforms: Vec<&str> = planned.iter().map(|c| c.platform.as_str()).collect();
     platforms.sort_unstable();
     platforms.dedup();
@@ -894,6 +1007,10 @@ fn row_style(action: &str) -> (&'static str, &'static str, Style) {
             AnsiColor::Magenta.on_default().bold(),
         ),
         "delete" => ("×", "delete", AnsiColor::Red.on_default().bold()),
+        // A Falco definition's own actions (#3457).
+        "replace" => ("~", "replace", AnsiColor::Yellow.on_default().bold()),
+        "retire" => ("×", "retire", AnsiColor::Red.on_default().bold()),
+        "retirable" => (glyphs::SKIP, "retirable", Style::new().dimmed()),
         // A dry run that read the tenant (#3437).
         "unchanged" => (glyphs::OK, "unchanged", Style::new().dimmed()),
         "absent" => (glyphs::SKIP, "absent", Style::new().dimmed()),
@@ -978,6 +1095,9 @@ fn plan_row(row: &Json, payloads: Option<&Json>) -> Vec<Text> {
     };
     let mut status = match row.get("status") {
         // A rule whose file is gone (#1713).
+        _ if row.get("retired") == Some(&Json::Bool(true)) && row.get("kind").is_some() => {
+            "definition file deleted".to_owned()
+        }
         _ if row.get("retired") == Some(&Json::Bool(true)) => "rule file deleted".to_owned(),
         Some(Json::Str(status)) if !status.is_empty() => {
             format!("status {status}")
@@ -1162,6 +1282,55 @@ mod tests {
                 "create or update",
                 AnsiColor::Green.on_default().bold()
             )
+        );
+    }
+
+    #[test]
+    fn only_a_definitions_update_is_left_out_of_the_bulk_count() {
+        let row = |json: &str| Json::parse(json).unwrap();
+        assert!(!counts_toward_bulk(&row(
+            r#"{"kind":"list","action":"update"}"#
+        )));
+        assert!(counts_toward_bulk(&row(
+            r#"{"kind":"list","action":"create"}"#
+        )));
+        assert!(counts_toward_bulk(&row(
+            r#"{"kind":"list","action":"delete"}"#
+        )));
+        assert!(counts_toward_bulk(&row(r#"{"action":"update"}"#)));
+        assert!(counts_toward_bulk(&row(r#"{"uuid":"u"}"#)));
+    }
+
+    #[test]
+    fn a_falco_definitions_actions_have_their_own_glyph_and_label() {
+        assert_eq!(row_style("replace").0, "~");
+        assert_eq!(row_style("replace").1, "replace");
+        assert_eq!(row_style("retire").0, "×");
+        assert_eq!(row_style("retire").1, "retire");
+        assert_eq!(row_style("retirable").0, glyphs::SKIP);
+        assert_eq!(row_style("retirable").1, "retirable");
+    }
+
+    #[test]
+    fn a_retired_definition_row_says_its_definition_file_is_gone_and_a_rule_row_its_rule_file() {
+        let cells = |json: &str| row_cells(json, None).join(" | ");
+        assert!(
+            cells(
+                r#"{"platform":"sysdig","action":"delete","retired":true,"kind":"list","name":"x"}"#
+            )
+            .contains("definition file deleted")
+        );
+        let rule = cells(r#"{"platform":"sysdig","action":"delete","retired":true,"name":"x"}"#);
+        assert!(
+            rule.contains("rule file deleted") && !rule.contains("definition"),
+            "{rule}"
+        );
+        let kept = cells(
+            r#"{"platform":"sysdig","action":"update","kind":"list","name":"x","status":"PRODUCTION"}"#,
+        );
+        assert!(
+            kept.contains("status PRODUCTION") && !kept.contains("deleted"),
+            "{kept}"
         );
     }
 

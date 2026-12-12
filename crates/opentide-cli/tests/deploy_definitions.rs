@@ -1,0 +1,1237 @@
+//! `opentide deploy` of the Falco macros and lists of `sysdig-falco.toml`
+//! (sysdig-falco-1.0, RFC 0029, #3457) through the command line, against a
+//! stand-in Sysdig tenant (wiremock): the order of a tenant's run (entries
+//! before the rules that name them, deletes after), the state file each run
+//! leaves, an entry that fails holding back its rules, a narrowed run that
+//! writes only what its rules name and deletes nothing, a file that breaks a
+//! constraint, and `--retire-definitions`. The connector's own rules (what
+//! each request is, what each answer means) are `opentide-connectors`'
+//! `sysdig_definitions` tests.
+
+#![cfg(unix)]
+#![expect(clippy::unwrap_used, reason = "a test: a failed set-up is a failure")]
+
+#[path = "common/isolate.rs"]
+mod isolate;
+
+use std::collections::BTreeMap;
+use std::path::Path;
+use std::sync::{Arc, Mutex};
+
+use opentide_cli::env::Env;
+use opentide_cli::json::Json;
+use serde_json::{Value, json};
+use wiremock::{Mock, MockServer, ResponseTemplate};
+
+const TOKEN: &str = "sysdig-stand-in-token-0123";
+const RULE: &str = "00000000-0000-4000-8099-000000000203";
+
+#[derive(Clone, Default)]
+struct Buffer(Arc<Mutex<Vec<u8>>>);
+
+impl std::io::Write for Buffer {
+    fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+        self.0.lock().unwrap().extend_from_slice(bytes);
+        Ok(bytes.len())
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
+}
+
+/// Runs `opentide <argv>` in `ws`: the exit code, stdout and stderr.
+fn cli(ws: &Path, argv: &[&str]) -> (i32, String, String) {
+    cli_in(ws, argv, &[])
+}
+
+/// [`cli`] with *extra* variables, as CI sets them.
+fn cli_in(ws: &Path, argv: &[&str], extra: &[(&str, &str)]) -> (i32, String, String) {
+    use opentide_cli::logging::Sink;
+    use opentide_cli::{Host, run as run_cli};
+    let stderr = Buffer::default();
+    let sink: Sink = Arc::new(Mutex::new(stderr.clone()));
+    let host = Host {
+        version: "0.28.1".into(),
+        stdout_tty: false,
+        stderr_tty: false,
+        log_sink: sink,
+        cwd: Some(ws.to_path_buf()),
+        width: None,
+        interrupt: opentide_cli::app::Interrupt::default(),
+    };
+    let argv: Vec<String> = argv.iter().map(|arg| (*arg).to_owned()).collect();
+    let mut out = Vec::new();
+    let mut err = stderr.clone();
+    let env = Env::from_pairs(
+        isolate::env()
+            .into_iter()
+            .chain([("SYSDIG_SECURE_API_TOKEN".to_owned(), TOKEN.to_owned())])
+            .chain(
+                extra
+                    .iter()
+                    .map(|(name, value)| ((*name).to_owned(), (*value).to_owned())),
+            ),
+    );
+    let code = run_cli(&argv, &env, &host, &mut out, &mut err);
+    let text = String::from_utf8(stderr.0.lock().unwrap().clone()).unwrap();
+    (code, String::from_utf8(out).unwrap(), text)
+}
+
+/// The stand-in tenant: macros, lists and rules by id, as the live one
+/// answers them (RFC 0029, F10 to F16), and the faults a test arms.
+#[derive(Clone, Default)]
+struct Tenant(Arc<Mutex<Held>>);
+
+#[derive(Default)]
+struct Held {
+    entries: BTreeMap<(String, i64), Value>,
+    rules: BTreeMap<i64, Value>,
+    next: i64,
+    /// Method, path, status.
+    faults: Vec<(String, String, u16)>,
+}
+
+impl Tenant {
+    fn new() -> Self {
+        let tenant = Self::default();
+        tenant.0.lock().unwrap().next = 7000;
+        tenant
+    }
+
+    fn fail(&self, method: &str, path: &str, status: u16) {
+        self.0
+            .lock()
+            .unwrap()
+            .faults
+            .push((method.to_owned(), path.to_owned(), status));
+    }
+
+    fn hold(&self, kind: &str, id: i64, name: &str, append: bool, content: Value) {
+        let key = if kind == "macro" {
+            "condition"
+        } else {
+            "items"
+        };
+        self.0.lock().unwrap().entries.insert(
+            (kind.to_owned(), id),
+            json!({"id": id, "name": name, "append": append, "origin": "Secure UI",
+                   "version": 1, key: content}),
+        );
+    }
+
+    fn ids(&self, kind: &str) -> Vec<i64> {
+        self.0
+            .lock()
+            .unwrap()
+            .entries
+            .keys()
+            .filter(|(held, _)| held == kind)
+            .map(|(_, id)| *id)
+            .collect()
+    }
+}
+
+impl wiremock::Respond for Tenant {
+    fn respond(&self, request: &wiremock::Request) -> ResponseTemplate {
+        let mut held = self.0.lock().unwrap();
+        let verb = request.method.as_str().to_owned();
+        let path = request.url.path().to_owned();
+        if let Some(at) = held
+            .faults
+            .iter()
+            .position(|(method, route, _)| *method == verb && *route == path)
+        {
+            let (_, _, status) = held.faults.remove(at);
+            return ResponseTemplate::new(status).set_body_json(json!({"message": "refused"}));
+        }
+        let ok = |body: Value| ResponseTemplate::new(200).set_body_json(body);
+        let gone = || ResponseTemplate::new(404).set_body_json(json!({"message": "not found"}));
+        if verb == "POST" && path == "/api/secure/rules" {
+            let id = held.next;
+            held.next += 1;
+            let mut rule: Value = request.body_json().unwrap();
+            rule["id"] = id.into();
+            rule["version"] = 1.into();
+            held.rules.insert(id, rule.clone());
+            return ok(rule);
+        }
+        if let Some(id) = path
+            .strip_prefix("/api/secure/rules/")
+            .and_then(|id| id.parse::<i64>().ok())
+        {
+            return match (verb.as_str(), held.rules.get(&id).cloned()) {
+                ("GET", Some(rule)) => ok(rule),
+                ("DELETE", Some(_)) => {
+                    held.rules.remove(&id);
+                    ResponseTemplate::new(204)
+                }
+                _ => gone(),
+            };
+        }
+        let kind = if path.starts_with("/api/secure/falco/macros") {
+            "macro"
+        } else if path.starts_with("/api/secure/falco/lists") {
+            "list"
+        } else {
+            return gone();
+        };
+        let rest = path
+            .trim_start_matches("/api/secure/falco/macros")
+            .trim_start_matches("/api/secure/falco/lists")
+            .trim_start_matches('/')
+            .to_owned();
+        if verb == "GET" && rest == "groups" {
+            let name = request
+                .url
+                .query_pairs()
+                .find(|(key, _)| key == "name")
+                .map(|(_, value)| value.into_owned())
+                .unwrap_or_default();
+            let named: Vec<Value> = held
+                .entries
+                .iter()
+                .filter(|((held, _), entry)| held == kind && entry["name"] == name.as_str())
+                .map(|(_, entry)| entry.clone())
+                .collect();
+            return ok(Value::Array(named));
+        }
+        if verb == "POST" && rest.is_empty() {
+            let id = held.next;
+            held.next += 1;
+            let mut entry: Value = request.body_json().unwrap();
+            entry["id"] = id.into();
+            entry["version"] = 1.into();
+            entry["origin"] = "Secure UI".into();
+            held.entries.insert((kind.to_owned(), id), entry.clone());
+            return ok(entry);
+        }
+        let Ok(id) = rest.parse::<i64>() else {
+            return gone();
+        };
+        let key = (kind.to_owned(), id);
+        let Some(entry) = held.entries.get(&key).cloned() else {
+            return gone();
+        };
+        match verb.as_str() {
+            "GET" => ok(entry),
+            "PUT" => {
+                let mut taken: Value = request.body_json().unwrap();
+                taken["version"] = (entry["version"].as_i64().unwrap() + 1).into();
+                taken["origin"] = entry["origin"].clone();
+                held.entries.insert(key, taken.clone());
+                ok(taken)
+            }
+            "DELETE" => {
+                held.entries.remove(&key);
+                ResponseTemplate::new(204)
+            }
+            _ => gone(),
+        }
+    }
+}
+
+/// `sysdig-falco.toml`'s list `ci_runners` on tenant `eu3`.
+const CI_RUNNERS: &str =
+    "[[lists]]\nname = \"ci_runners\"\ntenants = [\"eu3\"]\nitems = [\"gitlab-runner\"]\n";
+
+/// A tuning rule that names `ci_runners`: it joins no policy, so it needs
+/// only the rule's own create.
+fn tuning_rule(status: &str) -> String {
+    format!(
+        "name: Tune the shell rule\nmetadata:\n  uuid: {RULE}\n  schema: rule::1.0\n  version: 1\n  \
+         created: 2026-01-01\n  modified: 2026-01-02\n  tlp: clear\ndescription: Tunes it.\n\
+         response:\n  alert_severity: High\nconfigurations:\n  sysdig:\n    \
+         schema: platform::sysdig::1.0\n    status: {status}\n    append_to_rule: Terminal shell in container\n    \
+         condition: and not proc.name in (ci_runners)\n"
+    )
+}
+
+/// A workspace with one Sysdig tenant, `eu3`, the file `falco` (when not
+/// empty) and `rules` of the rules folder.
+fn workspace(url: &str, falco: &str, rules: &[(&str, String)]) -> tempfile::TempDir {
+    let dir = tempfile::tempdir().unwrap();
+    let platforms = dir.path().join(".opentide/configurations/platforms");
+    std::fs::create_dir_all(&platforms).unwrap();
+    std::fs::write(
+        platforms.join("sysdig.toml"),
+        format!(
+            "[platform]\nenabled = true\nname = \"Sysdig\"\n\n[[tenants]]\nname = \"eu3\"\n\
+             [tenants.setup]\nurl = \"{url}\"\napi_token = \"$SYSDIG_SECURE_API_TOKEN\"\n"
+        ),
+    )
+    .unwrap();
+    if !falco.is_empty() {
+        std::fs::write(platforms.join("sysdig-falco.toml"), falco).unwrap();
+    }
+    std::fs::create_dir_all(dir.path().join("objects/rules")).unwrap();
+    for (name, text) in rules {
+        std::fs::write(dir.path().join("objects/rules").join(name), text).unwrap();
+    }
+    dir
+}
+
+/// The tenant's state file as the workspace holds it.
+fn state(ws: &Path) -> Option<Value> {
+    let text = std::fs::read_to_string(ws.join(".opentide/states/sysdig-falco/eu3.json")).ok()?;
+    Some(serde_json::from_str(&text).unwrap())
+}
+
+/// Records *entries* as the tenant's state file.
+fn record(ws: &Path, entries: &[Value]) {
+    let folder = ws.join(".opentide/states/sysdig-falco");
+    std::fs::create_dir_all(&folder).unwrap();
+    std::fs::write(
+        folder.join("eu3.json"),
+        serde_json::to_string_pretty(&json!({
+            "entries": entries, "schema": "sysdig.falco.state::1.0", "tenant": "eu3"
+        }))
+        .unwrap(),
+    )
+    .unwrap();
+}
+
+fn serve(tenant: &Tenant) -> (tokio::runtime::Runtime, MockServer) {
+    let rt = tokio::runtime::Runtime::new().unwrap();
+    let server = rt.block_on(MockServer::start());
+    rt.block_on(
+        Mock::given(wiremock::matchers::any())
+            .respond_with(tenant.clone())
+            .mount(&server),
+    );
+    (rt, server)
+}
+
+fn sent(rt: &tokio::runtime::Runtime, server: &MockServer) -> Vec<String> {
+    rt.block_on(server.received_requests())
+        .unwrap()
+        .iter()
+        .map(|request| format!("{} {}", request.method, request.url.path()))
+        .collect()
+}
+
+const RUN: [&str; 8] = [
+    "deploy",
+    "--platform",
+    "sysdig",
+    "--strategy",
+    "PREVIEW",
+    "--strategy",
+    "RELEASE",
+    "--all",
+];
+
+fn json_run(ws: &Path, extra: &[&str]) -> (i32, Json, String) {
+    let mut argv = vec!["--json"];
+    argv.extend(RUN);
+    argv.extend(extra);
+    let (code, out, err) = cli(ws, &argv);
+    (
+        code,
+        Json::parse(&out).unwrap_or_else(|_| panic!("{out}\n{err}")),
+        err,
+    )
+}
+
+fn rows<'a>(document: &'a Json, key: &str) -> Vec<&'a Json> {
+    match document.get(key) {
+        Some(Json::Array(rows)) => rows.iter().collect(),
+        _ => Vec::new(),
+    }
+}
+
+fn text<'a>(row: &'a Json, key: &str) -> &'a str {
+    row.get(key).and_then(Json::as_str).unwrap_or_default()
+}
+
+fn at(requests: &[String], needle: &str) -> usize {
+    requests
+        .iter()
+        .position(|line| line == needle)
+        .unwrap_or_else(|| panic!("{needle} not in {requests:?}"))
+}
+
+#[test]
+fn an_entry_is_deployed_before_the_rule_that_names_it_and_recorded_in_the_state_file() {
+    let tenant = Tenant::new();
+    let (rt, server) = serve(&tenant);
+    let ws = workspace(
+        &server.uri(),
+        CI_RUNNERS,
+        &[("shell.yaml", tuning_rule("PRODUCTION"))],
+    );
+    let (code, document, err) = json_run(ws.path(), &[]);
+    assert_eq!(code, 0, "{document:?}\n{err}");
+    let requests = sent(&rt, &server);
+    assert!(
+        at(&requests, "POST /api/secure/falco/lists") < at(&requests, "POST /api/secure/rules"),
+        "{requests:?}"
+    );
+    assert_eq!(tenant.ids("list"), [7000]);
+    // The id and version, in the tenant's own state file, canonical.
+    assert_eq!(
+        std::fs::read_to_string(ws.path().join(".opentide/states/sysdig-falco/eu3.json")).unwrap(),
+        "{\n  \"entries\": [\n    {\n      \"append\": false,\n      \"id\": \"7000\",\n      \"kind\": \"list\",\n      \"name\": \"ci_runners\",\n      \"version\": 1\n    }\n  ],\n  \"schema\": \"sysdig.falco.state::1.0\",\n  \"tenant\": \"eu3\"\n}\n"
+    );
+    // One row per entry and tenant, in `results` and in `changes`.
+    let results = rows(&document, "results");
+    let row = results
+        .iter()
+        .find(|row| text(row, "name") == "ci_runners")
+        .unwrap();
+    assert_eq!(text(row, "action"), "create");
+    assert_eq!(text(row, "kind"), "list");
+    assert_eq!(row.get("append"), Some(&Json::Bool(false)));
+    assert_eq!(text(row, "external_id"), "7000");
+    let changes = rows(&document, "changes");
+    let change = changes
+        .iter()
+        .find(|row| text(row, "name") == "ci_runners")
+        .unwrap();
+    assert_eq!(text(change, "action"), "create");
+    assert_eq!(text(change, "kind"), "list");
+}
+
+#[test]
+fn a_second_deploy_writes_nothing() {
+    let tenant = Tenant::new();
+    let (rt, server) = serve(&tenant);
+    let ws = workspace(&server.uri(), CI_RUNNERS, &[]);
+    assert_eq!(json_run(ws.path(), &[]).0, 0);
+    let before = sent(&rt, &server).len();
+    let (code, document, _) = json_run(ws.path(), &[]);
+    assert_eq!(code, 0);
+    let later: Vec<String> = sent(&rt, &server).split_off(before);
+    assert_eq!(later, ["GET /api/secure/falco/lists/7000"]);
+    let results = rows(&document, "results");
+    let row = results
+        .iter()
+        .find(|row| text(row, "name") == "ci_runners")
+        .unwrap();
+    assert_eq!(text(row, "action"), "unchanged");
+}
+
+#[test]
+fn an_entry_that_fails_holds_back_the_rules_that_name_it() {
+    let tenant = Tenant::new();
+    tenant.fail("POST", "/api/secure/falco/lists", 400);
+    let (rt, server) = serve(&tenant);
+    let ws = workspace(
+        &server.uri(),
+        CI_RUNNERS,
+        &[("shell.yaml", tuning_rule("PRODUCTION"))],
+    );
+    let (code, document, _) = json_run(ws.path(), &[]);
+    assert_eq!(code, 1);
+    assert!(
+        !sent(&rt, &server)
+            .iter()
+            .any(|line| line == "POST /api/secure/rules"),
+        "the rule is not sent"
+    );
+    let results = rows(&document, "results");
+    let entry = results
+        .iter()
+        .find(|row| text(row, "name") == "ci_runners")
+        .unwrap();
+    assert_eq!(text(entry, "status"), "failed");
+    assert!(text(entry, "error").starts_with("sysdig_falco_failed:"));
+    let rule = results.iter().find(|row| text(row, "id") == RULE).unwrap();
+    assert_eq!(text(rule, "status"), "failed");
+    assert!(text(rule, "error").contains("sysdig_falco_failed"));
+    assert!(state(ws.path()).is_none());
+}
+
+#[test]
+fn what_left_the_file_goes_after_the_rules_an_append_deleted_and_a_base_retirable() {
+    let tenant = Tenant::new();
+    tenant.hold(
+        "macro",
+        11,
+        "hook",
+        false,
+        json!({"condition": "(never_true)"}),
+    );
+    tenant.hold("macro", 12, "hook", true, json!({"condition": "or a"}));
+    tenant.hold("list", 13, "gone_list", false, json!({"items": ["x"]}));
+    let (rt, server) = serve(&tenant);
+    let ws = workspace(
+        &server.uri(),
+        CI_RUNNERS,
+        &[("shell.yaml", tuning_rule("PRODUCTION"))],
+    );
+    record(
+        ws.path(),
+        &[
+            json!({"append": false, "id": "13", "kind": "list", "name": "gone_list", "version": 1}),
+            json!({"append": true, "id": "12", "kind": "macro", "name": "hook", "version": 1}),
+        ],
+    );
+    let (code, document, err) = json_run(ws.path(), &[]);
+    assert_eq!(code, 0, "{document:?}\n{err}");
+    let requests = sent(&rt, &server);
+    assert!(
+        at(&requests, "POST /api/secure/rules")
+            < at(&requests, "DELETE /api/secure/falco/macros/12"),
+        "{requests:?}"
+    );
+    assert_eq!(tenant.ids("macro"), [11], "the append went");
+    assert_eq!(tenant.ids("list"), [13, 7000], "the base stays");
+    // Its state entry is kept, the append's is removed, the new one recorded.
+    let held = state(ws.path()).unwrap();
+    let names: Vec<&str> = held["entries"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|entry| entry["name"].as_str().unwrap())
+        .collect();
+    assert_eq!(names, ["ci_runners", "gone_list"]);
+    let results = rows(&document, "results");
+    let base = results
+        .iter()
+        .find(|row| text(row, "name") == "gone_list")
+        .unwrap();
+    assert_eq!(text(base, "action"), "retirable");
+    assert_eq!(base.get("referrers"), Some(&Json::Array(Vec::new())));
+    let append = results
+        .iter()
+        .find(|row| text(row, "name") == "hook")
+        .unwrap();
+    assert_eq!(text(append, "action"), "delete");
+    assert_eq!(append.get("retired"), Some(&Json::Bool(true)));
+}
+
+#[test]
+fn a_narrowed_run_writes_only_what_its_rules_name_and_deletes_nothing() {
+    let tenant = Tenant::new();
+    tenant.hold("macro", 12, "hook", true, json!({"condition": "or a"}));
+    let (rt, server) = serve(&tenant);
+    let file = format!(
+        "{CI_RUNNERS}\n[[lists]]\nname = \"unrelated\"\ntenants = [\"eu3\"]\nitems = [\"y\"]\n"
+    );
+    let ws = workspace(
+        &server.uri(),
+        &file,
+        &[("shell.yaml", tuning_rule("STAGING"))],
+    );
+    record(
+        ws.path(),
+        &[json!({"append": true, "id": "12", "kind": "macro", "name": "hook", "version": 1})],
+    );
+    // A PREVIEW run is narrowed: it writes the list its rule names, not the
+    // other, and deletes no append.
+    let (code, out, err) = cli(
+        ws.path(),
+        &[
+            "--json",
+            "deploy",
+            "--platform",
+            "sysdig",
+            "--strategy",
+            "PREVIEW",
+            "--all",
+        ],
+    );
+    assert_eq!(code, 0, "{out}\n{err}");
+    let requests = sent(&rt, &server);
+    assert_eq!(
+        requests
+            .iter()
+            .filter(|line| line.starts_with("POST /api/secure/falco"))
+            .count(),
+        1,
+        "{requests:?}"
+    );
+    assert_eq!(tenant.ids("list"), [7000]);
+    assert!(
+        !requests.iter().any(|line| line.starts_with("DELETE")),
+        "{requests:?}"
+    );
+    let held = state(ws.path()).unwrap();
+    assert_eq!(
+        held["entries"].as_array().unwrap().len(),
+        2,
+        "the append stays recorded"
+    );
+}
+
+#[test]
+fn a_file_that_breaks_a_constraint_stops_every_send_for_sysdig() {
+    let tenant = Tenant::new();
+    let (rt, server) = serve(&tenant);
+    let ws = workspace(
+        &server.uri(),
+        "[[lists]]\nname = \"and\"\ntenants = [\"eu3\"]\nitems = [\"x\"]\n",
+        &[("shell.yaml", tuning_rule("PRODUCTION"))],
+    );
+    let (code, out, _) = cli(
+        ws.path(),
+        &[
+            "--json",
+            "deploy",
+            "--platform",
+            "sysdig",
+            "--strategy",
+            "RELEASE",
+            "--all",
+        ],
+    );
+    assert_eq!(code, 1, "{out}");
+    assert!(out.contains("falco_definition_name"), "{out}");
+    assert!(
+        sent(&rt, &server).is_empty(),
+        "nothing is sent while the file stands"
+    );
+    // A dry run says so too.
+    let (code, out, _) = cli(
+        ws.path(),
+        &[
+            "--json",
+            "deploy",
+            "--dry-run",
+            "--platform",
+            "sysdig",
+            "--strategy",
+            "RELEASE",
+            "--all",
+        ],
+    );
+    assert_ne!(code, 0, "{out}");
+    assert!(out.contains("falco_definition_name"), "{out}");
+}
+
+#[test]
+fn retire_definitions_needs_an_unnarrowed_release_run() {
+    let ws = workspace("https://sysdig.invalid", "", &[]);
+    for argv in [
+        vec![
+            "deploy",
+            "--strategy",
+            "PREVIEW",
+            "--retire-definitions",
+            "--all",
+        ],
+        vec![
+            "deploy",
+            "--strategy",
+            "RELEASE",
+            "--retire-definitions",
+            "--uuid",
+            RULE,
+        ],
+    ] {
+        let (code, _, err) = cli(ws.path(), &argv);
+        assert_eq!(code, 2, "{argv:?}: {err}");
+    }
+}
+
+#[test]
+fn a_base_that_left_the_file_is_retired_only_with_a_snapshot_and_nothing_naming_it() {
+    let tenant = Tenant::new();
+    tenant.hold("list", 13, "gone_list", false, json!({"items": ["x"]}));
+    tenant.hold("list", 14, "gone_list", true, json!({"items": ["z"]}));
+    let (rt, server) = serve(&tenant);
+    let ws = workspace(&server.uri(), CI_RUNNERS, &[]);
+    record(
+        ws.path(),
+        &[
+            json!({"append": false, "id": "13", "kind": "list", "name": "gone_list", "version": 1}),
+            json!({"append": true, "id": "14", "kind": "list", "name": "gone_list", "version": 1}),
+        ],
+    );
+    // No committed snapshot: refused, nothing deleted.
+    let (code, document, _) = json_run(ws.path(), &["--retire-definitions"]);
+    assert_eq!(code, 1, "{document:?}");
+    let results = rows(&document, "results");
+    let row = results
+        .iter()
+        .find(|row| {
+            text(row, "name") == "gone_list" && row.get("append") == Some(&Json::Bool(false))
+        })
+        .unwrap();
+    assert!(
+        text(row, "error").starts_with("sysdig_falco_unverified:"),
+        "{row:?}"
+    );
+    assert!(tenant.ids("list").contains(&13));
+    // With a snapshot that names nothing: the base goes, its append with it,
+    // and both state entries.
+    let folder = ws.path().join(".opentide/catalogs/sysdig/eu3");
+    std::fs::create_dir_all(&folder).unwrap();
+    for (file, body) in [
+        (
+            "meta.json",
+            r#"{"taken":"2026-12-11T00:00:00Z","tenant":"eu3","url":"https://sysdig.invalid"}"#,
+        ),
+        ("policies.json", "[]"),
+        ("rules.json", "[]"),
+        ("macros.json", "[]"),
+        (
+            "lists.json",
+            r#"[{"appends":[14],"ids":[13,14],"items":["x","z"],"managed":[],"name":"gone_list"}]"#,
+        ),
+    ] {
+        std::fs::write(folder.join(file), body).unwrap();
+    }
+    let (code, document, err) = json_run(ws.path(), &["--retire-definitions"]);
+    assert_eq!(code, 0, "{document:?}\n{err}");
+    let requests = sent(&rt, &server);
+    // The append was deleted first, the base after; the base's read found
+    // none that is not the state file's.
+    assert!(
+        at(&requests, "DELETE /api/secure/falco/lists/14")
+            < at(&requests, "DELETE /api/secure/falco/lists/13")
+    );
+    assert!(!tenant.ids("list").contains(&13));
+    let held = state(ws.path()).unwrap();
+    assert_eq!(held["entries"].as_array().unwrap().len(), 1, "{held}");
+    let results = rows(&document, "results");
+    assert!(results.iter().any(|row| text(row, "action") == "retire"));
+}
+
+#[test]
+fn the_dry_run_shows_one_row_per_entry_and_tenant_and_sends_nothing() {
+    let tenant = Tenant::new();
+    let (rt, server) = serve(&tenant);
+    let file = format!(
+        "{CI_RUNNERS}\n[[macros]]\nname = \"hook\"\ntenants = [\"eu3\"]\nappend = true\ncondition = \"or a\"\n"
+    );
+    let ws = workspace(&server.uri(), &file, &[]);
+    let (code, out, err) = cli(
+        ws.path(),
+        &[
+            "--json",
+            "deploy",
+            "--dry-run",
+            "--platform",
+            "sysdig",
+            "--strategy",
+            "RELEASE",
+            "--all",
+        ],
+    );
+    assert_eq!(code, 0, "{out}\n{err}");
+    let document = Json::parse(&out).unwrap();
+    let changes = rows(&document, "changes");
+    assert_eq!(changes.len(), 2, "{document:?}");
+    let list = changes
+        .iter()
+        .find(|row| text(row, "name") == "ci_runners")
+        .unwrap();
+    assert_eq!(text(list, "action"), "create");
+    assert_eq!(text(list, "kind"), "list");
+    assert_eq!(list.get("append"), Some(&Json::Bool(false)));
+    let append = changes
+        .iter()
+        .find(|row| text(row, "name") == "hook")
+        .unwrap();
+    assert_eq!(append.get("append"), Some(&Json::Bool(true)));
+    assert!(sent(&rt, &server).is_empty(), "a dry run sends nothing");
+}
+
+#[test]
+fn a_create_in_ci_that_cannot_keep_its_id_is_refused_before_any_request() {
+    let tenant = Tenant::new();
+    let (rt, server) = serve(&tenant);
+    let ws = workspace(&server.uri(), CI_RUNNERS, &[]);
+    // A pull request run: only the production job commits the state files.
+    let (code, out, _) = cli_in(
+        ws.path(),
+        &[
+            "--json",
+            "deploy",
+            "--platform",
+            "sysdig",
+            "--strategy",
+            "RELEASE",
+            "--all",
+        ],
+        &[
+            ("GITHUB_ACTIONS", "true"),
+            ("GITHUB_EVENT_NAME", "pull_request"),
+        ],
+    );
+    assert_eq!(code, 1, "{out}");
+    let document = Json::parse(&out).unwrap();
+    let results = rows(&document, "results");
+    let row = results
+        .iter()
+        .find(|row| text(row, "name") == "ci_runners")
+        .unwrap();
+    assert!(
+        text(row, "error").starts_with("deployment_state_unpersisted:"),
+        "{row:?}"
+    );
+    assert!(
+        sent(&rt, &server).is_empty(),
+        "refused before any vendor call"
+    );
+    assert!(state(ws.path()).is_none());
+    // The same run passes where the pipeline commits the state itself.
+    let (code, out, _) = cli_in(
+        ws.path(),
+        &[
+            "--json",
+            "deploy",
+            "--platform",
+            "sysdig",
+            "--strategy",
+            "RELEASE",
+            "--all",
+            "--persist-state-externally",
+        ],
+        &[
+            ("GITHUB_ACTIONS", "true"),
+            ("GITHUB_EVENT_NAME", "pull_request"),
+        ],
+    );
+    assert_eq!(code, 0, "{out}");
+    assert_eq!(tenant.ids("list"), [7000]);
+}
+
+/// [`tuning_rule`] with the list on its own line of a `|` block: the name
+/// starts a line of the condition.
+fn multi_line_rule(status: &str, name: &str) -> String {
+    tuning_rule(status).replace(
+        "    condition: and not proc.name in (ci_runners)\n",
+        &format!("    condition: |-\n      and not proc.name in (\n      {name})\n"),
+    )
+}
+
+/// A committed snapshot of tenant `eu3` that holds *lists* (raw JSON).
+fn snapshot(ws: &Path, lists: &str) {
+    let folder = ws.join(".opentide/catalogs/sysdig/eu3");
+    std::fs::create_dir_all(&folder).unwrap();
+    for (file, body) in [
+        (
+            "meta.json",
+            r#"{"taken":"2026-12-11T00:00:00Z","tenant":"eu3","url":"https://sysdig.invalid"}"#,
+        ),
+        ("policies.json", "[]"),
+        ("rules.json", "[]"),
+        ("macros.json", "[]"),
+        ("lists.json", lists),
+    ] {
+        std::fs::write(folder.join(file), body).unwrap();
+    }
+}
+
+#[test]
+fn a_name_at_the_start_of_a_line_of_a_rule_condition_holds_back_the_rule() {
+    let tenant = Tenant::new();
+    tenant.fail("POST", "/api/secure/falco/lists", 400);
+    let (rt, server) = serve(&tenant);
+    let ws = workspace(
+        &server.uri(),
+        CI_RUNNERS,
+        &[("shell.yaml", multi_line_rule("PRODUCTION", "ci_runners"))],
+    );
+    let (code, document, _) = json_run(ws.path(), &[]);
+    assert_eq!(code, 1);
+    assert!(
+        !sent(&rt, &server)
+            .iter()
+            .any(|line| line == "POST /api/secure/rules"),
+        "the rule is not sent"
+    );
+    let results = rows(&document, "results");
+    let rule = results.iter().find(|row| text(row, "id") == RULE).unwrap();
+    assert!(
+        text(rule, "error").contains("sysdig_falco_failed"),
+        "{rule:?}"
+    );
+}
+
+#[test]
+fn a_narrowed_run_writes_the_entry_a_rule_names_at_the_start_of_a_line() {
+    let tenant = Tenant::new();
+    let (rt, server) = serve(&tenant);
+    let file = format!(
+        "{CI_RUNNERS}\n[[lists]]\nname = \"unrelated\"\ntenants = [\"eu3\"]\nitems = [\"y\"]\n"
+    );
+    let ws = workspace(
+        &server.uri(),
+        &file,
+        &[("shell.yaml", multi_line_rule("STAGING", "ci_runners"))],
+    );
+    let (code, out, err) = cli(
+        ws.path(),
+        &[
+            "--json",
+            "deploy",
+            "--platform",
+            "sysdig",
+            "--strategy",
+            "PREVIEW",
+            "--all",
+        ],
+    );
+    assert_eq!(code, 0, "{out}\n{err}");
+    let requests = sent(&rt, &server);
+    assert!(
+        at(&requests, "POST /api/secure/falco/lists") < at(&requests, "POST /api/secure/rules"),
+        "{requests:?}"
+    );
+    assert_eq!(tenant.ids("list"), [7000], "only the named list");
+}
+
+#[test]
+fn a_rule_that_names_a_base_at_the_start_of_a_line_keeps_it_from_being_retired() {
+    let tenant = Tenant::new();
+    tenant.hold("list", 13, "ci_runners", false, json!({"items": ["x"]}));
+    let (rt, server) = serve(&tenant);
+    // The file no longer holds the list; the rule still names it.
+    let ws = workspace(
+        &server.uri(),
+        "",
+        &[("shell.yaml", multi_line_rule("PRODUCTION", "ci_runners"))],
+    );
+    record(
+        ws.path(),
+        &[json!({"append": false, "id": "13", "kind": "list", "name": "ci_runners", "version": 1})],
+    );
+    snapshot(
+        ws.path(),
+        r#"[{"appends":[],"ids":[13],"items":["x"],"managed":[],"name":"ci_runners"}]"#,
+    );
+    let (code, document, _) = json_run(ws.path(), &["--retire-definitions"]);
+    let requests = sent(&rt, &server);
+    assert!(
+        !requests
+            .iter()
+            .any(|line| line.starts_with("DELETE /api/secure/falco")),
+        "{requests:?}"
+    );
+    assert!(tenant.ids("list").contains(&13));
+    let results = rows(&document, "results");
+    let row = results
+        .iter()
+        .find(|row| text(row, "name") == "ci_runners" && text(row, "kind") == "list")
+        .unwrap();
+    assert!(
+        text(row, "error").starts_with("sysdig_falco_in_use"),
+        "{row:?}"
+    );
+    assert_eq!(code, 1);
+}
+
+#[test]
+fn a_production_run_without_all_does_not_count_recorded_entries_as_bulk() {
+    recorded_entries_are_no_bulk(false);
+}
+
+#[test]
+fn a_dry_run_without_all_shows_no_bulk_warning_for_recorded_entries() {
+    recorded_entries_are_no_bulk(true);
+}
+
+fn recorded_entries_are_no_bulk(dry: bool) {
+    let tenant = Tenant::new();
+    let mut file = String::new();
+    let mut recorded = Vec::new();
+    for at in 0..60 {
+        let id = 100 + at;
+        let name = format!("list_{at}");
+        file.push_str(&format!(
+            "[[lists]]\nname = \"{name}\"\ntenants = [\"eu3\"]\nitems = [\"x\"]\n"
+        ));
+        tenant.hold("list", id, &name, false, json!({"items": ["x"]}));
+        recorded.push(
+            json!({"append": false, "id": id.to_string(), "kind": "list",
+                             "name": name, "version": 1}),
+        );
+    }
+    let (_rt, server) = serve(&tenant);
+    let ws = workspace(&server.uri(), &file, &[]);
+    recorded.sort_by(|a, b| a["name"].as_str().cmp(&b["name"].as_str()));
+    record(ws.path(), &recorded);
+    // Without `--all` deploy reads the changed rule files, which needs a
+    // checkout.
+    for args in [
+        &["init", "-q"][..],
+        &["add", "-A"],
+        &[
+            "-c",
+            "user.name=t",
+            "-c",
+            "user.email=t@example.invalid",
+            "commit",
+            "-q",
+            "-m",
+            "x",
+        ],
+    ] {
+        let status = std::process::Command::new("git")
+            .args(args)
+            .current_dir(ws.path())
+            .status()
+            .unwrap();
+        assert!(status.success());
+    }
+    let mut argv = vec![
+        "--json",
+        "deploy",
+        "--platform",
+        "sysdig",
+        "--strategy",
+        "RELEASE",
+    ];
+    if dry {
+        argv.push("--dry-run");
+    }
+    let (code, out, err) = cli(ws.path(), &argv);
+    assert_eq!(code, 0, "{out}\n{err}");
+    assert!(!out.contains("deploy_bulk_refused"), "{out}");
+    assert!(!out.contains("a real deploy would stop"), "{out}");
+    assert!(!out.contains("\"bulk\""), "{out}");
+}
+
+#[test]
+fn a_state_file_out_of_shape_is_refused_and_nothing_is_sent() {
+    let tenant = Tenant::new();
+    let (rt, server) = serve(&tenant);
+    let ws = workspace(
+        &server.uri(),
+        CI_RUNNERS,
+        &[("shell.yaml", tuning_rule("PRODUCTION"))],
+    );
+    let folder = ws.path().join(".opentide/states/sysdig-falco");
+    std::fs::create_dir_all(&folder).unwrap();
+    std::fs::write(folder.join("eu3.json"), "{ not json").unwrap();
+    let (code, out, err) = cli(
+        ws.path(),
+        &[
+            "--json",
+            "deploy",
+            "--platform",
+            "sysdig",
+            "--strategy",
+            "PREVIEW",
+            "--strategy",
+            "RELEASE",
+            "--all",
+        ],
+    );
+    assert_ne!(code, 0, "{out}\n{err}");
+    assert!(out.contains("deployment_state_shape"), "{out}");
+    assert!(sent(&rt, &server).is_empty(), "nothing is sent");
+}
+
+#[test]
+fn a_base_with_an_append_in_the_file_is_not_retired_and_its_append_is_not_blamed() {
+    let tenant = Tenant::new();
+    tenant.hold("list", 13, "gone", false, json!({"items": ["x"]}));
+    tenant.hold("list", 14, "gone", true, json!({"items": ["z"]}));
+    let (_rt, server) = serve(&tenant);
+    let file = "[[lists]]\nname = \"gone\"\ntenants = [\"eu3\"]\nitems = [\"x\"]\nenabled = false\n\
+                [[lists]]\nname = \"gone\"\ntenants = [\"eu3\"]\nitems = [\"z\"]\nappend = true\n";
+    let ws = workspace(&server.uri(), file, &[]);
+    record(
+        ws.path(),
+        &[
+            json!({"append": false, "id": "13", "kind": "list", "name": "gone", "version": 1}),
+            json!({"append": true, "id": "14", "kind": "list", "name": "gone", "version": 1}),
+        ],
+    );
+    snapshot(
+        ws.path(),
+        r#"[{"appends":[14],"ids":[13,14],"items":["x","z"],"managed":[],"name":"gone"}]"#,
+    );
+    let (_, document, _) = json_run(ws.path(), &["--retire-definitions"]);
+    let results = rows(&document, "results");
+    let append = results
+        .iter()
+        .find(|row| text(row, "name") == "gone" && row.get("append") == Some(&Json::Bool(true)))
+        .unwrap();
+    assert_ne!(text(append, "status"), "failed", "{append:?}");
+    let base = results
+        .iter()
+        .find(|row| text(row, "name") == "gone" && row.get("append") == Some(&Json::Bool(false)))
+        .unwrap();
+    assert!(
+        text(base, "error").starts_with("sysdig_falco_in_use"),
+        "{base:?}"
+    );
+    assert!(tenant.ids("list").contains(&13));
+}
+
+#[test]
+fn retiring_a_base_drops_the_state_entries_of_appends_that_stayed_recorded() {
+    let tenant = Tenant::new();
+    tenant.hold("list", 13, "gone", false, json!({"items": ["x"]}));
+    tenant.hold("list", 14, "gone", true, json!({"items": ["z"]}));
+    // The append's own delete is refused, so its state entry stays; the base
+    // then goes, and Sysdig takes the append with it.
+    tenant.fail("DELETE", "/api/secure/falco/lists/14", 400);
+    let (_rt, server) = serve(&tenant);
+    let ws = workspace(&server.uri(), CI_RUNNERS, &[]);
+    record(
+        ws.path(),
+        &[
+            json!({"append": false, "id": "13", "kind": "list", "name": "gone", "version": 1}),
+            json!({"append": true, "id": "14", "kind": "list", "name": "gone", "version": 1}),
+        ],
+    );
+    snapshot(
+        ws.path(),
+        r#"[{"appends":[14],"ids":[13,14],"items":["x","z"],"managed":[],"name":"gone"}]"#,
+    );
+    let (_, document, err) = json_run(ws.path(), &["--retire-definitions"]);
+    let held = state(ws.path()).unwrap();
+    let names: Vec<(&str, bool)> = held["entries"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|entry| {
+            (
+                entry["name"].as_str().unwrap(),
+                entry["append"].as_bool().unwrap(),
+            )
+        })
+        .collect();
+    assert!(!tenant.ids("list").contains(&13), "{document:?}\n{err}");
+    assert_eq!(names, [("ci_runners", false)], "{held}");
+}
+
+#[test]
+fn a_dry_run_narrowed_by_uuid_or_file_plans_no_removal() {
+    let tenant = Tenant::new();
+    tenant.hold("list", 13, "gone_list", false, json!({"items": ["x"]}));
+    let (_rt, server) = serve(&tenant);
+    for narrow in [["--uuid", RULE], ["--file", "objects/rules/shell.yaml"]] {
+        let ws = workspace(
+            &server.uri(),
+            CI_RUNNERS,
+            &[("shell.yaml", tuning_rule("PRODUCTION"))],
+        );
+        record(
+            ws.path(),
+            &[
+                json!({"append": false, "id": "13", "kind": "list", "name": "gone_list", "version": 1}),
+            ],
+        );
+        let (code, out, err) = cli(
+            ws.path(),
+            &[
+                "--json",
+                "deploy",
+                "--strategy",
+                "RELEASE",
+                "--dry-run",
+                narrow[0],
+                narrow[1],
+            ],
+        );
+        assert_eq!(code, 0, "{narrow:?}: {out}\n{err}");
+        assert!(
+            !out.contains("gone_list"),
+            "{narrow:?}: a narrowed run plans no removal: {out}"
+        );
+    }
+}
+
+#[test]
+fn a_failed_rule_leaves_every_base_in_place_with_one_retire_skipped_warning() {
+    let tenant = Tenant::new();
+    tenant.hold("list", 13, "gone_a", false, json!({"items": ["x"]}));
+    tenant.hold("list", 14, "gone_b", false, json!({"items": ["y"]}));
+    tenant.fail("POST", "/api/secure/rules", 400);
+    let (_rt, server) = serve(&tenant);
+    let ws = workspace(
+        &server.uri(),
+        CI_RUNNERS,
+        &[("shell.yaml", tuning_rule("PRODUCTION"))],
+    );
+    record(
+        ws.path(),
+        &[
+            json!({"append": false, "id": "13", "kind": "list", "name": "gone_a", "version": 1}),
+            json!({"append": false, "id": "14", "kind": "list", "name": "gone_b", "version": 1}),
+        ],
+    );
+    snapshot(
+        ws.path(),
+        r#"[{"appends":[],"ids":[13],"items":["x"],"managed":[],"name":"gone_a"},{"appends":[],"ids":[14],"items":["y"],"managed":[],"name":"gone_b"}]"#,
+    );
+    let (_, _, err) = json_run(ws.path(), &["--retire-definitions"]);
+    assert_eq!(
+        err.matches("sysdig_falco_retire_skipped").count(),
+        1,
+        "{err}"
+    );
+    assert!(tenant.ids("list").contains(&13) && tenant.ids("list").contains(&14));
+}
+
+#[test]
+fn a_real_run_narrowed_by_uuid_or_file_deletes_and_retires_nothing() {
+    for narrow in [["--uuid", RULE], ["--file", "objects/rules/shell.yaml"]] {
+        let tenant = Tenant::new();
+        tenant.hold("list", 13, "gone_list", false, json!({"items": ["x"]}));
+        tenant.hold("macro", 12, "hook", true, json!({"condition": "or a"}));
+        let (rt, server) = serve(&tenant);
+        let ws = workspace(
+            &server.uri(),
+            CI_RUNNERS,
+            &[("shell.yaml", tuning_rule("PRODUCTION"))],
+        );
+        record(
+            ws.path(),
+            &[
+                json!({"append": false, "id": "13", "kind": "list", "name": "gone_list", "version": 1}),
+                json!({"append": true, "id": "12", "kind": "macro", "name": "hook", "version": 1}),
+            ],
+        );
+        let (code, out, err) = cli(
+            ws.path(),
+            &[
+                "--json",
+                "deploy",
+                "--platform",
+                "sysdig",
+                "--strategy",
+                "RELEASE",
+                narrow[0],
+                narrow[1],
+            ],
+        );
+        assert_eq!(code, 0, "{narrow:?}: {out}\n{err}");
+        let requests = sent(&rt, &server);
+        assert!(
+            !requests.iter().any(|line| line.starts_with("DELETE")),
+            "{narrow:?}: {requests:?}"
+        );
+        assert_eq!(
+            state(ws.path()).unwrap()["entries"]
+                .as_array()
+                .unwrap()
+                .len(),
+            3
+        );
+    }
+}
+
+#[test]
+fn a_create_whose_state_is_hidden_by_gitignore_is_refused_as_ignored_before_any_request() {
+    let tenant = Tenant::new();
+    let (rt, server) = serve(&tenant);
+    let ws = workspace(&server.uri(), CI_RUNNERS, &[]);
+    std::fs::write(ws.path().join(".gitignore"), ".opentide/states/\n").unwrap();
+    let (code, out, err) = json_run(ws.path(), &[]);
+    assert_eq!(code, 1, "{out:?}\n{err}");
+    let results = rows(&out, "results");
+    let row = results
+        .iter()
+        .find(|row| text(row, "name") == "ci_runners")
+        .unwrap();
+    let error = text(row, "error");
+    assert!(
+        error.contains("deployment_state_ignored") || error.contains("ignore"),
+        "{error}"
+    );
+    assert!(!error.contains("in this CI run"), "{error}");
+    assert!(
+        sent(&rt, &server)
+            .iter()
+            .all(|line| !line.starts_with("POST"))
+    );
+}

@@ -73,6 +73,7 @@ pub(super) fn sender<'s, 'c>(
     compile: &'s opentide_compile::Context<'s>,
     runs: &'s [StatusStrategy],
     sentinel_warned: &'s std::sync::Mutex<std::collections::HashSet<String>>,
+    definitions: &'s super::super::deploy_definitions::Run,
 ) -> Sender<'s, 'c> {
     Sender {
         cx,
@@ -92,6 +93,7 @@ pub(super) fn sender<'s, 'c>(
         sentinel_warned,
         environment: Environment::from_pairs(cx.env.iter()),
         cancel: CancellationToken::new(),
+        definitions,
         runtime: opentide_connectors::runtime::shared(),
     }
 }
@@ -145,6 +147,24 @@ pub(super) fn send_all(
     (deployed, failure)
 }
 
+/// The units of a platform's checklist step: its rules, its retirements and,
+/// for Sysdig, the Falco definitions of the run.
+fn step_units(system: &str, rules: usize, retirements: usize, definitions: usize) -> usize {
+    rules
+        + retirements
+        + if system == crate::commands::deploy_definitions::PLATFORM {
+            definitions
+        } else {
+            0
+        }
+}
+
+/// Whether *system*'s step has definitions to deploy: only Sysdig's, and only
+/// when the run has any.
+fn has_definitions_here(system: &str, any: bool) -> bool {
+    system == crate::commands::deploy_definitions::PLATFORM && any
+}
+
 /// One platform's checklist step: its rules sent, then the rules whose file
 /// is gone retired. The step, whether the platform's sends ran to their
 /// end, and the stop of a platform that stops the run (an interrupt).
@@ -159,12 +179,19 @@ fn platform_step(
     let mut step = Step::new(system);
     step.unit = "rule".into();
     let retirements: Vec<&super::deploy_retire::Retirement> = found.on(system).collect();
-    step.count = Some(uuids.len() + retirements.len());
+    step.count = Some(step_units(
+        system,
+        uuids.len(),
+        retirements.len(),
+        sender.definitions.items.len(),
+    ));
     let step_started = Instant::now();
     let failed_before = sender.failed;
     let mut sent = false;
     let mut halted = None;
-    let deployed_here = if uuids.is_empty() {
+    // A platform with no rule may still have definitions to deploy (#3457).
+    let definitions_here = has_definitions_here(system, !sender.definitions.is_empty());
+    let deployed_here = if uuids.is_empty() && !definitions_here {
         Ok(())
     } else {
         sender.platform(system, uuids, log)
@@ -248,4 +275,25 @@ fn deployed_to(sender: &Sender<'_, '_>, log: &DeployLog<'_>, system: &str) -> bo
                 .any(|(platform, stopped)| platform == system && Some(stopped.as_str()) == *tenant)
         });
     !unusable && !planned_on.is_empty()
+}
+
+#[cfg(test)]
+mod step_tests {
+    use super::{has_definitions_here, step_units};
+
+    #[test]
+    fn a_step_counts_rules_retirements_and_only_sysdigs_definitions() {
+        assert_eq!(step_units("sysdig", 2, 3, 4), 9);
+        assert_eq!(step_units("elastic", 2, 3, 4), 5);
+        assert_eq!(step_units("sysdig", 1, 1, 1), 3);
+        assert_eq!(step_units("sysdig", 0, 0, 0), 0);
+    }
+
+    #[test]
+    fn only_sysdig_has_definitions_here_and_only_when_the_run_has_any() {
+        assert!(has_definitions_here("sysdig", true));
+        assert!(!has_definitions_here("elastic", true));
+        assert!(!has_definitions_here("sysdig", false));
+        assert!(!has_definitions_here("elastic", false));
+    }
 }

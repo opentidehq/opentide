@@ -73,6 +73,7 @@ impl Run<'_> {
             skip_unconfigured: args.skip_unconfigured,
             persist_state_externally: args.persist_state_externally,
             prune: parsed.prune,
+            retire_definitions: parsed.retire_definitions,
             allow_bulk: parsed.allow_bulk,
         };
         let interrupt = &self.host.interrupt;

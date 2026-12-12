@@ -1,0 +1,108 @@
+---
+source: crates/opentide-cli/tests/common/snapshot.rs
+description: deploy/json/deploy-falco-definitions-staging/dry-run-falco-definitions-narrowed
+---
+args: opentide --json deploy --dry-run --platform sysdig --strategy PREVIEW --all --keep-deprecated
+exit: 0
+
+━━━ stdout · json, 1 lines
+{
+  "changes": [
+    {
+      "action": "create",
+      "name": "Tune the terminal shell rule",
+      "platform": "sysdig",
+      "status": "STAGING",
+      "tenant": "eu3",
+      "uuid": "00000000-0000-4000-8099-000000000310"
+    },
+    {
+      "action": "update",
+      "append": false,
+      "id": "list/ci_runners",
+      "kind": "list",
+      "name": "ci_runners",
+      "platform": "sysdig",
+      "tenant": "eu3"
+    }
+  ],
+  "command": "deploy",
+  "deployed": [
+    "sysdig"
+  ],
+  "dry_run": true,
+  "duration_ms": 0,
+  "exit_code": 0,
+  "failure": null,
+  "message": "Plan: 1 to create, 1 to update, 0 to disable, 0 to delete",
+  "next_actions": [],
+  "ok": true,
+  "payloads": {
+    "sysdig": [
+      {
+        "api_request": {
+          "description": "",
+          "details": {
+            "append": true,
+            "condition": {
+              "components": [],
+              "condition": "and not proc.name in (ci_runners)"
+            },
+            "ruleType": "FALCO"
+          },
+          "name": "Terminal shell in container",
+          "tags": []
+        },
+        "bodies": {
+          "eu3": {
+            "description": "",
+            "details": {
+              "append": true,
+              "condition": {
+                "components": [],
+                "condition": "and not proc.name in (ci_runners)"
+              },
+              "ruleType": "FALCO"
+            },
+            "name": "Terminal shell in container",
+            "tags": []
+          }
+        },
+        "name": "Tune the terminal shell rule",
+        "tenant": "eu3",
+        "uuid": "00000000-0000-4000-8099-000000000310"
+      }
+    ]
+  },
+  "plan": {
+    "sysdig": [
+      "00000000-0000-4000-8099-000000000310"
+    ]
+  },
+  "schema_version": 1,
+  "status": "completed",
+  "strategies": [
+    "PREVIEW"
+  ],
+  "summary": {
+    "create": 1,
+    "delete": 0,
+    "disable": 0,
+    "platforms": 1,
+    "tenants": 1,
+    "update": 1,
+    "upsert": 0
+  },
+  "tenants": {
+    "sysdig": {
+      "eu3": [
+        "00000000-0000-4000-8099-000000000310"
+      ]
+    }
+  },
+  "warnings": [
+    "a real deploy would need $SYSDIG_SECURE_API_TOKEN, which is unset"
+  ]
+}
+
+━━━ stderr · empty

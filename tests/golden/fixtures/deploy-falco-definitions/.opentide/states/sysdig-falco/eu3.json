@@ -1,0 +1,27 @@
+{
+  "entries": [
+    {
+      "append": false,
+      "id": "5120",
+      "kind": "list",
+      "name": "ci_runners",
+      "version": 3
+    },
+    {
+      "append": false,
+      "id": "5004",
+      "kind": "list",
+      "name": "old_images",
+      "version": 1
+    },
+    {
+      "append": true,
+      "id": "7302",
+      "kind": "macro",
+      "name": "user_known_write_below_etc_activities",
+      "version": 2
+    }
+  ],
+  "schema": "sysdig.falco.state::1.0",
+  "tenant": "eu3"
+}
