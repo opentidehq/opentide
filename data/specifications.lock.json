@@ -1,5 +1,5 @@
 {
-  "bundled_pins_sha256": "89fcce0661a2180d690a93c9409c6a6998c329d078e38c3ebe44c368c9038da2",
+  "bundled_pins_sha256": "ef5f2b4e92b997c7b08c752d7d8bd64d5d7fdf70a3ec79d986daa736ae1464e0",
   "bundled_vocabulary_sha256": "7298070d339cd04eb321dc19fa16fa959077310de7138470c4065606e9e643c1",
   "lock_version": 2,
   "managed_files": [
@@ -38,7 +38,6 @@
     "violation.vocab.toml"
   ],
   "managed_pin_files": [
-    "falco.toml",
     "objective.toml",
     "rule.toml",
     "threat.toml"

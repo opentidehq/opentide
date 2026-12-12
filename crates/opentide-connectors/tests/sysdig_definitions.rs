@@ -1,5 +1,5 @@
-//! Sysdig's macros and lists, deployed as workspace `falco::1.0` definitions
-//! (falco-1.0, "Deploy to Sysdig", RFC 0029, #3457), against a stand-in
+//! Sysdig's macros and lists, deployed from `platforms/sysdig-falco.toml`
+//! (sysdig-falco 1.0, "Deploy to Sysdig", RFC 0029, #3457), against a stand-in
 //! tenant that does what the live one was seen to do on 11 December 2026
 //! (F10 to F16): an append needs a base, a second base is refused, a `PUT`
 //! never checks `version` (and a name cannot change), a macro a rule names

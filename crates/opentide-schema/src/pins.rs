@@ -86,10 +86,7 @@ impl Pins {
 }
 
 /// The bundled pin files: `(file name, text)`.
-pub const FILES: [(&str, opentide_dataset::TextFn); 4] = [
-    ("falco.toml", || {
-        opentide_dataset::text!("src/opentide/data/pins/falco.toml")
-    }),
+pub const FILES: [(&str, opentide_dataset::TextFn); 3] = [
     ("objective.toml", || {
         opentide_dataset::text!("src/opentide/data/pins/objective.toml")
     }),

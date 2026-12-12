@@ -6,8 +6,10 @@
 //!
 //! The file is read only through [`crate::sysdig_falco::read`]: the one parser
 //! of the file, whose issues `opentide validate` and the editor report. A
-//! disabled entry is left out. The entries stay in file order, which is the
-//! order a name's appends are joined in; deploy follows it too.
+//! disabled entry is left out. The entries stay in file order. A name has one
+//! append per (kind, name, tenant), a second being `sysdig_falco_duplicate`,
+//! so a name's text on a tenant is its base, then the snapshot's unrecorded
+//! appends, then the file's append.
 
 use std::path::Path;
 
