@@ -34,9 +34,3 @@ automated response actions.
 ##site_id = "Site name within scope, exactly as console"
 #api_token = "$SENTINEL_ONE_API_TOKEN"
 
-
-# A tenant may carry a separate, read-only credential for `opentide backtest`, so CI
-# holds no write scope to measure a rule. It replaces the same keys of `setup` for a
-# backtest alone, key by key (the other `setup` keys stay); each is a $NAME placeholder.
-#[tenants.backtest]
-#api_token = "$S1_RO_TOKEN"

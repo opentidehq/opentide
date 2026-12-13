@@ -44,9 +44,3 @@ description = "YARA-L 2.0 detection rules for Google SecOps SIEM."
 #credentials = "$GOOGLE_SECOPS_CREDENTIALS"
 #data_access_scope = "soc-team-eu"
 #deletion = "archive"
-
-# A tenant may carry a separate, read-only credential for `opentide backtest`, so CI
-# holds no write scope to measure a rule. It replaces the same keys of `setup` for a
-# backtest alone, key by key (the other `setup` keys stay); each is a $NAME placeholder.
-#[tenants.backtest]
-#credentials = "$SECOPS_RO_CREDENTIALS"

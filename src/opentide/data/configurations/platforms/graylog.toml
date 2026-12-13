@@ -39,9 +39,3 @@ description = "Graylog event definitions (Filter & Aggregation)."
 #sysmon = "65f0c0ffee0123456789abcd"
 #[tenants.setup.notification_ids]
 #soc-slack = "65f0c0ffee0123456789abcf"
-
-# A tenant may carry a separate, read-only credential for `opentide backtest`, so CI
-# holds no write scope to measure a rule. It replaces the same keys of `setup` for a
-# backtest alone, key by key (the other `setup` keys stay); each is a $NAME placeholder.
-#[tenants.backtest]
-#token = "$GRAYLOG_RO_TOKEN"

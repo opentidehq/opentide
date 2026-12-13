@@ -40,10 +40,3 @@ hunting, and threat response."""
 #auth = "oidc"
 #azure_oidc_request_url = "$ACTIONS_ID_TOKEN_REQUEST_URL"
 #azure_oidc_request_token = "$ACTIONS_ID_TOKEN_REQUEST_TOKEN"
-
-# A tenant may carry a separate, read-only credential for `opentide backtest`, so CI
-# holds no write scope to measure a rule. It replaces the same keys of `setup` for a
-# backtest alone, key by key (the other `setup` keys stay); each is a $NAME placeholder.
-#[tenants.backtest]
-#azure_client_id = "$AZURE_RO_CLIENT_ID"
-#azure_client_secret = "$AZURE_RO_CLIENT_SECRET"
