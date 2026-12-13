@@ -35,9 +35,9 @@ const WRITES: [&str; 18] = [
 const READS: [(&str, &str); 14] = [
     ("bitdefender", "list_rules("),
     ("sentinel_one", ".get_rule("),
-    ("sentinel", ".read(cx"),
+    ("sentinel", ".read_raw(cx"),
     ("elastic", ".get_rule("),
-    ("datadog", ".get_rule("),
+    ("datadog", ".read_rule("),
     ("crowdstrike", ".get_rules("),
     ("harfanglab", ".read_rule("),
     ("exabeam", ".get_rule("),
@@ -174,7 +174,7 @@ const HELPERS: [(&str, &[&str]); 14] = [
             "pub fn unchanged(",
         ],
     ),
-    ("sentinel.rs", &["pub fn holds("]),
+    ("sentinel.rs", &["pub fn holds(", "fn rule_not_found("]),
     (
         "sysdig.rs",
         &[
@@ -240,6 +240,7 @@ const HELPERS: [(&str, &[&str]); 14] = [
             "fn compared(",
             "fn audit_error(",
             "pub fn differences(",
+            "async fn lists(",
         ],
     ),
     (
@@ -384,7 +385,7 @@ fn the_drift_command_begins_each_run_and_the_caching_auditors_forget() {
     )
     .unwrap();
     assert!(command.contains("auditor.begin_run()"));
-    for file in ["bitdefender.rs", "carbon_black.rs"] {
+    for file in ["bitdefender.rs", "carbon_black.rs", "datadog.rs"] {
         assert!(source(file).contains("fn begin_run(&self)"), "{file}");
     }
 }
