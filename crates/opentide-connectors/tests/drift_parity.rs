@@ -28,7 +28,7 @@ use opentide_connectors::google_secops::audit as google_secops;
 use opentide_connectors::google_secops::deploy::holds as google_secops_holds;
 use opentide_connectors::splunk::{self, SavedSearch};
 use opentide_connectors::{
-    crowdstrike, datadog, elastic, exabeam, graylog, microsoft_defender, sentinel,
+    crowdstrike, datadog, elastic, exabeam, graylog, harfanglab, microsoft_defender, sentinel,
 };
 
 fn root() -> PathBuf {
@@ -198,6 +198,18 @@ fn datadog_drift_is_the_deploys_check_and_explains_it() {
                 held.as_object().unwrap(),
             )
             .is_empty()
+        },
+    );
+}
+
+#[test]
+fn harfanglab_drift_is_the_deploys_check_and_explains_it() {
+    check(
+        "harfanglab",
+        |request, held| harfanglab::audit_held(request, Some(held)),
+        |request, held| {
+            let (_, rule) = harfanglab::expectation(&request.body).unwrap();
+            !harfanglab::unchanged(held, &resolve_placeholders(&rule, held))
         },
     );
 }

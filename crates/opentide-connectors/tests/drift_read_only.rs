@@ -32,11 +32,12 @@ const WRITES: [&str; 18] = [
 ];
 
 /// What a read-back must call: the read of the rule.
-const READS: [(&str, &str); 9] = [
+const READS: [(&str, &str); 10] = [
     ("sentinel", ".read(cx"),
     ("elastic", ".get_rule("),
     ("datadog", ".get_rule("),
     ("crowdstrike", ".get_rules("),
+    ("harfanglab", ".read_rule("),
     ("exabeam", ".get_rule("),
     ("microsoft_defender", "Method::GET"),
     ("splunk", ".saved_search("),
@@ -77,6 +78,7 @@ fn each_read_back_calls_only_the_platforms_read() {
             match platform {
                 "sentinel" => "Sentinel",
                 "elastic" => "Elastic",
+                "harfanglab" => "HarfangLab",
                 "microsoft_defender" => "MicrosoftDefender",
                 "exabeam" => "Exabeam",
                 "google_secops" => "GoogleSecops",

@@ -17,6 +17,10 @@
 //!
 //! [`unchanged`] says whether the rule a tenant holds (a `GET` at [`rule_path`]) is the one a deploy
 //! would write: the function a drift check calls. The deploy itself reads nothing.
+//!
+//! The drift read-back is [`HarfangLab`]'s `Auditor`: one `GET` at [`rule_path`], whose verdict is
+//! [`unchanged`] and whose explanation is [`DRIFT`]. [`expectation`] is the one conversion, from
+//! the dry run's body to the kind and the compiled rule `unchanged` takes.
 
 use opentide_compile::Json;
 use opentide_compile::json::Object;
@@ -169,6 +173,88 @@ fn number(value: &Json) -> Option<String> {
         }
         _ => None,
     }
+}
+
+/// What HarfangLab does to a rule between the write and the read, as [`crate::drift::diff`] lists
+/// it (`opentide drift`'s explanation of [`unchanged`], which alone decides): only the members
+/// `WRITTEN` are compared, the tenant's own (`id`, dates, counters) never; a member the body
+/// leaves out that the tenant holds is a difference; a `null` is a member left out. No member is a
+/// secret, a duration, a set or trimmed: [`unchanged`] compares each exactly (a number by its
+/// value), and so does the profile.
+pub const DRIFT: crate::drift::Profile = crate::drift::Profile {
+    owned: Some(&WRITTEN),
+    server: &[],
+    report_added: false,
+    default: crate::drift::no_default,
+    omitted: crate::drift::no_default,
+    // A sent member the tenant does not answer is a difference even when its value is empty
+    // (`false`), as [`unchanged`] has it; `source_id` alone may be sent `null`.
+    required: &[
+        "name",
+        "content",
+        "enabled",
+        "global_state",
+        "hl_status",
+        "block_on_agent",
+        "quarantine_on_agent",
+        "rule_confidence_override",
+        "rule_level_override",
+    ],
+    null_is_absent: true,
+    empties_equal: false,
+    // A held `false` that no body sends is a value: `unchanged` rejects any member of `WRITTEN`
+    // the body leaves out that the tenant holds, `false` included (a YARA file's `enabled`).
+    false_is_empty: false,
+    durations: &[],
+    seconds: crate::drift::no_seconds,
+    sets: &[],
+    trim_end: false,
+    secrets: &[],
+};
+
+/// The kind and the compiled rule a drift expectation holds, or `None` for a body that names no
+/// kind: what `opentide deploy --dry-run` shows for a tenant (`[{"method", "url", "body"}]`, one
+/// write, the kind read from the endpoint of its `url`, a delete's `body` `null`), or a deploy
+/// request's body (`{"kind", "rule"}`). The rule is what [`unchanged`] takes as *expected*.
+/// Pure: nothing is sent.
+pub fn expectation(body: &Json) -> Option<(Kind, Json)> {
+    if let Some(kind) = body
+        .get("kind")
+        .and_then(Json::as_str)
+        .and_then(Kind::parse)
+    {
+        return Some((kind, body.get("rule").cloned().unwrap_or(Json::Null)));
+    }
+    let [write] = body.as_array()?.as_slice() else {
+        return None;
+    };
+    let url = write.get("url")?.as_str()?;
+    let kind = if url.contains(SIGMA) {
+        Kind::Sigma
+    } else if url.contains(YARA) {
+        Kind::Yara
+    } else {
+        return None;
+    };
+    Some((kind, write.get("body").cloned().unwrap_or(Json::Null)))
+}
+
+/// The rule a tenant's `200` answer holds, or `None` when the answer is not a rule the auditor can
+/// read: not JSON, not an object, or with no `name` and `content` text (a list page, an error
+/// document). Such an answer is `unreadable`, never a rule that differs.
+fn held_rule(answer: &Answer) -> Option<Json> {
+    let held = answer.json()?;
+    let text = |member: &str| held.get(member).and_then(Json::as_str).is_some();
+    (text("name") && text("content")).then_some(held)
+}
+
+/// Whether a `404` answers for the rule: the JSON document `{"detail": "..."}` of a REST framework
+/// that found no such object. Any other `404` (a page, an empty answer) is the route's, which
+/// every rule of the tenant would read alike.
+fn is_rule_not_found(answer: &Answer) -> bool {
+    answer
+        .json()
+        .is_some_and(|body| body.get("detail").and_then(Json::as_str).is_some())
 }
 
 fn refused(cx: TenantContext<'_>, message: String, detail: Option<String>) -> ConnectorError {
@@ -338,6 +424,14 @@ impl<'a> Client<'a> {
                 "Could not create or update the YARA file"
             },
         ))
+    }
+
+    /// Reads the rule *rule_id* of *kind* at its own address ([`rule_path`]): the one request a
+    /// drift check makes, whose answer the caller reads.
+    pub async fn read_rule(&self, kind: Kind, rule_id: &str) -> Result<Answer, ConnectorError> {
+        let url = self.rule_url(kind, rule_id)?;
+        self.send(self.request(crate::transport::Method::GET, &url)?)
+            .await
     }
 
     /// Deletes the rule *rule_id* of *kind*: 200 or 204 is deleted.
@@ -677,6 +771,55 @@ impl Platform for HarfangLab {
     fn query_runner(&self) -> Option<&dyn QueryRunner> {
         Some(self)
     }
+
+    fn auditor(&self) -> Option<&dyn crate::connector::Auditor> {
+        Some(self)
+    }
+}
+
+impl crate::connector::Auditor for HarfangLab {
+    /// `GET` of the rule at its kind's endpoint by its uuid ([`rule_path`]), and the verdict of
+    /// [`unchanged`]. A `404` that names the rule (`is_rule_not_found`) is a missing rule; any
+    /// other is the route's. A `200` that is no rule (`held_rule`) is unreadable.
+    fn audit<'a>(
+        &'a self,
+        cx: TenantContext<'a>,
+        request: &'a crate::connector::AuditRequest,
+    ) -> BoxFuture<'a, Result<crate::connector::Audit, crate::connector::AuditError>> {
+        Box::pin(async move {
+            use crate::connector::{AuditError, AuditFailure, Expect};
+            let unreadable = AuditError::new(AuditFailure::Unreadable);
+            let (kind, rule) = expectation(&request.body).ok_or(unreadable)?;
+            if request.expect == Expect::Present && rule.as_object().is_none() {
+                return Err(unreadable);
+            }
+            let answer = Client::new(cx).read_rule(kind, &request.rule_id).await?;
+            let held = match answer.status {
+                200 => Some(held_rule(&answer).ok_or(unreadable)?),
+                404 if is_rule_not_found(&answer) => None,
+                404 => return Err(AuditError::with_status(AuditFailure::Route, 404)),
+                status => return Err(AuditError::answered(status)),
+            };
+            Ok(audit_held(request, held.as_ref()))
+        })
+    }
+}
+
+/// The verdict on the rule the tenant holds (`held`, `None` when it has none): [`unchanged`]
+/// decides, [`DRIFT`] explains. A body that names no rule is a difference (uncertain is changed).
+pub fn audit_held(
+    request: &crate::connector::AuditRequest,
+    held: Option<&Json>,
+) -> crate::connector::Audit {
+    let expected = |held: &Json| {
+        expectation(&request.body).map(|(_, rule)| crate::drift::resolve_placeholders(&rule, held))
+    };
+    crate::connector::Audit::of(
+        request.expect,
+        held,
+        |held| expected(held).is_none_or(|rule| !unchanged(held, &rule)),
+        |held| expected(held).map_or_else(Vec::new, |rule| crate::drift::diff(&rule, held, &DRIFT)),
+    )
 }
 
 #[cfg(test)]
@@ -897,6 +1040,68 @@ mod tests {
             assert!(!unchanged(&json(HELD), &json(sent)), "{sent}");
         }
         assert!(unchanged(&json("{}"), &json("{}")));
+    }
+
+    fn writes(url: &str, body: &str) -> Json {
+        json(&format!(
+            r#"[{{"method":"PUT","url":"{url}","body":{body}}}]"#
+        ))
+    }
+
+    /// The dry run's body, and a deploy request's, give the kind and the rule `unchanged` takes;
+    /// anything else names no rule.
+    #[test]
+    fn an_expectation_is_the_kind_and_the_rule_of_the_dry_runs_body() {
+        let sigma = "https://h.invalid/api/data/threat_intelligence/SigmaRule/u/";
+        let yara = "https://h.invalid/api/data/threat_intelligence/YaraFile/u/";
+        assert_eq!(
+            expectation(&writes(sigma, r#"{"name":"R"}"#)),
+            Some((Kind::Sigma, json(r#"{"name":"R"}"#)))
+        );
+        assert_eq!(
+            expectation(&writes(yara, r#"{"name":"R"}"#)),
+            Some((Kind::Yara, json(r#"{"name":"R"}"#)))
+        );
+        // A deletion names the kind by its address, and has no rule.
+        assert_eq!(
+            expectation(&writes(yara, "null")),
+            Some((Kind::Yara, Json::Null))
+        );
+        assert_eq!(
+            expectation(&json(r#"{"kind":"YARA","rule":{"name":"R"}}"#)),
+            Some((Kind::Yara, json(r#"{"name":"R"}"#)))
+        );
+        assert_eq!(
+            expectation(&json(r#"{"kind":"Sigma"}"#)),
+            Some((Kind::Sigma, Json::Null))
+        );
+        for body in [
+            writes("https://h.invalid/api/other/", "{}"),
+            json("[]"),
+            json(&format!(
+                "[{{\"url\":\"{sigma}\"}},{{\"url\":\"{sigma}\"}}]"
+            )),
+            json(r#"[{"method":"PUT"}]"#),
+            json(r#"{"kind":"Falco","rule":{}}"#),
+            json("null"),
+            json(r#""SigmaRule""#),
+        ] {
+            assert_eq!(expectation(&body), None, "{}", body.to_compact());
+        }
+    }
+
+    /// A member the body leaves out that the tenant holds as `false` is a difference
+    /// ([`unchanged`] rejects it), so the profile must explain it: `false_is_empty` is off.
+    #[test]
+    fn a_false_held_for_a_member_the_body_leaves_out_is_explained() {
+        let expected = json(r#"{"name":"R"}"#);
+        let held = json(r#"{"name":"R","enabled":false,"hits":0,"source_id":null}"#);
+        assert!(!unchanged(&held, &expected));
+        let found = crate::drift::diff(&expected, &held, &DRIFT);
+        let paths: Vec<&str> = found.iter().map(|found| found.path.as_str()).collect();
+        // `hits` is the tenant's, and a `null` is a member left out.
+        assert_eq!(paths, ["enabled"]);
+        assert_eq!(found[0].kind, crate::drift::Kind::Added);
     }
 
     fn pairs(words: &[(&str, &str)]) -> Vec<(String, String)> {
