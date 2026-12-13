@@ -19,9 +19,9 @@ use serde_json::{Map, Value};
 
 use crate::answer::Answer;
 use crate::connector::{
-    BoxFuture, DeployEvent, DeployOutcome, DeployRequest, DeployWarning, Deployer, LiveCheck,
-    LiveValidator, Operation, Platform, Prober, QueryOutcome, QueryRequest, QueryRunner,
-    RULE_UNCHANGED, Row, TenantContext, columns_of, flatten, utc_z,
+    AuditError, AuditRequest, BoxFuture, DeployEvent, DeployOutcome, DeployRequest, DeployWarning,
+    Deployer, Expect, LiveCheck, LiveValidator, Operation, Platform, Prober, QueryOutcome,
+    QueryRequest, QueryRunner, RULE_UNCHANGED, Row, TenantContext, columns_of, flatten, utc_z,
 };
 use crate::error::ConnectorError;
 use crate::paging;
@@ -145,8 +145,13 @@ pub enum ReportChange {
 }
 
 /// The Carbon Black Cloud connector.
+///
+/// A run of `opentide drift` reads each tenant's watchlists and reports once,
+/// however many rules it compares (`Reads`); a deploy keeps nothing.
 #[derive(Debug, Default)]
-pub struct CarbonBlack;
+pub struct CarbonBlack {
+    reads: std::sync::Mutex<std::collections::BTreeMap<String, std::sync::Arc<Reads>>>,
+}
 
 /// The tenant's base URL and token.
 struct Org {
@@ -223,10 +228,25 @@ impl CarbonBlack {
         path: &str,
         body: Option<&(impl serde::Serialize + ?Sized)>,
     ) -> Result<Result<Answer, SdkError>, ConnectorError> {
+        let (uri, answer) = Self::send(cx, org, method.clone(), path, body).await?;
+        Ok(match sdk_error(method.as_str(), &uri, &answer) {
+            Some(error) => Err(error),
+            None => Ok(answer),
+        })
+    }
+
+    /// One request, whatever the status: the URI and the answer.
+    async fn send(
+        cx: TenantContext<'_>,
+        org: &Org,
+        method: crate::transport::Method,
+        path: &str,
+        body: Option<&(impl serde::Serialize + ?Sized)>,
+    ) -> Result<(String, Answer), ConnectorError> {
         let uri = format!("{}{path}", org.server);
         let mut builder = cx
             .http
-            .request(method.clone(), &uri)
+            .request(method, &uri)
             .secret_header("X-Auth-Token", org.token.expose());
         if let Some(body) = body {
             let bytes = serde_json::to_vec(body).map_err(|error| ConnectorError::Setup {
@@ -244,10 +264,7 @@ impl CarbonBlack {
             builder = builder.idempotent();
         }
         let answer = crate::answer::exchange(cx, builder).await?;
-        Ok(match sdk_error(method.as_str(), &uri, &answer) {
-            Some(error) => Err(error),
-            None => Ok(answer),
-        })
+        Ok((uri, answer))
     }
 
     /// A `GET`, `POST` or `PUT`: the answer's JSON (sorted keys; `None` for a
@@ -353,11 +370,7 @@ impl CarbonBlack {
         };
         let (watchlist, report_ids, report) = run.lookup().await?;
         // A value, not a struct: an update adds it to the report's own list.
-        let ioc = serde_json::json!({
-            "id": plan.uuid,
-            "match_type": "query",
-            "values": [plan.query.replace('\n', " ")],
-        });
+        let ioc = ioc_of(plan);
         let Some(existing) = report else {
             if !plan.deployment {
                 return Ok(ReportChange::Absent);
@@ -949,33 +962,14 @@ impl ReportRun<'_> {
         Ok(ReportChange::Created)
     }
 
-    /// Adds *fields* to the report *existing* (those it has) and its
-    /// timestamp, and *iocs* when given.
-    fn touch(
-        &self,
-        existing: &mut Map<String, Value>,
-        iocs: Option<Vec<Value>>,
-        fields: &[(&str, Value)],
-    ) {
-        for (key, value) in fields {
-            if existing.contains_key(*key) {
-                existing.insert((*key).to_owned(), value.clone());
-            }
-        }
-        existing.insert("timestamp".into(), Value::from(self.plan.now));
-        if let Some(iocs) = iocs {
-            existing.insert("iocs_v2".into(), Value::Array(iocs));
-        }
-    }
-
-    /// The report exists: retire the IOC from it, or put the IOC in it.
+    /// The report exists: retire the IOC from it, or put the IOC in it, as
+    /// `next_report` decides.
     async fn change(
         &self,
-        mut existing: Map<String, Value>,
+        existing: Map<String, Value>,
         ioc: Value,
     ) -> Result<ReportChange, ConnectorError> {
         let (cx, plan) = (self.cx, self.plan);
-        let own_report = plan.report == plan.name;
         let report_id = existing
             .get("id")
             .and_then(Value::as_str)
@@ -986,77 +980,136 @@ impl ReportRun<'_> {
             self.reports_path,
             seg(&cx.tenant.label, &report_id)?
         );
-        let mut iocs: Vec<Value> = existing
-            .get("iocs_v2")
-            .and_then(Value::as_array)
-            .cloned()
-            .unwrap_or_default();
-        let before = iocs.len();
-        iocs.retain(|item| item.get("id").and_then(Value::as_str) != Some(plan.uuid.as_str()));
-        let removed = iocs.len() < before;
-        let current_severity = existing
-            .get("severity")
-            .and_then(Value::as_i64)
-            .unwrap_or(0);
-        if !plan.deployment {
-            if own_report || iocs.is_empty() {
-                return match CarbonBlack::call(
-                    cx,
-                    self.org,
-                    crate::transport::Method::DELETE,
-                    &report_path,
-                    NO_BODY,
-                )
-                .await?
-                {
-                    Ok(_) => Ok(ReportChange::Deleted),
-                    Err(error) => Err(CarbonBlack::refused(cx, &error)),
-                };
-            }
-            let held = Value::Object(existing.clone());
-            self.touch(&mut existing, removed.then_some(iocs), &[]);
-            let body = Value::Object(existing);
-            if unchanged(&held, &body) {
-                return Ok(ReportChange::Unchanged);
-            }
-            self.put(&report_path, &body).await?;
-            return Ok(ReportChange::IocRemoved);
-        }
-        iocs.push(ioc);
-        let mut all_tags = plan.tags.clone();
-        let mut fields = vec![("description", Value::String(plan.description.clone()))];
-        let raise = if own_report {
-            plan.severity != current_severity
-        } else {
-            for tag in existing
-                .get("tags")
-                .and_then(Value::as_array)
-                .into_iter()
-                .flatten()
-                .filter_map(Value::as_str)
+        match next_report(&existing, plan, &ioc) {
+            Next::Delete => match CarbonBlack::call(
+                cx,
+                self.org,
+                crate::transport::Method::DELETE,
+                &report_path,
+                NO_BODY,
+            )
+            .await?
             {
-                if !all_tags.iter().any(|known| known == tag) {
-                    all_tags.push(tag.to_owned());
-                }
+                Ok(_) => Ok(ReportChange::Deleted),
+                Err(error) => Err(CarbonBlack::refused(cx, &error)),
+            },
+            Next::Unchanged => Ok(ReportChange::Unchanged),
+            Next::Replace(body, change) => {
+                self.put(&report_path, &body).await?;
+                Ok(change)
             }
-            plan.severity > current_severity
-        };
-        fields.push((
-            "tags",
-            Value::Array(all_tags.iter().cloned().map(Value::String).collect()),
-        ));
-        if raise {
-            fields.push(("severity", Value::from(plan.severity)));
+        }
+    }
+}
+
+/// What a deploy does to a report it found (`next_report`).
+#[derive(Clone, Debug, PartialEq)]
+enum Next {
+    /// The report is deleted.
+    Delete,
+    /// The tenant already holds the report as the deploy would send it
+    /// ([`unchanged`]): nothing is written.
+    Unchanged,
+    /// The report is replaced by this body: the change it is.
+    Replace(Value, ReportChange),
+}
+
+/// Adds *fields* to the report *existing* (those it has) and its timestamp
+/// (*now*), and *iocs* when given.
+fn touch(
+    existing: &mut Map<String, Value>,
+    now: i64,
+    iocs: Option<Vec<Value>>,
+    fields: &[(&str, Value)],
+) {
+    for (key, value) in fields {
+        if existing.contains_key(*key) {
+            existing.insert((*key).to_owned(), value.clone());
+        }
+    }
+    existing.insert("timestamp".into(), Value::from(now));
+    if let Some(iocs) = iocs {
+        existing.insert("iocs_v2".into(), Value::Array(iocs));
+    }
+}
+
+/// What a deploy of *plan* does to *existing*, the report of its title the
+/// tenant holds: pure, so that the deploy and `opentide drift` (which calls
+/// it for its verdict) cannot disagree. A rule that is not deployed takes
+/// its IOC (*ioc*) out of the report, and deletes a report that is the
+/// rule's own or would be left empty; a rule that is deployed puts the IOC
+/// in. A write that would leave the report as it is ([`unchanged`]) is not
+/// sent.
+fn next_report(existing: &Map<String, Value>, plan: &ReportDeploy, ioc: &Value) -> Next {
+    let own_report = plan.report == plan.name;
+    let mut iocs: Vec<Value> = existing
+        .get("iocs_v2")
+        .and_then(Value::as_array)
+        .cloned()
+        .unwrap_or_default();
+    let before = iocs.len();
+    iocs.retain(|item| item.get("id").and_then(Value::as_str) != Some(plan.uuid.as_str()));
+    let removed = iocs.len() < before;
+    let current_severity = existing
+        .get("severity")
+        .and_then(Value::as_i64)
+        .unwrap_or(0);
+    if !plan.deployment {
+        if own_report || iocs.is_empty() {
+            return Next::Delete;
         }
         let held = Value::Object(existing.clone());
-        self.touch(&mut existing, Some(iocs), &fields);
-        let body = Value::Object(existing);
-        if unchanged(&held, &body) {
-            return Ok(ReportChange::Unchanged);
+        let mut sent = existing.clone();
+        touch(&mut sent, plan.now, removed.then_some(iocs), &[]);
+        let sent = Value::Object(sent);
+        if unchanged(&held, &sent) {
+            return Next::Unchanged;
         }
-        self.put(&report_path, &body).await?;
-        Ok(ReportChange::Updated)
+        return Next::Replace(sent, ReportChange::IocRemoved);
     }
+    iocs.push(ioc.clone());
+    let mut all_tags = plan.tags.clone();
+    let mut fields = vec![("description", Value::String(plan.description.clone()))];
+    let raise = if own_report {
+        plan.severity != current_severity
+    } else {
+        for tag in existing
+            .get("tags")
+            .and_then(Value::as_array)
+            .into_iter()
+            .flatten()
+            .filter_map(Value::as_str)
+        {
+            if !all_tags.iter().any(|known| known == tag) {
+                all_tags.push(tag.to_owned());
+            }
+        }
+        plan.severity > current_severity
+    };
+    fields.push((
+        "tags",
+        Value::Array(all_tags.iter().cloned().map(Value::String).collect()),
+    ));
+    if raise {
+        fields.push(("severity", Value::from(plan.severity)));
+    }
+    let held = Value::Object(existing.clone());
+    let mut sent = existing.clone();
+    touch(&mut sent, plan.now, Some(iocs), &fields);
+    let sent = Value::Object(sent);
+    if unchanged(&held, &sent) {
+        return Next::Unchanged;
+    }
+    Next::Replace(sent, ReportChange::Updated)
+}
+
+/// The IOC a deploy of *plan* puts in its report.
+fn ioc_of(plan: &ReportDeploy) -> Value {
+    serde_json::json!({
+        "id": plan.uuid,
+        "match_type": "query",
+        "values": [plan.query.replace('\n', " ")],
+    })
 }
 
 /// What `search_validation` answers: whether the query is `valid`, else
@@ -1137,6 +1190,43 @@ fn page_of(page: &Page) -> (usize, Vec<Json>) {
     (total, page.results.clone())
 }
 
+/// The report a deploy plans from the body the compiler hands it (`uuid`,
+/// `name`, `description`, `query`, `tags`, `severity`, `watchlist`,
+/// `report`), deployed or retired, stamped *now*. A member it lacks is the
+/// empty one, and a severity it lacks is 3.
+fn plan_from_body(body: &Value, deployment: bool, now: i64) -> ReportDeploy {
+    let text = |key: &str| {
+        body.get(key)
+            .and_then(Value::as_str)
+            .unwrap_or_default()
+            .to_owned()
+    };
+    let name = text("name");
+    let report = body
+        .get("report")
+        .and_then(Value::as_str)
+        .filter(|report| !report.is_empty())
+        .map_or_else(|| name.clone(), str::to_owned);
+    ReportDeploy {
+        uuid: text("uuid"),
+        description: text("description"),
+        query: text("query"),
+        deployment,
+        tags: body
+            .get("tags")
+            .and_then(Value::as_array)
+            .into_iter()
+            .flatten()
+            .map(value_str)
+            .collect(),
+        severity: body.get("severity").and_then(Value::as_i64).unwrap_or(3),
+        watchlist: text("watchlist"),
+        report,
+        name,
+        now,
+    }
+}
+
 /// A JSON value as text: a string as it is, anything else as its JSON.
 fn value_str(value: &Value) -> String {
     match value {
@@ -1194,36 +1284,11 @@ impl Deployer for CarbonBlack {
             };
             let body: Value = serde_json::from_slice(&request.body)
                 .map_err(|_| setup("the compiled report is not JSON"))?;
-            let text = |key: &str| {
-                body.get(key)
-                    .and_then(Value::as_str)
-                    .unwrap_or_default()
-                    .to_owned()
-            };
-            let name = text("name");
-            let report = body
-                .get("report")
-                .and_then(Value::as_str)
-                .filter(|report| !report.is_empty())
-                .map_or_else(|| name.clone(), str::to_owned);
-            let plan = ReportDeploy {
-                uuid: text("uuid"),
-                description: text("description"),
-                query: text("query"),
-                deployment: matches!(request.operation, Operation::Create | Operation::Update),
-                tags: body
-                    .get("tags")
-                    .and_then(Value::as_array)
-                    .into_iter()
-                    .flatten()
-                    .map(value_str)
-                    .collect(),
-                severity: body.get("severity").and_then(Value::as_i64).unwrap_or(3),
-                watchlist: text("watchlist"),
-                report,
-                name,
-                now: request.time().as_second(),
-            };
+            let plan = plan_from_body(
+                &body,
+                matches!(request.operation, Operation::Create | Operation::Update),
+                request.time().as_second(),
+            );
             let change = self.deploy_report(cx, &plan).await?;
             let deleted = match change {
                 ReportChange::Deleted if plan.report == plan.name => {
@@ -1278,6 +1343,379 @@ impl LiveValidator for CarbonBlack {
     }
 }
 
+/// What Carbon Black Cloud does to a report between the write and the read, as
+/// `opentide drift` explains a difference ([`audit_held`]): the report's
+/// `timestamp` is the deploy's own, tags are a set, IOCs are compared by id
+/// (`explainable`; a deploy puts its IOC last, and "IOC order is not
+/// drift"), and a member the tenant leaves out equals an empty one. A deploy sends back every member it read, so a member
+/// only the tenant has is never a difference.
+pub const DRIFT: crate::drift::Profile = crate::drift::Profile {
+    owned: None,
+    server: &["timestamp"],
+    report_added: false,
+    default: crate::drift::no_default,
+    omitted: crate::drift::no_default,
+    required: &[],
+    null_is_absent: true,
+    empties_equal: false,
+    // `unchanged` reads only `null`, `""`, `[]` and `{}` as empty, never
+    // `false`; a deploy sends every held member back, so none is `added`.
+    false_is_empty: false,
+    durations: &[],
+    seconds: crate::drift::no_seconds,
+    sets: &["tags"],
+    trim_end: false,
+    secrets: &[],
+};
+
+/// Whether *value* is what the tenant leaves out, as [`unchanged`] reads it:
+/// `null`, `""`, `[]` or `{}` (not `false`, not `0`).
+fn left_out(value: &Json) -> bool {
+    match value {
+        Json::Null => true,
+        Json::Str(text) => text.is_empty(),
+        Json::Array(items) => items.is_empty(),
+        Json::Object(members) => members.is_empty(),
+        _ => false,
+    }
+}
+
+/// *report* as [`DRIFT`] compares it: its IOCs by `id` (an object keyed by the
+/// IOC's id, so that a difference names the IOC it is in, and their order is
+/// nothing), each without the members it leaves empty (the tenant answers
+/// `field: null` and `link: null` where a deploy sends neither). A report whose
+/// IOCs are not all objects with a text `id` is left as it is.
+fn explainable(report: &Json) -> Json {
+    let mut report = report.clone();
+    let Json::Object(members) = &mut report else {
+        return report;
+    };
+    let Some(Json::Array(iocs)) = members.get("iocs_v2") else {
+        return report;
+    };
+    let mut by_id = opentide_compile::json::Object::new();
+    for ioc in iocs {
+        let (Some(id), Json::Object(held)) = (ioc.get("id").and_then(Json::as_str), ioc) else {
+            return report;
+        };
+        let kept = held
+            .iter()
+            .filter(|(_, value)| !left_out(value))
+            .map(|(key, value)| (key.clone(), value.clone()))
+            .collect();
+        by_id.insert(id.to_owned(), Json::Object(kept));
+    }
+    members.insert("iocs_v2".into(), Json::Object(by_id));
+    report
+}
+
+/// What the tenant has read of one organisation in this run: its watchlists
+/// once, and each report once.
+#[derive(Debug, Default)]
+struct TenantReads {
+    watchlists: Option<std::sync::Arc<Vec<Value>>>,
+    reports: std::collections::BTreeMap<String, std::sync::Arc<Value>>,
+}
+
+/// One tenant's reads, behind a lock a read holds while it asks the tenant, so
+/// that two audits of one tenant never ask it the same thing twice.
+type Reads = tokio::sync::Mutex<TenantReads>;
+
+/// What a read of the tenant answered, by its status: the JSON of a `2xx`.
+/// A `401` or `403` is the credentials' (the tenant's), a `429` or a `5xx` the
+/// tenant's availability, a `404` of a listing the route's (the organisation
+/// does not exist, the address is wrong), a `404` of one report a refusal of
+/// that read: the rule is found by its report's title, never by an address
+/// of its own.
+fn answered(status: u16, body: &[u8], listing: bool) -> Result<Value, AuditError> {
+    use crate::connector::AuditFailure;
+    match status {
+        200..=299 => serde_json::from_slice(body).map_err(|_| AuditError::answered(status)),
+        404 if listing => Err(AuditError::with_status(AuditFailure::Route, 404)),
+        429 => Err(AuditError::with_status(AuditFailure::Unavailable, 429)),
+        _ => Err(AuditError::answered(status)),
+    }
+}
+
+/// The watchlists a listing holds (its `results`); a listing without them is
+/// unreadable, where a deploy would read it as empty.
+fn watchlists_of(listed: &Value) -> Result<Vec<Value>, AuditError> {
+    listed
+        .get("results")
+        .and_then(Value::as_array)
+        .cloned()
+        .ok_or(AuditError::new(crate::connector::AuditFailure::Unreadable))
+}
+
+/// The watchlist *name*, as the deploy finds it: the last of that name.
+fn watchlist_named<'a>(watchlists: &'a [Value], name: &str) -> Option<&'a Value> {
+    watchlists
+        .iter()
+        .rfind(|item| item.get("name").and_then(Value::as_str) == Some(name))
+}
+
+/// The ids of the reports a watchlist holds, as the deploy reads them
+/// (the ones that are text); `report_ids` that is not a list is unreadable.
+fn report_ids(watchlist: &Value) -> Result<Vec<String>, AuditError> {
+    match watchlist.get("report_ids") {
+        None | Some(Value::Null) => Ok(Vec::new()),
+        Some(Value::Array(ids)) => Ok(ids
+            .iter()
+            .filter_map(Value::as_str)
+            .map(str::to_owned)
+            .collect()),
+        Some(_) => Err(AuditError::new(crate::connector::AuditFailure::Unreadable)),
+    }
+}
+
+/// *json* as the `serde_json` value [`unchanged`] takes.
+fn to_value(json: &Json) -> Option<Value> {
+    serde_json::from_str(&json.to_compact()).ok()
+}
+
+/// Whether *text* is what a dry run writes for a value only a send or a
+/// tenant knows (`<send-time:…>`, `<tenant-read:…>`, `<tenant:…>`).
+fn is_placeholder(text: &str) -> bool {
+    let text = text.trim();
+    text.ends_with('>')
+        && ["<send-time:", "<tenant-read:", "<tenant:"]
+            .iter()
+            .any(|prefix| text.starts_with(prefix))
+}
+
+/// What an audit of *request* is about: the report the deploy would make of
+/// its body ([`plan_from_body`]) and whether the rule must be gone. A rule
+/// whose status is a DISABLEMENT is gone too: Carbon Black Cloud disables by
+/// deleting (its IOC leaves the report), so it is in sync only when absent.
+///
+/// The request's `compiled` must be the body the compiler hands the deploy
+/// (`opentide drift` fills it from the compile; the dry run's `body` is the
+/// writes and is not read): its `uuid`,
+/// `name`, `query`, `watchlist` and `description` text, its `tags` a list of
+/// text and its `severity` an integer, none of them a placeholder. A request
+/// without it, or with a body that lacks them, says nothing of where the rule
+/// is: it is unreadable, never in sync.
+fn audit_plan(request: &AuditRequest) -> Result<(ReportDeploy, Expect), AuditError> {
+    let unreadable = || AuditError::new(crate::connector::AuditFailure::Unreadable);
+    // The dry run's own body is the writes: it names no watchlist.
+    let compiled = request.compiled.as_ref().ok_or_else(unreadable)?;
+    let body = to_value(compiled).ok_or_else(unreadable)?;
+    let object = body.as_object().ok_or_else(unreadable)?;
+    let named = |key: &str| {
+        object
+            .get(key)
+            .and_then(Value::as_str)
+            .filter(|text| !is_placeholder(text))
+    };
+    for key in ["uuid", "name", "query", "watchlist"] {
+        named(key)
+            .filter(|text| !text.trim().is_empty())
+            .ok_or_else(unreadable)?;
+    }
+    named("description").ok_or_else(unreadable)?;
+    if object
+        .get("report")
+        .is_some_and(|report| report.as_str().is_none_or(is_placeholder))
+    {
+        return Err(unreadable());
+    }
+    if object.get("severity").and_then(Value::as_i64).is_none()
+        || !object
+            .get("tags")
+            .and_then(Value::as_array)
+            .is_some_and(|tags| {
+                tags.iter()
+                    .all(|tag| tag.as_str().is_some_and(|tag| !is_placeholder(tag)))
+            })
+    {
+        return Err(unreadable());
+    }
+    let absent = request.disabled || request.expect == Expect::Absent;
+    Ok((
+        plan_from_body(&body, !absent, 0),
+        if absent {
+            Expect::Absent
+        } else {
+            Expect::Present
+        },
+    ))
+}
+
+/// Whether the report the tenant answered is one this audit can read: an
+/// object whose `iocs_v2`, when it has one, is a list.
+fn readable(report: &Value) -> bool {
+    report.as_object().is_some_and(|report| {
+        matches!(
+            report.get("iocs_v2"),
+            None | Some(Value::Null | Value::Array(_))
+        )
+    })
+}
+
+/// Whether a deploy of the rule would write to the tenant, whose report of
+/// the rule's title is *held* (`None` when it holds none): the deploy's own
+/// decision (`next_report`), which calls [`unchanged`]. A report the rule
+/// needs and the tenant lacks is created; a retirement of a report that
+/// is not there is nothing.
+///
+/// # Errors
+///
+/// The request's body, or the report, cannot be read.
+pub fn deploy_writes(request: &AuditRequest, held: Option<&Json>) -> Result<bool, AuditError> {
+    let (plan, expect) = audit_plan(request)?;
+    let Some(held) = held else {
+        return Ok(expect == Expect::Present);
+    };
+    let value = to_value(held)
+        .filter(readable)
+        .ok_or(AuditError::new(crate::connector::AuditFailure::Unreadable))?;
+    let existing = value.as_object().cloned().unwrap_or_default();
+    Ok(next_report(&existing, &plan, &ioc_of(&plan)) != Next::Unchanged)
+}
+
+/// The verdict on the report the tenant holds under the rule's title (*held*,
+/// `None` when it holds none): `next_report` decides, through
+/// [`unchanged`], and [`DRIFT`] lists the fields that differ against the report
+/// a deploy would send. A rule expected gone (removed, or disabled) lingers
+/// while a deploy would delete its report or take its IOC out of it.
+///
+/// # Errors
+///
+/// The request's body, or the report, cannot be read.
+pub fn audit_held(
+    request: &AuditRequest,
+    held: Option<&Json>,
+) -> Result<crate::connector::Audit, AuditError> {
+    let (plan, expect) = audit_plan(request)?;
+    let Some(held) = held else {
+        return Ok(crate::connector::Audit::of(
+            expect,
+            None,
+            |_| false,
+            |_| Vec::new(),
+        ));
+    };
+    let value = to_value(held)
+        .filter(readable)
+        .ok_or(AuditError::new(crate::connector::AuditFailure::Unreadable))?;
+    let existing = value.as_object().cloned().unwrap_or_default();
+    let next = next_report(&existing, &plan, &ioc_of(&plan));
+    // Gone, or still holding what a deploy would take out of it.
+    let held = (expect == Expect::Present || next != Next::Unchanged).then_some(held);
+    Ok(crate::connector::Audit::of(
+        expect,
+        held,
+        |_| next != Next::Unchanged,
+        |held| match &next {
+            Next::Replace(sent, _) => {
+                crate::drift::diff(&explainable(&Json::from(sent)), &explainable(held), &DRIFT)
+            }
+            _ => Vec::new(),
+        },
+    ))
+}
+
+impl CarbonBlack {
+    /// The reads of *tenant* this run has kept.
+    fn reads_of(&self, tenant: &str) -> std::sync::Arc<Reads> {
+        let mut kept = self
+            .reads
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        std::sync::Arc::clone(kept.entry(tenant.to_owned()).or_default())
+    }
+
+    /// One `GET`, read as [`answered`] says.
+    async fn audit_get(
+        cx: TenantContext<'_>,
+        org: &Org,
+        path: &str,
+        listing: bool,
+    ) -> Result<Value, AuditError> {
+        let (_, answer) = Self::send(cx, org, crate::transport::Method::GET, path, NO_BODY)
+            .await
+            .map_err(|error| AuditError::of(&error))?;
+        answered(answer.status, &answer.body, listing)
+    }
+
+    /// The report of the plan's title in the plan's watchlist, read as a
+    /// deploy looks for it: the watchlists, the watchlist's `report_ids`,
+    /// then each `reports/<id>`. The watchlists and each report are read
+    /// once for the run, however many rules it compares (N+1 reads); the
+    /// last report of the title is the one, as a deploy takes it. `None`
+    /// when the watchlist is not there or holds no such report.
+    async fn held_report(
+        &self,
+        cx: TenantContext<'_>,
+        org: &Org,
+        plan: &ReportDeploy,
+    ) -> Result<Option<Json>, AuditError> {
+        let encoded = |id: &str| seg(&cx.tenant.label, id).map_err(|error| AuditError::of(&error));
+        let base = format!("/threathunter/watchlistmgr/v3/orgs/{}", encoded(&org.key)?);
+        let reads = self.reads_of(&cx.tenant.label.tenant);
+        let mut reads = reads.lock().await;
+        let watchlists = match &reads.watchlists {
+            Some(kept) => std::sync::Arc::clone(kept),
+            None => {
+                let listed = Self::audit_get(cx, org, &format!("{base}/watchlists"), true).await?;
+                let listed = std::sync::Arc::new(watchlists_of(&listed)?);
+                reads.watchlists = Some(std::sync::Arc::clone(&listed));
+                listed
+            }
+        };
+        let Some(watchlist) = watchlist_named(&watchlists, &plan.watchlist) else {
+            return Ok(None);
+        };
+        let mut found = None;
+        for id in report_ids(watchlist)? {
+            let report = match reads.reports.get(&id) {
+                Some(kept) => std::sync::Arc::clone(kept),
+                None => {
+                    let path = format!("{base}/reports/{}", encoded(&id)?);
+                    let read = Self::audit_get(cx, org, &path, false).await?;
+                    // A report that is no object says nothing of any title.
+                    if !read.is_object() {
+                        return Err(AuditError::new(crate::connector::AuditFailure::Unreadable));
+                    }
+                    let read = std::sync::Arc::new(read);
+                    reads.reports.insert(id, std::sync::Arc::clone(&read));
+                    read
+                }
+            };
+            if report.get("title").and_then(Value::as_str) == Some(plan.report.as_str()) {
+                found = Some(report);
+            }
+        }
+        Ok(found.map(|report| Json::from(&*report)))
+    }
+}
+
+impl crate::connector::Auditor for CarbonBlack {
+    /// The lookup a deploy makes before it writes (the watchlist, its
+    /// `report_ids`, then `reports/<id>`), and the verdict of the deploy's own
+    /// decision (`next_report`, which calls [`unchanged`]): the rule is in
+    /// sync when a deploy would write nothing. [`DRIFT`] lists the fields that
+    /// differ. A report the watchlist does not hold is a missing rule.
+    fn audit<'a>(
+        &'a self,
+        cx: TenantContext<'a>,
+        request: &'a AuditRequest,
+    ) -> BoxFuture<'a, Result<crate::connector::Audit, AuditError>> {
+        Box::pin(async move {
+            let (plan, _) = audit_plan(request)?;
+            let org = Org::of(cx).map_err(|error| AuditError::of(&error))?;
+            let held = self.held_report(cx, &org, &plan).await?;
+            audit_held(request, held.as_ref())
+        })
+    }
+
+    /// The watchlist and report a rule goes to are in the compiled deploy
+    /// body, not in the dry run's writes ([`AuditRequest::compiled`]).
+    fn wants_compiled(&self) -> bool {
+        true
+    }
+}
+
 impl Platform for CarbonBlack {
     fn id(&self) -> &'static str {
         PLATFORM
@@ -1296,6 +1734,10 @@ impl Platform for CarbonBlack {
     }
 
     fn query_runner(&self) -> Option<&dyn QueryRunner> {
+        Some(self)
+    }
+
+    fn auditor(&self) -> Option<&dyn crate::connector::Auditor> {
         Some(self)
     }
 }
@@ -1336,6 +1778,257 @@ mod tests {
         .unwrap()
         .unwrap();
         assert_eq!(found.len(), 5);
+    }
+
+    // ---------------------------------------------------------- drift
+
+    fn body() -> Json {
+        serde_json::from_value(serde_json::json!({
+            "description": "d", "name": "Rule", "query": "process_name:a.exe",
+            "report": "Rule", "severity": 8, "tags": ["PRODUCTION"],
+            "uuid": "u-1", "watchlist": "opentide",
+        }))
+        .unwrap()
+    }
+
+    fn audit_request(body: Json, expect: Expect, disabled: bool) -> AuditRequest {
+        AuditRequest {
+            rule_id: "u-1".into(),
+            expect,
+            disabled,
+            compiled: Some(body.clone()),
+            body,
+        }
+    }
+
+    fn report(iocs: serde_json::Value) -> Json {
+        serde_json::from_value(serde_json::json!({
+            "id": "r-1", "title": "Rule", "description": "d", "severity": 8,
+            "tags": ["PRODUCTION"], "timestamp": 1, "iocs_v2": iocs,
+        }))
+        .unwrap()
+    }
+
+    fn ours() -> serde_json::Value {
+        serde_json::json!({"id": "u-1", "match_type": "query", "values": ["process_name:a.exe"]})
+    }
+
+    fn state(request: &AuditRequest, held: Option<&Json>) -> &'static str {
+        audit_held(request, held).unwrap().state.name()
+    }
+
+    /// The body a deploy plans from is the one drift plans from: a member the
+    /// deploy reads as empty is the same one drift refuses to read.
+    #[test]
+    fn a_deploy_plans_leniently_and_an_audit_strictly_from_one_body() {
+        let lenient = plan_from_body(&serde_json::json!({"uuid": "u", "name": "n"}), true, 5);
+        assert_eq!(lenient.severity, 3);
+        assert_eq!(lenient.report, "n");
+        assert_eq!((lenient.now, lenient.deployment), (5, true));
+        let (plan, expect) = audit_plan(&audit_request(body(), Expect::Present, false)).unwrap();
+        assert_eq!(expect, Expect::Present);
+        assert_eq!(plan, plan_from_body(&to_value(&body()).unwrap(), true, 0));
+        for broken in [
+            ("severity", serde_json::json!("high")),
+            ("severity", serde_json::Value::Null),
+            ("tags", serde_json::json!([1])),
+            ("tags", serde_json::json!("PRODUCTION")),
+            ("tags", serde_json::json!(["<tenant:tags>"])),
+            ("watchlist", serde_json::json!("")),
+            ("watchlist", serde_json::json!("<tenant:watchlist>")),
+            ("watchlist", serde_json::json!(3)),
+            ("uuid", serde_json::json!(" ")),
+            ("name", serde_json::Value::Null),
+            ("query", serde_json::json!("<send-time:query>")),
+            ("description", serde_json::json!(false)),
+            ("report", serde_json::json!(false)),
+            ("report", serde_json::json!("<tenant:report>")),
+        ] {
+            let mut changed = serde_json::to_value(body()).unwrap();
+            changed[broken.0] = broken.1.clone();
+            let request = audit_request(
+                serde_json::from_value(changed).unwrap(),
+                Expect::Present,
+                false,
+            );
+            assert!(audit_plan(&request).is_err(), "{broken:?}");
+        }
+        // An empty description is a description; a missing report is the name.
+        let mut bare = serde_json::to_value(body()).unwrap();
+        bare["description"] = serde_json::json!("");
+        bare.as_object_mut().unwrap().remove("report");
+        assert!(
+            audit_plan(&audit_request(
+                serde_json::from_value(bare).unwrap(),
+                Expect::Present,
+                false
+            ))
+            .is_ok()
+        );
+    }
+
+    /// A disabled rule and a removed one are both expected gone: the
+    /// platform disables by deleting.
+    #[test]
+    fn a_disabled_rule_is_expected_gone_like_a_removed_one() {
+        for (expect, disabled) in [
+            (Expect::Absent, false),
+            (Expect::Present, true),
+            (Expect::Absent, true),
+        ] {
+            let (plan, expected) = audit_plan(&audit_request(body(), expect, disabled)).unwrap();
+            assert_eq!(expected, Expect::Absent);
+            assert!(!plan.deployment);
+        }
+    }
+
+    /// What a deploy does to a held report, and so what drift says of it.
+    #[test]
+    fn the_verdict_follows_the_deploys_decision_for_each_report() {
+        let deployed = audit_request(body(), Expect::Present, false);
+        let gone = audit_request(body(), Expect::Absent, false);
+        let own = report(serde_json::json!([ours()]));
+        // Deployed: in sync, absent, or changed by hand.
+        assert_eq!(state(&deployed, Some(&own)), "in_sync");
+        assert_eq!(state(&deployed, None), "missing");
+        assert_eq!(
+            state(&deployed, Some(&report(serde_json::json!([])))),
+            "drifted"
+        );
+        // Gone: the rule's own report is deleted whatever it holds; a shared
+        // report is left alone when it holds others and not the rule's IOC.
+        assert_eq!(state(&gone, None), "in_sync");
+        assert_eq!(state(&gone, Some(&own)), "lingering");
+        assert_eq!(
+            state(&gone, Some(&report(serde_json::json!([])))),
+            "lingering"
+        );
+        let mut shared_body = serde_json::to_value(body()).unwrap();
+        shared_body["report"] = serde_json::json!("Shared");
+        let shared = audit_request(
+            serde_json::from_value(shared_body).unwrap(),
+            Expect::Absent,
+            false,
+        );
+        let other = serde_json::json!({"id": "u-2", "match_type": "query", "values": ["x"]});
+        let mut mixed = report(serde_json::json!([other, ours()]));
+        assert_eq!(state(&shared, Some(&mixed)), "lingering");
+        mixed = report(serde_json::json!([other]));
+        assert_eq!(state(&shared, Some(&mixed)), "in_sync");
+        // A shared report left empty is deleted by a deploy.
+        assert_eq!(
+            state(&shared, Some(&report(serde_json::json!([])))),
+            "lingering"
+        );
+        assert_eq!(
+            state(&shared, Some(&report(serde_json::json!([ours()])))),
+            "lingering"
+        );
+        // A report that cannot be read is an error, never a pass.
+        let broken = report(serde_json::json!("none"));
+        for request in [&deployed, &gone, &shared] {
+            assert!(audit_held(request, Some(&broken)).is_err());
+            assert!(deploy_writes(request, Some(&broken)).is_err());
+        }
+        assert!(audit_held(&deployed, Some(&Json::Array(Vec::new()))).is_err());
+    }
+
+    /// The profile and `unchanged` agree on what is empty: `false` is not, and
+    /// a member the tenant holds that a deploy sends back whole (`false`
+    /// included) is no drift.
+    #[test]
+    fn false_is_a_value_to_the_profile_as_it_is_to_the_check() {
+        const { assert!(!DRIFT.false_is_empty) };
+        assert!(!left_out(&Json::Bool(false)));
+        let deployed = audit_request(body(), Expect::Present, false);
+        let mut held = report(serde_json::json!([ours()]));
+        if let Json::Object(members) = &mut held {
+            members.insert("alerts_enabled".into(), Json::Bool(false));
+        }
+        assert_eq!(state(&deployed, Some(&held)), "in_sync");
+        assert!(!deploy_writes(&deployed, Some(&held)).unwrap());
+    }
+
+    /// Drift asks the auditor whether it wants the compiled body: this one
+    /// does, and the trait's default is no.
+    #[test]
+    fn the_auditor_asks_for_the_compiled_body() {
+        use crate::connector::{Auditor, Platform};
+        let connector = CarbonBlack::default();
+        assert!(connector.auditor().unwrap().wants_compiled());
+        struct Plain;
+        impl Auditor for Plain {
+            fn audit<'a>(
+                &'a self,
+                _: TenantContext<'a>,
+                _: &'a AuditRequest,
+            ) -> BoxFuture<'a, Result<crate::connector::Audit, AuditError>> {
+                Box::pin(async { Err(AuditError::new(crate::connector::AuditFailure::Setup)) })
+            }
+        }
+        assert!(!Plain.wants_compiled());
+    }
+
+    /// The deploy's own writes: a report it would leave as it is is not sent.
+    #[test]
+    fn deploy_writes_says_what_the_deploy_would_send() {
+        let deployed = audit_request(body(), Expect::Present, false);
+        let gone = audit_request(body(), Expect::Absent, false);
+        let own = report(serde_json::json!([ours()]));
+        assert!(!deploy_writes(&deployed, Some(&own)).unwrap());
+        assert!(deploy_writes(&deployed, None).unwrap());
+        assert!(!deploy_writes(&gone, None).unwrap());
+        assert!(deploy_writes(&gone, Some(&own)).unwrap());
+    }
+
+    /// A read's status is the tenant's, the rule's, or the route's.
+    #[test]
+    fn a_status_is_read_as_the_class_of_failure_it_is() {
+        use crate::connector::AuditFailure as F;
+        assert_eq!(
+            answered(200, b"{\"a\":1}", true).unwrap(),
+            serde_json::json!({"a": 1})
+        );
+        for (status, body, listing, class) in [
+            (200, &b"nope"[..], true, F::Unreadable),
+            (204, &b""[..], false, F::Unreadable),
+            (401, &b"{}"[..], true, F::Authentication),
+            (403, &b"{}"[..], false, F::Authentication),
+            (404, &b"{}"[..], true, F::Route),
+            (404, &b"{}"[..], false, F::Refused),
+            (429, &b"{}"[..], false, F::Unavailable),
+            (503, &b"{}"[..], true, F::Unavailable),
+            (302, &b""[..], true, F::Refused),
+        ] {
+            let error = answered(status, body, listing).unwrap_err();
+            assert_eq!(error.class, class, "{status} {listing}");
+            assert_eq!(error.status, Some(status));
+        }
+    }
+
+    /// The watchlist is found as the deploy finds it: the last of the name;
+    /// its report ids are the ones that are text.
+    #[test]
+    fn the_watchlist_and_its_reports_are_found_as_the_deploy_finds_them() {
+        let listed = serde_json::json!({"results": [
+            {"name": "a", "id": 1}, {"name": "b", "id": 2}, {"name": "a", "id": 3}, 7,
+        ]});
+        let all = watchlists_of(&listed).unwrap();
+        assert_eq!(watchlist_named(&all, "a").unwrap()["id"], 3);
+        assert!(watchlist_named(&all, "c").is_none());
+        assert!(watchlists_of(&serde_json::json!({})).is_err());
+        assert!(watchlists_of(&serde_json::json!({"results": {}})).is_err());
+        let ids = |value: serde_json::Value| report_ids(&value);
+        assert_eq!(ids(serde_json::json!({})).unwrap(), Vec::<String>::new());
+        assert_eq!(
+            ids(serde_json::json!({"report_ids": null})).unwrap(),
+            Vec::<String>::new()
+        );
+        assert_eq!(
+            ids(serde_json::json!({"report_ids": ["a", 1, "b"]})).unwrap(),
+            ["a", "b"]
+        );
+        assert!(ids(serde_json::json!({"report_ids": "a"})).is_err());
     }
 
     /// The tenant's HTTP settings carry the timeout asked for and the

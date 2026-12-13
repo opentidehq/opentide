@@ -6,7 +6,9 @@
 //!   body a case can name;
 //! - `held/<case>.json`: what the tenant holds;
 //! - `expected/<case>.json`: `{"in_sync": bool, "differences": [{path, kind,
-//!   expected, observed}]}`;
+//!   expected, observed}]}`, and optionally `"state"` (`drifted`, `missing`,
+//!   `lingering`, ...) for a platform whose cases are not all drifted or in
+//!   sync: a case with a `state` lists differences only when it is `drifted`;
 //! - `cases.json`: per case, optionally `"compiled": "<name>"` and
 //!   `"disabled": true`, and for Google SecOps `"scope"` (the tenant's data
 //!   access scope, which no body carries). A held `null` is a rule the
@@ -28,7 +30,8 @@ use opentide_connectors::google_secops::audit as google_secops;
 use opentide_connectors::google_secops::deploy::holds as google_secops_holds;
 use opentide_connectors::splunk::{self, SavedSearch};
 use opentide_connectors::{
-    crowdstrike, datadog, elastic, exabeam, graylog, harfanglab, microsoft_defender, sentinel,
+    carbon_black, crowdstrike, datadog, elastic, exabeam, graylog, harfanglab, microsoft_defender,
+    sentinel,
 };
 
 fn root() -> PathBuf {
@@ -47,6 +50,7 @@ struct Case {
     scope: Option<String>,
     held: Json,
     in_sync: bool,
+    state: Option<String>,
     differences: Vec<Json>,
 }
 
@@ -78,6 +82,7 @@ fn cases(platform: &str) -> Vec<Case> {
                     rule_id: "id".into(),
                     expect: Expect::Present,
                     disabled,
+                    compiled: Some(body.clone()),
                     body,
                 },
                 scope: options
@@ -86,6 +91,10 @@ fn cases(platform: &str) -> Vec<Case> {
                     .map(str::to_owned),
                 held: read(&dir.join(format!("held/{name}.json"))),
                 in_sync: expected.get("in_sync") == Some(&Json::Bool(true)),
+                state: expected
+                    .get("state")
+                    .and_then(Json::as_str)
+                    .map(str::to_owned),
                 differences: expected
                     .get("differences")
                     .and_then(Json::as_array)
@@ -135,13 +144,6 @@ fn assert_case(platform: &str, case: &Case, audited: &Audit, deploy_writes: bool
     );
     // The fixture holds the same verdict.
     assert_eq!(audited.state == AuditState::InSync, case.in_sync, "{name}");
-    // The explanation is non-empty exactly when the deploy would write.
-    assert_eq!(
-        !audited.differences.is_empty(),
-        deploy_writes,
-        "{name}: differences {:?}",
-        audited.differences
-    );
     // Drifted exactly when a difference is listed: never a verdict without
     // its explanation, never an explanation of a rule in sync.
     assert_eq!(
@@ -152,6 +154,19 @@ fn assert_case(platform: &str, case: &Case, audited: &Audit, deploy_writes: bool
     );
     let found: Vec<Json> = audited.differences.iter().map(four).collect();
     assert_eq!(found, case.differences, "{name}");
+    if let Some(state) = &case.state {
+        // A platform with more than two outcomes (a rule missing, or one
+        // that lingers) names the one it expects.
+        assert_eq!(audited.state.name(), state, "{name}");
+        return;
+    }
+    // The explanation is non-empty exactly when the deploy would write.
+    assert_eq!(
+        !audited.differences.is_empty(),
+        deploy_writes,
+        "{name}: differences {:?}",
+        audited.differences
+    );
     // A rule the deploy skips reports no difference; one it writes is drifted.
     assert_eq!(
         audited.state,
@@ -247,6 +262,20 @@ fn splunk_drift_is_the_deploys_check_and_explains_it() {
             };
             !SavedSearch::from_json(held).unwrap().unchanged(&resolved)
         },
+    );
+}
+
+/// What the tenant holds: a case's `null` is a tenant with no such report.
+fn held_report(held: &Json) -> Option<&Json> {
+    (!held.is_null()).then_some(held)
+}
+
+#[test]
+fn carbon_black_cloud_drift_is_the_deploys_decision_and_explains_it() {
+    check(
+        "carbon_black_cloud",
+        |request, held| carbon_black::audit_held(request, held_report(held)).unwrap(),
+        |request, held| carbon_black::deploy_writes(request, held_report(held)).unwrap(),
     );
 }
 

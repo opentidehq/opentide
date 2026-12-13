@@ -1281,6 +1281,7 @@ mod tests {
             expect,
             disabled,
             body: parsed(body),
+            compiled: None,
         }
     }
 

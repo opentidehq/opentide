@@ -2974,6 +2974,7 @@ mod tests {
             expect: crate::connector::Expect::Present,
             disabled,
             body: json_of(body),
+            compiled: None,
         }
     }
 

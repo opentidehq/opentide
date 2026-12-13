@@ -32,7 +32,7 @@ const WRITES: [&str; 18] = [
 ];
 
 /// What a read-back must call: the read of the rule.
-const READS: [(&str, &str); 10] = [
+const READS: [(&str, &str); 11] = [
     ("sentinel", ".read(cx"),
     ("elastic", ".get_rule("),
     ("datadog", ".get_rule("),
@@ -41,6 +41,7 @@ const READS: [(&str, &str); 10] = [
     ("exabeam", ".get_rule("),
     ("microsoft_defender", "Method::GET"),
     ("splunk", ".saved_search("),
+    ("carbon_black", ".held_report("),
     ("graylog", ".get(&request.rule_id)"),
     ("google_secops", "read(&client"),
 ];
@@ -78,6 +79,7 @@ fn each_read_back_calls_only_the_platforms_read() {
             match platform {
                 "sentinel" => "Sentinel",
                 "elastic" => "Elastic",
+                "carbon_black" => "CarbonBlack",
                 "harfanglab" => "HarfangLab",
                 "microsoft_defender" => "MicrosoftDefender",
                 "exabeam" => "Exabeam",
@@ -111,7 +113,26 @@ fn each_read_back_calls_only_the_platforms_read() {
 /// CrowdStrike's `sent_by_update` is not listed: it builds the update's body
 /// with `opentide_compile::crowdstrike::update_rule`, a pure function that
 /// sends nothing, whose name is a write helper's by this list.
-const HELPERS: [(&str, &[&str]); 10] = [
+const HELPERS: [(&str, &[&str]); 11] = [
+    (
+        "carbon_black.rs",
+        &[
+            "fn next_report(",
+            "fn touch(",
+            "fn reads_of(",
+            "async fn audit_get(",
+            "fn ioc_of(",
+            "fn plan_from_body(",
+            "fn audit_plan(",
+            "pub fn deploy_writes(",
+            "fn explainable(",
+            "fn answered(",
+            "fn watchlists_of(",
+            "fn watchlist_named<",
+            "fn report_ids(",
+            "pub fn unchanged(",
+        ],
+    ),
     (
         "crowdstrike.rs",
         &[
@@ -230,6 +251,7 @@ fn the_check_is_not_vacuous() {
         ("sentinel", "create_or_update"),
         ("elastic", "update_rule"),
         ("datadog", "update_rule"),
+        ("carbon_black", "Method::DELETE"),
         ("microsoft_defender", "Method::PATCH"),
         ("exabeam", "update_rule"),
         ("google_secops", "update_text"),

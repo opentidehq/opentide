@@ -224,7 +224,7 @@ pub fn builtin_with(environment: &Environment) -> Registry {
         Box::new(sentinel_one::SentinelOne),
         Box::new(crowdstrike::Crowdstrike::new()),
         Box::new(harfanglab::HarfangLab),
-        Box::new(carbon_black::CarbonBlack),
+        Box::new(carbon_black::CarbonBlack::default()),
         Box::new(elastic::Elastic),
         Box::new(sysdig::Sysdig::default()),
         Box::new(bitdefender::Bitdefender),

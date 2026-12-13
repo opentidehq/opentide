@@ -279,6 +279,7 @@ mod tests {
                 status: "PRODUCTION".into(),
                 action: "update".into(),
                 body: Json::Null,
+                compiled: None,
             },
             remote_id: Some("00000000-0000-4000-8000-000000000001".into()),
             state,

@@ -1295,6 +1295,7 @@ mod drift {
             } else {
                 "compiled"
             }),
+            compiled: None,
         }
     }
 

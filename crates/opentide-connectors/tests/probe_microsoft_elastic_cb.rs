@@ -197,7 +197,7 @@ fn every_platform_here_has_a_prober() {
     assert!(sentinel_platform().prober().is_some());
     assert!(defender_platform().prober().is_some());
     assert!(elastic::Elastic.prober().is_some());
-    assert!(carbon_black::CarbonBlack.prober().is_some());
+    assert!(carbon_black::CarbonBlack::default().prober().is_some());
 }
 
 // ---- Sentinel (Entra ID sign-in, then ARM) ----
@@ -403,7 +403,7 @@ fn elastic_with_an_unset_key_is_reported_before_any_request() {
 fn carbon_black_reads_the_watchlists_and_nothing_else() {
     let wire = Wire::new(Read::Status(200));
     probe(
-        &carbon_black::CarbonBlack,
+        &carbon_black::CarbonBlack::default(),
         CARBON_BLACK_SETUP,
         Some("s3cret-value"),
         &wire,
@@ -419,7 +419,7 @@ fn carbon_black_reads_the_watchlists_and_nothing_else() {
 fn carbon_black_whose_token_is_refused_with_401_fails_authentication() {
     let wire = Wire::new(Read::Status(401));
     let result = probe(
-        &carbon_black::CarbonBlack,
+        &carbon_black::CarbonBlack::default(),
         CARBON_BLACK_SETUP,
         Some("s3cret-value"),
         &wire,
@@ -431,7 +431,7 @@ fn carbon_black_whose_token_is_refused_with_401_fails_authentication() {
 fn carbon_black_that_cannot_be_connected_to_is_unreachable() {
     let wire = Wire::new(Read::Refused);
     let result = probe(
-        &carbon_black::CarbonBlack,
+        &carbon_black::CarbonBlack::default(),
         CARBON_BLACK_SETUP,
         Some("s3cret-value"),
         &wire,
@@ -444,7 +444,7 @@ fn no_error_names_the_secret() {
     let wire = Wire::new(Read::Status(401));
     for (platform, setup) in [
         (&elastic::Elastic as &dyn Platform, ELASTIC_SETUP),
-        (&carbon_black::CarbonBlack, CARBON_BLACK_SETUP),
+        (&carbon_black::CarbonBlack::default(), CARBON_BLACK_SETUP),
     ] {
         let error = probe(platform, setup, Some("s3cret-value"), &wire).unwrap_err();
         assert!(

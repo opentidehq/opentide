@@ -1337,6 +1337,7 @@ fn audit_fixture(
         expect,
         disabled,
         body: body.clone(),
+        compiled: None,
     };
     let connector = MicrosoftDefender::new();
     let audit = block_on(async {
