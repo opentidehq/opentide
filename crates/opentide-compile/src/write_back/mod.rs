@@ -913,6 +913,33 @@ impl Planner<'_> {
                 ),
             )
         })?;
+        // A held entry keyed by an id (Carbon Black's IOCs) is the rule's own
+        // only when the key is the rule's uuid.
+        let own = finding.uuid.as_deref().unwrap_or_default();
+        for pattern in field.held {
+            if let Some(other) = reverse::captured_keys(pattern, path)
+                .into_iter()
+                .find(|key| !key.eq_ignore_ascii_case(own))
+            {
+                return Err((
+                    "not_own_entry",
+                    format!(
+                        "`{path}` is the entry `{other}`, which is not this rule's: the rule's own is `{own}`"
+                    ),
+                ));
+            }
+        }
+        if let Some((code, at, reason)) = field.coupled {
+            let named = bind(at, &[])
+                .as_deref()
+                .and_then(|at| walk(block, at))
+                .and_then(Json::as_str)
+                .filter(|name| !name.is_empty());
+            let rule_name = data.get("name").and_then(Json::as_str).unwrap_or_default();
+            if named.is_some_and(|name| name.trim() != rule_name.trim()) {
+                return Err((code, format!("{}: {reason}", field.id)));
+            }
+        }
         for part in field.parts {
             let at = bind(part, &indexes);
             if at.as_deref().and_then(|at| walk(block, at)).is_some() {
@@ -946,6 +973,7 @@ impl Planner<'_> {
                 compiled: field.compiled,
                 indexes: indexes.clone(),
                 held: held.clone(),
+                canon: field.canon,
             }],
         })
     }
@@ -1184,6 +1212,7 @@ mod tests {
             compiled: &["q"],
             indexes: Vec::new(),
             held: Json::Str("v".to_owned()),
+            canon: None,
         }
     }
 
@@ -1227,5 +1256,31 @@ mod tests {
     fn a_platform_with_no_tenant_lists_none() {
         let ws = workspace("/ws/x.yaml", "a: 1\n");
         assert_eq!(tenant_names(&ws, "sentinel"), Ok(Vec::new()));
+    }
+
+    #[test]
+    fn the_shared_level_is_refused_only_for_a_block_path_that_has_an_index() {
+        const SHARED: &[&str] = &["response", "alert_severity"];
+        let data =
+            Json::parse(r#"{"configurations":{"p":{}},"response":{"alert_severity":"Low"}}"#)
+                .unwrap();
+        let block = Json::parse("{}").unwrap();
+        let held = Json::Str("High".into());
+        // The held path has an index (a wrapper the block does not use): the
+        // shared level is still the field's.
+        let plain = reverse::Field {
+            shared: Some(SHARED),
+            ..reverse::text_field("level", "t", &["x[].v"], &["x[@].v"], &["a"])
+        };
+        let (target, _) = Planner::target("p", (&plain, &[0]), (&data, &block), &held).unwrap();
+        assert_eq!(target.len(), 2);
+        // The block's own path takes the index: one of several entries never
+        // reads a level its siblings share.
+        let indexed = reverse::Field {
+            shared: Some(SHARED),
+            ..reverse::text_field("level", "t", &["x[].v"], &["x[@].v"], &["l", "[]", "v"])
+        };
+        let refused = Planner::target("p", (&indexed, &[0]), (&data, &block), &held).unwrap_err();
+        assert_eq!(refused.0, "field_unset");
     }
 }

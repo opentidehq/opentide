@@ -257,8 +257,8 @@ fn workspace(template: &Template, rule: &str) -> Workspace {
 
 fn same(compiled: &Json, held: &Json) -> bool {
     match (compiled, held) {
-        (Json::Str(a), Json::Str(b)) => a.trim_end() == b.trim_end(),
-        (a, b) => a == b,
+        (Json::Str(a), Json::Str(b)) => a == b,
+        (a, b) => a == b || reverse::whole(a).is_some_and(|a| reverse::whole(b) == Some(a)),
     }
 }
 
@@ -414,7 +414,10 @@ fn every_reverse_fixture_gives_its_text_and_compiles_back_to_its_held_value() {
         .unwrap_or_else(|error| panic!("{name}: {}", error.reason));
         let found = reverse::compiled_values(&compiled, field.compiled, &case.index);
         assert!(
-            found.iter().any(|value| same(value, &case.held)),
+            found.iter().any(|value| match field.canon {
+                Some(canon) => same(&canon(value), &canon(&case.held)),
+                None => same(value, &case.held),
+            }),
             "{name}: compiling {:?} gives {:?}, not {:?} (the body is {})",
             case.text,
             found
@@ -627,7 +630,12 @@ fn a_splunk_severity_the_trigger_sets_is_written_as_the_number_it_holds() {
             "    status: STAGING\n    trigger:\n      severity: 3\n",
         )
     };
-    let write_back = plan_for("splunk", own, r"alert\.severity", r#"{"alert.severity":6}"#);
+    let write_back = plan_for(
+        "splunk",
+        own,
+        r"alert\.severity",
+        r#"{"alert.severity":"6"}"#,
+    );
     assert!(
         write_back.not_expressible.is_empty(),
         "{:?}",
@@ -742,7 +750,7 @@ fn a_splunk_level_the_notable_carries_too_is_not_written_to_the_shared_level() {
             )
         },
         r"alert\.severity",
-        r#"{"alert.severity":3}"#,
+        r#"{"alert.severity":"3"}"#,
     );
     assert!(write_back.files().is_empty(), "{:?}", write_back.files());
     assert_eq!(write_back.not_expressible[0].code, "derived_field");
@@ -760,7 +768,7 @@ fn a_splunk_advanced_alert_severity_overrides_both_levels() {
         "splunk",
         advanced,
         r"alert\.severity",
-        r#"{"alert.severity":3}"#,
+        r#"{"alert.severity":"3"}"#,
     );
     assert!(write_back.files().is_empty());
     assert_eq!(write_back.not_expressible[0].code, "compiled_from_parts");
@@ -779,13 +787,33 @@ fn an_index_beyond_the_blocks_list_is_not_written() {
 
 #[test]
 fn a_carbon_black_query_with_a_line_break_is_not_written_back() {
-    let held = r#"{"iocs_v2":{"11111111-2222-4333-8444-555555555555":{"values":["a\nb"]}}}"#;
+    let held = r#"{"iocs_v2":{"00000000-0000-4000-8003-000000000005":{"values":["a\nb"]}}}"#;
     let write_back = plan_for(
         "carbon_black_cloud",
         |text| text,
-        "iocs_v2.11111111-2222-4333-8444-555555555555.values[0]",
+        "iocs_v2.00000000-0000-4000-8003-000000000005.values[0]",
         held,
     );
     assert!(write_back.files().is_empty());
     assert_eq!(write_back.not_expressible[0].code, "forward_normalises");
+}
+
+#[test]
+fn a_rule_that_does_not_compile_as_it_stands_is_not_written_to() {
+    // The tenant's `allow_skew` is not a number: the rule compiles for no
+    // edit, and there is no unedited compile to compare the edit with.
+    let mut template = template("splunk", None);
+    template.config = Some((
+        "splunk.toml".to_owned(),
+        "[platform]\nenabled = true\n\n[[tenants]]\nname = \"prod\"\n[tenants.setup]\nallow_skew = \"abc\"\n".to_owned(),
+    ));
+    let write_back = plan_in(
+        "splunk",
+        template,
+        |text| text,
+        "search",
+        r#"{"search":"index=other"}"#,
+    );
+    assert!(write_back.files().is_empty());
+    assert_eq!(write_back.not_expressible[0].code, "baseline_failed");
 }

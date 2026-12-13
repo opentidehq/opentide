@@ -72,9 +72,18 @@ pub struct Field {
     /// (a line break), `trim` (white space at either end), `cr` (a carriage
     /// return), with why.
     pub forbid: Option<(&'static str, &'static str)>,
+    /// A block path that, when it names a value other than the rule's own
+    /// name, makes the held value the product of other rules too (a shared
+    /// Carbon Black report holds the highest severity of its rules): the
+    /// code, the path and the reason.
+    /// How the platform reads a held value and the compiled one as equal
+    /// where they are written differently (Sysdig's `info` and `INFORMATIONAL`),
+    /// applied to both before they are compared.
+    pub canon: Option<fn(&Json) -> Json>,
+    pub coupled: Option<(&'static str, &'static [&'static str], &'static str)>,
 }
 
-const fn text_field(
+pub(crate) const fn text_field(
     id: &'static str,
     forward: &'static str,
     held: &'static [&'static str],
@@ -94,6 +103,8 @@ const fn text_field(
         shape: Shape::Text,
         ambiguous: &[],
         forbid: None,
+        coupled: None,
+        canon: None,
     }
 }
 
@@ -151,6 +162,7 @@ const SYSDIG_PRIORITY: &[(&str, &str)] = &[
     ("warning", "WARNING"),
     ("notice", "NOTICE"),
     ("info", "INFORMATIONAL"),
+    ("informational", "INFORMATIONAL"),
     ("debug", "DEBUG"),
 ];
 const SYSDIG_PRIORITY_SHARED: &[(&str, &str)] = &[
@@ -159,6 +171,7 @@ const SYSDIG_PRIORITY_SHARED: &[(&str, &str)] = &[
     ("warning", "Medium"),
     ("notice", "Low"),
     ("info", "Informational"),
+    ("informational", "Informational"),
 ];
 
 const SENTINEL: &[Field] = &[
@@ -186,13 +199,16 @@ const SENTINEL: &[Field] = &[
 ];
 
 const SPLUNK: &[Field] = &[
-    text_field(
-        "query",
-        "splunk::create_query",
-        &["search"],
-        &["search", "[].body.search"],
-        &["query"],
-    ),
+    Field {
+        forbid: Some(("trim", "Splunk trims the block's query on the way out")),
+        ..text_field(
+            "query",
+            "splunk::create_query",
+            &["search"],
+            &["search", "[].body.search"],
+            &["query"],
+        )
+    },
     Field {
         shared: Some(SHARED_SEVERITY),
         shared_shape: Some(Shape::Number(SPLUNK_SEVERITY)),
@@ -209,13 +225,19 @@ const SPLUNK: &[Field] = &[
     },
 ];
 
-const ELASTIC: &[Field] = &[text_field(
-    "query",
-    "elastic::compile",
-    &["query"],
-    &["payload.query", "query"],
-    &["query"],
-)];
+const ELASTIC: &[Field] = &[Field {
+    forbid: Some((
+        "trim_end",
+        "Elastic trims the end of the block's query on the way out",
+    )),
+    ..text_field(
+        "query",
+        "elastic::compile",
+        &["query"],
+        &["payload.query", "query"],
+        &["query"],
+    )
+}];
 
 const DEFENDER: &[Field] = &[
     Field {
@@ -310,7 +332,7 @@ const CARBON_BLACK: &[Field] = &[
         // splits into several on the way out.
         forbid: Some((
             "newline",
-            "Carbon Black sends one IOC value per query line, so a query with a line break is split into several values",
+            "Carbon Black's forward mapping replaces each line break of a query with a space, so a held query never has one and the text written would not compile back to it",
         )),
         ..text_field(
             "query",
@@ -327,6 +349,11 @@ const CARBON_BLACK: &[Field] = &[
     },
     Field {
         shared: Some(SHARED_SEVERITY),
+        coupled: Some((
+            "shared_block",
+            &["report"],
+            "the block's `report` names a report other rules share, and a shared report holds the highest severity of its rules",
+        )),
         shape: Shape::Number(CARBON_BLACK_SEVERITY),
         ..text_field(
             "severity",
@@ -462,7 +489,24 @@ const HARFANGLAB: &[Field] = &[Field {
     )
 }];
 
+/// Sysdig's priority names are upper case, `INFO` standing for
+/// `INFORMATIONAL`; the API may answer them in any case.
+fn sysdig_priority(value: &Json) -> Json {
+    match value {
+        Json::Str(text) => {
+            let upper = text.trim().to_uppercase();
+            Json::Str(if upper == "INFO" {
+                "INFORMATIONAL".to_owned()
+            } else {
+                upper
+            })
+        }
+        other => other.clone(),
+    }
+}
+
 const SYSDIG: &[Field] = &[Field {
+    canon: Some(sysdig_priority),
     shared: Some(SHARED_SEVERITY),
     shared_shape: Some(Shape::Table(SYSDIG_PRIORITY_SHARED)),
     shape: Shape::Table(SYSDIG_PRIORITY),
@@ -504,18 +548,19 @@ const REFUSED: &[(&str, &str, &str, &str)] = &[
         "an Exabeam sequence's condition is built from the block's `threshold` parts",
     ),
     (
-        "harfanglab",
-        "detection",
-        "compiled_from_parts",
-        "a Sigma rule's detection is YAML built from the block's `sigma` parts",
-    ),
-    (
         "bitdefender",
-        "params.settings.criteria",
+        "settings.criteriaList",
         "compiled_from_parts",
         "a Basic rule's criteria are built from the block's `criteria` parts",
     ),
 ];
+
+/// The `REFUSED` table: platform, path and reason of each entry.
+pub fn refused_entries() -> impl Iterator<Item = (&'static str, &'static str, &'static str)> {
+    REFUSED
+        .iter()
+        .map(|(platform, path, _, reason)| (*platform, *path, *reason))
+}
 
 /// The platform's fields that have a reverse mapping.
 pub fn fields(platform: &str) -> &'static [Field] {
@@ -547,6 +592,21 @@ pub fn lookup(platform: &str, path: &str) -> Option<(&'static Field, Vec<usize>)
             .find_map(|pattern| match_indexes(pattern, path))
             .map(|indexes| (field, indexes))
     })
+}
+
+/// The keys `path` has where `pattern` has `*`, when it is `pattern`.
+pub fn captured_keys(pattern: &str, path: &str) -> Vec<String> {
+    let (Some(pattern), Some(path)) = (split(pattern, true), split(path, false)) else {
+        return Vec::new();
+    };
+    pattern
+        .iter()
+        .zip(&path)
+        .filter_map(|(pattern, step)| match (pattern, step) {
+            (Seg::AnyKey, Seg::Key(key)) => Some(key.clone()),
+            _ => None,
+        })
+        .collect()
 }
 
 /// The specific refusal of a held path the platform's compiler makes from
@@ -818,6 +878,24 @@ pub fn candidates<'a>(json: &'a Json, segs: &[Seg], bound: &[usize]) -> Vec<&'a 
     }
 }
 
+/// The whole number a held value stands for: an integer, a float with no
+/// fraction, or decimal digits as text (Splunk holds every setting as text;
+/// no sign, no white space).
+pub fn whole(held: &Json) -> Option<i64> {
+    match held {
+        Json::Int(number) => Some(*number),
+        Json::Float(number) if number.fract() == 0.0 && number.abs() < 9.0e15 =>
+        {
+            #[expect(clippy::cast_possible_truncation, reason = "a whole number below 2^53")]
+            Some(*number as i64)
+        }
+        Json::Str(text) if !text.is_empty() && text.bytes().all(|b| b.is_ascii_digit()) => {
+            text.parse().ok()
+        }
+        _ => None,
+    }
+}
+
 /// Why a held value has no text to write.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Refusal {
@@ -857,8 +935,9 @@ impl Field {
             ),
         };
         let text = |name: &str| Ok(Value::Text(name.to_owned()));
-        if let Json::Int(number) = held
-            && let Some((_, reason)) = self.ambiguous.iter().find(|(value, _)| value == number)
+        let whole_number = whole(held);
+        if let Some(number) = whole_number
+            && let Some((_, reason)) = self.ambiguous.iter().find(|(value, _)| *value == number)
         {
             return Err(Refusal {
                 code: "version_dependent",
@@ -869,6 +948,7 @@ impl Field {
             let hit = match kind {
                 "newline" => held.contains(['\n', '\r']),
                 "cr" => held.contains('\r'),
+                "trim_end" => held.trim_end() != held,
                 _ => held.trim() != held,
             };
             if hit {
@@ -884,20 +964,28 @@ impl Field {
                 .iter()
                 .find(|name| **name == held)
                 .map_or_else(|| Err(outside(&format!("`{held}`"))), |name| text(name)),
-            (Shape::Table(table), Json::Str(held)) => {
-                table.iter().find(|(from, _)| from == held).map_or_else(
+            (Shape::Table(table), Json::Str(held)) => table
+                .iter()
+                .find(|(from, _)| from.eq_ignore_ascii_case(held))
+                .map_or_else(
                     || Err(outside(&format!("`{held}`"))),
                     |(_, name)| text(name),
-                )
+                ),
+            (Shape::Number(table), _) if whole_number.is_some() => {
+                let number = whole_number.unwrap_or_default();
+                table
+                    .iter()
+                    .find(|(from, _)| *from == number)
+                    .map_or_else(|| Err(outside(&number.to_string())), |(_, name)| text(name))
             }
-            (Shape::Number(table), Json::Int(number)) => table
-                .iter()
-                .find(|(from, _)| from == number)
-                .map_or_else(|| Err(outside(&number.to_string())), |(_, name)| text(name)),
-            (Shape::Int(min, max), Json::Int(number)) if (min..=max).contains(number) => {
-                Ok(Value::Int(*number))
+            (Shape::Int(min, max), _) if whole_number.is_some() => {
+                let number = whole_number.unwrap_or_default();
+                if (min..=max).contains(&number) {
+                    Ok(Value::Int(number))
+                } else {
+                    Err(outside(&number.to_string()))
+                }
             }
-            (Shape::Int(..), Json::Int(number)) => Err(outside(&number.to_string())),
             _ => Err(outside("a value of another type")),
         }
     }
@@ -1221,14 +1309,22 @@ mod tests {
         let out = severity.text(&Json::Int(7)).unwrap_err();
         assert_eq!(out.code, "outside_schema");
         assert!(out.reason.contains("holds 7 for"), "{}", out.reason);
-        assert!(
-            severity
-                .text(&Json::Str("7".into()))
-                .unwrap_err()
-                .reason
-                .contains("another type")
+        // Splunk holds every setting as text: decimal digits are the number.
+        assert_eq!(severity.text(&Json::Str("5".into())), Ok(Value::Int(5)));
+        assert_eq!(
+            severity.text(&Json::Str("7".into())).unwrap_err().code,
+            "outside_schema"
         );
-        assert!(severity.text(&Json::Str("5".into())).is_err());
+        for not_a_number in ["+5", " 5", "5 ", "-5", "5.0", "", "five", "٥"] {
+            let refusal = severity.text(&Json::Str(not_a_number.into())).unwrap_err();
+            assert!(
+                refusal.reason.contains("another type"),
+                "{not_a_number:?}: {}",
+                refusal.reason
+            );
+        }
+        assert_eq!(severity.text(&Json::Float(5.0)), Ok(Value::Int(5)));
+        assert!(severity.text(&Json::Float(5.5)).is_err());
         assert_eq!(
             severity.shared_text(&Json::Int(2)),
             Ok(Value::Text("Informational".into()))

@@ -97,6 +97,25 @@ fn audit(platform: &str, held: &Json) -> Audit {
     }
 }
 
+/// The held body in the form a finding carries it: a Carbon Black report's
+/// IOCs keyed by their id (what its read-back compares), a Sysdig case's rule.
+fn held_view(platform: &str, held: &Json) -> Json {
+    match platform {
+        "sysdig" => held.get("rule").cloned().unwrap(),
+        "carbon_black_cloud" => {
+            let mut out = held.as_object().unwrap().clone();
+            let mut keyed = opentide_compile::json::Object::new();
+            for ioc in held.get("iocs_v2").and_then(Json::as_array).unwrap() {
+                let id = ioc.get("id").and_then(Json::as_str).unwrap();
+                keyed.insert(id.to_owned(), ioc.clone());
+            }
+            out.insert("iocs_v2".into(), Json::Object(keyed));
+            Json::Object(out)
+        }
+        _ => held.clone(),
+    }
+}
+
 /// One change to the as-deployed fixture: the platform, its fixture, the
 /// path changed, the new value, and the field every difference must find.
 const CHANGES: &[(&str, &str, &str, &str, &str)] = &[
@@ -272,6 +291,24 @@ fn every_difference_the_connectors_emit_for_a_mapped_field_finds_its_reverse_map
             found.iter().any(|(_, id)| *id == Some(*field)),
             "{name}: the connector names {found:?}, and none is {field}"
         );
+        // The held VALUE at each path, in the form the read-back compares
+        // (a Carbon Black report keyed by IOC id, a Sysdig rule), is one the
+        // field can write: a number held as text, or a float, is not refused.
+        let view = held_view(platform, &changed);
+        for difference in &audited.differences {
+            let Some((found, _)) = reverse::lookup(platform, &difference.path) else {
+                continue;
+            };
+            let segs = reverse::split(&difference.path, false).unwrap();
+            let value = reverse::json_at(&view, &segs)
+                .unwrap_or_else(|| panic!("{name}: the held body has no {}", difference.path));
+            assert!(
+                found.text(value).is_ok() || found.shared_text(value).is_ok(),
+                "{name}: {} cannot write the held {value:?}: {:?}",
+                found.id,
+                found.text(value)
+            );
+        }
         // Nothing else is mapped to another field by mistake.
         for (path, id) in &found {
             assert!(
@@ -323,4 +360,59 @@ fn a_path_the_fixtures_name_is_mapped_exactly_when_the_table_says() {
         }
     }
     assert!(mapped >= 8, "only {mapped} paths found a field");
+}
+
+/// Changes whose differences the table refuses with a reason of its own.
+const REFUSED_CHANGES: &[(&str, &str, &str, &str)] = &[
+    ("elastic", "as_kibana_answers", "severity", "\"low\""),
+    ("elastic", "as_kibana_answers", "risk_score", "21"),
+];
+
+#[test]
+fn every_refused_path_is_one_a_connector_emits() {
+    // The paths the connectors name: every expected fixture's, and those of
+    // the changes above.
+    let mut emitted: Vec<(String, String)> = Vec::new();
+    for platform in std::fs::read_dir(root()).unwrap() {
+        let platform = platform.unwrap().path();
+        let name = platform.file_name().unwrap().to_string_lossy().into_owned();
+        let expected = platform.join("expected");
+        if !expected.is_dir() {
+            continue;
+        }
+        for file in std::fs::read_dir(expected).unwrap() {
+            let json = read(&file.unwrap().path());
+            for difference in json
+                .get("differences")
+                .and_then(Json::as_array)
+                .into_iter()
+                .flatten()
+            {
+                let path = difference.get("path").and_then(Json::as_str).unwrap();
+                emitted.push((name.clone(), path.to_owned()));
+            }
+        }
+    }
+    for (platform, file, path, value) in REFUSED_CHANGES {
+        let held = read(
+            &root()
+                .join(platform)
+                .join("held")
+                .join(format!("{file}.json")),
+        );
+        let audited = audit(platform, &with(&held, path, Json::parse(value).unwrap()));
+        for difference in audited.differences {
+            emitted.push(((*platform).to_owned(), difference.path));
+        }
+    }
+    let mut entries = 0;
+    for (platform, prefix, reason) in reverse::refused_entries() {
+        entries += 1;
+        assert!(
+            emitted.iter().any(|(name, path)| name == platform
+                && reverse::refused(name, path).is_some_and(|(_, found)| found == reason)),
+            "{platform}: no connector emits a path under `{prefix}`"
+        );
+    }
+    assert!(entries >= 5);
 }

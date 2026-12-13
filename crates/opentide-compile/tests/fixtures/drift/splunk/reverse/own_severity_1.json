@@ -1,6 +1,6 @@
 {
   "field": "severity",
-  "held": 1,
+  "held": "1",
   "text": 1,
   "variant": "own_severity"
 }

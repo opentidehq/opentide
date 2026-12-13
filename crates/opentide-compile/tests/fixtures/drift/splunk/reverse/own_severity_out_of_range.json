@@ -1,6 +1,6 @@
 {
   "field": "severity",
-  "held": 7,
+  "held": "7",
   "refused": "outside_schema",
   "variant": "own_severity"
 }

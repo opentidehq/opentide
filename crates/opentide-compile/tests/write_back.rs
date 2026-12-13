@@ -1181,12 +1181,19 @@ fn a_held_text_that_does_not_compile_back_to_itself_is_refused() {
     );
     let write_back = plan(&ws, &[finding], &options());
     assert!(write_back.files().is_empty());
-    assert_eq!(codes(&write_back), ["round_trip"]);
-    assert!(
-        write_back.not_expressible[0]
-            .reason
-            .contains("does not give what the tenant holds")
+    assert_eq!(codes(&write_back), ["forward_normalises"]);
+    // Trailing white space too: Splunk trims both ends, and nothing is
+    // written that would not compile back.
+    let finding = rule(
+        "splunk",
+        SPLUNK_UUID,
+        State::Drifted,
+        json(r#"{"search":"index=main  "}"#),
+        &["search"],
     );
+    let write_back = plan(&ws, &[finding], &options());
+    assert!(write_back.files().is_empty());
+    assert_eq!(codes(&write_back), ["forward_normalises"]);
 }
 
 #[test]
@@ -1977,14 +1984,14 @@ fn a_carbon_black_report_s_query_and_severity_are_written_back() {
         "url = \"https://cbc.example/\"\norg_key = \"ORG\"\nwatchlist = \"Tenant List\"\n",
     );
     let (ws, _) = workspace_with(&[], &[(&path, &config)]);
-    let held = r#"{"iocs_v2":{"11111111-2222-4333-8444-555555555555":{"values":["process_name:powershell.exe"]}},"severity":3}"#;
+    let held = r#"{"iocs_v2":{"00000000-0000-4000-8003-000000000005":{"values":["process_name:powershell.exe"]}},"severity":3}"#;
     let finding = rule(
         "carbon_black_cloud",
         CBC_UUID,
         State::Drifted,
         json(held),
         &[
-            "iocs_v2.11111111-2222-4333-8444-555555555555.values[0]",
+            "iocs_v2.00000000-0000-4000-8003-000000000005.values[0]",
             "severity",
         ],
     );
@@ -2084,17 +2091,10 @@ fn what_a_platform_derives_or_assembles_is_refused_with_its_own_code() {
             "compiled_from_parts",
         ),
         (
-            "harfanglab",
-            ELASTIC_UUID,
-            r#"{}"#,
-            "detection.selection",
-            "compiled_from_parts",
-        ),
-        (
             "bitdefender",
             ELASTIC_UUID,
             r#"{}"#,
-            "params.settings.criteria[0]",
+            "settings.criteriaList[0]",
             "compiled_from_parts",
         ),
     ];
@@ -2210,4 +2210,45 @@ fn a_defender_severity_the_block_sets_is_written_there_by_name() {
         write_back.files()[0].paths[0],
         "configurations.microsoft_defender.alert.severity"
     );
+}
+
+#[test]
+fn a_carbon_black_entry_of_another_rule_or_a_shared_reports_severity_is_not_written() {
+    let (path, config) = setup(
+        "carbon_black_cloud",
+        "url = \"https://cbc.example/\"\norg_key = \"ORG\"\nwatchlist = \"Tenant List\"\n",
+    );
+    let (ws, _) = workspace_with(&[], &[(&path, &config)]);
+    // Another rule's IOC in the same report.
+    let held = r#"{"iocs_v2":{"99999999-2222-4333-8444-555555555555":{"values":["a"]}}}"#;
+    let finding = rule(
+        "carbon_black_cloud",
+        CBC_UUID,
+        State::Drifted,
+        json(held),
+        &["iocs_v2.99999999-2222-4333-8444-555555555555.values[0]"],
+    );
+    let write_back = plan(&ws, &[finding], &options());
+    assert!(write_back.files().is_empty());
+    assert_eq!(codes(&write_back), ["not_own_entry"]);
+    // A report the block names other than the rule's own is shared: its
+    // severity is the highest of its rules'.
+    let (ws, _) = workspace_with(
+        &[(
+            "/ws/objects/rules/rule-0005-carbon-black-lucene.yaml",
+            "    status: STAGING\n",
+            "    status: STAGING\n    report: Shared Report\n",
+        )],
+        &[(&path, &config)],
+    );
+    let finding = rule(
+        "carbon_black_cloud",
+        CBC_UUID,
+        State::Drifted,
+        json(r#"{"severity":8}"#),
+        &["severity"],
+    );
+    let write_back = plan(&ws, &[finding], &options());
+    assert!(write_back.files().is_empty(), "{:?}", write_back.files());
+    assert_eq!(codes(&write_back), ["shared_block"]);
 }

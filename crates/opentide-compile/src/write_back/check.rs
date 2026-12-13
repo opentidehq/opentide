@@ -25,6 +25,8 @@ pub(crate) struct Check {
     /// The indexes the held path had, which `[@]` in a pattern takes in turn.
     pub(crate) indexes: Vec<usize>,
     pub(crate) held: Json,
+    /// The field's reading of equal values written differently.
+    pub(crate) canon: Option<fn(&Json) -> Json>,
 }
 
 /// A failure: the intent, the field, a code and the reason.
@@ -114,9 +116,10 @@ pub(crate) fn round_trips(
                 .collect();
         }
     };
-    // The rule as it stands, to tell what else the edit changes; where it
-    // does not load or compile, there is nothing to compare.
-    let before = Compiler::new(ws).ok();
+    // The rule as it stands, to tell what else the edit changes; a rule that
+    // does not compile as it stands has nothing to compare, and nothing is
+    // written to it.
+    let before = Compiler::new(ws);
     let mut failures = Vec::new();
     for (intent, check) in &checks {
         // Every field the plan edits in this rule for this tenant is allowed
@@ -132,8 +135,21 @@ pub(crate) fn round_trips(
             .collect();
         let before = before
             .as_ref()
-            .and_then(|compiler| compiler.compile(check).ok());
-        if let Err((code, reason)) = verify(&after, before.as_ref(), check, &allowed) {
+            .map_err(Clone::clone)
+            .and_then(|compiler| compiler.compile(check));
+        let before = match before {
+            Ok(before) => before,
+            Err(reason) => {
+                failures.push((
+                    intent.id,
+                    Some(check.field.to_owned()),
+                    "baseline_failed",
+                    format!("the rule as it stands does not compile for the tenant, so the edit cannot be compared with it: {reason}"),
+                ));
+                continue;
+            }
+        };
+        if let Err((code, reason)) = verify(&after, &before, check, &allowed) {
             failures.push((intent.id, Some(check.field.to_owned()), code, reason));
         }
     }
@@ -142,7 +158,7 @@ pub(crate) fn round_trips(
 
 fn verify(
     after: &Compiler,
-    before: Option<&Json>,
+    before: &Json,
     check: &Check,
     allowed: &[&Check],
 ) -> Result<(), (&'static str, String)> {
@@ -153,7 +169,10 @@ fn verify(
     // value; a match at another index is another entry's.
     if !values(&compiled, check)
         .into_iter()
-        .any(|value| same(value, &check.held))
+        .any(|value| match check.canon {
+            Some(canon) => same(&canon(value), &canon(&check.held)),
+            None => same(value, &check.held),
+        })
     {
         return Err((
             "round_trip",
@@ -163,28 +182,26 @@ fn verify(
             ),
         ));
     }
-    if let Some(before) = before {
-        let mut changed = Vec::new();
-        differing(before, &compiled, &mut Vec::new(), &mut changed);
-        let stray = changed.iter().find(|path| {
-            !allowed.iter().any(|other| {
-                other
-                    .compiled
-                    .iter()
-                    .filter_map(|pattern| split(pattern, true))
-                    .any(|pattern| covers(&pattern, path, &other.indexes))
-            })
-        });
-        if let Some(path) = stray {
-            return Err((
-                "derived_field",
-                format!(
-                    "writing {} also changes what the rule compiles to at `{}`, which the tenant is not reported to differ in",
-                    check.field,
-                    render(path)
-                ),
-            ));
-        }
+    let mut changed = Vec::new();
+    differing(before, &compiled, &mut Vec::new(), &mut changed);
+    let stray = changed.iter().find(|path| {
+        !allowed.iter().any(|other| {
+            other
+                .compiled
+                .iter()
+                .filter_map(|pattern| split(pattern, true))
+                .any(|pattern| covers(&pattern, path, &other.indexes))
+        })
+    });
+    if let Some(path) = stray {
+        return Err((
+            "derived_field",
+            format!(
+                "writing {} also changes what the rule compiles to at `{}`, which the tenant is not reported to differ in",
+                check.field,
+                render(path)
+            ),
+        ));
     }
     Ok(())
 }
@@ -194,13 +211,12 @@ pub(crate) fn values<'a>(compiled: &'a Json, check: &Check) -> Vec<&'a Json> {
     reverse::compiled_values(compiled, check.compiled, &check.indexes)
 }
 
-/// Whether `pattern` names `path` or a place above it, with `[@]` taking
-/// `bound` in turn.
+/// Whether `pattern` names `path`, or a place inside it, or the array the
+/// field is an entry of (whose length changed): never the root or a key
+/// above that array. `[@]` takes `bound` in turn.
 fn covers(pattern: &[Seg], path: &[Seg], bound: &[usize]) -> bool {
     let mut bound = bound.iter();
-    // The path is the field itself or inside it, or is one the field is
-    // inside of (an array whose length changed).
-    pattern
+    let agrees = pattern
         .iter()
         .zip(path)
         .all(|(pattern, step)| match pattern {
@@ -211,7 +227,14 @@ fn covers(pattern: &[Seg], path: &[Seg], bound: &[usize]) -> bool {
             Seg::AnyKey => matches!(step, Seg::Key(_)),
             Seg::Key(name) => matches!(step, Seg::Key(key) if key == name),
             Seg::Index(index) => matches!(step, Seg::Index(at) if at == index),
-        })
+        });
+    if !agrees {
+        return false;
+    }
+    path.len() >= pattern.len()
+        // The field's own array: the path ends where the pattern steps into
+        // an index, and is not the root.
+        || (!path.is_empty() && matches!(pattern[path.len()], Seg::Bound | Seg::AnyIndex))
 }
 
 /// The paths at which `a` and `b` differ; an array of another length, or a
@@ -262,12 +285,14 @@ fn render(path: &[Seg]) -> String {
     out
 }
 
-/// Equal, a string's trailing white space aside (what drift's profiles ignore
-/// of a query).
+/// Equal: a string exactly (a forward mapping that trims or rewrites text
+/// makes the round trip fail, or the field's `forbid` refuse it first), a
+/// number as the number it stands for (Splunk holds `"5"` where the rule
+/// compiles `5`).
 fn same(compiled: &Json, held: &Json) -> bool {
     match (compiled, held) {
-        (Json::Str(a), Json::Str(b)) => a.trim_end() == b.trim_end(),
-        (a, b) => a == b,
+        (Json::Str(a), Json::Str(b)) => a == b,
+        (a, b) => a == b || reverse::whole(a).is_some_and(|a| reverse::whole(b) == Some(a)),
     }
 }
 
@@ -277,8 +302,12 @@ mod tests {
     use super::*;
 
     #[test]
-    fn a_string_is_equal_to_its_held_text_up_to_trailing_white_space() {
-        assert!(same(&Json::Str("a\n".into()), &Json::Str("a".into())));
+    fn a_string_is_equal_to_its_held_text_exactly_and_a_number_as_the_number() {
+        assert!(!same(&Json::Str("a\n".into()), &Json::Str("a".into())));
+        assert!(same(&Json::Int(5), &Json::Str("5".into())));
+        assert!(same(&Json::Str("5".into()), &Json::Float(5.0)));
+        assert!(!same(&Json::Int(5), &Json::Str("+5".into())));
+        assert!(!same(&Json::Int(5), &Json::Str("6".into())));
         assert!(!same(&Json::Str(" a".into()), &Json::Str("a".into())));
         assert!(same(&Json::Int(3), &Json::Int(3)));
         assert!(!same(&Json::Int(3), &Json::Int(4)));
@@ -306,6 +335,7 @@ mod tests {
             compiled: &["queries[@].query"],
             indexes: indexes.to_vec(),
             held: Json::Str("b".into()),
+            canon: None,
         }
     }
 
@@ -330,5 +360,26 @@ mod tests {
         assert!(covers(&pattern, &out[0], &[1]));
         assert!(!covers(&pattern, &out[0], &[0]));
         assert!(!covers(&pattern, &out[1], &[1]));
+    }
+
+    #[test]
+    fn a_difference_is_allowed_at_the_field_and_its_own_array_only() {
+        let pattern = split("queries[@].query", true).unwrap();
+        let at = |path: &str| split(path, false).unwrap();
+        // The field, and inside it.
+        assert!(covers(&pattern, &at("queries[1].query"), &[1]));
+        assert!(covers(&pattern, &at("queries[1].query.x"), &[1]));
+        // The field's own array growing or shrinking.
+        assert!(covers(&pattern, &at("queries"), &[1]));
+        // The root, another key, a sibling of the field and another entry are not.
+        assert!(!covers(&pattern, &[], &[1]));
+        assert!(!covers(&pattern, &at("cases"), &[1]));
+        assert!(!covers(&pattern, &at("queries[1].name"), &[1]));
+        assert!(!covers(&pattern, &at("queries[0].query"), &[1]));
+        // A root array of wrappers is the root, whatever its length.
+        let wrapped = split("[].body.search", true).unwrap();
+        assert!(!covers(&wrapped, &[], &[]));
+        assert!(covers(&wrapped, &at("[0].body.search"), &[]));
+        assert!(!covers(&wrapped, &at("[0].body.name"), &[]));
     }
 }

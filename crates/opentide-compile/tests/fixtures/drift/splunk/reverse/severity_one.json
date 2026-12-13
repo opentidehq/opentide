@@ -1,5 +1,5 @@
 {
   "field": "severity",
-  "held": 1,
+  "held": "1",
   "refused": "outside_schema"
 }
