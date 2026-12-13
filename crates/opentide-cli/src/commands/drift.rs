@@ -7,8 +7,8 @@
 //! reaches, as `opentide deploy --dry-run` shows it. The remote id is the
 //! one a deploy addresses: the rule's UUID, or the vendor id deployment
 //! state records. Each rule is then read back through its platform's
-//! [`Auditor`], which makes only the read a deploy makes before it writes
-//! and compares as that deploy compares (`opentide_connectors::drift`): a
+//! [`Auditor`], which makes only the read, and decides by the platform's
+//! unchanged check (`opentide_connectors::drift`): a
 //! rule is in sync exactly when the next deploy would send it nothing.
 //!
 //! Nothing is written to a tenant. A platform with no read-back is reported

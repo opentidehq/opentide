@@ -2,10 +2,10 @@
 //! to a tenant (the compiled body) against the rule the tenant holds (the
 //! connector's read of it), field by field.
 //!
-//! **The verdict is the deploy's own.** A deploy that finds the tenant's rule
+//! **The verdict is the platform's unchanged check.** A deploy that reads first and finds the tenant's rule
 //! already as a write would leave it sends nothing (`rule_unchanged`,
 //! #1711); drift reports `in_sync` exactly when that deploy would skip the
-//! write, by calling the very function the deploy calls (Sentinel `holds`,
+//! write, by calling the very function the deploy calls where it reads first (Sentinel `holds`,
 //! Elastic `unchanged`, Datadog `unchanged_check`), never a second
 //! implementation of it ([`crate::connector::Audit::of`]).
 //!
@@ -352,7 +352,7 @@ pub fn resolve_placeholders(expected: &Json, held: &Json) -> Json {
 /// Every field where the tenant's rule (`observed`) differs from the one a
 /// deploy sends (`expected`), under `profile`, in the order of the expected
 /// document, then the members only the tenant has. Empty: nothing identified.
-/// The deploy's own check decides whether a rule is in sync
+/// The platform's unchanged check decides whether a rule is in sync
 /// ([`crate::connector::Audit::of`]); this only explains.
 pub fn diff(expected: &Json, observed: &Json, profile: &Profile) -> Vec<Difference> {
     let mut found = Vec::new();

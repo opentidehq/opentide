@@ -1451,8 +1451,8 @@ impl Audit {
     /// The verdict on the rule the tenant answered (`held`, `None` when it
     /// has none).
     ///
-    /// `would_write` is the platform's own unchanged check, the function its
-    /// deploy calls before it writes (Sentinel `holds`, Elastic `unchanged`,
+    /// `would_write` is the platform's pure unchanged check, which its deploy calls before it writes
+    /// where it reads first (Sentinel `holds`, Elastic `unchanged`,
     /// Datadog `unchanged_check`): `true` when the deploy would write the rule
     /// to `held`. It alone decides between [`AuditState::InSync`] and
     /// [`AuditState::Drifted`]. `explain` lists the fields that differ

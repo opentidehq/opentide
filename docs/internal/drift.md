@@ -1,14 +1,15 @@
 ---
 title: "Design: opentide drift"
-description: How opentide drift compares each tenant with the repository, why its verdict is each deploy's own unchanged check, what each platform's read-back returns, how an object kind joins, and the rollout.
+description: How opentide drift compares each tenant with the repository, why its verdict is the platform's unchanged check, what each platform's read-back returns, how an object kind joins, and the rollout.
 ---
 
 # Design: `opentide drift`
 
 **Conclusion.** `opentide drift` reports drift between the repository and each tenant, read-only,
 on a nightly schedule. A rule is **in sync exactly when the next `opentide deploy` would send it
-nothing**, and **the verdict is the deploy's own unchanged check**: the function each deploy calls
-before it writes (#1711) is the function drift calls, never a second implementation of it. The
+nothing**, and **the verdict is the platform's unchanged check**: a pure `unchanged(expected, held)` beside the
+deploy that models the deploy's write. A deploy that reads first calls it before it writes (#1711),
+and drift calls the same function, never a second implementation of it. The
 platform's profile only *explains* a verdict that is not `in_sync`, by listing the fields that differ.
 The normative text is [RFC 0024](https://github.com/opentidehq/specifications/blob/main/rfcs/0024-drift-detection.md)
 sections 4 to 11.
@@ -58,7 +59,7 @@ repository ──► opentide_compile::dry_run::run (PREVIEW + RELEASE, all, kee
                  │ GET the rule (read-only)                       (Sentinel, Elastic, Datadog)
                  ▼
    Audit::of(expect, held, would_write, explain)
-        in_sync = !would_write(held)             # the deploy's own check, called
+        in_sync = !would_write(held)             # the platform's unchanged check, called
         differences = explain(held)              # drift::diff under the profile, only when it writes
                  ▼
              Finding { kind, state, differences[], reason } ─► summary · JSON · Markdown · exit code
@@ -115,7 +116,7 @@ the report's shape:
 | Key | `Expected` (platform, tenant, uuid); `Finding.kind` | its own key (a Falco entry's `{kind, name, append}`; a membership's rule and policy) |
 | Expectation | `dry_run`'s changes and payloads, `expectations()` | the dry run's entries of the kind |
 | Read | an `Auditor` implementation: `audit(cx, request)`, one read, no writer | its own `Auditor` (or an `Auditor` per kind on `Platform`), reading by the remote id deployment state records |
-| Predicate | `Audit::of`'s `would_write`: the deploy's own check for the kind | the function the kind's deploy calls |
+| Predicate | `Audit::of`'s `would_write`: the platform's unchanged check for the kind | the kind's `unchanged`, which its deploy calls where it reads first; a platform whose deploy writes blind still gets one |
 | Explanation | `Profile` and `drift::diff` | its profile, or none: a `drifted` object may list no difference |
 
 A kind is reported for a platform only once its read, its parity fixtures and the extension of
@@ -213,7 +214,7 @@ behind the same `Auditor` trait. A plugin platform without them reports `unsuppo
 
 | Phase | Scope |
 |---|---|
-| 1 (this change) | Command, JSON and Markdown; CI templates; Sentinel, Elastic, Datadog read-backs whose verdict is the deploy's own check; parity fixtures; `--kind` with the one kind `rule` |
+| 1 (this change) | Command, JSON and Markdown; CI templates; Sentinel, Elastic, Datadog read-backs whose verdict is the platform's unchanged check; parity fixtures; `--kind` with the one kind `rule` |
 | 2 | Inflight reconciliation on `PREVIEW` tenants; compile with tenant reads so Graylog aliases and `<tenant-read:…>` compare instead of being skipped |
 | 3 | Sysdig's object kinds (Falco definitions, policy membership, policy names) |
 | 4 | Read-backs for the remaining platforms, one PR each, each with parity fixtures and its deploy's check exposed as Datadog's is |
