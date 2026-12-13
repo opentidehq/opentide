@@ -202,6 +202,43 @@ pub fn deploy_connection(
     )
 }
 
+/// [`connect`] as a backtest opens a tenant: *setup* with the credentials
+/// of the tenant's `[tenants.backtest]` *table* in their place
+/// ([`tenant::backtest_setup`]), on *settings* (the timeout and retries no tenant key sets), always in [`credentials::Mode::Required`]: a backtest reaches the tenant. Returns what
+/// the table makes of the run: the credential the connection holds
+/// ([`credentials::CredentialSource`]) and `native_jobs`. A deploy, a query and
+/// a drift run never call this, so they never read the table.
+///
+/// # Errors
+///
+/// As [`connect`], and [`tenant::backtest_setup`]'s. An unset variable is
+/// [`ConnectorError::MissingCredential`] naming the variable;
+/// [`tenant::unset_variables`] lists every unset one.
+pub fn backtest_connection(
+    platform: &str,
+    name: &str,
+    setup: &opentide_core::json::Object,
+    table: Option<&opentide_core::json::Object>,
+    env: &Environment,
+    settings: &HttpSettings,
+    explicit_proxy: Option<&str>,
+) -> Result<(Tenant, HttpClient, tenant::Backtest), ConnectorError> {
+    let (merged, backtest) = match table {
+        Some(table) => tenant::backtest_setup(platform, name, setup, table)?,
+        None => (setup.clone(), tenant::Backtest::SETUP),
+    };
+    let (tenant, http) = connect(
+        platform,
+        name,
+        &merged,
+        env,
+        credentials::Mode::Required,
+        settings,
+        explicit_proxy,
+    )?;
+    Ok((tenant, http, backtest))
+}
+
 /// The built-in platforms with a connector, in the platform table's order
 /// ([`plugin::BUILTIN`]): CrowdStrike,
 /// HarfangLab and Sysdig (UC-4.2a), Microsoft Defender, Elastic and

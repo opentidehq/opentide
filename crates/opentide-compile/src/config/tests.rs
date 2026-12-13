@@ -288,6 +288,60 @@ fn a_setup_value_that_is_null_is_not_set() {
 }
 
 #[test]
+fn a_tenants_backtest_table_is_kept_as_written_beside_its_setup() {
+    let config = load(
+        r#"
+[platforms.datadog.platform]
+enabled = true
+
+[[platforms.datadog.tenants]]
+name = "eu"
+[platforms.datadog.tenants.setup]
+api_key = "$DD_KEY"
+[platforms.datadog.tenants.backtest]
+app_key = "$RO_APP"
+native_jobs = true
+
+[[platforms.datadog.tenants]]
+name = "us"
+[platforms.datadog.tenants.setup]
+api_key = "$DD_KEY"
+"#,
+    )
+    .unwrap();
+    let tenants = config.tenants("datadog");
+    assert_eq!(
+        tenants[0].backtest,
+        Json::object([
+            ("app_key", Json::str("$RO_APP")),
+            ("native_jobs", Json::Bool(true))
+        ])
+    );
+    assert_eq!(
+        tenants[0].setup,
+        Json::object([("api_key", Json::str("$DD_KEY"))])
+    );
+    // A tenant with no table has none: null, as a tenant with no setup.
+    assert_eq!(tenants[1].backtest, Json::Null);
+}
+
+#[test]
+fn a_backtest_table_that_is_not_a_table_is_refused_at_its_key() {
+    let (file, key) = refused(
+        r#"
+[platforms.datadog.platform]
+enabled = true
+
+[[platforms.datadog.tenants]]
+name = "eu"
+backtest = "native"
+"#,
+    );
+    assert_eq!(file, "platforms/datadog.toml");
+    assert!(key.ends_with("backtest"), "{key}");
+}
+
+#[test]
 fn a_platform_that_is_off_does_not_stop_the_load() {
     let config = load(
         "[platforms.splunk]\ntenants = \"lab\"\n\
