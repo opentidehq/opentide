@@ -182,6 +182,25 @@ pub fn body(cx: &Context<'_>, rule: &Rule, tenant: &Tenant) -> Result<Json, Comp
     Ok(without_nulls(Json::Object(body)))
 }
 
+/// The one rule an update (`PATCH`) sends: *body* under *id*, with the
+/// `tactic` and `technique` the block does not set sent as `""`. The API
+/// leaves a field the body omits as the tenant holds it, so a tactic or
+/// technique removed from the repository would stay on the tenant; the
+/// explicit empty value clears it. A create omits them (nothing is held).
+#[must_use]
+pub fn update_rule(body: &Json, id: &str) -> Json {
+    let mut rule = body.clone();
+    if let Json::Object(object) = &mut rule {
+        for key in ["tactic", "technique"] {
+            object
+                .entry(key.to_owned())
+                .or_insert_with(|| String::new().into());
+        }
+        object.insert("id".into(), id.into());
+    }
+    rule
+}
+
 /// The writes a deploy sends for `rule` to `tenant`, whose recorded id is
 /// `known`: a create (`POST`), an update (`PATCH` of a one-rule list with
 /// the id) or a delete (`DELETE ?ids=`), or none for a rule to retire that
@@ -213,13 +232,11 @@ pub fn compile(
     let body = Crowdstrike::body(&Crowdstrike::compile(cx, rule, tenant)?);
     Ok(vec![match action {
         Action::Create => Write::new("POST", endpoint, body),
-        Action::Update(id) => {
-            let mut body = body;
-            if let Json::Object(object) = &mut body {
-                object.insert("id".into(), id.into());
-            }
-            Write::new("PATCH", endpoint, Json::Array(vec![body]))
-        }
+        Action::Update(id) => Write::new(
+            "PATCH",
+            endpoint,
+            Json::Array(vec![update_rule(&body, &id)]),
+        ),
         Action::Delete(id) => {
             let query: String = form_urlencoded::Serializer::new(String::new())
                 .append_pair("ids", &id)
@@ -260,6 +277,33 @@ mod tests {
         ] {
             assert!(!ends_in_offset(no), "{no}");
         }
+    }
+
+    /// RFC 0024 §11.2 item 3: the PATCH leaves a field it omits as the tenant
+    /// holds it, so an update sends an unset tactic and technique as `""`.
+    #[test]
+    fn an_update_clears_the_tactic_and_technique_the_block_leaves_out() {
+        let body = Json::object([("name", "n".into())]);
+        assert_eq!(
+            update_rule(&body, "id1").to_compact(),
+            r#"{"name":"n","tactic":"","technique":"","id":"id1"}"#
+        );
+        // Only the one that is missing is filled; ones set stay as written.
+        let body = Json::object([("tactic", "TA0002".into())]);
+        assert_eq!(
+            update_rule(&body, "id1").to_compact(),
+            r#"{"tactic":"TA0002","technique":"","id":"id1"}"#
+        );
+        let body = Json::object([("technique", "T1059".into())]);
+        assert_eq!(
+            update_rule(&body, "id1").to_compact(),
+            r#"{"technique":"T1059","tactic":"","id":"id1"}"#
+        );
+        // A create sends neither: `body` leaves them out.
+        assert_eq!(
+            Json::object([("name", "n".into())]).to_compact(),
+            r#"{"name":"n"}"#
+        );
     }
 
     #[test]

@@ -1284,6 +1284,40 @@ mod tests {
         assert_eq!(changes(&held, &sent), Vec::<String>::new());
     }
 
+    /// RFC 0024 §11.2 item 2: the update sends `recommendedActions: ""` for a
+    /// block that dropped its recommendation, and [`changes`] is the verdict
+    /// the deploy and a drift check share. A tenant that still holds the text
+    /// differs; one that holds none (empty, `null` or the member dropped) does
+    /// not; a changed text differs too.
+    #[test]
+    fn a_recommendation_is_compared_by_its_text_and_an_empty_one_is_none() {
+        let path = "detectionAction.alertTemplate.recommendedActions";
+        let (mut sent, mut held) = update_and_stored();
+        let text = "Review the command line and isolate the device if it is malicious.";
+        assert_eq!(
+            held.get("detectionAction")
+                .and_then(|action| action.get("alertTemplate"))
+                .and_then(|template| template.get("recommendedActions"))
+                .and_then(Json::as_str),
+            Some(text)
+        );
+        assert_eq!(changes(&held, &sent), Vec::<String>::new());
+        edit(&mut sent, path, Some(Json::str("")));
+        assert_eq!(changes(&held, &sent), [path]);
+        edit(&mut held, path, Some(Json::str("")));
+        assert_eq!(changes(&held, &sent), Vec::<String>::new());
+        edit(&mut held, path, Some(Json::Null));
+        assert_eq!(changes(&held, &sent), Vec::<String>::new());
+        edit(&mut held, path, None);
+        assert_eq!(changes(&held, &sent), Vec::<String>::new());
+        edit(&mut sent, path, Some(Json::str("New text.")));
+        assert_eq!(changes(&held, &sent), [path]);
+        edit(&mut held, path, Some(Json::str(text)));
+        assert_eq!(changes(&held, &sent), [path]);
+        edit(&mut held, path, Some(Json::str("New text.")));
+        assert_eq!(changes(&held, &sent), Vec::<String>::new());
+    }
+
     /// Graph stores 24 hours as `P1D` and near real time as `PT0S`: a
     /// duration is compared by its seconds, both ways.
     #[test]

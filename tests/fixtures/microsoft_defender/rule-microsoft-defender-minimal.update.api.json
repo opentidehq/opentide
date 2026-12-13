@@ -17,6 +17,7 @@
         "title": "Microsoft Defender minimal block",
         "description": "The spec's minimal block: no alert.grouping and no incident, which deploy sends as Graph's defaults.\n",
         "severity": "medium",
+        "recommendedActions": "",
         "entityMappings": {
           "hosts": [
             {

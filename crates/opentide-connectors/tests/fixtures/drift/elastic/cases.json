@@ -1,4 +1,7 @@
 {
+  "actions_table_drops_a_response_action_the_tenant_holds": {
+    "compiled": "with-actions-table"
+  },
   "placeholder_stands_in_for_the_held_value": {
     "compiled": "with-placeholder"
   },

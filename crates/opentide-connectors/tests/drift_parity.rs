@@ -153,11 +153,9 @@ fn elastic_drift_is_the_deploys_check_and_explains_it() {
         "elastic",
         |request, held| elastic::audit_held(request, Some(held)),
         |request, held| {
-            !elastic::unchanged(
-                held,
-                &elastic::with_held_placeholders(&request.body, held),
-                request.disabled,
-            )
+            let body = elastic::with_held_placeholders(&request.body, held);
+            let (payload, block) = elastic::parts(&body);
+            !elastic::unchanged(held, payload, request.disabled, block)
         },
     );
 }
