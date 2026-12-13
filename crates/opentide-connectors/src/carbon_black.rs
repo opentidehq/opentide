@@ -147,7 +147,7 @@ pub enum ReportChange {
 /// The Carbon Black Cloud connector.
 ///
 /// A run of `opentide drift` reads each tenant's watchlists and reports once,
-/// however many rules it compares ([`Reads`]); a deploy keeps nothing.
+/// however many rules it compares (`Reads`); a deploy keeps nothing.
 #[derive(Debug, Default)]
 pub struct CarbonBlack {
     reads: std::sync::Mutex<std::collections::BTreeMap<String, std::sync::Arc<Reads>>>,
@@ -963,7 +963,7 @@ impl ReportRun<'_> {
     }
 
     /// The report exists: retire the IOC from it, or put the IOC in it, as
-    /// [`next_report`] decides.
+    /// `next_report` decides.
     async fn change(
         &self,
         existing: Map<String, Value>,
@@ -1002,7 +1002,7 @@ impl ReportRun<'_> {
     }
 }
 
-/// What a deploy does to a report it found ([`next_report`]).
+/// What a deploy does to a report it found (`next_report`).
 #[derive(Clone, Debug, PartialEq)]
 enum Next {
     /// The report is deleted.
@@ -1346,7 +1346,7 @@ impl LiveValidator for CarbonBlack {
 /// What Carbon Black Cloud does to a report between the write and the read, as
 /// `opentide drift` explains a difference ([`audit_held`]): the report's
 /// `timestamp` is the deploy's own, tags are a set, IOCs are compared by id
-/// ([`explainable`]; a deploy puts its IOC last, and "IOC order is not
+/// (`explainable`; a deploy puts its IOC last, and "IOC order is not
 /// drift"), and a member the tenant leaves out equals an empty one. A deploy sends back every member it read, so a member
 /// only the tenant has is never a difference.
 pub const DRIFT: crate::drift::Profile = crate::drift::Profile {
@@ -1548,7 +1548,7 @@ fn readable(report: &Value) -> bool {
 
 /// Whether a deploy of the rule would write to the tenant, whose report of
 /// the rule's title is *held* (`None` when it holds none): the deploy's own
-/// decision ([`next_report`]), which calls [`unchanged`]. A report the rule
+/// decision (`next_report`), which calls [`unchanged`]. A report the rule
 /// needs and the tenant lacks is created; a retirement of a report that
 /// is not there is nothing.
 ///
@@ -1568,7 +1568,7 @@ pub fn deploy_writes(request: &AuditRequest, held: Option<&Json>) -> Result<bool
 }
 
 /// The verdict on the report the tenant holds under the rule's title (*held*,
-/// `None` when it holds none): [`next_report`] decides, through
+/// `None` when it holds none): `next_report` decides, through
 /// [`unchanged`], and [`DRIFT`] lists the fields that differ against the report
 /// a deploy would send. A rule expected gone (removed, or disabled) lingers
 /// while a deploy would delete its report or take its IOC out of it.
@@ -1687,7 +1687,7 @@ impl CarbonBlack {
 impl crate::connector::Auditor for CarbonBlack {
     /// The lookup a deploy makes before it writes (the watchlist, its
     /// `report_ids`, then `reports/<id>`), and the verdict of the deploy's own
-    /// decision ([`next_report`], which calls [`unchanged`]): the rule is in
+    /// decision (`next_report`, which calls [`unchanged`]): the rule is in
     /// sync when a deploy would write nothing. [`DRIFT`] lists the fields that
     /// differ. A report the watchlist does not hold is a missing rule.
     fn audit<'a>(
