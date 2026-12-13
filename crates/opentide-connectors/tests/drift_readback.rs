@@ -14,7 +14,7 @@ use opentide_connectors::connector::{
     Audit, AuditError, AuditFailure, AuditRequest, AuditState, Auditor, Expect, TenantContext,
 };
 use opentide_connectors::credentials::Mode as Resolve;
-use opentide_connectors::{Environment, HttpClient, Platform, Tenant, datadog, elastic};
+use opentide_connectors::{Environment, HttpClient, Platform, Tenant, datadog, elastic, graylog};
 use tokio_util::sync::CancellationToken;
 use wiremock::matchers::{method, path, query_param};
 use wiremock::{Mock, MockServer, ResponseTemplate};
@@ -75,6 +75,23 @@ impl Stand {
             &setup,
             &env,
             &elastic::http_settings(Duration::from_secs(30)),
+        )
+    }
+
+    async fn graylog() -> Self {
+        let server = MockServer::start().await;
+        let setup = format!(
+            "ssl = true\nurl = \"{}\"\ntoken = \"$GRAYLOG_TOKEN\"\n",
+            server.uri()
+        );
+        let env = Environment::default().with("GRAYLOG_TOKEN", "graylog-token");
+        Self::at(
+            server,
+            "graylog",
+            "graylog-prod",
+            &setup,
+            &env,
+            &graylog::http_defaults(),
         )
     }
 
@@ -742,5 +759,233 @@ async fn a_kibana_404_that_is_not_a_missing_rule_is_the_tenants_route() {
         assert_eq!(error.class, AuditFailure::Route, "{body}");
         assert_eq!(error.reason(), "tenant route not found (HTTP 404)");
         assert!(error.stops_the_tenant());
+    }
+}
+
+// ------------------------------------------------------------------ Graylog
+
+const GRAYLOG_ID: &str = "65f1c0de2a3b4c5d6e7f8091";
+const GRAYLOG_RULE: &str = "/api/events/definitions/65f1c0de2a3b4c5d6e7f8091";
+
+fn graylog_request(expect: Expect, disabled: bool) -> AuditRequest {
+    AuditRequest {
+        rule_id: GRAYLOG_ID.into(),
+        expect,
+        disabled,
+        body: fixture("graylog", "compiled"),
+    }
+}
+
+async fn graylog_answers(stand: &Stand, status: u16, body: serde_json::Value) {
+    Mock::given(method("GET"))
+        .and(path(GRAYLOG_RULE))
+        .respond_with(ResponseTemplate::new(status).set_body_json(body))
+        .mount(&stand.server)
+        .await;
+}
+
+/// What Graylog answers for a definition it does not have (`EventDefinitionsResource.get`
+/// throws `NotFoundException("Event definition <id> doesn't exist")`).
+fn graylog_gone() -> serde_json::Value {
+    serde_json::json!({
+        "type": "ApiError",
+        "message": format!("Event definition <{GRAYLOG_ID}> doesn't exist")
+    })
+}
+
+#[tokio::test]
+async fn a_graylog_definition_held_as_deployed_is_in_sync_by_one_get() {
+    let stand = Stand::graylog().await;
+    graylog_answers(
+        &stand,
+        200,
+        as_value(&fixture("graylog", "held/as_graylog_answers")),
+    )
+    .await;
+    let audit = stand
+        .audit(
+            &graylog::Graylog::new(),
+            &graylog_request(Expect::Present, false),
+        )
+        .await
+        .unwrap();
+    assert_eq!(audit.state, AuditState::InSync);
+    assert_eq!(stand.received().await, [format!("GET {GRAYLOG_RULE}")]);
+}
+
+#[tokio::test]
+async fn a_graylog_definition_edited_or_disabled_by_hand_is_drifted() {
+    for (held, path_of, expected, observed) in [
+        (
+            "held/query_edited_by_hand",
+            "config.query",
+            "process_name:powershell.exe AND command_line:*-enc*",
+            "process_name:powershell.exe",
+        ),
+        ("held/disabled_by_hand", "state", "ENABLED", "DISABLED"),
+    ] {
+        let stand = Stand::graylog().await;
+        graylog_answers(&stand, 200, as_value(&fixture("graylog", held))).await;
+        let audit = stand
+            .audit(
+                &graylog::Graylog::new(),
+                &graylog_request(Expect::Present, false),
+            )
+            .await
+            .unwrap();
+        assert_eq!(audit.state, AuditState::Drifted, "{held}");
+        assert_eq!(
+            four(&audit),
+            [changed(path_of, expected.into(), observed.into())],
+            "{held}"
+        );
+    }
+}
+
+#[tokio::test]
+async fn a_graylog_definition_that_is_gone_is_missing_unless_it_should_be_disabled_or_gone() {
+    for (expect, disabled, state) in [
+        (Expect::Present, false, AuditState::Missing),
+        // A disable creates nothing for a definition Graylog does not find.
+        (Expect::Present, true, AuditState::InSync),
+        (Expect::Absent, false, AuditState::InSync),
+    ] {
+        let stand = Stand::graylog().await;
+        graylog_answers(&stand, 404, graylog_gone()).await;
+        let audit = stand
+            .audit(&graylog::Graylog::new(), &graylog_request(expect, disabled))
+            .await
+            .unwrap();
+        assert_eq!(audit.state, state, "{expect:?} disabled={disabled}");
+        assert_eq!(audit.differences, Vec::new());
+    }
+}
+
+#[tokio::test]
+async fn a_graylog_definition_that_should_be_gone_and_is_held_lingers() {
+    let stand = Stand::graylog().await;
+    graylog_answers(
+        &stand,
+        200,
+        as_value(&fixture("graylog", "held/as_graylog_answers")),
+    )
+    .await;
+    let audit = stand
+        .audit(
+            &graylog::Graylog::new(),
+            &graylog_request(Expect::Absent, false),
+        )
+        .await
+        .unwrap();
+    assert_eq!(audit.state, AuditState::Lingering);
+}
+
+/// A 401, a 403 and a 404 that names no definition (a route) fail every read
+/// of the tenant; a 404 naming another definition is the route's too.
+#[tokio::test]
+async fn a_graylog_refusal_or_route_404_is_not_reached_for_the_tenant() {
+    for (status, body, reason, stops) in [
+        (
+            401,
+            serde_json::json!({"message": "SECRET-CANARY"}),
+            "credentials refused (HTTP 401)",
+            true,
+        ),
+        (
+            403,
+            serde_json::json!({"message": "SECRET-CANARY"}),
+            "credentials refused (HTTP 403)",
+            true,
+        ),
+        (
+            404,
+            serde_json::json!({"type": "ApiError", "message": "HTTP 404 Not Found"}),
+            "tenant route not found (HTTP 404)",
+            true,
+        ),
+        (
+            404,
+            serde_json::json!({"message": "Event definition <65f1c0de2a3b4c5d6e7f8092> doesn't exist"}),
+            "tenant route not found (HTTP 404)",
+            true,
+        ),
+        (
+            500,
+            serde_json::json!({"message": "SECRET-CANARY"}),
+            "tenant unavailable (HTTP 500)",
+            false,
+        ),
+        (
+            400,
+            serde_json::json!({"message": "SECRET-CANARY"}),
+            "refused (HTTP 400)",
+            false,
+        ),
+    ] {
+        let stand = Stand::graylog().await;
+        graylog_answers(&stand, status, body).await;
+        let error = stand
+            .audit(
+                &graylog::Graylog::new(),
+                &graylog_request(Expect::Present, false),
+            )
+            .await
+            .unwrap_err();
+        assert_eq!(error.reason(), reason, "{status}");
+        assert_eq!(error.stops_the_tenant(), stops, "{status}");
+        assert!(!error.reason().contains("CANARY"));
+    }
+}
+
+/// An answer that is not a definition is unreadable, never in sync, whatever
+/// the expectation.
+#[tokio::test]
+async fn a_graylog_read_that_is_not_a_definition_is_unreadable() {
+    for (disabled, body) in [
+        (false, serde_json::json!([])),
+        (false, serde_json::json!({"title": "no state"})),
+        (false, serde_json::json!({"state": "PAUSED"})),
+        (true, serde_json::json!({"state": 1})),
+        (true, serde_json::json!("text")),
+    ] {
+        let stand = Stand::graylog().await;
+        graylog_answers(&stand, 200, body.clone()).await;
+        let error = stand
+            .audit(
+                &graylog::Graylog::new(),
+                &graylog_request(Expect::Present, disabled),
+            )
+            .await
+            .unwrap_err();
+        assert_eq!(error.reason(), "answer not readable (HTTP 200)", "{body}");
+    }
+    let stand = Stand::graylog().await;
+    Mock::given(method("GET"))
+        .respond_with(ResponseTemplate::new(200).set_body_string("<html>proxy</html>"))
+        .mount(&stand.server)
+        .await;
+    let error = stand
+        .audit(
+            &graylog::Graylog::new(),
+            &graylog_request(Expect::Present, false),
+        )
+        .await
+        .unwrap_err();
+    assert_eq!(error.reason(), "answer not readable (HTTP 200)");
+}
+
+/// The id reaches the path only as 24 hex digits, and only a GET is sent.
+#[tokio::test]
+async fn a_graylog_id_that_is_not_a_definition_id_is_never_sent() {
+    for id in ["a/b?c#d", "../system", "", "..", "65f1c0de2a3b4c5d6e7f809"] {
+        let stand = Stand::graylog().await;
+        let mut asked = graylog_request(Expect::Present, false);
+        asked.rule_id = id.into();
+        let error = stand
+            .audit(&graylog::Graylog::new(), &asked)
+            .await
+            .unwrap_err();
+        assert_eq!(error.reason(), "refused", "{id:?}");
+        assert_eq!(stand.received().await, Vec::<String>::new(), "{id:?}");
     }
 }

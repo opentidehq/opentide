@@ -1,0 +1,20 @@
+{
+  "flat_body_of_6_3": {
+    "compiled": "flat"
+  },
+  "placeholders_stand_in_for_the_held_ids": {
+    "compiled": "with-placeholder"
+  },
+  "placeholder_does_not_hide_another_change": {
+    "compiled": "with-placeholder"
+  },
+  "disablement_held_disabled": {
+    "disabled": true
+  },
+  "disablement_of_an_enabled_rule": {
+    "disabled": true
+  },
+  "disablement_of_an_edited_rule": {
+    "disabled": true
+  }
+}
