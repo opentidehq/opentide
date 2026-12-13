@@ -285,3 +285,61 @@ fn azure_fails_a_run_that_could_not_compare_and_says_why() {
         assert!(text.contains(line), "{line}\n{text}");
     }
 }
+
+/// The production deploy is in no concurrency group, so drift asks the
+/// Actions API for a queued or running run of the generated deploy workflow on
+/// the default branch and waits for it, failing at a timeout.
+#[test]
+fn the_github_drift_job_waits_for_a_deploy_before_it_reads_a_tenant() {
+    let (_, text) = render_drift(&options(Provider::GitHub, true))
+        .unwrap()
+        .unwrap();
+    let document = data(&text);
+    assert_eq!(
+        document
+            .get("permissions")
+            .and_then(|permissions| permissions.get("actions"))
+            .and_then(Json::as_str),
+        Some("read")
+    );
+    let steps = document
+        .get("jobs")
+        .and_then(|jobs| jobs.get("drift"))
+        .and_then(|job| job.get("steps"))
+        .and_then(Json::as_array)
+        .unwrap();
+    let position = |name: &str| {
+        steps
+            .iter()
+            .position(|step| step.get("name").and_then(Json::as_str) == Some(name))
+            .unwrap_or_else(|| panic!("no step {name}"))
+    };
+    assert!(
+        position("Wait for a deploy in progress")
+            < position("Compare the tenants with the repository")
+    );
+    let wait = steps[position("Wait for a deploy in progress")]
+        .get("run")
+        .and_then(Json::as_str)
+        .unwrap();
+    for line in [
+        "for state in in_progress queued; do",
+        "gh api -X GET \"repos/$GITHUB_REPOSITORY/actions/workflows/opentide.yml/runs\" -f branch=\"$BRANCH\" -f status=\"$state\" -F per_page=1 --jq .total_count",
+        "deadline=$(( $(date +%s) + 1800 ))",
+        "if [ \"$(date +%s)\" -ge \"$deadline\" ]; then",
+        "A deploy of opentide.yml was still queued or running after 1800 seconds",
+        "sleep 30",
+    ] {
+        assert!(wait.contains(line), "{line}\n{wait}");
+    }
+    // The timeout message is followed by the failure.
+    let message = wait.find("was still queued or running").unwrap();
+    assert!(
+        wait.get(message..).unwrap_or_default().contains("exit 1"),
+        "{wait}"
+    );
+    let env = steps[position("Wait for a deploy in progress")]
+        .get("env")
+        .unwrap();
+    assert_eq!(env.get("BRANCH").and_then(Json::as_str), Some("main"));
+}

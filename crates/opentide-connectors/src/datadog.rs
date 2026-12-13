@@ -2435,12 +2435,14 @@ pub fn audit_held(
         held,
         |held| {
             held.as_object().is_none_or(|stored| {
-                !unchanged_check(&request.body, request.disabled, stored).is_empty()
+                let body = crate::drift::resolve_placeholders(&request.body, held);
+                !unchanged_check(&body, request.disabled, stored).is_empty()
             })
         },
         |held| {
             held.as_object().map_or_else(Vec::new, |stored| {
-                explain(&request.body, request.disabled, stored)
+                let body = crate::drift::resolve_placeholders(&request.body, held);
+                explain(&body, request.disabled, stored)
             })
         },
     )

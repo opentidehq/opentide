@@ -502,3 +502,142 @@ fn a_run_that_is_not_a_comparison_exits_2_never_with_drifts_code() {
     assert_eq!(report.outcome.exit_code, ExitCode::Usage);
     assert_eq!(report.outcome.status, Status::Failed);
 }
+
+/// A Datadog whose read of `abc-123-eu` is `drifted` with no field the
+/// profile identified, and whose other reads are `in_sync`.
+struct Unexplained;
+
+impl Auditor for Unexplained {
+    fn audit<'a>(
+        &'a self,
+        _cx: TenantContext<'a>,
+        request: &'a AuditRequest,
+    ) -> BoxFuture<'a, Result<Audit, AuditError>> {
+        let state = if request.rule_id == "abc-123-eu" {
+            AuditState::Drifted
+        } else {
+            AuditState::InSync
+        };
+        Box::pin(async move {
+            Ok(Audit {
+                state,
+                differences: Vec::new(),
+            })
+        })
+    }
+}
+
+impl Platform for Unexplained {
+    fn id(&self) -> &'static str {
+        "datadog"
+    }
+    fn auditor(&self) -> Option<&dyn Auditor> {
+        Some(self)
+    }
+}
+
+#[test]
+fn a_rule_the_deploy_would_rewrite_with_no_field_identified_says_so() {
+    let ws = workspace();
+    let mut registry = Registry::new();
+    registry.register(Box::new(Unexplained)).unwrap();
+    let args = Args {
+        format: Some("markdown".into()),
+        output: Some("drift.md".into()),
+        ..Args::default()
+    };
+    let report = run(ws.path(), &args, &registry);
+    let drifted = report.outcome.data["findings"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|row| *at(row, "state") == Json::str("drifted"))
+        .unwrap();
+    assert_eq!(*at(drifted, "differences"), Json::Array(Vec::new()));
+    assert_eq!(
+        *at(drifted, "notes"),
+        Json::Array(vec![Json::str("no_field_identified")])
+    );
+    assert_eq!(*at(drifted, "inflight"), Json::Null);
+    // The other findings carry no note.
+    let other = at(&report.outcome.data["findings"], "0");
+    assert_eq!(*at(other, "notes"), Json::Array(Vec::new()));
+    let text = std::fs::read_to_string(ws.path().join("drift.md")).unwrap();
+    assert!(
+        text.contains("The next deploy would rewrite it; no differing field was identified."),
+        "{text}"
+    );
+}
+
+#[test]
+fn allow_drift_never_makes_a_run_that_could_not_read_an_object_a_pass() {
+    let ws = workspace();
+    let failing = |error| failing(error, true);
+    // Drift and unread objects, without --allow-drift: drift is the verdict.
+    let report = run(
+        ws.path(),
+        &Args::default(),
+        &failing(AuditError::answered(403)),
+    );
+    assert_eq!(report.outcome.exit_code, ExitCode::Failure);
+    assert_eq!(report.outcome.status, Status::Issues);
+    assert_eq!(report.outcome.failure.as_ref().unwrap().code, "drift_found");
+    // With it: the unread objects decide, exit 1.
+    let allow = Args {
+        allow_drift: true,
+        ..Args::default()
+    };
+    let report = run(ws.path(), &allow, &failing(AuditError::answered(403)));
+    assert_eq!(report.outcome.exit_code, ExitCode::Failure);
+    assert_eq!(report.outcome.status, Status::Failed);
+    assert_eq!(
+        report.outcome.failure.as_ref().unwrap().code,
+        "drift_incomplete"
+    );
+    assert_eq!(
+        report.outcome.message,
+        "2 objects could not be read back, and 7 objects out of step with the repository"
+    );
+}
+
+#[test]
+fn allow_drift_with_every_object_compared_exits_0_and_still_names_the_drift() {
+    let ws = workspace();
+    let mut registry = Registry::new();
+    registry.register(Box::new(Unexplained)).unwrap();
+    let allow = Args {
+        allow_drift: true,
+        ..Args::default()
+    };
+    let report = run(ws.path(), &allow, &registry);
+    assert_eq!(report.outcome.exit_code, ExitCode::Success);
+    assert_eq!(report.outcome.status, Status::Issues);
+    // `failure` is null at exit 0 (the envelope's contract): the drift is in
+    // `status` and `message`.
+    assert_eq!(report.outcome.failure, None);
+    assert_eq!(
+        report.outcome.message,
+        "7 objects out of step with the repository"
+    );
+}
+
+#[test]
+fn a_strategy_that_is_neither_preview_nor_release_is_refused() {
+    let ws = workspace();
+    let args = Args {
+        strategies: vec!["STAGING".into()],
+        ..Args::default()
+    };
+    let report = run(ws.path(), &args, &Registry::new());
+    assert_eq!(report.outcome.exit_code, ExitCode::Usage);
+    assert_eq!(report.outcome.status, Status::Failed);
+    // Either of the two, alone or together, is a run.
+    for strategies in [vec!["RELEASE"], vec!["PREVIEW", "RELEASE"]] {
+        let args = Args {
+            strategies: strategies.iter().map(|s| (*s).to_owned()).collect(),
+            ..Args::default()
+        };
+        let report = run(ws.path(), &args, &Registry::new());
+        assert_eq!(report.outcome.status, Status::Skipped, "{strategies:?}");
+    }
+}

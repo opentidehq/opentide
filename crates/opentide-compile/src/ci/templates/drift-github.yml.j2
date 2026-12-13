@@ -19,6 +19,8 @@ on:
 permissions:
   contents: read
   issues: write
+  # Reads the deploy workflow's runs, to wait for one in progress.
+  actions: read
 
 concurrency:
   group: opentide-drift
@@ -45,6 +47,31 @@ jobs:
         with:
           python-version: "[[ python ]]"
       - run: [[ pip ]]
+      # The production deploy is in no concurrency group (deployment state's
+      # first requirement), so drift waits for a run of it, queued or in
+      # progress on the default branch, to finish: it never reads a tenant
+      # halfway through a write. A deploy still running at the timeout fails
+      # the job, and leaves the issue alone.
+      - name: Wait for a deploy in progress
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BRANCH: [[ branch | scalar(10) ]]
+        run: |
+          deadline=$(( $(date +%s) + [[ drift_wait_seconds ]] ))
+          while :; do
+            busy=0
+            for state in in_progress queued; do
+              runs="$(gh api -X GET "repos/$GITHUB_REPOSITORY/actions/workflows/[[ deploy_workflow ]]/runs" -f branch="$BRANCH" -f status="$state" -F per_page=1 --jq .total_count)"
+              busy=$((busy + runs))
+            done
+            if [ "$busy" -eq 0 ]; then break; fi
+            if [ "$(date +%s)" -ge "$deadline" ]; then
+              echo "::error::A deploy of [[ deploy_workflow ]] was still queued or running after [[ drift_wait_seconds ]] seconds: drift did not read the tenants"
+              exit 1
+            fi
+            echo "A deploy is queued or running ($busy): waiting"
+            sleep 30
+          done
       - name: Compare the tenants with the repository
         id: drift
         run: |

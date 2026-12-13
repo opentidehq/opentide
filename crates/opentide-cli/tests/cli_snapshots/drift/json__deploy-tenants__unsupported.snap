@@ -15,8 +15,10 @@ exit: 0
     {
       "differences": [],
       "expect": "enabled",
+      "inflight": null,
       "kind": "rule",
       "name": "CrowdStrike create rule",
+      "notes": [],
       "platform": "crowdstrike",
       "reason": "crowdstrike has no read-back yet: drift cannot compare its rules (supported: false)",
       "remote_id": null,
@@ -28,8 +30,10 @@ exit: 0
     {
       "differences": [],
       "expect": "enabled",
+      "inflight": null,
       "kind": "rule",
       "name": "CrowdStrike update rule",
+      "notes": [],
       "platform": "crowdstrike",
       "reason": "crowdstrike has no read-back yet: drift cannot compare its rules (supported: false)",
       "remote_id": null,
@@ -41,8 +45,10 @@ exit: 0
     {
       "differences": [],
       "expect": "absent",
+      "inflight": null,
       "kind": "rule",
       "name": "CrowdStrike retire rule",
+      "notes": [],
       "platform": "crowdstrike",
       "reason": "crowdstrike has no read-back yet: drift cannot compare its rules (supported: false)",
       "remote_id": null,

@@ -66,7 +66,8 @@ repository ──► opentide_compile::dry_run::run (PREVIEW + RELEASE, all, kee
 
 | Piece | Where |
 |---|---|
-| Diff engine: `Profile`, `Difference { path, kind, expected, observed }`, `diff()`, the masker and cut (`mask`, `masked`, `shorten`) | `crates/opentide-connectors/src/drift.rs` |
+| Diff engine: `Profile`, `Difference { path, kind, expected, observed }`, `diff()`, `resolve_placeholders()`, the masker and cut (`mask`, `masked`, `shorten`) | `crates/opentide-connectors/src/drift.rs` |
+| Paths: `join` (injective, with `\` escapes), `join_index`, `split` (its inverse), `matches`, `covers`; plain Rust over text, no JSON, the module a proof is written against (#2587) | `crates/opentide-connectors/src/drift/path.rs` |
 | `Auditor` trait, `AuditRequest { rule_id, expect, disabled, body }`, `Audit::of`, `AuditState`, `AuditError`; `Platform::auditor()` defaults to `None` | `crates/opentide-connectors/src/connector.rs` |
 | The deploy's checks drift calls | `sentinel::holds`, `elastic::unchanged`, `datadog::unchanged_check` |
 | Read-backs | `sentinel.rs`, `elastic.rs`, `datadog.rs`: `impl Auditor` and `audit_held` |
@@ -77,6 +78,8 @@ The deploy and drift call the same function in each connector. Elastic's deploy 
 `unchanged(remote, body, disabled)` and builds what it sends with `replaced(...)`; Datadog's calls
 `unchanged_check(body, disable, stored)`, the disablement case included (a rule whose status is
 `DISABLED` compares `isEnabled` alone); Sentinel's calls `holds(held, sent)`.
+
+A **placeholder** (`<send-time:…>`, `<tenant-read:…>`, `<tenant:…>`) in the expected body is replaced by the held value at the same path, or removed when the tenant holds none, before the deploy's check is called (`resolve_placeholders`, in each `audit_held`), so it never makes the check reject.
 
 ### Parity fixtures
 
@@ -159,7 +162,7 @@ issue step runs for exit 1 with the report written, and closes the issue only on
   proved masker `opentide_core::mask` with the tenant's own settings as identifiers
   (`drift::mask`), is cut at 240 characters on a character boundary by the proved
   `opentide_core::text::cut` (`drift::shorten`), and a path in `Profile.secrets` (matched as a
-  pattern: `[]` any index, `*` any key, covering everything below it) prints `<redacted>`: Elastic
+  pattern of `drift::path`: `[]` any index, `*` any key, `\*` the literal; a `server` or `secrets` pattern covers every path below it, `default`, `durations` and `sets` apply to the path they match) prints `<redacted>`: Elastic
   `actions[].params` and `response_actions[].params`, Datadog `message`. Drift reports differences,
   not whole bodies. Still to do: person identifiers in fields the profile does not ignore.
 - **Verus.** The functions changed here, against the five rules of `.agents/skills/verus/SKILL.md`
@@ -172,6 +175,13 @@ issue step runs for exit 1 with the report written, and closes the issue only on
   included, because `workflow:rules` admits every default-branch pipeline. With `--drift` every job
   except `drift` starts with a schedule `never` rule. **Recommendation: emit that guard always, not
   only with `--drift`.**
+- **Waiting on deploys.** The production deploy is in no concurrency group, so the GitHub drift job
+  asks the Actions API for a queued or running run of the generated deploy workflow on the default
+  branch, for up to 30 minutes, before it reads a tenant. A timeout fails the job and leaves the
+  issue alone. GitLab uses the deploy's `resource_group`.
+- **Remote ids.** An id in a read URL is one encoded path segment (`opentide_compile::path::seg`),
+  as deploy writes it; Elastic's is a form-encoded query value. `tests/drift_readback.rs` reads with
+  ids holding `/`, `?`, `#` and `..`.
 - **One issue, not one a night.** The Markdown starts with `<!-- opentide-drift -->`, and the
   GitHub job finds the open issue labelled `opentide-drift`. It edits that issue and comments
   when drift persists, and closes it on a `passed` run. Bodies above 60 000 characters are cut, under

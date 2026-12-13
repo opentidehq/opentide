@@ -1884,12 +1884,36 @@ pub fn audit_held(
     crate::connector::Audit::of(
         request.expect,
         remote,
-        |remote| !unchanged(remote, &request.body, request.disabled),
         |remote| {
-            let expected = replaced(&request.body, request.disabled, Some(remote));
+            !unchanged(
+                remote,
+                &with_held_placeholders(&request.body, remote),
+                request.disabled,
+            )
+        },
+        |remote| {
+            let body = with_held_placeholders(&request.body, remote);
+            let expected = replaced(&body, request.disabled, Some(remote));
             crate::drift::diff(&expected, remote, &DRIFT)
         },
     )
+}
+
+/// The dry run's body (`{"payload", "block"}`, or a bare Kibana rule) with the
+/// payload's placeholders replaced by what the tenant holds
+/// ([`crate::drift::resolve_placeholders`]).
+pub fn with_held_placeholders(body: &Json, remote: &Json) -> Json {
+    match (body.as_object(), body.get("payload")) {
+        (Some(members), Some(payload)) => {
+            let mut members = members.clone();
+            members.insert(
+                "payload".into(),
+                crate::drift::resolve_placeholders(payload, remote),
+            );
+            Json::Object(members)
+        }
+        _ => crate::drift::resolve_placeholders(body, remote),
+    }
 }
 
 impl Platform for Elastic {

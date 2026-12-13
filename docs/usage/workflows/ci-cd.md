@@ -175,7 +175,7 @@ opentide --json drift --format markdown --output opentide-reports/drift.md > ope
 
 | Provider | Where | Schedule | Issue |
 |----------|-------|----------|-------|
-| GitHub | `.github/workflows/opentide-drift.yml`, `schedule` and `workflow_dispatch` only, `environment: production`, `permissions: contents: read, issues: write` | `17 3 * * *` (UTC) | `gh`: one open issue labelled `opentide-drift`; drift (exit `1` with the report written) edits it and adds a comment, a run with status `passed` closes it. A run that compared nothing (`skipped`) leaves it alone |
+| GitHub | `.github/workflows/opentide-drift.yml`, `schedule` and `workflow_dispatch` only, `environment: production`, `permissions: contents: read, issues: write, actions: read`; waits up to 30 minutes for a queued or running run of the deploy workflow on the default branch before it reads a tenant, and fails (leaving the issue alone) if one is still there | `17 3 * * *` (UTC) | `gh`: one open issue labelled `opentide-drift`; drift (exit `1` with the report written) edits it and adds a comment, a run with status `passed` closes it. A run that compared nothing (`skipped`) leaves it alone |
 | Azure | `opentide-drift.yml`, `trigger: none`, `pr: none`, a `schedules` entry with `always: true` on the default branch | `17 3 * * *` (UTC) | none: the run fails, logs an error and publishes the reports as the `opentide-drift` artifact |
 | GitLab | a `drift` job in `.gitlab-ci.yml` | a pipeline schedule you create on the default branch with the variable `OPENTIDE_DRIFT=true` | the GitLab issues API with the CI/CD variable `OPENTIDE_DRIFT_TOKEN` (a project access token with `api`); without it the job only fails |
 

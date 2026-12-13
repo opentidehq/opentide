@@ -1123,7 +1123,8 @@ impl crate::connector::Auditor for Sentinel {
 }
 
 /// The verdict on the rule the tenant holds (`held`, `None` when it has
-/// none): [`holds`] decides, [`DRIFT`] explains. The read-back's whole
+/// none): [`holds`] decides, [`DRIFT`] explains, each on the body with its
+/// placeholders replaced by what the tenant holds. The read-back's whole
 /// comparison, apart from the read, which the parity fixtures run.
 pub fn audit_held(
     request: &crate::connector::AuditRequest,
@@ -1132,8 +1133,16 @@ pub fn audit_held(
     crate::connector::Audit::of(
         request.expect,
         held,
-        |held| !holds(held, &request.body),
-        |held| crate::drift::diff(&request.body, held, &DRIFT),
+        |held| {
+            !holds(
+                held,
+                &crate::drift::resolve_placeholders(&request.body, held),
+            )
+        },
+        |held| {
+            let sent = crate::drift::resolve_placeholders(&request.body, held);
+            crate::drift::diff(&sent, held, &DRIFT)
+        },
     )
 }
 

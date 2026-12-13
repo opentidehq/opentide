@@ -667,6 +667,13 @@ pub struct DriftArgs {
     )]
     pub tenants: Vec<String>,
     #[arg(
+        long = "strategy",
+        help = "Only the tenants that accept this strategy: PREVIEW or RELEASE (repeatable). Default: both",
+        action = clap::ArgAction::Append,
+        value_name = "STRATEGY"
+    )]
+    pub strategies: Vec<String>,
+    #[arg(
         long = "kind",
         help = "Only this object kind (repeatable); `rule` is the one registered",
         action = clap::ArgAction::Append,

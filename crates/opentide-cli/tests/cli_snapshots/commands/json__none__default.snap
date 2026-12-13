@@ -13276,6 +13276,21 @@ exit: 0
           "default": null,
           "envvars": [],
           "flags": [
+            "--strategy"
+          ],
+          "help": "Only the tenants that accept this strategy: PREVIEW or RELEASE (repeatable). Default: both",
+          "is_flag": false,
+          "multiple": true,
+          "name": "strategies",
+          "required": false,
+          "secondary_flags": [],
+          "type": "string"
+        },
+        {
+          "choices": null,
+          "default": null,
+          "envvars": [],
+          "flags": [
             "--kind"
           ],
           "help": "Only this object kind (repeatable); `rule` is the one registered",

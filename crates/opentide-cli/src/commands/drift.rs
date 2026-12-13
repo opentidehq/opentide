@@ -50,6 +50,8 @@ pub const COMMAND: &str = "drift";
 
 /// `failure.code` of a run that found drift.
 pub const DRIFT_FOUND: &str = "drift_found";
+/// The note of a `drifted` finding with no difference listed.
+pub const NO_FIELD_IDENTIFIED: &str = "no_field_identified";
 /// `failure.code` of a run that could not read some tenant or rule, and
 /// found no drift in what it read.
 pub const DRIFT_INCOMPLETE: &str = "drift_incomplete";
@@ -72,6 +74,9 @@ pub struct Args {
     pub platform: Option<String>,
     /// `--tenant`: only these tenants (by name).
     pub tenants: Vec<String>,
+    /// `--strategy`: only the tenants that accept these strategies
+    /// (`PREVIEW`, `RELEASE`); both when empty.
+    pub strategies: Vec<String>,
     /// `--kind`: only these object kinds ([`KINDS`]); every registered kind
     /// when empty.
     pub kinds: Vec<String>,
@@ -149,6 +154,17 @@ impl Finding {
         )
     }
 
+    /// The codes that qualify the finding: `no_field_identified` when the
+    /// deploy's check rejects the rule and the profile finds no field that
+    /// differs (`drifted`, with no differences).
+    pub fn notes(&self) -> Vec<&'static str> {
+        if self.state == "drifted" && self.differences.is_empty() {
+            vec![NO_FIELD_IDENTIFIED]
+        } else {
+            Vec::new()
+        }
+    }
+
     /// Whether the rule could not be checked although it should have been.
     pub fn is_unchecked(&self) -> bool {
         matches!(self.state, "unreadable" | "not_reached")
@@ -175,6 +191,11 @@ impl Finding {
         row.insert(
             "differences".into(),
             Json::Array(self.differences.iter().map(Difference::to_json).collect()),
+        );
+        row.insert("inflight".into(), Json::Null);
+        row.insert(
+            "notes".into(),
+            Json::Array(self.notes().into_iter().map(Json::str).collect()),
         );
         row.insert(
             "reason".into(),
@@ -343,7 +364,11 @@ pub fn run_with(args: &Args, cx: &Context<'_>, registry: &Registry) -> Report {
         }
     };
     let request = Request {
-        strategies: vec!["PREVIEW".into(), "RELEASE".into()],
+        strategies: if args.strategies.is_empty() {
+            vec!["PREVIEW".into(), "RELEASE".into()]
+        } else {
+            args.strategies.clone()
+        },
         all: true,
         platform: args.platform.clone(),
         keep_deprecated: Some(true),
@@ -678,19 +703,21 @@ pub fn document(findings: &[Finding]) -> Object {
     data
 }
 
-/// The run's status, exit code, failure and message: drift first, then
-/// rules that could not be read, then a run that compared nothing.
+/// The run's status, exit code, failure and message (specifications
+/// `specs/drift.md`, *Exit codes*). Drift comes first: `drift_found`, exit 1,
+/// or exit 0 with `--allow-drift`. With `--allow-drift` a run that could not
+/// read some object is never a pass, drift or not: it is `drift_incomplete`,
+/// exit 1. Without drift, objects that could not be read are
+/// `drift_incomplete`, and a run that compared nothing is `skipped`.
 fn outcome(
     args: &Args,
     drift: usize,
     unchecked: usize,
     checked: usize,
 ) -> (Status, ExitCode, Option<Failure>, String) {
-    if drift > 0 {
-        let message = format!(
-            "{} out of step with the repository",
-            crate::render::progress::plural(drift, "object", None)
-        );
+    let objects = |count: usize| crate::render::progress::plural(count, "object", None);
+    if drift > 0 && !(args.allow_drift && unchecked > 0) {
+        let message = format!("{} out of step with the repository", objects(drift));
         (
             Status::Issues,
             if args.allow_drift {
@@ -698,15 +725,25 @@ fn outcome(
             } else {
                 ExitCode::Failure
             },
+            // The envelope's `failure` is `null` exactly when the exit is 0, so
+            // `--allow-drift` reports the drift in `status` and `message` only.
             (!args.allow_drift).then(|| Failure::new(DRIFT_FOUND, message.clone())),
             message,
         )
     } else if unchecked > 0 {
-        let message = format!(
-            "{} could not be read back; {} in sync",
-            crate::render::progress::plural(unchecked, "object", None),
-            crate::render::progress::plural(checked, "other", None)
-        );
+        let message = if drift > 0 {
+            format!(
+                "{} could not be read back, and {} out of step with the repository",
+                objects(unchecked),
+                objects(drift)
+            )
+        } else {
+            format!(
+                "{} could not be read back; {} in sync",
+                objects(unchecked),
+                crate::render::progress::plural(checked, "other", None)
+            )
+        };
         (
             Status::Failed,
             ExitCode::Failure,
@@ -725,10 +762,7 @@ fn outcome(
             Status::Passed,
             ExitCode::Success,
             None,
-            format!(
-                "{} in sync with the repository",
-                crate::render::progress::plural(checked, "object", None)
-            ),
+            format!("{} in sync with the repository", objects(checked)),
         )
     }
 }

@@ -1,0 +1,11 @@
+{
+  "in_sync": false,
+  "differences": [
+    {
+      "path": "queries[0].query",
+      "kind": "changed",
+      "expected": "x",
+      "observed": "y"
+    }
+  ]
+}

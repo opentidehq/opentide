@@ -21,6 +21,7 @@ use std::path::{Path, PathBuf};
 
 use opentide_compile::Json;
 use opentide_connectors::connector::{Audit, AuditRequest, AuditState, Expect};
+use opentide_connectors::drift::resolve_placeholders;
 use opentide_connectors::{datadog, elastic, sentinel};
 
 fn root() -> PathBuf {
@@ -142,7 +143,7 @@ fn sentinel_drift_is_the_deploys_check_and_explains_it() {
     check(
         "sentinel",
         |request, held| sentinel::audit_held(request, Some(held)),
-        |request, held| !sentinel::holds(held, &request.body),
+        |request, held| !sentinel::holds(held, &resolve_placeholders(&request.body, held)),
     );
 }
 
@@ -151,7 +152,13 @@ fn elastic_drift_is_the_deploys_check_and_explains_it() {
     check(
         "elastic",
         |request, held| elastic::audit_held(request, Some(held)),
-        |request, held| !elastic::unchanged(held, &request.body, request.disabled),
+        |request, held| {
+            !elastic::unchanged(
+                held,
+                &elastic::with_held_placeholders(&request.body, held),
+                request.disabled,
+            )
+        },
     );
 }
 
@@ -161,8 +168,12 @@ fn datadog_drift_is_the_deploys_check_and_explains_it() {
         "datadog",
         |request, held| datadog::audit_held(request, Some(held)),
         |request, held| {
-            !datadog::unchanged_check(&request.body, request.disabled, held.as_object().unwrap())
-                .is_empty()
+            !datadog::unchanged_check(
+                &resolve_placeholders(&request.body, held),
+                request.disabled,
+                held.as_object().unwrap(),
+            )
+            .is_empty()
         },
     );
 }

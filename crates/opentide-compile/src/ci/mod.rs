@@ -222,6 +222,10 @@ pub const DRIFT_LABEL: &str = "opentide-drift";
 /// The title of that issue.
 pub const DRIFT_TITLE: &str = "opentide drift: tenants out of step with the repository";
 
+/// How long the GitHub drift job waits for a deploy of the generated
+/// workflow to finish before it fails, in seconds: half an hour.
+pub const DRIFT_WAIT_SECONDS: u32 = 1800;
+
 /// Where the drift run writes its Markdown report.
 pub const DRIFT_MARKDOWN: &str = "opentide-reports/drift.md";
 
@@ -1185,6 +1189,8 @@ fn values(options: &Options) -> Value {
         drift => options.drift,
         drift_header => drift_header(options, &header_names),
         drift_run => DRIFT_RUN,
+        deploy_workflow => Provider::GitHub.path().rsplit('/').next().unwrap_or_default(),
+        drift_wait_seconds => DRIFT_WAIT_SECONDS,
         drift_markdown => DRIFT_MARKDOWN,
         drift_label => DRIFT_LABEL,
         drift_title => DRIFT_TITLE,

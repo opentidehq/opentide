@@ -23,6 +23,8 @@
 //! Nothing here reads a tenant or prints: the connectors read
 //! ([`crate::connector::Auditor`]) and the command line reports.
 
+pub mod path;
+
 use opentide_compile::Json;
 
 /// What kind of difference a field has.
@@ -89,8 +91,10 @@ impl Difference {
 
 /// What a platform's API does to a rule between the write and the read.
 ///
-/// A *pattern* names a member by its path with every list index written
-/// `[]`: `properties.lastModifiedUtc`, `queries[].hasOptionalGroupByFields`.
+/// A *pattern* names a member by its path ([`path`]): `properties.lastModifiedUtc`,
+/// `queries[].hasOptionalGroupByFields`, where `[]` is any list index and `*`
+/// any one key. `server` and `secrets` patterns apply to every path they
+/// cover; `default`, `durations` and `sets` to the path they match.
 #[derive(Clone, Copy, Debug)]
 #[expect(
     clippy::struct_excessive_bools,
@@ -140,7 +144,7 @@ pub struct Profile {
     pub trim_end: bool,
     /// Paths whose values a report never prints (a webhook URL, a token, a
     /// notification handle): a difference there says only that the value
-    /// changed. A path is a pattern ([`fn@matches`]): `[]` for any list index,
+    /// changed. A path is a pattern ([`path::covers`]): `[]` for any list index,
     /// `*` for any one key, and it covers everything below it.
     pub secrets: &'static [&'static str],
 }
@@ -188,14 +192,13 @@ pub fn shorten(text: &str) -> String {
     }
 }
 
-/// What a report prints of a value at `pattern`: `"<redacted>"` for a
-/// secret member, a long string cut to [`SHOWN_CHARS`], each member and
-/// item likewise.
-pub fn shown(profile: &Profile, pattern: &str, value: &Json) -> Json {
+/// What a report prints of a value at `path`: `"<redacted>"` under a secret
+/// path, a long string cut to [`SHOWN_CHARS`], each member and item likewise.
+pub fn shown(profile: &Profile, path: &str, value: &Json) -> Json {
     if profile
         .secrets
         .iter()
-        .any(|secret| matches(secret, pattern))
+        .any(|secret| path::covers(secret, path))
     {
         return Json::Str(REDACTED.into());
     }
@@ -204,13 +207,14 @@ pub fn shown(profile: &Profile, pattern: &str, value: &Json) -> Json {
         Json::Array(items) => Json::Array(
             items
                 .iter()
-                .map(|item| shown(profile, &format!("{pattern}[]"), item))
+                .enumerate()
+                .map(|(index, item)| shown(profile, &path::join_index(path, index as u64), item))
                 .collect(),
         ),
         Json::Object(members) => Json::Object(
             members
                 .iter()
-                .map(|(key, item)| (key.clone(), shown(profile, &join(pattern, key), item)))
+                .map(|(key, item)| (key.clone(), shown(profile, &path::join(path, key), item)))
                 .collect(),
         ),
         other => other.clone(),
@@ -282,68 +286,102 @@ pub fn is_placeholder(value: &Json) -> bool {
     })
 }
 
+/// `expected` with each placeholder replaced by what the tenant holds at the
+/// same path, or removed when it holds nothing there. A dry run cannot know
+/// such a value without a tenant, so the held value stands in for it before the
+/// deploy's check is called: a placeholder never makes the check reject, and
+/// is never compared as text (specifications `specs/drift.md`, *The
+/// comparison*).
+pub fn resolve_placeholders(expected: &Json, held: &Json) -> Json {
+    match expected {
+        Json::Object(members) => {
+            let mut out = opentide_compile::json::Object::new();
+            for (key, value) in members {
+                let theirs = held.get(key);
+                if is_placeholder(value) {
+                    if let Some(theirs) = theirs {
+                        out.insert(key.clone(), theirs.clone());
+                    }
+                } else {
+                    out.insert(
+                        key.clone(),
+                        resolve_placeholders(value, theirs.unwrap_or(&Json::Null)),
+                    );
+                }
+            }
+            Json::Object(out)
+        }
+        Json::Array(items) => {
+            let theirs = held.as_array();
+            let mut out = Vec::new();
+            for (index, item) in items.iter().enumerate() {
+                let there = theirs.and_then(|theirs| theirs.get(index));
+                if is_placeholder(item) {
+                    if let Some(there) = there {
+                        out.push(there.clone());
+                    }
+                } else {
+                    out.push(resolve_placeholders(item, there.unwrap_or(&Json::Null)));
+                }
+            }
+            Json::Array(out)
+        }
+        other => other.clone(),
+    }
+}
+
 /// Every field where the tenant's rule (`observed`) differs from the one a
 /// deploy sends (`expected`), under `profile`, in the order of the expected
-/// document, then the members only the tenant has. Empty: the rule is in
-/// sync, and a deploy would send nothing.
+/// document, then the members only the tenant has. Empty: nothing identified.
+/// The deploy's own check decides whether a rule is in sync
+/// ([`crate::connector::Audit::of`]); this only explains.
 pub fn diff(expected: &Json, observed: &Json, profile: &Profile) -> Vec<Difference> {
     let mut found = Vec::new();
     match (expected.as_object(), observed.as_object()) {
         (Some(ours), Some(theirs)) => {
             let owned = |key: &str| profile.owned.is_none_or(|owned| owned.contains(&key));
             for (key, value) in ours.iter().filter(|(key, _)| owned(key)) {
-                member(profile, key, key, value, theirs.get(key), &mut found);
+                member(
+                    profile,
+                    &path::join("", key),
+                    value,
+                    theirs.get(key),
+                    &mut found,
+                );
             }
             if let Some(owned) = profile.owned {
                 // An owned member the deploy leaves out must hold its
                 // default on the tenant.
                 for key in owned.iter().filter(|key| !ours.contains_key(**key)) {
                     if let Some(held) = theirs.get(*key) {
-                        added(profile, key, key, held, &mut found);
+                        added(profile, &path::join("", key), held, &mut found);
                     }
                 }
             } else if profile.report_added {
                 for (key, held) in theirs.iter().filter(|(key, _)| !ours.contains_key(*key)) {
-                    added(profile, key, key, held, &mut found);
+                    added(profile, &path::join("", key), held, &mut found);
                 }
             }
         }
-        _ => compare(profile, "", "", expected, observed, &mut found),
+        _ => compare(profile, "", expected, observed, &mut found),
     }
     found
 }
 
-/// `parent.key` (or `key` at the top).
-fn join(parent: &str, key: &str) -> String {
-    if parent.is_empty() {
-        key.to_owned()
-    } else {
-        format!("{parent}.{key}")
-    }
+/// Whether a path is one the server writes: a `server` pattern covers it.
+fn is_server(profile: &Profile, at: &str) -> bool {
+    profile.server.iter().any(|server| path::covers(server, at))
 }
 
-/// Whether `pattern` names the member at `at`, or one above it (a path of
-/// dotted keys, list indexes written `[]`): each key of the pattern is the
-/// key at the same place of `at`, or `*`, which is any one key. `actions[].params`
-/// covers `actions[].params.token`.
-pub fn matches(pattern: &str, at: &str) -> bool {
-    let mut path = at.split('.');
-    pattern
-        .split('.')
-        .all(|key| path.next().is_some_and(|have| key == "*" || key == have))
-}
-
-/// One member a deploy sends, at `path` (`pattern` its pattern), against
-/// what the tenant holds there.
+/// One member a deploy sends, at `at`, against what the tenant holds there.
 fn member(
     profile: &Profile,
-    path: &str,
-    pattern: &str,
+    at: &str,
     sent: &Json,
     held: Option<&Json>,
     found: &mut Vec<Difference>,
 ) {
-    if is_placeholder(sent) || profile.server.contains(&pattern) {
+    if is_placeholder(sent) || is_server(profile, at) {
         return;
     }
     let held = if profile.null_is_absent {
@@ -351,16 +389,14 @@ fn member(
     } else {
         held
     };
-    let required = profile
-        .required
-        .contains(&pattern.rsplit('.').next().unwrap_or(pattern));
+    let required = path::last_key(at).is_some_and(|key| profile.required.contains(&key.as_str()));
     match held {
-        Some(held) => compare(profile, path, pattern, sent, held, found),
-        None if !required && (is_empty(sent) || (profile.omitted)(pattern, sent)) => {}
+        Some(held) => compare(profile, at, sent, held, found),
+        None if !required && (is_empty(sent) || (profile.omitted)(at, sent)) => {}
         None => found.push(Difference {
-            path: path.to_owned(),
+            path: at.to_owned(),
             kind: Kind::Missing,
-            expected: Some(shown(profile, pattern, sent)),
+            expected: Some(shown(profile, at, sent)),
             observed: None,
         }),
     }
@@ -368,54 +404,42 @@ fn member(
 
 /// A member only the tenant's rule has: a difference unless it is the
 /// server's, empty or the default.
-fn added(profile: &Profile, path: &str, pattern: &str, held: &Json, found: &mut Vec<Difference>) {
-    if profile.server.contains(&pattern) || is_empty(held) || (profile.default)(pattern, held) {
+fn added(profile: &Profile, at: &str, held: &Json, found: &mut Vec<Difference>) {
+    if is_server(profile, at) || is_empty(held) || (profile.default)(at, held) {
         return;
     }
     found.push(Difference {
-        path: path.to_owned(),
+        path: at.to_owned(),
         kind: Kind::Added,
         expected: None,
-        observed: Some(shown(profile, pattern, held)),
+        observed: Some(shown(profile, at, held)),
     });
 }
 
-/// `sent` and `held`, both present, at `path`.
-fn compare(
-    profile: &Profile,
-    path: &str,
-    pattern: &str,
-    sent: &Json,
-    held: &Json,
-    found: &mut Vec<Difference>,
-) {
+/// `sent` and `held`, both present, at `at`.
+fn compare(profile: &Profile, at: &str, sent: &Json, held: &Json, found: &mut Vec<Difference>) {
     let changed = |found: &mut Vec<Difference>| {
         found.push(Difference {
-            path: path.to_owned(),
+            path: at.to_owned(),
             kind: Kind::Changed,
-            expected: Some(shown(profile, pattern, sent)),
-            observed: Some(shown(profile, pattern, held)),
+            expected: Some(shown(profile, at, sent)),
+            observed: Some(shown(profile, at, held)),
         });
     };
     match (sent, held) {
         (Json::Object(ours), Json::Object(theirs)) => {
             for (key, value) in ours {
-                member(
-                    profile,
-                    &join(path, key),
-                    &join(pattern, key),
-                    value,
-                    theirs.get(key),
-                    found,
-                );
+                member(profile, &path::join(at, key), value, theirs.get(key), found);
             }
             if profile.report_added {
                 for (key, value) in theirs.iter().filter(|(key, _)| !ours.contains_key(*key)) {
-                    added(profile, &join(path, key), &join(pattern, key), value, found);
+                    added(profile, &path::join(at, key), value, found);
                 }
             }
         }
-        (Json::Array(ours), Json::Array(theirs)) if profile.sets.contains(&pattern) => {
+        (Json::Array(ours), Json::Array(theirs))
+            if profile.sets.iter().any(|set| path::matches(set, at)) =>
+        {
             // A set: its order and its repeated items are not differences.
             let canon = |items: &[Json]| {
                 items
@@ -429,12 +453,10 @@ fn compare(
         }
         (Json::Array(ours), Json::Array(theirs)) => {
             if ours.len() == theirs.len() {
-                let item = format!("{pattern}[]");
                 for (index, (ours, theirs)) in ours.iter().zip(theirs).enumerate() {
                     compare(
                         profile,
-                        &format!("{path}[{index}]"),
-                        &item,
+                        &path::join_index(at, index as u64),
                         ours,
                         theirs,
                         found,
@@ -445,7 +467,7 @@ fn compare(
             }
         }
         _ if is_placeholder(sent) => {}
-        _ if !same_scalar(profile, pattern, sent, held) => changed(found),
+        _ if !same_scalar(profile, at, sent, held) => changed(found),
         _ => {}
     }
 }
@@ -453,12 +475,15 @@ fn compare(
 /// Whether two values that are not both objects or lists are the same: a
 /// number by its value (`5` and `5.0`), a duration by its seconds, a string
 /// with or without the trailing whitespace the server trims, or both empty.
-fn same_scalar(profile: &Profile, pattern: &str, sent: &Json, held: &Json) -> bool {
+fn same_scalar(profile: &Profile, at: &str, sent: &Json, held: &Json) -> bool {
     if let (Some(ours), Some(theirs)) = (number(sent), number(held)) {
         return (ours - theirs).abs() < f64::EPSILON;
     }
     if let (Json::Str(ours), Json::Str(theirs)) = (sent, held) {
-        if profile.durations.contains(&pattern)
+        if profile
+            .durations
+            .iter()
+            .any(|duration| path::matches(duration, at))
             && let (Some(ours), Some(theirs)) = ((profile.seconds)(ours), (profile.seconds)(theirs))
         {
             return ours == theirs;
@@ -646,21 +671,6 @@ mod tests {
             shown.as_str().map(|text| text.chars().count()),
             Some(SHOWN_CHARS + 1)
         );
-    }
-
-    #[test]
-    fn a_pattern_covers_its_path_and_everything_below_it() {
-        assert!(matches("message", "message"));
-        assert!(matches("actions[].params", "actions[].params"));
-        assert!(matches("actions[].params", "actions[].params.token.value"));
-        assert!(matches("action.*", "action.email"));
-        assert!(matches("a.*.c", "a.b.c.d"));
-        assert!(!matches("action.*", "action"));
-        assert!(!matches("actions[].params", "actions[].param"));
-        assert!(!matches("actions[].params", "actions[].other"));
-        assert!(!matches("a.*.c", "a.b.d"));
-        assert!(!matches("message", "messages"));
-        assert!(!matches("a.b", "a"));
     }
 
     #[test]
@@ -868,6 +878,34 @@ mod tests {
         assert_eq!(
             paths(&diff(&json(r#"{"max": 100}"#), &json("{}"), &profile)),
             vec![("max".to_owned(), "missing")]
+        );
+    }
+
+    #[test]
+    fn a_placeholder_is_replaced_by_the_held_value_or_removed_when_there_is_none() {
+        let expected = json(
+            r#"{"a": "<send-time:minute>", "b": {"c": "<tenant:x>", "d": 1, "e": "<tenant-read:y>"},
+                "l": ["<tenant:z>", "k", "<send-time:w>"], "n": "plain", "m": "<not a placeholder>"}"#,
+        );
+        let held = json(
+            r#"{"a": "12:00", "b": {"c": 7, "d": 2}, "l": ["first", "second"], "n": "other"}"#,
+        );
+        assert_eq!(
+            resolve_placeholders(&expected, &held),
+            json(
+                r#"{"a": "12:00", "b": {"c": 7, "d": 1}, "l": ["first", "k"], "n": "plain",
+                    "m": "<not a placeholder>"}"#
+            )
+        );
+        // Nothing held at all: every placeholder path is removed.
+        assert_eq!(
+            resolve_placeholders(&expected, &Json::Null),
+            json(r#"{"b": {"d": 1}, "l": ["k"], "n": "plain", "m": "<not a placeholder>"}"#)
+        );
+        // No placeholder, no change.
+        assert_eq!(
+            resolve_placeholders(&json(r#"{"a": [1, {"b": 2}]}"#), &held),
+            json(r#"{"a": [1, {"b": 2}]}"#)
         );
     }
 }

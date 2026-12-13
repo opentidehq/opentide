@@ -643,3 +643,74 @@ async fn a_kibana_answer_that_is_not_json_is_unreadable() {
         .unwrap_err();
     assert_eq!(error.reason(), "answer not readable");
 }
+
+// ----------------------------------------------------------- tenant-chosen ids
+
+/// A remote id is one segment of the request's path: `/`, `?`, `#` and `\` in
+/// it are percent-encoded, as the deploy writes them, and `..` is refused
+/// before a request is made.
+#[tokio::test]
+async fn a_remote_id_is_one_encoded_segment_of_a_datadog_read() {
+    for id in ["a/b?c#d", "a/../b", "x\\y%2F"] {
+        let stand = Stand::datadog().await;
+        Mock::given(method("GET"))
+            .respond_with(ResponseTemplate::new(404))
+            .mount(&stand.server)
+            .await;
+        let mut asked = request(fixture("datadog", "compiled"), Expect::Present, false);
+        asked.rule_id = id.into();
+        let audit = stand.audit(&datadog::Datadog::new(), &asked).await.unwrap();
+        assert_eq!(audit.state, AuditState::Missing);
+        let received = stand.server.received_requests().await.unwrap();
+        assert_eq!(received.len(), 1, "{id}");
+        let raw = received[0].url.path();
+        let segment = raw
+            .strip_prefix("/api/v2/security_monitoring/rules/")
+            .unwrap();
+        assert!(!segment.contains('/') && !segment.contains('?'), "{raw}");
+        assert_eq!(
+            percent_encoding::percent_decode_str(segment)
+                .decode_utf8()
+                .unwrap(),
+            id
+        );
+        assert_eq!(received[0].url.query(), None, "{id}");
+    }
+    for id in ["..", ".", ""] {
+        let stand = Stand::datadog().await;
+        let mut asked = request(fixture("datadog", "compiled"), Expect::Present, false);
+        asked.rule_id = id.into();
+        let error = stand
+            .audit(&datadog::Datadog::new(), &asked)
+            .await
+            .unwrap_err();
+        assert_eq!(error.reason(), "refused", "{id:?}");
+        assert_eq!(stand.received().await, Vec::<String>::new(), "{id:?}");
+    }
+}
+
+/// Kibana is asked by the `rule_id` query parameter, form-encoded: the id
+/// never reaches the path.
+#[tokio::test]
+async fn a_remote_id_is_one_encoded_value_of_an_elastic_read() {
+    for id in ["a/b?c#d", "a/../b", ".."] {
+        let stand = Stand::elastic().await;
+        Mock::given(method("GET"))
+            .respond_with(ResponseTemplate::new(404))
+            .mount(&stand.server)
+            .await;
+        let mut asked = elastic_request(Expect::Present, false, None);
+        asked.rule_id = id.into();
+        let audit = stand.audit(&elastic::Elastic, &asked).await.unwrap();
+        assert_eq!(audit.state, AuditState::Missing, "{id}");
+        let received = stand.server.received_requests().await.unwrap();
+        assert_eq!(received.len(), 1, "{id}");
+        assert_eq!(received[0].url.path(), ELASTIC_RULES, "{id}");
+        let pairs: Vec<(String, String)> = received[0]
+            .url
+            .query_pairs()
+            .map(|(k, v)| (k.into_owned(), v.into_owned()))
+            .collect();
+        assert_eq!(pairs, [("rule_id".to_owned(), id.to_owned())], "{id}");
+    }
+}

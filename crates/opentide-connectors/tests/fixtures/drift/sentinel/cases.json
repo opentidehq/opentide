@@ -1,4 +1,13 @@
 {
+  "placeholder_stands_in_for_the_held_value": {
+    "compiled": "with-placeholder"
+  },
+  "placeholder_path_absent_from_the_tenant": {
+    "compiled": "with-placeholder"
+  },
+  "placeholder_does_not_hide_another_change": {
+    "compiled": "with-placeholder"
+  },
   "trigger_sent_as_answered": {
     "compiled": "with-trigger"
   },

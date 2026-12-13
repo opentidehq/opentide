@@ -188,7 +188,7 @@ fn rule_section(out: &mut String, finding: &Finding) {
     if let Some(reason) = &finding.reason {
         out.push_str(&format!("> {}\n\n", plain(reason)));
     }
-    if finding.state == "drifted" && finding.differences.is_empty() {
+    if finding.notes().contains(&super::NO_FIELD_IDENTIFIED) {
         out.push_str("The next deploy would rewrite it; no differing field was identified.\n\n");
     }
     if !finding.differences.is_empty() {
