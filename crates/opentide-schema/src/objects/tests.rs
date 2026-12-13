@@ -927,7 +927,10 @@ fn the_1_1_schema_offers_reuse_and_the_1_0_schema_does_not() {
     let binding = &new["$defs"]["SignalBinding"];
     assert_eq!(binding["required"], json!(["reuse"]));
     assert_eq!(binding["additionalProperties"], false);
-    assert!(binding["properties"]["reuse"]["description"].as_str().unwrap().contains("UUIDv4"));
+    assert_eq!(
+        binding["properties"]["reuse"]["description"],
+        "Signal UUID of a definition in the workspace library"
+    );
     assert!(old.to_string().contains("DetectionSignal"));
     assert!(!old.to_string().contains("reuse"));
     assert!(!old.to_string().contains("SignalBinding"));

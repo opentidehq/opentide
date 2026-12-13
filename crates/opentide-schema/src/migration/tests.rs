@@ -165,9 +165,14 @@ fn rule_v1_1() -> impl Strategy<Value = RuleV1_1> {
         })
 }
 
+/// A UUID v4, as `objective::1.1` requires of a definition.
+fn uuid_v4() -> impl Strategy<Value = String> {
+    "[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}"
+}
+
 fn signal() -> BoxedStrategy<DetectionSignal> {
     (
-        (text(), text(), text(), text(), text()),
+        (text(), uuid_v4(), text(), text(), text()),
         prop::collection::vec(text(), 0..3),
         prop::option::of(any::<i64>()),
         prop::option::of(text()),
