@@ -227,6 +227,39 @@ In JSON, every `validate`, `validate query` and `lint` finding carries `path`, `
 
 opentide writes UTF-8 on every stream (the Windows console through its wide API): the glyphs print as shown whatever the console's code page.
 
+## The backtest document
+
+`opentide backtest` prints one report: `window` (`from`, `to` as RFC 3339 instants of whole UTC days, and `days`), `results` and `summary`, the number of results with each status, every status listed. The MCP tool `backtest_rule` returns the same document. A result is one rule on one tenant, its keys in this order:
+
+| Key | Type | Meaning |
+|-----|------|---------|
+| `rule` | object | `uuid`, `name` and `path` of the rule's file |
+| `platform`, `tenant` | str | Where it was measured |
+| `status` | str | `skipped`, `unreachable`, `unsupported`, `would_deactivate`, `excepted`, `grandfathered`, `over`, `incomplete`, `no_data` or `within`: the first that applies |
+| `level` | str | `off`, `info`, `warning` or `error`: what the result does to the check. Only `error` exits `1` |
+| `reason` | str or null | Why a `skipped` result was skipped: `unchanged` or `retired` |
+| `fidelity` | str or null | `native`, `replayed` or `estimated`; `null` for a result nothing was measured for |
+| `plan` | str or null | `native`, `folded`, `per_run` or `estimate` |
+| `window` | object | The effective window, as above |
+| `schedule` | object or null | `every` (`null` for cron and streaming), `lookback`, `delay` as `backtest.toml` writes durations, and `runs` |
+| `alerts` | int | The alerts over the window |
+| `daily_mean` | number | Alerts a day over the days measured, to one decimal |
+| `daily_peak` | object or null | `date` and `alerts` of the busiest whole UTC day |
+| `daily` | list[int] | Alerts per day, first day first |
+| `interval` | object or null | A sampled result: `daily_mean` and `daily_peak`, each `{low, high}`, the 90% interval |
+| `source_events` | int or null | Events in the rule's source over the window |
+| `lower_bound` | list[str] | Why the count may be too low: `truncated`, `aborted`, `partial`, `timed_out`, `quota_exhausted`. Empty when it is exact |
+| `notes` | list[str] | What else a reader should know: `clipped`, `sampled`, `streaming`, `retention_limit`, `self_check_mismatch`, `time_relative_query`, `state_reset`, `exception_pending`, `exception_expired`, `config_changed` |
+| `queries_sent` | int | Queries sent to the tenant for it |
+| `base` | object or null | The base version's `daily_mean` and `daily_peak`, when it was measured |
+| `budget` | object | The limits it was held to: `daily_mean`, `daily_peak`, `max_increase` (`null` when not checked), `breach`, `unmeasured`, `estimated_breach`, `grandfather`, and `from`, the source of each key: `[budget]`, `override <name>`, `exception <name>` or `as breach` |
+| `breaches` | list[str] | The limits it breached: `daily_mean`, `daily_peak`, `max_increase` |
+| `exception` | object or null | `name`, `owner` and `expires` of the exception that applies or is noted |
+| `samples` | list | With `--samples N` only: up to N `{key, alerts}`, the noisiest grouping keys. Never in Markdown or SARIF |
+| `cause` | str | An `unreachable` result only: why, and the variables to set. Never a secret and never what the platform answered |
+
+A report holds counts, never rows. See [Output](./backtest.md#output) for the table, Markdown and SARIF.
+
 ## The command tree
 
 `opentide --json commands` describes every command an agent can run, with its options, types, choices, defaults, environment variables and an example. See [`opentide commands`](./commands.md).

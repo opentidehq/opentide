@@ -64,7 +64,7 @@ fn advice(state: &str) -> &'static str {
 /// its keys and its values, so the span is fenced by more backticks than the
 /// text holds in a row (a backtick cannot be escaped inside a span), its pipes
 /// are escaped and its line breaks are spaces.
-fn code(text: &str) -> String {
+pub(crate) fn code(text: &str) -> String {
     let flat = text.replace(['\r', '\n'], " ");
     let mut longest = 0;
     let mut run = 0;
@@ -95,7 +95,7 @@ fn cell(value: Option<&Json>) -> String {
 }
 
 /// Plain text in a table cell or a heading: pipes escaped, one line.
-fn plain(text: &str) -> String {
+pub(crate) fn plain(text: &str) -> String {
     text.replace('|', "\\|").replace(['\r', '\n'], " ")
 }
 
