@@ -1,0 +1,159 @@
+{#- GitHub Actions: `.github/workflows/opentide-drift.yml`, the nightly
+    drift run (`setup ci github --drift`). A workflow of its own: its
+    schedule never starts the deploy pipeline's jobs. -#}
+{% macro secrets(names) -%}
+env:
+{% for name in names %}
+  [[ name | scalar(2) ]]: ${{ secrets.[[ name ]] }}
+{% endfor %}
+{%- endmacro %}
+[[ drift_header ]]name: opentide drift
+
+# Every night, and by hand: each tenant's rules are read back and compared
+# with what the default branch would deploy. Nothing is written to a tenant.
+on:
+  schedule:
+    - cron: "[[ drift_cron ]]"
+  workflow_dispatch:
+    inputs:
+      strategy:
+        description: "Tenants to compare: RELEASE (production), PREVIEW (staging, holding a pull request's preview) or all"
+        type: choice
+        default: RELEASE
+        options:
+          - RELEASE
+          - PREVIEW
+          - all
+      platform:
+        description: "Only this platform (default: every enabled platform)"
+        type: string
+        default: ""
+      tenant:
+        description: "Only this tenant, by name (default: every tenant in scope)"
+        type: string
+        default: ""
+
+permissions:
+  contents: read
+  issues: write
+  # Reads the deploy workflow's runs, to wait for one in progress.
+  actions: read
+
+concurrency:
+  group: opentide-drift
+  cancel-in-progress: false
+
+env:
+  OPENTIDE_REPO_ROOT: ${{ github.workspace }}
+  [[ version_entry ]]
+
+jobs:
+  drift:
+    name: Drift
+    # The default branch only: a manual run of another ref would compare the
+    # tenants with a branch they do not deploy.
+    if: ${{ github.ref == format('refs/heads/{0}', github.event.repository.default_branch) }}
+    runs-on: ubuntu-latest
+    # The production environment's secrets, as the deploy reads them.
+    environment: production
+{% if credentials %}
+    [[ secrets(credentials) | indent(4) ]]
+{% endif %}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: [[ branch | scalar(10) ]]
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "[[ python ]]"
+      - run: [[ pip ]]
+      # The production deploy is in no concurrency group (deployment state's
+      # first requirement), so drift waits for a run of it, queued or in
+      # progress on the default branch, to finish: it never reads a tenant
+      # halfway through a write. A deploy still running at the timeout fails
+      # the job, and leaves the issue alone.
+      - name: Wait for a deploy in progress
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BRANCH: [[ branch | scalar(10) ]]
+        run: |
+          deadline=$(( $(date +%s) + [[ drift_wait_seconds ]] ))
+          while :; do
+            busy=0
+            for state in in_progress queued; do
+              runs="$(gh api -X GET "repos/$GITHUB_REPOSITORY/actions/workflows/[[ deploy_workflow ]]/runs" -f branch="$BRANCH" -f status="$state" -F per_page=1 --jq .total_count)"
+              busy=$((busy + runs))
+            done
+            if [ "$busy" -eq 0 ]; then break; fi
+            if [ "$(date +%s)" -ge "$deadline" ]; then
+              echo "::error::A deploy of [[ deploy_workflow ]] was still queued or running after [[ drift_wait_seconds ]] seconds: drift did not read the tenants"
+              exit 1
+            fi
+            echo "A deploy is queued or running ($busy): waiting"
+            sleep 30
+          done
+      - name: Compare the tenants with the repository
+        id: drift
+        # The inputs reach the script as environment variables, never in its text.
+        env:
+          OPENTIDE_DRIFT_STRATEGY: ${{ inputs.strategy }}
+          OPENTIDE_DRIFT_PLATFORM: ${{ inputs.platform }}
+          OPENTIDE_DRIFT_TENANT: ${{ inputs.tenant }}
+        run: |
+          [[ drift_run | indent(10) ]]
+          echo "exit_code=$code" >> "$GITHUB_OUTPUT"
+          # The command's status: `passed` (every object compared and in sync),
+          # `skipped` (nothing could be compared), `issues` or `failed`.
+          status="$(jq -r '.status // empty' opentide-reports/drift.json 2>/dev/null || true)"
+          echo "status=$status" >> "$GITHUB_OUTPUT"
+          if [ -f "[[ drift_markdown ]]" ]; then
+            echo "report=true" >> "$GITHUB_OUTPUT"
+            cat "[[ drift_markdown ]]" >> "$GITHUB_STEP_SUMMARY"
+          fi
+          # 2 and above: the run itself could not be made (usage, configuration,
+          # a report that could not be written). Exit 1 is a finished comparison,
+          # so its report exists; without it the run is broken, not drifted.
+          if [ "$code" -ge 2 ]; then exit "$code"; fi
+          if [ "$code" -eq 1 ] && [ ! -f "[[ drift_markdown ]]" ]; then
+            echo "::error::opentide drift exited 1 without a report"
+            exit 1
+          fi
+      - name: Keep the reports
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: opentide-drift
+          path: opentide-reports/drift.*
+          if-no-files-found: ignore
+      # Drift with its report opens or updates the issue; a run that compared
+      # everything and found it in sync (`passed`) closes it. A run that compared
+      # nothing (`skipped`) never says the tenants are in sync, and leaves the
+      # issue alone, as does a run that could not be made.
+      - name: Open, update or close the drift issue
+        if: ${{ (steps.drift.outputs.exit_code == '1' && steps.drift.outputs.report == 'true') || (steps.drift.outputs.exit_code == '0' && steps.drift.outputs.status == 'passed') }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          DRIFT_EXIT: ${{ steps.drift.outputs.exit_code }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          label="[[ drift_label ]]"
+          body="[[ drift_markdown ]]"
+          # An issue body holds at most 65536 characters.
+          if [ "$(wc -c < "$body")" -gt 60000 ]; then
+            head -c 60000 "$body" > "$body.cut"
+            printf '\n\n_The report is cut here: the whole of it is in the run'"'"'s artifacts, %s_\n' "$RUN_URL" >> "$body.cut"
+            body="$body.cut"
+          fi
+          gh label create "$label" --color D93F0B --description "Tenants out of step with the repository (opentide drift)" 2>/dev/null || true
+          issue="$(gh issue list --label "$label" --state open --limit 1 --json number --jq '.[0].number // empty')"
+          if [ "$DRIFT_EXIT" = 1 ]; then
+            if [ -n "$issue" ]; then
+              gh issue edit "$issue" --body-file "$body"
+              gh issue comment "$issue" --body "Still out of step on $(date -u +%F): $RUN_URL"
+            else
+              gh issue create --title "[[ drift_title ]]" --label "$label" --body-file "$body"
+            fi
+          elif [ -n "$issue" ]; then
+            gh issue close "$issue" --comment "Every tenant in sync on $(date -u +%F): $RUN_URL"
+          fi
+          exit "$DRIFT_EXIT"

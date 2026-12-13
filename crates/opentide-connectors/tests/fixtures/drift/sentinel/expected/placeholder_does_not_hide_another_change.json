@@ -1,0 +1,11 @@
+{
+  "in_sync": false,
+  "differences": [
+    {
+      "path": "properties.query",
+      "kind": "changed",
+      "expected": "T | take 1",
+      "observed": "T | take 2"
+    }
+  ]
+}

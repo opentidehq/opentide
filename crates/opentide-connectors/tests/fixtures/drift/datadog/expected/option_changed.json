@@ -1,0 +1,11 @@
+{
+  "in_sync": false,
+  "differences": [
+    {
+      "path": "options.keepAlive",
+      "kind": "changed",
+      "expected": 3600,
+      "observed": 7200
+    }
+  ]
+}

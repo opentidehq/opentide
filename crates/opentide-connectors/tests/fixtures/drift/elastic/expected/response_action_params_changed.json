@@ -1,0 +1,11 @@
+{
+  "in_sync": false,
+  "differences": [
+    {
+      "path": "response_actions[0].params.command",
+      "kind": "changed",
+      "expected": "<redacted>",
+      "observed": "<redacted>"
+    }
+  ]
+}

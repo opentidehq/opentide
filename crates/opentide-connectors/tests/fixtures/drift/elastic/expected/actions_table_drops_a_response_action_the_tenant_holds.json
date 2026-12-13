@@ -1,0 +1,16 @@
+{
+  "in_sync": false,
+  "differences": [
+    {
+      "path": "response_actions",
+      "kind": "added",
+      "expected": null,
+      "observed": [
+        {
+          "action_type_id": ".endpoint",
+          "params": "<redacted>"
+        }
+      ]
+    }
+  ]
+}

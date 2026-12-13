@@ -32,7 +32,7 @@ pub const ROOT_HEADINGS: &[(&str, &[&str])] = &[
             "validate", "query", "lint", "info", "new", "generate", "rules",
         ],
     ),
-    ("Ship", &["deploy", "share"]),
+    ("Ship", &["deploy", "drift", "share"]),
     ("Workspace", &["setup", "doctor", "migrate", "sync", "tui"]),
     (
         "Agents and integrations",

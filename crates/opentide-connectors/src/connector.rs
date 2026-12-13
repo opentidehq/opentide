@@ -1387,6 +1387,248 @@ pub trait ConfigurationCheck: Send + Sync {
     -> Result<Vec<ConfigurationFinding>, ConnectorError>;
 }
 
+/// What `opentide drift` expects of one rule on one tenant.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Expect {
+    /// The rule is there, as the compiled body says (enabled or disabled).
+    Present,
+    /// The rule is gone: its status is a DELETION.
+    Absent,
+}
+
+/// One rule [`Auditor::audit`] reads back and compares.
+#[derive(Clone, Debug, PartialEq)]
+pub struct AuditRequest {
+    /// The rule's identifier on the platform, as a deploy addresses it (its
+    /// UUID, or the vendor id deployment state records).
+    pub rule_id: String,
+    /// What the rule should be.
+    pub expect: Expect,
+    /// The rule's status is a DISABLEMENT: it should be there, turned off.
+    /// Most bodies say so themselves; Elastic's adds `enabled` at the send.
+    pub disabled: bool,
+    /// The compiled body for this tenant, as `opentide deploy --dry-run`
+    /// shows it; `null` for [`Expect::Absent`].
+    pub body: opentide_compile::Json,
+}
+
+/// What the tenant holds of a rule, against what was expected.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum AuditState {
+    /// The tenant holds the rule as a deploy would leave it: the next deploy
+    /// sends nothing.
+    InSync,
+    /// The tenant holds the rule with other values ([`Audit::differences`]).
+    Drifted,
+    /// The rule should be on the tenant, and is not.
+    Missing,
+    /// The rule should be gone, and is still on the tenant.
+    Lingering,
+}
+
+impl AuditState {
+    /// Its name, as `--json` prints it.
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::InSync => "in_sync",
+            Self::Drifted => "drifted",
+            Self::Missing => "missing",
+            Self::Lingering => "lingering",
+        }
+    }
+}
+
+/// [`Auditor::audit`]'s answer.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Audit {
+    /// The verdict.
+    pub state: AuditState,
+    /// Each field that differs, for [`AuditState::Drifted`].
+    pub differences: Vec<crate::drift::Difference>,
+}
+
+impl Audit {
+    /// The verdict on the rule the tenant answered (`held`, `None` when it
+    /// has none).
+    ///
+    /// `would_write` is the platform's pure unchanged check, which its deploy calls before it writes
+    /// where it reads first (Sentinel `holds`, Elastic `unchanged`,
+    /// Datadog `unchanged_check`): `true` when the deploy would write the rule
+    /// to `held`. It alone decides between [`AuditState::InSync`] and
+    /// [`AuditState::Drifted`]. `explain` lists the fields that differ
+    /// ([`crate::drift::diff`] under the platform's profile), and runs only
+    /// for a rule the deploy would write: a rule it skips is in sync whatever
+    /// the profile would list. A rule the deploy would write and `explain`
+    /// finds no field in is still [`AuditState::Drifted`], with no
+    /// differences.
+    pub fn of(
+        expect: Expect,
+        held: Option<&opentide_compile::Json>,
+        would_write: impl FnOnce(&opentide_compile::Json) -> bool,
+        explain: impl FnOnce(&opentide_compile::Json) -> Vec<crate::drift::Difference>,
+    ) -> Self {
+        let (state, differences) = match (expect, held) {
+            (Expect::Absent, None) => (AuditState::InSync, Vec::new()),
+            (Expect::Absent, Some(_)) => (AuditState::Lingering, Vec::new()),
+            (Expect::Present, None) => (AuditState::Missing, Vec::new()),
+            (Expect::Present, Some(held)) if would_write(held) => {
+                (AuditState::Drifted, explain(held))
+            }
+            (Expect::Present, Some(_)) => (AuditState::InSync, Vec::new()),
+        };
+        Self { state, differences }
+    }
+}
+
+/// Why a read-back failed: a fixed class and, when the tenant answered, its
+/// HTTP status, never the vendor's text or the request's URL (which carry
+/// subscription, workspace, project and principal ids; RFC 0024 section 9.3).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct AuditError {
+    /// What failed.
+    pub class: AuditFailure,
+    /// The HTTP status the tenant answered, when it did.
+    pub status: Option<u16>,
+}
+
+/// The classes of [`AuditError`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum AuditFailure {
+    /// The run was stopped (Ctrl-C).
+    Cancelled,
+    /// The tenant could not be reached.
+    Unreachable,
+    /// The tenant sent no complete answer in time.
+    Timeout,
+    /// The tenant refused the credentials.
+    Authentication,
+    /// The tenant refused the read.
+    Refused,
+    /// The tenant answered with a body that could not be read.
+    Unreadable,
+    /// The tenant answered `404` for something that is not the rule: the
+    /// request's route (a space that does not exist, a wrong address).
+    Route,
+    /// A gateway answered for the tenant, or the tenant failed.
+    Unavailable,
+    /// A credential of the tenant is not set.
+    Credentials,
+    /// The tenant's settings cannot be used.
+    Setup,
+    /// The connector stopped unexpectedly.
+    Crashed,
+}
+
+impl AuditError {
+    /// A failure of `class`, without a status.
+    pub const fn new(class: AuditFailure) -> Self {
+        Self {
+            class,
+            status: None,
+        }
+    }
+
+    /// A failure of `class` with the HTTP `status` the tenant answered.
+    pub const fn with_status(class: AuditFailure, status: u16) -> Self {
+        Self {
+            class,
+            status: Some(status),
+        }
+    }
+
+    /// The reason a report prints: the class and the status, with a fixed
+    /// message (`refused (HTTP 403)`).
+    pub fn reason(self) -> String {
+        let class = match self.class {
+            AuditFailure::Cancelled => "interrupted",
+            AuditFailure::Unreachable => "tenant unreachable",
+            AuditFailure::Timeout => "no answer in time",
+            AuditFailure::Authentication => "credentials refused",
+            AuditFailure::Refused => "refused",
+            AuditFailure::Unreadable => "answer not readable",
+            AuditFailure::Route => "tenant route not found",
+            AuditFailure::Unavailable => "tenant unavailable",
+            AuditFailure::Credentials => "credentials not set",
+            AuditFailure::Setup => "tenant setup unusable",
+            AuditFailure::Crashed => "read stopped unexpectedly",
+        };
+        match self.status {
+            Some(status) => format!("{class} (HTTP {status})"),
+            None => class.to_owned(),
+        }
+    }
+
+    /// The failure a [`ConnectorError`] is, by its class alone: its text
+    /// can carry the tenant's own words.
+    pub fn of(error: &ConnectorError) -> Self {
+        match error {
+            ConnectorError::Cancelled => Self::new(AuditFailure::Cancelled),
+            ConnectorError::Unreachable { .. } | ConnectorError::NetworkUnavailable { .. } => {
+                Self::new(AuditFailure::Unreachable)
+            }
+            ConnectorError::Timeout { .. } | ConnectorError::QueryTimedOut { .. } => {
+                Self::new(AuditFailure::Timeout)
+            }
+            ConnectorError::Answer { .. } => Self::new(AuditFailure::Unreadable),
+            ConnectorError::MissingCredential { .. } => Self::new(AuditFailure::Credentials),
+            ConnectorError::Setup { .. } => Self::new(AuditFailure::Setup),
+            ConnectorError::Authentication { .. } => Self::new(AuditFailure::Authentication),
+            ConnectorError::Gateway { status, .. }
+            | ConnectorError::Inconclusive { status, .. } => {
+                Self::with_status(AuditFailure::Unavailable, *status)
+            }
+            ConnectorError::Refused { .. } => Self::new(AuditFailure::Refused),
+            ConnectorError::Crashed { .. } => Self::new(AuditFailure::Crashed),
+        }
+    }
+
+    /// Whether the failure is the tenant's, not the rule's: every other read of
+    /// the tenant would fail alike, so a run reads no more of it. A refusal of
+    /// one read, an unreadable answer and a crash are the rule's.
+    pub const fn stops_the_tenant(self) -> bool {
+        matches!(
+            self.class,
+            AuditFailure::Unreachable
+                | AuditFailure::Timeout
+                | AuditFailure::Authentication
+                | AuditFailure::Credentials
+                | AuditFailure::Setup
+                | AuditFailure::Route
+        )
+    }
+
+    /// A tenant's answer of `status` to the read: a `2xx` that could not be
+    /// read, `401` and `403` are refused credentials, a 5xx an unavailable tenant, anything else a
+    /// refusal.
+    pub const fn answered(status: u16) -> Self {
+        match status {
+            200..=299 => Self::with_status(AuditFailure::Unreadable, status),
+            401 | 403 => Self::with_status(AuditFailure::Authentication, status),
+            500..=599 => Self::with_status(AuditFailure::Unavailable, status),
+            _ => Self::with_status(AuditFailure::Refused, status),
+        }
+    }
+}
+
+impl From<ConnectorError> for AuditError {
+    fn from(error: ConnectorError) -> Self {
+        Self::of(&error)
+    }
+}
+
+/// Reads a rule back from the tenant and compares it with the body a deploy
+/// would send (`opentide drift`). It writes nothing: only the reads a
+/// deploy makes before it writes. A platform whose API cannot read a rule
+/// back has no `Auditor` ([`Platform::auditor`]), never a faked pass.
+pub trait Auditor: Send + Sync {
+    /// Reads *request*'s rule on the tenant and compares it.
+    fn audit<'a>(
+        &'a self,
+        cx: TenantContext<'a>,
+        request: &'a AuditRequest,
+    ) -> BoxFuture<'a, Result<Audit, AuditError>>;
+}
+
 /// A platform and what it can do.
 pub trait Platform: Send + Sync {
     /// Its identifier (`sentinel`, `elastic`, a plugin's entry-point name).
@@ -1408,6 +1650,11 @@ pub trait Platform: Send + Sync {
     /// Its query runner (`opentide query`); `None` where the platform runs no
     /// queries.
     fn query_runner(&self) -> Option<&dyn QueryRunner> {
+        None
+    }
+    /// Its read-back of a deployed rule (`opentide drift`); `None` where
+    /// no read of a rule is implemented (`supported: false`).
+    fn auditor(&self) -> Option<&dyn Auditor> {
         None
     }
     /// Its check of a rule's configuration block; `None` for a built-in
@@ -1486,6 +1733,8 @@ impl Registry {
 
 #[cfg(test)]
 mod tests {
+    use super::{Audit, AuditError, AuditFailure, AuditState, Expect};
+
     /// A plan's integer policy ids travel as their canonical decimal text.
     #[test]
     fn policy_ids_are_written_as_their_decimal_text() {
@@ -1946,5 +2195,247 @@ mod tests {
     fn a_block_comment_is_code() {
         // Kusto's comments are `//` only (the Kusto grammar's `KqlTokens.g4`).
         assert_eq!(kql_code("/* T */ U"), "/* T */ U");
+    }
+
+    /// A [`crate::drift::Difference`] at `path`, for the verdict tests.
+    fn difference(path: &str) -> crate::drift::Difference {
+        crate::drift::Difference {
+            path: path.into(),
+            kind: crate::drift::Kind::Changed,
+            expected: None,
+            observed: None,
+        }
+    }
+
+    #[test]
+    fn the_verdict_is_the_deploys_check_and_the_profile_only_explains_it() {
+        use std::cell::Cell;
+        let held = opentide_compile::Json::Bool(true);
+        let run = |expect, held: Option<&opentide_compile::Json>, write: bool, found: Vec<_>| {
+            let (asked, explained) = (Cell::new(0), Cell::new(0));
+            let audit = Audit::of(
+                expect,
+                held,
+                |_| {
+                    asked.set(asked.get() + 1);
+                    write
+                },
+                |_| {
+                    explained.set(explained.get() + 1);
+                    found.clone()
+                },
+            );
+            (audit, asked.get(), explained.get())
+        };
+        // The deploy skips the write: in sync, nothing explained, whatever
+        // the profile would list.
+        let (audit, asked, explained) =
+            run(Expect::Present, Some(&held), false, vec![difference("a")]);
+        assert_eq!(
+            (audit.state, audit.differences, asked, explained),
+            (AuditState::InSync, Vec::new(), 1, 0)
+        );
+        // The deploy writes: drifted, with the profile's fields.
+        let (audit, asked, explained) =
+            run(Expect::Present, Some(&held), true, vec![difference("a")]);
+        assert_eq!(
+            (audit.state, audit.differences, asked, explained),
+            (AuditState::Drifted, vec![difference("a")], 1, 1)
+        );
+        // The deploy writes and the profile finds no field: still drifted.
+        let (audit, ..) = run(Expect::Present, Some(&held), true, Vec::new());
+        assert_eq!(
+            (audit.state, audit.differences),
+            (AuditState::Drifted, Vec::new())
+        );
+        // Not there: missing; the check is not asked.
+        let (audit, asked, explained) = run(Expect::Present, None, true, vec![difference("a")]);
+        assert_eq!(
+            (audit.state, audit.differences, asked, explained),
+            (AuditState::Missing, Vec::new(), 0, 0)
+        );
+        // Expected gone: lingering when held, in sync when not.
+        let (audit, asked, explained) =
+            run(Expect::Absent, Some(&held), true, vec![difference("a")]);
+        assert_eq!(
+            (audit.state, audit.differences, asked, explained),
+            (AuditState::Lingering, Vec::new(), 0, 0)
+        );
+        let (audit, asked, explained) = run(Expect::Absent, None, true, vec![difference("a")]);
+        assert_eq!(
+            (audit.state, audit.differences, asked, explained),
+            (AuditState::InSync, Vec::new(), 0, 0)
+        );
+    }
+
+    #[test]
+    fn each_state_has_its_name() {
+        assert_eq!(
+            [
+                AuditState::InSync,
+                AuditState::Drifted,
+                AuditState::Missing,
+                AuditState::Lingering
+            ]
+            .map(AuditState::name),
+            ["in_sync", "drifted", "missing", "lingering"]
+        );
+    }
+
+    #[test]
+    fn a_reason_is_a_class_and_a_status_with_a_fixed_message() {
+        let reason = |class| AuditError::new(class).reason();
+        assert_eq!(reason(AuditFailure::Cancelled), "interrupted");
+        assert_eq!(reason(AuditFailure::Unreachable), "tenant unreachable");
+        assert_eq!(reason(AuditFailure::Timeout), "no answer in time");
+        assert_eq!(reason(AuditFailure::Authentication), "credentials refused");
+        assert_eq!(reason(AuditFailure::Refused), "refused");
+        assert_eq!(reason(AuditFailure::Unreadable), "answer not readable");
+        assert_eq!(reason(AuditFailure::Route), "tenant route not found");
+        assert_eq!(reason(AuditFailure::Unavailable), "tenant unavailable");
+        assert_eq!(reason(AuditFailure::Credentials), "credentials not set");
+        assert_eq!(reason(AuditFailure::Setup), "tenant setup unusable");
+        assert_eq!(reason(AuditFailure::Crashed), "read stopped unexpectedly");
+        assert_eq!(
+            AuditError::with_status(AuditFailure::Refused, 403).reason(),
+            "refused (HTTP 403)"
+        );
+    }
+
+    #[test]
+    fn an_answer_status_is_classed_by_its_band() {
+        for (status, class) in [
+            (200, AuditFailure::Unreadable),
+            (299, AuditFailure::Unreadable),
+            (300, AuditFailure::Refused),
+            (401, AuditFailure::Authentication),
+            (403, AuditFailure::Authentication),
+            (400, AuditFailure::Refused),
+            (404, AuditFailure::Refused),
+            (429, AuditFailure::Refused),
+            (499, AuditFailure::Refused),
+            (500, AuditFailure::Unavailable),
+            (503, AuditFailure::Unavailable),
+            (599, AuditFailure::Unavailable),
+            (600, AuditFailure::Refused),
+        ] {
+            assert_eq!(
+                AuditError::answered(status),
+                AuditError::with_status(class, status)
+            );
+        }
+    }
+
+    #[test]
+    fn an_error_is_read_by_its_class_never_by_its_text() {
+        let (p, t) = ("datadog".to_owned(), "eu".to_owned());
+        let text = "subscription 0000 SECRET".to_owned();
+        let of = |error: ConnectorError| AuditError::of(&error);
+        assert_eq!(
+            of(ConnectorError::Cancelled),
+            AuditError::new(AuditFailure::Cancelled)
+        );
+        assert_eq!(
+            of(ConnectorError::Unreachable {
+                platform: p.clone(),
+                tenant: t.clone(),
+                address: text.clone(),
+                reason: text.clone()
+            }),
+            AuditError::new(AuditFailure::Unreachable)
+        );
+        assert_eq!(
+            of(ConnectorError::Timeout {
+                platform: p.clone(),
+                tenant: t.clone(),
+                address: text.clone(),
+                seconds: 30
+            }),
+            AuditError::new(AuditFailure::Timeout)
+        );
+        assert_eq!(
+            of(ConnectorError::Answer {
+                platform: p.clone(),
+                tenant: t.clone(),
+                address: text.clone(),
+                reason: text.clone()
+            }),
+            AuditError::new(AuditFailure::Unreadable)
+        );
+        assert_eq!(
+            of(ConnectorError::Setup {
+                platform: p.clone(),
+                tenant: t.clone(),
+                message: text.clone()
+            }),
+            AuditError::new(AuditFailure::Setup)
+        );
+        assert_eq!(
+            of(ConnectorError::MissingCredential {
+                platform: p.clone(),
+                tenant: t.clone(),
+                key: "k".into(),
+                variable: "V".into()
+            }),
+            AuditError::new(AuditFailure::Credentials)
+        );
+        assert_eq!(
+            of(ConnectorError::authentication(&p, &t, text.clone())),
+            AuditError::new(AuditFailure::Authentication)
+        );
+        assert_eq!(
+            of(ConnectorError::refused(
+                &p,
+                &t,
+                text.clone(),
+                Some(text.clone())
+            )),
+            AuditError::new(AuditFailure::Refused)
+        );
+        assert_eq!(
+            of(ConnectorError::Gateway {
+                platform: p.clone(),
+                tenant: t.clone(),
+                message: text.clone(),
+                status: 504
+            }),
+            AuditError::with_status(AuditFailure::Unavailable, 504)
+        );
+        assert_eq!(
+            of(ConnectorError::Crashed {
+                platform: p,
+                tenant: t,
+                message: text
+            }),
+            AuditError::new(AuditFailure::Crashed)
+        );
+        assert_eq!(
+            AuditError::from(ConnectorError::Cancelled),
+            AuditError::new(AuditFailure::Cancelled)
+        );
+    }
+
+    #[test]
+    fn a_failure_of_the_tenant_stops_the_tenant_and_one_of_the_rule_does_not() {
+        let stops = |class| AuditError::new(class).stops_the_tenant();
+        for class in [
+            AuditFailure::Unreachable,
+            AuditFailure::Timeout,
+            AuditFailure::Authentication,
+            AuditFailure::Credentials,
+            AuditFailure::Setup,
+            AuditFailure::Route,
+        ] {
+            assert!(stops(class), "{class:?}");
+        }
+        for class in [
+            AuditFailure::Cancelled,
+            AuditFailure::Refused,
+            AuditFailure::Unreadable,
+            AuditFailure::Unavailable,
+            AuditFailure::Crashed,
+        ] {
+            assert!(!stops(class), "{class:?}");
+        }
     }
 }
