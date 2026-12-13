@@ -713,3 +713,18 @@ fn a_sentinel_one_block_severity_takes_only_its_names() {
     assert!(out.files.is_empty());
     assert_eq!(out.not_expressible[0].code, "outside_schema");
 }
+
+#[test]
+fn a_datadog_case_severity_takes_only_datadogs_names() {
+    let held = |name: &str| format!(r#"{{"cases":[{{"status":"{name}"}}]}}"#);
+    let ok = plan_for("datadog", |text| text, "cases[0].status", &held("low"));
+    assert!(ok.not_expressible.is_empty(), "{:?}", ok.not_expressible);
+    assert!(
+        ok.files[0].after.contains("        severity: low\n"),
+        "{}",
+        ok.files[0].after
+    );
+    let out = plan_for("datadog", |text| text, "cases[0].status", &held("urgent"));
+    assert!(out.files.is_empty());
+    assert_eq!(out.not_expressible[0].code, "outside_schema");
+}
