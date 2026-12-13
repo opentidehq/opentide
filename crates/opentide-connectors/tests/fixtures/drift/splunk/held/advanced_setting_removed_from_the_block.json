@@ -1,0 +1,19 @@
+{
+  "action.webhook.param.url": "https://hooks.example.com/services/T0/B0/not-a-real-token",
+  "actions": "webhook",
+  "alert.digest_mode": "1",
+  "alert.expires": "24h",
+  "alert.managedBy": "",
+  "alert.severity": "5",
+  "alert.suppress": "0",
+  "alert.track": "0",
+  "alert_type": "number of events",
+  "cron_schedule": "23 */2 * * *",
+  "description": "Repeated failed sign-ins.\n\nopentide rule 0b4d0e4e-1c33-4f53-8a6b-4c5b6e7f8a9b",
+  "disabled": "0",
+  "dispatch.earliest_time": "-2h",
+  "is_scheduled": "1",
+  "search": "index=auth action=failure | stats count by user",
+  "request.ui_dispatch_view": "search",
+  "display.page.search.mode": "fast"
+}

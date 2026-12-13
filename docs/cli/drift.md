@@ -52,7 +52,7 @@ A drifted rule lists each field that differs: its path (keys joined by `.`, an i
 
 **What a report prints.** Reports become issues, which everyone who can read the repository can read.
 
-- A field the platform's profile marks secret is never printed: a difference there says only that the value changed (`<redacted>`). That covers an Elastic rule's `actions[].params` and `response_actions[].params` and a Datadog rule's `message`, which carries notification handles.
+- A field the platform's profile marks secret is never printed: a difference there says only that the value changed (`<redacted>`). That covers an Elastic rule's `actions[].params` and `response_actions[].params`, a Datadog rule's `message`, which carries notification handles, and every Splunk `action.*` setting (an address, a webhook URL, a token).
 - Every printed value, and every path, goes through opentide's identifier masker, with the resolved values of the tenant's identifier settings (a subscription, a resource group, a workspace, a site, a space, an address, a key) as the identifiers, so an ARM id never prints its subscription. A tag, or the `$NAME` of a variable, is not an identifier.
 - Values are cut at 240 characters.
 - A `reason` is never the vendor's response text or a request's URL. It is the error's class and the HTTP status, with a fixed message: `credentials refused (HTTP 403)`, `refused (HTTP 400)`, `tenant unavailable (HTTP 503)`, `credentials not set`.
@@ -64,7 +64,8 @@ A drifted rule lists each field that differs: its path (keys joined by `.`, an i
 | `sentinel` | ✅ The analytics rule's ARM resource | `holds`: a `PUT` replaces the rule, so every member held must be one ARM writes itself, empty, or a default |
 | `elastic` | ✅ `GET /api/detection_engine/rules?rule_id=` | `unchanged`: `holds` of the rule a replace would write, with the fields a replace keeps from the tenant (`actions`, `exceptions_list`) copied in |
 | `datadog` | ✅ `GET /api/v2/security_monitoring/rules/{id}` | `unchanged_check`: only the fields opentide owns; a rule whose status is `DISABLED` compares `isEnabled` alone; an anomaly rule's `evaluationWindow` and a third-party rule's `queries` and `cases` are Datadog's |
-| The other eleven | `unsupported` | |
+| `splunk` | ✅ `GET saved/searches/<name>`, the read a deploy makes before it writes; a rule that should be gone is read as the saved searches that carry its UUID | `SavedSearch::unchanged`: only the settings the deploy sends are compared (the rest of the saved search is the tenant's, an `advanced` key the block no longer sets included), a boolean is `1` or `0` however it is written, a search disabled by hand is a difference at `disabled`, and in `current` scheduling the minute (and hour) the send writes into `cron_schedule` matches any value while the rest of the schedule is compared. A setting of the block's typed keys that the block stops setting stays on the tenant, because an update writes only what it sends; drift does not report it yet |
+| The other ten | `unsupported` | |
 
 ## Exit codes
 

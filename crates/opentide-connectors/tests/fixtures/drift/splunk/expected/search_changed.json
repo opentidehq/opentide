@@ -1,0 +1,11 @@
+{
+  "in_sync": false,
+  "differences": [
+    {
+      "path": "search",
+      "kind": "changed",
+      "expected": "index=auth action=failure | stats count by user",
+      "observed": "index=auth | head 1"
+    }
+  ]
+}

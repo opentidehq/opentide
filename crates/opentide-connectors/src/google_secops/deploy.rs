@@ -13,7 +13,8 @@
 //! after a 5xx or no answer.
 
 use opentide_compile::Json;
-use opentide_compile::google_secops::{RunState, scope_id};
+use opentide_compile::google_secops::{RunState, protobuf_seconds, scope_id};
+use opentide_core::json::Object;
 use opentide_schema::objects::platform::google_secops::assemble::AssembledRule;
 
 use crate::connector::{CodedError, TenantContext};
@@ -93,6 +94,9 @@ pub struct RuleOutcome {
     /// Failures, in order: under DISABLEMENT a failed text update fails the
     /// rule and the rule is disabled all the same.
     pub failures: Vec<RuleFailure>,
+    /// The tenant already held the rule as this deploy would write it
+    /// ([`unchanged`]), so nothing was written.
+    pub unchanged: bool,
 }
 
 impl RuleOutcome {
@@ -167,6 +171,122 @@ fn etag(remote: &Json) -> Option<String> {
         .map(Json::to_text)
 }
 
+/// Whether a deploy would write nothing: the tenant already holds what it
+/// would write.
+///
+/// `held` is what the tenant answers: `{"rule": <GET rules/<id>>,
+/// "deployment": <GET rules/<id>/deployment>}`, the latest revision (a rule
+/// read names no revision, and `revisionId` is never compared). `expected`
+/// is what the deploy writes: `{"text", "scope", "deployment"}`, the text
+/// as assembled, the scope as a resource name or id (empty: global) and the
+/// run state's request body ([`RunState::body`]).
+///
+/// Every write is a merge (`PATCH` with an `updateMask`), so only what is
+/// sent compares:
+///
+/// - the rule `text`, exactly (every text change is a new revision);
+/// - the `scope`, by scope id; an empty `scope` is the global rule, so a
+///   scope the rule holds that the deploy does not name is a difference;
+/// - the run state's `enabled` and `alerting` (Google leaves a `false` out),
+///   and `runFrequency` with its schedule only when `expected` names one
+///   (without it the rule keeps its own).
+///
+/// An archived rule is a difference: a deploy unarchives it first. The only
+/// members ignored are those Google writes itself: `name`, `etag`,
+/// `revisionId`, `revisionCreateTime`, `createTime`, `author`, `severity`,
+/// `metadata`, `compilationState`, `compilationDiagnostics`, `type`,
+/// `referenceLists`, `allowedRunFrequencies`, `displayName`, and the
+/// deployment's `executionState`, `lastAlertStatusChangeTime` and
+/// `producerRules`/`consumerRules`. Any member compared whose form is not
+/// the one Google documents (a text, scope or frequency that is not a
+/// string, a boolean that is not one, a schedule duration that is not
+/// `"<seconds>s"`) reads as changed.
+pub fn unchanged(held: &Json, expected: &Json) -> bool {
+    let (Some(rule), Some(deployment)) = (held.get("rule"), held.get("deployment")) else {
+        return false;
+    };
+    let (Some(text), Some(Json::Object(body))) = (
+        expected.get("text").and_then(Json::as_str),
+        expected.get("deployment"),
+    ) else {
+        return false;
+    };
+    let scope = match expected.get("scope") {
+        None | Some(Json::Null) => "",
+        Some(Json::Str(scope)) => scope.as_str(),
+        Some(_) => return false,
+    };
+    if !readable(rule, deployment, body) {
+        return false;
+    }
+    if deployment.get("archived").is_some_and(Json::is_true) {
+        return false;
+    }
+    if rule.get("text").and_then(Json::as_str) != Some(text) {
+        return false;
+    }
+    let held_scope = match rule.get("scope") {
+        None | Some(Json::Null) => "",
+        Some(Json::Str(scope)) => scope.as_str(),
+        Some(_) => return false,
+    };
+    // Compared by scope id: Google may name the project by number where the
+    // tenant names it by id, and a rule's scope is always in its own instance.
+    if scope_id(held_scope) != scope_id(scope) {
+        return false;
+    }
+    let wanted = RunState {
+        mask: String::new(),
+        body: body.clone(),
+    };
+    !wanted.differs_from(deployment)
+}
+
+/// Whether every member `unchanged` compares is in the form Google
+/// documents, so that an unreadable one is never read as a default.
+fn readable(rule: &Json, deployment: &Json, body: &Object) -> bool {
+    let flag = |value: Option<&Json>| matches!(value, None | Some(Json::Null | Json::Bool(_)));
+    let archived = flag(deployment.get("archived"));
+    let flags = ["enabled", "alerting"]
+        .iter()
+        .all(|key| !body.contains_key(*key) || flag(deployment.get(key)));
+    let frequency = !body.contains_key("runFrequency")
+        || matches!(deployment.get("runFrequency"), None | Some(Json::Str(_)));
+    let schedule = !body.contains_key("runFrequency")
+        || match deployment.get("scheduleCustomizations") {
+            None | Some(Json::Null) => true,
+            Some(Json::Object(custom)) => {
+                flag(custom.get("ensureEnrichmentCompleteness"))
+                    && match custom.get("lateArrivingDataAdjustment") {
+                        None | Some(Json::Null) => true,
+                        value => protobuf_seconds(value).is_some(),
+                    }
+            }
+            Some(_) => false,
+        };
+    archived
+        && flags
+        && frequency
+        && schedule
+        && rule.as_object().is_some()
+        && deployment.as_object().is_some()
+}
+
+/// What the deploy writes, as [`unchanged`] reads it.
+fn expected(rule: &RuleDeploy) -> Json {
+    let mut object = Object::new();
+    object.insert("text".into(), Json::Str(rule.assembled.text.clone()));
+    object.insert(
+        "scope".into(),
+        Json::Str(rule.scope.clone().unwrap_or_default()),
+    );
+    object.insert(
+        "deployment".into(),
+        Json::Object(rule.run_state.body.clone()),
+    );
+    Json::Object(object)
+}
+
 /// `RuleDeployment.executionState` values under which Google does not run
 /// the rule as asked.
 const LIMITED: [&str; 2] = ["LIMITED", "PAUSED"];
@@ -219,6 +339,7 @@ pub async fn deploy_rule(
         state: IdChange::Keep,
         warnings: Vec::new(),
         failures: Vec::new(),
+        unchanged: false,
     };
     let run = match &rule.action {
         Action::Delete(rule_id) => retire(&client, rule, rule_id, &mut outcome).await,
@@ -380,6 +501,13 @@ async fn create(
     Ok(())
 }
 
+/// The rule and its deployment, as Google answers them.
+async fn read_bound(client: &Client<'_>, rule_id: &str) -> Result<(Json, Json), Failure> {
+    let remote = client.get_rule(rule_id).await?;
+    let deployment = client.get_deployment(rule_id).await?;
+    Ok((remote, deployment))
+}
+
 /// A bound rule: read it, unarchive, update its text, its scope, then its
 /// run state. Under DISABLEMENT a failed verify or text update fails the
 /// rule, and the rule is disabled all the same; an archived rule is left as
@@ -391,12 +519,7 @@ async fn update(
     outcome: &mut RuleOutcome,
 ) -> Result<(), CodedError> {
     let disabling = rule.disabling;
-    let read = async {
-        let remote = client.get_rule(rule_id).await?;
-        let deployment = client.get_deployment(rule_id).await?;
-        Ok::<_, Failure>((remote, deployment))
-    };
-    let (remote, mut deployment) = match read.await {
+    let (remote, mut deployment) = match read_bound(client, rule_id).await {
         Ok(read) => read,
         Err(failure) => {
             let error = api(failure)?;
@@ -410,12 +533,26 @@ async fn update(
     health(&remote, &deployment, outcome);
     let archived = deployment.get("archived").is_some_and(Json::is_true);
     if disabling && archived {
+        // Held as a deploy leaves it: archived rules are not touched.
+        outcome.unchanged = true;
         return Ok(());
     }
+    let mut held = Object::new();
+    held.insert("rule".into(), remote.clone());
+    held.insert("deployment".into(), deployment.clone());
     let mut allowed: Vec<String> = match remote.get("allowedRunFrequencies") {
         Some(Json::Array(items)) => items.iter().map(Json::to_text).collect(),
         _ => Vec::new(),
     };
+    if unchanged(&Json::Object(held), &expected(rule)) {
+        // A frequency Google no longer allows is a configuration error the
+        // user must see, whether or not the rule matches.
+        if !disabling && !frequency_allowed(rule, &allowed, outcome) {
+            return Ok(());
+        }
+        outcome.unchanged = true;
+        return Ok(());
+    }
     let text = &rule.assembled.text;
     let changed = remote.get("text").and_then(Json::as_str) != Some(text.as_str());
     let mut text_ok = true;
@@ -461,6 +598,30 @@ async fn update(
             }
         }
     }
+    settle(
+        client,
+        rule,
+        rule_id,
+        outcome,
+        &remote,
+        &deployment,
+        tag.as_deref(),
+    )
+    .await
+}
+
+/// The last writes of a bound rule's update: its scope where it differs,
+/// then the run state fields that differ, each with the latest `etag`.
+async fn settle(
+    client: &Client<'_>,
+    rule: &RuleDeploy,
+    rule_id: &str,
+    outcome: &mut RuleOutcome,
+    remote: &Json,
+    deployment: &Json,
+    tag: Option<&str>,
+) -> Result<(), CodedError> {
+    let disabling = rule.disabling;
     let wanted = rule.scope.clone().unwrap_or_default();
     // Compared by scope id: Google may name the project by number where the
     // tenant names it by id, and a rule's scope is always in its own instance.
@@ -470,7 +631,7 @@ async fn update(
         .map(Json::to_text)
         .unwrap_or_default();
     if scope_id(&current) != scope_id(&wanted)
-        && let Err(failure) = client.update_scope(rule_id, &wanted, tag.as_deref()).await
+        && let Err(failure) = client.update_scope(rule_id, &wanted, tag).await
     {
         let error = api(failure)?;
         if error.not_found() {
@@ -481,7 +642,7 @@ async fn update(
             return Ok(());
         }
     }
-    let Some(update) = rule.run_state.changes(&deployment) else {
+    let Some(update) = rule.run_state.changes(deployment) else {
         return Ok(());
     };
     if let Err(failure) = client.update_deployment(rule_id, &update).await {
@@ -610,5 +771,208 @@ mod tests {
         );
         assert_eq!(returned_rule_id(Some(&Json::Int(1))), None);
         assert_eq!(returned_rule_id(None), None);
+    }
+
+    use opentide_compile::google_secops::{RunSettings, run_state};
+    use opentide_compile::strategy::StatusStrategy;
+    use opentide_schema::objects::platform::google_secops::RunFrequency;
+
+    /// [`unchanged`] on a rule, its deployment and what the deploy writes.
+    fn holds(rule: &Json, deployment: &Json, text: &str, scope: &str, state: &RunState) -> bool {
+        let mut held = Object::new();
+        held.insert("rule".into(), rule.clone());
+        held.insert("deployment".into(), deployment.clone());
+        let mut wanted = Object::new();
+        wanted.insert("text".into(), Json::Str(text.into()));
+        wanted.insert("scope".into(), Json::Str(scope.into()));
+        wanted.insert("deployment".into(), Json::Object(state.body.clone()));
+        unchanged(&Json::Object(held), &Json::Object(wanted))
+    }
+
+    #[test]
+    fn a_member_in_a_form_google_does_not_document_reads_as_changed() {
+        let (rule, deployment) = held();
+        let live = run_state(
+            &RunSettings {
+                run_frequency: Some(RunFrequency::Live),
+                ..RunSettings::default()
+            },
+            StatusStrategy::Release,
+        );
+        assert!(holds(&rule, &deployment, TEXT, "", &live));
+        for (what, state) in [
+            (
+                "a string boolean",
+                r#"{"enabled":"true","alerting":true,"runFrequency":"LIVE"}"#,
+            ),
+            (
+                "a numeric boolean",
+                r#"{"enabled":true,"alerting":1,"runFrequency":"LIVE"}"#,
+            ),
+            (
+                "an object frequency",
+                r#"{"enabled":true,"alerting":true,"runFrequency":{}}"#,
+            ),
+            (
+                "a duration in minutes",
+                r#"{"enabled":true,"alerting":true,"runFrequency":"LIVE",
+                    "scheduleCustomizations":{"lateArrivingDataAdjustment":"30m"}}"#,
+            ),
+            (
+                "a string schedule boolean",
+                r#"{"enabled":true,"alerting":true,"runFrequency":"LIVE",
+                    "scheduleCustomizations":{"ensureEnrichmentCompleteness":"false"}}"#,
+            ),
+            (
+                "a schedule that is not an object",
+                r#"{"enabled":true,"alerting":true,"runFrequency":"LIVE",
+                    "scheduleCustomizations":"none"}"#,
+            ),
+            (
+                "an archived flag that is a string",
+                r#"{"enabled":true,"alerting":true,"archived":"false"}"#,
+            ),
+        ] {
+            assert!(!holds(&rule, &json(state), TEXT, "", &live), "{what}");
+        }
+        // A scope or a text that is not a string.
+        let odd = json(r#"{"text":"x","scope":7}"#);
+        assert!(!holds(&odd, &deployment, "x", "", &live));
+        let odd = json(r#"{"text":5}"#);
+        assert!(!holds(&odd, &deployment, "5", "", &live));
+        // A held rule or deployment that is not an object, and a missing half.
+        assert!(!holds(&Json::Null, &deployment, TEXT, "", &live));
+        assert!(!unchanged(&json("{}"), &json("{}")));
+        let mut half = Object::new();
+        half.insert("rule".into(), rule);
+        assert!(!unchanged(&Json::Object(half), &json("{}")));
+    }
+
+    const TEXT: &str = "rule r {\n  events:\n    $e\n  condition:\n    $e\n}\n";
+    const SCOPE: &str = "projects/p/locations/eu/instances/i/dataAccessScopes/s1";
+
+    fn json(text: &str) -> Json {
+        Json::parse(text).unwrap()
+    }
+
+    fn release() -> RunState {
+        run_state(&RunSettings::default(), StatusStrategy::Release)
+    }
+
+    /// The rule and the deployment Google answers after a RELEASE deploy.
+    fn held() -> (Json, Json) {
+        (
+            json(
+                r#"{"name":"rules/ru_1","text":"rule r {\n  events:\n    $e\n  condition:\n    $e\n}\n",
+                    "etag":"e1","revisionId":"v_1","compilationState":"SUCCEEDED",
+                    "createTime":"2026-01-01T00:00:00Z","author":"a"}"#,
+            ),
+            json(
+                r#"{"name":"rules/ru_1/deployment","enabled":true,"alerting":true,
+                    "executionState":"DEFAULT","runFrequency":"LIVE","archived":false,
+                    "lastAlertStatusChangeTime":"2026-01-02T00:00:00Z"}"#,
+            ),
+        )
+    }
+
+    #[test]
+    fn a_rule_held_as_sent_is_unchanged_whatever_google_writes_itself() {
+        let (rule, deployment) = held();
+        assert!(holds(&rule, &deployment, TEXT, "", &release()));
+        // A false boolean is left out of Google's answer.
+        let (rule, _) = held();
+        let off = json(r#"{"executionState":"DEFAULT"}"#);
+        assert!(holds(&rule, &off, TEXT, "", &RunState::disabled()));
+    }
+
+    #[test]
+    fn each_field_the_deploy_sends_is_a_difference() {
+        let (rule, deployment) = held();
+        // The text, down to a byte.
+        let edited = TEXT.replace("$e\n}", "$e \n}");
+        assert!(!holds(&rule, &deployment, &edited, "", &release()));
+        assert!(!holds(&json("{}"), &deployment, TEXT, "", &release()));
+        // The run state.
+        for held in [
+            r#"{"enabled":false,"alerting":true}"#,
+            r#"{"enabled":true,"alerting":false}"#,
+            r#"{"enabled":true}"#,
+            r"{}",
+        ] {
+            assert!(!holds(&rule, &json(held), TEXT, "", &release()), "{held}");
+        }
+        assert!(!holds(
+            &rule,
+            &json(r#"{"enabled":true,"alerting":true}"#),
+            TEXT,
+            "",
+            &RunState::disabled()
+        ));
+        // An archived rule is unarchived by a deploy.
+        let archived = json(r#"{"enabled":true,"alerting":true,"archived":true}"#);
+        assert!(!holds(&rule, &archived, TEXT, "", &release()));
+    }
+
+    #[test]
+    fn a_scope_is_compared_by_id_and_an_omitted_one_is_global() {
+        let (mut rule, deployment) = held();
+        let Json::Object(object) = &mut rule else {
+            unreachable!()
+        };
+        object.insert("scope".into(), Json::Str(SCOPE.into()));
+        assert!(holds(&rule, &deployment, TEXT, SCOPE, &release()));
+        // Google names the project by number where the tenant names it by id.
+        let numbered = "projects/1/locations/eu/instances/i/dataAccessScopes/s1";
+        assert!(holds(&rule, &deployment, TEXT, numbered, &release()));
+        assert!(holds(&rule, &deployment, TEXT, "s1", &release()));
+        assert!(!holds(&rule, &deployment, TEXT, "s2", &release()));
+        // A scope the deploy does not name is removed: a difference.
+        assert!(!holds(&rule, &deployment, TEXT, "", &release()));
+        // The rule is global and the deploy names one.
+        let (global, deployment) = held();
+        assert!(!holds(&global, &deployment, TEXT, SCOPE, &release()));
+        // An empty scope on the rule is global too.
+        let mut empty = global;
+        let Json::Object(object) = &mut empty else {
+            unreachable!()
+        };
+        object.insert("scope".into(), Json::Str(String::new()));
+        assert!(holds(&empty, &deployment, TEXT, "", &release()));
+    }
+
+    #[test]
+    fn the_run_frequency_and_schedule_count_only_when_the_deploy_names_one() {
+        let (rule, deployment) = held();
+        // Not named: the rule keeps its own, whatever it is.
+        assert!(holds(&rule, &deployment, TEXT, "", &release()));
+        let daily = run_state(
+            &RunSettings {
+                run_frequency: Some(RunFrequency::Daily),
+                ..RunSettings::default()
+            },
+            StatusStrategy::Release,
+        );
+        assert!(!holds(&rule, &deployment, TEXT, "", &daily));
+        let live = run_state(
+            &RunSettings {
+                run_frequency: Some(RunFrequency::Live),
+                ..RunSettings::default()
+            },
+            StatusStrategy::Release,
+        );
+        assert!(holds(&rule, &deployment, TEXT, "", &live));
+        // A schedule the rule holds that the deploy does not name is cleared.
+        let scheduled = json(
+            r#"{"enabled":true,"alerting":true,"runFrequency":"LIVE",
+                "scheduleCustomizations":{"lateArrivingDataAdjustment":"1800s"}}"#,
+        );
+        assert!(!holds(&rule, &scheduled, TEXT, "", &live));
+        // Durations compare by meaning, an absent boolean as false.
+        let zeros = json(
+            r#"{"enabled":true,"alerting":true,"runFrequency":"LIVE",
+                "scheduleCustomizations":{"ensureEnrichmentCompleteness":false,
+                                          "lateArrivingDataAdjustment":"0.000s"}}"#,
+        );
+        assert!(holds(&rule, &zeros, TEXT, "", &live));
     }
 }

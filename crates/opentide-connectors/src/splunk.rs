@@ -19,10 +19,10 @@ use serde::Deserialize;
 
 use crate::answer::{Answer, describe_answer, gateway_answer, page_title};
 use crate::connector::{
-    BoxFuture, DeployError, DeployEvent, DeployFailure, DeployOutcome, DeployRequest,
-    DeployWarning, Deployer, LiveCheck, LiveValidator, Operation, Platform, Prober, QueryColumn,
-    QueryOutcome, QueryRequest, QueryRunner, RULE_UNCHANGED, Row, TenantContext, columns_of,
-    probe_verdict,
+    Audit, AuditError, AuditFailure, AuditRequest, BoxFuture, DeployError, DeployEvent,
+    DeployFailure, DeployOutcome, DeployRequest, DeployWarning, Deployer, LiveCheck, LiveValidator,
+    Operation, Platform, Prober, QueryColumn, QueryOutcome, QueryRequest, QueryRunner,
+    RULE_UNCHANGED, Row, TenantContext, columns_of, probe_verdict,
 };
 use crate::error::ConnectorError;
 use crate::reply::{Lenient, Member, Obj, lenient};
@@ -381,10 +381,44 @@ impl SavedSearch {
             else {
                 return sent.is_empty();
             };
+            if key == "cron_schedule" && sent.contains(SEND_TIME) {
+                return matches_send_time(&sent, held);
+            }
             sent == held
                 || matches!((flag(&sent), flag(held)), (Some(sent), Some(held)) if sent == held)
         })
     }
+}
+
+/// The prefix of a placeholder for a value only the send knows
+/// (`<send-time:minute>`), which the dry run writes into a `current`
+/// schedule's cron.
+const SEND_TIME: &str = "<send-time:";
+
+/// Whether *held* is the cron *sent*, where a field of *sent* that is a
+/// `<send-time:…>` placeholder matches any field (the minute a `current`
+/// schedule runs at is the send's, not the repository's) and every other
+/// field is compared as text (specifications `specs/drift.md`,
+/// *Placeholders*). Uncertain is changed: a different number of fields is
+/// not held.
+fn matches_send_time(sent: &str, held: &str) -> bool {
+    let (sent, held): (Vec<&str>, Vec<&str>) = (
+        sent.split_whitespace().collect(),
+        held.split_whitespace().collect(),
+    );
+    sent.len() == held.len()
+        && sent
+            .iter()
+            .zip(&held)
+            .all(|(sent, held)| sent == held || is_send_time(sent))
+}
+
+/// Whether a cron field is exactly one `<send-time:NAME>` placeholder.
+fn is_send_time(field: &str) -> bool {
+    field
+        .strip_prefix(SEND_TIME)
+        .and_then(|rest| rest.strip_suffix('>'))
+        .is_some_and(|name| !name.is_empty() && name.chars().all(|c| c.is_ascii_lowercase()))
 }
 
 /// A Splunk boolean as text (`1`, `true`, `0`, `false`, any case), for
@@ -976,7 +1010,21 @@ impl Splunk {
             // The tenant already having it as sent (`Some(false)`) is
             // unchanged; the rename cleanup below runs all the same, so an
             // old copy a failed delete left is found on the next deploy.
-            unchanged = self.apply_saved_search(cx, name, &settings, false).await? == Some(false);
+            // The check reads the dry run's body, where a `current` schedule's
+            // minute is a `<send-time:minute>` placeholder: the minute the
+            // send writes is not the repository's (#3606).
+            let template = request
+                .dry_body
+                .as_deref()
+                .and_then(|body| serde_json::from_slice::<Json>(body).ok())
+                .and_then(|body| match body {
+                    Json::Object(template) => Some(template),
+                    _ => None,
+                });
+            unchanged = self
+                .apply_saved_search_checked(cx, name, &settings, template.as_ref(), false)
+                .await?
+                == Some(false);
         }
         // The saved searches an earlier name of the rule left (a rename,
         // or ` - Rule` added or dropped), found by the rule's UUID on the
@@ -1033,6 +1081,22 @@ impl Splunk {
         settings: &Object,
         deletion: bool,
     ) -> Result<Option<bool>, ConnectorError> {
+        self.apply_saved_search_checked(cx, name, settings, None, deletion)
+            .await
+    }
+
+    /// [`Splunk::apply_saved_search`], where *template* (the dry run's body
+    /// for *settings*, with `<send-time:…>` where the send writes a value of
+    /// its own) is what [`SavedSearch::unchanged`] checks instead of
+    /// *settings*: the same check drift calls. `None` checks *settings*.
+    pub async fn apply_saved_search_checked(
+        &self,
+        cx: TenantContext<'_>,
+        name: &str,
+        settings: &Object,
+        template: Option<&Object>,
+        deletion: bool,
+    ) -> Result<Option<bool>, ConnectorError> {
         let query = settings
             .get("search")
             .map(Json::to_text)
@@ -1047,7 +1111,7 @@ impl Splunk {
             return Ok(None);
         }
         // The body checked is the body sent: `wanted` (RFC 0024 §11.2).
-        if saved.unchanged(settings) {
+        if saved.unchanged(template.unwrap_or(settings)) {
             return Ok(Some(false));
         }
         let mut first = saved.wanted(settings);
@@ -1478,6 +1542,224 @@ impl Platform for Splunk {
     fn query_runner(&self) -> Option<&dyn QueryRunner> {
         Some(self)
     }
+
+    fn auditor(&self) -> Option<&dyn crate::connector::Auditor> {
+        Some(self)
+    }
+}
+
+/// What Splunk does to a saved search between the write and the read, as
+/// [`explain`] reads it (`opentide drift`'s explanation): the tenant owns
+/// every setting the body does not send (`advanced` keys the block no longer
+/// sets, what an app or an analyst added), so only the settings sent are
+/// compared, and a boolean is `1` or `0` however it is sent. A setting sent
+/// empty is held by a tenant that leaves it out ([`SavedSearch::holds`]).
+/// `action.*` settings are the secrets ([`SECRET_PREFIX`]).
+pub const DRIFT: crate::drift::Profile = crate::drift::Profile {
+    owned: None,
+    server: &[],
+    report_added: false,
+    default: crate::drift::no_default,
+    omitted: crate::drift::no_default,
+    required: &[],
+    null_is_absent: false,
+    empties_equal: false,
+    durations: &[],
+    seconds: crate::drift::no_seconds,
+    sets: &[],
+    trim_end: false,
+    secrets: &[],
+};
+
+/// A setting whose name starts so is an action's own (`action.email.to`,
+/// `action.webhook.param.url`, `action.slack.param.token`): it carries the
+/// addresses and credentials of whoever set it up, and a report says only
+/// that it changed. A `secrets` pattern of [`crate::drift::path`] matches
+/// whole keys, and these keys hold dots, so Splunk's rule is a prefix.
+pub const SECRET_PREFIX: &str = "action.";
+
+/// The saved search's name and the settings a deploy sends for it, from the
+/// writes a dry run shows (a create, then its updates): the name is the
+/// create's, and the settings are every update after the create, merged
+/// ([`opentide_compile::splunk::settings_body`]). `None` when the body is not
+/// those writes.
+pub fn expected_settings(body: &Json) -> Option<(String, Object)> {
+    let writes = body.as_array()?;
+    let name = writes
+        .iter()
+        .find_map(|write| write.get("body")?.get("name")?.as_str())
+        .filter(|name| !name.is_empty())?
+        .to_owned();
+    let mut settings = Object::new();
+    for write in writes.iter().skip(1) {
+        if let Some(Json::Object(members)) = write.get("body") {
+            for (key, value) in members {
+                settings.insert(key.clone(), value.clone());
+            }
+        }
+    }
+    Some((name, settings))
+}
+
+impl SavedSearch {
+    /// The saved search a body of its settings is (`content`, one text per
+    /// setting, as Splunk answers them): the shape the fixtures hold and
+    /// [`SavedSearch::to_json`] writes. `None` when *held* is not an object.
+    pub fn from_json(held: &Json) -> Option<Self> {
+        let content: Vec<(String, String)> = held
+            .as_object()?
+            .iter()
+            .map(|(key, value)| (key.clone(), value.to_text()))
+            .collect();
+        Some(Self {
+            path: String::new(),
+            search: content
+                .iter()
+                .find(|(key, _)| key == "search")
+                .map(|(_, value)| value.clone()),
+            content,
+        })
+    }
+
+    /// The settings as an object of texts: the first of a name wins.
+    pub fn to_json(&self) -> Json {
+        let mut settings = Object::new();
+        for (key, value) in &self.content {
+            if !settings.contains_key(key) {
+                settings.insert(key.clone(), Json::Str(value.clone()));
+            }
+        }
+        Json::Object(settings)
+    }
+}
+
+/// The settings *expected* names, with each placeholder of the dry run
+/// replaced by what *held* has there ([`crate::drift::resolve_placeholders`]);
+/// a `<send-time:…>` field of a cron stays, for [`SavedSearch::holds`].
+fn resolved(expected: &Object, held: &Json) -> Object {
+    match crate::drift::resolve_placeholders(&Json::Object(expected.clone()), held) {
+        Json::Object(settings) => settings,
+        _ => Object::new(),
+    }
+}
+
+/// The fields where *saved* differs from the deploy of *settings*, in the
+/// order of the settings: the verdict is [`SavedSearch::unchanged`]'s, and
+/// this only lists what it would write ([`SavedSearch::wanted`] included: a
+/// search disabled by hand differs at `disabled`). Values are compared as
+/// Splunk answers them, a boolean as `1` or `0`.
+pub fn explain(saved: &SavedSearch, settings: &Object) -> Vec<crate::drift::Difference> {
+    let held = saved.to_json();
+    let text = |value: &Json| match value {
+        // A list and a null are never held ([`SavedSearch::holds`]): a text
+        // no tenant answers.
+        Json::Array(_) | Json::Null => format!("<{}>", value.to_compact()),
+        other => match flag(&other.to_text()) {
+            Some(on) => if on { "1" } else { "0" }.to_owned(),
+            None => other.to_text(),
+        },
+    };
+    let side = |settings: &Object, other: &Object| -> Json {
+        Json::Object(
+            settings
+                .iter()
+                .map(|(key, value)| {
+                    let mut shown = text(value);
+                    // The send's own minute is not the repository's.
+                    if let (SEND_TIME_KEY, Some(Json::Str(there))) = (key.as_str(), other.get(key))
+                        && shown.contains(SEND_TIME)
+                        && matches_send_time(&shown, there)
+                    {
+                        shown.clone_from(there);
+                    }
+                    (key.clone(), Json::Str(shown))
+                })
+                .collect(),
+        )
+    };
+    let held_settings = held.as_object().cloned().unwrap_or_default();
+    let wanted = saved.wanted(settings);
+    let mut found = crate::drift::diff(
+        &side(&wanted, &held_settings),
+        &Json::Object(
+            held_settings
+                .iter()
+                .map(|(key, value)| (key.clone(), Json::Str(text(value))))
+                .collect(),
+        ),
+        &DRIFT,
+    );
+    for difference in &mut found {
+        let secret = crate::drift::path::split(&difference.path).is_some_and(|path| {
+            matches!(path.first(), Some(crate::drift::path::Segment::Key(key)) if key.starts_with(SECRET_PREFIX))
+        });
+        if secret {
+            difference.expected = difference
+                .expected
+                .is_some()
+                .then(|| Json::Str(crate::drift::REDACTED.into()));
+            difference.observed = difference
+                .observed
+                .is_some()
+                .then(|| Json::Str(crate::drift::REDACTED.into()));
+        }
+    }
+    found
+}
+
+/// The cron a `current` schedule's send-time field is in.
+const SEND_TIME_KEY: &str = "cron_schedule";
+
+/// The verdict on the saved search the tenant holds (*held*, its settings as
+/// texts; `None` when it has none): [`SavedSearch::unchanged`], the check
+/// deploy calls before it writes, decides; [`explain`] lists the fields.
+pub fn audit_held(request: &AuditRequest, held: Option<&Json>) -> Audit {
+    // A body that is not the dry run's writes says nothing of what the
+    // deploy would send: uncertain is changed, never in sync.
+    let settings = expected_settings(&request.body).map(|(_, settings)| settings);
+    Audit::of(
+        request.expect,
+        held,
+        |held| {
+            let (Some(settings), Some(saved)) = (&settings, SavedSearch::from_json(held)) else {
+                return true;
+            };
+            !saved.unchanged(&resolved(settings, held))
+        },
+        |held| {
+            let (Some(settings), Some(saved)) = (&settings, SavedSearch::from_json(held)) else {
+                return Vec::new();
+            };
+            explain(&saved, &resolved(settings, held))
+        },
+    )
+}
+
+impl crate::connector::Auditor for Splunk {
+    /// `GET saved/searches/<name>`, the read a deploy makes before it
+    /// writes, and the verdict of the deploy's own check
+    /// ([`SavedSearch::unchanged`]). A saved search the tenant answers 404
+    /// for is missing. For a rule that should be gone, the saved searches that
+    /// carry its UUID in their description: any is lingering.
+    fn audit<'a>(
+        &'a self,
+        cx: TenantContext<'a>,
+        request: &'a AuditRequest,
+    ) -> BoxFuture<'a, Result<Audit, AuditError>> {
+        Box::pin(async move {
+            let held = if request.expect == crate::connector::Expect::Absent {
+                let left = self.other_saved_searches(cx, &request.rule_id, "").await?;
+                (!left.is_empty()).then(|| Json::Object(Object::new()))
+            } else {
+                let (name, _) = expected_settings(&request.body)
+                    .ok_or(AuditError::new(AuditFailure::Unreadable))?;
+                self.saved_search(cx, &name)
+                    .await?
+                    .map(|saved| saved.to_json())
+            };
+            Ok(audit_held(request, held.as_ref()))
+        })
+    }
 }
 
 #[cfg(test)]
@@ -1561,6 +1843,83 @@ mod tests {
         assert!(!with(&[("disabled", "")]).disabled());
         assert!(!with(&[("is_scheduled", "1")]).disabled());
         assert!(!with(&[]).disabled());
+    }
+
+    /// A body that is not the dry run's writes is never in sync, whatever
+    /// the tenant holds: uncertain is changed (drift 1.3).
+    #[test]
+    fn a_body_that_is_not_the_dry_runs_writes_is_never_in_sync() {
+        use crate::connector::{AuditState, Expect};
+        let held: Json = serde_json::from_str(r#"{"search": "index=main", "disabled": "0"}"#)
+            .unwrap_or(Json::Null);
+        for body in [
+            Json::Null,
+            Json::Object(Object::new()),
+            Json::Array(Vec::new()),
+            Json::Str("writes".into()),
+            serde_json::from_str(r#"[{"body": {"search": "x"}}]"#).unwrap_or(Json::Null),
+        ] {
+            let request = AuditRequest {
+                rule_id: "id".into(),
+                expect: Expect::Present,
+                disabled: false,
+                body: body.clone(),
+            };
+            let audited = audit_held(&request, Some(&held));
+            assert_eq!(audited.state, AuditState::Drifted, "{body:?}");
+            assert!(audited.differences.is_empty(), "{body:?}");
+        }
+    }
+
+    /// A `<send-time:…>` field of a `current` schedule's cron matches any
+    /// field the tenant holds, and the rest of the cron is compared (#3606).
+    #[test]
+    fn a_send_time_field_of_the_cron_matches_any_field() {
+        let held = |cron: &str| SavedSearch {
+            path: "saved/searches/x".into(),
+            search: None,
+            content: vec![("cron_schedule".into(), cron.into())],
+        };
+        let sent = |cron: &str| -> Object {
+            [("cron_schedule".to_owned(), Json::Str(cron.into()))]
+                .into_iter()
+                .collect()
+        };
+        let minute = sent("<send-time:minute> */2 * * *");
+        assert!(held("07 */2 * * *").holds(&minute));
+        assert!(held("59 */2 * * *").holds(&minute));
+        assert!(!held("07 */3 * * *").holds(&minute), "the rest is compared");
+        assert!(!held("07 */2 * *").holds(&minute), "a field is missing");
+        assert!(!held("07 */2 * * * *").holds(&minute), "a field too many");
+        let both = sent("<send-time:minute> <send-time:hour> */1 * *");
+        assert!(held("5 13 */1 * *").holds(&both));
+        assert!(!held("5 13 */2 * *").holds(&both));
+        // A tenant that holds no cron does not hold it; a send-time cron is
+        // not a text to match elsewhere.
+        let none = SavedSearch {
+            content: Vec::new(),
+            ..held("")
+        };
+        assert!(!none.holds(&minute));
+        let other: Object = [(
+            "search".to_owned(),
+            Json::Str("<send-time:minute> x".into()),
+        )]
+        .into_iter()
+        .collect();
+        let searching = SavedSearch {
+            content: vec![("search".into(), "7 x".into())],
+            ..held("")
+        };
+        assert!(!searching.holds(&other), "only cron_schedule has the rule");
+        // A cron with no placeholder is the exact text it was: a `custom`
+        // or `random` schedule at another minute is a change.
+        assert!(!held("08 */2 * * *").holds(&sent("07 */2 * * *")));
+        assert!(!held("7  */2 * * *").holds(&sent("7 */2 * * *")));
+        assert!(!is_send_time("<send-time:>"));
+        assert!(!is_send_time("<send-time:Minute>"));
+        assert!(!is_send_time("<send-time:minute>/5"));
+        assert!(is_send_time("<send-time:hour>"));
     }
 
     /// `unchanged` and `wanted` read `disabled` even when the request sends

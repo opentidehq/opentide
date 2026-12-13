@@ -15,7 +15,8 @@ use std::time::Duration;
 use opentide_compile::json::{Json, Object};
 use opentide_compile::splunk as splunk_rule;
 use opentide_connectors::connector::{
-    BoxFuture, DeployRequest, Deployer, Operation, TenantContext,
+    Audit, AuditRequest, AuditState, Auditor, BoxFuture, DeployRequest, Deployer, Expect,
+    Operation, TenantContext,
 };
 use opentide_connectors::credentials::Mode as Resolve;
 use opentide_connectors::runtime::block_on;
@@ -691,6 +692,196 @@ fn an_unchanged_rule_still_has_its_old_copies_deleted() {
         "{:?}",
         fake.0.lock().unwrap().seen
     );
+}
+
+/// A request whose cron is `cron` as sent, and `template` as the dry run
+/// shows it.
+fn scheduled(cron: &str, template: Option<&str>) -> DeployRequest {
+    let with = |cron: &str| {
+        let mut settings: Object =
+            serde_json::from_slice::<Json>(&body(Operation::Update, A, "index=main"))
+                .unwrap()
+                .as_object()
+                .unwrap()
+                .clone();
+        settings.insert("cron_schedule".into(), Json::Str(cron.into()));
+        Json::Object(settings).to_compact().into_bytes()
+    };
+    let request = DeployRequest::new("Rule", Operation::Update, with(cron));
+    match template {
+        Some(template) => request.with_dry_body(with(template)),
+        None => request,
+    }
+}
+
+/// In `current` scheduling the send writes its own minute (#3606): a rule the
+/// tenant holds as defined is unchanged at another minute, and writes
+/// nothing; a change of the rest of the schedule is written.
+#[test]
+fn a_current_schedule_at_another_minute_is_unchanged() {
+    const DRY: &str = "<send-time:minute> */2 * * *";
+    let fake = FakeSplunk::default();
+    let first = send_outcomes(&fake, &[scheduled("07 */2 * * *", Some(DRY))]);
+    assert!(!first[0].as_ref().unwrap().unchanged());
+    fake.0.lock().unwrap().seen.clear();
+    let later = send_outcomes(&fake, &[scheduled("23 */2 * * *", Some(DRY))]);
+    assert!(later[0].as_ref().unwrap().unchanged());
+    assert!(
+        !fake
+            .0
+            .lock()
+            .unwrap()
+            .seen
+            .iter()
+            .any(|call| call.starts_with("POST Rule")),
+        "{:?}",
+        fake.0.lock().unwrap().seen
+    );
+    // The rest of the cron changed: written, at the minute of the send.
+    let slower = send_outcomes(
+        &fake,
+        &[scheduled(
+            "23 */3 * * *",
+            Some("<send-time:minute> */3 * * *"),
+        )],
+    );
+    assert!(!slower[0].as_ref().unwrap().unchanged());
+    assert_eq!(
+        fake.0.lock().unwrap().settings["Rule"]["cron_schedule"],
+        "23 */3 * * *"
+    );
+    // A request with no dry body (a `custom` or `random` schedule, or an
+    // SDK's) compares its cron as written: another minute is a write.
+    let other = send_outcomes(&fake, &[scheduled("24 */3 * * *", None)]);
+    assert!(!other[0].as_ref().unwrap().unchanged());
+}
+
+/// The read-back of *request* on a tenant served by *fake*.
+fn audit(fake: &FakeSplunk, request: &AuditRequest) -> Audit {
+    let _one = ONE_AT_A_TIME
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let _installed = transport::install(Arc::new(fake.clone()));
+    let env = Environment::from_pairs([("SPLUNK_TOKEN", "t-lab")]);
+    let setup: opentide_core::json::Object =
+        toml::from_str("url = \"splunk.invalid\"\napp = \"search\"\ntoken = \"$SPLUNK_TOKEN\"\n")
+            .unwrap();
+    let tenant = Tenant::from_setup(
+        splunk::PLATFORM,
+        "lab",
+        &setup,
+        &env,
+        Resolve::Required,
+        &splunk::http_settings(Duration::from_secs(5)),
+    )
+    .unwrap();
+    let http = HttpClient::new(&tenant.label, &tenant.http, &env, None).unwrap();
+    let cancel = CancellationToken::new();
+    let cx = TenantContext {
+        tenant: &tenant,
+        http: &http,
+        cancel: &cancel,
+    };
+    block_on(async { Splunk::new().audit(cx, request).await })
+        .unwrap()
+        .unwrap()
+}
+
+/// What the dry run shows for the rule `Rule` in `current` scheduling: the
+/// create, then the settings of [`scheduled`] with the send's minute a
+/// placeholder.
+fn expected_writes() -> Json {
+    let settings = serde_json::from_slice::<Json>(
+        scheduled("<send-time:minute> */2 * * *", None)
+            .body
+            .as_slice(),
+    )
+    .unwrap();
+    let write = |body: Json| {
+        let mut write = Object::new();
+        write.insert("method".into(), Json::Str("POST".into()));
+        write.insert("body".into(), body);
+        Json::Object(write)
+    };
+    let mut create = Object::new();
+    create.insert("name".into(), Json::Str("Rule".into()));
+    create.insert("search".into(), Json::Str("index=main".into()));
+    Json::Array(vec![write(Json::Object(create)), write(settings)])
+}
+
+/// Drift reads the saved search the deploy wrote with the deploy's own
+/// check: in sync at the send's other minute, drifted at a changed schedule,
+/// missing when the tenant has none, and, for a rule that should be gone,
+/// lingering while a saved search carries its UUID. It sends only reads.
+#[test]
+fn the_read_back_is_the_deploys_check_and_sends_only_reads() {
+    let fake = FakeSplunk::default();
+    send_outcomes(&fake, &[scheduled("07 */2 * * *", None)]);
+    let request = |body: Json, expect: Expect| AuditRequest {
+        rule_id: A.to_owned(),
+        expect,
+        disabled: false,
+        body,
+    };
+    let present = request(expected_writes(), Expect::Present);
+    fake.0.lock().unwrap().seen.clear();
+    let held = audit(&fake, &present);
+    assert_eq!(held.state, AuditState::InSync, "{:?}", held.differences);
+    assert_eq!(fake.0.lock().unwrap().seen, ["GET Rule"]);
+    // Another minute is the send's; another schedule is a change.
+    fake.0
+        .lock()
+        .unwrap()
+        .settings
+        .get_mut("Rule")
+        .unwrap()
+        .insert("cron_schedule".into(), "41 */2 * * *".into());
+    assert_eq!(audit(&fake, &present).state, AuditState::InSync);
+    fake.0
+        .lock()
+        .unwrap()
+        .settings
+        .get_mut("Rule")
+        .unwrap()
+        .insert("cron_schedule".into(), "41 */3 * * *".into());
+    let drifted = audit(&fake, &present);
+    assert_eq!(drifted.state, AuditState::Drifted);
+    assert_eq!(drifted.differences.len(), 1);
+    assert_eq!(drifted.differences[0].path, "cron_schedule");
+    // A search disabled by hand is drifted, at `disabled`.
+    fake.0
+        .lock()
+        .unwrap()
+        .settings
+        .get_mut("Rule")
+        .unwrap()
+        .insert("cron_schedule".into(), "41 */2 * * *".into());
+    fake.0
+        .lock()
+        .unwrap()
+        .settings
+        .get_mut("Rule")
+        .unwrap()
+        .insert("disabled".into(), "1".into());
+    let disabled = audit(&fake, &present);
+    assert_eq!(disabled.state, AuditState::Drifted);
+    assert_eq!(disabled.differences[0].path, "disabled");
+    // Lingering, then missing.
+    let gone = request(Json::Null, Expect::Absent);
+    assert_eq!(audit(&fake, &gone).state, AuditState::Lingering);
+    fake.0.lock().unwrap().saved.clear();
+    assert_eq!(audit(&fake, &gone).state, AuditState::InSync);
+    assert_eq!(audit(&fake, &present).state, AuditState::Missing);
+    let writes: Vec<String> = fake
+        .0
+        .lock()
+        .unwrap()
+        .seen
+        .iter()
+        .filter(|call| !call.starts_with("GET"))
+        .cloned()
+        .collect();
+    assert!(writes.is_empty(), "{writes:?}");
 }
 
 /// How many times the deploy asked who the token signs in as.
