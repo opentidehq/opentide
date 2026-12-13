@@ -993,3 +993,12 @@ fn a_definition_uuid_on_1_1_must_be_a_uuid_v4_and_its_other_errors_are_independe
     let upper = definition(&SIGNAL_A.to_uppercase());
     assert!(read::<ObjectiveV1_1>(&objective_1_1(&upper)).is_ok());
 }
+
+#[test]
+fn a_definition_field_and_an_unknown_key_beside_reuse_is_signal_entry_mixed_alone() {
+    let text = objective_1_1(&format!("\n    - reuse: {SIGNAL_A}\n      name: n\n      extra: 1"));
+    let errors = read::<ObjectiveV1_1>(&text).unwrap_err();
+    assert_eq!(errors.len(), 1, "{errors:?}");
+    assert_eq!(errors[0].kind, crate::ErrorKind::Constraint("signal_entry_mixed"));
+    assert_eq!(errors[0].field_path(), ["objective", "signals", "0"]);
+}

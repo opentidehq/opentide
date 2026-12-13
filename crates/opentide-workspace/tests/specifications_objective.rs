@@ -1,5 +1,5 @@
 //! The fixtures of `specs/objects/objective-1.1.md` and `rfcs/0011-signal-reuse.md`
-//! (opentidehq/specifications, PR #180 at 3bcee5f), vendored verbatim under
+//! (opentidehq/specifications, PR #180, merged as c85aff6), vendored verbatim under
 //! `tests/fixtures/specifications/objective/`, validated one file at a time: each valid one
 //! raises nothing, each invalid one raises the code its name says, at the path it says, and
 //! nothing else. A binding's resolution against the other objectives (`unresolved_signal`, ...)
