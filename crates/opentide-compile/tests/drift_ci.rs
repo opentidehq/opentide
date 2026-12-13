@@ -2,6 +2,8 @@
 //! provider gets, and, on GitLab, that a scheduled pipeline runs the drift
 //! job alone, never a deploy.
 
+// Most of these tests run the generated shell (sh, bash, git, jq).
+#![cfg(unix)]
 #![expect(
     clippy::string_slice,
     reason = "a test: a slice off a char boundary panics, and a panic is a failed test"
