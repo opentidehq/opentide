@@ -886,9 +886,11 @@ fn read_rule(reading: &Reading<'_>, rule: &Expected, id: &str) -> Result<Finding
         inflight: None,
         reason: None,
     };
-    // Held as neither the committed object nor, on a tenant that takes
-    // shards, a pull request's version, is drift.
-    if finding.state == "drifted"
+    // A tenant that compared something and rejected the committed object
+    // (`drifted`, `missing` or `lingering`) may hold the pull request's
+    // version instead (a restored rule, a deleted one); held as neither, it
+    // is drift.
+    if matches!(finding.state, "drifted" | "missing" | "lingering")
         && let Some(shard) = shards.of(rule).filter(|shard| !shard.added)
     {
         let recorded = recorded_of(root, platform, tenant, &shard.expected);

@@ -160,6 +160,14 @@ both plans.
   The read-back is called a second time rather than split into a read and a verdict, because the
   `Auditor` trait offers one call per expectation; a platform that caches its listing for the run
   (Bitdefender, Carbon Black Cloud) answers the second call from it.
+- **Which verdicts read the shard.** A rule the committed expectation rejects as `drifted`, `missing` or
+  `lingering` is read against the shard's expectation too; `unreadable` and `not_reached` are not. A
+  shard whose status is a deletion or a disablement is not planned for a tenant that accepts `PREVIEW`
+  alone (only a `RELEASE` run retires), so it has no expectation there, and a committed deletion has
+  none either; a restoring shard is then the only expectation, as for a new rule.
+- **Two choices the spec is silent on.** A rule only a shard holds, found absent, is dropped: read as "not
+  drift of the repository", since the pull request's rule was never deployed. A `written_at` in the
+  future counts as fresh (the golden fixture uses 2999 for that).
 - **Stale shards.** `written_at` older than `inflight_max_age` whole days, or one that does not read, is
   stale: not applied, and the note `stale_inflight` on the rule's findings on the tenants that would
   have taken it. The value is `Args::inflight_max_age` (14 when `None`); the loader of `drift.toml`

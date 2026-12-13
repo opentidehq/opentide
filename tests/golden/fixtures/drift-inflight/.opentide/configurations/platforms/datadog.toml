@@ -1,3 +1,5 @@
+# The shards of this fixture: `written_at` 2999 is a deliberate future date (a shard from the future counts as fresh, never stale); 2001 is stale by any `inflight_max_age`.
+
 [platform]
 enabled = true
 name = "Datadog Cloud SIEM"

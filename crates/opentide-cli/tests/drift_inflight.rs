@@ -19,7 +19,8 @@ use opentide_cli::env::Env;
 use opentide_cli::json::Json;
 use opentide_connectors::Registry;
 use opentide_connectors::connector::{
-    Audit, AuditError, AuditRequest, AuditState, Auditor, BoxFuture, Platform, TenantContext,
+    Audit, AuditError, AuditRequest, AuditState, Auditor, BoxFuture, Expect, Platform,
+    TenantContext,
 };
 use opentide_connectors::drift::{Difference, Kind};
 
@@ -37,6 +38,8 @@ const C_SHARD: &str = "New in a pull request";
 /// of every read.
 struct Held {
     names: HashMap<String, String>,
+    /// A remote id whose second read fails (the shard's side of a rule).
+    second_fails: Option<String>,
     asked: Arc<Mutex<Vec<(String, String)>>>,
 }
 
@@ -46,10 +49,17 @@ impl Auditor for Held {
         cx: TenantContext<'a>,
         request: &'a AuditRequest,
     ) -> BoxFuture<'a, Result<Audit, AuditError>> {
-        self.asked
-            .lock()
-            .unwrap()
-            .push((cx.tenant.label.tenant.clone(), request.rule_id.clone()));
+        let earlier = {
+            let mut asked = self.asked.lock().unwrap();
+            asked.push((cx.tenant.label.tenant.clone(), request.rule_id.clone()));
+            asked
+                .iter()
+                .filter(|(_, id)| *id == request.rule_id)
+                .count()
+        };
+        if earlier > 1 && self.second_fails.as_deref() == Some(request.rule_id.as_str()) {
+            return Box::pin(async { Err(AuditError::answered(500)) });
+        }
         let expected = request
             .body
             .get("name")
@@ -57,6 +67,15 @@ impl Auditor for Held {
             .unwrap_or_default()
             .to_owned();
         let audit = match self.names.get(&request.rule_id) {
+            // A rule expected absent: held absent is the deletion's result.
+            None if request.expect == Expect::Absent => Ok(Audit {
+                state: AuditState::InSync,
+                differences: Vec::new(),
+            }),
+            Some(_) if request.expect == Expect::Absent => Ok(Audit {
+                state: AuditState::Lingering,
+                differences: Vec::new(),
+            }),
             None => Ok(Audit {
                 state: AuditState::Missing,
                 differences: Vec::new(),
@@ -205,10 +224,15 @@ fn shard_file(uuid: &str) -> String {
 }
 
 fn run(ws: &Path, held: &[(&str, &str)], args: &Args) -> Run {
+    run_failing(ws, held, args, None)
+}
+
+fn run_failing(ws: &Path, held: &[(&str, &str)], args: &Args, second_fails: Option<&str>) -> Run {
     let asked = Arc::new(Mutex::new(Vec::new()));
     let mut registry = Registry::new();
     registry
         .register(Box::new(Held {
+            second_fails: second_fails.map(str::to_owned),
             names: held
                 .iter()
                 .map(|(id, name)| ((*id).to_owned(), (*name).to_owned()))
@@ -527,7 +551,7 @@ fn a_run_with_no_shard_changes_nothing() {
 }
 
 #[test]
-fn a_read_that_failed_is_not_settled_by_a_shard() {
+fn a_rule_missing_from_the_tenant_stays_missing_when_the_shard_does_not_hold_it_either() {
     let ws = workspace(&[]);
     // No answer for the rule on the tenant: missing stays missing.
     let held: Vec<(&str, &str)> = committed()
@@ -537,5 +561,67 @@ fn a_read_that_failed_is_not_settled_by_a_shard() {
     let found = run(ws.path(), &held, &Args::default());
     assert_eq!(found.state("eu", A), "missing");
     assert_eq!(*at(found.finding("eu", A).unwrap(), "inflight"), Json::Null);
+    assert_eq!(found.reads("eu", "a-eu"), 2);
+}
+
+/// Rule A's shard with the status the test names (the committed object stays
+/// as the fixture has it).
+fn shard_status(ws: &Path, status: &str) {
+    edit(
+        ws,
+        &shard_file(A),
+        "\"status\": \"DEVELOPMENT\"",
+        &format!("\"status\": \"{status}\""),
+    );
+}
+
+#[test]
+fn a_shard_that_deletes_a_rule_is_not_planned_for_a_preview_only_tenant() {
+    // The committed object expects the rule present; the shard's status is a
+    // deletion, which only a RELEASE run carries out, so a tenant that accepts
+    // PREVIEW alone has no shard expectation for it and a rule it no longer
+    // holds is `missing`: a pull request's PREVIEW deploy never deletes it.
+    let ws = workspace(&[]);
+    shard_status(ws.path(), "REMOVED");
+    let held: Vec<(&str, &str)> = committed()
+        .into_iter()
+        .filter(|(id, _)| *id != "a-eu")
+        .collect();
+    let found = run(ws.path(), &held, &Args::default());
+    assert_eq!(found.state("eu", A), "missing");
     assert_eq!(found.reads("eu", "a-eu"), 1);
+}
+
+#[test]
+fn a_rule_the_pull_request_restores_is_inflight_when_the_tenant_holds_it() {
+    // The committed object deletes the rule (no expectation on a PREVIEW-only
+    // tenant), the shard restores it: the shard alone expects it there.
+    let ws = workspace(&[]);
+    edit(
+        ws.path(),
+        "objects/rules/datadog-a-fresh.yaml",
+        "status: DEVELOPMENT",
+        "status: REMOVED",
+    );
+    let found = run(
+        ws.path(),
+        &with(committed(), "a-eu", A_SHARD),
+        &Args::default(),
+    );
+    assert_eq!(found.state("eu", A), "inflight");
+    assert_eq!(
+        *at(found.finding("eu", A).unwrap(), "inflight/number"),
+        Json::from(11_i64)
+    );
+}
+
+#[test]
+fn a_failed_read_of_the_shards_side_keeps_the_committed_verdict() {
+    let ws = workspace(&[]);
+    let held = with(committed(), "a-eu", A_SHARD);
+    let found = run_failing(ws.path(), &held, &Args::default(), Some("a-eu"));
+    assert_eq!(found.state("eu", A), "drifted");
+    assert_eq!(*at(found.finding("eu", A).unwrap(), "inflight"), Json::Null);
+    assert_eq!(found.reads("eu", "a-eu"), 2);
+    assert_eq!(found.report.outcome.exit_code, ExitCode::Failure);
 }
