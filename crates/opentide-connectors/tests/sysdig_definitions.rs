@@ -1047,8 +1047,10 @@ fn apply_to_a_tenant_that_goes_away(
     let url = format!("http://{}", listener.local_addr().unwrap());
     let served = std::thread::spawn(move || {
         let mut seen = Vec::new();
+        let mut listener = Some(listener);
         loop {
-            let Ok((mut stream, _)) = listener.accept() else {
+            let Some(open) = listener.as_ref() else { break };
+            let Ok((mut stream, _)) = open.accept() else {
                 break;
             };
             let mut reader = BufReader::new(stream.try_clone().unwrap());
@@ -1077,15 +1079,18 @@ fn apply_to_a_tenant_that_goes_away(
                 drop(stream);
                 break;
             }
+            if !drop_create {
+                // The listener closes before this answer, so the create that
+                // follows it is always refused. Closed any later, the
+                // create's connection can land in the backlog first and be
+                // reset instead, which may have carried the request.
+                listener = None;
+            }
             stream
                 .write_all(
                     b"HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: 2\r\nConnection: close\r\n\r\n[]",
                 )
                 .unwrap();
-            if !drop_create {
-                // The listener closes with this thread: the create is refused.
-                break;
-            }
         }
         seen
     });
