@@ -36,6 +36,12 @@ pub enum QueryShape {
     /// Filters and projections only: no aggregation, join, `take`, `top` or
     /// `sample`. Its result over the whole span is the union of what each run
     /// sees, so one query over the span replaces one per run.
+    ///
+    /// **Planner contract:** this says nothing about the clock. A row-wise query for which
+    /// [`time_relative`] is `true` must not be folded: its `ago(1h)` or `earliest=` is part of
+    /// what it selects, so one query over the whole span would not return what each run sees. The
+    /// planner sends it run by run, rebased ([`rebase`]), or as written with the note
+    /// `time_relative_query`.
     RowWise,
     /// An aggregation, join, `take`, `top` or `sample`: it is sent once per
     /// run.
@@ -85,6 +91,13 @@ pub enum NotRebasable {
 }
 
 /// How `text`, a query in `language`, relates to the rows each run sees.
+///
+/// Text that does not parse, text with no query in it (the empty text) and a query that uses
+/// what the tree does not show (a macro, a stored function) is never [`QueryShape::RowWise`].
+///
+/// **A [`QueryShape::RowWise`] query for which [`time_relative`] is `true` must not be folded**
+/// into one query over the span: its time functions are part of what it selects. Read both
+/// before choosing a plan.
 pub fn classify(language: LanguageId, text: &str) -> QueryShape {
     match language {
         LanguageId::Kql => kql::classify(text),

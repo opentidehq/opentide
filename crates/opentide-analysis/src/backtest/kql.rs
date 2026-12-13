@@ -119,10 +119,20 @@ const NOT_PER_ROW: &[&str] = &[
 
 /// How `text` relates to the rows each run sees.
 pub(super) fn classify(text: &str) -> QueryShape {
-    let Some(root) = opentide_kql::inspect::syntax_tree(text) else {
+    let Some(root) = tree(text) else {
         return Unknown;
     };
     shape_of(&root)
+}
+
+/// The tree of `text` when it parses clean and holds a query: the empty text, a text of comments
+/// and a text of statements with no query are no query, whatever their tree says, so every
+/// function below treats them as it does text that does not parse.
+fn tree(text: &str) -> Option<SyntaxNode> {
+    let root = opentide_kql::inspect::syntax_tree(text)?;
+    root.children()
+        .any(|child| child.kind() == K::QUERY)
+        .then_some(root)
 }
 
 fn shape_of(root: &SyntaxNode) -> QueryShape {
@@ -157,7 +167,7 @@ fn shape_of(root: &SyntaxNode) -> QueryShape {
                 }
             }
             K::SUBQUERY | K::TOSCALAR_EXPR | K::MATERIALIZE_EXPRESSION => Aggregating,
-            K::FUNCTION_CALL => call_shape(&node),
+            K::FUNCTION_CALL => call_shape(&node, &bound),
             kind if is_operator(&node, kind) => operator_shape(&node),
             _ => RowWise,
         };
@@ -294,13 +304,30 @@ fn let_shape(node: &SyntaxNode) -> QueryShape {
     }
 }
 
-/// The class of a call of a function: [`NOT_PER_ROW`] names are not row-wise, and a function as
+/// The class of a call of a function: [`NOT_PER_ROW`] names are not row-wise, and a function
+/// the catalog does not have and the query does not define (a stored function, a vendor's) is
+/// not told: its body is not in the tree, and it may aggregate or read the clock. A function as
 /// the source of a pipeline is read by [`source_shape`].
-fn call_shape(node: &SyntaxNode) -> QueryShape {
+fn call_shape(node: &SyntaxNode, bound: &[String]) -> QueryShape {
     match function_name(node) {
         Some(name) if NOT_PER_ROW.contains(&name.as_str()) => Aggregating,
+        Some(_) if hidden_body(node, bound) => Unknown,
         _ => RowWise,
     }
+}
+
+/// Whether `call` is of a function whose body the query does not show: not one of the catalog's
+/// (`Catalog::core`), and not one a `let` or a parameter of the query binds.
+fn hidden_body(call: &SyntaxNode, bound: &[String]) -> bool {
+    static KNOWN: std::sync::OnceLock<std::collections::HashSet<String>> =
+        std::sync::OnceLock::new();
+    let known = KNOWN.get_or_init(|| {
+        opentide_kql::Catalog::core()
+            .function_names()
+            .into_iter()
+            .collect()
+    });
+    function_name(call).is_some_and(|name| !known.contains(&name) && !bound.contains(&name))
 }
 
 fn function_name(call: &SyntaxNode) -> Option<String> {
@@ -320,13 +347,18 @@ fn let_names(root: &SyntaxNode) -> Vec<String> {
         .collect()
 }
 
-/// Whether `text` reads the clock: a call of `now()` or `ago()`. Text that does not parse might,
-/// so it is taken to.
+/// Whether `text` reads the clock: a call of `now()` or `ago()`, or of a function whose body the
+/// query does not show (a stored function may read it). Text that does not parse, and text with
+/// no query in it (the empty text), might, so it is taken to.
 pub(super) fn time_relative(text: &str) -> bool {
-    let Some(root) = opentide_kql::inspect::syntax_tree(text) else {
+    let Some(root) = tree(text) else {
         return true;
     };
-    root.descendants().any(|node| clock_call(&node).is_some())
+    let bound = let_names(&root);
+    root.descendants().any(|node| {
+        clock_call(&node).is_some()
+            || (node.kind() == K::FUNCTION_CALL && hidden_body(&node, &bound))
+    })
 }
 
 /// The two functions that read the clock.
@@ -354,11 +386,19 @@ fn clock_call(node: &SyntaxNode) -> Option<Clock> {
 /// `datetime(<now>) - d`.
 ///
 /// Text that has no such call is returned as it is. [`NotRebasable::Malformed`] when the text
-/// does not parse or a call has the wrong number of arguments or a named one,
+/// does not parse, has no query, or a call has the wrong number of arguments or a named one,
 /// [`NotRebasable::Shadowed`] when a `let` or a parameter is named `now` or `ago` (the name may be
 /// a function of the query's own).
 pub(super) fn rebase(text: &str, now: Timestamp) -> Result<Rebase, NotRebasable> {
-    let root = opentide_kql::inspect::syntax_tree(text).ok_or(NotRebasable::Malformed)?;
+    let root = tree(text).ok_or(NotRebasable::Malformed)?;
+    let bound = let_names(&root);
+    if root
+        .descendants()
+        .any(|node| node.kind() == K::FUNCTION_CALL && hidden_body(&node, &bound))
+    {
+        // A stored function may read the clock where the text cannot show it.
+        return Err(NotRebasable::Unsupported);
+    }
     if !root.descendants().any(|node| clock_call(&node).is_some()) {
         return Ok(Rebase::Rewritten {
             text: text.to_owned(),
@@ -988,7 +1028,73 @@ mod tests {
     fn text_that_does_not_parse_might_read_the_clock() {
         assert!(time_relative("T | where t > ago(1h"));
         assert!(time_relative("T | where"));
-        assert!(!time_relative(""));
+    }
+
+    #[test]
+    fn text_with_no_query_is_not_told_might_read_the_clock_and_is_malformed_to_rebase() {
+        for text in [
+            "",
+            "   \n",
+            "// only a comment",
+            "let n = 5;",
+            ".show tables",
+        ] {
+            assert_eq!(shape(text), Unknown, "{text:?}");
+            assert!(time_relative(text), "{text:?}");
+            assert_eq!(
+                rebase(text, at(NOW)),
+                Err(NotRebasable::Malformed),
+                "{text:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_stored_function_is_not_told_reads_the_clock_and_is_not_rebasable() {
+        let query = "T | where a == MyStoredFunction(1)";
+        assert_eq!(shape(query), Unknown);
+        assert!(time_relative(query));
+        assert_eq!(rebase(query, at(NOW)), Err(NotRebasable::Unsupported));
+        // In a source and in a projection too, and beside a clock call it still refuses.
+        assert_eq!(shape("T | extend x = Stored(a)"), Unknown);
+        assert_eq!(
+            rebase("T | where t > ago(1h) and a == Stored(1)", at(NOW)),
+            Err(NotRebasable::Unsupported)
+        );
+    }
+
+    #[test]
+    fn a_function_of_the_catalog_has_a_body_the_engine_knows() {
+        assert_eq!(shape("T | extend x = tolower(a), y = strlen(b)"), RowWise);
+        assert!(!time_relative("T | extend x = tolower(a)"));
+    }
+
+    #[test]
+    fn a_function_the_query_defines_is_not_a_stored_one() {
+        let query = "let f = (x: long) { x + 1 }; T | where a == f(1)";
+        assert_eq!(shape(query), Unknown);
+        assert!(!time_relative(query));
+        // A parameter that is called is bound by the query as well.
+        assert!(!time_relative(
+            "let g = (h: long) { h }; T | where a == g(1)"
+        ));
+    }
+
+    #[test]
+    fn a_name_that_is_not_a_scalar_let_in_a_set_test_is_not_a_reference() {
+        // The parentheses are a query of their own where the list is not of a let's constant.
+        assert_eq!(shape("let l = 5; T | where a in (l | take 1)"), Aggregating);
+        assert_eq!(shape("let l = 5; (l) | where a == 1"), Aggregating);
+        assert_eq!(shape("let l = 5; T | where a in (l)"), RowWise);
+    }
+
+    #[test]
+    fn a_let_of_a_call_and_a_pipeline_is_not_a_lone_call() {
+        assert_eq!(
+            shape("let w = ago(1d) | where a == 1; T | where t > w"),
+            Aggregating
+        );
+        assert_eq!(shape("let w = ago(1d); T | where t > w"), RowWise);
     }
 
     // ---- rebase
@@ -1211,6 +1317,38 @@ mod tests {
                 "{query}"
             );
         }
+    }
+
+    #[test]
+    fn rebase_goes_as_deep_as_the_parser_does_and_no_further() {
+        let nested = |depth: usize| {
+            format!(
+                "T | where t > {}1h{}",
+                "ago(".repeat(depth),
+                ")".repeat(depth)
+            )
+        };
+        let deepest = (1..opentide_kql::inspect::MAX_DEPTH as usize * 2)
+            .take_while(|depth| opentide_kql::inspect::syntax_tree(&nested(*depth)).is_some())
+            .last()
+            .unwrap();
+        assert!(deepest > 10 && deepest < opentide_kql::inspect::MAX_DEPTH as usize);
+        match rebase(&nested(deepest), at(NOW)).unwrap() {
+            Rebase::Rewritten {
+                text,
+                substitutions,
+            } => {
+                assert_eq!(substitutions, deepest);
+                assert!(opentide_kql::inspect::syntax_tree(&text).is_some());
+            }
+            Rebase::JobParameter => unreachable!(),
+        }
+        assert_eq!(
+            rebase(&nested(deepest + 1), at(NOW)),
+            Err(NotRebasable::Malformed)
+        );
+        assert!(time_relative(&nested(deepest + 1)));
+        assert_eq!(shape(&nested(deepest + 1)), Unknown);
     }
 
     #[test]

@@ -223,9 +223,19 @@ const READS_THE_CLOCK: &[&str] = &["gentimes", "makeresults", "reltime"];
 /// The fields of a search (and the options of a command) that are a time bound of the job.
 const TIME_BOUNDS: &[&str] = &["_index_earliest", "_index_latest", "earliest", "latest"];
 
+/// The tree of `text` when it parses clean and holds a stage: the empty text and a text of
+/// comments are no query, so every function below treats them as it does text that does not parse
+/// (as KQL's do).
+fn tree(text: &str) -> Option<SyntaxNode> {
+    let root = opentide_spl::syntax_tree(text)?;
+    root.descendants()
+        .any(|node| is_stage(&node))
+        .then_some(root)
+}
+
 /// How `text` relates to the rows each run sees.
 pub(super) fn classify(text: &str) -> QueryShape {
-    let Some(root) = opentide_spl::syntax_tree(text) else {
+    let Some(root) = tree(text) else {
         return Unknown;
     };
     let mut stages = 0_usize;
@@ -280,7 +290,7 @@ fn command_name(stage: &SyntaxNode) -> Option<String> {
 /// or `latest` bound, a command that generates by the clock. A macro might, and text that does not
 /// parse might, so both are taken to.
 pub(super) fn time_relative(text: &str) -> bool {
-    let Some(root) = opentide_spl::syntax_tree(text) else {
+    let Some(root) = tree(text) else {
         return true;
     };
     root.descendants().any(|node| reads_clock(&node))
@@ -312,7 +322,7 @@ fn reads_clock(node: &SyntaxNode) -> bool {
 /// hide any of them); [`NotRebasable::Malformed`] for text that does not parse.
 pub(super) fn rebase(text: &str, now: Timestamp) -> Result<Rebase, NotRebasable> {
     let _ = now;
-    let root = opentide_spl::syntax_tree(text).ok_or(NotRebasable::Malformed)?;
+    let root = tree(text).ok_or(NotRebasable::Malformed)?;
     let mut macros = false;
     for node in root.descendants() {
         match node.kind() {
@@ -573,9 +583,12 @@ mod tests {
     }
 
     #[test]
-    fn the_empty_query_is_not_told() {
-        assert_eq!(shape(""), Unknown);
-        assert_eq!(shape("   "), Unknown);
+    fn text_with_no_query_is_not_told_might_read_the_clock_and_is_malformed_to_rebase() {
+        for text in ["", "   \n", "```only a comment```"] {
+            assert_eq!(shape(text), Unknown, "{text:?}");
+            assert!(time_relative(text), "{text:?}");
+            assert_eq!(rebased(text), Err(NotRebasable::Malformed), "{text:?}");
+        }
     }
 
     #[test]
@@ -675,7 +688,6 @@ mod tests {
     #[test]
     fn text_that_does_not_parse_might_read_the_clock() {
         assert!(time_relative("index=main | where (a=1"));
-        assert!(time_relative(""));
     }
 
     // ---- rebase

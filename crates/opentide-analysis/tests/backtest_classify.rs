@@ -10,7 +10,9 @@
 use std::fs;
 use std::path::PathBuf;
 
-use opentide_analysis::backtest::{QueryShape, Rebase, classify, rebase, time_relative};
+use opentide_analysis::backtest::{
+    NotRebasable, QueryShape, Rebase, classify, rebase, time_relative,
+};
 use opentide_core::LanguageId;
 use proptest::prelude::*;
 
@@ -84,7 +86,7 @@ proptest! {
     }
 
     #[test]
-    fn no_pipeline_of_query_words_panics_kql_or_spl(
+    fn no_pipeline_of_query_words_panics_and_a_clock_free_text_is_its_own_rebase(
         words in proptest::collection::vec(
             prop::sample::select(vec![
                 "T", "|", "where", "summarize", "count()", "by", "ago(1h)", "now()", "let", "=",
@@ -96,23 +98,45 @@ proptest! {
     ) {
         let text = words.join(" ");
         for language in [LanguageId::Kql, LanguageId::Spl] {
-            let shape = classify(language, &text);
+            let _ = classify(language, &text);
             let relative = time_relative(language, &text);
             let rebased = rebase(language, &text, "2026-12-04T01:00:00Z".parse().unwrap());
-            // A text that reads no clock is its own rebase, whatever its class.
+            // Text that reads no clock needs no rewrite: KQL gives it back, SPL leaves the
+            // instant to the job.
             if !relative {
                 match rebased {
                     Ok(Rebase::Rewritten { text: same, substitutions }) => {
                         prop_assert_eq!(same, text.clone());
                         prop_assert_eq!(substitutions, 0);
                     }
-                    Ok(Rebase::JobParameter) | Err(_) => {}
+                    Ok(Rebase::JobParameter) => {}
+                    Err(error) => prop_assert!(false, "{language:?} refused `{text}`: {error}"),
                 }
             }
-            // A shape is one of three and a query that does not parse is not row-wise.
-            if shape == QueryShape::RowWise {
-                prop_assert!(matches!(language, LanguageId::Kql | LanguageId::Spl));
-            }
+        }
+    }
+
+    /// Text that does not parse (an unclosed parenthesis after words that open no string, comment
+    /// or macro) is not told, might read the clock, and is malformed to rebase: in both languages.
+    #[test]
+    fn text_that_does_not_parse_is_not_told_reads_the_clock_and_is_malformed(
+        words in proptest::collection::vec(
+            prop::sample::select(vec![
+                "T", "|", "where", "count()", "by", "ago(1h)", "now()", "index=main", "stats",
+                "earliest=-1h", "take", "5", "a", "==", ",", "extend",
+            ]),
+            0..20,
+        )
+    ) {
+        let text = format!("{} | where ((a", words.join(" "));
+        for language in [LanguageId::Kql, LanguageId::Spl] {
+            prop_assert_eq!(classify(language, &text), QueryShape::Unknown, "{}", text);
+            prop_assert!(time_relative(language, &text), "{}", text);
+            prop_assert_eq!(
+                rebase(language, &text, "2026-12-04T01:00:00Z".parse().unwrap()),
+                Err(NotRebasable::Malformed),
+                "{}", text
+            );
         }
     }
 }
