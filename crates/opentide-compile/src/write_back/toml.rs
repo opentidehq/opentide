@@ -71,6 +71,8 @@ pub enum Error {
     Kind(String),
     /// Reading the result back found more changed than the ops name.
     Changed,
+    /// The file mixes `\r\n` and `\n` line breaks, which an edit would unify.
+    MixedLineEndings,
 }
 
 impl std::fmt::Display for Error {
@@ -80,6 +82,7 @@ impl std::fmt::Display for Error {
             Self::NotFound(path) => write!(f, "{path} is not in the file"),
             Self::Kind(path) => write!(f, "{path} is not a value of the kind the edit writes"),
             Self::Changed => f.write_str("the edit would change more than the named values"),
+            Self::MixedLineEndings => f.write_str("the file mixes \\r\\n and \\n line breaks"),
         }
     }
 }
@@ -92,7 +95,18 @@ impl std::error::Error for Error {}
 ///
 /// An [`Error`]; nothing is returned in part.
 pub fn apply(source: &str, ops: &[Op]) -> Result<String, Error> {
-    let mut document: DocumentMut = source
+    // `toml_edit` reads a break as a line feed; a file of `\r\n` breaks gets
+    // them back on the way out.
+    let crlf = source.contains("\r\n");
+    if crlf && source.replace("\r\n", "").contains('\n') {
+        return Err(Error::MixedLineEndings);
+    }
+    let text = if crlf {
+        source.replace("\r\n", "\n")
+    } else {
+        source.to_owned()
+    };
+    let mut document: DocumentMut = text
         .parse()
         .map_err(|error: toml_edit::TomlError| Error::Unreadable(error.message().to_owned()))?;
     let before = document.clone();
@@ -112,7 +126,7 @@ pub fn apply(source: &str, ops: &[Op]) -> Result<String, Error> {
     }
     let out = document.to_string();
     verify(&before, &out, ops)?;
-    Ok(out)
+    Ok(if crlf { out.replace('\n', "\r\n") } else { out })
 }
 
 /// The result must read back as the original with the ops applied: compared
@@ -312,7 +326,11 @@ fn strings_like(old: &Array, texts: &[String]) -> Option<Array> {
             array.push_formatted(value);
         }
         if texts.len() > held.len() {
-            if let Some(item) = array.get_mut(held.len() - 1) {
+            if let Some(item) = held
+                .len()
+                .checked_sub(1)
+                .and_then(|last| array.get_mut(last))
+            {
                 item.decor_mut().set_suffix("");
             }
             if let (Some(tail), Some(last)) = (tail, array.get_mut(texts.len() - 1)) {
@@ -588,5 +606,50 @@ mod tests {
             apply(before, &[texts(&[Seg::key("items")], &["b"])]).unwrap(),
             "items = [\n  \"b\",\n]\n"
         );
+    }
+
+    #[test]
+    fn a_crlf_file_stays_crlf_and_only_the_edited_value_changes() {
+        let before = "# sysdig\r\n[[macros]]\r\nname = \"m\"\r\ncondition = \"a\"  # why\r\ntenants = [\"eu\"]\r\n\r\n[[lists]]\r\nitems = [\r\n  \"x\", # c\r\n  \"y\"\r\n]\r\n";
+        assert_eq!(apply(before, &[]).unwrap(), before);
+        let after = apply(
+            before,
+            &[
+                text(&at("macros", 0, "condition"), "b"),
+                texts(&at("lists", 0, "items"), &["x", "z"]),
+            ],
+        )
+        .unwrap();
+        assert_eq!(
+            after,
+            before
+                .replace("condition = \"a\"", "condition = \"b\"")
+                .replace("\"y\"", "\"z\"")
+        );
+        assert!(!after.replace("\r\n", "").contains('\n'));
+    }
+
+    #[test]
+    fn a_file_that_mixes_line_breaks_is_refused() {
+        assert_eq!(
+            apply("a = \"x\"\r\nb = 1\n", &[text(&[Seg::key("a")], "y")]),
+            Err(Error::MixedLineEndings)
+        );
+        assert!(Error::MixedLineEndings.to_string().contains("mixes"));
+    }
+
+    #[test]
+    fn an_empty_commented_array_takes_its_first_items_without_panicking() {
+        let before = "items = [ # none yet\n]\n";
+        let got = apply(before, &[texts(&[Seg::key("items")], &["a", "b"])]).unwrap();
+        let reread: DocumentMut = got.parse().unwrap();
+        let items: Vec<&str> = reread["items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter_map(|item| item.as_str())
+            .collect();
+        assert_eq!(items, ["a", "b"]);
+        assert!(got.contains("# none yet"), "{got}");
     }
 }

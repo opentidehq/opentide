@@ -60,6 +60,9 @@ pub struct Field {
     pub unset: Option<(&'static str, &'static str)>,
     /// How the held value becomes text.
     pub shape: Shape,
+    /// Held numbers whose meaning depends on something the read-back does not
+    /// carry (a server version): never written, whichever way they read.
+    pub ambiguous: &'static [(i64, &'static str)],
 }
 
 const fn text_field(
@@ -78,6 +81,7 @@ const fn text_field(
         parts: &[],
         unset: None,
         shape: Shape::Text,
+        ambiguous: &[],
     }
 }
 
@@ -313,6 +317,10 @@ const GRAYLOG: &[Field] = &[
     Field {
         shared: Some(SHARED_SEVERITY),
         shape: Shape::Number(GRAYLOG_PRIORITY),
+        ambiguous: &[(
+            1,
+            "Graylog sends priority 1 for Informational before server 7.1 and for Low from 7.1, and the read-back carries no server version that settles which",
+        )],
         ..text_field(
             "priority",
             "graylog::derive_priority",
@@ -548,7 +556,11 @@ pub fn unwritable(platform: &str, path: &str) -> Option<(&'static str, String)> 
     // Datadog's `cases[].status` is the case's severity.
     let top_status = segs.len() == 1 && last == "status";
     let own = match (platform, last.as_str()) {
-        (_, "autoDisabled") | ("microsoft_defender", "status") => Some((
+        (_, "autoDisabled") => Some((
+            "platform_disabled",
+            "the platform disabled the rule itself, which must not become `enabled: false`",
+        )),
+        ("microsoft_defender", "status") if top_status => Some((
             "platform_disabled",
             "the platform disabled the rule itself, which must not become `enabled: false`",
         )),
@@ -701,6 +713,14 @@ impl Field {
             ),
         };
         let text = |name: &str| Ok(Value::Text(name.to_owned()));
+        if let Json::Int(number) = held
+            && let Some((_, reason)) = self.ambiguous.iter().find(|(value, _)| value == number)
+        {
+            return Err(Refusal {
+                code: "version_dependent",
+                reason: format!("{} {number}: {reason}", self.id),
+            });
+        }
         match (shape, held) {
             (Shape::Text, Json::Str(held)) => text(held),
             (Shape::Name(names), Json::Str(held)) => names
@@ -1031,6 +1051,36 @@ mod tests {
         let code = |platform: &str, path: &str| unwritable(platform, path).map(|(code, _)| code);
         assert_eq!(code("datadog", "cases[0].status"), None);
         assert_eq!(code("datadog", "status"), Some("enabled_state"));
+        assert_eq!(code("datadog", "options.status"), None);
+        assert_eq!(code("microsoft_defender", "detectionAction.status"), None);
         assert_eq!(code("sysdig", "details.priority"), None);
+    }
+
+    #[test]
+    fn a_number_whose_meaning_depends_on_the_server_version_is_never_written() {
+        let priority = &GRAYLOG[1];
+        let refusal = priority.text(&Json::Int(1)).unwrap_err();
+        assert_eq!(refusal.code, "version_dependent");
+        assert!(refusal.reason.contains("7.1"), "{}", refusal.reason);
+        assert_eq!(
+            priority.shared_text(&Json::Int(1)).unwrap_err().code,
+            "version_dependent"
+        );
+        // The others mean one thing at every version.
+        for (number, name) in [
+            (0, "Informational"),
+            (2, "Medium"),
+            (3, "High"),
+            (4, "Critical"),
+        ] {
+            assert_eq!(
+                priority.text(&Json::Int(number)),
+                Ok(Value::Text(name.into()))
+            );
+        }
+        assert_eq!(
+            priority.text(&Json::Int(9)).unwrap_err().code,
+            "outside_schema"
+        );
     }
 }

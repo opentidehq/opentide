@@ -46,7 +46,7 @@ pub(super) fn run_deploy(args: &Args, cx: &Context<'_>) -> CommandResult {
     if let Some(retirable) = retirable {
         result.data.insert("retirable".into(), retirable);
     }
-    if (!args.uuids.is_empty() || !args.files.is_empty()) && result.get("scope").is_none() {
+    if args.narrowed() && result.get("scope").is_none() {
         result.data.insert("scope".into(), Json::str("selected"));
     }
     let unread = opentide_compile::dry_run::unread_files(&workspace, cx.cwd);

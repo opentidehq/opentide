@@ -25,7 +25,7 @@ pub(crate) struct Check {
     pub(crate) held: Json,
 }
 
-/// A failure: the finding, the field, a code and the reason.
+/// A failure: the intent, the field, a code and the reason.
 pub(crate) type Failure = (usize, Option<String>, &'static str, String);
 
 /// Compiles each edited rule of `files` (the edits made to a copy of `ws`)
@@ -39,30 +39,19 @@ pub(crate) fn round_trips(
 ) -> Vec<Failure> {
     let checks: Vec<(&Intent, &Check)> = intents
         .iter()
-        .filter(|intent| {
-            intent
-                .findings
-                .iter()
-                .any(|finding| !skip.contains(finding))
-        })
+        .filter(|intent| !skip.contains(&intent.id))
         .filter_map(|intent| intent.check.as_ref().map(|check| (intent, check)))
         .collect();
     if checks.is_empty() {
         return Vec::new();
     }
     let fail = |intent: &Intent, check: &Check, reason: String| -> Vec<Failure> {
-        intent
-            .findings
-            .iter()
-            .map(|finding| {
-                (
-                    *finding,
-                    Some(check.field.to_owned()),
-                    "round_trip",
-                    reason.clone(),
-                )
-            })
-            .collect()
+        vec![(
+            intent.id,
+            Some(check.field.to_owned()),
+            "round_trip",
+            reason,
+        )]
     };
     let copy = match gate::copy_with(ws, files) {
         Ok(copy) => copy,

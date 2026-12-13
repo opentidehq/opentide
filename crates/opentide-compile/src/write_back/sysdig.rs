@@ -147,6 +147,7 @@ fn definition_intent(p: &Planner<'_>, index: usize, finding: &Finding) -> Result
         ));
     }
     Ok(Intent {
+        id: 0,
         findings: vec![index],
         file,
         op: FileOp::Toml(Op {
@@ -250,6 +251,7 @@ pub(super) fn policy_name(p: &mut Planner<'_>, index: usize, finding: &Finding) 
         );
     }
     p.out.intents.push(Intent {
+        id: 0,
         findings: vec![index],
         file,
         op: FileOp::Toml(Op {
@@ -389,6 +391,7 @@ pub(super) fn finish_memberships(p: &mut Planner<'_>) {
             continue;
         }
         p.out.intents.push(Intent {
+            id: 0,
             findings: membership.findings,
             file: membership.file,
             op: FileOp::Yaml(yaml::Op::Set {

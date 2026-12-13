@@ -569,3 +569,100 @@ fn a_harfanglab_yara_signature_is_written_back() {
     );
     assert!(write_back.files[0].after.contains("      signature: |\n        rule A {\n          condition:\n            true\n        }\n"), "{}", write_back.files[0].after);
 }
+
+#[test]
+fn a_graylog_priority_that_depends_on_the_server_version_is_not_written_back() {
+    let one = plan_for(
+        "graylog",
+        |text| text,
+        "entity.priority",
+        r#"{"entity":{"priority":1}}"#,
+    );
+    assert!(one.files.is_empty());
+    assert_eq!(one.not_expressible[0].code, "version_dependent");
+    let three = plan_for(
+        "graylog",
+        |text| text,
+        "entity.priority",
+        r#"{"entity":{"priority":2}}"#,
+    );
+    assert!(
+        three.not_expressible.is_empty(),
+        "{:?}",
+        three.not_expressible
+    );
+    assert!(
+        three.files[0].after.contains("alert_severity: Medium"),
+        "{}",
+        three.files[0].after
+    );
+}
+
+#[test]
+fn a_sysdig_priority_the_block_sets_is_written_to_the_block_and_the_shared_level_is_left_alone() {
+    let own = |text: String| {
+        text.replace(
+            "    status: STAGING\n",
+            "    status: STAGING\n    priority: WARNING\n",
+        )
+    };
+    let write_back = plan_for(
+        "sysdig",
+        own,
+        "details.priority",
+        r#"{"details":{"priority":"error"}}"#,
+    );
+    assert!(
+        write_back.not_expressible.is_empty(),
+        "{:?}",
+        write_back.not_expressible
+    );
+    let after = &write_back.files[0].after;
+    assert!(after.contains("    priority: ERROR\n"), "{after}");
+    assert!(
+        after.contains("response:\n  alert_severity: Medium\n"),
+        "the shared level stays: {after}"
+    );
+    assert_eq!(
+        write_back.files[0].paths[0],
+        "configurations.sysdig.priority"
+    );
+}
+
+#[test]
+fn a_splunk_severity_the_trigger_sets_is_written_as_the_number_it_holds() {
+    let own = |text: String| {
+        text.replace(
+            "    status: STAGING\n",
+            "    status: STAGING\n    trigger:\n      severity: 3\n",
+        )
+    };
+    let write_back = plan_for("splunk", own, r"alert\.severity", r#"{"alert.severity":6}"#);
+    assert!(
+        write_back.not_expressible.is_empty(),
+        "{:?}",
+        write_back.not_expressible
+    );
+    let after = &write_back.files[0].after;
+    assert!(
+        after.contains("    trigger:\n      severity: 6\n"),
+        "{after}"
+    );
+    assert!(
+        after.contains("response:\n  alert_severity: High\n"),
+        "the shared level stays: {after}"
+    );
+    assert_eq!(
+        write_back.files[0].paths[0],
+        "configurations.splunk.trigger.severity"
+    );
+    // A number outside 1 to 6 is not the block's.
+    let own = |text: String| {
+        text.replace(
+            "    status: STAGING\n",
+            "    status: STAGING\n    trigger:\n      severity: 3\n",
+        )
+    };
+    let out = plan_for("splunk", own, r"alert\.severity", r#"{"alert.severity":9}"#);
+    assert_eq!(out.not_expressible[0].code, "outside_schema");
+}

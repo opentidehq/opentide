@@ -100,7 +100,7 @@ pub(super) fn nothing(message: &str, refused: bool, field: (&str, Json)) -> Comm
 /// Which rules the run reads, as [`super::deploy_retire::find`] reads
 /// evidence of deleted ones.
 fn retire_mode(args: &Args) -> super::deploy_retire::Mode {
-    if !args.uuids.is_empty() || !args.files.is_empty() {
+    if args.narrowed() {
         super::deploy_retire::Mode::Selected
     } else if args.all {
         super::deploy_retire::Mode::All
@@ -438,6 +438,19 @@ pub(super) fn targets(
     plan::targets(workspace, owned, deployment, &[], runs, args.wide)
 }
 
+/// *targets* narrowed to the tenants named in *only*, by name, and the
+/// platforms left with none dropped: a run narrowed to tenants (a drift
+/// fix's) sends to those alone. Every tenant when *only* is empty.
+pub(super) fn only_tenants(targets: &mut Targets, only: &[String]) {
+    if only.is_empty() {
+        return;
+    }
+    for tenants in targets.values_mut() {
+        tenants.retain(|tenant, _| only.contains(tenant));
+    }
+    targets.retain(|_, tenants| !tenants.is_empty());
+}
+
 /// How many tenants the run reaches: those it sends rules to and those it
 /// only retires on.
 pub(super) fn tenant_count(targets: &Targets, found: &super::deploy_retire::Found) -> usize {
@@ -458,4 +471,50 @@ pub(super) fn tenant_count(targets: &Targets, found: &super::deploy_retire::Foun
     reached.sort_unstable();
     reached.dedup();
     reached.len()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn targets() -> Targets {
+        let rules = |uuids: &[&str]| uuids.iter().map(|uuid| (*uuid).to_owned()).collect();
+        IndexMap::from([
+            (
+                "datadog".to_owned(),
+                IndexMap::from([
+                    ("eu".to_owned(), rules(&["a"])),
+                    ("us".to_owned(), rules(&["a", "b"])),
+                ]),
+            ),
+            (
+                "sysdig".to_owned(),
+                IndexMap::from([("eu3".to_owned(), rules(&["c"]))]),
+            ),
+        ])
+    }
+
+    #[test]
+    fn a_run_narrowed_to_tenants_keeps_those_and_the_platforms_that_still_have_one() {
+        let mut narrowed = targets();
+        only_tenants(&mut narrowed, &["us".to_owned()]);
+        assert_eq!(narrowed.keys().collect::<Vec<_>>(), ["datadog"]);
+        let tenants = &narrowed["datadog"];
+        assert_eq!(tenants.keys().collect::<Vec<_>>(), ["us"]);
+        assert_eq!(tenants["us"], ["a", "b"], "its rules are kept whole");
+    }
+
+    #[test]
+    fn a_run_narrowed_to_no_tenant_sends_to_every_one() {
+        let mut all = targets();
+        only_tenants(&mut all, &[]);
+        assert_eq!(all, targets());
+    }
+
+    #[test]
+    fn a_tenant_nobody_names_is_not_kept() {
+        let mut none = targets();
+        only_tenants(&mut none, &["nowhere".to_owned()]);
+        assert!(none.is_empty());
+    }
 }
