@@ -329,10 +329,10 @@ const WRITTEN_BY_FALCON: [&str; 7] = [
 /// `resources`) already holds what the update *expected* would write.
 ///
 /// Every member *expected* sends must be what the tenant holds, and the
-/// tenant must hold no other member than [`WRITTEN_BY_FALCON`]'s, so a form
+/// tenant must hold no other member than `WRITTEN_BY_FALCON`'s, so a form
 /// the read gives that is not known (a member this function does not name)
 /// is a difference, never a pass. The rule's `id` is the key, not a field. A
-/// [`CLEARED`] member sent as `""` or `null` is held empty or not at all.
+/// `CLEARED` member sent as `""` or `null` is held empty or not at all.
 /// Numbers are compared by value (`70` is `70.0`), `@every` and `lookback`
 /// durations by their length (`1h` is `60m` is `1h0m`), `start_on` and
 /// `stop_on` by the instant they name; text that does not read as one is the
