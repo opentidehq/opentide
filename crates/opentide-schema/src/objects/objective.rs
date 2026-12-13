@@ -475,8 +475,9 @@ impl ObjectiveV1_1 {
         self.objective.bindings()
     }
 
-    /// The UUID of each entry as written, in composition order: a definition's `uuid`, a
-    /// binding's `reuse`. A binding is not resolved here.
+    /// The entries' UUIDs as written, in composition order: a definition's `uuid`, a binding's
+    /// `reuse`. A raw helper: nothing is resolved and a repeated UUID is kept, so the index-aware
+    /// effective signals are the index's.
     pub fn effective_signal_uuids(&self) -> Vec<&str> {
         self.objective.effective_signal_uuids()
     }

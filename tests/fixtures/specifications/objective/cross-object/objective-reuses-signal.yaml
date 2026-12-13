@@ -8,10 +8,6 @@ metadata:
   modified: "2026-01-02"
   tlp: amber
 
-composition:
-  strategy: synergetic
-  description: Compose movement signals with the shared logon signal
-
 objective:
   priority: High
   type: Threat

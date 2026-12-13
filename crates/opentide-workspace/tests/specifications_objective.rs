@@ -1,14 +1,9 @@
 //! The fixtures of `specs/objects/objective-1.1.md` and `rfcs/0011-signal-reuse.md`
-//! (opentidehq/specifications, e91f62d), vendored under
+//! (opentidehq/specifications, PR #180 at 3bcee5f), vendored verbatim under
 //! `tests/fixtures/specifications/objective/`, validated one file at a time: each valid one
-//! raises nothing about its signals, each invalid one raises the code its name says, at the
-//! path it says. A binding's resolution against the other objectives (`unresolved_signal`, ...)
+//! raises nothing, each invalid one raises the code its name says, at the path it says, and
+//! nothing else. A binding's resolution against the other objectives (`unresolved_signal`, ...)
 //! is not this check's: `objective-reuses-signal.yaml` is held to its shape alone.
-//!
-//! The fixtures write the objective's `composition` at the root as well as under `objective:`.
-//! The models read it under `objective:` only (a root `composition` is an unknown key since
-//! 0.21), so each test removes the root copy first, and
-//! [`the_root_composition_the_fixtures_write_is_an_unknown_key`] holds that difference.
 
 #![expect(clippy::expect_used, reason = "a test: a panic fails it")]
 
@@ -23,24 +18,6 @@ fn fixture(path: &str) -> String {
         .join("../../tests/fixtures/specifications/objective")
         .join(path);
     std::fs::read_to_string(&file).unwrap_or_else(|error| panic!("{}: {error}", file.display()))
-}
-
-/// The fixture without its root `composition:` block (the key and the lines indented under it).
-fn without_root_composition(text: &str) -> String {
-    let mut out = String::new();
-    let mut skipping = false;
-    for line in text.split_inclusive('\n') {
-        if line.starts_with("composition:") {
-            skipping = true;
-            continue;
-        }
-        if skipping && (line.starts_with(' ') || line.trim().is_empty()) {
-            continue;
-        }
-        skipping = false;
-        out.push_str(line);
-    }
-    out
 }
 
 /// The errors `opentide validate` finds in `text`, the one object of a workspace.
@@ -78,20 +55,8 @@ fn found(issues: &[Diagnostic]) -> Vec<(&str, Vec<&str>)> {
 #[test]
 fn the_valid_fixtures_have_no_error() {
     for name in ["valid/objective-1.0.yaml", "valid/objective-1.1.yaml"] {
-        let issues = errors(&without_root_composition(&fixture(name)));
-        assert_eq!(found(&issues), Vec::<(&str, Vec<&str>)>::new(), "{name}");
-    }
-}
-
-#[test]
-fn the_root_composition_the_fixtures_write_is_an_unknown_key() {
-    for name in ["valid/objective-1.0.yaml", "valid/objective-1.1.yaml"] {
         let issues = errors(&fixture(name));
-        assert_eq!(
-            found(&issues),
-            [("schema_validation", vec!["composition"])],
-            "{name}"
-        );
+        assert_eq!(found(&issues), Vec::<(&str, Vec<&str>)>::new(), "{name}");
     }
 }
 
@@ -99,9 +64,7 @@ fn the_root_composition_the_fixtures_write_is_an_unknown_key() {
 fn the_binding_fixture_is_valid_in_shape() {
     // Its threat is in no workspace here, and its `reuse` names a signal of the other fixture:
     // the references are the cross-object checks'.
-    let issues = errors(&without_root_composition(&fixture(
-        "cross-object/objective-reuses-signal.yaml",
-    )));
+    let issues = errors(&fixture("cross-object/objective-reuses-signal.yaml"));
     assert_eq!(
         found(&issues),
         [("invalid_ref", vec!["objective", "threats", "0"])]
@@ -110,9 +73,7 @@ fn the_binding_fixture_is_valid_in_shape() {
 
 #[test]
 fn a_binding_on_objective_1_0_is_binding_requires_1_1_at_its_reuse() {
-    let issues = errors(&without_root_composition(&fixture(
-        "invalid/objective-1.0-signal-binding.yaml",
-    )));
+    let issues = errors(&fixture("invalid/objective-1.0-signal-binding.yaml"));
     assert_eq!(
         found(&issues),
         [(
@@ -142,9 +103,7 @@ fn a_binding_on_objective_1_0_is_binding_requires_1_1_at_its_reuse() {
 
 #[test]
 fn a_binding_beside_a_definition_field_is_signal_entry_mixed_at_the_entry() {
-    let issues = errors(&without_root_composition(&fixture(
-        "invalid/objective-signal-entry-mixed.yaml",
-    )));
+    let issues = errors(&fixture("invalid/objective-signal-entry-mixed.yaml"));
     assert_eq!(
         found(&issues),
         [("signal_entry_mixed", vec!["objective", "signals", "0"])]
@@ -154,9 +113,7 @@ fn a_binding_beside_a_definition_field_is_signal_entry_mixed_at_the_entry() {
 
 #[test]
 fn a_reuse_that_is_not_a_uuid_v4_is_invalid_uuid_at_its_value() {
-    let issues = errors(&without_root_composition(&fixture(
-        "invalid/objective-signal-bad-uuid.yaml",
-    )));
+    let issues = errors(&fixture("invalid/objective-signal-bad-uuid.yaml"));
     assert_eq!(
         found(&issues),
         [("invalid_uuid", vec!["objective", "signals", "0", "reuse"])]
@@ -165,18 +122,18 @@ fn a_reuse_that_is_not_a_uuid_v4_is_invalid_uuid_at_its_value() {
 }
 
 #[test]
-fn each_invalid_fixture_also_carries_the_root_composition() {
-    for (name, code) in [
-        ("invalid/objective-1.0-signal-binding.yaml", "binding_requires_1_1"),
-        ("invalid/objective-signal-entry-mixed.yaml", "signal_entry_mixed"),
-        ("invalid/objective-signal-bad-uuid.yaml", "invalid_uuid"),
-    ] {
-        let issues = errors(&fixture(name));
-        let codes: Vec<&str> = issues.iter().map(|issue| issue.code.as_str()).collect();
-        assert_eq!(codes.len(), 2, "{name}: {codes:?}");
-        assert!(codes.contains(&code), "{name}: {codes:?}");
-        assert!(codes.contains(&"schema_validation"), "{name}: {codes:?}");
-    }
+fn a_root_composition_is_an_unknown_key() {
+    let issues = errors(&fixture("invalid/objective-root-composition.yaml"));
+    assert_eq!(found(&issues), [("schema_validation", vec!["composition"])]);
+}
+
+#[test]
+fn an_unknown_key_on_a_binding_is_the_models_unknown_key_only() {
+    let issues = errors(&fixture("invalid/objective-signal-unknown-key.yaml"));
+    let found = found(&issues);
+    assert_eq!(found.len(), 1, "{found:?}");
+    assert_eq!(found[0].0, "schema_validation");
+    assert_eq!(&found[0].1[..3], ["objective", "signals", "0"]);
 }
 
 #[test]
