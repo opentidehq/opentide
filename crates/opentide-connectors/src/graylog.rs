@@ -868,10 +868,10 @@ const SETS: [&str; 2] = ["tags", "tactics_techniques"];
 ///
 /// A `PUT` replaces the whole definition, so every member of *expected* has
 /// the same value on the tenant, and every other member the tenant holds is
-/// one Graylog writes itself ([`SERVER_FIELDS`]) or is empty (`null`, `""`,
+/// one Graylog writes itself (`SERVER_FIELDS`) or is empty (`null`, `""`,
 /// `[]`, `{}`). A member opentide sent once and no longer sends keeps its value
 /// until a write replaces it: the definition is then not unchanged. Numbers
-/// compare by value (`5` and `5.0`), lists in order but for [`SETS`], and a
+/// compare by value (`5` and `5.0`), lists in order but for `SETS`, and a
 /// member the tenant answers empty equals one opentide leaves out (Graylog
 /// returns a `count` series without a field as `"field": null`).
 ///
