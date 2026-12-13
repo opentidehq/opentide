@@ -1,6 +1,6 @@
 //! Microsoft Defender's backtester (`specs/backtest.md`, Platforms). Issue 11d fills it.
 //!
-//! Read-only: search, preview and test endpoints only. [`FORBIDDEN`] lists
+//! Read-only: search, preview and test endpoints only. `FORBIDDEN` lists
 //! what this file must never name, and `tests/backtest_read_only.rs` holds it
 //! to that. Add to the list as the backtester learns what its platform's
 //! write endpoints are called; the list is this file's own.

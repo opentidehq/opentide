@@ -1,4 +1,4 @@
-//! The executor: it runs a plan against a [`Backtester`](super::Backtester)
+//! The executor: it runs a plan against a [`Backtester`]
 //! with bounded concurrency, folds the answers through the simulator, checks a
 //! folded replay against three runs sent one by one, and marks every lower
 //! bound (`specs/backtest.md`, Execution plans, Completeness, Safety and
