@@ -413,7 +413,7 @@ fn native_jobs_is_refused_on_every_platform_but_datadog() {
 
 #[test]
 fn a_datadog_table_sets_the_credential_and_native_jobs_together() {
-    let backtest = table("app_key = \"$RO_APP\"\nnative_jobs = true\n");
+    let backtest = table("api_key = \"$RO_KEY\"\napp_key = \"$RO_APP\"\nnative_jobs = true\n");
     let (merged, settings) = backtest_setup("datadog", "eu", &datadog_setup(), &backtest).unwrap();
     assert_eq!(
         settings,
@@ -423,7 +423,34 @@ fn a_datadog_table_sets_the_credential_and_native_jobs_together() {
         }
     );
     assert_eq!(text(&merged, "app_key").as_deref(), Some("$RO_APP"));
-    assert_eq!(text(&merged, "api_key").as_deref(), Some("$DD_KEY"));
+    assert_eq!(text(&merged, "api_key").as_deref(), Some("$RO_KEY"));
+}
+
+#[test]
+fn a_datadog_table_with_half_the_credential_names_the_missing_key() {
+    // Either half alone would pair the table's key with the deploy's.
+    assert_eq!(
+        refused("datadog", &datadog_setup(), "app_key = \"$RO_APP\"\n"),
+        "datadog tenant 'prod' setup: [tenants.backtest] api_key is missing: the table supplies the whole credential"
+    );
+    assert_eq!(
+        refused(
+            "datadog",
+            &datadog_setup(),
+            "api_key = \"$RO_KEY\"\nnative_jobs = true\n"
+        ),
+        "datadog tenant 'prod' setup: [tenants.backtest] app_key is missing: the table supplies the whole credential"
+    );
+    // `native_jobs` alone sets no credential: the setup's is held.
+    let (merged, settings) = backtest_setup(
+        "datadog",
+        "prod",
+        &datadog_setup(),
+        &table("native_jobs = true\n"),
+    )
+    .unwrap();
+    assert_eq!(settings.source, CredentialSource::Setup);
+    assert_eq!(merged, datadog_setup());
 }
 
 fn backtest_of(source: CredentialSource, native_jobs: bool) -> Backtest {

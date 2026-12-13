@@ -305,7 +305,8 @@ const IDENTITY_KEYS: [&str; 4] = [
 ///   deploy secret is not used for a backtest. An incomplete credential is an
 ///   error naming the missing key.
 /// - On CrowdStrike and Exabeam a table sets `client_id` and `client_secret`
-///   together. Elsewhere each key it sets replaces the `setup`'s.
+///   together, on Datadog `api_key` and `app_key` together: a half would pair
+///   the table's key with the deploy's. Elsewhere the one secret is replaced.
 ///
 /// A `null` value is unset, as in a `setup`. A credential must be a `$NAME`
 /// placeholder: a literal secret is refused, and the message names the key,
@@ -398,20 +399,42 @@ pub fn backtest_setup(
             };
             entra_credential(prefix, setup, table, &mut merged, &has, &setup_error)?;
         }
-        Some(PlatformId::Crowdstrike | PlatformId::Exabeam) => {
-            for key in ["client_id", "client_secret"] {
+        Some(other) => {
+            for key in required_together(other) {
                 if !has(key) {
                     return Err(missing(key));
                 }
             }
         }
-        _ => {}
+        None => {}
     }
     for (key, value) in supplied {
         merged.insert(key.clone(), value.clone());
     }
     settings.source = CredentialSource::ReadOnly;
     Ok((merged, settings))
+}
+
+/// The credential keys a table sets together, on a platform whose credential
+/// is more than one key: a table that sets one names all. Sentinel and
+/// Microsoft Defender are [`entra_credential`]'s; every other platform has a
+/// single secret.
+fn required_together(platform: PlatformId) -> &'static [&'static str] {
+    match platform {
+        PlatformId::Crowdstrike | PlatformId::Exabeam => &["client_id", "client_secret"],
+        PlatformId::Datadog => &["api_key", "app_key"],
+        PlatformId::Sentinel
+        | PlatformId::MicrosoftDefender
+        | PlatformId::Splunk
+        | PlatformId::CarbonBlackCloud
+        | PlatformId::SentinelOne
+        | PlatformId::Harfanglab
+        | PlatformId::Elastic
+        | PlatformId::Sysdig
+        | PlatformId::Bitdefender
+        | PlatformId::GoogleSecops
+        | PlatformId::Graylog => &[],
+    }
 }
 
 /// [`backtest_setup`]'s credential of Sentinel (`prefix` `azure_`) and Microsoft

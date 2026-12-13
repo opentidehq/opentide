@@ -800,9 +800,11 @@ macro_rules! platform {
 
 /// `[tenants.backtest]`: a table of a tenant's own, read by `opentide backtest`
 /// alone (specifications `backtest` 1.0, "Safety and cost"). Its credential keys
-/// are the tenant's `setup` credential keys, each a `$NAME` placeholder; the ones it
-/// sets replace the `setup`'s for a backtest, key by key, and a key it leaves out
-/// stays the `setup`'s. A deploy, a query and a drift run never read it.
+/// are the tenant's `setup` credential keys, each a `$NAME` placeholder. The table
+/// supplies the credential a backtest signs in with, in place of the `setup`'s (all of
+/// it, where a credential is several keys: `opentide-connectors`' `backtest_setup`
+/// says which); a setting of the tenant stays the `setup`'s. A deploy, a query and a
+/// drift run never read it.
 macro_rules! backtest_table {
     ($(#[$meta:meta])* $name:ident, $model:literal, { $($(#[$fmeta:meta])* $field:ident : $ty:ty),+ $(,)? }) => {
         $(#[$meta])*

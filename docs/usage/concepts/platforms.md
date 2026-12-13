@@ -293,7 +293,7 @@ Every row that now fails was already a rule that never reached the platform. Run
 
 Per-platform settings live under `.opentide/configurations/platforms/`. Enable platforms with `opentide setup platforms` or the parent `opentide setup --platform` flags; only enabled platforms are deployed to and validated.
 
-A tenant may also carry a `[tenants.backtest]` table: a separate, read-only credential that replaces the tenant's `setup` credentials, key by key, when a backtest reads the tenant, and, on Datadog, the opt-in `native_jobs`. It takes the platform's own credential keys, each a `$NAME` placeholder, on every platform. See [A read-only credential for backtests](../configuration.md#a-read-only-credential-for-backtests).
+A tenant may also carry a `[tenants.backtest]` table: a separate, read-only credential that a backtest signs in with in place of the tenant's `setup` credential, and, on Datadog, the opt-in `native_jobs`. It takes the platform's own credential keys, each a `$NAME` placeholder, on every platform. See [A read-only credential for backtests](../configuration.md#a-read-only-credential-for-backtests).
 
 ## Live deploy dependencies
 

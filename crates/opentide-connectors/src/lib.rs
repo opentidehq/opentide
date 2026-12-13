@@ -212,8 +212,8 @@ pub fn deploy_connection(
 /// # Errors
 ///
 /// As [`connect`], and [`tenant::backtest_setup`]'s. An unset variable is
-/// [`ConnectorError::MissingCredential`]: a backtest reports the tenant
-/// `unreachable` and names [`tenant::unset_variables`], it never exits 2.
+/// [`ConnectorError::MissingCredential`] naming the variable;
+/// [`tenant::unset_variables`] lists every unset one.
 pub fn backtest_connection(
     platform: &str,
     name: &str,
