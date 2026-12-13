@@ -460,21 +460,55 @@ fn validate(key: &str, merged: Node<'_>) -> Vec<Finding> {
                 && error.path[0] == RESPONDERS
                 && !error.path[1].is_empty()
                 && error.path[1].chars().all(|ch| ch.is_ascii_digit());
+            let message = native_jobs_message(key, &error.path)
+                .unwrap_or_else(|| describe_error(error.kind, &error.message));
             Finding::new(
-                code_of(error.kind),
+                backtest_code(&error.path, code_of(error.kind)),
                 if tolerated {
                     Severity::Warning
                 } else {
                     Severity::Error
                 },
                 error.path,
-                describe_error(error.kind, &error.message),
+                message,
                 None,
             )
         })
         .collect();
     issues.extend(cross.into_iter().flatten());
     issues
+}
+
+/// The code of a finding inside a tenant's `[tenants.backtest]` (specifications
+/// `backtest` 1.0, "Validation"): a key the table does not take is
+/// `backtest_unknown_key`, any other fault (a wrong type, a literal where a
+/// `$NAME` placeholder belongs) `backtest_invalid_value`. `code` for a finding
+/// elsewhere.
+fn backtest_code(path: &[String], code: &'static str) -> &'static str {
+    let inside =
+        matches!(path, [tenants, _, table, ..] if tenants == "tenants" && table == "backtest");
+    match (inside, code == codes::UNKNOWN_KEY) {
+        (false, _) => code,
+        (true, true) => codes::BACKTEST_UNKNOWN_KEY,
+        (true, false) => codes::BACKTEST_INVALID_VALUE,
+    }
+}
+
+/// What `[tenants.backtest]`'s `native_jobs` says on a platform file that is not
+/// Datadog's, naming the platform: only Datadog has a historical job to opt in
+/// to. `None` for any other finding.
+fn native_jobs_message(key: &str, path: &[String]) -> Option<String> {
+    let platform = key.strip_prefix("platforms/")?.strip_suffix(".toml")?;
+    let [.., table, field] = path else {
+        return None;
+    };
+    (platform != "datadog" && table == "backtest" && field == super::models::NATIVE_JOBS_KEY).then(
+        || {
+            format!(
+                "native_jobs is Datadog-only: {platform} has no historical job a backtest could run"
+            )
+        },
+    )
 }
 
 /// The model over `merged`, and its errors placed in it.

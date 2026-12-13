@@ -15,7 +15,7 @@ use opentide_compile::config::Config;
 use opentide_core::json::{Json, Object};
 use opentide_schema::platforms::PlatformId;
 
-use crate::credentials::{self, Credential, Mode, Origin};
+use crate::credentials::{self, Credential, CredentialSource, Mode, Origin};
 use crate::error::ConnectorError;
 use crate::http::HttpSettings;
 use crate::{Environment, Secret};
@@ -225,6 +225,327 @@ impl Tenant {
     pub fn secrets(&self) -> impl Iterator<Item = &Secret> {
         self.setup.values().filter_map(Credential::secret)
     }
+}
+
+/// A native backtest plan that writes, as the platform's backtester names it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum NativeWrite {
+    /// Elastic's rule preview: a write into the preview index.
+    Preview,
+    /// Datadog's historical job: a job object on the tenant.
+    Job,
+}
+
+/// What a connection's credential lets a native plan do.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Native {
+    /// The native plan may run.
+    Allowed,
+    /// The tenant did not ask for it (Datadog without `native_jobs`): the
+    /// plan is the ordinary one, not a fallback.
+    NotRequested,
+    /// The native plan needs more than read and the credential is read-only:
+    /// replay or estimate instead, and the result carries `native_fallback`.
+    FallBack,
+}
+
+/// What `[tenants.backtest]` of a tenant makes of a backtest: which
+/// credential it holds and whether the tenant allows a historical job.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Backtest {
+    /// The credential the connection holds.
+    pub source: CredentialSource,
+    /// `native_jobs` (Datadog only); `false` when the table does not set it.
+    pub native_jobs: bool,
+}
+
+impl Backtest {
+    /// A tenant with no `[tenants.backtest]`: its `setup` credentials and no
+    /// historical job.
+    pub const SETUP: Self = Self {
+        source: CredentialSource::Setup,
+        native_jobs: false,
+    };
+
+    /// Whether *write*'s native plan may run with this connection, as the
+    /// executor and the planner ask (specification `backtest` 1.0, "Safety and
+    /// cost"). A read-only credential never writes; a Datadog job also needs
+    /// `native_jobs`.
+    pub fn native(&self, write: NativeWrite) -> Native {
+        match (write, self.source) {
+            (NativeWrite::Preview, CredentialSource::Setup) => Native::Allowed,
+            (NativeWrite::Preview, CredentialSource::ReadOnly) => Native::FallBack,
+            (NativeWrite::Job, _) if !self.native_jobs => Native::NotRequested,
+            (NativeWrite::Job, CredentialSource::Setup) => Native::Allowed,
+            (NativeWrite::Job, CredentialSource::ReadOnly) => Native::FallBack,
+        }
+    }
+}
+
+/// The keys of a credential that name who signs in, not the secret that does:
+/// a table that sets only these holds no credential of its own.
+const IDENTITY_KEYS: [&str; 4] = [
+    "azure_tenant_id",
+    "azure_client_id",
+    "tenant_id",
+    "client_id",
+];
+
+/// *setup* with the credential of a tenant's `[tenants.backtest]` table in its
+/// place, and the settings the table makes. Only a credential the table
+/// supplies replaces the `setup`'s; every other `setup` key (URLs, workspace
+/// ids, region) stays.
+///
+/// - A table that sets a secret (anything but `IDENTITY_KEYS`) holds the
+///   connection's credential: the result is [`CredentialSource::ReadOnly`].
+///   A table that sets only an identity key is an error, never `ReadOnly`.
+/// - On Sentinel and Microsoft Defender the table supplies the **whole**
+///   credential for its `auth` mode (the table's, else the `setup`'s): the
+///   `setup`'s secret, token and audience are dropped, never merged in, so a
+///   deploy secret is not used for a backtest. An incomplete credential is an
+///   error naming the missing key.
+/// - On CrowdStrike and Exabeam a table sets `client_id` and `client_secret`
+///   together, on Datadog `api_key` and `app_key` together: a half would pair
+///   the table's key with the deploy's. Elsewhere the one secret is replaced.
+///
+/// A `null` value is unset, as in a `setup`. A credential must be a `$NAME`
+/// placeholder: a literal secret is refused, and the message names the key,
+/// never the value.
+///
+/// # Errors
+///
+/// [`ConnectorError::Setup`] for a key that is not one of *platform*'s
+/// credential keys, a credential that is not a `$NAME` placeholder, an
+/// incomplete or contradictory credential, a `native_jobs` that is not a
+/// boolean, and `native_jobs` on any platform but Datadog.
+pub fn backtest_setup(
+    platform: &str,
+    name: &str,
+    setup: &Object,
+    table: &Object,
+) -> Result<(Object, Backtest), ConnectorError> {
+    let setup_error = |message: String| ConnectorError::Setup {
+        platform: platform.to_owned(),
+        tenant: name.to_owned(),
+        message: format!("[tenants.backtest] {message}"),
+    };
+    let id = PlatformId::parse(platform);
+    let keys = id.map_or_else(
+        Vec::new,
+        opentide_schema::configuration::models::backtest_credential_keys,
+    );
+    let mut settings = Backtest::SETUP;
+    let mut supplied: Vec<(&String, &Json)> = Vec::new();
+    for (key, value) in table {
+        if value.is_null() {
+            continue;
+        }
+        if key == opentide_schema::configuration::models::NATIVE_JOBS_KEY {
+            if id != Some(PlatformId::Datadog) {
+                return Err(setup_error(format!(
+                    "native_jobs is Datadog-only: {platform} has no historical job"
+                )));
+            }
+            let Json::Bool(enabled) = value else {
+                return Err(setup_error("native_jobs is true or false".to_owned()));
+            };
+            settings.native_jobs = *enabled;
+            continue;
+        }
+        if !keys.contains(&key.as_str()) {
+            return Err(setup_error(format!(
+                "{key} is not a credential of {platform}: only its credential keys are replaced"
+            )));
+        }
+        // `auth` and the audience name a mode and a service, not a secret.
+        let plain = key == "auth" || key.ends_with("oidc_audience");
+        let is_placeholder = value
+            .as_str()
+            .is_some_and(|text| opentide_workspace::info::env_reference(text).is_some());
+        if !plain && !is_placeholder {
+            return Err(setup_error(format!("{key} must be a $NAME placeholder")));
+        }
+        if plain && value.as_str().is_none_or(str::is_empty) {
+            return Err(setup_error(format!("{key} must be text")));
+        }
+        supplied.push((key, value));
+    }
+    let mut merged = setup.clone();
+    if supplied.is_empty() {
+        return Ok((merged, settings));
+    }
+    if supplied
+        .iter()
+        .all(|(key, _)| IDENTITY_KEYS.contains(&key.as_str()))
+    {
+        let named: Vec<&str> = supplied.iter().map(|(key, _)| key.as_str()).collect();
+        return Err(setup_error(format!(
+            "sets {} and no secret: a backtest credential supplies the secret that signs in",
+            named.join(", ")
+        )));
+    }
+    let has = |key: &str| supplied.iter().any(|(held, _)| held == &key);
+    let missing = |key: &str| {
+        setup_error(format!(
+            "{key} is missing: the table supplies the whole credential"
+        ))
+    };
+    match id {
+        Some(entra @ (PlatformId::Sentinel | PlatformId::MicrosoftDefender)) => {
+            let prefix = if entra == PlatformId::Sentinel {
+                "azure_"
+            } else {
+                ""
+            };
+            entra_credential(prefix, setup, table, &mut merged, &has, &setup_error)?;
+        }
+        Some(other) => {
+            for key in required_together(other) {
+                if !has(key) {
+                    return Err(missing(key));
+                }
+            }
+        }
+        None => {}
+    }
+    for (key, value) in supplied {
+        merged.insert(key.clone(), value.clone());
+    }
+    settings.source = CredentialSource::ReadOnly;
+    Ok((merged, settings))
+}
+
+/// The credential keys a table sets together, on a platform whose credential
+/// is more than one key: a table that sets one names all. Sentinel and
+/// Microsoft Defender are [`entra_credential`]'s; every other platform has a
+/// single secret.
+fn required_together(platform: PlatformId) -> &'static [&'static str] {
+    match platform {
+        PlatformId::Crowdstrike | PlatformId::Exabeam => &["client_id", "client_secret"],
+        PlatformId::Datadog => &["api_key", "app_key"],
+        PlatformId::Sentinel
+        | PlatformId::MicrosoftDefender
+        | PlatformId::Splunk
+        | PlatformId::CarbonBlackCloud
+        | PlatformId::SentinelOne
+        | PlatformId::Harfanglab
+        | PlatformId::Elastic
+        | PlatformId::Sysdig
+        | PlatformId::Bitdefender
+        | PlatformId::GoogleSecops
+        | PlatformId::Graylog => &[],
+    }
+}
+
+/// [`backtest_setup`]'s credential of Sentinel (`prefix` `azure_`) and Microsoft
+/// Defender: the table's whole credential for its `auth` mode replaces the
+/// `setup`'s in *merged*, whose own secret, token and audience are dropped.
+/// *has* says whether the table sets a key; *fail* makes the error.
+fn entra_credential(
+    prefix: &str,
+    setup: &Object,
+    table: &Object,
+    merged: &mut Object,
+    has: &dyn Fn(&str) -> bool,
+    fail: &dyn Fn(String) -> ConnectorError,
+) -> Result<(), ConnectorError> {
+    let setup_error = fail;
+    let missing = |key: &str| {
+        fail(format!(
+            "{key} is missing: the table supplies the whole credential"
+        ))
+    };
+    let k = |suffix: &str| format!("{prefix}{suffix}");
+    let text =
+        |object: &Object, key: &str| object.get(key).and_then(Json::as_str).map(str::to_owned);
+    let auth = text(table, "auth")
+        .or_else(|| text(setup, "auth"))
+        .unwrap_or_else(|| "client_secret".to_owned());
+    let (secret, token, file, url, request, audience) = (
+        k("client_secret"),
+        k("federated_token"),
+        k("federated_token_file"),
+        k("oidc_request_url"),
+        k("oidc_request_token"),
+        k("oidc_audience"),
+    );
+    // The `setup`'s secret, token and audience are never used for a backtest.
+    for dropped in [&secret, &token, &file, &url, &request, &audience] {
+        merged.shift_remove(dropped);
+    }
+    let client = k("client_id");
+    if !has(&client) {
+        return Err(missing(&client));
+    }
+    match auth.as_str() {
+        "client_secret" => {
+            if !has(&secret) {
+                return Err(missing(&secret));
+            }
+            if let Some(extra) = [&token, &file, &url, &request, &audience]
+                .into_iter()
+                .find(|key| has(key))
+            {
+                return Err(setup_error(format!(
+                    "{extra} is for auth = \"oidc\", not \"client_secret\""
+                )));
+            }
+        }
+        "oidc" => {
+            if has(&secret) {
+                return Err(setup_error(format!(
+                    "{secret} is for auth = \"client_secret\", not \"oidc\""
+                )));
+            }
+            let pair = has(&url) || has(&request);
+            match [has(&token), has(&file), pair]
+                .iter()
+                .filter(|held| **held)
+                .count()
+            {
+                0 => {
+                    return Err(setup_error(format!(
+                        "auth = \"oidc\" needs one of {token}, {file}, or {url} with {request}"
+                    )));
+                }
+                1 => {}
+                _ => {
+                    return Err(setup_error(format!(
+                        "auth = \"oidc\" takes exactly one of {token}, {file}, or {url} with {request}"
+                    )));
+                }
+            }
+            if pair {
+                for half in [&url, &request] {
+                    if !has(half) {
+                        return Err(missing(half));
+                    }
+                }
+            }
+        }
+        other => {
+            return Err(setup_error(format!(
+                "auth is client_secret or oidc, not {other}"
+            )));
+        }
+    }
+    Ok(())
+}
+
+/// The environment variables a connection's `$NAME` values name that are
+/// unset, sorted, each once: what a report tells a person to set. *setup* is
+/// the merged setup ([`backtest_setup`]).
+pub fn unset_variables(setup: &Object, env: &Environment) -> Vec<String> {
+    let mut unset: Vec<String> = setup
+        .values()
+        .filter_map(Json::as_str)
+        .filter_map(opentide_workspace::info::env_reference)
+        .filter(|variable| env.raw(variable).is_none())
+        .map(str::to_owned)
+        .collect();
+    unset.sort();
+    unset.dedup();
+    unset
 }
 
 /// The tenants *config* (a workspace's resolved configuration) lists for
