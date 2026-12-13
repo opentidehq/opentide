@@ -28,7 +28,6 @@ use crate::error::ConnectorError;
 use crate::http::HttpSettings;
 use crate::reply::{Lenient, Member, lenient};
 use crate::retry::RetryPolicy;
-use crate::segment::seg;
 
 /// The platform's identifier.
 pub const PLATFORM: &str = "harfanglab";
@@ -83,6 +82,21 @@ pub use opentide_compile::harfanglab::Kind;
 
 /// The code of a deploy request whose body is not `{"kind": .., "rule": ..}`.
 pub const REQUEST_INVALID: &str = "harfanglab_request_invalid";
+
+/// The path, after the tenant's URL, of the rule *rule_id* (its UUID) of *kind*: the one address a
+/// create's `PUT`, a delete and a read of it use, so that a caller that reads the rule back (a drift
+/// check) asks for the object a deploy wrote. Pure: nothing is sent.
+///
+/// # Errors
+///
+/// *rule_id* is empty, `.` or `..`, which no path segment can carry.
+pub fn rule_path(kind: Kind, rule_id: &str) -> Result<String, opentide_compile::path::NotASegment> {
+    Ok(format!(
+        "{}{}/",
+        if kind == Kind::Sigma { SIGMA } else { YARA },
+        opentide_compile::path::seg(rule_id)?
+    ))
+}
 
 fn refused(cx: TenantContext<'_>, message: String, detail: Option<String>) -> ConnectorError {
     ConnectorError::Refused {
@@ -181,6 +195,17 @@ impl<'a> Client<'a> {
         refused(self.cx, message, Some(answer.text()))
     }
 
+    /// The URL of the rule *rule_id* of *kind* ([`rule_path`]).
+    fn rule_url(&self, kind: Kind, rule_id: &str) -> Result<String, ConnectorError> {
+        let path = rule_path(kind, rule_id).map_err(|error| ConnectorError::Refused {
+            platform: self.cx.tenant.label.platform.clone(),
+            tenant: self.cx.tenant.label.tenant.clone(),
+            message: error.to_string(),
+            detail: None,
+        })?;
+        Ok(format!("{}{path}", self.base()?))
+    }
+
     fn endpoint(&self, kind: Kind) -> Result<String, ConnectorError> {
         Ok(format!(
             "{}{}",
@@ -210,7 +235,7 @@ impl<'a> Client<'a> {
             .send(
                 self.request(
                     crate::transport::Method::PUT,
-                    &format!("{endpoint}{}/", seg(&self.cx.tenant.label, rule_id)?),
+                    &self.rule_url(kind, rule_id)?,
                 )?
                 .body(body.to_vec()),
             )
@@ -244,11 +269,7 @@ impl<'a> Client<'a> {
 
     /// Deletes the rule *rule_id* of *kind*: 200 or 204 is deleted.
     pub async fn delete_rule(&self, kind: Kind, rule_id: &str) -> Result<(), ConnectorError> {
-        let url = format!(
-            "{}{}/",
-            self.endpoint(kind)?,
-            seg(&self.cx.tenant.label, rule_id)?
-        );
+        let url = self.rule_url(kind, rule_id)?;
         let answer = self
             .send(self.request(crate::transport::Method::DELETE, &url)?)
             .await?;
@@ -588,6 +609,28 @@ impl Platform for HarfangLab {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A rule's address is one function of its kind and uuid, the same for the put, the delete and
+    /// a read-back (#3574): the uuid is one encoded segment under its kind's endpoint.
+    #[test]
+    fn a_rule_is_addressed_by_its_uuid_under_its_kinds_endpoint() {
+        let uuid = "00000000-0000-4000-8005-000000000603";
+        assert_eq!(
+            rule_path(Kind::Yara, uuid).unwrap(),
+            "/api/data/threat_intelligence/YaraFile/00000000-0000-4000-8005-000000000603/"
+        );
+        assert_eq!(
+            rule_path(Kind::Sigma, uuid).unwrap(),
+            "/api/data/threat_intelligence/SigmaRule/00000000-0000-4000-8005-000000000603/"
+        );
+        assert_eq!(
+            rule_path(Kind::Yara, "a/b?c#d").unwrap(),
+            "/api/data/threat_intelligence/YaraFile/a%2Fb%3Fc%23d/"
+        );
+        for refused in ["", ".", ".."] {
+            assert!(rule_path(Kind::Yara, refused).is_err(), "{refused:?}");
+        }
+    }
 
     /// A search answer's rows and count: the objects of `results`, flattened,
     /// and a `count` that is a non-negative integer; nothing for the rest.
