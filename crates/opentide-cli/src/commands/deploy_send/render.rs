@@ -416,11 +416,14 @@ impl Sender<'_, '_> {
                 Ok(false)
             }
             // An interrupt stops the run, below, as the tenant's failure.
-            RuleOutcome::TenantFailed(error) => {
+            // The id a partial deploy recorded is on the row (#3484).
+            RuleOutcome::TenantFailed { error, .. } => {
+                self.render_effect(&mut result, (platform, at.tenant), effect, &no_id);
                 self.tenant_failed_on_rule(at, error, false, result, log)?;
                 Ok(true)
             }
-            RuleOutcome::Interrupted(error) => {
+            RuleOutcome::Interrupted { error, .. } => {
+                self.render_effect(&mut result, (platform, at.tenant), effect, &no_id);
                 self.tenant_failed_on_rule(at, error, true, result, log)?;
                 Ok(true)
             }

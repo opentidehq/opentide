@@ -350,7 +350,7 @@ pub async fn deploy_rule(
     endpoint: &str,
     instance: &str,
     rule: &RuleDeploy,
-) -> Result<RuleOutcome, CodedError> {
+) -> Result<RuleOutcome, Stopped> {
     let client = Client::new(cx, auth, endpoint, instance);
     let mut outcome = RuleOutcome {
         state: IdChange::Keep,
@@ -363,7 +363,28 @@ pub async fn deploy_rule(
         Action::Create => create(&client, rule, &mut outcome).await,
         Action::Update(rule_id) => update(&client, rule, rule_id, &mut outcome).await,
     };
-    run.map(|()| outcome)
+    match run {
+        Ok(()) => Ok(outcome),
+        Err(error) => Err(Stopped { error, outcome }),
+    }
+}
+
+/// The tenant's failure that stopped a rule's deploy, with what the deploy
+/// did before it: a rule created, then its run state refused by a token the
+/// tenant no longer takes, keeps [`IdChange::Record`] (#3484), so the next
+/// deploy updates that rule instead of creating another.
+#[derive(Debug)]
+pub struct Stopped {
+    /// The tenant's failure.
+    pub error: CodedError,
+    /// What the deploy did before it.
+    pub outcome: RuleOutcome,
+}
+
+impl From<Stopped> for CodedError {
+    fn from(stopped: Stopped) -> Self {
+        stopped.error
+    }
 }
 
 /// A failure the rule records, or the tenant's error.
