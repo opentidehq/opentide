@@ -1,0 +1,884 @@
+//! Drift's write-back engine, toward the repository (RFC 0024, drift 1.4,
+//! *Toward the repository*): what the tenant holds becomes the workspace's
+//! text, for the fields that have a reverse mapping, and nothing else.
+//!
+//! ```text
+//! plan(workspace, findings, options) -> WriteBack { files, not_expressible, reported }
+//! apply_to_copy(&WriteBack, workspace, validate)  -> Verdict   (validated, or nothing)
+//! apply(&WriteBack, fs)                           -> Applied   (compare-and-swap per file)
+//! ```
+//!
+//! * [`reverse`]: the 1:1 fields of a rule, per platform, each the inverse of
+//!   the forward mapping that compiles it. A rule's edit is kept only when the
+//!   rule, compiled again with the edit, holds what the tenant holds
+//!   (the `check` module).
+//! * [`yaml`] and [`toml`]: the edits, in place: comments, key order, quoting
+//!   and indentation stay, and only the changed values are rewritten.
+//! * [`version`]: an object's `metadata.modified` is the day of the fix and
+//!   its `metadata.version` rises one step; a configuration file changes no
+//!   object.
+//! * [`gate`]: the whole write-back is applied to a copy of the workspace and
+//!   the validate entry point runs on it; nothing is written when it fails.
+//!
+//! This module reads files through the workspace's [`FileSystem`] and writes
+//! only in [`apply`], through a [`WriteFs`].
+//!
+//! [`FileSystem`]: opentide_workspace::FileSystem
+//! [`WriteFs`]: opentide_workspace::WriteFs
+
+pub mod gate;
+pub mod reverse;
+pub mod toml;
+pub mod version;
+pub mod yaml;
+
+mod check;
+mod sysdig;
+
+use std::collections::{BTreeMap, BTreeSet};
+use std::path::{Path, PathBuf};
+
+use opentide_workspace::Workspace;
+
+use crate::Json;
+
+pub use gate::{Applied, ApplyError, Verdict, apply, apply_to_copy, default_validate};
+
+/// The kind of object a finding is about.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Kind {
+    /// A rule.
+    Rule,
+    /// A Sysdig Falco macro or list.
+    SysdigFalcoDefinition,
+    /// A rule's membership of a Sysdig policy.
+    SysdigPolicyMembership,
+    /// A Sysdig policy's name.
+    SysdigPolicyName,
+}
+
+impl Kind {
+    /// The kind's name, as a report names it.
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Rule => "rule",
+            Self::SysdigFalcoDefinition => "sysdig_falco_definition",
+            Self::SysdigPolicyMembership => "sysdig_policy_membership",
+            Self::SysdigPolicyName => "sysdig_policy_name",
+        }
+    }
+
+    /// The kind named `name`.
+    pub fn parse(name: &str) -> Option<Self> {
+        [
+            Self::Rule,
+            Self::SysdigFalcoDefinition,
+            Self::SysdigPolicyMembership,
+            Self::SysdigPolicyName,
+        ]
+        .into_iter()
+        .find(|kind| kind.name() == name)
+    }
+}
+
+/// The state of a finding that decides what a write-back does.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum State {
+    /// The tenant holds other values than the repository.
+    Drifted,
+    /// Expected on the tenant, absent.
+    Missing,
+    /// Expected absent, still there.
+    Lingering,
+    /// A tenant-assigned-id platform with no recorded id.
+    NotDeployed,
+}
+
+/// One finding of the comparison, with what the tenant holds.
+#[derive(Clone, Debug)]
+pub struct Finding {
+    /// The kind of object.
+    pub kind: Kind,
+    /// The platform.
+    pub platform: String,
+    /// The tenant.
+    pub tenant: String,
+    /// A rule's uuid; `None` for another kind.
+    pub uuid: Option<String>,
+    /// Another kind's key, as a report names it: `{kind, name, append}` of a
+    /// Falco definition, `{policy_id}` of a policy's name, `{policy_id}` of a
+    /// membership (the rule's uuid is `uuid`).
+    pub key: Json,
+    /// The state.
+    pub state: State,
+    /// What the tenant holds, unmasked and uncut: a rule's body as the
+    /// read-back compares it; a definition's `{"condition"}` or `{"items"}`;
+    /// a membership's `{"holds": bool}` (whether the policy holds the rule);
+    /// a policy's `{"name"}`. `Json::Null` when nothing is held.
+    pub held: Json,
+    /// For a rule, the paths of the fields that differ
+    /// (`drift::Difference::path`).
+    pub paths: Vec<String>,
+}
+
+/// How a plan is made.
+#[derive(Clone, Debug)]
+pub struct Options {
+    /// The day of the fix, `YYYY-MM-DD`: an object's `metadata.modified`
+    /// becomes it. Injected, so a test is the same on every day.
+    pub date: String,
+    /// `--delete`: a `missing` rule that deployment state records loses its
+    /// block.
+    pub delete: bool,
+}
+
+/// A held value the repository cannot hold.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct NotExpressible {
+    /// The finding (an index into the findings given to [`plan`]).
+    pub finding: usize,
+    /// The field, as the finding names it, when it is one field.
+    pub field: Option<String>,
+    /// The reason's code.
+    pub code: &'static str,
+    /// The reason, in words.
+    pub reason: String,
+}
+
+/// A finding a write-back leaves as a report: its state is not one 1.0
+/// resolves toward the repository.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Reported {
+    /// The finding.
+    pub finding: usize,
+    /// The reason's code.
+    pub code: &'static str,
+    /// The reason, in words.
+    pub reason: String,
+}
+
+/// One file's change.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct FileEdit {
+    /// The file, absolute.
+    pub path: PathBuf,
+    /// The object's uuid, when the file is an object; a configuration file
+    /// is no object.
+    pub object: Option<String>,
+    /// What it changes: the paths written, `configurations.sentinel.query`,
+    /// and with them `metadata.modified` and `metadata.version` for an
+    /// object.
+    pub paths: Vec<String>,
+    /// The findings it resolves.
+    pub findings: Vec<usize>,
+    /// The text read.
+    pub before: String,
+    /// The text to write.
+    pub after: String,
+}
+
+/// An edit of one file, for one or more findings.
+#[derive(Clone, Debug)]
+struct Intent {
+    findings: Vec<usize>,
+    file: PathBuf,
+    op: FileOp,
+    /// What the compiled rule must hold once the edit is made.
+    check: Option<check::Check>,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+enum FileOp {
+    Yaml(yaml::Op),
+    Toml(toml::Op),
+}
+
+impl FileOp {
+    fn path(&self) -> String {
+        match self {
+            Self::Yaml(op) => yaml::dotted(op.path()),
+            Self::Toml(op) => toml::dotted(&op.path),
+        }
+    }
+}
+
+/// What a plan holds: the edits, and what it could not do.
+#[derive(Clone, Debug)]
+pub struct WriteBack {
+    /// The workspace root.
+    pub root: PathBuf,
+    /// The day of the fix.
+    pub date: String,
+    /// The files to change, in path order.
+    pub files: Vec<FileEdit>,
+    /// The values the repository cannot hold. They are never written.
+    pub not_expressible: Vec<NotExpressible>,
+    /// The findings only reported.
+    pub reported: Vec<Reported>,
+    intents: Vec<Intent>,
+    findings: usize,
+}
+
+impl WriteBack {
+    /// Whether nothing is to be written.
+    pub fn is_empty(&self) -> bool {
+        self.files.is_empty()
+    }
+
+    /// The findings a file edit resolves.
+    pub fn resolved(&self) -> BTreeSet<usize> {
+        self.files
+            .iter()
+            .flat_map(|file| file.findings.iter().copied())
+            .collect()
+    }
+
+    /// The edit of `finding`'s files, for a report's `files`:
+    /// `[{"path", "paths"}]`.
+    pub fn files_of(&self, finding: usize) -> Vec<&FileEdit> {
+        self.files
+            .iter()
+            .filter(|file| file.findings.contains(&finding))
+            .collect()
+    }
+
+    /// The edits again, without the findings in `skip`: what [`gate`] tries to
+    /// find the finding that breaks validation.
+    fn render_without(&self, ws: &Workspace, skip: &BTreeSet<usize>) -> Rendered {
+        render(ws, &self.intents, &self.date, skip)
+    }
+
+    /// The number of findings the plan was made for.
+    pub fn findings(&self) -> usize {
+        self.findings
+    }
+}
+
+fn not_expressible(
+    finding: usize,
+    field: Option<&str>,
+    code: &'static str,
+    reason: String,
+) -> NotExpressible {
+    NotExpressible {
+        finding,
+        field: field.map(str::to_owned),
+        code,
+        reason,
+    }
+}
+
+/// Plans the write-back of `findings` into the workspace `ws`.
+///
+/// Nothing is written. A finding that has a field the repository cannot hold
+/// has it listed in [`WriteBack::not_expressible`], and the rest of the
+/// finding is still planned.
+pub fn plan(ws: &Workspace, findings: &[Finding], options: &Options) -> WriteBack {
+    let mut out = WriteBack {
+        root: ws.root().to_path_buf(),
+        date: options.date.clone(),
+        files: Vec::new(),
+        not_expressible: Vec::new(),
+        reported: Vec::new(),
+        intents: Vec::new(),
+        findings: findings.len(),
+    };
+    if !version::is_date(&options.date) {
+        for (index, _) in findings.iter().enumerate() {
+            out.not_expressible.push(not_expressible(
+                index,
+                None,
+                "bad_date",
+                format!("`{}` is not a date, YYYY-MM-DD", options.date),
+            ));
+        }
+        return out;
+    }
+    let mut planner = Planner {
+        ws,
+        options,
+        out: &mut out,
+        memberships: BTreeMap::new(),
+    };
+    for (index, finding) in findings.iter().enumerate() {
+        planner.finding(index, finding);
+    }
+    planner.finish_memberships(findings);
+    dedupe(&mut out);
+    settle(ws, &mut out);
+    out
+}
+
+/// Two findings that write one path: the same value is one edit for both,
+/// another value is a conflict, and the later finding is not expressible.
+fn dedupe(out: &mut WriteBack) {
+    let mut kept: Vec<Intent> = Vec::new();
+    for intent in std::mem::take(&mut out.intents) {
+        let same = kept
+            .iter_mut()
+            .find(|held| held.file == intent.file && held.op.path() == intent.op.path());
+        match same {
+            None => kept.push(intent),
+            Some(held) if held.op == intent.op => {
+                for finding in intent.findings {
+                    if !held.findings.contains(&finding) {
+                        held.findings.push(finding);
+                    }
+                }
+            }
+            Some(held) => {
+                let path = intent.op.path();
+                for finding in intent.findings {
+                    out.not_expressible.push(not_expressible(
+                        finding,
+                        Some(&path),
+                        "conflict",
+                        format!(
+                            "another finding writes {path} with another value (finding {})",
+                            held.findings.first().copied().unwrap_or_default()
+                        ),
+                    ));
+                }
+            }
+        }
+    }
+    out.intents = kept;
+}
+
+/// Renders the edits, drops the ones that cannot be made or that do not
+/// compile to what the tenant holds, and renders again.
+fn settle(ws: &Workspace, out: &mut WriteBack) {
+    let mut skip: BTreeSet<usize> = BTreeSet::new();
+    for _ in 0..4 {
+        let rendered = render(ws, &out.intents, &out.date, &skip);
+        let mut failed = rendered.failed;
+        if failed.is_empty() {
+            failed = check::round_trips(ws, &rendered.files, &out.intents, &skip);
+        }
+        if failed.is_empty() {
+            out.files = rendered.files;
+            return;
+        }
+        for (finding, field, code, reason) in failed {
+            skip.insert(finding);
+            out.not_expressible
+                .push(not_expressible(finding, field.as_deref(), code, reason));
+        }
+    }
+    // Four rounds did not settle: nothing is written.
+    out.files = Vec::new();
+}
+
+/// The edits made, and the ones that could not be.
+pub(crate) struct Rendered {
+    pub(crate) files: Vec<FileEdit>,
+    pub(crate) failed: Vec<(usize, Option<String>, &'static str, String)>,
+}
+
+/// Applies the intents of the findings not in `skip`, file by file.
+fn render(ws: &Workspace, intents: &[Intent], date: &str, skip: &BTreeSet<usize>) -> Rendered {
+    let mut by_file: BTreeMap<&Path, Vec<&Intent>> = BTreeMap::new();
+    for intent in intents {
+        if intent.findings.iter().all(|finding| skip.contains(finding)) {
+            continue;
+        }
+        by_file.entry(&intent.file).or_default().push(intent);
+    }
+    let mut rendered = Rendered {
+        files: Vec::new(),
+        failed: Vec::new(),
+    };
+    for (file, intents) in by_file {
+        let before = match read_text(ws, file) {
+            Ok(text) => text,
+            Err(why) => {
+                fail_all(&mut rendered, &intents, "unreadable", why);
+                continue;
+            }
+        };
+        let object = object_of(ws, file);
+        let Ok(after) = edit_file(&before, &intents, object.as_deref(), date) else {
+            blame_ops(&mut rendered, &before, &intents, object.as_deref(), date);
+            continue;
+        };
+        let mut paths: Vec<String> = intents.iter().map(|intent| intent.op.path()).collect();
+        if object.is_some() {
+            paths.push("metadata.modified".to_owned());
+            paths.push("metadata.version".to_owned());
+        }
+        let mut findings: Vec<usize> = intents
+            .iter()
+            .flat_map(|intent| intent.findings.iter().copied())
+            .filter(|finding| !skip.contains(finding))
+            .collect();
+        findings.sort_unstable();
+        findings.dedup();
+        if after != before {
+            rendered.files.push(FileEdit {
+                path: file.to_path_buf(),
+                object,
+                paths,
+                findings,
+                before,
+                after,
+            });
+        }
+    }
+    rendered
+}
+
+/// The edits of a file failed together: the ones that fail alone are named,
+/// and when none does, they clash.
+fn blame_ops(
+    rendered: &mut Rendered,
+    before: &str,
+    intents: &[&Intent],
+    object: Option<&str>,
+    date: &str,
+) {
+    let mut bad = false;
+    for intent in intents {
+        if let Err(error) = edit_file(before, &[intent], object, date) {
+            bad = true;
+            fail_all(rendered, &[intent], "edit_failed", error);
+        }
+    }
+    if !bad {
+        fail_all(
+            rendered,
+            intents,
+            "edit_failed",
+            "the edits of the file touch the same text".to_owned(),
+        );
+    }
+}
+
+fn fail_all(rendered: &mut Rendered, intents: &[&Intent], code: &'static str, reason: String) {
+    for intent in intents {
+        let path = intent.op.path();
+        for finding in &intent.findings {
+            rendered
+                .failed
+                .push((*finding, Some(path.clone()), code, reason.clone()));
+        }
+    }
+}
+
+fn read_text(ws: &Workspace, path: &Path) -> Result<String, String> {
+    let bytes = ws
+        .fs()
+        .read(path)
+        .map_err(|error| format!("{} cannot be read: {error}", path.display()))?;
+    let text = String::from_utf8(bytes).map_err(|_| format!("{} is not UTF-8", path.display()))?;
+    if text.starts_with('\u{feff}') {
+        return Err(format!("{} starts with a byte order mark", path.display()));
+    }
+    Ok(text)
+}
+
+/// The uuid of the object `file` holds, when it is an object of the index.
+fn object_of(ws: &Workspace, file: &Path) -> Option<String> {
+    ws.index()
+        .family("rule")
+        .find(|object| object.path == file)
+        .map(|object| object.uuid.clone())
+}
+
+/// One file's new text: the ops of `intents` and, for an object, the bump.
+fn edit_file(
+    before: &str,
+    intents: &[&Intent],
+    object: Option<&str>,
+    date: &str,
+) -> Result<String, String> {
+    let yaml_ops: Vec<yaml::Op> = intents
+        .iter()
+        .filter_map(|intent| match &intent.op {
+            FileOp::Yaml(op) => Some(op.clone()),
+            FileOp::Toml(_) => None,
+        })
+        .collect();
+    let toml_ops: Vec<toml::Op> = intents
+        .iter()
+        .filter_map(|intent| match &intent.op {
+            FileOp::Toml(op) => Some(op.clone()),
+            FileOp::Yaml(_) => None,
+        })
+        .collect();
+    match (yaml_ops.is_empty(), toml_ops.is_empty()) {
+        (true, true) => Ok(before.to_owned()),
+        (false, true) => {
+            let mut ops = yaml_ops;
+            if object.is_some() {
+                ops.extend(bump(before, date)?);
+            }
+            yaml::apply(before, &ops).map_err(|error| error.to_string())
+        }
+        (true, false) => toml::apply(before, &toml_ops).map_err(|error| error.to_string()),
+        (false, false) => Err("a file is both YAML and TOML".to_owned()),
+    }
+}
+
+/// The ops that make a write-back an edit of the object: `metadata.modified`
+/// is `date`, `metadata.version` one step on.
+fn bump(source: &str, date: &str) -> Result<Vec<yaml::Op>, String> {
+    use opentide_schema::tree::Value as Tree;
+    let document = opentide_schema::node::load(source).map_err(|error| error.to_string())?;
+    let metadata = document
+        .root_node()
+        .and_then(|root| root.get("metadata"))
+        .ok_or_else(|| "the object has no `metadata`".to_owned())?;
+    let path = |key: &str| vec![yaml::Seg::key("metadata"), yaml::Seg::key(key)];
+    let modified = metadata
+        .get("modified")
+        .ok_or_else(|| "the object has no `metadata.modified`".to_owned())?;
+    if !matches!(modified.value(), Tree::Str(_)) {
+        return Err("`metadata.modified` is not a date".to_owned());
+    }
+    let version = metadata
+        .get("version")
+        .ok_or_else(|| "the object has no `metadata.version`".to_owned())?;
+    let next = match version.value() {
+        Tree::Int(number) => yaml::Value::Int(
+            version::next_int(number).ok_or_else(|| "`metadata.version` cannot rise".to_owned())?,
+        ),
+        Tree::Str(text) => yaml::Value::Scalar(version::next_semver(text).ok_or_else(|| {
+            format!("`metadata.version` ({text}) is neither an integer nor a semantic version")
+        })?),
+        _ => {
+            return Err(
+                "`metadata.version` is neither an integer nor a semantic version".to_owned(),
+            );
+        }
+    };
+    Ok(vec![
+        yaml::Op::Set {
+            path: path("modified"),
+            value: yaml::Value::Scalar(date.to_owned()),
+        },
+        yaml::Op::Set {
+            path: path("version"),
+            value: next,
+        },
+    ])
+}
+
+/// What the planner collects of memberships before it writes them.
+#[derive(Default)]
+struct Membership {
+    file: PathBuf,
+    current: Vec<i64>,
+    wanted: Vec<i64>,
+    findings: Vec<usize>,
+}
+
+struct Planner<'a> {
+    ws: &'a Workspace,
+    options: &'a Options,
+    out: &'a mut WriteBack,
+    memberships: BTreeMap<(String, String, String), Membership>,
+}
+
+impl Planner<'_> {
+    fn refuse(
+        &mut self,
+        finding: usize,
+        field: Option<&str>,
+        code: &'static str,
+        reason: impl Into<String>,
+    ) {
+        self.out
+            .not_expressible
+            .push(not_expressible(finding, field, code, reason.into()));
+    }
+
+    fn report(&mut self, finding: usize, code: &'static str, reason: impl Into<String>) {
+        self.out.reported.push(Reported {
+            finding,
+            code,
+            reason: reason.into(),
+        });
+    }
+
+    fn finding(&mut self, index: usize, finding: &Finding) {
+        match finding.kind {
+            Kind::Rule => self.rule(index, finding),
+            Kind::SysdigFalcoDefinition => sysdig::definition(self, index, finding),
+            Kind::SysdigPolicyMembership => sysdig::membership(self, index, finding),
+            Kind::SysdigPolicyName => sysdig::policy_name(self, index, finding),
+        }
+    }
+
+    fn finish_memberships(&mut self, _findings: &[Finding]) {
+        sysdig::finish_memberships(self);
+    }
+
+    /// The block `configurations.<platform>` of a rule, as data.
+    fn rule_data(&self, uuid: &str) -> Option<(PathBuf, Json)> {
+        let object = self.ws.index().get("rule", uuid)?;
+        let data = Json::from_node(object.root()?);
+        Some((object.path.clone(), data))
+    }
+
+    fn rule(&mut self, index: usize, finding: &Finding) {
+        let Some(uuid) = finding.uuid.as_deref() else {
+            return self.refuse(index, None, "no_object", "the finding names no rule");
+        };
+        match finding.state {
+            State::Drifted => {}
+            State::Missing => return self.missing(index, finding, uuid),
+            State::Lingering => {
+                return self.report(
+                    index,
+                    "lingering",
+                    "keeping a rule the repository asked to remove means choosing a status, which is a person's decision",
+                );
+            }
+            State::NotDeployed => {
+                return self.report(
+                    index,
+                    "not_deployed",
+                    "the cause may be lost deployment state, and a create would leave a second copy on the tenant",
+                );
+            }
+        }
+        let Some((file, data)) = self.rule_data(uuid) else {
+            return self.refuse(
+                index,
+                None,
+                "no_object",
+                format!("the workspace has no rule {uuid}"),
+            );
+        };
+        let platform = finding.platform.as_str();
+        let Some(block) = data.get("configurations").and_then(|c| c.get(platform)) else {
+            return self.refuse(
+                index,
+                None,
+                "no_block",
+                format!("the rule has no `configurations.{platform}` block"),
+            );
+        };
+        if finding.paths.is_empty() {
+            return self.refuse(
+                index,
+                None,
+                "no_field_identified",
+                "the comparison found the rule drifted and names no field",
+            );
+        }
+        for path in &finding.paths {
+            self.rule_field(index, finding, (&file, &data, block), path);
+        }
+    }
+
+    fn rule_field(
+        &mut self,
+        index: usize,
+        finding: &Finding,
+        context: (&Path, &Json, &Json),
+        path: &str,
+    ) {
+        match Self::field_intent(index, finding, context, path) {
+            Ok(intent) => self.out.intents.push(intent),
+            Err((code, reason)) => self.refuse(index, Some(path), code, reason),
+        }
+    }
+
+    /// The edit that writes the held value of `path` back, or why it cannot be.
+    fn field_intent(
+        index: usize,
+        finding: &Finding,
+        (file, data, block): (&Path, &Json, &Json),
+        path: &str,
+    ) -> Result<Intent, (&'static str, String)> {
+        let platform = finding.platform.as_str();
+        if let Some(refusal) = reverse::unwritable(platform, path) {
+            return Err(refusal);
+        }
+        let field = reverse::lookup(platform, path).ok_or_else(|| {
+            (
+                "no_reverse_mapping",
+                format!(
+                    "`{path}` has no reverse mapping on {platform}: the platform's own field, a value opentide does not send, or a field not yet written back"
+                ),
+            )
+        })?;
+        if let Some(part) = field.parts.iter().find(|key| block.get(key).is_some()) {
+            return Err((
+                "compiled_from_parts",
+                format!(
+                    "the block's `{part}` is part of what compiles `{}`",
+                    field.id
+                ),
+            ));
+        }
+        let held = reverse::split(path, false)
+            .and_then(|segs| reverse::json_at(&finding.held, &segs))
+            .ok_or_else(|| ("not_held", format!("the tenant holds no `{path}`")))?;
+        let value = field
+            .text(held)
+            .map_err(|refusal| (refusal.code, refusal.reason))?;
+        Ok(Intent {
+            findings: vec![index],
+            file: file.to_path_buf(),
+            op: FileOp::Yaml(yaml::Op::Set {
+                path: Self::target(platform, field, data, block)?,
+                value,
+            }),
+            check: Some(check::Check {
+                platform: platform.to_owned(),
+                tenant: finding.tenant.clone(),
+                uuid: finding.uuid.clone().unwrap_or_default(),
+                field: field.id,
+                body: field.body,
+                held: held.clone(),
+            }),
+        })
+    }
+
+    /// Where the field is written: the block's own field when it holds one,
+    /// else the shared one the platform compiles from, when no other block of
+    /// the rule reads it.
+    fn target(
+        platform: &str,
+        field: &reverse::Field,
+        data: &Json,
+        block: &Json,
+    ) -> Result<Vec<yaml::Seg>, (&'static str, String)> {
+        let own = field
+            .block
+            .iter()
+            .try_fold(block, |at, key| at.get(key))
+            .is_some_and(|value| value.as_str().is_some_and(|text| !text.is_empty()));
+        let Some(shared) = field.shared.filter(|_| !own) else {
+            let mut target = vec![yaml::Seg::key("configurations"), yaml::Seg::key(platform)];
+            target.extend(field.block.iter().map(|key| yaml::Seg::key(key)));
+            return Ok(target);
+        };
+        let blocks = data
+            .get("configurations")
+            .and_then(Json::as_object)
+            .map_or(0, |blocks| blocks.len());
+        if blocks != 1 {
+            return Err((
+                "shared_field",
+                format!(
+                    "the platform compiles `{}` from `{}`, which the rule's other {} platform block(s) read too",
+                    field.id,
+                    shared.join("."),
+                    blocks.saturating_sub(1)
+                ),
+            ));
+        }
+        let present = shared
+            .iter()
+            .try_fold(data, |at, key| at.get(key))
+            .is_some_and(|value| value.as_str().is_some());
+        if !present {
+            return Err((
+                "field_unset",
+                format!(
+                    "neither the block nor `{}` sets `{}`, and an unset key is not added",
+                    shared.join("."),
+                    field.id
+                ),
+            ));
+        }
+        Ok(shared.iter().map(|key| yaml::Seg::key(key)).collect())
+    }
+
+    /// `missing`: reported, or with `--delete` and a deployment state that
+    /// records the object, the rule's block is removed.
+    fn missing(&mut self, index: usize, finding: &Finding, uuid: &str) {
+        if !self.options.delete {
+            return self.report(
+                index,
+                "missing",
+                "the rule is absent on the tenant; removing its block needs --delete",
+            );
+        }
+        let platform = finding.platform.as_str();
+        let recorded = crate::plan::state_id(
+            self.ws.fs().as_ref(),
+            self.ws.root(),
+            uuid,
+            platform,
+            &finding.tenant,
+        )
+        .is_some();
+        if !recorded {
+            return self.report(
+                index,
+                "not_recorded",
+                "deployment state does not record the rule on this tenant, so nothing proves opentide deployed it",
+            );
+        }
+        let Some((file, data)) = self.rule_data(uuid) else {
+            return self.refuse(
+                index,
+                None,
+                "no_object",
+                format!("the workspace has no rule {uuid}"),
+            );
+        };
+        let blocks = data
+            .get("configurations")
+            .and_then(Json::as_object)
+            .map_or(0, |blocks| blocks.len());
+        if data
+            .get("configurations")
+            .and_then(|c| c.get(platform))
+            .is_none()
+        {
+            return self.refuse(
+                index,
+                None,
+                "no_block",
+                format!("the rule has no `configurations.{platform}` block"),
+            );
+        }
+        if blocks < 2 {
+            return self.refuse(
+                index,
+                None,
+                "only_block",
+                "the block is the rule's only platform block; removing it would leave the rule no configuration",
+            );
+        }
+        let tenants = self.tenants_of(platform);
+        if tenants != 1 {
+            return self.refuse(
+                index,
+                None,
+                "shared_block",
+                format!("the block deploys to {tenants} tenants of {platform}, and a block is not split per tenant"),
+            );
+        }
+        self.out.intents.push(Intent {
+            findings: vec![index],
+            file,
+            op: FileOp::Yaml(yaml::Op::Remove {
+                path: vec![yaml::Seg::key("configurations"), yaml::Seg::key(platform)],
+            }),
+            check: None,
+        });
+    }
+
+    /// How many tenants the platform has in the workspace's configuration.
+    fn tenants_of(&self, platform: &str) -> usize {
+        let Ok(owned) = crate::Owned::new(
+            &opentide_schema::vocab::Vocabularies::bundled(),
+            &self.ws.configuration().resolved,
+        ) else {
+            return usize::MAX;
+        };
+        let key = opentide_schema::platforms::PlatformKey::new(platform);
+        crate::plan::tenants(&owned.config, &key).len()
+    }
+}
+
+/// The tenants' reading of a Sysdig file, for the planner.
+pub(crate) fn sysdig_file(ws: &Workspace) -> PathBuf {
+    ws.root().join(opentide_workspace::sysdig_falco::FILE)
+}

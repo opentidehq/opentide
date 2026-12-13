@@ -66,6 +66,7 @@ pub mod sysdig;
 mod typed;
 pub(crate) mod unique;
 pub mod validate;
+pub mod write_back;
 
 pub use json::Json;
 pub use rule::{CompileCode, CompileError, Rule};

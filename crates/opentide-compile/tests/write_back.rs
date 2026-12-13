@@ -1,0 +1,1572 @@
+//! Drift's write-back toward the repository: the plan over the tide corpus
+//! workspace, byte for byte, the object versions, the validate gate and the
+//! compare-and-swap write.
+#![expect(
+    clippy::unwrap_used,
+    clippy::string_slice,
+    reason = "test helpers: the corpus reads, every workspace here opens, and the fixtures' text is ASCII"
+)]
+
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+
+use opentide_compile::Json;
+use opentide_compile::write_back::{
+    Finding, Kind, Options, State, apply, apply_to_copy, default_validate, plan,
+};
+use opentide_workspace::{FileSystem, MemoryFs, Options as WsOptions, RootOptions, Workspace};
+
+const SENTINEL: &str = "/ws/objects/rules/rule-0001-sentinel-kql.yaml";
+const SENTINEL_UUID: &str = "00000000-0000-4000-8003-000000000001";
+const CROWDSTRIKE: &str = "/ws/objects/rules/rule-0006-crowdstrike-deploy-only.yaml";
+const CROWDSTRIKE_UUID: &str = "00000000-0000-4000-8003-000000000006";
+const SPLUNK: &str = "/ws/objects/rules/rule-0003-splunk-spl.yaml";
+const SPLUNK_UUID: &str = "00000000-0000-4000-8003-000000000003";
+const SYSDIG_FILE: &str = "/ws/.opentide/configurations/platforms/sysdig.toml";
+const SYSDIG_UUID: &str = "00000000-0000-4000-8003-0000005d1a90";
+
+fn files(dir: &Path, prefix: &Path, out: &mut Vec<(PathBuf, String)>) {
+    for entry in std::fs::read_dir(dir).unwrap() {
+        let path = entry.unwrap().path();
+        let relative = prefix.join(path.file_name().unwrap());
+        if path.is_dir() {
+            files(&path, &relative, out);
+        } else {
+            out.push((relative, std::fs::read_to_string(&path).unwrap()));
+        }
+    }
+}
+
+/// The tide corpus under `/ws`, with each of `edits` (path, text to find
+/// once, replacement) applied and each of `extra` (path, text) added.
+fn workspace_with(
+    edits: &[(&str, &str, &str)],
+    extra: &[(&str, &str)],
+) -> (Workspace, Arc<MemoryFs>) {
+    let source =
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/fixtures/tide_corpus/current");
+    let fs = Arc::new(MemoryFs::new());
+    for top in [
+        ".opentide/configurations",
+        "objects/threats",
+        "objects/objectives",
+        "objects/rules",
+    ] {
+        let mut found = Vec::new();
+        files(&source.join(top), Path::new(""), &mut found);
+        let base = Path::new("/ws").join(top);
+        fs.create_dir(&base);
+        for (relative, mut text) in found {
+            let path = base.join(relative);
+            for (file, find, replace) in edits {
+                if path == Path::new(file) {
+                    assert_eq!(text.matches(find).count(), 1, "{find:?} in {file}");
+                    text = text.replace(find, replace);
+                }
+            }
+            fs.write(&path, text);
+        }
+    }
+    for (path, text) in extra {
+        fs.write(Path::new(path), (*text).to_owned());
+    }
+    let workspace = Workspace::open(
+        Arc::clone(&fs) as Arc<dyn FileSystem>,
+        WsOptions {
+            roots: RootOptions {
+                repo: Some(PathBuf::from("/ws")),
+                cwd: PathBuf::from("/ws"),
+                ..RootOptions::default()
+            },
+        },
+    )
+    .unwrap();
+    (workspace, fs)
+}
+
+fn workspace() -> (Workspace, Arc<MemoryFs>) {
+    workspace_with(&[], &[])
+}
+
+fn text(path: &str) -> String {
+    String::from_utf8(
+        std::fs::read(
+            Path::new(env!("CARGO_MANIFEST_DIR"))
+                .join("../..")
+                .join(path),
+        )
+        .unwrap(),
+    )
+    .unwrap()
+}
+
+fn options() -> Options {
+    Options {
+        date: "2026-12-13".to_owned(),
+        delete: false,
+    }
+}
+
+fn json(text: &str) -> Json {
+    Json::parse(text).unwrap()
+}
+
+fn rule(platform: &str, uuid: &str, state: State, held: Json, paths: &[&str]) -> Finding {
+    Finding {
+        kind: Kind::Rule,
+        platform: platform.to_owned(),
+        tenant: "prod".to_owned(),
+        uuid: Some(uuid.to_owned()),
+        key: Json::Null,
+        state,
+        held,
+        paths: paths.iter().map(|path| (*path).to_owned()).collect(),
+    }
+}
+
+fn sentinel(held: &str, paths: &[&str]) -> Finding {
+    rule("sentinel", SENTINEL_UUID, State::Drifted, json(held), paths)
+}
+
+const CORPUS_SENTINEL: &str =
+    "tests/fixtures/tide_corpus/current/objects/rules/rule-0001-sentinel-kql.yaml";
+
+#[test]
+fn a_sentinel_query_is_written_back_with_the_object_version_bumped() {
+    let (ws, _) = workspace();
+    let held = r#"{"properties":{"query":"SecurityEvent\n| where EventID == 4624\n| take 5\n"}}"#;
+    let write_back = plan(&ws, &[sentinel(held, &["properties.query"])], &options());
+    assert!(
+        write_back.not_expressible.is_empty(),
+        "{:?}",
+        write_back.not_expressible
+    );
+    assert_eq!(write_back.files.len(), 1);
+    let file = &write_back.files[0];
+    assert_eq!(file.path, Path::new(SENTINEL));
+    assert_eq!(file.object.as_deref(), Some(SENTINEL_UUID));
+    assert_eq!(
+        file.paths,
+        [
+            "configurations.sentinel.query",
+            "metadata.modified",
+            "metadata.version"
+        ]
+    );
+    assert_eq!(file.findings, [0]);
+    let before = text(CORPUS_SENTINEL);
+    assert_eq!(file.before, before);
+    let expected = before
+        .replace(
+            "EventID == 4688\n      | take 1",
+            "EventID == 4624\n      | take 5",
+        )
+        .replace("version: 1\n", "version: 2\n")
+        .replace("modified: 2026-01-02", "modified: 2026-12-13");
+    assert_eq!(file.after, expected);
+    assert_eq!(
+        file.after,
+        text("crates/opentide-compile/tests/fixtures/write_back/sentinel_query/after.yaml")
+    );
+}
+
+#[test]
+fn a_semantic_version_is_bumped_in_its_patch_part_and_a_quoted_date_keeps_its_quotes() {
+    let (ws, _) = workspace_with(
+        &[(
+            SENTINEL,
+            "version: 1\n  created: 2026-01-01\n  modified: 2026-01-02",
+            "version: \"1.4.9\"\n  created: 2026-01-01\n  modified: \"2026-01-02\"",
+        )],
+        &[],
+    );
+    let held = r#"{"properties":{"query":"SecurityEvent | take 2"}}"#;
+    let write_back = plan(&ws, &[sentinel(held, &["properties.query"])], &options());
+    let after = &write_back.files[0].after;
+    assert!(after.contains("version: \"1.4.10\"\n"), "{after}");
+    assert!(after.contains("modified: \"2026-12-13\"\n"), "{after}");
+    // The query was a block scalar: it stays one.
+    assert!(
+        after.contains("query: |-\n      SecurityEvent | take 2\n"),
+        "{after}"
+    );
+}
+
+#[test]
+fn an_object_whose_version_cannot_rise_is_not_written() {
+    let (ws, _) = workspace_with(&[(SENTINEL, "version: 1\n", "version: \"v1\"\n")], &[]);
+    let held = r#"{"properties":{"query":"SecurityEvent | take 2"}}"#;
+    let write_back = plan(&ws, &[sentinel(held, &["properties.query"])], &options());
+    assert!(write_back.files.is_empty());
+    assert_eq!(write_back.not_expressible.len(), 1);
+    assert_eq!(write_back.not_expressible[0].code, "edit_failed");
+    assert!(
+        write_back.not_expressible[0]
+            .reason
+            .contains("metadata.version")
+    );
+}
+
+#[test]
+fn a_field_opentide_does_not_send_is_not_expressible_and_the_rest_is_written() {
+    let (ws, _) = workspace();
+    let held = r#"{"properties":{"query":"SecurityEvent | take 2","queryFrequency":"PT2H","severity":"Critical"}}"#;
+    let write_back = plan(
+        &ws,
+        &[sentinel(
+            held,
+            &[
+                "properties.queryFrequency",
+                "properties.query",
+                "properties.severity",
+            ],
+        )],
+        &options(),
+    );
+    let codes: Vec<(&str, Option<&str>)> = write_back
+        .not_expressible
+        .iter()
+        .map(|entry| (entry.code, entry.field.as_deref()))
+        .collect();
+    assert_eq!(
+        codes,
+        [
+            ("no_reverse_mapping", Some("properties.queryFrequency")),
+            ("outside_schema", Some("properties.severity")),
+        ]
+    );
+    assert_eq!(write_back.files.len(), 1);
+    assert_eq!(
+        write_back.files[0].paths[0],
+        "configurations.sentinel.query"
+    );
+}
+
+#[test]
+fn a_query_compiled_from_parts_is_never_written() {
+    let (ws, _) = workspace_with(
+        &[(
+            SENTINEL,
+            "    scheduling:\n",
+            "    exclusions:\n      - query: \"| where x == 1\"\n        reason: noise\n    scheduling:\n",
+        )],
+        &[],
+    );
+    let held = r#"{"properties":{"query":"SecurityEvent | take 2"}}"#;
+    let write_back = plan(&ws, &[sentinel(held, &["properties.query"])], &options());
+    assert!(write_back.files.is_empty());
+    assert_eq!(write_back.not_expressible[0].code, "compiled_from_parts");
+}
+
+#[test]
+fn a_severity_is_written_to_the_shared_field_only_where_one_block_reads_it() {
+    let (ws, _) = workspace();
+    let held = r#"{"properties":{"severity":"Low"}}"#;
+    let write_back = plan(&ws, &[sentinel(held, &["properties.severity"])], &options());
+    assert_eq!(write_back.files[0].paths[0], "response.alert_severity");
+    assert!(
+        write_back.files[0]
+            .after
+            .contains("response:\n  alert_severity: Low\n")
+    );
+    // A rule with two blocks: the shared field feeds the other too.
+    let (ws, _) = workspace_with(
+        &[(
+            SENTINEL,
+            "configurations:\n",
+            "configurations:\n  splunk:\n    enabled: true\n    name: S\n    status: STAGING\n    query: index=main\n    scheduling:\n      schedule:\n        cron: \"0 * * * *\"\n",
+        )],
+        &[],
+    );
+    let write_back = plan(&ws, &[sentinel(held, &["properties.severity"])], &options());
+    assert!(write_back.files.is_empty());
+    assert_eq!(write_back.not_expressible[0].code, "shared_field");
+}
+
+#[test]
+fn a_severity_number_is_written_as_the_name_the_forward_table_maps_to_it() {
+    let (ws, _) = with_tenant();
+    let held = r#"{"severity":90}"#;
+    let finding = rule(
+        "crowdstrike",
+        CROWDSTRIKE_UUID,
+        State::Drifted,
+        json(held),
+        &["severity"],
+    );
+    let write_back = plan(&ws, &[finding], &options());
+    assert!(
+        write_back.not_expressible.is_empty(),
+        "{:?}",
+        write_back.not_expressible
+    );
+    assert_eq!(write_back.files[0].path, Path::new(CROWDSTRIKE));
+    assert!(
+        write_back.files[0]
+            .after
+            .contains("response:\n  alert_severity: Critical\n"),
+        "{}",
+        write_back.files[0].after
+    );
+}
+
+#[test]
+fn a_splunk_search_is_written_back() {
+    let (ws, _) = workspace();
+    let held = r#"{"search":"index=main | head 5"}"#;
+    let finding = rule(
+        "splunk",
+        SPLUNK_UUID,
+        State::Drifted,
+        json(held),
+        &["search"],
+    );
+    let write_back = plan(&ws, &[finding], &options());
+    assert!(
+        write_back.not_expressible.is_empty(),
+        "{:?}",
+        write_back.not_expressible
+    );
+    let file = &write_back.files[0];
+    assert_eq!(file.path, Path::new(SPLUNK));
+    assert!(
+        file.after.contains("    query: index=main | head 5\n"),
+        "{}",
+        file.after
+    );
+    assert_eq!(
+        file.after,
+        text("crates/opentide-compile/tests/fixtures/write_back/splunk_search/after.yaml")
+    );
+}
+
+#[test]
+fn a_text_the_rule_does_not_compile_back_to_is_refused() {
+    // A Splunk search is trimmed on the way out: a held text that differs
+    // inside is written and compiles to itself, so it is kept; a field whose
+    // forward mapping changes the text (here a Sentinel query with a tenant
+    // exclusion) is the `compiled_from_parts` case above. This one: the held
+    // body shape names no field the rule compiles.
+    let (ws, _) = workspace();
+    let held = r#"{"properties":{"query":"x"}}"#;
+    let finding = rule(
+        "splunk",
+        SPLUNK_UUID,
+        State::Drifted,
+        json(held),
+        &["properties.query"],
+    );
+    let write_back = plan(&ws, &[finding], &options());
+    assert!(write_back.files.is_empty());
+    assert_eq!(write_back.not_expressible[0].code, "no_reverse_mapping");
+}
+
+#[test]
+fn only_drifted_rules_are_written_the_other_states_are_reported() {
+    let (ws, _) = workspace();
+    let findings = [
+        rule("sentinel", SENTINEL_UUID, State::Lingering, Json::Null, &[]),
+        rule(
+            "sentinel",
+            SENTINEL_UUID,
+            State::NotDeployed,
+            Json::Null,
+            &[],
+        ),
+        rule("sentinel", SENTINEL_UUID, State::Missing, Json::Null, &[]),
+    ];
+    let write_back = plan(&ws, &findings, &options());
+    assert!(write_back.files.is_empty());
+    let codes: Vec<&str> = write_back.reported.iter().map(|entry| entry.code).collect();
+    assert_eq!(codes, ["lingering", "not_deployed", "missing"]);
+}
+
+#[test]
+fn a_drifted_rule_that_names_no_field_is_not_expressible() {
+    let (ws, _) = workspace();
+    let write_back = plan(&ws, &[sentinel("{}", &[])], &options());
+    assert_eq!(write_back.not_expressible[0].code, "no_field_identified");
+}
+
+#[test]
+fn two_findings_that_write_one_field_differently_conflict() {
+    let (ws, _) = workspace();
+    let a = sentinel(
+        r#"{"properties":{"query":"A | take 1"}}"#,
+        &["properties.query"],
+    );
+    let b = sentinel(
+        r#"{"properties":{"query":"B | take 1"}}"#,
+        &["properties.query"],
+    );
+    let same = sentinel(
+        r#"{"properties":{"query":"A | take 1"}}"#,
+        &["properties.query"],
+    );
+    let write_back = plan(&ws, &[a.clone(), b, same], &options());
+    assert_eq!(write_back.not_expressible.len(), 1);
+    assert_eq!(write_back.not_expressible[0].finding, 1);
+    assert_eq!(write_back.not_expressible[0].code, "conflict");
+    assert_eq!(write_back.files[0].findings, [0, 2]);
+}
+
+#[test]
+fn a_bad_date_writes_nothing() {
+    let (ws, _) = workspace();
+    let mut bad = options();
+    bad.date = "13/12/2026".to_owned();
+    let held = r#"{"properties":{"query":"x"}}"#;
+    let write_back = plan(&ws, &[sentinel(held, &["properties.query"])], &bad);
+    assert!(write_back.files.is_empty());
+    assert_eq!(write_back.not_expressible[0].code, "bad_date");
+}
+
+// --- --delete -------------------------------------------------------------
+
+const TWO_BLOCKS: &str = "\
+name: Two Blocks
+
+metadata:
+  uuid: 00000000-0000-4000-8003-0000000000aa
+  schema: rule::1.0
+  version: 3
+  created: 2026-01-01
+  modified: 2026-01-02
+  tlp: clear
+
+description: |
+  Two platforms.
+status: STAGING
+severity: High
+techniques:
+  - T1059
+detection_model: 00000000-0000-4000-8002-000000000001
+
+response:
+  alert_severity: High
+
+configurations:
+  crowdstrike:
+    # the CrowdStrike block
+    enabled: true
+    name: Two Blocks
+    status: STAGING
+    query: index=main
+    details:
+      trigger: verbose
+      outcome: detection
+    schedule:
+      frequency: 1h
+      lookback: 2h
+  splunk:
+    enabled: true
+    name: Two Blocks
+    status: STAGING
+    query: index=main | head 1
+    scheduling:
+      schedule:
+        cron: \"0 * * * *\"
+";
+const TWO_PATH: &str = "/ws/objects/rules/rule-00aa-two-blocks.yaml";
+const TWO_UUID: &str = "00000000-0000-4000-8003-0000000000aa";
+const CS_TENANT: &str = "\n[[tenants]]\nname = \"prod\"\n[tenants.setup]\nssl = true\ncustomer_id = \"ABCDEF-01\"\napi = \"US-1\"\n";
+const CS_CONFIG: &str = "/ws/.opentide/configurations/platforms/crowdstrike.toml";
+
+fn state(uuid: &str) -> String {
+    format!(
+        "{{\"schema\":\"deployment.state::1.0\",\"object_uuid\":\"{uuid}\",\"platforms\":{{\"crowdstrike\":{{\"prod\":\"cs-1\"}}}}}}"
+    )
+}
+
+fn with_tenant() -> (Workspace, Arc<MemoryFs>) {
+    let config = format!(
+        "{}{CS_TENANT}",
+        text(
+            "tests/fixtures/tide_corpus/current/.opentide/configurations/platforms/crowdstrike.toml"
+        )
+    );
+    let state_path = format!("/ws/.opentide/states/deployment/{TWO_UUID}.json");
+    workspace_with(
+        &[],
+        &[
+            (TWO_PATH, TWO_BLOCKS),
+            (CS_CONFIG, &config),
+            (&state_path, &state(TWO_UUID)),
+        ],
+    )
+}
+
+#[test]
+fn a_missing_rule_loses_its_block_only_with_delete_and_a_recorded_object() {
+    let (ws, _) = with_tenant();
+    let missing = rule("crowdstrike", TWO_UUID, State::Missing, Json::Null, &[]);
+    // Without the flag: reported.
+    let write_back = plan(&ws, std::slice::from_ref(&missing), &options());
+    assert!(write_back.files.is_empty());
+    assert_eq!(write_back.reported[0].code, "missing");
+    // With it, and the state recording the object: the block goes, the rest
+    // of the object stays, and the object's version rises.
+    let mut delete = options();
+    delete.delete = true;
+    let write_back = plan(&ws, &[missing], &delete);
+    assert!(
+        write_back.not_expressible.is_empty(),
+        "{:?}",
+        write_back.not_expressible
+    );
+    let file = &write_back.files[0];
+    let expected = TWO_BLOCKS
+        .replace("version: 3\n", "version: 4\n")
+        .replace("modified: 2026-01-02", "modified: 2026-12-13")
+        .replace(
+            &TWO_BLOCKS
+                [TWO_BLOCKS.find("  crowdstrike:").unwrap()..TWO_BLOCKS.find("  splunk:").unwrap()],
+            "",
+        );
+    assert_eq!(file.after, expected);
+    assert_eq!(
+        file.paths,
+        [
+            "configurations.crowdstrike",
+            "metadata.modified",
+            "metadata.version"
+        ]
+    );
+}
+
+#[test]
+fn a_missing_rule_deployment_state_does_not_record_is_reported() {
+    let (ws, _) = workspace_with(&[], &[(TWO_PATH, TWO_BLOCKS)]);
+    let mut delete = options();
+    delete.delete = true;
+    let missing = rule("crowdstrike", TWO_UUID, State::Missing, Json::Null, &[]);
+    let write_back = plan(&ws, &[missing], &delete);
+    assert!(write_back.files.is_empty());
+    assert_eq!(write_back.reported[0].code, "not_recorded");
+}
+
+#[test]
+fn a_block_that_is_the_rules_only_one_or_serves_several_tenants_is_not_removed() {
+    let mut delete = options();
+    delete.delete = true;
+    // The only block of the rule.
+    let (ws, _) = {
+        let config = format!(
+            "{}{CS_TENANT}",
+            text(
+                "tests/fixtures/tide_corpus/current/.opentide/configurations/platforms/crowdstrike.toml"
+            )
+        );
+        let state_path = format!("/ws/.opentide/states/deployment/{CROWDSTRIKE_UUID}.json");
+        workspace_with(
+            &[],
+            &[
+                (CS_CONFIG, &config),
+                (&state_path, &state(CROWDSTRIKE_UUID)),
+            ],
+        )
+    };
+    let missing = rule(
+        "crowdstrike",
+        CROWDSTRIKE_UUID,
+        State::Missing,
+        Json::Null,
+        &[],
+    );
+    let write_back = plan(&ws, &[missing], &delete);
+    assert_eq!(write_back.not_expressible[0].code, "only_block");
+    // Two tenants.
+    let config = format!(
+        "{}{CS_TENANT}\n[[tenants]]\nname = \"other\"\n[tenants.setup]\nssl = true\ncustomer_id = \"ABCDEF-02\"\napi = \"US-1\"\n",
+        text(
+            "tests/fixtures/tide_corpus/current/.opentide/configurations/platforms/crowdstrike.toml"
+        )
+    );
+    let state_path = format!("/ws/.opentide/states/deployment/{TWO_UUID}.json");
+    let (ws, _) = workspace_with(
+        &[],
+        &[
+            (TWO_PATH, TWO_BLOCKS),
+            (CS_CONFIG, &config),
+            (&state_path, &state(TWO_UUID)),
+        ],
+    );
+    let missing = rule("crowdstrike", TWO_UUID, State::Missing, Json::Null, &[]);
+    let write_back = plan(&ws, &[missing], &delete);
+    assert_eq!(write_back.not_expressible[0].code, "shared_block");
+}
+
+// --- Sysdig ---------------------------------------------------------------
+
+const SYSDIG_TOML: &str = "\
+[platform]
+enabled = true
+name = \"Sysdig Secure\"
+
+[[tenants]]
+name = \"staging\"
+strategies = [\"PREVIEW\"]
+[tenants.setup]
+ssl = true
+url = \"https://eu1.app.sysdig.example\"
+api_token = \"$SYSDIG_SECURE_API_TOKEN\"
+
+[[tenants.setup.policies]]
+id = 7
+name = \"opentide managed detections\"   # label
+
+[[tenants.setup.policies]]
+id = 8
+
+[[tenants]]
+name = \"prod\"
+[tenants.setup]
+ssl = true
+url = \"https://us2.app.sysdig.example\"
+api_token = \"$SYSDIG_SECURE_API_TOKEN_PROD\"
+
+[[tenants.setup.policies]]
+id = 7
+
+# Organisation macros.
+[[macros]]
+name = \"user_known_shells\"
+condition = \"proc.name in (bash, sh)\"  # base
+tenants = [\"staging\"]
+
+[[macros]]
+name = \"shared_macro\"
+condition = \"a\"
+tenants = [\"staging\", \"prod\"]
+
+[[lists]]
+name = \"corpus_list\"
+items = [\"a\", \"b\"]
+tenants = [\"staging\"]
+";
+
+fn sysdig_workspace() -> (Workspace, Arc<MemoryFs>) {
+    workspace_with(&[], &[(SYSDIG_FILE, SYSDIG_TOML)])
+}
+
+/// `sysdig.toml` with the one tenant, `staging`: a block's `policies` serve
+/// every tenant of the platform.
+fn one_tenant() -> String {
+    let from = SYSDIG_TOML.find("[[tenants]]\nname = \"prod\"").unwrap();
+    let to = SYSDIG_TOML.find("# Organisation macros.").unwrap();
+    format!("{}{}", &SYSDIG_TOML[..from], &SYSDIG_TOML[to..])
+}
+
+fn sysdig_finding(kind: Kind, key: &str, held: &str) -> Finding {
+    Finding {
+        kind,
+        platform: "sysdig".to_owned(),
+        tenant: "staging".to_owned(),
+        uuid: (kind == Kind::SysdigPolicyMembership).then(|| SYSDIG_UUID.to_owned()),
+        key: json(key),
+        state: State::Drifted,
+        held: json(held),
+        paths: Vec::new(),
+    }
+}
+
+#[test]
+fn a_falco_macro_and_list_are_written_to_the_entry_for_the_tenant_and_no_object_changes() {
+    let (ws, _) = sysdig_workspace();
+    let macro_ = sysdig_finding(
+        Kind::SysdigFalcoDefinition,
+        r#"{"kind":"macro","name":"user_known_shells","append":false}"#,
+        r#"{"condition":"proc.name in (bash, sh, zsh)"}"#,
+    );
+    let list = sysdig_finding(
+        Kind::SysdigFalcoDefinition,
+        r#"{"kind":"list","name":"corpus_list","append":false}"#,
+        r#"{"items":["a","b","c"]}"#,
+    );
+    let write_back = plan(&ws, &[macro_, list], &options());
+    assert!(
+        write_back.not_expressible.is_empty(),
+        "{:?}",
+        write_back.not_expressible
+    );
+    assert_eq!(write_back.files.len(), 1);
+    let file = &write_back.files[0];
+    assert_eq!(file.path, Path::new(SYSDIG_FILE));
+    assert_eq!(file.object, None, "a configuration file is no object");
+    assert_eq!(file.paths, ["macros[0].condition", "lists[0].items"]);
+    let expected = SYSDIG_TOML
+        .replace(
+            "proc.name in (bash, sh)\"  # base",
+            "proc.name in (bash, sh, zsh)\"  # base",
+        )
+        .replace("items = [\"a\", \"b\"]", "items = [\"a\", \"b\", \"c\"]");
+    assert_eq!(file.after, expected);
+}
+
+#[test]
+fn an_entry_shared_by_several_tenants_is_not_written_back_for_one() {
+    let (ws, _) = sysdig_workspace();
+    let shared = sysdig_finding(
+        Kind::SysdigFalcoDefinition,
+        r#"{"kind":"macro","name":"shared_macro","append":false}"#,
+        r#"{"condition":"b"}"#,
+    );
+    let write_back = plan(&ws, &[shared], &options());
+    assert!(write_back.files.is_empty());
+    assert_eq!(write_back.not_expressible[0].code, "shared_entry");
+}
+
+#[test]
+fn a_policy_name_is_written_to_its_label_when_the_table_has_one() {
+    let (ws, _) = sysdig_workspace();
+    let renamed = sysdig_finding(
+        Kind::SysdigPolicyName,
+        r#"{"policy_id":7}"#,
+        r#"{"name":"renamed in the console"}"#,
+    );
+    let unlabelled = sysdig_finding(
+        Kind::SysdigPolicyName,
+        r#"{"policy_id":8}"#,
+        r#"{"name":"x"}"#,
+    );
+    let write_back = plan(&ws, &[renamed, unlabelled], &options());
+    assert_eq!(write_back.files.len(), 1);
+    assert_eq!(
+        write_back.files[0].after,
+        SYSDIG_TOML.replace(
+            "\"opentide managed detections\"   # label",
+            "\"renamed in the console\"   # label"
+        )
+    );
+    assert_eq!(write_back.not_expressible.len(), 1);
+    assert_eq!(write_back.not_expressible[0].finding, 1);
+    assert_eq!(write_back.not_expressible[0].code, "label_unset");
+    assert_eq!(
+        write_back.files[0].after,
+        text("crates/opentide-compile/tests/fixtures/write_back/sysdig_policy_name/after.toml")
+    );
+}
+
+const POLICIES: &str = "    schema: platform::sysdig::1.0\n    status: STAGING\n";
+
+#[test]
+fn a_membership_is_written_to_the_blocks_policies_when_it_sets_them() {
+    let (ws, _) = workspace_with(
+        &[(
+            "/ws/objects/rules/rule-0013-sysdig-falco.yaml",
+            POLICIES,
+            "    schema: platform::sysdig::1.0\n    status: STAGING\n    policies: [7, 9]  # runtime\n",
+        )],
+        &[(SYSDIG_FILE, &one_tenant())],
+    );
+    let joined = sysdig_finding(
+        Kind::SysdigPolicyMembership,
+        r#"{"policy_id":11}"#,
+        r#"{"holds":true}"#,
+    );
+    let left = sysdig_finding(
+        Kind::SysdigPolicyMembership,
+        r#"{"policy_id":9}"#,
+        r#"{"holds":false}"#,
+    );
+    let write_back = plan(&ws, &[joined, left], &options());
+    assert!(
+        write_back.not_expressible.is_empty(),
+        "{:?}",
+        write_back.not_expressible
+    );
+    let file = &write_back.files[0];
+    assert_eq!(file.object.as_deref(), Some(SYSDIG_UUID));
+    assert!(
+        file.after.contains("    policies: [7, 11]  # runtime\n"),
+        "{}",
+        file.after
+    );
+    assert!(file.after.contains("version: 2\n") && file.after.contains("modified: 2026-12-13"));
+    assert_eq!(file.findings, [0, 1]);
+}
+
+#[test]
+fn a_membership_the_tenant_chose_by_type_is_not_expressible() {
+    let (ws, _) = workspace_with(&[], &[(SYSDIG_FILE, &one_tenant())]);
+    let joined = sysdig_finding(
+        Kind::SysdigPolicyMembership,
+        r#"{"policy_id":11}"#,
+        r#"{"holds":true}"#,
+    );
+    let write_back = plan(&ws, &[joined], &options());
+    assert!(write_back.files.is_empty());
+    assert_eq!(write_back.not_expressible[0].code, "membership_by_type");
+}
+
+#[test]
+fn a_rule_the_tenant_holds_in_no_policy_cannot_leave_its_block_without_policies() {
+    let (ws, _) = workspace_with(
+        &[(
+            "/ws/objects/rules/rule-0013-sysdig-falco.yaml",
+            POLICIES,
+            "    schema: platform::sysdig::1.0\n    status: STAGING\n    policies: [7]\n",
+        )],
+        &[(SYSDIG_FILE, &one_tenant())],
+    );
+    let left = sysdig_finding(
+        Kind::SysdigPolicyMembership,
+        r#"{"policy_id":7}"#,
+        r#"{"holds":false}"#,
+    );
+    let write_back = plan(&ws, &[left], &options());
+    assert!(write_back.files.is_empty());
+    assert_eq!(write_back.not_expressible[0].code, "policy_required");
+}
+
+#[test]
+fn a_sysdig_rule_is_never_written_from_its_expanded_body() {
+    let (ws, _) = workspace();
+    let finding = rule(
+        "sysdig",
+        SYSDIG_UUID,
+        State::Drifted,
+        json(r#"{"details":{"condition":{"condition":"x"}}}"#),
+        &["details.condition.condition"],
+    );
+    let write_back = plan(&ws, &[finding], &options());
+    assert!(write_back.files.is_empty());
+    assert_eq!(write_back.not_expressible[0].code, "compiled_from_parts");
+}
+
+// --- the validate gate and the write -----------------------------------------
+
+#[test]
+fn the_gate_passes_a_write_back_the_workspace_still_validates_with() {
+    let (ws, _) = workspace();
+    let held = r#"{"properties":{"query":"SecurityEvent | take 2"}}"#;
+    let write_back = plan(&ws, &[sentinel(held, &["properties.query"])], &options());
+    let verdict = apply_to_copy(&write_back, &ws, &default_validate);
+    assert!(verdict.valid, "{:?}", verdict.diagnostics);
+    assert!(verdict.broke.is_empty());
+}
+
+#[test]
+fn the_gate_fails_a_write_back_that_breaks_validation_and_names_the_finding() {
+    // An append whose condition does not start with `and` or `or` is refused
+    // by `falco_append_condition`.
+    let toml = format!(
+        "{SYSDIG_TOML}\n[[macros]]\nname = \"user_known_x\"\nappend = true\ncondition = \"and proc.name = x\"\ntenants = [\"staging\"]\n"
+    );
+    let (ws, _) = workspace_with(&[], &[(SYSDIG_FILE, &toml)]);
+    let fine = sysdig_finding(
+        Kind::SysdigFalcoDefinition,
+        r#"{"kind":"macro","name":"user_known_shells","append":false}"#,
+        r#"{"condition":"proc.name in (bash)"}"#,
+    );
+    let breaking = sysdig_finding(
+        Kind::SysdigFalcoDefinition,
+        r#"{"kind":"macro","name":"user_known_x","append":true}"#,
+        r#"{"condition":"proc.name = y"}"#,
+    );
+    let write_back = plan(&ws, &[fine, breaking], &options());
+    assert_eq!(
+        write_back.files.len(),
+        1,
+        "{:?}",
+        write_back.not_expressible
+    );
+    let verdict = apply_to_copy(&write_back, &ws, &default_validate);
+    assert!(!verdict.valid);
+    assert!(
+        verdict
+            .diagnostics
+            .iter()
+            .any(|diagnostic| diagnostic.code == "falco_append_condition"),
+        "{:?}",
+        verdict
+            .diagnostics
+            .iter()
+            .map(|d| &d.code)
+            .collect::<Vec<_>>()
+    );
+    assert_eq!(verdict.broke, [1]);
+}
+
+#[test]
+fn apply_writes_each_file_only_while_it_holds_what_the_plan_read() {
+    let (ws, fs) = workspace();
+    let held = r#"{"properties":{"query":"SecurityEvent | take 2"}}"#;
+    let write_back = plan(&ws, &[sentinel(held, &["properties.query"])], &options());
+    // Someone edited the file since: nothing is written.
+    fs.write(
+        SENTINEL,
+        format!("{}# edited\n", write_back.files[0].before),
+    );
+    let error = apply(&write_back, fs.as_ref()).unwrap_err();
+    assert!(
+        error.to_string().contains("changed since the plan"),
+        "{error}"
+    );
+    assert_eq!(
+        String::from_utf8(fs.read(Path::new(SENTINEL)).unwrap()).unwrap(),
+        format!("{}# edited\n", write_back.files[0].before)
+    );
+    // Put it back: the write lands.
+    fs.write(SENTINEL, write_back.files[0].before.clone());
+    let applied = apply(&write_back, fs.as_ref()).unwrap();
+    assert_eq!(applied.written, [PathBuf::from(SENTINEL)]);
+    assert_eq!(
+        String::from_utf8(fs.read(Path::new(SENTINEL)).unwrap()).unwrap(),
+        write_back.files[0].after
+    );
+}
+
+#[test]
+fn a_platforms_own_disable_and_the_enabled_state_are_never_written() {
+    let (ws, _) = workspace();
+    let findings = [
+        rule(
+            "microsoft_defender",
+            "00000000-0000-4000-8003-000000000002",
+            State::Drifted,
+            json(r#"{"status":"autoDisabled"}"#),
+            &["status"],
+        ),
+        rule(
+            "microsoft_defender",
+            "00000000-0000-4000-8003-000000000002",
+            State::Drifted,
+            json(r#"{"autoDisabled":true}"#),
+            &["autoDisabled"],
+        ),
+        sentinel(
+            r#"{"properties":{"enabled":false}}"#,
+            &["properties.enabled"],
+        ),
+        rule(
+            "elastic",
+            "00000000-0000-4000-8003-000000000009",
+            State::Drifted,
+            json(r#"{"enabled":false}"#),
+            &["enabled"],
+        ),
+    ];
+    let write_back = plan(&ws, &findings, &options());
+    assert!(write_back.files.is_empty());
+    let codes: Vec<&str> = write_back
+        .not_expressible
+        .iter()
+        .map(|entry| entry.code)
+        .collect();
+    assert_eq!(
+        codes,
+        [
+            "platform_disabled",
+            "platform_disabled",
+            "enabled_state",
+            "enabled_state"
+        ]
+    );
+}
+
+#[test]
+fn a_workspace_that_failed_validate_before_blames_no_finding() {
+    // `prod` is not a Sysdig tenant, so `sysdig_falco_tenant` fails the
+    // workspace as it stands.
+    let toml = format!(
+        "{SYSDIG_TOML}\n[[macros]]\nname = \"stray\"\ncondition = \"a\"\ntenants = [\"nowhere\"]\n"
+    );
+    let (ws, _) = workspace_with(&[], &[(SYSDIG_FILE, &toml)]);
+    let fine = sysdig_finding(
+        Kind::SysdigFalcoDefinition,
+        r#"{"kind":"macro","name":"user_known_shells","append":false}"#,
+        r#"{"condition":"proc.name in (bash)"}"#,
+    );
+    let write_back = plan(&ws, &[fine], &options());
+    assert_eq!(write_back.files.len(), 1);
+    let verdict = apply_to_copy(&write_back, &ws, &default_validate);
+    assert!(!verdict.valid);
+    assert!(verdict.baseline_failed);
+    assert!(verdict.broke.is_empty());
+}
+
+#[test]
+fn a_write_back_with_nothing_to_write_is_valid() {
+    let (ws, _) = workspace();
+    let write_back = plan(&ws, &[], &options());
+    assert!(write_back.is_empty());
+    assert!(apply_to_copy(&write_back, &ws, &default_validate).valid);
+}
+
+// --- the rest of the planner's refusals -----------------------------------
+
+fn codes(write_back: &opentide_compile::write_back::WriteBack) -> Vec<&'static str> {
+    write_back
+        .not_expressible
+        .iter()
+        .map(|entry| entry.code)
+        .collect()
+}
+
+#[test]
+fn the_kinds_have_the_names_a_report_uses() {
+    for (kind, name) in [
+        (Kind::Rule, "rule"),
+        (Kind::SysdigFalcoDefinition, "sysdig_falco_definition"),
+        (Kind::SysdigPolicyMembership, "sysdig_policy_membership"),
+        (Kind::SysdigPolicyName, "sysdig_policy_name"),
+    ] {
+        assert_eq!(kind.name(), name);
+        assert_eq!(Kind::parse(name), Some(kind));
+    }
+    assert_eq!(Kind::parse("rules"), None);
+    assert_eq!(Kind::parse(""), None);
+}
+
+#[test]
+fn the_plan_says_which_findings_it_resolves() {
+    let (ws, _) = workspace();
+    let findings = [
+        sentinel(
+            r#"{"properties":{"query":"A | take 1"}}"#,
+            &["properties.query"],
+        ),
+        sentinel(
+            r#"{"properties":{"queryFrequency":"PT2H"}}"#,
+            &["properties.queryFrequency"],
+        ),
+    ];
+    let write_back = plan(&ws, &findings, &options());
+    assert!(!write_back.is_empty());
+    assert_eq!(write_back.findings(), 2);
+    assert_eq!(write_back.resolved().into_iter().collect::<Vec<_>>(), [0]);
+    assert_eq!(write_back.files_of(0).len(), 1);
+    assert!(write_back.files_of(1).is_empty());
+    let nothing = plan(&ws, &[], &options());
+    assert!(nothing.is_empty());
+    assert_eq!(nothing.findings(), 0);
+    assert!(nothing.resolved().is_empty());
+}
+
+#[test]
+fn a_finding_with_no_rule_or_an_unknown_one_is_refused() {
+    let (ws, _) = workspace();
+    let mut nameless = sentinel("{}", &["properties.query"]);
+    nameless.uuid = None;
+    let unknown = rule(
+        "sentinel",
+        "00000000-0000-4000-8003-0000000000ff",
+        State::Drifted,
+        json("{}"),
+        &["properties.query"],
+    );
+    let no_block = rule(
+        "splunk",
+        SENTINEL_UUID,
+        State::Drifted,
+        json("{}"),
+        &["search"],
+    );
+    let write_back = plan(&ws, &[nameless, unknown, no_block], &options());
+    assert_eq!(codes(&write_back), ["no_object", "no_object", "no_block"]);
+}
+
+#[test]
+fn a_path_the_tenant_does_not_hold_is_not_written() {
+    let (ws, _) = workspace();
+    let write_back = plan(
+        &ws,
+        &[sentinel(r#"{"properties":{}}"#, &["properties.query"])],
+        &options(),
+    );
+    assert_eq!(codes(&write_back), ["not_held"]);
+    let write_back = plan(
+        &ws,
+        &[sentinel(
+            r#"{"properties":{"query":5}}"#,
+            &["properties.query"],
+        )],
+        &options(),
+    );
+    assert_eq!(codes(&write_back), ["outside_schema"]);
+    let write_back = plan(
+        &ws,
+        &[sentinel(
+            r#"{"properties":{"query":"x"}}"#,
+            &["properties..query"],
+        )],
+        &options(),
+    );
+    assert_eq!(codes(&write_back), ["no_reverse_mapping"]);
+}
+
+#[test]
+fn a_block_s_own_severity_is_written_where_it_is_even_beside_other_blocks() {
+    let (ws, _) = workspace_with(
+        &[
+            (
+                SENTINEL,
+                "      title: Sentinel KQL Rule\n",
+                "      title: Sentinel KQL Rule\n      severity: Medium\n",
+            ),
+            (
+                SENTINEL,
+                "configurations:\n",
+                "configurations:\n  splunk:\n    enabled: true\n    name: S\n    status: STAGING\n    query: index=main\n    scheduling:\n      schedule:\n        cron: \"0 * * * *\"\n",
+            ),
+        ],
+        &[],
+    );
+    let held = r#"{"properties":{"severity":"High"}}"#;
+    let write_back = plan(&ws, &[sentinel(held, &["properties.severity"])], &options());
+    assert!(
+        write_back.not_expressible.is_empty(),
+        "{:?}",
+        write_back.not_expressible
+    );
+    assert_eq!(
+        write_back.files[0].paths[0],
+        "configurations.sentinel.alert.severity"
+    );
+    assert!(write_back.files[0].after.contains("      severity: High\n"));
+    assert!(
+        write_back.files[0]
+            .after
+            .contains("response:\n  alert_severity: High\n")
+    );
+}
+
+#[test]
+fn a_shared_field_the_rule_does_not_set_is_not_added() {
+    let (ws, _) = workspace_with(
+        &[(
+            SENTINEL,
+            "response:\n  alert_severity: High\n",
+            "response:\n  other: 1\n",
+        )],
+        &[],
+    );
+    let write_back = plan(
+        &ws,
+        &[sentinel(
+            r#"{"properties":{"severity":"Low"}}"#,
+            &["properties.severity"],
+        )],
+        &options(),
+    );
+    assert_eq!(codes(&write_back), ["field_unset"]);
+}
+
+#[test]
+fn a_held_text_that_does_not_compile_back_to_itself_is_refused() {
+    // Splunk trims the query it sends: leading white space never comes back.
+    let (ws, _) = workspace();
+    let finding = rule(
+        "splunk",
+        SPLUNK_UUID,
+        State::Drifted,
+        json(r#"{"search":"  index=main"}"#),
+        &["search"],
+    );
+    let write_back = plan(&ws, &[finding], &options());
+    assert!(write_back.files.is_empty());
+    assert_eq!(codes(&write_back), ["round_trip"]);
+    assert!(
+        write_back.not_expressible[0]
+            .reason
+            .contains("does not give what the tenant holds")
+    );
+}
+
+#[test]
+fn an_object_without_its_metadata_cannot_be_bumped() {
+    for (edit, needle) in [
+        ("  modified: 2026-01-02\n", "metadata.modified"),
+        ("  version: 1\n", "metadata.version"),
+    ] {
+        let (ws, _) = workspace_with(&[(SENTINEL, edit, "")], &[]);
+        let held = r#"{"properties":{"query":"x | take 1"}}"#;
+        let write_back = plan(&ws, &[sentinel(held, &["properties.query"])], &options());
+        assert!(write_back.files.is_empty());
+        assert_eq!(codes(&write_back), ["edit_failed"]);
+        assert!(
+            write_back.not_expressible[0].reason.contains(needle),
+            "{:?}",
+            write_back.not_expressible
+        );
+    }
+    let (ws, _) = workspace_with(&[(SENTINEL, "version: 1\n", "version: 1.5\n")], &[]);
+    let write_back = plan(
+        &ws,
+        &[sentinel(
+            r#"{"properties":{"query":"x | take 1"}}"#,
+            &["properties.query"],
+        )],
+        &options(),
+    );
+    assert!(
+        write_back.not_expressible[0]
+            .reason
+            .contains("neither an integer nor a semantic version")
+    );
+}
+
+#[test]
+fn a_rule_without_a_deployment_record_on_this_tenant_keeps_its_block() {
+    let mut delete = options();
+    delete.delete = true;
+    // The state records the rule on another tenant only.
+    let config = format!(
+        "{}{CS_TENANT}",
+        text(
+            "tests/fixtures/tide_corpus/current/.opentide/configurations/platforms/crowdstrike.toml"
+        )
+    );
+    let state_path = format!("/ws/.opentide/states/deployment/{TWO_UUID}.json");
+    let other = state(TWO_UUID).replace("\"prod\"", "\"dev\"");
+    let (ws, _) = workspace_with(
+        &[],
+        &[
+            (TWO_PATH, TWO_BLOCKS),
+            (CS_CONFIG, &config),
+            (&state_path, &other),
+        ],
+    );
+    let missing = rule("crowdstrike", TWO_UUID, State::Missing, Json::Null, &[]);
+    let write_back = plan(&ws, &[missing], &delete);
+    assert_eq!(write_back.reported[0].code, "not_recorded");
+    // No tenant is configured: the block serves no one tenant.
+    let state_path = format!("/ws/.opentide/states/deployment/{TWO_UUID}.json");
+    let (ws, _) = workspace_with(
+        &[],
+        &[(TWO_PATH, TWO_BLOCKS), (&state_path, &state(TWO_UUID))],
+    );
+    let missing = rule("crowdstrike", TWO_UUID, State::Missing, Json::Null, &[]);
+    let write_back = plan(&ws, &[missing], &delete);
+    assert_eq!(codes(&write_back), ["shared_block"]);
+    assert!(write_back.not_expressible[0].reason.contains("0 tenants"));
+    // A block the rule does not have, though the state records one.
+    let state_path = format!("/ws/.opentide/states/deployment/{SENTINEL_UUID}.json");
+    let (ws, _) = workspace_with(&[], &[(&state_path, &state(SENTINEL_UUID))]);
+    let missing = rule(
+        "crowdstrike",
+        SENTINEL_UUID,
+        State::Missing,
+        Json::Null,
+        &[],
+    );
+    let write_back = plan(&ws, &[missing], &delete);
+    assert_eq!(codes(&write_back), ["no_block"]);
+}
+
+// --- Sysdig's refusals -----------------------------------------------------
+
+#[test]
+fn a_sysdig_object_that_is_not_drifted_is_reported() {
+    let (ws, _) = sysdig_workspace();
+    let mut findings = Vec::new();
+    for state in [State::Missing, State::Lingering, State::NotDeployed] {
+        let mut finding = sysdig_finding(
+            Kind::SysdigPolicyName,
+            r#"{"policy_id":7}"#,
+            r#"{"name":"x"}"#,
+        );
+        finding.state = state;
+        findings.push(finding);
+    }
+    let write_back = plan(&ws, &findings, &options());
+    let reported: Vec<&str> = write_back.reported.iter().map(|entry| entry.code).collect();
+    assert_eq!(reported, ["missing", "lingering", "not_deployed"]);
+    assert!(write_back.files.is_empty() && write_back.not_expressible.is_empty());
+}
+
+#[test]
+fn a_falco_definition_that_cannot_be_matched_or_written_is_refused() {
+    let (ws, _) = sysdig_workspace();
+    let definition = |key: &str, held: &str| sysdig_finding(Kind::SysdigFalcoDefinition, key, held);
+    let toml = format!(
+        "{SYSDIG_TOML}\n[[macros]]\nname = \"user_known_shells\"\ncondition = \"again\"\ntenants = [\"staging\"]\n\n[[macros]]\nname = \"off\"\nenabled = false\ncondition = \"c\"\ntenants = [\"staging\"]\n"
+    );
+    let (dup, _) = workspace_with(&[], &[(SYSDIG_FILE, &toml)]);
+    let cases = [
+        (&ws, definition(r#"{"name":"m"}"#, r#"{}"#), "bad_key"),
+        (
+            &ws,
+            definition(r#"{"kind":"table","name":"m"}"#, r#"{}"#),
+            "bad_key",
+        ),
+        (
+            &ws,
+            definition(
+                r#"{"kind":"macro","name":"nope","append":false}"#,
+                r#"{"condition":"x"}"#,
+            ),
+            "no_entry",
+        ),
+        (
+            &ws,
+            definition(
+                r#"{"kind":"macro","name":"user_known_shells","append":true}"#,
+                r#"{"condition":"x"}"#,
+            ),
+            "no_entry",
+        ),
+        (
+            &dup,
+            definition(
+                r#"{"kind":"macro","name":"user_known_shells","append":false}"#,
+                r#"{"condition":"x"}"#,
+            ),
+            "duplicate_entry",
+        ),
+        (
+            &dup,
+            definition(
+                r#"{"kind":"macro","name":"off","append":false}"#,
+                r#"{"condition":"x"}"#,
+            ),
+            "no_entry",
+        ),
+        (
+            &ws,
+            definition(
+                r#"{"kind":"macro","name":"user_known_shells","append":false}"#,
+                r#"{"condition":"a\nb"}"#,
+            ),
+            "outside_schema",
+        ),
+        (
+            &ws,
+            definition(
+                r#"{"kind":"macro","name":"user_known_shells","append":false}"#,
+                r#"{}"#,
+            ),
+            "not_held",
+        ),
+        (
+            &ws,
+            definition(
+                r#"{"kind":"list","name":"corpus_list","append":false}"#,
+                r#"{}"#,
+            ),
+            "not_held",
+        ),
+        (
+            &ws,
+            definition(
+                r#"{"kind":"list","name":"corpus_list","append":false}"#,
+                r#"{"items":["a",1]}"#,
+            ),
+            "outside_schema",
+        ),
+    ];
+    for (workspace, finding, code) in cases {
+        let write_back = plan(workspace, &[finding.clone()], &options());
+        assert_eq!(codes(&write_back), [code], "{:?}", finding.key);
+        assert!(write_back.files.is_empty());
+    }
+    // No file at all.
+    let (bare, fs) = workspace();
+    fs.remove(SYSDIG_FILE);
+    let write_back = plan(
+        &bare,
+        &[definition(
+            r#"{"kind":"macro","name":"m"}"#,
+            r#"{"condition":"x"}"#,
+        )],
+        &options(),
+    );
+    assert_eq!(codes(&write_back), ["no_file"]);
+}
+
+#[test]
+fn a_policy_name_that_cannot_be_matched_is_refused() {
+    let (ws, _) = sysdig_workspace();
+    let name = |key: &str, held: &str| sysdig_finding(Kind::SysdigPolicyName, key, held);
+    let mut other_tenant = name(r#"{"policy_id":7}"#, r#"{"name":"x"}"#);
+    other_tenant.tenant = "elsewhere".to_owned();
+    let cases = [
+        (name(r#"{}"#, r#"{"name":"x"}"#), "bad_key"),
+        (name(r#"{"policy_id":7}"#, r#"{}"#), "not_held"),
+        (other_tenant, "no_tenant"),
+        (name(r#"{"policy_id":99}"#, r#"{"name":"x"}"#), "no_policy"),
+        (name(r#"{"policy_id":8}"#, r#"{"name":"x"}"#), "label_unset"),
+    ];
+    for (finding, code) in cases {
+        let write_back = plan(&ws, &[finding], &options());
+        assert_eq!(codes(&write_back), [code]);
+    }
+    // The id as digits is the same id.
+    let write_back = plan(
+        &ws,
+        &[name(r#"{"policy_id":"7"}"#, r#"{"name":"by digits"}"#)],
+        &options(),
+    );
+    assert_eq!(write_back.files.len(), 1);
+    // No file at all.
+    let (bare, fs) = workspace();
+    fs.remove(SYSDIG_FILE);
+    let write_back = plan(
+        &bare,
+        &[name(r#"{"policy_id":7}"#, r#"{"name":"x"}"#)],
+        &options(),
+    );
+    assert_eq!(codes(&write_back), ["no_file"]);
+}
+
+#[test]
+fn a_membership_that_cannot_be_written_is_refused_or_changes_nothing() {
+    let listed = |policies: &str| {
+        workspace_with(
+            &[(
+                "/ws/objects/rules/rule-0013-sysdig-falco.yaml",
+                POLICIES,
+                &format!("    schema: platform::sysdig::1.0\n    status: STAGING\n    policies: {policies}\n"),
+            )],
+            &[(SYSDIG_FILE, &one_tenant())],
+        )
+        .0
+    };
+    let membership =
+        |key: &str, held: &str| sysdig_finding(Kind::SysdigPolicyMembership, key, held);
+    let (ws, listed_nothing) = (
+        listed("[7]"),
+        membership(r#"{"policy_id":7}"#, r#"{"holds":true}"#),
+    );
+    // Already listed: nothing to write.
+    assert_eq!(
+        codes(&plan(&ws, &[listed_nothing], &options())),
+        ["no_change"]
+    );
+    // Bad keys and answers.
+    for (finding, code) in [
+        (membership(r#"{}"#, r#"{"holds":true}"#), "bad_key"),
+        (membership(r#"{"policy_id":7}"#, r#"{}"#), "not_held"),
+        (
+            membership(r#"{"policy_id":7}"#, r#"{"holds":"yes"}"#),
+            "not_held",
+        ),
+    ] {
+        assert_eq!(codes(&plan(&ws, &[finding], &options())), [code]);
+    }
+    let mut nameless = membership(r#"{"policy_id":7}"#, r#"{"holds":true}"#);
+    nameless.uuid = None;
+    assert_eq!(codes(&plan(&ws, &[nameless], &options())), ["bad_key"]);
+    let mut unknown = membership(r#"{"policy_id":7}"#, r#"{"holds":true}"#);
+    unknown.uuid = Some("00000000-0000-4000-8003-0000000000ff".to_owned());
+    assert_eq!(codes(&plan(&ws, &[unknown], &options())), ["no_object"]);
+    let mut no_block = membership(r#"{"policy_id":7}"#, r#"{"holds":true}"#);
+    no_block.uuid = Some(SENTINEL_UUID.to_owned());
+    assert_eq!(codes(&plan(&ws, &[no_block], &options())), ["no_block"]);
+    // A list that is not integers.
+    let words = listed("[seven]");
+    let finding = membership(r#"{"policy_id":7}"#, r#"{"holds":false}"#);
+    assert_eq!(
+        codes(&plan(&words, &[finding], &options())),
+        ["outside_schema"]
+    );
+    // Two Sysdig tenants: the ids differ per tenant.
+    let (two, _) = workspace_with(
+        &[(
+            "/ws/objects/rules/rule-0013-sysdig-falco.yaml",
+            POLICIES,
+            "    schema: platform::sysdig::1.0\n    status: STAGING\n    policies: [7]\n",
+        )],
+        &[(SYSDIG_FILE, SYSDIG_TOML)],
+    );
+    let finding = membership(r#"{"policy_id":9}"#, r#"{"holds":true}"#);
+    assert_eq!(codes(&plan(&two, &[finding], &options())), ["shared_block"]);
+}
+
+// --- apply ---------------------------------------------------------------
+
+/// A filesystem whose `n`th replace fails.
+struct Flaky {
+    inner: Arc<MemoryFs>,
+    fail_at: usize,
+    seen: std::sync::atomic::AtomicUsize,
+}
+
+impl FileSystem for Flaky {
+    fn read(&self, path: &Path) -> std::io::Result<Vec<u8>> {
+        self.inner.read(path)
+    }
+    fn kind(&self, path: &Path) -> std::io::Result<opentide_workspace::fs::EntryKind> {
+        self.inner.kind(path)
+    }
+    fn read_dir(&self, path: &Path) -> std::io::Result<Vec<opentide_workspace::fs::DirEntry>> {
+        self.inner.read_dir(path)
+    }
+    fn resolve(&self, path: &Path) -> PathBuf {
+        self.inner.resolve(path)
+    }
+}
+
+impl opentide_workspace::WriteFs for Flaky {
+    fn replace(
+        &self,
+        path: &Path,
+        before: &[u8],
+        after: &[u8],
+    ) -> Result<(), opentide_workspace::WriteError> {
+        let nth = self.seen.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        if nth == self.fail_at {
+            return Err(opentide_workspace::WriteError::Io(std::io::Error::other(
+                "disk full",
+            )));
+        }
+        self.inner.replace(path, before, after)
+    }
+    fn rename_file(&self, from: &Path, to: &Path) -> std::io::Result<()> {
+        self.inner.rename_file(from, to)
+    }
+    fn same_file(&self, a: &Path, b: &Path) -> bool {
+        self.inner.same_file(a, b)
+    }
+    fn write_durable(&self, path: &Path, bytes: &[u8]) -> std::io::Result<()> {
+        self.inner.write_durable(path, bytes)
+    }
+    fn remove_durable(&self, path: &Path) -> std::io::Result<()> {
+        self.inner.remove_durable(path)
+    }
+}
+
+#[test]
+fn a_write_that_fails_puts_back_the_files_written_before_it() {
+    let (ws, fs) = workspace();
+    let findings = [
+        sentinel(
+            r#"{"properties":{"query":"A | take 1"}}"#,
+            &["properties.query"],
+        ),
+        rule(
+            "splunk",
+            SPLUNK_UUID,
+            State::Drifted,
+            json(r#"{"search":"index=x"}"#),
+            &["search"],
+        ),
+    ];
+    let write_back = plan(&ws, &findings, &options());
+    assert_eq!(write_back.files.len(), 2);
+    let flaky = Flaky {
+        inner: Arc::clone(&fs),
+        fail_at: 1,
+        seen: std::sync::atomic::AtomicUsize::new(0),
+    };
+    let error = apply(&write_back, &flaky).unwrap_err();
+    assert!(
+        matches!(
+            error,
+            opentide_compile::write_back::ApplyError::Io { restored: true, .. }
+        ),
+        "{error:?}"
+    );
+    let message = error.to_string();
+    assert!(
+        message.contains("disk full") && message.contains("put back"),
+        "{message}"
+    );
+    for file in &write_back.files {
+        assert_eq!(
+            String::from_utf8(fs.read(&file.path).unwrap()).unwrap(),
+            file.before
+        );
+    }
+}

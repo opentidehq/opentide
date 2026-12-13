@@ -1,0 +1,592 @@
+//! Format-preserving edits of a TOML configuration file, on `toml_edit`:
+//! the comments, the order of keys and tables, the quoting and the layout
+//! around each value stay, and only the values an [`Op`] names change.
+//!
+//! A value keeps the layout (the blanks and comments) around it, and the
+//! quoting of a string it replaces where the new text allows (a literal
+//! `'...'` stays literal, a multi-line string stays multi-line). A list of
+//! strings keeps the items that stay, with their comments, in their places.
+
+use toml_edit::{Array, DocumentMut, Item, Value};
+
+/// One step of a path into a document.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Seg {
+    /// A table's key.
+    Key(String),
+    /// An array's index: of a `[[table]]` array, or of an inline array.
+    Index(usize),
+}
+
+impl Seg {
+    /// A key.
+    pub fn key(name: &str) -> Self {
+        Self::Key(name.to_owned())
+    }
+}
+
+/// The text of a path, `macros[0].condition`.
+pub fn dotted(path: &[Seg]) -> String {
+    let mut out = String::new();
+    for seg in path {
+        match seg {
+            Seg::Key(name) => {
+                if !out.is_empty() {
+                    out.push('.');
+                }
+                out.push_str(name);
+            }
+            Seg::Index(index) => out.push_str(&format!("[{index}]")),
+        }
+    }
+    out
+}
+
+/// What a value becomes.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum New {
+    /// A string.
+    Text(String),
+    /// An array of strings.
+    Texts(Vec<String>),
+}
+
+/// An edit: replace the value at `path`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Op {
+    /// Where.
+    pub path: Vec<Seg>,
+    /// To what.
+    pub value: New,
+}
+
+/// Why an edit was not made.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Error {
+    /// The file does not read as TOML.
+    Unreadable(String),
+    /// The path names nothing in the file.
+    NotFound(String),
+    /// The value at the path is not the kind the op writes.
+    Kind(String),
+    /// Reading the result back found more changed than the ops name.
+    Changed,
+}
+
+impl std::fmt::Display for Error {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Unreadable(why) => write!(f, "the file does not read as TOML: {why}"),
+            Self::NotFound(path) => write!(f, "{path} is not in the file"),
+            Self::Kind(path) => write!(f, "{path} is not a value of the kind the edit writes"),
+            Self::Changed => f.write_str("the edit would change more than the named values"),
+        }
+    }
+}
+
+impl std::error::Error for Error {}
+
+/// Applies `ops` to `source`.
+///
+/// # Errors
+///
+/// An [`Error`]; nothing is returned in part.
+pub fn apply(source: &str, ops: &[Op]) -> Result<String, Error> {
+    let mut document: DocumentMut = source
+        .parse()
+        .map_err(|error: toml_edit::TomlError| Error::Unreadable(error.message().to_owned()))?;
+    let before = document.clone();
+    for op in ops {
+        let path = dotted(&op.path);
+        let value = locate(&mut document, &op.path).ok_or_else(|| Error::NotFound(path.clone()))?;
+        match (&op.value, &*value) {
+            (New::Text(text), Value::String(_)) => {
+                *value = string_like(value, text);
+            }
+            (New::Texts(texts), Value::Array(old)) => {
+                let new = strings_like(old, texts).ok_or(Error::Kind(path))?;
+                *value = Value::Array(new);
+            }
+            _ => return Err(Error::Kind(path)),
+        }
+    }
+    let out = document.to_string();
+    verify(&before, &out, ops)?;
+    Ok(out)
+}
+
+/// The result must read back as the original with the ops applied: compared
+/// as values (each text read straight into a [`crate::Json`]), so layout never
+/// counts.
+fn verify(before: &DocumentMut, after: &str, ops: &[Op]) -> Result<(), Error> {
+    let mut expected = before.clone();
+    for op in ops {
+        let Some(slot) = locate(&mut expected, &op.path) else {
+            return Err(Error::Changed);
+        };
+        *slot = match &op.value {
+            New::Text(text) => Value::from(text.as_str()),
+            New::Texts(texts) => Value::Array(texts.iter().map(String::as_str).collect()),
+        };
+    }
+    let read = |text: &str| -> Result<crate::Json, Error> {
+        ::toml::from_str(text).map_err(|error| Error::Unreadable(error.message().to_owned()))
+    };
+    if read(after)? == read(&expected.to_string())? {
+        Ok(())
+    } else {
+        Err(Error::Changed)
+    }
+}
+
+/// The value at `path`, through tables, arrays of tables, inline tables and
+/// arrays.
+fn locate<'d>(document: &'d mut DocumentMut, path: &[Seg]) -> Option<&'d mut Value> {
+    let mut at: Cursor<'d> = Cursor::Item(document.as_item_mut());
+    for seg in path {
+        at = at.step(seg)?;
+    }
+    match at {
+        Cursor::Item(Item::Value(value)) | Cursor::Value(value) => Some(value),
+        Cursor::Item(_) | Cursor::Table(_) => None,
+    }
+}
+
+/// Where a walk is: on an item, on a table of an array of tables, or inside
+/// an inline value (an inline table's or an array's member).
+enum Cursor<'d> {
+    Item(&'d mut Item),
+    Table(&'d mut toml_edit::Table),
+    Value(&'d mut Value),
+}
+
+impl<'d> Cursor<'d> {
+    fn step(self, seg: &Seg) -> Option<Cursor<'d>> {
+        match (self, seg) {
+            (Self::Item(Item::Table(table)) | Self::Table(table), Seg::Key(key)) => {
+                table.get_mut(key).map(Cursor::Item)
+            }
+            (Self::Item(Item::ArrayOfTables(tables)), Seg::Index(index)) => {
+                tables.get_mut(*index).map(Cursor::Table)
+            }
+            (Self::Item(Item::Value(value)) | Self::Value(value), seg) => match (value, seg) {
+                (Value::InlineTable(table), Seg::Key(key)) => table.get_mut(key).map(Cursor::Value),
+                (Value::Array(array), Seg::Index(index)) => {
+                    array.get_mut(*index).map(Cursor::Value)
+                }
+                _ => None,
+            },
+            _ => None,
+        }
+    }
+}
+
+/// Whether `text` can sit inside a TOML literal string (`'...'`): no quote,
+/// no control character other than a tab (a line break only in a
+/// multi-line one).
+fn literal_safe(text: &str, multiline: bool) -> bool {
+    !text.contains('\'')
+        && !text.contains('\r')
+        && text
+            .chars()
+            .all(|c| c == '\t' || (multiline && c == '\n') || !c.is_control())
+}
+
+/// `text` as a string, in the style of `old`'s quoting where `text` allows.
+fn string_like(old: &Value, text: &str) -> Value {
+    let raw = old
+        .as_str()
+        .and(match old {
+            Value::String(formatted) => formatted.as_repr(),
+            _ => None,
+        })
+        .and_then(|repr| repr.as_raw().as_str())
+        .unwrap_or_default();
+    let literal = if raw.starts_with("'''") && literal_safe(text, true) {
+        Some(if text.contains('\n') {
+            format!("'''\n{text}'''")
+        } else {
+            format!("'''{text}'''")
+        })
+    } else if raw.starts_with('\'') && literal_safe(text, false) {
+        Some(format!("'{text}'"))
+    } else {
+        None
+    };
+    let mut value = match literal {
+        // The quoting is kept by parsing the new value as the text it is
+        // written as; a form that does not read back as `text` is dropped.
+        Some(raw) => raw
+            .parse::<Value>()
+            .ok()
+            .filter(|parsed| parsed.as_str() == Some(text))
+            .unwrap_or_else(|| Value::from(text)),
+        None => Value::from(text),
+    };
+    *value.decor_mut() = old.decor().clone();
+    value
+}
+
+/// Whether a comment sits anywhere in the array's layout.
+fn commented(old: &Array) -> bool {
+    let has = |raw: Option<&toml_edit::RawString>| {
+        raw.and_then(toml_edit::RawString::as_str)
+            .is_some_and(|text| text.contains('#'))
+    };
+    old.iter().any(|item| {
+        let decor = item.decor();
+        has(decor.prefix()) || has(decor.suffix())
+    }) || old
+        .trailing()
+        .as_str()
+        .is_some_and(|text| text.contains('#'))
+        || has(old.decor().prefix())
+        || has(old.decor().suffix())
+}
+
+/// `texts` as an array, in the layout of `old`. Without comments in the
+/// array, the items that stay keep their place and a new item takes the layout
+/// of its neighbours. With comments, a comment belongs to the place it is
+/// written at, so the items are replaced place by place and extra ones are
+/// appended after the last (whose own comment must not precede the comma);
+/// fewer items than the array holds cannot keep every comment, and `None` is
+/// returned, as it is when `old` holds an item that is not a string.
+fn strings_like(old: &Array, texts: &[String]) -> Option<Array> {
+    let mut held: Vec<(&str, &Value)> = Vec::new();
+    for item in old {
+        held.push((item.as_str()?, item));
+    }
+    let first = old.get(0).map(|item| item.decor().clone());
+    let rest = old
+        .get(1)
+        .map(|item| item.decor().clone())
+        .or_else(|| first.clone());
+    let layout = |place: usize| {
+        if place == 0 {
+            first.clone()
+        } else {
+            rest.clone()
+        }
+    };
+    let mut array = Array::new();
+    if commented(old) {
+        if texts.len() < held.len() {
+            return None;
+        }
+        let last_comment = old.iter().last().is_some_and(|item| {
+            item.decor()
+                .suffix()
+                .and_then(toml_edit::RawString::as_str)
+                .is_some_and(|text| text.contains('#'))
+        });
+        if texts.len() > held.len() && last_comment {
+            return None;
+        }
+        // The break before `]` belongs to the last item; it moves to the new
+        // last one.
+        let tail = old
+            .iter()
+            .last()
+            .and_then(|item| item.decor().suffix().cloned());
+        for (place, text) in texts.iter().enumerate() {
+            let value = match held.get(place) {
+                Some((_, old_item)) => string_like(old_item, text),
+                None => {
+                    let mut value = Value::from(text.as_str());
+                    if let Some(layout) = layout(place) {
+                        // The layout of an item, without the comment that
+                        // follows the comma before it.
+                        let prefix = layout
+                            .prefix()
+                            .and_then(toml_edit::RawString::as_str)
+                            .unwrap_or_default();
+                        let prefix = prefix.rfind('\n').map_or_else(
+                            || prefix.to_owned(),
+                            |at| format!("\n{}", prefix.get(at + 1..).unwrap_or_default()),
+                        );
+                        value.decor_mut().set_prefix(prefix);
+                    }
+                    value
+                }
+            };
+            array.push_formatted(value);
+        }
+        if texts.len() > held.len() {
+            if let Some(item) = array.get_mut(held.len() - 1) {
+                item.decor_mut().set_suffix("");
+            }
+            if let (Some(tail), Some(last)) = (tail, array.get_mut(texts.len() - 1)) {
+                last.decor_mut().set_suffix(tail);
+            }
+        }
+    } else {
+        let mut used = vec![false; held.len()];
+        for (place, text) in texts.iter().enumerate() {
+            let kept = held
+                .iter()
+                .enumerate()
+                .find(|(at, (held, _))| !used[*at] && *held == text.as_str());
+            if let Some((at, (_, value))) = kept {
+                used[at] = true;
+                let mut value = (*value).clone();
+                if let Some(layout) = layout(place) {
+                    *value.decor_mut() = layout;
+                }
+                array.push_formatted(value);
+            } else {
+                let mut value = Value::from(text.as_str());
+                match layout(place) {
+                    Some(layout) => *value.decor_mut() = layout,
+                    None if place > 0 => value.decor_mut().set_prefix(" "),
+                    None => {}
+                }
+                array.push_formatted(value);
+            }
+        }
+    }
+    array.set_trailing(old.trailing().clone());
+    array.set_trailing_comma(old.trailing_comma());
+    *array.decor_mut() = old.decor().clone();
+    Some(array)
+}
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn text(path: &[Seg], value: &str) -> Op {
+        Op {
+            path: path.to_vec(),
+            value: New::Text(value.to_owned()),
+        }
+    }
+
+    fn texts(path: &[Seg], values: &[&str]) -> Op {
+        Op {
+            path: path.to_vec(),
+            value: New::Texts(values.iter().map(|text| (*text).to_owned()).collect()),
+        }
+    }
+
+    fn at(table: &str, index: usize, key: &str) -> Vec<Seg> {
+        vec![Seg::key(table), Seg::Index(index), Seg::key(key)]
+    }
+
+    #[test]
+    fn a_value_is_replaced_and_the_rest_of_the_file_is_not_touched() {
+        let before = "# sysdig\n[[tenants]]\nname = \"eu\"   # the tenant\n\n[[macros]]\nname   = \"m\"\ncondition = \"a and b\"  # why\ntenants = [\"eu\"]\n\n[[macros]]\nname = \"n\"\ncondition = \"c\"\n";
+        let after = before.replace(
+            "condition = \"a and b\"  # why",
+            "condition = \"a and c\"  # why",
+        );
+        assert_eq!(
+            apply(before, &[text(&at("macros", 0, "condition"), "a and c")]).unwrap(),
+            after
+        );
+    }
+
+    #[test]
+    fn a_literal_string_stays_literal() {
+        let before =
+            "[[macros]]\ncondition = 'a and \"b\"'\n[[macros]]\ncondition = '''\nx\ny'''\n";
+        let after =
+            "[[macros]]\ncondition = 'proc.name = \"c\"'\n[[macros]]\ncondition = '''\nx\nz'''\n";
+        let got = apply(
+            before,
+            &[
+                text(&at("macros", 0, "condition"), "proc.name = \"c\""),
+                text(&at("macros", 1, "condition"), "x\nz"),
+            ],
+        )
+        .unwrap();
+        assert_eq!(got, after);
+    }
+
+    #[test]
+    fn a_text_a_literal_cannot_hold_is_written_basic() {
+        let before = "condition = 'x'\n";
+        let got = apply(before, &[text(&[Seg::key("condition")], "it's")]).unwrap();
+        let reread: DocumentMut = got.parse().unwrap();
+        assert_eq!(reread["condition"].as_str(), Some("it's"));
+        assert!(got.starts_with("condition = \""), "{got}");
+    }
+
+    #[test]
+    fn a_commented_list_is_replaced_place_by_place_and_keeps_its_comments() {
+        let before = "[[lists]]\nname = \"l\"\nitems = [\n  \"a\", # first\n  \"b\",\n  \"c\"\n]\n";
+        let after = "[[lists]]\nname = \"l\"\nitems = [\n  \"a\", # first\n  \"x\",\n  \"c\",\n  \"d\"\n]\n";
+        let got = apply(
+            before,
+            &[texts(&at("lists", 0, "items"), &["a", "x", "c", "d"])],
+        )
+        .unwrap();
+        assert_eq!(got, after);
+        // Fewer items cannot keep each comment where it was written.
+        assert!(matches!(
+            apply(before, &[texts(&at("lists", 0, "items"), &["a", "c"])]),
+            Err(Error::Kind(_))
+        ));
+    }
+
+    #[test]
+    fn a_list_without_comments_keeps_the_items_that_stay() {
+        let before = "[[lists]]\nitems = [\n  \"a\",\n  \"b\",\n  \"c\",\n]\n";
+        let got = apply(before, &[texts(&at("lists", 0, "items"), &["a", "c", "d"])]).unwrap();
+        assert_eq!(
+            got,
+            "[[lists]]\nitems = [\n  \"a\",\n  \"c\",\n  \"d\",\n]\n"
+        );
+    }
+
+    #[test]
+    fn a_one_line_list_stays_on_one_line() {
+        let before = "[[lists]]\nitems = [\"a\", \"b\"]\n";
+        let got = apply(before, &[texts(&at("lists", 0, "items"), &["a", "x", "y"])]).unwrap();
+        assert_eq!(got, "[[lists]]\nitems = [\"a\", \"x\", \"y\"]\n");
+    }
+
+    #[test]
+    fn a_policy_name_is_reached_through_tables_and_inline_tables() {
+        let path = [
+            Seg::key("tenants"),
+            Seg::Index(0),
+            Seg::key("setup"),
+            Seg::key("policies"),
+            Seg::Index(1),
+            Seg::key("name"),
+        ];
+        let tables = "[[tenants]]\nname = \"t\"\n[[tenants.setup.policies]]\nid = 1\nname = \"a\"\n\n[[tenants.setup.policies]]\nid = 2\nname = \"b\" # label\n";
+        let got = apply(tables, &[text(&path, "renamed")]).unwrap();
+        assert_eq!(
+            got,
+            tables.replace("name = \"b\" # label", "name = \"renamed\" # label")
+        );
+        let inline = "[[tenants]]\nname = \"t\"\n[tenants.setup]\npolicies = [{ id = 1, name = \"a\" }, { id = 2, name = \"b\" }]\n";
+        let got = apply(inline, &[text(&path, "renamed")]).unwrap();
+        assert_eq!(
+            got,
+            inline.replace("name = \"b\" }", "name = \"renamed\" }")
+        );
+    }
+
+    #[test]
+    fn what_is_not_there_or_not_a_string_is_refused() {
+        let before = "[[macros]]\ncondition = \"a\"\nn = 1\n";
+        assert!(matches!(
+            apply(before, &[text(&at("macros", 3, "condition"), "x")]),
+            Err(Error::NotFound(_))
+        ));
+        assert!(matches!(
+            apply(before, &[text(&at("macros", 0, "n"), "x")]),
+            Err(Error::Kind(_))
+        ));
+        assert!(matches!(
+            apply(before, &[texts(&at("macros", 0, "condition"), &["x"])]),
+            Err(Error::Kind(_))
+        ));
+        assert!(matches!(apply("a = = 1", &[]), Err(Error::Unreadable(_))));
+    }
+
+    #[test]
+    fn a_path_is_written_with_dots_and_indexes() {
+        assert_eq!(
+            dotted(&[Seg::key("a"), Seg::Index(1), Seg::key("b")]),
+            "a[1].b"
+        );
+        assert_eq!(dotted(&[]), "");
+        assert_eq!(dotted(&[Seg::key("a"), Seg::key("b")]), "a.b");
+    }
+
+    #[test]
+    fn each_error_says_what_it_is() {
+        assert!(
+            Error::Unreadable("x".into())
+                .to_string()
+                .contains("does not read as TOML")
+        );
+        assert_eq!(
+            Error::NotFound("a".into()).to_string(),
+            "a is not in the file"
+        );
+        assert!(
+            Error::Kind("a".into())
+                .to_string()
+                .starts_with("a is not a value")
+        );
+        assert!(
+            Error::Changed
+                .to_string()
+                .contains("more than the named values")
+        );
+    }
+
+    #[test]
+    fn a_literal_holds_only_what_a_literal_can() {
+        assert!(literal_safe("abc \t", false));
+        assert!(!literal_safe("it's", false));
+        assert!(!literal_safe("a\nb", false));
+        assert!(literal_safe("a\nb", true));
+        assert!(!literal_safe("a\r\nb", true));
+        assert!(!literal_safe("a\u{7}b", true));
+        assert!(!literal_safe("a\u{7}b", false));
+    }
+
+    #[test]
+    fn a_multi_line_literal_keeps_its_form_for_one_line_and_for_more() {
+        let before = "c = \'\'\'\nx\ny\'\'\'\n";
+        assert_eq!(
+            apply(before, &[text(&[Seg::key("c")], "just one")]).unwrap(),
+            "c = \'\'\'just one\'\'\'\n"
+        );
+        let before = "c = 'x'\n";
+        assert_eq!(
+            apply(before, &[text(&[Seg::key("c")], "has\nbreak")])
+                .unwrap()
+                .parse::<DocumentMut>()
+                .unwrap()["c"]
+                .as_str(),
+            Some("has\nbreak")
+        );
+    }
+
+    #[test]
+    fn an_array_with_a_comment_before_its_close_takes_new_items_after_the_last() {
+        let before = "items = [\n  \"a\",\n  \"b\" # last\n]\n";
+        // A comment on the last item cannot sit before a comma: no append.
+        assert!(matches!(
+            apply(before, &[texts(&[Seg::key("items")], &["a", "b", "c"])]),
+            Err(Error::Kind(_))
+        ));
+        // Fewer items than the array holds cannot keep each comment.
+        assert!(matches!(
+            apply(before, &[texts(&[Seg::key("items")], &["a"])]),
+            Err(Error::Kind(_))
+        ));
+        let same = apply(before, &[texts(&[Seg::key("items")], &["x", "y"])]).unwrap();
+        assert_eq!(same, "items = [\n  \"x\",\n  \"y\" # last\n]\n");
+    }
+
+    #[test]
+    fn an_array_with_an_item_that_is_not_a_string_is_not_rewritten() {
+        assert!(matches!(
+            apply("items = [1, 2]\n", &[texts(&[Seg::key("items")], &["a"])]),
+            Err(Error::Kind(_))
+        ));
+    }
+
+    #[test]
+    fn an_empty_array_takes_its_first_items() {
+        assert_eq!(
+            apply("items = []\n", &[texts(&[Seg::key("items")], &["a", "b"])]).unwrap(),
+            "items = [\"a\", \"b\"]\n"
+        );
+    }
+
+    #[test]
+    fn an_array_that_shrinks_without_comments_keeps_its_layout() {
+        let before = "items = [\n  \"a\",\n  \"b\",\n]\n";
+        assert_eq!(
+            apply(before, &[texts(&[Seg::key("items")], &["b"])]).unwrap(),
+            "items = [\n  \"b\",\n]\n"
+        );
+    }
+}

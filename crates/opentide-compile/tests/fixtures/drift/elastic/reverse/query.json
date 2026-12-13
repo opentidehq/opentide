@@ -1,0 +1,5 @@
+{
+  "field": "query",
+  "held": "process.name: \"cmd.exe\" and not user.name: \"SYSTEM\"",
+  "text": "process.name: \"cmd.exe\" and not user.name: \"SYSTEM\""
+}
