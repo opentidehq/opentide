@@ -74,6 +74,11 @@ const UPDATE_WRITE: usize = 7;
 /// The recording as a deploy of an unchanged report sends it: without the
 /// second step's `PUT` (the tenant's report is the body it would send).
 fn unchanged_second_step() -> Replayed {
+    start(unchanged_second_step_cassette(usize::MAX))
+}
+
+/// [`unchanged_second_step`]'s recording, cut to its first *len* interactions.
+fn unchanged_second_step_cassette(len: usize) -> opentide_cassette::Cassette {
     let recorded = support::cassette("carbon_black/deploy");
     let interactions = recorded
         .interactions
@@ -81,12 +86,13 @@ fn unchanged_second_step() -> Replayed {
         .enumerate()
         .filter(|(index, _)| *index != UPDATE_WRITE)
         .map(|(_, interaction)| interaction.clone())
+        .take(len)
         .collect();
-    start(opentide_cassette::Cassette::new(
+    opentide_cassette::Cassette::new(
         &recorded.scenario,
         recorded.recorded_from.clone(),
         interactions,
-    ))
+    )
 }
 
 fn start(cassette: opentide_cassette::Cassette) -> Replayed {
@@ -343,7 +349,7 @@ fn carbon_black_the_deployer_sends_the_documented_requests() {
         second
             .events
             .iter()
-            .map(|event| event.name)
+            .map(|event| event.name.as_str())
             .collect::<Vec<_>>(),
         ["rule_unchanged"]
     );
@@ -391,8 +397,12 @@ fn second_step_over(edit: impl FnOnce(&mut serde_json::Value)) -> (Replayed, Rep
     *answer = held.to_string();
     // The first step's writes are not under test.
     recorded.interactions.drain(..4);
+    // The lookup's three reads and the one write.
+    recorded.interactions.truncate(4);
     let tenant = start(recorded);
-    let change = block_on(async { CarbonBlack.deploy_report(tenant.cx(), &step).await }).unwrap();
+    let change = block_on(async { CarbonBlack.deploy_report(tenant.cx(), &step).await })
+        .unwrap()
+        .unwrap();
     (tenant, change)
 }
 
@@ -400,7 +410,8 @@ fn second_step_over(edit: impl FnOnce(&mut serde_json::Value)) -> (Replayed, Rep
 /// timestamp aside): nothing is written, the lookup's three reads alone.
 #[test]
 fn carbon_black_a_report_held_as_sent_is_read_and_not_written() {
-    let tenant = unchanged_second_step();
+    // The create's four calls, then the second step's three reads.
+    let tenant = start(unchanged_second_step_cassette(7));
     let inputs = fixture("carbon_black");
     let now = 1_793_088_000;
     let steps = items(inputs.get("deploy").unwrap());
@@ -415,6 +426,7 @@ fn carbon_black_a_report_held_as_sent_is_read_and_not_written() {
             .deploy_report(tenant.cx(), &plan(&steps[1], now + 60))
             .await
     })
+    .unwrap()
     .unwrap();
     assert_eq!(change2, ReportChange::Unchanged);
     let sent: Vec<(String, String)> = tenant.proxy.requests()[before..]
