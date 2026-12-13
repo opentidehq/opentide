@@ -2315,3 +2315,29 @@ fn a_report_that_differs_from_the_name_by_white_space_is_another_report() {
     );
     assert!(own.is_empty(), "{own:?}");
 }
+
+#[test]
+fn a_modifier_that_cannot_apply_refuses_the_carbon_black_severity() {
+    let (path, config) = carbon_black_setup();
+    // A `prefix` on a list: the modifier cannot apply to the rule, so the
+    // block as the deploy sends it is unknown.
+    let broken = format!(
+        "{config}\n[[modifiers]]\nconditions = {{ tenants = [\"prod\"] }}\n[modifiers.prefix]\ntags = \"x\"\n"
+    );
+    let edit = (
+        "/ws/objects/rules/rule-0005-carbon-black-lucene.yaml",
+        "    status: STAGING\n",
+        "    status: STAGING\n    tags: [a]\n",
+    );
+    let (ws, _) = workspace_with(&[edit], &[(&path, &broken)]);
+    let severity = rule(
+        "carbon_black_cloud",
+        CBC_UUID,
+        State::Drifted,
+        json(r#"{"severity":3}"#),
+        &["severity"],
+    );
+    let write_back = plan(&ws, &[severity], &options());
+    assert!(write_back.files().is_empty(), "{:?}", write_back.files());
+    assert_eq!(codes(&write_back), ["config_unreadable"]);
+}

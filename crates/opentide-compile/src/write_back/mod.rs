@@ -891,16 +891,17 @@ impl Planner<'_> {
                 "the comparison found the rule drifted and names no field",
             );
         }
-        // Only a field that reads another part of the block needs it as sent.
-        let effective = if reverse::fields(platform)
-            .iter()
-            .any(|field| field.coupled.is_some())
-        {
-            self.sent_block(&finding.platform, uuid, &finding.tenant)
-        } else {
-            Ok(None)
-        };
         for path in &finding.paths {
+            // Only a field that reads another part of the block needs it as
+            // the deploy sends it: any other is written without reading the
+            // configuration.
+            let coupled =
+                reverse::lookup(platform, path).is_some_and(|(field, _)| field.coupled.is_some());
+            let effective = if coupled {
+                self.sent_block(&finding.platform, uuid, &finding.tenant)
+            } else {
+                Ok(None)
+            };
             self.rule_field(index, finding, (&file, &data, block), &effective, path);
         }
     }

@@ -27,6 +27,9 @@ pub enum Shape {
     /// The name the platform's forward table maps to the held string
     /// (`(held, name)`).
     Table(&'static [(&'static str, &'static str)]),
+    /// As [`Shape::Table`], the held string read as the platform reads it:
+    /// without white space at its ends and in any case (Sysdig's names).
+    FoldedTable(&'static [(&'static str, &'static str)]),
     /// The held integer, when it is in `min..=max`: a number the block holds
     /// as it is.
     Int(i64, i64),
@@ -546,8 +549,8 @@ fn sysdig_priority(value: &Json) -> Json {
 const SYSDIG: &[Field] = &[Field {
     canon: Some(sysdig_priority),
     shared: Some(SHARED_SEVERITY),
-    shared_shape: Some(Shape::Table(SYSDIG_PRIORITY_SHARED)),
-    shape: Shape::Table(SYSDIG_PRIORITY),
+    shared_shape: Some(Shape::FoldedTable(SYSDIG_PRIORITY_SHARED)),
+    shape: Shape::FoldedTable(SYSDIG_PRIORITY),
     ..text_field(
         "priority",
         "sysdig::derive_priority",
@@ -1013,7 +1016,13 @@ impl Field {
                 .iter()
                 .find(|name| **name == held)
                 .map_or_else(|| Err(outside(&format!("`{held}`"))), |name| text(name)),
-            (Shape::Table(table), Json::Str(held)) => table
+            (Shape::Table(table), Json::Str(held)) => {
+                table.iter().find(|(from, _)| from == held).map_or_else(
+                    || Err(outside(&format!("`{held}`"))),
+                    |(_, name)| text(name),
+                )
+            }
+            (Shape::FoldedTable(table), Json::Str(held)) => table
                 .iter()
                 .find(|(from, _)| from.eq_ignore_ascii_case(held.trim()))
                 .map_or_else(
@@ -1461,6 +1470,26 @@ mod tests {
         assert_eq!(
             priority.shared_text(&Json::Str("\tERROR\n".into())),
             Ok(Value::Text("High".into()))
+        );
+        // Only Sysdig's names are read that way: the other platforms'
+        // connectors do not trim or fold, so a padded or re-cased value is
+        // not the held one.
+        let defender = &DEFENDER[1];
+        assert!(defender.text(&Json::Str("high".into())).is_ok());
+        for held in [" high ", "High", "HIGH"] {
+            assert_eq!(
+                defender.text(&Json::Str(held.into())).unwrap_err().code,
+                "outside_schema",
+                "{held:?}"
+            );
+        }
+        let exabeam = &EXABEAM[1];
+        assert_eq!(
+            exabeam
+                .shared_text(&Json::Str(" low".into()))
+                .unwrap_err()
+                .code,
+            "outside_schema"
         );
         assert!(priority.text(&Json::Str("war ning".into())).is_err());
     }
