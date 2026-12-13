@@ -2101,3 +2101,34 @@ fn a_harfanglab_sigma_rule_is_not_written_back_from_its_yaml() {
     assert_eq!(codes(&write_back), ["compiled_from_parts"]);
     assert!(write_back.not_expressible[0].reason.contains("Sigma"));
 }
+
+#[test]
+fn an_empty_or_null_block_field_is_unset_and_the_shared_level_is_written_instead() {
+    for unset in ["\"\"", "null"] {
+        let (ws, _) = workspace_with(
+            &[(
+                SENTINEL,
+                "      title: Sentinel KQL Rule\n",
+                &format!("      title: Sentinel KQL Rule\n      severity: {unset}\n"),
+            )],
+            &[],
+        );
+        let held = r#"{"properties":{"severity":"Low"}}"#;
+        let write_back = plan(&ws, &[sentinel(held, &["properties.severity"])], &options());
+        assert!(
+            write_back.not_expressible.is_empty(),
+            "{unset}: {:?}",
+            write_back.not_expressible
+        );
+        assert_eq!(
+            write_back.files[0].paths[0], "response.alert_severity",
+            "{unset}"
+        );
+        assert!(
+            write_back.files[0]
+                .after
+                .contains(&format!("severity: {unset}\n")),
+            "{unset}"
+        );
+    }
+}
