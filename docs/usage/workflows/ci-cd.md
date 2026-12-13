@@ -179,7 +179,7 @@ Each step restores the trusted configuration from the default branch first, as t
 | Provider | Where the report goes |
 |----------|-----------------------|
 | GitHub | appended to the step summary by a following step that runs even when the backtest failed |
-| GitLab | a note on the merge request, updated in place on a rerun, posted with the CI/CD variable `OPENTIDE_BACKTEST_TOKEN` (a project access token with `api`); without it the job logs that no note is posted and keeps the report as an artifact |
+| GitLab | a note on the merge request, updated in place on a rerun, posted with the CI/CD variable `OPENTIDE_BACKTEST_TOKEN` (a masked project access token with the `api` scope; the job token cannot write notes). A note that cannot be posted (a refused token, a timeout) is logged and never fails the job; without it the job logs that no note is posted and keeps the report as an artifact |
 | Azure | a build summary |
 
 The step fails on any non-zero exit code: `1` when a result is at `error`, `2` for a usage error or a `backtest.toml` with an error. There is no credential guard that skips the step: a tenant whose credential variables are unset (a fork's pull request, or the first run before secrets exist), or whose credentials are refused, is `unreachable`, and the report names the variables to set. That fails the step only once the gate is on (`breach = "error"`; the bundled `breach = "warning"` fails nothing), and `unmeasured = "warning"` reports unreachable tenants without failing. A backtest tenant may use a read-only credential of its own (`[tenants.backtest]`).

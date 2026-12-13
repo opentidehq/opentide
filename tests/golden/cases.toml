@@ -2877,20 +2877,6 @@ variant = "no-prune"
 args = ["setup", "ci", "gitlab", "--no-prune", "--yes"]
 fixtures = ["tide-corpus"]
 
-# #3662: --backtest and --no-backtest write the pipeline as before while no
-# platform can backtest: the header records nothing and no step is written.
-[[case]]
-command = "setup ci"
-variant = "backtest"
-args = ["setup", "ci", "github", "--backtest", "--yes"]
-fixtures = ["tide-corpus"]
-
-[[case]]
-command = "setup ci"
-variant = "no-backtest"
-args = ["setup", "ci", "gitlab", "--no-backtest", "--yes"]
-fixtures = ["tide-corpus"]
-
 [[case]]
 command = "setup ci"
 variant = "gitlab-plan"

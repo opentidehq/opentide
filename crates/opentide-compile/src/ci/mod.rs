@@ -561,7 +561,7 @@ fn gitlab_backtest_script(platform: &str) -> String {
         r#"  if [ -z "${{OPENTIDE_BACKTEST_TOKEN:-}}" ]; then
     echo "OPENTIDE_BACKTEST_TOKEN is not set: no merge request note is posted" >&2
   else
-    python3 - <<'PY'
+    python3 - <<'PY' || echo "opentide: could not post the backtest report as a merge request note" >&2
 import json, os, urllib.parse, urllib.request
 api = f"{{os.environ['CI_API_V4_URL']}}/projects/{{os.environ['CI_PROJECT_ID']}}/merge_requests/{{os.environ['CI_MERGE_REQUEST_IID']}}/notes"
 marker = "<!-- opentide-backtest:{platform} -->"

@@ -7,6 +7,8 @@
     reason = "a test helper: a broken case is a failure"
 )]
 
+use std::process::Command;
+
 use indexmap::IndexMap;
 use opentide_compile::Json;
 use opentide_compile::ci::{
@@ -217,7 +219,8 @@ fn the_github_step_runs_on_pull_requests_unless_the_commit_skips_deploys() {
     let step = github_steps(&document, "Backtest ")[0];
     let condition = step.get("if").and_then(Json::as_str).unwrap();
     assert!(
-        condition.starts_with("${{ github.event_name == 'pull_request' && !contains("),
+        condition
+            .starts_with("${{ !cancelled() && github.event_name == 'pull_request' && !contains("),
         "{condition}"
     );
     assert!(condition.contains("'[skip deploy]'"), "{condition}");
@@ -539,4 +542,163 @@ fn three_platforms_are_three_jobs_and_three_summaries_on_every_provider() {
     let (text, _) = render_data(&options(Provider::GitHub, &all, &all));
     assert_eq!(text.matches("opentide backtest").count(), 3);
     assert_eq!(text.matches("$GITHUB_STEP_SUMMARY").count(), 3);
+}
+
+/// One platform's failure must not skip another platform's backtest or its
+/// summary: every step runs unless the run was cancelled.
+#[test]
+fn every_github_backtest_step_runs_after_an_earlier_failure() {
+    let all = ["sentinel", "splunk", "elastic"];
+    let (_, document) = render_data(&options(Provider::GitHub, &all, &all));
+    let steps = github_steps(&document, "Backtest ");
+    assert_eq!(steps.len(), 3);
+    for step in steps {
+        let condition = step.get("if").and_then(Json::as_str).unwrap();
+        assert!(condition.starts_with("${{ !cancelled() && "), "{condition}");
+    }
+    // The known-bad beside it: the live query step stops after a failure.
+    let query = github_steps(&document, "Validate sentinel queries")[0];
+    assert!(
+        !query
+            .get("if")
+            .and_then(Json::as_str)
+            .unwrap()
+            .contains("!cancelled()")
+    );
+}
+
+/// `bash` when the environment has one; the test is skipped without it.
+fn bash() -> Option<&'static str> {
+    Command::new("bash")
+        .arg("--version")
+        .output()
+        .ok()
+        .filter(|out| out.status.success())
+        .map(|_| "bash")
+}
+
+fn syntax_errors(script: &str) -> String {
+    let out = Command::new("bash")
+        .args(["-n", "-c", script])
+        .output()
+        .unwrap();
+    String::from_utf8_lossy(&out.stderr).into_owned()
+}
+
+fn gitlab_script(platform: &str) -> String {
+    let (_, document) = render_data(&options(Provider::GitLab, &[platform], &[platform]));
+    let script = gitlab_job(
+        &document,
+        &format!("validate_backtest_{}", platform.replace('_', "-")),
+    )
+    .get("script")
+    .unwrap()
+    .as_array()
+    .unwrap();
+    script
+        .iter()
+        .map(|line| line.as_str().unwrap())
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+fn azure_script(platform: &str) -> String {
+    let (_, document) = render_data(&options(Provider::Azure, &[platform], &[platform]));
+    azure_job(
+        &document,
+        &format!("validate_backtest_{}", platform.replace('_', "-")),
+    )
+    .get("steps")
+    .unwrap()
+    .as_array()
+    .unwrap()
+    .iter()
+    .filter_map(|step| step.get("script").and_then(Json::as_str))
+    .find(|script| script.contains("opentide backtest"))
+    .unwrap()
+    .to_owned()
+}
+
+#[test]
+fn the_generated_scripts_are_valid_bash() {
+    if bash().is_none() {
+        return;
+    }
+    for platform in ["sentinel", "microsoft_defender"] {
+        assert_eq!(syntax_errors(&gitlab_script(platform)), "", "{platform}");
+        assert_eq!(syntax_errors(&azure_script(platform)), "", "{platform}");
+    }
+    // The known-bad beside them: the check does see a broken script.
+    assert_ne!(syntax_errors("if true; then echo"), "");
+}
+
+/// Runs the backtest part of `script` (the restore lines are the trusted
+/// configuration's, not this test's) with a stand-in `opentide` that writes
+/// the report and exits `opentide_code`, and a `python3` that exits
+/// `python_code`, under `set -eo pipefail` as the job's shell runs it: the
+/// script's exit code and stderr.
+#[cfg(unix)]
+fn run_backtest(script: &str, opentide_code: i32, python_code: i32) -> (i32, String) {
+    let dir = tempfile::tempdir().unwrap();
+    let bin = dir.path().join("bin");
+    std::fs::create_dir(&bin).unwrap();
+    let fake = |name: &str, body: &str| {
+        let path = bin.join(name);
+        std::fs::write(&path, format!("#!/bin/sh\n{body}\n")).unwrap();
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
+    };
+    fake(
+        "opentide",
+        &format!(
+            "mkdir -p opentide-reports\necho report > opentide-reports/backtest-sentinel.md\nexit {opentide_code}"
+        ),
+    );
+    fake("python3", &format!("cat > /dev/null\nexit {python_code}"));
+    let (_, backtest) = script.split_once("code=0\n").unwrap();
+    let backtest = format!("code=0\n{backtest}");
+    let out = Command::new("bash")
+        .args(["-eo", "pipefail", "-c", &backtest])
+        .current_dir(dir.path())
+        .env(
+            "PATH",
+            format!("{}:{}", bin.display(), std::env::var("PATH").unwrap()),
+        )
+        .env("OPENTIDE_BACKTEST_TOKEN", "token")
+        .env("CI_API_V4_URL", "https://gitlab.example/api/v4")
+        .env("CI_PROJECT_ID", "1")
+        .env("CI_MERGE_REQUEST_IID", "2")
+        .output()
+        .unwrap();
+    (
+        out.status.code().unwrap(),
+        String::from_utf8_lossy(&out.stderr).into_owned(),
+    )
+}
+
+/// A notes API that refuses the token, or times out, must not fail the job:
+/// only the backtest's own exit code does.
+#[cfg(unix)]
+#[test]
+fn a_gitlab_note_that_cannot_be_posted_never_fails_the_job() {
+    if bash().is_none() {
+        return;
+    }
+    let script = gitlab_script("sentinel");
+    let (code, stderr) = run_backtest(&script, 0, 1);
+    assert_eq!(code, 0, "{stderr}");
+    assert!(
+        stderr.contains("could not post the backtest report as a merge request note"),
+        "{stderr}"
+    );
+    // The note posted: nothing is said.
+    let (code, stderr) = run_backtest(&script, 0, 0);
+    assert_eq!((code, stderr.as_str()), (0, ""));
+    // The backtest's own code is the job's, whether or not the note posted.
+    for opentide_code in [1, 2] {
+        for python_code in [0, 1] {
+            let (code, _) = run_backtest(&script, opentide_code, python_code);
+            assert_eq!(code, opentide_code, "{opentide_code} {python_code}");
+        }
+    }
 }
