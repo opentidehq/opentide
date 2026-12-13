@@ -591,3 +591,348 @@ fn rows_are_the_objects_of_a_list_and_a_total_is_an_integer() {
         assert_eq!(rows_in(body), (Vec::new(), None), "{body}");
     }
 }
+
+// ---------------------------------------------------------------------------
+// `unchanged`: whether a PUT would change nothing.
+// ---------------------------------------------------------------------------
+
+fn sent_rule() -> Json {
+    serde_json::from_value(serde_json::json!({
+        "name": "Spray",
+        "description": "d",
+        "severity": "high",
+        "enabled": true,
+        "testMode": false,
+        "sequencesConfig": {
+            "sequences": [{
+                "name": "Failed logins",
+                "query": "outcome:\"fail\"",
+                "condition": {
+                    "triggerOnAnyMatch": false,
+                    "groupByOption": true,
+                    "groupBy": ["src_ip"],
+                    "functionType": "unique_count",
+                    "subject": "field",
+                    "field": "user",
+                    "operator": "more_than",
+                    "value": "3",
+                    "time": 30,
+                    "unit": "minutes"
+                }
+            }],
+            "outcomes": {
+                "sendAlertTriage": false,
+                "createCase": true,
+                "sendEmail": false,
+                "case": {"description": "Spray"}
+            }
+        },
+        "suppressConfig": {"suppressOption": false},
+        "delayConfig": {"delay": false}
+    }))
+    .unwrap()
+}
+
+/// The rule as the tenant answers it: the body and the members Exabeam
+/// writes itself.
+fn held_rule() -> Json {
+    let mut held = sent_rule();
+    let Some(members) = held.as_object_mut() else {
+        return held;
+    };
+    members.insert(
+        "id".into(),
+        Json::str("016dbc1d-a727-43df-a143-9546dcc81a5a"),
+    );
+    members.insert("autoDisabled".into(), Json::Bool(false));
+    held
+}
+
+/// `rule` with the member at `path` (object keys and array indexes) set to
+/// `value`, or removed when `value` is `None`.
+fn edited(rule: &Json, path: &[&str], value: Option<serde_json::Value>) -> Json {
+    let mut raw = serde_json::to_value(rule).unwrap();
+    let mut at = &mut raw;
+    let (last, parents) = path.split_last().unwrap();
+    for step in parents {
+        at = match step.parse::<usize>() {
+            Ok(index) => &mut at[index],
+            Err(_) => &mut at[*step],
+        };
+    }
+    match value {
+        Some(value) => at[*last] = value,
+        None => {
+            at.as_object_mut().unwrap().remove(*last);
+        }
+    }
+    serde_json::from_value(raw).unwrap()
+}
+
+#[test]
+fn a_rule_held_as_sent_is_unchanged_with_the_members_exabeam_writes() {
+    assert!(unchanged(&sent_rule(), &sent_rule()));
+    assert!(unchanged(&held_rule(), &sent_rule()));
+}
+
+#[test]
+fn a_member_that_is_not_a_rule_is_never_unchanged() {
+    assert!(!unchanged(&Json::Null, &sent_rule()));
+    assert!(!unchanged(&Json::Array(vec![held_rule()]), &sent_rule()));
+    assert!(!unchanged(&held_rule(), &Json::Null));
+    assert!(!unchanged(&held_rule(), &Json::Object(Object::new())));
+    assert!(!unchanged(&Json::Object(Object::new()), &sent_rule()));
+}
+
+#[test]
+fn each_member_the_body_sends_is_compared() {
+    let changed = [
+        (vec!["name"], serde_json::json!("Other")),
+        (vec!["description"], serde_json::json!("e")),
+        (vec!["severity"], serde_json::json!("low")),
+        (vec!["enabled"], serde_json::json!(false)),
+        (vec!["testMode"], serde_json::json!(true)),
+        (
+            vec!["sequencesConfig", "sequences", "0", "query"],
+            serde_json::json!("outcome:\"success\""),
+        ),
+        (
+            vec!["sequencesConfig", "sequences", "0", "name"],
+            serde_json::json!("Other"),
+        ),
+        (
+            vec!["sequencesConfig", "sequences", "0", "condition", "value"],
+            serde_json::json!("4"),
+        ),
+        (
+            vec!["sequencesConfig", "sequences", "0", "condition", "time"],
+            serde_json::json!(31),
+        ),
+        (
+            vec!["sequencesConfig", "sequences", "0", "condition", "groupBy"],
+            serde_json::json!(["src_ip", "user"]),
+        ),
+        (
+            vec!["sequencesConfig", "outcomes", "createCase"],
+            serde_json::json!(false),
+        ),
+        (
+            vec!["sequencesConfig", "outcomes", "case", "description"],
+            serde_json::json!("Other"),
+        ),
+        (
+            vec!["suppressConfig", "suppressOption"],
+            serde_json::json!(true),
+        ),
+        (vec!["delayConfig", "delay"], serde_json::json!(true)),
+    ];
+    for (path, value) in changed {
+        let held = edited(&held_rule(), &path, Some(value.clone()));
+        assert!(!unchanged(&held, &sent_rule()), "{path:?} = {value}");
+        // The same edit on the body side is as much a difference.
+        let sent = edited(&sent_rule(), &path, Some(value));
+        assert!(!unchanged(&held_rule(), &sent), "{path:?}");
+    }
+}
+
+#[test]
+fn a_member_the_body_sends_and_the_tenant_lacks_is_a_difference() {
+    for path in [
+        vec!["name"],
+        vec!["enabled"],
+        vec!["testMode"],
+        vec!["delayConfig"],
+        vec!["sequencesConfig", "sequences", "0", "query"],
+        vec!["sequencesConfig", "sequences", "0", "condition", "time"],
+        vec!["sequencesConfig", "outcomes", "createCase"],
+        vec!["sequencesConfig", "outcomes", "case"],
+    ] {
+        let held = edited(&held_rule(), &path, None);
+        assert!(!unchanged(&held, &sent_rule()), "{path:?}");
+    }
+}
+
+#[test]
+fn a_body_value_that_says_nothing_matches_a_member_the_tenant_lacks() {
+    let mut sent = sent_rule();
+    let Some(members) = sent.as_object_mut() else {
+        return;
+    };
+    members.insert("scheduleConfig".into(), Json::Null);
+    assert!(unchanged(&held_rule(), &sent));
+    for silent in [
+        Json::Str(String::new()),
+        Json::Array(vec![]),
+        Json::object([("recurrences", Json::Array(vec![]))]),
+    ] {
+        let sent = edited(
+            &sent,
+            &["scheduleConfig"],
+            Some(serde_json::to_value(&silent).unwrap()),
+        );
+        assert!(unchanged(&held_rule(), &sent), "{silent:?}");
+    }
+    // A flag or a number sent is something, even `false` or `0`.
+    for something in [serde_json::json!(false), serde_json::json!(0)] {
+        let sent = edited(&sent, &["scheduleConfig"], Some(something.clone()));
+        assert!(!unchanged(&held_rule(), &sent), "{something}");
+    }
+}
+
+#[test]
+fn numbers_compare_by_value() {
+    let path = ["sequencesConfig", "sequences", "0", "condition", "time"];
+    for (held, same) in [
+        (serde_json::json!(30.0), true),
+        (serde_json::json!(30), true),
+        (serde_json::json!(30.5), false),
+        (serde_json::json!(3), false),
+        // A string is not a number: `"30"` is not `30`.
+        (serde_json::json!("30"), false),
+    ] {
+        let stored = edited(&held_rule(), &path, Some(held.clone()));
+        assert_eq!(unchanged(&stored, &sent_rule()), same, "{held}");
+        let body = edited(&sent_rule(), &path, Some(held.clone()));
+        assert_eq!(unchanged(&held_rule(), &body), same, "sent {held}");
+    }
+}
+
+#[test]
+fn the_values_of_a_condition_are_strings_and_compare_as_text() {
+    let path = ["sequencesConfig", "sequences", "0", "condition", "value"];
+    let held = edited(&held_rule(), &path, Some(serde_json::json!(3)));
+    assert!(!unchanged(&held, &sent_rule()));
+    let held = edited(&held_rule(), &path, Some(serde_json::json!("3.0")));
+    assert!(!unchanged(&held, &sent_rule()));
+}
+
+#[test]
+fn lists_compare_item_by_item_in_order() {
+    let path = ["sequencesConfig", "sequences", "0", "condition", "groupBy"];
+    let sent = edited(
+        &sent_rule(),
+        &path,
+        Some(serde_json::json!(["src_ip", "user"])),
+    );
+    let same = edited(
+        &held_rule(),
+        &path,
+        Some(serde_json::json!(["src_ip", "user"])),
+    );
+    assert!(unchanged(&same, &sent));
+    let swapped = edited(
+        &held_rule(),
+        &path,
+        Some(serde_json::json!(["user", "src_ip"])),
+    );
+    assert!(!unchanged(&swapped, &sent));
+    let shorter = edited(&held_rule(), &path, Some(serde_json::json!(["src_ip"])));
+    assert!(!unchanged(&shorter, &sent));
+    let longer = edited(
+        &held_rule(),
+        &path,
+        Some(serde_json::json!(["src_ip", "user", "host"])),
+    );
+    assert!(!unchanged(&longer, &sent));
+}
+
+#[test]
+fn a_second_sequence_the_body_lacks_is_a_difference() {
+    let path = ["sequencesConfig", "sequences"];
+    let mut two = serde_json::to_value(sent_rule()).unwrap()["sequencesConfig"]["sequences"]
+        .as_array()
+        .unwrap()
+        .clone();
+    two.push(two[0].clone());
+    let held = edited(&held_rule(), &path, Some(serde_json::Value::Array(two)));
+    assert!(!unchanged(&held, &sent_rule()));
+}
+
+#[test]
+fn a_held_member_the_body_omits_follows_the_replace() {
+    // A schedule the block dropped is kept until it is cleared: a difference.
+    let schedule = serde_json::json!({"recurrences": [{"recurrenceType": "DAILY"}]});
+    let mut held = held_rule();
+    held.as_object_mut().unwrap().insert(
+        "scheduleConfig".into(),
+        serde_json::from_value(schedule).unwrap(),
+    );
+    assert!(!unchanged(&held, &sent_rule()));
+    // An empty schedule is nothing.
+    for empty in [
+        serde_json::json!(null),
+        serde_json::json!({"recurrences": []}),
+        serde_json::json!({}),
+    ] {
+        let held = edited(&held_rule(), &["scheduleConfig"], Some(empty.clone()));
+        assert!(unchanged(&held, &sent_rule()), "{empty}");
+    }
+    // An outcome a person added in the console and the body leaves out.
+    let held = edited(
+        &held_rule(),
+        &["sequencesConfig", "outcomes", "alertTriage"],
+        Some(serde_json::json!({"name": "A"})),
+    );
+    assert!(!unchanged(&held, &sent_rule()));
+    let held = edited(
+        &held_rule(),
+        &["sequencesConfig", "outcomes", "alertTriage"],
+        Some(serde_json::json!(null)),
+    );
+    assert!(unchanged(&held, &sent_rule()));
+    // A suppression left over while the body turns it off.
+    let held = edited(
+        &held_rule(),
+        &["suppressConfig", "suppressTime"],
+        Some(serde_json::json!(1)),
+    );
+    assert!(!unchanged(&held, &sent_rule()));
+    // A flag the body leaves out, held at its default `false`.
+    let held = edited(
+        &held_rule(),
+        &["suppressConfig", "granularSuppressOption"],
+        Some(serde_json::json!(false)),
+    );
+    assert!(unchanged(&held, &sent_rule()));
+    let held = edited(
+        &held_rule(),
+        &["suppressConfig", "granularSuppressOption"],
+        Some(serde_json::json!(true)),
+    );
+    assert!(!unchanged(&held, &sent_rule()));
+}
+
+#[test]
+fn only_the_members_the_tenant_is_known_to_write_are_ignored() {
+    let held = edited(&held_rule(), &["id"], Some(serde_json::json!("another")));
+    assert!(unchanged(&held, &sent_rule()));
+    // Any other member the body omits is compared: its read form is unknown.
+    for (key, value) in [
+        ("createdBy", serde_json::json!("someone")),
+        ("modifiedAt", serde_json::json!(1)),
+        ("version", serde_json::json!(7)),
+    ] {
+        let held = edited(&sent_rule(), &[key], Some(value));
+        assert!(!unchanged(&held, &sent_rule()), "{key}");
+    }
+    // Unless it is empty.
+    let held = edited(&sent_rule(), &["version"], Some(serde_json::json!(null)));
+    assert!(unchanged(&held, &sent_rule()));
+}
+
+#[test]
+fn a_rule_exabeam_stopped_is_a_difference_unless_the_body_keeps_it_disabled() {
+    let stopped = edited(
+        &held_rule(),
+        &["autoDisabled"],
+        Some(serde_json::json!(true)),
+    );
+    assert!(!unchanged(&stopped, &sent_rule()));
+    // Disabling a stopped rule changes nothing more than it is.
+    let disabled = edited(&sent_rule(), &["enabled"], Some(serde_json::json!(false)));
+    let held = edited(&stopped, &["enabled"], Some(serde_json::json!(false)));
+    assert!(unchanged(&held, &disabled));
+    // A body that says nothing of `enabled` is not a disable.
+    let silent = edited(&sent_rule(), &["enabled"], None);
+    assert!(!unchanged(&stopped, &silent));
+}
