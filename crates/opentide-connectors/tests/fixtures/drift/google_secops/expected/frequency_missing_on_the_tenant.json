@@ -1,0 +1,11 @@
+{
+  "in_sync": false,
+  "differences": [
+    {
+      "path": "runFrequency",
+      "kind": "missing",
+      "expected": "LIVE",
+      "observed": null
+    }
+  ]
+}

@@ -134,17 +134,18 @@ pub struct Profile {
     /// member with this last key (`enabled`) that the tenant does not hold is
     /// a difference even when its value is empty.
     pub required: &'static [&'static str],
+    /// Whether a `false` is what the tenant answers for a member nobody set
+    /// ([`is_empty`]), at any depth, for a member held and not sent and for
+    /// one sent and not held: `true` for most platforms. Elastic's and
+    /// Graylog's unchanged checks hold such a `false` to be a value, so the
+    /// explanation lists what the check rejects.
+    pub false_is_empty: bool,
     /// Whether a held `null` is a member the tenant leaves out (Datadog), not
     /// a value of its own.
     pub null_is_absent: bool,
     /// Whether two empty values (`null`, `false`, `""`, `[]`, `{}`) are the
     /// same value (Sentinel), or only equal ones are (Elastic).
     pub empties_equal: bool,
-    /// Whether a held `false` is as empty as `null` for a top-level member
-    /// the tenant has and no deploy sends (so it is no [`Kind::Added`]).
-    /// `true` for most platforms; Elastic's `PUT` leaves only `null`, `""`,
-    /// `[]` and `{}` for such a member, so a `false` set by hand is one.
-    pub false_is_empty: bool,
     /// Members the server answers as a duration in its own form, compared by
     /// their seconds ([`Profile::seconds`]).
     pub durations: &'static [&'static str],
@@ -178,12 +179,12 @@ impl Default for Profile {
             owned: None,
             server: &[],
             report_added: true,
+            false_is_empty: true,
             default: no_default,
             omitted: no_default,
             required: &[],
             null_is_absent: false,
             empties_equal: false,
-            false_is_empty: true,
             durations: &[],
             seconds: no_seconds,
             sets: &[],
@@ -428,7 +429,8 @@ fn member(
         matches!(at.last(), Some(Segment::Key(key)) if profile.required.contains(&key.as_str()));
     match held {
         Some(held) => compare(profile, at, sent, held, found),
-        None if !required && (is_empty(sent) || (profile.omitted)(&path::join(at), sent)) => {}
+        None if !required && (empty(profile, sent) || (profile.omitted)(&path::join(at), sent)) => {
+        }
         None => found.push(Difference {
             path: path::join(at),
             kind: Kind::Missing,
@@ -441,12 +443,7 @@ fn member(
 /// A member only the tenant's rule has: a difference unless it is the
 /// server's, empty or the default.
 fn added(profile: &Profile, at: &[Segment], held: &Json, found: &mut Vec<Difference>) {
-    let blank = if at.len() == 1 && !profile.false_is_empty {
-        is_empty(held) && !matches!(held, Json::Bool(false))
-    } else {
-        is_empty(held)
-    };
-    if is_server(profile, at) || blank || (profile.default)(&path::join(at), held) {
+    if is_server(profile, at) || empty(profile, held) || (profile.default)(&path::join(at), held) {
         return;
     }
     found.push(Difference {
@@ -590,6 +587,11 @@ fn canonical(value: &Json) -> String {
         ),
         other => number(other).map_or_else(|| other.to_compact(), |number| number.to_string()),
     }
+}
+
+/// [`is_empty`] under `profile`: a `false` is a value where the profile says so.
+fn empty(profile: &Profile, value: &Json) -> bool {
+    is_empty(value) && (profile.false_is_empty || value != &Json::Bool(false))
 }
 
 /// Whether a value is what an API answers for a member nobody set: `null`,

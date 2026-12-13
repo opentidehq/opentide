@@ -1,0 +1,11 @@
+{
+  "in_sync": false,
+  "differences": [
+    {
+      "path": "source_id",
+      "kind": "added",
+      "expected": null,
+      "observed": "src-0001"
+    }
+  ]
+}

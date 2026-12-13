@@ -15,7 +15,9 @@ The normative text is [RFC 0024](https://github.com/opentidehq/specifications/bl
 sections 4 to 11.
 
 This release ships the command, the JSON and Markdown reports, the nightly CI on GitHub, GitLab and
-Azure, and read-backs for Sentinel, Elastic, Datadog and Splunk. The other ten platforms report
+Azure, and read-backs for Sentinel, Elastic, Datadog and Splunk, and for CrowdStrike, Graylog, Google SecOps,
+Exabeam, Microsoft Defender, HarfangLab and Carbon Black Cloud that are not yet qualified. The other three
+platforms report
 `unsupported`, never a pass. Inflight reconciliation, the other object kinds (Sysdig's), the drift
 policy and `drift fix` are follow-ups that build on the extension point in section 3.
 
@@ -56,7 +58,7 @@ repository ──► opentide_compile::dry_run::run (PREVIEW + RELEASE, all, kee
                  │ remote id: plan::state_id (tenant-assigned ids) or the uuid
                  ▼
   per (platform, tenant):  deploy_connection(..., Resolve::Required) ──► Auditor::audit
-                 │ GET the rule (read-only)                       (Sentinel, Elastic, Datadog, Splunk)
+                 │ GET the rule (read-only)                       (Sentinel, Elastic, Datadog, Splunk, Defender)
                  ▼
    Audit::of(expect, held, would_write, explain)
         in_sync = !would_write(held)             # the platform's unchanged check, called
@@ -193,18 +195,18 @@ issue step runs for exit 1 with the report written, and closes the issue only on
 | Platform | Read endpoint | Ownership marker | Notes for its auditor |
 |---|---|---|---|
 | `sentinel` ✅ | ARM `GET …/alertRules/{uuid}` | none (the uuid is the name) | durations in seconds; `arm_default`; ordered lists |
-| `microsoft_defender` | Graph beta `GET /security/rules/detectionRules/{id}` | `opentide-` id prefix | `status: autoDisabled` is a drift of its own; the update never clears `recommendedActions` (a deploy bug); tactics as sets |
+| `microsoft_defender` ✅ | Graph beta `GET /security/rules/detectionRules/{id}` | `opentide-` id prefix | `status: autoDisabled` is a drift of its own (`microsoft_defender::changes`); tactics as sets; a `404` naming the rule is `missing`, any other is the route's |
 | `splunk` ✅ | `GET saved/searches/<name>` (Atom) | description line `opentide rule <uuid>` | booleans `1/true`; `SavedSearch::unchanged` (`holds` of `wanted`) reads `disabled` even when not sent, and ignores the send-time cron minute; `wanted` restores a documented typed setting the block stops setting (`TYPED_DEFAULTS`, #3610); the typed settings with no documented default stay the tenant's (specifications `specs/drift.md` 1.3, *The unchanged check*) |
 | `sentinel_one` | `GET /web/api/v2.1/cloud-detection/rules?ids=` | none | ids about 1.9e18: never parse them as floats |
 | `crowdstrike` ✅ (not yet qualified) | `GET /correlation-rules/entities/rules/v1?ids=` | `comment` prefix | PATCH strips nulls, so stale tactics and techniques stay (a deploy bug) |
-| `harfanglab` | `SigmaRule/{uuid}/`; YARA by name | none | YARA is created without an id but deleted by uuid; `yara()` ignores status |
+| `harfanglab` (read-back landed, not yet qualified) | `SigmaRule/{uuid}/`, `YaraFile/{uuid}/`, both by uuid | none | verdict `harfanglab::unchanged`; the dry run's body is `[{method, url, body}]`, read by `harfanglab::expectation`; a `404` with a JSON `detail` is `missing`, any other `404` is the route's |
 | `carbon_black_cloud` ✅ | `GET …/watchlists`, then `report_ids`, then `GET …/reports/<id>` (not qualified: synthetic fixtures) | report title | N+1 reads, each cached per tenant per run; the verdict is `next_report`, which calls `unchanged`; IOC order is not drift; a rule disabled or removed is in sync only when its report is gone or its IOC out of it; the dry run gives drift two writes (none for a retired rule), so `AuditRequest.compiled` carries the compile's deploy body (`preview::carbon_black_body`), which the report never prints |
 | `elastic` ✅ | `GET /api/detection_engine/rules?rule_id=` | tags | per space; `revision`, `updated_by` as evidence; `required_fields` may gain `ecs` (unverified) |
 | `sysdig` | `get_rule` + policies | none | disabled means in no enabled policy; never write (version lock) |
 | `bitdefender` | `getCustomRulesList` `type: 1`, paged | `opentide:<uuid>` tag | `type` defaults to 2 (exclusions); 50 YARA rules a tenant |
 | `graylog` | `GET /api/events/definitions/{id}` | `opentide.<uuid>` tag (7.2+) | notification aliases resolve per tenant: compile with the tenant |
 | `exabeam` | `GET /correlation-rules/v2/rules/{id}` | description line | `autoDisabled`; 100 req/min: use the shared pacer, prefer the list |
-| `google_secops` | rule + RuleDeployment | none | compare the latest revision only; never `revisionId` |
+| `google_secops` ✅ (not yet qualified) | `GET rules/{id}` + `GET rules/{id}/deployment` | none | compare the latest revision only; never `revisionId`; a `404` naming the rule is `missing`, any other `404` is the route's; `DISABLEMENT` in sync held disabled or absent; fixtures synthetic |
 | `datadog` ✅ | `GET /api/v2/security_monitoring/rules/{id}` | `opentide_uuid:` tag | only `OWNED` keys; tags as a set; 429 with `X-RateLimit-Reset` |
 
 The Python plugin API would gain an optional `PlatformPlugin.inspect(rule_id)` and `list_managed()`

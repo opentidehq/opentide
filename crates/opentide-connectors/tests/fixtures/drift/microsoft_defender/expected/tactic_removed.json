@@ -1,0 +1,112 @@
+{
+  "in_sync": false,
+  "differences": [
+    {
+      "path": "detectionAction.alertTemplate.tactics",
+      "kind": "changed",
+      "expected": [
+        {
+          "tactic": "InitialAccess",
+          "techniques": [
+            {
+              "technique": "T1078",
+              "subTechniques": [
+                "T1078.004"
+              ]
+            }
+          ]
+        },
+        {
+          "tactic": "Execution",
+          "techniques": [
+            {
+              "technique": "T1059",
+              "subTechniques": [
+                "T1059.001"
+              ]
+            }
+          ]
+        },
+        {
+          "tactic": "Persistence",
+          "techniques": [
+            {
+              "technique": "T1078",
+              "subTechniques": [
+                "T1078.004"
+              ]
+            }
+          ]
+        },
+        {
+          "tactic": "PrivilegeEscalation",
+          "techniques": [
+            {
+              "technique": "T1078",
+              "subTechniques": [
+                "T1078.004"
+              ]
+            }
+          ]
+        },
+        {
+          "tactic": "DefenseEvasion",
+          "techniques": [
+            {
+              "technique": "T1078",
+              "subTechniques": [
+                "T1078.004"
+              ]
+            }
+          ]
+        }
+      ],
+      "observed": [
+        {
+          "tactic": "InitialAccess",
+          "techniques": [
+            {
+              "technique": "T1078",
+              "subTechniques": [
+                "T1078.004"
+              ]
+            }
+          ]
+        },
+        {
+          "tactic": "Execution",
+          "techniques": [
+            {
+              "technique": "T1059",
+              "subTechniques": [
+                "T1059.001"
+              ]
+            }
+          ]
+        },
+        {
+          "tactic": "PrivilegeEscalation",
+          "techniques": [
+            {
+              "technique": "T1078",
+              "subTechniques": [
+                "T1078.004"
+              ]
+            }
+          ]
+        },
+        {
+          "tactic": "DefenseEvasion",
+          "techniques": [
+            {
+              "technique": "T1078",
+              "subTechniques": [
+                "T1078.004"
+              ]
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}

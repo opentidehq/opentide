@@ -1242,6 +1242,89 @@ mod tests {
         );
     }
 
+    /// A retirable or retired base's row lists what still reads it (here a
+    /// macro of the snapshot); an append's row lists nothing.
+    #[test]
+    fn a_retirable_or_retired_rows_referrers_are_what_still_reads_it() {
+        let (_dir, workspace) = snapshot_workspace(
+            r#"[{"appends":[],"condition":"proc.name in (gone)","entries":[],"ids":[8],"managed":[],"name":"reader"}]"#,
+            "[]",
+        );
+        let mut run = Run {
+            items: vec![removes("gone", Kind::List, false)],
+            ..Run::default()
+        };
+        let referrers = |run: &Run| -> Vec<Json> {
+            rows(run, &workspace)
+                .iter()
+                .map(|row| row.get("referrers").cloned().unwrap_or(Json::Null))
+                .collect()
+        };
+        let read = Json::parse(r#"["macro reader (snapshot)"]"#).unwrap();
+        assert_eq!(referrers(&run), std::slice::from_ref(&read));
+        run.retire = true;
+        assert_eq!(referrers(&run), [read]);
+    }
+
+    /// Removals of one tenant go each before what its snapshot text names,
+    /// from two removals on: a macro that reads another is retired first.
+    #[test]
+    fn two_removals_or_more_are_ordered_by_what_the_snapshot_says_they_read() {
+        let (_dir, workspace) = snapshot_workspace(
+            r#"[{"appends":[],"condition":"proc.name = x","entries":[],"ids":[8],"managed":[],"name":"b_read"},{"appends":[],"condition":"b_read and y","entries":[],"ids":[9],"managed":[],"name":"z_reader"}]"#,
+            "[]",
+        );
+        let three = removals_after_their_readers(
+            vec![
+                removes("b_read", Kind::Macro, false),
+                removes("c_alone", Kind::Macro, false),
+                removes("z_reader", Kind::Macro, false),
+            ],
+            &workspace,
+        );
+        assert_eq!(
+            names(&three),
+            ["macro/z_reader", "macro/b_read", "macro/c_alone"]
+        );
+        let ordered = removals_after_their_readers(
+            vec![
+                writes("fresh", Kind::List, false, "a"),
+                removes("b_read", Kind::Macro, false),
+                removes("z_reader", Kind::Macro, false),
+            ],
+            &workspace,
+        );
+        assert_eq!(
+            names(&ordered),
+            ["list/fresh", "macro/z_reader", "macro/b_read"]
+        );
+    }
+
+    /// An append goes before the base it hangs on, of its kind and name: an
+    /// entry of another kind or name keeps its place.
+    #[test]
+    fn readers_first_puts_a_bases_own_appends_before_it_and_no_others() {
+        let reads = BTreeMap::new();
+        let ordered = readers_first(
+            vec![
+                removes("hook", Kind::Macro, false),
+                removes("other", Kind::Macro, true),
+                removes("hook", Kind::List, true),
+                removes("hook", Kind::Macro, true),
+            ],
+            &reads,
+        );
+        assert_eq!(
+            names(&ordered),
+            [
+                "macro/hook/append",
+                "macro/hook",
+                "macro/other/append",
+                "list/hook/append"
+            ]
+        );
+    }
+
     #[test]
     fn a_definitions_rows_replace_only_the_plans_rows_of_sysdig_for_the_same_id() {
         let (_dir, workspace) = snapshot_workspace("[]", "[]");

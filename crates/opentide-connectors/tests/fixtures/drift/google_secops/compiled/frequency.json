@@ -1,0 +1,13 @@
+{
+  "text": "rule short_example {\n  meta:\n    severity = \"Medium\"\n\n  events:\n    $e.metadata.event_type = \"PROCESS_LAUNCH\"\n\n  condition:\n    $e\n}\n",
+  "name": "short_example",
+  "run_state": {
+    "mask": "enabled,alerting,runFrequency",
+    "body": {
+      "enabled": true,
+      "alerting": false,
+      "runFrequency": "LIVE"
+    }
+  },
+  "run_frequency": "LIVE"
+}
