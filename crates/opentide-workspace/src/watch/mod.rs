@@ -541,6 +541,7 @@ impl Validate for WorkspaceValidate<'_> {
             compile_check: self.compile_check,
             memo: None,
             stop: None,
+            today: None,
         });
         let objects = validation.summary.objects;
         let mut found = validation.report.issues;

@@ -128,6 +128,7 @@ impl GateOptions<'_> {
             compile_check: Some(&crate::validate::Compilers),
             memo: None,
             stop: None,
+            today: None,
         };
         ws.validate(&options)
     }

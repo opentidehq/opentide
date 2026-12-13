@@ -355,6 +355,7 @@ pub fn validate_once(args: &Args, cx: &Context<'_>) -> Result<Run, String> {
         // The command line's run never stops.
         memo: None,
         stop: None,
+        today: None,
     };
     // The run reads no more objects: their trees are freed before the
     // queries check (#1071).
@@ -454,6 +455,7 @@ fn open_and_validate(
         // The command line's run never stops.
         memo: None,
         stop: None,
+        today: None,
     };
     // `--fix`: the plan of the first run, what was written, the second run.
     let mut fix_run = None;

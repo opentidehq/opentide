@@ -215,6 +215,7 @@ impl Workspace {
             compile_check: compile_check(),
             memo: None,
             stop: None,
+            today: None,
         })
     }
 

@@ -78,6 +78,7 @@ fn main() -> ExitCode {
         compile_check: None,
         memo: None,
         stop: None,
+        today: None,
     });
     let document = serde_json::json!({
         "checks": validation.checks_json(),
