@@ -1,0 +1,26 @@
+{
+  "actions_table_drops_a_response_action_the_tenant_holds": {
+    "compiled": "with-actions-table"
+  },
+  "placeholder_stands_in_for_the_held_value": {
+    "compiled": "with-placeholder"
+  },
+  "placeholder_path_absent_from_the_tenant": {
+    "compiled": "with-placeholder"
+  },
+  "placeholder_does_not_hide_another_change": {
+    "compiled": "with-placeholder"
+  },
+  "response_action_as_sent": {
+    "compiled": "with-response-action"
+  },
+  "response_action_params_changed": {
+    "compiled": "with-response-action"
+  },
+  "disabled_rule_as_kibana_answers": {
+    "disabled": true
+  },
+  "disabled_rule_still_enabled": {
+    "disabled": true
+  }
+}

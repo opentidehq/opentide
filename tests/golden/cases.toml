@@ -318,6 +318,17 @@ kind = "copy"
 source = "tests/golden/fixtures/deploy-bodies"
 about = "a Datadog workspace whose two tenants tag and notify differently, with a rule in PRODUCTION, one in DISABLED the deployment state records on one tenant only, and one in REMOVED it records on both: the dry run's `bodies` (#2095)"
 
+[fixtures.drift-unbound]
+kind = "copy"
+source = "tests/golden/fixtures/drift-unbound"
+about = "deploy-bodies without its deployment state: no rule has a vendor id on either tenant, so a drift run reads nothing: each rule to create is `not_deployed`, each to disable or delete is skipped, and no tenant is asked (#3477)"
+
+[fixtures.deploy-bodies-bad-config]
+kind = "copy"
+source = "tests/golden/fixtures/deploy-bodies"
+about = "deploy-bodies whose datadog.toml is not TOML: the workspace does not load, so a drift run is no comparison (#3477)"
+edits = [{ path = ".opentide/configurations/platforms/datadog.toml", find = "[platform]\nenabled = true\n", replace = "[platform\nenabled = true\n" }]
+
 [fixtures.deploy-push]
 kind = "copy"
 source = "tests/golden/fixtures/deploy-tenants"
@@ -1363,6 +1374,106 @@ variant = "live-unreachable-elastic"
 args = ["validate", "query", "--live", "--platform", "elastic"]
 fixtures = ["live-tenants"]
 env = { ELASTIC_API_KEY = "golden-stand-in-credential" }
+
+# ---- drift ----
+
+# #3477: `drift`, RFC 0024. No network: every case stops before a tenant
+# answers (a credential unset, no vendor id to read by, a platform with no
+# read-back, a usage error, a workspace that does not load), so what is held is
+# the `--json` contract, the report a run writes and the exit code of each
+# outcome. The reads themselves are
+# crates/opentide-connectors/tests/drift_readback.rs's, over a stand-in
+# tenant; the parity with each deploy is tests/drift_parity.rs's.
+
+# Credentials unset: no tenant is opened and every rule is `not_reached`. No
+# drift was found, but nothing was compared either: exit 1 `drift_incomplete`.
+[[case]]
+command = "drift"
+variant = "not-reached"
+args = ["drift"]
+fixtures = ["deploy-bodies"]
+
+# No vendor id is recorded, so each rule to create is `not_deployed` (the rule
+# was never deployed, or its state was lost) and none is read: exit 1
+# `drift_found`.
+[[case]]
+command = "drift"
+variant = "not-deployed"
+args = ["drift"]
+fixtures = ["drift-unbound"]
+env = { DATADOG_EU_API_KEY = "golden-stand-in-credential", DATADOG_EU_APP_KEY = "golden-stand-in-credential", DATADOG_US_API_KEY = "golden-stand-in-credential", DATADOG_US_APP_KEY = "golden-stand-in-credential" }
+
+# The same run with the Markdown report written to a file, as CI runs it: the
+# envelope on stdout and `drift.md` as written (the marker first, the title,
+# the table of states).
+[[case]]
+command = "drift"
+variant = "markdown-output"
+args = ["drift", "--format", "markdown", "--output", "drift.md"]
+fixtures = ["drift-unbound"]
+env = { DATADOG_EU_API_KEY = "golden-stand-in-credential", DATADOG_EU_APP_KEY = "golden-stand-in-credential", DATADOG_US_API_KEY = "golden-stand-in-credential", DATADOG_US_APP_KEY = "golden-stand-in-credential" }
+
+# `--allow-drift` reports it and exits 0 with status `issues`; `--kind rule`
+# is the one registered kind.
+[[case]]
+command = "drift"
+variant = "allow-drift"
+args = ["drift", "--kind", "rule", "--allow-drift"]
+fixtures = ["drift-unbound"]
+env = { DATADOG_EU_API_KEY = "golden-stand-in-credential", DATADOG_EU_APP_KEY = "golden-stand-in-credential", DATADOG_US_API_KEY = "golden-stand-in-credential", DATADOG_US_APP_KEY = "golden-stand-in-credential" }
+
+# Nothing could be compared: every rule is on a platform with no read-back.
+# `skipped`, exit 0: a run that compared nothing is never a pass.
+[[case]]
+command = "drift"
+variant = "unsupported"
+args = ["drift", "--platform", "crowdstrike"]
+fixtures = ["deploy-tenants"]
+
+# A kind that is not registered is a usage error, exit 2, naming the kinds.
+[[case]]
+command = "drift"
+variant = "unknown-kind"
+args = ["drift", "--kind", "macro"]
+fixtures = ["deploy-bodies"]
+
+# A usage error: `--format`.
+[[case]]
+command = "drift"
+variant = "bad-format"
+args = ["drift", "--format", "html"]
+fixtures = ["deploy-bodies"]
+
+# A workspace that does not load is not a comparison: exit 2, never drift's 1.
+[[case]]
+command = "drift"
+variant = "bad-config"
+args = ["drift"]
+fixtures = ["deploy-bodies-bad-config"]
+
+# A report that cannot be written is not a comparison either: exit 2,
+# `output_not_written`.
+[[case]]
+command = "drift"
+variant = "output-not-written"
+args = ["drift", "--format", "markdown", "--output", "."]
+fixtures = ["drift-unbound"]
+env = { DATADOG_EU_API_KEY = "golden-stand-in-credential", DATADOG_EU_APP_KEY = "golden-stand-in-credential", DATADOG_US_API_KEY = "golden-stand-in-credential", DATADOG_US_APP_KEY = "golden-stand-in-credential" }
+
+# `--strategy` narrows the run to the tenants that accept it, as deploy does
+# (`all` is both); a value that is not a strategy is a usage error, exit 2.
+[[case]]
+command = "drift"
+variant = "strategy-release"
+args = ["drift", "--strategy", "RELEASE"]
+fixtures = ["drift-unbound"]
+env = { DATADOG_EU_API_KEY = "golden-stand-in-credential", DATADOG_EU_APP_KEY = "golden-stand-in-credential", DATADOG_US_API_KEY = "golden-stand-in-credential", DATADOG_US_APP_KEY = "golden-stand-in-credential" }
+
+[[case]]
+command = "drift"
+variant = "bad-strategy"
+args = ["drift", "--strategy", "STAGING"]
+fixtures = ["drift-unbound"]
 
 # ---- sync ----
 

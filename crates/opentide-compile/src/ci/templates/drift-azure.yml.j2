@@ -1,0 +1,78 @@
+{#- Azure Pipelines: `opentide-drift.yml`, the nightly drift run
+    (`setup ci azure --drift`). A pipeline of its own: create it from this
+    file in Azure DevOps; its schedule never starts the deploy pipeline. -#}
+[[ drift_header ]]trigger: none
+pr: none
+
+# Every night: each tenant's rules are read back and compared with what the
+# default branch would deploy. Nothing is written to a tenant.
+schedules:
+  - cron: "[[ drift_cron ]]"
+    displayName: opentide drift
+    branches:
+      include:
+        - [[ branch | scalar(10) ]]
+    always: true
+
+pool:
+  vmImage: ubuntu-latest
+
+variables:
+{% if variable_groups %}
+{% for group in variable_groups %}
+  - group: [[ group | scalar(4) ]]
+{% endfor %}
+  - name: OPENTIDE_REPO_ROOT
+    value: $(Build.SourcesDirectory)
+  - name: OPENTIDE_VERSION
+    value: [[ version_json ]]
+{% else %}
+  OPENTIDE_REPO_ROOT: $(Build.SourcesDirectory)
+  OPENTIDE_VERSION: [[ version_json ]]
+{% endif %}
+
+# A deployment job on the production environment, so that the environment's
+# exclusive lock (an Exclusive Lock check on `production`, which the deploy's
+# job holds too) makes the run wait for a deploy in progress. Create the check
+# in Azure DevOps: Pipelines, Environments, production, Approvals and checks.
+jobs:
+  - deployment: drift
+    displayName: Compare the tenants with the repository
+    environment: production
+    strategy:
+      runOnce:
+        deploy:
+          steps:
+            - checkout: self
+            - task: UsePythonVersion@0
+              inputs:
+                versionSpec: '[[ python ]]'
+            - script: [[ pip ]]
+              displayName: Install opentide
+            - script: |
+{% if credentials %}
+                set -- [[ credentials | join(" ") ]]; for name; do if [ "$(printenv "$name")" = "\$($name)" ]; then unset "$name"; fi; done
+{% endif %}
+                [[ drift_run | indent(16) ]]
+                if [ -f "[[ drift_markdown ]]" ]; then echo "##vso[task.uploadsummary]$(Build.SourcesDirectory)/[[ drift_markdown ]]"; fi
+                # Exit 1 is a finished comparison with its report; exit 2, or exit 1 with
+                # no report, is a run that could not be made. Either fails the run.
+                if [ "$code" -eq 1 ] && [ -f "[[ drift_markdown ]]" ]; then
+                  echo "##vso[task.logissue type=error]opentide drift: tenants out of step with the repository, see the run's summary"
+                elif [ "$code" -ne 0 ]; then
+                  echo "##vso[task.logissue type=error]opentide drift could not compare the tenants (exit $code)"
+                fi
+                exit "$code"
+              displayName: Compare the tenants with the repository
+{% if credentials %}
+              env:
+{% for name in credentials %}
+                [[ name | scalar(16) ]]: $([[ name ]])
+{% endfor %}
+{% endif %}
+            - task: PublishBuildArtifacts@1
+              displayName: Keep the reports
+              condition: succeededOrFailed()
+              inputs:
+                PathtoPublish: $(Build.SourcesDirectory)/opentide-reports
+                ArtifactName: opentide-drift

@@ -37,6 +37,7 @@ Hand-written examples below pin `pip install 'opentide==1.3.1'` so a pipeline ca
 | Flag | Default | Purpose |
 |------|---------|---------|
 | `--staging` / `--no-staging` | staging on | Include the staging deploy stage |
+| `--drift` / `--no-drift` | drift off | A nightly `opentide drift` run that opens one issue while a tenant is out of step and closes it when it is back in sync ([Nightly drift](#nightly-drift)) |
 | `--sharing` / `--no-sharing` | sharing off | On the default branch, after the production deploy, run `opentide share push --changed` on the branch tip |
 | `--promotion` / `--no-promotion` | omit (keep the repository's setting) | Whether `opentide deploy` promotes rules; `--no-promotion` writes `[promotion] enabled = false` to `.opentide/configurations/deployment.toml` |
 | `--promotion-target` | omit (keep the repository's setting) | Status `deploy` promotes rules to; another status is written to the same `[promotion]` table |
@@ -163,6 +164,22 @@ and `actions/checkout` takes `token: ${{ steps.app-token.outputs.token }}`, so t
 `inflight_shards` runs on pull requests and keeps `GITHUB_TOKEN`: its shard pushes to a protected default branch need their own exception in the branch protection.
 
 The header's `regenerate with` line records the flag. Regenerating without it keeps it and warns `keeping --app-token from .github/workflows/opentide.yml`; `--no-app-token` turns it off. GitLab and Azure ignore `--app-token` and warn.
+
+### Nightly drift
+
+A rule edited in the console, enabled or disabled by hand, or deleted on the tenant drifts from the repository without any push. `setup ci --drift` adds a nightly run of [`opentide drift`](../../cli/drift.md), which reads each rule back and compares it with what the next deploy would send:
+
+```bash
+opentide --json drift --format markdown --output opentide-reports/drift.md > opentide-reports/drift.json
+```
+
+| Provider | Where | Schedule | Issue |
+|----------|-------|----------|-------|
+| GitHub | `.github/workflows/opentide-drift.yml`, `schedule` and `workflow_dispatch` only, `environment: production`, `permissions: contents: read, issues: write, actions: read`, the default branch only, with `workflow_dispatch` inputs `strategy` (`RELEASE` default, `PREVIEW`, `all`), `platform` and `tenant`; waits up to 30 minutes for a queued or running run of the deploy workflow on the default branch before it reads a tenant, and fails (leaving the issue alone) if one is still there | `17 3 * * *` (UTC) | `gh`: one open issue labelled `opentide-drift`; drift (exit `1` with the report written) edits it and adds a comment, a run with status `passed` closes it. A run that compared nothing (`skipped`) leaves it alone |
+| Azure | `opentide-drift.yml`, `trigger: none`, `pr: none`, a `schedules` entry with `always: true` on the default branch; a deployment job on the `production` environment, so an Exclusive Lock check you add to that environment makes the run wait for a deploy | `17 3 * * *` (UTC) | none: the run fails, logs an error and publishes the reports as the `opentide-drift` artifact |
+| GitLab | a `drift` job in `.gitlab-ci.yml` | a pipeline schedule you create on the default branch (or a pipeline run from the web there) with the variable `OPENTIDE_DRIFT=true`; `OPENTIDE_DRIFT_STRATEGY`, `OPENTIDE_DRIFT_PLATFORM` and `OPENTIDE_DRIFT_TENANT` narrow it | the GitLab issues API with the CI/CD variable `OPENTIDE_DRIFT_TOKEN` (a project access token with `api`); without it the job only fails |
+
+The run reads tenants with the production credentials and never writes to them. The job fails on drift (`drift_found`) and on objects it could not read (`drift_incomplete`), so the schedule shows red, and on a run that could not compare (exit `2`, or exit `1` with no report), which never reaches the issue; the Markdown report is the issue body and the job summary, and both reports are kept as an artifact. On GitLab, `--drift` also keeps every other job out of scheduled pipelines: through this release a schedule on the default branch ran the whole pipeline, the production deploy included. Platforms without a read-back are listed as `unsupported`, never as in sync.
 
 ### Your own jobs: the user-owned region
 

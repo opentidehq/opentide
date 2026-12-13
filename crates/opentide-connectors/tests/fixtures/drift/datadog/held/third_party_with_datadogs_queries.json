@@ -1,0 +1,61 @@
+{
+  "id": "abc-123",
+  "version": 3,
+  "name": "r",
+  "isEnabled": true,
+  "isDefault": false,
+  "createdAt": 1,
+  "defaultTags": [
+    "x:y"
+  ],
+  "type": "log_detection",
+  "queries": [
+    {
+      "query": "source:x",
+      "groupByFields": [],
+      "hasOptionalGroupByFields": false,
+      "aggregation": "count",
+      "name": "derived",
+      "dataSource": "logs",
+      "distinctFields": []
+    }
+  ],
+  "cases": [
+    {
+      "name": "derived",
+      "status": "low",
+      "condition": "derived > 0",
+      "notifications": []
+    }
+  ],
+  "options": {
+    "detectionMethod": "third_party",
+    "keepAlive": 3600,
+    "maxSignalDuration": 86400,
+    "thirdPartyRuleOptions": {
+      "defaultStatus": "low",
+      "defaultNotifications": [],
+      "rootQueries": [
+        {
+          "query": "source:x",
+          "groupByFields": []
+        }
+      ]
+    }
+  },
+  "message": "m\n",
+  "tags": [
+    "b:2",
+    "a:1"
+  ],
+  "filters": [],
+  "hasExtendedTitle": false,
+  "thirdPartyCases": [
+    {
+      "name": "c",
+      "status": "low",
+      "query": "@severity:low",
+      "notifications": []
+    }
+  ]
+}

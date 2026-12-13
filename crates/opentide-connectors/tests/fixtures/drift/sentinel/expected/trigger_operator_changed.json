@@ -1,0 +1,11 @@
+{
+  "in_sync": false,
+  "differences": [
+    {
+      "path": "properties.triggerOperator",
+      "kind": "added",
+      "expected": null,
+      "observed": "LessThan"
+    }
+  ]
+}

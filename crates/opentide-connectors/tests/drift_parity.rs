@@ -1,0 +1,177 @@
+//! The parity of `opentide drift` with each deploy (RFC 0024 sections 4.1 and 4.3).
+//!
+//! `tests/fixtures/drift/<platform>/` holds, for each platform with a read-back:
+//!
+//! - `compiled.json`: the body a deploy sends; `compiled/<name>.json`, another
+//!   body a case can name;
+//! - `held/<case>.json`: what the tenant holds;
+//! - `expected/<case>.json`: `{"in_sync": bool, "differences": [{path, kind,
+//!   expected, observed}]}`;
+//! - `cases.json`: per case, optionally `"compiled": "<name>"` and
+//!   `"disabled": true`.
+//!
+//! On every case the verdict is the deploy's own unchanged check, and the
+//! differences are non-empty exactly when that check says the deploy would
+//! write. The layout is the specifications' `fixtures/drift/`, so that
+//! repository can take the directory as it stands.
+
+#![expect(clippy::unwrap_used, reason = "a test: a failed set-up is a failure")]
+
+use std::path::{Path, PathBuf};
+
+use opentide_compile::Json;
+use opentide_connectors::connector::{Audit, AuditRequest, AuditState, Expect};
+use opentide_connectors::drift::resolve_placeholders;
+use opentide_connectors::{datadog, elastic, sentinel};
+
+fn root() -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/drift")
+}
+
+fn read(path: &Path) -> Json {
+    serde_json::from_str(&std::fs::read_to_string(path).unwrap()).unwrap()
+}
+
+/// One fixture case: its name, request, held body and expectation.
+struct Case {
+    name: String,
+    request: AuditRequest,
+    held: Json,
+    in_sync: bool,
+    differences: Vec<Json>,
+}
+
+fn cases(platform: &str) -> Vec<Case> {
+    let dir = root().join(platform);
+    let compiled = read(&dir.join("compiled.json"));
+    let meta = read(&dir.join("cases.json"));
+    let mut names: Vec<String> = std::fs::read_dir(dir.join("held"))
+        .unwrap()
+        .map(|entry| {
+            let name = entry.unwrap().file_name().into_string().unwrap();
+            name.strip_suffix(".json").unwrap().to_owned()
+        })
+        .collect();
+    names.sort();
+    names
+        .into_iter()
+        .map(|name| {
+            let options = meta.get(&name);
+            let body = match options.and_then(|options| options.get("compiled")) {
+                Some(Json::Str(variant)) => read(&dir.join(format!("compiled/{variant}.json"))),
+                _ => compiled.clone(),
+            };
+            let disabled =
+                options.and_then(|options| options.get("disabled")) == Some(&Json::Bool(true));
+            let expected = read(&dir.join(format!("expected/{name}.json")));
+            Case {
+                request: AuditRequest {
+                    rule_id: "id".into(),
+                    expect: Expect::Present,
+                    disabled,
+                    body,
+                },
+                held: read(&dir.join(format!("held/{name}.json"))),
+                in_sync: expected.get("in_sync") == Some(&Json::Bool(true)),
+                differences: expected
+                    .get("differences")
+                    .and_then(Json::as_array)
+                    .unwrap()
+                    .clone(),
+                name,
+            }
+        })
+        .collect()
+}
+
+/// A difference as the fixtures hold it.
+fn four(difference: &opentide_connectors::drift::Difference) -> Json {
+    let json = difference.to_json();
+    let member = |key: &str| json.get(key).cloned().unwrap();
+    let mut object = opentide_compile::json::Object::new();
+    for key in ["path", "kind", "expected", "observed"] {
+        object.insert(key.into(), member(key));
+    }
+    Json::Object(object)
+}
+
+/// Runs one platform's cases: `audit` is the read-back's comparison and
+/// `would_write` the deploy's own unchanged check, called directly.
+fn check(
+    platform: &str,
+    audit: fn(&AuditRequest, &Json) -> Audit,
+    would_write: fn(&AuditRequest, &Json) -> bool,
+) {
+    let all = cases(platform);
+    assert!(all.len() >= 10, "{platform} has {} cases", all.len());
+    for case in all {
+        let name = format!("{platform}/{}", case.name);
+        let audited = audit(&case.request, &case.held);
+        let deploy_writes = would_write(&case.request, &case.held);
+        // The verdict is the deploy's check.
+        assert_eq!(
+            audited.state == AuditState::InSync,
+            !deploy_writes,
+            "{name}: the verdict is not the deploy's"
+        );
+        // The fixture holds the same verdict.
+        assert_eq!(audited.state == AuditState::InSync, case.in_sync, "{name}");
+        // The explanation is non-empty exactly when the deploy would write.
+        assert_eq!(
+            !audited.differences.is_empty(),
+            deploy_writes,
+            "{name}: differences {:?}",
+            audited.differences
+        );
+        let found: Vec<Json> = audited.differences.iter().map(four).collect();
+        assert_eq!(found, case.differences, "{name}");
+        // A rule the deploy skips reports no difference; one it writes is drifted.
+        assert_eq!(
+            audited.state,
+            if deploy_writes {
+                AuditState::Drifted
+            } else {
+                AuditState::InSync
+            },
+            "{name}"
+        );
+    }
+}
+
+#[test]
+fn sentinel_drift_is_the_deploys_check_and_explains_it() {
+    check(
+        "sentinel",
+        |request, held| sentinel::audit_held(request, Some(held)),
+        |request, held| !sentinel::holds(held, &resolve_placeholders(&request.body, held)),
+    );
+}
+
+#[test]
+fn elastic_drift_is_the_deploys_check_and_explains_it() {
+    check(
+        "elastic",
+        |request, held| elastic::audit_held(request, Some(held)),
+        |request, held| {
+            let body = elastic::with_held_placeholders(&request.body, held);
+            let (payload, block) = elastic::parts(&body);
+            !elastic::unchanged(held, payload, request.disabled, block)
+        },
+    );
+}
+
+#[test]
+fn datadog_drift_is_the_deploys_check_and_explains_it() {
+    check(
+        "datadog",
+        |request, held| datadog::audit_held(request, Some(held)),
+        |request, held| {
+            !datadog::unchanged_check(
+                &resolve_placeholders(&request.body, held),
+                request.disabled,
+                held.as_object().unwrap(),
+            )
+            .is_empty()
+        },
+    );
+}

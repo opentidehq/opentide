@@ -1,0 +1,51 @@
+{
+  "id": "abc-123",
+  "version": 3,
+  "name": "r",
+  "isEnabled": true,
+  "isDefault": false,
+  "createdAt": 1,
+  "defaultTags": [
+    "x:y"
+  ],
+  "type": "log_detection",
+  "queries": [
+    {
+      "query": "source:sshd",
+      "groupByFields": [],
+      "hasOptionalGroupByFields": false,
+      "distinctFields": [],
+      "aggregation": "count",
+      "name": "failed",
+      "dataSource": "logs"
+    }
+  ],
+  "cases": [
+    {
+      "name": "",
+      "status": "low",
+      "notifications": [],
+      "condition": "failed > 0.99"
+    }
+  ],
+  "options": {
+    "evaluationWindow": 1800,
+    "detectionMethod": "anomaly_detection",
+    "maxSignalDuration": 86400,
+    "keepAlive": 3600,
+    "anomalyDetectionOptions": {
+      "bucketDuration": 300,
+      "learningDuration": 24,
+      "detectionTolerance": 3,
+      "instantaneousBaseline": false,
+      "instantaneousBaselineTimeoutMinutes": 30
+    },
+    "decreaseCriticalityBasedOnEnv": false
+  },
+  "message": "m\n",
+  "tags": [
+    "a:1"
+  ],
+  "filters": [],
+  "hasExtendedTitle": false
+}

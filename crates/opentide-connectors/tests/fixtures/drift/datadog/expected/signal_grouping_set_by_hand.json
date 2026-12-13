@@ -1,0 +1,13 @@
+{
+  "in_sync": false,
+  "differences": [
+    {
+      "path": "groupSignalsBy",
+      "kind": "changed",
+      "expected": [],
+      "observed": [
+        "host"
+      ]
+    }
+  ]
+}
