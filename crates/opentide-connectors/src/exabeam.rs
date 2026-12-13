@@ -24,6 +24,9 @@
 //! it finds by name. Every update sends the whole rule (`PUT` replaces it),
 //! and a disable is that same `PUT` with `enabled: false`.
 //!
+//! [`unchanged`] says whether a rule read from the tenant already holds what a
+//! `PUT` would write; the deploy does not call it (it sends no read).
+//!
 //! The bodies are `opentide-compile`'s (`exabeam::compile_rule`).
 
 use crate::segment::seg;
@@ -941,6 +944,103 @@ pub fn schedule_retained(stored: &Object, has_schedule: bool) -> bool {
         Some(Json::Object(config)) => config.get("recurrences").is_some_and(Json::is_filled),
         Some(other) => other.is_filled(),
         None => false,
+    }
+}
+
+/// The members Exabeam writes itself that a rule's read carries and the body
+/// never does, and so are not compared: the rule's `id` (the create's
+/// answer) and `autoDisabled` (the update's answer, judged apart). Any other
+/// member the body omits is compared, because its read form is not known.
+const SERVER_MEMBERS: [&str; 2] = ["id", "autoDisabled"];
+
+/// Whether a `PUT` of `expected` would change nothing on the rule `held`,
+/// the answer of `GET /correlation-rules/v2/rules/{id}`.
+///
+/// A `PUT` replaces the rule, so the two agree when:
+///
+/// 1. every member `expected` sends is held with the same value: a number by
+///    its value (`30` and `30.0`), a string, a flag and a list item by item
+///    in order, an object member by member; a member the tenant lacks
+///    matches only an `expected` value that says nothing (`null`, `""`,
+///    `[]`, or an object of such), never `false` or a number;
+/// 2. every member the tenant holds that `expected` does not send is empty or
+///    `false` (the default of an omitted flag), or one of
+///    [`SERVER_MEMBERS`]: a `scheduleConfig` kept after the block dropped its
+///    `schedule` is a difference (a `PUT` may not clear it), as is an outcome
+///    added in the console, and so is any member whose read form is unknown;
+/// 3. a rule Exabeam stopped (`autoDisabled: true`) differs on `enabled`
+///    unless `expected` keeps it disabled.
+///
+/// Whatever cannot be read (a `held` or `expected` that is not an object) is
+/// a difference.
+pub fn unchanged(held: &Json, expected: &Json) -> bool {
+    let (Some(held), Some(expected)) = (held.as_object(), expected.as_object()) else {
+        return false;
+    };
+    if held.get("autoDisabled") == Some(&Json::Bool(true))
+        && expected.get("enabled") != Some(&Json::Bool(false))
+    {
+        return false;
+    }
+    expected.iter().all(|(key, value)| match held.get(key) {
+        Some(have) => same(value, have),
+        None => silent(value),
+    }) && held.iter().all(|(key, have)| {
+        expected.contains_key(key) || SERVER_MEMBERS.contains(&key.as_str()) || default_like(have)
+    })
+}
+
+/// Whether the value expected is the one held. See [`unchanged`].
+fn same(sent: &Json, held: &Json) -> bool {
+    match (sent, held) {
+        (Json::Object(sent), Json::Object(held)) => {
+            sent.iter().all(|(key, value)| match held.get(key) {
+                Some(have) => same(value, have),
+                None => silent(value),
+            }) && held
+                .iter()
+                .all(|(key, have)| sent.contains_key(key) || default_like(have))
+        }
+        (Json::Array(sent), Json::Array(held)) => {
+            sent.len() == held.len() && sent.iter().zip(held).all(|(sent, held)| same(sent, held))
+        }
+        _ => match (number(sent), number(held)) {
+            (Some(sent), Some(held)) => sent == held,
+            _ => sent == held,
+        },
+    }
+}
+
+/// A number as text, `30.0` as `30`, so `30` and `30.0` are one value.
+fn number(value: &Json) -> Option<String> {
+    match value {
+        Json::Int(_) | Json::UInt(_) | Json::Float(_) => {
+            let text = value.to_compact();
+            Some(text.strip_suffix(".0").map_or(text.clone(), str::to_owned))
+        }
+        _ => None,
+    }
+}
+
+/// A value that says nothing: `null`, `""`, `[]`, or an object of such. A
+/// body value of this kind matches a member the tenant does not hold.
+fn silent(value: &Json) -> bool {
+    match value {
+        Json::Null => true,
+        Json::Str(text) => text.is_empty(),
+        Json::Array(items) => items.is_empty(),
+        Json::Object(members) => members.values().all(silent),
+        _ => false,
+    }
+}
+
+/// What a tenant holds for a member the body omits and the rule behaves as
+/// if unset: [`silent`], or `false`, the default of an omitted flag.
+fn default_like(value: &Json) -> bool {
+    match value {
+        Json::Bool(false) => true,
+        Json::Object(members) => members.values().all(default_like),
+        other => silent(other),
     }
 }
 
