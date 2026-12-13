@@ -844,6 +844,107 @@ pub async fn deploy_rule(
     }
 }
 
+/// The members of an event definition Graylog writes itself: its id, the
+/// scheduling it keeps beside the definition (`state`, `storage`,
+/// `scheduler`, `matched_at`), when it was last saved and where it came from.
+/// Graylog-1.0 forbids sending the last six; only the top level of the
+/// definition is read this way, since the names under `field_spec` are the
+/// rule's own.
+const SERVER_FIELDS: [&str; 7] = [
+    "id",
+    "state",
+    "storage",
+    "scheduler",
+    "updated_at",
+    "matched_at",
+    "_entity_source",
+];
+
+/// The members whose items are a set: Graylog's tags and ATT&CK ids.
+const SETS: [&str; 2] = ["tags", "tactics_techniques"];
+
+/// Whether the definition the tenant *holds* is what a `PUT` of *expected*, with
+/// `?schedule=<enabled>`, would leave, so that deploying it changes nothing.
+///
+/// A `PUT` replaces the whole definition, so every member of *expected* has
+/// the same value on the tenant, and every other member the tenant holds is
+/// one Graylog writes itself (`SERVER_FIELDS`) or is empty (`null`, `""`,
+/// `[]`, `{}`). A member opentide sent once and no longer sends keeps its value
+/// until a write replaces it: the definition is then not unchanged. Numbers
+/// compare by value (`5` and `5.0`), lists in order but for `SETS`, and a
+/// member the tenant answers empty equals one opentide leaves out (Graylog
+/// returns a `count` series without a field as `"field": null`).
+///
+/// The scheduling is the `?schedule` of the `PUT`, not a member of its body:
+/// the tenant's `state` must be `ENABLED` when `enabled`, `DISABLED` otherwise.
+/// A definition that answers no `state` (or another word) is not known to be
+/// scheduled as wanted, and is not unchanged, so a disablement is never
+/// skipped. `state` is never read from *expected*, whose members are the body of
+/// a `PUT` ([`update_body`], aliases resolved): `enabled` alone decides it.
+#[must_use]
+pub fn unchanged(held: &Json, expected: &Json, enabled: bool) -> bool {
+    let wanted = if enabled { "ENABLED" } else { "DISABLED" };
+    held.get("state").and_then(Json::as_str) == Some(wanted) && same_object(expected, held, true)
+}
+
+/// Whether *held* has what *sent* has and nothing more: an object's members one
+/// by one (`top`: the definition itself, whose members Graylog also writes).
+fn same_object(sent: &Json, held: &Json, top: bool) -> bool {
+    let (Some(sent), Some(held)) = (sent.as_object(), held.as_object()) else {
+        return false;
+    };
+    sent.iter()
+        .filter(|(key, _)| !(top && *key == "state"))
+        .all(|(key, value)| match held.get(key) {
+            Some(have) if top && SETS.contains(&key.as_str()) => same_set(value, have),
+            Some(have) => same(value, have),
+            None => is_empty(value),
+        })
+        && held.iter().all(|(key, have)| {
+            sent.contains_key(key)
+                || (top && SERVER_FIELDS.contains(&key.as_str()))
+                || is_empty(have)
+        })
+}
+
+/// Whether a member sent and the one held are the same value.
+fn same(sent: &Json, held: &Json) -> bool {
+    match (sent, held) {
+        (Json::Object(_), Json::Object(_)) => same_object(sent, held, false),
+        (Json::Array(sent), Json::Array(held)) => {
+            sent.len() == held.len() && sent.iter().zip(held).all(|(sent, held)| same(sent, held))
+        }
+        (Json::Int(whole), Json::Float(float)) | (Json::Float(float), Json::Int(whole)) => {
+            #[expect(
+                clippy::cast_precision_loss,
+                reason = "the definition's numbers are small: milliseconds, limits, thresholds"
+            )]
+            let whole = *whole as f64;
+            (whole - float).abs() < f64::EPSILON
+        }
+        _ => sent == held,
+    }
+}
+
+/// Whether two lists hold the same items, in any order.
+fn same_set(sent: &Json, held: &Json) -> bool {
+    let (Json::Array(sent), Json::Array(held)) = (sent, held) else {
+        return same(sent, held);
+    };
+    sent.iter().all(|item| held.contains(item)) && held.iter().all(|item| sent.contains(item))
+}
+
+/// Whether a value is what Graylog answers for a member left out.
+fn is_empty(value: &Json) -> bool {
+    match value {
+        Json::Null => true,
+        Json::Str(text) => text.is_empty(),
+        Json::Array(items) => items.is_empty(),
+        Json::Object(members) => members.is_empty(),
+        _ => false,
+    }
+}
+
 async fn run(
     client: &Client<'_>,
     rule: &RuleDeploy,
@@ -2302,5 +2403,332 @@ mod tests {
             .1,
             [r#"{"a":3,"b":2}"#]
         );
+    }
+
+    /// A definition as `PUT` sends it (`update_body`), and as Graylog answers a
+    /// `GET` of it after saving it scheduled: the same members, and the ones
+    /// Graylog writes itself.
+    const SENT: &str = r#"{
+        "_scope": "DEFAULT", "id": "65f1c0de2a3b4c5d6e7f8091", "title": "T",
+        "description": "d", "priority": 3, "alert": true,
+        "tags": ["opentide", "a"], "tactics_techniques": ["T1059", "TA0002"],
+        "config": {"type": "aggregation-v1", "query": "q", "streams": ["s1", "s2"],
+                   "series": [{"id": "count-", "type": "count"}],
+                   "search_within_ms": 900000, "execute_every_ms": 300000,
+                   "use_cron_scheduling": false},
+        "field_spec": {"state": {"data_type": "string", "providers": []}},
+        "notification_settings": {"grace_period_ms": 0, "backlog_size": 0},
+        "notifications": [{"notification_id": "n1"}]
+    }"#;
+
+    fn held_with(change: impl FnOnce(&mut serde_json::Value)) -> Json {
+        let mut held: serde_json::Value = serde_json::from_str(SENT).unwrap();
+        held["state"] = "ENABLED".into();
+        held["storage"] = serde_json::json!([]);
+        held["updated_at"] = "2026-12-13T10:00:00.000Z".into();
+        held["scheduler"] = serde_json::json!({"is_scheduled": true});
+        held["matched_at"] = serde_json::Value::Null;
+        held["_entity_source"] = serde_json::json!({"x": 1});
+        change(&mut held);
+        serde_json::from_value(held).unwrap()
+    }
+
+    fn unchanged_with(change: impl FnOnce(&mut serde_json::Value), enabled: bool) -> bool {
+        unchanged(&held_with(change), &json_of(SENT), enabled)
+    }
+
+    #[test]
+    fn a_definition_held_as_sent_is_unchanged_whatever_graylog_wrote_itself() {
+        assert!(unchanged_with(|_| {}, true));
+        // Every member Graylog writes itself is ignored, with any value.
+        assert!(unchanged_with(
+            |held| {
+                held["updated_at"] = "2030-01-01T00:00:00.000Z".into();
+                held["storage"] = serde_json::json!([{"x": 1}]);
+                held["scheduler"] = serde_json::json!({"is_scheduled": false});
+                held["matched_at"] = "2026-01-01T00:00:00.000Z".into();
+                held["_entity_source"] = serde_json::json!({"y": 2});
+            },
+            true
+        ));
+        assert!(!unchanged(
+            &json_of(r#"{"title": "T"}"#),
+            &json_of(r#"{"title": "T"}"#),
+            true
+        ));
+    }
+
+    #[test]
+    fn the_scheduling_is_the_tenants_state() {
+        assert!(!unchanged_with(
+            |held| held["state"] = "DISABLED".into(),
+            true
+        ));
+        assert!(unchanged_with(
+            |held| held["state"] = "DISABLED".into(),
+            false
+        ));
+        assert!(!unchanged_with(|_| {}, false));
+        // No state, or a word that is none of the two: not known to be as wanted.
+        assert!(!unchanged_with(
+            |held| held["state"] = "PAUSED".into(),
+            true
+        ));
+        assert!(!unchanged_with(
+            |held| held["state"] = serde_json::Value::Null,
+            false
+        ));
+        let mut bare = held_with(|_| {});
+        bare.as_object_mut().unwrap().shift_remove("state");
+        assert!(!unchanged(&bare, &json_of(SENT), true));
+        assert!(!unchanged(&bare, &json_of(SENT), false));
+    }
+
+    #[test]
+    fn a_state_in_the_expected_body_is_not_read() {
+        let mut expected = json_of(SENT);
+        expected
+            .as_object_mut()
+            .unwrap()
+            .insert("state".into(), "DISABLED".into());
+        // The tenant's state must match `enabled`, whatever the body says.
+        assert!(unchanged(&held_with(|_| {}), &expected, true));
+        assert!(!unchanged(&held_with(|_| {}), &expected, false));
+        expected
+            .as_object_mut()
+            .unwrap()
+            .insert("state".into(), "ENABLED".into());
+        assert!(unchanged(
+            &held_with(|held| held["state"] = "DISABLED".into()),
+            &expected,
+            false
+        ));
+    }
+
+    #[test]
+    fn each_member_sent_that_differs_is_a_difference() {
+        type Change = fn(&mut serde_json::Value);
+        let cases: &[(&str, Change)] = &[
+            ("title", |held: &mut serde_json::Value| {
+                held["title"] = "U".into();
+            }),
+            ("description", |held| held["description"] = "e".into()),
+            ("priority", |held| held["priority"] = 2.into()),
+            ("alert", |held| held["alert"] = false.into()),
+            ("_scope", |held| held["_scope"] = "ILLUSTRATE".into()),
+            ("id", |held| held["id"] = "65f1c0de2a3b4c5d6e7f0000".into()),
+            ("query", |held| held["config"]["query"] = "r".into()),
+            ("type", |held| held["config"]["type"] = "other".into()),
+            ("streams", |held| {
+                held["config"]["streams"] = serde_json::json!(["s2", "s1"]);
+            }),
+            ("series", |held| {
+                held["config"]["series"][0]["type"] = "avg".into();
+            }),
+            ("window", |held| {
+                held["config"]["search_within_ms"] = 1.into();
+            }),
+            ("every", |held| {
+                held["config"]["execute_every_ms"] = 1.into();
+            }),
+            ("cron", |held| {
+                held["config"]["use_cron_scheduling"] = true.into();
+            }),
+            ("field_spec", |held| {
+                held["field_spec"]["state"]["data_type"] = "number".into();
+            }),
+            ("grace", |held| {
+                held["notification_settings"]["grace_period_ms"] = 1.into();
+            }),
+            ("backlog", |held| {
+                held["notification_settings"]["backlog_size"] = 1.into();
+            }),
+            ("notifications", |held| {
+                held["notifications"][0]["notification_id"] = "n2".into();
+            }),
+            ("tags", |held| {
+                held["tags"] = serde_json::json!(["opentide"]);
+            }),
+            ("techniques", |held| {
+                held["tactics_techniques"] = serde_json::json!(["T1059"]);
+            }),
+        ];
+        for (name, change) in cases {
+            assert!(!unchanged_with(change, true), "{name}");
+        }
+    }
+
+    #[test]
+    fn a_member_sent_that_the_tenant_lacks_is_a_difference_unless_it_is_empty() {
+        for member in ["title", "priority", "alert", "tags", "config"] {
+            let mut held = held_with(|_| {});
+            held.as_object_mut().unwrap().shift_remove(member);
+            assert!(!unchanged(&held, &json_of(SENT), true), "{member}");
+        }
+        let sent = json_of(
+            r#"{"title": "T", "remediation_steps": "", "tags": [], "x": {}, "y": null, "z": 0}"#,
+        );
+        let held = json_of(r#"{"title": "T", "state": "ENABLED", "z": 0}"#);
+        assert!(unchanged(&held, &sent, true));
+        for member in [r#""z": 1"#, r#""z": false"#, r#""x": 0"#] {
+            let held = json_of(&format!(
+                r#"{{"title": "T", "state": "ENABLED", {member}}}"#
+            ));
+            assert!(!unchanged(&held, &sent, true), "{member}");
+        }
+        // A sent member the tenant does not hold is a difference when it has a value.
+        let sent = json_of(r#"{"title": "T", "summary": "s"}"#);
+        assert!(!unchanged(
+            &json_of(r#"{"title": "T", "state": "ENABLED"}"#),
+            &sent,
+            true
+        ));
+        let sent = json_of(r#"{"title": "T", "flag": false}"#);
+        assert!(!unchanged(
+            &json_of(r#"{"title": "T", "state": "ENABLED"}"#),
+            &sent,
+            true
+        ));
+        let sent = json_of(r#"{"title": "T", "n": 0}"#);
+        assert!(!unchanged(
+            &json_of(r#"{"title": "T", "state": "ENABLED"}"#),
+            &sent,
+            true
+        ));
+    }
+
+    #[test]
+    fn a_member_the_tenant_holds_that_the_body_no_longer_sends_is_a_difference() {
+        // A PUT replaces the definition: the held value would be dropped.
+        let sent = json_of(r#"{"title": "T"}"#);
+        for extra in [
+            r#""event_summary_template": "s""#,
+            r#""remediation_steps": "r""#,
+            r#""tags": ["x"]"#,
+            r#""config": {"query": "q"}"#,
+            r#""alert": true"#,
+            r#""priority": 0"#,
+        ] {
+            let held = json_of(&format!(r#"{{"title": "T", "state": "ENABLED", {extra}}}"#));
+            assert!(!unchanged(&held, &sent, true), "{extra}");
+        }
+        // Empty ones are what Graylog answers for a member left out.
+        let held = json_of(
+            r#"{"title": "T", "state": "ENABLED", "remediation_steps": null, "tags": [],
+                "config": {}, "description": ""}"#,
+        );
+        assert!(unchanged(&held, &sent, true));
+    }
+
+    #[test]
+    fn the_names_under_field_spec_are_the_rules_own() {
+        // `state` and `id` are Graylog's at the top, not an event field's name.
+        let sent = json_of(r#"{"field_spec": {"a": {}}}"#);
+        let held = json_of(
+            r#"{"state": "ENABLED", "field_spec": {"a": {}, "state": {"data_type": "string"}}}"#,
+        );
+        assert!(!unchanged(&held, &sent, true));
+        let held = json_of(r#"{"state": "ENABLED", "config": {"id": "x", "updated_at": "t"}}"#);
+        assert!(!unchanged(&held, &json_of(r#"{"config": {}}"#), true));
+    }
+
+    #[test]
+    fn numbers_are_the_same_by_value() {
+        assert!(unchanged_with(
+            |held| {
+                held["priority"] = serde_json::json!(3.0);
+                held["config"]["search_within_ms"] = serde_json::json!(900_000.0);
+            },
+            true
+        ));
+        assert!(!unchanged_with(
+            |held| held["priority"] = serde_json::json!(3.5),
+            true
+        ));
+        assert!(!unchanged_with(|held| held["priority"] = "3".into(), true));
+        let sent = json_of(r#"{"x": 5.0}"#);
+        assert!(unchanged(
+            &json_of(r#"{"state": "ENABLED", "x": 5}"#),
+            &sent,
+            true
+        ));
+        assert!(!unchanged(
+            &json_of(r#"{"state": "ENABLED", "x": 6}"#),
+            &sent,
+            true
+        ));
+        assert!(!unchanged(
+            &json_of(r#"{"state": "ENABLED", "x": 5.1}"#),
+            &sent,
+            true
+        ));
+    }
+
+    #[test]
+    fn a_count_series_graylog_answers_with_a_null_field_is_unchanged() {
+        assert!(unchanged_with(
+            |held| held["config"]["series"][0]["field"] = serde_json::Value::Null,
+            true
+        ));
+        assert!(!unchanged_with(
+            |held| held["config"]["series"][0]["field"] = "f".into(),
+            true
+        ));
+    }
+
+    #[test]
+    fn tags_and_techniques_are_sets_and_every_other_list_is_in_order() {
+        assert!(unchanged_with(
+            |held| {
+                held["tags"] = serde_json::json!(["a", "opentide"]);
+                held["tactics_techniques"] = serde_json::json!(["TA0002", "T1059"]);
+            },
+            true
+        ));
+        assert!(!unchanged_with(
+            |held| held["tags"] = serde_json::json!(["opentide", "a", "b"]),
+            true
+        ));
+        assert!(!unchanged_with(
+            |held| held["tags"] = serde_json::json!(["opentide", "b"]),
+            true
+        ));
+        assert!(!unchanged_with(
+            |held| held["tags"] = "opentide".into(),
+            true
+        ));
+        // Streams are not a set, and a longer or shorter list differs.
+        assert!(!unchanged_with(
+            |held| held["config"]["streams"] = serde_json::json!(["s2", "s1"]),
+            true
+        ));
+        assert!(!unchanged_with(
+            |held| held["config"]["streams"] = serde_json::json!(["s1"]),
+            true
+        ));
+        assert!(!unchanged_with(
+            |held| held["config"]["streams"] = serde_json::json!(["s1", "s2", "s3"]),
+            true
+        ));
+        // A set named under `config` is no set.
+        let sent = json_of(r#"{"config": {"tags": ["a", "b"]}}"#);
+        let held = json_of(r#"{"state": "ENABLED", "config": {"tags": ["b", "a"]}}"#);
+        assert!(!unchanged(&held, &sent, true));
+    }
+
+    #[test]
+    fn what_is_not_an_object_is_not_unchanged() {
+        assert!(!unchanged(&json_of("[]"), &json_of("{}"), true));
+        assert!(!unchanged(
+            &json_of(r#"{"state": "ENABLED"}"#),
+            &json_of("[]"),
+            true
+        ));
+        assert!(!unchanged(&json_of("null"), &json_of("{}"), true));
+        assert!(unchanged(
+            &json_of(r#"{"state": "ENABLED"}"#),
+            &json_of("{}"),
+            true
+        ));
     }
 }
