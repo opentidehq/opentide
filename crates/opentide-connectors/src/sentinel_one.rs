@@ -1025,10 +1025,11 @@ pub const DRIFT: crate::drift::Profile = crate::drift::Profile {
 /// Whether *text* names the rule *id*: *id* with no digit before or after
 /// it, so `19000000000000000012` does not name `1900000000000000001`.
 fn names_id(text: &str, id: &str) -> bool {
+    let bytes = text.as_bytes();
     text.match_indices(id).any(|(start, found)| {
-        let before = text[..start].chars().next_back();
-        let after = text[start + found.len()..].chars().next();
-        !before.is_some_and(|c| c.is_ascii_digit()) && !after.is_some_and(|c| c.is_ascii_digit())
+        let before = start.checked_sub(1).and_then(|at| bytes.get(at));
+        let after = bytes.get(start + found.len());
+        !before.is_some_and(u8::is_ascii_digit) && !after.is_some_and(u8::is_ascii_digit)
     })
 }
 
@@ -1868,7 +1869,7 @@ mod tests {
         // #3599: if the console answers `coolOffSettings`, the written
         // `coolOffSetting` is gone and the plural is a member nobody sent.
         let held = held_with(|held| {
-            let cool = held.remove("coolOffSetting").unwrap();
+            let cool = held.shift_remove("coolOffSetting").unwrap();
             held.insert("coolOffSettings".into(), cool);
         });
         assert!(!unchanged(&held, &json(SENT)));

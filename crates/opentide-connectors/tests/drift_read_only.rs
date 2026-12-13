@@ -32,7 +32,7 @@ const WRITES: [&str; 18] = [
 ];
 
 /// What a read-back must call: the read of the rule.
-const READS: [(&str, &str); 6] = [
+const READS: [(&str, &str); 7] = [
     ("sentinel", ".read(cx"),
     ("elastic", ".get_rule("),
     ("datadog", ".get_rule("),
