@@ -1,0 +1,11 @@
+{
+  "state": "drifted",
+  "differences": [
+    {
+      "path": "condition",
+      "kind": "changed",
+      "expected": "spawned_process and container",
+      "observed": ""
+    }
+  ]
+}

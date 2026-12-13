@@ -1657,7 +1657,10 @@ pub trait Auditor: Send + Sync {
     /// rule's id, for a platform whose verdict needs it (Sysdig: the
     /// policies deploy recorded for the rule, which a disabled rule must
     /// leave). `None` when the state holds no readable record. A platform
-    /// that records nothing else reads as `audit` does.
+    /// that records nothing else reads as `audit` does. `opentide drift`
+    /// calls this method for every rule, never `audit`; an implementation
+    /// that needs the record overrides it, and `audit` is then its
+    /// no-record case.
     fn audit_recorded<'a>(
         &'a self,
         cx: TenantContext<'a>,
@@ -1675,6 +1678,49 @@ pub trait Auditor: Send + Sync {
     fn wants_compiled(&self) -> bool {
         false
     }
+}
+
+/// One object of a kind other than a rule that [`KindAuditor::audit_kind`]
+/// reads back and compares (`opentide drift --kind`). The input is the
+/// kind's own expectation, shaped by the platform's constructor for it
+/// (`sysdig::kinds`).
+#[derive(Clone, Debug, PartialEq)]
+pub struct KindRequest {
+    /// The kind (`sysdig_policy_name`).
+    pub kind: &'static str,
+    /// The object's identifier on the platform, as deployment state records
+    /// it; `None` for a kind named by something else.
+    pub remote_id: Option<String>,
+    /// What the repository expects of it.
+    pub input: opentide_compile::Json,
+}
+
+/// What [`KindAuditor::audit_kind`] found of one object.
+#[derive(Clone, Debug, PartialEq)]
+pub struct KindFinding {
+    /// The object's key, as a report names it.
+    pub key: opentide_compile::Json,
+    /// The id the tenant was asked for, when the key has none of its own.
+    pub remote_id: Option<String>,
+    /// The verdict and the differences.
+    pub audit: Audit,
+    /// The codes that qualify the finding (`sysdig_policy_unrecorded`), which
+    /// are information, not drift.
+    pub notes: Vec<&'static str>,
+}
+
+/// Reads the objects of a platform's other kinds back and compares them
+/// (`opentide drift`). Like [`Auditor`], it writes nothing. A platform
+/// registers a kind here only with its parity fixtures.
+pub trait KindAuditor: Send + Sync {
+    /// Reads *request*'s object on the tenant, and any other it finds by the
+    /// same read: one request can answer several objects (a rule's
+    /// memberships, one per policy).
+    fn audit_kind<'a>(
+        &'a self,
+        cx: TenantContext<'a>,
+        request: &'a KindRequest,
+    ) -> BoxFuture<'a, Result<Vec<KindFinding>, AuditError>>;
 }
 
 /// A platform and what it can do.
@@ -1703,6 +1749,11 @@ pub trait Platform: Send + Sync {
     /// Its read-back of a deployed rule (`opentide drift`); `None` where
     /// no read of a rule is implemented (`supported: false`).
     fn auditor(&self) -> Option<&dyn Auditor> {
+        None
+    }
+    /// Its read-back of the objects that are not rules; `None` where only
+    /// rules are read back.
+    fn kind_auditor(&self) -> Option<&dyn KindAuditor> {
         None
     }
     /// Its check of a rule's configuration block; `None` for a built-in

@@ -43,6 +43,7 @@ use crate::envelope::{Failure, NextAction};
 use crate::json::{Json, Object};
 use crate::render::text::Text;
 
+mod kinds;
 pub mod markdown;
 
 /// The command path.
@@ -60,9 +61,16 @@ pub const DRIFT_INCOMPLETE: &str = "drift_incomplete";
 pub const FORMATS: [&str; 3] = ["text", "markdown", "json"];
 
 /// The object kinds drift compares (RFC 0024 section 12): a platform
-/// registers each kind it deploys. Only `rule` is registered; another kind
-/// joins by registering a read and an unchanged check for it.
-pub const KINDS: [&str; 1] = ["rule"];
+/// registers each kind it deploys. `rule` is every platform's; Sysdig's three
+/// others (`sysdig_falco_definition`, `sysdig_policy_membership`,
+/// `sysdig_policy_name`) join it with their reads, unchanged checks and parity
+/// fixtures.
+pub const KINDS: [&str; 4] = [
+    RULE,
+    opentide_connectors::sysdig::kinds::FALCO_DEFINITION,
+    opentide_connectors::sysdig::kinds::POLICY_MEMBERSHIP,
+    opentide_connectors::sysdig::kinds::POLICY_NAME,
+];
 
 /// The kind of a deployed rule.
 pub const RULE: &str = "rule";
@@ -127,6 +135,14 @@ pub struct Expected {
     /// dry-run `body` is not enough to read the rule back with (Carbon Black
     /// Cloud). Never printed: a report shows differences only.
     pub compiled: Option<Json>,
+    /// The object's kind: `rule`, or another of [`KINDS`].
+    pub kind: &'static str,
+    /// The key a report names an object of another kind by (a Falco entry's
+    /// `{kind, name, append}`, a policy's id); `None` for a rule, which its
+    /// `uuid` names.
+    pub key: Option<Json>,
+    /// The policy ids the rule's block names (Sysdig), when it names any.
+    pub policies: Option<Vec<i64>>,
 }
 
 /// What drift found of one rule on one tenant.
@@ -146,6 +162,9 @@ pub struct Finding {
     /// `unsupported`: a class and a status with a fixed message, never the
     /// vendor's text or a request's URL.
     pub reason: Option<String>,
+    /// The codes that qualify the finding and are information, not drift
+    /// (`sysdig_policy_unrecorded`).
+    pub info: Vec<&'static str>,
 }
 
 impl Finding {
@@ -162,11 +181,19 @@ impl Finding {
     /// deploy's check rejects the rule and the profile finds no field that
     /// differs (`drifted`, with no differences).
     pub fn notes(&self) -> Vec<&'static str> {
+        let mut notes = Vec::new();
         if self.state == "drifted" && self.differences.is_empty() {
-            vec![NO_FIELD_IDENTIFIED]
-        } else {
-            Vec::new()
+            notes.push(NO_FIELD_IDENTIFIED);
         }
+        notes.extend(self.info.iter().copied());
+        notes
+    }
+
+    /// Whether the report lists the finding: every one that is not in sync,
+    /// and one that is, with a note that is information
+    /// (`sysdig_policy_unrecorded`).
+    pub fn is_listed(&self) -> bool {
+        self.state != "in_sync" || !self.info.is_empty()
     }
 
     /// Whether the rule could not be checked although it should have been.
@@ -177,16 +204,21 @@ impl Finding {
     /// The finding as the document holds it.
     pub fn to_json(&self) -> Json {
         let mut row = Object::new();
-        row.insert("kind".into(), Json::str(RULE));
+        row.insert("kind".into(), Json::str(self.expected.kind));
         row.insert("platform".into(), Json::str(&self.expected.platform));
         row.insert("tenant".into(), Json::str(&self.expected.tenant));
-        row.insert("uuid".into(), Json::str(&self.expected.uuid));
-        row.insert("name".into(), Json::str(&self.expected.name));
-        row.insert("status".into(), Json::str(&self.expected.status));
-        row.insert(
-            "expect".into(),
-            Json::str(expect_name(&self.expected.action)),
-        );
+        if let Some(key) = &self.expected.key {
+            // An object of another kind is named by its own key.
+            row.insert("key".into(), key.clone());
+        } else {
+            row.insert("uuid".into(), Json::str(&self.expected.uuid));
+            row.insert("name".into(), Json::str(&self.expected.name));
+            row.insert("status".into(), Json::str(&self.expected.status));
+            row.insert(
+                "expect".into(),
+                Json::str(expect_name(&self.expected.action)),
+            );
+        }
         row.insert(
             "remote_id".into(),
             self.remote_id.as_deref().map_or(Json::Null, Json::str),
@@ -245,15 +277,21 @@ pub fn expectations(payload: &Object) -> Vec<Expected> {
         .filter_map(|change| {
             let text = |key: &str| change.get(key).and_then(Json::as_str).map(str::to_owned);
             let (platform, tenant, uuid) = (text("platform")?, text("tenant")?, text("uuid")?);
-            let body = payloads
+            let item = payloads
                 .and_then(|payloads| payloads.get(&platform))
                 .and_then(Json::as_array)
                 .and_then(|items| {
                     items
                         .iter()
                         .find(|item| item.get("uuid").and_then(Json::as_str) == Some(&uuid))
-                })
-                .map_or(Json::Null, |item| body_for(item, &tenant));
+                });
+            let body = item.map_or(Json::Null, |item| body_for(item, &tenant));
+            // The policy ids the block names (Sysdig's item shows them beside
+            // its body), when it names any.
+            let item_policies = item
+                .and_then(|item| item.get("policies"))
+                .and_then(Json::as_array)
+                .map(|ids| ids.iter().filter_map(Json::as_i64).collect::<Vec<i64>>());
             Some(Expected {
                 platform,
                 tenant,
@@ -263,6 +301,9 @@ pub fn expectations(payload: &Object) -> Vec<Expected> {
                 uuid,
                 body,
                 compiled: None,
+                kind: RULE,
+                key: None,
+                policies: item_policies,
             })
         })
         .collect()
@@ -396,9 +437,62 @@ pub fn run_with(args: &Args, cx: &Context<'_>, registry: &Registry) -> Report {
         .filter(|rule| args.tenants.is_empty() || args.tenants.contains(&rule.tenant))
         .map(|rule| with_compiled(rule, &workspace, &owned, registry))
         .collect();
-    let findings = audit_all(&expected, &owned, &root, cx, registry);
+    // `--kind` narrows what is read; a rule's memberships are planned from
+    // the same dry run whether or not its body is compared.
+    let rules: Vec<Expected> = if compares(&args.kinds, RULE) {
+        expected.clone()
+    } else {
+        Vec::new()
+    };
+    let mut findings = audit_all(&rules, &owned, &root, cx, registry);
+    let strategies: Vec<opentide_compile::strategy::StatusStrategy> = request
+        .strategies
+        .iter()
+        .filter_map(|name| match name.as_str() {
+            "PREVIEW" => Some(opentide_compile::strategy::StatusStrategy::Preview),
+            "RELEASE" => Some(opentide_compile::strategy::StatusStrategy::Release),
+            _ => None,
+        })
+        .collect();
+    let others = kinds::items(
+        &args.kinds,
+        args.platform.as_deref(),
+        &args.tenants,
+        &strategies,
+        &workspace,
+        &owned,
+        &root,
+        &expected,
+    );
+    if !others.is_empty() {
+        // The rules' reads began the run for the platform they read; a run
+        // with none begins it here, before any tenant is read.
+        if !rules.iter().any(|rule| rule.platform == "sysdig")
+            && let Some(auditor) = registry
+                .get("sysdig")
+                .and_then(|connector| connector.auditor())
+        {
+            auditor.begin_run();
+        }
+        findings.extend(kinds::audit(&others, &owned, cx, registry));
+    }
     crate::app::release(workspace);
     report(args, cx, &findings)
+}
+
+/// Whether the run compares *kind*: `--kind` names it, or names none.
+fn compares(selected: &[String], kind: &str) -> bool {
+    selected.is_empty() || selected.iter().any(|name| name == kind)
+}
+
+/// The kinds a platform registers: every platform's `rule`, and Sysdig's
+/// three others.
+fn registered(platform: &str) -> Vec<&'static str> {
+    if platform == "sysdig" {
+        KINDS.to_vec()
+    } else {
+        vec![RULE]
+    }
 }
 
 /// *rule* with what its platform's read-back needs beyond the dry run's body,
@@ -523,6 +617,7 @@ fn audit_all(
                 state: "unsupported",
                 differences: Vec::new(),
                 // The state says it; the report's text explains it.
+                info: Vec::new(),
                 reason: None,
             }));
             continue;
@@ -569,6 +664,7 @@ fn audit_tenant(
                 remote_id: None,
                 state,
                 differences: Vec::new(),
+                info: Vec::new(),
                 reason: Some(reason.clone()),
             })
             .collect()
@@ -607,6 +703,7 @@ fn audit_tenant(
                 state: "not_deployed",
                 differences: Vec::new(),
                 // The state says it; the report's text explains it.
+                info: Vec::new(),
                 reason: None,
             });
             continue;
@@ -617,6 +714,7 @@ fn audit_tenant(
                 remote_id: None,
                 state: "not_reached",
                 differences: Vec::new(),
+                info: Vec::new(),
                 reason: Some(reason.clone()),
             });
             continue;
@@ -643,25 +741,41 @@ fn audit_tenant(
                     .iter()
                     .map(|difference| difference.masked(&identifiers))
                     .collect(),
+                info: Vec::new(),
                 reason: None,
             },
             Err(error) => {
-                let reason = opentide_connectors::drift::mask(&error.reason(), &identifiers);
-                let stop = error.class == AuditFailure::Cancelled || error.stops_the_tenant();
-                if stop {
-                    halted = Some(reason.clone());
+                let (finding, stop) = unread(rule, id, error, &identifiers);
+                if stop.is_some() {
+                    halted = stop;
                 }
-                Finding {
-                    expected: (*rule).clone(),
-                    remote_id: Some(id),
-                    state: if stop { "not_reached" } else { "unreadable" },
-                    differences: Vec::new(),
-                    reason: Some(reason),
-                }
+                finding
             }
         });
     }
     findings
+}
+
+/// The finding for a rule whose read failed: `not_reached` when the failure is
+/// the tenant's, with why the rest of the tenant is not read, else
+/// `unreadable`. The reason is the error's class and status, masked.
+fn unread(
+    rule: &Expected,
+    id: String,
+    error: AuditError,
+    identifiers: &[&str],
+) -> (Finding, Option<String>) {
+    let reason = opentide_connectors::drift::mask(&error.reason(), identifiers);
+    let stop = error.class == AuditFailure::Cancelled || error.stops_the_tenant();
+    let finding = Finding {
+        expected: rule.clone(),
+        remote_id: Some(id),
+        state: if stop { "not_reached" } else { "unreadable" },
+        differences: Vec::new(),
+        info: Vec::new(),
+        reason: Some(reason.clone()),
+    };
+    (finding, stop.then_some(reason))
 }
 
 /// The setup keys whose values name the tenant's account: a subscription, a
@@ -752,6 +866,30 @@ fn read_one(
     }
 }
 
+/// One read of any kind, on the shared runtime, Ctrl-C watched: *start*
+/// begins the auditor's future.
+fn read_with<'a, T: Send + 'a>(
+    start: impl FnOnce(
+        &CancellationToken,
+    ) -> opentide_connectors::connector::BoxFuture<'a, Result<T, AuditError>>,
+    cancel: &CancellationToken,
+    cx: &Context<'_>,
+) -> Result<T, AuditError> {
+    let read = start(cancel);
+    let ran = opentide_connectors::runtime::sync_call(|| {
+        opentide_connectors::runtime::block_on(watched(
+            async { Ok(read.await) },
+            cancel,
+            cx.interrupted,
+        ))
+    });
+    match ran {
+        Ok(Ok(Ok(result))) => result,
+        Ok(Ok(Err(error))) => Err(AuditError::of(&error)),
+        Ok(Err(_)) | Err(_) => Err(AuditError::new(AuditFailure::Crashed)),
+    }
+}
+
 /// How many findings are in each state, in [`STATES`]' order.
 pub fn counts(findings: &[Finding]) -> IndexMap<&'static str, usize> {
     let mut counts: IndexMap<&'static str, usize> =
@@ -765,7 +903,7 @@ pub fn counts(findings: &[Finding]) -> IndexMap<&'static str, usize> {
 /// The report's document: `summary` (the objects counted by state),
 /// `platforms` (each with the kinds compared) and `findings` (every object
 /// that is not in sync).
-pub fn document(findings: &[Finding]) -> Object {
+pub fn document(findings: &[Finding], selected: &[String]) -> Object {
     let mut data = Object::new();
     let counts = counts(findings);
     let mut summary = Object::new();
@@ -792,7 +930,16 @@ pub fn document(findings: &[Finding]) -> Object {
                     let mut row = Object::new();
                     row.insert("platform".into(), Json::str(platform));
                     row.insert("supported".into(), Json::Bool(supported));
-                    row.insert("kinds".into(), Json::Array(vec![Json::str(RULE)]));
+                    row.insert(
+                        "kinds".into(),
+                        Json::Array(
+                            registered(platform)
+                                .into_iter()
+                                .filter(|kind| compares(selected, kind))
+                                .map(Json::str)
+                                .collect(),
+                        ),
+                    );
                     row.insert(
                         "tenants".into(),
                         Json::Array(tenants.into_iter().map(Json::str).collect()),
@@ -807,7 +954,7 @@ pub fn document(findings: &[Finding]) -> Object {
         Json::Array(
             findings
                 .iter()
-                .filter(|finding| finding.state != "in_sync")
+                .filter(|finding| finding.is_listed())
                 .map(Finding::to_json)
                 .collect(),
         ),
@@ -881,7 +1028,7 @@ fn outcome(
 
 /// The run's report, from its findings.
 fn report(args: &Args, cx: &Context<'_>, findings: &[Finding]) -> Report {
-    let data = document(findings);
+    let data = document(findings, &args.kinds);
     let drift = findings.iter().filter(|finding| finding.is_drift()).count();
     let unchecked = findings
         .iter()

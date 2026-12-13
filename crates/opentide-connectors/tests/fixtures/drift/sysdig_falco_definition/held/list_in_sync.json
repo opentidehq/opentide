@@ -1,0 +1,14 @@
+{
+  "id": 7311,
+  "name": "ci_runners",
+  "append": false,
+  "origin": "Secure UI",
+  "version": 2,
+  "filename": "falco_rules_local.yaml",
+  "items": {
+    "items": [
+      "gitlab-runner",
+      "buildkite-agent"
+    ]
+  }
+}

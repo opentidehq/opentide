@@ -1,0 +1,13 @@
+{
+  "differences": [
+    {
+      "expected": null,
+      "kind": "added",
+      "observed": [
+        "by-hand"
+      ],
+      "path": "tags"
+    }
+  ],
+  "in_sync": false
+}

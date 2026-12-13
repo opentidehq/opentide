@@ -16,10 +16,13 @@ use serde::Deserialize;
 
 use crate::answer::Answer;
 use crate::connector::{
-    BoxFuture, DeployError, DeployFailure, DeployOutcome, DeployRequest, Deployer, LiveCheck,
-    LiveValidator, Operation, Platform, Prober, QueryColumn, QueryOutcome, QueryRequest,
-    QueryRunner, Row, TenantContext, TimeWindow, probe_verdict, quoted_code, utc_z,
+    Audit, AuditError, AuditFailure, AuditRequest, BoxFuture, DeployError, DeployFailure,
+    DeployOutcome, DeployRequest, Deployer, LiveCheck, LiveValidator, Operation, Platform, Prober,
+    QueryColumn, QueryOutcome, QueryRequest, QueryRunner, Row, TenantContext, TimeWindow,
+    probe_verdict, quoted_code, utc_z,
 };
+use crate::drift::path::{self, Segment};
+use crate::drift::{Difference, Kind, shown};
 use crate::error::ConnectorError;
 use crate::reply::{Lenient, Member, Obj, lenient, object};
 use crate::retry::RetryPolicy;
@@ -943,29 +946,36 @@ fn id_text(value: &Json) -> Option<String> {
     }
 }
 
-/// Whether `held` sits in the one scope `filter` names.
-fn same_scope(held: &Object, filter: &Object) -> bool {
+/// The one scope `filter` names: the member of a read rule that carries it
+/// (`accountId`, `siteId` or `groupId`) and its id as text. `None` unless
+/// `filter` names exactly one id in exactly one of `accountIds`, `siteIds`
+/// and `groupIds` and holds no other member with a value.
+fn wanted_scope(filter: &Object) -> Option<(&'static str, String)> {
     let named = |key: &str| filter.get(key).filter(|value| !value.is_null());
     if filter
         .iter()
         .any(|(key, value)| !value.is_null() && !SCOPES.iter().any(|(list, _)| key == list))
     {
-        return false;
+        return None;
     }
     let mut named_scopes = SCOPES.iter().filter(|(list, _)| named(list).is_some());
     let (Some((list, member)), None) = (named_scopes.next(), named_scopes.next()) else {
-        return false;
+        return None;
     };
-    let wanted = match named(list).and_then(Json::as_array).map(Vec::as_slice) {
-        Some([only]) => id_text(only),
+    match named(list).and_then(Json::as_array).map(Vec::as_slice) {
+        Some([only]) => id_text(only).map(|id| (*member, id)),
         _ => None,
-    };
-    let Some(wanted) = wanted else {
+    }
+}
+
+/// Whether `held` sits in the one scope `filter` names.
+fn same_scope(held: &Object, filter: &Object) -> bool {
+    let Some((member, wanted)) = wanted_scope(filter) else {
         return false;
     };
     SCOPES.iter().all(|(_, held_member)| {
         let value = held.get(*held_member).filter(|value| !value.is_null());
-        if held_member == member {
+        if *held_member == member {
             value.and_then(id_text).as_deref() == Some(wanted.as_str())
         } else {
             // The parent a site or group sits under is its own, not a move.
@@ -985,6 +995,287 @@ fn narrower_ok(held_member: &str, written: &str) -> bool {
         _ => 2,
     };
     depth(held_member) < depth(written)
+}
+
+/// What `opentide drift` reads of a SentinelOne rule: the profile its report
+/// prints values under. The update `PUT` replaces `data` whole, so a member
+/// the tenant holds that no deploy sends is reported ([`Kind::Added`]), a
+/// `null` is a member the tenant leaves out, an empty string is not, and a
+/// `false` the model does not know is a value of its own. A query is the
+/// tenant's own and is printed (cut); the rule holds no secret.
+///
+/// [`Kind::Added`]: crate::drift::Kind::Added
+pub const DRIFT: crate::drift::Profile = crate::drift::Profile {
+    owned: None,
+    server: &SELF_WRITTEN,
+    report_added: true,
+    default: crate::drift::no_default,
+    omitted: crate::drift::no_default,
+    required: &[],
+    null_is_absent: true,
+    empties_equal: false,
+    false_is_empty: false,
+    durations: &[],
+    seconds: crate::drift::no_seconds,
+    sets: &[],
+    trim_end: false,
+    secrets: &[],
+};
+
+/// Whether *text* names the rule *id*: *id* with no digit before or after
+/// it, so `19000000000000000012` does not name `1900000000000000001`.
+fn names_id(text: &str, id: &str) -> bool {
+    let bytes = text.as_bytes();
+    text.match_indices(id).any(|(start, found)| {
+        let before = start.checked_sub(1).and_then(|at| bytes.get(at));
+        let after = bytes.get(start + found.len());
+        !before.is_some_and(u8::is_ascii_digit) && !after.is_some_and(u8::is_ascii_digit)
+    })
+}
+
+/// The rule the tenant answered a read of *rule_id* with, as drift reads it:
+/// `Ok(Some(rule))` the item of `data` whose `id` is *rule_id*; `Ok(None)` a
+/// rule the tenant does not hold: a 2xx whose `data` omits the id with no
+/// `errors` and no further page, or a 404 whose `errors` name the id. A 404
+/// that does not name it is the route's ([`AuditFailure::Route`]); a body
+/// that is not the `data`/`errors` envelope, an item that is not an object or
+/// has no readable `id`, two items for one id, an omitted id the answer also
+/// lists an error or a next page for, is unreadable, never a pass. Ids are
+/// compared as text (they are near 1.9e18): never as floats.
+///
+/// # Errors
+///
+/// The [`AuditError`] the answer is.
+pub fn held_rule(
+    status: u16,
+    body: Option<&Json>,
+    rule_id: &str,
+) -> Result<Option<Json>, AuditError> {
+    let errors = body
+        .and_then(|body| body.get("errors"))
+        .and_then(Json::as_array);
+    match status {
+        200..=299 => {
+            let unreadable = || AuditError::with_status(AuditFailure::Unreadable, status);
+            let items = body
+                .and_then(|body| body.get("data"))
+                .and_then(Json::as_array)
+                .ok_or_else(unreadable)?;
+            let mut named = Vec::new();
+            for item in items {
+                let id = item
+                    .as_object()
+                    .and_then(|object| object.get("id"))
+                    .and_then(id_text)
+                    .ok_or_else(unreadable)?;
+                if id == rule_id {
+                    named.push(item);
+                }
+            }
+            let more_pages = body
+                .and_then(|body| body.get("pagination"))
+                .and_then(|pagination| pagination.get("nextCursor"))
+                .is_some_and(|cursor| !cursor.is_null());
+            let clean = errors.is_none_or(|errors| errors.is_empty());
+            match named.as_slice() {
+                [one] if clean => Ok(Some((*one).clone())),
+                [] if clean && !more_pages => Ok(None),
+                _ => Err(unreadable()),
+            }
+        }
+        404 => {
+            let names_the_rule = errors.is_some_and(|errors| {
+                errors.iter().any(|error| {
+                    ["detail", "title"].iter().any(|member| {
+                        error
+                            .get(member)
+                            .and_then(Json::as_str)
+                            .is_some_and(|text| names_id(text, rule_id))
+                    })
+                })
+            });
+            if names_the_rule {
+                Ok(None)
+            } else {
+                Err(AuditError::with_status(AuditFailure::Route, 404))
+            }
+        }
+        other => Err(AuditError::answered(other)),
+    }
+}
+
+/// The `{data, filter}` envelope an update sends for *request*, in the form
+/// [`unchanged`] takes: the compiled body itself. `None` for a body that is
+/// not that envelope with a filter naming exactly one scope id, and for a
+/// rule expected disabled whose `data.status` is not `Disabled`: the
+/// comparison is then changed, never a pass.
+pub fn sent_by_update(request: &AuditRequest) -> Option<&Json> {
+    let data = request.body.get("data")?.as_object()?;
+    let filter = request.body.get("filter")?.as_object()?;
+    wanted_scope(filter)?;
+    if request.disabled && data.get("status").and_then(Json::as_str) != Some("Disabled") {
+        return None;
+    }
+    Some(&request.body)
+}
+
+/// The fields of *held* that [`unchanged`] rejects against *sent*, each where
+/// it is: the walk of [`unchanged`], member by member. A member the tenant
+/// holds that the update does not send, and the model does not know as
+/// SentinelOne's own, is [`Kind::Added`] (`coolOffSettings` where the deploy
+/// writes `coolOffSetting`, [#3599]); a scope id the tenant holds that is not
+/// the one written is where it is.
+///
+/// [#3599]: https://github.com/opentidehq/opentide/issues/3599
+pub fn differences(held: &Json, sent: &Json) -> Vec<Difference> {
+    let (Some(held), Some(sent)) = (held.as_object(), sent.as_object()) else {
+        return Vec::new();
+    };
+    let (Some(data), Some(filter)) = (
+        sent.get("data").and_then(Json::as_object),
+        sent.get("filter").and_then(Json::as_object),
+    ) else {
+        return Vec::new();
+    };
+    let mut found = Vec::new();
+    for key in WRITABLE {
+        explain(
+            &[Segment::Key(key.to_owned())],
+            data.get(key),
+            held.get(key),
+            &mut found,
+        );
+    }
+    for (key, value) in held {
+        let known = WRITABLE.contains(&key.as_str())
+            || SELF_WRITTEN.contains(&key.as_str())
+            || SCOPES.iter().any(|(_, member)| key == member);
+        if !known {
+            explain(&[Segment::Key(key.clone())], None, Some(value), &mut found);
+        }
+    }
+    if let Some((member, wanted)) = wanted_scope(filter) {
+        for (_, held_member) in SCOPES {
+            let value = held.get(held_member).filter(|value| !value.is_null());
+            let at = [Segment::Key(held_member.to_owned())];
+            if held_member == member {
+                if value.and_then(id_text).as_deref() != Some(wanted.as_str()) {
+                    let wanted = Json::Str(wanted.clone());
+                    explain(&at, Some(&wanted), value, &mut found);
+                }
+            } else if value.is_some() && !narrower_ok(held_member, member) {
+                explain(&at, None, value, &mut found);
+            }
+        }
+    }
+    found
+}
+
+/// The differences between one member the update sends (*sent*) and the one
+/// the tenant holds (*held*) at *at*, appended to *found*: nothing where
+/// [`same`] holds. A `null` is a member left out.
+fn explain(at: &[Segment], sent: Option<&Json>, held: Option<&Json>, found: &mut Vec<Difference>) {
+    let sent = sent.filter(|value| !value.is_null());
+    let held = held.filter(|value| !value.is_null());
+    if same(held, sent) {
+        return;
+    }
+    let below = |key: Segment| {
+        let mut deeper = at.to_vec();
+        deeper.push(key);
+        deeper
+    };
+    match (sent, held) {
+        (Some(Json::Object(sent)), Some(Json::Object(held))) => {
+            let keys = sent
+                .keys()
+                .chain(held.keys().filter(|key| !sent.contains_key(*key)));
+            for key in keys {
+                explain(
+                    &below(Segment::Key(key.clone())),
+                    sent.get(key.as_str()),
+                    held.get(key.as_str()),
+                    found,
+                );
+            }
+        }
+        (Some(Json::Array(sent)), Some(Json::Array(held))) if sent.len() == held.len() => {
+            for (index, (sent, held)) in sent.iter().zip(held).enumerate() {
+                explain(&below(Segment::Index(index)), Some(sent), Some(held), found);
+            }
+        }
+        (Some(sent), None) => found.push(Difference {
+            path: path::join(at),
+            kind: Kind::Missing,
+            expected: Some(shown(&DRIFT, at, sent)),
+            observed: None,
+        }),
+        (None, Some(held)) => found.push(Difference {
+            path: path::join(at),
+            kind: Kind::Added,
+            expected: None,
+            observed: Some(shown(&DRIFT, at, held)),
+        }),
+        (Some(sent), Some(held)) => found.push(Difference {
+            path: path::join(at),
+            kind: Kind::Changed,
+            expected: Some(shown(&DRIFT, at, sent)),
+            observed: Some(shown(&DRIFT, at, held)),
+        }),
+        (None, None) => {}
+    }
+}
+
+/// The verdict on the rule the tenant holds (`held`, `None` when it has
+/// none): [`unchanged`] decides, on the envelope an update would send
+/// ([`sent_by_update`]); [`differences`] lists the fields. A SentinelOne rule
+/// that is gone is missing even when expected disabled: the spec does not
+/// say what a disable does to a rule that is not there.
+pub fn audit_held(request: &AuditRequest, held: Option<&Json>) -> Audit {
+    Audit::of(
+        request.expect,
+        held,
+        |held| !sent_by_update(request).is_some_and(|sent| unchanged(held, sent)),
+        |held| sent_by_update(request).map_or_else(Vec::new, |sent| differences(held, sent)),
+    )
+}
+
+impl SentinelOne {
+    /// Reads the rule *rule_id* (`GET ?ids=`, one id) as drift does:
+    /// [`held_rule`] of the answer. Nothing is written. An id that is not a
+    /// whole number is refused before any request, as a deploy refuses it.
+    pub async fn get_rule(
+        &self,
+        cx: TenantContext<'_>,
+        rule_id: &str,
+    ) -> Result<Option<Json>, AuditError> {
+        let id = self::rule_id(rule_id)
+            .map_err(|_| AuditError::new(AuditFailure::Refused))?
+            .to_string();
+        let setup = setup(cx)?;
+        let query = url::form_urlencoded::Serializer::new(String::new())
+            .append_pair("ids", &id)
+            .finish();
+        let url = format!("{}{RULES_PATH}?{query}", setup.url);
+        let answer = Self::call(cx, &setup, crate::transport::Method::GET, &url, None).await?;
+        held_rule(answer.status, answer.json().as_ref(), &id)
+    }
+}
+
+impl crate::connector::Auditor for SentinelOne {
+    /// `GET /web/api/v2.1/cloud-detection/rules?ids=` for the one rule, on the
+    /// tenant's API token, and the verdict of [`unchanged`]. A rule the read
+    /// omits is missing, expected disabled or not.
+    fn audit<'a>(
+        &'a self,
+        cx: TenantContext<'a>,
+        request: &'a AuditRequest,
+    ) -> BoxFuture<'a, Result<Audit, AuditError>> {
+        Box::pin(async move {
+            let held = self.get_rule(cx, &request.rule_id).await?;
+            Ok(audit_held(request, held.as_ref()))
+        })
+    }
 }
 
 impl Prober for SentinelOne {
@@ -1107,6 +1398,10 @@ impl Platform for SentinelOne {
     }
 
     fn query_runner(&self) -> Option<&dyn QueryRunner> {
+        Some(self)
+    }
+
+    fn auditor(&self) -> Option<&dyn crate::connector::Auditor> {
         Some(self)
     }
 }
@@ -1454,6 +1749,143 @@ mod tests {
         let mut sent = json(SENT);
         sent.as_object_mut().unwrap().take(key);
         sent
+    }
+
+    fn held_of(status: u16, text: &str) -> Result<Option<Json>, AuditError> {
+        held_rule(status, Some(&json(text)), "1900000000000000001")
+    }
+
+    #[test]
+    fn held_rule_reads_only_the_item_of_the_id_as_text() {
+        let one = held_of(200, r#"{"data":[{"id":"1900000000000000001","name":"a"}]}"#);
+        assert_eq!(one.unwrap().unwrap().get("name"), Some(&"a".into()));
+        // The id as a number is the same id; a neighbour is not (as a float it would be).
+        let number = held_of(200, r#"{"data":[{"id":1900000000000000001}]}"#);
+        assert!(number.unwrap().is_some());
+        let neighbour = held_of(200, r#"{"data":[{"id":1900000000000000002}]}"#);
+        assert_eq!(neighbour.unwrap(), None);
+        assert_eq!(held_of(200, r#"{"data":[]}"#).unwrap(), None);
+        // Not the envelope, an item without a readable id, two items for one id,
+        // an omitted id with an error or a next page: unreadable, never a pass.
+        for text in [
+            "[]",
+            r#"{"errors":[]}"#,
+            r#"{"data":{"id":"1900000000000000001"}}"#,
+            r#"{"data":["x"]}"#,
+            r#"{"data":[{"name":"no id"}]}"#,
+            r#"{"data":[{"id":1.9e18}]}"#,
+            r#"{"data":[{"id":"1900000000000000001"},{"id":1900000000000000001}]}"#,
+            r#"{"data":[],"errors":[{"detail":"denied"}]}"#,
+            r#"{"data":[{"id":"1900000000000000001"}],"errors":[{"detail":"x"}]}"#,
+            r#"{"data":[],"pagination":{"nextCursor":"abc"}}"#,
+        ] {
+            let error = held_of(200, text).unwrap_err();
+            assert_eq!(error.class, AuditFailure::Unreadable, "{text}");
+        }
+        assert_eq!(
+            held_rule(200, None, "1").unwrap_err().class,
+            AuditFailure::Unreadable
+        );
+    }
+
+    #[test]
+    fn held_rule_404_is_missing_only_when_it_names_the_rule() {
+        let named = r#"{"errors":[{"detail":"rule 1900000000000000001 not found"}]}"#;
+        assert_eq!(held_of(404, named).unwrap(), None);
+        let titled = r#"{"errors":[{"title":"1900000000000000001"}]}"#;
+        assert_eq!(held_of(404, titled).unwrap(), None);
+        for text in [
+            r#"{"errors":[{"detail":"rule 19000000000000000012 not found"}]}"#,
+            r#"{"errors":[{"detail":"rule 11900000000000000001 not found"}]}"#,
+            r#"{"errors":[]}"#,
+            r#"{"errors":[{"code":404}]}"#,
+        ] {
+            assert_eq!(
+                held_of(404, text).unwrap_err().class,
+                AuditFailure::Route,
+                "{text}"
+            );
+        }
+        assert_eq!(
+            held_rule(404, None, "1").unwrap_err().class,
+            AuditFailure::Route
+        );
+        let status = |status| held_rule(status, None, "1").unwrap_err();
+        assert_eq!(status(401).class, AuditFailure::Authentication);
+        assert_eq!(status(403).class, AuditFailure::Authentication);
+        assert_eq!(status(429).class, AuditFailure::Refused);
+        assert_eq!(status(503).class, AuditFailure::Unavailable);
+    }
+
+    fn audit_request(body: &str, expect: crate::connector::Expect, disabled: bool) -> AuditRequest {
+        AuditRequest {
+            rule_id: "1900000000000000001".into(),
+            expect,
+            disabled,
+            body: json(body),
+            compiled: None,
+        }
+    }
+
+    #[test]
+    fn an_uninterpretable_expectation_is_drifted_never_in_sync() {
+        use crate::connector::{AuditState, Expect};
+        let held = json(HELD);
+        let present = AuditRequest {
+            rule_id: "1900000000000000001".into(),
+            expect: Expect::Present,
+            disabled: false,
+            body: json(SENT),
+            compiled: None,
+        };
+        assert_eq!(audit_held(&present, Some(&held)).state, AuditState::InSync);
+        // No envelope, a filter naming no (or two) scopes, a disablement that is
+        // not `Disabled`: no expectation, so changed with nothing to list.
+        let two = SENT.replace(
+            r#""siteIds":["77"]"#,
+            r#""siteIds":["77"],"accountIds":["1"]"#,
+        );
+        for body in ["null", "[]", r#"{"data":{}}"#, &two] {
+            let audited = audit_held(&audit_request(body, Expect::Present, false), Some(&held));
+            assert_eq!(audited.state, AuditState::Drifted, "{body}");
+            assert!(audited.differences.is_empty(), "{body}");
+        }
+        let disabled = audit_request(SENT, Expect::Present, true);
+        assert_eq!(
+            audit_held(&disabled, Some(&held)).state,
+            AuditState::Drifted
+        );
+        // A rule that is gone is missing even when expected disabled; expected
+        // gone and absent is in sync, expected gone and held is lingering.
+        for disabled in [false, true] {
+            let missing = audit_request(SENT, Expect::Present, disabled);
+            assert_eq!(audit_held(&missing, None).state, AuditState::Missing);
+        }
+        let gone = audit_request("null", Expect::Absent, false);
+        assert_eq!(audit_held(&gone, None).state, AuditState::InSync);
+        assert_eq!(audit_held(&gone, Some(&held)).state, AuditState::Lingering);
+    }
+
+    #[test]
+    fn differences_agree_with_unchanged_on_a_cool_off_the_console_names_in_the_plural() {
+        // #3599: if the console answers `coolOffSettings`, the written
+        // `coolOffSetting` is gone and the plural is a member nobody sent.
+        let held = held_with(|held| {
+            let cool = held.shift_remove("coolOffSetting").unwrap();
+            held.insert("coolOffSettings".into(), cool);
+        });
+        assert!(!unchanged(&held, &json(SENT)));
+        let paths: Vec<_> = differences(&held, &json(SENT))
+            .into_iter()
+            .map(|difference| (difference.path, difference.kind))
+            .collect();
+        assert_eq!(
+            paths,
+            [
+                ("coolOffSetting".to_owned(), Kind::Missing),
+                ("coolOffSettings".to_owned(), Kind::Added),
+            ]
+        );
     }
 
     #[test]

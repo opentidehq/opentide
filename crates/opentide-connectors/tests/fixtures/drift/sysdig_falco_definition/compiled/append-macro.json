@@ -1,0 +1,6 @@
+{
+  "kind": "macro",
+  "name": "spawned_hook",
+  "append": true,
+  "condition": "and not proc.name = backup"
+}

@@ -1414,7 +1414,7 @@ fixtures = ["drift-unbound"]
 env = { DATADOG_EU_API_KEY = "golden-stand-in-credential", DATADOG_EU_APP_KEY = "golden-stand-in-credential", DATADOG_US_API_KEY = "golden-stand-in-credential", DATADOG_US_APP_KEY = "golden-stand-in-credential" }
 
 # `--allow-drift` reports it and exits 0 with status `issues`; `--kind rule`
-# is the one registered kind.
+# compares rules only.
 [[case]]
 command = "drift"
 variant = "allow-drift"
@@ -1422,15 +1422,26 @@ args = ["drift", "--kind", "rule", "--allow-drift"]
 fixtures = ["drift-unbound"]
 env = { DATADOG_EU_API_KEY = "golden-stand-in-credential", DATADOG_EU_APP_KEY = "golden-stand-in-credential", DATADOG_US_API_KEY = "golden-stand-in-credential", DATADOG_US_APP_KEY = "golden-stand-in-credential" }
 
-# Nothing could be compared: every rule is on a platform with no read-back
-# (SentinelOne). This case needs a platform with no auditor: it moves to
-# another when SentinelOne gains one, and is retired when none is left.
-# `skipped`, exit 0: a run that compared nothing is never a pass.
+# Sysdig's other kinds (#3627, drift 1.4): the Falco entries of the file, the
+# memberships of each rule and the policy names, beside its rules. Credentials
+# unset: no tenant is opened, so every entry is `not_reached`, and the rule to
+# create has no vendor id, so it is `not_deployed`; `platforms[].kinds` lists
+# the four kinds.
 [[case]]
 command = "drift"
-variant = "unsupported"
-args = ["drift", "--platform", "sentinel_one"]
-fixtures = ["deploy-tenants"]
+variant = "sysdig-kinds-not-reached"
+args = ["drift", "--platform", "sysdig"]
+fixtures = ["deploy-falco-definitions"]
+
+# One tenant that records no entry: each entry to write is `not_deployed`
+# (never deployed, or its state was lost) and none is read, so no tenant is
+# asked. `--kind` narrows the run to the entries.
+[[case]]
+command = "drift"
+variant = "sysdig-falco-not-deployed"
+args = ["drift", "--platform", "sysdig", "--kind", "sysdig_falco_definition", "--tenant", "us2"]
+fixtures = ["deploy-falco-definitions"]
+env = { SYSDIG_SECURE_API_TOKEN = "golden-stand-in-credential" }
 
 # A kind that is not registered is a usage error, exit 2, naming the kinds.
 [[case]]

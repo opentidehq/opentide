@@ -1,0 +1,23 @@
+{
+  "policies": [
+    {
+      "id": 101,
+      "name": "policy 101",
+      "type": "falco",
+      "enabled": true,
+      "ruleNames": [
+        "Netcat Spawned"
+      ]
+    },
+    {
+      "id": 102,
+      "name": "policy 102",
+      "type": "falco",
+      "enabled": true,
+      "ruleNames": [
+        "Netcat Spawned",
+        "Other"
+      ]
+    }
+  ]
+}

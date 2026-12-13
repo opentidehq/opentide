@@ -109,8 +109,8 @@ Datadog and Elastic read-backs over a stand-in tenant for the same bodies.
 ## 3. The extension point: an object kind
 
 An object kind is **a key, an expectation, a read and a predicate** (RFC 0024 section 12). Rules are
-the first kind, and `opentide drift --kind` names kinds (`KINDS` in the command module; only `rule`
-is registered). The trait and the profile are general, so a follow-up adds a kind without changing
+the first kind, and `opentide drift --kind` names kinds (`KINDS` in the command module; `rule`, and
+Sysdig's three kinds, are registered). The trait and the profile are general, so a follow-up adds a kind without changing
 the report's shape:
 
 | Part | Where it lives today | What a new kind adds |
@@ -123,6 +123,16 @@ the report's shape:
 
 A kind is reported for a platform only once its read, its parity fixtures and the extension of
 `KINDS` land; until then its objects are `unsupported`, never `in_sync`.
+
+Sysdig's three kinds are the first to join. `Platform::kind_auditor()` gives a `KindAuditor`
+(`audit_kind(cx, KindRequest) -> Vec<KindFinding>`: one request can answer several objects, a rule's
+memberships one per policy); `sysdig::kinds` builds each kind's request and holds its pure verdict, which
+the parity fixtures call (`fixtures/drift/<kind>/`). The command gives an object that is not a rule an
+`Expected` with its `kind` and `key`, and a `Finding` may carry information notes (`info`:
+`sysdig_policy_unrecorded`), which the report lists even when the object is `in_sync`. The file's Falco
+entries are the plan of a full deploy (`deploy_definitions::plan`), not a second reading of the file; a
+membership's desired policies are the block's `policies`, else the tenant's policies of the type its source
+joins, and what it records is deployment state's binding.
 
 ## 4. States and exit codes
 
@@ -197,12 +207,12 @@ issue step runs for exit 1 with the report written, and closes the issue only on
 | `sentinel` ✅ | ARM `GET …/alertRules/{uuid}` | none (the uuid is the name) | durations in seconds; `arm_default`; ordered lists |
 | `microsoft_defender` ✅ | Graph beta `GET /security/rules/detectionRules/{id}` | `opentide-` id prefix | `status: autoDisabled` is a drift of its own (`microsoft_defender::changes`); tactics as sets; a `404` naming the rule is `missing`, any other is the route's |
 | `splunk` ✅ | `GET saved/searches/<name>` (Atom) | description line `opentide rule <uuid>` | booleans `1/true`; `SavedSearch::unchanged` (`holds` of `wanted`) reads `disabled` even when not sent, and ignores the send-time cron minute; `wanted` restores a documented typed setting the block stops setting (`TYPED_DEFAULTS`, #3610); the typed settings with no documented default stay the tenant's (specifications `specs/drift.md` 1.3, *The unchanged check*) |
-| `sentinel_one` | `GET /web/api/v2.1/cloud-detection/rules?ids=` | none | ids about 1.9e18: never parse them as floats |
+| `sentinel_one` ✅ (not yet qualified) | `GET /web/api/v2.1/cloud-detection/rules?ids=` | none | ids about 1.9e18: never parse them as floats; an empty `data` is `missing`, even when expected disabled; `coolOffSetting` or `coolOffSettings` is unverified ([#3599](https://github.com/opentidehq/opentide/issues/3599)) |
 | `crowdstrike` ✅ (not yet qualified) | `GET /correlation-rules/entities/rules/v1?ids=` | `comment` prefix | PATCH strips nulls, so stale tactics and techniques stay (a deploy bug) |
 | `harfanglab` (read-back landed, not yet qualified) | `SigmaRule/{uuid}/`, `YaraFile/{uuid}/`, both by uuid | none | verdict `harfanglab::unchanged`; the dry run's body is `[{method, url, body}]`, read by `harfanglab::expectation`; a `404` with a JSON `detail` is `missing`, any other `404` is the route's |
 | `carbon_black_cloud` ✅ | `GET …/watchlists`, then `report_ids`, then `GET …/reports/<id>` (not qualified: synthetic fixtures) | report title | N+1 reads, each cached per tenant per run; the verdict is `next_report`, which calls `unchanged`; IOC order is not drift; a rule disabled or removed is in sync only when its report is gone or its IOC out of it; the dry run gives drift two writes (none for a retired rule), so `AuditRequest.compiled` carries the compile's deploy body (`preview::carbon_black_body`), which the report never prints |
 | `elastic` ✅ | `GET /api/detection_engine/rules?rule_id=` | tags | per space; `revision`, `updated_by` as evidence; `required_fields` may gain `ecs` (unverified) |
-| `sysdig` ✅ (not yet qualified, `rule` kind) | `GET /api/secure/rules/{id}`; a rule to disable also reads the one `GET /api/v2/policies` listing | none | `sysdig::unchanged` (the deploy's `changed`); disabled means held by no policy deployment state records for the rule (`Auditor::audit_recorded` hands the binding's `policies`), a tuning's disable deletes it, a rule gone is in sync when disabled; a `404` is `missing` only when it names the id |
+| `sysdig` ✅ (not yet qualified: `rule`, `sysdig_falco_definition`, `sysdig_policy_membership`, `sysdig_policy_name`) | `GET /api/secure/rules/{id}`; a rule to disable also reads the one `GET /api/v2/policies` listing | none | `sysdig::unchanged` (the deploy's `changed`); disabled means held by no policy deployment state records for the rule (`Auditor::audit_recorded` hands the binding's `policies`), a tuning's disable deletes it, a rule gone is in sync when disabled; a `404` is `missing` only when it names the id |
 | `bitdefender` ✅ (not yet qualified) | `getCustomRulesList` `type: 1`, paged | `opentide:<uuid>` tag | `type` defaults to 2 (exclusions); one listing per tenant per run (a cache on the connector, cleared by `Auditor::begin_run`, which the drift command calls before it reads any tenant), failure kept too; absent is `missing` only from a complete listing, and in sync when expected disabled; 50 YARA rules a tenant |
 | `graylog` | `GET /api/events/definitions/{id}` | `opentide.<uuid>` tag (7.2+) | notification aliases resolve per tenant: compile with the tenant |
 | `exabeam` | `GET /correlation-rules/v2/rules/{id}` | description line | `autoDisabled`; 100 req/min: use the shared pacer, prefer the list |
@@ -218,7 +228,7 @@ behind the same `Auditor` trait. A plugin platform without them reports `unsuppo
 |---|---|
 | 1 (this change) | Command, JSON and Markdown; CI templates; Sentinel, Elastic, Datadog and Splunk read-backs whose verdict is the platform's unchanged check; parity fixtures; `--kind` with the one kind `rule` |
 | 2 | Inflight reconciliation on `PREVIEW` tenants; compile with tenant reads so Graylog aliases and `<tenant-read:…>` compare instead of being skipped |
-| 3 | Sysdig's object kinds (Falco definitions, policy membership, policy names) |
+| 3 | Sysdig's object kinds (Falco definitions, policy membership, policy names): `KindAuditor` (`sysdig/kinds.rs`), the file's entries from the deploy's own plan (`deploy_definitions::plan`), parity fixtures per kind |
 | 4 | Read-backs for the remaining platforms, one PR each, each with parity fixtures and its deploy's check exposed as Datadog's is |
 | 5 | The drift policy (`drift.toml`) and `drift fix`; `direction` and `expressible` then carry values |
 | 6 | `unmanaged` discovery: rules carrying the platform's ownership marker that the repository no longer has |

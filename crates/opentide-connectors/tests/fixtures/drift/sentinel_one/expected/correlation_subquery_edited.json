@@ -1,0 +1,11 @@
+{
+  "differences": [
+    {
+      "expected": "event.type = \"File Creation\"",
+      "kind": "changed",
+      "observed": "event.type = \"File Deletion\"",
+      "path": "correlationParams.subQueries[1].subQuery"
+    }
+  ],
+  "in_sync": false
+}
