@@ -8,7 +8,7 @@
 //! # Shape
 //!
 //! A query is [`QueryShape::RowWise`] when every stage is a search or a command that reads one
-//! event and writes one event ([`COMMANDS`]): `search` (and the bare terms of a query), `where`,
+//! event and writes one event (`COMMANDS`): `search` (and the bare terms of a query), `where`,
 //! `eval`, `rex`, `regex`, `table`, `fields`, `rename`, `lookup`, `spath`, `mvexpand`, ... Every
 //! other command of the catalog is not: a generating command (`tstats`, `inputlookup`,
 //! `makeresults`), a transforming one (`stats`, `chart`, `top`, `sort`, which truncates at 10 000
@@ -22,8 +22,8 @@
 //!
 //! Splunk reads "now" from the search job: a run's `earliest_time`, `latest_time` and `now`
 //! parameters. A query's own `now()`, `relative_time(now(), ...)`, `earliest=` and `latest=`
-//! need no rewrite, so [`rebase`] returns the text as it is and the connector sends the instant as
-//! the job's `now` (issue 11c). What the job's `now` does not move, [`rebase`] refuses: `time()`
+//! need no rewrite, so `rebase` returns the text as it is and the connector sends the instant as
+//! the job's `now` (issue 11c). What the job's `now` does not move, `rebase` refuses: `time()`
 //! (the instant the event is evaluated), `makeresults`, `gentimes` and `reltime` (they read the
 //! real clock), and a macro (which may hide any of them).
 

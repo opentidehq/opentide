@@ -10,7 +10,7 @@
 //!
 //! A query is [`QueryShape::RowWise`] when its source is a plain table (or a `union` of tables)
 //! and every operator after it is a filter, a projection, a row-by-row parse or an order
-//! ([`OPERATORS`]), with at most `let` bindings of constants, and no function of its expressions
+//! (`OPERATORS`), with at most `let` bindings of constants, and no function of its expressions
 //! needs more than the row it is applied to. Everything else, an unknown operator included, is
 //! not: `summarize`, `distinct`, `count`, `take`, `limit`, `top`, `join`, `lookup`, a `let` that
 //! binds a table or a function, `toscalar`, a subquery, `serialize` and the serialised functions
@@ -18,7 +18,7 @@
 //! `sort` is row-wise: it changes the order of rows and not which rows there are, and whatever
 //! reads the order (`take`, `top`, `serialize`, `row_number`) is itself not row-wise.
 //!
-//! A row-wise query that reads the clock ([`time_relative`]) is still sent run by run by the
+//! A row-wise query that reads the clock (`time_relative`) is still sent run by run by the
 //! planner: its `ago(1h)` is part of what it selects, so one query over the whole span would not
 //! return what each run sees.
 //!
