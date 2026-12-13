@@ -53,6 +53,7 @@ pub const DRIFT: Profile = Profile {
     required: &[],
     null_is_absent: false,
     empties_equal: false,
+    false_is_empty: true,
     durations: &[],
     seconds: no_seconds,
     sets: &[],

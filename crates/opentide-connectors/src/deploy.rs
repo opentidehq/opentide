@@ -363,8 +363,23 @@ pub fn splunk_request(
             Splunk::body(&compiled).to_compact().into_bytes(),
         )
     };
+    let mut request = DeployRequest::new(name, operation, body);
+    if !deletion {
+        // The body without the clock: a `current` schedule's minute is the
+        // send's, so the unchanged check reads it as a placeholder (#3606).
+        let dry = Splunk::compile(
+            compile,
+            rule,
+            SplunkTarget {
+                tenant: table,
+                clock: None,
+            },
+        )
+        .map_err(BuildError::Compile)?;
+        request = request.with_dry_body(Splunk::body(&dry).to_compact().into_bytes());
+    }
     Ok(Built {
-        request: DeployRequest::new(name, operation, body),
+        request,
         warnings: Vec::new(),
     })
 }

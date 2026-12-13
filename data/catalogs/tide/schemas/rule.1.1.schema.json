@@ -605,14 +605,16 @@
           ]
         },
         "tactic": {
-          "description": "Falcon tactic. Sent as given.",
+          "description": "Falcon tactic. Sent as given; an update sends \"\" when omitted (see Deploy).",
+          "markdownDescription": "Falcon tactic. Sent as given; an update sends `\"\"` when omitted (see Deploy).",
           "type": [
             "string",
             "null"
           ]
         },
         "technique": {
-          "description": "Falcon technique. Sent as given.",
+          "description": "Falcon technique. Sent as given; an update sends \"\" when omitted (see Deploy).",
+          "markdownDescription": "Falcon technique. Sent as given; an update sends `\"\"` when omitted (see Deploy).",
           "type": [
             "string",
             "null"
@@ -1662,7 +1664,8 @@
           "markdownDescription": "**Beta-only.** `alert_per_event` (sent as `alertPerEvent`) or `single_alert`\n(`singleAlert`). `single_alert` groups the events of one run into one alert; it does not\nmerge alerts across runs. Omitted, Defender creates one alert per event."
         },
         "recommendation": {
-          "description": "Recommended actions text. Not sent when unset. No Graph constraint.",
+          "description": "Recommended actions text. When unset, a create omits it and an update sends \"\" (Unset keys). No Graph constraint.",
+          "markdownDescription": "Recommended actions text. When unset, a create omits it and an update sends `\"\"` (Unset\nkeys). No Graph constraint.",
           "type": [
             "string",
             "null"

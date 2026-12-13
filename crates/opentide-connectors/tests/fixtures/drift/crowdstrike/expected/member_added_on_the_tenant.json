@@ -1,0 +1,11 @@
+{
+  "differences": [
+    {
+      "expected": null,
+      "kind": "added",
+      "observed": "someone",
+      "path": "assigned_to"
+    }
+  ],
+  "in_sync": false
+}

@@ -1,0 +1,29 @@
+{
+  "name": "Encoded PowerShell",
+  "description": "Encoded PowerShell",
+  "customer_id": "0123456789abcdef",
+  "severity": 70,
+  "search": {
+    "outcome": "detection",
+    "filter": "#event_simpleName=ProcessRollup2 CommandLine=/-enc/i\n| groupBy([aid])",
+    "lookback": "1h0m",
+    "trigger_mode": "summary"
+  },
+  "operation": {
+    "schedule": {
+      "definition": "@every 1h0m"
+    },
+    "start_on": "2025-04-15T19:00:00Z"
+  },
+  "status": "inactive",
+  "tactic": "TA0002",
+  "technique": "T1059",
+  "comment": "Updated by opentide Crowdstrike Deployer - Author(s) : Amine",
+  "id": "id",
+  "rule_id": "stable-1",
+  "created_on": "2025-04-01T10:00:00Z",
+  "last_updated_on": "2025-04-02T10:00:00Z",
+  "version": 3,
+  "user_id": "u-1",
+  "user_uuid": "00000000-0000-4000-8000-000000000001"
+}

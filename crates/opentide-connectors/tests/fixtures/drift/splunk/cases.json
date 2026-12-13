@@ -1,0 +1,19 @@
+{
+  "send_time_hour_and_minute_differ": {
+    "compiled": "daily"
+  },
+  "custom_schedule_at_another_minute": {
+    "compiled": "custom"
+  },
+  "custom_schedule_as_sent": {
+    "compiled": "custom"
+  },
+  "disablement_held_disabled": {
+    "compiled": "disable",
+    "disabled": true
+  },
+  "disablement_of_an_enabled_search": {
+    "compiled": "disable",
+    "disabled": true
+  }
+}
