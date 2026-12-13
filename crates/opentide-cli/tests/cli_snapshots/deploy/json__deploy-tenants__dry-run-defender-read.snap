@@ -133,6 +133,7 @@ exit: 0
                     "urls": []
                   },
                   "eventGroupingKind": "alertPerEvent",
+                  "recommendedActions": "",
                   "severity": "high",
                   "title": "Defender create rule"
                 },
@@ -208,6 +209,7 @@ exit: 0
                       "urls": []
                     },
                     "eventGroupingKind": "alertPerEvent",
+                    "recommendedActions": "",
                     "severity": "high",
                     "title": "Defender create rule"
                   },
@@ -288,6 +290,7 @@ exit: 0
                     "urls": []
                   },
                   "eventGroupingKind": "alertPerEvent",
+                  "recommendedActions": "",
                   "severity": "high",
                   "title": "Defender update rule"
                 },
@@ -363,6 +366,7 @@ exit: 0
                       "urls": []
                     },
                     "eventGroupingKind": "alertPerEvent",
+                    "recommendedActions": "",
                     "severity": "high",
                     "title": "Defender update rule"
                   },
@@ -443,6 +447,7 @@ exit: 0
                     "urls": []
                   },
                   "eventGroupingKind": "alertPerEvent",
+                  "recommendedActions": "",
                   "severity": "high",
                   "title": "Defender concurrent create rule"
                 },
@@ -518,6 +523,7 @@ exit: 0
                       "urls": []
                     },
                     "eventGroupingKind": "alertPerEvent",
+                    "recommendedActions": "",
                     "severity": "high",
                     "title": "Defender concurrent create rule"
                   },
@@ -598,6 +604,7 @@ exit: 0
                     "urls": []
                   },
                   "eventGroupingKind": "alertPerEvent",
+                  "recommendedActions": "",
                   "severity": "high",
                   "title": "Defender disable absent rule"
                 },
@@ -673,6 +680,7 @@ exit: 0
                       "urls": []
                     },
                     "eventGroupingKind": "alertPerEvent",
+                    "recommendedActions": "",
                     "severity": "high",
                     "title": "Defender disable absent rule"
                   },
@@ -774,6 +782,7 @@ exit: 0
                     "urls": []
                   },
                   "eventGroupingKind": "alertPerEvent",
+                  "recommendedActions": "",
                   "severity": "high",
                   "title": "Defender refused rule"
                 },
@@ -849,6 +858,7 @@ exit: 0
                       "urls": []
                     },
                     "eventGroupingKind": "alertPerEvent",
+                    "recommendedActions": "",
                     "severity": "high",
                     "title": "Defender refused rule"
                   },
@@ -929,6 +939,7 @@ exit: 0
                     "urls": []
                   },
                   "eventGroupingKind": "alertPerEvent",
+                  "recommendedActions": "",
                   "severity": "high",
                   "title": "Defender name held rule"
                 },
@@ -1004,6 +1015,7 @@ exit: 0
                       "urls": []
                     },
                     "eventGroupingKind": "alertPerEvent",
+                    "recommendedActions": "",
                     "severity": "high",
                     "title": "Defender name held rule"
                   },
@@ -1084,6 +1096,7 @@ exit: 0
                     "urls": []
                   },
                   "eventGroupingKind": "alertPerEvent",
+                  "recommendedActions": "",
                   "severity": "high",
                   "title": "Defender unchanged rule"
                 },
@@ -1159,6 +1172,7 @@ exit: 0
                       "urls": []
                     },
                     "eventGroupingKind": "alertPerEvent",
+                    "recommendedActions": "",
                     "severity": "high",
                     "title": "Defender unchanged rule"
                   },
