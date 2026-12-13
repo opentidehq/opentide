@@ -780,3 +780,110 @@ fn the_summary_counts_inflight_and_a_plan_failure_keeps_its_own_code() {
     assert_eq!(report.outcome.exit_code, ExitCode::Usage);
     assert_eq!(report.outcome.failure.as_ref().unwrap().code, "yaml_parse");
 }
+
+#[test]
+fn several_platforms_are_the_union_and_a_repeat_counts_once() {
+    let ws = workspace();
+    let compare = |platforms: &[&str]| {
+        let args = Args {
+            platforms: platforms.iter().map(|name| (*name).to_owned()).collect(),
+            ..Args::default()
+        };
+        run(ws.path(), &args, &Registry::new())
+    };
+    let objects = |report: &opentide_cli::commands::Report| {
+        at(&report.outcome.data["summary"], "objects").clone()
+    };
+    let all = compare(&[]);
+    assert_eq!(objects(&all), Json::from(9usize));
+    // The platform given twice is compared once.
+    assert_eq!(objects(&compare(&["datadog", "datadog"])), objects(&all));
+    // A second platform adds its objects and takes none of the first's away;
+    // the workspace has no Sentinel rule to add.
+    let union = compare(&["datadog", "sentinel"]);
+    assert_eq!(objects(&union), objects(&all));
+    assert_eq!(
+        union.outcome.data["platforms"],
+        all.outcome.data["platforms"]
+    );
+    // The platform not named is not compared.
+    let other = compare(&["sentinel", "splunk"]);
+    assert_eq!(objects(&other), Json::from(0usize));
+}
+
+/// The `deploy-bodies` workspace with Sentinel and Elastic rules beside its
+/// Datadog ones, and a Defender rule that does not compile (its schedule is
+/// missing), on a tenant whose credential is not set.
+fn three_platform_workspace() -> tempfile::TempDir {
+    let ws = workspace();
+    let tenants =
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/golden/fixtures/deploy-tenants");
+    let rules = ws.path().join("objects/rules");
+    let configs = ws.path().join(".opentide/configurations/platforms");
+    for (config, rule) in [
+        ("sentinel", "sentinel-a-create"),
+        ("elastic", "elastic-a-create"),
+        ("microsoft_defender", "microsoft-defender-a-create"),
+    ] {
+        std::fs::copy(
+            tenants.join(format!(".opentide/configurations/platforms/{config}.toml")),
+            configs.join(format!("{config}.toml")),
+        )
+        .unwrap();
+        std::fs::copy(
+            tenants.join(format!("objects/rules/{rule}.yaml")),
+            rules.join(format!("{rule}.yaml")),
+        )
+        .unwrap();
+    }
+    let broken = rules.join("microsoft-defender-a-create.yaml");
+    let text = std::fs::read_to_string(&broken).unwrap();
+    let mut broken_text = String::new();
+    for line in text.lines() {
+        if !matches!(line.trim_start(), "schedule:" | "frequency: 1H") {
+            broken_text.push_str(line);
+            broken_text.push('\n');
+        }
+    }
+    std::fs::write(&broken, broken_text).unwrap();
+    ws
+}
+
+#[test]
+fn the_dry_run_plans_only_the_platforms_asked_for() {
+    let ws = three_platform_workspace();
+    let compare = |platforms: &[&str]| {
+        let args = Args {
+            platforms: platforms.iter().map(|name| (*name).to_owned()).collect(),
+            ..Args::default()
+        };
+        run(ws.path(), &args, &Registry::new())
+    };
+    let named = |report: &opentide_cli::commands::Report| -> Vec<String> {
+        let mut found: Vec<String> = report.outcome.data["findings"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|row| at(row, "platform").as_str().unwrap_or_default().to_owned())
+            .collect();
+        found.sort();
+        found.dedup();
+        found
+    };
+    let report = compare(&["sentinel", "datadog"]);
+    assert_eq!(
+        report.outcome.failure.as_ref().map(|f| &f.code),
+        None,
+        "{:?}",
+        report.outcome
+    );
+    assert_ne!(report.outcome.exit_code, ExitCode::Usage);
+    assert_eq!(named(&report), ["datadog", "sentinel"]);
+    // The platform not asked for is not planned: no warning names it.
+    let text = format!("{:?}", report.outcome);
+    assert!(!text.contains("DEFENDER_CLIENT_SECRET"), "{text}");
+    // Every platform is planned when none is named, and the broken one
+    // fails the plan: the filter is the dry run's, not the report's.
+    assert_eq!(compare(&[]).outcome.exit_code, ExitCode::Usage);
+    assert_eq!(named(&compare(&["elastic"])), ["elastic"]);
+}
