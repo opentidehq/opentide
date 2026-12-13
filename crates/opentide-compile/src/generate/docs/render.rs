@@ -814,6 +814,14 @@ impl Pages<'_, '_> {
             .collect();
         let had_signals = !signals.is_empty();
         page.add(Section::new("Signals", [""]).with_children(signals));
+        page.add(Section::new(
+            "Reused signals",
+            [self.reused_signals_body(&record.uuid)],
+        ));
+        page.add(Section::new(
+            "Indirect coverage",
+            [self.indirect_coverage_body(&record.uuid)],
+        ));
         let techniques = body.mitre_attack.clone().unwrap_or_default();
         let detections = self.technique_detections(&techniques, "objectives");
         page.add(Section::new(
@@ -956,6 +964,70 @@ impl Pages<'_, '_> {
                 missing.join(", ")
             ),
         )
+    }
+
+    /// The signals another objective owns that this one includes (`reuse`), with their owner.
+    fn reused_signals_body(&self, uuid: &str) -> String {
+        let rows: Vec<[String; 2]> = self
+            .catalog
+            .bound_signals(uuid)
+            .iter()
+            .filter_map(|bound| self.catalog.signal_any_case(bound))
+            .filter(|signal| signal.owner.to_lowercase() != uuid.to_lowercase())
+            .map(|signal| {
+                [
+                    self.link_to(&signal.uuid, "objectives", false),
+                    self.link_to(&signal.owner, "objectives", false),
+                ]
+            })
+            .collect();
+        if rows.is_empty() {
+            return String::new();
+        }
+        join([
+            paragraph("Signals other objectives define, included here by reference."),
+            table(&["Signal", "Defined in"], &rows),
+        ])
+    }
+
+    /// The rules that cover the objective only through signals it shares with them: partial, with
+    /// the reason (`owns`, `shares`) and the signals each covers it through.
+    fn indirect_coverage_body(&self, uuid: &str) -> String {
+        let rows: Vec<[String; 3]> = self
+            .catalog
+            .indirect_rules(uuid)
+            .iter()
+            .map(|entry| {
+                let via = entry
+                    .via
+                    .iter()
+                    .map(|signal| {
+                        self.catalog.signal_any_case(signal).map_or_else(
+                            || inline_code(signal),
+                            |known| self.link_to(&known.uuid, "objectives", false),
+                        )
+                    })
+                    .collect::<Vec<_>>()
+                    .join(", ");
+                [
+                    self.link_to(&entry.rule, "objectives", false),
+                    inline_code(entry.reason.as_str()),
+                    via,
+                ]
+            })
+            .collect();
+        if rows.is_empty() {
+            return String::new();
+        }
+        join([
+            paragraph(
+                "Partial coverage: these rules implement signals this objective includes, but \
+                 name another objective as their detection model. Each covers this objective \
+                 only through the signals listed. `owns`: the objective defines one of them; \
+                 `shares`: it only includes them.",
+            ),
+            table(&["Rule", "Reason", "Through signals"], &rows),
+        ])
     }
 
     fn composition_body(&self, objective: &opentide_schema::objects::ObjectiveV1_0) -> String {

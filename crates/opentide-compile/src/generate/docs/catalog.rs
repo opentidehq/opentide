@@ -14,6 +14,7 @@ use opentide_schema::tree::{Node, Value};
 use opentide_schema::vocab::technique;
 use opentide_schema::{PinTable, Pins};
 use opentide_workspace::Index;
+use opentide_workspace::coverage::{IndirectReason, RuleCoverage};
 
 use super::flavor::slugify;
 use super::vocab::Vocab;
@@ -100,6 +101,18 @@ pub struct SignalRecord {
     pub name: String,
     /// Its objective.
     pub owner: String,
+}
+
+/// A rule that covers an objective only through signals it shares (RFC 0011): partial,
+/// never a second `detection_model`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct IndirectRule {
+    /// The rule.
+    pub rule: String,
+    /// `owns` or `shares`.
+    pub reason: IndirectReason,
+    /// The signals the rule implements that the objective includes, ascending (lower case).
+    pub via: Vec<String>,
 }
 
 /// Relations walked one way.
@@ -241,6 +254,12 @@ pub struct Catalog<'i> {
     pub signals: Vec<SignalRecord>,
     by_uuid: HashMap<String, (Scope, usize)>,
     signal_by_uuid: HashMap<String, usize>,
+    /// The signals by lower-case UUID: a `reuse` and a `detection_model` match in any case.
+    signal_by_lower: HashMap<String, usize>,
+    /// Each rule's direct and indirect coverage, by UUID.
+    coverage: HashMap<String, RuleCoverage>,
+    /// The library signals each objective binds, by lower-case objective UUID, in entry order.
+    bound: HashMap<String, Vec<String>>,
     relations: Relations<'i>,
     statuses: Statuses,
     /// Each rule's `configurations` as written, by UUID.
@@ -330,6 +349,26 @@ impl<'i> Catalog<'i> {
                 .entry(signal.uuid.clone())
                 .or_insert(position);
         }
+        let mut signal_by_lower = HashMap::new();
+        for (position, signal) in signals.iter().enumerate() {
+            signal_by_lower
+                .entry(signal.uuid.to_lowercase())
+                .or_insert(position);
+        }
+        let coverage: HashMap<String, RuleCoverage> =
+            opentide_workspace::coverage::rule_coverage_index(index)
+                .into_iter()
+                .collect();
+        let bound: HashMap<String, Vec<String>> =
+            opentide_workspace::coverage::bucket(index, "objective")
+                .into_iter()
+                .map(|(uuid, root)| {
+                    (
+                        uuid.to_lowercase(),
+                        opentide_workspace::coverage::bound_signals(root, index),
+                    )
+                })
+                .collect();
         let techniques: HashMap<String, opentide_workspace::coverage::RuleTechniques> =
             opentide_workspace::coverage::rule_technique_index(index)
                 .into_iter()
@@ -353,6 +392,9 @@ impl<'i> Catalog<'i> {
             signals,
             by_uuid,
             signal_by_uuid,
+            signal_by_lower,
+            coverage,
+            bound,
             relations: Relations::new(index),
             statuses,
             written,
@@ -408,6 +450,42 @@ impl<'i> Catalog<'i> {
         self.signal_by_uuid
             .get(uuid)
             .and_then(|position| self.signals.get(*position))
+    }
+
+    /// The signal `uuid` names in any case: what a `reuse` and a rule's `detection_model` write.
+    pub fn signal_any_case(&self, uuid: &str) -> Option<&SignalRecord> {
+        self.signal_by_lower
+            .get(&uuid.trim().to_lowercase())
+            .and_then(|position| self.signals.get(*position))
+    }
+
+    /// The library signals the objective `uuid` binds, lower case, in entry order.
+    pub fn bound_signals(&self, uuid: &str) -> &[String] {
+        self.bound
+            .get(&uuid.to_lowercase())
+            .map_or(&[], Vec::as_slice)
+    }
+
+    /// The rules that cover the objective `uuid` indirectly, in catalogue order, each with its
+    /// one reason and the signals it covers the objective through.
+    pub fn indirect_rules(&self, uuid: &str) -> Vec<IndirectRule> {
+        let wanted = uuid.to_lowercase();
+        self.rules
+            .iter()
+            .filter_map(|record| {
+                let covered = self
+                    .coverage
+                    .get(&record.uuid)?
+                    .indirect
+                    .iter()
+                    .find(|entry| entry.objective == wanted)?;
+                Some(IndirectRule {
+                    rule: record.uuid.clone(),
+                    reason: covered.reason,
+                    via: covered.via.clone(),
+                })
+            })
+            .collect()
     }
 
     /// The name of `uuid`, else the UUID itself.
@@ -652,6 +730,21 @@ impl<'i> Catalog<'i> {
         {
             found.extend(rules.iter().cloned());
         }
+        // A rule that names an objective binding the signal implements it too (RFC 0011): the
+        // objective's own rules stay on the objective, as before.
+        if let Some(signal) = self.signal_any_case(uuid) {
+            let wanted = signal.uuid.to_lowercase();
+            let owner = signal.owner.to_lowercase();
+            for record in &self.rules {
+                if let Some(covered) = self.coverage.get(&record.uuid)
+                    && covered.scope.is_none()
+                    && covered.direct != owner
+                    && self.bound_signals(&covered.direct).contains(&wanted)
+                {
+                    found.push(record.uuid.clone());
+                }
+            }
+        }
         found.sort();
         found.dedup();
         let known: Vec<String> = found
@@ -857,6 +950,26 @@ impl<'i> Catalog<'i> {
             graph.add_edge(threat, uuid, Some("covers"), false);
         }
         let mut linked: HashSet<String> = HashSet::new();
+        // A signal another objective owns, bound here: drawn beside the objective's own, its edge
+        // labelled `reuse` as the specification's diagram does.
+        for bound in self.bound_signals(uuid) {
+            let Some(signal) = self
+                .signal_any_case(bound)
+                .filter(|signal| signal.owner.to_lowercase() != uuid.to_lowercase())
+            else {
+                continue;
+            };
+            graph.add_node(&signal.uuid, &signal.name, "signal");
+            graph.add_edge(uuid, &signal.uuid, Some("reuse"), false);
+            for rule in self.rules_for_signal(&signal.uuid) {
+                let Some(rule_record) = self.record(&rule) else {
+                    continue;
+                };
+                graph.add_node(&rule, &rule_record.name, "rule");
+                graph.add_edge(&signal.uuid, &rule, Some("implements"), false);
+                linked.insert(rule);
+            }
+        }
         for signal in &objective.objective.signals {
             graph.add_node(&signal.uuid, &signal.name, "signal");
             graph.add_edge(uuid, &signal.uuid, None, false);

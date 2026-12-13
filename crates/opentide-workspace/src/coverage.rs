@@ -193,17 +193,32 @@ pub fn effective_signals(objective: Node<'_>, index: &Index) -> Vec<String> {
     found
 }
 
+/// The signals an objective binds that resolve to the library, in entry
+/// order, each once, lower case: its effective signals it does not define
+/// itself, and any it also defines.
+pub fn bound_signals(objective: Node<'_>, index: &Index) -> Vec<String> {
+    let mut found: Vec<String> = Vec::new();
+    for entry in entries(objective) {
+        if let Entry::Binding(uuid) = entry
+            && library_signal(index, uuid).is_some()
+        {
+            let uuid = uuid.trim().to_lowercase();
+            if !found.contains(&uuid) {
+                found.push(uuid);
+            }
+        }
+    }
+    found
+}
+
 /// The owners of the signals an objective binds, each once, lower case,
 /// ascending, never the objective itself: its MISP relations to the objectives
 /// whose signals it reuses (misp-1.0).
 pub fn bound_owners(objective: Node<'_>, index: &Index) -> Vec<String> {
     let me = own_uuid(objective).map(str::to_lowercase);
-    let owners: BTreeSet<String> = entries(objective)
-        .into_iter()
-        .filter_map(|entry| match entry {
-            Entry::Binding(uuid) => library_signal(index, uuid),
-            Entry::Definition(_) => None,
-        })
+    let owners: BTreeSet<String> = bound_signals(objective, index)
+        .iter()
+        .filter_map(|uuid| library_signal(index, uuid))
         .map(|signal| signal.owner.to_lowercase())
         .filter(|owner| Some(owner) != me.as_ref())
         .collect();

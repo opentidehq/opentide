@@ -145,6 +145,25 @@ fn holds(list: Option<&Json>, uuid: &str) -> bool {
     }
 }
 
+/// The signals an objective binds (`objective.signals[].reuse`), lower case, each once.
+fn bindings(body: &Json) -> Vec<String> {
+    let signals = section(body, "objective").and_then(|objective| objective.get("signals"));
+    let mut found: Vec<String> = Vec::new();
+    if let Some(Json::Array(items)) = signals {
+        for reuse in items
+            .iter()
+            .filter_map(|entry| entry.get("reuse").and_then(Json::as_str))
+            .filter(|reuse| !reuse.is_empty())
+        {
+            let reuse = reuse.to_lowercase();
+            if !found.contains(&reuse) {
+                found.push(reuse);
+            }
+        }
+    }
+    found
+}
+
 /// How many objects `uuid` is linked to: the threats an
 /// objective names, a signal's or rule's parent, and every object that names
 /// it as one of those.
@@ -167,6 +186,8 @@ fn related_count(uuid: &str, flat: &Object) -> i64 {
         Some("objective") => {
             let threats = section(body, "objective").and_then(|o| o.get("threats"));
             count += i64::try_from(length(threats.filter(|t| t.is_filled()))).unwrap_or(i64::MAX);
+            // Each signal it binds (`reuse`) is a relation to that signal.
+            count += i64::try_from(bindings(body).len()).unwrap_or(i64::MAX);
         }
         Some("signal" | "rule") => {
             let owner = body.get("owner").filter(|v| v.is_name());
@@ -181,10 +202,12 @@ fn related_count(uuid: &str, flat: &Object) -> i64 {
     }
     for other in flat.values() {
         let named = match infer_type(other).as_deref() {
-            Some("objective") => holds(
-                section(other, "objective").and_then(|o| o.get("threats")),
-                uuid,
-            ),
+            Some("objective") => {
+                holds(
+                    section(other, "objective").and_then(|o| o.get("threats")),
+                    uuid,
+                ) || bindings(other).contains(&uuid.to_lowercase())
+            }
             Some("signal" | "rule") => parent(other).iter().flatten().any(|parent| parent == uuid),
             _ => false,
         };
@@ -601,6 +624,51 @@ mod tests {
         );
         let signal = bundle.get("signals").unwrap().get("s1").unwrap();
         assert_eq!(signal.get("owner"), Some(&Json::from("o1")));
+    }
+
+    #[test]
+    fn a_binding_is_a_relation_of_the_objective_and_of_the_signal() {
+        let index = index_of(&[
+            (
+                "objective",
+                "o1",
+                "name: o1\nmetadata: {uuid: o1, schema: 'objective::1.1'}\n\
+                 objective: {signals: [{uuid: s1, name: S}]}\n",
+            ),
+            // Two bindings of the signal (one in capitals) count as one, and a binding that names
+            // nothing indexed still relates; a threat and an empty `reuse` add what they did.
+            (
+                "objective",
+                "o2",
+                "name: o2\nmetadata: {uuid: o2, schema: 'objective::1.1'}\n\
+                 objective: {threats: [t1], signals: [{reuse: S1}, {reuse: s1}, {reuse: ''}, {reuse: gone}]}\n",
+            ),
+            (
+                "objective",
+                "o3",
+                "name: o3\nmetadata: {uuid: o3, schema: 'objective::1.1'}\n\
+                 objective: {signals: [{reuse: s1}]}\n",
+            ),
+        ]);
+        let bundle = bundle(&index, "now").unwrap();
+        let summaries = match bundle.get("summaries") {
+            Some(Json::Array(items)) => items.clone(),
+            _ => panic!("no summaries"),
+        };
+        let count = |uuid: &str| {
+            summaries
+                .iter()
+                .find(|s| s.get("uuid").and_then(Json::as_str) == Some(uuid))
+                .and_then(|s| s.get("relatedCount").cloned())
+        };
+        // o1: its signal (the owner's relation, as before); the binders relate to the signal.
+        assert_eq!(count("o1"), Some(Json::Int(1)));
+        // s1: its owner, and the objectives that bind it.
+        assert_eq!(count("s1"), Some(Json::Int(3)));
+        // o2: one threat, two distinct bindings (`s1`, `gone`).
+        assert_eq!(count("o2"), Some(Json::Int(3)));
+        // o3: one binding.
+        assert_eq!(count("o3"), Some(Json::Int(1)));
     }
 
     #[test]

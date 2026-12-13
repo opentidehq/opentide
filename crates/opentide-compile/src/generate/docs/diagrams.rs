@@ -112,7 +112,12 @@ pub fn coverage(catalog: &Catalog<'_>, uuid: &str, name: &str) -> Option<Diagram
         }
     }
     for edge in &graph.edges {
-        diagram.add_link(Link::new(&edge.source, &edge.target));
+        let mut link = Link::new(&edge.source, &edge.target);
+        // Only a binding is named on the drawing: the other edges are told apart by their lanes.
+        if edge.label.as_deref() == Some("reuse") {
+            "reuse".clone_into(&mut link.label);
+        }
+        diagram.add_link(link);
     }
     diagram.lanes = kind_lanes(&diagram);
     Some(diagram)
