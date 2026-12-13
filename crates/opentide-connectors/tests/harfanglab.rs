@@ -97,7 +97,7 @@ fn yara(name: &str) -> Vec<u8> {
 
 /// The Python client's recording with the read a deploy now makes before each `PUT`: a `GET` of the
 /// same address the tenant answers `404`, after which the recorded `PUT` and what follows are sent
-/// as recorded. (The recording is the oracle's, which sends no read: it is not edited on disk.)
+/// as recorded. (The recording was made by a client that sends no read; it is not edited on disk.)
 fn with_reads(mut cassette: opentide_cassette::Cassette) -> opentide_cassette::Cassette {
     let mut interactions = Vec::new();
     for recorded in std::mem::take(&mut cassette.interactions) {
