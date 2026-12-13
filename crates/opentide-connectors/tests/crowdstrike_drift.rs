@@ -51,6 +51,7 @@ fn request(body: Json, expect: Expect, disabled: bool) -> AuditRequest {
         expect,
         disabled,
         body,
+        compiled: None,
     }
 }
 
