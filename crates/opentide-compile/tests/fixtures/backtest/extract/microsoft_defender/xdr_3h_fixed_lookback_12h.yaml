@@ -1,0 +1,8 @@
+# Source: https://learn.microsoft.com/en-us/defender-xdr/custom-detection-rules
+# Source: RFC 0023 Appendix A.2 (opentidehq/specifications, rfcs/0023-backtesting-and-alert-budgets.md)
+# Source: crates/opentide-schema/src/objects/platform/microsoft_defender/required_columns.rs DEFENDER_XDR_LOOKBACKS (what deploy sends)
+# Behaviour: a query that reads a Defender XDR table, run every 3H, reads the fixed lookback 12h
+block:
+  query: DeviceProcessEvents | where FileName =~ 'powershell.exe'
+  schedule:
+    frequency: 3H

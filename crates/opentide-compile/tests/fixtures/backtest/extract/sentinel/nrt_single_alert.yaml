@@ -1,0 +1,9 @@
+# Source: https://learn.microsoft.com/en-us/azure/sentinel/near-real-time-rules
+# Source: RFC 0023 Appendix A.1 (opentidehq/specifications, rfcs/0023-backtesting-and-alert-budgets.md)
+# Behaviour: an NRT rule runs every minute over the previous minute, 2 minutes late, on the ingestion clock
+block:
+  query: SecurityEvent | where EventID == 4625
+  scheduling:
+    nrt: true
+  grouping:
+    event: SingleAlert

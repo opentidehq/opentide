@@ -250,3 +250,43 @@ follow-up issue under #2587, linked from #3632. `Window::effective` (a clamp) an
 to go with it. The other proved module the scaffold touches is `platforms.rs`: its new `backtest` column and
 the `Fidelity` and `BacktestSupport` enums sit inside the `verus!` block, so `cargo xtask verify` still
 proves the registry's table lemmas with them.
+
+## 04a. Schedule and alert model: Sentinel, Defender, Splunk, Elastic
+
+Issue [#3637](https://github.com/opentidehq/opentide/issues/3637) fills `extract/{sentinel,microsoft_defender,splunk,elastic}.rs`.
+Each reads the block as `rule_for_tenant` yields it (an ordered `Json`), never the typed model, so that a field a
+block lacks is a typed `Unsupported::Kind` naming it, not a default made up here.
+
+**Three additions to `Extracted`** (the scaffold had no place for what the spec asks the plan to print):
+
+| Field | Holds | Used by |
+|---|---|---|
+| `unverified: Vec<String>` | One sentence for each behaviour the model leaves off or takes as stated until a probe or calibration settles it (the spec's **(unverified)**), which `--plan` prints | Sentinel's 5 m delay and 150/30 cap; Defender's 150 cap and entity dedup (modelled off, RFC question 13); Splunk's snaps, cron zone and unset `trigger.type`; Elastic's timestamp override, threshold repeat and `doNotSuppress` |
+| `not_counted: Option<String>` | Why the rule's alerts are reported beside the budget, not counted | Elastic `building_block` |
+| `append_search: Option<String>` | SPL the planner appends to the replayed search | Splunk `trigger.condition = custom` |
+
+**What each platform reads.**
+
+- **Sentinel.** Durations through `opentide_core::duration::SENTINEL`, the grammar `validate` and deploy share.
+  Scheduled: every `frequency`, `lookback`, 5 m delay, event clock. NRT: 1 m, 1 m, 2 m, ingest clock, `trigger`
+  ignored. `AlertPerResult` caps at 150 (NRT 30), past it a summary. `alert.suppression` is the whole rule.
+  Bounds (5 m, 14 d, lookback at least the frequency) are `validate`'s: the schedule is returned as written.
+- **Defender.** `Duration::parse` and the `DEFENDER_XDR_LOOKBACKS` table deploy uses; `reads_defender_xdr` places a
+  query on the Defender XDR tables. A query that does not parse falls to one frequency back and says so. The
+  retention is 30 days when the query reads a Defender XDR table, else unstated.
+- **Splunk.** Every path read is in `splunk::read` (RFC 0030 renames them). A `lookback` goes through
+  `splunk::splunk_timerange`, so the tenant's `allow_skew` and `schedule_offset` stretch and move it exactly as
+  deploy writes `dispatch.earliest_time`; an explicit `earliest` is the block's own and wins. A frequency is an
+  interval (the minute deploy draws is the run's anchor, which `--phases` varies); a cron is a `Cron` schedule in
+  UTC. A time modifier with no fixed length (`-1mon`), an absolute time, `number of hosts` and `drops by` /
+  `rises by` are `Unsupported::Kind`.
+- **Elastic.** `elastic_seconds` for `interval`, `lookback` and `suppression.duration`; the window is
+  `interval + lookback`, as deploy sends `from`. Documents deduplicate by document except an ES|QL query
+  without `METADATA _id`. `machine_learning` is `Unsupported` until the Elastic backtester (11b) settles what the
+  vendor's engine replays (RFC 0023 A.13).
+
+**Fixtures.** `crates/opentide-compile/tests/fixtures/backtest/extract/<platform>/<case>.yaml` with the expected
+`<case>.json` beside it; the header comment names a vendor source (a URL from RFC 0023's references) and the
+behaviour. `tests/backtest_extract_a.rs` runs every file as a case and refuses a header with no URL source or an
+expected file with no case. `BACKTEST_BLESS=1` rewrites expected files for the reviewer to read in the diff.
+The URLs are the RFC's references; the cases were not re-verified against the live pages in this issue.
