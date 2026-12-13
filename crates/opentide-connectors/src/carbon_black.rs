@@ -1358,6 +1358,9 @@ pub const DRIFT: crate::drift::Profile = crate::drift::Profile {
     required: &[],
     null_is_absent: true,
     empties_equal: false,
+    // `unchanged` reads only `null`, `""`, `[]` and `{}` as empty, never
+    // `false`; a deploy sends every held member back, so none is `added`.
+    false_is_empty: false,
     durations: &[],
     seconds: crate::drift::no_seconds,
     sets: &["tags"],
@@ -1928,6 +1931,42 @@ mod tests {
             assert!(deploy_writes(request, Some(&broken)).is_err());
         }
         assert!(audit_held(&deployed, Some(&Json::Array(Vec::new()))).is_err());
+    }
+
+    /// The profile and `unchanged` agree on what is empty: `false` is not, and
+    /// a member the tenant holds that a deploy sends back whole (`false`
+    /// included) is no drift.
+    #[test]
+    fn false_is_a_value_to_the_profile_as_it_is_to_the_check() {
+        const { assert!(!DRIFT.false_is_empty) };
+        assert!(!left_out(&Json::Bool(false)));
+        let deployed = audit_request(body(), Expect::Present, false);
+        let mut held = report(serde_json::json!([ours()]));
+        if let Json::Object(members) = &mut held {
+            members.insert("alerts_enabled".into(), Json::Bool(false));
+        }
+        assert_eq!(state(&deployed, Some(&held)), "in_sync");
+        assert!(!deploy_writes(&deployed, Some(&held)).unwrap());
+    }
+
+    /// Drift asks the auditor whether it wants the compiled body: this one
+    /// does, and the trait's default is no.
+    #[test]
+    fn the_auditor_asks_for_the_compiled_body() {
+        use crate::connector::{Auditor, Platform};
+        let connector = CarbonBlack::default();
+        assert!(connector.auditor().unwrap().wants_compiled());
+        struct Plain;
+        impl Auditor for Plain {
+            fn audit<'a>(
+                &'a self,
+                _: TenantContext<'a>,
+                _: &'a AuditRequest,
+            ) -> BoxFuture<'a, Result<crate::connector::Audit, AuditError>> {
+                Box::pin(async { Err(AuditError::new(crate::connector::AuditFailure::Setup)) })
+            }
+        }
+        assert!(!Plain.wants_compiled());
     }
 
     /// The deploy's own writes: a report it would leave as it is is not sent.

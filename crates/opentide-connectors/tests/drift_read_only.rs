@@ -28,10 +28,12 @@ const WRITES: [&str; 14] = [
 ];
 
 /// What a read-back must call: the read of the rule.
-const READS: [(&str, &str); 4] = [
+const READS: [(&str, &str); 6] = [
     ("sentinel", ".read(cx"),
     ("elastic", ".get_rule("),
     ("datadog", ".get_rule("),
+    ("crowdstrike", ".get_rules("),
+    ("splunk", ".saved_search("),
     ("carbon_black", ".held_report("),
 ];
 
@@ -60,6 +62,8 @@ fn each_read_back_calls_only_the_platforms_read() {
                 "sentinel" => "Sentinel",
                 "elastic" => "Elastic",
                 "carbon_black" => "CarbonBlack",
+                "crowdstrike" => "Crowdstrike",
+                "splunk" => "Splunk",
                 _ => "Datadog",
             }
         );
@@ -83,8 +87,10 @@ fn each_read_back_calls_only_the_platforms_read() {
 
 /// The helpers a read-back calls besides its own implementation: the deploy's
 /// check and what it is built from, the explanation, the error mapping.
-const HELPERS: [(&str, &[&str]); 4] = [
-    ("sentinel.rs", &["pub fn holds("]),
+/// CrowdStrike's `sent_by_update` is not listed: it builds the update's body
+/// with `opentide_compile::crowdstrike::update_rule`, a pure function that
+/// sends nothing, whose name is a write helper's by this list.
+const HELPERS: [(&str, &[&str]); 6] = [
     (
         "carbon_black.rs",
         &[
@@ -102,6 +108,26 @@ const HELPERS: [(&str, &[&str]); 4] = [
             "fn watchlist_named<",
             "fn report_ids(",
             "pub fn unchanged(",
+        ],
+    ),
+    (
+        "crowdstrike.rs",
+        &[
+            "pub fn held_rule(",
+            "pub fn differences(",
+            "fn explain(",
+            "fn added(",
+            "pub fn unchanged(",
+        ],
+    ),
+    ("sentinel.rs", &["pub fn holds("]),
+    (
+        "splunk.rs",
+        &[
+            "pub fn expected_settings(",
+            "pub fn explain(",
+            "fn resolved(",
+            "fn matches_send_time(",
         ],
     ),
     (
@@ -158,6 +184,8 @@ fn the_check_is_not_vacuous() {
         ("elastic", "update_rule"),
         ("datadog", "update_rule"),
         ("carbon_black", "Method::DELETE"),
+        ("crowdstrike", "update_detection_rule"),
+        ("splunk", "update_saved_search"),
     ] {
         assert!(
             source(&format!("{platform}.rs")).contains(write),

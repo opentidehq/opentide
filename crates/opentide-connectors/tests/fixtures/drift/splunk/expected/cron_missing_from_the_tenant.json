@@ -1,0 +1,11 @@
+{
+  "in_sync": false,
+  "differences": [
+    {
+      "path": "cron_schedule",
+      "kind": "missing",
+      "expected": "<send-time:minute> */2 * * *",
+      "observed": null
+    }
+  ]
+}
