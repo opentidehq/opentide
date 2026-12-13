@@ -943,7 +943,8 @@ impl Planner<'_> {
                 tenant: finding.tenant.clone(),
                 uuid: finding.uuid.clone().unwrap_or_default(),
                 field: field.id,
-                body: field.body,
+                compiled: field.compiled,
+                indexes: indexes.clone(),
                 held: held.clone(),
             }],
         })
@@ -971,7 +972,7 @@ impl Planner<'_> {
         }
         // An indexed field (one of several cases or queries) is never read
         // from a level the rule's other entries share.
-        let Some(shared) = field.shared.filter(|_| indexes.is_empty()) else {
+        let Some(shared) = field.shared.filter(|_| !field.block.contains(&"[]")) else {
             let (code, reason) = field.unset.unwrap_or((
                 "field_unset",
                 "neither the block nor a shared field sets it, and an unset key is not added",
@@ -1180,7 +1181,8 @@ mod tests {
             tenant: tenant.to_owned(),
             uuid: "u".to_owned(),
             field: "query",
-            body: &["q"],
+            compiled: &["q"],
+            indexes: Vec::new(),
             held: Json::Str("v".to_owned()),
         }
     }

@@ -1,5 +1,5 @@
 {
   "field": "priority",
   "held": 0,
-  "text": "Informational"
+  "refused": "version_dependent"
 }

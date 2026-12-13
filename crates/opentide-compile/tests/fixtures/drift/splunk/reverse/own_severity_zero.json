@@ -1,0 +1,6 @@
+{
+  "field": "severity",
+  "held": 0,
+  "refused": "outside_schema",
+  "variant": "own_severity"
+}

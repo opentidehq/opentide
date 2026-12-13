@@ -347,50 +347,62 @@ apply(&WriteBack, &dyn WriteFs, &Validated)             -> Result<Applied, Apply
 
 Each row is the inverse of the forward mapping named in `write_back/reverse.rs` and is held twice:
 by reverse fixtures, and at plan time by compiling the edited rule again for the tenant and comparing
-the field with what the tenant holds (`round_trip`).
+the field with what the tenant holds (`round_trip`): the compiled entry at the index the held path had
+(`[@]` in a row's compiled pattern; a match at another index is another entry's) must equal the held
+value, and nothing else in the compiled rule may change beyond the fields the plan writes
+(`derived_field`: Splunk's notable severity, which follows `response.alert_severity` when the notable has
+no title of its own, is caught this way).
+
+A row's *held path* is the path the connector's differences name (`s1ql`, `settings.severity`,
+`iocs_v2.<id>.values[0]`), not the path in the compiled request; `tests/drift_write_back.rs` of the
+connectors changes a field of each platform's as-deployed fixture, runs the real read-back and checks
+that every difference it names finds its row.
 
 | Platform | Field | Held path | Written to |
 |---|---|---|---|
 | `sentinel` | query | `properties.query` | `configurations.sentinel.query` (not with `exclusions`) |
 | `sentinel` | severity | `properties.severity` | `alert.severity` of the block, else `response.alert_severity` when the rule has one platform block |
 | `splunk` | query | `search` | `query` |
-| `splunk` | severity | `alert.severity` (2 to 6) | `trigger.severity` (a number, as held), else `response.alert_severity` through Splunk's table (2 Informational, 3 Low, 4 Medium, 5 High, 6 Critical) |
+| `splunk` | severity | `alert.severity` (2 to 6) | `trigger.severity` (a number, as held), else `response.alert_severity` through Splunk's table (2 Informational, 3 Low, 4 Medium, 5 High, 6 Critical), unless the notable carries the level too or `advanced` sets `alert.severity` |
 | `elastic` | query | `query` | `query` |
 | `microsoft_defender` | query | `queryCondition.queryText` | `query` (not with `exclusions`) |
 | `microsoft_defender` | severity | `detectionAction.alertTemplate.severity` | `alert.severity`, else the shared level; Defender's `high` is written as `High` |
 | `crowdstrike` | query | `search.filter` | `query` |
 | `crowdstrike` | severity | `severity` (10 to 90) | `details.severity`, else `response.alert_severity` as above |
-| `sentinel_one` | query | `data.s1ql` | `condition.single_event.query` (a correlation has none) |
-| `sentinel_one` | sub-query | `data.correlationParams.subQueries[i].subQuery` | `condition.correlation.sub_queries[i].query` |
-| `sentinel_one` | severity | `data.severity` | `details.severity`, else the shared level (Low stands for Informational and Low: written as `Low`) |
-| `carbon_black_cloud` | query | `query` (the report's IOC) | `query` (a line break compiles to a space, so the held text has none) |
+| `sentinel_one` | query | `s1ql` | `condition.single_event.query` (a correlation has none) |
+| `sentinel_one` | sub-query | `correlationParams.subQueries[i].subQuery` | `condition.correlation.sub_queries[i].query` |
+| `sentinel_one` | severity | `severity` | `details.severity`, else the shared level (Low stands for Informational and Low: written as `Low`) |
+| `carbon_black_cloud` | query | `iocs_v2.<id>.values[i]` | `query` (a line break splits the value into several: refused) |
 | `carbon_black_cloud` | severity | `severity` (1 to 10) | the shared level only: the block has no severity |
-| `graylog` | query | `entity.config.query` | `query` |
-| `graylog` | priority | `entity.priority` (0, 2, 3, 4) | `priority`, else the shared level. A held 1 is `version_dependent` and never written: Graylog sends it for Informational before 7.1 and for Low from 7.1, and the read-back carries no server version |
+| `graylog` | query | `config.query` | `query` |
+| `graylog` | priority | `priority` (2, 3, 4) | `priority`, else the shared level. A held 0 or 1 is `version_dependent` and never written: Graylog sends Informational as 1 before 7.1 and as 0 from it, and Low as 1 from 7.1, and the read-back carries no server version |
 | `exabeam` | query | `sequencesConfig.sequences[i].query` | `sequences[i].query` |
 | `exabeam` | severity | `severity` | `severity`, else the shared level (`none` is Informational) |
 | `datadog` | query | `queries[i].query` | `queries[i].query` (not when the query sets `rules`, which ANDs a clause with it) |
 | `datadog` | condition | `cases[i].condition` | `cases[i].condition` |
 | `datadog` | severity | `cases[i].status` | `cases[i].severity` only: a case that sets none takes the shared level, which other cases read too |
-| `bitdefender` | severity | `params.settings.severity` (1 to 3) | `severity`, else the shared level (`High` stands for High and Critical) |
-| `harfanglab` | YARA signature | `content` | `yara.signature` only; a Sigma rule or a decomposed YARA rule is built from parts |
+| `bitdefender` | severity | `settings.severity` (1 to 3) | `severity`, else the shared level (`High` stands for High and Critical) |
+| `harfanglab` | YARA signature | `content` | `yara.signature` only (a carriage return is normalised away: refused); a Sigma rule or a decomposed YARA rule is built from parts |
 | `sysdig` | priority | `details.priority` | `priority`, else the shared level (`error` is High, `notice` Low, `info` Informational) |
 | `sysdig_falco_definition` | condition, items | `{condition}`, `{items}` | the enabled entry of `platforms/sysdig.toml` that names the tenant alone |
 | `sysdig_policy_membership` | policy ids | `{holds}` per policy | the block's `policies`, when the block sets them and the platform has one tenant |
 | `sysdig_policy_name` | name | `{name}` | the `name` label of the policy's `[[tenants.setup.policies]]` table, when it has one |
 
 Reverse fixtures are `crates/opentide-compile/tests/fixtures/drift/<platform>/reverse/<case>.json`,
-`{field, held, text}`, laid out for the specifications repository to copy
-(`tests/write_back_reverse.rs` holds each one both ways).
+`{field, held, text}` (optionally `index`: the indexes the held path has, `variant`: the rule it is written
+into), or `{field, held, refused}` with the code the held value is met with; laid out for the
+specifications repository to copy (`tests/write_back_reverse.rs` holds each one both ways). Every entry
+of a platform's tables and every refusal has one.
 
 ### Not expressible
 
 | Code | Why |
 |---|---|
 | `no_reverse_mapping` | A field opentide does not send, or a platform's own field |
-| `version_dependent` | A held number whose meaning depends on the server version (Graylog priority 1) |
-| `derived_field` | Elastic's `severity` and `risk_score`: both derive from one alert level, with `low` standing for two names |
-| `compiled_from_parts` | A query compiled from parts (`exclusions`, a Datadog query's `rules`), a Sysdig rule's condition (expanded macros and lists), a Google SecOps rule's text, an Exabeam sequence's condition, a Sigma rule's detection, a Bitdefender criteria list, a decomposed YARA rule |
+| `version_dependent` | A held number whose meaning depends on the server version (Graylog priority 0 and 1) |
+| `derived_field` | Elastic's `severity` and `risk_score`: both derive from one alert level, with `low` standing for two names; any edit that changes the compiled rule beyond the written field (a Splunk notable's severity) |
+| `forward_normalises` | The forward mapping would not send the text as held: Carbon Black text with a line break, Exabeam and Datadog text with white space at either end, HarfangLab text with a carriage return |
+| `compiled_from_parts` | A query compiled from parts (`exclusions`, a Datadog query's `rules`), a Sysdig rule's condition (expanded macros and lists), a Google SecOps rule's text, an Exabeam sequence's condition, a Sigma rule's detection, a Bitdefender criteria list, a decomposed YARA rule, a Splunk `advanced` `alert.severity` (it overrides both levels) |
 | `outside_schema` | A held value the block's schema does not take |
 | `shared_field` | The platform compiles the field from `response.alert_severity`, which the rule's other blocks read too |
 | `field_unset` | Neither the block nor the shared field sets it, and an unset key is not added |

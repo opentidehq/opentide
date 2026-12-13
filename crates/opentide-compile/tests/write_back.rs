@@ -1926,16 +1926,13 @@ fn a_correlation_sub_query_is_written_to_its_own_index_and_the_severity_to_the_s
         )],
         &[(&path, &config)],
     );
-    let held = r#"{"data":{"severity":"Critical","correlationParams":{"subQueries":[{"subQuery":"EventType = \"Process Create\""},{"subQuery":"B = 2"}]}}}"#;
+    let held = r#"{"severity":"Critical","correlationParams":{"subQueries":[{"subQuery":"EventType = \"Process Create\""},{"subQuery":"B = 2"}]}}"#;
     let finding = rule(
         "sentinel_one",
         S1_UUID,
         State::Drifted,
         json(held),
-        &[
-            "data.correlationParams.subQueries[1].subQuery",
-            "data.severity",
-        ],
+        &["correlationParams.subQueries[1].subQuery", "severity"],
     );
     let write_back = plan(&ws, &[finding], &options());
     assert!(
@@ -1966,8 +1963,8 @@ fn a_single_event_query_is_not_written_into_a_correlation() {
         "sentinel_one",
         S1_UUID,
         State::Drifted,
-        json(r#"{"data":{"s1ql":"A = 1"}}"#),
-        &["data.s1ql"],
+        json(r#"{"s1ql":"A = 1"}"#),
+        &["s1ql"],
     );
     let write_back = plan(&ws, &[finding], &options());
     assert_eq!(codes(&write_back), ["field_unset"]);
@@ -1980,13 +1977,16 @@ fn a_carbon_black_report_s_query_and_severity_are_written_back() {
         "url = \"https://cbc.example/\"\norg_key = \"ORG\"\nwatchlist = \"Tenant List\"\n",
     );
     let (ws, _) = workspace_with(&[], &[(&path, &config)]);
-    let held = r#"{"query":"process_name:powershell.exe","severity":3}"#;
+    let held = r#"{"iocs_v2":{"11111111-2222-4333-8444-555555555555":{"values":["process_name:powershell.exe"]}},"severity":3}"#;
     let finding = rule(
         "carbon_black_cloud",
         CBC_UUID,
         State::Drifted,
         json(held),
-        &["query", "severity"],
+        &[
+            "iocs_v2.11111111-2222-4333-8444-555555555555.values[0]",
+            "severity",
+        ],
     );
     let write_back = plan(&ws, &[finding], &options());
     assert!(

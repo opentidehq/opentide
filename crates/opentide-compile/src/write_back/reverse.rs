@@ -39,8 +39,13 @@ pub struct Field {
     pub id: &'static str,
     /// The module whose forward mapping this inverts.
     pub forward: &'static str,
-    /// The paths of the held body it reads, as patterns: `[]` is any index.
-    pub body: &'static [&'static str],
+    /// The paths of the held body it reads, as the connector's differences
+    /// name them: `[]` is any index (kept, in order, for the block's `[]`),
+    /// `*` any key.
+    pub held: &'static [&'static str],
+    /// Where the compiled rule holds the field, as patterns: `[]` is any
+    /// index (a wrapper), `[@]` the next index the held path had.
+    pub compiled: &'static [&'static str],
     /// Where in the platform's block it writes; `[]` is the index the held
     /// path has at its own `[]` (the first to the first, and so on). Empty:
     /// the block has no such field and only the shared one is written.
@@ -63,18 +68,24 @@ pub struct Field {
     /// Held numbers whose meaning depends on something the read-back does not
     /// carry (a server version): never written, whichever way they read.
     pub ambiguous: &'static [(i64, &'static str)],
+    /// Text the forward mapping would not send as written: `newline`
+    /// (a line break), `trim` (white space at either end), `cr` (a carriage
+    /// return), with why.
+    pub forbid: Option<(&'static str, &'static str)>,
 }
 
 const fn text_field(
     id: &'static str,
     forward: &'static str,
-    body: &'static [&'static str],
+    held: &'static [&'static str],
+    compiled: &'static [&'static str],
     block: &'static [&'static str],
 ) -> Field {
     Field {
         id,
         forward,
-        body,
+        held,
+        compiled,
         block,
         shared: None,
         shared_shape: None,
@@ -82,6 +93,7 @@ const fn text_field(
         unset: None,
         shape: Shape::Text,
         ambiguous: &[],
+        forbid: None,
     }
 }
 
@@ -156,6 +168,7 @@ const SENTINEL: &[Field] = &[
             "query",
             "sentinel::compile_with_warnings",
             &["properties.query"],
+            &["properties.query"],
             &["query"],
         )
     },
@@ -166,6 +179,7 @@ const SENTINEL: &[Field] = &[
             "severity",
             "sentinel::compile_with_warnings",
             &["properties.severity"],
+            &["properties.severity"],
             &["alert", "severity"],
         )
     },
@@ -175,6 +189,7 @@ const SPLUNK: &[Field] = &[
     text_field(
         "query",
         "splunk::create_query",
+        &["search"],
         &["search", "[].body.search"],
         &["query"],
     ),
@@ -182,9 +197,12 @@ const SPLUNK: &[Field] = &[
         shared: Some(SHARED_SEVERITY),
         shared_shape: Some(Shape::Number(SPLUNK_SEVERITY)),
         shape: Shape::Int(1, 6),
+        // An `advanced` setting of `alert.severity` overrides both levels.
+        parts: &[&["advanced", "alert.severity"]],
         ..text_field(
             "severity",
             "splunk::compile (`alert.severity`)",
+            &["alert\\.severity"],
             &["alert\\.severity", "[].body.alert\\.severity"],
             &["trigger", "severity"],
         )
@@ -194,6 +212,7 @@ const SPLUNK: &[Field] = &[
 const ELASTIC: &[Field] = &[text_field(
     "query",
     "elastic::compile",
+    &["query"],
     &["payload.query", "query"],
     &["query"],
 )];
@@ -204,6 +223,7 @@ const DEFENDER: &[Field] = &[
         ..text_field(
             "query",
             "microsoft_defender",
+            &["queryCondition.queryText"],
             &[
                 "queryCondition.queryText",
                 "[].body.queryCondition.queryText",
@@ -217,6 +237,7 @@ const DEFENDER: &[Field] = &[
         ..text_field(
             "severity",
             "microsoft_defender::severity",
+            &["detectionAction.alertTemplate.severity"],
             &[
                 "detectionAction.alertTemplate.severity",
                 "[].body.detectionAction.alertTemplate.severity",
@@ -230,6 +251,7 @@ const CROWDSTRIKE: &[Field] = &[
     text_field(
         "query",
         "crowdstrike::body",
+        &["search.filter"],
         &["search.filter", "[].search.filter", "[].body.search.filter"],
         &["query"],
     ),
@@ -239,6 +261,7 @@ const CROWDSTRIKE: &[Field] = &[
         ..text_field(
             "severity",
             "crowdstrike::severity",
+            &["severity"],
             &["severity", "[].severity", "[].body.severity"],
             &["details", "severity"],
         )
@@ -249,16 +272,18 @@ const SENTINEL_ONE: &[Field] = &[
     text_field(
         "query",
         "sentinel_one::condition_fields",
+        &["s1ql"],
         &["data.s1ql", "[].body.data.s1ql", "body.data.s1ql"],
         &["condition", "single_event", "query"],
     ),
     text_field(
         "sub_query",
         "sentinel_one::condition_fields",
+        &["correlationParams.subQueries[].subQuery"],
         &[
-            "data.correlationParams.subQueries[].subQuery",
-            "[].body.data.correlationParams.subQueries[].subQuery",
-            "body.data.correlationParams.subQueries[].subQuery",
+            "data.correlationParams.subQueries[@].subQuery",
+            "[].body.data.correlationParams.subQueries[@].subQuery",
+            "body.data.correlationParams.subQueries[@].subQuery",
         ],
         &["condition", "correlation", "sub_queries", "[]", "query"],
     ),
@@ -268,6 +293,7 @@ const SENTINEL_ONE: &[Field] = &[
         ..text_field(
             "severity",
             "sentinel_one::severity",
+            &["severity"],
             &[
                 "data.severity",
                 "[].body.data.severity",
@@ -279,23 +305,33 @@ const SENTINEL_ONE: &[Field] = &[
 ];
 
 const CARBON_BLACK: &[Field] = &[
-    text_field(
-        "query",
-        "carbon_black::report",
-        &[
+    Field {
+        // A report holds one query per IOC value: text with a line break
+        // splits into several on the way out.
+        forbid: Some((
+            "newline",
+            "Carbon Black sends one IOC value per query line, so a query with a line break is split into several values",
+        )),
+        ..text_field(
             "query",
-            "[].body.query",
-            "body.query",
-            "[].body.iocs_v2[].values[]",
-        ],
-        &["query"],
-    ),
+            "carbon_black::report",
+            &["iocs_v2.*.values[]"],
+            &[
+                "query",
+                "[].body.query",
+                "body.query",
+                "[].body.iocs_v2[].values[@]",
+            ],
+            &["query"],
+        )
+    },
     Field {
         shared: Some(SHARED_SEVERITY),
         shape: Shape::Number(CARBON_BLACK_SEVERITY),
         ..text_field(
             "severity",
             "carbon_black::severity",
+            &["severity"],
             &["severity", "[].body.severity", "body.severity"],
             &[],
         )
@@ -306,6 +342,7 @@ const GRAYLOG: &[Field] = &[
     text_field(
         "query",
         "graylog::Graylog::compile",
+        &["config.query"],
         &[
             "entity.config.query",
             "config.query",
@@ -316,13 +353,20 @@ const GRAYLOG: &[Field] = &[
     Field {
         shared: Some(SHARED_SEVERITY),
         shape: Shape::Number(GRAYLOG_PRIORITY),
-        ambiguous: &[(
-            1,
-            "Graylog sends priority 1 for Informational before server 7.1 and for Low from 7.1, and the read-back carries no server version that settles which",
-        )],
+        ambiguous: &[
+            (
+                0,
+                "Graylog sends Informational as 0 from 7.1 and as 1 before it, so a 0 held is a version 7.1 or later, which the read-back does not carry",
+            ),
+            (
+                1,
+                "Graylog sends priority 1 for Informational before server 7.1 and for Low from 7.1, and the read-back carries no server version that settles which",
+            ),
+        ],
         ..text_field(
             "priority",
             "graylog::derive_priority",
+            &["priority"],
             &["entity.priority", "priority", "body.entity.priority"],
             &["priority"],
         )
@@ -330,15 +374,19 @@ const GRAYLOG: &[Field] = &[
 ];
 
 const EXABEAM: &[Field] = &[
-    text_field(
-        "query",
-        "exabeam::sequence",
-        &[
-            "sequencesConfig.sequences[].query",
-            "body.sequencesConfig.sequences[].query",
-        ],
-        &["sequences", "[]", "query"],
-    ),
+    Field {
+        forbid: Some(("trim", "Exabeam trims a sequence's query on the way out")),
+        ..text_field(
+            "query",
+            "exabeam::sequence",
+            &["sequencesConfig.sequences[].query"],
+            &[
+                "sequencesConfig.sequences[@].query",
+                "body.sequencesConfig.sequences[@].query",
+            ],
+            &["sequences", "[]", "query"],
+        )
+    },
     Field {
         shared: Some(SHARED_SEVERITY),
         shared_shape: Some(Shape::Table(EXABEAM_SEVERITY_SHARED)),
@@ -346,6 +394,7 @@ const EXABEAM: &[Field] = &[
         ..text_field(
             "severity",
             "exabeam::derive_severity",
+            &["severity"],
             &["severity", "body.severity"],
             &["severity"],
         )
@@ -355,25 +404,32 @@ const EXABEAM: &[Field] = &[
 const DATADOG: &[Field] = &[
     Field {
         parts: &[&["queries", "[]", "rules"]],
+        forbid: Some(("trim", "Datadog trims a query on the way out")),
         ..text_field(
             "query",
             "datadog::query",
-            &["queries[].query", "body.queries[].query"],
+            &["queries[].query"],
+            &["queries[@].query", "body.queries[@].query"],
             &["queries", "[]", "query"],
         )
     },
-    text_field(
-        "condition",
-        "datadog::case",
-        &["cases[].condition", "body.cases[].condition"],
-        &["cases", "[]", "condition"],
-    ),
+    Field {
+        forbid: Some(("trim", "Datadog trims a case's condition on the way out")),
+        ..text_field(
+            "condition",
+            "datadog::case",
+            &["cases[].condition"],
+            &["cases[@].condition", "body.cases[@].condition"],
+            &["cases", "[]", "condition"],
+        )
+    },
     Field {
         shape: Shape::Name(DATADOG_SEVERITY),
         ..text_field(
             "severity",
             "datadog::case_status",
-            &["cases[].status", "body.cases[].status"],
+            &["cases[].status"],
+            &["cases[@].status", "body.cases[@].status"],
             &["cases", "[]", "severity"],
         )
     },
@@ -385,6 +441,7 @@ const BITDEFENDER: &[Field] = &[Field {
     ..text_field(
         "severity",
         "bitdefender::derive_severity",
+        &["settings.severity"],
         &["params.settings.severity", "[].params.settings.severity"],
         &["severity"],
     )
@@ -395,9 +452,11 @@ const HARFANGLAB: &[Field] = &[Field {
         "compiled_from_parts",
         "the rule is a Sigma rule built from the block's parts, or a YARA rule assembled from `meta`, `strings`, `condition` and `imports`; only a YARA `signature` is sent as written",
     )),
+    forbid: Some(("cr", "HarfangLab's read-back normalises line endings to LF")),
     ..text_field(
         "signature",
         "harfanglab::yara_body (`deployed_signature`)",
+        &["content"],
         &["content", "[].body.content", "body.content"],
         &["yara", "signature"],
     )
@@ -410,6 +469,7 @@ const SYSDIG: &[Field] = &[Field {
     ..text_field(
         "priority",
         "sysdig::derive_priority",
+        &["details.priority"],
         &["details.priority", "body.details.priority"],
         &["priority"],
     )
@@ -482,7 +542,7 @@ pub fn fields(platform: &str) -> &'static [Field] {
 pub fn lookup(platform: &str, path: &str) -> Option<(&'static Field, Vec<usize>)> {
     fields(platform).iter().find_map(|field| {
         field
-            .body
+            .held
             .iter()
             .find_map(|pattern| match_indexes(pattern, path))
             .map(|indexes| (field, indexes))
@@ -508,7 +568,7 @@ pub fn refused(platform: &str, path: &str) -> Option<(&'static str, String)> {
 
 fn step_matches(pattern: &Seg, path: &Seg) -> bool {
     match (pattern, path) {
-        (Seg::AnyIndex, Seg::Index(_)) => true,
+        (Seg::AnyIndex | Seg::Bound, Seg::Index(_)) | (Seg::AnyKey, Seg::Key(_)) => true,
         (Seg::Key(a), Seg::Key(b)) => a == b,
         (Seg::Index(a), Seg::Index(b)) => a == b,
         _ => false,
@@ -532,7 +592,7 @@ pub fn match_indexes(pattern: &str, path: &str) -> Option<Vec<usize>> {
         if !step_matches(pattern, path) {
             return None;
         }
-        if let (Seg::AnyIndex, Seg::Index(index)) = (pattern, path) {
+        if let (Seg::AnyIndex | Seg::Bound, Seg::Index(index)) = (pattern, path) {
             indexes.push(*index);
         }
     }
@@ -589,6 +649,10 @@ pub enum Seg {
     Index(usize),
     /// `[]`, in a pattern: any index.
     AnyIndex,
+    /// `[@]`, in a compiled pattern: the next index the held path had.
+    Bound,
+    /// `*`, in a pattern: any key.
+    AnyKey,
 }
 
 /// `path` as its steps: keys joined by `.`, an index written `[n]` after its
@@ -606,17 +670,22 @@ pub fn split(path: &str, pattern: bool) -> Option<Vec<Seg>> {
             '.' => {
                 if key.is_empty() {
                     // Only the `.` after an index separates nothing from a key.
-                    if after_dot || !matches!(segs.last(), Some(Seg::Index(_) | Seg::AnyIndex)) {
+                    if after_dot
+                        || !matches!(
+                            segs.last(),
+                            Some(Seg::Index(_) | Seg::AnyIndex | Seg::Bound)
+                        )
+                    {
                         return None;
                     }
                 } else {
-                    segs.push(Seg::Key(std::mem::take(&mut key)));
+                    segs.push(key_seg(std::mem::take(&mut key), pattern));
                 }
                 after_dot = true;
             }
             '[' => {
                 if !key.is_empty() {
-                    segs.push(Seg::Key(std::mem::take(&mut key)));
+                    segs.push(key_seg(std::mem::take(&mut key), pattern));
                 } else if after_dot {
                     return None;
                 }
@@ -624,11 +693,16 @@ pub fn split(path: &str, pattern: bool) -> Option<Vec<Seg>> {
                 loop {
                     match chars.next()? {
                         ']' => break,
-                        d if d.is_ascii_digit() => digits.push(d),
+                        d if d.is_ascii_digit() || d == '@' => digits.push(d),
                         _ => return None,
                     }
                 }
-                if digits.is_empty() {
+                if digits == "@" {
+                    if !pattern {
+                        return None;
+                    }
+                    segs.push(Seg::Bound);
+                } else if digits.is_empty() {
                     if !pattern {
                         return None;
                     }
@@ -642,7 +716,10 @@ pub fn split(path: &str, pattern: bool) -> Option<Vec<Seg>> {
                 // A key straight after an index needs its `.`.
                 if key.is_empty()
                     && !after_dot
-                    && matches!(segs.last(), Some(Seg::Index(_) | Seg::AnyIndex))
+                    && matches!(
+                        segs.last(),
+                        Some(Seg::Index(_) | Seg::AnyIndex | Seg::Bound)
+                    )
                 {
                     return None;
                 }
@@ -655,9 +732,18 @@ pub fn split(path: &str, pattern: bool) -> Option<Vec<Seg>> {
         return None;
     }
     if !key.is_empty() {
-        segs.push(Seg::Key(key));
+        segs.push(key_seg(key, pattern));
     }
     Some(segs)
+}
+
+/// A key's step: `*` alone is any key in a pattern.
+fn key_seg(key: String, pattern: bool) -> Seg {
+    if pattern && key == "*" {
+        Seg::AnyKey
+    } else {
+        Seg::Key(key)
+    }
 }
 
 /// The member of `json` at `segs`.
@@ -667,10 +753,69 @@ pub fn json_at<'a>(json: &'a Json, segs: &[Seg]) -> Option<&'a Json> {
         at = match seg {
             Seg::Key(name) => at.get(name)?,
             Seg::Index(index) => at.as_array()?.get(*index)?,
-            Seg::AnyIndex => return None,
+            Seg::AnyIndex | Seg::Bound | Seg::AnyKey => return None,
         };
     }
     Some(at)
+}
+
+/// The values at the compiled `patterns`, with `[@]` taking `indexes` in
+/// turn: the compiled rule's entry at the index the held path had.
+pub fn compiled_values<'a>(
+    compiled: &'a Json,
+    patterns: &[&str],
+    indexes: &[usize],
+) -> Vec<&'a Json> {
+    patterns
+        .iter()
+        .filter_map(|pattern| split(pattern, true))
+        .flat_map(|segs| candidates(compiled, &segs, indexes))
+        .collect()
+}
+
+/// The members of `json` the steps name: `[]` stands for each index, `[@]`
+/// for the next of `bound`.
+pub fn candidates<'a>(json: &'a Json, segs: &[Seg], bound: &[usize]) -> Vec<&'a Json> {
+    let Some((first, rest)) = segs.split_first() else {
+        return vec![json];
+    };
+    match first {
+        Seg::Key(name) => json
+            .get(name)
+            .map(|next| candidates(next, rest, bound))
+            .unwrap_or_default(),
+        Seg::AnyKey => json
+            .as_object()
+            .map(|members| {
+                members
+                    .iter()
+                    .flat_map(|(_, next)| candidates(next, rest, bound))
+                    .collect()
+            })
+            .unwrap_or_default(),
+        Seg::Index(index) => json
+            .as_array()
+            .and_then(|items| items.get(*index))
+            .map(|next| candidates(next, rest, bound))
+            .unwrap_or_default(),
+        Seg::Bound => bound
+            .split_first()
+            .and_then(|(index, bound)| {
+                json.as_array()
+                    .and_then(|items| items.get(*index))
+                    .map(|next| candidates(next, rest, bound))
+            })
+            .unwrap_or_default(),
+        Seg::AnyIndex => json
+            .as_array()
+            .map(|items| {
+                items
+                    .iter()
+                    .flat_map(|next| candidates(next, rest, bound))
+                    .collect()
+            })
+            .unwrap_or_default(),
+    }
 }
 
 /// Why a held value has no text to write.
@@ -719,6 +864,19 @@ impl Field {
                 code: "version_dependent",
                 reason: format!("{} {number}: {reason}", self.id),
             });
+        }
+        if let (Some((kind, reason)), Json::Str(held)) = (self.forbid, held) {
+            let hit = match kind {
+                "newline" => held.contains(['\n', '\r']),
+                "cr" => held.contains('\r'),
+                _ => held.trim() != held,
+            };
+            if hit {
+                return Err(Refusal {
+                    code: "forward_normalises",
+                    reason: format!("{}: {reason}", self.id),
+                });
+            }
         }
         match (shape, held) {
             (Shape::Text, Json::Str(held)) => text(held),
@@ -847,17 +1005,45 @@ mod tests {
             Some("severity")
         );
         assert_eq!(
-            lookup("crowdstrike", "[0].body.severity").map(|f| f.0.id),
+            lookup("crowdstrike", "severity").map(|f| f.0.id),
             Some("severity")
         );
         assert_eq!(
-            lookup("crowdstrike", "[0].search.filter").map(|f| f.0.id),
+            lookup("crowdstrike", "search.filter").map(|f| f.0.id),
             Some("query")
+        );
+        // The paths the connectors' differences name, with the indexes they
+        // carry.
+        let found = |platform: &str, path: &str| {
+            lookup(platform, path).map(|(field, indexes)| (field.id, indexes))
+        };
+        assert_eq!(found("sentinel_one", "s1ql"), Some(("query", vec![])));
+        assert_eq!(
+            found("sentinel_one", "severity"),
+            Some(("severity", vec![]))
         );
         assert_eq!(
-            lookup("splunk", "[1].body.search").map(|f| f.0.id),
-            Some("query")
+            found("sentinel_one", "correlationParams.subQueries[1].subQuery"),
+            Some(("sub_query", vec![1]))
         );
+        assert_eq!(
+            found("bitdefender", "settings.severity"),
+            Some(("severity", vec![]))
+        );
+        assert_eq!(
+            found(
+                "carbon_black_cloud",
+                "iocs_v2.11111111-2222-4333-8444-555555555555.values[0]"
+            ),
+            Some(("query", vec![0]))
+        );
+        assert_eq!(
+            found("carbon_black_cloud", "severity"),
+            Some(("severity", vec![]))
+        );
+        // A wrapper is not how a difference names a path.
+        assert_eq!(found("splunk", "[1].body.search"), None);
+        assert_eq!(found("bitdefender", "params.settings.severity"), None);
         assert_eq!(
             lookup("sentinel", "properties.queryFrequency").map(|f| f.0.id),
             None
@@ -1076,12 +1262,11 @@ mod tests {
             "version_dependent"
         );
         // The others mean one thing at every version.
-        for (number, name) in [
-            (0, "Informational"),
-            (2, "Medium"),
-            (3, "High"),
-            (4, "Critical"),
-        ] {
+        assert_eq!(
+            priority.text(&Json::Int(0)).unwrap_err().code,
+            "version_dependent"
+        );
+        for (number, name) in [(2, "Medium"), (3, "High"), (4, "Critical")] {
             assert_eq!(
                 priority.text(&Json::Int(number)),
                 Ok(Value::Text(name.into()))

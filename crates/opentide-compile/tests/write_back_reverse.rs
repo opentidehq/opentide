@@ -12,7 +12,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use opentide_compile::preview::{self, Inputs};
-use opentide_compile::write_back::reverse::{self, Seg};
+use opentide_compile::write_back::reverse;
 use opentide_compile::write_back::yaml::{self, Op, Value};
 use opentide_compile::{Json, Owned, Rule};
 use opentide_schema::platforms::PlatformId;
@@ -82,7 +82,16 @@ fn template(platform: &str, variant: Option<&str>) -> Template {
         ),
         "splunk" => make(
             "rule-0003.yaml",
-            corpus_rule("rule-0003-splunk-spl.yaml"),
+            {
+                let mut text = corpus_rule("rule-0003-splunk-spl.yaml");
+                if variant == Some("own_severity") {
+                    text = text.replace(
+                        "    status: STAGING\n",
+                        "    status: STAGING\n    trigger:\n      severity: 4\n",
+                    );
+                }
+                text
+            },
             "prod",
             None,
         ),
@@ -160,12 +169,14 @@ fn template(platform: &str, variant: Option<&str>) -> Template {
         }
         "exabeam" => {
             let (tenant, config) = fixture_config("exabeam", "exabeam");
-            make(
-                "rule-exabeam.yaml",
-                read(tests.join("exabeam/rule-exabeam-sequence-1.0.yaml")),
-                &tenant,
-                Some(config),
-            )
+            let mut text = read(tests.join("exabeam/rule-exabeam-sequence-1.0.yaml"));
+            if variant == Some("own_severity") {
+                text = text.replace(
+                    "    status: STAGING\n",
+                    "    status: STAGING\n    severity: medium\n",
+                );
+            }
+            make("rule-exabeam.yaml", text, &tenant, Some(config))
         }
         "datadog" => {
             let (tenant, config) = fixture_config("datadog", "datadog");
@@ -244,32 +255,6 @@ fn workspace(template: &Template, rule: &str) -> Workspace {
     .unwrap()
 }
 
-fn candidates<'a>(json: &'a Json, segs: &[Seg]) -> Vec<&'a Json> {
-    let Some((first, rest)) = segs.split_first() else {
-        return vec![json];
-    };
-    match first {
-        Seg::Key(name) => json
-            .get(name)
-            .map(|next| candidates(next, rest))
-            .unwrap_or_default(),
-        Seg::Index(index) => json
-            .as_array()
-            .and_then(|items| items.get(*index))
-            .map(|next| candidates(next, rest))
-            .unwrap_or_default(),
-        Seg::AnyIndex => json
-            .as_array()
-            .map(|items| {
-                items
-                    .iter()
-                    .flat_map(|next| candidates(next, rest))
-                    .collect()
-            })
-            .unwrap_or_default(),
-    }
-}
-
 fn same(compiled: &Json, held: &Json) -> bool {
     match (compiled, held) {
         (Json::Str(a), Json::Str(b)) => a.trim_end() == b.trim_end(),
@@ -283,7 +268,9 @@ struct Case {
     name: String,
     field: String,
     held: Json,
-    text: Json,
+    text: Option<Json>,
+    /// The refusal code `held` is met with, for a case that has no text.
+    refused: Option<String>,
     /// The indexes the held path has (`queries[1]`), when it has any.
     index: Vec<usize>,
     /// The template variant it is written into.
@@ -309,7 +296,11 @@ fn cases() -> Vec<Case> {
                 name: path.file_stem().unwrap().to_string_lossy().into_owned(),
                 field: get("field").as_str().unwrap().to_owned(),
                 held: get("held"),
-                text: get("text"),
+                text: data.get("text").cloned(),
+                refused: data
+                    .get("refused")
+                    .and_then(Json::as_str)
+                    .map(str::to_owned),
                 index: data
                     .get("index")
                     .and_then(Json::as_array)
@@ -393,7 +384,12 @@ fn every_reverse_fixture_gives_its_text_and_compiles_back_to_its_held_value() {
         } else {
             field.text(&case.held)
         };
-        let value = match &case.text {
+        if let Some(code) = &case.refused {
+            assert!(case.text.is_none(), "{name}: a refusal has no text");
+            assert_eq!(expected.unwrap_err().code, code, "{name}");
+            continue;
+        }
+        let value = match case.text.as_ref().unwrap() {
             Json::Str(text) => Value::Text(text.clone()),
             Json::Int(number) => Value::Int(*number),
             other => panic!("{name}: text {other:?}"),
@@ -416,12 +412,7 @@ fn every_reverse_fixture_gives_its_text_and_compiles_back_to_its_held_value() {
             &Inputs::dry_run(None),
         )
         .unwrap_or_else(|error| panic!("{name}: {}", error.reason));
-        let found: Vec<&Json> = field
-            .body
-            .iter()
-            .filter_map(|pattern| reverse::split(pattern, true))
-            .flat_map(|segs| candidates(&compiled, &segs))
-            .collect();
+        let found = reverse::compiled_values(&compiled, field.compiled, &case.index);
         assert!(
             found.iter().any(|value| same(value, &case.held)),
             "{name}: compiling {:?} gives {:?}, not {:?} (the body is {})",
@@ -484,8 +475,17 @@ fn plan_for(
     path: &str,
     held: &str,
 ) -> opentide_compile::write_back::WriteBack {
+    plan_in(platform, template(platform, None), edit, path, held)
+}
+
+fn plan_in(
+    platform: &str,
+    template: Template,
+    edit: impl Fn(String) -> String,
+    path: &str,
+    held: &str,
+) -> opentide_compile::write_back::WriteBack {
     use opentide_compile::write_back::{Finding, Kind, Options, State, plan};
-    let template = template(platform, None);
     let ws = workspace(&template, &edit(template.text.clone()));
     let finding = Finding {
         kind: Kind::Rule,
@@ -572,20 +572,10 @@ fn a_harfanglab_yara_signature_is_written_back() {
 
 #[test]
 fn a_graylog_priority_that_depends_on_the_server_version_is_not_written_back() {
-    let one = plan_for(
-        "graylog",
-        |text| text,
-        "entity.priority",
-        r#"{"entity":{"priority":1}}"#,
-    );
+    let one = plan_for("graylog", |text| text, "priority", r#"{"priority":1}"#);
     assert!(one.files().is_empty());
     assert_eq!(one.not_expressible[0].code, "version_dependent");
-    let three = plan_for(
-        "graylog",
-        |text| text,
-        "entity.priority",
-        r#"{"entity":{"priority":2}}"#,
-    );
+    let three = plan_for("graylog", |text| text, "priority", r#"{"priority":2}"#);
     assert!(
         three.not_expressible.is_empty(),
         "{:?}",
@@ -701,15 +691,15 @@ fn a_sentinel_one_block_severity_takes_only_its_names() {
             1,
         )
     };
-    let held = |name: &str| format!(r#"{{"data":{{"severity":"{name}"}}}}"#);
-    let ok = plan_for("sentinel_one", own, "data.severity", &held("High"));
+    let held = |name: &str| format!(r#"{{"severity":"{name}"}}"#);
+    let ok = plan_for("sentinel_one", own, "severity", &held("High"));
     assert!(ok.not_expressible.is_empty(), "{:?}", ok.not_expressible);
     assert!(
         ok.files()[0].after.contains("      severity: High\n"),
         "{}",
         ok.files()[0].after
     );
-    let out = plan_for("sentinel_one", own, "data.severity", &held("Informational"));
+    let out = plan_for("sentinel_one", own, "severity", &held("Informational"));
     assert!(out.files().is_empty());
     assert_eq!(out.not_expressible[0].code, "outside_schema");
 }
@@ -727,4 +717,75 @@ fn a_datadog_case_severity_takes_only_datadogs_names() {
     let out = plan_for("datadog", |text| text, "cases[0].status", &held("urgent"));
     assert!(out.files().is_empty());
     assert_eq!(out.not_expressible[0].code, "outside_schema");
+}
+
+/// Splunk with Enterprise Security, the notable action on, and no title the
+/// block sets: the notable's severity is the rule's level lowercased.
+fn splunk_with_a_notable() -> Template {
+    let mut template = template("splunk", None);
+    template.config = Some((
+        "splunk.toml".to_owned(),
+        "[platform]\nenabled = true\n\n[[tenants]]\nname = \"prod\"\n[tenants.setup]\nenterprise_security = true\nactions_enabled = [\"notable\"]\ndefault_actions = [\"notable\"]\n".to_owned(),
+    ));
+    template
+}
+
+#[test]
+fn a_splunk_level_the_notable_carries_too_is_not_written_to_the_shared_level() {
+    let write_back = plan_in(
+        "splunk",
+        splunk_with_a_notable(),
+        |text| {
+            text.replace(
+                "    status: STAGING\n",
+                "    status: STAGING\n    actions:\n      allowed: [notable]\n",
+            )
+        },
+        r"alert\.severity",
+        r#"{"alert.severity":3}"#,
+    );
+    assert!(write_back.files().is_empty(), "{:?}", write_back.files());
+    assert_eq!(write_back.not_expressible[0].code, "derived_field");
+}
+
+#[test]
+fn a_splunk_advanced_alert_severity_overrides_both_levels() {
+    let advanced = |text: String| {
+        text.replace(
+            "    status: STAGING\n",
+            "    status: STAGING\n    advanced:\n      alert.severity: 5\n",
+        )
+    };
+    let write_back = plan_for(
+        "splunk",
+        advanced,
+        r"alert\.severity",
+        r#"{"alert.severity":3}"#,
+    );
+    assert!(write_back.files().is_empty());
+    assert_eq!(write_back.not_expressible[0].code, "compiled_from_parts");
+}
+
+#[test]
+fn an_index_beyond_the_blocks_list_is_not_written() {
+    let held = r#"{"queries":[{"query":"a"},{"query":"b"},{"query":"c"}]}"#;
+    let write_back = plan_for("datadog", |text| text, "queries[5].query", held);
+    assert!(write_back.files().is_empty());
+    assert_eq!(write_back.not_expressible[0].code, "not_held");
+    let write_back = plan_for("datadog", |text| text, "queries[2].query", held);
+    assert!(write_back.files().is_empty());
+    assert_eq!(write_back.not_expressible[0].code, "field_unset");
+}
+
+#[test]
+fn a_carbon_black_query_with_a_line_break_is_not_written_back() {
+    let held = r#"{"iocs_v2":{"11111111-2222-4333-8444-555555555555":{"values":["a\nb"]}}}"#;
+    let write_back = plan_for(
+        "carbon_black_cloud",
+        |text| text,
+        "iocs_v2.11111111-2222-4333-8444-555555555555.values[0]",
+        held,
+    );
+    assert!(write_back.files().is_empty());
+    assert_eq!(write_back.not_expressible[0].code, "forward_normalises");
 }

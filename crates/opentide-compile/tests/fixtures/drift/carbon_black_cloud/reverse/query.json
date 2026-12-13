@@ -1,5 +1,8 @@
 {
   "field": "query",
   "held": "process_name:cmd.exe AND parent_name:wmic.exe",
-  "text": "process_name:cmd.exe AND parent_name:wmic.exe"
+  "text": "process_name:cmd.exe AND parent_name:wmic.exe",
+  "index": [
+    0
+  ]
 }
