@@ -14,6 +14,7 @@ pub const MARKER: &str = "<!-- opentide-drift -->";
 /// What a state is called in a heading.
 fn heading(state: &str) -> &'static str {
     match state {
+        "inflight" => "Held as an open pull request's version",
         "drifted" => "Changed on the tenant",
         "missing" => "Missing from the tenant",
         "lingering" => "Still on the tenant after its deletion",
@@ -28,6 +29,10 @@ fn heading(state: &str) -> &'static str {
 /// What to do about a state.
 fn advice(state: &str) -> &'static str {
     match state {
+        "inflight" => {
+            "The tenant holds the version an open pull request deployed with PREVIEW, not the \
+             committed one. It is not drift: the rule settles when the pull request merges."
+        }
         "drifted" => {
             "Someone changed the rule on the tenant. Either port the change into the rule file and \
              open a pull request, or redeploy to put the repository's version back."
@@ -115,7 +120,7 @@ fn title(all: &IndexMap<&'static str, usize>, drift: usize) -> String {
             "# opentide drift: {unread} {} could not be read\n\n",
             objects(unread)
         )
-    } else if count(&["in_sync"]) == 0 {
+    } else if count(&["in_sync", "inflight"]) == 0 {
         "# opentide drift: nothing compared\n\n".to_owned()
     } else {
         "# opentide drift: tenants in sync\n\n".to_owned()
@@ -200,9 +205,43 @@ fn rule_section(out: &mut String, finding: &Finding) {
     if finding.notes().contains(&super::NO_FIELD_IDENTIFIED) {
         out.push_str("The next deploy would rewrite it; no differing field was identified.\n\n");
     }
+    if let Some(change) = &finding.inflight {
+        out.push_str(&format!(
+            "Pull request {} ({}), shard written {}.\n\n",
+            cell(Some(&change.number)),
+            cell(Some(&change.url)),
+            code(&change.written_at),
+        ));
+    }
+    if finding.notes().contains(&super::inflight::STALE_INFLIGHT) {
+        out.push_str(
+            "Its inflight shard is older than `inflight_max_age`: it is not applied, and the rule \
+             is compared with the committed object alone.\n\n",
+        );
+    }
     if !finding.differences.is_empty() {
         out.push_str("| Field | Change | Repository | Tenant |\n|---|---|---|---|\n");
         for difference in &finding.differences {
+            out.push_str(&format!(
+                "| {} | {} | {} | {} |\n",
+                code(&difference.path),
+                difference.kind.name(),
+                cell(difference.expected.as_ref()),
+                cell(difference.observed.as_ref()),
+            ));
+        }
+        out.push('\n');
+    }
+    if let Some(shard) = finding
+        .inflight
+        .as_ref()
+        .and_then(|change| change.differences.as_ref())
+        .filter(|differences| !differences.is_empty())
+    {
+        out.push_str(
+            "Against the pull request's version:\n\n| Field | Change | Pull request | Tenant |\n|---|---|---|---|\n",
+        );
+        for difference in shard {
             out.push_str(&format!(
                 "| {} | {} | {} | {} |\n",
                 code(&difference.path),
@@ -314,6 +353,7 @@ mod tests {
             differences,
             reason: None,
             info: Vec::new(),
+            inflight: None,
         }
     }
 

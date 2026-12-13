@@ -380,10 +380,11 @@ pub fn run_with(
     policy: &dyn Policy,
     writer: &dyn WriteBack,
 ) -> Report {
-    let findings = match drift::compare(&args.compare, &cx.drift(), registry) {
-        Ok(findings) => findings,
-        Err(report) => return rename(*report),
-    };
+    let drift::Comparison { findings, warnings } =
+        match drift::compare(&args.compare, &cx.drift(), registry) {
+            Ok(comparison) => comparison,
+            Err(report) => return rename(*report),
+        };
     let mut fixes = resolve(&findings, args, policy, writer);
     if args.yes
         && !writer.available()
@@ -394,7 +395,9 @@ pub fn run_with(
     if args.yes {
         apply(&findings, &mut fixes, args, cx, registry);
     }
-    report(args, cx, policy, &findings, &fixes)
+    let mut report = report(args, cx, policy, &findings, &fixes);
+    report.warnings.extend(warnings);
+    report
 }
 
 /// *report*, which `opentide drift`'s code made, as `drift fix`'s.
@@ -1130,6 +1133,7 @@ mod tests {
                 .collect(),
             reason: None,
             info: Vec::new(),
+            inflight: None,
         }
     }
 

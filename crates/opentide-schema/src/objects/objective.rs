@@ -171,7 +171,7 @@ pub struct ObjectiveBody {
     /// Detection signals. At least one.
     #[garde(dive)]
     pub signals: Vec<DetectionSignal>,
-    /// Nested composition (same semantics as top-level).
+    /// Composition strategy and description.
     #[garde(dive)]
     pub composition: ObjectiveComposition,
     /// Investment level.
