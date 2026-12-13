@@ -1449,6 +1449,45 @@ mod tests {
             .collect();
         assert_eq!(names, STRATEGIES);
     }
+
+    /// A platform's title counts the tenants its configuration names, else,
+    /// when it names none, the distinct tenants of its rows (an empty name is
+    /// none); its rows follow under one heading per tenant, in the order the
+    /// tenants first appear.
+    #[test]
+    fn a_platforms_title_counts_its_configured_tenants_else_those_of_its_rows() {
+        let rows: Vec<Json> = [
+            r#"{"platform":"sysdig","tenant":"lab","action":"create","name":"a"}"#,
+            r#"{"platform":"sysdig","tenant":"lab","action":"create","name":"b"}"#,
+            r#"{"platform":"sysdig","tenant":"prod","action":"create","name":"c"}"#,
+            r#"{"platform":"sysdig","tenant":"","action":"create","name":"d"}"#,
+        ]
+        .iter()
+        .map(|row| Json::parse(row).unwrap())
+        .collect();
+        let rows: Vec<&Json> = rows.iter().collect();
+        let title = |result: &str| {
+            let result = Json::parse(result).unwrap();
+            let mut lines = Vec::new();
+            plan_platform("sysdig", &rows, (&result, &Names::new()), &mut lines);
+            lines[1].0.as_plain()
+        };
+        let configured = title(r#"{"tenants":{"sysdig":{"lab":{},"prod":{},"dev":{}}}}"#);
+        assert!(configured.starts_with("sysdig"), "{configured}");
+        assert!(configured.ends_with(" 3 tenants"), "{configured}");
+        let none = title(r#"{"tenants":{"sysdig":{}}}"#);
+        assert!(none.ends_with(" 2 tenants"), "{none}");
+        assert!(title("{}").ends_with(" 2 tenants"));
+        let mut lines = Vec::new();
+        let result = Json::parse("{}").unwrap();
+        plan_platform("sysdig", &rows, (&result, &Names::new()), &mut lines);
+        let headings: Vec<String> = lines
+            .iter()
+            .filter(|(_, indent)| *indent == Some(6))
+            .map(|(line, _)| line.as_plain())
+            .collect();
+        assert_eq!(headings, ["  lab", "  prod", "  "]);
+    }
 }
 
 #[cfg(test)]

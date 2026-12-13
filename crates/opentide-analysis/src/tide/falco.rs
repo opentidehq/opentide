@@ -377,8 +377,10 @@ pub(crate) fn exception_diagnostics(source: &str, block: Node<'_>) -> Vec<Diagno
 
 #[cfg(test)]
 mod tests {
-    use super::{block_tenants, value_span, with_sysdig_tenants};
-    use opentide_core::sysdig::{TenantNames, Tenants};
+    use super::{
+        block_tenants, falco_context, value_span, with_falco_definitions, with_sysdig_tenants,
+    };
+    use opentide_core::sysdig::{FalcoWorkspace, TenantNames, Tenants};
     use std::sync::Arc;
 
     /// #3493 (c): a nested `None` (a host with no snapshot of its own) keeps
@@ -411,6 +413,34 @@ mod tests {
         });
         assert!(seen().is_empty());
         with_sysdig_tenants(None, || assert!(seen().is_empty()));
+    }
+
+    /// With the workspace's definitions in scope, a block's context carries
+    /// the tenants its `tenants` key names, which the definitions must deploy
+    /// to without a snapshot; a block that names none, or a context with no
+    /// workspace in scope, carries none.
+    #[test]
+    fn a_blocks_named_tenants_reach_its_context_inside_a_workspace() {
+        let named = "configurations:\n  sysdig:\n    source: syscall\n    tenants:\n      - us2\n      - eu3\n    condition: x\n";
+        let unnamed = "configurations:\n  sysdig:\n    source: syscall\n    condition: x\n";
+        let path: Vec<String> = ["configurations", "sysdig", "condition"]
+            .iter()
+            .map(|p| (*p).to_owned())
+            .collect();
+        let workspace = Arc::new(FalcoWorkspace {
+            definitions: Arc::from([]),
+            tenants: vec!["eu3".to_owned(), "us2".to_owned(), "ap1".to_owned()],
+        });
+        with_falco_definitions(Some(workspace), || {
+            let ctx = falco_context(named, &path);
+            assert_eq!(
+                ctx.block_tenants,
+                Some(vec!["us2".to_owned(), "eu3".to_owned()])
+            );
+            assert_eq!(ctx.configured_tenants, ["eu3", "us2", "ap1"]);
+            assert_eq!(falco_context(unnamed, &path).block_tenants, None);
+        });
+        assert_eq!(falco_context(named, &path).block_tenants, None);
     }
 
     const PATH: [&str; 3] = ["configurations", "sysdig", "append_to_rule"];

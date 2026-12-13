@@ -4006,4 +4006,78 @@ mod tests {
         assert!(root.visibility_changed_on_disk(), "the file went");
         let _ = std::fs::remove_dir_all(&base);
     }
+
+    /// The tenants' listed policies (`[[tenants.setup.policies]]` of
+    /// `sysdig.toml`) are read on each ask: the merged answer is the cached
+    /// one while they read the same, and is merged again, in the same epoch,
+    /// once they differ. The snapshots themselves are read once per epoch.
+    #[test]
+    fn a_changed_policy_listing_is_merged_again_and_an_unchanged_one_is_reused() {
+        let dir = std::env::temp_dir().join(format!(
+            "opentide-lsp-sysdig-listed-{}-{:?}",
+            std::process::id(),
+            std::thread::current().id()
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        let tenant = dir.join(".opentide/catalogs/sysdig/eu3");
+        std::fs::create_dir_all(&tenant).unwrap();
+        std::fs::write(
+            tenant.join("meta.json"),
+            r#"{"taken": "t", "tenant": "eu3", "url": "https://sysdig.invalid"}"#,
+        )
+        .unwrap();
+        std::fs::write(
+            tenant.join("policies.json"),
+            r#"[{"enabled": true, "id": 101, "managed": false, "name": "Runtime", "type": "falco"}]"#,
+        )
+        .unwrap();
+        let toml = dir
+            .join(".opentide/configurations")
+            .join(opentide_analysis::sysdig_setup::SYSDIG_CONFIGURATION);
+        std::fs::create_dir_all(toml.parent().unwrap()).unwrap();
+        let listing = |ids: &[i64]| {
+            let mut text =
+                "[[tenants]]\nname = \"eu3\"\n[tenants.setup]\nurl = \"https://x\"\n".to_owned();
+            for id in ids {
+                text.push_str(&format!("[[tenants.setup.policies]]\nid = {id}\n"));
+            }
+            text
+        };
+        std::fs::write(&toml, listing(&[101])).unwrap();
+        let mut session = Session::default();
+        session.roots.push(Root::new(dir.clone()));
+        let listed = |merged: &[super::SysdigTenantPolicies]| {
+            merged
+                .iter()
+                .map(|tenant| (tenant.tenant.clone(), tenant.listed.clone()))
+                .collect::<Vec<_>>()
+        };
+        let first = session.sysdig_policies(Some(0));
+        assert_eq!(listed(&first), [("eu3".to_owned(), Some(vec![101]))]);
+        let again = session.sysdig_policies(Some(0));
+        assert!(
+            Arc::ptr_eq(&first, &again),
+            "the same listing is not merged again"
+        );
+        // Edited with no event, so in the same epoch.
+        std::fs::write(&toml, listing(&[101, 102])).unwrap();
+        let edited = session.sysdig_policies(Some(0));
+        assert_eq!(listed(&edited), [("eu3".to_owned(), Some(vec![101, 102]))]);
+        // A snapshot rewritten on disk is read in the next epoch, not before.
+        std::fs::write(
+            tenant.join("policies.json"),
+            r#"[{"enabled": true, "id": 101, "managed": false, "name": "Renamed", "type": "falco"}]"#,
+        )
+        .unwrap();
+        let names = |merged: &[super::SysdigTenantPolicies]| -> Vec<String> {
+            merged
+                .iter()
+                .flat_map(|tenant| tenant.policies.iter().map(|policy| policy.name.clone()))
+                .collect()
+        };
+        assert_eq!(names(&session.sysdig_policies(Some(0))), ["Runtime"]);
+        session.touch();
+        assert_eq!(names(&session.sysdig_policies(Some(0))), ["Renamed"]);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 }
