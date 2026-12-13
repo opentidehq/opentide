@@ -490,14 +490,14 @@ impl Elastic {
 }
 
 /// The tenant's addresses and key.
-struct Client {
-    kibana_base: String,
-    elasticsearch: String,
-    space: String,
+pub(crate) struct Client {
+    pub(crate) kibana_base: String,
+    pub(crate) elasticsearch: String,
+    pub(crate) space: String,
     api_key: Option<String>,
 }
 
-fn client(cx: TenantContext<'_>) -> Result<Client, ConnectorError> {
+pub(crate) fn client(cx: TenantContext<'_>) -> Result<Client, ConnectorError> {
     let text = |key: &str| -> Result<String, ConnectorError> {
         match cx.tenant.setup.get(key) {
             Some(Credential::Value(secret)) => Ok(secret.expose().to_owned()),
@@ -533,6 +533,20 @@ impl Client {
         body: Option<&Json>,
         xsrf: bool,
     ) -> Result<Answer, ConnectorError> {
+        self.call_for(cx, method, url, body, xsrf, None).await
+    }
+
+    /// [`Client::call`], with the request's own *timeout* when it has one (a
+    /// rule preview outlives the tenant's, `backtest::elastic`).
+    pub(crate) async fn call_for(
+        &self,
+        cx: TenantContext<'_>,
+        method: crate::transport::Method,
+        url: &str,
+        body: Option<&Json>,
+        xsrf: bool,
+        timeout: Option<std::time::Duration>,
+    ) -> Result<Answer, ConnectorError> {
         let mut builder = cx
             .http
             .request(method, url)
@@ -551,6 +565,9 @@ impl Client {
             // 408, a 429 or a gateway's 502, 503 or 504 is sent again
             // (`crate::retry`, #3425).
             builder = builder.read_only().idempotent();
+        }
+        if let Some(timeout) = timeout {
+            builder = builder.timeout(timeout);
         }
         if let Some(body) = body {
             builder =
@@ -642,23 +659,25 @@ impl Client {
     }
 
     /// `preview_rule`: the payload with `invocationCount` and `timeframeEnd`.
-    async fn preview_rule(
+    pub(crate) async fn preview_rule(
         &self,
         cx: TenantContext<'_>,
         payload: &Json,
         invocation_count: i64,
         timeframe_end: &str,
+        timeout: Option<std::time::Duration>,
     ) -> Result<Answer, ConnectorError> {
         let mut body = payload.as_object().cloned().unwrap_or_default();
         body.insert("invocationCount".into(), Json::Int(invocation_count));
         body.insert("timeframeEnd".into(), Json::Str(timeframe_end.to_owned()));
         let url = format!("{}/api/detection_engine/rules/preview", self.kibana_base);
-        self.call(
+        self.call_for(
             cx,
             crate::transport::Method::POST,
             &url,
             Some(&Json::Object(body)),
             true,
+            timeout,
         )
         .await
     }
@@ -674,7 +693,7 @@ impl Client {
             .await
     }
 
-    fn es(&self, endpoint: &str) -> String {
+    pub(crate) fn es(&self, endpoint: &str) -> String {
         format!("{}{endpoint}", self.elasticsearch)
     }
 
@@ -1506,7 +1525,9 @@ impl Elastic {
     ) -> Result<Preview, ConnectorError> {
         let client = client(cx)?;
         let tenant = &cx.tenant.label.tenant;
-        let answer = client.preview_rule(cx, payload, 1, &utc_ms(end)).await?;
+        let answer = client
+            .preview_rule(cx, payload, 1, &utc_ms(end), None)
+            .await?;
         match answer.status {
             400 => {
                 return Err(ConnectorError::refused(
@@ -2121,6 +2142,10 @@ impl Platform for Elastic {
     }
 
     fn auditor(&self) -> Option<&dyn crate::connector::Auditor> {
+        Some(self)
+    }
+
+    fn backtester(&self) -> Option<&dyn crate::backtest::Backtester> {
         Some(self)
     }
 }
@@ -2925,7 +2950,13 @@ async fn kuery_preview(
     let seconds = request.window.seconds();
     let payload = preview_payload(request, indices, alerts, seconds);
     let answer = client
-        .preview_rule(cx, &Json::Object(payload), 1, &utc_z(request.window.end))
+        .preview_rule(
+            cx,
+            &Json::Object(payload),
+            1,
+            &utc_z(request.window.end),
+            None,
+        )
         .await?;
     let preview: Preview = body(&answer, tenant, "KQL preview")?;
     let (errors, preview_id) = preview_answer(&preview);

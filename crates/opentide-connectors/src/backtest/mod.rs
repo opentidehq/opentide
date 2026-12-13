@@ -417,7 +417,25 @@ mod tests {
     fn the_denylists_are_the_platform_files_own() {
         let by_platform: std::collections::BTreeMap<_, _> = DENYLISTS.into_iter().collect();
         assert_eq!(by_platform.len(), 11);
-        assert_eq!(by_platform["elastic"], ["_bulk_action"]);
+        assert_eq!(
+            by_platform["elastic"],
+            [
+                "_bulk_action",
+                "fill_gaps",
+                "create_rule",
+                "update_rule",
+                "delete_rule",
+                "rule_query",
+                ".rules()",
+                "_bulk_create",
+                "rules/_import",
+                "/api/actions",
+                "/api/alerting",
+                "_run_soon",
+                "_update_by_query",
+                "_delete_by_query",
+            ]
+        );
         assert_eq!(by_platform["graylog"], ["events/definitions"]);
         assert_eq!(by_platform["google_secops"], ["retrohunts"]);
         assert_eq!(by_platform["microsoft_defender"], ["detectionRules"]);
