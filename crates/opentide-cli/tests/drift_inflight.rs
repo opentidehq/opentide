@@ -70,22 +70,27 @@ impl Auditor for Held {
             // A rule expected absent: held absent is the deletion's result.
             None if request.expect == Expect::Absent => Ok(Audit {
                 state: AuditState::InSync,
+                held: None,
                 differences: Vec::new(),
             }),
             Some(_) if request.expect == Expect::Absent => Ok(Audit {
                 state: AuditState::Lingering,
+                held: None,
                 differences: Vec::new(),
             }),
             None => Ok(Audit {
                 state: AuditState::Missing,
+                held: None,
                 differences: Vec::new(),
             }),
             Some(held) if *held == expected => Ok(Audit {
                 state: AuditState::InSync,
+                held: None,
                 differences: Vec::new(),
             }),
             Some(held) => Ok(Audit {
                 state: AuditState::Drifted,
+                held: None,
                 differences: vec![Difference {
                     path: "name".into(),
                     kind: Kind::Changed,

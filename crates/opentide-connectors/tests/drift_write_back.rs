@@ -97,25 +97,6 @@ fn audit(platform: &str, held: &Json) -> Audit {
     }
 }
 
-/// The held body in the form a finding carries it: a Carbon Black report's
-/// IOCs keyed by their id (what its read-back compares), a Sysdig case's rule.
-fn held_view(platform: &str, held: &Json) -> Json {
-    match platform {
-        "sysdig" => held.get("rule").cloned().unwrap(),
-        "carbon_black_cloud" => {
-            let mut out = held.as_object().unwrap().clone();
-            let mut keyed = opentide_compile::json::Object::new();
-            for ioc in held.get("iocs_v2").and_then(Json::as_array).unwrap() {
-                let id = ioc.get("id").and_then(Json::as_str).unwrap();
-                keyed.insert(id.to_owned(), ioc.clone());
-            }
-            out.insert("iocs_v2".into(), Json::Object(keyed));
-            Json::Object(out)
-        }
-        _ => held.clone(),
-    }
-}
-
 /// One change to the as-deployed fixture: the platform, its fixture, the
 /// path changed, the new value, and the field every difference must find.
 const CHANGES: &[(&str, &str, &str, &str, &str)] = &[
@@ -294,13 +275,17 @@ fn every_difference_the_connectors_emit_for_a_mapped_field_finds_its_reverse_map
         // The held VALUE at each path, in the form the read-back compares
         // (a Carbon Black report keyed by IOC id, a Sysdig rule), is one the
         // field can write: a number held as text, or a float, is not refused.
-        let view = held_view(platform, &changed);
+        let view = audited
+            .held
+            .as_ref()
+            .unwrap_or_else(|| panic!("{name}: a drifted audit holds no body"))
+            .json();
         for difference in &audited.differences {
             let Some((found, _)) = reverse::lookup(platform, &difference.path) else {
                 continue;
             };
             let segs = reverse::split(&difference.path, false).unwrap();
-            let value = reverse::json_at(&view, &segs)
+            let value = reverse::json_at(view, &segs)
                 .unwrap_or_else(|| panic!("{name}: the held body has no {}", difference.path));
             assert!(
                 found.text(value).is_ok() || found.shared_text(value).is_ok(),
@@ -415,4 +400,46 @@ fn every_refused_path_is_one_a_connector_emits() {
         );
     }
     assert!(entries >= 5);
+}
+
+#[test]
+fn the_sysdig_kinds_hold_the_body_their_write_back_reads() {
+    use opentide_connectors::sysdig::Content;
+    use opentide_connectors::sysdig::kinds::{
+        falco_audit_held, membership_audit, policy_name_audit,
+    };
+    let json = |text: &str| Json::parse(text).unwrap();
+    // A macro and a list, as the API answers an entry, read as the
+    // differences name them.
+    let entry = json(
+        r#"{"id": 7, "name": "m", "condition": {"condition": "a and b"}, "append": false, "version": 2}"#,
+    );
+    let drifted = falco_audit_held(Some(&Content::Condition("a".into())), Some(&entry));
+    let audit = drifted.expect("the entry reads");
+    assert!(!audit.differences.is_empty(), "{audit:?}");
+    let held = audit.held.as_ref().unwrap().json();
+    assert_eq!(held.get("condition"), Some(&Json::Str("a and b".into())));
+    let segs = reverse::split(&audit.differences[0].path, false).unwrap();
+    assert!(reverse::json_at(held, &segs).is_some());
+    // A membership holds whether the policy holds the rule; a name, the
+    // policy as the tenant answered it.
+    let audit = membership_audit("rule", true, Some(false));
+    assert_eq!(
+        audit.held.as_ref().unwrap().json().get("holds"),
+        Some(&Json::Bool(false))
+    );
+    let audit = membership_audit("rule", false, Some(true));
+    assert_eq!(
+        audit.held.as_ref().unwrap().json().get("holds"),
+        Some(&Json::Bool(true))
+    );
+    assert!(membership_audit("rule", true, Some(true)).held.is_none());
+    let policy = json(r#"{"name": "Renamed by hand", "id": 4}"#);
+    let audit = policy_name_audit("label", policy.as_object()).unwrap();
+    let held = audit.held.as_ref().unwrap().json();
+    let segs = reverse::split(&audit.differences[0].path, false).unwrap();
+    assert_eq!(
+        reverse::json_at(held, &segs),
+        Some(&Json::Str("Renamed by hand".into()))
+    );
 }

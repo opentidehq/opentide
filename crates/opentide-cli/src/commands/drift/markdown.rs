@@ -354,6 +354,7 @@ mod tests {
             reason: None,
             info: Vec::new(),
             inflight: None,
+            held: None,
         }
     }
 

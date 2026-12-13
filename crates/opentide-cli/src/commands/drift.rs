@@ -25,7 +25,7 @@ use indexmap::IndexMap;
 use opentide_compile::dry_run::{self, Request};
 use opentide_compile::{Owned, Rule, preview};
 use opentide_connectors::connector::{
-    Audit, AuditError, AuditFailure, AuditRequest, Auditor, Expect, TenantContext,
+    Audit, AuditError, AuditFailure, AuditRequest, Auditor, Expect, Held, TenantContext,
 };
 use opentide_connectors::credentials::Mode as Resolve;
 use opentide_connectors::drift::Difference;
@@ -174,6 +174,11 @@ pub struct Finding {
     /// The pull request whose inflight shard the tenant holds
     /// (`inflight`), or whose version it matched neither of (`drifted`).
     pub inflight: Option<inflight::Change>,
+    /// What the tenant held, unmasked, for `drifted`: the body each
+    /// difference's path resolves in, which a write-back toward the repository
+    /// reads. It can hold a secret, so it is never part of a report
+    /// ([`Held`] prints a placeholder and does not serialise).
+    pub held: Option<Held>,
 }
 
 impl Finding {
@@ -803,6 +808,7 @@ fn audit_all(
                 // The state says it; the report's text explains it.
                 info: Vec::new(),
                 inflight: None,
+                held: None,
                 reason: None,
             }));
             continue;
@@ -853,6 +859,7 @@ fn audit_tenant(
                 differences: Vec::new(),
                 info: Vec::new(),
                 inflight: None,
+                held: None,
                 reason: Some(reason.clone()),
             })
             .collect()
@@ -893,6 +900,7 @@ fn audit_tenant(
                 // The state says it; the report's text explains it.
                 info: Vec::new(),
                 inflight: None,
+                held: None,
                 reason: None,
             });
             continue;
@@ -905,6 +913,7 @@ fn audit_tenant(
                 differences: Vec::new(),
                 info: Vec::new(),
                 inflight: None,
+                held: None,
                 reason: Some(reason.clone()),
             });
             continue;
@@ -964,8 +973,11 @@ fn read_rule(reading: &Reading<'_>, rule: &Expected, id: &str) -> Result<Finding
     } = *reading;
     let recorded = recorded_of(root, platform, tenant, rule);
     let request = request_for(rule, id);
-    let Audit { state, differences } =
-        read_one(auditor, context, &request, recorded.as_ref(), cancel, cx)?;
+    let Audit {
+        state,
+        differences,
+        held,
+    } = read_one(auditor, context, &request, recorded.as_ref(), cancel, cx)?;
     let mut finding = Finding {
         expected: rule.clone(),
         remote_id: Some(id.to_owned()),
@@ -976,6 +988,7 @@ fn read_rule(reading: &Reading<'_>, rule: &Expected, id: &str) -> Result<Finding
             .collect(),
         info: Vec::new(),
         inflight: None,
+        held,
         reason: None,
     };
     // A tenant that compared something and rejected the committed object
@@ -1026,7 +1039,10 @@ fn reconcile(
     held: Result<Audit, AuditError>,
     identifiers: &[&str],
 ) {
-    let Ok(Audit { state, differences }) = held else {
+    let Ok(Audit {
+        state, differences, ..
+    }) = held
+    else {
         return;
     };
     match state.name() {
@@ -1067,6 +1083,7 @@ fn unread(
         differences: Vec::new(),
         info: Vec::new(),
         inflight: None,
+        held: None,
         reason: Some(reason.clone()),
     };
     (finding, stop.then_some(reason))

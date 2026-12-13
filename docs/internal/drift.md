@@ -353,6 +353,11 @@ value, and nothing else in the compiled rule may change beyond the fields the pl
 (`derived_field`; an edit is compared with the rule as it stands, and a difference is allowed only at the field or the array it is an entry of: Splunk's notable severity, which follows `response.alert_severity` when the notable has
 no title of its own, is caught this way).
 
+A drifted audit carries the body the tenant held (`Audit.held`, a `Held`: unmasked, in the form its
+differences' paths resolve in; a Carbon Black report's IOCs keyed by id, a Falco entry as `{condition}` or
+`{items}`, a membership as `{holds}`) and `drift::Finding.held` keeps it for a write-back. It can hold a
+secret: `Held` prints a placeholder, has no `Display` or `Serialize`, and no report prints it.
+
 A row's *held path* is the path the connector's differences name (`s1ql`, `settings.severity`,
 `iocs_v2.<id>.values[0]`), not the path in the compiled request; `tests/drift_write_back.rs` of the
 connectors changes a field of each platform's as-deployed fixture, runs the real read-back and checks

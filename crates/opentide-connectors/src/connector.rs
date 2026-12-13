@@ -1457,6 +1457,37 @@ impl AuditState {
     }
 }
 
+/// What the tenant held, unmasked, in the form the comparison used: the
+/// input of a write-back toward the repository, which needs the value
+/// itself where a [`crate::drift::Difference`] carries it shortened and
+/// redacted.
+///
+/// It can hold a secret, so it is never printed or serialised: [`Debug`]
+/// prints a placeholder, and there is no `Display` and no `Serialize`. The
+/// body is reached only through [`Held::json`].
+#[derive(Clone, PartialEq)]
+pub struct Held(opentide_compile::Json);
+
+impl Held {
+    /// The body `json`.
+    #[must_use]
+    pub const fn new(json: opentide_compile::Json) -> Self {
+        Self(json)
+    }
+
+    /// The body.
+    #[must_use]
+    pub const fn json(&self) -> &opentide_compile::Json {
+        &self.0
+    }
+}
+
+impl std::fmt::Debug for Held {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("Held(<redacted>)")
+    }
+}
+
 /// [`Auditor::audit`]'s answer.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Audit {
@@ -1464,6 +1495,9 @@ pub struct Audit {
     pub state: AuditState,
     /// Each field that differs, for [`AuditState::Drifted`].
     pub differences: Vec<crate::drift::Difference>,
+    /// What the tenant held, for [`AuditState::Drifted`]: the body each
+    /// difference's path resolves in. Never part of a report.
+    pub held: Option<Held>,
 }
 
 impl Audit {
@@ -1495,7 +1529,36 @@ impl Audit {
             }
             (Expect::Present, Some(_)) => (AuditState::InSync, Vec::new()),
         };
-        Self { state, differences }
+        let held = held
+            .filter(|_| state == AuditState::Drifted)
+            .map(|held| Held::new(held.clone()));
+        Self {
+            state,
+            differences,
+            held,
+        }
+    }
+
+    /// An audit with no body held.
+    #[must_use]
+    pub const fn without_held(
+        state: AuditState,
+        differences: Vec<crate::drift::Difference>,
+    ) -> Self {
+        Self {
+            state,
+            differences,
+            held: None,
+        }
+    }
+
+    /// The audit, holding `json` as the body its differences' paths resolve
+    /// in where that is not the body the tenant answered (a Carbon Black
+    /// report's IOCs keyed by id). Only a drifted audit holds one.
+    #[must_use]
+    pub fn with_held(mut self, json: opentide_compile::Json) -> Self {
+        self.held = (self.state == AuditState::Drifted).then(|| Held::new(json));
+        self
     }
 }
 
@@ -1846,7 +1909,39 @@ impl Registry {
 
 #[cfg(test)]
 mod tests {
-    use super::{Audit, AuditError, AuditFailure, AuditState, Expect};
+    use super::{Audit, AuditError, AuditFailure, AuditState, Expect, Held};
+
+    #[test]
+    fn a_held_body_is_never_printed() {
+        let secret = opentide_compile::Json::parse(r#"{"token": "s3cr3t-held-value"}"#).unwrap();
+        let held = Held::new(secret.clone());
+        for printed in [format!("{held:?}"), format!("{held:#?}")] {
+            assert!(!printed.contains("s3cr3t"), "{printed}");
+        }
+        // Nor through the audit that carries it.
+        let audit = Audit::of(Expect::Present, Some(&secret), |_| true, |_| Vec::new());
+        assert_eq!(audit.held.as_ref().map(Held::json), Some(&secret));
+        for printed in [format!("{audit:?}"), format!("{audit:#?}")] {
+            assert!(!printed.contains("s3cr3t"), "{printed}");
+        }
+    }
+
+    #[test]
+    fn only_a_drifted_audit_holds_the_body() {
+        let body = opentide_compile::Json::parse(r#"{"a": 1}"#).unwrap();
+        let of = |expect, held: Option<&opentide_compile::Json>, writes: bool| {
+            Audit::of(expect, held, move |_| writes, |_| Vec::new())
+        };
+        assert!(of(Expect::Present, Some(&body), true).held.is_some());
+        assert!(of(Expect::Present, Some(&body), false).held.is_none());
+        assert!(of(Expect::Present, None, true).held.is_none());
+        assert!(of(Expect::Absent, Some(&body), true).held.is_none());
+        // `with_held` too: a verdict that is not drift carries no body.
+        let synced = Audit::without_held(AuditState::InSync, Vec::new()).with_held(body.clone());
+        assert!(synced.held.is_none());
+        let drifted = Audit::without_held(AuditState::Drifted, Vec::new()).with_held(body.clone());
+        assert_eq!(drifted.held.as_ref().map(Held::json), Some(&body));
+    }
 
     /// A plan's integer policy ids travel as their canonical decimal text.
     #[test]
