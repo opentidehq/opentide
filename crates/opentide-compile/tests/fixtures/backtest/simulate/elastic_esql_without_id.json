@@ -1,0 +1,39 @@
+{
+  "behaviour": "Elastic ES|QL results carry no _id: they are not deduplicated across overlapping runs",
+  "source": "RFC 0023 Appendix A.4: 'Results without _id are not deduplicated across overlapping runs; the preview reproduces that.'",
+  "verified": true,
+  "window": {
+    "from": "2026-12-01T00:00:00Z",
+    "to": "2026-12-03T00:00:00Z"
+  },
+  "model": {
+    "unit": "per_result",
+    "dedup": "by_document"
+  },
+  "read": {
+    "lookback": "10m",
+    "delay": "0s"
+  },
+  "cases": [
+    {
+      "name": "one_row_without_id_in_three_runs",
+      "runs": {
+        "first": "2026-12-01T10:05:00Z",
+        "every": "1m",
+        "count": 3
+      },
+      "observations": [
+        {
+          "at": "2026-12-01T09:58:00Z",
+          "count": 1
+        }
+      ],
+      "expected": {
+        "daily": [
+          3,
+          0
+        ]
+      }
+    }
+  ]
+}
