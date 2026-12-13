@@ -1,0 +1,33 @@
+{
+  "rule": {
+    "name": "projects/p/locations/eu/instances/i/rules/ru_cfc80c6b-f918-42ed-8d5c-9518c13586c1@v_1700000000_000000000",
+    "revisionId": "v_1700000000_000000000",
+    "displayName": "short_example",
+    "text": "rule short_example {\n  meta:\n    severity = \"Medium\"\n\n  events:\n    $e.metadata.event_type = \"PROCESS_LAUNCH\"\n\n  condition:\n    $e\n}\n",
+    "author": "opentide",
+    "severity": {
+      "displayName": "Medium"
+    },
+    "metadata": {
+      "opentide_uuid": "x"
+    },
+    "createTime": "2026-12-01T10:00:00Z",
+    "revisionCreateTime": "2026-12-01T10:00:00Z",
+    "compilationState": "SUCCEEDED",
+    "type": "SINGLE_EVENT",
+    "referenceLists": [],
+    "allowedRunFrequencies": [
+      "LIVE",
+      "HOURLY",
+      "DAILY"
+    ],
+    "etag": "CgwI1Yz5ygYQ0Nz8kAE="
+  },
+  "deployment": {
+    "name": "projects/p/locations/eu/instances/i/rules/ru_cfc80c6b-f918-42ed-8d5c-9518c13586c1/deployment",
+    "executionState": "DEFAULT",
+    "lastAlertStatusChangeTime": "2026-12-01T10:00:00Z",
+    "enabled": true,
+    "runFrequency": "DAILY"
+  }
+}

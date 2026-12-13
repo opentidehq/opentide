@@ -204,7 +204,7 @@ issue step runs for exit 1 with the report written, and closes the issue only on
 | `bitdefender` | `getCustomRulesList` `type: 1`, paged | `opentide:<uuid>` tag | `type` defaults to 2 (exclusions); 50 YARA rules a tenant |
 | `graylog` | `GET /api/events/definitions/{id}` | `opentide.<uuid>` tag (7.2+) | notification aliases resolve per tenant: compile with the tenant |
 | `exabeam` | `GET /correlation-rules/v2/rules/{id}` | description line | `autoDisabled`; 100 req/min: use the shared pacer, prefer the list |
-| `google_secops` | rule + RuleDeployment | none | compare the latest revision only; never `revisionId` |
+| `google_secops` ✅ (not yet qualified) | `GET rules/{id}` + `GET rules/{id}/deployment` | none | compare the latest revision only; never `revisionId`; a `404` naming the rule is `missing`, any other `404` is the route's; `DISABLEMENT` in sync held disabled or absent; fixtures synthetic |
 | `datadog` ✅ | `GET /api/v2/security_monitoring/rules/{id}` | `opentide_uuid:` tag | only `OWNED` keys; tags as a set; 429 with `X-RateLimit-Reset` |
 
 The Python plugin API would gain an optional `PlatformPlugin.inspect(rule_id)` and `list_managed()`
