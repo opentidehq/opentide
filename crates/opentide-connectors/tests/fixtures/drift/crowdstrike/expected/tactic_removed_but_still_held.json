@@ -1,4 +1,5 @@
 {
+  "state": "drifted",
   "differences": [
     {
       "expected": "",
@@ -12,6 +13,5 @@
       "observed": "T1059",
       "path": "technique"
     }
-  ],
-  "in_sync": false
+  ]
 }

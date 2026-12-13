@@ -1,4 +1,5 @@
 {
+  "state": "drifted",
   "differences": [
     {
       "expected": "#event_simpleName=ProcessRollup2 CommandLine=/-enc/i\n| groupBy([aid])",
@@ -6,6 +7,5 @@
       "observed": "#event_simpleName=ProcessRollup2",
       "path": "search.filter"
     }
-  ],
-  "in_sync": false
+  ]
 }
