@@ -232,13 +232,11 @@ pub fn compile(
     let body = Crowdstrike::body(&Crowdstrike::compile(cx, rule, tenant)?);
     Ok(vec![match action {
         Action::Create => Write::new("POST", endpoint, body),
-        Action::Update(id) => {
-            Write::new(
-                "PATCH",
-                endpoint,
-                Json::Array(vec![update_rule(&body, &id)]),
-            )
-        }
+        Action::Update(id) => Write::new(
+            "PATCH",
+            endpoint,
+            Json::Array(vec![update_rule(&body, &id)]),
+        ),
         Action::Delete(id) => {
             let query: String = form_urlencoded::Serializer::new(String::new())
                 .append_pair("ids", &id)
