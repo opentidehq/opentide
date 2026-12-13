@@ -31,3 +31,9 @@ both Sigma-based behavioral rules and YARA-based scanning rules.
 #url = "" #HarfangLab API URL (e.g., https://harfanglab.example.com)
 #api_token = "$HARFANGLAB_API_TOKEN"
 #source_id = "" #Source identifier for YARA/Sigma rules from this tenant
+
+# A tenant may carry a separate, read-only credential for `opentide backtest`, so CI
+# holds no write scope to measure a rule. It replaces the same keys of `setup` for a
+# backtest alone, key by key (the other `setup` keys stay); each is a $NAME placeholder.
+#[tenants.backtest]
+#api_token = "$HARFANGLAB_RO_TOKEN"

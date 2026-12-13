@@ -38,3 +38,10 @@ Defender for Endpoint, Office 365, Identity and Cloud Apps.
 #oidc_request_token = "$ACTIONS_ID_TOKEN_REQUEST_TOKEN"
 #[tenants.parameters]
 #device_groups = [""]
+
+# A tenant may carry a separate, read-only credential for `opentide backtest`, so CI
+# holds no write scope to measure a rule. It replaces the same keys of `setup` for a
+# backtest alone, key by key (the other `setup` keys stay); each is a $NAME placeholder.
+#[tenants.backtest]
+#client_id = "$DEFENDER_RO_CLIENT_ID"
+#client_secret = "$DEFENDER_RO_CLIENT_SECRET"

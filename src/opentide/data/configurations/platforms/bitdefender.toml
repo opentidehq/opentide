@@ -37,3 +37,9 @@ description = "Custom detection and YARA detection rules for GravityZone EDR/XDR
 #tags = ["managed-by-opentide"]
 #[tenants.setup.endpoint_tags]
 #tier0-servers = { tag_id = "5b680f6fb1a43d860a7b23c8", company_id = "61827b8036492c2fc0718722" }
+
+# A tenant may carry a separate, read-only credential for `opentide backtest`, so CI
+# holds no write scope to measure a rule. It replaces the same keys of `setup` for a
+# backtest alone, key by key (the other `setup` keys stay); each is a $NAME placeholder.
+#[tenants.backtest]
+#api_key = "$BITDEFENDER_RO_API_KEY"

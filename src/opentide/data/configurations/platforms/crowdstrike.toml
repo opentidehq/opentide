@@ -32,3 +32,10 @@ for unmatched protection.
 #customer_id = ""
 #client_id = "$CROWDSTRIKE_CLIENT_ID"
 #client_secret = "$CROWDSTRIKE_CLIENT_SECRET"
+
+# A tenant may carry a separate, read-only credential for `opentide backtest`, so CI
+# holds no write scope to measure a rule. It replaces the same keys of `setup` for a
+# backtest alone, key by key (the other `setup` keys stay); each is a $NAME placeholder.
+#[tenants.backtest]
+#client_id = "$CS_RO_CLIENT_ID"
+#client_secret = "$CS_RO_CLIENT_SECRET"

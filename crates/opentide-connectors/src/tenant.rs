@@ -15,7 +15,7 @@ use opentide_compile::config::Config;
 use opentide_core::json::{Json, Object};
 use opentide_schema::platforms::PlatformId;
 
-use crate::credentials::{self, Credential, Mode, Origin};
+use crate::credentials::{self, Credential, CredentialSource, Mode, Origin};
 use crate::error::ConnectorError;
 use crate::http::HttpSettings;
 use crate::{Environment, Secret};
@@ -225,6 +225,142 @@ impl Tenant {
     pub fn secrets(&self) -> impl Iterator<Item = &Secret> {
         self.setup.values().filter_map(Credential::secret)
     }
+}
+
+/// A native backtest plan that writes, as the platform's backtester names it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum NativeWrite {
+    /// Elastic's rule preview: a write into the preview index.
+    Preview,
+    /// Datadog's historical job: a job object on the tenant.
+    Job,
+}
+
+/// What a connection's credential lets a native plan do.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Native {
+    /// The native plan may run.
+    Allowed,
+    /// The tenant did not ask for it (Datadog without `native_jobs`): the
+    /// plan is the ordinary one, not a fallback.
+    NotRequested,
+    /// The native plan needs more than read and the credential is read-only:
+    /// replay or estimate instead, and the result carries `native_fallback`.
+    FallBack,
+}
+
+/// What `[tenants.backtest]` of a tenant makes of a backtest: which
+/// credential it holds and whether the tenant allows a historical job.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Backtest {
+    /// The credential the connection holds.
+    pub source: CredentialSource,
+    /// `native_jobs` (Datadog only); `false` when the table does not set it.
+    pub native_jobs: bool,
+}
+
+impl Backtest {
+    /// A tenant with no `[tenants.backtest]`: its `setup` credentials and no
+    /// historical job.
+    pub const SETUP: Self = Self {
+        source: CredentialSource::Setup,
+        native_jobs: false,
+    };
+
+    /// Whether *write*'s native plan may run with this connection, as the
+    /// executor and the planner ask (specification `backtest` 1.0, "Safety and
+    /// cost"). A read-only credential never writes; a Datadog job also needs
+    /// `native_jobs`.
+    pub fn native(&self, write: NativeWrite) -> Native {
+        match (write, self.source) {
+            (NativeWrite::Preview, CredentialSource::Setup) => Native::Allowed,
+            (NativeWrite::Preview, CredentialSource::ReadOnly) => Native::FallBack,
+            (NativeWrite::Job, _) if !self.native_jobs => Native::NotRequested,
+            (NativeWrite::Job, CredentialSource::Setup) => Native::Allowed,
+            (NativeWrite::Job, CredentialSource::ReadOnly) => Native::FallBack,
+        }
+    }
+}
+
+/// *setup* with the credentials of a tenant's `[tenants.backtest]` table in
+/// their place, key by key for the keys the table sets: every other `setup` key
+/// (URLs, workspace ids) stays. With the settings the table makes.
+///
+/// A `null` value is unset, as in a `setup`. A credential must be a `$NAME`
+/// placeholder: a literal secret is refused, and the message names the key,
+/// never the value.
+///
+/// # Errors
+///
+/// [`ConnectorError::Setup`] for a key that is not one of *platform*'s
+/// credential keys, a credential that is not a `$NAME` placeholder, a
+/// `native_jobs` that is not a boolean, and `native_jobs` on any platform but
+/// Datadog.
+pub fn backtest_setup(
+    platform: &str,
+    name: &str,
+    setup: &Object,
+    table: &Object,
+) -> Result<(Object, Backtest), ConnectorError> {
+    let setup_error = |message: String| ConnectorError::Setup {
+        platform: platform.to_owned(),
+        tenant: name.to_owned(),
+        message: format!("[tenants.backtest] {message}"),
+    };
+    let id = PlatformId::parse(platform);
+    let keys = id.map_or_else(
+        Vec::new,
+        opentide_schema::configuration::models::backtest_credential_keys,
+    );
+    let mut merged = setup.clone();
+    let mut settings = Backtest::SETUP;
+    for (key, value) in table {
+        if value.is_null() {
+            continue;
+        }
+        if key == opentide_schema::configuration::models::NATIVE_JOBS_KEY {
+            if id != Some(PlatformId::Datadog) {
+                return Err(setup_error(format!(
+                    "native_jobs is Datadog-only: {platform} has no historical job"
+                )));
+            }
+            let Json::Bool(enabled) = value else {
+                return Err(setup_error("native_jobs is true or false".to_owned()));
+            };
+            settings.native_jobs = *enabled;
+            continue;
+        }
+        if !keys.contains(&key.as_str()) {
+            return Err(setup_error(format!(
+                "{key} is not a credential of {platform}: only its credential keys are replaced"
+            )));
+        }
+        let is_placeholder = value
+            .as_str()
+            .is_some_and(|text| opentide_workspace::info::env_reference(text).is_some());
+        if !is_placeholder {
+            return Err(setup_error(format!("{key} must be a $NAME placeholder")));
+        }
+        merged.insert(key.clone(), value.clone());
+        settings.source = CredentialSource::ReadOnly;
+    }
+    Ok((merged, settings))
+}
+
+/// The environment variables a connection's `$NAME` values name that are
+/// unset, sorted, each once: what a report tells a person to set. *setup* is
+/// the merged setup ([`backtest_setup`]).
+pub fn unset_variables(setup: &Object, env: &Environment) -> Vec<String> {
+    let mut unset: Vec<String> = setup
+        .values()
+        .filter_map(Json::as_str)
+        .filter_map(opentide_workspace::info::env_reference)
+        .filter(|variable| env.raw(variable).is_none())
+        .map(str::to_owned)
+        .collect();
+    unset.sort();
+    unset.dedup();
+    unset
 }
 
 /// The tenants *config* (a workspace's resolved configuration) lists for

@@ -36,3 +36,10 @@ description = "Datadog Cloud SIEM detection rules."
 #tags = ["managed-by:opentide"]
 #[tenants.setup.notifications]
 #soc = "@slack-soc-alerts"
+
+# A tenant may carry a separate, read-only credential for `opentide backtest`, so CI
+# holds no write scope to measure a rule. It replaces the same keys of `setup` for a
+# backtest alone, key by key (the other `setup` keys stay); each is a $NAME placeholder.
+#[tenants.backtest]
+#app_key = "$DD_RO_APP_KEY"
+#native_jobs = false # true: let a backtest run a historical job (beta; needs a credential that may write)

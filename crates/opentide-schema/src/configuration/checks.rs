@@ -460,6 +460,8 @@ fn validate(key: &str, merged: Node<'_>) -> Vec<Finding> {
                 && error.path[0] == RESPONDERS
                 && !error.path[1].is_empty()
                 && error.path[1].chars().all(|ch| ch.is_ascii_digit());
+            let message = native_jobs_message(key, &error.path)
+                .unwrap_or_else(|| describe_error(error.kind, &error.message));
             Finding::new(
                 code_of(error.kind),
                 if tolerated {
@@ -468,13 +470,30 @@ fn validate(key: &str, merged: Node<'_>) -> Vec<Finding> {
                     Severity::Error
                 },
                 error.path,
-                describe_error(error.kind, &error.message),
+                message,
                 None,
             )
         })
         .collect();
     issues.extend(cross.into_iter().flatten());
     issues
+}
+
+/// What `[tenants.backtest]`'s `native_jobs` says on a platform file that is not
+/// Datadog's, naming the platform: only Datadog has a historical job to opt in
+/// to. `None` for any other finding.
+fn native_jobs_message(key: &str, path: &[String]) -> Option<String> {
+    let platform = key.strip_prefix("platforms/")?.strip_suffix(".toml")?;
+    let [.., table, field] = path else {
+        return None;
+    };
+    (platform != "datadog" && table == "backtest" && field == super::models::NATIVE_JOBS_KEY).then(
+        || {
+            format!(
+                "native_jobs is Datadog-only: {platform} has no historical job a backtest could run"
+            )
+        },
+    )
 }
 
 /// The model over `merged`, and its errors placed in it.

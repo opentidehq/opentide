@@ -50,3 +50,9 @@ visualize your data to quickly act on insights from across your technology lands
 # advanced."request.ui_dispatch_view" = "search"
 # advanced."schedule_window" = "auto"
 # advanced."schedule_priority" = "default"
+
+# A tenant may carry a separate, read-only credential for `opentide backtest`, so CI
+# holds no write scope to measure a rule. It replaces the same keys of `setup` for a
+# backtest alone, key by key (the other `setup` keys stay); each is a $NAME placeholder.
+#[tenants.backtest]
+#token = "$SPLUNK_RO_TOKEN"

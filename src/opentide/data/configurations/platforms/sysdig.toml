@@ -59,3 +59,9 @@ description = "Custom Falco rules for Sysdig Secure runtime detection."
 #tenants = ["sysdig-prod"]
 #append = true
 #condition = "or proc.pname in (ci_runners)"
+
+# A tenant may carry a separate, read-only credential for `opentide backtest`, so CI
+# holds no write scope to measure a rule. It replaces the same keys of `setup` for a
+# backtest alone, key by key (the other `setup` keys stay); each is a $NAME placeholder.
+#[tenants.backtest]
+#api_token = "$SYSDIG_RO_TOKEN"

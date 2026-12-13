@@ -1,0 +1,2 @@
+- **A tenant may carry `[tenants.backtest]`** ([#3646](https://github.com/opentidehq/opentide/issues/3646)). A separate, read-only credential for backtests that replaces the tenant's `setup` credentials, key by key, and for Datadog the opt-in `native_jobs`; a deploy, a query and a drift run never read it.
+  - Each key is the platform's own credential key as a `$NAME` placeholder; a literal secret, a key that is not a credential and `native_jobs` on any platform but Datadog are errors
