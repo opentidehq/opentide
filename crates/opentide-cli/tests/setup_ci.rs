@@ -1079,3 +1079,46 @@ fn no_drift_removes_the_generated_drift_file_and_a_file_that_is_not_ours_is_neve
         "name: mine\non: push\n"
     );
 }
+
+/// No platform can backtest yet (`ci::backtest_platforms` is empty), so the
+/// toggle changes no byte of a pipeline: the default, `--backtest` and
+/// `--no-backtest` write the same file, whose header records nothing.
+#[test]
+fn the_backtest_toggle_changes_no_byte_while_no_platform_can_backtest() {
+    for provider in ["github", "gitlab", "azure"] {
+        let mut written = Vec::new();
+        for flag in [None, Some("--backtest"), Some("--no-backtest")] {
+            let (_scratch, ws) = tide_corpus();
+            let mut words = vec!["setup", "ci", provider, "--yes"];
+            words.extend(flag);
+            let (code, stdout, stderr) = opentide(&ws, &words);
+            assert_eq!(code, 0, "{provider} {flag:?}\n{stdout}{stderr}");
+            let path = match provider {
+                "github" => ".github/workflows/opentide.yml",
+                "gitlab" => ".gitlab-ci.yml",
+                _ => "azure-pipelines.yml",
+            };
+            written.push(std::fs::read_to_string(ws.join(path)).unwrap());
+        }
+        assert!(!written[0].contains("backtest"), "{}", written[0]);
+        assert_eq!(written[0], written[1], "{provider}");
+        assert_eq!(written[0], written[2], "{provider}");
+    }
+}
+
+/// `--no-backtest` on a pipeline that is not opentide's leaves it as it is.
+#[test]
+fn no_backtest_leaves_a_pipeline_opentide_did_not_write_untouched() {
+    let (_scratch, ws) = tide_corpus();
+    let path = ws.join(".github/workflows/opentide.yml");
+    std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+    std::fs::write(&path, "name: mine\non: push\n").unwrap();
+    let (code, stdout, stderr) =
+        opentide(&ws, &["setup", "ci", "github", "--no-backtest", "--yes"]);
+    assert_eq!(code, 0, "{stdout}{stderr}");
+    assert_eq!(
+        std::fs::read_to_string(&path).unwrap(),
+        "name: mine\non: push\n",
+        "{stdout}{stderr}"
+    );
+}

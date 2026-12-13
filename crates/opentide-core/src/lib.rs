@@ -3898,12 +3898,14 @@ pub mod codes {
             => "A rule names a macro or list that `platforms/sysdig.toml` defines for other tenants but not for one the rule reaches (and that tenant's snapshot or the Falco defaults lack), so the name is undefined there.";
         SYSDIG_FALCO_FILE_MOVED = "sysdig_falco_file_moved"
             => "The workspace still has `platforms/sysdig-falco.toml`, which opentide no longer reads: its `[[macros]]` and `[[lists]]` belong in `platforms/sysdig.toml`, and deploy sends nothing for Sysdig while the file stands.";
-
-        // --- backtest.toml, decided from the file alone.
+        // A tenant's `[tenants.backtest]` table (specifications `backtest` 1.0).
         BACKTEST_UNKNOWN_KEY = "backtest_unknown_key"
-            => "`backtest.toml` has a table or key the budget file does not have.";
+            => "A tenant's `[tenants.backtest]` table has a key it does not take (a setting of the tenant such as `url`, another platform's credential key, or `native_jobs` on a platform that is not Datadog), or `backtest.toml` has a table or key the budget file does not have.";
         BACKTEST_INVALID_VALUE = "backtest_invalid_value"
-            => "`backtest.toml` is not valid TOML, or a value is of the wrong type or out of range: a level, a duration, a number, a date, a rule UUID, an empty or blank name, reason or owner.";
+            => "A tenant's `[tenants.backtest]` value is of the wrong type (a `native_jobs` that is not a boolean, a credential written as a literal secret instead of a `$NAME` placeholder), or `backtest.toml` is not valid TOML or has a value of the wrong type or out of range: a level, a duration, a number, a date, a rule UUID, an empty or blank name, reason or owner.";
+
+        // --- backtest.toml, decided from the file alone (its `backtest_unknown_key`
+        // and `backtest_invalid_value` are the codes above).
         BACKTEST_MISSING_KEY = "backtest_missing_key"
             => "A `[[overrides]]` entry of `backtest.toml` has no `name` or `conditions`, or a `[[exceptions]]` entry has no `name` or `rule`.";
         BACKTEST_EMPTY_CONDITIONS = "backtest_empty_conditions"

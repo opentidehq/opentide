@@ -75,6 +75,19 @@ impl Credential {
     }
 }
 
+/// Which credentials a connection holds: the tenant's `setup` ones, or the
+/// ones `[tenants.backtest]` replaced them with. A deploy, a query and a drift
+/// run are always [`CredentialSource::Setup`]; only a backtest is ever
+/// [`CredentialSource::ReadOnly`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CredentialSource {
+    /// The tenant's `setup` credentials, which a deploy holds: they may write.
+    Setup,
+    /// A credential `[tenants.backtest]` sets: the file's author declares it
+    /// read-only, so a backtest holds no write scope.
+    ReadOnly,
+}
+
 /// What resolving one value gave, with what a person should be told.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Resolved {

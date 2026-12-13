@@ -50,7 +50,7 @@ exit: 0
     },
     {
       "code": "backtest_invalid_value",
-      "meaning": "`backtest.toml` is not valid TOML, or a value is of the wrong type or out of range."
+      "meaning": "A value of `backtest.toml`, or of a tenant's `[tenants.backtest]` table, that is of the wrong type, out of range, or a literal secret; or a `backtest.toml` that is not valid TOML."
     },
     {
       "code": "backtest_missing_key",
@@ -58,7 +58,7 @@ exit: 0
     },
     {
       "code": "backtest_unknown_key",
-      "meaning": "`backtest.toml` has a table or a key the budget file does not have."
+      "meaning": "A key that `backtest.toml`, or a tenant's `[tenants.backtest]` table, does not take."
     },
     {
       "code": "bitdefender_action_scope",

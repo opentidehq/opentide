@@ -22,9 +22,9 @@ Every finding `opentide validate` and `opentide lint` report carries a stable `c
 | [`backtest_exception_expired`](#backtest_exception_expired) | An `[[exceptions]]` entry's `expires` is before today (UTC): the exception no longer applies. |
 | [`backtest_exception_incomplete`](#backtest_exception_incomplete) | An `[[exceptions]]` entry of `backtest.toml` has no `reason`, `owner` or `expires`, or sets no budget key. |
 | [`backtest_exception_too_long`](#backtest_exception_too_long) | An `[[exceptions]]` entry's `expires` is more than `max_exception_days` after today (UTC). |
-| [`backtest_invalid_value`](#backtest_invalid_value) | `backtest.toml` is not valid TOML, or a value is of the wrong type or out of range. |
+| [`backtest_invalid_value`](#backtest_invalid_value) | A value of `backtest.toml`, or of a tenant's `[tenants.backtest]` table, that is of the wrong type, out of range, or a literal secret; or a `backtest.toml` that is not valid TOML. |
 | [`backtest_missing_key`](#backtest_missing_key) | An `[[overrides]]` entry of `backtest.toml` has no `name` or no `conditions`, or an `[[exceptions]]` entry has no `name` or no `rule`. |
-| [`backtest_unknown_key`](#backtest_unknown_key) | `backtest.toml` has a table or a key the budget file does not have. |
+| [`backtest_unknown_key`](#backtest_unknown_key) | A key that `backtest.toml`, or a tenant's `[tenants.backtest]` table, does not take. |
 | [`bitdefender_action_scope`](#bitdefender_action_scope) | An automatic action is not allowed for the rule's kind or target. |
 | [`bitdefender_actions_unsupported`](#bitdefender_actions_unsupported) | The block sets `actions`, and the tenant's subscription has no automatic actions. |
 | [`bitdefender_contains_no_wildcard`](#bitdefender_contains_no_wildcard) | A `contains` criterion has neither `*` nor `?`, so GravityZone matches the value as written. |
@@ -840,20 +840,29 @@ Set `expires` no later than today plus `max_exception_days`, and renew the excep
 
 ## backtest_invalid_value
 
-`backtest.toml` is not valid TOML, or a value is of the wrong type or out of range.
+A value of `backtest.toml`, or of a tenant's `[tenants.backtest]` table, that is of the wrong type, out of range, or a literal secret; or a `backtest.toml` that is not valid TOML.
 
-Severity: error. Reported by `opentide validate` (its `configuration` check) and in an editor running `opentide lsp start`, at the value. The checks are: a level is `"error"`, `"warning"`, `"info"` or `"off"` (lower case); `window` is whole days from `"1d"` to `"90d"`; `timeout` is a positive whole number and `m`, `h` or `d`; `max_queries_per_rule` is a whole number from 1; `max_exception_days` from 1 to 365; `daily_mean` and `max_increase` are numbers from 0; `daily_peak` is a whole number from 0; `grandfather` is `true` or `false`; `expires` is a date (`2027-01-15`); `rule` is a lower-case canonical UUID; `name`, `reason` and `owner` are not empty or blank.
+Severity: error. Reported by `opentide validate` (its `configuration` check) and in an editor running `opentide lsp start`, at the value.
+
+**In `backtest.toml`**: a level is `"error"`, `"warning"`, `"info"` or `"off"` (lower case); `window` is whole days from `"1d"` to `"90d"`; `timeout` is a positive whole number and `m`, `h` or `d`; `max_queries_per_rule` is a whole number from 1; `max_exception_days` from 1 to 365; `daily_mean` and `max_increase` are numbers from 0; `daily_peak` is a whole number from 0; `grandfather` is `true` or `false`; `expires` is a date (`2027-01-15`); `rule` is a lower-case canonical UUID; `name`, `reason` and `owner` are not empty or blank. A value of the wrong type is not converted: `daily_peak = 2.5` and `grandfather = "true"` are both refused.
+
+**In `[tenants.backtest]`**: `native_jobs` is `true` or `false`; every credential is a `$NAME` or `${NAME}` placeholder naming an environment variable. The message names the key and never the value.
 
 ### Example
 
 ```toml
+# .opentide/configurations/backtest.toml
 [budget]
 breach = "fail"
 ```
 
+```text illustrative
+backtest_invalid_value: the value is not a $NAME placeholder
+```
+
 ### How to fix
 
-Write the value the key takes (the list above, or the key's row in `docs/usage/configuration.md`). A value of the wrong type is not converted: `daily_peak = 2.5` and `grandfather = "true"` are both refused.
+In `backtest.toml`, write the value the key takes (the list above, or the key's row in `docs/usage/configuration.md`). In `[tenants.backtest]`, write the credential as `$NAME` (for example `api_token = "$READONLY_API_TOKEN"`), set that variable in the environment, and write `native_jobs` as a boolean.
 
 ## backtest_missing_key
 
@@ -875,20 +884,29 @@ Add the missing key: a unique `name`, and for an override the `conditions` it ap
 
 ## backtest_unknown_key
 
-`backtest.toml` has a table or a key the budget file does not have.
+A key that `backtest.toml`, or a tenant's `[tenants.backtest]` table, does not take.
 
-Severity: error. Reported by `opentide validate` (its `configuration` check) and in an editor running `opentide lsp start`, at the key. The file has four tables: `[backtest]`, `[budget]`, `[[overrides]]` and `[[exceptions]]`, each with a fixed set of keys; `conditions` takes `platforms`, `tenants`, `severity`, `status` and `flags`. A key outside them is refused rather than ignored, so a misspelling cannot leave a limit unset without a word.
+Severity: error. Reported by `opentide validate` (its `configuration` check) and in an editor running `opentide lsp start`, at the key.
+
+**In `backtest.toml`**: the file has four tables, `[backtest]`, `[budget]`, `[[overrides]]` and `[[exceptions]]`, each with a fixed set of keys; `conditions` takes `platforms`, `tenants`, `severity`, `status` and `flags`. A key outside them is refused rather than ignored, so a misspelling cannot leave a limit unset without a word.
+
+**In `[tenants.backtest]`**: the table takes the platform's own credential keys (`api_token`, `api_key`, `client_secret`, ...) and, for Datadog, `native_jobs`. A setting of the tenant (`url`, `workspace_id`), another platform's credential key, and `native_jobs` on any other platform are unknown keys.
 
 ### Example
 
 ```toml
+# .opentide/configurations/backtest.toml
 [budget]
 alerts_per_day = 5
 ```
 
+```text illustrative
+backtest_unknown_key: native_jobs is Datadog-only: sentinel has no historical job a backtest could run
+```
+
 ### How to fix
 
-Use the key the table has: `daily_mean`, `daily_peak`, `max_increase`, `breach`, `unmeasured`, `estimated_breach` or `grandfather` in `[budget]`, an override or an exception. `docs/usage/configuration.md` lists every key.
+In `backtest.toml`, use the key the table has: `daily_mean`, `daily_peak`, `max_increase`, `breach`, `unmeasured`, `estimated_breach` or `grandfather` in `[budget]`, an override or an exception; `docs/usage/configuration.md` lists every key. In `[tenants.backtest]`, remove the key: a setting such as `url` stays in the tenant's `[tenants.setup]`, and `native_jobs` belongs to a Datadog tenant only.
 
 ## bitdefender_action_scope
 

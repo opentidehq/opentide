@@ -140,11 +140,14 @@ pub fn apply_binding(
 fn binding_of(outcome: &RuleOutcome) -> Option<&SysdigBinding> {
     match outcome {
         RuleOutcome::Done { done, .. } => done.sysdig.as_ref(),
-        RuleOutcome::RuleFailed { error, .. } | RuleOutcome::Refused { error, .. } => error
+        RuleOutcome::RuleFailed { error, .. }
+        | RuleOutcome::Refused { error, .. }
+        | RuleOutcome::TenantFailed { error, .. }
+        | RuleOutcome::Interrupted { error, .. } => error
             .partial
             .as_deref()
             .and_then(|partial| partial.sysdig.as_ref()),
-        RuleOutcome::Absent(_) | RuleOutcome::TenantFailed(_) | RuleOutcome::Interrupted(_) => None,
+        RuleOutcome::Absent(_) => None,
     }
 }
 
@@ -492,6 +495,28 @@ mod tests {
             &driven.effect,
             Some(StateEffect::Refused(error)) if error.code == "deployment_state_write_failed"
         ));
+    }
+
+    /// #3484: a tenant that failed after the create (its token refused on
+    /// the next request) writes the id the create gave to the shard, so the
+    /// next deploy updates the rule instead of creating it again.
+    #[test]
+    fn a_tenant_failure_after_a_create_records_the_created_id() {
+        let dir = tempfile::tempdir().unwrap();
+        let target = target(dir.path(), "graylog");
+        let failed = DeployError::tenant(DeployFailure::new("tenant_unauthorized", "m"))
+            .with_partial(DeployOutcome::new(Some(REMOTE.into()), Operation::Create));
+        let driven = drive(Err(failed), &plan(None), &target);
+        assert!(matches!(driven.outcome, RuleOutcome::TenantFailed { .. }));
+        assert!(
+            matches!(&driven.effect, Some(StateEffect::Recorded(id)) if id == REMOTE),
+            "{driven:?}"
+        );
+        let shard = std::fs::read_to_string(
+            opentide_workspace::state::shard::state_dir(dir.path()).join(format!("{UUID}.json")),
+        )
+        .unwrap();
+        assert!(shard.contains(REMOTE), "{shard}");
     }
 
     fn sysdig_plan(refusal: Option<&DeployFailure>) -> Plan<'_> {

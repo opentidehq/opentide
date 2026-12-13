@@ -81,6 +81,7 @@ impl From<&SetupArgs> for GroupArgs {
             app_token: pipeline.app_token.get(),
             prune: pipeline.prune.get(),
             drift: pipeline.drift.get(),
+            backtest: pipeline.backtest.get(),
             promotion: pipeline.promotion.get(),
             promotion_target: pipeline.promotion_target.clone(),
             python_version: pipeline.python_version.clone(),

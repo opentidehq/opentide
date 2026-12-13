@@ -87,6 +87,34 @@ azure_client_secret = "$AZURE_CLIENT_SECRET"
 
 A `setup` value that is `$NAME` or `${NAME}` as a whole, `NAME` being letters, digits and underscores, is read from that environment variable. Any other value is used as written, one that starts with `$` (a secret such as `$uP3r-S3cret!`) included. Releases through 0.21.0 read any value that starts with `$` from the variable named by the rest; when a variable of exactly that name is set (`$AZ-SECRET` and a variable `AZ-SECRET`), it is still read, with a warning to rename it: a later release will use the value as written.
 
+### A read-only credential for backtests
+
+A backtest should not need a deploy credential in CI. A tenant may carry a `[tenants.backtest]` table holding a separate credential that replaces the tenant's `setup` credentials for backtests, and for backtests alone. A deploy, a query and a drift run never read it.
+
+```toml
+[[tenants]]
+name = "Primary"
+
+[tenants.setup]
+resource_group = "rg-soc"
+workspace_name = "soc-sentinel"
+workspace_id = "$AZURE_WORKSPACE_ID"
+azure_tenant_id = "$AZURE_TENANT_ID"
+azure_subscription_id = "$AZURE_SUBSCRIPTION_ID"
+azure_client_id = "$AZURE_CLIENT_ID"
+azure_client_secret = "$AZURE_CLIENT_SECRET"
+
+[tenants.backtest]
+azure_client_id = "$AZURE_RO_CLIENT_ID"
+azure_client_secret = "$AZURE_RO_CLIENT_SECRET"
+```
+
+- **The keys are the platform's own credential keys**, such as `api_token`, `api_key`, `client_secret` or `azure_client_secret`, each a `$NAME` or `${NAME}` placeholder. A literal value is refused (`backtest_invalid_value`), and the message names the key, never the value. A key that is not a credential (`url`, `workspace_id`) is `backtest_unknown_key`: those stay the `setup`'s.
+- **The table supplies the credential; it is not merged with the `setup`'s.** On Sentinel and Microsoft Defender it holds the whole credential for its `auth` mode (the table's own `auth`, else the `setup`'s): a client id and a client secret, or a client id and one OpenID Connect token source. The `setup`'s secret, token and audience are never used for a backtest, so a deploy token cannot sign in a read-only run. An incomplete credential is an error naming the missing key, and so is a table that sets only a client or tenant id. CrowdStrike and Exabeam take `client_id` and `client_secret` together, and Datadog `api_key` and `app_key` together; elsewhere the one secret key is replaced. The settings (URLs, workspace ids, region) stay the `setup`'s. A tenant with no table, or an empty one, uses its `setup` credentials.
+- **A read-only credential is recommended, not required.** With one, CI holds no write scope. A native plan that needs more than read, Elastic's rule preview and Datadog's historical jobs, falls back to a replay or an estimate, and the result says so (`native_fallback`).
+- **`native_jobs`** (Datadog only, default `false`) lets a backtest run a Datadog historical job, the one write a backtest may make. It needs a credential that may write, so it has no effect beside a read-only one. On any other platform it is `backtest_unknown_key`, naming the platform; a value that is not a boolean is `backtest_invalid_value`.
+- **An unset variable** is reported by name: a backtest of that tenant does not run and lists the variables to set.
+
 <Callout type="info">
 Exact connection keys differ per platform. The commented `[[tenants]]` template that `opentide setup platforms` writes into `.opentide/configurations/platforms/<name>.toml` lists the keys a platform expects; `opentide info --platform <name>` shows the tenants it configures. Never commit real secrets — see [CI/CD](./workflows/ci-cd.md#secrets) for injecting them in pipelines.
 </Callout>

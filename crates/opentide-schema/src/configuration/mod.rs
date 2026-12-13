@@ -48,9 +48,12 @@ pub mod codes {
     pub use crate::error::codes::{CONFIG_PARSE, MISSING_FIELD, SCHEMA_VALIDATION, UNKNOWN_KEY};
     pub use opentide_core::codes::{
         BACKTEST_DUPLICATE_NAME, BACKTEST_EMPTY_CONDITIONS, BACKTEST_EXCEPTION_EXPIRED,
-        BACKTEST_EXCEPTION_INCOMPLETE, BACKTEST_EXCEPTION_TOO_LONG, BACKTEST_INVALID_VALUE,
-        BACKTEST_MISSING_KEY, BACKTEST_UNKNOWN_KEY,
+        BACKTEST_EXCEPTION_INCOMPLETE, BACKTEST_EXCEPTION_TOO_LONG, BACKTEST_MISSING_KEY,
     };
+    /// A key `[tenants.backtest]` does not take (`native_jobs` off Datadog, a setting).
+    pub const BACKTEST_UNKNOWN_KEY: &str = "backtest_unknown_key";
+    /// A `[tenants.backtest]` value of the wrong type, or a literal secret.
+    pub const BACKTEST_INVALID_VALUE: &str = "backtest_invalid_value";
     /// `promotion.promotion_target` names no `[[statuses]]` entry.
     pub const PROMOTION_TARGET_UNKNOWN: &str = "promotion_target_unknown";
     /// A log source or detector names an asset `[[assets]]` does not declare.
