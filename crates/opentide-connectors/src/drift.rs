@@ -23,6 +23,13 @@
 //! Nothing here reads a tenant or prints: the connectors read
 //! ([`crate::connector::Auditor`]) and the command line reports.
 
+#[cfg_attr(
+    verus_keep_ghost,
+    allow(
+        missing_docs,
+        reason = "Verus writes accessors for the path enums, which have no docs"
+    )
+)]
 pub mod path;
 
 use opentide_compile::Json;
