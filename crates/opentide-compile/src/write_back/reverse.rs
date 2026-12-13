@@ -72,14 +72,14 @@ pub struct Field {
     /// (a line break), `trim` (white space at either end), `cr` (a carriage
     /// return), with why.
     pub forbid: Option<(&'static str, &'static str)>,
-    /// A block path that, when it names a value other than the rule's own
-    /// name, makes the held value the product of other rules too (a shared
-    /// Carbon Black report holds the highest severity of its rules): the
-    /// code, the path and the reason.
     /// How the platform reads a held value and the compiled one as equal
     /// where they are written differently (Sysdig's `info` and `INFORMATIONAL`),
     /// applied to both before they are compared.
     pub canon: Option<fn(&Json) -> Json>,
+    /// A block path that, when it names a value other than the rule's own
+    /// name, makes the held value the product of other rules too (a shared
+    /// Carbon Black report holds the highest severity of its rules): the
+    /// code, the path and the reason.
     pub coupled: Option<(&'static str, &'static [&'static str], &'static str)>,
 }
 
