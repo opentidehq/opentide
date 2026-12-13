@@ -42,7 +42,7 @@ use opentide_workspace::Workspace;
 
 use crate::Json;
 
-pub use gate::{Applied, ApplyError, Verdict, apply, apply_to_copy, default_validate};
+pub use gate::{Applied, ApplyError, Validated, Verdict, apply, apply_to_copy, default_validate};
 
 /// The kind of object a finding is about.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
@@ -132,6 +132,22 @@ pub struct Options {
     pub delete: bool,
 }
 
+/// What became of one finding ([`WriteBack::outcome`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Outcome {
+    /// Every field the finding names is written.
+    Resolved,
+    /// A field of the finding is not expressible (listed in
+    /// [`WriteBack::not_expressible`]); `written` says whether the finding's
+    /// other fields are written all the same.
+    NotExpressible {
+        /// Whether some of the finding's fields are in [`WriteBack::files`].
+        written: bool,
+    },
+    /// The finding's state is only reported ([`WriteBack::reported`]).
+    Reported,
+}
+
 /// A held value the repository cannot hold.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct NotExpressible {
@@ -180,6 +196,8 @@ pub struct FileEdit {
 /// An edit of one file, for one or more findings.
 #[derive(Clone, Debug)]
 struct Intent {
+    /// Its place among the plan's intents, which [`settle`] drops by.
+    id: usize,
     findings: Vec<usize>,
     file: PathBuf,
     op: FileOp,
@@ -217,6 +235,8 @@ pub struct WriteBack {
     pub reported: Vec<Reported>,
     intents: Vec<Intent>,
     findings: usize,
+    /// The tenant of each finding.
+    tenants: Vec<String>,
 }
 
 impl WriteBack {
@@ -242,10 +262,32 @@ impl WriteBack {
             .collect()
     }
 
-    /// The edits again, without the findings in `skip`: what [`gate`] tries to
-    /// find the finding that breaks validation.
-    fn render_without(&self, ws: &Workspace, skip: &BTreeSet<usize>) -> Rendered {
-        render(ws, &self.intents, &self.date, skip)
+    /// The edits again, with only the intents that resolve `finding`: what
+    /// [`gate`] tries to find the finding that breaks validation.
+    fn render_only(&self, ws: &Workspace, finding: usize) -> Rendered {
+        let skip: BTreeSet<usize> = self
+            .intents
+            .iter()
+            .filter(|intent| !intent.findings.contains(&finding))
+            .map(|intent| intent.id)
+            .collect();
+        render(ws, &self.intents, &self.date, &skip)
+    }
+
+    /// What became of finding `index`: exactly one of the three.
+    pub fn outcome(&self, index: usize) -> Outcome {
+        let written = self.files.iter().any(|file| file.findings.contains(&index));
+        if self
+            .not_expressible
+            .iter()
+            .any(|entry| entry.finding == index)
+        {
+            Outcome::NotExpressible { written }
+        } else if written {
+            Outcome::Resolved
+        } else {
+            Outcome::Reported
+        }
     }
 
     /// The number of findings the plan was made for.
@@ -282,6 +324,10 @@ pub fn plan(ws: &Workspace, findings: &[Finding], options: &Options) -> WriteBac
         reported: Vec::new(),
         intents: Vec::new(),
         findings: findings.len(),
+        tenants: findings
+            .iter()
+            .map(|finding| finding.tenant.clone())
+            .collect(),
     };
     if !version::is_date(&options.date) {
         for (index, _) in findings.iter().enumerate() {
@@ -305,8 +351,75 @@ pub fn plan(ws: &Workspace, findings: &[Finding], options: &Options) -> WriteBac
     }
     planner.finish_memberships(findings);
     dedupe(&mut out);
+    shared_tenants(ws, &mut out);
+    for (id, intent) in out.intents.iter_mut().enumerate() {
+        intent.id = id;
+    }
     settle(ws, &mut out);
+    account_for_every_finding(&mut out, findings.len());
     out
+}
+
+/// A rule's field written into a block that deploys to several tenants
+/// changes what the next deploy sends to the others: it is written only when
+/// every tenant of the platform has a finding that writes this value.
+fn shared_tenants(ws: &Workspace, out: &mut WriteBack) {
+    let mut kept = Vec::new();
+    for intent in std::mem::take(&mut out.intents) {
+        let Some(check) = &intent.check else {
+            kept.push(intent);
+            continue;
+        };
+        let tenants = tenant_names(ws, &check.platform);
+        let covered: BTreeSet<&str> = intent
+            .findings
+            .iter()
+            .filter_map(|finding| out.tenants.get(*finding).map(String::as_str))
+            .collect();
+        if tenants.len() <= 1
+            || tenants
+                .iter()
+                .all(|tenant| covered.contains(tenant.as_str()))
+        {
+            kept.push(intent);
+            continue;
+        }
+        let path = intent.op.path();
+        for finding in &intent.findings {
+            out.not_expressible.push(not_expressible(
+                *finding,
+                Some(&path),
+                "shared_block",
+                format!(
+                    "the block deploys to {} tenants of {}, and the next deploy would send this value to the others; only a value every tenant holds is written",
+                    tenants.len(),
+                    check.platform
+                ),
+            ));
+        }
+    }
+    out.intents = kept;
+}
+
+/// Every finding ends in one of the three outcomes: one that no step took up
+/// is listed as not expressible rather than left out.
+fn account_for_every_finding(out: &mut WriteBack, count: usize) {
+    for index in 0..count {
+        let known = out.files.iter().any(|file| file.findings.contains(&index))
+            || out
+                .not_expressible
+                .iter()
+                .any(|entry| entry.finding == index)
+            || out.reported.iter().any(|entry| entry.finding == index);
+        if !known {
+            out.not_expressible.push(not_expressible(
+                index,
+                None,
+                "unplanned",
+                "no edit was planned for the finding".to_owned(),
+            ));
+        }
+    }
 }
 
 /// Two findings that write one path: the same value is one edit for both,
@@ -346,7 +459,8 @@ fn dedupe(out: &mut WriteBack) {
 }
 
 /// Renders the edits, drops the ones that cannot be made or that do not
-/// compile to what the tenant holds, and renders again.
+/// compile to what the tenant holds, and renders again. One field's failure
+/// drops that field's edit only: the finding's other fields are still planned.
 fn settle(ws: &Workspace, out: &mut WriteBack) {
     let mut skip: BTreeSet<usize> = BTreeSet::new();
     for _ in 0..4 {
@@ -359,27 +473,50 @@ fn settle(ws: &Workspace, out: &mut WriteBack) {
             out.files = rendered.files;
             return;
         }
-        for (finding, field, code, reason) in failed {
-            skip.insert(finding);
-            out.not_expressible
-                .push(not_expressible(finding, field.as_deref(), code, reason));
+        for (id, field, code, reason) in failed {
+            skip.insert(id);
+            let findings = out.intents.get(id).map(|intent| intent.findings.clone());
+            for finding in findings.unwrap_or_default() {
+                out.not_expressible.push(not_expressible(
+                    finding,
+                    field.as_deref(),
+                    code,
+                    reason.clone(),
+                ));
+            }
         }
     }
-    // Four rounds did not settle: nothing is written.
+    // Four rounds did not settle: nothing is written, and each finding that
+    // still had an edit says so.
     out.files = Vec::new();
+    for intent in &out.intents {
+        if skip.contains(&intent.id) {
+            continue;
+        }
+        let path = intent.op.path();
+        for finding in &intent.findings {
+            out.not_expressible.push(not_expressible(
+                *finding,
+                Some(&path),
+                "unsettled",
+                "the edits did not settle: nothing was written".to_owned(),
+            ));
+        }
+    }
 }
 
 /// The edits made, and the ones that could not be.
 pub(crate) struct Rendered {
     pub(crate) files: Vec<FileEdit>,
+    /// `(intent, field, code, reason)`.
     pub(crate) failed: Vec<(usize, Option<String>, &'static str, String)>,
 }
 
-/// Applies the intents of the findings not in `skip`, file by file.
+/// Applies the intents not in `skip` (by [`Intent::id`]), file by file.
 fn render(ws: &Workspace, intents: &[Intent], date: &str, skip: &BTreeSet<usize>) -> Rendered {
     let mut by_file: BTreeMap<&Path, Vec<&Intent>> = BTreeMap::new();
     for intent in intents {
-        if intent.findings.iter().all(|finding| skip.contains(finding)) {
+        if skip.contains(&intent.id) {
             continue;
         }
         by_file.entry(&intent.file).or_default().push(intent);
@@ -409,11 +546,29 @@ fn render(ws: &Workspace, intents: &[Intent], date: &str, skip: &BTreeSet<usize>
         let mut findings: Vec<usize> = intents
             .iter()
             .flat_map(|intent| intent.findings.iter().copied())
-            .filter(|finding| !skip.contains(finding))
             .collect();
         findings.sort_unstable();
         findings.dedup();
-        if after != before {
+        // An edit that leaves the file as it is (the file already holds what
+        // the tenant holds) is not a resolution; for an object, the version
+        // bump alone is no edit either.
+        let unchanged: Vec<&Intent> = intents
+            .iter()
+            .filter(|intent| {
+                edit_file(&before, &[*intent], None, date).as_deref() == Ok(before.as_str())
+            })
+            .copied()
+            .collect();
+        if !unchanged.is_empty() {
+            fail_all(
+                &mut rendered,
+                &unchanged,
+                "no_change",
+                "the file already holds what the tenant holds".to_owned(),
+            );
+            continue;
+        }
+        {
             rendered.files.push(FileEdit {
                 path: file.to_path_buf(),
                 object,
@@ -455,12 +610,9 @@ fn blame_ops(
 
 fn fail_all(rendered: &mut Rendered, intents: &[&Intent], code: &'static str, reason: String) {
     for intent in intents {
-        let path = intent.op.path();
-        for finding in &intent.findings {
-            rendered
-                .failed
-                .push((*finding, Some(path.clone()), code, reason.clone()));
-        }
+        rendered
+            .failed
+            .push((intent.id, Some(intent.op.path()), code, reason.clone()));
     }
 }
 
@@ -720,6 +872,7 @@ impl Planner<'_> {
             .text(held)
             .map_err(|refusal| (refusal.code, refusal.reason))?;
         Ok(Intent {
+            id: 0,
             findings: vec![index],
             file: file.to_path_buf(),
             op: FileOp::Yaml(yaml::Op::Set {
@@ -856,6 +1009,7 @@ impl Planner<'_> {
             );
         }
         self.out.intents.push(Intent {
+            id: 0,
             findings: vec![index],
             file,
             op: FileOp::Yaml(yaml::Op::Remove {
@@ -876,6 +1030,21 @@ impl Planner<'_> {
         let key = opentide_schema::platforms::PlatformKey::new(platform);
         crate::plan::tenants(&owned.config, &key).len()
     }
+}
+
+/// The names of the tenants the platform has in the workspace's configuration.
+fn tenant_names(ws: &Workspace, platform: &str) -> Vec<String> {
+    let Ok(owned) = crate::Owned::new(
+        &opentide_schema::vocab::Vocabularies::bundled(),
+        &ws.configuration().resolved,
+    ) else {
+        return Vec::new();
+    };
+    let key = opentide_schema::platforms::PlatformKey::new(platform);
+    crate::plan::tenants(&owned.config, &key)
+        .iter()
+        .map(|tenant| tenant.name.clone())
+        .collect()
 }
 
 /// The tenants' reading of a Sysdig file, for the planner.

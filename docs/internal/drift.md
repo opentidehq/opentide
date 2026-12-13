@@ -263,8 +263,8 @@ the edits, and writes only through a `WriteFs` it is handed.
 
 ```text
 plan(&Workspace, &[Finding], &Options { date, delete }) -> WriteBack { files, not_expressible, reported }
-apply_to_copy(&WriteBack, &Workspace, &validate)        -> Verdict { valid, diagnostics, broke, baseline_failed }
-apply(&WriteBack, &dyn WriteFs)                          -> Result<Applied, ApplyError>
+apply_to_copy(&WriteBack, &Workspace, &validate)        -> Verdict { valid, diagnostics, broke, baseline_failed, proof }
+apply(&WriteBack, &dyn WriteFs, &Validated)             -> Result<Applied, ApplyError>
 ```
 
 * A `Finding` carries the kind (`rule`, `sysdig_falco_definition`, `sysdig_policy_membership`,
@@ -284,8 +284,20 @@ apply(&WriteBack, &dyn WriteFs)                          -> Result<Applied, Appl
   line's: it passes its own). It never touches the disk. On failure `broke` names the findings that
   fail validation alone; when the workspace failed before the write-back (`baseline_failed`) no
   finding is blamed. The command maps `!valid` to `drift_fix_invalid`.
+* `Verdict.proof` is a `Validated` token, `Some` exactly when the gate passed, issued for this write-back
+  (a fingerprint of its files); `apply` takes it and refuses (`NotValidated`) any other, so a caller
+  cannot write what did not pass.
 * `apply` checks that every file still holds the text the plan read, then replaces each with a
-  compare-and-swap, and puts the written ones back if a later write fails.
+  compare-and-swap. When a later write fails it tries to put back every file written before, and names
+  those it could not (`ApplyError::Io.not_restored`).
+* Every finding ends in one `WriteBack::outcome`: `NotExpressible { written }` when any field is listed in
+  `not_expressible` (its expressible fields are still written, `written` says so), else `Resolved`, else
+  `Reported`. A finding no step took up is `unplanned`, and one whose file already holds the value is
+  `no_change`.
+* A rule field is written only when its block serves one tenant of the platform, or every tenant has a finding
+  that writes the same value (`shared_block` otherwise): the next deploy sends the block to all of them.
+* The copy the gate validates is faithful: only the root's `.git`, `node_modules`, `target` and `.venv` are
+  left out, a linked folder inside the root is followed, and a file over 16 MiB fails the copy.
 
 ### Edits
 

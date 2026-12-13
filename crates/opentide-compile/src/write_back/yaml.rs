@@ -490,7 +490,9 @@ impl Cx<'_> {
                 continue;
             }
             let deep = line.len() - line.trim_start_matches(' ').len();
-            if deep <= parent {
+            // Once the first content line sets the indent, a line indented less
+            // than it (a comment, say) is not the block's.
+            if deep <= parent || indent.is_some_and(|first| deep < first) {
                 break;
             }
             indent.get_or_insert(deep);
@@ -521,6 +523,11 @@ impl Cx<'_> {
             let close = part(self.source, start, end)
                 .rfind(']')
                 .map_or(end, |at| start + at + 1);
+            if part(self.source, start, close).contains('#') {
+                return Err(Error::Unsupported(format!(
+                    "{path} is a flow sequence with a comment inside, which a rewrite would lose"
+                )));
+            }
             let list: Vec<String> = numbers.iter().map(i64::to_string).collect();
             out.push(Splice {
                 start,
@@ -542,13 +549,20 @@ impl Cx<'_> {
                 "{path} holds a value that is not an integer"
             )));
         }
-        let mut last_line_end = 0;
+        // The last item's line: where it starts, where its text ends (before
+        // a `\r`), and whether it is kept.
+        let mut last: Option<(usize, usize, bool)> = None;
         let mut indent = 0;
         let mut seen: Vec<i64> = Vec::new();
         for (item, number) in items.iter().zip(held.iter().flatten()) {
             let item_start = self.start(item);
             let line_start = self.line_start(item_start);
             let line_end = self.line_end(item_start);
+            let content_end = if part(self.source, line_start, line_end).ends_with('\r') {
+                line_end - 1
+            } else {
+                line_end
+            };
             indent = item_start - line_start;
             // The dash sits before the value on the item's line.
             let dash = part(self.source, line_start, item_start).trim() == "-";
@@ -557,33 +571,36 @@ impl Cx<'_> {
                     "{path} is not written as a block sequence"
                 )));
             }
-            last_line_end = line_end;
-            if numbers.contains(number) && !seen.contains(number) {
+            let kept = numbers.contains(number) && !seen.contains(number);
+            if kept {
                 seen.push(*number);
             } else {
                 // The item's line goes, with its comment.
-                let from = line_start;
                 let to = (line_end + 1).min(self.source.len());
                 out.push(Splice {
-                    start: from,
+                    start: line_start,
                     end: to,
                     text: String::new(),
                     path: path.to_owned(),
                 });
             }
+            last = Some((line_start, content_end, kept));
         }
         let added: Vec<&i64> = numbers.iter().filter(|n| !seen.contains(n)).collect();
-        if !added.is_empty() {
-            let dash_indent = indent.saturating_sub(2);
-            let mut text = String::new();
-            for number in added {
-                text.push('\n');
-                text.push_str(&" ".repeat(dash_indent));
-                text.push_str(&format!("- {number}"));
-            }
+        if let (false, Some((line_start, content_end, kept))) = (added.is_empty(), last) {
+            let lines: Vec<String> = added
+                .iter()
+                .map(|number| format!("{}- {number}", " ".repeat(indent.saturating_sub(2))))
+                .collect();
+            // After the last kept line; or, when that line goes, in its place.
+            let (at, text) = if kept {
+                (content_end, format!("\n{}", lines.join("\n")))
+            } else {
+                (line_start, format!("{}\n", lines.join("\n")))
+            };
             out.push(Splice {
-                start: last_line_end,
-                end: last_line_end,
+                start: at,
+                end: at,
                 text,
                 path: path.to_owned(),
             });
@@ -639,6 +656,11 @@ impl Cx<'_> {
 
 /// `text` as a single-line scalar in `style`.
 fn inline_text(text: &str, style: Style) -> String {
+    // A character a YAML reader takes for a line break or drops cannot sit
+    // in a plain or single-quoted scalar.
+    if text.chars().any(is_break_like) && style != Style::Double {
+        return node::double_quoted(text);
+    }
     match style {
         Style::Single => single_quoted(text).unwrap_or_else(|| node::double_quoted(text)),
         Style::Double => node::double_quoted(text),
@@ -648,9 +670,15 @@ fn inline_text(text: &str, style: Style) -> String {
     }
 }
 
+/// A character a YAML reader reads as a line break (NEL, line and paragraph
+/// separators) or drops (a byte order mark).
+fn is_break_like(c: char) -> bool {
+    matches!(c, '\u{85}' | '\u{2028}' | '\u{2029}' | '\u{feff}')
+}
+
 /// `'text'`, for a text with no line break or control character.
 fn single_quoted(text: &str) -> Option<String> {
-    if text.chars().any(|c| c.is_control()) || text.is_empty() {
+    if text.chars().any(|c| c.is_control() || is_break_like(c)) || text.is_empty() {
         return None;
     }
     Some(format!("'{}'", text.replace('\'', "''")))
@@ -698,7 +726,9 @@ fn render_block(
         return None;
     }
     let mut out = String::from(marker);
-    if body.starts_with([' ', '\t']) {
+    // The parser takes the indent from the first line that is not empty.
+    let first = body.split('\n').find(|line| !line.is_empty());
+    if first.is_some_and(|line| line.starts_with([' ', '\t'])) {
         out.push_str(&indicator.to_string());
     }
     out.push_str(chomp);
@@ -1256,5 +1286,100 @@ configurations:
             ),
             "é:\n  日本: 新 # 😀\n"
         );
+    }
+
+    #[test]
+    fn an_integer_list_append_in_a_crlf_file_goes_before_the_carriage_return() {
+        let before = "b:\r\n  policies:\r\n    - 101\r\n    - 102\r\n  next: 1\r\n";
+        assert_eq!(
+            edit(before, &[set("b.policies", Value::Ints(vec![101, 102, 9]))]),
+            "b:\r\n  policies:\r\n    - 101\r\n    - 102\r\n    - 9\r\n  next: 1\r\n"
+        );
+    }
+
+    #[test]
+    fn the_last_item_of_a_list_can_be_replaced_or_removed() {
+        let before = "policies:\n  - 101\n  - 102";
+        assert_eq!(
+            edit(before, &[set("policies", Value::Ints(vec![101, 103]))]),
+            "policies:\n  - 101\n  - 103\n"
+        );
+        assert_eq!(
+            edit(before, &[set("policies", Value::Ints(vec![7]))]),
+            "policies:\n  - 7\n"
+        );
+        assert_eq!(
+            edit(before, &[set("policies", Value::Ints(vec![101]))]),
+            "policies:\n  - 101\n"
+        );
+        let before = "a:\n  policies:\n    - 1 # one\n    - 2 # two\n  next: 1\n";
+        assert_eq!(
+            edit(before, &[set("a.policies", Value::Ints(vec![1, 3]))]),
+            "a:\n  policies:\n    - 1 # one\n    - 3\n  next: 1\n"
+        );
+        assert_eq!(
+            edit(before, &[set("a.policies", Value::Ints(vec![3, 4]))]),
+            "a:\n  policies:\n    - 3\n    - 4\n  next: 1\n"
+        );
+    }
+
+    #[test]
+    fn a_comment_after_a_block_scalar_that_is_indented_less_than_it_stays() {
+        let before = "a:\n  q: |\n      one\n    # keep me\n  r: 1\n";
+        assert_eq!(
+            edit(before, &[text("a.q", "two\n")]),
+            "a:\n  q: |\n      two\n    # keep me\n  r: 1\n"
+        );
+    }
+
+    #[test]
+    fn a_leading_empty_line_does_not_hide_an_indented_first_line() {
+        let before = "a:\n  q: x\n";
+        let after = edit(before, &[text("a.q", "\n  indented\nnext")]);
+        let value = node::load(&after).unwrap();
+        assert_eq!(
+            value
+                .root_node()
+                .unwrap()
+                .get("a")
+                .unwrap()
+                .get("q")
+                .unwrap()
+                .as_str(),
+            Some("\n  indented\nnext")
+        );
+        assert!(after.contains("q: |"), "{after}");
+    }
+
+    #[test]
+    fn a_flow_sequence_with_a_comment_inside_is_not_replaced() {
+        let before = "b:\n  policies: [101, # one\n    102]\n";
+        assert!(matches!(
+            apply(before, &[set("b.policies", Value::Ints(vec![1]))]),
+            Err(Error::Unsupported(why)) if why.contains("comment")
+        ));
+        // A comment after the closing bracket is outside it.
+        assert_eq!(
+            edit(
+                "b:\n  policies: [1] # c\n",
+                &[set("b.policies", Value::Ints(vec![2]))]
+            ),
+            "b:\n  policies: [2] # c\n"
+        );
+    }
+
+    #[test]
+    fn line_separators_are_written_double_quoted_in_plain_and_single_quoted_slots() {
+        for before in ["q: x\n", "q: 'x'\n"] {
+            for held in ["a\u{2028}b", "a\u{2029}b", "a\u{85}b", "\u{feff}a"] {
+                let after = edit(before, &[text("q", held)]);
+                assert!(after.starts_with("q: \""), "{after:?}");
+                let value = node::load(&after).unwrap();
+                assert_eq!(
+                    value.root_node().unwrap().get("q").unwrap().as_str(),
+                    Some(held)
+                );
+            }
+        }
     }
 }
