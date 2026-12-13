@@ -965,7 +965,7 @@ const SERVER_MEMBERS: [&str; 2] = ["id", "autoDisabled"];
 ///    `[]`, or an object of such), never `false` or a number;
 /// 2. every member the tenant holds that `expected` does not send is empty or
 ///    `false` (the default of an omitted flag), or one of
-///    [`SERVER_MEMBERS`]: a `scheduleConfig` kept after the block dropped its
+///    `SERVER_MEMBERS`: a `scheduleConfig` kept after the block dropped its
 ///    `schedule` is a difference (a `PUT` may not clear it), as is an outcome
 ///    added in the console, and so is any member whose read form is unknown;
 /// 3. a rule Exabeam stopped (`autoDisabled: true`) differs on `enabled`
