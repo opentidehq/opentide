@@ -184,6 +184,7 @@ target! {
     config_resolve: config_resolve_saved, config_resolve_random;
     vocabularies: vocabularies_saved, vocabularies_random;
     semantic: semantic_saved, semantic_random;
+    sysdig_falco: sysdig_falco_saved, sysdig_falco_random;
     protocol: protocol_saved, protocol_random;
     framing: framing_saved, framing_random;
     session: session_saved, session_random;

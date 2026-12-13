@@ -37,6 +37,7 @@ pub mod pools;
 pub mod query;
 pub mod render;
 pub mod sysdig;
+pub mod sysdig_falco;
 pub mod vocab;
 pub mod workspace;
 
