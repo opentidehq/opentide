@@ -2209,7 +2209,14 @@ fn handle_definition(
     };
     let host = session.host(doc.root);
     let workspace = workspace_index(&host);
-    let object = opentide_analysis::tide::definition(&workspace, &uuid)?;
+    let Some(object) = opentide_analysis::tide::definition(&workspace, &uuid) else {
+        // A signal: the `uuid` line of its definition in the owner's file.
+        let signal = opentide_analysis::tide::find_signal(&workspace, &uuid)?;
+        return Some(lsp::GotoDefinitionResponse::Scalar(lsp::Location {
+            uri: file_uri(&signal.owner.path)?,
+            range: lsp_range(signal.uuid_range()?),
+        }));
+    };
     object_location(&host, &object.path, &uuid).map(lsp::GotoDefinitionResponse::Scalar)
 }
 
@@ -2244,6 +2251,27 @@ fn handle_references(
     };
     let host = session.host(doc.root);
     let workspace = workspace_index(&host);
+    if opentide_analysis::tide::definition(&workspace, &uuid).is_none()
+        && opentide_analysis::tide::find_signal(&workspace, &uuid).is_some()
+    {
+        // A signal: its definition (with the declaration), bindings,
+        // parents and the rules' `detection_model`s, each where it is written.
+        return Some(
+            opentide_analysis::tide::signal_refs(
+                &workspace,
+                &uuid,
+                params.context.include_declaration,
+            )
+            .into_iter()
+            .filter_map(|(object, found)| {
+                Some(lsp::Location {
+                    uri: file_uri(&object.path)?,
+                    range: lsp_range(found.range),
+                })
+            })
+            .collect(),
+        );
+    }
     Some(
         opentide_analysis::tide::find_refs(&workspace, &uuid)
             .into_iter()

@@ -124,6 +124,9 @@ pub fn hover_tide(source: &str, offset: usize, workspace: &[IndexedObject]) -> O
                 o.name, o.object_type, o.uuid, o.path
             ));
         }
+        if let Some(md) = crate::tide::signals::signal_hover(&cursor, value, workspace) {
+            return Some(md);
+        }
         if let Some(field) = field_for(source, &cursor) {
             if let Some(md) = enum_hover(field, value) {
                 return Some(md);
@@ -163,6 +166,10 @@ fn completions_at(
     workspace: &[IndexedObject],
 ) -> Vec<CompletionItem> {
     let schema = document_schema_id(source);
+    if let Some(items) = crate::tide::signals::reuse_completions(source, &schema, cursor, workspace)
+    {
+        return items;
+    }
     if cursor.on_key || cursor.value.is_none() {
         return complete_keys(cursor, &schema);
     }
@@ -439,7 +446,7 @@ fn resolve_field_by_name(label: &str) -> Option<&'static TideField> {
         .or_else(|| (named.len() == 1).then(|| named[0]))
 }
 
-fn document_uuid(source: &str) -> Option<String> {
+pub(super) fn document_uuid(source: &str) -> Option<String> {
     let (_, rest) = source.split_once("uuid:")?;
     let rest = rest.trim_start();
     let token = rest
