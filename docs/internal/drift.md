@@ -201,7 +201,7 @@ issue step runs for exit 1 with the report written, and closes the issue only on
 | `carbon_black_cloud` | watchlist, report, IOC (three objects) | report title | N+1 reads; cache per run; IOC order is not drift |
 | `elastic` ✅ | `GET /api/detection_engine/rules?rule_id=` | tags | per space; `revision`, `updated_by` as evidence; `required_fields` may gain `ecs` (unverified) |
 | `sysdig` | `get_rule` + policies | none | disabled means in no enabled policy; never write (version lock) |
-| `bitdefender` | `getCustomRulesList` `type: 1`, paged | `opentide:<uuid>` tag | `type` defaults to 2 (exclusions); 50 YARA rules a tenant |
+| `bitdefender` ✅ (not yet qualified) | `getCustomRulesList` `type: 1`, paged | `opentide:<uuid>` tag | `type` defaults to 2 (exclusions); one listing per tenant per run (`Tenant::reads`, `ReadCache`), failure kept too; absent is `missing` only from a complete listing, and in sync when expected disabled; 50 YARA rules a tenant |
 | `graylog` | `GET /api/events/definitions/{id}` | `opentide.<uuid>` tag (7.2+) | notification aliases resolve per tenant: compile with the tenant |
 | `exabeam` | `GET /correlation-rules/v2/rules/{id}` | description line | `autoDisabled`; 100 req/min: use the shared pacer, prefer the list |
 | `google_secops` | rule + RuleDeployment | none | compare the latest revision only; never `revisionId` |

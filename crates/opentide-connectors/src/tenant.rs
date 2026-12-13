@@ -9,7 +9,9 @@
 //! different `ssl` settings get different clients (#742: the first tenant's
 //! settings used to apply to all).
 
+use std::any::Any;
 use std::collections::BTreeMap;
+use std::sync::Arc;
 
 use opentide_compile::config::Config;
 use opentide_core::json::{Json, Object};
@@ -65,6 +67,41 @@ pub struct Tenant {
     /// in file order: they name no credential. A table of arrays of `{ id,
     /// name }` is here per entry, as `policies.<entry>`: each id's label.
     pub tables: BTreeMap<String, Vec<(String, String)>>,
+    /// What one read of the tenant answered, kept for the run
+    /// ([`ReadCache`]).
+    pub reads: ReadCache,
+}
+
+/// One answer kept for the life of a [`Tenant`], which a run builds once per
+/// tenant: a read-back that has to list a tenant's rules lists it once and
+/// every rule of the run asks the kept listing, a failure included. A clone of
+/// the tenant shares it. It holds one value, of the type the first reader
+/// asked for.
+#[derive(Clone, Default)]
+pub struct ReadCache(Arc<tokio::sync::OnceCell<Arc<dyn Any + Send + Sync>>>);
+
+impl std::fmt::Debug for ReadCache {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("ReadCache")
+            .field("kept", &self.0.initialized())
+            .finish()
+    }
+}
+
+impl ReadCache {
+    /// The kept value, made by *read* the first time and never again. `None`
+    /// when what is kept is of another type than `T`.
+    pub async fn get_or_read<T, F>(&self, read: F) -> Option<Arc<T>>
+    where
+        T: Any + Send + Sync,
+        F: std::future::Future<Output = T>,
+    {
+        let kept = self
+            .0
+            .get_or_init(|| async { Arc::new(read.await) as Arc<dyn Any + Send + Sync> })
+            .await;
+        Arc::clone(kept).downcast::<T>().ok()
+    }
 }
 
 impl Tenant {
@@ -178,6 +215,7 @@ impl Tenant {
             legacy_variables,
             lists,
             tables,
+            reads: ReadCache::default(),
         })
     }
 

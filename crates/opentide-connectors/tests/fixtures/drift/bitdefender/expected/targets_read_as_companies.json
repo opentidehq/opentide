@@ -1,0 +1,22 @@
+{
+  "differences": [
+    {
+      "expected": {
+        "companiesIds": [
+          "61827b8036492c2fc0718722"
+        ]
+      },
+      "kind": "changed",
+      "observed": {
+        "companies": [
+          {
+            "_id": "61827b8036492c2fc0718722",
+            "name": "Acme"
+          }
+        ]
+      },
+      "path": "targets"
+    }
+  ],
+  "in_sync": false
+}

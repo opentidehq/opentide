@@ -1,0 +1,37 @@
+{
+  "differences": [
+    {
+      "expected": [
+        {
+          "enabled": false,
+          "type": 1
+        },
+        {
+          "enabled": true,
+          "settings": {
+            "includeChildren": true,
+            "includeParent": false
+          },
+          "type": 2
+        }
+      ],
+      "kind": "changed",
+      "observed": [
+        {
+          "enabled": false,
+          "type": 1
+        },
+        {
+          "enabled": true,
+          "settings": {
+            "includeChildrenProcesses": true,
+            "includeParentProcess": false
+          },
+          "type": 2
+        }
+      ],
+      "path": "settings.automaticActions"
+    }
+  ],
+  "in_sync": false
+}

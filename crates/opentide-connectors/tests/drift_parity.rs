@@ -23,7 +23,7 @@ use opentide_compile::Json;
 use opentide_connectors::connector::{Audit, AuditRequest, AuditState, Expect};
 use opentide_connectors::drift::resolve_placeholders;
 use opentide_connectors::splunk::{self, SavedSearch};
-use opentide_connectors::{crowdstrike, datadog, elastic, sentinel};
+use opentide_connectors::{bitdefender, crowdstrike, datadog, elastic, sentinel};
 
 fn root() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/drift")
@@ -173,6 +173,18 @@ fn datadog_drift_is_the_deploys_check_and_explains_it() {
                 held.as_object().unwrap(),
             )
             .is_empty()
+        },
+    );
+}
+
+#[test]
+fn bitdefender_drift_is_the_deploys_check_and_explains_it() {
+    check(
+        "bitdefender",
+        |request, held| bitdefender::audit_held(request, Some(held)),
+        |request, held| {
+            let sent = bitdefender::sent_by_update(request, held).unwrap();
+            !bitdefender::unchanged(held, &sent)
         },
     );
 }

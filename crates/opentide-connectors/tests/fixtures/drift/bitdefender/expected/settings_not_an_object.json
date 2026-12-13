@@ -1,0 +1,37 @@
+{
+  "differences": [
+    {
+      "expected": {
+        "automaticActions": [
+          {
+            "enabled": false,
+            "type": 1
+          },
+          {
+            "enabled": true,
+            "settings": {
+              "includeChildren": true,
+              "includeParent": false
+            },
+            "type": 2
+          }
+        ],
+        "criteriaList": [
+          {
+            "field": "Process.Name",
+            "relation": "is",
+            "value": "cmd.exe"
+          }
+        ],
+        "filters": [],
+        "severity": 2,
+        "status": 1,
+        "target": "process"
+      },
+      "kind": "changed",
+      "observed": null,
+      "path": "settings"
+    }
+  ],
+  "in_sync": false
+}
