@@ -100,6 +100,10 @@ const MULTIBYTE_ONE_IN: u8 = 3;
 /// (`generate::alias`): one rule in this many (#2993).
 const ALIAS_ONE_IN: u8 = 4;
 
+/// How often the generated mode of `semantic` gives one duration of its rule a count at the edge
+/// of an integer (`generate::fault::extreme_count`): one rule in this many (#3584, for #1928).
+const EXTREME_COUNT_ONE_IN: u8 = 3;
+
 /// The generated mode of `semantic`: a rule and a configuration folder drawn
 /// together, the folder written into the workspace the rule is validated in.
 /// A rule of any revision, valid or with one field wrong, over a folder that
@@ -114,7 +118,8 @@ pub fn semantic_generated(u: &mut Unstructured<'_>) {
 }
 
 /// The rule and the configuration folder [`semantic_generated`] draws: a rule of either revision,
-/// sometimes with a multi-byte character put in it and sometimes with an alias chain after it.
+/// sometimes with a multi-byte character put in it, sometimes with an alias chain after it and
+/// sometimes with a duration whose count is at the edge of an integer.
 fn semantic_input(draw: &mut Draw<'_, '_>) -> (Object, Config) {
     let kind = if draw.flip() {
         ObjectKind::RuleV1_1
@@ -128,8 +133,18 @@ fn semantic_input(draw: &mut Draw<'_, '_>) -> (Object, Config) {
         rule.text = render::yaml(draw, &rule.value);
     }
     // After the multi-byte step, for the same reason (#1927).
-    if draw.chance(1, ALIAS_ONE_IN) {
-        rule.text.push_str(&alias::chain(draw));
+    let chain = draw.chance(1, ALIAS_ONE_IN).then(|| alias::chain(draw));
+    if let Some(chain) = &chain {
+        rule.text.push_str(chain);
+    }
+    // After the alias step, for the same reason (#3584): the rule is written again, and the
+    // chain, if any, put back after it.
+    if draw.chance(1, EXTREME_COUNT_ONE_IN) && fault::extreme_count(draw, &mut rule.value).is_some()
+    {
+        rule.text = render::yaml(draw, &rule.value);
+        if let Some(chain) = &chain {
+            rule.text.push_str(chain);
+        }
     }
     (rule, config)
 }
@@ -1008,15 +1023,22 @@ mod tests {
         if draw.chance(1, MULTIBYTE_ONE_IN) && fault::multibyte(draw, &mut rule.value).is_some() {
             rule.text = render::yaml(draw, &rule.value);
         }
+        let mut chain = String::new();
         if draw.chance(1, ALIAS_ONE_IN) {
-            rule.text.push_str(&alias::chain(draw));
+            chain = alias::chain(draw);
+            rule.text.push_str(&chain);
+        }
+        if draw.chance(1, EXTREME_COUNT_ONE_IN)
+            && fault::extreme_count(draw, &mut rule.value).is_some()
+        {
+            rule.text = render::yaml(draw, &rule.value) + &chain;
         }
         rule.text
     }
 
     #[test]
     fn the_semantic_input_makes_each_choice_only_when_it_is_reached() {
-        let (mut multibyte, mut aliased) = (0, 0);
+        let (mut multibyte, mut aliased, mut extreme) = (0, 0, 0);
         for seed in 0..300u64 {
             let data = bytes(seed + 900, 900);
             let mut u = Unstructured::new(&data);
@@ -1031,10 +1053,19 @@ mod tests {
             );
             multibyte += usize::from(!rule.text.is_ascii());
             aliased += usize::from(rule.text.contains("&a0"));
+            extreme += usize::from(
+                [
+                    "9223372036854775807",
+                    "9223372036854775808",
+                    "18446744073709551616",
+                ]
+                .iter()
+                .any(|count| rule.text.contains(count)),
+            );
         }
         assert!(
-            multibyte > 0 && aliased > 0,
-            "{multibyte} multi-byte, {aliased} aliased"
+            multibyte > 0 && aliased > 0 && extreme > 0,
+            "{multibyte} multi-byte, {aliased} aliased, {extreme} at the edge of an integer"
         );
     }
 
