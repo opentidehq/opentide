@@ -1,0 +1,11 @@
+{
+  "differences": [
+    {
+      "expected": "#event_simpleName=ProcessRollup2 CommandLine=/-enc/i\n| groupBy([aid])",
+      "kind": "changed",
+      "observed": "#event_simpleName=ProcessRollup2",
+      "path": "search.filter"
+    }
+  ],
+  "in_sync": false
+}

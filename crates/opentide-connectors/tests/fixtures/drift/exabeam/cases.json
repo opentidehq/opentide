@@ -1,0 +1,17 @@
+{
+  "email_recipients_edited": {
+    "compiled": "email"
+  },
+  "disabled_rule_held_disabled": {
+    "compiled": "disable",
+    "disabled": true
+  },
+  "disabled_rule_held_enabled": {
+    "compiled": "disable",
+    "disabled": true
+  },
+  "disabled_rule_stopped_by_exabeam": {
+    "compiled": "disable",
+    "disabled": true
+  }
+}
