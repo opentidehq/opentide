@@ -540,14 +540,19 @@ async fn update(
     let mut held = Object::new();
     held.insert("rule".into(), remote.clone());
     held.insert("deployment".into(), deployment.clone());
-    if unchanged(&Json::Object(held), &expected(rule)) {
-        outcome.unchanged = true;
-        return Ok(());
-    }
     let mut allowed: Vec<String> = match remote.get("allowedRunFrequencies") {
         Some(Json::Array(items)) => items.iter().map(Json::to_text).collect(),
         _ => Vec::new(),
     };
+    if unchanged(&Json::Object(held), &expected(rule)) {
+        // A frequency Google no longer allows is a configuration error the
+        // user must see, whether or not the rule matches.
+        if !disabling && !frequency_allowed(rule, &allowed, outcome) {
+            return Ok(());
+        }
+        outcome.unchanged = true;
+        return Ok(());
+    }
     let text = &rule.assembled.text;
     let changed = remote.get("text").and_then(Json::as_str) != Some(text.as_str());
     let mut text_ok = true;

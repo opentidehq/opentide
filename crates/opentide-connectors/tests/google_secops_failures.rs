@@ -543,6 +543,40 @@ fn a_rule_held_as_sent_is_read_and_not_written() {
     });
 }
 
+/// A frequency Google no longer allows fails the rule even when the
+/// instance holds the rule as sent: nothing is written and it is not
+/// `unchanged`.
+#[test]
+fn a_held_rule_naming_a_frequency_google_no_longer_allows_still_fails() {
+    runtime().block_on(async {
+        let api = server().await;
+        let remote = json!({"text": TEXT, "etag": "e1", "allowedRunFrequencies": ["DAILY"]});
+        serve(&api, on("GET", &rule_path()), answer(200, remote), 1).await;
+        let state = json!({"enabled": true, "alerting": true, "runFrequency": "LIVE"});
+        serve(&api, on("GET", &deployment()), answer(200, state), 1).await;
+        serve(&api, on("PATCH", &deployment()), ok(), 0).await;
+        serve(&api, on("PATCH", &rule_path()), ok(), 0).await;
+        let mut live = rule(Action::Update(ID.to_owned()));
+        live.run_frequency = Some("LIVE".to_owned());
+        live.run_state = opentide_compile::google_secops::run_state(
+            &opentide_compile::google_secops::RunSettings {
+                run_frequency: Some(
+                    opentide_schema::objects::platform::google_secops::RunFrequency::Live,
+                ),
+                ..Default::default()
+            },
+            opentide_compile::strategy::StatusStrategy::Release,
+        );
+        let outcome = deploy(&api, &live).await;
+        assert_eq!(
+            codes(&outcome).0,
+            ["google_secops_run_frequency_not_allowed"]
+        );
+        assert!(!outcome.unchanged);
+        api.verify().await;
+    });
+}
+
 /// Through the framework trait, an update of a rule held as sent raises the
 /// `rule_unchanged` event, which the command line reports as `unchanged`.
 #[test]
