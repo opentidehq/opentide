@@ -494,7 +494,7 @@ pub fn compare(
     let request = Request {
         strategies: run_strategies(args),
         all: true,
-        platform: dry_run_platform(&platforms),
+        platforms: platforms.clone(),
         keep_deprecated: Some(true),
         cwd: cx.cwd.to_path_buf(),
         plugins: crate::plugins::plugin_ids(),
@@ -644,15 +644,6 @@ fn read_shards(
 /// Whether the run compares *kind*: `--kind` names it, or names none.
 fn compares(selected: &[String], kind: &str) -> bool {
     selected.is_empty() || selected.iter().any(|name| name == kind)
-}
-
-/// What narrows the dry run itself: one platform. Several are the union of
-/// the expectations of the full plan, which the run filters.
-fn dry_run_platform(platforms: &[String]) -> Option<String> {
-    match platforms {
-        [only] => Some(only.clone()),
-        _ => None,
-    }
 }
 
 /// Whether *rule* is on a platform the run was asked for (all, when none).
