@@ -1,0 +1,122 @@
+---
+source: crates/opentide-cli/tests/common/snapshot.rs
+description: drift/json/drift-inflight/inflight-shards
+---
+args: opentide --json drift
+exit: 1
+
+━━━ stdout · json, 1 lines
+{
+  "command": "drift",
+  "duration_ms": 0,
+  "error": "4 objects out of step with the repository",
+  "exit_code": 1,
+  "failure": {
+    "argument": null,
+    "code": "drift_found",
+    "crash_log": null,
+    "message": "4 objects out of step with the repository",
+    "suggestion": null
+  },
+  "findings": [
+    {
+      "differences": [],
+      "expect": "enabled",
+      "inflight": null,
+      "kind": "rule",
+      "name": "Fresh shard",
+      "notes": [],
+      "platform": "datadog",
+      "reason": null,
+      "remote_id": null,
+      "state": "not_deployed",
+      "status": "DEVELOPMENT",
+      "tenant": "eu",
+      "uuid": "00000000-0000-4000-8052-000000000001"
+    },
+    {
+      "differences": [],
+      "expect": "enabled",
+      "inflight": null,
+      "kind": "rule",
+      "name": "Stale shard",
+      "notes": [
+        "stale_inflight"
+      ],
+      "platform": "datadog",
+      "reason": null,
+      "remote_id": null,
+      "state": "not_deployed",
+      "status": "DEVELOPMENT",
+      "tenant": "eu",
+      "uuid": "00000000-0000-4000-8052-000000000002"
+    },
+    {
+      "differences": [],
+      "expect": "enabled",
+      "inflight": null,
+      "kind": "rule",
+      "name": "Fresh shard",
+      "notes": [],
+      "platform": "datadog",
+      "reason": null,
+      "remote_id": null,
+      "state": "not_deployed",
+      "status": "DEVELOPMENT",
+      "tenant": "us",
+      "uuid": "00000000-0000-4000-8052-000000000001"
+    },
+    {
+      "differences": [],
+      "expect": "enabled",
+      "inflight": null,
+      "kind": "rule",
+      "name": "Stale shard",
+      "notes": [],
+      "platform": "datadog",
+      "reason": null,
+      "remote_id": null,
+      "state": "not_deployed",
+      "status": "DEVELOPMENT",
+      "tenant": "us",
+      "uuid": "00000000-0000-4000-8052-000000000002"
+    }
+  ],
+  "message": "4 objects out of step with the repository",
+  "next_actions": [
+    {
+      "command": "opentide --json deploy --strategy RELEASE --all --dry-run",
+      "reason": "preview what a deploy would put back on the drifted tenants"
+    }
+  ],
+  "ok": true,
+  "platforms": [
+    {
+      "kinds": [
+        "rule"
+      ],
+      "platform": "datadog",
+      "supported": true,
+      "tenants": [
+        "eu",
+        "us"
+      ]
+    }
+  ],
+  "schema_version": 1,
+  "status": "issues",
+  "summary": {
+    "drifted": 0,
+    "in_sync": 0,
+    "inflight": 0,
+    "lingering": 0,
+    "missing": 0,
+    "not_deployed": 4,
+    "not_reached": 0,
+    "objects": 4,
+    "unreadable": 0,
+    "unsupported": 0
+  }
+}
+
+━━━ stderr · empty
