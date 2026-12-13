@@ -13,8 +13,8 @@ use opentide_compile::Json;
 use opentide_compile::write_back::reverse::{self, Seg};
 use opentide_connectors::connector::{Audit, AuditRequest, Expect};
 use opentide_connectors::{
-    bitdefender, carbon_black, crowdstrike, datadog, elastic, exabeam, graylog, microsoft_defender,
-    sentinel, sentinel_one,
+    bitdefender, carbon_black, crowdstrike, datadog, elastic, exabeam, graylog, harfanglab,
+    microsoft_defender, sentinel, sentinel_one, splunk, sysdig,
 };
 
 fn root() -> PathBuf {
@@ -70,6 +70,29 @@ fn audit(platform: &str, held: &Json) -> Audit {
         "graylog" => graylog::audit_held(&request, Some(held)),
         "carbon_black_cloud" => carbon_black::audit_held(&request, Some(held)).unwrap(),
         "microsoft_defender" => microsoft_defender::audit_held(&request, Some(held)),
+        "splunk" => splunk::audit_held(&request, Some(held)),
+        "harfanglab" => harfanglab::audit_held(&request, Some(held)),
+        "sysdig" => {
+            // `held` is the case: `{rule, policies, recorded}`.
+            let request = AuditRequest {
+                rule_id: "4242".into(),
+                compiled: None,
+                ..request
+            };
+            let rule = held.get("rule").filter(|rule| !rule.is_null());
+            let listed: Vec<opentide_compile::json::Object> = held
+                .get("policies")
+                .and_then(Json::as_array)
+                .unwrap()
+                .iter()
+                .map(|policy| policy.as_object().unwrap().clone())
+                .collect();
+            let name = rule
+                .and_then(|rule| rule.get("name"))
+                .and_then(Json::as_str);
+            let holding = sysdig::held_by_recorded(&listed, &[], name.unwrap()).unwrap();
+            sysdig::audit_held(&request, rule, &holding)
+        }
         other => panic!("{other}"),
     }
 }
@@ -190,6 +213,35 @@ const CHANGES: &[(&str, &str, &str, &str, &str)] = &[
         "settings.severity",
         "3",
         "severity",
+    ),
+    // Splunk names its dotted keys with an escape: `alert\.severity`.
+    (
+        "splunk",
+        "as_splunk_answers",
+        "search",
+        "\"index=x\"",
+        "query",
+    ),
+    (
+        "splunk",
+        "as_splunk_answers",
+        "alert\\.severity",
+        "\"3\"",
+        "severity",
+    ),
+    (
+        "harfanglab",
+        "sigma_as_the_tenant_answers",
+        "content",
+        "\"title: x\\n\"",
+        "signature",
+    ),
+    (
+        "sysdig",
+        "as_sysdig_answers",
+        "rule.details.priority",
+        "\"ERROR\"",
+        "priority",
     ),
 ];
 
