@@ -1,0 +1,181 @@
+# The level column of "Statuses and levels" under different budgets. Levels are ordered off < info < warning < error.
+#   no_data: warning, or breach when that is lower.   would_deactivate: breach, never below warning.
+#   grandfathered: breach, never above warning.       unsupported: info.   excepted: info.
+
+[budgets.breach_error]
+daily_mean = 5
+daily_peak = 25
+breach = "error"
+unmeasured = "error"
+estimated_breach = "warning"
+grandfather = true
+
+[budgets.breach_warning]
+daily_mean = 5
+daily_peak = 25
+breach = "warning"
+unmeasured = "warning"
+estimated_breach = "warning"
+grandfather = true
+
+[budgets.breach_info]
+daily_mean = 5
+daily_peak = 25
+breach = "info"
+unmeasured = "info"
+estimated_breach = "info"
+grandfather = true
+
+[budgets.breach_off]
+daily_mean = 5
+daily_peak = 25
+breach = "off"
+unmeasured = "off"
+estimated_breach = "off"
+grandfather = true
+
+[[case]]
+name = "no_data under breach error: warning"
+budget = "breach_error"
+[case.result]
+fidelity = "replayed"
+source_events = 0
+[case.expect]
+status = "no_data"
+level = "warning"
+
+[[case]]
+name = "no_data under breach warning: warning"
+budget = "breach_warning"
+[case.result]
+fidelity = "replayed"
+source_events = 0
+[case.expect]
+status = "no_data"
+level = "warning"
+
+[[case]]
+name = "no_data under breach info: info (breach is lower)"
+budget = "breach_info"
+[case.result]
+fidelity = "replayed"
+source_events = 0
+[case.expect]
+status = "no_data"
+level = "info"
+
+[[case]]
+name = "no_data under breach off: off (breach is lower)"
+budget = "breach_off"
+[case.result]
+fidelity = "replayed"
+source_events = 0
+[case.expect]
+status = "no_data"
+level = "off"
+
+[[case]]
+name = "would_deactivate under breach error"
+budget = "breach_error"
+[case.result]
+fidelity = "replayed"
+would_deactivate = true
+[case.expect]
+status = "would_deactivate"
+level = "error"
+
+[[case]]
+name = "would_deactivate under breach info: never below warning"
+budget = "breach_info"
+[case.result]
+fidelity = "replayed"
+would_deactivate = true
+[case.expect]
+status = "would_deactivate"
+level = "warning"
+
+[[case]]
+name = "would_deactivate under breach off: never below warning"
+budget = "breach_off"
+[case.result]
+fidelity = "replayed"
+would_deactivate = true
+[case.expect]
+status = "would_deactivate"
+level = "warning"
+
+[[case]]
+name = "grandfathered under breach error: never above warning"
+budget = "breach_error"
+[case.result]
+fidelity = "replayed"
+daily_mean = 41.2
+daily_peak = 97
+base = { daily_mean = 45, daily_peak = 100 }
+[case.expect]
+status = "grandfathered"
+level = "warning"
+
+[[case]]
+name = "grandfathered under breach info"
+budget = "breach_info"
+[case.result]
+fidelity = "replayed"
+daily_mean = 41.2
+daily_peak = 97
+base = { daily_mean = 45, daily_peak = 100 }
+[case.expect]
+status = "grandfathered"
+level = "info"
+
+[[case]]
+name = "grandfathered under breach off"
+budget = "breach_off"
+[case.result]
+fidelity = "replayed"
+daily_mean = 41.2
+daily_peak = 97
+base = { daily_mean = 45, daily_peak = 100 }
+[case.expect]
+status = "grandfathered"
+level = "off"
+
+[[case]]
+name = "over under breach info"
+budget = "breach_info"
+[case.result]
+fidelity = "native"
+daily_mean = 41.2
+daily_peak = 97
+[case.expect]
+status = "over"
+level = "info"
+
+[[case]]
+name = "over under breach off: over, at level off"
+budget = "breach_off"
+[case.result]
+fidelity = "native"
+daily_mean = 41.2
+daily_peak = 97
+[case.expect]
+status = "over"
+level = "off"
+
+[[case]]
+name = "unsupported is info under any budget"
+budget = "breach_off"
+[case.result]
+unsupported = true
+[case.expect]
+status = "unsupported"
+level = "info"
+
+[[case]]
+name = "unreachable under breach off"
+budget = "breach_off"
+[case.result]
+unreachable = true
+[case.expect]
+status = "unreachable"
+level = "off"
