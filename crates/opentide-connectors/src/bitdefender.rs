@@ -1055,19 +1055,25 @@ const SETTINGS_WRITTEN_BY_GRAVITYZONE: [&str; 1] = ["enableAutomaticActions"];
 /// It sets the members it is sent and keeps the stored value of every
 /// optional member it is not sent: "GravityZone keeps the stored value of
 /// any optional parameter it is not sent" (bitdefender-1.0, Deploy, the
-/// `updateCustomRule` requirement). It is not a full replace, so a held
-/// member the write does not carry (`id`, `owner`, `companyId`, `subtype`:
-/// RFC 0016, "Custom rule methods", takes no `subtype` on an update) stays
-/// as it is and does not count. The deploy sends the whole payload all the
-/// same, so no member goes unsent.
+/// `updateCustomRule` requirement). It is not a full replace. So:
+///
+/// - a sent member must equal the held one;
+/// - a member the block can set (`description`, `tags`, `targets`, and any
+///   `settings` key) that the body omits stays on the tenant, so the held
+///   value must be empty (absent, `null`, `""`, `[]` or `{}`), else a value
+///   removed from the repository would stay and drift would hide it (drift
+///   1.3, "in sync = the tenant holds what the repository defines");
+/// - a member the block can never set (`id`, `owner`, `companyId`,
+///   `subtype`: RFC 0016, "Custom rule methods", takes no `subtype` on an
+///   update) stays as it is and does not count.
 ///
 /// The public `updateCustomRule` page says neither whether an omitted
 /// optional parameter is kept, nor whether `settings` is merged into the
 /// stored settings or replaces them. The first is taken from the platform
-/// spec above. The second is not known, so `settings` is compared both
-/// ways: every sent setting must equal the held one, and a held setting the
-/// write does not carry is a change (replaced, it would be removed), except
-/// the members GravityZone writes itself ([`SETTINGS_WRITTEN_BY_GRAVITYZONE`]).
+/// spec above. A held setting the write does not carry is accepted only
+/// when empty, which is right whether the write merges or replaces; the
+/// exception is the members GravityZone writes itself
+/// ([`SETTINGS_WRITTEN_BY_GRAVITYZONE`]).
 ///
 /// # Member names and forms
 ///
@@ -1096,21 +1102,43 @@ pub fn unchanged(held: &Json, sent: &Json) -> bool {
     let (Json::Object(held), Json::Object(sent)) = (held, sent) else {
         return false;
     };
-    sent.iter().all(|(key, value)| match key.as_str() {
+    let carried = sent.iter().all(|(key, value)| match key.as_str() {
         "ruleId" => true,
         "settings" => match (held.get("settings"), value) {
             (Some(Json::Object(held)), Json::Object(sent)) => {
                 sent.iter()
                     .all(|(name, value)| held.get(name) == Some(value))
-                    && held.iter().all(|(name, _)| {
+                    && held.iter().all(|(name, value)| {
                         sent.contains_key(name)
                             || SETTINGS_WRITTEN_BY_GRAVITYZONE.contains(&name.as_str())
+                            || is_empty(value)
                     })
             }
             _ => false,
         },
         _ => held.get(key) == Some(value),
-    })
+    });
+    // What the block can set and the body omits stays on the tenant.
+    carried
+        && OPTIONAL_MEMBERS
+            .iter()
+            .all(|key| sent.contains_key(*key) || held.get(*key).is_none_or(is_empty))
+}
+
+/// The optional top-level members a block can set (`updateCustomRule`'s
+/// `description`, `tags` and `targets`): one the body omits stays on the
+/// tenant, so [`unchanged`] wants it empty there.
+const OPTIONAL_MEMBERS: [&str; 3] = ["description", "tags", "targets"];
+
+/// Nothing: `null`, `""`, `[]` or `{}`.
+fn is_empty(value: &Json) -> bool {
+    match value {
+        Json::Null => true,
+        Json::Str(text) => text.is_empty(),
+        Json::Array(items) => items.is_empty(),
+        Json::Object(fields) => fields.is_empty(),
+        _ => false,
+    }
 }
 
 /// A compiled rule read back from `createCustomRule` params (a
@@ -1716,11 +1744,37 @@ mod tests {
     }
 
     #[test]
-    fn an_empty_update_is_unchanged_whatever_is_held() {
-        assert!(unchanged(
-            &base_held(),
-            &parse(r#"{"ruleId": "6372b7a3897aaa77ee021642"}"#)
-        ));
-        assert!(unchanged(&base_held(), &parse("{}")));
+    fn an_optional_member_the_body_omits_must_be_empty_on_the_tenant() {
+        let non_empty = [
+            ("description", Json::from("kept")),
+            ("tags", parse(r#"["kept"]"#)),
+            ("targets", parse(r#"{"companyId": "c"}"#)),
+        ];
+        for (key, value) in non_empty {
+            let omitted = with(&base_sent(), &[key], None);
+            assert!(
+                !unchanged(&with(&base_held(), &[key], Some(value)), &omitted),
+                "{key}"
+            );
+            for empty in [Json::Null, "".into(), parse("[]"), parse("{}")] {
+                assert!(
+                    unchanged(&with(&base_held(), &[key], Some(empty)), &omitted),
+                    "{key}"
+                );
+            }
+            assert!(
+                unchanged(&with(&base_held(), &[key], None), &omitted),
+                "{key} absent"
+            );
+        }
+    }
+
+    #[test]
+    fn the_members_a_block_never_sets_stay_ignored() {
+        let bare = parse(r#"{"ruleId": "6372b7a3897aaa77ee021642"}"#);
+        let held = parse(r#"{"id": "x", "owner": "o", "companyId": "c", "subtype": 1}"#);
+        assert!(unchanged(&held, &bare));
+        assert!(unchanged(&parse("{}"), &parse("{}")));
+        assert!(!unchanged(&base_held(), &bare));
     }
 }
