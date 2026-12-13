@@ -1006,12 +1006,21 @@ fn a_stopped_rule_is_drifted_at_its_own_member_unless_expected_disabled() {
 }
 
 #[test]
-fn only_an_error_body_is_exabeams_not_found() {
-    assert!(is_rule_not_found(&reply(
-        404,
-        r#"{"errors":[{"code":"c","message":"m"}],"traceId":"t"}"#
-    )));
+fn only_an_error_body_that_names_the_rule_is_exabeams_not_found() {
+    let id = "016dbc1d-a727-43df-a143-9546dcc81a5a";
+    let named =
+        format!(r#"{{"errors":[{{"code":"c","message":"Rule {id} not found"}}],"traceId":"t"}}"#);
+    assert!(is_rule_not_found(&reply(404, &named), id));
+    // The id's case does not matter.
+    assert!(is_rule_not_found(
+        &reply(404, &named.replace(id, &id.to_uppercase())),
+        id
+    ));
+    // Another rule's, an error naming nothing, or no error at all is the route's.
+    let other = named.replace("016dbc1d", "ffffffff");
     for body in [
+        other.as_str(),
+        r#"{"errors":[{"code":"c","message":"not found"}]}"#,
         "",
         "not json",
         "{}",
@@ -1019,6 +1028,76 @@ fn only_an_error_body_is_exabeams_not_found() {
         r#"{"errors":7}"#,
         "[]",
     ] {
-        assert!(!is_rule_not_found(&reply(404, body)), "{body}");
+        assert!(!is_rule_not_found(&reply(404, body), id), "{body}");
+    }
+    assert!(!is_rule_not_found(&reply(404, &named), ""));
+}
+
+/// The explanation lists what `unchanged` rejects: removing any flag the
+/// body sends from the held rule is drift with that member named.
+#[test]
+fn a_sent_flag_the_tenant_lacks_is_listed_wherever_it_is() {
+    use crate::connector::{AuditState, Expect};
+    fn flags(value: &Json, at: &mut Vec<String>, found: &mut Vec<Vec<String>>) {
+        match value {
+            Json::Object(members) => {
+                for (key, member) in members {
+                    at.push(key.clone());
+                    if matches!(member, Json::Bool(_)) {
+                        found.push(at.clone());
+                    }
+                    flags(member, at, found);
+                    at.pop();
+                }
+            }
+            Json::Array(items) => {
+                for (index, item) in items.iter().enumerate() {
+                    at.push(format!("[{index}]"));
+                    flags(item, at, found);
+                    at.pop();
+                }
+            }
+            _ => {}
+        }
+    }
+    for fixture in [
+        "../../tests/fixtures/exabeam/rule-exabeam-threshold-1.0.create.api.json",
+        "../../tests/fixtures/exabeam/rule-exabeam-sequence-1.0.create.api.json",
+    ] {
+        let text =
+            std::fs::read_to_string(std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join(fixture))
+                .unwrap();
+        let sent: Json = serde_json::from_str(&text).unwrap();
+        let sent = sent.get("body").cloned().unwrap();
+        let mut paths = Vec::new();
+        flags(&sent, &mut Vec::new(), &mut paths);
+        assert!(!paths.is_empty());
+        for path in paths {
+            let mut held = serde_json::to_value(&sent).unwrap();
+            let mut cursor = &mut held;
+            for (index, step) in path.iter().enumerate() {
+                if index + 1 == path.len() {
+                    cursor.as_object_mut().unwrap().remove(step);
+                } else if let Some(number) = step.strip_prefix('[') {
+                    let number: usize = number.trim_end_matches(']').parse().unwrap();
+                    cursor = &mut cursor[number];
+                } else {
+                    cursor = &mut cursor[step.as_str()];
+                }
+            }
+            let held: Json = serde_json::from_value(held).unwrap();
+            let request = crate::connector::AuditRequest {
+                rule_id: "id".into(),
+                expect: Expect::Present,
+                disabled: false,
+                body: sent.clone(),
+            };
+            let audit = audit_held(&request, Some(&held));
+            let rejected = !unchanged(&held, &sent);
+            // `true` flags and `false` flags alike: the verdict and the
+            // explanation agree.
+            assert_eq!(audit.state == AuditState::Drifted, rejected, "{path:?}");
+            assert_eq!(!audit.differences.is_empty(), rejected, "{path:?}");
+        }
     }
 }

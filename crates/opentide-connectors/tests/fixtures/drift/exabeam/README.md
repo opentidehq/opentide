@@ -19,7 +19,7 @@
 | `as_exabeam_answers` | in sync: the documented server-written members |
 | `number_in_another_form` | in sync: `30` and `30.0` |
 | `empty_members_the_tenant_adds` | in sync: empty or `null` members the body omits |
-| `delay_config_left_out` | a sent member the tenant lacks |
+| `delay_config_left_out`, `sent_false_the_tenant_lacks` | a sent member the tenant lacks (a `false` flag included) |
 | `query_edited_by_hand`, `threshold_edited_by_hand` | field edited by hand |
 | `disabled_by_hand` | disabled by hand |
 | `auto_disabled`, `auto_disabled_while_still_enabled` | `autoDisabled: true`, drifted at `autoDisabled` |

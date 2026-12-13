@@ -1273,6 +1273,7 @@ async fn an_empty_rule_id_is_refused_and_not_sent() {
 
 mod drift {
     use super::*;
+    const OTHER_ID: &str = "ffffffff-a727-43df-a143-9546dcc81a5a";
     use opentide_connectors::connector::{
         AuditError, AuditFailure, AuditRequest, AuditState, Expect,
     };
@@ -1297,9 +1298,10 @@ mod drift {
         }
     }
 
-    fn not_found() -> ResponseTemplate {
+    /// Exabeam's `404` for the rule `id`: an error that names it.
+    fn not_found(id: &str) -> ResponseTemplate {
         ResponseTemplate::new(404).set_body_json(serde_json::json!({
-            "errors": [{"code": "NOT_FOUND", "message": "Rule not found"}],
+            "errors": [{"code": "NOT_FOUND", "message": format!("Rule {id} not found")}],
             "traceId": "t"
         }))
     }
@@ -1362,7 +1364,7 @@ mod drift {
         let stand = Stand::start().await;
         stand.token().await;
         stand
-            .on("GET", &format!("{RULES}/{FIRST_ID}"), not_found())
+            .on("GET", &format!("{RULES}/{FIRST_ID}"), not_found(FIRST_ID))
             .await;
         assert_eq!(
             audit(&stand, &request(false)).await,
@@ -1380,6 +1382,14 @@ mod drift {
             ResponseTemplate::new(404),
             ResponseTemplate::new(404).set_body_string("<html>not found</html>"),
             ResponseTemplate::new(404).set_body_json(serde_json::json!({"message": "x"})),
+            // An error body that names no rule (a gateway's, another rule's).
+            ResponseTemplate::new(404).set_body_json(serde_json::json!({
+                "errors": [{"code": "NOT_FOUND", "message": "no route"}],
+                "traceId": "t"
+            })),
+            ResponseTemplate::new(404).set_body_json(serde_json::json!({
+                "errors": [{"code": "NOT_FOUND", "message": format!("Rule {OTHER_ID} not found")}],
+            })),
         ] {
             let stand = Stand::start().await;
             stand.token().await;
@@ -1440,7 +1450,7 @@ mod drift {
             .on(
                 "GET",
                 "/correlation-rules/v2/rules/a%2Fb%3F%23..",
-                not_found(),
+                not_found("a/b?#.."),
             )
             .await;
         let mut odd = request(false);

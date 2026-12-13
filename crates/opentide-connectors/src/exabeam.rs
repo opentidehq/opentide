@@ -1349,7 +1349,7 @@ pub const DRIFT: crate::drift::Profile = crate::drift::Profile {
     report_added: true,
     default: crate::drift::no_default,
     omitted: crate::drift::no_default,
-    required: &[],
+    required: &BOOLEAN_MEMBERS,
     null_is_absent: false,
     empties_equal: false,
     durations: &[],
@@ -1358,6 +1358,24 @@ pub const DRIFT: crate::drift::Profile = crate::drift::Profile {
     trim_end: false,
     secrets: &["sequencesConfig.outcomes.email"],
 };
+
+/// The flags a compiled body sends. A sent `false` the tenant lacks is a
+/// difference for [`unchanged`] (it never accepts it for a member the tenant
+/// does not hold), so the explanation lists it too.
+const BOOLEAN_MEMBERS: [&str; 12] = [
+    "enabled",
+    "testMode",
+    "triggerOnAnyMatch",
+    "groupByOption",
+    "sendAlertTriage",
+    "createCase",
+    "sendEmail",
+    "attachCsv",
+    "lastDayOfMonth",
+    "suppressOption",
+    "granularSuppressOption",
+    "delay",
+];
 
 /// What a failed call is, by its class and status alone.
 fn audit_error(failure: Failure) -> crate::connector::AuditError {
@@ -1372,20 +1390,29 @@ fn audit_error(failure: Failure) -> crate::connector::AuditError {
     }
 }
 
-/// Whether a `404` to a rule read is Exabeam's own answer for a rule it does
-/// not have: an `HttpErrorResponse` (`errors`, a list with an entry). Any other
-/// `404` (no body, a page, another shape) is the route's, and every rule of
-/// the tenant would read alike.
-fn is_rule_not_found(reply: &Reply) -> bool {
-    reply
+/// Whether a `404` to a read of `rule_id` is Exabeam's answer for that rule:
+/// an `HttpErrorResponse` (`errors`, a list with an entry) that names the
+/// rule, its id appearing in the body. Any other `404` (no body, a page,
+/// another shape, an error that names nothing) is the route's, and every rule
+/// of the tenant would read alike: a gateway's `404` must never be a rule
+/// that is gone, which is in sync under a DISABLEMENT.
+fn is_rule_not_found(reply: &Reply, rule_id: &str) -> bool {
+    let listed = reply
         .answer
         .json()
         .and_then(|body| {
             body.get("errors")
                 .and_then(Json::as_array)
-                .map(|e| !e.is_empty())
+                .map(|errors| !errors.is_empty())
         })
-        .unwrap_or(false)
+        .unwrap_or(false);
+    listed
+        && !rule_id.is_empty()
+        && reply
+            .answer
+            .text()
+            .to_lowercase()
+            .contains(&rule_id.to_lowercase())
 }
 
 impl crate::connector::Auditor for Exabeam {
@@ -1409,7 +1436,7 @@ impl crate::connector::Auditor for Exabeam {
                 .map_err(audit_error)?;
             let status = reply.answer.status;
             let held = match status {
-                404 if is_rule_not_found(&reply) => None,
+                404 if is_rule_not_found(&reply, &request.rule_id) => None,
                 404 => return Err(AuditError::with_status(AuditFailure::Route, 404)),
                 200..=299 => match reply.answer.json() {
                     Some(rule @ Json::Object(_)) => Some(rule),
