@@ -27,6 +27,9 @@ use opentide_schema::configuration::{Severity, bundled, codes, toml as config_to
 use opentide_schema::generate::configuration::{configuration_router, configuration_schema};
 use serde_json::json;
 
+/// An override's name, mean and severity condition.
+type Placed<'a> = (&'a str, Option<f64>, Option<Vec<String>>);
+
 const TODAY: Date = date(2026, 12, 13);
 const PATH: &str = "/w/.opentide/configurations/backtest.toml";
 
@@ -222,7 +225,7 @@ fn the_complete_file_reads_every_key() {
         Settings {
             window_days: 14,
             max_queries_per_rule: 200,
-            timeout: Duration::from_secs(30 * 60),
+            timeout: Duration::from_mins(30),
             max_exception_days: 90,
         }
     );
@@ -1020,7 +1023,7 @@ fn three_layers_merge_by_name_a_replaced_entry_keeps_its_place_and_a_new_name_go
         format!("{}{}", named("a", "High", 10), named("e", "Low", 5)),
     ];
     let resolved = config(&[&bundled_and[0], &bundled_and[1], &bundled_and[2]]);
-    let order: Vec<(&str, Option<f64>, Option<Vec<String>>)> = resolved
+    let order: Vec<Placed<'_>> = resolved
         .overrides
         .iter()
         .map(|entry| {
