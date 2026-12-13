@@ -40,7 +40,7 @@ pub(crate) fn round_trips(
     let checks: Vec<(&Intent, &Check)> = intents
         .iter()
         .filter(|intent| !skip.contains(&intent.id))
-        .filter_map(|intent| intent.check.as_ref().map(|check| (intent, check)))
+        .flat_map(|intent| intent.checks.iter().map(move |check| (intent, check)))
         .collect();
     if checks.is_empty() {
         return Vec::new();
@@ -53,7 +53,7 @@ pub(crate) fn round_trips(
             reason,
         )]
     };
-    let copy = match gate::copy_with(ws, files) {
+    let copy = match gate::overlay_workspace(ws, files) {
         Ok(copy) => copy,
         Err(why) => {
             return checks

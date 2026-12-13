@@ -263,7 +263,7 @@ the edits, and writes only through a `WriteFs` it is handed.
 
 ```text
 plan(&Workspace, &[Finding], &Options { date, delete }) -> WriteBack { files, not_expressible, reported }
-apply_to_copy(&WriteBack, &Workspace, &validate)        -> Verdict { valid, diagnostics, broke, baseline_failed, proof }
+apply_to_copy(&WriteBack, &Workspace, &GateOptions)     -> Verdict { valid, diagnostics, broke, baseline_failed, proof }
 apply(&WriteBack, &dyn WriteFs, &Validated)             -> Result<Applied, ApplyError>
 ```
 
@@ -278,12 +278,14 @@ apply(&WriteBack, &dyn WriteFs, &Validated)             -> Result<Applied, Apply
   value that is never written, with a `code` and a reason; `reported` lists the findings whose state
   1.0 only reports. A finding with one expressible and one inexpressible field is written for the
   one and listed for the other.
-* `apply_to_copy` copies the workspace into memory (`.git`, `node_modules`, `target`, `.venv` and
-  links left out), writes the edits over the copy and runs the validate entry point the caller
-  passes (`default_validate` runs every check but the offline query engines, which are the command
-  line's: it passes its own). It never touches the disk. On failure `broke` names the findings that
-  fail validation alone; when the workspace failed before the write-back (`baseline_failed`) no
-  finding is blamed. The command maps `!valid` to `drift_fix_invalid`.
+* `apply_to_copy` validates the workspace as it would stand after the write-back, with `opentide validate`'s own
+  entry point (every check but the offline query engines, which the command line passes in `GateOptions`:
+  `query_check`, `platform_configurations`). It lays the edits over the workspace's own filesystem as an
+  overlay: reads go through, except the files written, which read as their new text, and nothing is copied or
+  written, so there is no size limit and no question about links. The validation itself cannot be supplied by
+  the caller, so a proof cannot be minted without running it. On failure `broke` names the findings that fail
+  validation alone; when the workspace failed before the write-back (`baseline_failed`) no finding is blamed.
+  The command maps `!valid` to `drift_fix_invalid`.
 * `Verdict.proof` is a `Validated` token, `Some` exactly when the gate passed, issued for this write-back
   (a fingerprint of its files); `apply` takes it and refuses (`NotValidated`) any other, so a caller
   cannot write what did not pass.
@@ -296,8 +298,6 @@ apply(&WriteBack, &dyn WriteFs, &Validated)             -> Result<Applied, Apply
   `no_change`.
 * A rule field is written only when its block serves one tenant of the platform, or every tenant has a finding
   that writes the same value (`shared_block` otherwise): the next deploy sends the block to all of them.
-* The copy the gate validates is faithful: only the root's `.git`, `node_modules`, `target` and `.venv` are
-  left out, a linked folder inside the root is followed, and a file over 16 MiB fails the copy.
 
 ### Edits
 

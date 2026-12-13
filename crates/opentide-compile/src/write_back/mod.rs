@@ -42,7 +42,7 @@ use opentide_workspace::Workspace;
 
 use crate::Json;
 
-pub use gate::{Applied, ApplyError, Validated, Verdict, apply, apply_to_copy, default_validate};
+pub use gate::{Applied, ApplyError, GateOptions, Validated, Verdict, apply, apply_to_copy};
 
 /// The kind of object a finding is about.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
@@ -202,7 +202,9 @@ struct Intent {
     file: PathBuf,
     op: FileOp,
     /// What the compiled rule must hold once the edit is made.
-    check: Option<check::Check>,
+    /// What the compiled rule must hold, for each tenant a finding of the
+    /// edit names.
+    checks: Vec<check::Check>,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -237,6 +239,8 @@ pub struct WriteBack {
     findings: usize,
     /// The tenant of each finding.
     tenants: Vec<String>,
+    /// The intents [`settle`] dropped: no edit of the write-back.
+    dropped: BTreeSet<usize>,
 }
 
 impl WriteBack {
@@ -265,10 +269,13 @@ impl WriteBack {
     /// The edits again, with only the intents that resolve `finding`: what
     /// [`gate`] tries to find the finding that breaks validation.
     fn render_only(&self, ws: &Workspace, finding: usize) -> Rendered {
+        // The edits the write-back holds, for this finding alone.
         let skip: BTreeSet<usize> = self
             .intents
             .iter()
-            .filter(|intent| !intent.findings.contains(&finding))
+            .filter(|intent| {
+                !intent.findings.contains(&finding) || self.dropped.contains(&intent.id)
+            })
             .map(|intent| intent.id)
             .collect();
         render(ws, &self.intents, &self.date, &skip)
@@ -328,6 +335,7 @@ pub fn plan(ws: &Workspace, findings: &[Finding], options: &Options) -> WriteBac
             .iter()
             .map(|finding| finding.tenant.clone())
             .collect(),
+        dropped: BTreeSet::new(),
     };
     if !version::is_date(&options.date) {
         for (index, _) in findings.iter().enumerate() {
@@ -366,11 +374,27 @@ pub fn plan(ws: &Workspace, findings: &[Finding], options: &Options) -> WriteBac
 fn shared_tenants(ws: &Workspace, out: &mut WriteBack) {
     let mut kept = Vec::new();
     for intent in std::mem::take(&mut out.intents) {
-        let Some(check) = &intent.check else {
+        let Some(check) = intent.checks.first() else {
             kept.push(intent);
             continue;
         };
-        let tenants = tenant_names(ws, &check.platform);
+        let tenants = match tenant_names(ws, &check.platform) {
+            Ok(tenants) => tenants,
+            Err(why) => {
+                // Without the configuration, whether the block is shared is
+                // not known: nothing is written.
+                let path = intent.op.path();
+                for finding in &intent.findings {
+                    out.not_expressible.push(not_expressible(
+                        *finding,
+                        Some(&path),
+                        "config_unreadable",
+                        format!("the tenants of {} cannot be read: {why}", check.platform),
+                    ));
+                }
+                continue;
+            }
+        };
         let covered: BTreeSet<&str> = intent
             .findings
             .iter()
@@ -433,6 +457,7 @@ fn dedupe(out: &mut WriteBack) {
         match same {
             None => kept.push(intent),
             Some(held) if held.op == intent.op => {
+                held.checks.extend(intent.checks);
                 for finding in intent.findings {
                     if !held.findings.contains(&finding) {
                         held.findings.push(finding);
@@ -471,6 +496,7 @@ fn settle(ws: &Workspace, out: &mut WriteBack) {
         }
         if failed.is_empty() {
             out.files = rendered.files;
+            out.dropped = skip;
             return;
         }
         for (id, field, code, reason) in failed {
@@ -489,6 +515,7 @@ fn settle(ws: &Workspace, out: &mut WriteBack) {
     // Four rounds did not settle: nothing is written, and each finding that
     // still had an edit says so.
     out.files = Vec::new();
+    out.dropped = out.intents.iter().map(|intent| intent.id).collect();
     for intent in &out.intents {
         if skip.contains(&intent.id) {
             continue;
@@ -879,14 +906,14 @@ impl Planner<'_> {
                 path: Self::target(platform, field, data, block)?,
                 value,
             }),
-            check: Some(check::Check {
+            checks: vec![check::Check {
                 platform: platform.to_owned(),
                 tenant: finding.tenant.clone(),
                 uuid: finding.uuid.clone().unwrap_or_default(),
                 field: field.id,
                 body: field.body,
                 held: held.clone(),
-            }),
+            }],
         })
     }
 
@@ -1015,7 +1042,7 @@ impl Planner<'_> {
             op: FileOp::Yaml(yaml::Op::Remove {
                 path: vec![yaml::Seg::key("configurations"), yaml::Seg::key(platform)],
             }),
-            check: None,
+            checks: Vec::new(),
         });
     }
 
@@ -1033,21 +1060,125 @@ impl Planner<'_> {
 }
 
 /// The names of the tenants the platform has in the workspace's configuration.
-fn tenant_names(ws: &Workspace, platform: &str) -> Vec<String> {
-    let Ok(owned) = crate::Owned::new(
+fn tenant_names(ws: &Workspace, platform: &str) -> Result<Vec<String>, String> {
+    let owned = crate::Owned::new(
         &opentide_schema::vocab::Vocabularies::bundled(),
         &ws.configuration().resolved,
-    ) else {
-        return Vec::new();
-    };
+    )
+    .map_err(|error| error.to_string())?;
     let key = opentide_schema::platforms::PlatformKey::new(platform);
-    crate::plan::tenants(&owned.config, &key)
+    Ok(crate::plan::tenants(&owned.config, &key)
         .iter()
         .map(|tenant| tenant.name.clone())
-        .collect()
+        .collect())
 }
 
 /// The tenants' reading of a Sysdig file, for the planner.
 pub(crate) fn sysdig_file(ws: &Workspace) -> PathBuf {
     ws.root().join(opentide_workspace::sysdig_falco::FILE)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use opentide_workspace::{FileSystem, MemoryFs, Options as WsOptions, RootOptions};
+    use std::sync::Arc;
+
+    fn workspace(file: &str, text: &str) -> Workspace {
+        let fs = Arc::new(MemoryFs::new());
+        fs.create_dir("/ws/.opentide/configurations/platforms");
+        fs.create_dir("/ws/objects/rules");
+        fs.write(file, text.to_owned());
+        Workspace::open(
+            fs as Arc<dyn FileSystem>,
+            WsOptions {
+                roots: RootOptions {
+                    repo: Some(PathBuf::from("/ws")),
+                    cwd: PathBuf::from("/ws"),
+                    ..RootOptions::default()
+                },
+            },
+        )
+        .unwrap()
+    }
+
+    fn empty(findings: usize) -> WriteBack {
+        WriteBack {
+            root: PathBuf::from("/ws"),
+            date: "2026-12-13".to_owned(),
+            files: Vec::new(),
+            not_expressible: Vec::new(),
+            reported: Vec::new(),
+            intents: Vec::new(),
+            findings,
+            tenants: vec!["a".to_owned(); findings],
+            dropped: BTreeSet::new(),
+        }
+    }
+
+    fn set(id: usize, finding: usize, key: &str, value: &str) -> Intent {
+        Intent {
+            id,
+            findings: vec![finding],
+            file: PathBuf::from("/ws/x.yaml"),
+            op: FileOp::Yaml(yaml::Op::Set {
+                path: vec![yaml::Seg::key(key)],
+                value: yaml::Value::Text(value.to_owned()),
+            }),
+            checks: Vec::new(),
+        }
+    }
+
+    fn check(tenant: &str) -> check::Check {
+        check::Check {
+            platform: "sentinel".to_owned(),
+            tenant: tenant.to_owned(),
+            uuid: "u".to_owned(),
+            field: "query",
+            body: &["q"],
+            held: Json::Str("v".to_owned()),
+        }
+    }
+
+    #[test]
+    fn two_findings_writing_one_value_keep_a_check_for_each_tenant() {
+        let mut out = empty(2);
+        let mut first = set(0, 0, "a", "v");
+        first.checks = vec![check("one")];
+        let mut second = set(1, 1, "a", "v");
+        second.findings = vec![1];
+        second.checks = vec![check("two")];
+        out.intents = vec![first, second];
+        dedupe(&mut out);
+        assert_eq!(out.intents.len(), 1);
+        assert_eq!(out.intents[0].findings, [0, 1]);
+        let tenants: Vec<&str> = out.intents[0]
+            .checks
+            .iter()
+            .map(|c| c.tenant.as_str())
+            .collect();
+        assert_eq!(tenants, ["one", "two"]);
+    }
+
+    #[test]
+    fn blame_tries_only_the_edits_the_write_back_holds() {
+        let ws = workspace("/ws/x.yaml", "a: 1\nb: 2\n");
+        let mut out = empty(1);
+        out.intents = vec![set(0, 0, "a", "x"), set(1, 0, "b", "y")];
+        // The second edit was dropped by `settle`: it is no edit of the write-back.
+        out.dropped = BTreeSet::from([1]);
+        let rendered = out.render_only(&ws, 0);
+        assert!(rendered.failed.is_empty());
+        assert_eq!(rendered.files.len(), 1);
+        assert_eq!(rendered.files[0].after, "a: x\nb: 2\n");
+        // Without the drop both edits are made.
+        out.dropped.clear();
+        assert_eq!(out.render_only(&ws, 0).files[0].after, "a: x\nb: y\n");
+    }
+
+    #[test]
+    fn a_platform_with_no_tenant_lists_none() {
+        let ws = workspace("/ws/x.yaml", "a: 1\n");
+        assert_eq!(tenant_names(&ws, "sentinel"), Ok(Vec::new()));
+    }
 }
