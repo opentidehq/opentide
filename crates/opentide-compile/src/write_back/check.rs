@@ -63,7 +63,11 @@ pub(crate) fn round_trips(
         }
     };
     let owned = match Owned::new(&Vocabularies::bundled(), &copy.configuration().resolved) {
-        Ok(owned) => owned,
+        // The tenants' policy types, where a snapshot gives them, as the
+        // validate compile check has them.
+        Ok(owned) => owned.with_sysdig_policy_types(
+            opentide_workspace::catalogs::sysdig::policy_types(copy.fs().as_ref(), copy.root()),
+        ),
         Err(error) => {
             let why = format!("the configuration does not load: {error}");
             return checks
