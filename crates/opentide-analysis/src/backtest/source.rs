@@ -1,0 +1,53 @@
+//! The sources a rule reads, for the data presence of a result
+//! (`specs/backtest.md`, Completeness: data presence): zero alerts means quiet
+//! only if the rule's source had data. Issue 06b fills the extraction for each
+//! language.
+
+/// The sources a query reads, and a query that counts their events.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct SourceFilter {
+    /// The tables, indexes, data views, repositories or streams the query
+    /// reads, as the language names them. A query that reads several counts
+    /// each; the result's `source_events` is their sum.
+    pub sources: Vec<String>,
+    /// A query in the same language that counts the events of those sources
+    /// with the rule's source filter alone, before its detection logic.
+    pub count_query: String,
+}
+
+impl SourceFilter {
+    /// A filter over `sources`, counted by `count_query`.
+    pub fn new<I, S>(sources: I, count_query: impl Into<String>) -> Self
+    where
+        I: IntoIterator<Item = S>,
+        S: Into<String>,
+    {
+        Self {
+            sources: sources.into_iter().map(Into::into).collect(),
+            count_query: count_query.into(),
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::SourceFilter;
+
+    #[test]
+    fn a_filter_keeps_its_sources_in_order_and_its_query() {
+        let filter = SourceFilter::new(
+            ["SecurityEvent", "Event"],
+            "union SecurityEvent, Event | count",
+        );
+        assert_eq!(filter.sources, ["SecurityEvent", "Event"]);
+        assert_eq!(filter.count_query, "union SecurityEvent, Event | count");
+    }
+
+    #[test]
+    fn the_default_filter_reads_nothing() {
+        let filter = SourceFilter::default();
+        assert!(filter.sources.is_empty());
+        assert_eq!(filter.count_query, "");
+        assert_ne!(filter, SourceFilter::new(["T"], ""));
+    }
+}

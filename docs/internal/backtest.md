@@ -1,0 +1,224 @@
+---
+title: "Design: opentide backtest"
+description: How opentide backtest is built, where each part lives, the interfaces its sub-issues code against, the extension point for a platform, and where the RFC and the code differ.
+---
+
+# Design: `opentide backtest`
+
+**Conclusion.** `opentide backtest` replays a changed rule on the tenants it deploys to and counts the
+**alerts** it would have raised, not the rows its query returns; a pull request over its alert budget
+fails once the gate is on. The normative text is
+[`specs/backtest.md` 1.0](https://github.com/opentidehq/specifications/blob/main/specs/backtest.md);
+[RFC 0023](https://github.com/opentidehq/specifications/blob/main/rfcs/0023-backtesting-and-alert-budgets.md)
+is the rationale, and where they differ the spec wins. The work is the epic
+[#3632](https://github.com/opentidehq/opentide/issues/3632); this page is its design record.
+
+This page opens with the scaffold (issue 00, [#3633](https://github.com/opentidehq/opentide/issues/3633)):
+the shared types, the final signatures and the empty modules that about twenty sessions code against. Nothing
+here is visible to a user: there is no command, and every platform's `backtest` capability reads `no`.
+
+**How this page grows.** Each later issue appends **its own heading** at the end (`## 10. The planner (07)`)
+and never edits another's. Sections 1 to 6 are the scaffold's; a change to one of them is a change to a
+contract, and goes in a pull request of its own.
+
+## 1. Where the parts live
+
+A pure core, a thin edge, one command (decision D1 of the epic).
+
+| Part | Where | I/O | Filled by |
+|---|---|---|---|
+| `BacktestConfig`, `Budget`, `Override`, `Exception`, `Level` (data only) | `crates/opentide-schema/src/configuration/backtest.rs` | none | 01 (parsing) |
+| `Fidelity`, `BacktestSupport`, the `backtest` column of `PLATFORMS` | `crates/opentide-schema/src/platforms.rs` | none | 18 flips `Pending` to `Available` |
+| Window, schedule, alert model, observation, result, budget types | `crates/opentide-compile/src/backtest/{window,schedule,alert_model,observation,result,budget_types}.rs` | none | 00 (types), 04 (runs) |
+| Extraction of a block's schedule and alert model, one file per platform | `crates/opentide-compile/src/backtest/extract/<platform>.rs` | none | 04a, 04b, 04c |
+| The simulator: rows to alerts | `crates/opentide-compile/src/backtest/simulate/{mod,signal,correlate}.rs` | none | 05a, 05b |
+| Budget resolution | `crates/opentide-compile/src/backtest/budget.rs` | none | 02 |
+| The gate: statuses, levels, exit codes | `crates/opentide-compile/src/backtest/gate.rs` | none | 03 |
+| Query classification, time rebasing, source filters | `crates/opentide-analysis/src/backtest/{kql,spl,cql,exabeam,lucene,source}.rs` | none | 06a, 06b |
+| The `Backtester` trait, the requests and answers, `Platform::backtester()` | `crates/opentide-connectors/src/backtest/mod.rs`, `src/connector.rs` | trait only | 00 |
+| The planner, the executor, the cache | `crates/opentide-connectors/src/backtest/{plan,exec,cache}.rs` | `exec` sends | 07, 08 |
+| One backtester per platform | `crates/opentide-connectors/src/backtest/<platform>.rs` | sends, read-only | 11a to 11l |
+| The command | `crates/opentide-cli/src/commands/backtest.rs` | the terminal | 10a, 10b |
+
+`opentide-connectors` gains one edge, to `opentide-analysis` (domain tier 2 on tier 1, downward:
+`xtask/layers.toml` needs no edit). It does **not** enable analysis's `queries` feature, which pulls the
+workspace's filesystem-using module. Both crates still build for the WASI and wasm targets
+(`scripts/engine/build-wasm.sh clippy`).
+
+Why the planner is in `opentide-connectors`: it reads the classification of `opentide-analysis` and the
+extraction of `opentide-compile`, which are the same tier (domain tier 1) and cannot depend on each other.
+The planner needs both, so it sits above them.
+
+## 2. The types
+
+The names are the spec's, spelled as `--json` prints them. Every enum has `name()`, `parse()`, `ALL`,
+`Display` and `Serialize` from one macro (`string_enum!`), and a round trip test per variant.
+
+| Type | Variants or fields | Spec |
+|---|---|---|
+| `Status` | `skipped`, `unreachable`, `unsupported`, `would_deactivate`, `excepted`, `grandfathered`, `over`, `incomplete`, `no_data`, `within`, in the order the first that applies is taken | Statuses and levels |
+| `Level` | `off`, `info`, `warning`, `error`, in that order (`off` lowest) | Terminology |
+| `LowerBound` | `truncated`, `aborted`, `partial`, `timed_out`, `quota_exhausted` | Completeness |
+| `Note` | `clipped`, `sampled`, `streaming`, `retention_limit`, `self_check_mismatch`, `time_relative_query`, `state_reset`, `exception_pending`, `exception_expired`, `config_changed` | Completeness |
+| `PlanKind` | `native`, `folded`, `per_run`, `estimate` | Output |
+| `Fidelity` | `native`, `replayed`, `estimated` | Fidelity |
+| `SkipReason` | `unchanged`, `retired` | Statuses and levels |
+| `Breach` | `daily_mean`, `daily_peak`, `max_increase` | Statuses and levels |
+| `Window` | `{ from, to }`, whole UTC days; `ending_before(now, days)`, `days()` (a partial day counts: the length of `daily`), `whole_days()` (what "under 3 days" reads), `contains`, `effective` | The window |
+| `Schedule` | `Interval { every, lookback, delay, clock, active, mask }` (CrowdStrike's span, Exabeam's recurrences), `Cron { expression, zone, .. }`, `Recurrence { rrule, zone, start, .. }` (Datadog), `Streaming { delay, clock }`; `Clock` is `event` or `ingest`. `runs(window, anchor)` takes the anchor of `--phases N` | Schedules and runs |
+| `AlertModel` | `unit`, `group_by`, `trigger`, `cap`, `dedup`, `suppression`, `guardrail`, `correlation`; `columns()` is the one order of the columns it names | The alert model |
+| `Observation` | `{ at, group, id, label }`: what a backtester returns per matching row; `group[i]` is `AlertModel::columns()[i]` | Output |
+| `Measurement` | a result before grading; `BacktestResult` adds the rule, status, level, budget, breaches and exception | Output |
+| `ResolvedBudget` | every key and where it came from (`Source`), `without_exception`, `notes` | Which budget applies |
+
+**Report and cache forms.** `to_json` is what a report prints (`BacktestResult`, `Window`, `ScheduleSummary`, `ResolvedBudget`); `Serialize` and `Deserialize` on `Measurement` and `AlertModel` (and what they hold) are the lossless form the on-disk cache (08) keys and keeps. They are different on purpose: `Window` prints `days` in a report and keeps `{from, to}` in the cache. `Measurement.peak()` is derived from `daily`, so the two cannot disagree.
+
+`BacktestResult::to_json` writes the document of the spec's Output in its key order, and a unit test holds the
+spec's sample as a golden string, compared compactly so that key order counts. `daily_mean` prints to one
+decimal, as the sample does (`41.2`).
+
+Types that go beyond the spec's text, on purpose, which a reviewer should look at:
+
+- `AlertModel` has a `correlation` part (`Correlation { labels, within, matches_required, ordered }`). The spec's
+  alert-model table names sequences and correlation (Exabeam, SentinelOne, Datadog, EQL); without a place for
+  them 04 and 05b would have edited this file to agree. 05b fills the semantics.
+- `BacktestResult` has `samples` (`--samples` grouping keys) and `cause` (why a tenant was `unreachable`), printed after `exception` only when set. The spec puts the keys in the JSON without naming them: the names are provisional until it does.
+- `duration_text` writes the file's grammar (`m`, `h`, `d`); sub-minute values round up to a minute and zero is `"0m"`, which 10b prints for a streaming rule's lookback.
+- `Guardrail` has `verified: bool`. The spec says a guardrail marked **(unverified)** MUST NOT produce
+  `would_deactivate`; the model has to say which are.
+
+## 3. The signatures a later issue fills
+
+Each returns a typed `NotModelled { what }` until filled, never `todo!`, never a panic. A fill is a
+replacement of one function body inside one file.
+
+| Function | Signature | File | Issue |
+|---|---|---|---|
+| `Schedule::runs` | `(&self, &Window, anchor: Duration) -> Result<Runs, NotModelled>` | `schedule.rs` | 04 |
+| `extract::extract` | `(PlatformId, block: &Json, tenant_setup: &Json) -> Result<Extracted, Unsupported>`, dispatching to each platform file's `extract` | `extract/mod.rs` and 14 files | 04a to 04c |
+| `simulate::simulate` | `(&AlertModel, &[Run], &[Observation], &Window) -> Result<Simulated, SimError>` | `simulate/mod.rs` | 05a |
+| `signal::open_signals` | `(&AlertModel, &[Alert]) -> Result<Vec<Alert>, SimError>` | `simulate/signal.rs` | 05b |
+| `correlate::correlate` | `(&AlertModel, &[Observation]) -> Result<Vec<Observation>, SimError>` | `simulate/correlate.rs` | 05b |
+| `budget::resolve` | `(&BacktestConfig, &RuleFacts, today: Date) -> Result<ResolvedBudget, NotModelled>` | `budget.rs` | 02 |
+| `gate::grade` | `(&Measurement, &ResolvedBudget, Option<&Measurement>, &GateContext) -> Result<Graded, NotModelled>` | `gate.rs` | 03 |
+| `analysis::backtest::classify` and the rest | `(LanguageId, &str) -> QueryShape`, `time_relative`, `rebase`, `source_filter`, each dispatching to a language's file | `backtest/{kql,spl,cql,exabeam,lucene}.rs` | 06a, 06b |
+| `plan::plan` | `(&PlanInput) -> Result<Plan, NotModelled>`; a `PlannedQuery` holds its `PlannedRequest` (rows, bins, source or native, with text and language), its label and its `(phase, run)` | `plan.rs` | 07 |
+| `exec::execute` | `(&dyn Backtester, TenantContext, &Plan, ExecInput) -> BoxFuture<Result<Measurement, ExecError>>`; `ExecInput` holds the window, the time budget left of `timeout`, and the cache | `exec.rs` | 08 |
+| `CacheKey::of` | `(&Json, &AlertModel, &str, &Window) -> Result<CacheKey, NotModelled>` | `cache.rs` | 08 |
+
+Three signatures differ from the epic's first sketch because a stub cannot return a value it does not have:
+`budget::resolve` and `gate::grade` return `Result<_, NotModelled>` (the fills keep the `Result`, which gives
+02 and 03 room to refuse an inconsistent input), and `Schedule::runs` too. `gate::exit_code` is final and
+implemented: 1 when any result is at `error`, else 0 (no exit code 3: decision D3).
+
+The three platforms without a backtest (HarfangLab, Sysdig, Bitdefender) answer `Unsupported::Platform`
+for good, and a test holds that to the registry's `Unsupported` rows.
+
+## 4. The extension point: a platform's backtester
+
+A platform adds `crates/opentide-connectors/src/backtest/<platform>.rs` (a stub exists for each of the eleven)
+and one line in its `impl Platform`:
+
+```rust
+fn backtester(&self) -> Option<&dyn crate::backtest::Backtester> { Some(&self.backtester) }
+```
+
+`Platform::backtester()` defaults to `None`, beside `query_runner()` and `auditor()`; `alert_store()` is the
+same for calibration (12). The `Backtester` trait only **fetches**:
+
+| Method | Answers |
+|---|---|
+| `limits()` | `Limits { max_span, max_rows, native_chunk, concurrency, per_minute }`, which the planner (07) reads |
+| `retention(cx)` | How long the tenant keeps the data a rule reads |
+| `rows(cx, &RowsRequest)` | `Rows { observations, truncated, partial }` |
+| `bins(cx, &BinsRequest)` | `Bins { bins, truncated, partial }`, counts per `every`-sized bin |
+| `source_events(cx, &SourceRequest)` | `SourceEvents { events, partial }`, for data presence |
+| `native(cx, &NativeRequest)` | `NativeAlerts { alerts, aborted, truncated, state_resets }`, one chunk of the vendor's own replay |
+
+It does **not** reuse `QueryRequest` and `QueryRunner`: `QueryRequest.limit` is at most `MAX_QUERY_LIMIT`
+(5,000), and a folded replay needs up to 500,000 rows or bins. Counting alerts is the simulator's work; the
+backtester returns rows.
+
+### What the facade promises
+
+Nothing, until issue 18 reveals the feature. `Platform::backtester()`, `Platform::alert_store()` and the `backtest` modules of `opentide-compile`, `opentide-analysis` and `opentide-connectors` are `#[doc(hidden)]`. The `Platform` trait is re-exported by the facade and its `Backtester` types name `opentide-compile`'s, so `scripts/ci/changes.py` still lists `opentide-compile` in `FACADE_SOURCES` (the facade's semver check needs it while the types are reachable); remove it with the hiding if 18 does not need it.
+
+### Read-only by construction
+
+Each platform file declares `pub(crate) const FORBIDDEN: &[&str]`, the endpoints it must never name, and
+`crates/opentide-connectors/tests/backtest_read_only.rs` walks `src/backtest/` and reads each file's code (less the declaration and the `#[cfg(test)]` tail) against that file's own list. A directory `<platform>/` answers to its `mod.rs`'s list; the shared files (`mod.rs`, `plan.rs`, `exec.rs`, `cache.rs`) answer to all lists. An empty list carries a comment saying why. No file count is asserted. The list is the file's own, so no issue edits another's. The one write the
+spec allows, a Datadog historical job under `native_jobs`, is an entry of the test's `ALLOWED_WRITES`
+(`(file, forbidden string)`), which 11j adds. A file with no list fails; the test shows its own check fails on a
+planted string.
+
+It is a test by **endpoint, not by verb**, unlike `tests/drift_read_only.rs`: every KQL, SPL and CQL query is
+a `POST`, so a list of verbs would forbid the backtest itself. The scaffold seeds each file with the endpoints
+the spec names (and the obvious rule writes of Sentinel, Splunk and Carbon Black): Graylog `events/definitions`, Elastic `_bulk_action`, Google SecOps `retrohunts`, Microsoft
+Defender `detectionRules`, Datadog `siem-historical-detections`. Elastic's rule preview is a `POST` that writes
+into the preview index (`elastic.rs` calls it "the one write"): it is not on the list, and 11b says so in its
+own file.
+
+### The capability column
+
+`Platform` in `crates/opentide-schema/src/platforms.rs` gains `backtest: BacktestSupport`:
+`Unsupported` (HarfangLab, Sysdig, Bitdefender), `Pending(Fidelity)` (the fidelity the other eleven target:
+the spec's Platforms table) and `Available(Fidelity)` (none yet: issue 18 flips it). `opentide info --json`
+prints nothing new; `opentide_workspace::info` is not touched. `cargo xtask verify` still proves the registry's
+table lemmas.
+
+## 5. What the scaffold proves
+
+| Test | Pins |
+|---|---|
+| `window::tests` | `ending_before` at 00:59:59 and 01:00:00 UTC, a window of 0, 1 and 90 days, across a year end and before the epoch, at the ends of time; `new` refuses an end that is not a midnight and an empty window |
+| `result::tests` | the spec's sample as a golden string, in key order; the empty result; the mean; rounding to one decimal |
+| every `string_enum!` | the spelling of each name, a round trip per variant, and no other text parses |
+| `gate::tests` | `exit_code`: 0 with no result at `error`, 1 with one anywhere, whatever the status |
+| `extract::tests` | each of the 14 platforms dispatches to its own file; the three without a backtest are the registry's `Unsupported` rows |
+| `backtest_read_only` | a planted forbidden string is reported; a clean file with the same list is not; each string is checked; an allowed write is allowed in its file only |
+| `platforms::tests` | the `backtest` column of each of the 14 rows |
+
+## 6. Where the RFC and the code differ
+
+Facts of the RFC that do not match the code. 1 to 3 were fixed in the spec before it was accepted; the rest are
+for the implementation.
+
+1. **The planner's crate.** Appendix B puts the planner in `opentide-compile` and the classification in
+   `opentide-analysis`; the two are the same tier and cannot depend on each other. Fixed: the planner is in
+   `opentide-connectors` (D1).
+2. **Layering.** 4.7 and `specs/configuration.md` 1.3 say `[[overrides]]` merge "as `sharing.toml`'s arrays do"
+   and replace in place; `merge_named` (`crates/opentide-schema/src/configuration/sharing.rs`) merges key by
+   key. Fixed: entries are replaced **whole**, unlike `sharing.toml` (D2). Do not reuse `merge_named`.
+3. **Exit code 3.** 6.2 says 3 "as elsewhere"; `docs/cli/exit-codes.md` says 3 is `share` only, and `drift`
+   uses 1 for `drift_incomplete`. Fixed: the spec has no exit 3 (D3); `unmeasured = "warning"` is the soft
+   option.
+4. **`QueryRunner` cannot carry a folded replay** (limit 5,000): the `Backtester` has its own requests.
+5. **Elastic's preview is a write** into the preview index, and 9's "a backtest never writes" is about rules,
+   alerts and jobs. The denylist is by endpoint, not by verb (section 4).
+6. **SentinelOne has no query engine** in the workspace (S1QL is a future language), so 5.6's "the parser
+   classifies" cannot apply: its plan is always `Estimate` (streaming), and needs no classification.
+7. **The trusted configuration.** 8 says the step runs "after the trusted configuration is restored"; the
+   generated `reviewed(...)` macro restores it inside each step
+   (`crates/opentide-compile/src/ci/templates/github.yml.j2`), and `trusted_config` exits **0** ("no tenant is
+   reviewed") when the default branch has no `.opentide/configurations` (`ci/mod.rs`): a pass that measured
+   nothing, against 6.2's "never a pass". Kept for bootstrap; issue 13 states it in the CI docs.
+8. **Calibration finds a rule's real alerts** "by the vendor ids in `.opentide/states/deployment/`", but only 8
+   of the 14 platforms keep a state file (`ExternalId` in `platforms.rs`). Sentinel, Defender, Splunk, Elastic
+   and Carbon Black address the remote rule by its UUID or a name derived from it. Issue 12 selects "deployed
+   unchanged" from git history and takes the id from state or the UUID.
+9. **The conformance fixtures.** The specifications repository's `fixtures/backtest/` holds the **budget-file**
+   set (valid, invalid, warning, resolution, status; with `catalogue.toml` and the reference
+   `scripts/test_rfc_0023.py`). Issues 01 to 03 copy it verbatim and run every file as a case. The
+   **semantics** fixtures (alert models, platforms) originate here and are copied to the specifications
+   repository later, as drift's were.
+
+## 7. Verus
+
+Rule 1 of `.agents/skills/verus/SKILL.md` (exact arithmetic) puts `Window::ending_before` in scope: its
+result has an exact specification (`to % 86400 == 0` and `now - 3600 - 86400 < to <= now - 3600`, with the
+saturation at the ends of time), and a failure would be quiet. The scaffold holds it by boundary tests
+(00:59:59 and 01:00:00, 0, 1 and 90 days, a year end, before the epoch, the ends of time); its proof is a
+follow-up issue under #2587, linked from #3632. `Window::effective` (a clamp) and `days()` are small enough
+to go with it. The other proved module the scaffold touches is `platforms.rs`: its new `backtest` column and
+the `Fidelity` and `BacktestSupport` enums sit inside the `verus!` block, so `cargo xtask verify` still
+proves the registry's table lemmas with them.
