@@ -23,7 +23,7 @@ A value a dry run cannot know without a tenant (`<send-time:…>`, `<tenant-read
 
 | Option | Purpose |
 |--------|---------|
-| `--platform` | Only this platform. Omitted: every enabled platform |
+| `--platform` | Only this platform. Repeatable: several platforms are compared together, and one given twice counts once. Omitted: every enabled platform |
 | `--tenant` | Only this tenant. Repeatable |
 | `--strategy` | Only the tenants that accept this strategy, `PREVIEW` or `RELEASE`, as `deploy` filters them (`all` is both). Repeatable. Omitted: both. The nightly job passes `RELEASE`, so a staging tenant holding a pull request's preview is never read as drift |
 | `--kind` | Only this object kind. Repeatable. `rule`, and Sysdig's `sysdig_falco_definition`, `sysdig_policy_membership` and `sysdig_policy_name`, are registered; any other value is a usage error (exit `2`) that lists the registered ones |
@@ -149,7 +149,7 @@ opentide drift fix --to tenant --platform sysdig --yes
 opentide --json drift fix --to tenant --only tenant --format markdown --output opentide-reports/drift.md
 ```
 
-`drift fix` is a subcommand of its own, not a flag of `drift`, so `opentide drift` holds no writer. It takes the comparison's options (`--platform`, `--tenant`, `--strategy`, `--kind`, `--format`, `--output`) after `fix`; the same option given to `opentide drift` before `fix`, and `--allow-drift`, which is `drift`'s alone, are usage errors, never dropped. And:
+`drift fix` is a subcommand of its own, not a flag of `drift`, so `opentide drift` holds no writer. It takes the comparison's options (`--platform`, `--tenant`, `--strategy` and `--kind`, each repeatable, and `--format`, `--output`) after `fix`; the same option given to `opentide drift` before `fix`, and `--allow-drift`, which is `drift`'s alone, are usage errors, never dropped. And:
 
 | Option | Purpose |
 |--------|---------|

@@ -17,6 +17,8 @@ Every finding `opentide validate` and `opentide lint` report carries a stable `c
 | [`api_key_unset`](#api_key_unset) | An enabled sharing target has no API key. |
 | [`asset_unknown`](#asset_unknown) | A `visibility.toml` log source or detector names an asset that `[[assets]]` does not declare. |
 | [`authentication_failed`](#authentication_failed) | A tenant refused the check itself, not a query: its credentials, or the account's rights on it. |
+| [`backtest_invalid_value`](#backtest_invalid_value) | A tenant's `[tenants.backtest]` value is of the wrong type or is a literal secret. |
+| [`backtest_unknown_key`](#backtest_unknown_key) | A tenant's `[tenants.backtest]` table has a key it does not take. |
 | [`bitdefender_action_scope`](#bitdefender_action_scope) | An automatic action is not allowed for the rule's kind or target. |
 | [`bitdefender_actions_unsupported`](#bitdefender_actions_unsupported) | The block sets `actions`, and the tenant's subscription has no automatic actions. |
 | [`bitdefender_contains_no_wildcard`](#bitdefender_contains_no_wildcard) | A `contains` criterion has neither `*` nor `?`, so GravityZone matches the value as written. |
@@ -716,6 +718,38 @@ opentide validate query --live --platform splunk
 ### How to fix
 
 Check the credentials of the tenant named in `tenant` (the environment variables its setup names) and the account's rights on the tenant.
+
+## backtest_invalid_value
+
+A tenant's `[tenants.backtest]` value is of the wrong type or is a literal secret.
+
+Severity: error. Reported by `opentide validate` (its `configuration` check) and in an editor running `opentide lsp start`, at the key. `native_jobs` is `true` or `false`; every credential is a `$NAME` or `${NAME}` placeholder naming an environment variable. The message names the key and never the value.
+
+### Example
+
+```text illustrative
+backtest_invalid_value: the value is not a $NAME placeholder
+```
+
+### How to fix
+
+Write the credential as `$NAME` (for example `api_token = "$READONLY_API_TOKEN"`), set that variable in the environment, and write `native_jobs` as a boolean.
+
+## backtest_unknown_key
+
+A tenant's `[tenants.backtest]` table has a key it does not take.
+
+Severity: error. Reported by `opentide validate` (its `configuration` check) and in an editor running `opentide lsp start`, at the key. The table takes the platform's own credential keys (`api_token`, `api_key`, `client_secret`, ...) and, for Datadog, `native_jobs`. A setting of the tenant (`url`, `workspace_id`), another platform's credential key, and `native_jobs` on any other platform are unknown keys.
+
+### Example
+
+```text illustrative
+backtest_unknown_key: native_jobs is Datadog-only: sentinel has no historical job a backtest could run
+```
+
+### How to fix
+
+Remove the key. A setting such as `url` stays in the tenant's `[tenants.setup]`; `native_jobs` belongs to a Datadog tenant only.
 
 ## bitdefender_action_scope
 

@@ -22,6 +22,7 @@ use super::types::{
 use crate::FromNode;
 use crate::error::{ErrorKind, ExpectedType, PathSegment, ValueRule};
 use crate::from_node::{Context, Fields, Missing, Shape, model_entries};
+use crate::platforms::PlatformId;
 use crate::tree::{Node, NodeRef, Value};
 
 fn yes() -> bool {
@@ -744,7 +745,7 @@ macro_rules! debug_redacting {
 /// The fields every tenant has (`TenantBase`), then its own `setup` (and,
 /// for Defender, `parameters`).
 macro_rules! tenant {
-    ($(#[$meta:meta])* $name:ident, $model:literal, $setup:ty $(, $extra:ident : $extra_ty:ty)?) => {
+    ($(#[$meta:meta])* $name:ident, $model:literal, $setup:ty, $backtest:ty $(, $extra:ident : $extra_ty:ty)?) => {
         $(#[$meta])*
         #[derive(Debug, Clone, PartialEq, Serialize, FromNode, JsonSchema)]
         #[serde(deny_unknown_fields)]
@@ -763,6 +764,10 @@ macro_rules! tenant {
             pub manual: bool,
             /// Connection settings.
             pub setup: $setup,
+            /// `[tenants.backtest]`: the credentials a backtest reads in place of
+            /// `setup`'s, and, for Datadog, `native_jobs`.
+            #[serde(default)]
+            pub backtest: Option<$backtest>,
             $(
                 /// Values rules can select from.
                 #[serde(default)]
@@ -791,6 +796,256 @@ macro_rules! platform {
             pub tenants: Vec<$tenant>,
         }
     };
+}
+
+/// `[tenants.backtest]`: a table of a tenant's own, read by `opentide backtest`
+/// alone (specifications `backtest` 1.0, "Safety and cost"). Its credential keys
+/// are the tenant's `setup` credential keys, each a `$NAME` placeholder. The table
+/// supplies the credential a backtest signs in with, in place of the `setup`'s (all of
+/// it, where a credential is several keys: `opentide-connectors`' `backtest_setup`
+/// says which); a setting of the tenant stays the `setup`'s. A deploy, a query and a
+/// drift run never read it.
+macro_rules! backtest_table {
+    ($(#[$meta:meta])* $name:ident, $model:literal, { $($(#[$fmeta:meta])* $field:ident : $ty:ty),+ $(,)? }) => {
+        $(#[$meta])*
+        #[derive(Debug, Clone, PartialEq, Serialize, FromNode, JsonSchema)]
+        #[serde(deny_unknown_fields)]
+        #[from_node(model = $model)]
+        pub struct $name {
+            $(
+                $(#[$fmeta])*
+                pub $field: $ty,
+            )+
+        }
+    };
+}
+
+backtest_table!(
+    /// `[tenants.backtest]` for Microsoft Sentinel.
+    SentinelBacktest, "SentinelBacktest", {
+        /// The sign-in mode of the backtest credential: `client_secret` or `oidc`. Left out,
+        /// the tenant's `setup` mode. A table that sets a credential supplies all of it for
+        /// its mode: nothing of `setup`'s secret or token is used.
+        #[serde(default)]
+        auth: Option<EntraAuth>,
+        /// For `auth = "oidc"` with GitHub: the audience asked of GitHub.
+        #[serde(default)]
+        azure_oidc_audience: Option<NonEmptyString>,
+        /// Replaces `setup`'s `azure_tenant_id` for a backtest: a `$NAME` placeholder.
+        #[serde(default, skip_serializing)]
+        azure_tenant_id: Option<EnvPlaceholder>,
+        /// Replaces `setup`'s `azure_client_id` for a backtest: a `$NAME` placeholder.
+        #[serde(default, skip_serializing)]
+        azure_client_id: Option<EnvPlaceholder>,
+        /// Replaces `setup`'s `azure_client_secret` for a backtest: a `$NAME` placeholder.
+        #[serde(default, skip_serializing)]
+        azure_client_secret: Option<EnvPlaceholder>,
+        /// Replaces `setup`'s `azure_federated_token` for a backtest: a `$NAME` placeholder.
+        #[serde(default, skip_serializing)]
+        azure_federated_token: Option<EnvPlaceholder>,
+        /// Replaces `setup`'s `azure_federated_token_file` for a backtest: a `$NAME` placeholder.
+        #[serde(default, skip_serializing)]
+        azure_federated_token_file: Option<EnvPlaceholder>,
+        /// Replaces `setup`'s `azure_oidc_request_url` for a backtest: a `$NAME` placeholder.
+        #[serde(default, skip_serializing)]
+        azure_oidc_request_url: Option<EnvPlaceholder>,
+        /// Replaces `setup`'s `azure_oidc_request_token` for a backtest: a `$NAME` placeholder.
+        #[serde(default, skip_serializing)]
+        azure_oidc_request_token: Option<EnvPlaceholder>
+    }
+);
+
+backtest_table!(
+    /// `[tenants.backtest]` for Splunk.
+    SplunkBacktest, "SplunkBacktest", {
+        /// Replaces `setup`'s `token` for a backtest: a `$NAME` placeholder.
+        #[serde(default, skip_serializing)]
+        token: Option<EnvPlaceholder>
+    }
+);
+
+backtest_table!(
+    /// `[tenants.backtest]` for Carbon Black Cloud.
+    CarbonBlackCloudBacktest, "CarbonBlackCloudBacktest", {
+        /// Replaces `setup`'s `token` for a backtest: a `$NAME` placeholder.
+        #[serde(default, skip_serializing)]
+        token: Option<EnvPlaceholder>
+    }
+);
+
+backtest_table!(
+    /// `[tenants.backtest]` for SentinelOne.
+    SentinelOneBacktest, "SentinelOneBacktest", {
+        /// Replaces `setup`'s `api_token` for a backtest: a `$NAME` placeholder.
+        #[serde(default, skip_serializing)]
+        api_token: Option<EnvPlaceholder>
+    }
+);
+
+backtest_table!(
+    /// `[tenants.backtest]` for Microsoft Defender.
+    MicrosoftDefenderBacktest, "MicrosoftDefenderBacktest", {
+        /// The sign-in mode of the backtest credential: `client_secret` or `oidc`. Left out,
+        /// the tenant's `setup` mode. A table that sets a credential supplies all of it for
+        /// its mode: nothing of `setup`'s secret or token is used.
+        #[serde(default)]
+        auth: Option<EntraAuth>,
+        /// For `auth = "oidc"` with GitHub: the audience asked of GitHub.
+        #[serde(default)]
+        oidc_audience: Option<NonEmptyString>,
+        /// Replaces `setup`'s `tenant_id` for a backtest: a `$NAME` placeholder.
+        #[serde(default, skip_serializing)]
+        tenant_id: Option<EnvPlaceholder>,
+        /// Replaces `setup`'s `client_id` for a backtest: a `$NAME` placeholder.
+        #[serde(default, skip_serializing)]
+        client_id: Option<EnvPlaceholder>,
+        /// Replaces `setup`'s `client_secret` for a backtest: a `$NAME` placeholder.
+        #[serde(default, skip_serializing)]
+        client_secret: Option<EnvPlaceholder>,
+        /// Replaces `setup`'s `federated_token` for a backtest: a `$NAME` placeholder.
+        #[serde(default, skip_serializing)]
+        federated_token: Option<EnvPlaceholder>,
+        /// Replaces `setup`'s `federated_token_file` for a backtest: a `$NAME` placeholder.
+        #[serde(default, skip_serializing)]
+        federated_token_file: Option<EnvPlaceholder>,
+        /// Replaces `setup`'s `oidc_request_url` for a backtest: a `$NAME` placeholder.
+        #[serde(default, skip_serializing)]
+        oidc_request_url: Option<EnvPlaceholder>,
+        /// Replaces `setup`'s `oidc_request_token` for a backtest: a `$NAME` placeholder.
+        #[serde(default, skip_serializing)]
+        oidc_request_token: Option<EnvPlaceholder>
+    }
+);
+
+backtest_table!(
+    /// `[tenants.backtest]` for CrowdStrike Falcon.
+    CrowdstrikeBacktest, "CrowdstrikeBacktest", {
+        /// Replaces `setup`'s `client_id` for a backtest: a `$NAME` placeholder.
+        #[serde(default, skip_serializing)]
+        client_id: Option<EnvPlaceholder>,
+        /// Replaces `setup`'s `client_secret` for a backtest: a `$NAME` placeholder.
+        #[serde(default, skip_serializing)]
+        client_secret: Option<EnvPlaceholder>
+    }
+);
+
+backtest_table!(
+    /// `[tenants.backtest]` for HarfangLab.
+    HarfangLabBacktest, "HarfangLabBacktest", {
+        /// Replaces `setup`'s `api_token` for a backtest: a `$NAME` placeholder.
+        #[serde(default, skip_serializing)]
+        api_token: Option<EnvPlaceholder>
+    }
+);
+
+backtest_table!(
+    /// `[tenants.backtest]` for Elastic Security.
+    ElasticBacktest, "ElasticBacktest", {
+        /// Replaces `setup`'s `api_key` for a backtest: a `$NAME` placeholder.
+        #[serde(default, skip_serializing)]
+        api_key: Option<EnvPlaceholder>
+    }
+);
+
+backtest_table!(
+    /// `[tenants.backtest]` for Sysdig Secure.
+    SysdigBacktest, "SysdigBacktest", {
+        /// Replaces `setup`'s `api_token` for a backtest: a `$NAME` placeholder.
+        #[serde(default, skip_serializing)]
+        api_token: Option<EnvPlaceholder>
+    }
+);
+
+backtest_table!(
+    /// `[tenants.backtest]` for Bitdefender GravityZone.
+    BitdefenderBacktest, "BitdefenderBacktest", {
+        /// Replaces `setup`'s `api_key` for a backtest: a `$NAME` placeholder.
+        #[serde(default, skip_serializing)]
+        api_key: Option<EnvPlaceholder>
+    }
+);
+
+backtest_table!(
+    /// `[tenants.backtest]` for Exabeam New-Scale SIEM.
+    ExabeamBacktest, "ExabeamBacktest", {
+        /// Replaces `setup`'s `client_id` for a backtest: a `$NAME` placeholder.
+        #[serde(default, skip_serializing)]
+        client_id: Option<EnvPlaceholder>,
+        /// Replaces `setup`'s `client_secret` for a backtest: a `$NAME` placeholder.
+        #[serde(default, skip_serializing)]
+        client_secret: Option<EnvPlaceholder>
+    }
+);
+
+backtest_table!(
+    /// `[tenants.backtest]` for Google Security Operations.
+    GoogleSecopsBacktest, "GoogleSecopsBacktest", {
+        /// Replaces `setup`'s `credentials` for a backtest: a `$NAME` placeholder.
+        #[serde(default, skip_serializing)]
+        credentials: Option<EnvPlaceholder>
+    }
+);
+
+backtest_table!(
+    /// `[tenants.backtest]` for Datadog Cloud SIEM.
+    DatadogBacktest, "DatadogBacktest", {
+        /// Replaces `setup`'s `api_key` for a backtest: a `$NAME` placeholder.
+        #[serde(default, skip_serializing)]
+        api_key: Option<EnvPlaceholder>,
+        /// Replaces `setup`'s `app_key` for a backtest: a `$NAME` placeholder.
+        #[serde(default, skip_serializing)]
+        app_key: Option<EnvPlaceholder>,
+        /// Let a backtest run a Datadog historical job (beta): the one write a backtest
+        /// makes. It creates a job object, notifies no one, and needs
+        /// `security_monitoring_rules_write`. With a read-only backtest credential the
+        /// backtest estimates instead.
+        #[serde(default)]
+        native_jobs: bool
+    }
+);
+
+backtest_table!(
+    /// `[tenants.backtest]` for Graylog.
+    GraylogBacktest, "GraylogBacktest", {
+        /// Replaces `setup`'s `token` for a backtest: a `$NAME` placeholder.
+        #[serde(default, skip_serializing)]
+        token: Option<EnvPlaceholder>
+    }
+);
+
+/// The key of `[tenants.backtest]` that is not a credential: Datadog's opt-in
+/// to a historical job.
+pub const NATIVE_JOBS_KEY: &str = "native_jobs";
+
+/// The credential keys `[tenants.backtest]` of *platform* takes, in the table's
+/// order: the `setup` keys a backtest may replace (never a URL, a workspace id
+/// or any other setting, which stay the `setup`'s). Empty for a platform with
+/// no model.
+#[must_use]
+pub fn backtest_credential_keys(platform: PlatformId) -> Vec<&'static str> {
+    fn keys<T: crate::from_node::Model>() -> Vec<&'static str> {
+        T::FIELDS
+            .iter()
+            .map(|(_, serialised)| *serialised)
+            .filter(|key| *key != NATIVE_JOBS_KEY)
+            .collect()
+    }
+    match platform {
+        PlatformId::Sentinel => keys::<SentinelBacktest>(),
+        PlatformId::Splunk => keys::<SplunkBacktest>(),
+        PlatformId::CarbonBlackCloud => keys::<CarbonBlackCloudBacktest>(),
+        PlatformId::SentinelOne => keys::<SentinelOneBacktest>(),
+        PlatformId::MicrosoftDefender => keys::<MicrosoftDefenderBacktest>(),
+        PlatformId::Crowdstrike => keys::<CrowdstrikeBacktest>(),
+        PlatformId::Harfanglab => keys::<HarfangLabBacktest>(),
+        PlatformId::Elastic => keys::<ElasticBacktest>(),
+        PlatformId::Sysdig => keys::<SysdigBacktest>(),
+        PlatformId::Bitdefender => keys::<BitdefenderBacktest>(),
+        PlatformId::Exabeam => keys::<ExabeamBacktest>(),
+        PlatformId::GoogleSecops => keys::<GoogleSecopsBacktest>(),
+        PlatformId::Datadog => keys::<DatadogBacktest>(),
+        PlatformId::Graylog => keys::<GraylogBacktest>(),
+    }
 }
 
 /// `[tenants.setup]` for Microsoft Sentinel.
@@ -991,7 +1246,7 @@ fn sentinel_credential(setup: &SentinelSetup, node: Node<'_>, cx: &mut Context) 
 }
 tenant!(
     /// `[[tenants]]` for Microsoft Sentinel.
-    SentinelTenant, "SentinelTenant", SentinelSetup
+    SentinelTenant, "SentinelTenant", SentinelSetup, SentinelBacktest
 );
 platform!(
     /// Merged `platforms/sentinel.toml`.
@@ -1063,7 +1318,7 @@ debug_redacting!(SplunkSetup {
 });
 tenant!(
     /// `[[tenants]]` for Splunk.
-    SplunkTenant, "SplunkTenant", SplunkSetup
+    SplunkTenant, "SplunkTenant", SplunkSetup, SplunkBacktest
 );
 platform!(
     /// Merged `platforms/splunk.toml`.
@@ -1102,7 +1357,7 @@ debug_redacting!(CarbonBlackCloudSetup {
 });
 tenant!(
     /// `[[tenants]]` for Carbon Black Cloud.
-    CarbonBlackCloudTenant, "CarbonBlackCloudTenant", CarbonBlackCloudSetup
+    CarbonBlackCloudTenant, "CarbonBlackCloudTenant", CarbonBlackCloudSetup, CarbonBlackCloudBacktest
 );
 platform!(
     /// Merged `platforms/carbon_black_cloud.toml`.
@@ -1137,7 +1392,7 @@ debug_redacting!(SentinelOneSetup {
 });
 tenant!(
     /// `[[tenants]]` for SentinelOne.
-    SentinelOneTenant, "SentinelOneTenant", SentinelOneSetup
+    SentinelOneTenant, "SentinelOneTenant", SentinelOneSetup, SentinelOneBacktest
 );
 platform!(
     /// Merged `platforms/sentinel_one.toml`.
@@ -1229,9 +1484,7 @@ pub struct MicrosoftDefenderParameters {
 }
 tenant!(
     /// `[[tenants]]` for Microsoft Defender.
-    MicrosoftDefenderTenant,
-    "MicrosoftDefenderTenant",
-    MicrosoftDefenderSetup,
+    MicrosoftDefenderTenant, "MicrosoftDefenderTenant", MicrosoftDefenderSetup, MicrosoftDefenderBacktest,
     parameters: Option<MicrosoftDefenderParameters>
 );
 platform!(
@@ -1268,7 +1521,7 @@ debug_redacting!(CrowdstrikeSetup {
 });
 tenant!(
     /// `[[tenants]]` for CrowdStrike Falcon.
-    CrowdstrikeTenant, "CrowdstrikeTenant", CrowdstrikeSetup
+    CrowdstrikeTenant, "CrowdstrikeTenant", CrowdstrikeSetup, CrowdstrikeBacktest
 );
 platform!(
     /// Merged `platforms/crowdstrike.toml`.
@@ -1335,7 +1588,7 @@ debug_redacting!(HarfangLabSetup {
 });
 tenant!(
     /// `[[tenants]]` for HarfangLab.
-    HarfangLabTenant, "HarfangLabTenant", HarfangLabSetup
+    HarfangLabTenant, "HarfangLabTenant", HarfangLabSetup, HarfangLabBacktest
 );
 platform!(
     /// Merged `platforms/harfanglab.toml`.
@@ -1378,7 +1631,7 @@ pub struct ElasticSetup {
 }
 tenant!(
     /// `[[tenants]]` for Elastic Security.
-    ElasticTenant, "ElasticTenant", ElasticSetup
+    ElasticTenant, "ElasticTenant", ElasticSetup, ElasticBacktest
 );
 platform!(
     /// Merged `platforms/elastic.toml`.
@@ -1539,7 +1792,7 @@ fn tenant_policy(node: Node<'_>, cx: &mut Context) -> Option<SysdigTenantPolicy>
 
 tenant!(
     /// `[[tenants]]` for Sysdig Secure.
-    SysdigTenant, "SysdigTenant", SysdigSetup
+    SysdigTenant, "SysdigTenant", SysdigSetup, SysdigBacktest
 );
 /// A list item of a `[[lists]]` entry of `platforms/sysdig.toml`: a string,
 /// or a number kept as the file writes it.
@@ -1733,7 +1986,7 @@ pub struct BitdefenderSetup {
 }
 tenant!(
     /// `[[tenants]]` for Bitdefender GravityZone.
-    BitdefenderTenant, "BitdefenderTenant", BitdefenderSetup
+    BitdefenderTenant, "BitdefenderTenant", BitdefenderSetup, BitdefenderBacktest
 );
 platform!(
     /// Merged `platforms/bitdefender.toml`.
@@ -1861,7 +2114,7 @@ impl ExabeamSetup {
 }
 tenant!(
     /// `[[tenants]]` for Exabeam New-Scale SIEM.
-    ExabeamTenant, "ExabeamTenant", ExabeamSetup
+    ExabeamTenant, "ExabeamTenant", ExabeamSetup, ExabeamBacktest
 );
 platform!(
     /// Merged `platforms/exabeam.toml`.
@@ -1917,7 +2170,7 @@ pub struct GoogleSecopsSetup {
 }
 tenant!(
     /// `[[tenants]]` for Google Security Operations.
-    GoogleSecopsTenant, "GoogleSecopsTenant", GoogleSecopsSetup
+    GoogleSecopsTenant, "GoogleSecopsTenant", GoogleSecopsSetup, GoogleSecopsBacktest
 );
 platform!(
     /// Merged `platforms/google_secops.toml`.
@@ -1997,7 +2250,7 @@ impl DatadogSetup {
 }
 tenant!(
     /// `[[tenants]]` for Datadog Cloud SIEM.
-    DatadogTenant, "DatadogTenant", DatadogSetup
+    DatadogTenant, "DatadogTenant", DatadogSetup, DatadogBacktest
 );
 platform!(
     /// Merged `platforms/datadog.toml`.
@@ -2065,7 +2318,7 @@ pub struct GraylogSetup {
 }
 tenant!(
     /// `[[tenants]]` for Graylog.
-    GraylogTenant, "GraylogTenant", GraylogSetup
+    GraylogTenant, "GraylogTenant", GraylogSetup, GraylogBacktest
 );
 platform!(
     /// Merged `platforms/graylog.toml`.

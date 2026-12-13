@@ -829,3 +829,15 @@ fn two_harfanglab_rules_of_one_yara_name_on_a_tenant_fail_the_plan() {
         "{diagnostics}"
     );
 }
+
+#[test]
+fn a_request_names_each_platform_it_is_narrowed_to_once() {
+    let none = Request::default();
+    assert!(none.narrowed_to().is_empty());
+    let request = Request {
+        platform: Some("sentinel".into()),
+        platforms: vec!["datadog".into(), "sentinel".into(), "datadog".into()],
+        ..Request::default()
+    };
+    assert_eq!(request.narrowed_to(), ["sentinel", "datadog"]);
+}

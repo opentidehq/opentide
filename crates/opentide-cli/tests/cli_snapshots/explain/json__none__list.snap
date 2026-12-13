@@ -29,6 +29,14 @@ exit: 0
       "meaning": "A tenant refused the check itself, not a query: its credentials, or the account's rights on it."
     },
     {
+      "code": "backtest_invalid_value",
+      "meaning": "A tenant's `[tenants.backtest]` value is of the wrong type or is a literal secret."
+    },
+    {
+      "code": "backtest_unknown_key",
+      "meaning": "A tenant's `[tenants.backtest]` table has a key it does not take."
+    },
+    {
       "code": "bitdefender_action_scope",
       "meaning": "An automatic action is not allowed for the rule's kind or target."
     },
@@ -2469,13 +2477,13 @@ exit: 0
   "duration_ms": 0,
   "exit_code": 0,
   "failure": null,
-  "message": "614 diagnostic codes",
+  "message": "616 diagnostic codes",
   "next_actions": [],
   "ok": true,
   "schema_version": 1,
   "status": "completed",
   "summary": {
-    "codes": 614
+    "codes": 616
   }
 }
 

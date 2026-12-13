@@ -156,7 +156,9 @@ async fn deploy_with(
 ) -> Result<RuleOutcome, CodedError> {
     with_tenant(api, "", settings, async |cx, connector| {
         let authorizer = connector.authorizer(cx.tenant).unwrap();
-        deploy_rule(cx, &authorizer, &api.uri(), RESOURCE, rule).await
+        deploy_rule(cx, &authorizer, &api.uri(), RESOURCE, rule)
+            .await
+            .map_err(CodedError::from)
     })
     .await
 }
@@ -308,6 +310,47 @@ fn a_created_rule_is_recorded_even_when_its_run_state_fails() {
                 .contains("the next deploy repairs it")
         );
         api.verify().await;
+    });
+}
+
+/// #3484: a rule created, then its run state refused by credentials the
+/// instance no longer takes, fails the tenant and keeps the created id, so
+/// the next deploy updates the rule instead of creating another.
+#[test]
+fn a_tenant_failure_after_the_create_keeps_the_created_id() {
+    let payload = serde_json::to_vec(&json!({"text": TEXT})).unwrap();
+    runtime().block_on(async {
+        let api = server().await;
+        serve(&api, on("POST", VERIFY), verified(), ..).await;
+        let created = answer(200, json!({"name": format!("{RESOURCE}/rules/{ID}")}));
+        serve(&api, on("POST", "/rules"), created, 2).await;
+        let denied = google_error(403, "PERMISSION_DENIED", "caller lacks chronicle.rules");
+        serve(&api, on("PATCH", &deployment()), denied, 2).await;
+        let settings = HttpSettings::default();
+        // What the deploy did before the tenant failed.
+        let stopped = with_tenant(&api, "", &settings, async |cx, connector| {
+            let authorizer = connector.authorizer(cx.tenant).unwrap();
+            deploy_rule(cx, &authorizer, &api.uri(), RESOURCE, &rule(Action::Create))
+                .await
+                .unwrap_err()
+        })
+        .await;
+        assert_eq!(
+            stopped.error.code,
+            Some("google_secops_tenant_unauthorized")
+        );
+        assert_eq!(stopped.outcome.state, IdChange::Record(ID.to_owned()));
+        // Through the `Deployer`: the tenant's failure, the id in `partial`.
+        let create = DeployRequest::new(String::new(), Operation::Create, payload);
+        let error = with_tenant(&api, "", &settings, async |cx, connector| {
+            connector.deploy(cx, &create).await.unwrap_err()
+        })
+        .await;
+        assert_eq!(error.scope, DeployScope::Tenant);
+        assert_eq!(error.failure.code, "google_secops_tenant_unauthorized");
+        let partial = error.partial.as_deref().unwrap();
+        assert_eq!(partial.remote_id.as_deref(), Some(ID));
+        assert_eq!(partial.events[0].name, "google_secops_rule_created");
     });
 }
 
