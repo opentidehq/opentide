@@ -87,6 +87,10 @@ pub struct Tenant {
     /// platform's own keys, a plugin's); [`Json::Null`] when the tenant has
     /// none.
     pub setup: Json,
+    /// `[tenants.backtest]`, as the file holds it: the credentials a backtest
+    /// reads in place of `setup`'s and, for Datadog, `native_jobs`;
+    /// [`Json::Null`] when the tenant has none. Only a backtest reads it.
+    pub backtest: Json,
 }
 
 impl Tenant {
@@ -488,6 +492,10 @@ fn tenant(file: &str, key: &str, item: &Json, named: bool) -> Result<Tenant, Con
     if let Some(value) = member(table, "setup") {
         object(file, &path(key, "setup"), value)?;
         out.setup = value.clone();
+    }
+    if let Some(value) = member(table, "backtest") {
+        object(file, &path(key, "backtest"), value)?;
+        out.backtest = value.clone();
     }
     Ok(out)
 }

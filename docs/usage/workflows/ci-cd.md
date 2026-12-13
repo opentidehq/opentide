@@ -37,6 +37,7 @@ Hand-written examples below pin `pip install 'opentide==1.3.1'` so a pipeline ca
 | Flag | Default | Purpose |
 |------|---------|---------|
 | `--staging` / `--no-staging` | staging on | Include the staging deploy stage |
+| `--backtest` / `--no-backtest` | backtest on | One backtest step per enabled platform that can backtest, on pull requests ([Backtest on pull requests](#backtest-on-pull-requests)) |
 | `--drift` / `--no-drift` | drift off | A nightly `opentide drift` run that opens one issue while a tenant is out of step and closes it when it is back in sync ([Nightly drift](#nightly-drift)) |
 | `--sharing` / `--no-sharing` | sharing off | On the default branch, after the production deploy, run `opentide share push --changed` on the branch tip |
 | `--promotion` / `--no-promotion` | omit (keep the repository's setting) | Whether `opentide deploy` promotes rules; `--no-promotion` writes `[promotion] enabled = false` to `.opentide/configurations/deployment.toml` |
@@ -164,6 +165,28 @@ and `actions/checkout` takes `token: ${{ steps.app-token.outputs.token }}`, so t
 `inflight_shards` runs on pull requests and keeps `GITHUB_TOKEN`: its shard pushes to a protected default branch need their own exception in the branch protection.
 
 The header's `regenerate with` line records the flag. Regenerating without it keeps it and warns `keeping --app-token from .github/workflows/opentide.yml`; `--no-app-token` turns it off. GitLab and Azure ignore `--app-token` and warn.
+
+### Backtest on pull requests
+
+`setup ci --backtest` (the default for a new pipeline) adds one step per enabled platform that can backtest, in the validate job, beside the live query step and on pull requests only:
+
+```text
+opentide backtest --changed --platform <platform> --format markdown --output opentide-reports/backtest-<platform>.md
+```
+
+Each step restores the trusted configuration from the default branch first, as the live query step does, so a pull request cannot change which tenants or budgets apply; it maps only that platform's credential variables, and `[skip deploy]` (or the `skip-deploy` label) leaves it out. It runs with the validate job's read-only permissions and can deploy nothing.
+
+| Provider | Where the report goes |
+|----------|-----------------------|
+| GitHub | appended to the step summary by a following step that runs even when the backtest failed |
+| GitLab | a note on the merge request, updated in place on a rerun, posted with the CI/CD variable `OPENTIDE_BACKTEST_TOKEN` (a masked project access token with the `api` scope; the job token cannot write notes). Give the token the least-privileged role that can post merge request notes (Reporter on the project), use a project access token rather than a personal one, and rotate it on a schedule. Anyone who can edit `.gitlab-ci.yml` in a merge request can print a variable that is not protected, so mark it protected as well as masked where your workflow allows (a protected variable reaches only pipelines on protected branches, which merge request pipelines of unprotected branches are not) A note that cannot be posted (a refused token, a timeout) is logged and never fails the job; without it the job logs that no note is posted and keeps the report as an artifact |
+| Azure | a build summary |
+
+The step fails on any non-zero exit code: `1` when a result is at `error`, `2` for a usage error or a `backtest.toml` with an error. There is no credential guard that skips the step: a tenant whose credential variables are unset (a fork's pull request, or the first run before secrets exist), or whose credentials are refused, is `unreachable`, and the report names the variables to set. That fails the step only once the gate is on (`breach = "error"`; the bundled `breach = "warning"` fails nothing), and `unmeasured = "warning"` reports unreachable tenants without failing. A backtest tenant may use a read-only credential of its own (`[tenants.backtest]`).
+
+The one run that exits `0` without measuring is a default branch with no `.opentide/configurations` yet: the restore finds no reviewed tenant and stops before any credential is used.
+
+Generated pipelines add no scheduled backtest job: `--calibrate` and `--all` are commands a team schedules itself. `--no-backtest` removes the steps; the flag is recorded in the header's `regenerate with` line once a pipeline has a step, so a regenerate keeps it. No platform can backtest yet, so nothing is written today.
 
 ### Nightly drift
 

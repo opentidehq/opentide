@@ -316,6 +316,59 @@ fn a_created_rule_whose_run_state_fails_is_recorded_and_fails() {
     runtime.block_on(server.verify());
 }
 
+/// #3484: a rule created, then its run state refused by credentials the
+/// instance no longer takes: the tenant fails, and the created id is
+/// recorded all the same, so the next deploy updates the rule instead of
+/// creating it again.
+#[test]
+fn a_tenant_failure_after_the_create_records_the_created_id() {
+    let runtime = runtime();
+    let server = runtime.block_on(async {
+        let server = MockServer::start().await;
+        mount_token(&server).await;
+        mount_verify(
+            &server,
+            serde_json::json!({"success": true, "allowedRunFrequencies": ["LIVE", "HOURLY", "DAILY"]}),
+        )
+        .await;
+        Mock::given(method("POST"))
+            .and(path(format!("/v1/{}/rules", resource())))
+            .respond_with(ResponseTemplate::new(200).set_body_json(
+                serde_json::json!({"name": format!("{}/rules/{RULE_ID}", resource())}),
+            ))
+            .expect(1)
+            .mount(&server)
+            .await;
+        Mock::given(method("PATCH"))
+            .and(path(format!("/v1/{}/rules/{RULE_ID}/deployment", resource())))
+            .respond_with(ResponseTemplate::new(403).set_body_json(serde_json::json!({
+                "error": {"code": 403, "status": "PERMISSION_DENIED", "message": "caller lacks chronicle.rules"}
+            })))
+            .expect(1)
+            .mount(&server)
+            .await;
+        server
+    });
+    let (ws, env) = workspace(&server.uri(), "STAGING");
+    let (sent, stderr) = deploy(ws.path(), &env);
+    let rows = rows(&sent);
+    assert_eq!(rows[0].0, "failed", "{stderr}");
+    assert!(
+        rows[0]
+            .1
+            .as_deref()
+            .unwrap_or_default()
+            .contains("google_secops_tenant_unauthorized"),
+        "{rows:?} {stderr}"
+    );
+    let shard = std::fs::read_to_string(
+        opentide_cli::commands::deploy_state::state_dir(ws.path()).join(format!("{UUID}.json")),
+    )
+    .unwrap();
+    assert!(shard.contains(RULE_ID), "{shard}");
+    runtime.block_on(server.verify());
+}
+
 /// A rule to disable whose new text Google refuses, then that turns out to
 /// be gone (its scope update answers 404): the rule fails with the verify
 /// error, and its id is forgotten all the same, as the tenant lost it.

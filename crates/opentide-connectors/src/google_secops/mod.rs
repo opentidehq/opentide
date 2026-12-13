@@ -523,7 +523,12 @@ impl Deployer for GoogleSecops {
                 &rule,
             )
             .await
-            .map_err(tenant_failure)?;
+            .map_err(|stopped| {
+                // A rule created before the tenant failed keeps its id (#3484).
+                let (mut done, recorded, _) = parts_of(stopped.outcome, request);
+                done.remote_id = recorded;
+                tenant_failure(stopped.error).with_partial(done)
+            })?;
             outcome_of(outcome, request, tenant)
         })
     }
@@ -537,12 +542,35 @@ fn outcome_of(
     request: &DeployRequest,
     tenant: &str,
 ) -> Result<DeployOutcome, DeployError> {
+    let (mut done, recorded, failures) = parts_of(outcome, request);
+    let mut failures = failures.into_iter().map(|failure| {
+        DeployFailure::new(failure.code, failure.message)
+            .with_field("platform", PLATFORM)
+            .with_field("tenant", tenant)
+    });
+    let Some(first) = failures.next() else {
+        return Ok(done);
+    };
+    // A failure keeps what was done before it: the id a create
+    // recorded (its run state then refused), the warnings, the event.
+    done.remote_id = recorded;
+    Err(DeployError::rule(first)
+        .with_more(failures)
+        .with_partial(done))
+}
+
+/// What *outcome* did, as a [`DeployOutcome`], the id a create recorded
+/// (the `remote_id` a failure's partial keeps), and its failures.
+fn parts_of(
+    outcome: deploy::RuleOutcome,
+    request: &DeployRequest,
+) -> (DeployOutcome, Option<String>, Vec<deploy::RuleFailure>) {
     let unchanged = outcome.unchanged && outcome.failures.is_empty();
     let recorded = match &outcome.state {
         deploy::IdChange::Record(id) => Some(id.clone()),
         deploy::IdChange::Keep | deploy::IdChange::Forget => None,
     };
-    let mut done =
+    let done =
         DeployOutcome::with_id_change(outcome.state.clone(), &request.rule_id, request.operation)
             .with_warnings(
                 outcome
@@ -558,20 +586,7 @@ fn outcome_of(
                     .chain(unchanged.then(|| DeployEvent::new(RULE_UNCHANGED)))
                     .collect(),
             );
-    let mut failures = outcome.failures.into_iter().map(|failure| {
-        DeployFailure::new(failure.code, failure.message)
-            .with_field("platform", PLATFORM)
-            .with_field("tenant", tenant)
-    });
-    let Some(first) = failures.next() else {
-        return Ok(done);
-    };
-    // A failure keeps what was done before it: the id a create
-    // recorded (its run state then refused), the warnings, the event.
-    done.remote_id = recorded;
-    Err(DeployError::rule(first)
-        .with_more(failures)
-        .with_partial(done))
+    (done, recorded, outcome.failures)
 }
 
 /// The event a created rule's id is logged with.
