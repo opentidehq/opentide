@@ -323,6 +323,11 @@ kind = "copy"
 source = "tests/golden/fixtures/drift-unbound"
 about = "deploy-bodies without its deployment state: no rule has a vendor id on either tenant, so a drift run reads nothing: each rule to create is `not_deployed`, each to disable or delete is skipped, and no tenant is asked (#3477)"
 
+[fixtures.drift-inflight]
+kind = "copy"
+source = "tests/golden/fixtures/drift-inflight"
+about = "a Datadog workspace whose `eu` tenant accepts PREVIEW alone and `us` both, two rules in DEVELOPMENT with no vendor id, each with an inflight shard (one written in 2999, one in 2001), and a third rule only a shard holds: nothing is read, so a drift run shows which shard it applies and which it calls stale (drift 1.4, Inflight)"
+
 [fixtures.deploy-bodies-bad-config]
 kind = "copy"
 source = "tests/golden/fixtures/deploy-bodies"
@@ -1422,6 +1427,20 @@ args = ["drift", "--kind", "rule", "--allow-drift"]
 fixtures = ["drift-unbound"]
 env = { DATADOG_EU_API_KEY = "golden-stand-in-credential", DATADOG_EU_APP_KEY = "golden-stand-in-credential", DATADOG_US_API_KEY = "golden-stand-in-credential", DATADOG_US_APP_KEY = "golden-stand-in-credential" }
 
+# Inflight shards (drift, Inflight): `eu` accepts PREVIEW alone and takes the
+# shards, `us` accepts both and never does. No rule has a vendor id, so nothing is
+# read: the rule with a shard written in 2999 is `not_deployed` as any is, the one
+# whose shard was written in 2001 carries the note `stale_inflight` on `eu` alone,
+# and the rule only a shard holds is no finding (its pull request's rule was
+# never deployed). What a tenant holds against a shard is the integration
+# tests' (crates/opentide-cli/tests/drift.rs): no case here reaches a tenant.
+[[case]]
+command = "drift"
+variant = "inflight-shards"
+args = ["drift"]
+fixtures = ["drift-inflight"]
+env = { DATADOG_EU_API_KEY = "golden-stand-in-credential", DATADOG_EU_APP_KEY = "golden-stand-in-credential", DATADOG_US_API_KEY = "golden-stand-in-credential", DATADOG_US_APP_KEY = "golden-stand-in-credential" }
+
 # Sysdig's other kinds (#3627, drift 1.4): the Falco entries of the file, the
 # memberships of each rule and the policy names, beside its rules. Credentials
 # unset: no tenant is opened, so every entry is `not_reached`, and the rule to
@@ -1487,6 +1506,94 @@ command = "drift"
 variant = "bad-strategy"
 args = ["drift", "--strategy", "STAGING"]
 fixtures = ["drift-unbound"]
+
+# ---- drift fix ----
+
+# `drift fix` (drift 1.4, "Fix mode"). No network, as `drift`'s cases: every
+# case stops before a tenant answers, so what is held is the `--json`
+# contract of `data.fixes`, the report a run writes and the exit code of each
+# outcome. The reads and the narrowed deploys are
+# crates/opentide-cli/tests/drift_fix.rs's (a scripted tenant) and
+# tests/deploy_definitions.rs's (a stand-in Sysdig tenant).
+
+# `--to tenant` on rules that were never deployed (no vendor id is recorded,
+# so none is read): a create would leave a second copy, so each is `reported`,
+# and a run with a finding that is only reported is `drift_unresolved`, exit 1.
+[[case]]
+command = "drift fix"
+variant = "to-tenant-reported"
+args = ["drift", "fix", "--to", "tenant"]
+fixtures = ["drift-unbound"]
+env = { DATADOG_EU_API_KEY = "golden-stand-in-credential", DATADOG_EU_APP_KEY = "golden-stand-in-credential", DATADOG_US_API_KEY = "golden-stand-in-credential", DATADOG_US_APP_KEY = "golden-stand-in-credential" }
+
+# No `--to` and no policy: no finding has a direction, so every one is
+# `no_direction` and nothing is fixed.
+[[case]]
+command = "drift fix"
+variant = "no-direction"
+args = ["drift", "fix"]
+fixtures = ["drift-unbound"]
+env = { DATADOG_EU_API_KEY = "golden-stand-in-credential", DATADOG_EU_APP_KEY = "golden-stand-in-credential", DATADOG_US_API_KEY = "golden-stand-in-credential", DATADOG_US_APP_KEY = "golden-stand-in-credential" }
+
+# `--to report` lists every finding, fixes none and does not exit 1.
+[[case]]
+command = "drift fix"
+variant = "to-report"
+args = ["drift", "fix", "--to", "report"]
+fixtures = ["drift-unbound"]
+env = { DATADOG_EU_API_KEY = "golden-stand-in-credential", DATADOG_EU_APP_KEY = "golden-stand-in-credential", DATADOG_US_API_KEY = "golden-stand-in-credential", DATADOG_US_APP_KEY = "golden-stand-in-credential" }
+
+# Credentials unset: no tenant is opened, so every rule is `not_reached` and
+# is neither compared nor fixed, with `--yes` too: `drift_incomplete`, exit 1,
+# and nothing is sent.
+[[case]]
+command = "drift fix"
+variant = "not-reached"
+args = ["drift", "fix", "--to", "tenant", "--yes"]
+fixtures = ["deploy-bodies"]
+
+# The Markdown report written to a file, as CI writes it: the marker first,
+# the fixes table, and the footer of a dry run.
+[[case]]
+command = "drift fix"
+variant = "markdown-output"
+args = ["drift", "fix", "--to", "tenant", "--format", "markdown", "--output", "drift.md"]
+fixtures = ["drift-unbound"]
+env = { DATADOG_EU_API_KEY = "golden-stand-in-credential", DATADOG_EU_APP_KEY = "golden-stand-in-credential", DATADOG_US_API_KEY = "golden-stand-in-credential", DATADOG_US_APP_KEY = "golden-stand-in-credential" }
+
+# Usage errors, exit 2: a direction that is not one, `--select` (reserved for
+# a later version), and an option given to `drift` before `fix` (`--allow-drift`
+# is `drift`'s alone), which would otherwise be dropped.
+[[case]]
+command = "drift fix"
+variant = "bad-direction"
+args = ["drift", "fix", "--to", "sideways"]
+fixtures = ["deploy-bodies"]
+
+[[case]]
+command = "drift fix"
+variant = "select-reserved"
+args = ["drift", "fix", "--select", "abc"]
+fixtures = ["deploy-bodies"]
+
+[[case]]
+command = "drift fix"
+variant = "allow-drift-refused"
+args = ["drift", "--allow-drift", "fix", "--to", "tenant"]
+fixtures = ["deploy-bodies"]
+
+[[case]]
+command = "drift fix"
+variant = "option-before-fix-refused"
+args = ["drift", "--platform", "sysdig", "fix", "--to", "tenant"]
+fixtures = ["deploy-bodies"]
+
+# The comparison's own usage errors reach the fix: a kind that is not one.
+[[case]]
+command = "drift fix"
+variant = "unknown-kind"
+args = ["drift", "fix", "--kind", "macro"]
+fixtures = ["deploy-bodies"]
 
 # ---- sync ----
 

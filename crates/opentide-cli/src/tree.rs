@@ -677,9 +677,10 @@ pub struct MigrateVocabScopeArgs {
     pub force: bool,
 }
 
-/// `opentide drift`.
+/// The options `opentide drift` and `opentide drift fix` share: what the
+/// comparison reads and where its report goes.
 #[derive(Debug, Args)]
-pub struct DriftArgs {
+pub struct DriftScope {
     #[arg(
         long = "platform",
         help = "Only this platform: sentinel, microsoft_defender, splunk, sentinel_one, crowdstrike, harfanglab, carbon_black_cloud, elastic, sysdig, bitdefender, graylog, exabeam, google_secops, datadog",
@@ -720,11 +721,64 @@ pub struct DriftArgs {
         value_name = "FILE"
     )]
     pub output: Option<String>,
+}
+
+/// `opentide drift`.
+#[derive(Debug, Args)]
+pub struct DriftArgs {
+    #[command(flatten)]
+    pub scope: DriftScope,
     #[arg(
         long = "allow-drift",
         help = "Report drift and exit 0 (a tenant that could not be read still exits 1)"
     )]
     pub allow_drift: bool,
+    #[command(subcommand)]
+    pub command: Option<DriftCommand>,
+}
+
+/// The subcommands of `opentide drift`.
+#[derive(Debug, Subcommand)]
+pub enum DriftCommand {
+    #[command(
+        name = "fix",
+        about = "Resolve what drift found: deploy it back to the tenant, or write it back to the repository",
+        long_about = "Resolve what drift found.\n\nRuns the comparison of opentide drift, then resolves each finding in its\ndirection: --to tenant realigns the tenant with the repository through a\nnarrowed opentide deploy of exactly the drifted objects (rules by uuid,\nFalco definitions by key, memberships by the rule's uuid); --to repository\nedits the repository to hold what the tenant holds (not available yet).\nWithout --to, a finding has the direction the drift policy gives it, else\nnone and is only reported. Without --yes it is a dry run: it prints the\nplan and writes nothing. Exits 1 when a finding was left unresolved, a fix\nfailed or an object could not be read, and 2 when the comparison could not\nrun.",
+        after_help = "Examples:\n  $ opentide drift fix --to tenant --platform sysdig\n  $ opentide drift fix --to tenant --platform sysdig --yes\n  $ opentide --json drift fix --only tenant --format markdown --output drift.md"
+    )]
+    Fix(DriftFixArgs),
+}
+
+/// `opentide drift fix`; the comparison's options (`--platform`, `--tenant`,
+/// `--strategy`, `--kind`, `--format`, `--output`) are `opentide drift`'s.
+#[derive(Debug, Args)]
+pub struct DriftFixArgs {
+    #[command(flatten)]
+    pub scope: DriftScope,
+    #[arg(
+        long = "to",
+        help = "Resolve every finding in this direction, whatever the drift policy says: tenant (a narrowed deploy), repository (a write-back) or report (list, fix nothing)",
+        value_name = "DIRECTION",
+        value_parser = ["tenant", "repository", "report"]
+    )]
+    pub to: Option<String>,
+    #[arg(
+        long = "only",
+        help = "Resolve only the findings whose direction is this one; list the others as excluded",
+        value_name = "DIRECTION",
+        value_parser = ["tenant", "repository"]
+    )]
+    pub only: Option<String>,
+    #[arg(
+        long = "delete",
+        help = "Allow the deletions the repository did not ask for (removing a block toward the repository)"
+    )]
+    pub delete: bool,
+    #[arg(
+        long = "yes",
+        help = "Write: without it the run is a dry run that prints the plan and writes nothing"
+    )]
+    pub yes: bool,
 }
 
 /// `opentide doctor`.
@@ -1994,6 +2048,7 @@ pub enum RootCommand {
     #[command(
         name = "drift",
         about = "Compare each tenant's rules with the repository and report drift",
+        subcommand_value_name = "COMMAND",
         long_about = "Compare each tenant's rules with the repository and report drift\n\nEvery rule the repository deploys is compiled for each tenant it reaches,\nas deploy --dry-run compiles it, then read back from the tenant and\ncompared field by field, as a deploy compares it before it writes. A rule\nis in sync when the next deploy would send it nothing. Nothing is written\nto a tenant. Exits 1 when a rule drifted or could not be read, and 2 when\nthe comparison could not run.",
         after_help = "Examples:\n  $ opentide drift\n  $ opentide drift --platform sentinel --tenant prod\n  $ opentide --json drift --format markdown --output drift.md"
     )]

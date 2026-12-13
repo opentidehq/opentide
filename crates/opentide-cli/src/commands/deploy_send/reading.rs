@@ -35,7 +35,7 @@ pub(super) fn unmatched_files(folder: &str, unmatched: &[String]) -> CommandResu
 /// Whether the run would promote statuses (`StatusStrategy.RELEASE in run`
 /// on a push in CI, reading the changed files, without `--skip-promotion`).
 fn promotes(args: &Args, runs: &[StatusStrategy], env: &Env) -> bool {
-    let reads_changes = !args.all && args.uuids.is_empty() && args.files.is_empty();
+    let reads_changes = !args.all && !args.narrowed();
     !args.skip_promotion && super::super::promotion_preview::applies(runs, reads_changes, env)
 }
 
@@ -127,7 +127,7 @@ pub(super) fn scope(
     let fs = workspace.fs().as_ref();
     let (rules_dir, folder) = opentide_compile::dry_run::rules_folder(workspace);
     let local = plan::local_scope(fs, &rules_dir, &folder);
-    let selecting = !args.uuids.is_empty() || !args.files.is_empty();
+    let selecting = args.narrowed();
     let request = opentide_compile::dry_run::Request {
         strategies: args.strategies.clone(),
         all: args.all,
@@ -180,7 +180,7 @@ pub(super) fn promotion_warnings(
     plan_warnings: &mut Vec<String>,
 ) {
     if !args.skip_promotion {
-        let reads_changes = !args.all && args.uuids.is_empty() && args.files.is_empty();
+        let reads_changes = !args.all && !args.narrowed();
         plan_warnings.extend(super::super::promotion_preview::warnings(
             runs,
             reads_changes,
