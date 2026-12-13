@@ -349,42 +349,9 @@ impl<'i> Catalog<'i> {
                 .entry(signal.uuid.clone())
                 .or_insert(position);
         }
-        let mut signal_by_lower = HashMap::new();
-        for (position, signal) in signals.iter().enumerate() {
-            signal_by_lower
-                .entry(signal.uuid.to_lowercase())
-                .or_insert(position);
-        }
-        let coverage: HashMap<String, RuleCoverage> =
-            opentide_workspace::coverage::rule_coverage_index(index)
-                .into_iter()
-                .collect();
-        let bound: HashMap<String, Vec<String>> =
-            opentide_workspace::coverage::bucket(index, "objective")
-                .into_iter()
-                .map(|(uuid, root)| {
-                    (
-                        uuid.to_lowercase(),
-                        opentide_workspace::coverage::bound_signals(root, index),
-                    )
-                })
-                .collect();
-        let techniques: HashMap<String, opentide_workspace::coverage::RuleTechniques> =
-            opentide_workspace::coverage::rule_technique_index(index)
-                .into_iter()
-                .collect();
-        let folded = techniques
-            .iter()
-            .map(|(uuid, found)| {
-                let ids = found
-                    .own
-                    .iter()
-                    .chain(&found.inherited)
-                    .map(|id| technique::fold(id))
-                    .collect();
-                (uuid.clone(), ids)
-            })
-            .collect();
+        let signal_by_lower = signals_by_lower(&signals);
+        let (coverage, bound) = reuse(index);
+        let (techniques, folded) = technique_maps(index);
         Ok(Self {
             rules,
             objectives,
@@ -1158,6 +1125,52 @@ fn rule_model(document: &opentide_schema::node::Document) -> Result<RuleModel, P
     } else {
         typed::<RuleV1_1>(document).map(|rule| RuleModel::V1_1(Box::new(rule)))
     }
+}
+
+/// Each rule's techniques by where they come from, and the same folded for the coverage checks.
+fn technique_maps(
+    index: &Index,
+) -> (
+    HashMap<String, opentide_workspace::coverage::RuleTechniques>,
+    HashMap<String, Vec<String>>,
+) {
+    let techniques: HashMap<String, opentide_workspace::coverage::RuleTechniques> =
+        opentide_workspace::coverage::rule_technique_index(index)
+            .into_iter()
+            .collect();
+    let folded = techniques
+        .iter()
+        .map(|(uuid, found)| {
+            let ids = found
+                .own
+                .iter()
+                .chain(&found.inherited)
+                .map(|id| technique::fold(id))
+                .collect();
+            (uuid.clone(), ids)
+        })
+        .collect();
+    (techniques, folded)
+}
+
+/// The signals by lower-case UUID, the first of each.
+fn signals_by_lower(signals: &[SignalRecord]) -> HashMap<String, usize> {
+    let mut found = HashMap::new();
+    for (position, signal) in signals.iter().enumerate() {
+        found.entry(signal.uuid.to_lowercase()).or_insert(position);
+    }
+    found
+}
+
+/// Each rule's coverage, and the library signals each objective binds (by lower-case UUID).
+fn reuse(index: &Index) -> (HashMap<String, RuleCoverage>, HashMap<String, Vec<String>>) {
+    use opentide_workspace::coverage;
+    let covered = coverage::rule_coverage_index(index).into_iter().collect();
+    let bound = coverage::bucket(index, "objective")
+        .into_iter()
+        .map(|(uuid, root)| (uuid.to_lowercase(), coverage::bound_signals(root, index)))
+        .collect();
+    (covered, bound)
 }
 
 /// The objective's model, read as the pages show it: an `objective::1.1` as its definitions

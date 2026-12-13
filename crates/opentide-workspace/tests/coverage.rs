@@ -116,6 +116,7 @@ mod coverage {
         format!("    - reuse: {uuid}\n")
     }
 
+    #[expect(clippy::expect_used, reason = "a test helper: a panic fails the test")]
     fn open_with(files: &[(&str, &str)]) -> Workspace {
         let fs = Arc::new(MemoryFs::new());
         fs.create_dir("/ws/.opentide/configurations");
@@ -125,6 +126,7 @@ mod coverage {
         Workspace::open(Arc::clone(&fs) as Arc<dyn FileSystem>, options()).expect("opens")
     }
 
+    #[expect(clippy::expect_used, reason = "a test helper: a panic fails the test")]
     fn effective(workspace: &Workspace, uuid: &str) -> Vec<String> {
         let index = workspace.index();
         effective_signals(
@@ -181,14 +183,10 @@ mod coverage {
         ]);
         // A UUID that is no signal (nowhere, or an objective's) names nothing.
         assert_eq!(effective(&workspace, "o-b"), ["s-1"]);
-        assert!(
-            bound_owners(
-                workspace.index().objects["objective"]["o-b"]
-                    .root()
-                    .expect("loads"),
-                workspace.index()
-            ) == ["o-a"]
-        );
+        let root = workspace.index().objects["objective"]["o-b"]
+            .root()
+            .expect("loads");
+        assert_eq!(bound_owners(root, workspace.index()), ["o-a"]);
     }
 
     #[test]

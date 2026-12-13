@@ -93,7 +93,7 @@ pub fn rule_objective_uuid<'i>(rule: Node<'_>, index: &'i Index) -> Option<&'i s
 }
 
 /// The UUID an objective is indexed under: `metadata.uuid`, else `uuid`.
-fn own_uuid<'i>(objective: Node<'i>) -> Option<&'i str> {
+fn own_uuid(objective: Node<'_>) -> Option<&str> {
     mapping(objective, "metadata")
         .and_then(|metadata| str_at(metadata, "uuid"))
         .or_else(|| str_at(objective, "uuid"))
@@ -111,7 +111,7 @@ enum Entry<'i> {
 /// `uuid` or a binding that stands alone, in list order. An entry that is
 /// neither (no `reuse` and no `uuid`, a `reuse` beside definition fields) is
 /// skipped, as is every binding on `objective::1.0`.
-fn entries<'i>(objective: Node<'i>) -> Vec<Entry<'i>> {
+fn entries(objective: Node<'_>) -> Vec<Entry<'_>> {
     let bindings_allowed = schema_id(objective).as_deref() != Some("objective::1.0");
     let signals = mapping(objective, "objective").map(|section| get(section, "signals"));
     let mut found = Vec::new();

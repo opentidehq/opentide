@@ -45,7 +45,7 @@ fn open(name: &str) -> Workspace {
                 .expect("a name")
                 .to_string_lossy()
                 .into_owned();
-            fs.write(&format!("/ws/objects/{family}/{file}"), text);
+            fs.write(format!("/ws/objects/{family}/{file}"), text);
             files += 1;
         }
     }
