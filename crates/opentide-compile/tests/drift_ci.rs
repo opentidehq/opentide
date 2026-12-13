@@ -1368,3 +1368,33 @@ fn each_switch_alone_is_recorded_in_the_header() {
     assert!(first(&|o| o.drift = true).ends_with("setup ci azure --drift`"));
     assert!(first(&|_| ()).ends_with("setup ci azure`"));
 }
+
+/// The GitLab header asks for the token when the issue or the fix needs it,
+/// and says which scopes, and asks for none when neither is on.
+#[test]
+fn the_gitlab_header_asks_for_the_token_only_when_something_needs_it() {
+    let header = |issue: bool, fix_pr: bool| {
+        text_of(&with(Provider::GitLab, |drift| {
+            drift.issue = issue;
+            drift.fix_pr = fix_pr;
+        }))
+    };
+    let only_issue = header(true, false);
+    assert!(
+        only_issue.contains("with the api scope, which opens, updates and closes the drift issue)"),
+        "{only_issue}"
+    );
+    let only_fix = header(false, true);
+    assert!(
+        only_fix.contains(
+            "api and write_repository scopes, which pushes the branch and opens the merge request"
+        ),
+        "{only_fix}"
+    );
+    let both = header(true, true);
+    assert!(
+        both.contains("drift issue and the merge request of --drift-fix-pr"),
+        "{both}"
+    );
+    assert!(!header(false, false).contains("#   OPENTIDE_DRIFT_TOKEN"));
+}
