@@ -229,7 +229,11 @@ pub const DRIFT_WAIT_SECONDS: u32 = 1800;
 /// Where the drift run writes its Markdown report.
 pub const DRIFT_MARKDOWN: &str = "opentide-reports/drift.md";
 
-/// The shell every provider's drift run starts with: the report as
+/// The shell every provider's drift run starts with: the tenants compared
+/// (`$OPENTIDE_DRIFT_STRATEGY`, default `RELEASE`, production; `PREVIEW` or
+/// `all` add the staging tenants, which hold a pull request's preview), and
+/// optionally one platform and one tenant, each passed as one argument
+/// (`$OPENTIDE_DRIFT_PLATFORM`, `$OPENTIDE_DRIFT_TENANT`); the report as
 /// Markdown and as the `--json` document, and the exit code in `$code` (0:
 /// in sync, or nothing could be compared; 1: a finished comparison that found
 /// drift or could not read a tenant; 2: the run could not be made). Exit 1
@@ -237,14 +241,17 @@ pub const DRIFT_MARKDOWN: &str = "opentide-reports/drift.md";
 /// (`passed`, `skipped`, `issues`, `failed`) is in `drift.json`.
 pub const DRIFT_RUN: &str = "mkdir -p opentide-reports
 set +e
-opentide --json drift --format markdown --output opentide-reports/drift.md > opentide-reports/drift.json
+set -- --strategy \"${OPENTIDE_DRIFT_STRATEGY:-RELEASE}\"
+if [ -n \"${OPENTIDE_DRIFT_PLATFORM:-}\" ]; then set -- \"$@\" --platform \"$OPENTIDE_DRIFT_PLATFORM\"; fi
+if [ -n \"${OPENTIDE_DRIFT_TENANT:-}\" ]; then set -- \"$@\" --tenant \"$OPENTIDE_DRIFT_TENANT\"; fi
+opentide --json drift \"$@\" --format markdown --output opentide-reports/drift.md > opentide-reports/drift.json
 code=$?
 set -e";
 
 /// GitLab: opens, updates or closes the drift issue through the issues API
 /// with `$OPENTIDE_DRIFT_TOKEN` (a project access token with the `api`
-/// scope; the job token cannot write issues), after [`DRIFT_RUN`]. Python's
-/// standard library only: the job's image has nothing else.
+/// scope; the job token cannot write issues), after [`DRIFT_RUN`]. It uses
+/// the standard library of `python3` only: the job's image has nothing else.
 pub const GITLAB_DRIFT_ISSUE: &str = r#"if [ -z "${OPENTIDE_DRIFT_TOKEN:-}" ]; then
   echo "OPENTIDE_DRIFT_TOKEN is not set: no issue is opened or closed" >&2
 elif [ "$code" -le 1 ]; then

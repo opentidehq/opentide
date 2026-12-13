@@ -19,17 +19,26 @@
 //! The module is plain Rust over text and bytes and holds no JSON: redaction
 //! depends on it, and a proof is written against it (#2587).
 
-/// One segment of a path or of a pattern.
+/// One segment of a path: a member key or a list index.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub enum Seg {
+pub enum Segment {
     /// A member key.
     Key(String),
     /// A list index.
-    Index(u64),
-    /// `*` in a pattern: any one key.
+    Index(usize),
+}
+
+/// One segment of a pattern.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum PatSeg {
+    /// A literal member key.
+    Key(String),
+    /// `*`: any one key.
     AnyKey,
-    /// `[]` in a pattern: any one index.
+    /// `[]`: any one index.
     AnyIndex,
+    /// A literal list index.
+    Index(usize),
 }
 
 /// Whether `byte` is written with a `\` before it in a key.
@@ -63,34 +72,37 @@ pub fn escape(key: &str) -> String {
     text_of(out)
 }
 
-/// The path of the member `key` of the object at `parent` (the root is the
-/// empty path).
-pub fn join(parent: &str, key: &str) -> String {
-    if parent.is_empty() {
-        escape(key)
-    } else {
-        let mut out = parent.to_owned();
-        out.push('.');
-        out.push_str(&escape(key));
-        out
+/// The path of `segments`: keys joined by `.`, an index written `[n]` after
+/// its list, each special character of a key escaped. The root, no segments,
+/// is the empty path.
+pub fn join(segments: &[Segment]) -> String {
+    let mut out = String::new();
+    let mut at = 0;
+    while at < segments.len() {
+        match &segments[at] {
+            Segment::Key(key) => {
+                if at > 0 {
+                    out.push('.');
+                }
+                out.push_str(&escape(key));
+            }
+            Segment::Index(index) => {
+                out.push('[');
+                out.push_str(&index.to_string());
+                out.push(']');
+            }
+        }
+        at += 1;
     }
-}
-
-/// The path of item `index` of the list at `parent`.
-pub fn join_index(parent: &str, index: u64) -> String {
-    let mut out = parent.to_owned();
-    out.push('[');
-    out.push_str(&index.to_string());
-    out.push(']');
     out
 }
 
 /// The index in `digits` (a decimal without a leading zero), or `None`.
-fn index_of(digits: &[u8]) -> Option<u64> {
+fn index_of(digits: &[u8]) -> Option<usize> {
     if digits.is_empty() || (digits[0] == b'0' && digits.len() > 1) {
         return None;
     }
-    let mut value: u64 = 0;
+    let mut value: usize = 0;
     let mut at = 0;
     while at < digits.len() {
         let digit = digits[at];
@@ -99,7 +111,7 @@ fn index_of(digits: &[u8]) -> Option<u64> {
         }
         value = value
             .checked_mul(10)?
-            .checked_add(u64::from(digit - b'0'))?;
+            .checked_add(usize::from(digit - b'0'))?;
         at += 1;
     }
     Some(value)
@@ -107,7 +119,7 @@ fn index_of(digits: &[u8]) -> Option<u64> {
 
 /// The key segment of `bytes` from `start`: its end (at a `.`, a `[` or the
 /// end of the text) and the segment, or `None` when it is not one.
-fn key_at(bytes: &[u8], start: usize) -> Option<(usize, Seg)> {
+fn key_at(bytes: &[u8], start: usize) -> Option<(usize, PatSeg)> {
     let mut at = start;
     let mut key = Vec::new();
     let mut units = 0;
@@ -140,26 +152,25 @@ fn key_at(bytes: &[u8], start: usize) -> Option<(usize, Seg)> {
         if units != 1 {
             return None;
         }
-        Seg::Key(String::new())
+        PatSeg::Key(String::new())
     } else if star {
         // An unescaped `*` is a key by itself.
         if units != 1 || key != b"*" {
             return None;
         }
-        Seg::AnyKey
+        PatSeg::AnyKey
     } else if units == 0 {
         return None;
     } else {
-        Seg::Key(text_of(key))
+        PatSeg::Key(text_of(key))
     };
     Some((at, seg))
 }
 
-/// `path` as its segments, or `None` when it is not a path: an empty
-/// segment, a bad escape, an unclosed or malformed index, a key after an index
-/// with no `.`. The root, the empty path, is the empty sequence.
-pub fn split(path: &str) -> Option<Vec<Seg>> {
-    let bytes = path.as_bytes();
+/// `text` as pattern segments, wildcards included, or `None` when it is not
+/// one.
+fn parse(text: &str) -> Option<Vec<PatSeg>> {
+    let bytes = text.as_bytes();
     let mut out = Vec::new();
     if bytes.is_empty() {
         return Some(out);
@@ -176,9 +187,9 @@ pub fn split(path: &str) -> Option<Vec<Seg>> {
                 return None;
             }
             if end == start {
-                out.push(Seg::AnyIndex);
+                out.push(PatSeg::AnyIndex);
             } else {
-                out.push(Seg::Index(index_of(&bytes[start..end])?));
+                out.push(PatSeg::Index(index_of(&bytes[start..end])?));
             }
             at = end + 1;
         } else {
@@ -201,19 +212,42 @@ pub fn split(path: &str) -> Option<Vec<Seg>> {
     }
 }
 
+/// `path` as its segments, or `None` when it is not a path: an empty
+/// segment, a bad escape, an unclosed or malformed index, a key after an index
+/// with no `.`, a wildcard. The root, the empty path, is no segments.
+pub fn split(path: &str) -> Option<Vec<Segment>> {
+    let parsed = parse(path)?;
+    let mut out = Vec::new();
+    let mut at = 0;
+    while at < parsed.len() {
+        match &parsed[at] {
+            PatSeg::Key(key) => out.push(Segment::Key(key.clone())),
+            PatSeg::Index(index) => out.push(Segment::Index(*index)),
+            PatSeg::AnyKey | PatSeg::AnyIndex => return None,
+        }
+        at += 1;
+    }
+    Some(out)
+}
+
+/// `pattern` as its segments: `[]` is any index and an unescaped `*` alone is
+/// any key; `\*` is the literal key. `None` when it is not a pattern.
+pub fn parse_pattern(pattern: &str) -> Option<Vec<PatSeg>> {
+    parse(pattern)
+}
+
 /// Whether the pattern segment `pattern` matches the path segment `path`.
-fn seg_matches(pattern: &Seg, path: &Seg) -> bool {
+fn seg_matches(pattern: &PatSeg, path: &Segment) -> bool {
     match (pattern, path) {
-        (Seg::Key(a), Seg::Key(b)) => a == b,
-        (Seg::Index(a), Seg::Index(b)) => a == b,
-        (Seg::AnyKey, Seg::Key(_)) | (Seg::AnyIndex, Seg::Index(_)) => true,
+        (PatSeg::Key(a), Segment::Key(b)) => a == b,
+        (PatSeg::Index(a), Segment::Index(b)) => a == b,
+        (PatSeg::AnyKey, Segment::Key(_)) | (PatSeg::AnyIndex, Segment::Index(_)) => true,
         _ => false,
     }
 }
 
-/// Whether the first `len` segments of `path` are matched, one by one, by
-/// `pattern`'s `len` segments.
-fn prefix_matches(pattern: &[Seg], path: &[Seg]) -> bool {
+/// Whether `pattern`'s segments match, one by one, the first of `path`'s.
+fn prefix_matches(pattern: &[PatSeg], path: &[Segment]) -> bool {
     if pattern.len() > path.len() {
         return false;
     }
@@ -228,76 +262,76 @@ fn prefix_matches(pattern: &[Seg], path: &[Seg]) -> bool {
 }
 
 /// Whether `pattern` matches `path`: the same number of segments, each
-/// matching. Text that is not a path or a pattern matches nothing.
-pub fn matches(pattern: &str, path: &str) -> bool {
-    match (split(pattern), split(path)) {
-        (Some(pattern), Some(path)) => {
-            pattern.len() == path.len() && prefix_matches(&pattern, &path)
-        }
-        _ => false,
-    }
+/// matching.
+pub fn matches(pattern: &[PatSeg], path: &[Segment]) -> bool {
+    pattern.len() == path.len() && prefix_matches(pattern, path)
 }
 
 /// Whether `pattern` covers `path`: it matches `path` or one of its prefixes,
 /// so a pattern for a member covers everything below it.
-pub fn covers(pattern: &str, path: &str) -> bool {
-    match (split(pattern), split(path)) {
-        (Some(pattern), Some(path)) => prefix_matches(&pattern, &path),
-        _ => false,
-    }
+pub fn covers(pattern: &[PatSeg], path: &[Segment]) -> bool {
+    prefix_matches(pattern, path)
 }
 
-/// The key `path` ends with: the last segment when it is a key.
-pub fn last_key(path: &str) -> Option<String> {
-    match split(path)?.pop()? {
-        Seg::Key(key) => Some(key),
-        _ => None,
-    }
+/// Whether the pattern text `pattern` matches `path`; text that is not a
+/// pattern matches nothing.
+pub fn matches_text(pattern: &str, path: &[Segment]) -> bool {
+    parse_pattern(pattern).is_some_and(|pattern| matches(&pattern, path))
+}
+
+/// Whether the pattern text `pattern` covers `path`; text that is not a
+/// pattern covers nothing.
+pub fn covers_text(pattern: &str, path: &[Segment]) -> bool {
+    parse_pattern(pattern).is_some_and(|pattern| covers(&pattern, path))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
 
-    /// The path of `segments`, built by [`join`] and [`join_index`].
-    fn build(segments: &[Seg]) -> String {
-        let mut path = String::new();
-        for segment in segments {
-            path = match segment {
-                Seg::Key(key) => join(&path, key),
-                Seg::Index(index) => join_index(&path, *index),
-                Seg::AnyKey if path.is_empty() => "*".to_owned(),
-                Seg::AnyKey => format!("{path}.*"),
-                Seg::AnyIndex => format!("{path}[]"),
-            };
-        }
-        path
+    fn key(text: &str) -> Segment {
+        Segment::Key(text.to_owned())
     }
 
-    fn key(text: &str) -> Seg {
-        Seg::Key(text.to_owned())
+    fn pat(text: &str) -> Vec<PatSeg> {
+        parse_pattern(text).unwrap_or_else(|| panic!("not a pattern: {text:?}"))
+    }
+
+    fn path(text: &str) -> Vec<Segment> {
+        split(text).unwrap_or_else(|| panic!("not a path: {text:?}"))
     }
 
     #[test]
     fn a_path_is_keys_joined_by_dots_and_indexes_after_their_list() {
-        let path = join_index(&join(&join_index(&join("", "queries"), 0), "query"), 12);
-        assert_eq!(path, "queries[0].query[12]");
+        let segments = [
+            key("queries"),
+            Segment::Index(0),
+            key("query"),
+            Segment::Index(12),
+        ];
+        assert_eq!(join(&segments), "queries[0].query[12]");
+        assert_eq!(split("queries[0].query[12]"), Some(segments.to_vec()));
         assert_eq!(
-            split(&path),
-            Some(vec![
-                key("queries"),
-                Seg::Index(0),
-                key("query"),
-                Seg::Index(12)
-            ])
+            join(&[key("properties"), key("enabled")]),
+            "properties.enabled"
         );
-        assert_eq!(join("", "properties"), "properties");
-        assert_eq!(join("properties", "enabled"), "properties.enabled");
+        assert_eq!(join(&[key("properties")]), "properties");
+        assert_eq!(join(&[]), "");
         assert_eq!(split(""), Some(Vec::new()));
-        assert_eq!(split("[3]"), Some(vec![Seg::Index(3)]));
+        assert_eq!(join(&[Segment::Index(3)]), "[3]");
+        assert_eq!(split("[3]"), Some(vec![Segment::Index(3)]));
         assert_eq!(
             split("a[1][2].b"),
-            Some(vec![key("a"), Seg::Index(1), Seg::Index(2), key("b")])
+            Some(vec![
+                key("a"),
+                Segment::Index(1),
+                Segment::Index(2),
+                key("b")
+            ])
+        );
+        assert_eq!(
+            join(&[key("a"), Segment::Index(1), Segment::Index(2), key("b")]),
+            "a[1][2].b"
         );
     }
 
@@ -311,10 +345,15 @@ mod tests {
         assert_eq!(escape(""), "\\e");
         assert_eq!(escape("e"), "e");
         assert_eq!(escape("plain_key-1"), "plain_key-1");
+        assert_eq!(
+            join(&[key("a.b"), key("c*"), Segment::Index(1)]),
+            "a\\.b.c\\*[1]"
+        );
+        assert_eq!(join(&[key("a"), key("")]), "a.\\e");
     }
 
-    /// Every key over an alphabet of the special characters, `e` and a letter,
-    /// up to three characters, and the empty key.
+    /// Every key over the special characters, `e` and a letter, up to three
+    /// characters, and the empty key.
     fn keys() -> Vec<String> {
         let alphabet = [".", "[", "]", "*", "\\", "e", "a"];
         let mut all = vec![String::new()];
@@ -337,17 +376,22 @@ mod tests {
         let keys = keys();
         for first in &keys {
             let one = vec![key(first)];
-            assert_eq!(split(&build(&one)), Some(one.clone()), "{first:?}");
+            assert_eq!(split(&join(&one)), Some(one.clone()), "{first:?}");
         }
         for first in keys.iter().step_by(7) {
             for second in keys.iter().step_by(5) {
                 for segments in [
                     vec![key(first), key(second)],
-                    vec![key(first), Seg::Index(7), key(second)],
-                    vec![Seg::Index(0), key(first), Seg::Index(10), Seg::Index(2)],
+                    vec![key(first), Segment::Index(7), key(second)],
+                    vec![
+                        Segment::Index(0),
+                        key(first),
+                        Segment::Index(10),
+                        Segment::Index(2),
+                    ],
                 ] {
                     assert_eq!(
-                        split(&build(&segments)),
+                        split(&join(&segments)),
                         Some(segments.clone()),
                         "{segments:?}"
                     );
@@ -358,26 +402,24 @@ mod tests {
 
     #[test]
     fn join_is_injective() {
-        // Different sequences never print the same path: the whole of
-        // one and two-key sequences over the keys above.
         let keys = keys();
         let mut seen = std::collections::BTreeMap::new();
         for first in &keys {
             let one = vec![key(first)];
-            assert_eq!(seen.insert(build(&one), one.clone()), None, "{first:?}");
+            assert_eq!(seen.insert(join(&one), one.clone()), None, "{first:?}");
         }
         for first in keys.iter().step_by(3) {
             for second in keys.iter().step_by(3) {
                 let two = vec![key(first), key(second)];
-                let path = build(&two);
-                assert_eq!(seen.insert(path.clone(), two.clone()), None, "{path}");
+                let text = join(&two);
+                assert_eq!(seen.insert(text.clone(), two.clone()), None, "{text}");
             }
         }
         // The cases that would collide without the escapes.
-        assert_ne!(build(&[key("a.b")]), build(&[key("a"), key("b")]));
-        assert_ne!(build(&[key("a[0]")]), build(&[key("a"), Seg::Index(0)]));
-        assert_ne!(build(&[key("")]), build(&[]));
-        assert_ne!(build(&[key("a"), key("")]), build(&[key("a")]));
+        assert_ne!(join(&[key("a.b")]), join(&[key("a"), key("b")]));
+        assert_ne!(join(&[key("a[0]")]), join(&[key("a"), Segment::Index(0)]));
+        assert_ne!(join(&[key("")]), join(&[]));
+        assert_ne!(join(&[key("a"), key("")]), join(&[key("a")]));
     }
 
     #[test]
@@ -401,66 +443,107 @@ mod tests {
             "a[0]b",
             "\\ea",
             "a\\e",
-            "[99999999999999999999]",
+            "[99999999999999999999999]",
+            // A wildcard is a pattern's, not a path's.
+            "*",
+            "[]",
+            "a.*",
+            "a[]",
         ] {
             assert_eq!(split(bad), None, "{bad:?}");
+        }
+        // Patterns share the grammar but for the wildcards.
+        for bad in [".", "a.", "a..b", "[", "[x]", "a*b", "**", "a\\x"] {
+            assert_eq!(parse_pattern(bad), None, "{bad:?}");
         }
     }
 
     #[test]
+    fn a_pattern_is_its_segments_with_wildcards() {
+        assert_eq!(
+            parse_pattern("actions[].params"),
+            Some(vec![
+                PatSeg::Key("actions".into()),
+                PatSeg::AnyIndex,
+                PatSeg::Key("params".into())
+            ])
+        );
+        assert_eq!(
+            parse_pattern("action.*"),
+            Some(vec![PatSeg::Key("action".into()), PatSeg::AnyKey])
+        );
+        assert_eq!(parse_pattern("\\*"), Some(vec![PatSeg::Key("*".into())]));
+        assert_eq!(
+            parse_pattern("a[2]"),
+            Some(vec![PatSeg::Key("a".into()), PatSeg::Index(2)])
+        );
+        assert_eq!(parse_pattern(""), Some(Vec::new()));
+        assert_eq!(
+            parse_pattern("a\\.b"),
+            Some(vec![PatSeg::Key("a.b".into())])
+        );
+    }
+
+    #[test]
     fn a_pattern_matches_segment_by_segment() {
-        assert!(matches("properties.enabled", "properties.enabled"));
-        assert!(matches("actions[].params", "actions[0].params"));
-        assert!(matches("actions[].params", "actions[17].params"));
-        assert!(matches("action.*", "action.email"));
-        assert!(matches("*", "anything"));
-        assert!(matches("[]", "[4]"));
-        assert!(matches("a[2]", "a[2]"));
-        assert!(matches("", ""));
-        assert!(!matches("a[2]", "a[3]"));
-        assert!(!matches("actions[].params", "actions[0].params.token"));
-        assert!(!matches("actions[].params", "actions[0]"));
-        assert!(!matches("action.*", "action"));
-        assert!(!matches("action.*", "action.a.b"));
-        assert!(!matches("a", "b"));
+        let yes = |p: &str, q: &str| assert!(matches(&pat(p), &path(q)), "{p} {q}");
+        let no = |p: &str, q: &str| assert!(!matches(&pat(p), &path(q)), "{p} {q}");
+        yes("properties.enabled", "properties.enabled");
+        yes("actions[].params", "actions[0].params");
+        yes("actions[].params", "actions[17].params");
+        yes("action.*", "action.email");
+        yes("*", "anything");
+        yes("[]", "[4]");
+        yes("a[2]", "a[2]");
+        yes("", "");
+        no("a[2]", "a[3]");
+        no("actions[].params", "actions[0].params.token");
+        no("actions[].params", "actions[0]");
+        no("action.*", "action");
+        no("action.*", "action.a.b");
+        no("a", "b");
         // `*` is a key, `[]` an index: neither matches the other.
-        assert!(!matches("*", "[0]"));
-        assert!(!matches("[]", "a"));
+        no("*", "[0]");
+        no("[]", "a");
         // A key holding the characters, escaped, matches only itself and `*`.
-        assert!(matches("a\\.b", "a\\.b"));
-        assert!(!matches("a\\.b", "a.b"));
-        assert!(matches("*", "a\\.b"));
-        assert!(matches("\\*", "\\*"));
-        assert!(!matches("\\*", "x"));
-        assert!(!matches("*", "x.y"));
-        // Not a path, nothing matches.
-        assert!(!matches("a..b", "a..b"));
-        assert!(!matches("a", "a."));
+        yes("a\\.b", "a\\.b");
+        no("a\\.b", "a.b");
+        yes("*", "a\\.b");
+        yes("\\*", "\\*");
+        no("\\*", "x");
+        no("*", "x.y");
     }
 
     #[test]
     fn a_pattern_covers_its_path_and_everything_below_it() {
-        assert!(covers("message", "message"));
-        assert!(covers("actions[].params", "actions[0].params"));
-        assert!(covers("actions[].params", "actions[0].params.token.value"));
-        assert!(covers("queries", "queries[0].query"));
-        assert!(covers("", "anything"));
-        assert!(covers("action.*", "action.email.to"));
-        assert!(!covers("action.*", "action"));
-        assert!(!covers("actions[].params", "actions[0].param"));
-        assert!(!covers("actions[].params", "actions[0]"));
-        assert!(!covers("a.b", "a"));
-        assert!(!covers("message", "messages"));
-        assert!(!covers("a..b", "a.b"));
+        let yes = |p: &str, q: &str| assert!(covers(&pat(p), &path(q)), "{p} {q}");
+        let no = |p: &str, q: &str| assert!(!covers(&pat(p), &path(q)), "{p} {q}");
+        yes("message", "message");
+        yes("actions[].params", "actions[0].params");
+        yes("actions[].params", "actions[0].params.token.value");
+        yes("queries", "queries[0].query");
+        yes("", "anything");
+        yes("action.*", "action.email.to");
+        no("action.*", "action");
+        no("actions[].params", "actions[0].param");
+        no("actions[].params", "actions[0]");
+        no("a.b", "a");
+        no("message", "messages");
+        // A secret under a key holding a `.` stays covered: the key is one
+        // segment, not two.
+        yes("a\\.b", "a\\.b.token");
+        no("a.b", "a\\.b");
+        no("a\\.b", "a.b");
+        yes("*", "a\\.b.token");
     }
 
     #[test]
-    fn the_last_key_is_the_last_segment_when_it_is_a_key() {
-        assert_eq!(last_key("properties.enabled"), Some("enabled".to_owned()));
-        assert_eq!(last_key("a.b\\.c"), Some("b.c".to_owned()));
-        assert_eq!(last_key("a\\e"), None);
-        assert_eq!(last_key("a[0]"), None);
-        assert_eq!(last_key(""), None);
-        assert_eq!(last_key("a.\\e"), Some(String::new()));
+    fn the_text_forms_read_a_pattern_and_match_nothing_when_it_is_not_one() {
+        let here = path("a.b");
+        assert!(matches_text("a.b", &here));
+        assert!(!matches_text("a", &here));
+        assert!(covers_text("a", &here));
+        assert!(!matches_text("a..b", &here));
+        assert!(!covers_text("a..b", &here));
     }
 }

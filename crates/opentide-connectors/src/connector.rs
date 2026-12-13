@@ -1506,6 +1506,9 @@ pub enum AuditFailure {
     Refused,
     /// The tenant answered with a body that could not be read.
     Unreadable,
+    /// The tenant answered `404` for something that is not the rule: the
+    /// request's route (a space that does not exist, a wrong address).
+    Route,
     /// A gateway answered for the tenant, or the tenant failed.
     Unavailable,
     /// A credential of the tenant is not set.
@@ -1543,6 +1546,7 @@ impl AuditError {
             AuditFailure::Authentication => "credentials refused",
             AuditFailure::Refused => "refused",
             AuditFailure::Unreadable => "answer not readable",
+            AuditFailure::Route => "tenant route not found",
             AuditFailure::Unavailable => "tenant unavailable",
             AuditFailure::Credentials => "credentials not set",
             AuditFailure::Setup => "tenant setup unusable",
@@ -1578,11 +1582,27 @@ impl AuditError {
         }
     }
 
-    /// A tenant's answer of `status` to the read: `401` and `403` are
-    /// refused credentials, a 5xx an unavailable tenant, anything else a
+    /// Whether the failure is the tenant's, not the rule's: every other read of
+    /// the tenant would fail alike, so a run reads no more of it. A refusal of
+    /// one read, an unreadable answer and a crash are the rule's.
+    pub const fn stops_the_tenant(self) -> bool {
+        matches!(
+            self.class,
+            AuditFailure::Unreachable
+                | AuditFailure::Timeout
+                | AuditFailure::Authentication
+                | AuditFailure::Credentials
+                | AuditFailure::Setup
+                | AuditFailure::Route
+        )
+    }
+
+    /// A tenant's answer of `status` to the read: a `2xx` that could not be
+    /// read, `401` and `403` are refused credentials, a 5xx an unavailable tenant, anything else a
     /// refusal.
     pub const fn answered(status: u16) -> Self {
         match status {
+            200..=299 => Self::with_status(AuditFailure::Unreadable, status),
             401 | 403 => Self::with_status(AuditFailure::Authentication, status),
             500..=599 => Self::with_status(AuditFailure::Unavailable, status),
             _ => Self::with_status(AuditFailure::Refused, status),
@@ -2271,6 +2291,7 @@ mod tests {
         assert_eq!(reason(AuditFailure::Authentication), "credentials refused");
         assert_eq!(reason(AuditFailure::Refused), "refused");
         assert_eq!(reason(AuditFailure::Unreadable), "answer not readable");
+        assert_eq!(reason(AuditFailure::Route), "tenant route not found");
         assert_eq!(reason(AuditFailure::Unavailable), "tenant unavailable");
         assert_eq!(reason(AuditFailure::Credentials), "credentials not set");
         assert_eq!(reason(AuditFailure::Setup), "tenant setup unusable");
@@ -2284,6 +2305,9 @@ mod tests {
     #[test]
     fn an_answer_status_is_classed_by_its_band() {
         for (status, class) in [
+            (200, AuditFailure::Unreadable),
+            (299, AuditFailure::Unreadable),
+            (300, AuditFailure::Refused),
             (401, AuditFailure::Authentication),
             (403, AuditFailure::Authentication),
             (400, AuditFailure::Refused),
@@ -2389,5 +2413,29 @@ mod tests {
             AuditError::from(ConnectorError::Cancelled),
             AuditError::new(AuditFailure::Cancelled)
         );
+    }
+
+    #[test]
+    fn a_failure_of_the_tenant_stops_the_tenant_and_one_of_the_rule_does_not() {
+        let stops = |class| AuditError::new(class).stops_the_tenant();
+        for class in [
+            AuditFailure::Unreachable,
+            AuditFailure::Timeout,
+            AuditFailure::Authentication,
+            AuditFailure::Credentials,
+            AuditFailure::Setup,
+            AuditFailure::Route,
+        ] {
+            assert!(stops(class), "{class:?}");
+        }
+        for class in [
+            AuditFailure::Cancelled,
+            AuditFailure::Refused,
+            AuditFailure::Unreadable,
+            AuditFailure::Unavailable,
+            AuditFailure::Crashed,
+        ] {
+            assert!(!stops(class), "{class:?}");
+        }
     }
 }

@@ -67,7 +67,7 @@ repository ──► opentide_compile::dry_run::run (PREVIEW + RELEASE, all, kee
 | Piece | Where |
 |---|---|
 | Diff engine: `Profile`, `Difference { path, kind, expected, observed }`, `diff()`, `resolve_placeholders()`, the masker and cut (`mask`, `masked`, `shorten`) | `crates/opentide-connectors/src/drift.rs` |
-| Paths: `join` (injective, with `\` escapes), `join_index`, `split` (its inverse), `matches`, `covers`; plain Rust over text, no JSON, the module a proof is written against (#2587) | `crates/opentide-connectors/src/drift/path.rs` |
+| Paths: `Segment`, `PatSeg`, `join` (injective, with `\` escapes), `split` (its inverse), `parse_pattern`, `matches`, `covers`; plain Rust over text, no JSON, the module a proof is written against (#2587) | `crates/opentide-connectors/src/drift/path.rs` |
 | `Auditor` trait, `AuditRequest { rule_id, expect, disabled, body }`, `Audit::of`, `AuditState`, `AuditError`; `Platform::auditor()` defaults to `None` | `crates/opentide-connectors/src/connector.rs` |
 | The deploy's checks drift calls | `sentinel::holds`, `elastic::unchanged`, `datadog::unchanged_check` |
 | Read-backs | `sentinel.rs`, `elastic.rs`, `datadog.rs`: `impl Auditor` and `audit_held` |
@@ -75,7 +75,7 @@ repository ──► opentide_compile::dry_run::run (PREVIEW + RELEASE, all, kee
 | CI | `crates/opentide-compile/src/ci/templates/drift-{github,azure}.yml.j2`, the `drift` job in `gitlab-ci.yml.j2`; `setup ci --drift` |
 
 The deploy and drift call the same function in each connector. Elastic's deploy calls
-`unchanged(remote, body, disabled)` and builds what it sends with `replaced(...)`; Datadog's calls
+`unchanged(remote, payload, disabled, block)` (`holds` of `update_body` of `replaced`), the body it then sends; Datadog's calls
 `unchanged_check(body, disable, stored)`, the disablement case included (a rule whose status is
 `DISABLED` compares `isEnabled` alone); Sentinel's calls `holds(held, sent)`.
 

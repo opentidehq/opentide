@@ -57,7 +57,7 @@ fn github_and_azure_get_a_scheduled_pipeline_of_their_own() {
         assert_eq!(written, path);
         assert!(drift(&text), "{text}");
         assert!(
-            text.contains("opentide --json drift --format markdown"),
+            text.contains("opentide --json drift \"$@\" --format markdown"),
             "{text}"
         );
         assert!(text.contains("AZURE_CLIENT_SECRET"), "{text}");
@@ -139,7 +139,10 @@ fn a_gitlab_schedule_runs_the_drift_job_alone() {
             assert_eq!(only.len(), 1);
             assert_eq!(
                 only[0].get("if").and_then(Json::as_str),
-                Some("$CI_PIPELINE_SOURCE == \"schedule\" && $OPENTIDE_DRIFT == \"true\"")
+                Some(
+                    "($CI_PIPELINE_SOURCE == \"schedule\" || $CI_PIPELINE_SOURCE == \"web\") && \
+                     $OPENTIDE_DRIFT == \"true\" && $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH"
+                )
             );
         } else {
             assert!(
@@ -342,4 +345,121 @@ fn the_github_drift_job_waits_for_a_deploy_before_it_reads_a_tenant() {
         .get("env")
         .unwrap();
     assert_eq!(env.get("BRANCH").and_then(Json::as_str), Some("main"));
+}
+
+/// Every provider's run reads the production tenants unless told otherwise,
+/// and passes a platform and a tenant, as one quoted argument each.
+#[test]
+fn the_drift_run_compares_release_tenants_by_default_and_quotes_what_narrows_it() {
+    for line in [
+        "set -- --strategy \"${OPENTIDE_DRIFT_STRATEGY:-RELEASE}\"",
+        "if [ -n \"${OPENTIDE_DRIFT_PLATFORM:-}\" ]; then set -- \"$@\" --platform \"$OPENTIDE_DRIFT_PLATFORM\"; fi",
+        "if [ -n \"${OPENTIDE_DRIFT_TENANT:-}\" ]; then set -- \"$@\" --tenant \"$OPENTIDE_DRIFT_TENANT\"; fi",
+        "opentide --json drift \"$@\" --format markdown --output opentide-reports/drift.md > opentide-reports/drift.json",
+    ] {
+        assert!(DRIFT_RUN.contains(line), "{line}\n{DRIFT_RUN}");
+    }
+}
+
+/// A manual GitHub run takes the strategy, the platform and the tenant as
+/// inputs, which reach the script as environment variables, and runs only on
+/// the default branch.
+#[test]
+fn the_github_drift_job_takes_inputs_and_runs_on_the_default_branch_only() {
+    let (_, text) = render_drift(&options(Provider::GitHub, true))
+        .unwrap()
+        .unwrap();
+    let document = data(&text);
+    let inputs = document
+        .get("on")
+        .and_then(|on| on.get("workflow_dispatch"))
+        .and_then(|dispatch| dispatch.get("inputs"))
+        .unwrap();
+    let strategy = inputs.get("strategy").unwrap();
+    assert_eq!(
+        strategy.get("default").and_then(Json::as_str),
+        Some("RELEASE")
+    );
+    assert_eq!(
+        strategy.get("options").unwrap(),
+        &Json::Array(vec![
+            Json::str("RELEASE"),
+            Json::str("PREVIEW"),
+            Json::str("all")
+        ])
+    );
+    assert!(inputs.get("platform").is_some() && inputs.get("tenant").is_some());
+    let job = document
+        .get("jobs")
+        .and_then(|jobs| jobs.get("drift"))
+        .unwrap();
+    assert_eq!(
+        job.get("if").and_then(Json::as_str),
+        Some(
+            "${{ github.ref == format('refs/heads/{0}', github.event.repository.default_branch) }}"
+        )
+    );
+    let step = github_step(&document, "Compare the tenants with the repository");
+    let env = step.get("env").unwrap();
+    for (name, input) in [
+        ("OPENTIDE_DRIFT_STRATEGY", "strategy"),
+        ("OPENTIDE_DRIFT_PLATFORM", "platform"),
+        ("OPENTIDE_DRIFT_TENANT", "tenant"),
+    ] {
+        assert_eq!(
+            env.get(name).and_then(Json::as_str),
+            Some(format!("${{{{ inputs.{input} }}}}").as_str())
+        );
+    }
+    // No input is interpolated into the script's text.
+    let run = step.get("run").and_then(Json::as_str).unwrap();
+    assert!(!run.contains("${{"), "{run}");
+}
+
+/// The Azure run is a deployment job on the production environment, so an
+/// Exclusive Lock check on it makes the run wait for a deploy in progress.
+#[test]
+fn the_azure_drift_run_is_a_deployment_job_on_production() {
+    let (_, text) = render_drift(&options(Provider::Azure, true))
+        .unwrap()
+        .unwrap();
+    let document = data(&text);
+    let job = document
+        .get("jobs")
+        .and_then(Json::as_array)
+        .and_then(|jobs| jobs.first())
+        .unwrap();
+    assert_eq!(job.get("deployment").and_then(Json::as_str), Some("drift"));
+    assert_eq!(
+        job.get("environment").and_then(Json::as_str),
+        Some("production")
+    );
+    let steps = job
+        .get("strategy")
+        .and_then(|s| s.get("runOnce"))
+        .and_then(|s| s.get("deploy"))
+        .and_then(|s| s.get("steps"))
+        .and_then(Json::as_array)
+        .unwrap();
+    assert_eq!(
+        steps[0].get("checkout").and_then(Json::as_str),
+        Some("self")
+    );
+    let script = steps
+        .iter()
+        .find_map(|step| {
+            step.get("script")
+                .and_then(Json::as_str)
+                .filter(|s| s.contains("opentide --json drift"))
+        })
+        .unwrap();
+    assert!(
+        script.contains("--strategy \"${OPENTIDE_DRIFT_STRATEGY:-RELEASE}\""),
+        "{script}"
+    );
+    assert!(
+        steps
+            .iter()
+            .any(|step| step.get("task").and_then(Json::as_str) == Some("PublishBuildArtifacts@1"))
+    );
 }

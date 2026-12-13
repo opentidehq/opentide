@@ -241,6 +241,7 @@ pub fn render(findings: &[Finding], version: &str) -> String {
                 .iter()
                 .map(|finding| finding.expected.platform.as_str())
                 .collect();
+            platforms.sort_unstable();
             platforms.dedup();
             for platform in platforms {
                 let count = rules
@@ -344,6 +345,43 @@ mod tests {
         assert!(
             none.contains("# opentide drift: nothing compared"),
             "{none}"
+        );
+    }
+
+    #[test]
+    fn unsupported_platforms_are_listed_once_each_in_order_whatever_the_findings_order() {
+        let on = |platform: &str| {
+            let mut one = finding("unsupported", Vec::new());
+            one.expected.platform = platform.to_owned();
+            one
+        };
+        let text = render(
+            &[on("zeta"), on("alpha"), on("zeta"), on("alpha"), on("zeta")],
+            "9.9.9",
+        );
+        let alpha = text.find("- `alpha`: 2 rule(s) not compared").unwrap();
+        let zeta = text.find("- `zeta`: 3 rule(s) not compared").unwrap();
+        assert!(alpha < zeta, "{text}");
+        assert_eq!(text.matches("- `alpha`").count(), 1, "{text}");
+    }
+
+    #[test]
+    fn a_key_holding_backticks_and_pipes_stays_in_its_code_span() {
+        let text = render(
+            &[finding(
+                "drifted",
+                vec![Difference {
+                    path: "a`b``c|d".into(),
+                    kind: Kind::Changed,
+                    expected: Some(Json::str("x`y")),
+                    observed: Some(Json::str("z")),
+                }],
+            )],
+            "9.9.9",
+        );
+        assert!(
+            text.contains("| ``` a`b``c\\|d ``` | changed | `` x`y `` | `z` |"),
+            "{text}"
         );
     }
 }

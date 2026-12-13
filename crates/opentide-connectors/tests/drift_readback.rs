@@ -420,6 +420,11 @@ async fn a_failed_datadog_read_is_its_class_and_status_never_the_vendors_text() 
 
 // ------------------------------------------------------------------ Elastic
 
+/// What Kibana answers for a rule that does not exist.
+fn not_found() -> serde_json::Value {
+    serde_json::json!({"message": "rule_id: \"r1\" not found", "status_code": 404})
+}
+
 const ELASTIC_RULES: &str = "/api/detection_engine/rules";
 
 async fn kibana_holds(stand: &Stand, status: u16, body: serde_json::Value) {
@@ -564,7 +569,7 @@ async fn a_changed_response_action_is_never_printed() {
 #[tokio::test]
 async fn an_absent_or_refused_kibana_lookup_is_missing_lingering_or_a_fixed_reason() {
     let stand = Stand::elastic().await;
-    kibana_holds(&stand, 404, serde_json::json!({"message": "not found"})).await;
+    kibana_holds(&stand, 404, not_found()).await;
     let audit = stand
         .audit(
             &elastic::Elastic,
@@ -696,7 +701,7 @@ async fn a_remote_id_is_one_encoded_value_of_an_elastic_read() {
     for id in ["a/b?c#d", "a/../b", ".."] {
         let stand = Stand::elastic().await;
         Mock::given(method("GET"))
-            .respond_with(ResponseTemplate::new(404))
+            .respond_with(ResponseTemplate::new(404).set_body_json(not_found()))
             .mount(&stand.server)
             .await;
         let mut asked = elastic_request(Expect::Present, false, None);
@@ -712,5 +717,30 @@ async fn a_remote_id_is_one_encoded_value_of_an_elastic_read() {
             .map(|(k, v)| (k.into_owned(), v.into_owned()))
             .collect();
         assert_eq!(pairs, [("rule_id".to_owned(), id.to_owned())], "{id}");
+    }
+}
+
+/// A `404` that is not Kibana's "rule not found" (a space that does not exist,
+/// a wrong address) would make every rule of the tenant `missing`: it is the
+/// route's, and stops the tenant.
+#[tokio::test]
+async fn a_kibana_404_that_is_not_a_missing_rule_is_the_tenants_route() {
+    for body in [
+        serde_json::json!({"statusCode": 404, "error": "Not Found", "message": "Saved object [space/soc] not found"}),
+        serde_json::json!({"message": "Not Found"}),
+        serde_json::json!({"status_code": 404, "message": "another thing"}),
+    ] {
+        let stand = Stand::elastic().await;
+        kibana_holds(&stand, 404, body.clone()).await;
+        let error = stand
+            .audit(
+                &elastic::Elastic,
+                &elastic_request(Expect::Present, false, None),
+            )
+            .await
+            .unwrap_err();
+        assert_eq!(error.class, AuditFailure::Route, "{body}");
+        assert_eq!(error.reason(), "tenant route not found (HTTP 404)");
+        assert!(error.stops_the_tenant());
     }
 }

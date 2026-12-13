@@ -79,6 +79,56 @@ fn each_read_back_calls_only_the_platforms_read() {
     }
 }
 
+/// The helpers a read-back calls besides its own implementation: the deploy's
+/// check and what it is built from, the explanation, the error mapping.
+const HELPERS: [(&str, &[&str]); 3] = [
+    ("sentinel.rs", &["pub fn holds("]),
+    (
+        "elastic.rs",
+        &[
+            "pub fn unchanged(",
+            "pub fn replaced(",
+            "pub fn update_body(",
+            "pub fn parts(",
+            "pub fn with_held_placeholders(",
+            "fn is_rule_not_found(",
+        ],
+    ),
+    (
+        "datadog.rs",
+        &[
+            "pub fn unchanged_check(",
+            "pub fn explain(",
+            "fn compared(",
+            "fn audit_error(",
+            "pub fn differences(",
+        ],
+    ),
+];
+
+#[test]
+fn the_helpers_a_read_back_calls_write_nothing() {
+    for (file, starts) in HELPERS {
+        let text = source(file);
+        for start in starts {
+            let body = item(&text, start);
+            for write in WRITES {
+                assert!(
+                    !body.contains(write),
+                    "{file}: `{start}` calls `{write}`:\n{body}"
+                );
+            }
+        }
+    }
+    // The engine, and the report's renderers, hold no write either.
+    for file in ["drift.rs", "drift/path.rs"] {
+        let text = source(file);
+        for write in WRITES {
+            assert!(!text.contains(write), "{file} mentions `{write}`");
+        }
+    }
+}
+
 #[test]
 fn the_check_is_not_vacuous() {
     // The deploy of each platform, beside its read-back, does write.
@@ -102,6 +152,11 @@ fn the_drift_command_reaches_no_writer() {
         Path::new(env!("CARGO_MANIFEST_DIR")).join("../opentide-cli/src/commands/drift.rs"),
     )
     .unwrap();
+    let markdown = std::fs::read_to_string(
+        Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../opentide-cli/src/commands/drift/markdown.rs"),
+    )
+    .unwrap();
     for writer in [
         "Deployer",
         "deploy_rule",
@@ -115,6 +170,10 @@ fn the_drift_command_reaches_no_writer() {
         assert!(
             !command.contains(writer),
             "the drift command reaches `{writer}`"
+        );
+        assert!(
+            !markdown.contains(writer),
+            "the Markdown report reaches `{writer}`"
         );
     }
 }

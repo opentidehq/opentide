@@ -219,8 +219,18 @@ pub struct TenantError {
     pub code: &'static str,
     /// What happened.
     pub message: String,
-    /// The HTTP status the tenant answered, when it did.
-    pub status: Option<u16>,
+}
+
+impl TenantError {
+    /// The HTTP status of the answer that refused the tenant: [`UNAUTHORIZED`]'s
+    /// message ends its first clause `: HTTP <status>` (`Session::refused`),
+    /// and this reads it back; `None` for an error that is no answer
+    /// ([`SITE`]).
+    pub fn http_status(&self) -> Option<u16> {
+        let (_, after) = self.message.split_once(": HTTP ")?;
+        let digits: String = after.chars().take_while(char::is_ascii_digit).collect();
+        digits.parse().ok()
+    }
 }
 
 impl std::fmt::Display for TenantError {
@@ -579,7 +589,6 @@ pub fn base_url(cx: TenantContext<'_>) -> Result<String, TenantError> {
     let api_url = setting(cx, "api_url");
     opentide_schema::configuration::models::datadog_base_url(site.as_deref(), api_url.as_deref())
         .ok_or_else(|| TenantError {
-            status: None,
             code: SITE,
             message: format!(
                 "tenant {}: {} is not a Datadog site ({}); set site, or api_url for another site \
@@ -817,7 +826,6 @@ impl<'a> Session<'a> {
             message.push_str(&format!(": {FORBIDDEN_HINT}"));
         }
         TenantError {
-            status: Some(reply.answer.status),
             code: UNAUTHORIZED,
             message,
         }
@@ -2393,7 +2401,7 @@ fn audit_error(failure: Failure) -> crate::connector::AuditError {
         Failure::NoAnswer(error) => AuditError::of(&error),
         Failure::Tenant(error) if error.code == UNAUTHORIZED => AuditError {
             class: AuditFailure::Authentication,
-            status: error.status,
+            status: error.http_status(),
         },
         Failure::Tenant(_) => AuditError::new(AuditFailure::Setup),
         Failure::Api(error) => AuditError::answered(error.status),
@@ -3157,5 +3165,30 @@ mod tests {
         assert_eq!(rate_limit_reset(" 0 "), Some(Duration::ZERO));
         assert_eq!(rate_limit_reset("-1"), None);
         assert_eq!(rate_limit_reset("soon"), None);
+    }
+
+    #[test]
+    fn a_refused_tenants_status_is_read_back_from_its_message() {
+        let error = |code, message: &str| TenantError {
+            code,
+            message: message.to_owned(),
+        };
+        assert_eq!(
+            error(
+                UNAUTHORIZED,
+                "tenant eu refused read the rule: HTTP 403 (denied): a hint"
+            )
+            .http_status(),
+            Some(403)
+        );
+        assert_eq!(
+            error(UNAUTHORIZED, "tenant eu refused x: HTTP 401").http_status(),
+            Some(401)
+        );
+        assert_eq!(error(SITE, "tenant eu: no site").http_status(), None);
+        assert_eq!(
+            error(UNAUTHORIZED, "tenant eu refused x: HTTP abc").http_status(),
+            None
+        );
     }
 }

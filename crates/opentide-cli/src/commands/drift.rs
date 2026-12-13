@@ -75,7 +75,7 @@ pub struct Args {
     /// `--tenant`: only these tenants (by name).
     pub tenants: Vec<String>,
     /// `--strategy`: only the tenants that accept these strategies
-    /// (`PREVIEW`, `RELEASE`); both when empty.
+    /// (`PREVIEW`, `RELEASE`); both when empty, or `all`.
     pub strategies: Vec<String>,
     /// `--kind`: only these object kinds ([`KINDS`]); every registered kind
     /// when empty.
@@ -215,8 +215,9 @@ pub fn expect_name(action: &str) -> &'static str {
 }
 
 /// The states a report counts, in the order it prints them.
-pub const STATES: [&str; 8] = [
+pub const STATES: [&str; 9] = [
     "in_sync",
+    "inflight",
     "drifted",
     "missing",
     "lingering",
@@ -364,7 +365,7 @@ pub fn run_with(args: &Args, cx: &Context<'_>, registry: &Registry) -> Report {
         }
     };
     let request = Request {
-        strategies: if args.strategies.is_empty() {
+        strategies: if args.strategies.is_empty() || args.strategies.iter().any(|s| s == "all") {
             vec!["PREVIEW".into(), "RELEASE".into()]
         } else {
             args.strategies.clone()
@@ -382,35 +383,8 @@ pub fn run_with(args: &Args, cx: &Context<'_>, registry: &Registry) -> Report {
         |rules: &Path, folder: &str| dry_run::git_scope(&root, cx.cwd, &env, rules, folder);
     let is_set = |name: &str| cx.env.get(name).is_some();
     let outcome = dry_run::run(&workspace, &owned, &request, &changed, &is_set);
-    if let Some(usage) = &outcome.usage {
-        let _ = usage;
-        let message = outcome
-            .payload
-            .get("message")
-            .and_then(Json::as_str)
-            .unwrap_or("the plan could not be made")
-            .to_owned();
-        return Report::failed(
-            COMMAND,
-            ExitCode::Usage,
-            Failure::new("usage_error", message),
-        );
-    }
-    if outcome.exit_code != 0 {
-        let message = outcome
-            .payload
-            .get("message")
-            .and_then(Json::as_str)
-            .unwrap_or("the plan could not be made")
-            .to_owned();
-        return Report::failed(
-            COMMAND,
-            ExitCode::Usage,
-            Failure::new(
-                super::COMMAND_FAILED,
-                format!("drift needs the deploy plan: {message}"),
-            ),
-        );
+    if outcome.usage.is_some() || outcome.exit_code != 0 {
+        return plan_failure(&outcome);
     }
     let expected: Vec<Expected> = expectations(&outcome.payload)
         .into_iter()
@@ -419,6 +393,41 @@ pub fn run_with(args: &Args, cx: &Context<'_>, registry: &Registry) -> Report {
     let findings = audit_all(&expected, &owned, &root, cx, registry);
     crate::app::release(workspace);
     report(args, cx, &findings)
+}
+
+/// The dry run's failure, with its own `failure.code`, exit 2: a usage error
+/// keeps its `usage_*` code and the option at fault, a rule file that does not
+/// read its `yaml_parse`, any other failure the code its payload or its first
+/// diagnostic names, and `command_failed` when it names none.
+fn plan_failure(outcome: &dry_run::Outcome) -> Report {
+    let message = outcome
+        .payload
+        .get("message")
+        .and_then(Json::as_str)
+        .unwrap_or("the plan could not be made")
+        .to_owned();
+    let failure = if let Some(usage) = &outcome.usage {
+        let mut failure = Failure::new(usage.code.as_str(), message);
+        failure.argument = usage.argument.map(str::to_owned);
+        failure.suggestion.clone_from(&usage.suggestion);
+        failure
+    } else {
+        let first = outcome
+            .payload
+            .get("diagnostics")
+            .and_then(Json::as_array)
+            .and_then(|items| items.first())
+            .and_then(|item| item.get("code"))
+            .and_then(Json::as_str);
+        let code = outcome
+            .payload
+            .get("code")
+            .and_then(Json::as_str)
+            .or(first)
+            .unwrap_or(super::COMMAND_FAILED);
+        Failure::new(code, format!("drift needs the deploy plan: {message}"))
+    };
+    Report::failed(COMMAND, ExitCode::Usage, failure)
 }
 
 /// A run that kept the comparison from running exits 2, never with drift's
@@ -462,10 +471,8 @@ fn audit_all(
                 remote_id: None,
                 state: "unsupported",
                 differences: Vec::new(),
-                reason: Some(format!(
-                    "{platform} has no read-back yet: drift cannot compare its rules \
-                     (supported: false)"
-                )),
+                // The state says it; the report's text explains it.
+                reason: None,
             }));
             continue;
         };
@@ -535,9 +542,12 @@ fn audit_tenant(
         http: &http,
         cancel: &cancel,
     };
-    let ids = identifiers(setup);
+    let ids = identifiers(&connected);
     let identifiers: Vec<&str> = ids.iter().map(String::as_str).collect();
     let mut findings = Vec::new();
+    // Why the rest of the tenant is not read: a failure of the tenant, or a
+    // stop, ends the reads, and no further request is made to it.
+    let mut halted: Option<String> = None;
     for rule in rules {
         let Some(id) = remote_id(root, rule) else {
             findings.push(Finding {
@@ -545,14 +555,21 @@ fn audit_tenant(
                 remote_id: None,
                 state: "not_deployed",
                 differences: Vec::new(),
-                reason: Some(
-                    "deployment state records no id for the rule on this tenant: it was never \
-                     deployed, or its state was lost (a rule created then would be a duplicate)"
-                        .into(),
-                ),
+                // The state says it; the report's text explains it.
+                reason: None,
             });
             continue;
         };
+        if let Some(reason) = &halted {
+            findings.push(Finding {
+                expected: (*rule).clone(),
+                remote_id: None,
+                state: "not_reached",
+                differences: Vec::new(),
+                reason: Some(reason.clone()),
+            });
+            continue;
+        }
         let request = AuditRequest {
             rule_id: id.clone(),
             expect: if rule.action == "delete" {
@@ -576,43 +593,66 @@ fn audit_tenant(
                 reason: None,
             },
             Err(error) => {
-                let stop = error.class == AuditFailure::Cancelled;
-                let finding = Finding {
+                let reason = opentide_connectors::drift::mask(&error.reason(), &identifiers);
+                let stop = error.class == AuditFailure::Cancelled || error.stops_the_tenant();
+                if stop {
+                    halted = Some(reason.clone());
+                }
+                Finding {
                     expected: (*rule).clone(),
                     remote_id: Some(id),
                     state: if stop { "not_reached" } else { "unreadable" },
                     differences: Vec::new(),
-                    reason: Some(opentide_connectors::drift::mask(
-                        &error.reason(),
-                        &identifiers,
-                    )),
-                };
-                if stop {
-                    findings.push(finding);
-                    break;
+                    reason: Some(reason),
                 }
-                finding
             }
         });
     }
     findings
 }
 
-/// The identifiers of a tenant's setup (a subscription, a resource group, a
-/// workspace, a site, a space): every text of at least four characters, which
-/// a report masks wherever it appears in a printed value
-/// ([`opentide_connectors::drift::mask`]).
-fn identifiers(setup: &opentide_core::json::Object) -> Vec<String> {
-    fn walk(value: &Json, found: &mut Vec<String>) {
-        match value {
-            Json::Str(text) if text.chars().count() >= 4 => found.push(text.clone()),
-            Json::Array(items) => items.iter().for_each(|item| walk(item, found)),
-            Json::Object(members) => members.values().for_each(|item| walk(item, found)),
-            _ => {}
+/// The setup keys whose values name the tenant's account: a subscription, a
+/// resource group, a workspace, a site, a space, a key. A key matches when it
+/// holds one of these.
+const IDENTIFIER_KEYS: [&str; 17] = [
+    "subscription",
+    "resource_group",
+    "workspace",
+    "tenant_id",
+    "client_id",
+    "account",
+    "project",
+    "space",
+    "customer",
+    "org",
+    "site",
+    "url",
+    "api_key",
+    "app_key",
+    "token",
+    "secret",
+    "password",
+];
+
+/// The identifiers of a tenant a report masks wherever they appear in a
+/// printed value ([`opentide_connectors::drift::mask`]): the resolved values of
+/// its identifier setup keys ([`IDENTIFIER_KEYS`]) of at least four
+/// characters, never the `$NAME` of a variable, and never a setting such as a
+/// tag.
+fn identifiers(tenant: &opentide_connectors::Tenant) -> Vec<String> {
+    let mut found: Vec<String> = Vec::new();
+    for (key, credential) in &tenant.setup {
+        let key = key.to_ascii_lowercase();
+        if !IDENTIFIER_KEYS.iter().any(|part| key.contains(part)) {
+            continue;
+        }
+        if let Some(secret) = credential.secret() {
+            let value = secret.expose();
+            if value.chars().count() >= 4 {
+                found.push(value.to_owned());
+            }
         }
     }
-    let mut found = Vec::new();
-    setup.values().for_each(|value| walk(value, &mut found));
     found.sort();
     found.dedup();
     found

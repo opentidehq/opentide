@@ -1460,6 +1460,21 @@ args = ["drift", "--format", "markdown", "--output", "."]
 fixtures = ["drift-unbound"]
 env = { DATADOG_EU_API_KEY = "golden-stand-in-credential", DATADOG_EU_APP_KEY = "golden-stand-in-credential", DATADOG_US_API_KEY = "golden-stand-in-credential", DATADOG_US_APP_KEY = "golden-stand-in-credential" }
 
+# `--strategy` narrows the run to the tenants that accept it, as deploy does
+# (`all` is both); a value that is not a strategy is a usage error, exit 2.
+[[case]]
+command = "drift"
+variant = "strategy-release"
+args = ["drift", "--strategy", "RELEASE"]
+fixtures = ["drift-unbound"]
+env = { DATADOG_EU_API_KEY = "golden-stand-in-credential", DATADOG_EU_APP_KEY = "golden-stand-in-credential", DATADOG_US_API_KEY = "golden-stand-in-credential", DATADOG_US_APP_KEY = "golden-stand-in-credential" }
+
+[[case]]
+command = "drift"
+variant = "bad-strategy"
+args = ["drift", "--strategy", "STAGING"]
+fixtures = ["drift-unbound"]
+
 # ---- sync ----
 
 # #3452: `sync sysdig`. A sync from the stand-in tenant (the

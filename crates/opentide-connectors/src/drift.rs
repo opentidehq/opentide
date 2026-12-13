@@ -26,6 +26,7 @@
 pub mod path;
 
 use opentide_compile::Json;
+use path::Segment;
 
 /// What kind of difference a field has.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -192,14 +193,10 @@ pub fn shorten(text: &str) -> String {
     }
 }
 
-/// What a report prints of a value at `path`: `"<redacted>"` under a secret
+/// What a report prints of a value at `at`: `"<redacted>"` under a secret
 /// path, a long string cut to [`SHOWN_CHARS`], each member and item likewise.
-pub fn shown(profile: &Profile, path: &str, value: &Json) -> Json {
-    if profile
-        .secrets
-        .iter()
-        .any(|secret| path::covers(secret, path))
-    {
+pub fn shown(profile: &Profile, at: &[Segment], value: &Json) -> Json {
+    if is_secret(profile, at) {
         return Json::Str(REDACTED.into());
     }
     match value {
@@ -208,17 +205,39 @@ pub fn shown(profile: &Profile, path: &str, value: &Json) -> Json {
             items
                 .iter()
                 .enumerate()
-                .map(|(index, item)| shown(profile, &path::join_index(path, index as u64), item))
+                .map(|(index, item)| shown(profile, &below_index(at, index), item))
                 .collect(),
         ),
         Json::Object(members) => Json::Object(
             members
                 .iter()
-                .map(|(key, item)| (key.clone(), shown(profile, &path::join(path, key), item)))
+                .map(|(key, item)| (key.clone(), shown(profile, &below_key(at, key), item)))
                 .collect(),
         ),
         other => other.clone(),
     }
+}
+
+/// The path of member `key` of the object at `at`.
+fn below_key(at: &[Segment], key: &str) -> Vec<Segment> {
+    let mut below = at.to_vec();
+    below.push(Segment::Key(key.to_owned()));
+    below
+}
+
+/// The path of item `index` of the list at `at`.
+fn below_index(at: &[Segment], index: usize) -> Vec<Segment> {
+    let mut below = at.to_vec();
+    below.push(Segment::Index(index));
+    below
+}
+
+/// Whether a `secrets` pattern covers `at`: nothing under it is printed.
+fn is_secret(profile: &Profile, at: &[Segment]) -> bool {
+    profile
+        .secrets
+        .iter()
+        .any(|secret| path::covers_text(secret, at))
 }
 
 /// What replaces a secret value, and an identifier a report must not print.
@@ -343,7 +362,7 @@ pub fn diff(expected: &Json, observed: &Json, profile: &Profile) -> Vec<Differen
             for (key, value) in ours.iter().filter(|(key, _)| owned(key)) {
                 member(
                     profile,
-                    &path::join("", key),
+                    &below_key(&[], key),
                     value,
                     theirs.get(key),
                     &mut found,
@@ -354,29 +373,32 @@ pub fn diff(expected: &Json, observed: &Json, profile: &Profile) -> Vec<Differen
                 // default on the tenant.
                 for key in owned.iter().filter(|key| !ours.contains_key(**key)) {
                     if let Some(held) = theirs.get(*key) {
-                        added(profile, &path::join("", key), held, &mut found);
+                        added(profile, &below_key(&[], key), held, &mut found);
                     }
                 }
             } else if profile.report_added {
                 for (key, held) in theirs.iter().filter(|(key, _)| !ours.contains_key(*key)) {
-                    added(profile, &path::join("", key), held, &mut found);
+                    added(profile, &below_key(&[], key), held, &mut found);
                 }
             }
         }
-        _ => compare(profile, "", expected, observed, &mut found),
+        _ => compare(profile, &[], expected, observed, &mut found),
     }
     found
 }
 
 /// Whether a path is one the server writes: a `server` pattern covers it.
-fn is_server(profile: &Profile, at: &str) -> bool {
-    profile.server.iter().any(|server| path::covers(server, at))
+fn is_server(profile: &Profile, at: &[Segment]) -> bool {
+    profile
+        .server
+        .iter()
+        .any(|server| path::covers_text(server, at))
 }
 
 /// One member a deploy sends, at `at`, against what the tenant holds there.
 fn member(
     profile: &Profile,
-    at: &str,
+    at: &[Segment],
     sent: &Json,
     held: Option<&Json>,
     found: &mut Vec<Difference>,
@@ -389,12 +411,13 @@ fn member(
     } else {
         held
     };
-    let required = path::last_key(at).is_some_and(|key| profile.required.contains(&key.as_str()));
+    let required =
+        matches!(at.last(), Some(Segment::Key(key)) if profile.required.contains(&key.as_str()));
     match held {
         Some(held) => compare(profile, at, sent, held, found),
-        None if !required && (is_empty(sent) || (profile.omitted)(at, sent)) => {}
+        None if !required && (is_empty(sent) || (profile.omitted)(&path::join(at), sent)) => {}
         None => found.push(Difference {
-            path: at.to_owned(),
+            path: path::join(at),
             kind: Kind::Missing,
             expected: Some(shown(profile, at, sent)),
             observed: None,
@@ -404,12 +427,12 @@ fn member(
 
 /// A member only the tenant's rule has: a difference unless it is the
 /// server's, empty or the default.
-fn added(profile: &Profile, at: &str, held: &Json, found: &mut Vec<Difference>) {
-    if is_server(profile, at) || is_empty(held) || (profile.default)(at, held) {
+fn added(profile: &Profile, at: &[Segment], held: &Json, found: &mut Vec<Difference>) {
+    if is_server(profile, at) || is_empty(held) || (profile.default)(&path::join(at), held) {
         return;
     }
     found.push(Difference {
-        path: at.to_owned(),
+        path: path::join(at),
         kind: Kind::Added,
         expected: None,
         observed: Some(shown(profile, at, held)),
@@ -417,10 +440,16 @@ fn added(profile: &Profile, at: &str, held: &Json, found: &mut Vec<Difference>) 
 }
 
 /// `sent` and `held`, both present, at `at`.
-fn compare(profile: &Profile, at: &str, sent: &Json, held: &Json, found: &mut Vec<Difference>) {
+fn compare(
+    profile: &Profile,
+    at: &[Segment],
+    sent: &Json,
+    held: &Json,
+    found: &mut Vec<Difference>,
+) {
     let changed = |found: &mut Vec<Difference>| {
         found.push(Difference {
-            path: at.to_owned(),
+            path: path::join(at),
             kind: Kind::Changed,
             expected: Some(shown(profile, at, sent)),
             observed: Some(shown(profile, at, held)),
@@ -429,16 +458,16 @@ fn compare(profile: &Profile, at: &str, sent: &Json, held: &Json, found: &mut Ve
     match (sent, held) {
         (Json::Object(ours), Json::Object(theirs)) => {
             for (key, value) in ours {
-                member(profile, &path::join(at, key), value, theirs.get(key), found);
+                member(profile, &below_key(at, key), value, theirs.get(key), found);
             }
             if profile.report_added {
                 for (key, value) in theirs.iter().filter(|(key, _)| !ours.contains_key(*key)) {
-                    added(profile, &path::join(at, key), value, found);
+                    added(profile, &below_key(at, key), value, found);
                 }
             }
         }
         (Json::Array(ours), Json::Array(theirs))
-            if profile.sets.iter().any(|set| path::matches(set, at)) =>
+            if profile.sets.iter().any(|set| path::matches_text(set, at)) =>
         {
             // A set: its order and its repeated items are not differences.
             let canon = |items: &[Json]| {
@@ -454,13 +483,7 @@ fn compare(profile: &Profile, at: &str, sent: &Json, held: &Json, found: &mut Ve
         (Json::Array(ours), Json::Array(theirs)) => {
             if ours.len() == theirs.len() {
                 for (index, (ours, theirs)) in ours.iter().zip(theirs).enumerate() {
-                    compare(
-                        profile,
-                        &path::join_index(at, index as u64),
-                        ours,
-                        theirs,
-                        found,
-                    );
+                    compare(profile, &below_index(at, index), ours, theirs, found);
                 }
             } else {
                 changed(found);
@@ -475,7 +498,10 @@ fn compare(profile: &Profile, at: &str, sent: &Json, held: &Json, found: &mut Ve
 /// Whether two values that are not both objects or lists are the same: a
 /// number by its value (`5` and `5.0`), a duration by its seconds, a string
 /// with or without the trailing whitespace the server trims, or both empty.
-fn same_scalar(profile: &Profile, at: &str, sent: &Json, held: &Json) -> bool {
+fn same_scalar(profile: &Profile, at: &[Segment], sent: &Json, held: &Json) -> bool {
+    if let Some(same) = exact_integers(sent, held) {
+        return same;
+    }
     if let (Some(ours), Some(theirs)) = (number(sent), number(held)) {
         return (ours - theirs).abs() < f64::EPSILON;
     }
@@ -483,7 +509,7 @@ fn same_scalar(profile: &Profile, at: &str, sent: &Json, held: &Json) -> bool {
         if profile
             .durations
             .iter()
-            .any(|duration| path::matches(duration, at))
+            .any(|duration| path::matches_text(duration, at))
             && let (Some(ours), Some(theirs)) = ((profile.seconds)(ours), (profile.seconds)(theirs))
         {
             return ours == theirs;
@@ -494,6 +520,17 @@ fn same_scalar(profile: &Profile, at: &str, sent: &Json, held: &Json) -> bool {
         return ours == theirs;
     }
     sent == held || (profile.empties_equal && is_empty(sent) && is_empty(held))
+}
+
+/// Whether two integers are equal, compared exactly (an id above 2^53 is not
+/// rounded), or `None` when either is not an integer.
+fn exact_integers(sent: &Json, held: &Json) -> Option<bool> {
+    let wide = |value: &Json| match value {
+        Json::Int(number) => Some(i128::from(*number)),
+        Json::UInt(number) => Some(i128::from(*number)),
+        _ => None,
+    };
+    Some(wide(sent)? == wide(held)?)
 }
 
 /// A number's value.
@@ -666,7 +703,11 @@ mod tests {
     #[test]
     fn long_strings_are_cut_for_the_report() {
         let long = "x".repeat(SHOWN_CHARS + 10);
-        let shown = shown(&Profile::default(), "q", &Json::Str(long));
+        let shown = shown(
+            &Profile::default(),
+            &[Segment::Key("q".into())],
+            &Json::Str(long),
+        );
         assert_eq!(
             shown.as_str().map(|text| text.chars().count()),
             Some(SHOWN_CHARS + 1)
@@ -906,6 +947,51 @@ mod tests {
         assert_eq!(
             resolve_placeholders(&json(r#"{"a": [1, {"b": 2}]}"#), &held),
             json(r#"{"a": [1, {"b": 2}]}"#)
+        );
+    }
+
+    #[test]
+    fn integers_are_compared_exactly_and_other_numbers_by_value() {
+        let one = |sent: &str, held: &str| {
+            diff(
+                &json(&format!(r#"{{"n": {sent}}}"#)),
+                &json(&format!(r#"{{"n": {held}}}"#)),
+                &Profile::default(),
+            )
+            .is_empty()
+        };
+        // Above 2^53 two different integers share an f64.
+        assert!(one("9007199254740993", "9007199254740993"));
+        assert!(!one("9007199254740993", "9007199254740992"));
+        assert!(!one("1900000000000000001", "1900000000000000000"));
+        assert!(one("1900000000000000001", "1900000000000000001"));
+        assert!(one("5", "5.0"));
+        assert!(!one("5", "5.5"));
+        assert!(!one("-1", "18446744073709551615"));
+    }
+
+    #[test]
+    fn a_secret_under_a_key_that_holds_special_characters_stays_redacted() {
+        let profile = Profile {
+            secrets: &["a\\.b", "c\\*", "d\\[0\\]"],
+            ..Profile::default()
+        };
+        let sent = json(r#"{"a.b": {"t": "x"}, "c*": "x", "d[0]": "x", "a": {"b": "plain"}}"#);
+        let held = json(r#"{"a.b": {"t": "y"}, "c*": "y", "d[0]": "y", "a": {"b": "other"}}"#);
+        let found: Vec<(String, Option<Json>)> = diff(&sent, &held, &profile)
+            .into_iter()
+            .map(|d| (d.path, d.observed))
+            .collect();
+        let hidden = Some(Json::Str(REDACTED.into()));
+        assert_eq!(
+            found,
+            vec![
+                ("a\\.b.t".to_owned(), hidden.clone()),
+                ("c\\*".to_owned(), hidden.clone()),
+                ("d\\[0\\]".to_owned(), hidden),
+                // The key `a` holding `b` is not the key `a.b`.
+                ("a.b".to_owned(), Some(Json::Str("other".into()))),
+            ]
         );
     }
 }

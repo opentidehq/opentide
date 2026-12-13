@@ -25,7 +25,7 @@ A value a dry run cannot know without a tenant (`<send-time:…>`, `<tenant-read
 |--------|---------|
 | `--platform` | Only this platform. Omitted: every enabled platform |
 | `--tenant` | Only this tenant. Repeatable |
-| `--strategy` | Only the tenants that accept this strategy, `PREVIEW` or `RELEASE`. Repeatable. Omitted: both |
+| `--strategy` | Only the tenants that accept this strategy, `PREVIEW` or `RELEASE`, as `deploy` filters them (`all` is both). Repeatable. Omitted: both. The nightly job passes `RELEASE`, so a staging tenant holding a pull request's preview is never read as drift |
 | `--kind` | Only this object kind. Repeatable. `rule` is the one kind registered; any other value is a usage error (exit `2`) that lists the registered ones |
 | `--format` | `text` (the default), `markdown` or `json`. `markdown` and `json` print the report as the whole of stdout, or write it to `--output` |
 | `--output` | Write the `markdown` or `json` report to this file; stdout keeps the command's own result |
@@ -44,8 +44,8 @@ Each rule on each tenant it deploys to gets one state.
 | `missing` | The repository deploys the rule but the tenant does not hold it: deleted in the console | ✅ |
 | `lingering` | The rule's status asks for it to be deleted (`REMOVED`), but the tenant still holds it | ✅ |
 | `not_deployed` | The deployment state records no id for the rule on this tenant, on a platform whose ids the tenant assigns: it never deployed, or its state was lost | ✅ |
-| `unreadable` | The tenant answered, but refused the read or sent something drift could not read | |
-| `not_reached` | The tenant could not be reached: a credential unset, a network failure | |
+| `unreadable` | The tenant answered, but refused this read or sent something drift could not read | |
+| `not_reached` | The tenant could not be read: a credential unset, a network failure, no answer in time, refused credentials, a route (a space) that does not exist, or a stop. The rule and the rest of the tenant are `not_reached` and no further request is made to it | |
 | `unsupported` | The platform has no read-back yet. Never reported as in sync | |
 
 A drifted rule lists each field that differs: its path (keys joined by `.`, an index as `[n]`; a key holding `.`, `[`, `]`, `*` or `\` is written with each such character preceded by `\`, so a path reads back as exactly one sequence of keys and indexes), `changed`, `missing` (the repository sends it, the tenant lacks it) or `added` (the tenant holds a field the repository does not send, for platforms whose deploy replaces the whole rule), and both values.
@@ -53,7 +53,7 @@ A drifted rule lists each field that differs: its path (keys joined by `.`, an i
 **What a report prints.** Reports become issues, which everyone who can read the repository can read.
 
 - A field the platform's profile marks secret is never printed: a difference there says only that the value changed (`<redacted>`). That covers an Elastic rule's `actions[].params` and `response_actions[].params` and a Datadog rule's `message`, which carries notification handles.
-- Every printed value, and every path, goes through opentide's identifier masker, with the tenant's own settings (a subscription, a resource group, a workspace, a site) as the identifiers, so an ARM id never prints its subscription.
+- Every printed value, and every path, goes through opentide's identifier masker, with the resolved values of the tenant's identifier settings (a subscription, a resource group, a workspace, a site, a space, an address, a key) as the identifiers, so an ARM id never prints its subscription. A tag, or the `$NAME` of a variable, is not an identifier.
 - Values are cut at 240 characters.
 - A `reason` is never the vendor's response text or a request's URL. It is the error's class and the HTTP status, with a fixed message: `credentials refused (HTTP 403)`, `refused (HTTP 400)`, `tenant unavailable (HTTP 503)`, `credentials not set`.
 
@@ -81,7 +81,7 @@ Without `--allow-drift`, `drift_found` takes precedence over `drift_incomplete`.
 
 ## JSON
 
-`data.summary` counts the objects (`objects`) and each state; `data.platforms` lists each platform, whether it has a read-back, the `kinds` compared and the tenants read; `data.findings` holds every object that is not in sync, each with its `kind` (`rule`). Each finding also carries `inflight` (`null` until inflight reconciliation lands) and `notes`, the codes that qualify it (`no_field_identified`). Each difference carries `direction` and `expressible`: no write-back exists yet, so `direction` is `null` and `expressible` is `false`. This finding is illustrative, not captured output: a real run needs a live tenant.
+`data.summary` counts the objects (`objects`) and each state (`inflight` is `0` until inflight reconciliation lands); `data.platforms` lists each platform, whether it has a read-back, the `kinds` compared and the tenants read; `data.findings` holds every object that is not in sync, each with its `kind` (`rule`). `reason` is `null` except for `unreadable` and `not_reached`. Each finding also carries `inflight` (`null` until inflight reconciliation lands) and `notes`, the codes that qualify it (`no_field_identified`). Each difference carries `direction` and `expressible`: no write-back exists yet, so `direction` is `null` and `expressible` is `false`. This finding is illustrative, not captured output: a real run needs a live tenant.
 
 ```json illustrative
 {

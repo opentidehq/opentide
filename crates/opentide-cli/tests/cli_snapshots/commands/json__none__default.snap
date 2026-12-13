@@ -13278,7 +13278,7 @@ exit: 0
           "flags": [
             "--strategy"
           ],
-          "help": "Only the tenants that accept this strategy: PREVIEW or RELEASE (repeatable). Default: both",
+          "help": "Only the tenants that accept this strategy: PREVIEW or RELEASE (repeatable), or all. Default: both",
           "is_flag": false,
           "multiple": true,
           "name": "strategies",

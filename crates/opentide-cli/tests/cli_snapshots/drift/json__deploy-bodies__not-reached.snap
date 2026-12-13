@@ -176,6 +176,7 @@ exit: 1
   "summary": {
     "drifted": 0,
     "in_sync": 0,
+    "inflight": 0,
     "lingering": 0,
     "missing": 0,
     "not_deployed": 0,

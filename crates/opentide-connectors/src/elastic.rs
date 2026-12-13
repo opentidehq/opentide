@@ -1900,7 +1900,16 @@ impl crate::connector::Auditor for Elastic {
                 });
             }
             let remote = match get.status {
-                404 => None,
+                // Kibana's "rule not found" is a missing rule; any other 404
+                // is the route's (a space that does not exist), and every
+                // rule of the tenant would read alike.
+                404 if is_rule_not_found(&get) => None,
+                404 => {
+                    return Err(AuditError::with_status(
+                        crate::connector::AuditFailure::Route,
+                        404,
+                    ));
+                }
                 200 => Some(
                     get.json()
                         .ok_or(AuditError::new(crate::connector::AuditFailure::Unreadable))?,
@@ -1977,6 +1986,20 @@ impl Platform for Elastic {
     fn auditor(&self) -> Option<&dyn crate::connector::Auditor> {
         Some(self)
     }
+}
+
+/// Whether a `404` to a rule lookup is Kibana's answer for a rule that does
+/// not exist: the Detection Engine's `{"message": "rule_id: \"x\" not
+/// found", "status_code": 404}`. A missing space or route answers another
+/// shape (`statusCode`, `error`).
+fn is_rule_not_found(answer: &Answer) -> bool {
+    answer.json().is_some_and(|body| {
+        body.get("status_code").and_then(Json::as_i64) == Some(404)
+            && body
+                .get("message")
+                .and_then(Json::as_str)
+                .is_some_and(|message| message.contains("not found"))
+    })
 }
 
 /// An error status of *answer* to *url*.
