@@ -65,9 +65,22 @@ pub struct Graded {
 /// Pure: nothing is read. What only the command or the executor knows comes in
 /// through `context` (`skip`, `unreachable`, `unsupported`, `exception`,
 /// `exception_pending`, `config_changed`); a `measurement` with no `fidelity`
-/// is `unsupported` too, and a `base` with none (it was unreachable or
-/// unsupported) is no base: it grandfathers nothing and `max_increase` is not
-/// checked against it.
+/// is `unsupported` too.
+///
+/// What the caller must know about `base`:
+/// - it must be measured over the same window as `measurement`; the gate does
+///   not compare windows;
+/// - a `base` with no `fidelity` (it was unreachable or unsupported) is no
+///   base: it grandfathers nothing and `max_increase` is not checked against
+///   it;
+/// - a lower-bound `base` grandfathers nothing, but it still feeds
+///   `max_increase`: its mean is a floor, so the rise is an upper estimate.
+///
+/// What the caller must know about `exception`: `context.exception` means "an
+/// exception applies" only together with `budget.without_exception`; the gate
+/// excepts nothing when that is `None`. The budget resolver (#3635) never sets
+/// `without_exception` for a pending or an expired exception, so those are
+/// notes (`exception_pending`, `exception_expired`), never `excepted`.
 pub fn grade(
     measurement: &Measurement,
     budget: &ResolvedBudget,
@@ -955,6 +968,50 @@ mod tests {
         assert_eq!(
             graded(&busy(), &strict(), Some(&base), &context()),
             (Status::Over, Level::Error)
+        );
+    }
+
+    #[test]
+    fn a_base_within_budget_does_not_grandfather_a_sampled_head_over_on_its_bound() {
+        // The head's point estimate (3) is no worse than the base's (4), so
+        // only "the base is over budget" keeps this from being grandfathered.
+        let head = sampled(&[3; 14], 9.0, 3.0);
+        let base = replayed(&[4; 14]);
+        assert_eq!(
+            graded(&head, &strict(), Some(&base), &context()),
+            (Status::Over, Level::Warning)
+        );
+    }
+
+    #[test]
+    fn a_base_at_exactly_the_limits_is_not_over_budget() {
+        let head = sampled(&[3; 14], 9.0, 3.0);
+        let base = at_the_limits();
+        assert_eq!(base.daily_mean(), 5.0);
+        assert_eq!(base.peak().map(|peak| peak.alerts), Some(25));
+        assert_eq!(
+            graded(&head, &strict(), Some(&base), &context()),
+            (Status::Over, Level::Warning)
+        );
+    }
+
+    #[test]
+    fn a_base_over_on_its_mean_only_grandfathers() {
+        let base = replayed(&[6; 14]);
+        assert_eq!(base.peak().map(|peak| peak.alerts), Some(6));
+        assert_eq!(
+            graded(&replayed(&[6; 14]), &strict(), Some(&base), &context()),
+            (Status::Grandfathered, Level::Warning)
+        );
+    }
+
+    #[test]
+    fn a_base_over_on_its_peak_only_grandfathers() {
+        let base = mean_five_peak(30);
+        assert_eq!(base.daily_mean(), 5.0);
+        assert_eq!(
+            graded(&mean_five_peak(30), &strict(), Some(&base), &context()),
+            (Status::Grandfathered, Level::Warning)
         );
     }
 
