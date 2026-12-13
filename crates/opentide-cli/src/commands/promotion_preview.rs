@@ -49,11 +49,38 @@ impl FileSystem for Overlay {
     }
 
     fn kind(&self, path: &Path) -> io::Result<EntryKind> {
+        if self.held(path).is_some() {
+            return Ok(EntryKind::File);
+        }
         OsFs.kind(path)
     }
 
     fn read_dir(&self, path: &Path) -> io::Result<Vec<DirEntry>> {
-        OsFs.read_dir(path)
+        // A held file that is not on the disk (a rule only an inflight shard
+        // holds) is listed with its folder's entries.
+        let folder = OsFs.resolve(path);
+        let listed = OsFs.read_dir(path);
+        let mut entries = listed.as_ref().map(Clone::clone).unwrap_or_default();
+        let before = entries.len();
+        for held in self.files.keys() {
+            let Some(name) = held.file_name() else {
+                continue;
+            };
+            if held.parent() == Some(folder.as_path())
+                && !entries.iter().any(|entry| entry.file_name == name)
+            {
+                entries.push(DirEntry {
+                    name: name.to_string_lossy().into_owned(),
+                    file_name: name.to_owned(),
+                    kind: EntryKind::File,
+                    symlink: false,
+                });
+            }
+        }
+        match listed {
+            Err(error) if entries.len() == before => Err(error),
+            _ => Ok(entries),
+        }
     }
 
     fn resolve(&self, path: &Path) -> PathBuf {
