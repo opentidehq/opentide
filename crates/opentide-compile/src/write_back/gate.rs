@@ -103,8 +103,8 @@ pub(crate) fn overlay_workspace(ws: &Workspace, files: &[FileEdit]) -> Result<Wo
 }
 
 /// What the gate's validation may be given beyond what this crate runs itself:
-/// the offline query engines and the plugin platforms' block checks, which
-/// the command line owns. They narrow nothing: a check passed here is a check
+/// the offline query engines, the plugin platforms' block checks and the drift
+/// policy check, which the command line owns. They narrow nothing: a check passed here is a check
 /// `opentide validate` runs.
 #[derive(Clone, Copy, Default)]
 pub struct GateOptions<'a> {
@@ -112,6 +112,10 @@ pub struct GateOptions<'a> {
     pub query_check: Option<&'a dyn QueryCheck>,
     /// The plugin platforms' block checks.
     pub platform_configurations: Option<&'a dyn PlatformConfigurations>,
+    /// The drift policy check (`drift.toml`), which sits above this crate: the
+    /// command line passes the connectors'. A write-back does not edit the
+    /// file, but the gate runs what `opentide validate` runs.
+    pub drift_policy: Option<&'a dyn opentide_workspace::validate::DriftPolicyCheck>,
 }
 
 impl GateOptions<'_> {
@@ -126,9 +130,7 @@ impl GateOptions<'_> {
             cve_check: None,
             platform_configurations: self.platform_configurations,
             compile_check: Some(&crate::validate::Compilers),
-            // A write-back never edits `drift.toml`, and its check sits above
-            // this crate.
-            drift_policy: None,
+            drift_policy: self.drift_policy,
             memo: None,
             stop: None,
         };

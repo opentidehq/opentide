@@ -1551,3 +1551,77 @@ fn a_watch_pass_checks_the_policy_when_it_is_given_the_check() {
         .unwrap_or_else(|| panic!("{found:?}"));
     assert_eq!(issue.line, Some(1));
 }
+
+// ---- a narrowed run ----
+
+#[test]
+fn a_run_narrowed_to_one_file_still_checks_the_policy() {
+    use opentide_workspace::validate::{Options, Selection};
+    use opentide_workspace::{FileSystem, RootOptions, Workspace};
+    let fs = std::sync::Arc::new(MemoryFs::default());
+    for dir in ["/top/ws/.opentide/configurations", "/top/ws/objects/rules"] {
+        fs.create_dir(dir);
+    }
+    fs.write(
+        "/top/ws/objects/rules/a.yaml",
+        "name: A\nmetadata:\n  uuid: 11111111-1111-4111-8111-111111111111\n  schema: rule::1.1\n",
+    );
+    fs.write("/top/ws/.opentide/configurations/drift.toml", "mode = 1\n");
+    let open = || {
+        Workspace::open(
+            std::sync::Arc::clone(&fs) as std::sync::Arc<dyn FileSystem>,
+            opentide_workspace::Options {
+                roots: RootOptions {
+                    repo: Some("/top/ws".into()),
+                    cwd: "/top/ws".into(),
+                    ..RootOptions::default()
+                },
+            },
+        )
+        .unwrap()
+    };
+    let narrowed = Selection {
+        files: vec!["/top/ws/objects/rules/a.yaml".into()],
+        ..Selection::default()
+    };
+    for selection in [
+        &narrowed,
+        &Selection {
+            uuids: vec!["11111111-1111-4111-8111-111111111111".into()],
+            ..Selection::default()
+        },
+        &Selection::default(),
+    ] {
+        let validation = open().validate(&Options {
+            selection: Some(selection),
+            drift_policy: Some(&opentide_connectors::drift::policy::Check),
+            ..Options::default()
+        });
+        let found: Vec<_> = validation
+            .report
+            .issues
+            .iter()
+            .filter(|issue| issue.code == "drift_policy_invalid")
+            .collect();
+        assert_eq!(
+            found.len(),
+            1,
+            "{selection:?}: {:?}",
+            validation.report.issues
+        );
+        assert!(validation.failed);
+    }
+    // A run of another check alone does not read it.
+    let validation = open().validate(&Options {
+        check: Some(opentide_workspace::validate::Check::UuidFormat),
+        drift_policy: Some(&opentide_connectors::drift::policy::Check),
+        ..Options::default()
+    });
+    assert!(
+        validation
+            .report
+            .issues
+            .iter()
+            .all(|issue| issue.code != "drift_policy_invalid")
+    );
+}

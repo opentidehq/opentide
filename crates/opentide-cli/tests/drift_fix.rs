@@ -928,18 +928,18 @@ fn only_with_to_report_is_a_usage_error() {
 fn an_invalid_policy_stops_a_run_with_to_as_well() {
     let ws = workspace();
     policy_file(ws.path(), "mode = 1\n");
-    let (platform, sent) = Scripted::new();
     for to in [to_tenant(), to_repository(), Some(To::Report), None] {
+        let (platform, sent) = Scripted::new();
         let report = fix_with(
             ws.path(),
             &args(to),
-            &registry(Scripted::new().0),
+            &registry(platform),
             None,
             &NoWriteBack,
         );
-        assert_eq!(code(&report), Some("drift_policy_invalid"));
-        assert_eq!(report.outcome.exit_code, ExitCode::Usage);
+        assert_eq!(code(&report), Some("drift_policy_invalid"), "{to:?}");
+        assert_eq!(report.outcome.exit_code, ExitCode::Usage, "{to:?}");
+        // Nothing was read or sent for it.
+        assert!(sent.lock().unwrap().is_empty(), "{to:?}");
     }
-    drop(platform);
-    assert!(sent.lock().unwrap().is_empty());
 }

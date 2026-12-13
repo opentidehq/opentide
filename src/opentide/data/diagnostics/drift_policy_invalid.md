@@ -2,7 +2,7 @@
 
 The drift policy, `.opentide/configurations/drift.toml`, does not read, or is ambiguous.
 
-Severity: error. Reported by `opentide validate` (its `configuration` check), by `opentide validate --watch` and in an editor running `opentide lsp start`, at the line and column of the fault in the file it is in (your workspace's, or the parent instance's); and by `opentide drift` and `opentide drift fix`, which stop with exit 2 before they read a tenant (`drift.policy::1.0`). A workspace without the file has the default policy (`default = "report"`, no rules) and is never reported. The causes:
+Severity: error. Reported by `opentide validate` (its `configuration` check), by `opentide validate --watch` and in an editor running `opentide lsp start`, at the line and column of the fault in the file it is in (a layer's `drift.toml`); and by `opentide drift` and `opentide drift fix`, which stop with exit 2 before they read a tenant (`drift.policy::1.0`). A workspace without the file has the default policy (`default = "report"`, no rules) and is never reported. The causes:
 
 - the file cannot be read (its permissions, bytes that are not UTF-8), or is TOML that does not parse: this is `drift_policy_invalid` for this file, not the `config_parse` of the others;
 - an unknown key, at the top level or in a `[[policy]]` table: the keys are `default`, `inflight_max_age` and `policy`, and `kind`, `platform`, `tenant`, `fields` and `direction`;

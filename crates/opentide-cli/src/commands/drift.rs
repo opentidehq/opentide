@@ -424,7 +424,7 @@ fn usage_error(args: &Args) -> Option<Report> {
 /// anything is compared (`drift_policy_invalid`, exit 2).
 fn load_policy(workspace: &Workspace) -> Result<Policy, Box<Report>> {
     Policy::load(
-        &OsFs,
+        workspace.fs().as_ref(),
         &workspace.configuration().folders,
         &crate::plugins::plugin_ids(),
     )

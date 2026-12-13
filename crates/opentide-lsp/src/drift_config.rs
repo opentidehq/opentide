@@ -16,6 +16,13 @@ pub(crate) fn is_drift_configuration(path: &str) -> bool {
     opentide_analysis::configuration_path(path).as_deref() == Some(DRIFT_FILE_KEY)
 }
 
+/// Whether the host's drift policy check reads the file at `path`, so that the
+/// generic configuration check is left out of it: a `drift.toml` with a check
+/// registered.
+pub(crate) fn reads_it(path: &str) -> bool {
+    is_drift_configuration(path) && crate::server::drift_policy_check().is_some()
+}
+
 /// The faults of the policy in `text`, each at its place in the buffer.
 pub(crate) fn diagnostics(text: &str) -> Vec<Diagnostic> {
     let Some(check) = crate::server::drift_policy_check() else {

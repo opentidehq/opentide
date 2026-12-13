@@ -2039,6 +2039,11 @@ impl<'a> Run<'a> {
 
     /// The `configuration` check.
     fn configuration_findings(&self, issues: &mut Vec<Diagnostic>, warnings: &mut Vec<Diagnostic>) {
+        // The drift policy is checked in either scope (validation 1.30): a
+        // narrowed run (`--file`, `--uuid`) still reads `drift.toml`.
+        if self.has(Check::Configuration) {
+            issues.extend(self.drift_policy_faults());
+        }
         if !(self.has(Check::Configuration) && (self.scope.is_full() || self.checks.len() == 1)) {
             return;
         }
@@ -2117,7 +2122,6 @@ impl<'a> Run<'a> {
                 warnings.push(diagnostic);
             }
         }
-        issues.extend(self.drift_policy_faults());
     }
 
     /// The drift policy (`drift.toml`, `drift.policy::1.0`): what the host's
