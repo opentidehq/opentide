@@ -11,8 +11,8 @@ use serde::Serialize;
 use serde::de::DeserializeOwned;
 
 use crate::compiler::{
-    self, Bitdefender, Compiler, Datadog, Elastic, Exabeam, GoogleSecops, Graylog, GraylogTarget,
-    Sentinel, Sysdig, TenantView,
+    self, Bitdefender, CarbonBlack, Compiler, Datadog, Elastic, Exabeam, GoogleSecops, Graylog,
+    GraylogTarget, Sentinel, Sysdig, TenantView,
 };
 use crate::config::Tenant;
 use crate::json::{Json, Object};
@@ -588,6 +588,26 @@ pub fn preview_planned(
         PlatformId::Sentinel => sentinel_preview(cx, rule, tenants, known),
         PlatformId::Sysdig => sysdig_preview(cx, rule, tenants, known),
         PlatformId::GoogleSecops => google_secops_preview(cx, rule, tenants, known),
+    }
+}
+
+/// The body a deploy hands the Carbon Black Cloud deployer for `rule` on the
+/// tenant named `tenant` ([`crate::carbon_black::deploy_body`]: `uuid`, `name`,
+/// `description`, `query`, `tags`, `severity`, `watchlist`, `report`), compiled
+/// as the deploy compiles it: the tenant's `[[modifiers]]` applied, a setup
+/// value that names a variable shown as `<tenant:KEY>`. `opentide drift` reads
+/// the rule back with it, because the dry run's own entry shows the writes,
+/// which name neither the watchlist nor, for a rule to retire, anything at
+/// all. `None` when the platform has no such tenant, the rule does not
+/// compile there, or it compiles to no report (a block with no query).
+pub fn carbon_black_body(cx: &Context<'_>, rule: &Rule, tenant: &str) -> Option<Json> {
+    let table = deploy::tenant(cx, &PlatformId::CarbonBlackCloud.into(), tenant)?;
+    let (shown, _) = with_placeholders(table);
+    let sent = sent_to(cx, PlatformId::CarbonBlackCloud, rule, tenant).ok()?;
+    let compiled = CarbonBlack::compile(cx, &sent, &shown).ok()?;
+    match CarbonBlack::body(&compiled) {
+        Json::Null => None,
+        body => Some(body),
     }
 }
 

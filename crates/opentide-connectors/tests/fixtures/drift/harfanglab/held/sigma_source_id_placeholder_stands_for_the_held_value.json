@@ -1,0 +1,17 @@
+{
+  "id": "00000000-0000-4000-8005-000000000701",
+  "name": "LSASS memory read",
+  "content": "title: LSASS read\nid: 00000000-0000-4000-8005-000000000701\nlogsource:\n    category: process_creation\n    product: windows\ndetection:\n    selection:\n        CommandLine|contains: sekurlsa\n    condition: selection\nlevel: high\n",
+  "source_id": "src-9",
+  "enabled": true,
+  "global_state": "block",
+  "hl_status": "testing",
+  "block_on_agent": true,
+  "quarantine_on_agent": false,
+  "rule_confidence_override": "strong",
+  "rule_level_override": "high",
+  "creation_date": "2026-12-01T09:00:00Z",
+  "last_update": "2026-12-02T10:30:00Z",
+  "hits": 4,
+  "rule_level": "high"
+}

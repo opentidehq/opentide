@@ -1,0 +1,27 @@
+{
+  "duration_as_graph_answers": {
+    "compiled": "daily"
+  },
+  "recommendation_removed": {
+    "compiled": "no-recommendation"
+  },
+  "recommendation_cleared": {
+    "compiled": "no-recommendation"
+  },
+  "auto_disabled_rule_expected_disabled": {
+    "compiled": "disabled-rule",
+    "disabled": true
+  },
+  "disabled_rule_as_graph_answers": {
+    "compiled": "disabled-rule",
+    "disabled": true
+  },
+  "disabled_rule_enabled_on_tenant": {
+    "compiled": "disabled-rule",
+    "disabled": true
+  },
+  "disabled_rule_absent": {
+    "compiled": "disabled-rule",
+    "disabled": true
+  }
+}

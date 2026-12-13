@@ -1,0 +1,25 @@
+{
+  "id": "report-2",
+  "timestamp": 1790000000,
+  "title": "opentide detections",
+  "description": "cmd.exe starting powershell.exe.",
+  "severity": 8,
+  "link": null,
+  "tags": [
+    "PRODUCTION",
+    "t1059.001",
+    "t1218"
+  ],
+  "iocs_v2": [
+    {
+      "id": "22222222-3333-4444-8555-666666666666",
+      "match_type": "query",
+      "values": [
+        "process_name:other.exe"
+      ],
+      "field": null,
+      "link": null
+    }
+  ],
+  "visibility": null
+}

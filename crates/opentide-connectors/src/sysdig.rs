@@ -3167,6 +3167,15 @@ pub fn held_by_recorded(listed: &[Object], recorded: &[i64], name: &str) -> Opti
 }
 
 impl crate::connector::Auditor for Sysdig {
+    /// Forgets the policy listings an earlier run read, so a second run
+    /// never answers with the first one's.
+    fn begin_run(&self) {
+        self.audited
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clear();
+    }
+
     /// A read-back without deployment state's record of the rule
     /// (`audit_recorded` with none).
     fn audit<'a>(

@@ -2004,6 +2004,7 @@ mod tests {
                 expect: Expect::Present,
                 disabled: false,
                 body: body.clone(),
+                compiled: None,
             };
             let audited = audit_held(&request, Some(&held));
             assert_eq!(audited.state, AuditState::Drifted, "{body:?}");

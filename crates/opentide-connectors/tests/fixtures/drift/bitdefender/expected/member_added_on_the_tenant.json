@@ -1,0 +1,11 @@
+{
+  "differences": [
+    {
+      "expected": null,
+      "kind": "added",
+      "observed": "added in the console",
+      "path": "settings.comment"
+    }
+  ],
+  "in_sync": false
+}

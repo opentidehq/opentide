@@ -1,0 +1,11 @@
+{
+  "in_sync": false,
+  "differences": [
+    {
+      "path": "futureMember",
+      "kind": "added",
+      "expected": null,
+      "observed": "x"
+    }
+  ]
+}

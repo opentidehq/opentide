@@ -304,12 +304,21 @@ fn live_carbon_black_deploy_validate_query_retire() {
         now: jiff::Timestamp::now().as_second(),
     };
     block_on(async {
-        println!("deployed {:?}", CarbonBlack.deploy_report(cx, &plan).await);
+        println!(
+            "deployed {:?}",
+            CarbonBlack::default().deploy_report(cx, &plan).await
+        );
         let request = QueryRequest::new("process_name:cmd.exe", "lucene", last_hour());
-        println!("check {:?}", CarbonBlack.check(cx, &request).await);
-        println!("query {:?}", CarbonBlack.run(cx, &request).await);
+        println!(
+            "check {:?}",
+            CarbonBlack::default().check(cx, &request).await
+        );
+        println!("query {:?}", CarbonBlack::default().run(cx, &request).await);
         plan.deployment = false;
-        println!("retired {:?}", CarbonBlack.deploy_report(cx, &plan).await);
+        println!(
+            "retired {:?}",
+            CarbonBlack::default().deploy_report(cx, &plan).await
+        );
     })
     .unwrap();
 }

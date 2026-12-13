@@ -1,0 +1,23 @@
+{
+  "differences": [
+    {
+      "expected": [
+        {
+          "field": "Process.Name",
+          "relation": "is",
+          "value": "cmd.exe"
+        }
+      ],
+      "kind": "changed",
+      "observed": [
+        {
+          "field": "Process.Name",
+          "relation": "is",
+          "value": "powershell.exe"
+        }
+      ],
+      "path": "settings.criteriaList"
+    }
+  ],
+  "in_sync": false
+}

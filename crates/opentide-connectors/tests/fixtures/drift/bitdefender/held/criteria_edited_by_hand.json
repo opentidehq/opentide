@@ -1,0 +1,49 @@
+{
+  "companyId": "61827b8036492c2fc0718722",
+  "description": "Word starts a shell",
+  "id": "id",
+  "name": "Office spawns shell",
+  "owner": "5b680f6fb1a43d860a7b23c9",
+  "settings": {
+    "automaticActions": [
+      {
+        "enabled": false,
+        "type": 1
+      },
+      {
+        "enabled": true,
+        "settings": {
+          "includeChildren": true,
+          "includeParent": false
+        },
+        "type": 2
+      }
+    ],
+    "criteriaList": [
+      {
+        "field": "Process.Name",
+        "relation": "is",
+        "value": "powershell.exe"
+      }
+    ],
+    "enableAutomaticActions": true,
+    "filters": [],
+    "severity": 2,
+    "status": 1,
+    "target": "process"
+  },
+  "subtype": 0,
+  "tags": [
+    "opentide",
+    "opentide:6b0e1f0a-3c52-4a52-9d44-0f6c1e1a7b11"
+  ],
+  "targets": {
+    "endpointTags": [
+      {
+        "companyId": "61827b8036492c2fc0718722",
+        "tagId": "5b680f6fb1a43d860a7b23c8"
+      }
+    ]
+  },
+  "type": 1
+}

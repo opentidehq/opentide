@@ -46,6 +46,7 @@ fn request(disabled: bool, expect: Expect) -> AuditRequest {
         expect,
         disabled,
         body: fixture("compiled.json"),
+        compiled: None,
     }
 }
 

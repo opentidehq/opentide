@@ -1,0 +1,1 @@
+- **Defender: a disable no longer rewrites a rule Defender disabled itself**. A rule whose status disables it and that the tenant holds as `autoDisabled` is already disabled, so the deploy leaves it as it is. An enabled status still sends `enabled` for it.

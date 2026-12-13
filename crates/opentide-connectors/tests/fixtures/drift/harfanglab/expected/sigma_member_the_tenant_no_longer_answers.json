@@ -1,0 +1,11 @@
+{
+  "in_sync": false,
+  "differences": [
+    {
+      "path": "hl_status",
+      "kind": "missing",
+      "expected": "testing",
+      "observed": null
+    }
+  ]
+}
