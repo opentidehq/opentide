@@ -1,0 +1,14 @@
+{
+  "in_sync": false,
+  "state": "drifted",
+  "differences": [
+    {
+      "path": "policies",
+      "kind": "added",
+      "expected": null,
+      "observed": [
+        101
+      ]
+    }
+  ]
+}

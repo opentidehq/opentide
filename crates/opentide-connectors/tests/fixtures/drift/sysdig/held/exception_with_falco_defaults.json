@@ -1,0 +1,60 @@
+{
+  "rule": {
+    "name": "Netcat Spawned",
+    "description": "A process named nc was spawned.",
+    "tags": [
+      "opentide",
+      "mitre_execution"
+    ],
+    "details": {
+      "ruleType": "FALCO",
+      "append": false,
+      "source": "syscall",
+      "condition": {
+        "condition": "spawned_process and proc.name = nc",
+        "components": [
+          {
+            "type": "filter"
+          }
+        ]
+      },
+      "output": "Netcat spawned (user=%user.name command=%proc.cmdline)",
+      "priority": "WARNING",
+      "exceptions": [
+        {
+          "name": "known_hosts",
+          "fields": [
+            "fd.sip",
+            "proc.name"
+          ],
+          "comps": [
+            "=",
+            "="
+          ],
+          "values": [
+            [
+              "10.0.0.1",
+              "nc"
+            ]
+          ]
+        }
+      ],
+      "description": "",
+      "minimumEngineVersion": null
+    },
+    "id": 4242,
+    "version": 3,
+    "origin": "Secure UI",
+    "createdOn": 1700000000000,
+    "modifiedOn": 1700000100000
+  },
+  "policies": [
+    {
+      "id": 101,
+      "name": "Runtime",
+      "type": "falco",
+      "ruleNames": []
+    }
+  ],
+  "recorded": []
+}

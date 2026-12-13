@@ -1,0 +1,12 @@
+{
+  "in_sync": false,
+  "state": "drifted",
+  "differences": [
+    {
+      "path": "details.condition.condition",
+      "kind": "changed",
+      "expected": "spawned_process and proc.name = nc",
+      "observed": "spawned_process"
+    }
+  ]
+}

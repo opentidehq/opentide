@@ -32,7 +32,7 @@ const WRITES: [&str; 18] = [
 ];
 
 /// What a read-back must call: the read of the rule.
-const READS: [(&str, &str); 12] = [
+const READS: [(&str, &str); 13] = [
     ("bitdefender", "list_rules("),
     ("sentinel", ".read(cx"),
     ("elastic", ".get_rule("),
@@ -42,6 +42,7 @@ const READS: [(&str, &str); 12] = [
     ("exabeam", ".get_rule("),
     ("microsoft_defender", "Method::GET"),
     ("splunk", ".saved_search("),
+    ("sysdig", ".read_rule("),
     ("carbon_black", ".held_report("),
     ("graylog", ".get(&request.rule_id)"),
     ("google_secops", "read(&client"),
@@ -88,6 +89,7 @@ fn each_read_back_calls_only_the_platforms_read() {
                 "google_secops" => "GoogleSecops",
                 "crowdstrike" => "Crowdstrike",
                 "splunk" => "Splunk",
+                "sysdig" => "Sysdig",
                 "graylog" => "Graylog",
                 _ => "Datadog",
             }
@@ -115,7 +117,7 @@ fn each_read_back_calls_only_the_platforms_read() {
 /// CrowdStrike's `sent_by_update` is not listed: it builds the update's body
 /// with `opentide_compile::crowdstrike::update_rule`, a pure function that
 /// sends nothing, whose name is a write helper's by this list.
-const HELPERS: [(&str, &[&str]); 12] = [
+const HELPERS: [(&str, &[&str]); 13] = [
     (
         "bitdefender.rs",
         &[
@@ -159,6 +161,20 @@ const HELPERS: [(&str, &[&str]); 12] = [
         ],
     ),
     ("sentinel.rs", &["pub fn holds("]),
+    (
+        "sysdig.rs",
+        &[
+            "pub fn unchanged(",
+            "pub fn differences(",
+            "pub fn held_by_recorded(",
+            "fn value_at<",
+            "fn is_tuning(",
+            "fn names_id(",
+            "fn audit_error(",
+            // `Client::read_rule` and `Client::holding`: the reads of a read-back.
+            "async fn read_rule(",
+        ],
+    ),
     (
         "microsoft_defender.rs",
         &[
@@ -300,6 +316,7 @@ fn the_check_is_not_vacuous() {
         ("crowdstrike", "update_detection_rule"),
         ("bitdefender", "deploy_rule_with"),
         ("splunk", "update_saved_search"),
+        ("sysdig", "update_rule"),
         ("graylog", "client.update("),
     ] {
         assert!(
