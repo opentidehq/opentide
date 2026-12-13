@@ -263,12 +263,6 @@ impl DriftStrategy {
             .into_iter()
             .find(|strategy| strategy.name() == name)
     }
-
-    /// Whether the scope holds the staging tenants, which hold a pull
-    /// request's preview: the run prunes the inflight shards first.
-    pub const fn has_preview(self) -> bool {
-        !matches!(self, Self::Release)
-    }
 }
 
 /// What `--drift-strategy`, `--drift-platform`, `--drift-schedule`,
