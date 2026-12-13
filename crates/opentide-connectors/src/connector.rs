@@ -127,6 +127,11 @@ pub struct DeployRequest {
     /// when the rule is absent (Microsoft Defender, #1891: its update sends
     /// explicit defaults a create omits). `None` creates from `body`.
     pub create_body: Option<Vec<u8>>,
+    /// The body the dry run shows for `body`, where it differs only in values
+    /// the send writes itself (`<send-time:…>`; Splunk's `current` schedule,
+    /// #3606). A platform's unchanged check reads it where it has one, so a
+    /// send-time value is never compared. `None`: `body` has none.
+    pub dry_body: Option<Vec<u8>>,
     /// Sysdig's runtime policies for the rule, each a Sysdig policy id as
     /// canonical decimal text (`"101"`, sysdig-1.1;
     /// [`DeployRequest::with_policy_ids`] writes them from integers): `None`
@@ -175,6 +180,7 @@ impl DeployRequest {
             operation,
             body: body.into(),
             create_body: None,
+            dry_body: None,
             policies: None,
             recorded: None,
             now: None,
@@ -188,6 +194,13 @@ impl DeployRequest {
     #[must_use]
     pub fn with_create_body(mut self, body: impl Into<Vec<u8>>) -> Self {
         self.create_body = Some(body.into());
+        self
+    }
+
+    /// The same request with the dry run's `body` ([`DeployRequest::dry_body`]).
+    #[must_use]
+    pub fn with_dry_body(mut self, body: impl Into<Vec<u8>>) -> Self {
+        self.dry_body = Some(body.into());
         self
     }
 
