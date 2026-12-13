@@ -1,0 +1,1 @@
+- **`opentide drift --platform` and `opentide drift fix --platform` repeat** ([#3591](https://github.com/opentidehq/opentide/issues/3591)). A second `--platform` was a usage error; several platforms are now compared together, as the drift specification says, and one given twice counts once. With none, every platform is still compared.

@@ -655,11 +655,12 @@ pub struct MigrateVocabScopeArgs {
 pub struct DriftScope {
     #[arg(
         long = "platform",
-        help = "Only this platform: sentinel, microsoft_defender, splunk, sentinel_one, crowdstrike, harfanglab, carbon_black_cloud, elastic, sysdig, bitdefender, graylog, exabeam, google_secops, datadog",
+        help = "Only this platform (repeatable): sentinel, microsoft_defender, splunk, sentinel_one, crowdstrike, harfanglab, carbon_black_cloud, elastic, sysdig, bitdefender, graylog, exabeam, google_secops, datadog",
+        action = clap::ArgAction::Append,
         value_name = "PLATFORM",
         value_parser = PlatformName
     )]
-    pub platform: Option<PlatformValue>,
+    pub platforms: Vec<PlatformValue>,
     #[arg(
         long = "tenant",
         help = "Only this tenant, by name (repeatable)",

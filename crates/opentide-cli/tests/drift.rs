@@ -780,3 +780,33 @@ fn the_summary_counts_inflight_and_a_plan_failure_keeps_its_own_code() {
     assert_eq!(report.outcome.exit_code, ExitCode::Usage);
     assert_eq!(report.outcome.failure.as_ref().unwrap().code, "yaml_parse");
 }
+
+#[test]
+fn several_platforms_are_the_union_and_a_repeat_counts_once() {
+    let ws = workspace();
+    let compare = |platforms: &[&str]| {
+        let args = Args {
+            platforms: platforms.iter().map(|name| (*name).to_owned()).collect(),
+            ..Args::default()
+        };
+        run(ws.path(), &args, &Registry::new())
+    };
+    let objects = |report: &opentide_cli::commands::Report| {
+        at(&report.outcome.data["summary"], "objects").clone()
+    };
+    let all = compare(&[]);
+    assert_eq!(objects(&all), Json::from(9usize));
+    // The platform given twice is compared once.
+    assert_eq!(objects(&compare(&["datadog", "datadog"])), objects(&all));
+    // A second platform adds its objects and takes none of the first's away;
+    // the workspace has no Sentinel rule to add.
+    let union = compare(&["datadog", "sentinel"]);
+    assert_eq!(objects(&union), objects(&all));
+    assert_eq!(
+        union.outcome.data["platforms"],
+        all.outcome.data["platforms"]
+    );
+    // The platform not named is not compared.
+    let other = compare(&["sentinel", "splunk"]);
+    assert_eq!(objects(&other), Json::from(0usize));
+}
