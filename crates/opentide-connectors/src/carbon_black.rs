@@ -1509,7 +1509,7 @@ fn audit_plan(request: &AuditRequest) -> Result<(ReportDeploy, Expect), AuditErr
     named("description").ok_or_else(unreadable)?;
     if object
         .get("report")
-        .is_some_and(|report| report.as_str().is_none_or(|text| is_placeholder(text)))
+        .is_some_and(|report| report.as_str().is_none_or(is_placeholder))
     {
         return Err(unreadable());
     }
@@ -1841,12 +1841,12 @@ mod tests {
             assert!(audit_plan(&request).is_err(), "{broken:?}");
         }
         // An empty description is a description; a missing report is the name.
-        let mut plain = serde_json::to_value(body()).unwrap();
-        plain["description"] = serde_json::json!("");
-        plain.as_object_mut().unwrap().remove("report");
+        let mut bare = serde_json::to_value(body()).unwrap();
+        bare["description"] = serde_json::json!("");
+        bare.as_object_mut().unwrap().remove("report");
         assert!(
             audit_plan(&audit_request(
-                serde_json::from_value(plain).unwrap(),
+                serde_json::from_value(bare).unwrap(),
                 Expect::Present,
                 false
             ))
@@ -1926,10 +1926,10 @@ mod tests {
         let deployed = audit_request(body(), Expect::Present, false);
         let gone = audit_request(body(), Expect::Absent, false);
         let own = report(serde_json::json!([ours()]));
-        assert_eq!(deploy_writes(&deployed, Some(&own)).unwrap(), false);
-        assert_eq!(deploy_writes(&deployed, None).unwrap(), true);
-        assert_eq!(deploy_writes(&gone, None).unwrap(), false);
-        assert_eq!(deploy_writes(&gone, Some(&own)).unwrap(), true);
+        assert!(!deploy_writes(&deployed, Some(&own)).unwrap());
+        assert!(deploy_writes(&deployed, None).unwrap());
+        assert!(!deploy_writes(&gone, None).unwrap());
+        assert!(deploy_writes(&gone, Some(&own)).unwrap());
     }
 
     /// A read's status is the tenant's, the rule's, or the route's.

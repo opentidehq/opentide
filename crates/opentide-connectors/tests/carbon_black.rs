@@ -112,7 +112,7 @@ fn carbon_black_deploy_sends_the_documented_requests() {
         panic!("now is a number")
     };
     let tenant = unchanged_second_step();
-    let connector = CarbonBlack;
+    let connector = CarbonBlack::default();
     let outcomes = block_on(async {
         let mut outcomes = Vec::new();
         for step in items(inputs.get("deploy").unwrap()) {
@@ -156,7 +156,11 @@ fn carbon_black_a_single_byte_off_fails() {
     // The report stamped one second later: the create's body differs.
     let step = plan(&items(inputs.get("deploy").unwrap())[0], 1_793_088_001);
     let tenant = replay("carbon_black/deploy");
-    let _ = block_on(async { CarbonBlack.deploy_report(tenant.cx(), &step).await });
+    let _ = block_on(async {
+        CarbonBlack::default()
+            .deploy_report(tenant.cx(), &step)
+            .await
+    });
     let mismatches = tenant.verify();
     assert_eq!(
         mismatches.first().map(|m| m.index),
@@ -181,7 +185,7 @@ fn carbon_black_query_sends_the_documented_requests() {
                 _ => 100,
             })
             .unwrap();
-            outcomes.push(CarbonBlack.run(tenant.cx(), &request).await);
+            outcomes.push(CarbonBlack::default().run(tenant.cx(), &request).await);
         }
         outcomes
     })
@@ -243,7 +247,7 @@ fn carbon_black_validate_asks_search_validation() {
         let mut outcomes = Vec::new();
         for query in items(validate.get("queries").unwrap()) {
             let request = QueryRequest::new(text(query), "lucene", window).for_check();
-            outcomes.push(CarbonBlack.check(tenant.cx(), &request).await);
+            outcomes.push(CarbonBlack::default().check(tenant.cx(), &request).await);
         }
         outcomes
     })
@@ -291,7 +295,8 @@ fn carbon_black_a_transient_answer_to_a_validation_is_sent_again() {
     let window = window(validate.get("window").unwrap());
     let query = &items(validate.get("queries").unwrap())[0];
     let request = QueryRequest::new(text(query), "lucene", window).for_check();
-    let outcome = block_on(async { CarbonBlack.check(tenant.cx(), &request).await }).unwrap();
+    let outcome =
+        block_on(async { CarbonBlack::default().check(tenant.cx(), &request).await }).unwrap();
     assert_eq!(tenant.verify(), Vec::new());
     assert!(outcome.is_ok(), "{outcome:?}");
 }
@@ -336,7 +341,7 @@ fn carbon_black_the_deployer_sends_the_documented_requests() {
                 serde_json::to_vec(&body).unwrap(),
             )
             .at(now);
-            outcomes.push(CarbonBlack.deploy(tenant.cx(), &request).await);
+            outcomes.push(CarbonBlack::default().deploy(tenant.cx(), &request).await);
         }
         outcomes
     })
@@ -400,9 +405,13 @@ fn second_step_over(edit: impl FnOnce(&mut serde_json::Value)) -> (Replayed, Rep
     // The lookup's three reads and the one write.
     recorded.interactions.truncate(4);
     let tenant = start(recorded);
-    let change = block_on(async { CarbonBlack.deploy_report(tenant.cx(), &step).await })
-        .unwrap()
-        .unwrap();
+    let change = block_on(async {
+        CarbonBlack::default()
+            .deploy_report(tenant.cx(), &step)
+            .await
+    })
+    .unwrap()
+    .unwrap();
     (tenant, change)
 }
 
@@ -416,13 +425,13 @@ fn carbon_black_a_report_held_as_sent_is_read_and_not_written() {
     let now = 1_793_088_000;
     let steps = items(inputs.get("deploy").unwrap());
     let _ = block_on(async {
-        CarbonBlack
+        CarbonBlack::default()
             .deploy_report(tenant.cx(), &plan(&steps[0], now))
             .await
     });
     let before = tenant.proxy.requests().len();
     let change2 = block_on(async {
-        CarbonBlack
+        CarbonBlack::default()
             .deploy_report(tenant.cx(), &plan(&steps[1], now + 60))
             .await
     })
@@ -486,7 +495,12 @@ fn carbon_black_reads_the_watchlists_once() {
         "CBC_TOKEN",
         &carbon_black::http_settings(Duration::from_secs(120)),
     );
-    let change = block_on(async { CarbonBlack.deploy_report(tenant.cx(), &step).await }).unwrap();
+    let change = block_on(async {
+        CarbonBlack::default()
+            .deploy_report(tenant.cx(), &step)
+            .await
+    })
+    .unwrap();
     assert_eq!(change.ok(), Some(ReportChange::Created));
     assert_eq!(tenant.verify(), Vec::new());
     let watchlist_reads = tenant
@@ -521,8 +535,12 @@ fn carbon_black_refuses_a_created_report_without_an_id() {
             "CBC_TOKEN",
             &carbon_black::http_settings(Duration::from_secs(120)),
         );
-        let outcome =
-            block_on(async { CarbonBlack.deploy_report(tenant.cx(), &step).await }).unwrap();
+        let outcome = block_on(async {
+            CarbonBlack::default()
+                .deploy_report(tenant.cx(), &step)
+                .await
+        })
+        .unwrap();
         match outcome {
             Err(error @ ConnectorError::Refused { .. }) => assert_eq!(
                 error.text(),
@@ -574,7 +592,7 @@ fn carbon_black_the_org_key_is_one_segment_of_the_path_it_is_asked_for_by() {
         http: &http,
         cancel: &cancel,
     };
-    block_on(async { CarbonBlack.probe(cx).await })
+    block_on(async { CarbonBlack::default().probe(cx).await })
         .unwrap()
         .unwrap();
     let received = rt.block_on(server.received_requests()).unwrap();
