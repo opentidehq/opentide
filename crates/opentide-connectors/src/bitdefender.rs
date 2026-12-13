@@ -888,9 +888,36 @@ async fn recreate(
     create(client, rule, outcome).await
 }
 
-/// The platform: a deployer. No live validator and no query runner.
+/// The platform: a deployer and a drift read-back. No live validator and no
+/// query runner.
+///
+/// A run of `opentide drift` lists each tenant's detection rules once, however
+/// many rules it compares ([`Listings`]); [`Auditor::begin_run`] forgets the
+/// listings, so the next run reads the tenant afresh. A deploy keeps nothing.
 #[derive(Debug, Default)]
-pub struct Bitdefender;
+pub struct Bitdefender {
+    listings: std::sync::Mutex<Listings>,
+}
+
+/// The listing of each tenant (by name) a run has made, behind a lock a read
+/// holds while it asks the tenant, so that two audits of one tenant never
+/// list it twice. `None` until read; a failure is kept as the listing.
+type Listings =
+    std::collections::BTreeMap<String, std::sync::Arc<tokio::sync::Mutex<Option<Listing>>>>;
+
+/// A tenant's listing, or why it is not complete.
+type Listing = Result<std::sync::Arc<Vec<Json>>, AuditError>;
+
+impl Bitdefender {
+    /// The slot of *tenant*'s listing for this run.
+    fn slot(&self, tenant: &str) -> std::sync::Arc<tokio::sync::Mutex<Option<Listing>>> {
+        let mut kept = self
+            .listings
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        std::sync::Arc::clone(kept.entry(tenant.to_owned()).or_default())
+    }
+}
 
 impl Deployer for Bitdefender {
     /// The console's `url` and `api_key`: nothing is sent.
@@ -1405,8 +1432,16 @@ pub fn audit_held(request: &AuditRequest, held: Option<&Json>) -> Audit {
 }
 
 impl crate::connector::Auditor for Bitdefender {
+    /// Forgets every listing: a run never answers with an older run's.
+    fn begin_run(&self) {
+        self.listings
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .clear();
+    }
+
     /// The company's detection rules, listed once per tenant for the run
-    /// ([`crate::tenant::ReadCache`]; `getCustomRulesList`, `type: 1`, paged)
+    /// (`getCustomRulesList`, `type: 1`, paged; [`Listings`])
     /// and scanned for the rule's id; the verdict of [`unchanged`]. A listing
     /// that did not complete is its error for every rule, never `missing`.
     fn audit<'a>(
@@ -1417,17 +1452,20 @@ impl crate::connector::Auditor for Bitdefender {
         Box::pin(async move {
             cx.tenant.secret("url")?;
             cx.tenant.secret("api_key")?;
-            let listing = cx
-                .tenant
-                .reads
-                .get_or_read(async {
+            let slot = self.slot(&cx.tenant.label.tenant);
+            let mut slot = slot.lock().await;
+            let listing = match &*slot {
+                Some(kept) => kept.clone(),
+                None => {
                     let client = Client::new(cx, pacer());
-                    list_rules(&client).await
-                })
-                .await
-                .ok_or(AuditError::new(AuditFailure::Crashed))?;
-            let rules = listing.as_ref().as_ref().map_err(|error| *error)?;
-            let held = held_rule(rules, &request.rule_id)?;
+                    let listed = list_rules(&client).await.map(std::sync::Arc::new);
+                    *slot = Some(listed.clone());
+                    listed
+                }
+            };
+            drop(slot);
+            let rules = listing?;
+            let held = held_rule(&rules, &request.rule_id)?;
             Ok(audit_held(request, held.as_ref()))
         })
     }
@@ -1463,6 +1501,7 @@ mod tests {
             expect,
             disabled,
             body: parsed(body),
+            compiled: None,
         }
     }
 

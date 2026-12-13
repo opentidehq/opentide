@@ -1,0 +1,11 @@
+{
+  "in_sync": false,
+  "differences": [
+    {
+      "path": "global_state",
+      "kind": "changed",
+      "expected": "alert",
+      "observed": "block"
+    }
+  ]
+}

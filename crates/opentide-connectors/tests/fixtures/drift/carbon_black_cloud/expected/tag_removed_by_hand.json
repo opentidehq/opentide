@@ -1,0 +1,17 @@
+{
+  "differences": [
+    {
+      "expected": [
+        "PRODUCTION",
+        "t1059.001"
+      ],
+      "kind": "changed",
+      "observed": [
+        "PRODUCTION"
+      ],
+      "path": "tags"
+    }
+  ],
+  "in_sync": false,
+  "state": "drifted"
+}

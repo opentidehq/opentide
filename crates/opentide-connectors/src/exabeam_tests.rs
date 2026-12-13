@@ -965,6 +965,7 @@ fn request(expect: crate::connector::Expect, disabled: bool) -> crate::connector
         } else {
             sent_rule()
         },
+        compiled: None,
     }
 }
 
@@ -1091,6 +1092,7 @@ fn a_sent_flag_the_tenant_lacks_is_listed_wherever_it_is() {
                 expect: Expect::Present,
                 disabled: false,
                 body: sent.clone(),
+                compiled: None,
             };
             let audit = audit_held(&request, Some(&held));
             let rejected = !unchanged(&held, &sent);

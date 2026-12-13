@@ -1,0 +1,15 @@
+{
+  "id": "00000000-0000-4000-8005-000000000702",
+  "name": "LSASS dump tool",
+  "content": "import \"pe\"\n\nrule lsass_dump {\n    meta:\n        id = \"00000000-0000-4000-8005-000000000702\"\n    condition:\n        pe.is_dll()\n}\n",
+  "source_id": null,
+  "global_state": "alert",
+  "hl_status": "testing",
+  "rule_confidence_override": "moderate",
+  "rule_level_override": "medium",
+  "creation_date": "2026-12-01T09:00:00Z",
+  "last_update": "2026-12-02T10:30:00Z",
+  "hits": 4,
+  "rule_level": "high",
+  "enabled": true
+}

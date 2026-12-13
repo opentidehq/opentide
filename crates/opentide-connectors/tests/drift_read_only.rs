@@ -32,15 +32,17 @@ const WRITES: [&str; 18] = [
 ];
 
 /// What a read-back must call: the read of the rule.
-const READS: [(&str, &str); 10] = [
+const READS: [(&str, &str); 12] = [
     ("bitdefender", "list_rules("),
     ("sentinel", ".read(cx"),
     ("elastic", ".get_rule("),
     ("datadog", ".get_rule("),
     ("crowdstrike", ".get_rules("),
+    ("harfanglab", ".read_rule("),
     ("exabeam", ".get_rule("),
     ("microsoft_defender", "Method::GET"),
     ("splunk", ".saved_search("),
+    ("carbon_black", ".held_report("),
     ("graylog", ".get(&request.rule_id)"),
     ("google_secops", "read(&client"),
 ];
@@ -79,6 +81,8 @@ fn each_read_back_calls_only_the_platforms_read() {
                 "bitdefender" => "Bitdefender",
                 "sentinel" => "Sentinel",
                 "elastic" => "Elastic",
+                "carbon_black" => "CarbonBlack",
+                "harfanglab" => "HarfangLab",
                 "microsoft_defender" => "MicrosoftDefender",
                 "exabeam" => "Exabeam",
                 "google_secops" => "GoogleSecops",
@@ -111,7 +115,7 @@ fn each_read_back_calls_only_the_platforms_read() {
 /// CrowdStrike's `sent_by_update` is not listed: it builds the update's body
 /// with `opentide_compile::crowdstrike::update_rule`, a pure function that
 /// sends nothing, whose name is a write helper's by this list.
-const HELPERS: [(&str, &[&str]); 11] = [
+const HELPERS: [(&str, &[&str]); 12] = [
     (
         "bitdefender.rs",
         &[
@@ -122,6 +126,25 @@ const HELPERS: [(&str, &[&str]); 11] = [
             "pub fn held_rule(",
             "pub fn sent_by_update(",
             "pub fn differences(",
+            "pub fn unchanged(",
+        ],
+    ),
+    (
+        "carbon_black.rs",
+        &[
+            "fn next_report(",
+            "fn touch(",
+            "fn reads_of(",
+            "async fn audit_get(",
+            "fn ioc_of(",
+            "fn plan_from_body(",
+            "fn audit_plan(",
+            "pub fn deploy_writes(",
+            "fn explainable(",
+            "fn answered(",
+            "fn watchlists_of(",
+            "fn watchlist_named<",
+            "fn report_ids(",
             "pub fn unchanged(",
         ],
     ),
@@ -270,6 +293,7 @@ fn the_check_is_not_vacuous() {
         ("sentinel", "create_or_update"),
         ("elastic", "update_rule"),
         ("datadog", "update_rule"),
+        ("carbon_black", "Method::DELETE"),
         ("microsoft_defender", "Method::PATCH"),
         ("exabeam", "update_rule"),
         ("google_secops", "update_text"),
@@ -316,5 +340,19 @@ fn the_drift_command_reaches_no_writer() {
             !markdown.contains(writer),
             "the Markdown report reaches `{writer}`"
         );
+    }
+}
+
+/// A connector that keeps what it read must forget it when a run begins, or a
+/// second run would answer with the first's listing.
+#[test]
+fn the_drift_command_begins_each_run_and_the_caching_auditors_forget() {
+    let command = std::fs::read_to_string(
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../opentide-cli/src/commands/drift.rs"),
+    )
+    .unwrap();
+    assert!(command.contains("auditor.begin_run()"));
+    for file in ["bitdefender.rs", "carbon_black.rs"] {
+        assert!(source(file).contains("fn begin_run(&self)"), "{file}");
     }
 }

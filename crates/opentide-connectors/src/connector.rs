@@ -1423,6 +1423,12 @@ pub struct AuditRequest {
     /// The compiled body for this tenant, as `opentide deploy --dry-run`
     /// shows it; `null` for [`Expect::Absent`].
     pub body: opentide_compile::Json,
+    /// What the platform's deploy hands its deployer, where that is more than
+    /// the dry run's `body` shows (Carbon Black Cloud's report: the dry run
+    /// shows the writes, which name neither the watchlist nor, for a rule to
+    /// retire, anything). `None` where the platform does not need it, and where
+    /// the compile found none. A report never prints it.
+    pub compiled: Option<opentide_compile::Json>,
 }
 
 /// What the tenant holds of a rule, against what was expected.
@@ -1634,12 +1640,26 @@ impl From<ConnectorError> for AuditError {
 /// deploy makes before it writes. A platform whose API cannot read a rule
 /// back has no `Auditor` ([`Platform::auditor`]), never a faked pass.
 pub trait Auditor: Send + Sync {
+    /// Called once for each auditor before a run reads any tenant. An auditor
+    /// that keeps what it read of a tenant for the run (a listing every rule
+    /// is looked up in) forgets it here, so that a connector used for a second
+    /// run never answers with the first run's reads.
+    fn begin_run(&self) {}
+
     /// Reads *request*'s rule on the tenant and compares it.
     fn audit<'a>(
         &'a self,
         cx: TenantContext<'a>,
         request: &'a AuditRequest,
     ) -> BoxFuture<'a, Result<Audit, AuditError>>;
+
+    /// Whether the auditor reads [`AuditRequest::compiled`], the body the
+    /// platform's deploy hands its deployer, beside the dry run's `body`.
+    /// `false` unless the dry run's body is not enough to read the rule back
+    /// with (Carbon Black Cloud's shows the writes, which name no watchlist).
+    fn wants_compiled(&self) -> bool {
+        false
+    }
 }
 
 /// A platform and what it can do.

@@ -1,0 +1,17 @@
+{
+  "differences": [
+    {
+      "expected": [
+        "process_name:powershell.exe AND parent_name:cmd.exe"
+      ],
+      "kind": "changed",
+      "observed": [
+        "process_name:powershell.exe AND parent_name:cmd.exe",
+        "process_name:extra.exe"
+      ],
+      "path": "iocs_v2.11111111-2222-4333-8444-555555555555.values"
+    }
+  ],
+  "in_sync": false,
+  "state": "drifted"
+}

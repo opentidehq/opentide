@@ -20,6 +20,8 @@ use serde_json::{Value, json};
 use tokio_util::sync::CancellationToken;
 use wiremock::{Mock, MockServer, Request, Respond, ResponseTemplate};
 
+/// A marker request: the platform is told a new run begins.
+const NEW_RUN: &str = "NEW-RUN";
 const RULE: &str = "6372b7a3897aaa77ee021642";
 
 fn fixture(name: &str) -> Json {
@@ -42,6 +44,7 @@ fn request(id: &str, body: Json, expect: Expect, disabled: bool) -> AuditRequest
         expect,
         disabled,
         body,
+        compiled: None,
     }
 }
 
@@ -117,10 +120,20 @@ fn audit_all(
         http: &http,
         cancel: &cancel,
     };
-    let platform = Bitdefender;
+    let platform = Bitdefender::default();
     let audited = requests
         .iter()
-        .map(|request| block_on(async { Auditor::audit(&platform, cx, request).await }).unwrap())
+        .map(|request| {
+            // A request whose rule id is "NEW-RUN" only starts a run.
+            if request.rule_id == NEW_RUN {
+                platform.begin_run();
+                return Ok(Audit {
+                    state: AuditState::InSync,
+                    differences: Vec::new(),
+                });
+            }
+            block_on(async { Auditor::audit(&platform, cx, request).await }).unwrap()
+        })
         .collect();
     let seen = fake.seen.lock().unwrap().clone();
     (audited, seen)
@@ -267,4 +280,26 @@ fn a_refused_key_or_a_console_without_the_incidents_api_stops_the_tenant() {
         // The reason is the class, never the vendor's text.
         assert!(!error.reason().contains("allowed"), "{}", error.reason());
     }
+}
+
+#[test]
+fn a_run_lists_once_and_a_second_run_after_begin_run_lists_again() {
+    let items = vec![held_for(RULE)];
+    let marker = request(NEW_RUN, Json::Null, Expect::Absent, false);
+    let requests = [
+        marker.clone(),
+        present(RULE),
+        present(RULE),
+        present(RULE),
+        marker,
+        present(RULE),
+        present(RULE),
+    ];
+    let (audited, seen) = audit_all(&requests, move |_| page(&items, 1));
+    assert!(audited.iter().all(Result::is_ok));
+    assert_eq!(seen.len(), 2, "two runs, one listing each: {seen:?}");
+    // Without `begin_run` between them, the same rules list once.
+    let items = vec![held_for(RULE)];
+    let (_, seen) = audit_all(&[present(RULE), present(RULE)], move |_| page(&items, 1));
+    assert_eq!(seen.len(), 1);
 }

@@ -1,0 +1,23 @@
+{
+  "in_sync": false,
+  "differences": [
+    {
+      "path": "enabled",
+      "kind": "changed",
+      "expected": false,
+      "observed": true
+    },
+    {
+      "path": "global_state",
+      "kind": "changed",
+      "expected": "disabled",
+      "observed": "block"
+    },
+    {
+      "path": "block_on_agent",
+      "kind": "changed",
+      "expected": false,
+      "observed": true
+    }
+  ]
+}

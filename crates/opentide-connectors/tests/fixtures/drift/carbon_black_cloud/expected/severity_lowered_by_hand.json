@@ -1,0 +1,12 @@
+{
+  "differences": [
+    {
+      "expected": 8,
+      "kind": "changed",
+      "observed": 3,
+      "path": "severity"
+    }
+  ],
+  "in_sync": false,
+  "state": "drifted"
+}
