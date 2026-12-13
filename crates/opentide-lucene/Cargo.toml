@@ -20,6 +20,7 @@ strsim.workspace = true
 opentide-ecs.workspace = true
 opentide-kuery.workspace = true
 opentide-highlight.workspace = true
+foldhash.workspace = true
 opentide-parse.workspace = true
 rowan.workspace = true
 serde.workspace = true
