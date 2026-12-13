@@ -849,12 +849,12 @@ class CrowdstrikeDetails:
     @property
     def tactic(self, /) -> str | None:
         """
-        Falcon tactic. Sent as given.
+        Falcon tactic. Sent as given; an update sends `""` when omitted (see Deploy).
         """
     @property
     def technique(self, /) -> str | None:
         """
-        Falcon technique. Sent as given.
+        Falcon technique. Sent as given; an update sends `""` when omitted (see Deploy).
         """
     @property
     def trigger(self, /) -> str:
@@ -2039,7 +2039,8 @@ class DefenderAlert:
     @property
     def recommendation(self, /) -> str | None:
         """
-        Recommended actions text. Not sent when unset. No Graph constraint.
+        Recommended actions text. When unset, a create omits it and an update sends `""` (Unset
+        keys). No Graph constraint.
         """
     @property
     def severity(self, /) -> str | None:

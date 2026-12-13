@@ -201,7 +201,9 @@ pub const DRIFT: crate::drift::Profile = crate::drift::Profile {
         "rule_level_override",
     ],
     null_is_absent: true,
-    empties_equal: false,
+    // A held `false` that no body sends is a value: `unchanged` rejects any member of `WRITTEN`
+    // the body leaves out that the tenant holds, `false` included (a YARA file's `enabled`).
+    false_is_empty: false,
     durations: &[],
     seconds: crate::drift::no_seconds,
     sets: &[],
@@ -802,34 +804,6 @@ impl crate::connector::Auditor for HarfangLab {
     }
 }
 
-/// The members of `WRITTEN` that the body leaves out and the tenant holds with a value, which
-/// [`unchanged`] rejects and [`crate::drift::diff`] omits when the value is empty (`false`): a
-/// YARA file's `enabled` held `false`, the file disabled by hand. *listed* are the differences
-/// `diff` found, never repeated.
-fn left_out(
-    expected: &Json,
-    held: &Json,
-    listed: &[crate::drift::Difference],
-) -> Vec<crate::drift::Difference> {
-    WRITTEN
-        .iter()
-        .filter(|key| expected.get(key).is_none() && listed.iter().all(|found| found.path != **key))
-        .filter_map(|key| {
-            let value = held.get(key).filter(|value| !value.is_null())?;
-            Some(crate::drift::Difference {
-                path: (*key).to_owned(),
-                kind: crate::drift::Kind::Added,
-                expected: None,
-                observed: Some(crate::drift::shown(
-                    &DRIFT,
-                    &[crate::drift::path::Segment::Key((*key).to_owned())],
-                    value,
-                )),
-            })
-        })
-        .collect()
-}
-
 /// The verdict on the rule the tenant holds (`held`, `None` when it has none): [`unchanged`]
 /// decides, [`DRIFT`] explains. A body that names no rule is a difference (uncertain is changed).
 pub fn audit_held(
@@ -843,13 +817,7 @@ pub fn audit_held(
         request.expect,
         held,
         |held| expected(held).is_none_or(|rule| !unchanged(held, &rule)),
-        |held| {
-            expected(held).map_or_else(Vec::new, |rule| {
-                let mut found = crate::drift::diff(&rule, held, &DRIFT);
-                found.extend(left_out(&rule, held, &found));
-                found
-            })
-        },
+        |held| expected(held).map_or_else(Vec::new, |rule| crate::drift::diff(&rule, held, &DRIFT)),
     )
 }
 
@@ -1121,28 +1089,19 @@ mod tests {
         }
     }
 
-    /// A member the body leaves out that the tenant holds with an empty value is listed too:
-    /// [`unchanged`] rejects it, and the profile alone would pass over `false`.
+    /// A member the body leaves out that the tenant holds as `false` is a difference
+    /// ([`unchanged`] rejects it), so the profile must explain it: `false_is_empty` is off.
     #[test]
-    fn a_member_left_out_and_held_with_an_empty_value_is_explained() {
+    fn a_false_held_for_a_member_the_body_leaves_out_is_explained() {
+        assert!(!DRIFT.false_is_empty);
         let expected = json(r#"{"name":"R"}"#);
-        let held = json(
-            r#"{"name":"R","enabled":false,"hits":0,"source_id":null,"global_state":"alert"}"#,
-        );
-        let found = left_out(&expected, &held, &[]);
+        let held = json(r#"{"name":"R","enabled":false,"hits":0,"source_id":null}"#);
+        assert!(!unchanged(&held, &expected));
+        let found = crate::drift::diff(&expected, &held, &DRIFT);
         let paths: Vec<&str> = found.iter().map(|found| found.path.as_str()).collect();
-        // Written members only; a `null` is a member left out; `name` is sent.
-        assert_eq!(paths, ["enabled", "global_state"]);
-        assert!(
-            found
-                .iter()
-                .all(|found| found.kind == crate::drift::Kind::Added)
-        );
-        // Never repeated.
-        let listed = &found[..1];
-        let again = left_out(&expected, &held, listed);
-        assert_eq!(again.len(), 1);
-        assert_eq!(again[0].path, "global_state");
+        // `hits` is the tenant's, and a `null` is a member left out.
+        assert_eq!(paths, ["enabled"]);
+        assert_eq!(found[0].kind, crate::drift::Kind::Added);
     }
 
     fn pairs(words: &[(&str, &str)]) -> Vec<(String, String)> {

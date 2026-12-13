@@ -1,0 +1,11 @@
+{
+  "differences": [
+    {
+      "expected": "inactive",
+      "kind": "changed",
+      "observed": "active",
+      "path": "status"
+    }
+  ],
+  "in_sync": false
+}

@@ -343,6 +343,57 @@ pub proof fn lemma_read_written(t: Escapes, s: Seq<char>)
     }
 }
 
+/// What `read` returns is what the writer would write that text from: the
+/// converse of `lemma_read_written`. A reader that accepts a text accepts only
+/// what `write` produces, so two texts never read to the same value
+/// (the writer is injective) and a text `read` refuses is no writer's output.
+pub proof fn lemma_written_read(t: Escapes, r: Seq<char>)
+    requires
+        well_formed(t),
+        read(t, r) is Some,
+    ensures
+        written(t, read(t, r)->Some_0) == r,
+    decreases r.len(),
+{
+    reveal_with_fuel(written, 2);
+    reveal_with_fuel(read, 2);
+    if r.len() > 0 {
+        if r[0] == t.escape {
+            let rest = r.skip(2);
+            lemma_written_read(t, rest);
+            let c = named_by(t.named@, r[1])->Some_0;
+            let tail = read(t, rest)->Some_0;
+            lemma_named_by_index_of(t.named@, r[1]);
+            let i = choose|i: int|
+                0 <= i < t.named@.len() && (#[trigger] t.named@[i]).1 == r[1] && t.named@[i].0 == c;
+            lemma_code_of_at(t.named@, i);
+            assert(code_of(t.named@, c) == Some(r[1]));
+            let s = seq![c] + tail;
+            assert(s.skip(1) =~= tail);
+            assert(s[0] == c);
+            assert(r =~= seq![t.escape, r[1]] + rest);
+        } else {
+            let rest = r.skip(1);
+            lemma_written_read(t, rest);
+            lemma_code_of_none_of_not_must(t, r[0]);
+            let tail = read(t, rest)->Some_0;
+            let s = seq![r[0]] + tail;
+            assert(s.skip(1) =~= tail);
+            assert(s[0] == r[0]);
+            assert(r =~= seq![r[0]] + rest);
+        }
+    }
+}
+
+/// A character the table does not escape has no code.
+proof fn lemma_code_of_none_of_not_must(t: Escapes, c: char)
+    requires
+        !must(t, c),
+    ensures
+        code_of(t.named@, c) is None,
+{
+}
+
 /// The code of `ch` in `table`: the first entry for it, `None` when it has
 /// none.
 pub fn code(table: &Escapes, ch: char) -> (r: Option<char>)

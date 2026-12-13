@@ -756,6 +756,45 @@ fn a_current_schedule_at_another_minute_is_unchanged() {
     assert!(!other[0].as_ref().unwrap().unchanged());
 }
 
+/// A typed setting the block stopped setting stays on the tenant until the
+/// deploy sends it at its default (#3610): a deploy that omits
+/// `alert.expires` over a saved search holding `48h` writes `24h`, and the
+/// next one writes nothing. A create sends no such setting.
+#[test]
+fn a_removed_typed_setting_is_written_back_to_its_default() {
+    let fake = FakeSplunk::default();
+    let request = scheduled("07 */2 * * *", None);
+    let created = send_outcomes(&fake, std::slice::from_ref(&request));
+    assert!(!created[0].as_ref().unwrap().unchanged());
+    assert!(
+        !fake.0.lock().unwrap().settings["Rule"].contains_key("alert.expires"),
+        "a deploy of a block that sets nothing sends no default"
+    );
+    fake.0
+        .lock()
+        .unwrap()
+        .settings
+        .get_mut("Rule")
+        .unwrap()
+        .insert("alert.expires".into(), "48h".into());
+    // An advanced key the block does not set is the tenant's.
+    fake.0
+        .lock()
+        .unwrap()
+        .settings
+        .get_mut("Rule")
+        .unwrap()
+        .insert("request.ui_dispatch_view".into(), "search".into());
+    let repaired = send_outcomes(&fake, std::slice::from_ref(&request));
+    assert!(!repaired[0].as_ref().unwrap().unchanged());
+    let state = fake.0.lock().unwrap();
+    assert_eq!(state.settings["Rule"]["alert.expires"], "24h");
+    assert_eq!(state.settings["Rule"]["request.ui_dispatch_view"], "search");
+    drop(state);
+    let again = send_outcomes(&fake, std::slice::from_ref(&request));
+    assert!(again[0].as_ref().unwrap().unchanged());
+}
+
 /// The read-back of *request* on a tenant served by *fake*.
 fn audit(fake: &FakeSplunk, request: &AuditRequest) -> Audit {
     let _one = ONE_AT_A_TIME

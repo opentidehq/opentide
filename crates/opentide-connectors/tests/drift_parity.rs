@@ -23,7 +23,7 @@ use opentide_compile::Json;
 use opentide_connectors::connector::{Audit, AuditRequest, AuditState, Expect};
 use opentide_connectors::drift::resolve_placeholders;
 use opentide_connectors::splunk::{self, SavedSearch};
-use opentide_connectors::{datadog, elastic, harfanglab, sentinel};
+use opentide_connectors::{crowdstrike, datadog, elastic, harfanglab, sentinel};
 
 fn root() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/drift")
@@ -185,6 +185,18 @@ fn harfanglab_drift_is_the_deploys_check_and_explains_it() {
         |request, held| {
             let (_, rule) = harfanglab::expectation(&request.body).unwrap();
             !harfanglab::unchanged(held, &resolve_placeholders(&rule, held))
+        },
+    );
+}
+
+#[test]
+fn crowdstrike_drift_is_the_deploys_check_and_explains_it() {
+    check(
+        "crowdstrike",
+        |request, held| crowdstrike::audit_held(request, Some(held)),
+        |request, held| {
+            let sent = crowdstrike::sent_by_update(request, held).unwrap();
+            !crowdstrike::unchanged(held, &sent)
         },
     );
 }
