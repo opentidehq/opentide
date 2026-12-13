@@ -184,6 +184,124 @@ fn splunk_a_saved_search_that_differs_is_updated() {
     assert_eq!(done, [Some(true), Some(true), None, None]);
 }
 
+/// The recording whose second lookup (interaction 5) answers `disabled` as
+/// *answered*, without its listings. The second step's first update
+/// (interaction 6) is expected with *write* appended to its body, as the
+/// connector sends it; with `None` neither update is sent (the saved search
+/// is held as the step has it, #1711).
+fn second_step_answering_disabled(answered: Option<&str>, write: Option<&str>) -> Replayed {
+    let mut recorded = support::cassette("splunk/deploy");
+    if let Some(answered) = answered {
+        let Body::Text(answer) = &mut recorded.interactions[5].response.body else {
+            panic!("the lookup's answer is text");
+        };
+        let after = "<s:key name=\"is_scheduled\">1</s:key>";
+        assert!(answer.contains(after), "{answer}");
+        *answer = answer.replace(
+            after,
+            &format!("{after}<s:key name=\"disabled\">{answered}</s:key>"),
+        );
+    }
+    if let Some(write) = write {
+        let Body::Text(body) = &mut recorded.interactions[6].request.body else {
+            panic!("the update has a form body");
+        };
+        body.push_str(write);
+    }
+    let interactions = recorded
+        .interactions
+        .iter()
+        .enumerate()
+        .filter(|(index, interaction)| {
+            !listing(interaction) && (write.is_some() || !matches!(index, 6 | 7))
+        })
+        .map(|(_, interaction)| interaction.clone())
+        .collect();
+    Replayed::start_with(
+        opentide_cassette::Cassette::new(
+            &recorded.scenario,
+            recorded.recorded_from.clone(),
+            interactions,
+        ),
+        splunk::PLATFORM,
+        SETUP,
+        "SPLUNK_TOKEN",
+        &splunk::http_settings(Duration::from_secs(120)),
+    )
+}
+
+/// Every step through `apply_saved_search`, the second step's request
+/// carrying *sent* as its `disabled` when given.
+fn apply_steps_sending_disabled(tenant: &Replayed, sent: Option<&str>) -> Vec<Option<bool>> {
+    let inputs = fixture("splunk");
+    let connector = Splunk::new();
+    block_on(async {
+        let mut done = Vec::new();
+        for (index, step) in items(inputs.get("deploy").unwrap()).iter().enumerate() {
+            let deletion = text(step.get("status").unwrap()) == "REMOVED";
+            let mut body = settings(step);
+            if let (1, Some(sent)) = (index, sent) {
+                body.insert("disabled".into(), Json::Str(sent.into()));
+            }
+            done.push(
+                connector
+                    .apply_saved_search(
+                        tenant.cx(),
+                        text(step.get("name").unwrap()),
+                        &body,
+                        deletion,
+                    )
+                    .await
+                    .unwrap(),
+            );
+        }
+        done
+    })
+    .unwrap()
+}
+
+/// A saved search someone disabled in Splunk, by hand, is not the rule's
+/// when the request says nothing of `disabled` (an active status): the check
+/// sees the difference and the update sends an explicit `disabled=false`
+/// (RFC 0024 §11.2, item 1).
+#[test]
+fn splunk_a_saved_search_disabled_by_hand_is_enabled_again() {
+    let tenant = second_step_answering_disabled(Some("1"), Some("&disabled=false"));
+    let done = apply_steps_sending_disabled(&tenant, None);
+    assert_eq!(tenant.verify(), Vec::new());
+    assert_eq!(done, [Some(true), Some(true), None, None]);
+}
+
+/// One the tenant answers enabled (`0`) is held as the step has it: nothing
+/// is written, and the check does not report a change for the default.
+#[test]
+fn splunk_an_enabled_saved_search_is_held_when_the_request_sends_no_disabled() {
+    let tenant = second_step_answering_disabled(Some("0"), None);
+    let done = apply_steps_sending_disabled(&tenant, None);
+    assert_eq!(tenant.verify(), Vec::new());
+    assert_eq!(done, [Some(true), Some(false), None, None]);
+}
+
+/// A DISABLEMENT rule sends `disabled=true`: one someone enabled by hand
+/// (`0`) is written again with it, in the body as sent.
+#[test]
+fn splunk_a_saved_search_enabled_by_hand_is_disabled_again() {
+    let tenant = second_step_answering_disabled(Some("0"), Some("&disabled=true"));
+    let done = apply_steps_sending_disabled(&tenant, Some("true"));
+    assert_eq!(tenant.verify(), Vec::new());
+    assert_eq!(done, [Some(true), Some(true), None, None]);
+}
+
+/// A DISABLEMENT rule's saved search the tenant already answers disabled
+/// (`1`) is held: nothing is written.
+#[test]
+fn splunk_a_disabled_saved_search_is_held_when_the_request_disables_it() {
+    let tenant = second_step_answering_disabled(Some("1"), None);
+    let done = apply_steps_sending_disabled(&tenant, Some("true"));
+    assert_eq!(tenant.verify(), Vec::new());
+    assert_eq!(done, [Some(true), Some(false), None, None]);
+}
+
 /// The recording through `Deployer::deploy`, as `opentide deploy` sends
 /// it (the scenario's client, `examples/splunk_client.rs`): each step's
 /// body as the request, a retirement as a delete. After each write and
