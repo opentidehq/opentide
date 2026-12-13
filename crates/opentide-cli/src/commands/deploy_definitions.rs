@@ -310,6 +310,10 @@ pub(crate) struct Search<'a> {
     pub retire: bool,
     /// `--uuid` or `--file` narrowed the run.
     pub selecting: bool,
+    /// The entries a narrowed run names by their key on a tenant
+    /// (tenant, key): a drift fix's. Written beside the entries the selected
+    /// rules name; none for a run that names none.
+    pub keys: &'a [(String, Key)],
     /// The rules the run sends to Sysdig, by tenant: what a narrowed run's
     /// entries are named by.
     pub rules: &'a IndexMap<String, Vec<String>>,
@@ -322,7 +326,8 @@ fn tenant_opened(search: &Search<'_>, tenant: &Tenant, full: bool) -> bool {
         full,
         &tenant.strategies,
         search.runs,
-        search.rules.contains_key(&tenant.name),
+        search.rules.contains_key(&tenant.name)
+            || search.keys.iter().any(|(name, _)| name == &tenant.name),
     )
 }
 
@@ -408,9 +413,14 @@ pub(crate) fn plan(search: &Search<'_>) -> Run {
             )
         });
         for entry in &file {
-            if wanted
-                .as_ref()
-                .is_some_and(|wanted| !wanted.contains(&entry.name))
+            let chosen = search
+                .keys
+                .iter()
+                .any(|(name, key)| name == &tenant.name && key == &entry.key());
+            if !chosen
+                && wanted
+                    .as_ref()
+                    .is_some_and(|wanted| !wanted.contains(&entry.name))
             {
                 continue;
             }

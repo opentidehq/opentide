@@ -23,6 +23,7 @@
 //! The module is I/O-free: a host reads the files and hands their text over.
 //! The bundled defaults are compiled in ([`bundled`]).
 
+pub mod backtest;
 pub mod bundled;
 pub mod checks;
 pub mod errors;

@@ -1,0 +1,44 @@
+[platform]
+enabled = true
+name = "Sysdig Secure"
+
+[[tenants]]
+name = "staging"
+strategies = ["PREVIEW"]
+[tenants.setup]
+ssl = true
+url = "https://eu1.app.sysdig.example"
+api_token = "$SYSDIG_SECURE_API_TOKEN"
+
+[[tenants.setup.policies]]
+id = 7
+name = "renamed in the console"   # label
+
+[[tenants.setup.policies]]
+id = 8
+
+[[tenants]]
+name = "prod"
+[tenants.setup]
+ssl = true
+url = "https://us2.app.sysdig.example"
+api_token = "$SYSDIG_SECURE_API_TOKEN_PROD"
+
+[[tenants.setup.policies]]
+id = 7
+
+# Organisation macros.
+[[macros]]
+name = "user_known_shells"
+condition = "proc.name in (bash, sh)"  # base
+tenants = ["staging"]
+
+[[macros]]
+name = "shared_macro"
+condition = "a"
+tenants = ["staging", "prod"]
+
+[[lists]]
+name = "corpus_list"
+items = ["a", "b"]
+tenants = ["staging"]

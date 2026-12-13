@@ -1751,6 +1751,20 @@ pub trait Platform: Send + Sync {
     fn auditor(&self) -> Option<&dyn Auditor> {
         None
     }
+    /// Its read-only backtester (`opentide backtest`); `None` where no
+    /// backtester is implemented (`unsupported`, never a count). Hidden from
+    /// the documentation, and so from the facade's promises, until the
+    /// backtest epic reveals it (#3667).
+    #[doc(hidden)]
+    fn backtester(&self) -> Option<&dyn crate::backtest::Backtester> {
+        None
+    }
+    /// Its alert store, which `opentide backtest --calibrate` counts the real
+    /// alerts of a deployed rule in; `None` where none is read.
+    #[doc(hidden)]
+    fn alert_store(&self) -> Option<&dyn crate::backtest::AlertStore> {
+        None
+    }
     /// Its read-back of the objects that are not rules; `None` where only
     /// rules are read back.
     fn kind_auditor(&self) -> Option<&dyn KindAuditor> {
