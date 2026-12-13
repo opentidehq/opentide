@@ -75,6 +75,8 @@ impl Run<'_> {
             prune: parsed.prune,
             retire_definitions: parsed.retire_definitions,
             allow_bulk: parsed.allow_bulk,
+            tenants: Vec::new(),
+            definitions: Vec::new(),
         };
         let interrupt = &self.host.interrupt;
         let interrupted = || interrupt.requested();

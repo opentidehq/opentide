@@ -289,7 +289,7 @@
       "path": "objective.composition",
       "name": "composition",
       "title": "Composition",
-      "description": "Nested composition (same semantics as top-level).",
+      "description": "Composition strategy and description.",
       "type": "object",
       "required": true,
       "markdown": false,

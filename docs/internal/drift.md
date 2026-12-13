@@ -18,7 +18,7 @@ This release ships the command, the JSON and Markdown reports, the nightly CI on
 Azure, and read-backs for Sentinel, Elastic, Datadog and Splunk, and for CrowdStrike, Graylog, Google SecOps,
 Exabeam, Microsoft Defender, HarfangLab and Carbon Black Cloud that are not yet qualified. The other three
 platforms report
-`unsupported`, never a pass. Inflight reconciliation, the other object kinds (Sysdig's), the drift
+`unsupported`, never a pass. Inflight reconciliation (section 3.1) has landed; the drift
 policy and `drift fix` are follow-ups that build on the extension point in section 3.
 
 ## 1. The problem: what we send is not what we read back
@@ -137,6 +137,42 @@ entries are the plan of a full deploy (`deploy_definitions::plan`), not a second
 membership's desired policies are the block's `policies`, else the tenant's policies of the type its source
 joins, and what it records is deployment state's binding.
 
+### 3.1 Inflight reconciliation
+
+Specified in [`specs/drift.md`](https://github.com/opentidehq/specifications/blob/main/specs/drift.md),
+"Inflight". `drift/inflight.rs` plans the rule a second time and `drift.rs` reads each rule against
+both plans.
+
+- **One shard reader.** The shards come from `generate::inflight::load` and `previews` (the reader
+  `generate inflight` and the explorer use), so the overlay rule (a higher `metadata.version`, or an
+  equal one in a wrapped shard) and the model check are theirs, not a copy. Shards are applied only to
+  rule objects; a shard the model check leaves out is a warning, as in `generate`.
+- **The second plan.** The shard's object is served from memory, at the committed rule's file (or, for a
+  rule only a shard holds, at `<rules folder>/<uuid>.yaml`), to a second workspace opened over
+  `promotion_preview::Overlay`. The dry run of the committed plan runs again on it; nothing is written.
+  A plan that fails with the shards is a warning, and every rule is then compared with its committed
+  object.
+- **Which tenants.** A tenant takes a shard when its `strategies` list exactly `PREVIEW`
+  (`plan::Tenant::from_config`), and neither the committed nor the shard's status maps to `UNIVERSAL`.
+- **Reads.** The committed expectation is read first, by the unchanged check, as before. Only a rule it
+  rejects is read against the shard's expectation: `in_sync` there is `inflight`, anything else leaves
+  `drifted` with the shard's differences in `inflight.differences` (the spec names no field for them).
+  The read-back is called a second time rather than split into a read and a verdict, because the
+  `Auditor` trait offers one call per expectation; a platform that caches its listing for the run
+  (Bitdefender, Carbon Black Cloud) answers the second call from it.
+- **Which verdicts read the shard.** A rule the committed expectation rejects as `drifted`, `missing` or
+  `lingering` is read against the shard's expectation too; `unreadable` and `not_reached` are not. A
+  shard whose status is a deletion or a disablement is not planned for a tenant that accepts `PREVIEW`
+  alone (only a `RELEASE` run retires), so it has no expectation there, and a committed deletion has
+  none either; a restoring shard is then the only expectation, as for a new rule.
+- **Two choices the spec is silent on.** A rule only a shard holds, found absent, is dropped: read as "not
+  drift of the repository", since the pull request's rule was never deployed. A `written_at` in the
+  future counts as fresh (the golden fixture uses 2999 for that).
+- **Stale shards.** `written_at` older than `inflight_max_age` whole days, or one that does not read, is
+  stale: not applied, and the note `stale_inflight` on the rule's findings on the tenants that would
+  have taken it. The value is `Args::inflight_max_age` (14 when `None`); the loader of `drift.toml`
+  fills it.
+
 ## 4. States and exit codes
 
 | State | Meaning | Counts as drift |
@@ -230,10 +266,10 @@ behind the same `Auditor` trait. A plugin platform without them reports `unsuppo
 | Phase | Scope |
 |---|---|
 | 1 (this change) | Command, JSON and Markdown; CI templates; Sentinel, Elastic, Datadog and Splunk read-backs whose verdict is the platform's unchanged check; parity fixtures; `--kind` with the one kind `rule` |
-| 2 | Inflight reconciliation on `PREVIEW` tenants; compile with tenant reads so Graylog aliases and `<tenant-read:…>` compare instead of being skipped |
+| 2 | Inflight reconciliation on `PREVIEW` tenants (done: `drift/inflight.rs`, section 3.1); compile with tenant reads so Graylog aliases and `<tenant-read:…>` compare instead of being skipped (open) |
 | 3 | Sysdig's object kinds (Falco definitions, policy membership, policy names): `KindAuditor` (`sysdig/kinds.rs`), the file's entries from the deploy's own plan (`deploy_definitions::plan`), parity fixtures per kind |
 | 4 | Read-backs for the remaining platforms, one PR each, each with parity fixtures and its deploy's check exposed as Datadog's is |
-| 5 | The drift policy (`drift.toml`) and `drift fix`; `direction` and `expressible` then carry values |
+| 5 | The drift policy (`drift.toml`) and `drift fix`; `direction` and `expressible` then carry values. The write-back engine toward the repository is section 9 |
 | 6 | `unmanaged` discovery: rules carrying the platform's ownership marker that the repository no longer has |
 
 ## 7. Deploy bugs found on the way
@@ -254,3 +290,114 @@ would report the same drift every night:
 - `cargo mutants --in-diff` counts in the PR body (a step of `PR gate`).
 - The companion PR on opentidehq/skills (the new command, the `--drift` flag and `--kind`) is the
   orchestrator's.
+
+## 9. Write-back toward the repository
+
+`opentide_compile::write_back` is the engine `opentide drift fix --to repository` calls (RFC 0024,
+drift 1.4, *Toward the repository*). It is a library: it reads a workspace and the findings, plans
+the edits, and writes only through a `WriteFs` it is handed.
+
+```text
+plan(&Workspace, &[Finding], &Options { date, delete }) -> WriteBack { files, not_expressible, reported }
+apply_to_copy(&WriteBack, &Workspace, &GateOptions)     -> Verdict { valid, diagnostics, broke, baseline_failed, proof }
+apply(&WriteBack, &dyn WriteFs, &Validated)             -> Result<Applied, ApplyError>
+```
+
+* A `Finding` carries the kind (`rule`, `sysdig_falco_definition`, `sysdig_policy_membership`,
+  `sysdig_policy_name`), platform, tenant, rule uuid or key, state, **what the tenant holds
+  unmasked** (`held`: a rule's body as the read-back compares it; `{condition}` or `{items}`;
+  `{holds}`; `{name}`) and a rule's differing `paths`. The report's `Difference` values are masked and
+  cut for printing, so they cannot be written back: the command keeps the held body beside them.
+* `WriteBack.files` is one `FileEdit` per file: `path`, `object` (the uuid when it is an object; a
+  configuration file is none), `paths` (what it changes, for the report's `files[].paths`),
+  `findings` (indexes it resolves) and the `before` and `after` text. `not_expressible` lists each
+  value that is never written, with a `code` and a reason; `reported` lists the findings whose state
+  1.0 only reports. A finding with one expressible and one inexpressible field is written for the
+  one and listed for the other.
+* `apply_to_copy` validates the workspace as it would stand after the write-back, with `opentide validate`'s own
+  entry point (every check but the offline query engines, which the command line passes in `GateOptions`:
+  `query_check`, `platform_configurations`). It lays the edits over the workspace's own filesystem as an
+  overlay: reads go through, except the files written, which read as their new text, and nothing is copied or
+  written, so there is no size limit and no question about links. The validation itself cannot be supplied by
+  the caller, so a proof cannot be minted without running it. On failure `broke` names the findings that fail
+  validation alone; when the workspace failed before the write-back (`baseline_failed`) no finding is blamed.
+  The command maps `!valid` to `drift_fix_invalid`.
+* `Verdict.proof` is a `Validated` token, `Some` exactly when the gate passed, issued for this write-back
+  (a fingerprint of its files); `apply` takes it and refuses (`NotValidated`) any other, so a caller
+  cannot write what did not pass.
+* `apply` checks that every file still holds the text the plan read, then replaces each with a
+  compare-and-swap. When a later write fails it tries to put back every file written before, and names
+  those it could not (`ApplyError::Io.not_restored`).
+* Every finding ends in one `WriteBack::outcome`: `NotExpressible { written }` when any field is listed in
+  `not_expressible` (its expressible fields are still written, `written` says so), else `Resolved`, else
+  `Reported`. A finding no step took up is `unplanned`, and one whose file already holds the value is
+  `no_change`.
+* A rule field is written only when its block serves one tenant of the platform, or every tenant has a finding
+  that writes the same value (`shared_block` otherwise): the next deploy sends the block to all of them.
+
+### Edits
+
+| | |
+|---|---|
+| YAML (`write_back/yaml.rs`) | Each value is replaced over the characters it occupies, found through the node tree (as `promotion.rs` rewrites a status), never by line and never by re-serialising: comments, key order, quoting, indentation and line endings elsewhere are byte for byte. A multi-line string is a literal block scalar (`\|`, `\|-`, with an indentation indicator when its first line starts with a blank); a text a block cannot hold (control characters, a line of blanks, trailing blank lines, NEL, U+2028) is written double-quoted with escapes. A block scalar stays one, a quoted value keeps its quotes. Anchors, aliases and tags are refused. The result is read back and must equal the document with exactly the ops applied. |
+| TOML (`write_back/toml.rs`) | `toml_edit`: a value keeps its layout and, where the text allows, its quoting (`'...'` stays literal, `'''` stays multi-line). A list of strings keeps the items that stay; a list with comments is replaced place by place (fewer items than it holds cannot keep every comment and is refused). Read back and compared as values. |
+| Object versions | A write-back to an object sets `metadata.modified` to `Options.date` and raises `metadata.version` one step: an integer by 1, `MAJOR.MINOR.PATCH` in its patch part. The date's and the version's quoting is kept. Any other version text, or a missing key, makes the object not writable (`edit_failed`). A configuration file changes no object. |
+
+### Reverse mappings
+
+Each row is the inverse of the forward mapping named in `write_back/reverse.rs` and is held twice:
+by reverse fixtures, and at plan time by compiling the edited rule again for the tenant and comparing
+the field with what the tenant holds (`round_trip`).
+
+| Platform | Field | Held path | Written to |
+|---|---|---|---|
+| `sentinel` | query | `properties.query` | `configurations.sentinel.query` (not with `exclusions`) |
+| `sentinel` | severity | `properties.severity` | `alert.severity` of the block, else `response.alert_severity` when the rule has one platform block |
+| `splunk` | query | `search` | `query` |
+| `elastic` | query | `query` | `query` |
+| `microsoft_defender` | query | `queryCondition.queryText` | `query` (not with `exclusions`) |
+| `crowdstrike` | query | `search.filter` | `query` |
+| `crowdstrike` | severity | `severity` (10 to 90) | `details.severity`, else `response.alert_severity` as above |
+| `sysdig_falco_definition` | condition, items | `{condition}`, `{items}` | the enabled entry of `platforms/sysdig.toml` that names the tenant alone |
+| `sysdig_policy_membership` | policy ids | `{holds}` per policy | the block's `policies`, when the block sets them and the platform has one tenant |
+| `sysdig_policy_name` | name | `{name}` | the `name` label of the policy's `[[tenants.setup.policies]]` table, when it has one |
+
+Reverse fixtures are `crates/opentide-compile/tests/fixtures/drift/<platform>/reverse/<case>.json`,
+`{field, held, text}`, laid out for the specifications repository to copy
+(`tests/write_back_reverse.rs` holds each one both ways).
+
+### Not expressible
+
+| Code | Why |
+|---|---|
+| `no_reverse_mapping` | A field opentide does not send, a platform's own field, or a field of a platform not written back yet (see the pull request's list) |
+| `compiled_from_parts` | A query compiled from parts (`exclusions`), a Sysdig rule's condition (expanded macros and lists) |
+| `outside_schema` | A held value the block's schema does not take |
+| `shared_field` | The platform compiles the field from `response.alert_severity`, which the rule's other blocks read too |
+| `field_unset` | Neither the block nor the shared field sets it, and an unset key is not added |
+| `enabled_state`, `platform_disabled` | Whether a rule is enabled follows its status; `autoDisabled` must not become `enabled: false` |
+| `membership_by_type`, `policy_required`, `shared_block` | The block sets no `policies`; the write would empty them; the block serves several tenants, whose policy ids differ |
+| `shared_entry` | A Falco entry that names several tenants is not split |
+| `label_unset` | The policy's table has no `name` label, and an unset key is not added |
+| `round_trip` | The edited rule does not compile to what the tenant holds |
+| `conflict`, `edit_failed`, `not_held`, `no_field_identified`, `no_object`, `no_block`, `no_entry`, `duplicate_entry`, `no_file`, `no_tenant`, `no_policy`, `bad_key`, `bad_date`, `no_change` | The finding or the file cannot be matched, or the edits cannot be made |
+
+`reported`: `lingering`, `not_deployed`, `missing` (without `--delete`) and `not_recorded` (`--delete`,
+but deployment state does not record the object).
+
+### `missing` with `--delete`
+
+With `Options.delete` a `missing` rule that deployment state records on the tenant
+(`plan::state_id`) loses `configurations.<platform>`, with the lines of the block and no others. A block is
+not split per tenant, so it is removed only when the platform has one tenant (`shared_block`), and not
+when it is the rule's only block (`only_block`).
+
+### Verus
+
+Against the five rules of `.agents/skills/verus/SKILL.md` section 1: the splice in `yaml::apply` is
+the shape that passes rules 1, 3 and 4 (bytes outside the spans kept), and fails rule 2: it is
+not quiet, since the result is read back and compared with the document with exactly the ops applied
+(`Error::Changed`), and the gate validates the whole write-back before anything is written. It cannot reuse
+`promotion::splice_spans`, which puts one text in every span. `version::next_semver` and the path splitter
+(`reverse::split`) are finite shapes held by tests. The comparison `check::same` mirrors drift's `trim_end` profile
+(rule 5). No proof issue is opened.

@@ -30,6 +30,8 @@
 use opentide_schema::platforms::PlatformId;
 
 pub mod answer;
+#[doc(hidden)]
+pub mod backtest;
 pub mod bitdefender;
 pub mod carbon_black;
 pub mod connector;

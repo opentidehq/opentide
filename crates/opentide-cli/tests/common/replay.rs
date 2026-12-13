@@ -139,6 +139,7 @@ pub const FIXTURES: &[&str] = &[
     "deploy-bodies",
     "deploy-bodies-bad-config",
     "drift-unbound",
+    "drift-inflight",
     "deploy-falco-definitions",
     "deploy-falco-definitions-staging",
     "deploy-tenants-sysdig",
@@ -231,6 +232,7 @@ pub fn fixture(name: &str, ws: &Path) {
         "deploy-tenants" => copy_tree(&repo().join("tests/golden/fixtures/deploy-tenants"), ws),
         "deploy-bodies" => copy_tree(&repo().join("tests/golden/fixtures/deploy-bodies"), ws),
         "drift-unbound" => copy_tree(&repo().join("tests/golden/fixtures/drift-unbound"), ws),
+        "drift-inflight" => copy_tree(&repo().join("tests/golden/fixtures/drift-inflight"), ws),
         "deploy-bodies-bad-config" => {
             copy_tree(&repo().join("tests/golden/fixtures/deploy-bodies"), ws);
             apply_edits(name, ws);

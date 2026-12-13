@@ -166,6 +166,23 @@ pub struct Args {
     pub retire_definitions: bool,
     /// `--allow-bulk`.
     pub allow_bulk: bool,
+    /// Only these tenants, by name: a narrowed run sends to them alone. Not a
+    /// flag of `opentide deploy`; `opentide drift fix` narrows a deploy to
+    /// the tenant it fixes (deployment 1.9, "Narrowed deploys").
+    pub tenants: Vec<String>,
+    /// Only these Falco definition entries, each by its key on its tenant
+    /// (tenant, kind, name, append): the entries a drift fix names. Like
+    /// `--uuid`, they narrow the run, so it never deletes or retires.
+    pub definitions: Vec<(String, opentide_workspace::sysdig_falco::Key)>,
+}
+
+impl Args {
+    /// Whether the run is narrowed to chosen objects (`--uuid`, `--file`, or
+    /// the definitions a drift fix names) rather than reading the rules the
+    /// commits changed or every rule.
+    pub(crate) fn narrowed(&self) -> bool {
+        !self.uuids.is_empty() || !self.files.is_empty() || !self.definitions.is_empty()
+    }
 }
 
 /// Where the run's lines go while it runs: the checklist's lines and steps
@@ -433,7 +450,8 @@ fn falco_definitions(
         runs,
         platform: args.platform.as_deref(),
         retire: args.retire_definitions,
-        selecting: !args.uuids.is_empty() || !args.files.is_empty(),
+        selecting: args.narrowed(),
+        keys: &args.definitions,
         rules,
     });
     if let Some(issue) = run.issues.first() {
@@ -457,9 +475,12 @@ fn falco_pending(
     owned: &opentide_compile::Owned,
     runs: &[StatusStrategy],
 ) -> bool {
-    runs.contains(&StatusStrategy::Release)
-        && args.uuids.is_empty()
-        && args.files.is_empty()
+    // A run narrowed to definition entries has them to send, whatever its
+    // strategy; a full run, when it carries `RELEASE`.
+    (!args.definitions.is_empty()
+        || (runs.contains(&StatusStrategy::Release)
+            && args.uuids.is_empty()
+            && args.files.is_empty()))
         && falco_definitions(args, workspace, owned, runs, &IndexMap::new())
             .map_or(true, |run| !run.is_empty())
 }
@@ -536,7 +557,8 @@ fn deploy(
     )?;
     let plan_payload = plan_payload(&deployment);
     tenantless(args, &owned, &deployment, refused, &plan_payload)?;
-    let (targets, unrouted) = targets(args, cx, workspace, &owned, &runs, &deployment);
+    let (mut targets, unrouted) = targets(args, cx, workspace, &owned, &runs, &deployment);
+    routing::only_tenants(&mut targets, &args.tenants);
     let sysdig_rules = targets
         .get(deploy_definitions::PLATFORM)
         .cloned()
@@ -637,6 +659,9 @@ struct Sender<'s, 'c> {
     compile: &'s opentide_compile::Context<'s>,
     runs: &'s [StatusStrategy],
     wide: bool,
+    /// Only these tenants, by name, when the run is narrowed to some
+    /// ([`Args::tenants`]); every tenant of the platform when empty.
+    tenants: &'s [String],
     persist: bool,
     /// Whether a rule or tenant failed: the run's status is `failed` and it
     /// exits 1.
@@ -721,6 +746,7 @@ impl Sender<'_, '_> {
             compile: self.compile,
             runs: self.runs,
             wide: self.wide,
+            tenants: self.tenants,
             persist: self.persist,
             failed: false,
             failures: Vec::new(),
@@ -960,6 +986,7 @@ impl<'c> Sender<'_, 'c> {
         let refs: Vec<&opentide_compile::config::Tenant> =
             plan::tenants(self.compile.config, &PlatformKey::new(platform))
                 .iter()
+                .filter(|table| self.tenants.is_empty() || self.tenants.contains(&table.name))
                 .collect();
         batches(
             platform,

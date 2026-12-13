@@ -1,0 +1,5 @@
+{
+  "field": "query",
+  "held": "DeviceProcessEvents\n| where FileName =~ \"powershell.exe\"\n| project Timestamp, DeviceId, ReportId\n",
+  "text": "DeviceProcessEvents\n| where FileName =~ \"powershell.exe\"\n| project Timestamp, DeviceId, ReportId\n"
+}

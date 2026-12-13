@@ -1,0 +1,5 @@
+{
+  "field": "query",
+  "held": "#event_simpleName=ProcessRollup2 | ImageFileName=/powershell/i",
+  "text": "#event_simpleName=ProcessRollup2 | ImageFileName=/powershell/i"
+}

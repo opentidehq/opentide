@@ -1,0 +1,47 @@
+{
+  "schema": "inflight.shard::1.0",
+  "written_at": "2999-01-01T00:00:00+00:00",
+  "object": {
+    "name": "New in a pull request",
+    "metadata": {
+      "uuid": "00000000-0000-4000-8052-000000000003",
+      "schema": "rule::1.0",
+      "version": 1,
+      "created": "2026-01-01",
+      "modified": "2026-01-02",
+      "tlp": "clear",
+      "author": "Detection Engineering"
+    },
+    "description": "A Datadog rule in development.",
+    "configurations": {
+      "datadog": {
+        "schema": "platform::datadog::1.0",
+        "status": "DEVELOPMENT",
+        "queries": [
+          {
+            "query": "source:cloudtrail @evt.name:ConsoleLogin @evt.outcome:Failure"
+          }
+        ],
+        "cases": [
+          {
+            "condition": "a > 5",
+            "notify": [
+              "soc"
+            ]
+          }
+        ]
+      }
+    }
+  },
+  "change": {
+    "platform": "github",
+    "number": 13,
+    "url": "https://github.com/example/detections/pull/13",
+    "title": "Change 13",
+    "head_ref": "change-13",
+    "base_ref": "main",
+    "head_sha": "0000000000000000000000000000000000000000",
+    "source_path": "objects/rules/x.yaml",
+    "recorded_at": "2999-01-01T00:00:00+00:00"
+  }
+}
