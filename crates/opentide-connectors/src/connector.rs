@@ -1410,6 +1410,12 @@ pub struct AuditRequest {
     /// The compiled body for this tenant, as `opentide deploy --dry-run`
     /// shows it; `null` for [`Expect::Absent`].
     pub body: opentide_compile::Json,
+    /// What the platform's deploy hands its deployer, where that is more than
+    /// the dry run's `body` shows (Carbon Black Cloud's report: the dry run
+    /// shows the writes, which name neither the watchlist nor, for a rule to
+    /// retire, anything). `None` where the platform does not need it, and where
+    /// the compile found none. A report never prints it.
+    pub compiled: Option<opentide_compile::Json>,
 }
 
 /// What the tenant holds of a rule, against what was expected.

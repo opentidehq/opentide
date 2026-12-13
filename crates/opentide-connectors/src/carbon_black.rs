@@ -1485,15 +1485,18 @@ fn is_placeholder(text: &str) -> bool {
 /// whose status is a DISABLEMENT is gone too: Carbon Black Cloud disables by
 /// deleting (its IOC leaves the report), so it is in sync only when absent.
 ///
-/// The body must be the one the compiler hands the deploy: its `uuid`,
+/// The request's `compiled` must be the body the compiler hands the deploy
+/// (`opentide drift` fills it from the compile; the dry run's `body` is the
+/// writes and is not read): its `uuid`,
 /// `name`, `query`, `watchlist` and `description` text, its `tags` a list of
-/// text and its `severity` an integer, none of them a placeholder. A body
-/// without them says nothing of where the rule is (the dry run's two writes
-/// do not name the watchlist, and a rule it retires has none): it is
-/// unreadable, never in sync.
+/// text and its `severity` an integer, none of them a placeholder. A request
+/// without it, or with a body that lacks them, says nothing of where the rule
+/// is: it is unreadable, never in sync.
 fn audit_plan(request: &AuditRequest) -> Result<(ReportDeploy, Expect), AuditError> {
     let unreadable = || AuditError::new(crate::connector::AuditFailure::Unreadable);
-    let body = to_value(&request.body).ok_or_else(unreadable)?;
+    // The dry run's own body is the writes: it names no watchlist.
+    let compiled = request.compiled.as_ref().ok_or_else(unreadable)?;
+    let body = to_value(compiled).ok_or_else(unreadable)?;
     let object = body.as_object().ok_or_else(unreadable)?;
     let named = |key: &str| {
         object
@@ -1784,6 +1787,7 @@ mod tests {
             rule_id: "u-1".into(),
             expect,
             disabled,
+            compiled: Some(body.clone()),
             body,
         }
     }

@@ -156,6 +156,7 @@ fn request(body: Json, expect: Expect, disabled: bool) -> AuditRequest {
         expect,
         disabled,
         body,
+        compiled: None,
     }
 }
 
@@ -465,6 +466,7 @@ fn elastic_request(expect: Expect, disabled: bool, variant: Option<&str>) -> Aud
             Some(variant) => fixture("elastic", &format!("compiled/{variant}")),
             None => fixture("elastic", "compiled"),
         },
+        compiled: None,
     }
 }
 
@@ -769,10 +771,22 @@ async fn a_kibana_404_that_is_not_a_missing_rule_is_the_tenants_route() {
 
 const CBC: &str = "/threathunter/watchlistmgr/v3/orgs/ORGKEY01";
 
-/// The compiled body of the parity fixtures, and what the CLI would hand an
-/// audit of it.
+/// What the dry run shows of a Carbon Black Cloud rule: its two writes, which
+/// name neither the watchlist nor the rule. The auditor does not read it.
+fn cbc_writes() -> Json {
+    serde_json::from_value(serde_json::json!([
+        {"method": "POST", "url": "https://x.invalid/reports", "body": {"title": "Suspicious PowerShell",
+         "iocs_v2": [], "severity": 8, "tags": [], "timestamp": "<send-time:timestamp>"}},
+        {"method": "PUT", "url": "https://x.invalid/watchlists/<tenant-read:watchlist_id>",
+         "body": "<tenant-read:watchlist>"},
+    ]))
+    .unwrap()
+}
+
+/// The request `opentide drift` makes of a rule of the parity fixtures: the
+/// dry run's writes as its `body`, the compile's deploy body as `compiled`.
 fn cbc_request(variant: Option<&str>, expect: Expect, disabled: bool) -> AuditRequest {
-    let body = match variant {
+    let compiled = match variant {
         Some(variant) => fixture("carbon_black_cloud", &format!("compiled/{variant}")),
         None => fixture("carbon_black_cloud", "compiled"),
     };
@@ -780,7 +794,8 @@ fn cbc_request(variant: Option<&str>, expect: Expect, disabled: bool) -> AuditRe
         rule_id: "11111111-2222-4333-8444-555555555555".into(),
         expect,
         disabled,
-        body,
+        body: cbc_writes(),
+        compiled: Some(compiled),
     }
 }
 
@@ -1081,38 +1096,40 @@ async fn an_answer_the_auditor_cannot_interpret_is_unreadable() {
     );
 }
 
-/// A body that does not say where the rule is makes no read at all: the dry
-/// run's two writes, a rule it retires (`[]`, `null`), a placeholder in the
-/// watchlist. It is `unreadable`, never in sync, and the tenant is not asked.
+/// A request that does not say where the rule is makes no read at all: no
+/// compiled body (the dry run's writes alone name no watchlist), a body that is
+/// not the deploy's, a placeholder in the watchlist. It is `unreadable`, never
+/// in sync, and the tenant is not asked.
 #[tokio::test]
-async fn a_body_that_does_not_name_the_watchlist_is_unreadable_and_asks_nothing() {
+async fn a_request_without_the_deploy_body_is_unreadable_and_asks_nothing() {
     let stand = Stand::carbon_black().await;
-    let writes = serde_json::json!([
-        {"method": "POST", "url": "https://x.invalid/reports", "body": {"title": "Suspicious PowerShell",
-         "iocs_v2": [], "severity": 8, "tags": [], "timestamp": "<send-time:timestamp>"}},
-        {"method": "PUT", "url": "https://x.invalid/watchlists/<tenant-read:watchlist_id>",
-         "body": "<tenant-read:watchlist>"},
-    ]);
     let mut placeholder = cbc_request(None, Expect::Present, false);
-    if let Json::Object(body) = &mut placeholder.body {
+    if let Some(Json::Object(body)) = &mut placeholder.compiled {
         body.insert("watchlist".into(), "<tenant:watchlist>".into());
     }
-    let mut bodies = vec![placeholder];
-    for body in [writes, serde_json::json!([]), serde_json::Value::Null] {
+    let mut requests = vec![placeholder];
+    for compiled in [
+        None,
+        Some(cbc_writes()),
+        Some(serde_json::from_value(serde_json::json!([])).unwrap()),
+        Some(Json::Null),
+    ] {
         for (expect, disabled) in [
             (Expect::Present, false),
             (Expect::Absent, false),
             (Expect::Present, true),
         ] {
-            bodies.push(AuditRequest {
+            requests.push(AuditRequest {
                 rule_id: "id".into(),
                 expect,
                 disabled,
-                body: serde_json::from_value(body.clone()).unwrap(),
+                // The deploy body in `body` is not what the auditor reads.
+                body: fixture("carbon_black_cloud", "compiled"),
+                compiled: compiled.clone(),
             });
         }
     }
-    for request in &bodies {
+    for request in &requests {
         let error = stand
             .audit(&carbon_black::CarbonBlack::default(), request)
             .await

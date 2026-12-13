@@ -72,6 +72,7 @@ fn cases(platform: &str) -> Vec<Case> {
                     rule_id: "id".into(),
                     expect: Expect::Present,
                     disabled,
+                    compiled: Some(body.clone()),
                     body,
                 },
                 held: read(&dir.join(format!("held/{name}.json"))),

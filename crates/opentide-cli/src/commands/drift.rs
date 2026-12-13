@@ -22,8 +22,8 @@
 use std::path::Path;
 
 use indexmap::IndexMap;
-use opentide_compile::Owned;
 use opentide_compile::dry_run::{self, Request};
+use opentide_compile::{Owned, Rule, preview};
 use opentide_connectors::connector::{
     Audit, AuditError, AuditFailure, AuditRequest, Auditor, Expect, TenantContext,
 };
@@ -32,7 +32,7 @@ use opentide_connectors::drift::Difference;
 use opentide_connectors::{Environment, Registry};
 use opentide_schema::platforms::PlatformKey;
 use opentide_schema::vocab::Vocabularies;
-use opentide_workspace::OsFs;
+use opentide_workspace::{OsFs, Workspace};
 use tokio_util::sync::CancellationToken;
 
 use super::interrupt::watched;
@@ -123,6 +123,10 @@ pub struct Expected {
     pub action: String,
     /// The compiled body for the tenant (`null` for a delete).
     pub body: Json,
+    /// What the platform's deploy hands its deployer, for a platform whose
+    /// dry-run `body` is not enough to read the rule back with (Carbon Black
+    /// Cloud). Never printed: a report shows differences only.
+    pub compiled: Option<Json>,
 }
 
 /// What drift found of one rule on one tenant.
@@ -258,6 +262,7 @@ pub fn expectations(payload: &Object) -> Vec<Expected> {
                 action: text("action").unwrap_or_default(),
                 uuid,
                 body,
+                compiled: None,
             })
         })
         .collect()
@@ -389,10 +394,30 @@ pub fn run_with(args: &Args, cx: &Context<'_>, registry: &Registry) -> Report {
     let expected: Vec<Expected> = expectations(&outcome.payload)
         .into_iter()
         .filter(|rule| args.tenants.is_empty() || args.tenants.contains(&rule.tenant))
+        .map(|rule| with_compiled(rule, &workspace, &owned))
         .collect();
     let findings = audit_all(&expected, &owned, &root, cx, registry);
     crate::app::release(workspace);
     report(args, cx, &findings)
+}
+
+/// *rule* with what its platform's read-back needs beyond the dry run's body:
+/// the body a deploy hands the Carbon Black Cloud deployer, compiled as the
+/// dry run compiles the rule for its tenant ([`preview::carbon_black_body`]).
+fn with_compiled(mut rule: Expected, workspace: &Workspace, owned: &Owned) -> Expected {
+    if rule.platform != "carbon_black_cloud" {
+        return rule;
+    }
+    let index = workspace.index();
+    let cx = owned.context(index);
+    rule.compiled = index.get("rule", &rule.uuid).and_then(|object| {
+        let rule_file = Rule::new(
+            object.root()?,
+            Some(object.path.to_string_lossy().into_owned()),
+        );
+        preview::carbon_black_body(&cx, &rule_file, &rule.tenant)
+    });
+    rule
 }
 
 /// The dry run's failure, with its own `failure.code`, exit 2: a usage error
@@ -579,6 +604,7 @@ fn audit_tenant(
             },
             disabled: rule.action == "disable",
             body: rule.body.clone(),
+            compiled: rule.compiled.clone(),
         };
         let audited = read_one(auditor, context, &request, &cancel, cx);
         findings.push(match audited {
