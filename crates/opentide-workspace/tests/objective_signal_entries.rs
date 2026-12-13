@@ -67,13 +67,20 @@ fn pair(code: &str, path: &str) -> (String, String) {
 #[test]
 fn definitions_alone_are_valid_on_both_revisions() {
     for schema in ["objective::1.0", "objective::1.1"] {
-        assert_eq!(errors(&objective(schema, &definition(DEFINED))), [], "{schema}");
+        assert_eq!(
+            errors(&objective(schema, &definition(DEFINED))),
+            [],
+            "{schema}"
+        );
     }
 }
 
 #[test]
 fn a_binding_alone_is_valid_on_1_1() {
-    assert_eq!(errors(&objective("objective::1.1", &format!("\n    - reuse: {A}"))), []);
+    assert_eq!(
+        errors(&objective("objective::1.1", &format!("\n    - reuse: {A}"))),
+        []
+    );
 }
 
 #[test]
@@ -93,14 +100,22 @@ fn an_uppercase_reuse_is_a_uuid_v4() {
 
 #[test]
 fn a_definition_beside_a_binding_keeps_its_own_findings_on_1_1() {
-    let signals = format!(
-        "\n    - reuse: {A}\n    - name: only a name\n    - reuse: {B}"
-    );
+    let signals = format!("\n    - reuse: {A}\n    - name: only a name\n    - reuse: {B}");
     let found = errors(&objective("objective::1.1", &signals));
     let paths: Vec<&str> = found.iter().map(|(_, path)| path.as_str()).collect();
     assert_eq!(found.len(), 6, "{found:?}");
-    assert!(found.iter().all(|(code, _)| code == "schema_validation"), "{found:?}");
-    for field in ["uuid", "description", "severity", "data", "methodology", "entities"] {
+    assert!(
+        found.iter().all(|(code, _)| code == "schema_validation"),
+        "{found:?}"
+    );
+    for field in [
+        "uuid",
+        "description",
+        "severity",
+        "data",
+        "methodology",
+        "entities",
+    ] {
         assert!(
             paths.contains(&format!("objective.signals.1.{field}").as_str()),
             "{field}: {paths:?}"
@@ -124,8 +139,9 @@ fn each_binding_on_1_0_is_its_own_finding_and_the_definitions_between_are_read()
         definition(DEFINED)
     );
     let found = errors(&objective("objective::1.0", &signals));
-    let (bindings, rest): (Vec<_>, Vec<_>) =
-        found.iter().partition(|(code, _)| code == "binding_requires_1_1");
+    let (bindings, rest): (Vec<_>, Vec<_>) = found
+        .iter()
+        .partition(|(code, _)| code == "binding_requires_1_1");
     let paths: Vec<&str> = bindings.iter().map(|(_, path)| path.as_str()).collect();
     assert_eq!(
         paths,
@@ -135,7 +151,8 @@ fn each_binding_on_1_0_is_its_own_finding_and_the_definitions_between_are_read()
     assert_eq!(rest.len(), 6, "{found:?}");
     assert!(
         rest.iter()
-            .all(|(code, path)| code == "schema_validation" && path.starts_with("objective.signals.3.")),
+            .all(|(code, path)| code == "schema_validation"
+                && path.starts_with("objective.signals.3.")),
         "{found:?}"
     );
 }
@@ -160,10 +177,22 @@ fn a_bad_reuse_on_1_0_is_binding_requires_1_1_only() {
 #[test]
 fn a_binding_beside_each_definition_field_is_signal_entry_mixed_and_nothing_else() {
     for field in [
-        "name", "uuid", "description", "severity", "methodology", "entities", "data", "effort",
-        "detectors", "examples", "parent",
+        "name",
+        "uuid",
+        "description",
+        "severity",
+        "methodology",
+        "entities",
+        "data",
+        "effort",
+        "detectors",
+        "examples",
+        "parent",
     ] {
-        let signals = format!("{}\n    - reuse: {A}\n      {field}: x", definition(DEFINED));
+        let signals = format!(
+            "{}\n    - reuse: {A}\n      {field}: x",
+            definition(DEFINED)
+        );
         assert_eq!(
             errors(&objective("objective::1.1", &signals)),
             [pair("signal_entry_mixed", "objective.signals.1")],
