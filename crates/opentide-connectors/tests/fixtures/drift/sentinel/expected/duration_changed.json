@@ -1,0 +1,11 @@
+{
+  "in_sync": false,
+  "differences": [
+    {
+      "path": "properties.queryFrequency",
+      "kind": "changed",
+      "expected": "PT01H00M00S",
+      "observed": "PT2H"
+    }
+  ]
+}

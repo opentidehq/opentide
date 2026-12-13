@@ -1,0 +1,11 @@
+{
+  "in_sync": false,
+  "differences": [
+    {
+      "path": "properties.enabled",
+      "kind": "missing",
+      "expected": true,
+      "observed": null
+    }
+  ]
+}

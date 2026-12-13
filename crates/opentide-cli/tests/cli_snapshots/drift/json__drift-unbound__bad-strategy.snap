@@ -1,0 +1,29 @@
+---
+source: crates/opentide-cli/tests/common/snapshot.rs
+description: drift/json/drift-unbound/bad-strategy
+---
+args: opentide --json drift --strategy STAGING
+exit: 2
+
+━━━ stdout · json, 1 lines
+{
+  "command": "drift",
+  "duration_ms": 0,
+  "error": "--strategy \"STAGING\" is not a deployable strategy. Use PREVIEW or RELEASE. STAGING was a deployment plan, removed in 0.17.0: pass PREVIEW. STAGING is also a configured status name; it maps to PREVIEW, which a PREVIEW run deploys",
+  "exit_code": 2,
+  "failure": {
+    "argument": "--strategy",
+    "code": "usage_invalid_choice",
+    "crash_log": null,
+    "message": "--strategy \"STAGING\" is not a deployable strategy. Use PREVIEW or RELEASE. STAGING was a deployment plan, removed in 0.17.0: pass PREVIEW. STAGING is also a configured status name; it maps to PREVIEW, which a PREVIEW run deploys",
+    "suggestion": null
+  },
+  "message": "--strategy \"STAGING\" is not a deployable strategy. Use PREVIEW or RELEASE. STAGING was a deployment plan, removed in 0.17.0: pass PREVIEW. STAGING is also a configured status name; it maps to PREVIEW, which a PREVIEW run deploys",
+  "next_actions": [],
+  "ok": false,
+  "schema_version": 1,
+  "status": "failed",
+  "summary": {}
+}
+
+━━━ stderr · empty

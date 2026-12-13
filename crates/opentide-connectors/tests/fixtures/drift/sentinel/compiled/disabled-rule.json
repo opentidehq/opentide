@@ -1,0 +1,18 @@
+{
+  "kind": "Scheduled",
+  "properties": {
+    "displayName": "r",
+    "enabled": false,
+    "query": "T | take 1",
+    "queryFrequency": "PT01H00M00S",
+    "queryPeriod": "P1D",
+    "severity": "High",
+    "incidentConfiguration": {
+      "createIncident": true,
+      "groupingConfiguration": {
+        "enabled": false,
+        "lookbackDuration": "PT05H00M00S"
+      }
+    }
+  }
+}

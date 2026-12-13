@@ -1,0 +1,11 @@
+{
+  "in_sync": false,
+  "differences": [
+    {
+      "path": "message",
+      "kind": "missing",
+      "expected": "<redacted>",
+      "observed": null
+    }
+  ]
+}

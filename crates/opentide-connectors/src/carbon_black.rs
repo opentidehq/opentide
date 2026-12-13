@@ -19,9 +19,9 @@ use serde_json::{Map, Value};
 
 use crate::answer::Answer;
 use crate::connector::{
-    BoxFuture, DeployOutcome, DeployRequest, DeployWarning, Deployer, LiveCheck, LiveValidator,
-    Operation, Platform, Prober, QueryOutcome, QueryRequest, QueryRunner, Row, TenantContext,
-    columns_of, flatten, utc_z,
+    BoxFuture, DeployEvent, DeployOutcome, DeployRequest, DeployWarning, Deployer, LiveCheck,
+    LiveValidator, Operation, Platform, Prober, QueryOutcome, QueryRequest, QueryRunner,
+    RULE_UNCHANGED, Row, TenantContext, columns_of, flatten, utc_z,
 };
 use crate::error::ConnectorError;
 use crate::paging;
@@ -135,6 +135,9 @@ pub enum ReportChange {
     Updated,
     /// The rule's IOC taken out of a shared report, which keeps others.
     IocRemoved,
+    /// The tenant already holds the report as the deploy would send it
+    /// ([`unchanged`]): nothing was written.
+    Unchanged,
     /// The report deleted.
     Deleted,
     /// Nothing to retire: no report of that title.
@@ -675,6 +678,129 @@ fn process_guid(item: &Json) -> Option<&str> {
     }
 }
 
+/// Whether a `PUT` of *sent* to a watchlist report would change nothing:
+/// *held*, the report as `GET .../reports/{id}` answers it, already is the
+/// body (the deploy and drift both call this).
+///
+/// The deploy builds *sent* from the held report (the `PUT` replaces the
+/// whole report, so it sends every member back), changing `description`,
+/// `tags`, `severity`, `iocs_v2` and `timestamp`. It is unchanged when:
+///
+/// 1. every member of either has the same value in the other, a missing
+///    member being the same as one that is empty (`null`, `""`, `[]`,
+///    `{}`), a number being compared by its value (`8` is `8.0`);
+/// 2. `tags` are the same set, and `iocs_v2` the same IOCs by `id`, in any
+///    order (the deploy puts its IOC last; "IOC order is not drift",
+///    specifications `drift.md`);
+/// 3. `timestamp` is not compared: the deploy stamps it with the time it
+///    runs, so it differs on every run.
+///
+/// What cannot be read (a report or a body that is not an object) is a
+/// difference, never a skipped write.
+#[must_use]
+pub fn unchanged(held: &Value, sent: &Value) -> bool {
+    let (Some(held), Some(sent)) = (held.as_object(), sent.as_object()) else {
+        return false;
+    };
+    held.keys().chain(sent.keys()).all(|key| {
+        let (held, sent) = (held.get(key), sent.get(key));
+        match key.as_str() {
+            "timestamp" => true,
+            "tags" => same_tags(held, sent),
+            "iocs_v2" => same_iocs(held, sent),
+            _ => same(held, sent),
+        }
+    })
+}
+
+/// Whether *value* is what the tenant leaves out: missing, `null`, `""`,
+/// `[]` or `{}`.
+fn is_empty(value: Option<&Value>) -> bool {
+    match value {
+        None | Some(Value::Null) => true,
+        Some(Value::String(text)) => text.is_empty(),
+        Some(Value::Array(items)) => items.is_empty(),
+        Some(Value::Object(members)) => members.is_empty(),
+        Some(_) => false,
+    }
+}
+
+/// Two members with the same value: numbers by value, lists item by item in
+/// order, objects member by member, a missing one as an empty one.
+fn same(held: Option<&Value>, sent: Option<&Value>) -> bool {
+    if is_empty(held) && is_empty(sent) {
+        return true;
+    }
+    match (held, sent) {
+        (Some(Value::Number(held)), Some(Value::Number(sent))) => {
+            held == sent || held.as_f64() == sent.as_f64()
+        }
+        (Some(Value::Array(held)), Some(Value::Array(sent))) => {
+            held.len() == sent.len()
+                && held
+                    .iter()
+                    .zip(sent)
+                    .all(|(held, sent)| same(Some(held), Some(sent)))
+        }
+        (Some(Value::Object(held)), Some(Value::Object(sent))) => held
+            .keys()
+            .chain(sent.keys())
+            .all(|key| same(held.get(key), sent.get(key))),
+        (Some(held), Some(sent)) => held == sent,
+        _ => false,
+    }
+}
+
+/// Two lists of tags as sets of text; anything else as [`same`].
+fn same_tags(held: Option<&Value>, sent: Option<&Value>) -> bool {
+    let tags = |value: Option<&Value>| -> Option<std::collections::BTreeSet<String>> {
+        match value {
+            None | Some(Value::Null) => Some(std::collections::BTreeSet::new()),
+            Some(Value::Array(items)) => items
+                .iter()
+                .map(|item| item.as_str().map(str::to_owned))
+                .collect(),
+            Some(_) => None,
+        }
+    };
+    match (tags(held), tags(sent)) {
+        (Some(held), Some(sent)) => held == sent,
+        _ => same(held, sent),
+    }
+}
+
+/// Two lists of IOCs as the same IOCs by `id`, in any order; a list with an
+/// IOC that has no text `id` is compared by [`same`], in order.
+fn same_iocs(held: Option<&Value>, sent: Option<&Value>) -> bool {
+    /// The IOCs of a list by `id`, or `None` when it is not a list of IOCs
+    /// that each have a text `id`.
+    fn by_id(value: Option<&Value>) -> Option<Vec<(&str, &Value)>> {
+        let items = match value {
+            None | Some(Value::Null) => return Some(Vec::new()),
+            Some(Value::Array(items)) => items,
+            Some(_) => return None,
+        };
+        let mut found: Vec<(&str, &Value)> = items
+            .iter()
+            .map(|item| Some((item.get("id")?.as_str()?, item)))
+            .collect::<Option<_>>()?;
+        found.sort_by_key(|(id, _)| *id);
+        Some(found)
+    }
+    match (by_id(held), by_id(sent)) {
+        (Some(held), Some(sent)) => {
+            held.len() == sent.len()
+                && held
+                    .iter()
+                    .zip(&sent)
+                    .all(|((held_id, held), (sent_id, sent))| {
+                        held_id == sent_id && same(Some(held), Some(sent))
+                    })
+        }
+        _ => same(held, sent),
+    }
+}
+
 /// One report deploy: the tenant, the plan and the paths its calls share.
 struct ReportRun<'a> {
     cx: TenantContext<'a>,
@@ -887,8 +1013,13 @@ impl ReportRun<'_> {
                     Err(error) => Err(CarbonBlack::refused(cx, &error)),
                 };
             }
+            let held = Value::Object(existing.clone());
             self.touch(&mut existing, removed.then_some(iocs), &[]);
-            self.put(&report_path, &Value::Object(existing)).await?;
+            let body = Value::Object(existing);
+            if unchanged(&held, &body) {
+                return Ok(ReportChange::Unchanged);
+            }
+            self.put(&report_path, &body).await?;
             return Ok(ReportChange::IocRemoved);
         }
         iocs.push(ioc);
@@ -917,8 +1048,13 @@ impl ReportRun<'_> {
         if raise {
             fields.push(("severity", Value::from(plan.severity)));
         }
+        let held = Value::Object(existing.clone());
         self.touch(&mut existing, Some(iocs), &fields);
-        self.put(&report_path, &Value::Object(existing)).await?;
+        let body = Value::Object(existing);
+        if unchanged(&held, &body) {
+            return Ok(ReportChange::Unchanged);
+        }
+        self.put(&report_path, &body).await?;
         Ok(ReportChange::Updated)
     }
 }
@@ -1099,9 +1235,17 @@ impl Deployer for CarbonBlack {
             Ok(DeployOutcome {
                 id_change: None,
                 sysdig: None,
-                events: Vec::new(),
-                remote_id: matches!(change, ReportChange::Created | ReportChange::Updated)
-                    .then(|| request.rule_id.clone()),
+                events: (change == ReportChange::Unchanged)
+                    .then(|| {
+                        DeployEvent::new(RULE_UNCHANGED).with_field("report", plan.report.clone())
+                    })
+                    .into_iter()
+                    .collect(),
+                remote_id: matches!(
+                    change,
+                    ReportChange::Created | ReportChange::Updated | ReportChange::Unchanged
+                )
+                .then(|| request.rule_id.clone()),
                 operation: request.operation,
                 warnings: deleted
                     .map(|code| DeployWarning::new(code, plan.report.clone()).unraised())
@@ -1580,5 +1724,180 @@ mod tests {
         assert_eq!(value_str(&value("7")), "7");
         assert_eq!(value_str(&value("[true, null]")), "[true,null]");
         assert_eq!(value_str(&value("{\"a\": \"b\"}")), r#"{"a":"b"}"#);
+    }
+    /// The report as the tenant answers its `GET`, and the body a deploy
+    /// of the same rule would send for it (stamped later).
+    fn held() -> Value {
+        serde_json::json!({
+            "id": "report-1", "timestamp": 1_790_000_000, "title": "Rule",
+            "description": "d", "severity": 8, "link": null, "visibility": null,
+            "tags": ["STAGING", "attack.t1059"],
+            "iocs_v2": [
+                {"id": "ioc-other", "match_type": "query", "values": ["a:b"], "field": null, "link": null},
+                {"id": "ioc-1", "match_type": "query", "values": ["process_name:cmd.exe"], "field": null, "link": null},
+            ],
+        })
+    }
+
+    fn sent_from(edit: impl FnOnce(&mut Value)) -> Value {
+        let mut sent = held();
+        sent["timestamp"] = Value::from(1_793_088_000);
+        edit(&mut sent);
+        sent
+    }
+
+    #[test]
+    fn a_report_held_as_it_would_be_sent_is_unchanged() {
+        assert!(unchanged(&held(), &held()));
+        // Only the stamp differs, and it differs on every run.
+        assert!(unchanged(&held(), &sent_from(|_| ())));
+        // The deploy's IOC is last and carries no `field` or `link`.
+        let sent = sent_from(|sent| {
+            sent["iocs_v2"] = serde_json::json!([
+                {"id": "ioc-other", "match_type": "query", "values": ["a:b"], "field": null, "link": null},
+                {"id": "ioc-1", "match_type": "query", "values": ["process_name:cmd.exe"]},
+            ]);
+        });
+        assert!(unchanged(&held(), &sent));
+    }
+
+    #[test]
+    fn each_member_sent_that_differs_is_a_difference() {
+        for (key, value) in [
+            ("title", Value::from("Other")),
+            ("description", Value::from("e")),
+            ("severity", Value::from(6)),
+            ("tags", serde_json::json!(["STAGING"])),
+            (
+                "tags",
+                serde_json::json!(["STAGING", "attack.t1059", "extra"]),
+            ),
+            ("id", Value::from("report-2")),
+            ("link", Value::from("https://x")),
+            ("visibility", Value::from("private")),
+        ] {
+            let sent = sent_from(|sent| sent[key] = value.clone());
+            assert!(!unchanged(&held(), &sent), "{key}");
+        }
+    }
+
+    #[test]
+    fn an_ioc_that_differs_is_a_difference() {
+        for ioc in [
+            serde_json::json!({"id": "ioc-1", "match_type": "query", "values": ["process_name:calc.exe"]}),
+            serde_json::json!({"id": "ioc-1", "match_type": "equality", "values": ["process_name:cmd.exe"]}),
+            serde_json::json!({"id": "ioc-1", "match_type": "query", "values": ["process_name:cmd.exe", "x"]}),
+            // The tenant holds a `field` the deploy does not send: the `PUT` drops it.
+            serde_json::json!({"id": "ioc-1", "match_type": "query", "values": ["process_name:cmd.exe"], "field": "process"}),
+            serde_json::json!({"id": "ioc-2", "match_type": "query", "values": ["process_name:cmd.exe"]}),
+        ] {
+            let sent = sent_from(|sent| {
+                sent["iocs_v2"][1] = ioc.clone();
+            });
+            assert!(!unchanged(&held(), &sent), "{ioc}");
+        }
+        // An IOC added or dropped.
+        let added = sent_from(|sent| {
+            sent["iocs_v2"]
+                .as_array_mut()
+                .unwrap()
+                .push(serde_json::json!({"id": "ioc-3", "match_type": "query", "values": ["z"]}));
+        });
+        assert!(!unchanged(&held(), &added));
+        let dropped = sent_from(|sent| {
+            sent["iocs_v2"].as_array_mut().unwrap().pop();
+        });
+        assert!(!unchanged(&held(), &dropped));
+    }
+
+    #[test]
+    fn the_order_of_iocs_and_of_tags_is_not_a_difference() {
+        let sent = sent_from(|sent| {
+            sent["iocs_v2"].as_array_mut().unwrap().reverse();
+            sent["tags"].as_array_mut().unwrap().reverse();
+        });
+        assert!(unchanged(&held(), &sent));
+        // The values of one IOC are a list: their order is.
+        let held = serde_json::json!({"iocs_v2": [{"id": "i", "values": ["a", "b"]}]});
+        let swapped = serde_json::json!({"iocs_v2": [{"id": "i", "values": ["b", "a"]}]});
+        assert!(!unchanged(&held, &swapped));
+        // An IOC without an id is compared in order.
+        let held = serde_json::json!({"iocs_v2": [{"values": ["a"]}, {"values": ["b"]}]});
+        let swapped = serde_json::json!({"iocs_v2": [{"values": ["b"]}, {"values": ["a"]}]});
+        assert!(unchanged(&held, &held));
+        assert!(!unchanged(&held, &swapped));
+    }
+
+    #[test]
+    fn a_member_the_tenant_holds_that_the_body_omits_is_a_difference() {
+        // The `PUT` replaces the report: a member it leaves out is gone.
+        let mut sent = held();
+        sent.as_object_mut().unwrap().remove("description");
+        assert!(!unchanged(&held(), &sent));
+        let mut sent = held();
+        sent.as_object_mut().unwrap().remove("severity");
+        assert!(!unchanged(&held(), &sent));
+        // The other way round: a member sent that the tenant lacks.
+        let mut lacking = held();
+        lacking.as_object_mut().unwrap().remove("severity");
+        assert!(!unchanged(&lacking, &held()));
+    }
+
+    #[test]
+    fn empty_members_are_the_same_as_missing_ones() {
+        let mut sent = held();
+        sent.as_object_mut().unwrap().remove("link");
+        sent["visibility"] = Value::from("");
+        sent["extra"] = serde_json::json!([]);
+        assert!(unchanged(&held(), &sent));
+        let mut sent = held();
+        sent["extra"] = serde_json::json!({});
+        assert!(unchanged(&held(), &sent));
+        // A zero or a false is a value, not an empty member.
+        let mut sent = held();
+        sent["extra"] = Value::from(0);
+        assert!(!unchanged(&held(), &sent));
+        sent["extra"] = Value::Bool(false);
+        assert!(!unchanged(&held(), &sent));
+        // No tags is no tags, whichever way the tenant says it.
+        let mut none = held();
+        none["tags"] = Value::Null;
+        let mut sent = held();
+        sent["tags"] = serde_json::json!([]);
+        assert!(unchanged(&none, &sent));
+    }
+
+    #[test]
+    fn numbers_are_compared_by_value() {
+        let sent = sent_from(|sent| sent["severity"] = serde_json::json!(8.0));
+        assert!(unchanged(&held(), &sent));
+        let sent = sent_from(|sent| sent["severity"] = serde_json::json!(8.5));
+        assert!(!unchanged(&held(), &sent));
+        // A number is not its text.
+        let sent = sent_from(|sent| sent["severity"] = Value::from("8"));
+        assert!(!unchanged(&held(), &sent));
+    }
+
+    #[test]
+    fn what_is_not_a_report_is_a_difference() {
+        assert!(!unchanged(&Value::Null, &held()));
+        assert!(!unchanged(&held(), &Value::Null));
+        assert!(!unchanged(&serde_json::json!([]), &serde_json::json!([])));
+        assert!(unchanged(&serde_json::json!({}), &serde_json::json!({})));
+        // Tags or IOCs that are not lists are compared as they are.
+        let held = serde_json::json!({"tags": "a", "iocs_v2": "b"});
+        assert!(unchanged(&held, &held));
+        assert!(!unchanged(
+            &held,
+            &serde_json::json!({"tags": "a", "iocs_v2": "c"})
+        ));
+        assert!(!unchanged(
+            &held,
+            &serde_json::json!({"tags": "d", "iocs_v2": "b"})
+        ));
+        // Tags that are not all text are compared in order.
+        let held = serde_json::json!({"tags": [1, 2]});
+        assert!(unchanged(&held, &held));
+        assert!(!unchanged(&held, &serde_json::json!({"tags": [2, 1]})));
     }
 }

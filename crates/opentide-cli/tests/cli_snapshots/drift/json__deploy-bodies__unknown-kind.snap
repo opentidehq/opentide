@@ -1,0 +1,29 @@
+---
+source: crates/opentide-cli/tests/common/snapshot.rs
+description: drift/json/deploy-bodies/unknown-kind
+---
+args: opentide --json drift --kind macro
+exit: 2
+
+━━━ stdout · json, 1 lines
+{
+  "command": "drift",
+  "duration_ms": 0,
+  "error": "--kind must be one of the registered kinds (rule), not macro",
+  "exit_code": 2,
+  "failure": {
+    "argument": "--kind",
+    "code": "usage_invalid_choice",
+    "crash_log": null,
+    "message": "--kind must be one of the registered kinds (rule), not macro",
+    "suggestion": null
+  },
+  "message": "--kind must be one of the registered kinds (rule), not macro",
+  "next_actions": [],
+  "ok": false,
+  "schema_version": 1,
+  "status": "failed",
+  "summary": {}
+}
+
+━━━ stderr · empty

@@ -1,0 +1,36 @@
+{
+  "name": "r",
+  "type": "log_detection",
+  "isEnabled": true,
+  "queries": [
+    {
+      "name": "a",
+      "query": "x",
+      "dataSource": "logs",
+      "aggregation": "count",
+      "groupByFields": [],
+      "distinctFields": []
+    }
+  ],
+  "cases": [
+    {
+      "name": "",
+      "status": "high",
+      "condition": "a > 1",
+      "notifications": []
+    }
+  ],
+  "options": {
+    "detectionMethod": "threshold",
+    "evaluationWindow": 300,
+    "keepAlive": 3600,
+    "maxSignalDuration": 86400,
+    "decreaseCriticalityBasedOnEnv": false
+  },
+  "hasExtendedTitle": false,
+  "message": "m",
+  "tags": [
+    "a:1",
+    "b:2"
+  ]
+}

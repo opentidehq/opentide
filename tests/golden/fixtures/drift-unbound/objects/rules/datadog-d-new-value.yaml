@@ -1,0 +1,29 @@
+name: Datadog new value
+metadata:
+  uuid: 00000000-0000-4000-8051-000000000004
+  schema: rule::1.0
+  version: 1
+  created: 2026-01-01
+  modified: 2026-01-02
+  tlp: clear
+  author: Detection Engineering
+description: A Datadog new value rule, which has no window (#3408), with a named query and a tag in upper case.
+configurations:
+  datadog:
+    schema: platform::datadog::1.0
+    status: PRODUCTION
+    queries:
+      - name: logins
+        query: source:okta @evt.name:user.session.start
+        group_by: ["@usr.email"]
+        new_value: ["@network.client.geoip.country.name"]
+    detection:
+      method: new_value
+      learning_threshold: 0
+      forget_after: 30d
+    signal:
+      keep_alive: 0
+      max_duration: 0
+    cases:
+      - severity: medium
+    tags: ["Team:SecOps"]

@@ -1,0 +1,11 @@
+{
+  "in_sync": false,
+  "differences": [
+    {
+      "path": "properties.triggerThreshold",
+      "kind": "added",
+      "expected": null,
+      "observed": 5
+    }
+  ]
+}
