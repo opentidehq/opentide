@@ -1,4 +1,5 @@
 {
+  "state": "drifted",
   "differences": [
     {
       "expected": "1900000000000000077",
@@ -6,6 +7,5 @@
       "observed": "1900000000000000099",
       "path": "siteId"
     }
-  ],
-  "in_sync": false
+  ]
 }

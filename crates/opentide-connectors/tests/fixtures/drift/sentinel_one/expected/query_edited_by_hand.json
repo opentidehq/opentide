@@ -1,4 +1,5 @@
 {
+  "state": "drifted",
   "differences": [
     {
       "expected": "event.type = \"Process Creation\" AND tgt.process.cmdline contains \"-enc\"",
@@ -6,6 +7,5 @@
       "observed": "event.type = \"Process Creation\"",
       "path": "s1ql"
     }
-  ],
-  "in_sync": false
+  ]
 }
