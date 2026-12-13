@@ -28,10 +28,11 @@ const WRITES: [&str; 14] = [
 ];
 
 /// What a read-back must call: the read of the rule.
-const READS: [(&str, &str); 3] = [
+const READS: [(&str, &str); 4] = [
     ("sentinel", ".read(cx"),
     ("elastic", ".get_rule("),
     ("datadog", ".get_rule("),
+    ("harfanglab", ".read_rule("),
 ];
 
 fn source(file: &str) -> String {
@@ -58,6 +59,7 @@ fn each_read_back_calls_only_the_platforms_read() {
             match platform {
                 "sentinel" => "Sentinel",
                 "elastic" => "Elastic",
+                "harfanglab" => "HarfangLab",
                 _ => "Datadog",
             }
         );

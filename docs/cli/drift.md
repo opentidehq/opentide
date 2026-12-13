@@ -64,7 +64,8 @@ A drifted rule lists each field that differs: its path (keys joined by `.`, an i
 | `sentinel` | ✅ The analytics rule's ARM resource | `holds`: a `PUT` replaces the rule, so every member held must be one ARM writes itself, empty, or a default |
 | `elastic` | ✅ `GET /api/detection_engine/rules?rule_id=` | `unchanged`: `holds` of the rule a replace would write, with the fields a replace keeps from the tenant (`actions`, `exceptions_list`) copied in |
 | `datadog` | ✅ `GET /api/v2/security_monitoring/rules/{id}` | `unchanged_check`: only the fields opentide owns; a rule whose status is `DISABLED` compares `isEnabled` alone; an anomaly rule's `evaluationWindow` and a third-party rule's `queries` and `cases` are Datadog's |
-| The other eleven | `unsupported` | |
+| `harfanglab` | ✅ not yet qualified: `GET` of `SigmaRule/{uuid}/` or `YaraFile/{uuid}/`, by the rule's kind | `unchanged`: every member the body sends equals the one held, and no member a deploy can write (`enabled`, `source_id`, ...) that the body leaves out holds a value. A YARA file is expected as its dry-run body has it, so an `enabled` or `block_on_agent` it holds is reported until the platform spec says it is the tenant's |
+| The other ten | `unsupported` | |
 
 ## Exit codes
 
