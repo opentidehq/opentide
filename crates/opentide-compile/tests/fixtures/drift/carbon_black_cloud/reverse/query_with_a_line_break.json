@@ -1,0 +1,8 @@
+{
+  "field": "query",
+  "held": "a\nb",
+  "refused": "forward_normalises",
+  "index": [
+    0
+  ]
+}

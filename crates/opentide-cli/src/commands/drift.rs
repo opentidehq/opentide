@@ -79,8 +79,9 @@ pub const RULE: &str = "rule";
 /// The command's arguments.
 #[derive(Clone, Debug, Default)]
 pub struct Args {
-    /// `--platform`: only this platform.
-    pub platform: Option<String>,
+    /// `--platform`: only these platforms (the union); every platform when
+    /// empty. A platform given twice counts once.
+    pub platforms: Vec<String>,
     /// `--tenant`: only these tenants (by name).
     pub tenants: Vec<String>,
     /// `--strategy`: only the tenants that accept these strategies
@@ -489,10 +490,11 @@ pub fn compare(
             )));
         }
     };
+    let platforms = distinct(&args.platforms);
     let request = Request {
         strategies: run_strategies(args),
         all: true,
-        platform: args.platform.clone(),
+        platforms: platforms.clone(),
         keep_deprecated: Some(true),
         cwd: cx.cwd.to_path_buf(),
         plugins: crate::plugins::plugin_ids(),
@@ -507,7 +509,7 @@ pub fn compare(
     if outcome.usage.is_some() || outcome.exit_code != 0 {
         return Err(Box::new(plan_failure(&outcome)));
     }
-    let wanted = |rule: &Expected| args.tenants.is_empty() || args.tenants.contains(&rule.tenant);
+    let wanted = |rule: &Expected| in_scope(args, &platforms, rule);
     let expected: Vec<Expected> = expectations(&outcome.payload)
         .into_iter()
         .filter(wanted)
@@ -533,7 +535,12 @@ pub fn compare(
         Vec::new()
     };
     // A rule only a shard holds is expected where the shard applies.
-    rules.extend(shards.added());
+    rules.extend(
+        shards
+            .added()
+            .into_iter()
+            .filter(|rule| on_platforms(&platforms, rule)),
+    );
     let mut findings = audit_all(&rules, &owned, &root, cx, registry, &shards);
     settle_added(&mut findings, &shards);
     // A stale shard is said beside the finding of its rule, whatever the
@@ -546,7 +553,7 @@ pub fn compare(
     let strategies = status_strategies(&request.strategies);
     let others = kinds::items(
         &args.kinds,
-        args.platform.as_deref(),
+        &platforms,
         &args.tenants,
         &strategies,
         &workspace,
@@ -637,6 +644,28 @@ fn read_shards(
 /// Whether the run compares *kind*: `--kind` names it, or names none.
 fn compares(selected: &[String], kind: &str) -> bool {
     selected.is_empty() || selected.iter().any(|name| name == kind)
+}
+
+/// Whether *rule* is on a platform the run was asked for (all, when none).
+fn on_platforms(platforms: &[String], rule: &Expected) -> bool {
+    platforms.is_empty() || platforms.contains(&rule.platform)
+}
+
+/// Whether *rule* is on a tenant and a platform the run was asked for.
+fn in_scope(args: &Args, platforms: &[String], rule: &Expected) -> bool {
+    (args.tenants.is_empty() || args.tenants.contains(&rule.tenant))
+        && on_platforms(platforms, rule)
+}
+
+/// `platforms` without a repeat, in the order first given.
+fn distinct(platforms: &[String]) -> Vec<String> {
+    let mut seen: Vec<String> = Vec::new();
+    for platform in platforms {
+        if !seen.contains(platform) {
+            seen.push(platform.clone());
+        }
+    }
+    seen
 }
 
 /// The kinds a platform registers: every platform's `rule`, and Sysdig's

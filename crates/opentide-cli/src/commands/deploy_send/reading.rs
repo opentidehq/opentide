@@ -134,6 +134,7 @@ pub(super) fn scope(
         uuids: args.uuids.clone(),
         files: args.files.clone(),
         platform: args.platform.clone(),
+        platforms: Vec::new(),
         wide: args.wide,
         keep_deprecated: args.keep_deprecated,
         removed_plan: None,

@@ -212,6 +212,34 @@ for the implementation.
    **semantics** fixtures (alert models, platforms) originate here and are copied to the specifications
    repository later, as drift's were.
 
+## 6a. What the simulator decides (issue 05a)
+
+Where the spec leaves a choice, `simulate::simulate` takes this one; each is held by a test or a fixture
+(`crates/opentide-compile/tests/fixtures/backtest/simulate/`, which the specifications repository copies).
+
+- **Order of a run:** the unit makes candidates of the rows not seen before, the trigger judged on the **raw**
+  result count (per group: the group's raw count) before deduplication and throttling; the previous run's fold
+  joins them; suppression; the per-run cap. Alerts are raised at the run time and counted in the UTC calendar
+  day of it (so a clipped window that starts mid-day still buckets at midnight). A run outside the window by its
+  run time is not walked.
+- **State is opened by an alert.** A document or entity is seen, and a suppression window opens, only for an
+  alert the run raised: a candidate the cap dropped has raised none, so Elastic's `max_alerts` leaves the
+  document to a later overlapping run. A summary alert marks the rows it summarises seen and opens no group.
+- **Trigger.** Per run, a count of the results of the read span. A trigger met by zero results raises one alert
+  for a per-run unit and none for a per-result unit. For a per-group unit it is judged on each group's rows.
+- **Cap.** `Summary`: `n - 1` alerts and a summary, `n` in all, none for `n = 0`. `Fold`: the rest are raised
+  in the next run, ahead of its own; what is left after the last run is lost.
+- **Suppression** runs from the alert and ends at `start + duration` exactly (an alert there is raised);
+  suppressed results do not extend it. Whole rule: the rule stops (Sentinel), so a run raises all its alerts and
+  the window opens at the run. Per group: the first alert of a group in a run wins (Splunk, SecOps). A result
+  without the field is one group of the empty value (Splunk's page is silent: **unverified**). Because the
+  whole-rule window is per run, a longer duration can raise the count of a run with several alerts, so the
+  monotone property is stated for one alert per run or per group.
+- **Per event** has no runs: each row in the window is a run of its own at its own time, without trigger or cap.
+- **Guardrail:** more than `outcomes` in a UTC day when `per` is a day, else in any span of `per`; never when
+  not verified.
+- **Not here:** open signals (`dedup = OpenSignal`) and correlation return `NotModelled` until 05b.
+
 ## 7. Verus
 
 Rule 1 of `.agents/skills/verus/SKILL.md` (exact arithmetic) puts `Window::ending_before` in scope: its
