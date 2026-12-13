@@ -704,6 +704,10 @@ const SERVER_MEMBERS: [&str; 16] = [
 /// seconds.
 const DURATIONS: [&str; 2] = ["schedule.frequency", "schedule.lookback"];
 
+/// The lists Graph does not keep in order, compared as sets: the alert's
+/// tactics (specifications `specs/drift.md`, Read endpoints).
+const SETS: [&str; 1] = ["detectionAction.alertTemplate.tactics"];
+
 /// The objects whose members a difference is named by: the rule's, and
 /// those of its `queryCondition`, `schedule`, `detectionAction` and
 /// `alertTemplate`. A value below them (an entity mapping, an automated
@@ -731,7 +735,8 @@ const NAMED: [&str; 5] = [
 ///    Graph writes itself (`SERVER_MEMBERS`);
 /// 3. a held `status: autoDisabled` is a difference at `status`, unless the
 ///    body sends `disabled`: Defender's own disable is a disabled rule
-///    ([`same_status`]).
+///    ([`same_status`]);
+/// 4. the alert's tactics are the same items in any order ([`SETS`]).
 ///
 /// What cannot be read is a difference, never a skipped write: a stored rule
 /// that is not an object (an empty answer, a page) names every member the
@@ -774,6 +779,7 @@ fn differences(path: &str, sent: &Object, held: &Object, changed: &mut Vec<Strin
             }
             Some(have) if DURATIONS.contains(&at.as_str()) => same_duration(value, have),
             Some(have) if at == "status" => same_status(value, have),
+            Some(have) if SETS.contains(&at.as_str()) => same_set(value, have),
             Some(have) => same(value, have),
             None => is_empty(value),
         };
@@ -798,6 +804,18 @@ fn differences(path: &str, sent: &Object, held: &Object, changed: &mut Vec<Strin
 fn same_status(sent: &Json, held: &Json) -> bool {
     match (sent.as_str(), held.as_str()) {
         (Some("disabled"), Some("autoDisabled")) => true,
+        _ => same(sent, held),
+    }
+}
+
+/// Two lists with the same items in any order ([`same`] item by item). One
+/// that is not a list on both sides is compared as [`same`] does.
+fn same_set(sent: &Json, held: &Json) -> bool {
+    match (sent, held) {
+        (Json::Array(sent), Json::Array(held)) => {
+            let found = |items: &[Json], item: &Json| items.iter().any(|other| same(item, other));
+            sent.iter().all(|item| found(held, item)) && held.iter().all(|item| found(sent, item))
+        }
         _ => same(sent, held),
     }
 }
@@ -1222,7 +1240,7 @@ pub const DRIFT: crate::drift::Profile = crate::drift::Profile {
     empties_equal: true,
     durations: &DURATIONS,
     seconds: drift_seconds,
-    sets: &["detectionAction.alertTemplate.tactics"],
+    sets: &SETS,
     trim_end: false,
     secrets: &[],
 };
@@ -1442,6 +1460,33 @@ mod tests {
         assert_eq!(changes(&held, &sent), ["status"]);
         edit(&mut sent, "status", Some(Json::str("autoDisabled")));
         edit(&mut held, "status", Some(Json::str("autoDisabled")));
+        assert_eq!(changes(&held, &sent), Vec::<String>::new());
+    }
+
+    /// Graph does not keep the tactics in order: a reordered list is the same
+    /// rule for the deploy and for drift, a changed one is not.
+    #[test]
+    fn the_tactics_are_a_set() {
+        let path = ["detectionAction", "alertTemplate", "tactics"].join(".");
+        let (sent, mut held) = update_and_stored();
+        let tactics = |rule: &Json| {
+            rule.get("detectionAction")
+                .and_then(|action| action.get("alertTemplate"))
+                .and_then(|template| template.get("tactics"))
+                .and_then(Json::as_array)
+                .unwrap()
+                .clone()
+        };
+        let mut reordered = tactics(&held);
+        reordered.reverse();
+        assert_ne!(reordered, tactics(&held));
+        edit(&mut held, &path, Some(Json::Array(reordered.clone())));
+        assert_eq!(changes(&held, &sent), Vec::<String>::new());
+        reordered.pop();
+        edit(&mut held, &path, Some(Json::Array(reordered)));
+        assert_eq!(changes(&held, &sent), std::slice::from_ref(&path));
+        // The items inside a tactic stay as sent.
+        edit(&mut held, &path, Some(Json::Array(tactics(&sent))));
         assert_eq!(changes(&held, &sent), Vec::<String>::new());
     }
 

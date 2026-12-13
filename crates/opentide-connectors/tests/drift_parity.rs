@@ -124,6 +124,14 @@ fn check(
             "{name}: differences {:?}",
             audited.differences
         );
+        // Drifted exactly when a difference is listed: never a verdict
+        // without its explanation, never an explanation of a rule in sync.
+        assert_eq!(
+            audited.state == AuditState::Drifted,
+            !audited.differences.is_empty(),
+            "{name}: {:?}",
+            audited.state
+        );
         let found: Vec<Json> = audited.differences.iter().map(four).collect();
         assert_eq!(found, case.differences, "{name}");
         // A rule the deploy skips reports no difference; one it writes is drifted.
