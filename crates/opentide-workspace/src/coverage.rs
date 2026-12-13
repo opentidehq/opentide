@@ -159,7 +159,11 @@ fn shadowed(index: &Index, signal: &crate::index::Signal) -> bool {
 
 /// The library signal `uuid` names, in any case: the first occurrence of
 /// the UUID, when it is a definition.
-fn library_signal<'i>(index: &'i Index, uuid: &str) -> Option<&'i crate::index::Signal> {
+///
+/// The one definition of the signal library here. It mirrors the first-occurrence rule
+/// (RFC 0011, decision 13) that the index is to apply itself (opentide#589): when the
+/// index holds only first occurrences, case-folded, this becomes `Index::signal`.
+pub fn library_signal<'i>(index: &'i Index, uuid: &str) -> Option<&'i crate::index::Signal> {
     index
         .signal(&uuid.trim().to_lowercase())
         .filter(|signal| !shadowed(index, signal))

@@ -674,52 +674,27 @@ impl<'i> Catalog<'i> {
         Ok(unique.len())
     }
 
-    /// The rules implementing the signal `uuid`, sorted (`rules_for_signal`).
+    /// The rules implementing the signal `uuid`, sorted (`rules_for_signal`): every rule whose
+    /// signals S contain it (RFC 0011, "Coverage"). A rule that names the signal implements it
+    /// alone; one that names an objective implements each of that objective's effective signals,
+    /// reused ones included.
     pub fn rules_for_signal(&self, uuid: &str) -> Vec<String> {
-        let mut found: Vec<String> = Vec::new();
-        match self.kind(uuid) {
-            Ok(kind) if kind != "signal" => return Vec::new(),
-            Ok(_) => {
-                if let Ok(children) = self.relations.children(uuid) {
-                    for child in children {
-                        match self.kind(&child) {
-                            Ok(kind) if kind == "rule" => found.push(child),
-                            Ok(_) => {}
-                            Err(_) => break,
-                        }
-                    }
-                }
-            }
-            Err(_) => {}
-        }
-        if let Ok(flat) = self.flat(uuid, Direction::Downstream)
-            && let Some(rules) = flat.get("rule")
-        {
-            found.extend(rules.iter().cloned());
-        }
-        // A rule that names an objective binding the signal implements it too (RFC 0011): the
-        // objective's own rules stay on the objective, as before.
-        if let Some(signal) = self.signal_any_case(uuid) {
-            let wanted = signal.uuid.to_lowercase();
-            let owner = signal.owner.to_lowercase();
-            for record in &self.rules {
-                if let Some(covered) = self.coverage.get(&record.uuid)
-                    && covered.scope.is_none()
-                    && covered.direct != owner
-                    && self.bound_signals(&covered.direct).contains(&wanted)
-                {
-                    found.push(record.uuid.clone());
-                }
-            }
-        }
-        found.sort();
-        found.dedup();
-        let known: Vec<String> = found
+        let Some(signal) = self.signal_any_case(uuid) else {
+            return Vec::new();
+        };
+        let wanted = signal.uuid.to_lowercase();
+        let mut found: Vec<String> = self
+            .rules
             .iter()
-            .filter(|uuid| self.record(uuid).is_some_and(|r| r.scope == Scope::Rules))
-            .cloned()
+            .filter(|record| {
+                self.coverage
+                    .get(&record.uuid)
+                    .is_some_and(|covered| covered.signals.contains(&wanted))
+            })
+            .map(|record| record.uuid.clone())
             .collect();
-        if known.is_empty() { found } else { known }
+        found.sort();
+        found
     }
 
     /// The links of the threat `uuid`'s own `chaining` (`chaining_entries`).
@@ -916,9 +891,9 @@ impl<'i> Catalog<'i> {
             graph.add_node(threat, &threat_record.name, "threat");
             graph.add_edge(threat, uuid, Some("covers"), false);
         }
-        let mut linked: HashSet<String> = HashSet::new();
         // A signal another objective owns, bound here: drawn beside the objective's own, its edge
         // labelled `reuse` as the specification's diagram does.
+        let mut linked: HashSet<String> = HashSet::new();
         for bound in self.bound_signals(uuid) {
             let Some(signal) = self
                 .signal_any_case(bound)

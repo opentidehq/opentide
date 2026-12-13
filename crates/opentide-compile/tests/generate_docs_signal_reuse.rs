@@ -218,16 +218,19 @@ fn an_objective_page_names_the_signals_it_reuses_and_their_owner() {
 fn a_signal_is_implemented_by_the_rules_of_the_objectives_that_bind_it() {
     let written = pages_of_valid();
     let credential = written["docs/objectives/credential-access.md"].as_str();
-    // `Suspicious logon`: the rule that names it, and the rule of Lateral Movement, which binds it.
+    // `Suspicious logon`: every rule whose signals include it (RFC 0011, "Coverage"): the rule
+    // of Lateral Movement, which binds it, the rule of its owner and the rule that names it.
     assert!(
         credential.contains(&format!(
-            "- **Implemented by:** {RULE_LATERAL}, {RULE_LOGON}\n"
+            "- **Implemented by:** {RULE_LATERAL}, {RULE_CREDENTIAL}, {RULE_LOGON}\n"
         )),
         "{credential}"
     );
     let privilege = written["docs/objectives/privilege-escalation.md"].as_str();
     assert!(
-        privilege.contains(&format!("- **Implemented by:** {RULE_LATERAL}\n")),
+        privilege.contains(&format!(
+            "- **Implemented by:** {RULE_LATERAL}, {RULE_PRIVILEGE}\n"
+        )),
         "{privilege}"
     );
     // Exfiltration's own signal has no rule, and the page says so.

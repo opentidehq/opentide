@@ -37,7 +37,7 @@ ATT&CK techniques are not part of it. A rule's inherited techniques (`opentide i
 ## Where it shows
 
 - **Objective pages** (`opentide generate docs`): an **Indirect coverage** section lists the rules that cover the objective this way, with the reason and the signals, and says the coverage is partial. A **Reused signals** section names the signals the objective includes and the objective that defines each.
-- **A signal's section**: *Implemented by* also lists the rules that name an objective that reuses the signal.
+- **A signal's section**: *Implemented by* lists every rule that implements the signal: the rules that name it, and the rules that name an objective that includes it, the owner's and those that reuse it.
 - **The coverage diagram** draws a reused signal beside the objective's own, its edge labelled `reuse`.
 - **The explorer** counts each binding as a relation of the objective and of the signal.
 - **MISP sharing**: an objective's `opentide-relation` values are its threats and the objectives that define the signals it reuses, never itself, each once, ascending. Every relation value, a rule's `detection_model` and an objective's threats included, is emitted in lower case; a value that is not a UUID still fails the object.

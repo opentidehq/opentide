@@ -53,28 +53,28 @@ graph LR
     thr1{{"Simulated Actor"}}
     obj1(["Credential Access<br>Objective"])
     sig1(("Suspicious logon signal"))
-    rul1["Carbon Black Lucene Rule"]
-    rul2["CrowdStrike Deploy Rule"]
-    rul3["Defender KQL Rule"]
-    rul4["Elastic KQL Rule"]
-    rul5["HarfangLab Deploy Rule"]
-    rul6["Sentinel KQL Rule"]
-    rul7["SentinelOne S1QL Rule"]
-    rul8["Splunk SPL Rule"]
-    rul9["Staging Promote Rule"]
+    rul1["Sentinel KQL Rule"]
+    rul2["Defender KQL Rule"]
+    rul3["Splunk SPL Rule"]
+    rul4["SentinelOne S1QL Rule"]
+    rul5["Carbon Black Lucene Rule"]
+    rul6["CrowdStrike Deploy Rule"]
+    rul7["HarfangLab Deploy Rule"]
+    rul8["Staging Promote Rule"]
+    rul9["Elastic KQL Rule"]
     rul10["Sysdig Falco Rule"]
     thr1 --> obj1
     obj1 --> sig1
-    obj1 --> rul1
-    obj1 --> rul2
-    obj1 --> rul3
-    obj1 --> rul4
-    obj1 --> rul5
-    obj1 --> rul6
-    obj1 --> rul7
-    obj1 --> rul8
-    obj1 --> rul9
-    obj1 --> rul10
+    sig1 --> rul1
+    sig1 --> rul2
+    sig1 --> rul3
+    sig1 --> rul4
+    sig1 --> rul5
+    sig1 --> rul6
+    sig1 --> rul7
+    sig1 --> rul8
+    sig1 --> rul9
+    sig1 --> rul10
 :::
 
 *Shapes:* hexagon = threat vector; stadium = detection objective; circle = detection signal; rectangle = detection rule.
