@@ -668,3 +668,14 @@ candidate = '''{"uuid":"00000000-0000-4000-8005-000000000001","name":"Sentinel F
 reason = "Opentide 0.23.0 sent the objective's techniques in place of the block's `alert.techniques` and `alert.tactics` (Sentinel). The technique policy sends the block's own when it sets any, and the tactics derived from what is sent unless the block sets `alert.tactics`. This rule's block sets `T1059.001`, `T1059` and `T1003.001` and `tactics: [Execution]`, which are now sent, the sub-techniques in `subTechniques`. The candidates also write `tactics`, `techniques` and `subTechniques` at the end of `properties`, where opentide 0.23.0 wrote them before `customDetails`; key order carries no meaning to ARM."
 issue = "https://github.com/opentidehq/opentide/pull/1810"
 changelog = "**One technique policy on every platform**"
+
+[[diff]]
+corpus = "payloads"
+uuid = "00000000-0000-4000-8005-000000000502"
+platform = "crowdstrike"
+what = "tenant:us"
+recorded = '''[{"method":"PATCH","url":"https://api.crowdstrike.com/correlation-rules/entities/rules/v1","body":[{"name":"CrowdStrike Minimal","description":"CrowdStrike Minimal for the compile corpus.","customer_id":"fedcba9876","severity":10,"search":{"outcome":"incident","filter":"#event_simpleName=DnsRequest","lookback":"1h","trigger_mode":"summary"},"operation":{"schedule":{"definition":"@every 30m"}},"status":"inactive","comment":"Updated by opentide Crowdstrike Deployer - Author(s) : Solo Author","id":"def456"}]}]'''
+candidate = '''[{"method":"PATCH","url":"https://api.crowdstrike.com/correlation-rules/entities/rules/v1","body":[{"name":"CrowdStrike Minimal","description":"CrowdStrike Minimal for the compile corpus.","customer_id":"fedcba9876","severity":10,"search":{"outcome":"incident","filter":"#event_simpleName=DnsRequest","lookback":"1h","trigger_mode":"summary"},"operation":{"schedule":{"definition":"@every 30m"}},"status":"inactive","comment":"Updated by opentide Crowdstrike Deployer - Author(s) : Solo Author","tactic":"","technique":"","id":"def456"}]}]'''
+reason = "A CrowdStrike update is a PATCH, which leaves a field it omits as the tenant holds it, so a tactic or technique the block no longer sets stayed on the tenant. opentide 0.23.0 left them out; an update now sends them as empty strings to clear them. A create is unchanged."
+issue = "https://github.com/opentidehq/opentide/issues/3576"
+changelog = "**A CrowdStrike redeploy clears a tactic or technique removed from the rule**"
