@@ -183,12 +183,10 @@ pub fn body(cx: &Context<'_>, rule: &Rule, tenant: &Tenant) -> Result<Json, Comp
 }
 
 /// The one rule an update (`PATCH`) sends: *body* under *id*, with the
-/// `tactic` and `technique` the block does not set sent as `""`, and the
-/// `operation`'s `start_on` and `stop_on` too (`schedule.start` and
-/// `schedule.end`). The API leaves a field the body omits as the tenant holds
-/// it, so a tactic, technique or schedule bound removed from the repository
-/// would stay on the tenant; the explicit empty value clears it. A create
-/// omits them (nothing is held).
+/// `tactic` and `technique` the block does not set sent as `""`. The API
+/// leaves a field the body omits as the tenant holds it, so a tactic or
+/// technique removed from the repository would stay on the tenant; the
+/// explicit empty value clears it. A create omits them (nothing is held).
 #[must_use]
 pub fn update_rule(body: &Json, id: &str) -> Json {
     let mut rule = body.clone();
@@ -197,13 +195,6 @@ pub fn update_rule(body: &Json, id: &str) -> Json {
             object
                 .entry(key.to_owned())
                 .or_insert_with(|| String::new().into());
-        }
-        if let Some(Json::Object(operation)) = object.get_mut("operation") {
-            for key in ["start_on", "stop_on"] {
-                operation
-                    .entry(key.to_owned())
-                    .or_insert_with(|| String::new().into());
-            }
         }
         object.insert("id".into(), id.into());
     }

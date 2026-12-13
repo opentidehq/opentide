@@ -1,1 +1,0 @@
-- **A CrowdStrike redeploy clears a schedule start or end removed from the rule** ([#3580](https://github.com/opentidehq/opentide/issues/3580)). An update now sends an empty `start_on` and `stop_on` when the rule's `schedule.start` or `schedule.end` is no longer set, so they no longer stay on the tenant.

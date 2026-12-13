@@ -307,13 +307,10 @@ fn messages_of(status: &Status) -> Vec<String> {
 
 /// Members whose empty value, `""` or `null`, is the same as the tenant
 /// holding none: an update sends them empty to clear them (`PATCH` keeps a
-/// field it omits, [`opentide_compile::crowdstrike::update_rule`]).
-const CLEARED: [&str; 4] = [
-    "tactic",
-    "technique",
-    "operation.start_on",
-    "operation.stop_on",
-];
+/// field it omits, [`opentide_compile::crowdstrike::update_rule`]). Not
+/// `operation.start_on` and `operation.stop_on`: no update sends them empty,
+/// so a tenant that holds one the update does not send holds a difference.
+const CLEARED: [&str; 2] = ["tactic", "technique"];
 
 /// The members Falcon writes itself, at the rule's top level: a rule the
 /// tenant holds with them is no different for it. Every other member the
@@ -1360,12 +1357,7 @@ mod tests {
     #[test]
     fn a_cleared_member_is_the_same_as_one_the_tenant_holds_empty_or_not_at_all() {
         let clears = |path: &str| with(&sent(), path, Some("".into()));
-        for path in [
-            "tactic",
-            "technique",
-            "operation.start_on",
-            "operation.stop_on",
-        ] {
+        for path in ["tactic", "technique"] {
             // Sent as `""`: held absent, `null` or `""` is unchanged; held set is not.
             assert!(
                 unchanged(&with(&held(), path, None), &clears(path)),
@@ -1393,12 +1385,32 @@ mod tests {
             &with(&held(), "tactic", Some("".into())),
             &sent()
         ));
-        // Only those four members are cleared by an empty value: an empty
+        // Only those two members are cleared by an empty value: an empty
         // name is not the absent one.
         assert!(!unchanged(
             &with(&held(), "name", None),
             &with(&sent(), "name", Some("".into()))
         ));
+    }
+
+    #[test]
+    fn a_bound_the_tenant_holds_that_the_update_does_not_send_is_a_difference() {
+        // The repository no longer sets it, and a PATCH would keep it: drift reports it.
+        for path in ["operation.start_on", "operation.stop_on"] {
+            let expected = with(&sent(), path, None);
+            assert!(!unchanged(&held(), &expected), "{path} held");
+            // Whatever form the tenant holds it in, even an empty one.
+            for form in [Json::Null, "".into()] {
+                assert!(
+                    !unchanged(&with(&held(), path, Some(form)), &expected),
+                    "{path} held empty"
+                );
+            }
+            assert!(
+                unchanged(&with(&held(), path, None), &expected),
+                "{path} held none"
+            );
+        }
     }
 
     #[test]
