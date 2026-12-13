@@ -254,6 +254,29 @@ impl WriteBack {
     }
 }
 
+/// `path`, with each `[]` the index `indexes` gives in turn; `None` for an
+/// empty path or too few indexes.
+fn bind(path: &[&str], indexes: &[usize]) -> Option<Vec<yaml::Seg>> {
+    if path.is_empty() {
+        return None;
+    }
+    let mut next = indexes.iter();
+    path.iter()
+        .map(|step| match *step {
+            "[]" => next.next().map(|index| yaml::Seg::Index(*index)),
+            key => Some(yaml::Seg::key(key)),
+        })
+        .collect()
+}
+
+/// The member of `json` at `path`.
+fn walk<'a>(json: &'a Json, path: &[yaml::Seg]) -> Option<&'a Json> {
+    path.iter().try_fold(json, |at, seg| match seg {
+        yaml::Seg::Key(key) => at.get(key),
+        yaml::Seg::Index(index) => at.as_array()?.get(*index),
+    })
+}
+
 fn not_expressible(
     finding: usize,
     field: Option<&str>,
@@ -651,14 +674,7 @@ impl Planner<'_> {
             );
         };
         let platform = finding.platform.as_str();
-        let Some(block) = data.get("configurations").and_then(|c| c.get(platform)) else {
-            return self.refuse(
-                index,
-                None,
-                "no_block",
-                format!("the rule has no `configurations.{platform}` block"),
-            );
-        };
+        let block = data.get("configurations").and_then(|c| c.get(platform));
         if finding.paths.is_empty() {
             return self.refuse(
                 index,
@@ -676,7 +692,7 @@ impl Planner<'_> {
         &mut self,
         index: usize,
         finding: &Finding,
-        context: (&Path, &Json, &Json),
+        context: (&Path, &Json, Option<&Json>),
         path: &str,
     ) {
         match Self::field_intent(index, finding, context, path) {
@@ -689,41 +705,51 @@ impl Planner<'_> {
     fn field_intent(
         index: usize,
         finding: &Finding,
-        (file, data, block): (&Path, &Json, &Json),
+        (file, data, block): (&Path, &Json, Option<&Json>),
         path: &str,
     ) -> Result<Intent, (&'static str, String)> {
         let platform = finding.platform.as_str();
-        if let Some(refusal) = reverse::unwritable(platform, path) {
+        if let Some(refusal) =
+            reverse::unwritable(platform, path).or_else(|| reverse::refused(platform, path))
+        {
             return Err(refusal);
         }
-        let field = reverse::lookup(platform, path).ok_or_else(|| {
+        let block = block.ok_or_else(|| {
+            (
+                "no_block",
+                format!("the rule has no `configurations.{platform}` block"),
+            )
+        })?;
+        let (field, indexes) = reverse::lookup(platform, path).ok_or_else(|| {
             (
                 "no_reverse_mapping",
                 format!(
-                    "`{path}` has no reverse mapping on {platform}: the platform's own field, a value opentide does not send, or a field not yet written back"
+                    "`{path}` has no reverse mapping on {platform}: the platform's own field, or a value opentide does not send"
                 ),
             )
         })?;
-        if let Some(part) = field.parts.iter().find(|key| block.get(key).is_some()) {
-            return Err((
-                "compiled_from_parts",
-                format!(
-                    "the block's `{part}` is part of what compiles `{}`",
-                    field.id
-                ),
-            ));
+        for part in field.parts {
+            let at = bind(part, &indexes);
+            if at.as_deref().and_then(|at| walk(block, at)).is_some() {
+                return Err((
+                    "compiled_from_parts",
+                    format!(
+                        "the block's `{}` is part of what compiles `{}`",
+                        part.join(".").replace(".[]", "[]"),
+                        field.id
+                    ),
+                ));
+            }
         }
         let held = reverse::split(path, false)
             .and_then(|segs| reverse::json_at(&finding.held, &segs))
             .ok_or_else(|| ("not_held", format!("the tenant holds no `{path}`")))?;
-        let value = field
-            .text(held)
-            .map_err(|refusal| (refusal.code, refusal.reason))?;
+        let (target, value) = Self::target(platform, (field, &indexes), (data, block), held)?;
         Ok(Intent {
             findings: vec![index],
             file: file.to_path_buf(),
             op: FileOp::Yaml(yaml::Op::Set {
-                path: Self::target(platform, field, data, block)?,
+                path: target,
                 value,
             }),
             check: Some(check::Check {
@@ -737,24 +763,34 @@ impl Planner<'_> {
         })
     }
 
-    /// Where the field is written: the block's own field when it holds one,
-    /// else the shared one the platform compiles from, when no other block of
-    /// the rule reads it.
+    /// Where the field is written and what: the block's own field when it
+    /// holds one, else the shared one the platform compiles from, when no
+    /// other block of the rule reads it.
     fn target(
         platform: &str,
-        field: &reverse::Field,
-        data: &Json,
-        block: &Json,
-    ) -> Result<Vec<yaml::Seg>, (&'static str, String)> {
-        let own = field
-            .block
-            .iter()
-            .try_fold(block, |at, key| at.get(key))
-            .is_some_and(|value| value.as_str().is_some_and(|text| !text.is_empty()));
-        let Some(shared) = field.shared.filter(|_| !own) else {
+        (field, indexes): (&reverse::Field, &[usize]),
+        (data, block): (&Json, &Json),
+        held: &Json,
+    ) -> Result<(Vec<yaml::Seg>, yaml::Value), (&'static str, String)> {
+        let refuse = |refusal: reverse::Refusal| (refusal.code, refusal.reason);
+        let own = bind(field.block, indexes).filter(|at| {
+            walk(block, at).is_some_and(|value| {
+                !value.is_null() && value.as_str().is_none_or(|text| !text.is_empty())
+            })
+        });
+        if let Some(own) = own {
             let mut target = vec![yaml::Seg::key("configurations"), yaml::Seg::key(platform)];
-            target.extend(field.block.iter().map(|key| yaml::Seg::key(key)));
-            return Ok(target);
+            target.extend(own);
+            return Ok((target, field.text(held).map_err(refuse)?));
+        }
+        // An indexed field (one of several cases or queries) is never read
+        // from a level the rule's other entries share.
+        let Some(shared) = field.shared.filter(|_| indexes.is_empty()) else {
+            let (code, reason) = field.unset.unwrap_or((
+                "field_unset",
+                "neither the block nor a shared field sets it, and an unset key is not added",
+            ));
+            return Err((code, format!("{}: {reason}", field.id)));
         };
         let blocks = data
             .get("configurations")
@@ -785,7 +821,10 @@ impl Planner<'_> {
                 ),
             ));
         }
-        Ok(shared.iter().map(|key| yaml::Seg::key(key)).collect())
+        Ok((
+            shared.iter().map(|key| yaml::Seg::key(key)).collect(),
+            field.shared_text(held).map_err(refuse)?,
+        ))
     }
 
     /// `missing`: reported, or with `--delete` and a deployment state that

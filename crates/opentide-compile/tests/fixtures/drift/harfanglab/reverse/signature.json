@@ -1,0 +1,5 @@
+{
+  "field": "signature",
+  "held": "import \"pe\"\n\nrule Loader_Stage2 : loader {\n  strings:\n    $a = \"Global\\\\qx-7732\" ascii wide\n  condition:\n    pe.number_of_sections > 3 and all of them\n}\n",
+  "text": "import \"pe\"\n\nrule Loader_Stage2 : loader {\n  strings:\n    $a = \"Global\\\\qx-7732\" ascii wide\n  condition:\n    pe.number_of_sections > 3 and all of them\n}\n"
+}

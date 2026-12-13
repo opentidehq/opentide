@@ -24,6 +24,12 @@ pub enum Shape {
     Name(&'static [&'static str]),
     /// The name the platform's forward table maps to the held number.
     Number(&'static [(i64, &'static str)]),
+    /// The name the platform's forward table maps to the held string
+    /// (`(held, name)`).
+    Table(&'static [(&'static str, &'static str)]),
+    /// The held integer, when it is in `min..=max`: a number the block holds
+    /// as it is.
+    Int(i64, i64),
 }
 
 /// One field with a reverse mapping.
@@ -35,18 +41,47 @@ pub struct Field {
     pub forward: &'static str,
     /// The paths of the held body it reads, as patterns: `[]` is any index.
     pub body: &'static [&'static str],
-    /// Where in the platform's block it writes.
+    /// Where in the platform's block it writes; `[]` is the index the held
+    /// path has at its own `[]` (the first to the first, and so on). Empty:
+    /// the block has no such field and only the shared one is written.
     pub block: &'static [&'static str],
     /// Where in the rule it writes instead when the block does not set the
     /// field and the platform compiles from this shared one.
     pub shared: Option<&'static [&'static str]>,
-    /// A key of the block that, when it is set, makes the compiled field a
-    /// product of parts (`exclusions`): never written back.
-    pub parts: &'static [&'static str],
+    /// How a held value becomes the shared field's text, when the platform's
+    /// table for the shared field is not the block's.
+    pub shared_shape: Option<Shape>,
+    /// Paths, in the block (with `[]` as in `block`), that when set make the
+    /// compiled field a product of parts (`exclusions`): never written back.
+    pub parts: &'static [&'static [&'static str]],
+    /// Why the field cannot be written when neither the block nor the shared
+    /// field sets it, if more than "an unset key is not added": the code and
+    /// the reason.
+    pub unset: Option<(&'static str, &'static str)>,
     /// How the held value becomes text.
     pub shape: Shape,
 }
 
+const fn text_field(
+    id: &'static str,
+    forward: &'static str,
+    body: &'static [&'static str],
+    block: &'static [&'static str],
+) -> Field {
+    Field {
+        id,
+        forward,
+        body,
+        block,
+        shared: None,
+        shared_shape: None,
+        parts: &[],
+        unset: None,
+        shape: Shape::Text,
+    }
+}
+
+const SHARED_SEVERITY: &[&str] = &["response", "alert_severity"];
 const SENTINEL_SEVERITY: &[&str] = &["Informational", "Low", "Medium", "High"];
 const CROWDSTRIKE_SEVERITY: &[(i64, &str)] = &[
     (10, "Informational"),
@@ -55,113 +90,365 @@ const CROWDSTRIKE_SEVERITY: &[(i64, &str)] = &[
     (70, "High"),
     (90, "Critical"),
 ];
+const SPLUNK_SEVERITY: &[(i64, &str)] = &[
+    (2, "Informational"),
+    (3, "Low"),
+    (4, "Medium"),
+    (5, "High"),
+    (6, "Critical"),
+];
+const CARBON_BLACK_SEVERITY: &[(i64, &str)] = &[
+    (1, "Informational"),
+    (3, "Low"),
+    (6, "Medium"),
+    (8, "High"),
+    (10, "Critical"),
+];
+const GRAYLOG_PRIORITY: &[(i64, &str)] = &[
+    (0, "Informational"),
+    (1, "Low"),
+    (2, "Medium"),
+    (3, "High"),
+    (4, "Critical"),
+];
+const BITDEFENDER_SEVERITY: &[(i64, &str)] = &[(1, "Low"), (2, "Medium"), (3, "High")];
+const DEFENDER_SEVERITY: &[(&str, &str)] = &[
+    ("informational", "Informational"),
+    ("low", "Low"),
+    ("medium", "Medium"),
+    ("high", "High"),
+];
+const EXABEAM_SEVERITY_SHARED: &[(&str, &str)] = &[
+    ("none", "Informational"),
+    ("low", "Low"),
+    ("medium", "Medium"),
+    ("high", "High"),
+    ("critical", "Critical"),
+];
+const EXABEAM_SEVERITY: &[&str] = &["none", "low", "medium", "high", "critical"];
+const DATADOG_SEVERITY: &[&str] = &["info", "low", "medium", "high", "critical"];
+const SYSDIG_PRIORITY: &[(&str, &str)] = &[
+    ("emergency", "EMERGENCY"),
+    ("alert", "ALERT"),
+    ("critical", "CRITICAL"),
+    ("error", "ERROR"),
+    ("warning", "WARNING"),
+    ("notice", "NOTICE"),
+    ("info", "INFORMATIONAL"),
+    ("debug", "DEBUG"),
+];
+const SYSDIG_PRIORITY_SHARED: &[(&str, &str)] = &[
+    ("critical", "Critical"),
+    ("error", "High"),
+    ("warning", "Medium"),
+    ("notice", "Low"),
+    ("info", "Informational"),
+];
 
 const SENTINEL: &[Field] = &[
     Field {
-        id: "query",
-        forward: "sentinel::compile_with_warnings",
-        body: &["properties.query"],
-        block: &["query"],
-        shared: None,
-        parts: &["exclusions"],
-        shape: Shape::Text,
+        parts: &[&["exclusions"]],
+        ..text_field(
+            "query",
+            "sentinel::compile_with_warnings",
+            &["properties.query"],
+            &["query"],
+        )
     },
     Field {
-        id: "severity",
-        forward: "sentinel::compile_with_warnings",
-        body: &["properties.severity"],
-        block: &["alert", "severity"],
-        shared: Some(&["response", "alert_severity"]),
-        parts: &[],
+        shared: Some(SHARED_SEVERITY),
         shape: Shape::Name(SENTINEL_SEVERITY),
+        ..text_field(
+            "severity",
+            "sentinel::compile_with_warnings",
+            &["properties.severity"],
+            &["alert", "severity"],
+        )
     },
 ];
 
-const SPLUNK: &[Field] = &[Field {
-    id: "query",
-    forward: "splunk::create_query",
-    body: &["search", "[].body.search"],
-    block: &["query"],
-    shared: None,
-    parts: &[],
-    shape: Shape::Text,
-}];
+const SPLUNK: &[Field] = &[
+    text_field(
+        "query",
+        "splunk::create_query",
+        &["search", "[].body.search"],
+        &["query"],
+    ),
+    Field {
+        shared: Some(SHARED_SEVERITY),
+        shared_shape: Some(Shape::Number(SPLUNK_SEVERITY)),
+        shape: Shape::Int(1, 6),
+        ..text_field(
+            "severity",
+            "splunk::compile (`alert.severity`)",
+            &["alert\\.severity", "[].body.alert\\.severity"],
+            &["trigger", "severity"],
+        )
+    },
+];
 
-const ELASTIC: &[Field] = &[Field {
-    id: "query",
-    forward: "elastic::compile",
-    body: &["payload.query", "query"],
-    block: &["query"],
-    shared: None,
-    parts: &[],
-    shape: Shape::Text,
-}];
+const ELASTIC: &[Field] = &[text_field(
+    "query",
+    "elastic::compile",
+    &["payload.query", "query"],
+    &["query"],
+)];
 
-const DEFENDER: &[Field] = &[Field {
-    id: "query",
-    forward: "microsoft_defender",
-    body: &[
-        "queryCondition.queryText",
-        "[].body.queryCondition.queryText",
-    ],
-    block: &["query"],
-    shared: None,
-    parts: &["exclusions"],
-    shape: Shape::Text,
-}];
+const DEFENDER: &[Field] = &[
+    Field {
+        parts: &[&["exclusions"]],
+        ..text_field(
+            "query",
+            "microsoft_defender",
+            &[
+                "queryCondition.queryText",
+                "[].body.queryCondition.queryText",
+            ],
+            &["query"],
+        )
+    },
+    Field {
+        shared: Some(SHARED_SEVERITY),
+        shape: Shape::Table(DEFENDER_SEVERITY),
+        shared_shape: Some(Shape::Table(DEFENDER_SEVERITY)),
+        ..text_field(
+            "severity",
+            "microsoft_defender::severity",
+            &[
+                "detectionAction.alertTemplate.severity",
+                "[].body.detectionAction.alertTemplate.severity",
+            ],
+            &["alert", "severity"],
+        )
+    },
+];
 
 const CROWDSTRIKE: &[Field] = &[
+    text_field(
+        "query",
+        "crowdstrike::body",
+        &["search.filter", "[].search.filter", "[].body.search.filter"],
+        &["query"],
+    ),
     Field {
-        id: "query",
-        forward: "crowdstrike::body",
-        body: &["search.filter", "[].search.filter", "[].body.search.filter"],
-        block: &["query"],
-        shared: None,
-        parts: &[],
-        shape: Shape::Text,
-    },
-    Field {
-        id: "severity",
-        forward: "crowdstrike::severity",
-        body: &["severity", "[].severity", "[].body.severity"],
-        block: &["details", "severity"],
-        shared: Some(&["response", "alert_severity"]),
-        parts: &[],
+        shared: Some(SHARED_SEVERITY),
         shape: Shape::Number(CROWDSTRIKE_SEVERITY),
+        ..text_field(
+            "severity",
+            "crowdstrike::severity",
+            &["severity", "[].severity", "[].body.severity"],
+            &["details", "severity"],
+        )
     },
 ];
 
-/// A held path that is never written back, whatever else a platform maps:
-/// whether the rule is enabled on the tenant follows its status (a person's
-/// decision; the block's `enabled` means whether opentide deploys the rule at
-/// all), and a platform's own disable (`autoDisabled`) must not become
-/// `enabled: false`; a Sysdig rule is compiled from the block's parts and its
-/// expanded macros and lists.
-pub fn unwritable(platform: &str, path: &str) -> Option<(&'static str, String)> {
-    let last = split(path, false)?
-        .into_iter()
-        .rev()
-        .find_map(|seg| match seg {
-            Seg::Key(name) => Some(name),
-            _ => None,
-        })?;
-    let own = match (platform, last.as_str()) {
-        (_, "autoDisabled") | ("microsoft_defender", "status") => Some((
-            "platform_disabled",
-            "the platform disabled the rule itself, which must not become `enabled: false`",
-        )),
-        (_, "enabled" | "isEnabled" | "disabled" | "status") => Some((
-            "enabled_state",
-            "whether the rule is enabled on the tenant follows its status, which choosing is a person's decision",
-        )),
-        ("sysdig", _) => Some((
-            "compiled_from_parts",
-            "a Sysdig rule's condition is compiled from the block's parts and its expanded macros and lists",
-        )),
-        _ => None,
-    };
-    own.map(|(code, reason)| (code, reason.to_owned()))
-}
+const SENTINEL_ONE: &[Field] = &[
+    text_field(
+        "query",
+        "sentinel_one::condition_fields",
+        &["data.s1ql", "[].body.data.s1ql", "body.data.s1ql"],
+        &["condition", "single_event", "query"],
+    ),
+    text_field(
+        "sub_query",
+        "sentinel_one::condition_fields",
+        &[
+            "data.correlationParams.subQueries[].subQuery",
+            "[].body.data.correlationParams.subQueries[].subQuery",
+            "body.data.correlationParams.subQueries[].subQuery",
+        ],
+        &["condition", "correlation", "sub_queries", "[]", "query"],
+    ),
+    Field {
+        shared: Some(SHARED_SEVERITY),
+        shape: Shape::Name(&["Low", "Medium", "High", "Critical"]),
+        ..text_field(
+            "severity",
+            "sentinel_one::severity",
+            &[
+                "data.severity",
+                "[].body.data.severity",
+                "body.data.severity",
+            ],
+            &["details", "severity"],
+        )
+    },
+];
+
+const CARBON_BLACK: &[Field] = &[
+    text_field(
+        "query",
+        "carbon_black::report",
+        &[
+            "query",
+            "[].body.query",
+            "body.query",
+            "[].body.iocs_v2[].values[]",
+        ],
+        &["query"],
+    ),
+    Field {
+        shared: Some(SHARED_SEVERITY),
+        shape: Shape::Number(CARBON_BLACK_SEVERITY),
+        ..text_field(
+            "severity",
+            "carbon_black::severity",
+            &["severity", "[].body.severity", "body.severity"],
+            &[],
+        )
+    },
+];
+
+const GRAYLOG: &[Field] = &[
+    text_field(
+        "query",
+        "graylog::Graylog::compile",
+        &[
+            "entity.config.query",
+            "config.query",
+            "body.entity.config.query",
+        ],
+        &["query"],
+    ),
+    Field {
+        shared: Some(SHARED_SEVERITY),
+        shape: Shape::Number(GRAYLOG_PRIORITY),
+        ..text_field(
+            "priority",
+            "graylog::derive_priority",
+            &["entity.priority", "priority", "body.entity.priority"],
+            &["priority"],
+        )
+    },
+];
+
+const EXABEAM: &[Field] = &[
+    text_field(
+        "query",
+        "exabeam::sequence",
+        &[
+            "sequencesConfig.sequences[].query",
+            "body.sequencesConfig.sequences[].query",
+        ],
+        &["sequences", "[]", "query"],
+    ),
+    Field {
+        shared: Some(SHARED_SEVERITY),
+        shared_shape: Some(Shape::Table(EXABEAM_SEVERITY_SHARED)),
+        shape: Shape::Name(EXABEAM_SEVERITY),
+        ..text_field(
+            "severity",
+            "exabeam::derive_severity",
+            &["severity", "body.severity"],
+            &["severity"],
+        )
+    },
+];
+
+const DATADOG: &[Field] = &[
+    Field {
+        parts: &[&["queries", "[]", "rules"]],
+        ..text_field(
+            "query",
+            "datadog::query",
+            &["queries[].query", "body.queries[].query"],
+            &["queries", "[]", "query"],
+        )
+    },
+    text_field(
+        "condition",
+        "datadog::case",
+        &["cases[].condition", "body.cases[].condition"],
+        &["cases", "[]", "condition"],
+    ),
+    Field {
+        shape: Shape::Name(DATADOG_SEVERITY),
+        ..text_field(
+            "severity",
+            "datadog::case_status",
+            &["cases[].status", "body.cases[].status"],
+            &["cases", "[]", "severity"],
+        )
+    },
+];
+
+const BITDEFENDER: &[Field] = &[Field {
+    shared: Some(SHARED_SEVERITY),
+    shape: Shape::Number(BITDEFENDER_SEVERITY),
+    ..text_field(
+        "severity",
+        "bitdefender::derive_severity",
+        &["params.settings.severity", "[].params.settings.severity"],
+        &["severity"],
+    )
+}];
+
+const HARFANGLAB: &[Field] = &[Field {
+    unset: Some((
+        "compiled_from_parts",
+        "the rule is a Sigma rule built from the block's parts, or a YARA rule assembled from `meta`, `strings`, `condition` and `imports`; only a YARA `signature` is sent as written",
+    )),
+    ..text_field(
+        "signature",
+        "harfanglab::yara_body (`deployed_signature`)",
+        &["content", "[].body.content", "body.content"],
+        &["yara", "signature"],
+    )
+}];
+
+const SYSDIG: &[Field] = &[Field {
+    shared: Some(SHARED_SEVERITY),
+    shared_shape: Some(Shape::Table(SYSDIG_PRIORITY_SHARED)),
+    shape: Shape::Table(SYSDIG_PRIORITY),
+    ..text_field(
+        "priority",
+        "sysdig::derive_priority",
+        &["details.priority", "body.details.priority"],
+        &["priority"],
+    )
+}];
+
+/// A held path whose field is judged not expressible, with the specific code
+/// and reason: the platform compiles it from parts, or from one alert level
+/// that also feeds another field.
+const REFUSED: &[(&str, &str, &str, &str)] = &[
+    (
+        "elastic",
+        "severity",
+        "derived_field",
+        "Kibana's `severity` and `risk_score` are both derived from one alert level (the block's `severity` or `response.alert_severity`), with `low` standing for two names: writing one changes the other, and neither is a 1:1 field",
+    ),
+    (
+        "elastic",
+        "risk_score",
+        "derived_field",
+        "`risk_score` is derived from the alert level unless the block sets `risk`; it is not a 1:1 field",
+    ),
+    (
+        "google_secops",
+        "text",
+        "compiled_from_parts",
+        "the YARA-L rule is assembled from the block's `events`, `condition` and the other sections plus generated `meta`; its text is not split back into them",
+    ),
+    (
+        "exabeam",
+        "sequencesConfig.sequences[].condition",
+        "compiled_from_parts",
+        "an Exabeam sequence's condition is built from the block's `threshold` parts",
+    ),
+    (
+        "harfanglab",
+        "detection",
+        "compiled_from_parts",
+        "a Sigma rule's detection is YAML built from the block's `sigma` parts",
+    ),
+    (
+        "bitdefender",
+        "params.settings.criteria",
+        "compiled_from_parts",
+        "a Basic rule's criteria are built from the block's `criteria` parts",
+    ),
+];
 
 /// The platform's fields that have a reverse mapping.
 pub fn fields(platform: &str) -> &'static [Field] {
@@ -171,33 +458,115 @@ pub fn fields(platform: &str) -> &'static [Field] {
         "elastic" => ELASTIC,
         "microsoft_defender" => DEFENDER,
         "crowdstrike" => CROWDSTRIKE,
+        "sentinel_one" => SENTINEL_ONE,
+        "carbon_black_cloud" => CARBON_BLACK,
+        "graylog" => GRAYLOG,
+        "exabeam" => EXABEAM,
+        "datadog" => DATADOG,
+        "bitdefender" => BITDEFENDER,
+        "harfanglab" => HARFANGLAB,
+        "sysdig" => SYSDIG,
         _ => &[],
     }
 }
 
-/// The platform's field the held `path` belongs to.
-pub fn lookup(platform: &str, path: &str) -> Option<&'static Field> {
-    fields(platform)
+/// The platform's field the held `path` belongs to, with the indexes the
+/// path has where the field's body pattern has `[]`.
+pub fn lookup(platform: &str, path: &str) -> Option<(&'static Field, Vec<usize>)> {
+    fields(platform).iter().find_map(|field| {
+        field
+            .body
+            .iter()
+            .find_map(|pattern| match_indexes(pattern, path))
+            .map(|indexes| (field, indexes))
+    })
+}
+
+/// The specific refusal of a held path the platform's compiler makes from
+/// parts or from a shared level (the `REFUSED` table): a path equal to the entry's, or
+/// below it.
+pub fn refused(platform: &str, path: &str) -> Option<(&'static str, String)> {
+    let segs = split(path, false)?;
+    REFUSED
         .iter()
-        .find(|field| field.body.iter().any(|pattern| matches(pattern, path)))
+        .find(|(name, prefix, ..)| {
+            *name == platform
+                && split(prefix, true).is_some_and(|prefix| {
+                    segs.len() >= prefix.len()
+                        && prefix.iter().zip(&segs).all(|(p, s)| step_matches(p, s))
+                })
+        })
+        .map(|(_, _, code, reason)| (*code, (*reason).to_owned()))
+}
+
+fn step_matches(pattern: &Seg, path: &Seg) -> bool {
+    match (pattern, path) {
+        (Seg::AnyIndex, Seg::Index(_)) => true,
+        (Seg::Key(a), Seg::Key(b)) => a == b,
+        (Seg::Index(a), Seg::Index(b)) => a == b,
+        _ => false,
+    }
 }
 
 /// Whether `path` is `pattern`, where `[]` in the pattern stands for any
 /// index.
 pub fn matches(pattern: &str, path: &str) -> bool {
-    let (Some(pattern), Some(path)) = (split(pattern, true), split(path, false)) else {
-        return false;
+    match_indexes(pattern, path).is_some()
+}
+
+/// The indexes `path` has where `pattern` has `[]`, when it is `pattern`.
+pub fn match_indexes(pattern: &str, path: &str) -> Option<Vec<usize>> {
+    let (pattern, path) = (split(pattern, true)?, split(path, false)?);
+    if pattern.len() != path.len() {
+        return None;
+    }
+    let mut indexes = Vec::new();
+    for (pattern, path) in pattern.iter().zip(&path) {
+        if !step_matches(pattern, path) {
+            return None;
+        }
+        if let (Seg::AnyIndex, Seg::Index(index)) = (pattern, path) {
+            indexes.push(*index);
+        }
+    }
+    Some(indexes)
+}
+
+/// A held path that is never written back, whatever else a platform maps:
+/// whether the rule is enabled on the tenant follows its status (a person's
+/// decision; the block's `enabled` means whether opentide deploys the rule at
+/// all), and a platform's own disable (`autoDisabled`) must not become
+/// `enabled: false`; a Sysdig rule is compiled from the block's parts and its
+/// expanded macros and lists.
+pub fn unwritable(platform: &str, path: &str) -> Option<(&'static str, String)> {
+    let segs = split(path, false)?;
+    let last = segs.iter().rev().find_map(|seg| match seg {
+        Seg::Key(name) => Some(name.clone()),
+        _ => None,
+    })?;
+    // `status` is a rule's enabled state only as a member of the body itself:
+    // Datadog's `cases[].status` is the case's severity.
+    let top_status = segs.len() == 1 && last == "status";
+    let own = match (platform, last.as_str()) {
+        (_, "autoDisabled") | ("microsoft_defender", "status") => Some((
+            "platform_disabled",
+            "the platform disabled the rule itself, which must not become `enabled: false`",
+        )),
+        (_, "enabled" | "isEnabled" | "disabled") => Some((
+            "enabled_state",
+            "whether the rule is enabled on the tenant follows its status, which choosing is a person's decision",
+        )),
+        _ if top_status => Some((
+            "enabled_state",
+            "whether the rule is enabled on the tenant follows its status, which choosing is a person's decision",
+        )),
+        ("sysdig", "condition") => Some((
+            "compiled_from_parts",
+            "a Sysdig rule's condition is compiled from the block's parts and its expanded macros and lists",
+        )),
+        _ => None,
     };
-    pattern.len() == path.len()
-        && pattern
-            .iter()
-            .zip(&path)
-            .all(|(pattern, path)| match (pattern, path) {
-                (Seg::AnyIndex, Seg::Index(_)) => true,
-                (Seg::Key(a), Seg::Key(b)) => a == b,
-                (Seg::Index(a), Seg::Index(b)) => a == b,
-                _ => false,
-            })
+    own.map(|(code, reason)| (code, reason.to_owned()))
 }
 
 /// A step of a body path.
@@ -310,6 +679,20 @@ impl Field {
     /// A [`Refusal`]: the held value is not a string, or is outside the
     /// block's schema.
     pub fn text(&self, held: &Json) -> Result<Value, Refusal> {
+        self.text_as(self.shape, held)
+    }
+
+    /// The value to write for `held` into the shared field, which the platform
+    /// may map with a table of its own.
+    ///
+    /// # Errors
+    ///
+    /// As [`Field::text`].
+    pub fn shared_text(&self, held: &Json) -> Result<Value, Refusal> {
+        self.text_as(self.shared_shape.unwrap_or(self.shape), held)
+    }
+
+    fn text_as(&self, shape: Shape, held: &Json) -> Result<Value, Refusal> {
         let outside = |what: &str| Refusal {
             code: "outside_schema",
             reason: format!(
@@ -317,18 +700,27 @@ impl Field {
                 self.id
             ),
         };
-        match (self.shape, held) {
-            (Shape::Text, Json::Str(text)) => Ok(Value::Text(text.clone())),
-            (Shape::Name(names), Json::Str(text)) => names
+        let text = |name: &str| Ok(Value::Text(name.to_owned()));
+        match (shape, held) {
+            (Shape::Text, Json::Str(held)) => text(held),
+            (Shape::Name(names), Json::Str(held)) => names
                 .iter()
-                .find(|name| **name == text)
-                .map(|name| Value::Text((*name).to_owned()))
-                .ok_or_else(|| outside(&format!("`{text}`"))),
+                .find(|name| **name == held)
+                .map_or_else(|| Err(outside(&format!("`{held}`"))), |name| text(name)),
+            (Shape::Table(table), Json::Str(held)) => {
+                table.iter().find(|(from, _)| from == held).map_or_else(
+                    || Err(outside(&format!("`{held}`"))),
+                    |(_, name)| text(name),
+                )
+            }
             (Shape::Number(table), Json::Int(number)) => table
                 .iter()
-                .find(|(held, _)| held == number)
-                .map(|(_, name)| Value::Text((*name).to_owned()))
-                .ok_or_else(|| outside(&number.to_string())),
+                .find(|(from, _)| from == number)
+                .map_or_else(|| Err(outside(&number.to_string())), |(_, name)| text(name)),
+            (Shape::Int(min, max), Json::Int(number)) if (min..=max).contains(number) => {
+                Ok(Value::Int(*number))
+            }
+            (Shape::Int(..), Json::Int(number)) => Err(outside(&number.to_string())),
             _ => Err(outside("a value of another type")),
         }
     }
@@ -401,21 +793,22 @@ mod tests {
     fn only_the_fields_of_the_platforms_written_back_have_a_mapping() {
         for (platform, fields) in [
             ("sentinel", 2),
-            ("splunk", 1),
+            ("splunk", 2),
             ("elastic", 1),
-            ("microsoft_defender", 1),
+            ("microsoft_defender", 2),
             ("crowdstrike", 2),
+            ("sentinel_one", 3),
+            ("carbon_black_cloud", 2),
+            ("graylog", 2),
+            ("exabeam", 2),
+            ("datadog", 3),
+            ("bitdefender", 1),
+            ("harfanglab", 1),
+            ("sysdig", 1),
         ] {
             assert_eq!(fields_of(platform), fields, "{platform}");
         }
-        for platform in [
-            "sysdig",
-            "graylog",
-            "carbon_black_cloud",
-            "datadog",
-            "nope",
-            "",
-        ] {
+        for platform in ["google_secops", "nope", ""] {
             assert_eq!(fields_of(platform), 0, "{platform}");
         }
     }
@@ -427,31 +820,31 @@ mod tests {
     #[test]
     fn a_path_finds_the_field_it_belongs_to() {
         assert_eq!(
-            lookup("sentinel", "properties.query").map(|f| f.id),
+            lookup("sentinel", "properties.query").map(|f| f.0.id),
             Some("query")
         );
         assert_eq!(
-            lookup("sentinel", "properties.severity").map(|f| f.id),
+            lookup("sentinel", "properties.severity").map(|f| f.0.id),
             Some("severity")
         );
         assert_eq!(
-            lookup("crowdstrike", "[0].body.severity").map(|f| f.id),
+            lookup("crowdstrike", "[0].body.severity").map(|f| f.0.id),
             Some("severity")
         );
         assert_eq!(
-            lookup("crowdstrike", "[0].search.filter").map(|f| f.id),
+            lookup("crowdstrike", "[0].search.filter").map(|f| f.0.id),
             Some("query")
         );
         assert_eq!(
-            lookup("splunk", "[1].body.search").map(|f| f.id),
+            lookup("splunk", "[1].body.search").map(|f| f.0.id),
             Some("query")
         );
         assert_eq!(
-            lookup("sentinel", "properties.queryFrequency").map(|f| f.id),
+            lookup("sentinel", "properties.queryFrequency").map(|f| f.0.id),
             None
         );
-        assert_eq!(lookup("splunk", "properties.query").map(|f| f.id), None);
-        assert_eq!(lookup("nope", "properties.query").map(|f| f.id), None);
+        assert_eq!(lookup("splunk", "properties.query").map(|f| f.0.id), None);
+        assert_eq!(lookup("nope", "properties.query").map(|f| f.0.id), None);
     }
 
     #[test]
@@ -550,5 +943,94 @@ mod tests {
         assert!(!matches("a.b", "a..b"));
         assert!(matches("a\\.b", "a\\.b"));
         assert!(!matches("a", "b"));
+    }
+
+    #[test]
+    fn the_indexes_of_a_path_are_those_the_pattern_has_a_gap_at() {
+        assert_eq!(match_indexes("a[].b[].c", "a[3].b[1].c"), Some(vec![3, 1]));
+        assert_eq!(match_indexes("a.b", "a.b"), Some(vec![]));
+        assert_eq!(match_indexes("a[].b", "a[3].c"), None);
+        assert_eq!(match_indexes("a[].b", "a.b"), None);
+        assert_eq!(match_indexes("a[1].b", "a[2].b"), None);
+        assert_eq!(match_indexes("a[].b", "a[3].b.c"), None);
+        assert_eq!(match_indexes("a[", "a[3]"), None);
+        assert_eq!(
+            lookup("datadog", "queries[2].query").map(|f| f.1),
+            Some(vec![2])
+        );
+        assert!(lookup("datadog", "queries[x].query").is_none());
+    }
+
+    #[test]
+    fn a_derived_or_assembled_field_has_its_own_refusal() {
+        let code = |platform: &str, path: &str| refused(platform, path).map(|(code, _)| code);
+        assert_eq!(code("elastic", "severity"), Some("derived_field"));
+        assert_eq!(code("elastic", "risk_score"), Some("derived_field"));
+        assert_eq!(code("google_secops", "text"), Some("compiled_from_parts"));
+        assert_eq!(
+            code("exabeam", "sequencesConfig.sequences[2].condition.value"),
+            Some("compiled_from_parts")
+        );
+        assert_eq!(code("exabeam", "sequencesConfig.sequences[2].query"), None);
+        assert_eq!(
+            code("exabeam", "sequencesConfig.sequences[x].condition"),
+            None
+        );
+        assert_eq!(code("sentinel", "severity"), None);
+        assert_eq!(code("elastic", "severity_x"), None);
+        assert_eq!(code("elastic", ""), None);
+        assert!(refused("elastic", "severity").unwrap().1.len() > 40);
+    }
+
+    #[test]
+    fn tables_and_integers_map_as_the_forward_mapping_does() {
+        let priority = &SYSDIG[0];
+        assert_eq!(
+            priority.text(&Json::Str("info".into())),
+            Ok(Value::Text("INFORMATIONAL".into()))
+        );
+        assert_eq!(
+            priority.shared_text(&Json::Str("info".into())),
+            Ok(Value::Text("Informational".into()))
+        );
+        assert_eq!(
+            priority.shared_text(&Json::Str("error".into())),
+            Ok(Value::Text("High".into()))
+        );
+        assert_eq!(
+            priority.text(&Json::Str("error".into())),
+            Ok(Value::Text("ERROR".into()))
+        );
+        assert!(
+            priority
+                .shared_text(&Json::Str("emergency".into()))
+                .is_err(),
+            "no shared name gives it"
+        );
+        assert!(priority.text(&Json::Int(1)).is_err());
+        let severity = &SPLUNK[1];
+        assert_eq!(severity.text(&Json::Int(1)), Ok(Value::Int(1)));
+        assert_eq!(severity.text(&Json::Int(6)), Ok(Value::Int(6)));
+        assert!(severity.text(&Json::Int(0)).is_err());
+        assert!(severity.text(&Json::Int(7)).is_err());
+        assert!(severity.text(&Json::Str("5".into())).is_err());
+        assert_eq!(
+            severity.shared_text(&Json::Int(2)),
+            Ok(Value::Text("Informational".into()))
+        );
+        assert!(severity.shared_text(&Json::Int(1)).is_err());
+        // A field with no shared table of its own reads the shared one as it reads its own.
+        assert_eq!(
+            SENTINEL[1].shared_text(&Json::Str("Low".into())),
+            Ok(Value::Text("Low".into()))
+        );
+    }
+
+    #[test]
+    fn a_status_is_an_enabled_state_only_at_the_top() {
+        let code = |platform: &str, path: &str| unwritable(platform, path).map(|(code, _)| code);
+        assert_eq!(code("datadog", "cases[0].status"), None);
+        assert_eq!(code("datadog", "status"), Some("enabled_state"));
+        assert_eq!(code("sysdig", "details.priority"), None);
     }
 }
