@@ -1048,8 +1048,7 @@ fn apply_to_a_tenant_that_goes_away(
     let served = std::thread::spawn(move || {
         let mut seen = Vec::new();
         let mut listener = Some(listener);
-        loop {
-            let Some(open) = listener.as_ref() else { break };
+        while let Some(open) = listener.as_ref() {
             let Ok((mut stream, _)) = open.accept() else {
                 break;
             };
