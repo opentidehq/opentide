@@ -1181,12 +1181,19 @@ fn a_held_text_that_does_not_compile_back_to_itself_is_refused() {
     );
     let write_back = plan(&ws, &[finding], &options());
     assert!(write_back.files().is_empty());
-    assert_eq!(codes(&write_back), ["round_trip"]);
-    assert!(
-        write_back.not_expressible[0]
-            .reason
-            .contains("does not give what the tenant holds")
+    assert_eq!(codes(&write_back), ["forward_normalises"]);
+    // Trailing white space too: Splunk trims both ends, and nothing is
+    // written that would not compile back.
+    let finding = rule(
+        "splunk",
+        SPLUNK_UUID,
+        State::Drifted,
+        json(r#"{"search":"index=main  "}"#),
+        &["search"],
     );
+    let write_back = plan(&ws, &[finding], &options());
+    assert!(write_back.files().is_empty());
+    assert_eq!(codes(&write_back), ["forward_normalises"]);
 }
 
 #[test]
@@ -1895,4 +1902,353 @@ fn a_rule_field_is_not_written_when_the_platforms_tenants_cannot_be_read() {
     let write_back = plan(&ws, &[filter("prod", "index=new")], &options());
     assert!(write_back.files().is_empty());
     assert_eq!(codes(&write_back), ["config_unreadable"]);
+}
+
+// --- the platforms written back after the first six ---------------------------
+
+const S1_UUID: &str = "00000000-0000-4000-8003-000000000004";
+const CBC_UUID: &str = "00000000-0000-4000-8003-000000000005";
+const DEFENDER_UUID: &str = "00000000-0000-4000-8003-000000000002";
+const HARFANGLAB_UUID: &str = "00000000-0000-4000-8003-000000000007";
+
+fn setup(platform: &str, lines: &str) -> (String, String) {
+    (
+        format!("/ws/.opentide/configurations/platforms/{platform}.toml"),
+        format!(
+            "[platform]\nenabled = true\n\n[[tenants]]\nname = \"prod\"\n[tenants.setup]\n{lines}"
+        ),
+    )
+}
+
+#[test]
+fn a_correlation_sub_query_is_written_to_its_own_index_and_the_severity_to_the_shared_level() {
+    let (path, config) = setup("sentinel_one", "site_id = \"123\"\n");
+    let two =
+        "          - query: EventType = \"Process Create\"\n            matches_required: 1\n";
+    let (ws, _) = workspace_with(
+        &[(
+            "/ws/objects/rules/rule-0004-sentinel-one-s1ql.yaml",
+            two,
+            "          - query: EventType = \"Process Create\"\n            matches_required: 1\n          - query: A = 1\n            matches_required: 2\n",
+        )],
+        &[(&path, &config)],
+    );
+    let held = r#"{"severity":"Critical","correlationParams":{"subQueries":[{"subQuery":"EventType = \"Process Create\""},{"subQuery":"B = 2"}]}}"#;
+    let finding = rule(
+        "sentinel_one",
+        S1_UUID,
+        State::Drifted,
+        json(held),
+        &["correlationParams.subQueries[1].subQuery", "severity"],
+    );
+    let write_back = plan(&ws, &[finding], &options());
+    assert!(
+        write_back.not_expressible.is_empty(),
+        "{:?}",
+        write_back.not_expressible
+    );
+    let after = &write_back.files()[0].after;
+    assert!(
+        after.contains("          - query: B = 2\n            matches_required: 2\n"),
+        "{after}"
+    );
+    assert!(
+        after.contains("response:\n  alert_severity: Critical\n"),
+        "{after}"
+    );
+    assert!(
+        after.contains("query: EventType = \"Process Create\"\n"),
+        "{after}"
+    );
+}
+
+#[test]
+fn a_single_event_query_is_not_written_into_a_correlation() {
+    let (path, config) = setup("sentinel_one", "site_id = \"123\"\n");
+    let (ws, _) = workspace_with(&[], &[(&path, &config)]);
+    let finding = rule(
+        "sentinel_one",
+        S1_UUID,
+        State::Drifted,
+        json(r#"{"s1ql":"A = 1"}"#),
+        &["s1ql"],
+    );
+    let write_back = plan(&ws, &[finding], &options());
+    assert_eq!(codes(&write_back), ["field_unset"]);
+}
+
+#[test]
+fn a_carbon_black_report_s_query_and_severity_are_written_back() {
+    let (path, config) = setup(
+        "carbon_black_cloud",
+        "url = \"https://cbc.example/\"\norg_key = \"ORG\"\nwatchlist = \"Tenant List\"\n",
+    );
+    let (ws, _) = workspace_with(&[], &[(&path, &config)]);
+    let held = r#"{"iocs_v2":{"00000000-0000-4000-8003-000000000005":{"values":["process_name:powershell.exe"]}},"severity":3}"#;
+    let finding = rule(
+        "carbon_black_cloud",
+        CBC_UUID,
+        State::Drifted,
+        json(held),
+        &[
+            "iocs_v2.00000000-0000-4000-8003-000000000005.values[0]",
+            "severity",
+        ],
+    );
+    let write_back = plan(&ws, &[finding], &options());
+    assert!(
+        write_back.not_expressible.is_empty(),
+        "{:?}",
+        write_back.not_expressible
+    );
+    let after = &write_back.files()[0].after;
+    assert!(after.contains("process_name:powershell.exe"), "{after}");
+    assert!(
+        after.contains("response:\n  alert_severity: Low\n"),
+        "{after}"
+    );
+}
+
+#[test]
+fn a_sysdig_priority_is_written_and_the_condition_never_is() {
+    let (ws, _) = workspace();
+    let held = r#"{"details":{"priority":"error","condition":{"condition":"x"}}}"#;
+    let finding = rule(
+        "sysdig",
+        SYSDIG_UUID,
+        State::Drifted,
+        json(held),
+        &["details.condition.condition", "details.priority"],
+    );
+    let write_back = plan(&ws, &[finding], &options());
+    // The rule's tenant `staging` is the corpus's own: the round trip runs.
+    assert_eq!(codes(&write_back), ["compiled_from_parts"]);
+    assert_eq!(
+        write_back.not_expressible[0].field.as_deref(),
+        Some("details.condition.condition")
+    );
+    let after = &write_back.files()[0].after;
+    assert!(
+        after.contains("response:\n  alert_severity: High\n"),
+        "{after}"
+    );
+}
+
+#[test]
+fn a_defender_severity_name_is_written_and_a_level_two_names_share_is_still_one_name() {
+    let (ws, _) = workspace();
+    let held = r#"{"detectionAction":{"alertTemplate":{"severity":"low"}}}"#;
+    let finding = rule(
+        "microsoft_defender",
+        DEFENDER_UUID,
+        State::Drifted,
+        json(held),
+        &["detectionAction.alertTemplate.severity"],
+    );
+    let write_back = plan(&ws, &[finding], &options());
+    assert!(
+        write_back.not_expressible.is_empty(),
+        "{:?}",
+        write_back.not_expressible
+    );
+    assert!(
+        write_back.files()[0]
+            .after
+            .contains("response:\n  alert_severity: Low\n")
+    );
+}
+
+#[test]
+fn what_a_platform_derives_or_assembles_is_refused_with_its_own_code() {
+    let (ws, _) = workspace();
+    let cases = [
+        (
+            "elastic",
+            ELASTIC_UUID,
+            r#"{"severity":"high"}"#,
+            "severity",
+            "derived_field",
+        ),
+        (
+            "elastic",
+            ELASTIC_UUID,
+            r#"{"risk_score":73}"#,
+            "risk_score",
+            "derived_field",
+        ),
+        (
+            "google_secops",
+            ELASTIC_UUID,
+            r#"{"text":"rule r {}"}"#,
+            "text",
+            "compiled_from_parts",
+        ),
+        (
+            "exabeam",
+            ELASTIC_UUID,
+            r#"{}"#,
+            "sequencesConfig.sequences[0].condition.value",
+            "compiled_from_parts",
+        ),
+        (
+            "bitdefender",
+            ELASTIC_UUID,
+            r#"{}"#,
+            "settings.criteriaList[0]",
+            "compiled_from_parts",
+        ),
+    ];
+    for (platform, uuid, held, path, code) in cases {
+        let finding = rule(platform, uuid, State::Drifted, json(held), &[path]);
+        let write_back = plan(&ws, &[finding], &options());
+        assert_eq!(codes(&write_back), [code], "{platform} {path}");
+        assert!(write_back.not_expressible[0].reason.len() > 20);
+    }
+}
+
+#[test]
+fn a_harfanglab_sigma_rule_is_not_written_back_from_its_yaml() {
+    let (ws, _) = workspace();
+    let finding = rule(
+        "harfanglab",
+        HARFANGLAB_UUID,
+        State::Drifted,
+        json(r#"{"content":"title: x\n"}"#),
+        &["content"],
+    );
+    let write_back = plan(&ws, &[finding], &options());
+    assert_eq!(codes(&write_back), ["compiled_from_parts"]);
+    assert!(write_back.not_expressible[0].reason.contains("Sigma"));
+}
+
+#[test]
+fn an_empty_or_null_block_field_is_unset_and_the_shared_level_is_written_instead() {
+    for unset in ["\"\"", "null"] {
+        let (ws, _) = workspace_with(
+            &[(
+                SENTINEL,
+                "      title: Sentinel KQL Rule\n",
+                &format!("      title: Sentinel KQL Rule\n      severity: {unset}\n"),
+            )],
+            &[],
+        );
+        let held = r#"{"properties":{"severity":"Low"}}"#;
+        let write_back = plan(&ws, &[sentinel(held, &["properties.severity"])], &options());
+        assert!(
+            write_back.not_expressible.is_empty(),
+            "{unset}: {:?}",
+            write_back.not_expressible
+        );
+        assert_eq!(
+            write_back.files()[0].paths[0],
+            "response.alert_severity",
+            "{unset}"
+        );
+        assert!(
+            write_back.files()[0]
+                .after
+                .contains(&format!("severity: {unset}\n")),
+            "{unset}"
+        );
+    }
+}
+
+#[test]
+fn a_defender_query_with_exclusions_is_compiled_from_parts() {
+    let (ws, _) = workspace_with(
+        &[(
+            "/ws/objects/rules/rule-0002-defender-kql.yaml",
+            "    status: STAGING\n",
+            "    status: STAGING\n    exclusions:\n      - query: \"| where x == 1\"\n        reason: noise\n",
+        )],
+        &[],
+    );
+    let held = r#"{"queryCondition":{"queryText":"DeviceProcessEvents | take 2"}}"#;
+    let finding = rule(
+        "microsoft_defender",
+        DEFENDER_UUID,
+        State::Drifted,
+        json(held),
+        &["queryCondition.queryText"],
+    );
+    let write_back = plan(&ws, &[finding], &options());
+    assert_eq!(codes(&write_back), ["compiled_from_parts"]);
+    assert!(write_back.files().is_empty());
+}
+
+#[test]
+fn a_defender_severity_the_block_sets_is_written_there_by_name() {
+    let (ws, _) = workspace_with(
+        &[(
+            "/ws/objects/rules/rule-0002-defender-kql.yaml",
+            "      title: Defender KQL Rule\n",
+            "      title: Defender KQL Rule\n      severity: Low\n",
+        )],
+        &[],
+    );
+    let held = r#"{"detectionAction":{"alertTemplate":{"severity":"informational"}}}"#;
+    let finding = rule(
+        "microsoft_defender",
+        DEFENDER_UUID,
+        State::Drifted,
+        json(held),
+        &["detectionAction.alertTemplate.severity"],
+    );
+    let write_back = plan(&ws, &[finding], &options());
+    assert!(
+        write_back.not_expressible.is_empty(),
+        "{:?}",
+        write_back.not_expressible
+    );
+    let after = &write_back.files()[0].after;
+    assert!(after.contains("      severity: Informational\n"), "{after}");
+    assert!(
+        after.contains("response:\n  alert_severity: High\n"),
+        "the shared level stays: {after}"
+    );
+    assert_eq!(
+        write_back.files()[0].paths[0],
+        "configurations.microsoft_defender.alert.severity"
+    );
+}
+
+#[test]
+fn a_carbon_black_entry_of_another_rule_or_a_shared_reports_severity_is_not_written() {
+    let (path, config) = setup(
+        "carbon_black_cloud",
+        "url = \"https://cbc.example/\"\norg_key = \"ORG\"\nwatchlist = \"Tenant List\"\n",
+    );
+    let (ws, _) = workspace_with(&[], &[(&path, &config)]);
+    // Another rule's IOC in the same report.
+    let held = r#"{"iocs_v2":{"99999999-2222-4333-8444-555555555555":{"values":["a"]}}}"#;
+    let finding = rule(
+        "carbon_black_cloud",
+        CBC_UUID,
+        State::Drifted,
+        json(held),
+        &["iocs_v2.99999999-2222-4333-8444-555555555555.values[0]"],
+    );
+    let write_back = plan(&ws, &[finding], &options());
+    assert!(write_back.files().is_empty());
+    assert_eq!(codes(&write_back), ["not_own_entry"]);
+    // A report the block names other than the rule's own is shared: its
+    // severity is the highest of its rules'.
+    let (ws, _) = workspace_with(
+        &[(
+            "/ws/objects/rules/rule-0005-carbon-black-lucene.yaml",
+            "    status: STAGING\n",
+            "    status: STAGING\n    report: Shared Report\n",
+        )],
+        &[(&path, &config)],
+    );
+    let finding = rule(
+        "carbon_black_cloud",
+        CBC_UUID,
+        State::Drifted,
+        json(r#"{"severity":8}"#),
+        &["severity"],
+    );
+    let write_back = plan(&ws, &[finding], &options());
+    assert!(write_back.files().is_empty(), "{:?}", write_back.files());
+    assert_eq!(codes(&write_back), ["shared_block"]);
 }

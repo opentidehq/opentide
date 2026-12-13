@@ -24,6 +24,12 @@ pub enum Shape {
     Name(&'static [&'static str]),
     /// The name the platform's forward table maps to the held number.
     Number(&'static [(i64, &'static str)]),
+    /// The name the platform's forward table maps to the held string
+    /// (`(held, name)`).
+    Table(&'static [(&'static str, &'static str)]),
+    /// The held integer, when it is in `min..=max`: a number the block holds
+    /// as it is.
+    Int(i64, i64),
 }
 
 /// One field with a reverse mapping.
@@ -33,20 +39,76 @@ pub struct Field {
     pub id: &'static str,
     /// The module whose forward mapping this inverts.
     pub forward: &'static str,
-    /// The paths of the held body it reads, as patterns: `[]` is any index.
-    pub body: &'static [&'static str],
-    /// Where in the platform's block it writes.
+    /// The paths of the held body it reads, as the connector's differences
+    /// name them: `[]` is any index (kept, in order, for the block's `[]`),
+    /// `*` any key.
+    pub held: &'static [&'static str],
+    /// Where the compiled rule holds the field, as patterns: `[]` is any
+    /// index (a wrapper), `[@]` the next index the held path had.
+    pub compiled: &'static [&'static str],
+    /// Where in the platform's block it writes; `[]` is the index the held
+    /// path has at its own `[]` (the first to the first, and so on). Empty:
+    /// the block has no such field and only the shared one is written.
     pub block: &'static [&'static str],
     /// Where in the rule it writes instead when the block does not set the
     /// field and the platform compiles from this shared one.
     pub shared: Option<&'static [&'static str]>,
-    /// A key of the block that, when it is set, makes the compiled field a
-    /// product of parts (`exclusions`): never written back.
-    pub parts: &'static [&'static str],
+    /// How a held value becomes the shared field's text, when the platform's
+    /// table for the shared field is not the block's.
+    pub shared_shape: Option<Shape>,
+    /// Paths, in the block (with `[]` as in `block`), that when set make the
+    /// compiled field a product of parts (`exclusions`): never written back.
+    pub parts: &'static [&'static [&'static str]],
+    /// Why the field cannot be written when neither the block nor the shared
+    /// field sets it, if more than "an unset key is not added": the code and
+    /// the reason.
+    pub unset: Option<(&'static str, &'static str)>,
     /// How the held value becomes text.
     pub shape: Shape,
+    /// Held numbers whose meaning depends on something the read-back does not
+    /// carry (a server version): never written, whichever way they read.
+    pub ambiguous: &'static [(i64, &'static str)],
+    /// Text the forward mapping would not send as written: `newline`
+    /// (a line break), `trim` (white space at either end), `cr` (a carriage
+    /// return), with why.
+    pub forbid: Option<(&'static str, &'static str)>,
+    /// How the platform reads a held value and the compiled one as equal
+    /// where they are written differently (Sysdig's `info` and `INFORMATIONAL`),
+    /// applied to both before they are compared.
+    pub canon: Option<fn(&Json) -> Json>,
+    /// A block path that, when it names a value other than the rule's own
+    /// name, makes the held value the product of other rules too (a shared
+    /// Carbon Black report holds the highest severity of its rules): the
+    /// code, the path and the reason.
+    pub coupled: Option<(&'static str, &'static [&'static str], &'static str)>,
 }
 
+pub(crate) const fn text_field(
+    id: &'static str,
+    forward: &'static str,
+    held: &'static [&'static str],
+    compiled: &'static [&'static str],
+    block: &'static [&'static str],
+) -> Field {
+    Field {
+        id,
+        forward,
+        held,
+        compiled,
+        block,
+        shared: None,
+        shared_shape: None,
+        parts: &[],
+        unset: None,
+        shape: Shape::Text,
+        ambiguous: &[],
+        forbid: None,
+        coupled: None,
+        canon: None,
+    }
+}
+
+const SHARED_SEVERITY: &[&str] = &["response", "alert_severity"];
 const SENTINEL_SEVERITY: &[&str] = &["Informational", "Low", "Medium", "High"];
 const CROWDSTRIKE_SEVERITY: &[(i64, &str)] = &[
     (10, "Informational"),
@@ -55,81 +117,547 @@ const CROWDSTRIKE_SEVERITY: &[(i64, &str)] = &[
     (70, "High"),
     (90, "Critical"),
 ];
+const SPLUNK_SEVERITY: &[(i64, &str)] = &[
+    (2, "Informational"),
+    (3, "Low"),
+    (4, "Medium"),
+    (5, "High"),
+    (6, "Critical"),
+];
+const CARBON_BLACK_SEVERITY: &[(i64, &str)] = &[
+    (1, "Informational"),
+    (3, "Low"),
+    (6, "Medium"),
+    (8, "High"),
+    (10, "Critical"),
+];
+const GRAYLOG_PRIORITY: &[(i64, &str)] = &[
+    (0, "Informational"),
+    (1, "Low"),
+    (2, "Medium"),
+    (3, "High"),
+    (4, "Critical"),
+];
+const BITDEFENDER_SEVERITY: &[(i64, &str)] = &[(1, "Low"), (2, "Medium"), (3, "High")];
+const DEFENDER_SEVERITY: &[(&str, &str)] = &[
+    ("informational", "Informational"),
+    ("low", "Low"),
+    ("medium", "Medium"),
+    ("high", "High"),
+];
+const EXABEAM_SEVERITY_SHARED: &[(&str, &str)] = &[
+    ("none", "Informational"),
+    ("low", "Low"),
+    ("medium", "Medium"),
+    ("high", "High"),
+    ("critical", "Critical"),
+];
+const EXABEAM_SEVERITY: &[&str] = &["none", "low", "medium", "high", "critical"];
+const DATADOG_SEVERITY: &[&str] = &["info", "low", "medium", "high", "critical"];
+const SYSDIG_PRIORITY: &[(&str, &str)] = &[
+    ("emergency", "EMERGENCY"),
+    ("alert", "ALERT"),
+    ("critical", "CRITICAL"),
+    ("error", "ERROR"),
+    ("warning", "WARNING"),
+    ("notice", "NOTICE"),
+    ("info", "INFORMATIONAL"),
+    ("informational", "INFORMATIONAL"),
+    ("debug", "DEBUG"),
+];
+const SYSDIG_PRIORITY_SHARED: &[(&str, &str)] = &[
+    ("critical", "Critical"),
+    ("error", "High"),
+    ("warning", "Medium"),
+    ("notice", "Low"),
+    ("info", "Informational"),
+    ("informational", "Informational"),
+];
 
 const SENTINEL: &[Field] = &[
     Field {
-        id: "query",
-        forward: "sentinel::compile_with_warnings",
-        body: &["properties.query"],
-        block: &["query"],
-        shared: None,
-        parts: &["exclusions"],
-        shape: Shape::Text,
+        parts: &[&["exclusions"]],
+        ..text_field(
+            "query",
+            "sentinel::compile_with_warnings",
+            &["properties.query"],
+            &["properties.query"],
+            &["query"],
+        )
     },
     Field {
-        id: "severity",
-        forward: "sentinel::compile_with_warnings",
-        body: &["properties.severity"],
-        block: &["alert", "severity"],
-        shared: Some(&["response", "alert_severity"]),
-        parts: &[],
+        shared: Some(SHARED_SEVERITY),
         shape: Shape::Name(SENTINEL_SEVERITY),
+        ..text_field(
+            "severity",
+            "sentinel::compile_with_warnings",
+            &["properties.severity"],
+            &["properties.severity"],
+            &["alert", "severity"],
+        )
     },
 ];
 
-const SPLUNK: &[Field] = &[Field {
-    id: "query",
-    forward: "splunk::create_query",
-    body: &["search", "[].body.search"],
-    block: &["query"],
-    shared: None,
-    parts: &[],
-    shape: Shape::Text,
-}];
+const SPLUNK: &[Field] = &[
+    Field {
+        forbid: Some(("trim", "Splunk trims the block's query on the way out")),
+        ..text_field(
+            "query",
+            "splunk::create_query",
+            &["search"],
+            &["search", "[].body.search"],
+            &["query"],
+        )
+    },
+    Field {
+        shared: Some(SHARED_SEVERITY),
+        shared_shape: Some(Shape::Number(SPLUNK_SEVERITY)),
+        shape: Shape::Int(1, 6),
+        // An `advanced` setting of `alert.severity` overrides both levels.
+        parts: &[&["advanced", "alert.severity"]],
+        ..text_field(
+            "severity",
+            "splunk::compile (`alert.severity`)",
+            &["alert\\.severity"],
+            &["alert\\.severity", "[].body.alert\\.severity"],
+            &["trigger", "severity"],
+        )
+    },
+];
 
 const ELASTIC: &[Field] = &[Field {
-    id: "query",
-    forward: "elastic::compile",
-    body: &["payload.query", "query"],
-    block: &["query"],
-    shared: None,
-    parts: &[],
-    shape: Shape::Text,
+    forbid: Some((
+        "trim_end",
+        "Elastic trims the end of the block's query on the way out",
+    )),
+    ..text_field(
+        "query",
+        "elastic::compile",
+        &["query"],
+        &["payload.query", "query"],
+        &["query"],
+    )
 }];
 
-const DEFENDER: &[Field] = &[Field {
-    id: "query",
-    forward: "microsoft_defender",
-    body: &[
-        "queryCondition.queryText",
-        "[].body.queryCondition.queryText",
-    ],
-    block: &["query"],
-    shared: None,
-    parts: &["exclusions"],
-    shape: Shape::Text,
-}];
-
-const CROWDSTRIKE: &[Field] = &[
+const DEFENDER: &[Field] = &[
     Field {
-        id: "query",
-        forward: "crowdstrike::body",
-        body: &["search.filter", "[].search.filter", "[].body.search.filter"],
-        block: &["query"],
-        shared: None,
-        parts: &[],
-        shape: Shape::Text,
+        parts: &[&["exclusions"]],
+        ..text_field(
+            "query",
+            "microsoft_defender",
+            &["queryCondition.queryText"],
+            &[
+                "queryCondition.queryText",
+                "[].body.queryCondition.queryText",
+            ],
+            &["query"],
+        )
     },
     Field {
-        id: "severity",
-        forward: "crowdstrike::severity",
-        body: &["severity", "[].severity", "[].body.severity"],
-        block: &["details", "severity"],
-        shared: Some(&["response", "alert_severity"]),
-        parts: &[],
-        shape: Shape::Number(CROWDSTRIKE_SEVERITY),
+        shared: Some(SHARED_SEVERITY),
+        shape: Shape::Table(DEFENDER_SEVERITY),
+        ..text_field(
+            "severity",
+            "microsoft_defender::severity",
+            &["detectionAction.alertTemplate.severity"],
+            &[
+                "detectionAction.alertTemplate.severity",
+                "[].body.detectionAction.alertTemplate.severity",
+            ],
+            &["alert", "severity"],
+        )
     },
 ];
+
+const CROWDSTRIKE: &[Field] = &[
+    text_field(
+        "query",
+        "crowdstrike::body",
+        &["search.filter"],
+        &["search.filter", "[].search.filter", "[].body.search.filter"],
+        &["query"],
+    ),
+    Field {
+        shared: Some(SHARED_SEVERITY),
+        shape: Shape::Number(CROWDSTRIKE_SEVERITY),
+        ..text_field(
+            "severity",
+            "crowdstrike::severity",
+            &["severity"],
+            &["severity", "[].severity", "[].body.severity"],
+            &["details", "severity"],
+        )
+    },
+];
+
+const SENTINEL_ONE: &[Field] = &[
+    text_field(
+        "query",
+        "sentinel_one::condition_fields",
+        &["s1ql"],
+        &["data.s1ql", "[].body.data.s1ql", "body.data.s1ql"],
+        &["condition", "single_event", "query"],
+    ),
+    text_field(
+        "sub_query",
+        "sentinel_one::condition_fields",
+        &["correlationParams.subQueries[].subQuery"],
+        &[
+            "data.correlationParams.subQueries[@].subQuery",
+            "[].body.data.correlationParams.subQueries[@].subQuery",
+            "body.data.correlationParams.subQueries[@].subQuery",
+        ],
+        &["condition", "correlation", "sub_queries", "[]", "query"],
+    ),
+    Field {
+        shared: Some(SHARED_SEVERITY),
+        shape: Shape::Name(&["Low", "Medium", "High", "Critical"]),
+        ..text_field(
+            "severity",
+            "sentinel_one::severity",
+            &["severity"],
+            &[
+                "data.severity",
+                "[].body.data.severity",
+                "body.data.severity",
+            ],
+            &["details", "severity"],
+        )
+    },
+];
+
+const CARBON_BLACK: &[Field] = &[
+    Field {
+        // A report holds one query per IOC value: text with a line break
+        // splits into several on the way out.
+        forbid: Some((
+            "newline",
+            "Carbon Black's forward mapping replaces each line break of a query with a space, so a held query never has one and the text written would not compile back to it",
+        )),
+        ..text_field(
+            "query",
+            "carbon_black::report",
+            &["iocs_v2.*.values[]"],
+            &[
+                "query",
+                "[].body.query",
+                "body.query",
+                "[].body.iocs_v2[].values[@]",
+            ],
+            &["query"],
+        )
+    },
+    Field {
+        shared: Some(SHARED_SEVERITY),
+        coupled: Some((
+            "shared_block",
+            &["report"],
+            "the block's `report` names a report other rules share, and a shared report holds the highest severity of its rules",
+        )),
+        shape: Shape::Number(CARBON_BLACK_SEVERITY),
+        ..text_field(
+            "severity",
+            "carbon_black::severity",
+            &["severity"],
+            &["severity", "[].body.severity", "body.severity"],
+            &[],
+        )
+    },
+];
+
+const GRAYLOG: &[Field] = &[
+    text_field(
+        "query",
+        "graylog::Graylog::compile",
+        &["config.query"],
+        &[
+            "entity.config.query",
+            "config.query",
+            "body.entity.config.query",
+        ],
+        &["query"],
+    ),
+    Field {
+        shared: Some(SHARED_SEVERITY),
+        shape: Shape::Number(GRAYLOG_PRIORITY),
+        ambiguous: &[
+            (
+                0,
+                "Graylog sends Informational as 0 from 7.1 and as 1 before it, so a 0 held is a version 7.1 or later, which the read-back does not carry",
+            ),
+            (
+                1,
+                "Graylog sends priority 1 for Informational before server 7.1 and for Low from 7.1, and the read-back carries no server version that settles which",
+            ),
+        ],
+        ..text_field(
+            "priority",
+            "graylog::derive_priority",
+            &["priority"],
+            &["entity.priority", "priority", "body.entity.priority"],
+            &["priority"],
+        )
+    },
+];
+
+const EXABEAM: &[Field] = &[
+    Field {
+        forbid: Some(("trim", "Exabeam trims a sequence's query on the way out")),
+        ..text_field(
+            "query",
+            "exabeam::sequence",
+            &["sequencesConfig.sequences[].query"],
+            &[
+                "sequencesConfig.sequences[@].query",
+                "body.sequencesConfig.sequences[@].query",
+            ],
+            &["sequences", "[]", "query"],
+        )
+    },
+    Field {
+        shared: Some(SHARED_SEVERITY),
+        shared_shape: Some(Shape::Table(EXABEAM_SEVERITY_SHARED)),
+        shape: Shape::Name(EXABEAM_SEVERITY),
+        ..text_field(
+            "severity",
+            "exabeam::derive_severity",
+            &["severity"],
+            &["severity", "body.severity"],
+            &["severity"],
+        )
+    },
+];
+
+const DATADOG: &[Field] = &[
+    Field {
+        parts: &[&["queries", "[]", "rules"]],
+        forbid: Some(("trim", "Datadog trims a query on the way out")),
+        ..text_field(
+            "query",
+            "datadog::query",
+            &["queries[].query"],
+            &["queries[@].query", "body.queries[@].query"],
+            &["queries", "[]", "query"],
+        )
+    },
+    Field {
+        forbid: Some(("trim", "Datadog trims a case's condition on the way out")),
+        ..text_field(
+            "condition",
+            "datadog::case",
+            &["cases[].condition"],
+            &["cases[@].condition", "body.cases[@].condition"],
+            &["cases", "[]", "condition"],
+        )
+    },
+    Field {
+        shape: Shape::Name(DATADOG_SEVERITY),
+        ..text_field(
+            "severity",
+            "datadog::case_status",
+            &["cases[].status"],
+            &["cases[@].status", "body.cases[@].status"],
+            &["cases", "[]", "severity"],
+        )
+    },
+];
+
+const BITDEFENDER: &[Field] = &[Field {
+    shared: Some(SHARED_SEVERITY),
+    shape: Shape::Number(BITDEFENDER_SEVERITY),
+    ..text_field(
+        "severity",
+        "bitdefender::derive_severity",
+        &["settings.severity"],
+        &["params.settings.severity", "[].params.settings.severity"],
+        &["severity"],
+    )
+}];
+
+const HARFANGLAB: &[Field] = &[Field {
+    unset: Some((
+        "compiled_from_parts",
+        "the rule is a Sigma rule built from the block's parts, or a YARA rule assembled from `meta`, `strings`, `condition` and `imports`; only a YARA `signature` is sent as written",
+    )),
+    forbid: Some(("cr", "HarfangLab's read-back normalises line endings to LF")),
+    ..text_field(
+        "signature",
+        "harfanglab::yara_body (`deployed_signature`)",
+        &["content"],
+        &["content", "[].body.content", "body.content"],
+        &["yara", "signature"],
+    )
+}];
+
+/// Sysdig's priority names are upper case, `INFO` standing for
+/// `INFORMATIONAL`; the API may answer them in any case.
+fn sysdig_priority(value: &Json) -> Json {
+    match value {
+        Json::Str(text) => {
+            let upper = text.trim().to_uppercase();
+            Json::Str(if upper == "INFO" {
+                "INFORMATIONAL".to_owned()
+            } else {
+                upper
+            })
+        }
+        other => other.clone(),
+    }
+}
+
+const SYSDIG: &[Field] = &[Field {
+    canon: Some(sysdig_priority),
+    shared: Some(SHARED_SEVERITY),
+    shared_shape: Some(Shape::Table(SYSDIG_PRIORITY_SHARED)),
+    shape: Shape::Table(SYSDIG_PRIORITY),
+    ..text_field(
+        "priority",
+        "sysdig::derive_priority",
+        &["details.priority"],
+        &["details.priority", "body.details.priority"],
+        &["priority"],
+    )
+}];
+
+/// A held path whose field is judged not expressible, with the specific code
+/// and reason: the platform compiles it from parts, or from one alert level
+/// that also feeds another field.
+const REFUSED: &[(&str, &str, &str, &str)] = &[
+    (
+        "elastic",
+        "severity",
+        "derived_field",
+        "Kibana's `severity` and `risk_score` are both derived from one alert level (the block's `severity` or `response.alert_severity`), with `low` standing for two names: writing one changes the other, and neither is a 1:1 field",
+    ),
+    (
+        "elastic",
+        "risk_score",
+        "derived_field",
+        "`risk_score` is derived from the alert level unless the block sets `risk`; it is not a 1:1 field",
+    ),
+    (
+        "google_secops",
+        "text",
+        "compiled_from_parts",
+        "the YARA-L rule is assembled from the block's `events`, `condition` and the other sections plus generated `meta`; its text is not split back into them",
+    ),
+    (
+        "exabeam",
+        "sequencesConfig.sequences[].condition",
+        "compiled_from_parts",
+        "an Exabeam sequence's condition is built from the block's `threshold` parts",
+    ),
+    (
+        "bitdefender",
+        "settings.criteriaList",
+        "compiled_from_parts",
+        "a Basic rule's criteria are built from the block's `criteria` parts",
+    ),
+];
+
+/// The `REFUSED` table: platform, path and reason of each entry.
+pub fn refused_entries() -> impl Iterator<Item = (&'static str, &'static str, &'static str)> {
+    REFUSED
+        .iter()
+        .map(|(platform, path, _, reason)| (*platform, *path, *reason))
+}
+
+/// The platform's fields that have a reverse mapping.
+pub fn fields(platform: &str) -> &'static [Field] {
+    match platform {
+        "sentinel" => SENTINEL,
+        "splunk" => SPLUNK,
+        "elastic" => ELASTIC,
+        "microsoft_defender" => DEFENDER,
+        "crowdstrike" => CROWDSTRIKE,
+        "sentinel_one" => SENTINEL_ONE,
+        "carbon_black_cloud" => CARBON_BLACK,
+        "graylog" => GRAYLOG,
+        "exabeam" => EXABEAM,
+        "datadog" => DATADOG,
+        "bitdefender" => BITDEFENDER,
+        "harfanglab" => HARFANGLAB,
+        "sysdig" => SYSDIG,
+        _ => &[],
+    }
+}
+
+/// The platform's field the held `path` belongs to, with the indexes the
+/// path has where the field's body pattern has `[]`.
+pub fn lookup(platform: &str, path: &str) -> Option<(&'static Field, Vec<usize>)> {
+    fields(platform).iter().find_map(|field| {
+        field
+            .held
+            .iter()
+            .find_map(|pattern| match_indexes(pattern, path))
+            .map(|indexes| (field, indexes))
+    })
+}
+
+/// The keys `path` has where `pattern` has `*`, when it is `pattern`.
+pub fn captured_keys(pattern: &str, path: &str) -> Vec<String> {
+    let (Some(pattern), Some(path)) = (split(pattern, true), split(path, false)) else {
+        return Vec::new();
+    };
+    pattern
+        .iter()
+        .zip(&path)
+        .filter_map(|(pattern, step)| match (pattern, step) {
+            (Seg::AnyKey, Seg::Key(key)) => Some(key.clone()),
+            _ => None,
+        })
+        .collect()
+}
+
+/// The specific refusal of a held path the platform's compiler makes from
+/// parts or from a shared level (the `REFUSED` table): a path equal to the entry's, or
+/// below it.
+pub fn refused(platform: &str, path: &str) -> Option<(&'static str, String)> {
+    let segs = split(path, false)?;
+    REFUSED
+        .iter()
+        .find(|(name, prefix, ..)| {
+            *name == platform
+                && split(prefix, true).is_some_and(|prefix| {
+                    segs.len() >= prefix.len()
+                        && prefix.iter().zip(&segs).all(|(p, s)| step_matches(p, s))
+                })
+        })
+        .map(|(_, _, code, reason)| (*code, (*reason).to_owned()))
+}
+
+fn step_matches(pattern: &Seg, path: &Seg) -> bool {
+    match (pattern, path) {
+        (Seg::AnyIndex | Seg::Bound, Seg::Index(_)) | (Seg::AnyKey, Seg::Key(_)) => true,
+        (Seg::Key(a), Seg::Key(b)) => a == b,
+        (Seg::Index(a), Seg::Index(b)) => a == b,
+        _ => false,
+    }
+}
+
+/// Whether `path` is `pattern`, where `[]` in the pattern stands for any
+/// index.
+pub fn matches(pattern: &str, path: &str) -> bool {
+    match_indexes(pattern, path).is_some()
+}
+
+/// The indexes `path` has where `pattern` has `[]`, when it is `pattern`.
+pub fn match_indexes(pattern: &str, path: &str) -> Option<Vec<usize>> {
+    let (pattern, path) = (split(pattern, true)?, split(path, false)?);
+    if pattern.len() != path.len() {
+        return None;
+    }
+    let mut indexes = Vec::new();
+    for (pattern, path) in pattern.iter().zip(&path) {
+        if !step_matches(pattern, path) {
+            return None;
+        }
+        if let (Seg::AnyIndex | Seg::Bound, Seg::Index(index)) = (pattern, path) {
+            indexes.push(*index);
+        }
+    }
+    Some(indexes)
+}
 
 /// A held path that is never written back, whatever else a platform maps:
 /// whether the rule is enabled on the tenant follows its status (a person's
@@ -163,50 +691,13 @@ pub fn unwritable(platform: &str, path: &str) -> Option<(&'static str, String)> 
             "enabled_state",
             "whether the rule is enabled on the tenant follows its status, which choosing is a person's decision",
         )),
-        ("sysdig", _) => Some((
+        ("sysdig", "condition") => Some((
             "compiled_from_parts",
             "a Sysdig rule's condition is compiled from the block's parts and its expanded macros and lists",
         )),
         _ => None,
     };
     own.map(|(code, reason)| (code, reason.to_owned()))
-}
-
-/// The platform's fields that have a reverse mapping.
-pub fn fields(platform: &str) -> &'static [Field] {
-    match platform {
-        "sentinel" => SENTINEL,
-        "splunk" => SPLUNK,
-        "elastic" => ELASTIC,
-        "microsoft_defender" => DEFENDER,
-        "crowdstrike" => CROWDSTRIKE,
-        _ => &[],
-    }
-}
-
-/// The platform's field the held `path` belongs to.
-pub fn lookup(platform: &str, path: &str) -> Option<&'static Field> {
-    fields(platform)
-        .iter()
-        .find(|field| field.body.iter().any(|pattern| matches(pattern, path)))
-}
-
-/// Whether `path` is `pattern`, where `[]` in the pattern stands for any
-/// index.
-pub fn matches(pattern: &str, path: &str) -> bool {
-    let (Some(pattern), Some(path)) = (split(pattern, true), split(path, false)) else {
-        return false;
-    };
-    pattern.len() == path.len()
-        && pattern
-            .iter()
-            .zip(&path)
-            .all(|(pattern, path)| match (pattern, path) {
-                (Seg::AnyIndex, Seg::Index(_)) => true,
-                (Seg::Key(a), Seg::Key(b)) => a == b,
-                (Seg::Index(a), Seg::Index(b)) => a == b,
-                _ => false,
-            })
 }
 
 /// A step of a body path.
@@ -218,6 +709,10 @@ pub enum Seg {
     Index(usize),
     /// `[]`, in a pattern: any index.
     AnyIndex,
+    /// `[@]`, in a compiled pattern: the next index the held path had.
+    Bound,
+    /// `*`, in a pattern: any key.
+    AnyKey,
 }
 
 /// `path` as its steps: keys joined by `.`, an index written `[n]` after its
@@ -235,17 +730,22 @@ pub fn split(path: &str, pattern: bool) -> Option<Vec<Seg>> {
             '.' => {
                 if key.is_empty() {
                     // Only the `.` after an index separates nothing from a key.
-                    if after_dot || !matches!(segs.last(), Some(Seg::Index(_) | Seg::AnyIndex)) {
+                    if after_dot
+                        || !matches!(
+                            segs.last(),
+                            Some(Seg::Index(_) | Seg::AnyIndex | Seg::Bound)
+                        )
+                    {
                         return None;
                     }
                 } else {
-                    segs.push(Seg::Key(std::mem::take(&mut key)));
+                    segs.push(key_seg(std::mem::take(&mut key), pattern));
                 }
                 after_dot = true;
             }
             '[' => {
                 if !key.is_empty() {
-                    segs.push(Seg::Key(std::mem::take(&mut key)));
+                    segs.push(key_seg(std::mem::take(&mut key), pattern));
                 } else if after_dot {
                     return None;
                 }
@@ -253,11 +753,16 @@ pub fn split(path: &str, pattern: bool) -> Option<Vec<Seg>> {
                 loop {
                     match chars.next()? {
                         ']' => break,
-                        d if d.is_ascii_digit() => digits.push(d),
+                        d if d.is_ascii_digit() || d == '@' => digits.push(d),
                         _ => return None,
                     }
                 }
-                if digits.is_empty() {
+                if digits == "@" {
+                    if !pattern {
+                        return None;
+                    }
+                    segs.push(Seg::Bound);
+                } else if digits.is_empty() {
                     if !pattern {
                         return None;
                     }
@@ -271,7 +776,10 @@ pub fn split(path: &str, pattern: bool) -> Option<Vec<Seg>> {
                 // A key straight after an index needs its `.`.
                 if key.is_empty()
                     && !after_dot
-                    && matches!(segs.last(), Some(Seg::Index(_) | Seg::AnyIndex))
+                    && matches!(
+                        segs.last(),
+                        Some(Seg::Index(_) | Seg::AnyIndex | Seg::Bound)
+                    )
                 {
                     return None;
                 }
@@ -284,9 +792,18 @@ pub fn split(path: &str, pattern: bool) -> Option<Vec<Seg>> {
         return None;
     }
     if !key.is_empty() {
-        segs.push(Seg::Key(key));
+        segs.push(key_seg(key, pattern));
     }
     Some(segs)
+}
+
+/// A key's step: `*` alone is any key in a pattern.
+fn key_seg(key: String, pattern: bool) -> Seg {
+    if pattern && key == "*" {
+        Seg::AnyKey
+    } else {
+        Seg::Key(key)
+    }
 }
 
 /// The member of `json` at `segs`.
@@ -296,10 +813,87 @@ pub fn json_at<'a>(json: &'a Json, segs: &[Seg]) -> Option<&'a Json> {
         at = match seg {
             Seg::Key(name) => at.get(name)?,
             Seg::Index(index) => at.as_array()?.get(*index)?,
-            Seg::AnyIndex => return None,
+            Seg::AnyIndex | Seg::Bound | Seg::AnyKey => return None,
         };
     }
     Some(at)
+}
+
+/// The values at the compiled `patterns`, with `[@]` taking `indexes` in
+/// turn: the compiled rule's entry at the index the held path had.
+pub fn compiled_values<'a>(
+    compiled: &'a Json,
+    patterns: &[&str],
+    indexes: &[usize],
+) -> Vec<&'a Json> {
+    patterns
+        .iter()
+        .filter_map(|pattern| split(pattern, true))
+        .flat_map(|segs| candidates(compiled, &segs, indexes))
+        .collect()
+}
+
+/// The members of `json` the steps name: `[]` stands for each index, `[@]`
+/// for the next of `bound`.
+pub fn candidates<'a>(json: &'a Json, segs: &[Seg], bound: &[usize]) -> Vec<&'a Json> {
+    let Some((first, rest)) = segs.split_first() else {
+        return vec![json];
+    };
+    match first {
+        Seg::Key(name) => json
+            .get(name)
+            .map(|next| candidates(next, rest, bound))
+            .unwrap_or_default(),
+        Seg::AnyKey => json
+            .as_object()
+            .map(|members| {
+                members
+                    .iter()
+                    .flat_map(|(_, next)| candidates(next, rest, bound))
+                    .collect()
+            })
+            .unwrap_or_default(),
+        Seg::Index(index) => json
+            .as_array()
+            .and_then(|items| items.get(*index))
+            .map(|next| candidates(next, rest, bound))
+            .unwrap_or_default(),
+        Seg::Bound => bound
+            .split_first()
+            .and_then(|(index, bound)| {
+                json.as_array()
+                    .and_then(|items| items.get(*index))
+                    .map(|next| candidates(next, rest, bound))
+            })
+            .unwrap_or_default(),
+        Seg::AnyIndex => json
+            .as_array()
+            .map(|items| {
+                items
+                    .iter()
+                    .flat_map(|next| candidates(next, rest, bound))
+                    .collect()
+            })
+            .unwrap_or_default(),
+    }
+}
+
+/// The whole number a held value stands for: an integer, a float with no
+/// fraction, or decimal digits as text (Splunk holds every setting as text;
+/// no sign, no white space).
+pub fn whole(held: &Json) -> Option<i64> {
+    match held {
+        Json::Int(number) => Some(*number),
+        Json::Float(number) if number.fract() == 0.0 && number.abs() < 9.0e15 =>
+        {
+            #[expect(clippy::cast_possible_truncation, reason = "a whole number below 2^53")]
+            Some(*number as i64)
+        }
+        Json::Str(text) if !text.is_empty() && text.bytes().all(|b| b.is_ascii_digit()) => {
+            text.parse().ok()
+        }
+        _ => None,
+    }
 }
 
 /// Why a held value has no text to write.
@@ -319,6 +913,20 @@ impl Field {
     /// A [`Refusal`]: the held value is not a string, or is outside the
     /// block's schema.
     pub fn text(&self, held: &Json) -> Result<Value, Refusal> {
+        self.text_as(self.shape, held)
+    }
+
+    /// The value to write for `held` into the shared field, which the platform
+    /// may map with a table of its own.
+    ///
+    /// # Errors
+    ///
+    /// As [`Field::text`].
+    pub fn shared_text(&self, held: &Json) -> Result<Value, Refusal> {
+        self.text_as(self.shared_shape.unwrap_or(self.shape), held)
+    }
+
+    fn text_as(&self, shape: Shape, held: &Json) -> Result<Value, Refusal> {
         let outside = |what: &str| Refusal {
             code: "outside_schema",
             reason: format!(
@@ -326,18 +934,58 @@ impl Field {
                 self.id
             ),
         };
-        match (self.shape, held) {
-            (Shape::Text, Json::Str(text)) => Ok(Value::Text(text.clone())),
-            (Shape::Name(names), Json::Str(text)) => names
+        let text = |name: &str| Ok(Value::Text(name.to_owned()));
+        let whole_number = whole(held);
+        if let Some(number) = whole_number
+            && let Some((_, reason)) = self.ambiguous.iter().find(|(value, _)| *value == number)
+        {
+            return Err(Refusal {
+                code: "version_dependent",
+                reason: format!("{} {number}: {reason}", self.id),
+            });
+        }
+        if let (Some((kind, reason)), Json::Str(held)) = (self.forbid, held) {
+            let hit = match kind {
+                "newline" => held.contains(['\n', '\r']),
+                "cr" => held.contains('\r'),
+                "trim_end" => held.trim_end() != held,
+                _ => held.trim() != held,
+            };
+            if hit {
+                return Err(Refusal {
+                    code: "forward_normalises",
+                    reason: format!("{}: {reason}", self.id),
+                });
+            }
+        }
+        match (shape, held) {
+            (Shape::Text, Json::Str(held)) => text(held),
+            (Shape::Name(names), Json::Str(held)) => names
                 .iter()
-                .find(|name| **name == text)
-                .map(|name| Value::Text((*name).to_owned()))
-                .ok_or_else(|| outside(&format!("`{text}`"))),
-            (Shape::Number(table), Json::Int(number)) => table
+                .find(|name| **name == held)
+                .map_or_else(|| Err(outside(&format!("`{held}`"))), |name| text(name)),
+            (Shape::Table(table), Json::Str(held)) => table
                 .iter()
-                .find(|(held, _)| held == number)
-                .map(|(_, name)| Value::Text((*name).to_owned()))
-                .ok_or_else(|| outside(&number.to_string())),
+                .find(|(from, _)| from.eq_ignore_ascii_case(held))
+                .map_or_else(
+                    || Err(outside(&format!("`{held}`"))),
+                    |(_, name)| text(name),
+                ),
+            (Shape::Number(table), _) if whole_number.is_some() => {
+                let number = whole_number.unwrap_or_default();
+                table
+                    .iter()
+                    .find(|(from, _)| *from == number)
+                    .map_or_else(|| Err(outside(&number.to_string())), |(_, name)| text(name))
+            }
+            (Shape::Int(min, max), _) if whole_number.is_some() => {
+                let number = whole_number.unwrap_or_default();
+                if (min..=max).contains(&number) {
+                    Ok(Value::Int(number))
+                } else {
+                    Err(outside(&number.to_string()))
+                }
+            }
             _ => Err(outside("a value of another type")),
         }
     }
@@ -410,21 +1058,22 @@ mod tests {
     fn only_the_fields_of_the_platforms_written_back_have_a_mapping() {
         for (platform, fields) in [
             ("sentinel", 2),
-            ("splunk", 1),
+            ("splunk", 2),
             ("elastic", 1),
-            ("microsoft_defender", 1),
+            ("microsoft_defender", 2),
             ("crowdstrike", 2),
+            ("sentinel_one", 3),
+            ("carbon_black_cloud", 2),
+            ("graylog", 2),
+            ("exabeam", 2),
+            ("datadog", 3),
+            ("bitdefender", 1),
+            ("harfanglab", 1),
+            ("sysdig", 1),
         ] {
             assert_eq!(fields_of(platform), fields, "{platform}");
         }
-        for platform in [
-            "sysdig",
-            "graylog",
-            "carbon_black_cloud",
-            "datadog",
-            "nope",
-            "",
-        ] {
+        for platform in ["google_secops", "nope", ""] {
             assert_eq!(fields_of(platform), 0, "{platform}");
         }
     }
@@ -436,31 +1085,59 @@ mod tests {
     #[test]
     fn a_path_finds_the_field_it_belongs_to() {
         assert_eq!(
-            lookup("sentinel", "properties.query").map(|f| f.id),
+            lookup("sentinel", "properties.query").map(|f| f.0.id),
             Some("query")
         );
         assert_eq!(
-            lookup("sentinel", "properties.severity").map(|f| f.id),
+            lookup("sentinel", "properties.severity").map(|f| f.0.id),
             Some("severity")
         );
         assert_eq!(
-            lookup("crowdstrike", "[0].body.severity").map(|f| f.id),
+            lookup("crowdstrike", "severity").map(|f| f.0.id),
             Some("severity")
         );
         assert_eq!(
-            lookup("crowdstrike", "[0].search.filter").map(|f| f.id),
+            lookup("crowdstrike", "search.filter").map(|f| f.0.id),
             Some("query")
         );
+        // The paths the connectors' differences name, with the indexes they
+        // carry.
+        let found = |platform: &str, path: &str| {
+            lookup(platform, path).map(|(field, indexes)| (field.id, indexes))
+        };
+        assert_eq!(found("sentinel_one", "s1ql"), Some(("query", vec![])));
         assert_eq!(
-            lookup("splunk", "[1].body.search").map(|f| f.id),
-            Some("query")
+            found("sentinel_one", "severity"),
+            Some(("severity", vec![]))
         );
         assert_eq!(
-            lookup("sentinel", "properties.queryFrequency").map(|f| f.id),
+            found("sentinel_one", "correlationParams.subQueries[1].subQuery"),
+            Some(("sub_query", vec![1]))
+        );
+        assert_eq!(
+            found("bitdefender", "settings.severity"),
+            Some(("severity", vec![]))
+        );
+        assert_eq!(
+            found(
+                "carbon_black_cloud",
+                "iocs_v2.11111111-2222-4333-8444-555555555555.values[0]"
+            ),
+            Some(("query", vec![0]))
+        );
+        assert_eq!(
+            found("carbon_black_cloud", "severity"),
+            Some(("severity", vec![]))
+        );
+        // A wrapper is not how a difference names a path.
+        assert_eq!(found("splunk", "[1].body.search"), None);
+        assert_eq!(found("bitdefender", "params.settings.severity"), None);
+        assert_eq!(
+            lookup("sentinel", "properties.queryFrequency").map(|f| f.0.id),
             None
         );
-        assert_eq!(lookup("splunk", "properties.query").map(|f| f.id), None);
-        assert_eq!(lookup("nope", "properties.query").map(|f| f.id), None);
+        assert_eq!(lookup("splunk", "properties.query").map(|f| f.0.id), None);
+        assert_eq!(lookup("nope", "properties.query").map(|f| f.0.id), None);
     }
 
     #[test]
@@ -562,17 +1239,138 @@ mod tests {
     }
 
     #[test]
-    fn a_status_is_an_enabled_state_only_at_the_top_of_the_body() {
-        let code = |platform: &str, path: &str| unwritable(platform, path).map(|(code, _)| code);
-        // Datadog's `cases[].status` is the case's severity, not whether the rule runs.
-        assert_eq!(code("datadog", "cases[0].status"), None);
-        assert_eq!(code("datadog", "options.status"), None);
-        assert_eq!(code("datadog", "status"), Some("enabled_state"));
+    fn the_indexes_of_a_path_are_those_the_pattern_has_a_gap_at() {
+        assert_eq!(match_indexes("a[].b[].c", "a[3].b[1].c"), Some(vec![3, 1]));
+        assert_eq!(match_indexes("a.b", "a.b"), Some(vec![]));
+        assert_eq!(match_indexes("a[].b", "a[3].c"), None);
+        assert_eq!(match_indexes("a[].b", "a.b"), None);
+        assert_eq!(match_indexes("a[1].b", "a[2].b"), None);
+        assert_eq!(match_indexes("a[].b", "a[3].b.c"), None);
+        assert_eq!(match_indexes("a[", "a[3]"), None);
         assert_eq!(
-            code("microsoft_defender", "status"),
-            Some("platform_disabled")
+            lookup("datadog", "queries[2].query").map(|f| f.1),
+            Some(vec![2])
         );
+        assert!(lookup("datadog", "queries[x].query").is_none());
+    }
+
+    #[test]
+    fn a_derived_or_assembled_field_has_its_own_refusal() {
+        let code = |platform: &str, path: &str| refused(platform, path).map(|(code, _)| code);
+        assert_eq!(code("elastic", "severity"), Some("derived_field"));
+        assert_eq!(code("elastic", "risk_score"), Some("derived_field"));
+        assert_eq!(code("google_secops", "text"), Some("compiled_from_parts"));
+        assert_eq!(
+            code("exabeam", "sequencesConfig.sequences[2].condition.value"),
+            Some("compiled_from_parts")
+        );
+        assert_eq!(code("exabeam", "sequencesConfig.sequences[2].query"), None);
+        assert_eq!(
+            code("exabeam", "sequencesConfig.sequences[x].condition"),
+            None
+        );
+        assert_eq!(code("sentinel", "severity"), None);
+        assert_eq!(code("elastic", "severity_x"), None);
+        assert_eq!(code("elastic", ""), None);
+        assert!(refused("elastic", "severity").unwrap().1.len() > 40);
+    }
+
+    #[test]
+    fn tables_and_integers_map_as_the_forward_mapping_does() {
+        let priority = &SYSDIG[0];
+        assert_eq!(
+            priority.text(&Json::Str("info".into())),
+            Ok(Value::Text("INFORMATIONAL".into()))
+        );
+        assert_eq!(
+            priority.shared_text(&Json::Str("info".into())),
+            Ok(Value::Text("Informational".into()))
+        );
+        assert_eq!(
+            priority.shared_text(&Json::Str("error".into())),
+            Ok(Value::Text("High".into()))
+        );
+        assert_eq!(
+            priority.text(&Json::Str("error".into())),
+            Ok(Value::Text("ERROR".into()))
+        );
+        assert!(
+            priority
+                .shared_text(&Json::Str("emergency".into()))
+                .is_err(),
+            "no shared name gives it"
+        );
+        assert!(priority.text(&Json::Int(1)).is_err());
+        let severity = &SPLUNK[1];
+        assert_eq!(severity.text(&Json::Int(1)), Ok(Value::Int(1)));
+        assert_eq!(severity.text(&Json::Int(6)), Ok(Value::Int(6)));
+        assert!(severity.text(&Json::Int(0)).is_err());
+        // An integer out of range says which one, not that it is "another type".
+        let out = severity.text(&Json::Int(7)).unwrap_err();
+        assert_eq!(out.code, "outside_schema");
+        assert!(out.reason.contains("holds 7 for"), "{}", out.reason);
+        // Splunk holds every setting as text: decimal digits are the number.
+        assert_eq!(severity.text(&Json::Str("5".into())), Ok(Value::Int(5)));
+        assert_eq!(
+            severity.text(&Json::Str("7".into())).unwrap_err().code,
+            "outside_schema"
+        );
+        for not_a_number in ["+5", " 5", "5 ", "-5", "5.0", "", "five", "٥"] {
+            let refusal = severity.text(&Json::Str(not_a_number.into())).unwrap_err();
+            assert!(
+                refusal.reason.contains("another type"),
+                "{not_a_number:?}: {}",
+                refusal.reason
+            );
+        }
+        assert_eq!(severity.text(&Json::Float(5.0)), Ok(Value::Int(5)));
+        assert!(severity.text(&Json::Float(5.5)).is_err());
+        assert_eq!(
+            severity.shared_text(&Json::Int(2)),
+            Ok(Value::Text("Informational".into()))
+        );
+        assert!(severity.shared_text(&Json::Int(1)).is_err());
+        // A field with no shared table of its own reads the shared one as it reads its own.
+        assert_eq!(
+            SENTINEL[1].shared_text(&Json::Str("Low".into())),
+            Ok(Value::Text("Low".into()))
+        );
+    }
+
+    #[test]
+    fn a_status_is_an_enabled_state_only_at_the_top() {
+        let code = |platform: &str, path: &str| unwritable(platform, path).map(|(code, _)| code);
+        assert_eq!(code("datadog", "cases[0].status"), None);
+        assert_eq!(code("datadog", "status"), Some("enabled_state"));
+        assert_eq!(code("datadog", "options.status"), None);
         assert_eq!(code("microsoft_defender", "detectionAction.status"), None);
-        assert_eq!(code("exabeam", "autoDisabled"), Some("platform_disabled"));
+        assert_eq!(code("sysdig", "details.priority"), None);
+    }
+
+    #[test]
+    fn a_number_whose_meaning_depends_on_the_server_version_is_never_written() {
+        let priority = &GRAYLOG[1];
+        let refusal = priority.text(&Json::Int(1)).unwrap_err();
+        assert_eq!(refusal.code, "version_dependent");
+        assert!(refusal.reason.contains("7.1"), "{}", refusal.reason);
+        assert_eq!(
+            priority.shared_text(&Json::Int(1)).unwrap_err().code,
+            "version_dependent"
+        );
+        // The others mean one thing at every version.
+        assert_eq!(
+            priority.text(&Json::Int(0)).unwrap_err().code,
+            "version_dependent"
+        );
+        for (number, name) in [(2, "Medium"), (3, "High"), (4, "Critical")] {
+            assert_eq!(
+                priority.text(&Json::Int(number)),
+                Ok(Value::Text(name.into()))
+            );
+        }
+        assert_eq!(
+            priority.text(&Json::Int(9)).unwrap_err().code,
+            "outside_schema"
+        );
     }
 }
