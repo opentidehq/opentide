@@ -1928,7 +1928,7 @@ mod tests {
     /// included) is no drift.
     #[test]
     fn false_is_a_value_to_the_profile_as_it_is_to_the_check() {
-        assert!(!DRIFT.false_is_empty);
+        const { assert!(!DRIFT.false_is_empty) };
         assert!(!left_out(&Json::Bool(false)));
         let deployed = audit_request(body(), Expect::Present, false);
         let mut held = report(serde_json::json!([ours()]));
