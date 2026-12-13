@@ -2,7 +2,7 @@
 source: crates/opentide-cli/tests/common/snapshot.rs
 description: drift/json/deploy-tenants/unsupported
 ---
-args: opentide --json drift --platform harfanglab
+args: opentide --json drift --platform sysdig
 exit: 0
 
 ━━━ stdout · json, 1 lines
@@ -17,30 +17,45 @@ exit: 0
       "expect": "enabled",
       "inflight": null,
       "kind": "rule",
-      "name": "HarfangLab Sigma rule",
+      "name": "Sysdig create rule",
       "notes": [],
-      "platform": "harfanglab",
+      "platform": "sysdig",
       "reason": null,
       "remote_id": null,
       "state": "unsupported",
       "status": "STAGING",
       "tenant": "lab",
-      "uuid": "00000000-0000-4000-8047-000000000051"
+      "uuid": "00000000-0000-4000-8047-000000000031"
     },
     {
       "differences": [],
       "expect": "enabled",
       "inflight": null,
       "kind": "rule",
-      "name": "HarfangLab YARA rule",
+      "name": "Sysdig rule the tenant lost",
       "notes": [],
-      "platform": "harfanglab",
+      "platform": "sysdig",
       "reason": null,
       "remote_id": null,
       "state": "unsupported",
       "status": "STAGING",
       "tenant": "lab",
-      "uuid": "00000000-0000-4000-8047-000000000052"
+      "uuid": "00000000-0000-4000-8047-000000000032"
+    },
+    {
+      "differences": [],
+      "expect": "disabled",
+      "inflight": null,
+      "kind": "rule",
+      "name": "Sysdig rule to disable the tenant lost",
+      "notes": [],
+      "platform": "sysdig",
+      "reason": null,
+      "remote_id": null,
+      "state": "unsupported",
+      "status": "DISABLED",
+      "tenant": "lab",
+      "uuid": "00000000-0000-4000-8047-000000000033"
     }
   ],
   "message": "No object could be compared: no tenant with a read-back is configured",
@@ -51,7 +66,7 @@ exit: 0
       "kinds": [
         "rule"
       ],
-      "platform": "harfanglab",
+      "platform": "sysdig",
       "supported": false,
       "tenants": [
         "lab"
@@ -68,9 +83,9 @@ exit: 0
     "missing": 0,
     "not_deployed": 0,
     "not_reached": 0,
-    "objects": 2,
+    "objects": 3,
     "unreadable": 0,
-    "unsupported": 2
+    "unsupported": 3
   }
 }
 
