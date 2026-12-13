@@ -1073,7 +1073,7 @@ const SETTINGS_WRITTEN_BY_GRAVITYZONE: [&str; 1] = ["enableAutomaticActions"];
 /// spec above. A held setting the write does not carry is accepted only
 /// when empty, which is right whether the write merges or replaces; the
 /// exception is the members GravityZone writes itself
-/// ([`SETTINGS_WRITTEN_BY_GRAVITYZONE`]).
+/// (`SETTINGS_WRITTEN_BY_GRAVITYZONE`).
 ///
 /// # Member names and forms
 ///
