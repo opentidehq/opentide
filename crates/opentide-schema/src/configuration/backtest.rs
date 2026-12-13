@@ -411,9 +411,9 @@ pub struct Timeout(pub Duration);
 impl Serialize for Timeout {
     fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
         let seconds = self.0.as_secs();
-        let (amount, unit) = if seconds % 86_400 == 0 {
+        let (amount, unit) = if seconds.is_multiple_of(86_400) {
             (seconds / 86_400, 'd')
-        } else if seconds % 3600 == 0 {
+        } else if seconds.is_multiple_of(3600) {
             (seconds / 3600, 'h')
         } else {
             (seconds / 60, 'm')
