@@ -330,8 +330,13 @@ fn alert_template(
         "severity".into(),
         severity(named.unwrap_or("Medium"))?.into(),
     );
+    // Unset is `""` on an update: one that left it out would keep the
+    // recommendation a removed key set, and the tenant would differ from the
+    // block on every run. A create has nothing to clear and omits it.
     if let Some(recommendation) = alert.and_then(|alert| set(alert.recommendation.as_ref())) {
         template.insert("recommendedActions".into(), recommendation.into());
+    } else if update {
+        template.insert("recommendedActions".into(), "".into());
     }
     let own = alert
         .and_then(|alert| alert.techniques.clone())
