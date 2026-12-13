@@ -5,7 +5,7 @@
 //! The latest revision is what the first answers, and `revisionId` is never
 //! compared. Nothing is written.
 //!
-//! **The verdict is the deploy's own check** ([`holds`]: [`unchanged`] and
+//! **The verdict is the deploy's own check** ([`holds`]: [`unchanged`](super::deploy::unchanged) and
 //! the archived rule a `DISABLEMENT` leaves alone), called on what the tenant
 //! answered ([`held_of`]) and on what a deploy would write ([`expected_of`]).
 //! [`explain`] only lists the members that differ.
@@ -40,7 +40,7 @@ use super::deploy::{holds, left_archived};
 use super::{GoogleSecops, Instance};
 
 /// What the comparison lists ([`explain`]): the members `unchanged`
-/// compares, each in the form Google stores it ([`comparable`]). Everything
+/// compares, each in the form Google stores it (`comparable`). Everything
 /// else Google writes itself, and is not in the compared document at all, so
 /// the profile names no `server` member; the rule's `text` and the
 /// scope's id are the repository's own, so nothing is a secret.
