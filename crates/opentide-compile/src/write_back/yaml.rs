@@ -1229,18 +1229,31 @@ configurations:
     fn multi_byte_text_before_and_inside_an_edit_is_kept_whole() {
         // é is two bytes, a CJK character three, an emoji four.
         let before = "# é 日本語 😀\nname: 'é😀'  # 日本\nq: |\n  é\n  日本\nr: plain é\ns: x\n";
-        let after = "# é 日本語 😀\nname: 'é😀'  # 日本\nq: |\n  ü\n  語😀\nr: plain ü😀\ns: 日本\n";
+        let after =
+            "# é 日本語 😀\nname: 'é😀'  # 日本\nq: |\n  ü\n  語😀\nr: plain ü😀\ns: 日本\n";
         assert_eq!(
             edit(
                 before,
-                &[text("q", "ü\n語😀\n"), text("r", "plain ü😀"), text("s", "日本")]
+                &[
+                    text("q", "ü\n語😀\n"),
+                    text("r", "plain ü😀"),
+                    text("s", "日本")
+                ]
             ),
             after
         );
         // A key with multi-byte characters.
         let before = "é:\n  日本: old # 😀\n  next: 1\n";
         assert_eq!(
-            edit(before, &[text("é.日本", "新"), Op::Remove { path: key("é.next") }]),
+            edit(
+                before,
+                &[
+                    text("é.日本", "新"),
+                    Op::Remove {
+                        path: key("é.next")
+                    }
+                ]
+            ),
             "é:\n  日本: 新 # 😀\n"
         );
     }

@@ -1357,7 +1357,7 @@ fn a_falco_definition_that_cannot_be_matched_or_written_is_refused() {
         ),
     ];
     for (workspace, finding, code) in cases {
-        let write_back = plan(workspace, &[finding.clone()], &options());
+        let write_back = plan(workspace, std::slice::from_ref(&finding), &options());
         assert_eq!(codes(&write_back), [code], "{:?}", finding.key);
         assert!(write_back.files.is_empty());
     }
