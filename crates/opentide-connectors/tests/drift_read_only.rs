@@ -141,11 +141,7 @@ const HELPERS: [(&str, &[&str]); 9] = [
     ),
     (
         "exabeam.rs",
-        &[
-            "pub fn unchanged(",
-            "fn same(",
-            "fn is_rule_not_found(",
-        ],
+        &["pub fn unchanged(", "fn same(", "fn is_rule_not_found("],
     ),
     (
         "graylog.rs",
