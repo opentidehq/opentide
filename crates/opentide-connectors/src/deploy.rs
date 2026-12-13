@@ -174,10 +174,7 @@ pub fn crowdstrike_request(
     match action {
         Planned::Delete(id) => DeployRequest::delete(id.clone()),
         Planned::Update(id) => {
-            let mut list = body.clone();
-            if let Json::Object(object) = &mut list {
-                object.insert("id".into(), id.clone().into());
-            }
+            let list = opentide_compile::crowdstrike::update_rule(body, id);
             let bytes = serde_json::to_vec(&Json::Array(vec![list])).unwrap_or_default();
             DeployRequest::new(id.clone(), Operation::Update, bytes)
         }
@@ -768,7 +765,18 @@ mod tests {
         let update = crowdstrike_request(&rule, &Planned::Update("id1".into()), &body);
         assert_eq!(update.operation, Operation::Update);
         assert_eq!(update.rule_id, "id1");
-        assert_eq!(update.body, br#"[{"name":"n","id":"id1"}]"#);
+        // Unset tactic and technique are sent empty, to clear the tenant's.
+        assert_eq!(
+            update.body,
+            br#"[{"name":"n","tactic":"","technique":"","id":"id1"}]"#
+        );
+        // Ones the rule sets are sent as written.
+        let set = Json::object([("tactic", "TA0002".into()), ("technique", "T1059".into())]);
+        let update = crowdstrike_request(&rule, &Planned::Update("id1".into()), &set);
+        assert_eq!(
+            update.body,
+            br#"[{"tactic":"TA0002","technique":"T1059","id":"id1"}]"#
+        );
         let create = crowdstrike_request(&rule, &Planned::Create, &body);
         assert_eq!(
             (create.operation, create.rule_id.as_str()),
