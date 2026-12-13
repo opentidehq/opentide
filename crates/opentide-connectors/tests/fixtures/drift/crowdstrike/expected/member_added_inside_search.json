@@ -1,0 +1,11 @@
+{
+  "differences": [
+    {
+      "expected": null,
+      "kind": "added",
+      "observed": "5",
+      "path": "search.sample"
+    }
+  ],
+  "in_sync": false
+}
