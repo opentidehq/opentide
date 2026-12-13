@@ -1,0 +1,1 @@
+- **`opentide deploy` re-enables a Splunk saved search disabled by hand** ([#3577](https://github.com/opentidehq/opentide/issues/3577)). A saved search someone disabled in Splunk counted as unchanged, so a redeploy left it disabled. The deploy now compares `disabled` even when the rule does not send it, and writes `disabled=false` to a saved search the tenant holds disabled.

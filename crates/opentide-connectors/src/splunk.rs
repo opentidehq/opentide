@@ -322,6 +322,16 @@ impl SavedSearch {
         })
     }
 
+    /// Whether the tenant answers the saved search as disabled (`disabled`
+    /// `1` or `true`); one that answers no `disabled` is not.
+    #[must_use]
+    pub fn disabled(&self) -> bool {
+        self.content
+            .iter()
+            .find(|(name, _)| name == "disabled")
+            .is_some_and(|(_, held)| flag(held) == Some(true))
+    }
+
     /// Whether the saved search already has every one of *settings*, as
     /// an update would write them (#1711): an update only writes the
     /// settings it sends, so the others are not compared. Splunk answers a
@@ -1021,7 +1031,16 @@ impl Splunk {
             self.delete_saved_search(cx, name).await?;
             return Ok(None);
         }
-        if saved.holds(settings) {
+        // A request that says nothing of `disabled` wants the saved search
+        // enabled (only a DISABLEMENT status sends `disabled=true`): one the
+        // tenant answers as disabled, by hand, is a change, written as an
+        // explicit `disabled=false` rather than left to omission (RFC 0024 §11.2).
+        let mut wanted = settings.clone();
+        if !settings.contains_key("disabled") && saved.disabled() {
+            wanted.insert("disabled".into(), Json::Str("false".into()));
+            first.insert("disabled".into(), Json::Str("false".into()));
+        }
+        if saved.holds(&wanted) {
             return Ok(Some(false));
         }
         self.update_saved_search(cx, &saved, &first).await?;
@@ -1507,6 +1526,27 @@ mod tests {
         let mut listed = sent;
         listed.insert("alert.severity".into(), Json::Array(vec![Json::Int(5)]));
         assert!(!saved.holds(&listed));
+    }
+
+    /// The tenant answers a saved search as disabled when its `disabled` is
+    /// a true Splunk boolean; no answer, `0` and `false` are not.
+    #[test]
+    fn a_saved_search_is_disabled_when_the_tenant_answers_it_true() {
+        let with = |held: &[(&str, &str)]| SavedSearch {
+            path: "saved/searches/r".into(),
+            search: None,
+            content: held
+                .iter()
+                .map(|(key, value)| ((*key).to_owned(), (*value).to_owned()))
+                .collect(),
+        };
+        assert!(with(&[("disabled", "1")]).disabled());
+        assert!(with(&[("disabled", "True")]).disabled());
+        assert!(!with(&[("disabled", "0")]).disabled());
+        assert!(!with(&[("disabled", "false")]).disabled());
+        assert!(!with(&[("disabled", "")]).disabled());
+        assert!(!with(&[("is_scheduled", "1")]).disabled());
+        assert!(!with(&[]).disabled());
     }
 
     /// A JSON null is sent as the text `null` (`form`), so it is never held,
