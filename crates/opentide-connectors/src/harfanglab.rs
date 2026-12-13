@@ -131,7 +131,7 @@ const WRITTEN: [&str; 10] = [
 /// 1. every member *sent*, but `overwrite` and `id`, is on *held* with the same value (a string
 ///    exactly, a number by its value, `73` and `73.0` alike), a `null` sent being the same as a
 ///    member *held* lacks or holds `null`;
-/// 2. no member of [`WRITTEN`] that *sent* leaves out is held with a value.
+/// 2. no member of `WRITTEN` that *sent* leaves out is held with a value.
 ///
 /// `id` is the address the read was made at, and `overwrite` the write's flag: neither is compared.
 /// Anything that cannot be read as an object, on either side, is a difference: the rule is
@@ -331,7 +331,7 @@ impl<'a> Client<'a> {
     ///
     /// # Errors
     ///
-    /// The read or the write failed ([`Client::read_rule`], [`Client::put_rule`]).
+    /// The read or the write failed ([`Client::read_rule`], `Client::put_rule`).
     pub async fn upsert_rule(
         &self,
         kind: Kind,
