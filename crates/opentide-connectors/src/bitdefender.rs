@@ -1036,6 +1036,83 @@ fn tenant_failure(error: CodedError) -> DeployError {
     error.into_tenant_failure()
 }
 
+/// The members of a `getCustomRulesList` item's `settings` that GravityZone
+/// writes itself and the deploy never sends: `enableAutomaticActions`, a
+/// boolean it derives from `automaticActions` (getCustomRulesList's
+/// `settings` table). [`unchanged`] skips these and no other member.
+const SETTINGS_WRITTEN_BY_GRAVITYZONE: [&str; 1] = ["enableAutomaticActions"];
+
+/// Whether the `updateCustomRule` the deploy would send, `sent`, would leave
+/// the tenant's rule, `held`, as it is: the rule's drift verdict
+/// (specifications `specs/drift.md`, RFC 0024).
+///
+/// `held` is one item of `getCustomRulesList`'s `result.items`; `sent` is
+/// [`opentide_compile::bitdefender::update_params`]'s params. Nothing is
+/// read from the tenant by the deploy: this only compares two values.
+///
+/// # What `updateCustomRule` does
+///
+/// It sets the members it is sent and keeps the stored value of every
+/// optional member it is not sent: "GravityZone keeps the stored value of
+/// any optional parameter it is not sent" (bitdefender-1.0, Deploy, the
+/// `updateCustomRule` requirement). It is not a full replace, so a held
+/// member the write does not carry (`id`, `owner`, `companyId`, `subtype`:
+/// RFC 0016, "Custom rule methods", takes no `subtype` on an update) stays
+/// as it is and does not count. The deploy sends the whole payload all the
+/// same, so no member goes unsent.
+///
+/// The public `updateCustomRule` page says neither whether an omitted
+/// optional parameter is kept, nor whether `settings` is merged into the
+/// stored settings or replaces them. The first is taken from the platform
+/// spec above. The second is not known, so `settings` is compared both
+/// ways: every sent setting must equal the held one, and a held setting the
+/// write does not carry is a change (replaced, it would be removed), except
+/// the members GravityZone writes itself ([`SETTINGS_WRITTEN_BY_GRAVITYZONE`]).
+///
+/// # Member names and forms
+///
+/// The list item's members are `id`, `name`, `owner`, `description`,
+/// `companyId`, `tags`, `type`, `subtype`, `settings` and `targets`
+/// (getCustomRulesList, the public GravityZone API reference, "Custom
+/// rules"; RFC 0016, "Custom rule methods", lists the methods and their
+/// parameters, and does not list the item). A value is compared as it is,
+/// deeply, with no normalisation: `tags` in order, numbers by kind. Where
+/// the read form can differ from the write form the values differ and the
+/// answer is `false`, never `true`. Known cases:
+///
+/// - `targets`: written as `endpointTags` or `companiesIds` (or `{}` for the
+///   whole company), read as `endpointTags`, `companies` (`{name, _id}`) or
+///   `companyId`. Only `endpointTags` is the same in both forms, so a rule
+///   on companies or on the whole company is always a change.
+/// - `settings.automaticActions` entries: the reference table says
+///   `includeParent` and `includeChildren`, its own example `includeParentProcess`
+///   and `includeChildrenProcesses`.
+/// - `tags`, text: GravityZone may normalise or reorder what was sent.
+///
+/// `ruleId` is the write's address, not a member, and is not compared.
+/// Anything that is not an object, on either side, is a change.
+#[must_use]
+pub fn unchanged(held: &Json, sent: &Json) -> bool {
+    let (Json::Object(held), Json::Object(sent)) = (held, sent) else {
+        return false;
+    };
+    sent.iter().all(|(key, value)| match key.as_str() {
+        "ruleId" => true,
+        "settings" => match (held.get("settings"), value) {
+            (Some(Json::Object(held)), Json::Object(sent)) => {
+                sent.iter()
+                    .all(|(name, value)| held.get(name) == Some(value))
+                    && held.iter().all(|(name, _)| {
+                        sent.contains_key(name)
+                            || SETTINGS_WRITTEN_BY_GRAVITYZONE.contains(&name.as_str())
+                    })
+            }
+            _ => false,
+        },
+        _ => held.get(key) == Some(value),
+    })
+}
+
 /// A compiled rule read back from `createCustomRule` params (a
 /// [`DeployRequest`]'s body), bare or as the `params` of a JSON-RPC request
 /// or of `{"params": ..., "actions_unsupported": true}`; `None` when the
@@ -1406,5 +1483,244 @@ mod tests {
         );
         assert_eq!(details(Some(&Json::Int(3))), None);
         assert_eq!(details(None), None);
+    }
+
+    fn parse(text: &str) -> Json {
+        serde_json::from_str(text).unwrap()
+    }
+
+    /// What `update_params` sends, and a list item that holds it.
+    fn base_sent() -> Json {
+        parse(
+            r#"{"ruleId": "6372b7a3897aaa77ee021642", "type": 1, "name": "n",
+                "description": "d", "tags": ["a", "b"],
+                "settings": {"status": 1, "severity": 3, "target": "process",
+                    "criteriaList": [{"field": "Process.Name", "relation": "is", "value": "x.exe"}],
+                    "filters": [],
+                    "automaticActions": [{"type": 1, "enabled": false}]},
+                "targets": {"endpointTags": [{"tagId": "5b680f6fb1a43d860a7b23c8",
+                    "companyId": "61827b8036492c2fc0718722"}]}}"#,
+        )
+    }
+
+    fn base_held() -> Json {
+        parse(
+            r#"{"id": "6372b7a3897aaa77ee021642", "owner": "someone", "companyId": "c",
+                "subtype": 0, "type": 1, "name": "n", "description": "d", "tags": ["a", "b"],
+                "settings": {"enableAutomaticActions": true, "status": 1, "severity": 3,
+                    "target": "process",
+                    "criteriaList": [{"field": "Process.Name", "relation": "is", "value": "x.exe"}],
+                    "filters": [],
+                    "automaticActions": [{"type": 1, "enabled": false}]},
+                "targets": {"endpointTags": [{"tagId": "5b680f6fb1a43d860a7b23c8",
+                    "companyId": "61827b8036492c2fc0718722"}]}}"#,
+        )
+    }
+
+    /// `base` with `path` (one or two keys) set to `value`, or removed.
+    fn with(base: &Json, path: &[&str], value: Option<Json>) -> Json {
+        let mut out = base.clone();
+        let Json::Object(top) = &mut out else {
+            panic!()
+        };
+        match path {
+            [key] => match value {
+                Some(value) => drop(top.insert((*key).to_owned(), value)),
+                None => drop(top.shift_remove(*key)),
+            },
+            [outer, key] => {
+                let Some(Json::Object(inner)) = top.get_mut(*outer) else {
+                    panic!()
+                };
+                match value {
+                    Some(value) => drop(inner.insert((*key).to_owned(), value)),
+                    None => drop(inner.shift_remove(*key)),
+                }
+            }
+            _ => panic!(),
+        }
+        out
+    }
+
+    #[test]
+    fn a_rule_that_holds_what_is_sent_is_unchanged() {
+        assert!(unchanged(&base_held(), &base_sent()));
+    }
+
+    #[test]
+    fn a_member_the_write_does_not_carry_is_kept_and_does_not_count() {
+        for key in ["id", "owner", "companyId", "subtype"] {
+            assert!(
+                unchanged(
+                    &with(&base_held(), &[key], Some(Json::Int(9))),
+                    &base_sent()
+                ),
+                "{key}"
+            );
+            assert!(
+                unchanged(&with(&base_held(), &[key], None), &base_sent()),
+                "{key}"
+            );
+        }
+        // The address is not a member, whatever the item's id says.
+        let other = with(&base_sent(), &["ruleId"], Some("0".into()));
+        assert!(unchanged(&base_held(), &other));
+    }
+
+    #[test]
+    fn every_sent_member_flipped_or_removed_is_a_change() {
+        let flipped = [
+            ("type", Json::Int(2)),
+            ("name", "other".into()),
+            ("description", "other".into()),
+            ("tags", parse(r#"["a"]"#)),
+            ("settings", parse(r#"{}"#)),
+            ("targets", parse(r#"{}"#)),
+        ];
+        for (key, value) in flipped {
+            assert!(
+                !unchanged(&with(&base_held(), &[key], Some(value)), &base_sent()),
+                "{key} flipped"
+            );
+            assert!(
+                !unchanged(&with(&base_held(), &[key], None), &base_sent()),
+                "{key} removed"
+            );
+        }
+    }
+
+    #[test]
+    fn tags_are_compared_in_order() {
+        let reordered = with(&base_held(), &["tags"], Some(parse(r#"["b", "a"]"#)));
+        assert!(!unchanged(&reordered, &base_sent()));
+    }
+
+    #[test]
+    fn every_sent_setting_flipped_or_removed_is_a_change() {
+        let flipped = [
+            ("status", Json::Int(0)),
+            ("severity", Json::Int(1)),
+            ("target", "file".into()),
+            ("criteriaList", parse(r#"[]"#)),
+            (
+                "filters",
+                parse(r#"[{"field": "detection", "value": "x"}]"#),
+            ),
+            (
+                "automaticActions",
+                parse(r#"[{"type": 1, "enabled": true}]"#),
+            ),
+        ];
+        for (key, value) in flipped {
+            let path = ["settings", key];
+            assert!(
+                !unchanged(&with(&base_held(), &path, Some(value)), &base_sent()),
+                "{key} flipped"
+            );
+            assert!(
+                !unchanged(&with(&base_held(), &path, None), &base_sent()),
+                "{key} removed"
+            );
+        }
+    }
+
+    #[test]
+    fn a_setting_the_write_does_not_carry_is_a_change_unless_gravityzone_writes_it() {
+        let extra = with(
+            &base_held(),
+            &["settings", "yaraQuery"],
+            Some("rule a {}".into()),
+        );
+        assert!(!unchanged(&extra, &base_sent()));
+        // The ignored member: any value, or none.
+        for value in [Some(Json::Bool(false)), Some(Json::Bool(true)), None] {
+            let held = with(&base_held(), &["settings", "enableAutomaticActions"], value);
+            assert!(unchanged(&held, &base_sent()));
+        }
+        // Only that one: a sent member of the same name is compared.
+        let sent = with(
+            &base_sent(),
+            &["settings", "enableAutomaticActions"],
+            Some(Json::Bool(false)),
+        );
+        assert!(!unchanged(&base_held(), &sent));
+    }
+
+    #[test]
+    fn a_different_read_form_is_a_change() {
+        let held = with(
+            &base_held(),
+            &["settings", "automaticActions"],
+            Some(parse(
+                r#"[{"type": 1, "enabled": false}, {"type": 6, "enabled": true,
+                "settings": {"includeParentProcess": true, "includeChildrenProcesses": false}}]"#,
+            )),
+        );
+        let sent = with(
+            &base_sent(),
+            &["settings", "automaticActions"],
+            Some(parse(
+                r#"[{"type": 1, "enabled": false}, {"type": 6, "enabled": true,
+                "settings": {"includeParent": true, "includeChildren": false}}]"#,
+            )),
+        );
+        assert!(!unchanged(&held, &sent));
+        // A float for an integer is not the same value.
+        assert!(!unchanged(
+            &with(&base_held(), &["type"], Some(Json::Float(1.0))),
+            &base_sent()
+        ));
+        // A company target read as `companies` is not what `companiesIds` wrote.
+        let written = with(
+            &base_sent(),
+            &["targets"],
+            Some(parse(r#"{"companiesIds": ["c"]}"#)),
+        );
+        let read = with(
+            &base_held(),
+            &["targets"],
+            Some(parse(r#"{"companies": [{"name": "n", "_id": "c"}]}"#)),
+        );
+        assert!(!unchanged(&read, &written));
+        // The whole company: written `{}`, read `companyId`.
+        let whole = with(&base_sent(), &["targets"], Some(parse(r#"{}"#)));
+        let read = with(
+            &base_held(),
+            &["targets"],
+            Some(parse(r#"{"companyId": "c"}"#)),
+        );
+        assert!(!unchanged(&read, &whole));
+    }
+
+    #[test]
+    fn a_member_sent_but_not_an_object_where_one_is_needed_is_a_change() {
+        let held = with(&base_held(), &["settings"], Some("x".into()));
+        assert!(!unchanged(&held, &base_sent()));
+        let sent = with(&base_sent(), &["settings"], Some("x".into()));
+        assert!(!unchanged(&base_held(), &sent));
+    }
+
+    #[test]
+    fn something_that_is_not_an_object_is_a_change() {
+        for other in [
+            Json::Null,
+            Json::Bool(true),
+            Json::Int(1),
+            "x".into(),
+            parse("[]"),
+        ] {
+            assert!(!unchanged(&other, &base_sent()), "held {other:?}");
+            assert!(!unchanged(&base_held(), &other), "sent {other:?}");
+            assert!(!unchanged(&other, &other), "both {other:?}");
+        }
+    }
+
+    #[test]
+    fn an_empty_update_is_unchanged_whatever_is_held() {
+        assert!(unchanged(
+            &base_held(),
+            &parse(r#"{"ruleId": "6372b7a3897aaa77ee021642"}"#)
+        ));
+        assert!(unchanged(&base_held(), &parse("{}")));
     }
 }
