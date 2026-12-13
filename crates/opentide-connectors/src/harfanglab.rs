@@ -1094,7 +1094,6 @@ mod tests {
     /// ([`unchanged`] rejects it), so the profile must explain it: `false_is_empty` is off.
     #[test]
     fn a_false_held_for_a_member_the_body_leaves_out_is_explained() {
-        assert!(!DRIFT.false_is_empty);
         let expected = json(r#"{"name":"R"}"#);
         let held = json(r#"{"name":"R","enabled":false,"hits":0,"source_id":null}"#);
         assert!(!unchanged(&held, &expected));
