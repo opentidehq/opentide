@@ -242,12 +242,12 @@ fn an_update_clears_what_the_block_no_longer_sets_and_a_create_omits_it() {
 
 #[test]
 fn an_update_keeps_the_bounds_the_block_sets_and_clears_the_other() {
-    let block = |bound: &str| rule("", &format!("{QUERY}{DETAILS}{SCHEDULE}      {bound}\n",));
+    let block = |bound: &str| rule("", &format!("{QUERY}{DETAILS}{SCHEDULE}      {bound}\n"));
     let operation = |text: &str| {
         let update = update_of(&block(text), "cs-1");
         let start = update.find(r#""operation":"#).unwrap();
         let end = update.find(r#""status""#).unwrap();
-        update[start..end].to_owned()
+        update.get(start..end).unwrap().to_owned()
     };
     // Only the start set: the stop is cleared.
     assert_eq!(
