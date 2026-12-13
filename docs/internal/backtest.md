@@ -217,9 +217,14 @@ for the implementation.
 Where the spec leaves a choice, `simulate::simulate` takes this one; each is held by a test or a fixture
 (`crates/opentide-compile/tests/fixtures/backtest/simulate/`, which the specifications repository copies).
 
-- **Order of a run:** the trigger on the raw result count; the deduplication (rows not seen before); the unit
-  makes candidates; suppression; the per-run cap. Alerts are raised at the run time and counted in its UTC day.
-  A run outside the window by its run time is not walked.
+- **Order of a run:** the unit makes candidates of the rows not seen before, the trigger judged on the **raw**
+  result count (per group: the group's raw count) before deduplication and throttling; the previous run's fold
+  joins them; suppression; the per-run cap. Alerts are raised at the run time and counted in the UTC calendar
+  day of it (so a clipped window that starts mid-day still buckets at midnight). A run outside the window by its
+  run time is not walked.
+- **State is opened by an alert.** A document or entity is seen, and a suppression window opens, only for an
+  alert the run raised: a candidate the cap dropped has raised none, so Elastic's `max_alerts` leaves the
+  document to a later overlapping run. A summary alert marks the rows it summarises seen and opens no group.
 - **Trigger.** Per run, a count of the results of the read span. A trigger met by zero results raises one alert
   for a per-run unit and none for a per-result unit. For a per-group unit it is judged on each group's rows.
 - **Cap.** `Summary`: `n - 1` alerts and a summary, `n` in all, none for `n = 0`. `Fold`: the rest are raised

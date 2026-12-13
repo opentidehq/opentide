@@ -32,9 +32,19 @@ fn covers(start: Timestamp, duration: Duration, t: Timestamp) -> bool {
 }
 
 impl Windows {
-    /// The candidates of the run at `t` that are not suppressed.
-    pub fn filter(
-        &mut self,
+    fn covered(&self, suppression: &Suppression, key: &[String], t: Timestamp) -> bool {
+        self.opened
+            .get(key)
+            .is_some_and(|start| covers(*start, suppression.duration, t))
+    }
+
+    /// The candidates of the run at `t` that no open window suppresses. It
+    /// opens none: a candidate the cap then drops raises no alert, so it
+    /// suppresses nothing ([`Windows::open`] opens them for the alerts raised).
+    /// Per group, the first candidate of a group wins and the rest of it are
+    /// suppressed.
+    pub fn pass(
+        &self,
         suppression: Option<&Suppression>,
         t: Timestamp,
         candidates: Vec<Candidate>,
@@ -43,28 +53,36 @@ impl Windows {
             return candidates;
         };
         if suppression.group_by.is_empty() {
-            let key = Vec::new();
-            if let Some(start) = self.opened.get(&key)
-                && covers(*start, suppression.duration, t)
-            {
+            if self.covered(suppression, &[], t) {
                 return Vec::new();
-            }
-            if !candidates.is_empty() {
-                self.opened.insert(key, t);
             }
             return candidates;
         }
+        let mut here = std::collections::BTreeSet::new();
         candidates
             .into_iter()
             .filter(|candidate| {
-                if let Some(start) = self.opened.get(&candidate.suppress_key)
-                    && covers(*start, suppression.duration, t)
-                {
-                    return false;
-                }
-                self.opened.insert(candidate.suppress_key.clone(), t);
-                true
+                !self.covered(suppression, &candidate.suppress_key, t)
+                    && here.insert(candidate.suppress_key.clone())
             })
             .collect()
+    }
+
+    /// Opens the windows of the alerts the run at `t` raised: the rule's, if
+    /// any alert was raised; a group's, for each group with one (not for a
+    /// summary alert, which names no group).
+    pub fn open(&mut self, suppression: Option<&Suppression>, t: Timestamp, raised: &[Candidate]) {
+        let Some(suppression) = suppression else {
+            return;
+        };
+        if suppression.group_by.is_empty() {
+            if !raised.is_empty() {
+                self.opened.insert(Vec::new(), t);
+            }
+            return;
+        }
+        for alert in raised.iter().filter(|alert| !alert.summary) {
+            self.opened.insert(alert.suppress_key.clone(), t);
+        }
     }
 }

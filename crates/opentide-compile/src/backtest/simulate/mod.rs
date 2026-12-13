@@ -67,12 +67,18 @@ pub fn simulate(
     observations: &[Observation],
     window: &Window,
 ) -> Result<Simulated, SimError> {
-    let rows: Vec<Observation> = if model.correlation.is_some() {
-        correlate::correlate(model, observations)?
+    // The stages that are not filled in answer before any walk, so a model with
+    // no runs says so too (issue 05b replaces both calls).
+    let correlated;
+    let rows: &[Observation] = if model.correlation.is_some() {
+        correlated = correlate::correlate(model, observations)?;
+        &correlated
     } else {
-        observations.to_vec()
+        observations
     };
-    let signals = matches!(model.dedup, Dedup::OpenSignal { .. });
+    if matches!(model.dedup, Dedup::OpenSignal { .. }) {
+        signal::open_signals(model, &[])?;
+    }
     let mut sorted: Vec<&Observation> = rows.iter().collect();
     sorted.sort_by_key(|row| row.at);
 
@@ -83,50 +89,30 @@ pub fn simulate(
     let mut raised: Vec<unit::Candidate> = Vec::new();
 
     let streaming = model.unit == Unit::PerEvent;
-    let walk = plan(streaming, runs, &sorted, window);
-
-    for (run, lo, hi) in walk {
+    let trigger = model.trigger.as_ref().filter(|_| !streaming);
+    for (run, lo, hi) in plan(streaming, runs, &sorted, window) {
         let results = &sorted[lo..hi];
-        let raw = results.len() as u64;
-        let trigger_holds = match (&model.trigger, streaming) {
-            (_, true) | (None, _) => true,
-            (Some(trigger), false) => unit::met(trigger, raw),
-        };
-        let trigger = model.trigger.as_ref().filter(|_| !streaming);
-        let mut candidates = Vec::new();
-        if trigger_holds || model.unit == Unit::PerGroup {
-            let fresh = if raw == 0 {
-                Vec::new()
-            } else {
-                seen.fresh(model, results)
-            };
-            let judged = if streaming { fresh.len() as u64 } else { raw };
-            candidates = unit::candidates(model, trigger, &columns, run.t, judged, &fresh);
-        }
-        if signals {
-            let alerts: Vec<Alert> = candidates
-                .iter()
-                .map(|candidate| Alert {
-                    at: candidate.at,
-                    key: candidate.key.clone(),
-                })
-                .collect();
-            signal::open_signals(model, &alerts)?;
-        }
-        let mut candidates = windows.filter(model.suppression.as_ref(), run.t, candidates);
-        let mut folded = std::mem::take(&mut carry);
-        for late in &mut folded {
+        let fresh = seen.fresh(model, results);
+        let mut candidates = std::mem::take(&mut carry);
+        for late in &mut candidates {
             late.at = run.t;
         }
-        folded.append(&mut candidates);
+        candidates.extend(unit::candidates(
+            model, trigger, &columns, run.t, results, &fresh,
+        ));
+        let candidates = windows.pass(model.suppression.as_ref(), run.t, candidates);
         let capped = if streaming {
             cap::Capped {
-                raised: folded,
+                raised: candidates,
                 carry: Vec::new(),
             }
         } else {
-            cap::apply(model.cap.as_ref(), folded)
+            cap::apply(model.cap.as_ref(), candidates)
         };
+        windows.open(model.suppression.as_ref(), run.t, &capped.raised);
+        for alert in &capped.raised {
+            seen.mark(&alert.consumed);
+        }
         carry = capped.carry;
         raised.extend(capped.raised);
     }
@@ -189,16 +175,20 @@ fn plan(
 }
 
 /// The alerts per UTC day of `window`, from its first day, by the alert's
-/// time. An alert outside the window has no day.
+/// time: the day is the UTC calendar day, so a window that does not start at
+/// midnight (a clipped one) still buckets at midnight. An alert outside the
+/// window's days has none.
 fn bucket(alerts: &[Alert], window: &Window) -> Daily {
     let mut days = vec![0u32; window.days() as usize];
-    let from = window.from.as_second();
+    let first = window
+        .from
+        .as_second()
+        .div_euclid(super::window::DAY_SECONDS);
     for alert in alerts {
-        let seconds = alert.at.as_second() - from;
-        if seconds < 0 {
+        let day = alert.at.as_second().div_euclid(super::window::DAY_SECONDS) - first;
+        let Ok(day) = usize::try_from(day) else {
             continue;
-        }
-        let day = usize::try_from(seconds / super::window::DAY_SECONDS).unwrap_or(usize::MAX);
+        };
         if let Some(count) = days.get_mut(day) {
             *count = count.saturating_add(1);
         }
@@ -220,7 +210,7 @@ fn crossed(guardrail: &Guardrail, alerts: &[Alert], daily: &Daily) -> bool {
     }
     // The (limit + 1)th alert from any alert, within `per` of it.
     alerts.iter().enumerate().any(|(i, first)| {
-        alerts.get(i + limit).is_some_and(|last| {
+        alerts.get(i.saturating_add(limit)).is_some_and(|last| {
             first
                 .at
                 .checked_add(guardrail.per)
@@ -621,6 +611,284 @@ mod walk_tests {
         assert_eq!(
             first,
             simulate(&per_result(), &runs, &rows, &two_days()).unwrap()
+        );
+    }
+}
+
+#[cfg(test)]
+mod state_tests {
+    use super::*;
+    use crate::backtest::alert_model::{Cap, Comparator, Dedup, Past, Suppression, Trigger};
+
+    fn ts(text: &str) -> Timestamp {
+        text.parse().unwrap()
+    }
+
+    fn two_days() -> Window {
+        Window::new(ts("2026-12-01T00:00:00Z"), ts("2026-12-03T00:00:00Z")).unwrap()
+    }
+
+    fn run(t: &str) -> Run {
+        Run::at(ts(t), Duration::from_mins(10), Duration::ZERO)
+    }
+
+    fn daily(model: &AlertModel, runs: &[Run], rows: &[Observation]) -> Vec<u32> {
+        simulate(model, runs, rows, &two_days())
+            .unwrap()
+            .daily
+            .as_slice()
+            .to_vec()
+    }
+
+    fn doc(at: &str, id: &str) -> Observation {
+        Observation::new(ts(at)).with_id(id)
+    }
+
+    fn gt(threshold: u64) -> Option<Trigger> {
+        Some(Trigger {
+            comparator: Comparator::Gt,
+            threshold,
+        })
+    }
+
+    fn whole_rule(minutes: u64) -> Option<Suppression> {
+        Some(Suppression {
+            duration: Duration::from_mins(minutes),
+            group_by: Vec::new(),
+        })
+    }
+
+    #[test]
+    fn a_clipped_window_still_buckets_at_utc_midnight() {
+        let model = AlertModel::new(Unit::PerEvent);
+        let rows = [
+            "2026-12-01T06:00:00Z", // the window's first instant
+            "2026-12-01T23:59:59Z",
+            "2026-12-02T00:00:00Z",
+            "2026-12-02T05:59:59Z", // a day after `from` would still be day 0
+            "2026-12-02T06:00:00Z",
+        ]
+        .map(|at| Observation::new(ts(at)));
+        let clipped = Window {
+            from: ts("2026-12-01T06:00:00Z"),
+            to: ts("2026-12-03T00:00:00Z"),
+        };
+        let simulated = simulate(&model, &[], &rows, &clipped).unwrap();
+        assert_eq!(simulated.daily.as_slice(), [2, 3]);
+    }
+
+    #[test]
+    fn a_window_that_starts_an_hour_before_midnight_has_its_alerts_just_after_in_day_one() {
+        let model = AlertModel::new(Unit::PerEvent);
+        let rows = [
+            "2026-12-01T23:30:00Z",
+            "2026-12-01T23:59:59Z",
+            "2026-12-02T00:00:00Z",
+            "2026-12-02T00:30:00Z",
+        ]
+        .map(|at| Observation::new(ts(at)));
+        let clipped = Window {
+            from: ts("2026-12-01T23:00:00Z"),
+            to: ts("2026-12-03T00:00:00Z"),
+        };
+        let simulated = simulate(&model, &[], &rows, &clipped).unwrap();
+        assert_eq!(simulated.daily.as_slice(), [2, 2]);
+    }
+
+    #[test]
+    fn a_document_the_cap_dropped_is_not_seen_and_alerts_in_a_later_run() {
+        let model = AlertModel {
+            dedup: Dedup::ByDocument,
+            cap: Some(Cap {
+                n: 2,
+                past: Past::Drop,
+            }),
+            ..AlertModel::new(Unit::PerResult)
+        };
+        let rows = [
+            doc("2026-12-01T09:58:00Z", "d1"),
+            doc("2026-12-01T09:59:00Z", "d2"),
+            doc("2026-12-01T10:00:00Z", "d3"),
+        ];
+        let runs = [run("2026-12-01T10:05:00Z"), run("2026-12-01T10:06:00Z")];
+        assert_eq!(daily(&model, &runs, &rows), [3, 0]);
+        assert_eq!(daily(&model, &runs[..1], &rows), [2, 0]);
+    }
+
+    #[test]
+    fn a_summarised_document_is_seen_and_does_not_alert_again() {
+        let model = AlertModel {
+            dedup: Dedup::ByDocument,
+            cap: Some(Cap {
+                n: 2,
+                past: Past::Summary,
+            }),
+            ..AlertModel::new(Unit::PerResult)
+        };
+        let rows = [
+            doc("2026-12-01T09:58:00Z", "d1"),
+            doc("2026-12-01T09:59:00Z", "d2"),
+            doc("2026-12-01T10:00:00Z", "d3"),
+        ];
+        let runs = [run("2026-12-01T10:05:00Z"), run("2026-12-01T10:06:00Z")];
+        assert_eq!(daily(&model, &runs, &rows), [2, 0]);
+    }
+
+    #[test]
+    fn a_folded_alert_goes_through_the_next_runs_suppression() {
+        let fold = |suppression| AlertModel {
+            cap: Some(Cap {
+                n: 2,
+                past: Past::Fold,
+            }),
+            suppression,
+            ..AlertModel::new(Unit::PerResult)
+        };
+        let rows: Vec<_> = (0..5)
+            .map(|_| Observation::new(ts("2026-12-01T09:55:00Z")))
+            .collect();
+        let runs = [run("2026-12-01T10:00:00Z"), run("2026-12-01T10:10:00Z")];
+        // Without suppression the carry of 3 raises 2 in the second run.
+        assert_eq!(daily(&fold(None), &runs, &rows), [4, 0]);
+        // The first run opened the rule's window: the carry is suppressed.
+        assert_eq!(daily(&fold(whole_rule(60)), &runs, &rows), [2, 0]);
+        // At the window's exact end the carry is raised.
+        let late = [run("2026-12-01T10:00:00Z"), run("2026-12-01T11:00:00Z")];
+        assert_eq!(daily(&fold(whole_rule(60)), &late, &rows), [4, 0]);
+    }
+
+    #[test]
+    fn a_folded_alert_that_no_window_covers_is_raised_and_a_covered_group_is_not() {
+        let model = AlertModel {
+            group_by: vec!["host".into()],
+            cap: Some(Cap {
+                n: 1,
+                past: Past::Fold,
+            }),
+            suppression: Some(Suppression {
+                duration: Duration::from_hours(1),
+                group_by: vec!["host".into()],
+            }),
+            ..AlertModel::new(Unit::PerResult)
+        };
+        let host = |at: &str, host: &str| Observation::new(ts(at)).with_group([host]);
+        let rows = [
+            host("2026-12-01T09:55:00Z", "a"),
+            host("2026-12-01T09:56:00Z", "b"),
+            host("2026-12-01T10:05:00Z", "a"),
+        ];
+        let runs = [run("2026-12-01T10:00:00Z"), run("2026-12-01T10:10:00Z")];
+        let simulated = simulate(&model, &runs, &rows, &two_days()).unwrap();
+        // `b` was dropped by the cap, so it opened no window: its fold is raised
+        // in the second run; the new `a` is suppressed by the first run's.
+        let keys: Vec<_> = simulated.alerts.iter().map(|a| a.key.clone()).collect();
+        assert_eq!(keys, [vec!["a".to_owned()], vec!["b".to_owned()]]);
+    }
+
+    #[test]
+    fn the_trigger_is_judged_on_the_raw_count_before_the_deduplication() {
+        let per = |unit| AlertModel {
+            trigger: gt(2),
+            dedup: Dedup::ByDocument,
+            group_by: vec!["host".into()],
+            ..AlertModel::new(unit)
+        };
+        let host = |at: &str, id: &str| Observation::new(ts(at)).with_id(id).with_group(["h"]);
+        let rows = [
+            host("2026-12-01T09:55:00Z", "d1"),
+            host("2026-12-01T09:56:00Z", "d2"),
+            host("2026-12-01T09:57:00Z", "d3"),
+            host("2026-12-01T10:05:00Z", "d4"),
+        ];
+        // Run one reads d1 to d3 (3 > 2); run two reads d1 to d4 (4 > 2) and
+        // d4 is the only new document; run three reads d4 and d3 (2, not > 2).
+        let runs = [
+            run("2026-12-01T10:00:00Z"),
+            Run::at(
+                ts("2026-12-01T10:10:00Z"),
+                Duration::from_mins(15),
+                Duration::ZERO,
+            ),
+        ];
+        assert_eq!(daily(&per(Unit::PerResult), &runs, &rows), [4, 0]);
+        // Per group, the group's raw count is judged: 3 > 2 then 4 > 2.
+        let simulated = simulate(&per(Unit::PerGroup), &runs, &rows, &two_days()).unwrap();
+        assert_eq!(simulated.daily.as_slice(), [2, 0]);
+    }
+
+    #[test]
+    fn the_trigger_is_judged_before_the_throttle() {
+        let model = AlertModel {
+            trigger: gt(2),
+            group_by: vec!["host".into()],
+            suppression: Some(Suppression {
+                duration: Duration::from_hours(1),
+                group_by: vec!["host".into()],
+            }),
+            ..AlertModel::new(Unit::PerResult)
+        };
+        let rows: Vec<_> = (0..3)
+            .map(|i| {
+                Observation::new(ts("2026-12-01T09:55:00Z") + Duration::from_secs(i))
+                    .with_group(["a"])
+            })
+            .collect();
+        // Three results meet `> 2`; the throttle leaves the first.
+        assert_eq!(daily(&model, &[run("2026-12-01T10:00:00Z")], &rows), [1, 0]);
+        assert_eq!(
+            daily(&model, &[run("2026-12-01T10:00:00Z")], &rows[..2]),
+            [0, 0]
+        );
+    }
+
+    #[test]
+    fn a_whole_rule_window_opens_only_when_an_alert_is_raised() {
+        let model = AlertModel {
+            suppression: whole_rule(60),
+            ..AlertModel::new(Unit::PerResult)
+        };
+        let rows = [Observation::new(ts("2026-12-01T10:15:00Z"))];
+        // The first run has no result and opens nothing: the second alerts.
+        let runs = [run("2026-12-01T10:10:00Z"), run("2026-12-01T10:20:00Z")];
+        assert_eq!(daily(&model, &runs, &rows), [1, 0]);
+    }
+
+    #[test]
+    fn suppressed_runs_do_not_extend_the_window_and_the_exact_end_alerts() {
+        let model = AlertModel {
+            suppression: whole_rule(60),
+            ..AlertModel::new(Unit::PerResult)
+        };
+        let rows: Vec<_> = ["10:05", "10:35", "10:59", "11:05", "11:35"]
+            .iter()
+            .map(|time| Observation::new(ts(&format!("2026-12-01T{time}:00Z"))))
+            .collect();
+        let runs = [
+            run("2026-12-01T10:10:00Z"),
+            run("2026-12-01T10:40:00Z"),
+            run("2026-12-01T11:09:59Z"),
+            run("2026-12-01T11:10:00Z"),
+            run("2026-12-01T11:40:00Z"),
+        ];
+        let simulated = simulate(&model, &runs, &rows, &two_days()).unwrap();
+        let at: Vec<_> = simulated.alerts.iter().map(|alert| alert.at).collect();
+        // 10:10 alerts; 10:40 and 11:09:59 are inside [10:10, 11:10); 11:10, the
+        // exact end, alerts and opens the next window, which holds 11:40.
+        assert_eq!(at, [ts("2026-12-01T10:10:00Z"), ts("2026-12-01T11:10:00Z")]);
+    }
+
+    #[test]
+    fn a_model_that_needs_a_later_stage_says_so_with_no_runs() {
+        let signal = AlertModel {
+            dedup: Dedup::OpenSignal {
+                keep_alive: Duration::from_hours(1),
+                max_duration: Duration::from_hours(24),
+            },
+            ..AlertModel::new(Unit::PerResult)
+        };
+        assert_eq!(
+            simulate(&signal, &[], &[], &two_days()),
+            Err(SimError::NotModelled(NotModelled::new("simulate::signal")))
         );
     }
 }

@@ -1,7 +1,11 @@
 //! The unit and the trigger: how one run's rows become candidate alerts
 //! (`specs/backtest.md`, The alert model: unit and trigger).
 
+use std::collections::BTreeMap;
+
 use jiff::Timestamp;
+
+use super::dedup::Key;
 
 use crate::backtest::alert_model::{AlertModel, Comparator, Trigger, Unit};
 use crate::backtest::observation::Observation;
@@ -16,6 +20,10 @@ pub(super) struct Candidate {
     pub key: Vec<String>,
     /// The values of the suppression's columns that decide its group.
     pub suppress_key: Vec<String>,
+    /// The deduplication keys of the rows it covers: seen once it is raised.
+    pub consumed: Vec<Key>,
+    /// Whether it is a cap's summary alert, which names no group.
+    pub summary: bool,
 }
 
 /// Whether `count` results meet `trigger`.
@@ -55,21 +63,25 @@ pub(super) fn values(row: &Observation, positions: &[Option<usize>]) -> Vec<Stri
         .collect()
 }
 
-/// The candidates one run raises from its `rows` (already past the
-/// deduplication; `raw` is how many results the query returned).
+/// The candidates one run raises. `raw` are the results the query returned,
+/// `fresh` those the deduplication has not seen.
 ///
-/// - per run: one candidate if the trigger holds on `raw` (any results when
-///   there is no trigger);
-/// - per result and per event: one per row, if the trigger holds on `raw`;
-/// - per group: one per distinct value of `group_by`, in order of first
-///   appearance, if the trigger holds on that group's row count.
+/// The trigger is judged on the raw count, before the deduplication and the
+/// suppression, in every arm:
+///
+/// - per run: one candidate if the trigger holds on the raw count (any results
+///   when there is no trigger) and, when there are results, some are new;
+/// - per result and per event: one per new row, if the trigger holds on the
+///   raw count;
+/// - per group: one per group with a new row, in order of first appearance, if
+///   the trigger holds on that group's raw row count.
 pub(super) fn candidates(
     model: &AlertModel,
     trigger: Option<&Trigger>,
     columns: &[String],
     t: Timestamp,
-    raw: u64,
-    rows: &[&Observation],
+    raw: &[&Observation],
+    fresh: &[(&Observation, Option<Key>)],
 ) -> Vec<Candidate> {
     let group_at = positions(columns, &model.group_by);
     let suppress_at = model
@@ -77,45 +89,66 @@ pub(super) fn candidates(
         .as_ref()
         .map(|suppression| positions(columns, &suppression.group_by))
         .unwrap_or_default();
-    let candidate = |row: Option<&Observation>, key: Vec<String>| Candidate {
+    let candidate = |row: Option<&Observation>, key: Vec<String>, consumed: Vec<Key>| Candidate {
         at: t,
         key,
         suppress_key: row.map(|row| values(row, &suppress_at)).unwrap_or_default(),
+        consumed,
+        summary: false,
     };
     let holds = |count: u64| match trigger {
         Some(trigger) => met(trigger, count),
         None => count > 0,
     };
+    let count = |rows: usize| u64::try_from(rows).unwrap_or(u64::MAX);
     match model.unit {
         Unit::PerRun => {
-            let any = raw == 0 || !rows.is_empty();
-            if holds(raw) && any {
-                vec![candidate(rows.first().copied(), Vec::new())]
+            let any = raw.is_empty() || !fresh.is_empty();
+            if holds(count(raw.len())) && any {
+                let consumed = fresh.iter().filter_map(|(_, key)| key.clone()).collect();
+                vec![candidate(
+                    fresh.first().map(|(row, _)| *row),
+                    Vec::new(),
+                    consumed,
+                )]
             } else {
                 Vec::new()
             }
         }
         Unit::PerResult | Unit::PerEvent => {
-            if !holds(raw) {
+            if !holds(count(raw.len())) {
                 return Vec::new();
             }
-            rows.iter()
-                .map(|row| candidate(Some(row), values(row, &group_at)))
+            fresh
+                .iter()
+                .map(|(row, key)| {
+                    candidate(
+                        Some(row),
+                        values(row, &group_at),
+                        key.iter().cloned().collect(),
+                    )
+                })
                 .collect()
         }
         Unit::PerGroup => {
-            let mut groups: Vec<(Vec<String>, u64, &Observation)> = Vec::new();
-            for row in rows {
-                let key = values(row, &group_at);
-                match groups.iter_mut().find(|(known, _, _)| *known == key) {
-                    Some((_, count, _)) => *count += 1,
-                    None => groups.push((key, 1, row)),
-                }
+            let mut raw_counts: BTreeMap<Vec<String>, u64> = BTreeMap::new();
+            for row in raw {
+                *raw_counts.entry(values(row, &group_at)).or_default() += 1;
+            }
+            let mut index: BTreeMap<Vec<String>, usize> = BTreeMap::new();
+            let mut groups: Vec<(Vec<String>, &Observation, Vec<Key>)> = Vec::new();
+            for (row, key) in fresh {
+                let group = values(row, &group_at);
+                let at = *index.entry(group.clone()).or_insert_with(|| {
+                    groups.push((group, row, Vec::new()));
+                    groups.len() - 1
+                });
+                groups[at].2.extend(key.iter().cloned());
             }
             groups
                 .into_iter()
-                .filter(|(_, count, _)| holds(*count))
-                .map(|(key, _, row)| candidate(Some(row), key))
+                .filter(|(group, _, _)| holds(raw_counts.get(group).copied().unwrap_or(0)))
+                .map(|(group, row, consumed)| candidate(Some(row), group, consumed))
                 .collect()
         }
     }

@@ -36,14 +36,20 @@ pub(super) fn apply(cap: Option<&Cap>, mut candidates: Vec<Candidate>) -> Capped
     match cap.past {
         Past::Summary => {
             let keep = n.saturating_sub(1);
-            let at = candidates.first().map(|candidate| candidate.at);
-            candidates.truncate(keep);
-            if let (Some(at), true) = (at, n >= 1) {
-                candidates.push(Candidate {
-                    at,
-                    key: Vec::new(),
-                    suppress_key: Vec::new(),
-                });
+            if n == 0 {
+                candidates.clear();
+            } else {
+                let rest = candidates.split_off(keep);
+                let at = rest.first().map(|candidate| candidate.at);
+                if let Some(at) = at {
+                    candidates.push(Candidate {
+                        at,
+                        key: Vec::new(),
+                        suppress_key: Vec::new(),
+                        consumed: rest.into_iter().flat_map(|c| c.consumed).collect(),
+                        summary: true,
+                    });
+                }
             }
             Capped {
                 raised: candidates,

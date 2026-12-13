@@ -1,6 +1,6 @@
 {
   "behaviour": "Elastic: a document raises one alert however many overlapping runs read it",
-  "source": "RFC 0023 Appendix A.4; Kibana detection engine, alert dedup by source document id (alert uuid derived from the source _id and rule id).",
+  "source": "RFC 0023 Appendix A.4; Elastic Security docs, 'Common rule settings' (https://www.elastic.co/docs/solutions/security/detect-and-alert/common-rule-settings: the look-back overlaps the previous run's range and creates no duplicate alert for the overlap) and 'Troubleshoot detection rules' (https://www.elastic.co/docs/troubleshoot/security/detection-rules: the document _id avoids duplicates).",
   "verified": true,
   "window": {
     "from": "2026-12-01T00:00:00Z",
