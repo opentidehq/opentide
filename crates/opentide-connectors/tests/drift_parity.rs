@@ -26,7 +26,7 @@ use opentide_connectors::drift::resolve_placeholders;
 use opentide_connectors::google_secops::audit as google_secops;
 use opentide_connectors::google_secops::deploy::holds as google_secops_holds;
 use opentide_connectors::splunk::{self, SavedSearch};
-use opentide_connectors::{crowdstrike, datadog, elastic, graylog, sentinel};
+use opentide_connectors::{crowdstrike, datadog, elastic, exabeam, graylog, sentinel};
 
 fn root() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/drift")
@@ -188,6 +188,15 @@ fn datadog_drift_is_the_deploys_check_and_explains_it() {
             )
             .is_empty()
         },
+    );
+}
+
+#[test]
+fn exabeam_drift_is_the_deploys_check_and_explains_it() {
+    check(
+        "exabeam",
+        |request, held| exabeam::audit_held(request, Some(held)),
+        |request, held| !exabeam::unchanged(held, &resolve_placeholders(&request.body, held)),
     );
 }
 

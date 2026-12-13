@@ -1,0 +1,17 @@
+{
+  "in_sync": false,
+  "differences": [
+    {
+      "path": "enabled",
+      "kind": "changed",
+      "expected": true,
+      "observed": false
+    },
+    {
+      "path": "autoDisabled",
+      "kind": "added",
+      "expected": null,
+      "observed": true
+    }
+  ]
+}
