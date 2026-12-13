@@ -396,81 +396,7 @@ pub fn backtest_setup(
             } else {
                 ""
             };
-            let k = |suffix: &str| format!("{prefix}{suffix}");
-            let text = |object: &Object, key: &str| {
-                object.get(key).and_then(Json::as_str).map(str::to_owned)
-            };
-            let auth = text(table, "auth")
-                .or_else(|| text(setup, "auth"))
-                .unwrap_or_else(|| "client_secret".to_owned());
-            let (secret, token, file, url, request, audience) = (
-                k("client_secret"),
-                k("federated_token"),
-                k("federated_token_file"),
-                k("oidc_request_url"),
-                k("oidc_request_token"),
-                k("oidc_audience"),
-            );
-            // The `setup`'s secret, token and audience are never used for a backtest.
-            for dropped in [&secret, &token, &file, &url, &request, &audience] {
-                merged.shift_remove(dropped);
-            }
-            let client = k("client_id");
-            if !has(&client) {
-                return Err(missing(&client));
-            }
-            match auth.as_str() {
-                "client_secret" => {
-                    if !has(&secret) {
-                        return Err(missing(&secret));
-                    }
-                    if let Some(extra) = [&token, &file, &url, &request, &audience]
-                        .into_iter()
-                        .find(|key| has(key))
-                    {
-                        return Err(setup_error(format!(
-                            "{extra} is for auth = \"oidc\", not \"client_secret\""
-                        )));
-                    }
-                }
-                "oidc" => {
-                    if has(&secret) {
-                        return Err(setup_error(format!(
-                            "{secret} is for auth = \"client_secret\", not \"oidc\""
-                        )));
-                    }
-                    let pair = has(&url) || has(&request);
-                    match [has(&token), has(&file), pair]
-                        .iter()
-                        .filter(|held| **held)
-                        .count()
-                    {
-                        0 => {
-                            return Err(setup_error(format!(
-                                "auth = \"oidc\" needs one of {token}, {file}, or {url} with {request}"
-                            )));
-                        }
-                        1 => {}
-                        _ => {
-                            return Err(setup_error(format!(
-                                "auth = \"oidc\" takes exactly one of {token}, {file}, or {url} with {request}"
-                            )));
-                        }
-                    }
-                    if pair {
-                        for half in [&url, &request] {
-                            if !has(half) {
-                                return Err(missing(half));
-                            }
-                        }
-                    }
-                }
-                other => {
-                    return Err(setup_error(format!(
-                        "auth is client_secret or oidc, not {other}"
-                    )));
-                }
-            }
+            entra_credential(prefix, setup, table, &mut merged, &has, &setup_error)?;
         }
         Some(PlatformId::Crowdstrike | PlatformId::Exabeam) => {
             for key in ["client_id", "client_secret"] {
@@ -486,6 +412,101 @@ pub fn backtest_setup(
     }
     settings.source = CredentialSource::ReadOnly;
     Ok((merged, settings))
+}
+
+/// [`backtest_setup`]'s credential of Sentinel (`prefix` `azure_`) and Microsoft
+/// Defender: the table's whole credential for its `auth` mode replaces the
+/// `setup`'s in *merged*, whose own secret, token and audience are dropped.
+/// *has* says whether the table sets a key; *fail* makes the error.
+fn entra_credential(
+    prefix: &str,
+    setup: &Object,
+    table: &Object,
+    merged: &mut Object,
+    has: &dyn Fn(&str) -> bool,
+    fail: &dyn Fn(String) -> ConnectorError,
+) -> Result<(), ConnectorError> {
+    let setup_error = fail;
+    let missing = |key: &str| {
+        fail(format!(
+            "{key} is missing: the table supplies the whole credential"
+        ))
+    };
+    let k = |suffix: &str| format!("{prefix}{suffix}");
+    let text =
+        |object: &Object, key: &str| object.get(key).and_then(Json::as_str).map(str::to_owned);
+    let auth = text(table, "auth")
+        .or_else(|| text(setup, "auth"))
+        .unwrap_or_else(|| "client_secret".to_owned());
+    let (secret, token, file, url, request, audience) = (
+        k("client_secret"),
+        k("federated_token"),
+        k("federated_token_file"),
+        k("oidc_request_url"),
+        k("oidc_request_token"),
+        k("oidc_audience"),
+    );
+    // The `setup`'s secret, token and audience are never used for a backtest.
+    for dropped in [&secret, &token, &file, &url, &request, &audience] {
+        merged.shift_remove(dropped);
+    }
+    let client = k("client_id");
+    if !has(&client) {
+        return Err(missing(&client));
+    }
+    match auth.as_str() {
+        "client_secret" => {
+            if !has(&secret) {
+                return Err(missing(&secret));
+            }
+            if let Some(extra) = [&token, &file, &url, &request, &audience]
+                .into_iter()
+                .find(|key| has(key))
+            {
+                return Err(setup_error(format!(
+                    "{extra} is for auth = \"oidc\", not \"client_secret\""
+                )));
+            }
+        }
+        "oidc" => {
+            if has(&secret) {
+                return Err(setup_error(format!(
+                    "{secret} is for auth = \"client_secret\", not \"oidc\""
+                )));
+            }
+            let pair = has(&url) || has(&request);
+            match [has(&token), has(&file), pair]
+                .iter()
+                .filter(|held| **held)
+                .count()
+            {
+                0 => {
+                    return Err(setup_error(format!(
+                        "auth = \"oidc\" needs one of {token}, {file}, or {url} with {request}"
+                    )));
+                }
+                1 => {}
+                _ => {
+                    return Err(setup_error(format!(
+                        "auth = \"oidc\" takes exactly one of {token}, {file}, or {url} with {request}"
+                    )));
+                }
+            }
+            if pair {
+                for half in [&url, &request] {
+                    if !has(half) {
+                        return Err(missing(half));
+                    }
+                }
+            }
+        }
+        other => {
+            return Err(setup_error(format!(
+                "auth is client_secret or oidc, not {other}"
+            )));
+        }
+    }
+    Ok(())
 }
 
 /// The environment variables a connection's `$NAME` values name that are
