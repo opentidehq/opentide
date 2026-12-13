@@ -197,7 +197,7 @@ fn a_rule_expected_disabled_is_in_sync_held_disabled_or_absent() {
 #[test]
 fn a_rule_expected_gone_is_lingering_when_held_and_in_sync_when_absent() {
     let gone = request(RULE, Json::Null, Expect::Absent, false);
-    let (audited, _) = audit_all(&[gone.clone()], |_| page(&[held_for(RULE)], 1));
+    let (audited, _) = audit_all(std::slice::from_ref(&gone), |_| page(&[held_for(RULE)], 1));
     assert_eq!(audited[0].as_ref().unwrap().state, AuditState::Lingering);
     let (audited, _) = audit_all(&[gone], |_| page(&[], 1));
     assert_eq!(audited[0].as_ref().unwrap().state, AuditState::InSync);
