@@ -892,7 +892,7 @@ async fn recreate(
 /// query runner.
 ///
 /// A run of `opentide drift` lists each tenant's detection rules once, however
-/// many rules it compares ([`Listings`]); [`Auditor::begin_run`] forgets the
+/// many rules it compares (`Listings`); `Auditor::begin_run` forgets the
 /// listings, so the next run reads the tenant afresh. A deploy keeps nothing.
 #[derive(Debug, Default)]
 pub struct Bitdefender {
@@ -1441,7 +1441,7 @@ impl crate::connector::Auditor for Bitdefender {
     }
 
     /// The company's detection rules, listed once per tenant for the run
-    /// (`getCustomRulesList`, `type: 1`, paged; [`Listings`])
+    /// (`getCustomRulesList`, `type: 1`, paged; kept in `Listings`)
     /// and scanned for the rule's id; the verdict of [`unchanged`]. A listing
     /// that did not complete is its error for every rule, never `missing`.
     fn audit<'a>(
