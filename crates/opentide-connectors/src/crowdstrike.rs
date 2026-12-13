@@ -34,9 +34,12 @@ use tokio_util::sync::CancellationToken;
 use crate::Secret;
 use crate::answer::Answer;
 use crate::connector::{
-    BoxFuture, DeployOutcome, DeployRequest, Deployer, Operation, Platform, Prober, QueryOutcome,
-    QueryRequest, QueryRunner, Row, TenantContext, columns_of, flatten, probe_verdict,
+    Audit, AuditError, AuditFailure, AuditRequest, BoxFuture, DeployOutcome, DeployRequest,
+    Deployer, Operation, Platform, Prober, QueryOutcome, QueryRequest, QueryRunner, Row,
+    TenantContext, columns_of, flatten, probe_verdict,
 };
+use crate::drift::path::{self, Segment};
+use crate::drift::{Difference, Kind, Profile, shown};
 use crate::error::ConnectorError;
 use crate::http::HttpSettings;
 use crate::reply::{Lenient, Member, Obj, lenient};
@@ -462,6 +465,184 @@ fn same_instant(sent: &str, held: &str) -> bool {
     }
 }
 
+/// The rule the tenant answered a read of *rule_id* with, as drift reads
+/// it: `Ok(Some(rule))` the item of `resources` whose `id` is *rule_id*;
+/// `Ok(None)` a rule the tenant does not hold: a 200 whose `resources` omit
+/// the id with no `errors`, or a 404 whose `errors` name the id. A 404 that
+/// does not name it is the route's ([`AuditFailure::Route`]); a body that
+/// is not the `resources`/`errors` envelope, an item that is not an object,
+/// two items for one id, or an omitted id the answer also lists an error for
+/// is unreadable, never a pass (RFC 0024: uncertain is changed).
+///
+/// # Errors
+///
+/// The [`AuditError`] the answer is.
+pub fn held_rule(
+    status: u16,
+    body: Option<&Json>,
+    rule_id: &str,
+) -> Result<Option<Json>, AuditError> {
+    let errors = body
+        .and_then(|body| body.get("errors"))
+        .and_then(Json::as_array);
+    match status {
+        200..=299 => {
+            let unreadable = || AuditError::with_status(AuditFailure::Unreadable, status);
+            let resources = body
+                .and_then(|body| body.get("resources"))
+                .and_then(Json::as_array)
+                .ok_or_else(unreadable)?;
+            let mut named = Vec::new();
+            for item in resources {
+                let Json::Object(object) = item else {
+                    return Err(unreadable());
+                };
+                if object.get("id").and_then(Json::as_str) == Some(rule_id) {
+                    named.push(item);
+                }
+            }
+            match (named.as_slice(), errors) {
+                ([one], _) => Ok(Some((*one).clone())),
+                ([], None) => Ok(None),
+                ([], Some(errors)) if errors.is_empty() => Ok(None),
+                _ => Err(unreadable()),
+            }
+        }
+        404 => {
+            let names_the_rule = errors.is_some_and(|errors| {
+                errors.iter().any(|error| {
+                    error
+                        .get("message")
+                        .and_then(Json::as_str)
+                        .is_some_and(|message| message.contains(rule_id))
+                })
+            });
+            if names_the_rule {
+                Ok(None)
+            } else {
+                Err(AuditError::with_status(AuditFailure::Route, 404))
+            }
+        }
+        other => Err(AuditError::answered(other)),
+    }
+}
+
+/// The rule an update would send for *request*, in the form [`unchanged`]
+/// takes: the compiled body's rule with the remote id, `tactic` and
+/// `technique` as the deploy's PATCH sends them. The dry run shows an update
+/// as a one-rule list, a create as the rule alone. `None` for a body that is
+/// neither, and for a rule expected disabled whose body does not say
+/// `inactive`: the comparison is then changed, never a pass.
+pub fn sent_by_update(request: &AuditRequest, held: &Json) -> Option<Json> {
+    let body = crate::drift::resolve_placeholders(&request.body, held);
+    let rule = match &body {
+        Json::Array(items) if items.len() == 1 => items.first()?.clone(),
+        Json::Object(_) => body.clone(),
+        _ => return None,
+    };
+    if request.disabled && rule.get("status").and_then(Json::as_str) != Some("inactive") {
+        return None;
+    }
+    // The deploy's own shape of an update.
+    Some(opentide_compile::crowdstrike::update_rule(
+        &rule,
+        &request.rule_id,
+    ))
+}
+
+/// The fields of *held* that [`unchanged`] rejects against *expected*, each
+/// where it is: the walk of [`unchanged`] and `holds`, which it asks for
+/// every member. A member the tenant holds that the update does not send
+/// and Falcon does not write is [`Kind::Added`].
+pub fn differences(held: &Json, expected: &Json) -> Vec<Difference> {
+    let (Json::Object(held), Json::Object(expected)) = (held, expected) else {
+        return Vec::new();
+    };
+    let mut found = Vec::new();
+    for (key, value) in expected.iter().filter(|(key, _)| key.as_str() != "id") {
+        explain(
+            &[Segment::Key(key.clone())],
+            key,
+            value,
+            held.get(key),
+            &mut found,
+        );
+    }
+    for (key, value) in held.iter().filter(|(key, _)| {
+        !expected.contains_key(*key) && !WRITTEN_BY_FALCON.contains(&key.as_str())
+    }) {
+        found.push(added(&[Segment::Key(key.clone())], value));
+    }
+    found
+}
+
+fn explain(
+    at: &[Segment],
+    dotted: &str,
+    expected: &Json,
+    held: Option<&Json>,
+    found: &mut Vec<Difference>,
+) {
+    if holds(dotted, expected, held) {
+        return;
+    }
+    let profile = Profile::default();
+    match (expected, held) {
+        (Json::Object(sent), Some(Json::Object(there))) => {
+            for (key, value) in sent {
+                let mut deeper = at.to_vec();
+                deeper.push(Segment::Key(key.clone()));
+                explain(
+                    &deeper,
+                    &format!("{dotted}.{key}"),
+                    value,
+                    there.get(key),
+                    found,
+                );
+            }
+            for (key, value) in there.iter().filter(|(key, _)| !sent.contains_key(*key)) {
+                let mut deeper = at.to_vec();
+                deeper.push(Segment::Key(key.clone()));
+                found.push(added(&deeper, value));
+            }
+        }
+        (_, None) => found.push(Difference {
+            path: path::join(at),
+            kind: Kind::Missing,
+            expected: Some(shown(&profile, at, expected)),
+            observed: None,
+        }),
+        (_, Some(held)) => found.push(Difference {
+            path: path::join(at),
+            kind: Kind::Changed,
+            expected: Some(shown(&profile, at, expected)),
+            observed: Some(shown(&profile, at, held)),
+        }),
+    }
+}
+
+fn added(at: &[Segment], held: &Json) -> Difference {
+    Difference {
+        path: path::join(at),
+        kind: Kind::Added,
+        expected: None,
+        observed: Some(shown(&Profile::default(), at, held)),
+    }
+}
+
+/// The verdict on the rule the tenant holds (`held`, `None` when it has
+/// none): [`unchanged`] decides, on the rule an update would send
+/// ([`sent_by_update`]); [`differences`] lists the fields. A CrowdStrike
+/// rule that is gone is missing even when expected disabled.
+pub fn audit_held(request: &AuditRequest, held: Option<&Json>) -> Audit {
+    Audit::of(
+        request.expect,
+        held,
+        |held| !sent_by_update(request, held).is_some_and(|sent| unchanged(held, &sent)),
+        |held| sent_by_update(request, held).map_or_else(Vec::new, |sent| differences(held, &sent)),
+    )
+}
+
 /// The body of a 2xx answer as the object type `T`: its default where it is
 /// JSON of another shape, and `None` for a body that is not JSON.
 fn object_of<T: DeserializeOwned + Default>(answer: &Answer) -> Option<T> {
@@ -588,6 +769,22 @@ impl<'a> Session<'a> {
             ),
             Some(answer.text()),
         ))
+    }
+
+    /// Reads the rule *rule_id* (`GET ?ids=`, one id) as drift does:
+    /// [`held_rule`] of the answer. Nothing is written.
+    pub async fn get_rules(&self, rule_id: &str) -> Result<Option<Json>, AuditError> {
+        let url = format!(
+            "{}{RULES}?{}",
+            self.base,
+            url::form_urlencoded::Serializer::new(String::new())
+                .extend_pairs([("ids", rule_id)])
+                .finish()
+        );
+        let answer = self
+            .call(crate::transport::Method::GET, &url, None, self.cx.cancel)
+            .await?;
+        held_rule(answer.status, answer.json().as_ref(), rule_id)
     }
 
     /// Deletes the rule *rule_id* (`delete_detection_rule`: `DELETE ?ids=`,
@@ -953,6 +1150,24 @@ impl Deployer for Crowdstrike {
     }
 }
 
+impl crate::connector::Auditor for Crowdstrike {
+    /// `GET /correlation-rules/entities/rules/v1?ids=` for the one rule, on
+    /// the tenant's token, and the verdict of [`unchanged`]. A rule the read
+    /// omits is missing, expected disabled or not.
+    fn audit<'a>(
+        &'a self,
+        cx: TenantContext<'a>,
+        request: &'a AuditRequest,
+    ) -> BoxFuture<'a, Result<Audit, AuditError>> {
+        Box::pin(async move {
+            self.sign_in(cx).await?;
+            let session = self.session(cx)?;
+            let held = session.get_rules(&request.rule_id).await?;
+            Ok(audit_held(request, held.as_ref()))
+        })
+    }
+}
+
 impl QueryRunner for Crowdstrike {
     /// A CQL search on one repository (`--index` once at most), on the
     /// tenant's kept token.
@@ -990,11 +1205,130 @@ impl Platform for Crowdstrike {
     fn query_runner(&self) -> Option<&dyn QueryRunner> {
         Some(self)
     }
+
+    fn auditor(&self) -> Option<&dyn crate::connector::Auditor> {
+        Some(self)
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    use crate::connector::AuditState;
+
+    fn parsed(text: &str) -> Json {
+        serde_json::from_str(text).unwrap()
+    }
+
+    fn held_of(status: u16, text: &str) -> Result<Option<Json>, AuditError> {
+        held_rule(status, Some(&parsed(text)), "r1")
+    }
+
+    #[test]
+    fn held_rule_reads_only_the_item_of_the_id() {
+        let one = held_of(200, r#"{"resources":[{"id":"r1","name":"a"}],"errors":[]}"#);
+        assert_eq!(one.unwrap().unwrap().get("name"), Some(&"a".into()));
+        let omitted = |text| held_of(200, text).unwrap();
+        assert_eq!(omitted(r#"{"resources":[],"errors":[]}"#), None);
+        assert_eq!(omitted(r#"{"resources":[]}"#), None);
+        assert_eq!(omitted(r#"{"resources":[{"id":"r2"}]}"#), None);
+        // Not the envelope, an item that is no object, two items for one id,
+        // an omitted id with an error listed: unreadable, never a pass.
+        for text in [
+            r#"[]"#,
+            r#"{"errors":[]}"#,
+            r#"{"resources":{"id":"r1"}}"#,
+            r#"{"resources":["r1"]}"#,
+            r#"{"resources":[{"id":"r1"},{"id":"r1"}]}"#,
+            r#"{"resources":[],"errors":[{"code":403,"message":"denied"}]}"#,
+        ] {
+            let error = held_of(200, text).unwrap_err();
+            assert_eq!(error.class, AuditFailure::Unreadable, "{text}");
+        }
+        assert_eq!(
+            held_rule(200, None, "r1").unwrap_err().class,
+            AuditFailure::Unreadable
+        );
+    }
+
+    #[test]
+    fn held_rule_404_is_missing_only_when_it_names_the_rule() {
+        let named = r#"{"errors":[{"code":404,"message":"rule r1 was not found"}]}"#;
+        assert_eq!(held_of(404, named).unwrap(), None);
+        for text in [
+            r#"{"errors":[{"code":404,"message":"rule r10 was not found"}]}"#.replace("r10", "x"),
+            r#"{"errors":[]}"#.to_owned(),
+            r#"{"errors":[{"code":404}]}"#.to_owned(),
+        ] {
+            let error = held_of(404, &text).unwrap_err();
+            assert_eq!(error.class, AuditFailure::Route, "{text}");
+        }
+        assert_eq!(
+            held_rule(404, None, "r1").unwrap_err(),
+            AuditError::with_status(AuditFailure::Route, 404)
+        );
+        let status = |status| held_rule(status, None, "r1").unwrap_err();
+        assert_eq!(status(401).class, AuditFailure::Authentication);
+        assert_eq!(status(403).class, AuditFailure::Authentication);
+        assert_eq!(status(429).class, AuditFailure::Refused);
+        assert_eq!(status(503).class, AuditFailure::Unavailable);
+    }
+
+    fn audit_request(body: &str, expect: crate::connector::Expect, disabled: bool) -> AuditRequest {
+        AuditRequest {
+            rule_id: "r1".into(),
+            expect,
+            disabled,
+            body: parsed(body),
+        }
+    }
+
+    #[test]
+    fn the_update_the_read_is_compared_with_is_the_deploys_and_never_guessed() {
+        let rule = r#"{"name":"n","status":"active"}"#;
+        let request =
+            |body: &str, disabled| audit_request(body, crate::connector::Expect::Present, disabled);
+        let held = Json::Null;
+        // A create's rule, and an update's list, give the update's rule.
+        let from_create = sent_by_update(&request(rule, false), &held).unwrap();
+        assert_eq!(from_create.get("id"), Some(&"r1".into()));
+        assert_eq!(from_create.get("tactic"), Some(&"".into()));
+        let list = format!("[{rule}]");
+        assert_eq!(
+            sent_by_update(&request(&list, false), &held),
+            Some(from_create)
+        );
+        // Anything else is no expectation.
+        for body in ["null", "[]", &format!("[{rule},{rule}]"), "\"x\""] {
+            assert_eq!(sent_by_update(&request(body, false), &held), None, "{body}");
+        }
+        // Expected disabled, the body must say `inactive`.
+        assert_eq!(sent_by_update(&request(rule, true), &held), None);
+        assert!(sent_by_update(&request(r#"{"status":"inactive"}"#, true), &held).is_some());
+    }
+
+    #[test]
+    fn an_uninterpretable_expectation_is_drifted_never_in_sync() {
+        use crate::connector::Expect;
+        let held = parsed(r#"{"name":"n","status":"active","tactic":"","technique":""}"#);
+        let present = audit_request(r#"{"name":"n","status":"active"}"#, Expect::Present, false);
+        assert_eq!(audit_held(&present, Some(&held)).state, AuditState::InSync);
+        let broken = audit_request("null", Expect::Present, false);
+        let audited = audit_held(&broken, Some(&held));
+        assert_eq!(audited.state, AuditState::Drifted);
+        assert!(audited.differences.is_empty());
+        // Absent rules: expected present is missing (disabled or not), expected
+        // gone and absent is in sync, expected gone and held is lingering.
+        for disabled in [false, true] {
+            let body = r#"{"status":"inactive"}"#;
+            let missing = audit_request(body, Expect::Present, disabled);
+            assert_eq!(audit_held(&missing, None).state, AuditState::Missing);
+        }
+        let gone = audit_request("null", Expect::Absent, false);
+        assert_eq!(audit_held(&gone, None).state, AuditState::InSync);
+        assert_eq!(audit_held(&gone, Some(&held)).state, AuditState::Lingering);
+    }
 
     /// An answer with `body`.
     fn answered(body: &str) -> Answer {

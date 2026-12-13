@@ -19,10 +19,10 @@ use serde::Deserialize;
 
 use crate::answer::{Answer, describe_answer, gateway_answer, page_title};
 use crate::connector::{
-    BoxFuture, DeployError, DeployEvent, DeployFailure, DeployOutcome, DeployRequest,
-    DeployWarning, Deployer, LiveCheck, LiveValidator, Operation, Platform, Prober, QueryColumn,
-    QueryOutcome, QueryRequest, QueryRunner, RULE_UNCHANGED, Row, TenantContext, columns_of,
-    probe_verdict,
+    Audit, AuditError, AuditFailure, AuditRequest, BoxFuture, DeployError, DeployEvent,
+    DeployFailure, DeployOutcome, DeployRequest, DeployWarning, Deployer, LiveCheck, LiveValidator,
+    Operation, Platform, Prober, QueryColumn, QueryOutcome, QueryRequest, QueryRunner,
+    RULE_UNCHANGED, Row, TenantContext, columns_of, probe_verdict,
 };
 use crate::error::ConnectorError;
 use crate::reply::{Lenient, Member, Obj, lenient};
@@ -332,17 +332,40 @@ impl SavedSearch {
             .is_some_and(|(_, held)| flag(held) == Some(true))
     }
 
-    /// The settings a deploy of *settings* writes to this saved search: a
-    /// request that says nothing of `disabled` wants the saved search enabled
-    /// (only a DISABLEMENT status sends `disabled=true`), so one the tenant
-    /// answers as disabled, by hand, gets an explicit `disabled=false`, not
-    /// left to omission. Otherwise *settings* as they are. Pure: the deploy
-    /// and the drift check both read it.
+    /// The settings a deploy of *settings* writes to this saved search:
+    ///
+    /// - a request that says nothing of `disabled` wants the saved search
+    ///   enabled (only a DISABLEMENT status sends `disabled=true`), so one the
+    ///   tenant answers as disabled, by hand, gets an explicit
+    ///   `disabled=false`, not left to omission;
+    /// - a typed setting ([`TYPED_DEFAULTS`]) that *settings* omit, and the
+    ///   tenant holds at a value that is neither empty nor its documented
+    ///   default, is sent at the default: an update writes only what it sends,
+    ///   so a setting the block stopped setting would otherwise stay (#3610).
+    ///   One the tenant holds as the default, empty or not at all is left
+    ///   out, so a request that needs no clearing is *settings* as they are.
+    ///
+    /// Settings outside [`TYPED_DEFAULTS`] (`advanced`, anything the compile
+    /// never emits) are the tenant's when omitted. Pure: the deploy and the
+    /// drift check both read it.
     #[must_use]
     pub fn wanted(&self, settings: &Object) -> Object {
         let mut wanted = settings.clone();
         if !settings.contains_key("disabled") && self.disabled() {
             wanted.insert("disabled".into(), Json::Str("false".into()));
+        }
+        for (key, default) in TYPED_DEFAULTS {
+            if settings.contains_key(key) {
+                continue;
+            }
+            let Some((_, held)) = self.content.iter().find(|(name, _)| name == key) else {
+                continue;
+            };
+            let same = held == default
+                || matches!((flag(held), flag(default)), (Some(held), Some(default)) if held == default);
+            if !held.is_empty() && !same {
+                wanted.insert(key.into(), Json::Str(default.into()));
+            }
         }
         wanted
     }
@@ -389,6 +412,48 @@ impl SavedSearch {
         })
     }
 }
+
+/// The typed settings the compile emits only when the block sets them, each
+/// with the default Splunk documents for it (#3610): what a saved search
+/// holds when nothing sets the setting, so what a request that omits it
+/// restores. A boolean is written as Splunk answers it, `1` or `0`.
+///
+/// Source: Splunk's `savedsearches.conf.spec`, the setting's `Default:` line.
+/// The copy read is headed `Version 10.6.1.1`; the connector targets no
+/// single Splunk Enterprise version, and docs.splunk.com
+/// (`https://docs.splunk.com/Documentation/Splunk/latest/Admin/Savedsearchesconf`)
+/// refused the read from where this was written, so the copy is the spec
+/// file as mirrored at
+/// `https://raw.githubusercontent.com/jewnix/splunk-spec-files/master/savedsearches.conf.spec`.
+/// Check each line against the version of the tenant before relying on it.
+///
+/// Only the settings the spec gives a default for, under the name the REST
+/// API uses, are here. Left out, so the tenant's when omitted and not
+/// written: `cron_schedule` ("No default", and clearing it leaves
+/// `is_scheduled` on), `is_scheduled` (the spec names `enableSched`),
+/// `alert_type`, `alert_comparator` and `alert_threshold` (the spec names
+/// `counttype`, `relation` and `quantity`), `actions`, and the `action.*`
+/// settings of Enterprise Security (`action.correlationsearch.*`,
+/// `action.notable.*`, `action.risk.*`), which the core spec does not list.
+pub const TYPED_DEFAULTS: [(&str, &str); 10] = [
+    // `alert.expires`: "Default: 24h".
+    ("alert.expires", "24h"),
+    // `alert.suppress`: "Default: false".
+    ("alert.suppress", "0"),
+    // `alert.suppress.period`, `.fields`, `.group_name`: "Default: empty string".
+    ("alert.suppress.period", ""),
+    ("alert.suppress.fields", ""),
+    ("alert.suppress.group_name", ""),
+    // `alert.digest_mode`: "Default: true".
+    ("alert.digest_mode", "1"),
+    // `alert.severity`: "Default: 3".
+    ("alert.severity", "3"),
+    // `alert_condition`, `dispatch.earliest_time`, `dispatch.latest_time`:
+    // "Default: empty string".
+    ("alert_condition", ""),
+    ("dispatch.earliest_time", ""),
+    ("dispatch.latest_time", ""),
+];
 
 /// The prefix of a placeholder for a value only the send knows
 /// (`<send-time:minute>`), which the dry run writes into a `current`
@@ -1542,6 +1607,225 @@ impl Platform for Splunk {
     fn query_runner(&self) -> Option<&dyn QueryRunner> {
         Some(self)
     }
+
+    fn auditor(&self) -> Option<&dyn crate::connector::Auditor> {
+        Some(self)
+    }
+}
+
+/// What Splunk does to a saved search between the write and the read, as
+/// [`explain`] reads it (`opentide drift`'s explanation): the tenant owns
+/// every setting the body does not send (`advanced` keys the block no longer
+/// sets, what an app or an analyst added), so only the settings sent are
+/// compared, and a boolean is `1` or `0` however it is sent. A setting sent
+/// empty is held by a tenant that leaves it out ([`SavedSearch::holds`]).
+/// `action.*` settings are the secrets ([`SECRET_PREFIX`]).
+pub const DRIFT: crate::drift::Profile = crate::drift::Profile {
+    owned: None,
+    server: &[],
+    report_added: false,
+    default: crate::drift::no_default,
+    omitted: crate::drift::no_default,
+    required: &[],
+    null_is_absent: false,
+    empties_equal: false,
+    false_is_empty: true,
+    durations: &[],
+    seconds: crate::drift::no_seconds,
+    sets: &[],
+    trim_end: false,
+    secrets: &[],
+};
+
+/// A setting whose name starts so is an action's own (`action.email.to`,
+/// `action.webhook.param.url`, `action.slack.param.token`): it carries the
+/// addresses and credentials of whoever set it up, and a report says only
+/// that it changed. A `secrets` pattern of [`crate::drift::path`] matches
+/// whole keys, and these keys hold dots, so Splunk's rule is a prefix.
+pub const SECRET_PREFIX: &str = "action.";
+
+/// The saved search's name and the settings a deploy sends for it, from the
+/// writes a dry run shows (a create, then its updates): the name is the
+/// create's, and the settings are every update after the create, merged
+/// ([`opentide_compile::splunk::settings_body`]). `None` when the body is not
+/// those writes.
+pub fn expected_settings(body: &Json) -> Option<(String, Object)> {
+    let writes = body.as_array()?;
+    let name = writes
+        .iter()
+        .find_map(|write| write.get("body")?.get("name")?.as_str())
+        .filter(|name| !name.is_empty())?
+        .to_owned();
+    let mut settings = Object::new();
+    for write in writes.iter().skip(1) {
+        if let Some(Json::Object(members)) = write.get("body") {
+            for (key, value) in members {
+                settings.insert(key.clone(), value.clone());
+            }
+        }
+    }
+    Some((name, settings))
+}
+
+impl SavedSearch {
+    /// The saved search a body of its settings is (`content`, one text per
+    /// setting, as Splunk answers them): the shape the fixtures hold and
+    /// [`SavedSearch::to_json`] writes. `None` when *held* is not an object.
+    pub fn from_json(held: &Json) -> Option<Self> {
+        let content: Vec<(String, String)> = held
+            .as_object()?
+            .iter()
+            .map(|(key, value)| (key.clone(), value.to_text()))
+            .collect();
+        Some(Self {
+            path: String::new(),
+            search: content
+                .iter()
+                .find(|(key, _)| key == "search")
+                .map(|(_, value)| value.clone()),
+            content,
+        })
+    }
+
+    /// The settings as an object of texts: the first of a name wins.
+    pub fn to_json(&self) -> Json {
+        let mut settings = Object::new();
+        for (key, value) in &self.content {
+            if !settings.contains_key(key) {
+                settings.insert(key.clone(), Json::Str(value.clone()));
+            }
+        }
+        Json::Object(settings)
+    }
+}
+
+/// The settings *expected* names, with each placeholder of the dry run
+/// replaced by what *held* has there ([`crate::drift::resolve_placeholders`]);
+/// a `<send-time:…>` field of a cron stays, for [`SavedSearch::holds`].
+fn resolved(expected: &Object, held: &Json) -> Object {
+    match crate::drift::resolve_placeholders(&Json::Object(expected.clone()), held) {
+        Json::Object(settings) => settings,
+        _ => Object::new(),
+    }
+}
+
+/// The fields where *saved* differs from the deploy of *settings*, in the
+/// order of the settings: the verdict is [`SavedSearch::unchanged`]'s, and
+/// this only lists what it would write ([`SavedSearch::wanted`] included: a
+/// search disabled by hand differs at `disabled`). Values are compared as
+/// Splunk answers them, a boolean as `1` or `0`.
+pub fn explain(saved: &SavedSearch, settings: &Object) -> Vec<crate::drift::Difference> {
+    let held = saved.to_json();
+    let text = |value: &Json| match value {
+        // A list and a null are never held ([`SavedSearch::holds`]): a text
+        // no tenant answers.
+        Json::Array(_) | Json::Null => format!("<{}>", value.to_compact()),
+        other => match flag(&other.to_text()) {
+            Some(on) => if on { "1" } else { "0" }.to_owned(),
+            None => other.to_text(),
+        },
+    };
+    let side = |settings: &Object, other: &Object| -> Json {
+        Json::Object(
+            settings
+                .iter()
+                .map(|(key, value)| {
+                    let mut shown = text(value);
+                    // The send's own minute is not the repository's.
+                    if let (SEND_TIME_KEY, Some(Json::Str(there))) = (key.as_str(), other.get(key))
+                        && shown.contains(SEND_TIME)
+                        && matches_send_time(&shown, there)
+                    {
+                        shown.clone_from(there);
+                    }
+                    (key.clone(), Json::Str(shown))
+                })
+                .collect(),
+        )
+    };
+    let held_settings = held.as_object().cloned().unwrap_or_default();
+    let wanted = saved.wanted(settings);
+    let mut found = crate::drift::diff(
+        &side(&wanted, &held_settings),
+        &Json::Object(
+            held_settings
+                .iter()
+                .map(|(key, value)| (key.clone(), Json::Str(text(value))))
+                .collect(),
+        ),
+        &DRIFT,
+    );
+    for difference in &mut found {
+        let secret = crate::drift::path::split(&difference.path).is_some_and(|path| {
+            matches!(path.first(), Some(crate::drift::path::Segment::Key(key)) if key.starts_with(SECRET_PREFIX))
+        });
+        if secret {
+            difference.expected = difference
+                .expected
+                .is_some()
+                .then(|| Json::Str(crate::drift::REDACTED.into()));
+            difference.observed = difference
+                .observed
+                .is_some()
+                .then(|| Json::Str(crate::drift::REDACTED.into()));
+        }
+    }
+    found
+}
+
+/// The cron a `current` schedule's send-time field is in.
+const SEND_TIME_KEY: &str = "cron_schedule";
+
+/// The verdict on the saved search the tenant holds (*held*, its settings as
+/// texts; `None` when it has none): [`SavedSearch::unchanged`], the check
+/// deploy calls before it writes, decides; [`explain`] lists the fields.
+pub fn audit_held(request: &AuditRequest, held: Option<&Json>) -> Audit {
+    // A body that is not the dry run's writes says nothing of what the
+    // deploy would send: uncertain is changed, never in sync.
+    let settings = expected_settings(&request.body).map(|(_, settings)| settings);
+    Audit::of(
+        request.expect,
+        held,
+        |held| {
+            let (Some(settings), Some(saved)) = (&settings, SavedSearch::from_json(held)) else {
+                return true;
+            };
+            !saved.unchanged(&resolved(settings, held))
+        },
+        |held| {
+            let (Some(settings), Some(saved)) = (&settings, SavedSearch::from_json(held)) else {
+                return Vec::new();
+            };
+            explain(&saved, &resolved(settings, held))
+        },
+    )
+}
+
+impl crate::connector::Auditor for Splunk {
+    /// `GET saved/searches/<name>`, the read a deploy makes before it
+    /// writes, and the verdict of the deploy's own check
+    /// ([`SavedSearch::unchanged`]). A saved search the tenant answers 404
+    /// for is missing. For a rule that should be gone, the saved searches that
+    /// carry its UUID in their description: any is lingering.
+    fn audit<'a>(
+        &'a self,
+        cx: TenantContext<'a>,
+        request: &'a AuditRequest,
+    ) -> BoxFuture<'a, Result<Audit, AuditError>> {
+        Box::pin(async move {
+            let held = if request.expect == crate::connector::Expect::Absent {
+                let left = self.other_saved_searches(cx, &request.rule_id, "").await?;
+                (!left.is_empty()).then(|| Json::Object(Object::new()))
+            } else {
+                let (name, _) = expected_settings(&request.body)
+                    .ok_or(AuditError::new(AuditFailure::Unreadable))?;
+                self.saved_search(cx, &name)
+                    .await?
+                    .map(|saved| saved.to_json())
+            };
+            Ok(audit_held(request, held.as_ref()))
+        })
+    }
 }
 
 #[cfg(test)]
@@ -1625,6 +1909,106 @@ mod tests {
         assert!(!with(&[("disabled", "")]).disabled());
         assert!(!with(&[("is_scheduled", "1")]).disabled());
         assert!(!with(&[]).disabled());
+    }
+
+    /// A typed setting the request omits and the tenant holds at another
+    /// value is cleared by the deploy, and is not unchanged (#3610); one held
+    /// at its default, empty or not at all is left alone, and so is every
+    /// setting outside the typed set.
+    #[test]
+    fn a_removed_typed_setting_is_restored_to_its_default() {
+        let held = |pairs: &[(&str, &str)]| SavedSearch {
+            path: "saved/searches/x".into(),
+            search: None,
+            content: pairs
+                .iter()
+                .map(|(key, value)| ((*key).to_owned(), (*value).to_owned()))
+                .collect(),
+        };
+        let sent: Object = [("search".to_owned(), Json::Str("index=main".into()))]
+            .into_iter()
+            .collect();
+        let with = |pairs: &[(&str, &str)]| held(&[&[("search", "index=main")], pairs].concat());
+        // `scheduling.expires` removed, still `48h` on the tenant.
+        let stale = with(&[("alert.expires", "48h")]);
+        assert!(!stale.unchanged(&sent));
+        assert_eq!(
+            stale.wanted(&sent).get("alert.expires"),
+            Some(&Json::Str("24h".into()))
+        );
+        // At its default, empty, or not answered: nothing to write.
+        for pairs in [
+            &[("alert.expires", "24h")][..],
+            &[("alert.expires", "")],
+            &[],
+        ] {
+            let saved = with(pairs);
+            assert!(saved.unchanged(&sent), "{pairs:?}");
+            assert_eq!(saved.wanted(&sent), sent, "{pairs:?}");
+        }
+        // A boolean is `1` or `0`, however Splunk answers it.
+        assert!(with(&[("alert.digest_mode", "true")]).unchanged(&sent));
+        assert!(with(&[("alert.digest_mode", "1")]).unchanged(&sent));
+        let off = with(&[("alert.digest_mode", "0")]);
+        assert!(!off.unchanged(&sent));
+        assert_eq!(
+            off.wanted(&sent).get("alert.digest_mode"),
+            Some(&Json::Str("1".into()))
+        );
+        // A default that is empty clears a value left behind.
+        let period = with(&[("alert.suppress.period", "1h")]);
+        assert_eq!(
+            period.wanted(&sent).get("alert.suppress.period"),
+            Some(&Json::Str(String::new()))
+        );
+        assert!(!period.unchanged(&sent));
+        // A setting the request sends is its own, not the default.
+        let mut sets = sent.clone();
+        sets.insert("alert.expires".into(), Json::Str("48h".into()));
+        assert!(stale.unchanged(&sets));
+        assert_eq!(stale.wanted(&sets), sets);
+        // The tenant's: an `advanced` key, and a setting the compile emits
+        // that has no documented default here.
+        let theirs = with(&[
+            ("request.ui_dispatch_view", "search"),
+            ("alert.track", "1"),
+            ("alert_type", "custom"),
+            ("cron_schedule", "5 * * * *"),
+            ("action.notable.param.rule_title", "by hand"),
+        ]);
+        assert!(theirs.unchanged(&sent));
+        assert_eq!(theirs.wanted(&sent), sent);
+        // Every default is one the table's source states, once.
+        let mut keys: Vec<&str> = TYPED_DEFAULTS.iter().map(|(key, _)| *key).collect();
+        keys.sort_unstable();
+        keys.dedup();
+        assert_eq!(keys.len(), TYPED_DEFAULTS.len());
+    }
+
+    /// A body that is not the dry run's writes is never in sync, whatever
+    /// the tenant holds: uncertain is changed (drift 1.3).
+    #[test]
+    fn a_body_that_is_not_the_dry_runs_writes_is_never_in_sync() {
+        use crate::connector::{AuditState, Expect};
+        let held: Json = serde_json::from_str(r#"{"search": "index=main", "disabled": "0"}"#)
+            .unwrap_or(Json::Null);
+        for body in [
+            Json::Null,
+            Json::Object(Object::new()),
+            Json::Array(Vec::new()),
+            Json::Str("writes".into()),
+            serde_json::from_str(r#"[{"body": {"search": "x"}}]"#).unwrap_or(Json::Null),
+        ] {
+            let request = AuditRequest {
+                rule_id: "id".into(),
+                expect: Expect::Present,
+                disabled: false,
+                body: body.clone(),
+            };
+            let audited = audit_held(&request, Some(&held));
+            assert_eq!(audited.state, AuditState::Drifted, "{body:?}");
+            assert!(audited.differences.is_empty(), "{body:?}");
+        }
     }
 
     /// A `<send-time:…>` field of a `current` schedule's cron matches any

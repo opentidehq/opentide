@@ -1066,7 +1066,6 @@ pub const DRIFT: crate::drift::Profile = crate::drift::Profile {
         "properties.lastModifiedUtc",
     ],
     report_added: true,
-    false_is_empty: true,
     default: drift_default,
     durations: &[
         "properties.queryFrequency",
@@ -1085,6 +1084,7 @@ pub const DRIFT: crate::drift::Profile = crate::drift::Profile {
     required: &["enabled"],
     null_is_absent: false,
     empties_equal: true,
+    false_is_empty: true,
 };
 
 /// [`DRIFT`]'s defaults: ARM's trigger ([`arm_default`]).

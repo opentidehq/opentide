@@ -504,8 +504,8 @@ py_model! {
         name: Option<String> = "Falcon rule name. Deploy uses the Tide rule `name` when omitted.",
         description: Option<String> = "Falcon description. Deploy uses the Tide rule `description` when omitted.",
         severity: Option<String> = "`Informational`, `Low`, `Medium`, `High`, or `Critical`. Deploy uses\n`response.alert_severity` when omitted.",
-        tactic: Option<String> = "Falcon tactic. Sent as given.",
-        technique: Option<String> = "Falcon technique. Sent as given.",
+        tactic: Option<String> = "Falcon tactic. Sent as given; an update sends `\"\"` when omitted (see Deploy).",
+        technique: Option<String> = "Falcon technique. Sent as given; an update sends `\"\"` when omitted (see Deploy).",
     }
 }
 
@@ -830,7 +830,7 @@ py_model! {
         title: Option<String> = "Alert title. No Graph constraint.",
         description: Option<String> = "Alert description. No Graph constraint.",
         severity: Option<String> = "`Informational`, `Low`, `Medium`, `High`, or `Critical`, sent lower-cased; `Critical` is\nsent as `high`.",
-        recommendation: Option<String> = "Recommended actions text. Not sent when unset. No Graph constraint.",
+        recommendation: Option<String> = "Recommended actions text. When unset, a create omits it and an update sends `\"\"` (Unset\nkeys). No Graph constraint.",
         techniques: Option<Vec<String>> = "MITRE ATT&CK technique or sub-technique ids (`T1528`, `T1059.001`). An empty list counts\nas unset. Left out, the techniques of the rule's objective are used. Sent grouped by\ntactic (ATT&CK).",
         custom_details: Option<IndexMap<String,String>> = "Alert custom details: detail name to result column. Unset: not sent on create, `{}` on update.",
         grouping: Option<schema::objects::platform::microsoft_defender::DefenderGrouping> = "**Beta-only.** `alert_per_event` (sent as `alertPerEvent`) or `single_alert`\n(`singleAlert`). `single_alert` groups the events of one run into one alert; it does not\nmerge alerts across runs. Omitted, Defender creates one alert per event.",

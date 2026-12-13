@@ -23,6 +23,13 @@
 //! Nothing here reads a tenant or prints: the connectors read
 //! ([`crate::connector::Auditor`]) and the command line reports.
 
+#[cfg_attr(
+    verus_keep_ghost,
+    allow(
+        missing_docs,
+        reason = "Verus writes accessors for the path enums, which have no docs"
+    )
+)]
 pub mod path;
 
 use opentide_compile::Json;
@@ -128,8 +135,9 @@ pub struct Profile {
     /// a difference even when its value is empty.
     pub required: &'static [&'static str],
     /// Whether a `false` is what the tenant answers for a member nobody set
-    /// ([`is_empty`]): `true` for every platform but one whose unchanged check
-    /// holds a member sent or held as `false` to be a value (Graylog), so the
+    /// ([`is_empty`]), at any depth, for a member held and not sent and for
+    /// one sent and not held: `true` for most platforms. Elastic's and
+    /// Graylog's unchanged checks hold such a `false` to be a value, so the
     /// explanation lists what the check rejects.
     pub false_is_empty: bool,
     /// Whether a held `null` is a member the tenant leaves out (Datadog), not

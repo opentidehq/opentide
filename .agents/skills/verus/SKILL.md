@@ -53,7 +53,7 @@ user gains it; never write a copy beside it.
 | Kernel | Where | What it gives a caller |
 |--------|-------|------------------------|
 | Quoted-string scan | `opentide_parse::{quote_end, quoted_body, QuoteRule, Skip}` (re-exported; the `quote` module itself is private) | the scan equals the plain reference scan whatever the memo holds, the end is after the closing delimiter, and the reads are paid (two per token byte) |
-| Escape table | `opentide_core::escape` (`Escapes`, `write`, `read`) | `read(write(s)) == s` and no escaped character left bare, for a writer that puts user text inside quotes; a language proves its table well formed and its reader equal to `read` on text with nothing bare |
+| Escape table | `opentide_core::escape` (`Escapes`, `write`, `read`) | `read(write(s)) == s` and no escaped character left bare, for a writer that puts user text inside quotes; and its converse, `lemma_written_read` (`write(read(r)) == r`: a reader that accepts a text accepts only the writer's output, so the writer is injective); a language proves its table well formed and its reader equal to `read` on text with nothing bare (drift's `drift::path` also gives its table to the kernel from a ghost `Escapes` over the same const, `key_table`) |
 | Secret masker | `opentide_core::mask` (`mask_secrets`, `mask_identifiers`, `scrub`) | every byte of every occurrence of a secret is masked, in one pass; a caller never writes its own redaction |
 | Char-boundary cut | `opentide_core::text::cut` | exactly `text[start..end]` when both ends are boundaries; a caller states the precondition and a verified caller discharges it |
 | Small text helpers | `opentide_core::text` (`hex`, `universal_newlines`, `with_newlines_of`, `fill`) | one proved copy each |

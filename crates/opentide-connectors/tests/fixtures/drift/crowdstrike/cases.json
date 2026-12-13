@@ -1,0 +1,22 @@
+{
+  "create_form_body": {
+    "compiled": "create-form"
+  },
+  "tactic_removed_but_still_held": {
+    "compiled": "no-tactic"
+  },
+  "tactic_cleared": {
+    "compiled": "no-tactic"
+  },
+  "tactic_held_empty": {
+    "compiled": "no-tactic"
+  },
+  "disabled_rule_in_sync": {
+    "compiled": "disable",
+    "disabled": true
+  },
+  "disabled_rule_found_active": {
+    "compiled": "disable",
+    "disabled": true
+  }
+}
