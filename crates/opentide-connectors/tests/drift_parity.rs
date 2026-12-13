@@ -6,7 +6,9 @@
 //!   body a case can name;
 //! - `held/<case>.json`: what the tenant holds;
 //! - `expected/<case>.json`: `{"in_sync": bool, "differences": [{path, kind,
-//!   expected, observed}]}`;
+//!   expected, observed}]}`, and optionally `"state"` (`drifted`, `missing`,
+//!   `lingering`, ...) for a platform whose cases are not all drifted or in
+//!   sync: a case with a `state` lists differences only when it is `drifted`;
 //! - `cases.json`: per case, optionally `"compiled": "<name>"` and
 //!   `"disabled": true`.
 //!
@@ -22,7 +24,7 @@ use std::path::{Path, PathBuf};
 use opentide_compile::Json;
 use opentide_connectors::connector::{Audit, AuditRequest, AuditState, Expect};
 use opentide_connectors::drift::resolve_placeholders;
-use opentide_connectors::{datadog, elastic, sentinel};
+use opentide_connectors::{carbon_black, datadog, elastic, sentinel};
 
 fn root() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/drift")
@@ -38,6 +40,7 @@ struct Case {
     request: AuditRequest,
     held: Json,
     in_sync: bool,
+    state: Option<String>,
     differences: Vec<Json>,
 }
 
@@ -73,6 +76,10 @@ fn cases(platform: &str) -> Vec<Case> {
                 },
                 held: read(&dir.join(format!("held/{name}.json"))),
                 in_sync: expected.get("in_sync") == Some(&Json::Bool(true)),
+                state: expected
+                    .get("state")
+                    .and_then(Json::as_str)
+                    .map(str::to_owned),
                 differences: expected
                     .get("differences")
                     .and_then(Json::as_array)
@@ -116,6 +123,20 @@ fn check(
         );
         // The fixture holds the same verdict.
         assert_eq!(audited.state == AuditState::InSync, case.in_sync, "{name}");
+        let found: Vec<Json> = audited.differences.iter().map(four).collect();
+        assert_eq!(found, case.differences, "{name}");
+        if let Some(state) = &case.state {
+            // A platform with more than two outcomes names the one it expects;
+            // only a drifted rule lists differences.
+            assert_eq!(audited.state.name(), state, "{name}");
+            assert_eq!(
+                !audited.differences.is_empty(),
+                audited.state == AuditState::Drifted,
+                "{name}: differences {:?}",
+                audited.differences
+            );
+            continue;
+        }
         // The explanation is non-empty exactly when the deploy would write.
         assert_eq!(
             !audited.differences.is_empty(),
@@ -123,8 +144,6 @@ fn check(
             "{name}: differences {:?}",
             audited.differences
         );
-        let found: Vec<Json> = audited.differences.iter().map(four).collect();
-        assert_eq!(found, case.differences, "{name}");
         // A rule the deploy skips reports no difference; one it writes is drifted.
         assert_eq!(
             audited.state,
@@ -173,5 +192,19 @@ fn datadog_drift_is_the_deploys_check_and_explains_it() {
             )
             .is_empty()
         },
+    );
+}
+
+/// What the tenant holds: a case's `null` is a tenant with no such report.
+fn held_report(held: &Json) -> Option<&Json> {
+    (!held.is_null()).then_some(held)
+}
+
+#[test]
+fn carbon_black_cloud_drift_is_the_deploys_decision_and_explains_it() {
+    check(
+        "carbon_black_cloud",
+        |request, held| carbon_black::audit_held(request, held_report(held)).unwrap(),
+        |request, held| carbon_black::deploy_writes(request, held_report(held)).unwrap(),
     );
 }

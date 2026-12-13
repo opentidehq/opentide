@@ -28,10 +28,11 @@ const WRITES: [&str; 14] = [
 ];
 
 /// What a read-back must call: the read of the rule.
-const READS: [(&str, &str); 3] = [
+const READS: [(&str, &str); 4] = [
     ("sentinel", ".read(cx"),
     ("elastic", ".get_rule("),
     ("datadog", ".get_rule("),
+    ("carbon_black", ".held_report("),
 ];
 
 fn source(file: &str) -> String {
@@ -58,6 +59,7 @@ fn each_read_back_calls_only_the_platforms_read() {
             match platform {
                 "sentinel" => "Sentinel",
                 "elastic" => "Elastic",
+                "carbon_black" => "CarbonBlack",
                 _ => "Datadog",
             }
         );
@@ -81,8 +83,27 @@ fn each_read_back_calls_only_the_platforms_read() {
 
 /// The helpers a read-back calls besides its own implementation: the deploy's
 /// check and what it is built from, the explanation, the error mapping.
-const HELPERS: [(&str, &[&str]); 3] = [
+const HELPERS: [(&str, &[&str]); 4] = [
     ("sentinel.rs", &["pub fn holds("]),
+    (
+        "carbon_black.rs",
+        &[
+            "fn next_report(",
+            "fn touch(",
+            "fn reads_of(",
+            "async fn audit_get(",
+            "fn ioc_of(",
+            "fn plan_from_body(",
+            "fn audit_plan(",
+            "pub fn deploy_writes(",
+            "fn explainable(",
+            "fn answered(",
+            "fn watchlists_of(",
+            "fn watchlist_named<",
+            "fn report_ids(",
+            "pub fn unchanged(",
+        ],
+    ),
     (
         "elastic.rs",
         &[
@@ -136,6 +157,7 @@ fn the_check_is_not_vacuous() {
         ("sentinel", "create_or_update"),
         ("elastic", "update_rule"),
         ("datadog", "update_rule"),
+        ("carbon_black", "Method::DELETE"),
     ] {
         assert!(
             source(&format!("{platform}.rs")).contains(write),

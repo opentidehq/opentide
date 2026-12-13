@@ -64,7 +64,8 @@ A drifted rule lists each field that differs: its path (keys joined by `.`, an i
 | `sentinel` | ✅ The analytics rule's ARM resource | `holds`: a `PUT` replaces the rule, so every member held must be one ARM writes itself, empty, or a default |
 | `elastic` | ✅ `GET /api/detection_engine/rules?rule_id=` | `unchanged`: `holds` of the rule a replace would write, with the fields a replace keeps from the tenant (`actions`, `exceptions_list`) copied in |
 | `datadog` | ✅ `GET /api/v2/security_monitoring/rules/{id}` | `unchanged_check`: only the fields opentide owns; a rule whose status is `DISABLED` compares `isEnabled` alone; an anomaly rule's `evaluationWindow` and a third-party rule's `queries` and `cases` are Datadog's |
-| The other eleven | `unsupported` | |
+| `carbon_black_cloud` | ✅ The rule's watchlist report: `GET .../watchlists`, the watchlist's `report_ids`, then `GET .../reports/<id>`, each read once for the run. **Not yet qualified**: its parity fixtures are synthetic, not recorded from a tenant, and the dry run does not yet hand drift the watchlist and report a rule goes to, so a Carbon Black Cloud rule reads as `unreadable` | `unchanged`: the report a deploy would `PUT` back, compared with its timestamp, empty members and the order of IOCs and tags aside. A rule whose status is `DISABLED` or `REMOVED` is gone when its report is deleted or its IOC taken out of it, so it is in sync only when absent and `lingering` while held |
+| The other ten | `unsupported` | |
 
 ## Exit codes
 
