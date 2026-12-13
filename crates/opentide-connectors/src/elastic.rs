@@ -104,8 +104,8 @@ const ACTIONS_FIELDS: [(&str, fn() -> Json); 4] = [
 /// not copied back, and a value the tenant holds for it is cleared with the
 /// explicit empty (`[]`, or `""` for the Timeline), never by omission.
 fn keep_unmanaged(compiled: &mut Object, remote: &Json, block: &Json) {
-    let actions = block.get("actions").is_some_and(Json::is_object);
-    let exceptions = block.get("exceptions").is_some_and(Json::is_object);
+    let actions = block.get("actions").and_then(Json::as_object).is_some();
+    let exceptions = block.get("exceptions").and_then(Json::as_object).is_some();
     for key in PRESERVED_FIELDS {
         let managed = match key {
             "actions" | "response_actions" | "timeline_id" | "timeline_title" => actions,
