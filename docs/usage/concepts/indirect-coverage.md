@@ -1,0 +1,57 @@
+---
+title: Indirect coverage
+description: How a rule that implements a reused signal also covers the other objectives that include it, why that coverage is partial, and where it shows.
+---
+
+# Indirect coverage
+
+A rule names one thing in `detection_model`: an objective, or one signal defined under an objective. Since `objective::1.1` an objective may also [reuse a signal](object-model.md) another objective defines, so the same signal can sit in several objectives. A rule that implements the signal then covers more than the one objective it names.
+
+## Terms
+
+- **Effective signals** of an objective: the signals its `objective.signals` entries name, in list order, each once. A definition counts when it is the workspace's definition of its UUID (the first one met; a later duplicate does not). A binding counts when its UUID names such a definition. A binding that names nothing, a binding on `objective::1.0` and an entry that mixes `reuse` with definition fields are left out. UUIDs compare without regard to case.
+- **Direct** coverage: the objective the rule's `detection_model` names, or the objective that owns the signal it names.
+- **S**, the signals the rule implements: the one signal it names, or every effective signal of the objective it names.
+- **Indirect** coverage: every other objective whose effective signals include a signal of S.
+
+## Direct and indirect
+
+| The rule's `detection_model` | Direct | S |
+|------------------------------|--------|---|
+| An objective | that objective | its effective signals |
+| A signal | the objective that defines it, scoped to that signal | that signal alone |
+
+An indirect objective has exactly one **reason**:
+
+| Reason | When |
+|--------|------|
+| `owns` | the objective defines a signal of S |
+| `shares` | it defines none, and only includes (reuses) some |
+
+If it owns one signal of S and only reuses another, the reason is `owns`. The **via-signals** of an indirect objective are every signal of S that it includes, in ascending UUID order. Indirect objectives are listed in ascending UUID order.
+
+Indirect coverage is **partial**: it is the shared signals, not the other objective's whole composition. It is never a second `detection_model`, and the walk stops at S: if A reuses a signal that B defines, and B reuses one that C defines, a rule on A covers A directly and B indirectly, and does not cover C.
+
+ATT&CK techniques are not part of it. A rule's inherited techniques (`opentide info coverage`, the ATT&CK layer) still come from its direct objective and that objective's threats only, so a technique is never counted twice.
+
+## Where it shows
+
+- **Objective pages** (`opentide generate docs`): an **Indirect coverage** section lists the rules that cover the objective this way, with the reason and the signals, and says the coverage is partial. A **Reused signals** section names the signals the objective includes and the objective that defines each.
+- **A signal's section**: *Implemented by* also lists the rules that name an objective that reuses the signal.
+- **The coverage diagram** draws a reused signal beside the objective's own, its edge labelled `reuse`.
+- **The explorer** counts each binding as a relation of the objective and of the signal.
+- **MISP sharing**: an objective's `opentide-relation` values are its threats and the objectives that define the signals it reuses, never itself, each once, ascending. Every relation value, a rule's `detection_model` and an objective's threats included, is emitted in lower case; a value that is not a UUID still fails the object.
+
+## An example
+
+```yaml
+# Credential Access defines the logon signal ...
+signals:
+  - name: Suspicious logon
+    uuid: 00000000-0000-4000-8099-000000000001
+# ... Exfiltration reuses it.
+signals:
+  - reuse: 00000000-0000-4000-8099-000000000001
+```
+
+A rule whose `detection_model` is Credential Access covers it directly, and Exfiltration indirectly with the reason `shares`, through the logon signal. A rule on Exfiltration covers Exfiltration directly and Credential Access indirectly with the reason `owns`.

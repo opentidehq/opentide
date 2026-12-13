@@ -141,7 +141,7 @@ objective:
 - Definitions and bindings may interleave, and the list order is the composition order. A list of bindings alone is valid.
 - Moving a definition-only objective to `objective::1.1` changes `metadata.schema` and nothing else. `objective::1.0` is not deprecated.
 
-This release checks the shape of a binding. Whether the UUID names a definition elsewhere in the workspace is not checked yet, and the pages, the index and coverage read an objective's definitions only.
+This release checks the shape of a binding. Whether the UUID names a definition elsewhere in the workspace is not checked yet. Coverage, the generated pages and the explorer do read bindings: a rule that implements a reused signal also covers the objectives that include it ([Indirect coverage](indirect-coverage.md)).
 
 ### 3. Rule — how we detect it
 

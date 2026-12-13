@@ -237,14 +237,26 @@ fn version(value: Option<&Json>) -> Option<String> {
     }
 }
 
-/// The objects `document` relates to.
+/// A relation value as it is emitted: the UUID in lower case, `relation_uuid` when it is none
+/// (UUIDs compare without regard to case, so an upper-case one is lowercased, not refused).
+fn lowered(text: &str) -> Result<String, &'static str> {
+    if opentide_core::ids::is_hyphenated(text) {
+        Ok(text.to_lowercase())
+    } else {
+        Err("relation_uuid")
+    }
+}
+
+/// The objects `document` relates to: a rule its `detection_model`; an objective its threats and
+/// the owners of the signals it binds (never itself, also when it lists no threats). Every value
+/// is lower case; an objective's come once each, ascending.
 fn relations(document: &TideDocument, family: &str) -> Result<Vec<String>, &'static str> {
     match family {
         "threat" => Ok(Vec::new()),
         "rule" => match document.body.get("detection_model") {
             None | Some(Json::Null) => Ok(Vec::new()),
             Some(Json::Str(text)) if text.is_empty() => Ok(Vec::new()),
-            Some(Json::Str(text)) if is_canonical_uuid(text) => Ok(vec![text.clone()]),
+            Some(Json::Str(text)) => Ok(vec![lowered(text)?]),
             Some(_) => Err("relation_uuid"),
         },
         _ => {
@@ -254,8 +266,8 @@ fn relations(document: &TideDocument, family: &str) -> Result<Vec<String>, &'sta
                 .and_then(Json::as_object)
                 .and_then(|objective| objective.get("threats"))
                 .filter(|threats| threats.is_filled());
-            let items = match threats {
-                None => return Ok(Vec::new()),
+            let items: &[Json] = match threats {
+                None => &[],
                 Some(Json::Array(items)) => items,
                 Some(_) => return Err("relation_uuid"),
             };
@@ -264,15 +276,20 @@ fn relations(document: &TideDocument, family: &str) -> Result<Vec<String>, &'sta
                 match item {
                     Json::Null => {}
                     Json::Str(text) if text.is_empty() => {}
-                    Json::Str(text) if is_canonical_uuid(text) => {
-                        if !found.contains(text) {
-                            found.push(text.clone());
-                        }
-                    }
+                    Json::Str(text) => found.push(lowered(text)?),
                     _ => return Err("relation_uuid"),
                 }
             }
+            found.extend(
+                document
+                    .bound_owners
+                    .iter()
+                    .map(|owner| owner.to_lowercase()),
+            );
+            let itself = document.uuid().map(str::to_lowercase);
+            found.retain(|relation| Some(relation) != itself.as_ref());
             found.sort();
+            found.dedup();
             Ok(found)
         }
     }
@@ -611,6 +628,147 @@ mod tests {
         );
         assert_eq!(threat_level("threat", &threat), 1);
         assert_eq!(build(&threat, &[]).cluster_sources, ["actor:att&ck::G0001"]);
+    }
+
+    const SELF_UUID: &str = "cccccccc-cccc-4ccc-8ccc-cccccccccccc";
+    const THREAT_A: &str = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
+    const THREAT_B: &str = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb";
+    const OWNER: &str = "dddddddd-dddd-4ddd-8ddd-dddddddddddd";
+
+    fn objective_with(threats: &str, owners: &[&str]) -> TideDocument {
+        let text = format!(
+            "name: O\nmetadata: {{uuid: {SELF_UUID}, schema: 'objective::1.1', version: 1, created: 2026-01-01, tlp: clear}}\nobjective:\n{threats}"
+        );
+        let mut document = load(text.as_bytes(), None);
+        document.bound_owners = owners.iter().map(|owner| (*owner).to_owned()).collect();
+        document
+    }
+
+    fn relations_of(document: &TideDocument) -> Result<Vec<String>, &'static str> {
+        relations(document, "objective")
+    }
+
+    #[test]
+    fn an_objectives_relations_are_its_threats_and_the_owners_of_its_bound_signals() {
+        let document = objective_with(&format!("  threats: [{THREAT_B}, {THREAT_A}]\n"), &[OWNER]);
+        assert_eq!(
+            relations_of(&document).unwrap(),
+            [THREAT_A, THREAT_B, OWNER]
+        );
+        let built = build(&document, &[]);
+        assert_eq!(built.relations, [THREAT_A, THREAT_B, OWNER]);
+        assert_eq!(built.reason, None);
+    }
+
+    #[test]
+    fn the_owners_are_emitted_when_the_objective_lists_no_threats() {
+        for threats in [
+            "",
+            "  threats: []\n",
+            "  threats: null\n",
+            "  threats: ''\n",
+        ] {
+            let document = objective_with(threats, &[OWNER]);
+            assert_eq!(relations_of(&document).unwrap(), [OWNER], "{threats:?}");
+        }
+        // Neither threats nor owners: none.
+        assert!(relations_of(&objective_with("", &[])).unwrap().is_empty());
+        assert!(
+            relations_of(&objective_with("  threats: []\n", &[]))
+                .unwrap()
+                .is_empty()
+        );
+    }
+
+    #[test]
+    fn a_relation_is_once_and_never_the_objective_itself() {
+        // The owner is also a threat; the objective lists itself as a threat and as an owner.
+        let document = objective_with(
+            &format!("  threats: [{OWNER}, {SELF_UUID}, {THREAT_A}]\n"),
+            &[OWNER, SELF_UUID, OWNER],
+        );
+        assert_eq!(relations_of(&document).unwrap(), [THREAT_A, OWNER]);
+        // Only itself: nothing.
+        let alone = objective_with(&format!("  threats: [{SELF_UUID}]\n"), &[SELF_UUID]);
+        assert!(relations_of(&alone).unwrap().is_empty());
+    }
+
+    #[test]
+    fn every_relation_is_lower_case_and_an_upper_case_uuid_is_not_an_error() {
+        let upper = THREAT_A.to_uppercase();
+        let document = objective_with(
+            &format!(
+                "  threats: [{upper}, {THREAT_A}, {}]\n",
+                THREAT_B.to_uppercase()
+            ),
+            &[&OWNER.to_uppercase()],
+        );
+        // Lowered before it is deduplicated, ordered after.
+        assert_eq!(
+            relations_of(&document).unwrap(),
+            [THREAT_A, THREAT_B, OWNER]
+        );
+        // The same, in the self test: an upper-case self is still self.
+        let document = objective_with(&format!("  threats: [{}]\n", SELF_UUID.to_uppercase()), &[]);
+        assert!(relations_of(&document).unwrap().is_empty());
+        // A rule's detection model, in either case.
+        let rule = load(
+            RULE.replace(
+                "22222222-2222-4222-8222-222222222222",
+                "ABCDEF12-2222-4222-8222-22222222222A",
+            )
+            .as_bytes(),
+            None,
+        );
+        assert_eq!(
+            relations(&rule, "rule").unwrap(),
+            ["abcdef12-2222-4222-8222-22222222222a"]
+        );
+        assert_eq!(
+            build(&rule, &[]).relations,
+            ["abcdef12-2222-4222-8222-22222222222a"]
+        );
+    }
+
+    #[test]
+    fn a_value_that_is_not_a_uuid_still_fails_the_object() {
+        for threats in [
+            "  threats: [not-a-uuid]\n".to_owned(),
+            format!("  threats: [{THREAT_A}, 7]\n"),
+            format!("  threats: [{}]\n", THREAT_A.replace('-', "")),
+            format!("  threats: {THREAT_A}\n"),
+        ] {
+            let document = objective_with(&threats, &[OWNER]);
+            assert_eq!(relations_of(&document), Err("relation_uuid"), "{threats:?}");
+            assert_eq!(
+                build(&document, &[]).reason,
+                Some("relation_uuid"),
+                "{threats:?}"
+            );
+        }
+        let rule = |model: &str| {
+            load(
+                RULE.replace("22222222-2222-4222-8222-222222222222", model)
+                    .as_bytes(),
+                None,
+            )
+        };
+        assert_eq!(relations(&rule("2222"), "rule"), Err("relation_uuid"));
+        assert_eq!(
+            relations(&rule("2222222222224222822222222222222a"), "rule"),
+            Err("relation_uuid")
+        );
+        // A rule without a detection model, a threat and a document read alone have none.
+        let none = load(
+            RULE.replace(
+                "detection_model: 22222222-2222-4222-8222-222222222222\n",
+                "",
+            )
+            .as_bytes(),
+            None,
+        );
+        assert!(relations(&none, "rule").unwrap().is_empty());
+        assert!(relations(&none, "threat").unwrap().is_empty());
     }
 
     fn cluster(

@@ -21,6 +21,11 @@ pub struct TideDocument {
     pub path: Option<PathBuf>,
     /// Why the file did not parse: `missing`, `encoding`, `yaml` or `root`.
     pub parse_error: Option<&'static str>,
+    /// For an objective of a workspace: the objectives that own the signals it binds, lower
+    /// case, ascending, never itself ([`opentide_workspace::coverage::bound_owners`]). The
+    /// event's `opentide-relation`s name them; only the workspace's library knows them, so a
+    /// document read alone has none.
+    pub bound_owners: Vec<String>,
 }
 
 impl TideDocument {
@@ -30,6 +35,7 @@ impl TideDocument {
             body: Object::new(),
             path,
             parse_error: Some(error),
+            bound_owners: Vec::new(),
         }
     }
 
@@ -91,6 +97,7 @@ pub fn load(raw: &[u8], path: Option<PathBuf>) -> TideDocument {
             body,
             path,
             parse_error: None,
+            bound_owners: Vec::new(),
         },
         _ => TideDocument::failed(text, path, "root"),
     }
@@ -126,7 +133,13 @@ pub fn catalogue(workspace: &Workspace) -> Vec<TideDocument> {
             if let Some(path) = &path {
                 seen.push(resolve(path));
             }
-            documents.push(read(path.as_deref()));
+            let mut document = read(path.as_deref());
+            if family == "objective"
+                && let Some(root) = objects.get(uuid).and_then(opentide_workspace::Object::root)
+            {
+                document.bound_owners = opentide_workspace::coverage::bound_owners(root, index);
+            }
+            documents.push(document);
         }
     }
     for failure in &index.load_errors {
