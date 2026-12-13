@@ -1,0 +1,11 @@
+{
+  "in_sync": false,
+  "differences": [
+    {
+      "path": "detectionAction.alertTemplate.entityMappings.hosts[0].nameColumn",
+      "kind": "changed",
+      "expected": "DeviceName",
+      "observed": "Other"
+    }
+  ]
+}
