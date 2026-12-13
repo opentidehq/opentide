@@ -705,6 +705,55 @@ fn mount_kibana(
     });
 }
 
+/// #3600: a key the block omits that someone set in Kibana (`max_signals`)
+/// is returned to Kibana's default by the replace, so the rule is written;
+/// held at the default, with the `ecs` Kibana adds to a required field, it is
+/// not.
+#[test]
+fn a_rule_with_an_omitted_key_set_by_hand_is_written_and_one_at_its_default_is_not() {
+    let rule_id = "22222222-2222-4222-8222-222222222222";
+    let body = serde_json::to_vec(&serde_json::json!({
+        "payload": {"rule_id": rule_id, "name": "Plain", "type": "query",
+                    "query": "process.name: cmd.exe", "index": ["logs-*"],
+                    "required_fields": [{"name": "process.name", "type": "keyword"}]},
+        "block": {"type": "query", "index": ["logs-*"]},
+    }))
+    .unwrap();
+    let request = DeployRequest::new(rule_id.to_owned(), Operation::Update, body);
+    let held = |max_signals: u64| {
+        serde_json::json!({
+            "id": "k1", "rule_id": rule_id, "name": "Plain", "type": "query",
+            "query": "process.name: cmd.exe", "index": ["logs-*"], "enabled": true,
+            "revision": 2, "max_signals": max_signals, "interval": "5m", "from": "now-6m",
+            "to": "now", "tags": [], "references": [], "actions": [], "exceptions_list": [],
+            // Kibana adds `ecs` to each required field.
+            "required_fields": [{"name": "process.name", "type": "keyword", "ecs": true}],
+        })
+    };
+    let deploy_held = |held: serde_json::Value| {
+        deploy_to_stand(
+            |server, runtime| {
+                mount_kibana(server, runtime, Some(held), 200);
+                runtime.block_on(
+                    wiremock::Mock::given(wiremock::matchers::method("PUT"))
+                        .and(wiremock::matchers::path("/api/detection_engine/rules"))
+                        .respond_with(
+                            wiremock::ResponseTemplate::new(200)
+                                .set_body_json(serde_json::json!({})),
+                        )
+                        .mount(server),
+                );
+            },
+            &request,
+            false,
+        )
+        .1
+    };
+    let put = "PUT /api/detection_engine/rules".to_owned();
+    assert!(deploy_held(held(500)).contains(&put));
+    assert!(!deploy_held(held(100)).contains(&put));
+}
+
 /// A 200 from `_field_caps` whose body is not JSON (a proxy's page) fails
 /// the deploy instead of reading as "no fields", and nothing is written to
 /// Kibana (#1936).

@@ -133,6 +133,11 @@ pub struct Profile {
     /// Whether two empty values (`null`, `false`, `""`, `[]`, `{}`) are the
     /// same value (Sentinel), or only equal ones are (Elastic).
     pub empties_equal: bool,
+    /// Whether a held `false` is as empty as `null` for a top-level member
+    /// the tenant has and no deploy sends (so it is no [`Kind::Added`]).
+    /// `true` for most platforms; Elastic's `PUT` leaves only `null`, `""`,
+    /// `[]` and `{}` for such a member, so a `false` set by hand is one.
+    pub false_is_empty: bool,
     /// Members the server answers as a duration in its own form, compared by
     /// their seconds ([`Profile::seconds`]).
     pub durations: &'static [&'static str],
@@ -171,6 +176,7 @@ impl Default for Profile {
             required: &[],
             null_is_absent: false,
             empties_equal: false,
+            false_is_empty: true,
             durations: &[],
             seconds: no_seconds,
             sets: &[],
@@ -428,7 +434,12 @@ fn member(
 /// A member only the tenant's rule has: a difference unless it is the
 /// server's, empty or the default.
 fn added(profile: &Profile, at: &[Segment], held: &Json, found: &mut Vec<Difference>) {
-    if is_server(profile, at) || is_empty(held) || (profile.default)(&path::join(at), held) {
+    let blank = if at.len() == 1 && !profile.false_is_empty {
+        is_empty(held) && !matches!(held, Json::Bool(false))
+    } else {
+        is_empty(held)
+    };
+    if is_server(profile, at) || blank || (profile.default)(&path::join(at), held) {
         return;
     }
     found.push(Difference {

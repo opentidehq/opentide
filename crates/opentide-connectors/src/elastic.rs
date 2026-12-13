@@ -86,6 +86,22 @@ const KIBANA_WRITES: [&str; 10] = [
     "execution_summary",
 ];
 
+/// [`KIBANA_WRITES`] and the `ecs` Kibana adds to each `required_fields` entry,
+/// as the paths `opentide drift` ignores ([`DRIFT`]).
+const SERVER_PATHS: [&str; 11] = [
+    "id",
+    "created_at",
+    "created_by",
+    "updated_at",
+    "updated_by",
+    "revision",
+    "version",
+    "immutable",
+    "rule_source",
+    "execution_summary",
+    "required_fields[].ecs",
+];
+
 /// The body a replace sends for a rule the tenant holds (`remote`, as its
 /// lookup answered), from the body the block compiles to (`compiled`) and
 /// the rule's `elastic` block (`block`, `null` when the request had none):
@@ -121,9 +137,83 @@ pub fn update_body(remote: &Json, compiled: &Json, block: &Json) -> Json {
     Json::Object(body)
 }
 
-/// The value Kibana gives `key` when a rule leaves it out, where it is not
-/// empty ([`holds`]).
+/// The keys the block can set: every key the compile crate's Elastic body
+/// builder (`opentide-compile`, `src/elastic.rs`) can write, each of which
+/// the block may also omit. A `PUT` returns a key the body leaves out to
+/// Kibana's default, so [`holds`] accepts one the tenant holds only when
+/// it is empty or [`kibana_default`]. The list is explicit: a key the
+/// builder gains is added here, and until then a value held on it is a
+/// difference.
+pub const BLOCK_KEYS: [&str; 52] = [
+    "rule_id",
+    "type",
+    "name",
+    "description",
+    "enabled",
+    "severity",
+    "risk_score",
+    "interval",
+    "from",
+    "to",
+    "max_signals",
+    "language",
+    "query",
+    "filters",
+    "data_view_id",
+    "index",
+    "threshold",
+    "new_terms_fields",
+    "history_window_start",
+    "timestamp_field",
+    "event_category_override",
+    "tiebreaker_field",
+    "threat_index",
+    "threat_query",
+    "threat_language",
+    "threat_filters",
+    "threat_indicator_path",
+    "threat_mapping",
+    "machine_learning_job_id",
+    "anomaly_threshold",
+    "severity_mapping",
+    "risk_score_mapping",
+    "rule_name_override",
+    "timestamp_override",
+    "timestamp_override_fallback_disabled",
+    "actions",
+    "response_actions",
+    "timeline_id",
+    "timeline_title",
+    "alert_suppression",
+    "investigation_fields",
+    "required_fields",
+    "related_integrations",
+    "setup",
+    "false_positives",
+    "building_block_type",
+    "exceptions_list",
+    "tags",
+    "author",
+    "note",
+    "references",
+    "threat",
+];
+
+/// The value Kibana gives a block key (`BLOCK_KEYS`) when a rule leaves it
+/// out, where it is not empty ([`holds`]). Only a default the Kibana
+/// Detections API documents is listed; where one is uncertain the key has
+/// none, and a value held on it is a difference.
+///
+/// Source: the Kibana Security Detections API reference, "Create a detection
+/// rule" (`POST /api/detection_engine/rules`, API version `2023-10-31`),
+/// whose request schema (`RuleCreateProps`) gives `interval` (default
+/// `5m`), `from` (default `now-6m`), `to` (default `now`) and `max_signals`
+/// (default `100`, the `DEFAULT_MAX_SIGNALS` of the `security_solution`
+/// plugin).
 fn kibana_default(key: &str) -> Option<Json> {
+    if !BLOCK_KEYS.contains(&key) {
+        return None;
+    }
     Some(match key {
         "max_signals" => Json::Int(100),
         "interval" => Json::Str("5m".into()),
@@ -134,12 +224,24 @@ fn kibana_default(key: &str) -> Option<Json> {
 }
 
 /// Whether the tenant's rule, as its lookup answered it (`remote`), is
-/// already what a replace with `compiled` would leave (#1711): every field
-/// `compiled` sends has the same value on the tenant (`same`), and every
-/// other field the tenant has is one Kibana writes itself
-/// (`KIBANA_WRITES`), or holds what Kibana gives a field the rule leaves
-/// out (empty, or `kibana_default`), so a replace would not change it.
-/// A field opentide sent once and no longer sends keeps its value on the
+/// already what a replace with `compiled` would leave (#1711, #3600; elastic-1.0
+/// 1.4's Drift paragraph, drift 1.3's unchanged check). The three things it
+/// compares:
+///
+/// - every key `compiled` sends has the same value on the tenant (`same`);
+/// - every key a block can set (`BLOCK_KEYS`) that `compiled` omits is
+///   empty on the tenant (`null`, `""`, `[]`, `{}`) or holds
+///   `kibana_default`: the `PUT` returns it there, so a value set in
+///   Kibana is a difference, and is reset by the replace;
+/// - the preserved fields (`PRESERVED_FIELDS`) are in `compiled` as the
+///   tenant's ([`update_body`] copies them unless the block's table owns
+///   them), so they match by construction; one the table owns and omits is
+///   an omitted key, held to the rule above.
+///
+/// It ignores what Kibana writes itself (`KIBANA_WRITES`) and each
+/// `required_fields` entry's `ecs`, which Kibana adds. Any other key the
+/// tenant holds that `compiled` omits must be empty: uncertain is changed.
+/// A key opentide sent once and no longer sends keeps its value on the
 /// tenant until a replace drops it: the rule is then not held, and is
 /// replaced.
 pub fn holds(remote: &Json, compiled: &Json) -> bool {
@@ -147,15 +249,49 @@ pub fn holds(remote: &Json, compiled: &Json) -> bool {
         return false;
     };
     let sent = compiled.iter().all(|(key, value)| match remote.get(key) {
-        Some(held) => same(value, held),
+        Some(held) => same(value, &as_sent(key, held)),
         None => is_empty(value),
     });
     sent && remote.iter().all(|(key, held)| {
         compiled.contains_key(key)
             || KIBANA_WRITES.contains(&key.as_str())
-            || is_empty(held)
+            || is_blank(held)
             || kibana_default(key).is_some_and(|default| same(&default, held))
     })
+}
+
+/// The tenant's value for `key` without what Kibana adds to the form the
+/// deploy sends: each `required_fields` entry's `ecs`.
+fn as_sent(key: &str, held: &Json) -> Json {
+    match (key, held) {
+        ("required_fields", Json::Array(entries)) => Json::Array(
+            entries
+                .iter()
+                .map(|entry| match entry {
+                    Json::Object(members) => {
+                        let mut members = members.clone();
+                        members.shift_remove("ecs");
+                        Json::Object(members)
+                    }
+                    other => other.clone(),
+                })
+                .collect(),
+        ),
+        _ => held.clone(),
+    }
+}
+
+/// Whether a key the `PUT` leaves out holds what Kibana returns for it with
+/// no value: `null`, `""`, `[]` or `{}`. A `false` is not: a key set to it
+/// by hand is a difference.
+fn is_blank(value: &Json) -> bool {
+    match value {
+        Json::Null => true,
+        Json::Str(text) => text.is_empty(),
+        Json::Array(items) => items.is_empty(),
+        Json::Object(members) => members.is_empty(),
+        _ => false,
+    }
 }
 
 /// Whether the value a deploy sends (`sent`) is the one the tenant holds
@@ -1825,7 +1961,7 @@ fn elastic_tenant_failure(error: ElasticError, tenant: &str) -> DeployError {
 /// hand in Kibana is a difference.
 pub const DRIFT: crate::drift::Profile = crate::drift::Profile {
     owned: None,
-    server: &KIBANA_WRITES,
+    server: &SERVER_PATHS,
     report_added: true,
     default: drift_default,
     durations: &[],
@@ -1839,6 +1975,7 @@ pub const DRIFT: crate::drift::Profile = crate::drift::Profile {
     required: &[],
     null_is_absent: false,
     empties_equal: false,
+    false_is_empty: false,
 };
 
 /// [`DRIFT`]'s defaults: Kibana's, at the top of the rule.
@@ -3901,6 +4038,168 @@ mod tests {
                 crate::drift::diff(&sent, &held, &DRIFT).is_empty(),
                 holds(&held, &sent),
                 "{held:?}"
+            );
+        }
+    }
+
+    /// The rule Kibana holds for the unchanged checks below: what a deploy of
+    /// `BASE_SENT` leaves, plus what Kibana adds.
+    const BASE_SENT: &str = r#"{"rule_id": "r", "type": "query", "name": "N", "enabled": true}"#;
+
+    /// `BASE_SENT` held with `extra` members added (a JSON object's members,
+    /// without braces).
+    fn held_with(extra: &str) -> Json {
+        rule_json(&format!(
+            r#"{{"rule_id": "r", "type": "query", "name": "N", "enabled": true, {extra}}}"#
+        ))
+    }
+
+    /// #3600, an omitted key at Kibana's default: the `PUT` returns it there,
+    /// so the rule is held.
+    #[test]
+    fn an_omitted_key_at_its_default_is_held() {
+        let held =
+            held_with(r#""max_signals": 100, "interval": "5m", "from": "now-6m", "to": "now""#);
+        assert!(holds(&held, &rule_json(BASE_SENT)));
+        // `max_signals` as a float is the same number.
+        assert!(holds(
+            &held_with(r#""max_signals": 100.0"#),
+            &rule_json(BASE_SENT)
+        ));
+    }
+
+    /// #3600, an omitted key set by hand in Kibana: each is a difference,
+    /// whether the block can set the key (a default exists for it or not).
+    #[test]
+    fn an_omitted_key_set_by_hand_is_a_difference() {
+        for extra in [
+            r#""max_signals": 500"#,
+            r#""interval": "1h""#,
+            r#""from": "now-1d""#,
+            r#""to": "now-1m""#,
+            r#""note": "by hand""#,
+            r#""tags": ["by-hand"]"#,
+            r#""risk_score_mapping": [{"field": "f", "operator": "equals", "value": "v"}]"#,
+            r#""timestamp_override_fallback_disabled": true"#,
+            // A key the block cannot set, and no default of Kibana's.
+            r#""unknown_key": "x""#,
+        ] {
+            assert!(!holds(&held_with(extra), &rule_json(BASE_SENT)), "{extra}");
+        }
+        // A `false` is no empty value: where Kibana's default is uncertain,
+        // the key is a difference.
+        assert!(!holds(
+            &held_with(r#""timestamp_override_fallback_disabled": false"#),
+            &rule_json(BASE_SENT)
+        ));
+        // A default on a key it is not the default of is a difference.
+        assert!(!holds(
+            &held_with(r#""max_signals": 5"#),
+            &rule_json(BASE_SENT)
+        ));
+        assert!(!holds(
+            &held_with(r#""name_override": "5m""#),
+            &rule_json(BASE_SENT)
+        ));
+    }
+
+    /// #3600, an omitted key held empty: `null`, `""`, `[]` and `{}` are what
+    /// the `PUT` returns, not differences.
+    #[test]
+    fn an_omitted_key_held_empty_is_held() {
+        let held = held_with(
+            r#""note": "", "setup": null, "tags": [], "references": [], "threat": [],
+            "risk_score_mapping": [], "severity_mapping": [], "investigation_fields": {},
+            "license": "", "false_positives": [], "author": []"#,
+        );
+        assert!(holds(&held, &rule_json(BASE_SENT)));
+    }
+
+    /// #3600, the preserved fields: without their table, a block keeps the
+    /// tenant's (`actions`, `exceptions_list`, `throttle`, `meta`, …), so a
+    /// value set in Kibana is no difference; with the table, the body omits
+    /// the field and the tenant's value is one. The fields no block sets are
+    /// always the tenant's.
+    #[test]
+    fn a_preserved_field_is_the_tenants_without_its_table() {
+        let held = held_with(
+            r#""actions": [{"id": "c1"}], "exceptions_list": [{"id": "e1"}],
+            "response_actions": [{"action_type_id": ".endpoint"}], "timeline_id": "t1",
+            "throttle": "rule", "meta": {"from": "1m"}, "output_index": ".alerts",
+            "namespace": "default", "items_per_search": 9, "concurrent_searches": 2"#,
+        );
+        let payload = rule_json(BASE_SENT);
+        for block in [r#"null"#, r#"{"type": "query"}"#, r#"{"actions": null}"#] {
+            assert!(
+                unchanged(&held, &payload, false, &rule_json(block)),
+                "{block}"
+            );
+        }
+        // The table is the whole truth for what it owns: `actions` and the
+        // fields that go with it, `exceptions` and `exceptions_list`.
+        for table in [
+            r#"{"actions": {"notify": null}}"#,
+            r#"{"exceptions": {"endpoint": false}}"#,
+        ] {
+            assert!(
+                !unchanged(&held, &payload, false, &rule_json(table)),
+                "{table}"
+            );
+        }
+        // What no block sets stays the tenant's whatever the block holds.
+        let only = held_with(r#""throttle": "rule", "output_index": ".alerts""#);
+        let both = r#"{"actions": {}, "exceptions": {}}"#;
+        assert!(unchanged(&only, &payload, false, &rule_json(both)));
+    }
+
+    /// #3600, the server-owned fields and `required_fields[].ecs`: Kibana
+    /// writes them, so no value there is a difference.
+    #[test]
+    fn a_server_owned_field_is_no_difference() {
+        let held = held_with(
+            r#""id": "k", "revision": 9, "version": 4, "created_at": "x", "updated_at": "y",
+            "created_by": "elastic", "updated_by": "someone", "immutable": false,
+            "rule_source": {"type": "internal"}, "execution_summary": {"status": "failed"},
+            "required_fields": [{"name": "a", "type": "keyword", "ecs": true}]"#,
+        );
+        let sent = rule_json(
+            r#"{"rule_id": "r", "type": "query", "name": "N", "enabled": true,
+            "required_fields": [{"name": "a", "type": "keyword"}]}"#,
+        );
+        assert!(holds(&held, &sent));
+        // `ecs` is ignored, nothing else in the entry is.
+        let renamed = rule_json(
+            r#"{"rule_id": "r", "type": "query", "name": "N", "enabled": true,
+            "required_fields": [{"name": "b", "type": "keyword", "ecs": true}]}"#,
+        );
+        assert!(!holds(&renamed, &sent));
+        // `opentide drift` ignores the same, and so agrees.
+        let (held_rule, sent_rule) = (&held, &sent);
+        assert!(crate::drift::diff(sent_rule, held_rule, &DRIFT).is_empty());
+        assert!(!crate::drift::diff(&sent, &renamed, &DRIFT).is_empty());
+    }
+
+    /// Every omitted-key class above gives the same verdict in `opentide
+    /// drift`'s profile as in the deploy's check (drift 1.3: the profile only
+    /// explains the check).
+    #[test]
+    fn drift_explains_each_omitted_key_class_as_the_check_decides() {
+        let sent = rule_json(BASE_SENT);
+        for extra in [
+            r#""max_signals": 100"#,
+            r#""max_signals": 500"#,
+            r#""interval": "1h""#,
+            r#""note": """#,
+            r#""note": "x""#,
+            r#""timestamp_override_fallback_disabled": false"#,
+            r#""unknown_key": 1"#,
+            r#""id": "k", "revision": 2"#,
+        ] {
+            let held = held_with(extra);
+            assert_eq!(
+                crate::drift::diff(&sent, &held, &DRIFT).is_empty(),
+                holds(&held, &sent),
+                "{extra}"
             );
         }
     }

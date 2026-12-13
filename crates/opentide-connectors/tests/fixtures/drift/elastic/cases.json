@@ -22,5 +22,14 @@
   },
   "disabled_rule_still_enabled": {
     "disabled": true
+  },
+  "omitted_max_signals_set_by_hand": {
+    "compiled": "without-max-signals"
+  },
+  "omitted_max_signals_at_its_default": {
+    "compiled": "without-max-signals"
+  },
+  "required_fields_ecs_is_kibanas": {
+    "compiled": "without-max-signals"
   }
 }
