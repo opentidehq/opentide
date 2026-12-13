@@ -1,4 +1,5 @@
 {
+  "state": "drifted",
   "differences": [
     {
       "expected": [
@@ -32,6 +33,5 @@
       ],
       "path": "settings.automaticActions"
     }
-  ],
-  "in_sync": false
+  ]
 }

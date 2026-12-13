@@ -5,10 +5,10 @@
 //! - `compiled.json`: the body a deploy sends; `compiled/<name>.json`, another
 //!   body a case can name;
 //! - `held/<case>.json`: what the tenant holds;
-//! - `expected/<case>.json`: `{"in_sync": bool, "differences": [{path, kind,
-//!   expected, observed}]}`, and optionally `"state"` (`drifted`, `missing`,
-//!   `lingering`, ...) for a platform whose cases are not all drifted or in
-//!   sync: a case with a `state` lists differences only when it is `drifted`;
+//! - `expected/<case>.json`: `{"state": "...", "differences": [{path, kind,
+//!   expected, observed}]}`, the state being `in_sync`, `drifted`, `missing`,
+//!   `lingering`, ...: the differences are non-empty exactly when the state is
+//!   `drifted`. The specifications' form; no file carries an `in_sync` flag;
 //! - `cases.json`: per case, optionally `"compiled": "<name>"` and
 //!   `"disabled": true`, and for Google SecOps `"scope"` (the tenant's data
 //!   access scope, which no body carries). A held `null` is a rule the
@@ -16,8 +16,8 @@
 //!
 //! On every case the verdict is the deploy's own unchanged check, and the
 //! differences are non-empty exactly when that check says the deploy would
-//! write. The layout is the specifications' `fixtures/drift/`, so that
-//! repository can take the directory as it stands.
+//! write. The fixtures are the specifications' `fixtures/drift/`: that copy is
+//! canonical, and this directory is a copy of it (`docs/internal/drift.md`).
 
 #![expect(clippy::unwrap_used, reason = "a test: a failed set-up is a failure")]
 
@@ -49,8 +49,7 @@ struct Case {
     /// The tenant's data access scope (`cases.json`'s `scope`).
     scope: Option<String>,
     held: Json,
-    in_sync: bool,
-    state: Option<String>,
+    state: String,
     differences: Vec<Json>,
 }
 
@@ -90,11 +89,11 @@ fn cases(platform: &str) -> Vec<Case> {
                     .and_then(Json::as_str)
                     .map(str::to_owned),
                 held: read(&dir.join(format!("held/{name}.json"))),
-                in_sync: expected.get("in_sync") == Some(&Json::Bool(true)),
                 state: expected
                     .get("state")
                     .and_then(Json::as_str)
-                    .map(str::to_owned),
+                    .unwrap_or_else(|| panic!("{platform}/{name}: no `state`"))
+                    .to_owned(),
                 differences: expected
                     .get("differences")
                     .and_then(Json::as_array)
@@ -142,8 +141,14 @@ fn assert_case(platform: &str, case: &Case, audited: &Audit, deploy_writes: bool
         !deploy_writes,
         "{name}: the verdict is not the deploy's"
     );
-    // The fixture holds the same verdict.
-    assert_eq!(audited.state == AuditState::InSync, case.in_sync, "{name}");
+    // The fixture holds the same verdict, and is itself well formed:
+    // differences are listed exactly when its state is `drifted`.
+    assert_eq!(audited.state.name(), case.state, "{name}");
+    assert_eq!(
+        case.state == "drifted",
+        !case.differences.is_empty(),
+        "{name}: the fixture's state and differences disagree"
+    );
     // Drifted exactly when a difference is listed: never a verdict without
     // its explanation, never an explanation of a rule in sync.
     assert_eq!(
@@ -154,10 +159,9 @@ fn assert_case(platform: &str, case: &Case, audited: &Audit, deploy_writes: bool
     );
     let found: Vec<Json> = audited.differences.iter().map(four).collect();
     assert_eq!(found, case.differences, "{name}");
-    if let Some(state) = &case.state {
-        // A platform with more than two outcomes (a rule missing, or one
-        // that lingers) names the one it expects.
-        assert_eq!(audited.state.name(), state, "{name}");
+    if !matches!(audited.state, AuditState::InSync | AuditState::Drifted) {
+        // A rule missing, or one that lingers, is neither: the deploy's
+        // check has no verdict of that kind to compare.
         return;
     }
     // The explanation is non-empty exactly when the deploy would write.
@@ -177,6 +181,38 @@ fn assert_case(platform: &str, case: &Case, audited: &Audit, deploy_writes: bool
         },
         "{name}"
     );
+}
+
+/// Every expected file is in the specifications' form: `state` names the
+/// verdict, and no object carries the older `in_sync` flag.
+#[test]
+fn no_expected_file_carries_an_in_sync_flag() {
+    fn walk(name: &str, json: &Json) {
+        match json {
+            Json::Object(object) => {
+                assert!(object.get("in_sync").is_none(), "{name}: an `in_sync` flag");
+                if object.get("differences").is_some() {
+                    let state = object.get("state").and_then(Json::as_str);
+                    assert!(state.is_some(), "{name}: no `state`");
+                }
+            }
+            Json::Array(items) => items.iter().for_each(|item| walk(name, item)),
+            _ => {}
+        }
+    }
+    let mut seen = 0;
+    for platform in std::fs::read_dir(root()).unwrap() {
+        let expected = platform.unwrap().path().join("expected");
+        if !expected.is_dir() {
+            continue;
+        }
+        for file in std::fs::read_dir(expected).unwrap() {
+            let path = file.unwrap().path();
+            walk(&path.display().to_string(), &read(&path));
+            seen += 1;
+        }
+    }
+    assert!(seen >= 100, "only {seen} expected files");
 }
 
 #[test]
@@ -384,11 +420,6 @@ fn sysdig_drift_is_the_deploys_check_and_explains_it() {
         // The fixture holds the same verdict and the same differences.
         let word = expected.get("state").and_then(Json::as_str).unwrap();
         assert_eq!(audited.state.name(), word, "{name}");
-        assert_eq!(
-            expected.get("in_sync"),
-            Some(&Json::Bool(audited.state == AuditState::InSync)),
-            "{name}"
-        );
         let found: Vec<Json> = audited.differences.iter().map(four).collect();
         assert_eq!(
             Json::Array(found),

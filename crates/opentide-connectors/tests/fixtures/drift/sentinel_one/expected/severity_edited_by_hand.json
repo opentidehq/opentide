@@ -1,4 +1,5 @@
 {
+  "state": "drifted",
   "differences": [
     {
       "expected": "High",
@@ -6,6 +7,5 @@
       "observed": "Critical",
       "path": "severity"
     }
-  ],
-  "in_sync": false
+  ]
 }

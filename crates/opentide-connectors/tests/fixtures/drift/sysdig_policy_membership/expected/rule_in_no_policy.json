@@ -1,9 +1,21 @@
 [
   {
+    "state": "drifted",
+    "differences": [
+      {
+        "path": "ruleNames",
+        "kind": "missing",
+        "expected": "Netcat Spawned",
+        "observed": null
+      }
+    ],
     "key": {
       "rule": "00000000-0000-4000-8047-000000000031",
       "policy_id": "101"
     },
+    "notes": []
+  },
+  {
     "state": "drifted",
     "differences": [
       {
@@ -13,22 +25,10 @@
         "observed": null
       }
     ],
-    "notes": []
-  },
-  {
     "key": {
       "rule": "00000000-0000-4000-8047-000000000031",
       "policy_id": "102"
     },
-    "state": "drifted",
-    "differences": [
-      {
-        "path": "ruleNames",
-        "kind": "missing",
-        "expected": "Netcat Spawned",
-        "observed": null
-      }
-    ],
     "notes": []
   }
 ]

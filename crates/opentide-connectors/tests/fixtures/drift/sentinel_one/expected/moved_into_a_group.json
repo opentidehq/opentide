@@ -1,4 +1,5 @@
 {
+  "state": "drifted",
   "differences": [
     {
       "expected": null,
@@ -6,6 +7,5 @@
       "observed": "1900000000000000123",
       "path": "groupId"
     }
-  ],
-  "in_sync": false
+  ]
 }
