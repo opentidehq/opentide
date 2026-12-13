@@ -1,0 +1,10 @@
+# Source: https://learn.microsoft.com/en-us/azure/sentinel/create-analytics-rules
+# Source: crates/opentide-schema/src/objects/platform/sentinel.rs check_duration (the grammar deploy reads)
+# Behaviour: the shorthand 30m and 1h10m reads as ISO 8601 does
+block:
+  query: SecurityEvent | where EventID == 4625
+  scheduling:
+    frequency: 30m
+    lookback: 1h10m
+  grouping:
+    event: SingleAlert

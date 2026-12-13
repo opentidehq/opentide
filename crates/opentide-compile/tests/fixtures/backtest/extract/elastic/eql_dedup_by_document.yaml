@@ -1,0 +1,6 @@
+# Source: https://www.elastic.co/docs/solutions/security/detect-and-alert/common-rule-settings
+# Source: RFC 0023 Appendix A.4 (opentidehq/specifications, rfcs/0023-backtesting-and-alert-budgets.md)
+# Behaviour: an EQL rule's documents are deduplicated across overlapping runs
+block:
+  type: eql
+  query: "process where process.name == \"cmd.exe\""

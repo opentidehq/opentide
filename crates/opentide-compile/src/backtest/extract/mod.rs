@@ -44,6 +44,18 @@ pub struct Extracted {
     /// A sentence for `--plan` about where the rule's source is named in the
     /// block (the table, index or stream), where it can be said.
     pub source_note: Option<String>,
+    /// What the model leaves off or takes as stated until a probe or
+    /// calibration settles it (`specs/backtest.md`, Platforms, **(unverified)**),
+    /// one sentence each, which `--plan` prints. Empty when nothing is.
+    pub unverified: Vec<String>,
+    /// Why the rule's alerts are reported beside the budget, not counted
+    /// (`specs/backtest.md`, What counts as an alert: an Elastic
+    /// `building_block` rule); `None` for a rule that counts.
+    pub not_counted: Option<String>,
+    /// A search the planner appends to the one it replays: Splunk's
+    /// `trigger.custom_condition`, run over the results. `None` for a rule
+    /// that has none.
+    pub append_search: Option<String>,
 }
 
 /// Why a block has no schedule and alert model to extract.
@@ -93,19 +105,16 @@ pub fn extract(
 mod tests {
     use super::*;
 
-    /// Each platform's file answers for itself: the eleven that have a
-    /// backtest are not modelled yet, and say which function; the three that
-    /// have none are unsupported.
+    /// Each platform's file answers for itself: the seven that are not filled
+    /// in yet say which function; the three that have no backtest are
+    /// unsupported. (Sentinel, Defender, Splunk and Elastic are filled in by
+    /// 04a and tested in their own files and `tests/backtest_extract_a.rs`.)
     #[test]
     fn each_platform_dispatches_to_its_own_file() {
         let not_modelled = [
-            (PlatformId::Sentinel, "extract::sentinel"),
-            (PlatformId::MicrosoftDefender, "extract::microsoft_defender"),
-            (PlatformId::Splunk, "extract::splunk"),
             (PlatformId::SentinelOne, "extract::sentinel_one"),
             (PlatformId::Crowdstrike, "extract::crowdstrike"),
             (PlatformId::CarbonBlackCloud, "extract::carbon_black"),
-            (PlatformId::Elastic, "extract::elastic"),
             (PlatformId::Graylog, "extract::graylog"),
             (PlatformId::Exabeam, "extract::exabeam"),
             (PlatformId::GoogleSecops, "extract::google_secops"),
@@ -129,7 +138,7 @@ mod tests {
                 "{platform}"
             );
         }
-        assert_eq!(not_modelled.len() + 3, PlatformId::ALL.len());
+        assert_eq!(not_modelled.len() + 3 + 4, PlatformId::ALL.len());
     }
 
     /// What `--plan` and the platforms table read is the registry: a platform
