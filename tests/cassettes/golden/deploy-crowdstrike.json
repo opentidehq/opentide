@@ -6,7 +6,7 @@
     "-c",
     "cp -R tests/golden/fixtures/deploy-tenants \"$HOME/ws\" && exec {oracle}/opentide --repo \"$HOME/ws\" --json deploy --platform crowdstrike --strategy PREVIEW --strategy RELEASE --all --keep-deprecated"
   ],
-  "digest": "sha256:9f1db51be19b4155ffcf8952e72cd69163fc2a951226518ac315862bd73dc5ea",
+  "digest": "sha256:028bbe3d5f9ec18986c63b1c817715393dc5fa084b0e9510c9dbb8ed9d554dc7",
   "interactions": [
     {
       "request": {
@@ -88,7 +88,7 @@
             "application/json"
           ]
         ],
-        "body": "[{\"name\": \"CrowdStrike update rule\", \"description\": \"A rule the crowdstrike stand-in tenant receives in a deploy that sends.\", \"customer_id\": \"00000000000000000000000000000c1d\", \"severity\": 70, \"search\": {\"outcome\": \"detection\", \"filter\": \"#event_simpleName=ProcessRollup2\", \"lookback\": \"2h\", \"trigger_mode\": \"verbose\"}, \"operation\": {\"schedule\": {\"definition\": \"@every 1h\"}}, \"status\": \"active\", \"comment\": \"Updated by opentide Crowdstrike Deployer - Author(s) : \", \"id\": \"cs-rule-9\"}]"
+        "body": "[{\"name\": \"CrowdStrike update rule\", \"description\": \"A rule the crowdstrike stand-in tenant receives in a deploy that sends.\", \"customer_id\": \"00000000000000000000000000000c1d\", \"severity\": 70, \"search\": {\"outcome\": \"detection\", \"filter\": \"#event_simpleName=ProcessRollup2\", \"lookback\": \"2h\", \"trigger_mode\": \"verbose\"}, \"operation\": {\"schedule\": {\"definition\": \"@every 1h\"}}, \"status\": \"active\", \"comment\": \"Updated by opentide Crowdstrike Deployer - Author(s) : \", \"tactic\": \"\", \"technique\": \"\", \"id\": \"cs-rule-9\"}]"
       },
       "response": {
         "status": 200,
