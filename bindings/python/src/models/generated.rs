@@ -198,6 +198,16 @@ py_model! {
 }
 
 py_model! {
+    SignalBinding = schema::objects::objective::SignalBinding, "SignalBinding", "A binding: a signal entry that reuses a signal another objective defines\n(`SignalBinding`, `objective::1.1`).\n\nIt has no name, description, severity or data of its own: those are the\ndefinition's. The value is any string here; the model's checks\n([`SignalEntry`]) hold it to a UUIDv4.";
+    identifier = ;
+    schema_alias = ;
+    rule = ;
+    fields {
+        reuse: String = "Signal UUID of a definition in the workspace library",
+    }
+}
+
+py_model! {
     ObjectiveBody = schema::objects::objective::ObjectiveBody, "ObjectiveBody", "The detection objective body (`ObjectiveBody`).";
     identifier = ;
     schema_alias = ;
@@ -215,6 +225,23 @@ py_model! {
 }
 
 py_model! {
+    ObjectiveBodyV1_1 = schema::objects::objective::ObjectiveBodyV1_1, "ObjectiveBody_v1_1", "The detection objective body of `objective::1.1` (`ObjectiveBody_v1_1`): `signals` entries\nare definitions or bindings.";
+    identifier = ;
+    schema_alias = ;
+    rule = ;
+    fields {
+        priority: String = "Priority level.",
+        r#type: String = "Detection type vocabulary.",
+        description: String = "Objective narrative.",
+        signals: Vec<schema::objects::objective::SignalEntry> = "Detection signals: definitions and bindings (`reuse`), in composition order. At least\none.",
+        composition: schema::objects::objective::ObjectiveComposition = "Nested composition (same semantics as top-level).",
+        investment: Option<String> = "Investment level.",
+        threats: Option<Vec<String>> = "Threat vector UUIDs.",
+        mitre_attack: Option<Vec<String>> = "ATT&CK technique ids (`att&ck::1.2`).",
+    }
+}
+
+py_model! {
     ObjectiveV1_0 = schema::objects::objective::ObjectiveV1_0, "DetectionObjective", "Code-first detection objective model.";
     identifier = schema::objects::objective::ObjectiveV1_0::SCHEMA_IDENTIFIER;
     schema_alias = ;
@@ -223,6 +250,19 @@ py_model! {
         name: String = "Objective display name.",
         metadata: schema::objects::metadata::ObjectMetadata = "Object metadata: identifier, schema, version, dates and TLP.",
         objective: schema::objects::objective::ObjectiveBody = "Detection objective body.",
+        references: Option<schema::objects::metadata::ObjectReferences> = "External and internal references.",
+    }
+}
+
+py_model! {
+    ObjectiveV1_1 = schema::objects::objective::ObjectiveV1_1, "DetectionObjective_v1_1", "Detection objective schema ``objective::1.1``: `objective.signals` entries are definitions\nor bindings.";
+    identifier = schema::objects::objective::ObjectiveV1_1::SCHEMA_IDENTIFIER;
+    schema_alias = ;
+    rule = ;
+    fields {
+        name: String = "Objective display name.",
+        metadata: schema::objects::metadata::ObjectMetadata = "Object metadata: identifier, schema, version, dates and TLP.",
+        objective: schema::objects::objective::ObjectiveBodyV1_1 = "Detection objective body.",
         references: Option<schema::objects::metadata::ObjectReferences> = "External and internal references.",
     }
 }
@@ -2458,9 +2498,13 @@ pub mod models {
     #[pymodule_export]
     use super::ObjectiveBody;
     #[pymodule_export]
+    use super::ObjectiveBodyV1_1;
+    #[pymodule_export]
     use super::ObjectiveComposition;
     #[pymodule_export]
     use super::ObjectiveV1_0;
+    #[pymodule_export]
+    use super::ObjectiveV1_1;
     #[pymodule_export]
     use super::Organisation;
     #[pymodule_export]
@@ -2515,6 +2559,8 @@ pub mod models {
     use super::SentinelTemplate;
     #[pymodule_export]
     use super::SentinelTrigger;
+    #[pymodule_export]
+    use super::SignalBinding;
     #[pymodule_export]
     use super::SignalData;
     #[pymodule_export]

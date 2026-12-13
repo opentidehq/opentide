@@ -17,6 +17,7 @@ Every finding `opentide validate` and `opentide lint` report carries a stable `c
 | [`api_key_unset`](#api_key_unset) | An enabled sharing target has no API key. |
 | [`asset_unknown`](#asset_unknown) | A `visibility.toml` log source or detector names an asset that `[[assets]]` does not declare. |
 | [`authentication_failed`](#authentication_failed) | A tenant refused the check itself, not a query: its credentials, or the account's rights on it. |
+| [`binding_requires_1_1`](#binding_requires_1_1) | A signal binding (`reuse`) is written on an `objective::1.0` document, which only takes signal definitions. |
 | [`bitdefender_action_scope`](#bitdefender_action_scope) | An automatic action is not allowed for the rule's kind or target. |
 | [`bitdefender_actions_unsupported`](#bitdefender_actions_unsupported) | The block sets `actions`, and the tenant's subscription has no automatic actions. |
 | [`bitdefender_contains_no_wildcard`](#bitdefender_contains_no_wildcard) | A `contains` criterion has neither `*` nor `?`, so GravityZone matches the value as written. |
@@ -481,6 +482,7 @@ Every finding `opentide validate` and `opentide lint` report carries a stable `c
 | [`share_unreachable`](#share_unreachable) | `share` could not authenticate to, or reach, any destination. |
 | [`sharing_config`](#sharing_config) | `sharing.toml` failed validation, so `share` did not run. |
 | [`sharing_directory`](#sharing_directory) | A `sharing/` configuration directory exists; sharing is configured in one `sharing.toml` file. |
+| [`signal_entry_mixed`](#signal_entry_mixed) | An entry of `objective.signals` on an `objective::1.1` document is both a binding and a definition: it has `reuse` and a definition field. |
 | [`spl_command_without_pipe`](#spl_command_without_pipe) | The query starts with a command name but no |, so Splunk searches for the word instead of running the command. |
 | [`spl_dataset_not_declared`](#spl_dataset_not_declared) | The sourcetype is not one the workspace declares in visibility.toml. |
 | [`spl_empty_command`](#spl_empty_command) | A command with no arguments: Splunk runs it, but it does nothing, returns no results, or fails at run time. |
@@ -715,6 +717,26 @@ opentide validate query --live --platform splunk
 ### How to fix
 
 Check the credentials of the tenant named in `tenant` (the environment variables its setup names) and the account's rights on the tenant.
+
+## binding_requires_1_1
+
+A signal binding (`reuse`) is written on an `objective::1.0` document, which only takes signal definitions.
+
+Severity: error. Reported by `opentide validate` (schema check).
+
+### Example
+
+```yaml
+metadata:
+  schema: objective::1.0
+objective:
+  signals:
+    - reuse: 00000000-0000-4000-8099-000000000001   # a binding: only objective::1.1 has it
+```
+
+### How to fix
+
+Set `metadata.schema` to `objective::1.1`, the revision that takes bindings; its definitions are the ones `objective::1.0` has, so no other line changes. Or write the signal out as a definition (`name`, `uuid`, `description`, `severity`, `methodology`, `entities`, `data`) and keep `objective::1.0`.
 
 ## bitdefender_action_scope
 
@@ -6607,7 +6629,7 @@ Point the field at an object that exists: `detection_model` takes an objective o
 
 An object's `metadata.uuid` is not a UUID v4.
 
-Severity: error. Reported by `opentide validate` (uuid-format check).
+Severity: error. Reported by `opentide validate` (uuid-format check). On an `objective::1.1`, a signal binding's `reuse` that is not a UUID v4 is reported as well, at `objective.signals[i].reuse` (schema check).
 
 ### Example
 
@@ -6616,9 +6638,15 @@ metadata:
   uuid: 1234-abcd
 ```
 
+```yaml
+objective:
+  signals:
+    - reuse: not-a-uuid       # objective::1.1 binding
+```
+
 ### How to fix
 
-Replace it with a UUID v4. If other objects already point at the old value, update those references in the same change.
+Replace it with a UUID v4; a binding's `reuse` is the UUID of the signal it reuses. If other objects already point at the old value, update those references in the same change.
 
 ## invalid_value
 
@@ -9004,6 +9032,27 @@ Severity: error. Reported by `opentide validate --check sharing-config` and `ope
 ### How to fix
 
 Move the blocks into `.opentide/configurations/sharing.toml` and remove the directory.
+
+## signal_entry_mixed
+
+An entry of `objective.signals` on an `objective::1.1` document is both a binding and a definition: it has `reuse` and a definition field.
+
+Severity: error. Reported by `opentide validate` (schema check).
+
+### Example
+
+```yaml
+metadata:
+  schema: objective::1.1
+objective:
+  signals:
+    - reuse: 00000000-0000-4000-8099-000000000001
+      name: Suspicious logon        # a definition field beside `reuse`
+```
+
+### How to fix
+
+An entry is one or the other. A binding is `reuse` alone: the name, description, severity and data come from the signal it names. To define a signal here, remove `reuse` and write the definition in full; to reuse one, remove every other key.
 
 ## spl_command_without_pipe
 

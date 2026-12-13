@@ -207,6 +207,7 @@ pub const DEFINITION_KEYS: &[&str] = &[
     "detectors",
     "examples",
     "parent",
+    "tlp",
 ];
 
 /// The error code of a binding that also carries definition fields.
@@ -259,8 +260,7 @@ impl From<SignalBinding> for SignalEntry {
 
 impl FromNode for SignalEntry {
     fn from_node(node: Node<'_>, cx: &mut Context) -> Option<Self> {
-        let is_binding = matches!(node.value(), Value::Map(_)) && node.get("reuse").is_some();
-        if !is_binding {
+        if !matches!(node.value(), Value::Map(_)) {
             return DetectionSignal::from_node(node, cx).map(Self::Definition);
         }
         let carried: Vec<&str> = node
@@ -270,6 +270,19 @@ impl FromNode for SignalEntry {
             .filter_map(|entry| entry.key.as_str())
             .filter(|key| DEFINITION_KEYS.contains(key))
             .collect();
+        if node.get("reuse").is_none() {
+            if carried.is_empty() {
+                // Neither a binding nor a definition: no key says which it is.
+                cx.error(
+                    ErrorKind::Constraint(SIGNAL_ENTRY_MIXED),
+                    "a signal entry is a definition or a binding: it has neither `reuse` nor a \
+                     definition field",
+                    node,
+                );
+                return None;
+            }
+            return Self::definition_from(node, cx);
+        }
         if !carried.is_empty() {
             cx.error_with(
                 ErrorKind::Constraint(SIGNAL_ENTRY_MIXED),
@@ -290,18 +303,40 @@ impl FromNode for SignalEntry {
         let binding = SignalBinding::from_node(node, cx)?;
         if !opentide_core::ids::is_v4(&binding.reuse) {
             let reuse = node.get("reuse")?;
-            cx.at(PathSegment::Key("reuse".to_owned()), |cx| {
-                cx.error_with(
-                    ErrorKind::Constraint(INVALID_UUID),
-                    format!("UUID {:?} is not a valid UUIDv4", binding.reuse),
-                    reuse,
-                    &[("value", binding.reuse.clone())],
-                );
-            });
+            report_invalid_uuid(cx, "reuse", reuse, &binding.reuse);
             return None;
         }
         Some(Self::Binding(binding))
     }
+}
+
+impl SignalEntry {
+    /// A definition, whose `uuid` must be a UUIDv4 on `objective::1.1`. The uuid finding and the
+    /// definition's own are independent: both are reported.
+    fn definition_from(node: Node<'_>, cx: &mut Context) -> Option<Self> {
+        let mut ok = true;
+        if let Some(uuid) = node.get("uuid")
+            && let Some(text) = uuid.as_str()
+            && !opentide_core::ids::is_v4(text)
+        {
+            report_invalid_uuid(cx, "uuid", uuid, text);
+            ok = false;
+        }
+        let definition = DetectionSignal::from_node(node, cx)?;
+        ok.then_some(Self::Definition(definition))
+    }
+}
+
+/// `invalid_uuid` at `key` of the entry being read.
+fn report_invalid_uuid(cx: &mut Context, key: &str, node: Node<'_>, value: &str) {
+    cx.at(PathSegment::Key(key.to_owned()), |cx| {
+        cx.error_with(
+            ErrorKind::Constraint(INVALID_UUID),
+            format!("UUID {} is not a valid UUIDv4", crate::vocab::quote(value)),
+            node,
+            &[("value", value.to_owned())],
+        );
+    });
 }
 
 revisions! {

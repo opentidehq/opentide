@@ -32,6 +32,28 @@
           "metadata": {
             "properties": {
               "schema": {
+                "const": "objective::1.1"
+              }
+            },
+            "required": [
+              "schema"
+            ]
+          }
+        },
+        "required": [
+          "metadata"
+        ]
+      },
+      "then": {
+        "$ref": "./objective.1.1.schema.json"
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "metadata": {
+            "properties": {
+              "schema": {
                 "const": "rule::1.0"
               }
             },
