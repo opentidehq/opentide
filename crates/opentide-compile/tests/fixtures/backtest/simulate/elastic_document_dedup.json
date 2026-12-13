@@ -1,0 +1,63 @@
+{
+  "behaviour": "Elastic: a document raises one alert however many overlapping runs read it",
+  "source": "RFC 0023 Appendix A.4; Kibana detection engine, alert dedup by source document id (alert uuid derived from the source _id and rule id).",
+  "verified": true,
+  "window": {
+    "from": "2026-12-01T00:00:00Z",
+    "to": "2026-12-03T00:00:00Z"
+  },
+  "model": {
+    "unit": "per_result",
+    "dedup": "by_document"
+  },
+  "read": {
+    "lookback": "10m",
+    "delay": "0s"
+  },
+  "cases": [
+    {
+      "name": "one_document_in_three_runs",
+      "runs": {
+        "first": "2026-12-01T10:05:00Z",
+        "every": "1m",
+        "count": 3
+      },
+      "observations": [
+        {
+          "at": "2026-12-01T09:58:00Z",
+          "id": "doc-1"
+        }
+      ],
+      "expected": {
+        "daily": [
+          1,
+          0
+        ]
+      }
+    },
+    {
+      "name": "two_documents_in_three_runs",
+      "runs": {
+        "first": "2026-12-01T10:05:00Z",
+        "every": "1m",
+        "count": 3
+      },
+      "observations": [
+        {
+          "at": "2026-12-01T09:58:00Z",
+          "id": "doc-1"
+        },
+        {
+          "at": "2026-12-01T09:59:00Z",
+          "id": "doc-2"
+        }
+      ],
+      "expected": {
+        "daily": [
+          2,
+          0
+        ]
+      }
+    }
+  ]
+}
