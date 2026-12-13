@@ -194,7 +194,7 @@ issue step runs for exit 1 with the report written, and closes the issue only on
 |---|---|---|---|
 | `sentinel` ✅ | ARM `GET …/alertRules/{uuid}` | none (the uuid is the name) | durations in seconds; `arm_default`; ordered lists |
 | `microsoft_defender` | Graph beta `GET /security/rules/detectionRules/{id}` | `opentide-` id prefix | `status: autoDisabled` is a drift of its own; the update never clears `recommendedActions` (a deploy bug); tactics as sets |
-| `splunk` ✅ | `GET saved/searches/<name>` (Atom) | description line `opentide rule <uuid>` | booleans `1/true`; `SavedSearch::unchanged` (`holds` of `wanted`) reads `disabled` even when not sent, and ignores the send-time cron minute; a typed setting the block stops setting stays on the tenant and is not yet reported (specifications `specs/drift.md` 1.3, *The unchanged check*) |
+| `splunk` ✅ | `GET saved/searches/<name>` (Atom) | description line `opentide rule <uuid>` | booleans `1/true`; `SavedSearch::unchanged` (`holds` of `wanted`) reads `disabled` even when not sent, and ignores the send-time cron minute; `wanted` restores a documented typed setting the block stops setting (`TYPED_DEFAULTS`, #3610); the typed settings with no documented default stay the tenant's (specifications `specs/drift.md` 1.3, *The unchanged check*) |
 | `sentinel_one` | `GET /web/api/v2.1/cloud-detection/rules?ids=` | none | ids about 1.9e18: never parse them as floats |
 | `crowdstrike` | `GET /correlation-rules/entities/rules/v1?ids=` | `comment` prefix | PATCH strips nulls, so stale tactics and techniques stay (a deploy bug) |
 | `harfanglab` | `SigmaRule/{uuid}/`; YARA by name | none | YARA is created without an id but deleted by uuid; `yara()` ignores status |

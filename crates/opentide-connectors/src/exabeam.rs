@@ -1350,6 +1350,7 @@ pub const DRIFT: crate::drift::Profile = crate::drift::Profile {
     default: crate::drift::no_default,
     omitted: crate::drift::no_default,
     required: &BOOLEAN_MEMBERS,
+    false_is_empty: true,
     null_is_absent: false,
     empties_equal: false,
     durations: &[],

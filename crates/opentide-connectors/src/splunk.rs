@@ -332,17 +332,40 @@ impl SavedSearch {
             .is_some_and(|(_, held)| flag(held) == Some(true))
     }
 
-    /// The settings a deploy of *settings* writes to this saved search: a
-    /// request that says nothing of `disabled` wants the saved search enabled
-    /// (only a DISABLEMENT status sends `disabled=true`), so one the tenant
-    /// answers as disabled, by hand, gets an explicit `disabled=false`, not
-    /// left to omission. Otherwise *settings* as they are. Pure: the deploy
-    /// and the drift check both read it.
+    /// The settings a deploy of *settings* writes to this saved search:
+    ///
+    /// - a request that says nothing of `disabled` wants the saved search
+    ///   enabled (only a DISABLEMENT status sends `disabled=true`), so one the
+    ///   tenant answers as disabled, by hand, gets an explicit
+    ///   `disabled=false`, not left to omission;
+    /// - a typed setting ([`TYPED_DEFAULTS`]) that *settings* omit, and the
+    ///   tenant holds at a value that is neither empty nor its documented
+    ///   default, is sent at the default: an update writes only what it sends,
+    ///   so a setting the block stopped setting would otherwise stay (#3610).
+    ///   One the tenant holds as the default, empty or not at all is left
+    ///   out, so a request that needs no clearing is *settings* as they are.
+    ///
+    /// Settings outside [`TYPED_DEFAULTS`] (`advanced`, anything the compile
+    /// never emits) are the tenant's when omitted. Pure: the deploy and the
+    /// drift check both read it.
     #[must_use]
     pub fn wanted(&self, settings: &Object) -> Object {
         let mut wanted = settings.clone();
         if !settings.contains_key("disabled") && self.disabled() {
             wanted.insert("disabled".into(), Json::Str("false".into()));
+        }
+        for (key, default) in TYPED_DEFAULTS {
+            if settings.contains_key(key) {
+                continue;
+            }
+            let Some((_, held)) = self.content.iter().find(|(name, _)| name == key) else {
+                continue;
+            };
+            let same = held == default
+                || matches!((flag(held), flag(default)), (Some(held), Some(default)) if held == default);
+            if !held.is_empty() && !same {
+                wanted.insert(key.into(), Json::Str(default.into()));
+            }
         }
         wanted
     }
@@ -389,6 +412,48 @@ impl SavedSearch {
         })
     }
 }
+
+/// The typed settings the compile emits only when the block sets them, each
+/// with the default Splunk documents for it (#3610): what a saved search
+/// holds when nothing sets the setting, so what a request that omits it
+/// restores. A boolean is written as Splunk answers it, `1` or `0`.
+///
+/// Source: Splunk's `savedsearches.conf.spec`, the setting's `Default:` line.
+/// The copy read is headed `Version 10.6.1.1`; the connector targets no
+/// single Splunk Enterprise version, and docs.splunk.com
+/// (`https://docs.splunk.com/Documentation/Splunk/latest/Admin/Savedsearchesconf`)
+/// refused the read from where this was written, so the copy is the spec
+/// file as mirrored at
+/// `https://raw.githubusercontent.com/jewnix/splunk-spec-files/master/savedsearches.conf.spec`.
+/// Check each line against the version of the tenant before relying on it.
+///
+/// Only the settings the spec gives a default for, under the name the REST
+/// API uses, are here. Left out, so the tenant's when omitted and not
+/// written: `cron_schedule` ("No default", and clearing it leaves
+/// `is_scheduled` on), `is_scheduled` (the spec names `enableSched`),
+/// `alert_type`, `alert_comparator` and `alert_threshold` (the spec names
+/// `counttype`, `relation` and `quantity`), `actions`, and the `action.*`
+/// settings of Enterprise Security (`action.correlationsearch.*`,
+/// `action.notable.*`, `action.risk.*`), which the core spec does not list.
+pub const TYPED_DEFAULTS: [(&str, &str); 10] = [
+    // `alert.expires`: "Default: 24h".
+    ("alert.expires", "24h"),
+    // `alert.suppress`: "Default: false".
+    ("alert.suppress", "0"),
+    // `alert.suppress.period`, `.fields`, `.group_name`: "Default: empty string".
+    ("alert.suppress.period", ""),
+    ("alert.suppress.fields", ""),
+    ("alert.suppress.group_name", ""),
+    // `alert.digest_mode`: "Default: true".
+    ("alert.digest_mode", "1"),
+    // `alert.severity`: "Default: 3".
+    ("alert.severity", "3"),
+    // `alert_condition`, `dispatch.earliest_time`, `dispatch.latest_time`:
+    // "Default: empty string".
+    ("alert_condition", ""),
+    ("dispatch.earliest_time", ""),
+    ("dispatch.latest_time", ""),
+];
 
 /// The prefix of a placeholder for a value only the send knows
 /// (`<send-time:minute>`), which the dry run writes into a `current`
@@ -1564,6 +1629,7 @@ pub const DRIFT: crate::drift::Profile = crate::drift::Profile {
     required: &[],
     null_is_absent: false,
     empties_equal: false,
+    false_is_empty: true,
     durations: &[],
     seconds: crate::drift::no_seconds,
     sets: &[],
@@ -1843,6 +1909,80 @@ mod tests {
         assert!(!with(&[("disabled", "")]).disabled());
         assert!(!with(&[("is_scheduled", "1")]).disabled());
         assert!(!with(&[]).disabled());
+    }
+
+    /// A typed setting the request omits and the tenant holds at another
+    /// value is cleared by the deploy, and is not unchanged (#3610); one held
+    /// at its default, empty or not at all is left alone, and so is every
+    /// setting outside the typed set.
+    #[test]
+    fn a_removed_typed_setting_is_restored_to_its_default() {
+        let held = |pairs: &[(&str, &str)]| SavedSearch {
+            path: "saved/searches/x".into(),
+            search: None,
+            content: pairs
+                .iter()
+                .map(|(key, value)| ((*key).to_owned(), (*value).to_owned()))
+                .collect(),
+        };
+        let sent: Object = [("search".to_owned(), Json::Str("index=main".into()))]
+            .into_iter()
+            .collect();
+        let with = |pairs: &[(&str, &str)]| held(&[&[("search", "index=main")], pairs].concat());
+        // `scheduling.expires` removed, still `48h` on the tenant.
+        let stale = with(&[("alert.expires", "48h")]);
+        assert!(!stale.unchanged(&sent));
+        assert_eq!(
+            stale.wanted(&sent).get("alert.expires"),
+            Some(&Json::Str("24h".into()))
+        );
+        // At its default, empty, or not answered: nothing to write.
+        for pairs in [
+            &[("alert.expires", "24h")][..],
+            &[("alert.expires", "")],
+            &[],
+        ] {
+            let saved = with(pairs);
+            assert!(saved.unchanged(&sent), "{pairs:?}");
+            assert_eq!(saved.wanted(&sent), sent, "{pairs:?}");
+        }
+        // A boolean is `1` or `0`, however Splunk answers it.
+        assert!(with(&[("alert.digest_mode", "true")]).unchanged(&sent));
+        assert!(with(&[("alert.digest_mode", "1")]).unchanged(&sent));
+        let off = with(&[("alert.digest_mode", "0")]);
+        assert!(!off.unchanged(&sent));
+        assert_eq!(
+            off.wanted(&sent).get("alert.digest_mode"),
+            Some(&Json::Str("1".into()))
+        );
+        // A default that is empty clears a value left behind.
+        let period = with(&[("alert.suppress.period", "1h")]);
+        assert_eq!(
+            period.wanted(&sent).get("alert.suppress.period"),
+            Some(&Json::Str(String::new()))
+        );
+        assert!(!period.unchanged(&sent));
+        // A setting the request sends is its own, not the default.
+        let mut sets = sent.clone();
+        sets.insert("alert.expires".into(), Json::Str("48h".into()));
+        assert!(stale.unchanged(&sets));
+        assert_eq!(stale.wanted(&sets), sets);
+        // The tenant's: an `advanced` key, and a setting the compile emits
+        // that has no documented default here.
+        let theirs = with(&[
+            ("request.ui_dispatch_view", "search"),
+            ("alert.track", "1"),
+            ("alert_type", "custom"),
+            ("cron_schedule", "5 * * * *"),
+            ("action.notable.param.rule_title", "by hand"),
+        ]);
+        assert!(theirs.unchanged(&sent));
+        assert_eq!(theirs.wanted(&sent), sent);
+        // Every default is one the table's source states, once.
+        let mut keys: Vec<&str> = TYPED_DEFAULTS.iter().map(|(key, _)| *key).collect();
+        keys.sort_unstable();
+        keys.dedup();
+        assert_eq!(keys.len(), TYPED_DEFAULTS.len());
     }
 
     /// A body that is not the dry run's writes is never in sync, whatever

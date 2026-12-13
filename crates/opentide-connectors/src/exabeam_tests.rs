@@ -1101,3 +1101,21 @@ fn a_sent_flag_the_tenant_lacks_is_listed_wherever_it_is() {
         }
     }
 }
+
+/// `false_is_empty` is `true`: `unchanged` accepts a held `false` the body
+/// omits (the default of an omitted flag), so the explanation must not list
+/// it, while a sent `false` the tenant lacks is listed (`required`).
+#[test]
+fn a_held_false_the_body_omits_is_no_difference_and_a_sent_false_the_tenant_lacks_is() {
+    use crate::connector::{AuditState, Expect};
+    let held = edited(&held_rule(), &["handled"], Some(serde_json::json!(false)));
+    assert!(unchanged(&held, &sent_rule()));
+    let audit = audit_held(&request(Expect::Present, false), Some(&held));
+    assert_eq!(audit.state, AuditState::InSync);
+    assert!(audit.differences.is_empty());
+    let held = edited(&held_rule(), &["testMode"], None);
+    assert!(!unchanged(&held, &sent_rule()));
+    let audit = audit_held(&request(Expect::Present, false), Some(&held));
+    assert_eq!(audit.state, AuditState::Drifted);
+    assert_eq!(audit.differences.len(), 1);
+}
