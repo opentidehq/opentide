@@ -141,7 +141,7 @@ pub fn update_body(remote: &Json, compiled: &Json, block: &Json) -> Json {
 /// builder (`opentide-compile`, `src/elastic.rs`) can write, each of which
 /// the block may also omit. A `PUT` returns a key the body leaves out to
 /// Kibana's default, so [`holds`] accepts one the tenant holds only when
-/// it is empty or [`kibana_default`]. The list is explicit: a key the
+/// it is empty or `kibana_default`. The list is explicit: a key the
 /// builder gains is added here, and until then a value held on it is a
 /// difference.
 pub const BLOCK_KEYS: [&str; 52] = [
