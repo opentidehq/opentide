@@ -822,10 +822,10 @@ const SCOPES: [(&str, &str); 3] = [
 /// `true` would hide drift.
 ///
 /// The update `PUT` replaces `data` whole, so:
-/// - each member of [`WRITABLE`] must hold the same value on both sides, and a
+/// - each member of `WRITABLE` must hold the same value on both sides, and a
 ///   member only one side holds (with a value other than `null`) is a
 ///   difference, whichever side it is;
-/// - a member of `held` that is neither writable nor in [`SELF_WRITTEN`] and
+/// - a member of `held` that is neither writable nor in `SELF_WRITTEN` and
 ///   has a value is a difference (a member the model does not know, or
 ///   `coolOffSettings` where the connector writes `coolOffSetting`: the
 ///   console may ignore what is sent under the other name);
