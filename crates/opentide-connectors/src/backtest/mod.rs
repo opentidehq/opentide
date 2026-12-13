@@ -1,0 +1,449 @@
+//! `opentide backtest`'s edge (`specs/backtest.md`, Measuring a rule, Execution
+//! plans, Safety and cost; epic #3632): the read-only [`Backtester`] of each
+//! platform, which only fetches data (rows, bins, source-event counts, native
+//! alerts), the planner ([`plan`]), the executor ([`exec`]) and the cache
+//! ([`cache`]).
+//!
+//! The pure core (schedules, alert models, the simulator, budgets, the gate)
+//! is [`opentide_compile::backtest`]; a query's shape is
+//! [`opentide_analysis::backtest`]. This module is tier 2 of the layers and the
+//! one that sends (decision D1).
+//!
+//! # The extension point
+//!
+//! A platform adds `src/backtest/<platform>.rs` (a file per platform, a stub
+//! for each of the eleven that have a backtest) holding its [`Backtester`]
+//! implementation, and one line in its `impl Platform` (in
+//! `src/<platform>.rs`): `fn backtester(&self) -> Option<&dyn Backtester>`. It
+//! edits no other file here.
+//!
+//! **Read-only by construction.** Each platform file declares the endpoints it
+//! must never name, `pub(crate) const FORBIDDEN: &[&str]`, and
+//! `tests/backtest_read_only.rs` fails when the file's own code names one. The
+//! list is the file's own, so no issue edits another's. The one write the spec
+//! allows, a Datadog historical job under `native_jobs`, is an entry of that
+//! test's `ALLOWED_WRITES`, added with it.
+//!
+//! **Not `QueryRunner`.** `QueryRequest.limit` is at most
+//! [`MAX_QUERY_LIMIT`](crate::connector::MAX_QUERY_LIMIT) (5,000), and a folded
+//! replay needs up to 500,000 rows or bins: the requests and answers below
+//! carry their own.
+
+use std::time::Duration;
+
+use jiff::Timestamp;
+use opentide_analysis::backtest::SourceFilter;
+use opentide_compile::Json;
+use opentide_compile::backtest::{Alert, Observation};
+use opentide_core::LanguageId;
+
+use crate::connector::{BoxFuture, TenantContext, TimeWindow};
+use crate::error::ConnectorError;
+
+pub mod cache;
+pub mod exec;
+pub mod plan;
+
+pub mod carbon_black;
+pub mod crowdstrike;
+pub mod datadog;
+pub mod elastic;
+pub mod exabeam;
+pub mod google_secops;
+pub mod graylog;
+pub mod microsoft_defender;
+pub mod sentinel;
+pub mod sentinel_one;
+pub mod splunk;
+
+/// What a platform lets a backtest ask of it: the bounds `opentide` keeps below
+/// the vendor's, which the planner (issue 07) reads.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Limits {
+    /// The longest span one query may cover.
+    pub max_span: Duration,
+    /// The most rows or bins one answer holds before it is `truncated`.
+    pub max_rows: u64,
+    /// The longest window one native call replays (Elastic's 60 seconds, SecOps'
+    /// 14 days); `None` for a platform with no native plan.
+    pub native_chunk: Option<Duration>,
+    /// The most queries in flight at once, below the vendor's limit and shared
+    /// with production.
+    pub concurrency: u32,
+    /// The most queries a minute; `None` when the vendor states none.
+    pub per_minute: Option<u32>,
+}
+
+/// A row query: the observations whose time falls in `span`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RowsRequest {
+    /// The query, as the rule sends it (rebased where the plan needs).
+    pub text: String,
+    /// Its language.
+    pub language: LanguageId,
+    /// The span to read.
+    pub span: TimeWindow,
+    /// The columns the alert model needs, in the order of
+    /// [`AlertModel::columns`](opentide_compile::backtest::AlertModel::columns):
+    /// the value of `columns[i]` is `Observation.group[i]`.
+    pub columns: Vec<String>,
+    /// A chunk length the planner suggests when the span is long.
+    pub chunk_hint: Option<Duration>,
+}
+
+/// What a row query answers.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct Rows {
+    /// The matching rows, never more than [`Limits::max_rows`].
+    pub observations: Vec<Observation>,
+    /// A row cap was hit (`lower_bound: truncated`).
+    pub truncated: bool,
+    /// The platform answered with a partial result (`lower_bound: partial`).
+    pub partial: bool,
+}
+
+/// A count query: the matching rows per `bin` of `span` (and per group).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct BinsRequest {
+    /// The query, as the rule sends it.
+    pub text: String,
+    /// Its language.
+    pub language: LanguageId,
+    /// The span to read.
+    pub span: TimeWindow,
+    /// The columns the alert model needs, in the order of
+    /// [`AlertModel::columns`](opentide_compile::backtest::AlertModel::columns).
+    pub columns: Vec<String>,
+    /// A chunk length the planner suggests when the span is long.
+    pub chunk_hint: Option<Duration>,
+    /// The width of a bin, the rule's `every`.
+    pub bin: Duration,
+}
+
+/// One bin of a count query.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Bin {
+    /// The start of the bin.
+    pub start: Timestamp,
+    /// The matching rows in it.
+    pub count: u64,
+    /// The group the count is of; empty for a count of the whole query.
+    pub group: Vec<String>,
+}
+
+/// What a count query answers.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct Bins {
+    /// The bins, never more than [`Limits::max_rows`].
+    pub bins: Vec<Bin>,
+    /// A row cap was hit.
+    pub truncated: bool,
+    /// The platform answered with a partial result.
+    pub partial: bool,
+}
+
+/// A count of the events of a rule's sources over a span.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SourceRequest {
+    /// The language of the rule's query.
+    pub language: LanguageId,
+    /// The sources and the query that counts them.
+    pub filter: SourceFilter,
+    /// The span to count over.
+    pub span: TimeWindow,
+}
+
+/// What a source count answers.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct SourceEvents {
+    /// The events over the span, summed over every source.
+    pub events: u64,
+    /// The platform answered with a partial result.
+    pub partial: bool,
+}
+
+/// Which call of a chunked native backtest this is.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Invocation {
+    /// The call's position, from 0.
+    pub chunk: u32,
+    /// How many calls the backtest makes.
+    pub of: u32,
+}
+
+/// A native backtest of one chunk: the vendor's engine replays the rule.
+#[derive(Debug, Clone, PartialEq)]
+pub struct NativeRequest {
+    /// The compiled rule, as a deploy sends it to this tenant.
+    pub compiled: Json,
+    /// The window of this call.
+    pub window: TimeWindow,
+    /// Which call it is.
+    pub invocation: Invocation,
+}
+
+/// What a native backtest answers.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct NativeAlerts {
+    /// The alerts the vendor's engine raised.
+    pub alerts: Vec<Alert>,
+    /// The preview stopped early (`lower_bound: aborted`).
+    pub aborted: bool,
+    /// A detection cap was hit (`lower_bound: truncated`).
+    pub truncated: bool,
+    /// Where the call began without the suppression state of the one before
+    /// (`state_reset`).
+    pub state_resets: Vec<Timestamp>,
+}
+
+/// A platform's read-only backtester: only search, preview and test endpoints
+/// (see the module docs). Every method sends to the tenant `cx` names and
+/// returns what the platform answered; none counts alerts, which is the
+/// simulator's work (and, for [`native`](Backtester::native), the vendor's).
+pub trait Backtester: Send + Sync {
+    /// The bounds the planner keeps the backtest within.
+    fn limits(&self) -> Limits;
+
+    /// How long the tenant keeps the data a rule reads; `None` when it cannot
+    /// say.
+    fn retention<'a>(
+        &'a self,
+        cx: TenantContext<'a>,
+    ) -> BoxFuture<'a, Result<Option<Duration>, ConnectorError>>;
+
+    /// The rows of a query over a span.
+    fn rows<'a>(
+        &'a self,
+        cx: TenantContext<'a>,
+        request: &'a RowsRequest,
+    ) -> BoxFuture<'a, Result<Rows, ConnectorError>>;
+
+    /// The counts of a query per bin over a span.
+    fn bins<'a>(
+        &'a self,
+        cx: TenantContext<'a>,
+        request: &'a BinsRequest,
+    ) -> BoxFuture<'a, Result<Bins, ConnectorError>>;
+
+    /// The events of a rule's sources over a span, for the data presence of a
+    /// result.
+    fn source_events<'a>(
+        &'a self,
+        cx: TenantContext<'a>,
+        request: &'a SourceRequest,
+    ) -> BoxFuture<'a, Result<SourceEvents, ConnectorError>>;
+
+    /// One chunk of the vendor's own replay (Elastic's rule preview, SecOps'
+    /// test rule, Datadog's historical job under `native_jobs`).
+    fn native<'a>(
+        &'a self,
+        cx: TenantContext<'a>,
+        request: &'a NativeRequest,
+    ) -> BoxFuture<'a, Result<NativeAlerts, ConnectorError>>;
+}
+
+/// The platform's own alert store, which `--calibrate` counts a deployed rule's
+/// real alerts in (`specs/backtest.md`, Calibration).
+pub trait AlertStore: Send + Sync {
+    /// The alerts the platform raised for the rule `rule_id` (its UUID or the
+    /// vendor id the deployment state records) over `window`.
+    fn count<'a>(
+        &'a self,
+        cx: TenantContext<'a>,
+        rule_id: &'a str,
+        window: &'a TimeWindow,
+    ) -> BoxFuture<'a, Result<u64, ConnectorError>>;
+}
+
+/// The endpoints each platform's backtester must never name: the platform
+/// files' own `FORBIDDEN` lists, in one table, in the registry's order of the
+/// eleven platforms with a backtest.
+pub const DENYLISTS: [(&str, &[&str]); 11] = [
+    ("sentinel", sentinel::FORBIDDEN),
+    ("microsoft_defender", microsoft_defender::FORBIDDEN),
+    ("splunk", splunk::FORBIDDEN),
+    ("sentinel_one", sentinel_one::FORBIDDEN),
+    ("crowdstrike", crowdstrike::FORBIDDEN),
+    ("carbon_black_cloud", carbon_black::FORBIDDEN),
+    ("elastic", elastic::FORBIDDEN),
+    ("graylog", graylog::FORBIDDEN),
+    ("exabeam", exabeam::FORBIDDEN),
+    ("google_secops", google_secops::FORBIDDEN),
+    ("datadog", datadog::FORBIDDEN),
+];
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::connector::Platform;
+
+    /// A backtester that answers from its fields.
+    struct Fake {
+        rows: Rows,
+    }
+
+    impl Backtester for Fake {
+        fn limits(&self) -> Limits {
+            Limits {
+                max_span: Duration::from_hours(24),
+                max_rows: 500_000,
+                native_chunk: None,
+                concurrency: 5,
+                per_minute: Some(400),
+            }
+        }
+
+        fn retention<'a>(
+            &'a self,
+            _cx: TenantContext<'a>,
+        ) -> BoxFuture<'a, Result<Option<Duration>, ConnectorError>> {
+            Box::pin(async { Ok(Some(Duration::from_hours(720))) })
+        }
+
+        fn rows<'a>(
+            &'a self,
+            _cx: TenantContext<'a>,
+            _request: &'a RowsRequest,
+        ) -> BoxFuture<'a, Result<Rows, ConnectorError>> {
+            let rows = self.rows.clone();
+            Box::pin(async move { Ok(rows) })
+        }
+
+        fn bins<'a>(
+            &'a self,
+            _cx: TenantContext<'a>,
+            _request: &'a BinsRequest,
+        ) -> BoxFuture<'a, Result<Bins, ConnectorError>> {
+            Box::pin(async { Ok(Bins::default()) })
+        }
+
+        fn source_events<'a>(
+            &'a self,
+            _cx: TenantContext<'a>,
+            _request: &'a SourceRequest,
+        ) -> BoxFuture<'a, Result<SourceEvents, ConnectorError>> {
+            Box::pin(async {
+                Ok(SourceEvents {
+                    events: 1_840_233,
+                    partial: false,
+                })
+            })
+        }
+
+        fn native<'a>(
+            &'a self,
+            _cx: TenantContext<'a>,
+            _request: &'a NativeRequest,
+        ) -> BoxFuture<'a, Result<NativeAlerts, ConnectorError>> {
+            Box::pin(async { Ok(NativeAlerts::default()) })
+        }
+    }
+
+    /// A platform with no backtester, and one that has the fake.
+    struct Plain;
+    struct WithBacktest(Fake);
+
+    impl Platform for Plain {
+        fn id(&self) -> &'static str {
+            "plain"
+        }
+    }
+
+    impl Platform for WithBacktest {
+        fn id(&self) -> &'static str {
+            "with_backtest"
+        }
+        fn backtester(&self) -> Option<&dyn Backtester> {
+            Some(&self.0)
+        }
+    }
+
+    fn fake() -> Fake {
+        Fake {
+            rows: Rows {
+                observations: vec![Observation::new("2026-12-01T10:00:00Z".parse().unwrap())],
+                truncated: true,
+                partial: false,
+            },
+        }
+    }
+
+    #[test]
+    fn a_platform_has_no_backtester_and_no_alert_store_unless_it_says_so() {
+        assert!(Plain.backtester().is_none());
+        assert!(Plain.alert_store().is_none());
+        assert!(WithBacktest(fake()).backtester().is_some());
+        assert!(WithBacktest(fake()).alert_store().is_none());
+    }
+
+    #[test]
+    fn the_backtester_a_platform_hands_out_is_its_own() {
+        let platform = WithBacktest(fake());
+        let limits = platform.backtester().unwrap().limits();
+        assert_eq!(limits.max_rows, 500_000);
+        assert_eq!(limits.concurrency, 5);
+        assert_eq!(limits.per_minute, Some(400));
+        assert_eq!(limits.native_chunk, None);
+        assert_eq!(limits.max_span, Duration::from_hours(24));
+    }
+
+    #[test]
+    fn a_row_answer_is_beyond_a_query_runners_limit() {
+        // A folded replay reads up to 500,000 rows; a QueryRequest holds 5,000.
+        assert!(
+            fake().limits().max_rows > u64::try_from(crate::connector::MAX_QUERY_LIMIT).unwrap()
+        );
+    }
+
+    #[test]
+    fn the_answers_start_empty() {
+        let rows = Rows::default();
+        assert!(rows.observations.is_empty() && !rows.truncated && !rows.partial);
+        let bins = Bins::default();
+        assert!(bins.bins.is_empty() && !bins.truncated && !bins.partial);
+        assert_eq!(
+            SourceEvents::default(),
+            SourceEvents {
+                events: 0,
+                partial: false
+            }
+        );
+        let native = NativeAlerts::default();
+        assert!(native.alerts.is_empty() && !native.aborted && !native.truncated);
+        assert!(native.state_resets.is_empty());
+    }
+
+    #[test]
+    fn the_denylists_are_the_platform_files_own() {
+        let by_platform: std::collections::BTreeMap<_, _> = DENYLISTS.into_iter().collect();
+        assert_eq!(by_platform.len(), 11);
+        assert_eq!(by_platform["elastic"], ["_bulk_action"]);
+        assert_eq!(by_platform["graylog"], ["events/definitions"]);
+        assert_eq!(by_platform["google_secops"], ["retrohunts"]);
+        assert_eq!(by_platform["microsoft_defender"], ["detectionRules"]);
+        assert_eq!(by_platform["datadog"], ["siem-historical-detections"]);
+        assert_eq!(by_platform["sentinel"], ["alertRules"]);
+        assert_eq!(by_platform["splunk"], ["saved/searches"]);
+        assert_eq!(by_platform["carbon_black_cloud"], ["watchlistmgr"]);
+        for id in ["sentinel_one", "crowdstrike", "exabeam"] {
+            assert!(by_platform[id].is_empty(), "{id}");
+        }
+    }
+
+    /// The platforms of the table: eleven have a backtest, and the registry
+    /// says so.
+    #[test]
+    fn the_denylists_name_the_eleven_platforms_with_a_backtest() {
+        use opentide_schema::platforms::{BacktestSupport, PLATFORMS};
+        let with_backtest: Vec<&str> = PLATFORMS
+            .iter()
+            .filter(|platform| platform.backtest != BacktestSupport::Unsupported)
+            .map(|platform| platform.id)
+            .collect();
+        let mut listed: Vec<&str> = DENYLISTS.iter().map(|(id, _)| *id).collect();
+        listed.sort_unstable();
+        let mut expected = with_backtest;
+        expected.sort_unstable();
+        assert_eq!(listed, expected);
+    }
+}
