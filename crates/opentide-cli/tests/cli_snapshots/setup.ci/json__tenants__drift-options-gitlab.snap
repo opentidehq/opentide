@@ -757,7 +757,7 @@ drift:
   stage: drift
   image: python:3.12-slim
   # The default branch only, by a schedule or by hand (a pipeline run from the
-  # web with OPENTIDE_DRIFT set). OPENTIDE_DRIFT_STRATEGY, OPENTIDE_DRIFT_PLATFORM
+  # web with OPENTIDE_DRIFT set). OPENTIDE_DRIFT_PLATFORM
   # and OPENTIDE_DRIFT_TENANT narrow the run (a pipeline schedule's variables).
   rules:
     - if: ($CI_PIPELINE_SOURCE == "schedule" || $CI_PIPELINE_SOURCE == "web") && $OPENTIDE_DRIFT == "true" && $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH
@@ -782,15 +782,11 @@ drift:
     - |
       mkdir -p opentide-reports
       set +e
-      strategy="${OPENTIDE_DRIFT_STRATEGY:-PREVIEW}"
-      case "$strategy" in
-        all) set -- --strategy PREVIEW --strategy RELEASE ;;
-        *) set -- --strategy "$strategy" ;;
-      esac
+      set -- --strategy PREVIEW
       if [ -n "${OPENTIDE_DRIFT_PLATFORM:-}" ]; then set -- "$@" --platform "$OPENTIDE_DRIFT_PLATFORM"
       else for platform in sentinel; do set -- "$@" --platform "$platform"; done; fi
       if [ -n "${OPENTIDE_DRIFT_TENANT:-}" ]; then set -- "$@" --tenant "$OPENTIDE_DRIFT_TENANT"; fi
-      if [ "$strategy" != RELEASE ]; then opentide generate inflight prune || exit $?; fi
+      opentide generate inflight prune || exit $?
       opentide --json drift "$@" --format markdown --output opentide-reports/drift.md > opentide-reports/drift.json
       code=$?
       set -e
@@ -855,11 +851,7 @@ drift:
       if [ -z "${OPENTIDE_DRIFT_TOKEN:-}" ]; then
         echo "OPENTIDE_DRIFT_TOKEN is not set: no merge request is opened" >&2
       elif [ "$code" -eq 1 ] && [ -f opentide-reports/drift.md ]; then
-        strategy="${OPENTIDE_DRIFT_STRATEGY:-PREVIEW}"
-        case "$strategy" in
-          all) set -- --strategy PREVIEW --strategy RELEASE ;;
-          *) set -- --strategy "$strategy" ;;
-        esac
+        set -- --strategy PREVIEW
         if [ -n "${OPENTIDE_DRIFT_PLATFORM:-}" ]; then set -- "$@" --platform "$OPENTIDE_DRIFT_PLATFORM"
         else for platform in sentinel; do set -- "$@" --platform "$platform"; done; fi
         if [ -n "${OPENTIDE_DRIFT_TENANT:-}" ]; then set -- "$@" --tenant "$OPENTIDE_DRIFT_TENANT"; fi
@@ -871,6 +863,8 @@ drift:
         fix=$?
         set -e
         if [ "$fix" -gt 1 ]; then echo "opentide drift fix failed (exit $fix)" >&2; exit "$fix"; fi
+        # What the inflight prune removed is not a write-back.
+        git checkout -- .opentide/inflight 2>/dev/null || true
         fixed=false
         if git diff --quiet; then
           echo "drift fix: no finding is written back to the repository"
@@ -881,7 +875,7 @@ drift:
           git switch -C "$branch"
           git add -u
           git commit -q -m "fix(drift): write back what the tenants changed"
-          git push --force "https://oauth2:${OPENTIDE_DRIFT_TOKEN}@${CI_SERVER_HOST}/${CI_PROJECT_PATH}.git" "HEAD:refs/heads/$branch"
+          git -c "http.extraHeader=Authorization: Basic $(printf 'oauth2:%s' "$OPENTIDE_DRIFT_TOKEN" | base64 | tr -d '\n')" push --force "${CI_SERVER_PROTOCOL:-https}://${CI_SERVER_FQDN}/${CI_PROJECT_PATH}.git" "HEAD:refs/heads/$branch"
           fixed=true
         fi
         if [ "$fixed" = true ]; then python3 -c "$helper" open "$branch"; fi

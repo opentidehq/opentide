@@ -64,14 +64,6 @@ on:
     - cron: "17 3 * * *"
   workflow_dispatch:
     inputs:
-      strategy:
-        description: "Tenants to compare: RELEASE (production), PREVIEW (staging, holding a pull request's preview) or all"
-        type: choice
-        default: RELEASE
-        options:
-          - RELEASE
-          - PREVIEW
-          - all
       platform:
         description: "Only this platform (default: every enabled platform)"
         type: string
@@ -102,7 +94,7 @@ jobs:
     # tenants with a branch they do not deploy.
     if: ${{ github.ref == format('refs/heads/{0}', github.event.repository.default_branch) }}
     runs-on: ubuntu-latest
-    # The production environment's secrets, as the deploy reads them.
+    # The secrets of the environment the strategy reads, as its deploy reads them.
     environment: production
     env:
       AZURE_CLIENT_SECRET: ${{ secrets.AZURE_CLIENT_SECRET }}
@@ -150,20 +142,14 @@ jobs:
         id: drift
         # The inputs reach the script as environment variables, never in its text.
         env:
-          OPENTIDE_DRIFT_STRATEGY: ${{ inputs.strategy }}
           OPENTIDE_DRIFT_PLATFORM: ${{ inputs.platform }}
           OPENTIDE_DRIFT_TENANT: ${{ inputs.tenant }}
         run: |
           mkdir -p opentide-reports
           set +e
-          strategy="${OPENTIDE_DRIFT_STRATEGY:-RELEASE}"
-          case "$strategy" in
-            all) set -- --strategy PREVIEW --strategy RELEASE ;;
-            *) set -- --strategy "$strategy" ;;
-          esac
+          set -- --strategy RELEASE
           if [ -n "${OPENTIDE_DRIFT_PLATFORM:-}" ]; then set -- "$@" --platform "$OPENTIDE_DRIFT_PLATFORM"; fi
           if [ -n "${OPENTIDE_DRIFT_TENANT:-}" ]; then set -- "$@" --tenant "$OPENTIDE_DRIFT_TENANT"; fi
-          if [ "$strategy" != RELEASE ]; then opentide generate inflight prune || exit $?; fi
           opentide --json drift "$@" --format markdown --output opentide-reports/drift.md > opentide-reports/drift.json
           code=$?
           set -e

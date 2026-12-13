@@ -24,20 +24,19 @@ fn names<T: ValueEnum>(values: &[T]) -> Vec<String> {
     out
 }
 
-impl From<crate::tree::DriftStrategy> for opentide_compile::ci::DriftStrategy {
-    fn from(strategy: crate::tree::DriftStrategy) -> Self {
-        match strategy {
-            crate::tree::DriftStrategy::Release => Self::Release,
-            crate::tree::DriftStrategy::Preview => Self::Preview,
-            crate::tree::DriftStrategy::All => Self::All,
-        }
-    }
-}
-
 impl From<&SetupPipelineFields> for DriftFlags {
     fn from(pipeline: &SetupPipelineFields) -> Self {
         DriftFlags {
-            strategy: pipeline.drift_strategy.map(Into::into),
+            strategy: match pipeline.drift_strategy {
+                Some(crate::tree::DriftStrategy::Release) => {
+                    Some(opentide_compile::ci::DriftStrategy::Release)
+                }
+                Some(crate::tree::DriftStrategy::Preview) => {
+                    Some(opentide_compile::ci::DriftStrategy::Preview)
+                }
+                _ => None,
+            },
+            strategy_all: pipeline.drift_strategy == Some(crate::tree::DriftStrategy::All),
             platforms: names_in_order(&pipeline.drift_platform),
             schedule: pipeline.drift_schedule.clone(),
             issue: pipeline.drift_issue.get(),

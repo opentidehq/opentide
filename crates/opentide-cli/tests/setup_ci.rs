@@ -1115,7 +1115,7 @@ fn keeps_and_replaces(provider: &str, main: &str, drift_file: Option<&str>) {
     let first = [
         "--drift",
         "--drift-strategy",
-        "all",
+        "PREVIEW",
         "--drift-platform",
         "sentinel",
         "--drift-schedule",
@@ -1128,8 +1128,20 @@ fn keeps_and_replaces(provider: &str, main: &str, drift_file: Option<&str>) {
     words.push("--yes");
     let (code, stdout, stderr) = opentide(&ws, &words);
     assert_eq!(code, 0, "{provider}: {stdout}{stderr}");
-    let recorded = "--drift --drift-strategy all --drift-platform sentinel --drift-schedule '0 4 * * 1' --no-drift-issue --drift-fix-pr`";
-    assert!(header_of(&ws.join(main)).ends_with(recorded), "{provider}");
+    // Azure never files an issue: the flag warns and is not recorded.
+    let issue = if provider == "azure" {
+        assert!(
+            stderr.contains("--no-drift-issue has no effect on azure"),
+            "{stderr}"
+        );
+        ""
+    } else {
+        " --no-drift-issue"
+    };
+    let recorded = format!(
+        "--drift --drift-strategy PREVIEW --drift-platform sentinel --drift-schedule '0 4 * * 1'{issue} --drift-fix-pr`"
+    );
+    assert!(header_of(&ws.join(main)).ends_with(&recorded), "{provider}");
     let drift_text = drift_file.map(|file| std::fs::read_to_string(ws.join(file)).unwrap());
     let written = std::fs::read_to_string(ws.join(main)).unwrap();
     // Regenerate with nothing about drift: everything is kept, and the
@@ -1137,7 +1149,7 @@ fn keeps_and_replaces(provider: &str, main: &str, drift_file: Option<&str>) {
     let (code, stdout, stderr) = opentide(&ws, &["setup", "ci", provider, "--yes"]);
     assert_eq!(code, 0, "{provider}: {stdout}{stderr}");
     assert!(
-        stderr.contains("keeping --drift-strategy all --drift-platform sentinel --drift-schedule '0 4 * * 1' --no-drift-issue --drift-fix-pr from"),
+        stderr.contains(&format!("keeping --drift-strategy PREVIEW --drift-platform sentinel --drift-schedule '0 4 * * 1'{issue} --drift-fix-pr from")),
         "{provider}: {stderr}"
     );
     assert_eq!(
@@ -1179,9 +1191,14 @@ fn keeps_and_replaces(provider: &str, main: &str, drift_file: Option<&str>) {
         ),
         "{provider}: {stderr}"
     );
-    // `--no-drift-fix-pr`, and a schedule back to the default.
+    turns_off_and_starts_over(&ws, provider, main);
+}
+
+/// The end of [`keeps_and_replaces`]: `--no-drift-fix-pr`, a schedule back to
+/// the default, and `--no-drift` then `--drift`.
+fn turns_off_and_starts_over(ws: &Path, provider: &str, main: &str) {
     let (code, stdout, stderr) = opentide(
-        &ws,
+        ws,
         &[
             "setup",
             "ci",
@@ -1199,10 +1216,10 @@ fn keeps_and_replaces(provider: &str, main: &str, drift_file: Option<&str>) {
         header_of(&ws.join(main))
     );
     // `--no-drift` and then `--drift` starts over.
-    let (code, stdout, stderr) = opentide(&ws, &["setup", "ci", provider, "--no-drift", "--yes"]);
+    let (code, stdout, stderr) = opentide(ws, &["setup", "ci", provider, "--no-drift", "--yes"]);
     assert_eq!(code, 0, "{provider}: {stdout}{stderr}");
     assert!(!header_of(&ws.join(main)).contains("drift"), "{provider}");
-    let (code, stdout, stderr) = opentide(&ws, &["setup", "ci", provider, "--drift", "--yes"]);
+    let (code, stdout, stderr) = opentide(ws, &["setup", "ci", provider, "--drift", "--yes"]);
     assert_eq!(code, 0, "{provider}: {stdout}{stderr}");
     assert!(
         header_of(&ws.join(main)).ends_with(
@@ -1266,7 +1283,7 @@ fn bad_drift_options_are_refused_and_stale_ones_are_dropped() {
             "ci",
             "github",
             "--drift-strategy",
-            "all",
+            "PREVIEW",
             "--no-drift-issue",
             "--yes",
         ],
@@ -1345,7 +1362,7 @@ fn the_setup_group_passes_the_drift_options_to_its_ci_step() {
         &[
             "setup",
             "--drift-strategy",
-            "all",
+            "PREVIEW",
             "--drift-fix-pr",
             "--yes",
         ],
@@ -1355,4 +1372,228 @@ fn the_setup_group_passes_the_drift_options_to_its_ci_step() {
         format!("{stdout}{stderr}").contains("CI flags --drift-strategy, --drift-fix-pr were ignored because no CI platform was selected"),
         "{stdout}{stderr}"
     );
+}
+
+/// One job holds one environment's credentials and one deploy lock, so
+/// `--drift-strategy all` is a usage error on every provider and in the group,
+/// with or without `--drift`, and a header that recorded it names the flag.
+#[test]
+fn drift_strategy_all_is_refused_and_says_why() {
+    let (_scratch, ws) = tide_corpus();
+    for words in [
+        &[
+            "setup",
+            "ci",
+            "github",
+            "--drift",
+            "--drift-strategy",
+            "all",
+            "--yes",
+        ][..],
+        &[
+            "setup",
+            "ci",
+            "gitlab",
+            "--drift",
+            "--drift-strategy",
+            "all",
+            "--yes",
+        ],
+        &[
+            "setup",
+            "ci",
+            "azure",
+            "--drift",
+            "--drift-strategy",
+            "all",
+            "--yes",
+        ],
+        &["setup", "ci", "github", "--drift-strategy", "all", "--yes"],
+        &[
+            "setup",
+            "--ci",
+            "github",
+            "--drift",
+            "--drift-strategy",
+            "all",
+            "--yes",
+        ],
+    ] {
+        let (code, stdout, stderr) = opentide(&ws, words);
+        let both = format!("{stdout}{stderr}");
+        assert_eq!(code, 2, "{words:?}: {both}");
+        assert!(
+            both.contains("one job holds one environment's credentials and one deploy lock"),
+            "{words:?}: {both}"
+        );
+        assert!(
+            !ws.join(".github/workflows").exists() && !ws.join(".gitlab-ci.yml").exists(),
+            "{words:?}"
+        );
+    }
+    // Regenerating a pipeline whose header records it (an unreleased build
+    // wrote that) is the same error, naming the flag; giving a strategy fixes it.
+    let (code, stdout, stderr) = opentide(&ws, &["setup", "ci", "github", "--drift", "--yes"]);
+    assert_eq!(code, 0, "{stdout}{stderr}");
+    let main = ws.join(".github/workflows/opentide.yml");
+    let text = std::fs::read_to_string(&main).unwrap();
+    std::fs::write(
+        &main,
+        text.replacen("--drift`", "--drift --drift-strategy all`", 1),
+    )
+    .unwrap();
+    let (code, stdout, stderr) = opentide(&ws, &["setup", "ci", "github", "--yes"]);
+    assert_eq!(code, 2, "{stdout}{stderr}");
+    assert!(
+        format!("{stdout}{stderr}").contains("records --drift-strategy all"),
+        "{stdout}{stderr}"
+    );
+    let (code, stdout, stderr) = opentide(
+        &ws,
+        &[
+            "setup",
+            "ci",
+            "github",
+            "--drift-strategy",
+            "RELEASE",
+            "--yes",
+        ],
+    );
+    assert_eq!(code, 0, "{stdout}{stderr}");
+    assert!(
+        header_of(&main).ends_with("setup ci github --drift`"),
+        "{}",
+        header_of(&main)
+    );
+}
+
+/// The lines of the `run: |` block of the step named `step` in a workflow, as
+/// the shell reads them.
+fn step_script(workflow: &str, step: &str) -> String {
+    let lines: Vec<&str> = workflow.lines().collect();
+    let at = lines
+        .iter()
+        .position(|line| line.trim_start().starts_with(&format!("- name: {step}")))
+        .unwrap_or_else(|| panic!("no step {step}"));
+    let run = at
+        + lines[at..]
+            .iter()
+            .position(|line| line.trim_start() == "run: |")
+            .unwrap();
+    let indent = lines[run + 1].len() - lines[run + 1].trim_start().len();
+    lines[run + 1..]
+        .iter()
+        .take_while(|line| line.trim().is_empty() || line.len() - line.trim_start().len() >= indent)
+        .map(|line| line.get(indent..).unwrap_or(""))
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+/// What the generated drift job passes to `opentide` is what the real command
+/// line accepts: every argv the job runs (the comparison and `drift fix`) is
+/// parsed by the real `Cli`, so a flag or a repeat the command refuses fails
+/// here, not in a nightly run.
+fn check_drift_argv(cases: &[(&str, &[&str])]) {
+    use clap::Parser;
+    use std::os::unix::fs::PermissionsExt;
+    for &(strategy, platforms) in cases {
+        let (_scratch, ws) = tide_corpus();
+        let mut words = vec![
+            "setup",
+            "ci",
+            "github",
+            "--drift",
+            "--drift-strategy",
+            strategy,
+            "--drift-fix-pr",
+        ];
+        for platform in platforms {
+            words.extend(["--drift-platform", platform]);
+        }
+        words.push("--yes");
+        let (code, stdout, stderr) = opentide(&ws, &words);
+        assert_eq!(code, 0, "{stdout}{stderr}");
+        let workflow =
+            std::fs::read_to_string(ws.join(".github/workflows/opentide-drift.yml")).unwrap();
+        let work = ws.join("run");
+        std::fs::create_dir_all(work.join("opentide-reports")).unwrap();
+        let bin = ws.join("bin");
+        std::fs::create_dir_all(&bin).unwrap();
+        for (name, body) in [
+            ("opentide", "#!/bin/sh\necho \"$*\" >> \"$LOG\"\nexit 0\n"),
+            ("gh", "#!/bin/sh\nexit 0\n"),
+        ] {
+            let path = bin.join(name);
+            std::fs::write(&path, body).unwrap();
+            std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
+        }
+        for args in [
+            &["init", "-q"][..],
+            &["commit", "-q", "--allow-empty", "-m", "x"],
+        ] {
+            let status = std::process::Command::new("git")
+                .args(["-c", "user.name=t", "-c", "user.email=t@t"])
+                .args(args)
+                .current_dir(&work)
+                .status()
+                .unwrap();
+            assert!(status.success());
+        }
+        let log = ws.join("argv.log");
+        for step in [
+            "Compare the tenants with the repository",
+            "Write the repository findings back in a pull request",
+        ] {
+            let script = step_script(&workflow, step);
+            let output = std::process::Command::new("bash")
+                .current_dir(&work)
+                .env(
+                    "PATH",
+                    format!("{}:{}", bin.display(), std::env::var("PATH").unwrap()),
+                )
+                .env("LOG", &log)
+                .env("GITHUB_OUTPUT", "/dev/null")
+                .env("GITHUB_STEP_SUMMARY", "/dev/null")
+                .env("RUN_URL", "u")
+                .args(["-e", "-c", &script])
+                .output()
+                .unwrap();
+            let stderr = String::from_utf8_lossy(&output.stderr);
+            assert!(output.status.success(), "{step}: {stderr}");
+        }
+        let calls = std::fs::read_to_string(&log).unwrap();
+        let drift_calls: Vec<&str> = calls
+            .lines()
+            .filter(|line| line.contains("drift"))
+            .collect();
+        assert_eq!(drift_calls.len(), 2, "{calls}");
+        for line in drift_calls {
+            let mut argv = vec!["opentide"];
+            argv.extend(line.split_whitespace());
+            if let Err(error) = opentide_cli::tree::Cli::try_parse_from(&argv) {
+                panic!("the real command line refuses `{line}`: {error}");
+            }
+            for platform in platforms {
+                assert!(line.contains(&format!("--platform {platform}")), "{line}");
+            }
+            assert!(line.contains(&format!("--strategy {strategy}")), "{line}");
+        }
+    }
+}
+
+#[test]
+fn the_argv_the_drift_job_runs_is_one_the_real_command_line_parses() {
+    check_drift_argv(&[
+        ("RELEASE", &["sentinel"]),
+        ("PREVIEW", &[]),
+        ("RELEASE", &[]),
+    ]);
+}
+
+/// `--drift-platform` is repeatable: one `--platform` each. `opentide drift`
+/// and `opentide drift fix` take `--platform` once until drift 1.8 makes it
+/// repeatable, so this fails until that change is in this branch.
+#[test]
+fn several_drift_platforms_are_several_platform_flags_of_the_real_command_line() {
+    check_drift_argv(&[("PREVIEW", &["sentinel", "elastic"])]);
 }

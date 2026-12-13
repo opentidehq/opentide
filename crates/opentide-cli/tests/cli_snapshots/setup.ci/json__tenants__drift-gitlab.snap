@@ -757,7 +757,7 @@ drift:
   stage: drift
   image: python:3.12-slim
   # The default branch only, by a schedule or by hand (a pipeline run from the
-  # web with OPENTIDE_DRIFT set). OPENTIDE_DRIFT_STRATEGY, OPENTIDE_DRIFT_PLATFORM
+  # web with OPENTIDE_DRIFT set). OPENTIDE_DRIFT_PLATFORM
   # and OPENTIDE_DRIFT_TENANT narrow the run (a pipeline schedule's variables).
   rules:
     - if: ($CI_PIPELINE_SOURCE == "schedule" || $CI_PIPELINE_SOURCE == "web") && $OPENTIDE_DRIFT == "true" && $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH
@@ -780,14 +780,9 @@ drift:
     - |
       mkdir -p opentide-reports
       set +e
-      strategy="${OPENTIDE_DRIFT_STRATEGY:-RELEASE}"
-      case "$strategy" in
-        all) set -- --strategy PREVIEW --strategy RELEASE ;;
-        *) set -- --strategy "$strategy" ;;
-      esac
+      set -- --strategy RELEASE
       if [ -n "${OPENTIDE_DRIFT_PLATFORM:-}" ]; then set -- "$@" --platform "$OPENTIDE_DRIFT_PLATFORM"; fi
       if [ -n "${OPENTIDE_DRIFT_TENANT:-}" ]; then set -- "$@" --tenant "$OPENTIDE_DRIFT_TENANT"; fi
-      if [ "$strategy" != RELEASE ]; then opentide generate inflight prune || exit $?; fi
       opentide --json drift "$@" --format markdown --output opentide-reports/drift.md > opentide-reports/drift.json
       code=$?
       set -e

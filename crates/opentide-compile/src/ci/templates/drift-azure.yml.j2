@@ -31,14 +31,14 @@ variables:
   OPENTIDE_VERSION: [[ version_json ]]
 {% endif %}
 
-# A deployment job on the production environment, so that the environment's
-# exclusive lock (an Exclusive Lock check on `production`, which the deploy's
+# A deployment job on the [[ drift_site ]] environment, so that the environment's
+# exclusive lock (an Exclusive Lock check on `[[ drift_site ]]`, which the deploy's
 # job holds too) makes the run wait for a deploy in progress. Create the check
-# in Azure DevOps: Pipelines, Environments, production, Approvals and checks.
+# in Azure DevOps: Pipelines, Environments, [[ drift_site ]], Approvals and checks.
 jobs:
   - deployment: drift
     displayName: Compare the tenants with the repository
-    environment: production
+    environment: [[ drift_site ]]
     strategy:
       runOnce:
         deploy:

@@ -270,7 +270,7 @@ drift:
   stage: drift
   image: [[ image | scalar(4) ]]
   # The default branch only, by a schedule or by hand (a pipeline run from the
-  # web with OPENTIDE_DRIFT set). OPENTIDE_DRIFT_STRATEGY, OPENTIDE_DRIFT_PLATFORM
+  # web with OPENTIDE_DRIFT set). OPENTIDE_DRIFT_PLATFORM
   # and OPENTIDE_DRIFT_TENANT narrow the run (a pipeline schedule's variables).
   rules:
     - if: ($CI_PIPELINE_SOURCE == "schedule" || $CI_PIPELINE_SOURCE == "web") && $OPENTIDE_DRIFT == "true" && $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH

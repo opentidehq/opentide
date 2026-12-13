@@ -71,7 +71,7 @@ Options:
           Add the nightly drift run: opentide drift on a schedule, one issue kept open while a tenant is out of step (a file of its own on GitHub and Azure, a scheduled job on GitLab); omit to keep what the existing pipeline has
 
       --drift-strategy <STRATEGY>
-          With --drift, the tenants the nightly run compares: RELEASE (production, the default), PREVIEW (staging, which holds a pull request's preview) or all (both). Omit to keep what the existing pipeline records
+          With --drift, the tenants the nightly run compares: RELEASE (production, the default) or PREVIEW (staging, which holds a pull request's preview). One job holds one environment's credentials and one deploy lock, so `all` is refused. Omit to keep what the existing pipeline records
           
           [possible values: RELEASE, PREVIEW, all]
 

@@ -10,8 +10,8 @@
 use indexmap::IndexMap;
 use opentide_compile::Json;
 use opentide_compile::ci::{
-    DriftOptions, DriftStrategy, Options, Provider, drift, drift_options, drift_run, render,
-    render_drift, validate_cron,
+    DriftOptions, DriftStrategy, Options, Provider, drift, drift_options, drift_run,
+    records_drift_strategy_all, render, render_drift, validate_cron,
 };
 
 fn options(provider: Provider, drift: bool) -> Options {
@@ -358,8 +358,7 @@ fn the_github_drift_job_waits_for_a_deploy_before_it_reads_a_tenant() {
 fn the_drift_run_compares_release_tenants_by_default_and_quotes_what_narrows_it() {
     let run = drift_run(&options(Provider::GitHub, true));
     for line in [
-        "strategy=\"${OPENTIDE_DRIFT_STRATEGY:-RELEASE}\"",
-        "  all) set -- --strategy PREVIEW --strategy RELEASE ;;",
+        "set -- --strategy RELEASE\n",
         "if [ -n \"${OPENTIDE_DRIFT_PLATFORM:-}\" ]; then set -- \"$@\" --platform \"$OPENTIDE_DRIFT_PLATFORM\"; fi",
         "if [ -n \"${OPENTIDE_DRIFT_TENANT:-}\" ]; then set -- \"$@\" --tenant \"$OPENTIDE_DRIFT_TENANT\"; fi",
         "opentide --json drift \"$@\" --format markdown --output opentide-reports/drift.md > opentide-reports/drift.json",
@@ -382,18 +381,9 @@ fn the_github_drift_job_takes_inputs_and_runs_on_the_default_branch_only() {
         .and_then(|on| on.get("workflow_dispatch"))
         .and_then(|dispatch| dispatch.get("inputs"))
         .unwrap();
-    let strategy = inputs.get("strategy").unwrap();
-    assert_eq!(
-        strategy.get("default").and_then(Json::as_str),
-        Some("RELEASE")
-    );
-    assert_eq!(
-        strategy.get("options").unwrap(),
-        &Json::Array(vec![
-            Json::str("RELEASE"),
-            Json::str("PREVIEW"),
-            Json::str("all")
-        ])
+    assert!(
+        inputs.get("strategy").is_none(),
+        "the strategy is fixed at generation"
     );
     assert!(inputs.get("platform").is_some() && inputs.get("tenant").is_some());
     let job = document
@@ -409,7 +399,6 @@ fn the_github_drift_job_takes_inputs_and_runs_on_the_default_branch_only() {
     let step = github_step(&document, "Compare the tenants with the repository");
     let env = step.get("env").unwrap();
     for (name, input) in [
-        ("OPENTIDE_DRIFT_STRATEGY", "strategy"),
         ("OPENTIDE_DRIFT_PLATFORM", "platform"),
         ("OPENTIDE_DRIFT_TENANT", "tenant"),
     ] {
@@ -460,10 +449,7 @@ fn the_azure_drift_run_is_a_deployment_job_on_production() {
                 .filter(|s| s.contains("opentide --json drift"))
         })
         .unwrap();
-    assert!(
-        script.contains("strategy=\"${OPENTIDE_DRIFT_STRATEGY:-RELEASE}\""),
-        "{script}"
-    );
+    assert!(script.contains("set -- --strategy RELEASE\n"), "{script}");
     assert!(
         steps
             .iter()
@@ -533,15 +519,8 @@ fn the_scope_the_job_runs_is_the_one_the_options_name() {
         run(&plain, &[]),
         "--json drift --strategy RELEASE --format markdown --output opentide-reports/drift.md\n"
     );
-    // `all` is both strategies, and the staging tenants hold inflight shards,
-    // which the run prunes first.
-    let all = with(Provider::GitHub, |drift| {
-        drift.strategy = DriftStrategy::All;
-    });
-    assert_eq!(
-        run(&all, &[]),
-        "generate inflight prune\n--json drift --strategy PREVIEW --strategy RELEASE --format markdown --output opentide-reports/drift.md\n"
-    );
+    // The staging tenants hold inflight shards, which the run prunes first;
+    // the strategy is fixed at generation, and no variable changes it.
     let preview = with(Provider::GitHub, |drift| {
         drift.strategy = DriftStrategy::Preview;
     });
@@ -549,14 +528,9 @@ fn the_scope_the_job_runs_is_the_one_the_options_name() {
         run(&preview, &[]),
         "generate inflight prune\n--json drift --strategy PREVIEW --format markdown --output opentide-reports/drift.md\n"
     );
-    // A manual run's input wins over what the pipeline was written with.
     assert_eq!(
         run(&preview, &[("OPENTIDE_DRIFT_STRATEGY", "RELEASE")]),
-        "--json drift --strategy RELEASE --format markdown --output opentide-reports/drift.md\n"
-    );
-    assert_eq!(
-        run(&plain, &[("OPENTIDE_DRIFT_STRATEGY", "all")]),
-        "generate inflight prune\n--json drift --strategy PREVIEW --strategy RELEASE --format markdown --output opentide-reports/drift.md\n"
+        "generate inflight prune\n--json drift --strategy PREVIEW --format markdown --output opentide-reports/drift.md\n"
     );
     // The platforms of the options, one flag each; a manual platform replaces them.
     let platforms = with(Provider::GitHub, |drift| {
@@ -616,7 +590,7 @@ fn a_schedule_is_a_cron_the_providers_read() {
 fn every_option_is_recorded_and_read_back_from_the_header() {
     let all = |provider| {
         with(provider, |drift| {
-            drift.strategy = DriftStrategy::All;
+            drift.strategy = DriftStrategy::Preview;
             drift.platforms = vec!["sentinel".into(), "splunk".into()];
             drift.schedule = "0 4 * * 1".into();
             drift.issue = false;
@@ -629,7 +603,7 @@ fn every_option_is_recorded_and_read_back_from_the_header() {
         let first = text.lines().next().unwrap();
         assert!(
             first.ends_with(
-                "`opentide setup ci {} --drift --drift-strategy all --drift-platform sentinel --drift-platform splunk --drift-schedule '0 4 * * 1' --no-drift-issue --drift-fix-pr`"
+                "`opentide setup ci {} --drift --drift-strategy PREVIEW --drift-platform sentinel --drift-platform splunk --drift-schedule '0 4 * * 1' --no-drift-issue --drift-fix-pr`"
                     .replace("{}", provider.name())
                     .as_str()
             ),
@@ -733,22 +707,61 @@ fn the_platforms_limit_the_credentials_the_job_maps() {
     }
 }
 
+/// The strategy is fixed at generation: the job's environment and lock follow
+/// it, so there is no input, parameter or variable to change it.
 #[test]
-fn the_github_inputs_default_to_the_strategy_of_the_options() {
-    let text = text_of(&with(Provider::GitHub, |drift| {
-        drift.strategy = DriftStrategy::All;
-    }));
-    let strategy = data(&text)
-        .get("on")
-        .unwrap()
-        .get("workflow_dispatch")
-        .unwrap()
-        .get("inputs")
-        .unwrap()
-        .get("strategy")
-        .unwrap()
-        .clone();
-    assert_eq!(strategy.get("default").and_then(Json::as_str), Some("all"));
+fn the_strategy_is_fixed_at_generation_and_no_input_changes_it() {
+    for strategy in [DriftStrategy::Release, DriftStrategy::Preview] {
+        let github = text_of(&with(Provider::GitHub, |drift| drift.strategy = strategy));
+        let inputs = data(&github)
+            .get("on")
+            .unwrap()
+            .get("workflow_dispatch")
+            .unwrap()
+            .get("inputs")
+            .unwrap()
+            .clone();
+        assert!(inputs.get("strategy").is_none(), "{github}");
+        assert!(inputs.get("platform").is_some() && inputs.get("tenant").is_some());
+        for provider in [Provider::GitHub, Provider::GitLab, Provider::Azure] {
+            let text = text_of(&with(provider, |drift| drift.strategy = strategy));
+            assert!(!text.contains("OPENTIDE_DRIFT_STRATEGY"), "{text}");
+            assert!(
+                text.contains(&format!("set -- --strategy {}\n", strategy.name())),
+                "{text}"
+            );
+        }
+    }
+}
+
+/// One job holds one environment's credentials and one deploy lock: GitHub and
+/// Azure take the environment of the strategy, and GitHub waits for deploys on
+/// the default branch in `RELEASE` scope and on any branch in `PREVIEW` scope.
+#[test]
+fn github_and_azure_take_the_environment_of_the_strategy() {
+    for (strategy, site) in [
+        (DriftStrategy::Release, "production"),
+        (DriftStrategy::Preview, "staging"),
+    ] {
+        let github = text_of(&with(Provider::GitHub, |drift| drift.strategy = strategy));
+        let job = data(&github)
+            .get("jobs")
+            .unwrap()
+            .get("drift")
+            .unwrap()
+            .clone();
+        assert_eq!(job.get("environment").and_then(Json::as_str), Some(site));
+        let by_branch = github.contains("-f branch=\"$BRANCH\" -f status=");
+        assert_eq!(by_branch, strategy == DriftStrategy::Release, "{github}");
+        assert!(github.contains("-f status=\"$state\""), "{github}");
+        let azure = text_of(&with(Provider::Azure, |drift| drift.strategy = strategy));
+        let job = data(&azure).get("jobs").and_then(Json::as_array).unwrap()[0].clone();
+        assert_eq!(job.get("environment").and_then(Json::as_str), Some(site));
+        assert!(
+            azure.contains(&format!("Environments, {site}, Approvals and checks")),
+            "{azure}"
+        );
+    }
 }
 
 #[test]
@@ -813,7 +826,6 @@ fn gitlab_holds_the_resource_group_and_environment_of_the_tenants_in_scope() {
     for (strategy, group, environment) in [
         (DriftStrategy::Release, "opentide-production", "production"),
         (DriftStrategy::Preview, "opentide-staging", "staging/drift"),
-        (DriftStrategy::All, "opentide-production", "production"),
     ] {
         let text = text_of(&with(Provider::GitLab, |drift| drift.strategy = strategy));
         let job = data(&text).get("drift").unwrap().clone();
@@ -828,10 +840,6 @@ fn gitlab_holds_the_resource_group_and_environment_of_the_tenants_in_scope() {
             .get("name")
             .and_then(Json::as_str);
         assert_eq!(name, Some(environment), "{strategy:?}");
-        assert!(text.contains(&format!(
-            "strategy=\"${{OPENTIDE_DRIFT_STRATEGY:-{}}}\"",
-            strategy.name()
-        )));
     }
 }
 
@@ -897,10 +905,7 @@ fn the_github_fix_step_writes_back_on_a_branch_and_opens_a_pull_request() {
         !script.contains("HEAD:main") && !script.contains("origin main"),
         "{script}"
     );
-    assert!(
-        script.contains("strategy=\"${OPENTIDE_DRIFT_STRATEGY:-RELEASE}\""),
-        "{script}"
-    );
+    assert!(script.contains("set -- --strategy RELEASE\n"), "{script}");
     // The issue step still runs when the fix step failed, and is gated on the same finding.
     let issue = github_step(&document, "Open, update or close the drift issue");
     let condition = issue.get("if").and_then(Json::as_str).unwrap();
@@ -933,6 +938,8 @@ impl FixWorkspace {
         this.git(&["config", "user.name", "t"], &work);
         this.git(&["config", "user.email", "t@t"], &work);
         std::fs::write(work.join("rule.yaml"), "a: 1\n").unwrap();
+        std::fs::create_dir_all(work.join(".opentide/inflight")).unwrap();
+        std::fs::write(work.join(".opentide/inflight/shard.json"), "{}\n").unwrap();
         this.git(&["add", "."], &work);
         this.git(&["commit", "-q", "-m", "init"], &work);
         this.git(&["push", "-q", "origin", "HEAD:main"], &work);
@@ -940,7 +947,7 @@ impl FixWorkspace {
         for (name, body) in [
             (
                 "opentide",
-                "#!/bin/sh\necho \"$*\" >> \"$LOG\"\ncase \"$*\" in\n  *'drift fix'*) echo 'a: 2' > rule.yaml; exit \"${FIX_EXIT:-0}\" ;;\n  *' drift '*) echo report > opentide-reports/drift.md; exit \"${STUB_EXIT:-0}\" ;;\nesac\n",
+                "#!/bin/sh\necho \"$*\" >> \"$LOG\"\ncase \"$*\" in\n  'generate inflight prune') rm -f .opentide/inflight/shard.json ;;\n  *'drift fix'*) if [ -z \"$FIX_NOOP\" ]; then echo 'a: 2' > rule.yaml; fi; exit \"${FIX_EXIT:-0}\" ;;\n  *' drift '*) echo report > opentide-reports/drift.md; exit \"${STUB_EXIT:-0}\" ;;\nesac\n",
             ),
             ("gh", "#!/bin/sh\necho \"gh $*\" >> \"$LOG\"\n"),
             (
@@ -1144,14 +1151,14 @@ fn the_gitlab_fix_script_runs_and_writes_a_helper_that_parses() {
         &[
             "config",
             &format!("url.{}.insteadOf", remote.display()),
-            "https://oauth2:tok@example.test/g/p.git",
+            "https://example.test/g/p.git",
         ],
         &workspace.work(),
     );
     let env = [
         ("STUB_EXIT", "1"),
         ("OPENTIDE_DRIFT_TOKEN", "tok"),
-        ("CI_SERVER_HOST", "example.test"),
+        ("CI_SERVER_FQDN", "example.test"),
         ("CI_PROJECT_PATH", "g/p"),
     ];
     let (code, log, stderr) = workspace.run("sh", &script, &env);
@@ -1238,7 +1245,8 @@ fn the_gitlab_and_azure_fix_scripts_open_a_merge_or_pull_request_with_the_api() 
     for line in [
         "elif [ \"$code\" -eq 1 ] && [ -f opentide-reports/drift.md ]; then",
         "opentide --json drift fix --only repository --yes \"$@\"",
-        "git push --force \"https://oauth2:${OPENTIDE_DRIFT_TOKEN}@${CI_SERVER_HOST}/${CI_PROJECT_PATH}.git\" \"HEAD:refs/heads/$branch\"",
+        "push --force \"${CI_SERVER_PROTOCOL:-https}://${CI_SERVER_FQDN}/${CI_PROJECT_PATH}.git\" \"HEAD:refs/heads/$branch\"",
+        "git -c \"http.extraHeader=Authorization: Basic $(printf 'oauth2:%s' \"$OPENTIDE_DRIFT_TOKEN\" | base64 | tr -d '\\n')\"",
         "python3 -c \"$helper\" open \"$branch\"",
         "\"labels\": \"opentide-drift-fix\"",
         "\"target_branch\": os.environ[\"CI_DEFAULT_BRANCH\"]",
@@ -1394,4 +1402,159 @@ fn the_gitlab_header_asks_for_the_token_only_when_something_needs_it() {
         "{both}"
     );
     assert!(!header(false, false).contains("#   OPENTIDE_DRIFT_TOKEN"));
+}
+
+/// In `PREVIEW` scope the run prunes the inflight shards in the checkout;
+/// that deletion is no write-back: a `drift fix` that writes nothing opens no
+/// pull request and commits nothing, and one that writes keeps only its own
+/// change.
+#[test]
+fn what_the_inflight_prune_removed_never_reaches_the_fix_pull_request() {
+    let preview = |provider| {
+        text_of(&with(provider, |drift| {
+            drift.strategy = DriftStrategy::Preview;
+            drift.fix_pr = true;
+        }))
+    };
+    let github = preview(Provider::GitHub);
+    let document = data(&github);
+    let compare = github_step(&document, "Compare the tenants with the repository")
+        .get("run")
+        .and_then(Json::as_str)
+        .unwrap()
+        .to_owned();
+    let fix = github_step(
+        &document,
+        "Write the repository findings back in a pull request",
+    )
+    .get("run")
+    .and_then(Json::as_str)
+    .unwrap()
+    .to_owned();
+    let workspace = FixWorkspace::new();
+    let (code, log, stderr) = workspace.run(
+        "bash",
+        &compare,
+        &[
+            ("STUB_EXIT", "1"),
+            ("GITHUB_OUTPUT", "/dev/null"),
+            ("GITHUB_STEP_SUMMARY", "/dev/null"),
+        ],
+    );
+    assert_eq!(code, 0, "{stderr}");
+    assert!(log.starts_with("generate inflight prune\n"), "{log}");
+    assert!(
+        !workspace
+            .work()
+            .join(".opentide/inflight/shard.json")
+            .exists()
+    );
+    // Nothing written back: no branch, no pull request, the shard restored.
+    let (code, log, stderr) = workspace.run("bash", &fix, &[("FIX_NOOP", "1")]);
+    assert_eq!(code, 0, "{stderr}\n{log}");
+    assert!(!log.contains("gh pr create"), "{log}");
+    assert!(!workspace.remote().0.contains("opentide/drift-fix-"));
+    assert!(
+        workspace
+            .work()
+            .join(".opentide/inflight/shard.json")
+            .exists()
+    );
+    // A write-back is committed alone: the pruned shard is not part of it.
+    std::fs::remove_file(workspace.work().join(".opentide/inflight/shard.json")).unwrap();
+    let (code, log, stderr) = workspace.run("bash", &fix, &[]);
+    assert_eq!(code, 0, "{stderr}\n{log}");
+    let remote = workspace.dir.path().join("remote.git");
+    let branch = workspace.remote().0;
+    let branch = branch
+        .lines()
+        .find(|line| line.contains("opentide/drift-fix-"))
+        .unwrap()
+        .trim()
+        .to_owned();
+    let changed = workspace.git(&["diff", "--name-only", "main", &branch], &remote);
+    assert_eq!(changed.trim(), "rule.yaml");
+    // The same on GitLab, the whole job in one script.
+    let workspace = FixWorkspace::new();
+    let gitlab = preview(Provider::GitLab);
+    let script = data(&gitlab)
+        .get("drift")
+        .unwrap()
+        .get("script")
+        .and_then(Json::as_array)
+        .unwrap()[0]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let remote = workspace.dir.path().join("remote.git");
+    workspace.git(
+        &[
+            "config",
+            &format!("url.{}.insteadOf", remote.display()),
+            "https://example.test/g/p.git",
+        ],
+        &workspace.work(),
+    );
+    let env = [
+        ("STUB_EXIT", "1"),
+        ("FIX_NOOP", "1"),
+        ("OPENTIDE_DRIFT_TOKEN", "tok"),
+        ("CI_SERVER_FQDN", "example.test"),
+        ("CI_PROJECT_PATH", "g/p"),
+    ];
+    let (code, log, stderr) = workspace.run("sh", &script, &env);
+    assert_eq!(code, 1, "{stderr}\n{log}");
+    assert!(!log.contains("helper open"), "{log}");
+    assert!(!workspace.remote().0.contains("opentide/drift-fix-"));
+}
+
+/// The fix pull request says where the findings it leaves out stay.
+#[test]
+fn the_fix_pull_request_says_where_the_other_findings_stay() {
+    let body = |provider, issue| {
+        text_of(&with(provider, |drift| {
+            drift.fix_pr = true;
+            drift.issue = issue;
+        }))
+    };
+    for provider in [Provider::GitHub, Provider::GitLab] {
+        let with_issue = body(provider, true);
+        assert!(
+            with_issue.contains("The others stay in the drift issue."),
+            "{with_issue}"
+        );
+        let without = body(provider, false);
+        assert!(!without.contains("stay in the drift issue"), "{without}");
+        assert!(
+            without.contains("The others are not written back; they are in the run's report."),
+            "{without}"
+        );
+    }
+    // Azure never files an issue.
+    let azure = body(Provider::Azure, true);
+    assert!(!azure.contains("stay in the drift issue"), "{azure}");
+    assert!(azure.contains("they are in the run's report"), "{azure}");
+}
+
+/// A header from a build that recorded `--drift-strategy all` names it.
+#[test]
+fn a_recorded_strategy_all_is_found_in_the_header() {
+    let line = |flags: &str| {
+        format!(
+            "# Generated by opentide — regenerate with `opentide setup ci github --drift {flags}`\n"
+        )
+    };
+    assert!(records_drift_strategy_all(&line("--drift-strategy all")));
+    assert!(records_drift_strategy_all(&line(
+        "--drift-platform x --drift-strategy all --drift-fix-pr"
+    )));
+    assert!(!records_drift_strategy_all(&line(
+        "--drift-strategy PREVIEW"
+    )));
+    assert!(!records_drift_strategy_all(&line("--drift-platform all")));
+    assert!(!records_drift_strategy_all(&line("")));
+    assert_eq!(
+        drift_options(&line("--drift-strategy all")),
+        DriftOptions::default()
+    );
 }

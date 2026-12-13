@@ -110,7 +110,7 @@ const GROUPS: &[(&str, &[&str], usize)] = &[
             "setup.skills.show",
             "setup.vscode",
         ],
-        92,
+        94,
     ),
     // Dry runs, and sends to tenants served from cassettes; `drift`, whose
     // cases all stop before a tenant answers (#3477).

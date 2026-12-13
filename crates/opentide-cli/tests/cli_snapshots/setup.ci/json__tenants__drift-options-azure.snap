@@ -757,14 +757,14 @@ variables:
   OPENTIDE_REPO_ROOT: $(Build.SourcesDirectory)
   OPENTIDE_VERSION: "0.28.1"
 
-# A deployment job on the production environment, so that the environment's
-# exclusive lock (an Exclusive Lock check on `production`, which the deploy's
+# A deployment job on the staging environment, so that the environment's
+# exclusive lock (an Exclusive Lock check on `staging`, which the deploy's
 # job holds too) makes the run wait for a deploy in progress. Create the check
-# in Azure DevOps: Pipelines, Environments, production, Approvals and checks.
+# in Azure DevOps: Pipelines, Environments, staging, Approvals and checks.
 jobs:
   - deployment: drift
     displayName: Compare the tenants with the repository
-    environment: production
+    environment: staging
     strategy:
       runOnce:
         deploy:
@@ -780,15 +780,11 @@ jobs:
                 set -- SPLUNK_TOKEN; for name; do if [ "$(printenv "$name")" = "\$($name)" ]; then unset "$name"; fi; done
                 mkdir -p opentide-reports
                 set +e
-                strategy="${OPENTIDE_DRIFT_STRATEGY:-PREVIEW}"
-                case "$strategy" in
-                  all) set -- --strategy PREVIEW --strategy RELEASE ;;
-                  *) set -- --strategy "$strategy" ;;
-                esac
+                set -- --strategy PREVIEW
                 if [ -n "${OPENTIDE_DRIFT_PLATFORM:-}" ]; then set -- "$@" --platform "$OPENTIDE_DRIFT_PLATFORM"
                 else for platform in splunk; do set -- "$@" --platform "$platform"; done; fi
                 if [ -n "${OPENTIDE_DRIFT_TENANT:-}" ]; then set -- "$@" --tenant "$OPENTIDE_DRIFT_TENANT"; fi
-                if [ "$strategy" != RELEASE ]; then opentide generate inflight prune || exit $?; fi
+                opentide generate inflight prune || exit $?
                 opentide --json drift "$@" --format markdown --output opentide-reports/drift.md > opentide-reports/drift.json
                 code=$?
                 set -e
@@ -811,15 +807,11 @@ jobs:
                 if sys.argv[1] == "find":
                     print(mine[0]["sourceRefName"].removeprefix("refs/heads/") if mine else "")
                 elif not mine:
-                    call("POST", "?api-version=7.1", {"sourceRefName": "refs/heads/" + sys.argv[2], "targetRefName": "refs/heads/" + sys.argv[3], "title": "opentide drift fix: write back what the tenants changed", "labels": [{"name": "opentide-drift-fix"}], "description": "opentide drift fix wrote back, on this branch, the findings whose drift policy says repository. Review the diff and merge it."})
+                    call("POST", "?api-version=7.1", {"sourceRefName": "refs/heads/" + sys.argv[2], "targetRefName": "refs/heads/" + sys.argv[3], "title": "opentide drift fix: write back what the tenants changed", "labels": [{"name": "opentide-drift-fix"}], "description": "opentide drift fix wrote back, on this branch, the findings whose drift policy says repository. The others are not written back; they are in the run's report. Review the diff and merge it."})
                 PY
                 )"
                 if [ "$code" -eq 1 ] && [ -f opentide-reports/drift.md ]; then
-                  strategy="${OPENTIDE_DRIFT_STRATEGY:-PREVIEW}"
-                  case "$strategy" in
-                    all) set -- --strategy PREVIEW --strategy RELEASE ;;
-                    *) set -- --strategy "$strategy" ;;
-                  esac
+                  set -- --strategy PREVIEW
                   if [ -n "${OPENTIDE_DRIFT_PLATFORM:-}" ]; then set -- "$@" --platform "$OPENTIDE_DRIFT_PLATFORM"
                   else for platform in splunk; do set -- "$@" --platform "$platform"; done; fi
                   if [ -n "${OPENTIDE_DRIFT_TENANT:-}" ]; then set -- "$@" --tenant "$OPENTIDE_DRIFT_TENANT"; fi
@@ -831,6 +823,8 @@ jobs:
                   fix=$?
                   set -e
                   if [ "$fix" -gt 1 ]; then echo "opentide drift fix failed (exit $fix)" >&2; exit "$fix"; fi
+                  # What the inflight prune removed is not a write-back.
+                  git checkout -- .opentide/inflight 2>/dev/null || true
                   fixed=false
                   if git diff --quiet; then
                     echo "drift fix: no finding is written back to the repository"

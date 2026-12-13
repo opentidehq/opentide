@@ -1,7 +1,7 @@
 - **`opentide setup ci --drift` takes options for the nightly run** ([#3591](https://github.com/opentidehq/opentide/issues/3591)). The run is no longer fixed to production tenants, every enabled platform, `17 3 * * *` and an issue.
-  - `--drift-strategy RELEASE|PREVIEW|all`: the tenants compared. `PREVIEW` and `all` first prune the inflight shards, and `all` passes both `--strategy` flags. On GitLab the job takes the resource group and environment of the tenants in scope.
+  - `--drift-strategy RELEASE|PREVIEW`: the tenants compared, fixed when the file is generated because one job holds one environment's credentials and one deploy lock (`all` is a usage error). `PREVIEW` first prunes the inflight shards, which never reach the fix pull request. The GitHub and Azure job takes the `production` or `staging` environment, and GitLab the matching resource group.
   - `--drift-platform` (repeatable): the platforms read, and the only ones whose credentials the drift job maps.
   - `--drift-schedule`: the cron, checked when given.
-  - `--drift-issue` / `--no-drift-issue`: with the issue off, the run only fails and keeps its reports.
+  - `--drift-issue` / `--no-drift-issue`: with the issue off, the run only fails and keeps its reports (Azure never files an issue, and warns).
   - `--drift-fix-pr` / `--no-drift-fix-pr`: after drift is found, the job runs `opentide drift fix --only repository --yes`, pushes the write-back to a branch `opentide/drift-fix-<date>` and opens or updates one pull request (a merge request on GitLab, a pull request on Azure Pipelines). It needs an opentide release that has `opentide drift fix`.
   - Each option is recorded in the generated file's `regenerate with` line and kept on a regenerate, as `--prune` is.

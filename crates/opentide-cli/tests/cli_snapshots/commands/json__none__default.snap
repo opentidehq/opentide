@@ -14605,7 +14605,7 @@ exit: 0
           "flags": [
             "--drift-strategy"
           ],
-          "help": "With --drift, the tenants the nightly run compares: RELEASE (production, the default), PREVIEW (staging, which holds a pull request's preview) or all (both). Omit to keep what the existing pipeline records",
+          "help": "With --drift, the tenants the nightly run compares: RELEASE (production, the default) or PREVIEW (staging, which holds a pull request's preview). One job holds one environment's credentials and one deploy lock, so `all` is refused. Omit to keep what the existing pipeline records",
           "is_flag": false,
           "multiple": false,
           "name": "drift_strategy",
@@ -15539,7 +15539,7 @@ exit: 0
           "flags": [
             "--drift-strategy"
           ],
-          "help": "With --drift, the tenants the nightly run compares: RELEASE (production, the default), PREVIEW (staging, which holds a pull request's preview) or all (both). Omit to keep what the existing pipeline records",
+          "help": "With --drift, the tenants the nightly run compares: RELEASE (production, the default) or PREVIEW (staging, which holds a pull request's preview). One job holds one environment's credentials and one deploy lock, so `all` is refused. Omit to keep what the existing pipeline records",
           "is_flag": false,
           "multiple": false,
           "name": "drift_strategy",

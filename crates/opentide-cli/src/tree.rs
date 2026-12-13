@@ -904,7 +904,7 @@ pub struct SetupPipelineFields {
     #[arg(
         long = "drift-strategy",
         value_enum,
-        help = "With --drift, the tenants the nightly run compares: RELEASE (production, the default), PREVIEW (staging, which holds a pull request's preview) or all (both). Omit to keep what the existing pipeline records",
+        help = "With --drift, the tenants the nightly run compares: RELEASE (production, the default) or PREVIEW (staging, which holds a pull request's preview). One job holds one environment's credentials and one deploy lock, so `all` is refused. Omit to keep what the existing pipeline records",
         value_name = "STRATEGY"
     )]
     pub drift_strategy: Option<DriftStrategy>,

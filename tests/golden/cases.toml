@@ -3088,7 +3088,7 @@ fixtures = ["tenants"]
 [[case]]
 command = "setup ci"
 variant = "drift-options-github"
-args = ["setup", "ci", "github", "--default-branch", "main", "--drift", "--drift-strategy", "all", "--drift-platform", "sentinel", "--drift-platform", "elastic", "--drift-schedule", "0 4 * * 1", "--drift-fix-pr", "--no-drift-issue", "--yes"]
+args = ["setup", "ci", "github", "--default-branch", "main", "--drift", "--drift-strategy", "PREVIEW", "--drift-platform", "sentinel", "--drift-platform", "elastic", "--drift-schedule", "0 4 * * 1", "--drift-fix-pr", "--no-drift-issue", "--yes"]
 fixtures = ["tenants"]
 
 [[case]]
@@ -3115,6 +3115,21 @@ fixtures = ["tenants"]
 command = "setup ci"
 variant = "drift-platform-not-enabled"
 args = ["setup", "ci", "github", "--drift", "--drift-platform", "datadog", "--yes"]
+fixtures = ["tenants"]
+
+# One job holds one environment's credentials and one deploy lock: `all` is a
+# usage error (exit 2), and Azure, which never files an issue, warns that
+# --no-drift-issue has no effect there and does not record it.
+[[case]]
+command = "setup ci"
+variant = "drift-strategy-all-refused"
+args = ["setup", "ci", "github", "--drift", "--drift-strategy", "all", "--yes"]
+fixtures = ["tenants"]
+
+[[case]]
+command = "setup ci"
+variant = "drift-no-issue-azure"
+args = ["setup", "ci", "azure", "--default-branch", "main", "--drift", "--no-drift-issue", "--yes"]
 fixtures = ["tenants"]
 
 # Drift options without --drift are ignored, with a warning.

@@ -754,6 +754,9 @@ fn app_token(
 pub struct DriftFlags {
     /// `--drift-strategy`.
     pub strategy: Option<ci::DriftStrategy>,
+    /// `--drift-strategy all`, which is refused: one job holds one
+    /// environment's credentials and one deploy lock.
+    pub strategy_all: bool,
     /// `--drift-platform`, in order; empty keeps the existing pipeline's.
     pub platforms: Vec<String>,
     /// `--drift-schedule`.
@@ -768,7 +771,7 @@ impl DriftFlags {
     /// The spellings of the flags that were given, for a warning.
     fn given(&self) -> Vec<&'static str> {
         let mut given = Vec::new();
-        if self.strategy.is_some() {
+        if self.strategy.is_some() || self.strategy_all {
             given.push("--drift-strategy");
         }
         if !self.platforms.is_empty() {
@@ -791,6 +794,8 @@ impl DriftFlags {
     }
 }
 
+const DRIFT_STRATEGY_ALL: &str = "`all` is not a drift strategy: one job holds one environment's credentials and one deploy lock, so it cannot read production and staging tenants safely. Use RELEASE or PREVIEW, and check the other strategy with `opentide drift --strategy ...`";
+
 /// The options of the nightly drift run: what the flags give over what the
 /// existing pipeline opentide wrote records (`warnings` says what is kept),
 /// or the defaults. A usage error for a `--drift-platform` the repository
@@ -807,6 +812,15 @@ fn drift_options(
         Ok(Some(old)) if generated(old) && ci::drift(old) => ci::drift_options(old),
         _ => ci::DriftOptions::default(),
     };
+    if matches!(before, Ok(Some(old)) if generated(old) && ci::records_drift_strategy_all(old))
+        && flags.strategy.is_none()
+    {
+        return Err(bad_parameter(
+            &format!("{pipeline} records --drift-strategy all. {DRIFT_STRATEGY_ALL}"),
+            &["--drift-strategy"],
+            Some("--drift-strategy"),
+        ));
+    }
     let mut options = recorded.clone();
     if let Some(strategy) = flags.strategy {
         options.strategy = strategy;
@@ -822,6 +836,16 @@ fn drift_options(
     }
     if let Some(issue) = flags.issue {
         options.issue = issue;
+    }
+    if args.provider == Provider::Azure {
+        // Azure never files an issue: the run fails and publishes its reports.
+        if flags.issue == Some(false) {
+            warnings.push(
+                "--no-drift-issue has no effect on azure: the drift run never files an issue there, it fails and publishes the reports"
+                    .to_owned(),
+            );
+        }
+        options.issue = true;
     }
     if let Some(fix_pr) = flags.fix_pr {
         options.fix_pr = fix_pr;
@@ -1352,6 +1376,13 @@ pub(crate) fn check_pipeline_values(args: &CiArgs) -> Result<(), Box<Report>> {
             ),
             &["--variable-group"],
             Some("--variable-group"),
+        ));
+    }
+    if args.drift_flags.strategy_all {
+        return Err(bad_parameter(
+            DRIFT_STRATEGY_ALL,
+            &["--drift-strategy"],
+            Some("--drift-strategy"),
         ));
     }
     if let Some(cron) = &args.drift_flags.schedule
