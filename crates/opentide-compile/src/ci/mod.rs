@@ -250,7 +250,11 @@ pub enum DriftStrategy {
 impl DriftStrategy {
     /// The word the command line and the header spell it with.
     pub const fn name(self) -> &'static str {
-        "" /* ~ changed by cargo-mutants ~ */
+        match self {
+            Self::Release => "RELEASE",
+            Self::Preview => "PREVIEW",
+            Self::All => "all",
+        }
     }
 
     /// The strategy `name` spells, exactly as [`Self::name`] does.
@@ -321,7 +325,7 @@ pub fn validate_cron(cron: &str) -> Result<String, String> {
         ("day of week", 0, 6, &DAYS, 0),
     ];
     let words: Vec<&str> = cron.split_whitespace().collect();
-    if words.len() != fields.len() {
+    if words.len() == /* ~ changed by cargo-mutants ~ */ fields.len() {
         return Err(format!(
             "a cron has five fields (minute hour day-of-month month day-of-week), not {}",
             words.len()
