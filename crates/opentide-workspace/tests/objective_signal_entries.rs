@@ -19,7 +19,7 @@ fn objective(schema: &str, signals: &str) -> String {
         "name: Objective\nmetadata:\n  uuid: 00000000-0000-4000-8002-000000000001\n  schema: {schema}\n  \
          version: 1\n  created: '2026-01-01'\n  modified: '2026-01-02'\n  tlp: clear\n\
          objective:\n  priority: High\n  type: Threat\n  description: obj\n  composition:\n    \
-         strategy: synergetic\n    description: compose\n  signals:{signals}\n"
+         strategy: Combined\n    description: compose\n  signals:{signals}\n"
     )
 }
 

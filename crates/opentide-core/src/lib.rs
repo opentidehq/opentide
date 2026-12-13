@@ -3873,6 +3873,10 @@ pub mod codes {
             => "A Tide object does not match its schema: a required field is missing, or a value has the wrong shape.";
         VOCAB_UNKNOWN = "vocab_unknown" => "A value is not in the vocabulary its field draws from.";
         INVALID_UUID = "invalid_uuid" => "An object id is not a version 4 UUID.";
+        BINDING_REQUIRES_1_1 = "binding_requires_1_1"
+            => "A signal binding (reuse) is written on an objective::1.0 document, which only takes definitions.";
+        SIGNAL_ENTRY_MIXED = "signal_entry_mixed"
+            => "An objective signal entry is both a binding and a definition, or neither.";
         DUPLICATE_ID = "duplicate_id" => "Two object files carry the same UUID.";
         INVALID_REF = "invalid_ref" => "A reference names an object the workspace does not have.";
         CHAINING_RELATION_UNKNOWN = "chaining_relation_unknown"

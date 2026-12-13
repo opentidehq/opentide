@@ -40,6 +40,20 @@ fn errors(text: &str) -> Vec<Diagnostic> {
     workspace.validate(&Options::default()).report.issues
 }
 
+/// The errors of `text` but the vocabulary finding every fixture earns: they write
+/// `composition.strategy: synergetic`, which the bundled `detection.composition` vocabulary does
+/// not hold (`Combined`, `Independent`, ...). [`the_fixtures_strategy_is_not_in_the_vocabulary`]
+/// holds that difference.
+fn shape_errors(text: &str) -> Vec<Diagnostic> {
+    errors(text)
+        .into_iter()
+        .filter(|issue| {
+            !(issue.code == "vocab_unknown"
+                && issue.field_path == ["objective", "composition", "strategy"])
+        })
+        .collect()
+}
+
 fn found(issues: &[Diagnostic]) -> Vec<(&str, Vec<&str>)> {
     issues
         .iter()
@@ -53,9 +67,18 @@ fn found(issues: &[Diagnostic]) -> Vec<(&str, Vec<&str>)> {
 }
 
 #[test]
+fn the_fixtures_strategy_is_not_in_the_vocabulary() {
+    let issues = errors(&fixture("valid/objective-1.1.yaml"));
+    assert_eq!(
+        found(&issues),
+        [("vocab_unknown", vec!["objective", "composition", "strategy"])]
+    );
+}
+
+#[test]
 fn the_valid_fixtures_have_no_error() {
     for name in ["valid/objective-1.0.yaml", "valid/objective-1.1.yaml"] {
-        let issues = errors(&fixture(name));
+        let issues = shape_errors(&fixture(name));
         assert_eq!(found(&issues), Vec::<(&str, Vec<&str>)>::new(), "{name}");
     }
 }
@@ -64,7 +87,7 @@ fn the_valid_fixtures_have_no_error() {
 fn the_binding_fixture_is_valid_in_shape() {
     // Its threat is in no workspace here, and its `reuse` names a signal of the other fixture:
     // the references are the cross-object checks'.
-    let issues = errors(&fixture("cross-object/objective-reuses-signal.yaml"));
+    let issues = shape_errors(&fixture("cross-object/objective-reuses-signal.yaml"));
     assert_eq!(
         found(&issues),
         [("invalid_ref", vec!["objective", "threats", "0"])]
@@ -73,7 +96,7 @@ fn the_binding_fixture_is_valid_in_shape() {
 
 #[test]
 fn a_binding_on_objective_1_0_is_binding_requires_1_1_at_its_reuse() {
-    let issues = errors(&fixture("invalid/objective-1.0-signal-binding.yaml"));
+    let issues = shape_errors(&fixture("invalid/objective-1.0-signal-binding.yaml"));
     assert_eq!(
         found(&issues),
         [(
@@ -103,7 +126,7 @@ fn a_binding_on_objective_1_0_is_binding_requires_1_1_at_its_reuse() {
 
 #[test]
 fn a_binding_beside_a_definition_field_is_signal_entry_mixed_at_the_entry() {
-    let issues = errors(&fixture("invalid/objective-signal-entry-mixed.yaml"));
+    let issues = shape_errors(&fixture("invalid/objective-signal-entry-mixed.yaml"));
     assert_eq!(
         found(&issues),
         [("signal_entry_mixed", vec!["objective", "signals", "0"])]
@@ -113,7 +136,7 @@ fn a_binding_beside_a_definition_field_is_signal_entry_mixed_at_the_entry() {
 
 #[test]
 fn a_reuse_that_is_not_a_uuid_v4_is_invalid_uuid_at_its_value() {
-    let issues = errors(&fixture("invalid/objective-signal-bad-uuid.yaml"));
+    let issues = shape_errors(&fixture("invalid/objective-signal-bad-uuid.yaml"));
     assert_eq!(
         found(&issues),
         [("invalid_uuid", vec!["objective", "signals", "0", "reuse"])]
@@ -123,13 +146,13 @@ fn a_reuse_that_is_not_a_uuid_v4_is_invalid_uuid_at_its_value() {
 
 #[test]
 fn a_root_composition_is_an_unknown_key() {
-    let issues = errors(&fixture("invalid/objective-root-composition.yaml"));
+    let issues = shape_errors(&fixture("invalid/objective-root-composition.yaml"));
     assert_eq!(found(&issues), [("schema_validation", vec!["composition"])]);
 }
 
 #[test]
 fn an_unknown_key_on_a_binding_is_the_models_unknown_key_only() {
-    let issues = errors(&fixture("invalid/objective-signal-unknown-key.yaml"));
+    let issues = shape_errors(&fixture("invalid/objective-signal-unknown-key.yaml"));
     let found = found(&issues);
     assert_eq!(found.len(), 1, "{found:?}");
     assert_eq!(found[0].0, "schema_validation");
