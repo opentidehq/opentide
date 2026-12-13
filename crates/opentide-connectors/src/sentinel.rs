@@ -448,12 +448,15 @@ const DURATIONS: [&str; 4] = [
 /// Whether the workspace's rule *held* is what a `PUT` of *sent* would leave:
 /// a `PUT` replaces the whole resource, so every member opentide sends has
 /// the same value on the workspace (`same`), and every other member the
-/// workspace has is one ARM writes itself ([`SERVER_FIELDS`],
+/// workspace has is one ARM writes itself (`SERVER_FIELDS`,
 /// `lastModifiedUtc`), is empty (`null`, `false`, `""`, `[]`, `{}`) or is a
-/// default ARM gives a member the rule leaves out ([`arm_default`]). A
+/// default ARM gives a member the rule leaves out (`arm_default`). A
 /// member opentide sent once and no longer sends keeps its value until a
 /// write replaces it: the rule is then not held, and is written.
-fn holds(held: &Json, sent: &Json) -> bool {
+///
+/// A deploy calls this before its `PUT`, and `opentide drift` calls the same
+/// function for its verdict ([`crate::connector::Audit::of`]).
+pub fn holds(held: &Json, sent: &Json) -> bool {
     same_object(sent, held, Level::Rule)
 }
 
@@ -1046,6 +1049,103 @@ impl Deployer for Sentinel {
     }
 }
 
+/// What ARM does to an analytics rule between the `PUT` and the `GET`, as
+/// [`holds`] reads it (`opentide drift`): the members ARM writes itself
+/// (`SERVER_FIELDS`, `lastModifiedUtc`), the durations it answers in its
+/// own form, compared by their seconds (`DURATIONS`), and the trigger it
+/// gives a rule that sends none (`arm_default`). A `PUT` replaces the whole
+/// rule, so a member set by hand in the portal is a difference.
+pub const DRIFT: crate::drift::Profile = crate::drift::Profile {
+    owned: None,
+    server: &[
+        "etag",
+        "id",
+        "name",
+        "type",
+        "systemData",
+        "properties.lastModifiedUtc",
+    ],
+    report_added: true,
+    default: drift_default,
+    durations: &[
+        "properties.queryFrequency",
+        "properties.queryPeriod",
+        "properties.suppressionDuration",
+        "properties.incidentConfiguration.groupingConfiguration.lookbackDuration",
+    ],
+    seconds: drift_seconds,
+    sets: &[],
+    trim_end: false,
+    // ARM ids and the people behind `systemData` are the server's, never
+    // compared; the tenant's own identifiers are masked from every printed
+    // value (`crate::drift::mask`).
+    secrets: &[],
+    omitted: crate::drift::no_default,
+    required: &["enabled"],
+    null_is_absent: false,
+    empties_equal: true,
+};
+
+/// [`DRIFT`]'s defaults: ARM's trigger ([`arm_default`]).
+fn drift_default(pattern: &str, value: &Json) -> bool {
+    pattern
+        .strip_prefix("properties.")
+        .is_some_and(|key| arm_default(key, value))
+}
+
+/// [`DRIFT`]'s durations: an ISO 8601 duration's seconds, in opentide's form
+/// or ARM's.
+fn drift_seconds(text: &str) -> Option<i64> {
+    opentide_compile::duration::sentinel_seconds(text)
+        .ok()
+        .and_then(|seconds| i64::try_from(seconds).ok())
+}
+
+impl crate::connector::Auditor for Sentinel {
+    /// The `GET` of the analytics rule a deploy makes before its `PUT`, and
+    /// the verdict of the deploy's own check ([`holds`]): the rule is in sync
+    /// when a deploy would not write it. [`DRIFT`] lists the fields that
+    /// differ.
+    fn audit<'a>(
+        &'a self,
+        cx: TenantContext<'a>,
+        request: &'a crate::connector::AuditRequest,
+    ) -> BoxFuture<'a, Result<crate::connector::Audit, crate::connector::AuditError>> {
+        Box::pin(async move {
+            self.open_tenant(cx).await?;
+            let held = self
+                .read(cx, &request.rule_id)
+                .await?
+                .map_err(|error| crate::connector::AuditError::answered(error.status))?;
+            Ok(audit_held(request, held.as_ref()))
+        })
+    }
+}
+
+/// The verdict on the rule the tenant holds (`held`, `None` when it has
+/// none): [`holds`] decides, [`DRIFT`] explains, each on the body with its
+/// placeholders replaced by what the tenant holds. The read-back's whole
+/// comparison, apart from the read, which the parity fixtures run.
+pub fn audit_held(
+    request: &crate::connector::AuditRequest,
+    held: Option<&Json>,
+) -> crate::connector::Audit {
+    crate::connector::Audit::of(
+        request.expect,
+        held,
+        |held| {
+            !holds(
+                held,
+                &crate::drift::resolve_placeholders(&request.body, held),
+            )
+        },
+        |held| {
+            let sent = crate::drift::resolve_placeholders(&request.body, held);
+            crate::drift::diff(&sent, held, &DRIFT)
+        },
+    )
+}
+
 impl QueryRunner for Sentinel {
     /// A Log Analytics query over the request's window.
     fn run<'a>(
@@ -1086,6 +1186,10 @@ impl Platform for Sentinel {
     }
 
     fn query_runner(&self) -> Option<&dyn QueryRunner> {
+        Some(self)
+    }
+
+    fn auditor(&self) -> Option<&dyn crate::connector::Auditor> {
         Some(self)
     }
 }
@@ -1469,5 +1573,56 @@ mod tests {
         );
         assert_eq!(datetime("not a date"), None);
         assert_eq!(native(Some("guid"), &Json::Int(3)), Json::Str("3".into()));
+    }
+
+    /// `opentide drift` finds no drift exactly where a deploy finds the
+    /// rule held and sends nothing ([`holds`]).
+    #[test]
+    fn drift_agrees_with_the_deploys_read_before_write() {
+        let parse = |text: &str| serde_json::from_str::<Json>(text).unwrap_or(Json::Null);
+        let sent = parse(
+            r#"{"kind": "Scheduled", "properties": {"displayName": "r", "enabled": true,
+                "query": "T | take 1", "queryFrequency": "PT01H00M00S", "severity": "High",
+                "incidentConfiguration": {"createIncident": true, "groupingConfiguration":
+                {"enabled": false, "lookbackDuration": "PT05H00M00S"}}}}"#,
+        );
+        let held = [
+            // As ARM answers it: its own members, durations, defaults.
+            r#"{"id": "/x", "etag": "1", "name": "u", "type": "t", "kind": "Scheduled",
+                "properties": {"displayName": "r", "enabled": true, "query": "T | take 1",
+                "queryFrequency": "PT1H", "severity": "High", "lastModifiedUtc": "now",
+                "triggerOperator": "GreaterThan", "triggerThreshold": 0, "tactics": [],
+                "incidentConfiguration": {"createIncident": true, "groupingConfiguration":
+                {"enabled": false, "lookbackDuration": "PT5H"}}}}"#,
+            // The query edited in the portal.
+            r#"{"kind": "Scheduled", "properties": {"displayName": "r", "enabled": true,
+                "query": "T | take 2", "queryFrequency": "PT1H", "severity": "High",
+                "incidentConfiguration": {"createIncident": true, "groupingConfiguration":
+                {"enabled": false, "lookbackDuration": "PT5H"}}}}"#,
+            // Disabled in the portal.
+            r#"{"kind": "Scheduled", "properties": {"displayName": "r", "enabled": false,
+                "query": "T | take 1", "queryFrequency": "PT1H", "severity": "High",
+                "incidentConfiguration": {"createIncident": true, "groupingConfiguration":
+                {"enabled": false, "lookbackDuration": "PT5H"}}}}"#,
+            // A member set by hand that the `PUT` would drop.
+            r#"{"kind": "Scheduled", "properties": {"displayName": "r", "enabled": true,
+                "query": "T | take 1", "queryFrequency": "PT1H", "severity": "High",
+                "tactics": ["Execution"],
+                "incidentConfiguration": {"createIncident": true, "groupingConfiguration":
+                {"enabled": false, "lookbackDuration": "PT5H"}}}}"#,
+        ];
+        let expected_paths = [
+            Vec::<&str>::new(),
+            vec!["properties.query"],
+            vec!["properties.enabled"],
+            vec!["properties.tactics"],
+        ];
+        for (held, paths) in held.iter().zip(expected_paths) {
+            let held = parse(held);
+            let found = crate::drift::diff(&sent, &held, &DRIFT);
+            assert_eq!(holds(&held, &sent), found.is_empty(), "{held:?}");
+            let found: Vec<&str> = found.iter().map(|d| d.path.as_str()).collect();
+            assert_eq!(found, paths);
+        }
     }
 }

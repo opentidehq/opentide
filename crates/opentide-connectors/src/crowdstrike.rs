@@ -16,6 +16,10 @@
 //! The rule bodies are `opentide-compile`'s (`crowdstrike::compile`), as
 //! bytes: a create's correlation rule, an update's (or a disable's) one-rule
 //! list with the id.
+//!
+//! [`unchanged`] says whether a rule the tenant answers a read with already
+//! holds what an update would write (a pure function; the deploy does not
+//! read before it writes).
 
 use std::sync::Arc;
 use std::time::Duration;
@@ -299,6 +303,163 @@ fn messages_of(status: &Status) -> Vec<String> {
             other => Json::to_text(other),
         })
         .collect()
+}
+
+/// Members whose empty value, `""` or `null`, is the same as the tenant
+/// holding none: an update sends them empty to clear them (`PATCH` keeps a
+/// field it omits, [`opentide_compile::crowdstrike::update_rule`]). Not
+/// `operation.start_on` and `operation.stop_on`: no update sends them empty,
+/// so a tenant that holds one the update does not send holds a difference.
+const CLEARED: [&str; 2] = ["tactic", "technique"];
+
+/// The members Falcon writes itself, at the rule's top level: a rule the
+/// tenant holds with them is no different for it. Every other member the
+/// tenant holds that the update does not send is a difference.
+const WRITTEN_BY_FALCON: [&str; 7] = [
+    "id",
+    "rule_id",
+    "created_on",
+    "last_updated_on",
+    "version",
+    "user_id",
+    "user_uuid",
+];
+
+/// Whether the rule the tenant answers a read with (*held*, one item of
+/// `resources`) already holds what the update *expected* would write.
+///
+/// Every member *expected* sends must be what the tenant holds, and the
+/// tenant must hold no other member than `WRITTEN_BY_FALCON`'s, so a form
+/// the read gives that is not known (a member this function does not name)
+/// is a difference, never a pass. The rule's `id` is the key, not a field. A
+/// `CLEARED` member sent as `""` or `null` is held empty or not at all.
+/// Numbers are compared by value (`70` is `70.0`), `@every` and `lookback`
+/// durations by their length (`1h` is `60m` is `1h0m`), `start_on` and
+/// `stop_on` by the instant they name; text that does not read as one is the
+/// same only as itself. The `comment` is compared like any member: a tenant
+/// that does not report it holds a rule that differs. A *held* or an
+/// *expected* that is not an object is never unchanged.
+#[must_use]
+pub fn unchanged(held: &Json, expected: &Json) -> bool {
+    match (held, expected) {
+        (Json::Object(held), Json::Object(expected)) => {
+            expected
+                .iter()
+                .filter(|(key, _)| key.as_str() != "id")
+                .all(|(key, value)| holds(key, value, held.get(key)))
+                && held.keys().all(|key| {
+                    expected.contains_key(key) || WRITTEN_BY_FALCON.contains(&key.as_str())
+                })
+        }
+        _ => false,
+    }
+}
+
+/// Whether the tenant's *held* value (`None`: no such member) is what
+/// *expected* writes at *path*.
+fn holds(path: &str, expected: &Json, held: Option<&Json>) -> bool {
+    if CLEARED.contains(&path) && is_empty(expected) {
+        return held.is_none_or(is_empty);
+    }
+    let Some(held) = held else {
+        return false;
+    };
+    match (expected, held) {
+        (Json::Object(expected), Json::Object(held)) => {
+            expected
+                .iter()
+                .all(|(key, value)| holds(&format!("{path}.{key}"), value, held.get(key)))
+                && held.keys().all(|key| expected.contains_key(key))
+        }
+        (Json::Str(expected), Json::Str(held)) => match path {
+            "operation.schedule.definition" => same_duration(
+                expected.strip_prefix("@every ").unwrap_or(expected),
+                held.strip_prefix("@every ").unwrap_or(held),
+            ),
+            "search.lookback" => same_duration(expected, held),
+            "operation.start_on" | "operation.stop_on" => same_instant(expected, held),
+            _ => expected == held,
+        },
+        _ => match (number(expected), number(held)) {
+            (Some(expected), Some(held)) => expected == held,
+            _ => expected == held,
+        },
+    }
+}
+
+/// `null`, `""`, `[]` and `{}`.
+fn is_empty(value: &Json) -> bool {
+    match value {
+        Json::Null => true,
+        Json::Str(text) => text.is_empty(),
+        Json::Array(items) => items.is_empty(),
+        Json::Object(members) => members.is_empty(),
+        _ => false,
+    }
+}
+
+/// A number as text, `70.0` as `70`, so `70` and `70.0` are one value.
+fn number(value: &Json) -> Option<String> {
+    match value {
+        Json::Int(_) | Json::UInt(_) | Json::Float(_) => {
+            let text = value.to_compact();
+            Some(text.strip_suffix(".0").map_or(text.clone(), str::to_owned))
+        }
+        _ => None,
+    }
+}
+
+/// Two Go durations (`1h0m`, `90m`, `30s`) by their length; text that is
+/// not a Go duration on both sides is the same only when it is the same
+/// text.
+fn same_duration(sent: &str, held: &str) -> bool {
+    match (nanoseconds(sent), nanoseconds(held)) {
+        (Some(sent), Some(held)) => sent == held,
+        _ => sent == held,
+    }
+}
+
+/// The length of a Go duration (`1h30m`, `500ms`): integer amounts with the
+/// units `ns`, `us`, `µs`, `ms`, `s`, `m` and `h`, at least one.
+fn nanoseconds(text: &str) -> Option<u128> {
+    let mut rest = text;
+    let mut total: u128 = 0;
+    let mut any = false;
+    while !rest.is_empty() {
+        let digits = rest
+            .find(|c: char| !c.is_ascii_digit())
+            .unwrap_or(rest.len());
+        let amount: u128 = rest.get(..digits)?.parse().ok()?;
+        rest = rest.get(digits..)?;
+        let unit = rest
+            .find(|c: char| c.is_ascii_digit())
+            .unwrap_or(rest.len());
+        let scale: u128 = match rest.get(..unit)? {
+            "ns" => 1,
+            "us" | "\u{b5}s" | "\u{3bc}s" => 1_000,
+            "ms" => 1_000_000,
+            "s" => 1_000_000_000,
+            "m" => 60_000_000_000,
+            "h" => 3_600_000_000_000,
+            _ => return None,
+        };
+        total = total.checked_add(amount.checked_mul(scale)?)?;
+        rest = rest.get(unit..)?;
+        any = true;
+    }
+    any.then_some(total)
+}
+
+/// Two timestamps by the instant they name; text that is not a timestamp on
+/// both sides is the same only when it is the same text.
+fn same_instant(sent: &str, held: &str) -> bool {
+    match (
+        sent.parse::<jiff::Timestamp>(),
+        held.parse::<jiff::Timestamp>(),
+    ) {
+        (Ok(sent), Ok(held)) => sent == held,
+        _ => sent == held,
+    }
 }
 
 /// The body of a 2xx answer as the object type `T`: its default where it is
@@ -1030,5 +1191,362 @@ mod tests {
         assert!(opentide_cql::parses(&written));
         // With a space before them the slashes are a comment: no pipe is there.
         assert_eq!(cql_with_limit("% //H|", 10), "% //H|\n| head(limit=11)");
+    }
+
+    fn parse(text: &str) -> Json {
+        serde_json::from_str(text).unwrap()
+    }
+
+    /// The rule as the read answers it: the members the deploy sends, and
+    /// the ones Falcon writes itself (ids, timestamps, a version, a creator,
+    /// a state, an `expires_on`, an unsent search member).
+    fn held() -> Json {
+        parse(
+            r#"{"id":"cs-1","rule_id":"r-1","name":"N","description":"D","customer_id":"abc",
+            "severity":70,"status":"active","tactic":"TA0002","technique":"T1059",
+            "search":{"outcome":"detection","filter":"a=b","lookback":"1h0m",
+            "trigger_mode":"summary"},
+            "operation":{"schedule":{"definition":"@every 1h0m"},"start_on":"2025-04-15T19:00:00Z",
+            "stop_on":"2026-01-01T10:00:00Z"},
+            "comment":"c","created_on":"2025-01-01T00:00:00Z","last_updated_on":"2025-02-01T00:00:00Z",
+            "version":4,"user_id":"u","user_uuid":"uu"}"#,
+        )
+    }
+
+    /// The update the deploy sends for [`held`], its durations written
+    /// another way (`1h` for `1h0m`, `60m` for `1h`).
+    fn sent() -> Json {
+        parse(
+            r#"{"name":"N","description":"D","customer_id":"abc","severity":70,
+            "search":{"outcome":"detection","filter":"a=b","lookback":"1h","trigger_mode":"summary"},
+            "operation":{"schedule":{"definition":"@every 60m"},"start_on":"2025-04-15T19:00:00Z",
+            "stop_on":"2026-01-01T10:00:00Z"},
+            "status":"active","tactic":"TA0002","technique":"T1059","comment":"c","id":"cs-1"}"#,
+        )
+    }
+
+    /// *base* with the member at *path* (dot-separated) set to *value*, or
+    /// removed for `None`.
+    fn with(base: &Json, path: &str, value: Option<Json>) -> Json {
+        fn walk(node: &mut Json, path: &[&str], value: Option<Json>) {
+            let Json::Object(object) = node else {
+                panic!("not an object at {path:?}")
+            };
+            let (key, rest) = path.split_first().unwrap();
+            if rest.is_empty() {
+                match value {
+                    Some(value) => {
+                        object.insert((*key).to_owned(), value);
+                    }
+                    None => {
+                        object.shift_remove(*key);
+                    }
+                }
+            } else {
+                walk(object.get_mut(*key).unwrap(), rest, value);
+            }
+        }
+        let mut copy = base.clone();
+        walk(&mut copy, &path.split('.').collect::<Vec<_>>(), value);
+        copy
+    }
+
+    #[test]
+    fn a_rule_held_as_expected_is_unchanged_whatever_falcon_writes_itself() {
+        assert!(unchanged(&held(), &sent()));
+        // The id of the update is its key, not a field.
+        assert!(unchanged(
+            &held(),
+            &with(&sent(), "id", Some("other".into()))
+        ));
+        // The members Falcon writes itself take any value.
+        for path in [
+            "id",
+            "rule_id",
+            "created_on",
+            "last_updated_on",
+            "version",
+            "user_id",
+            "user_uuid",
+        ] {
+            assert!(
+                unchanged(&with(&held(), path, Some("changed".into())), &sent()),
+                "{path}"
+            );
+            assert!(
+                unchanged(&with(&held(), path, None), &sent()),
+                "{path} absent"
+            );
+        }
+    }
+
+    #[test]
+    fn a_member_the_tenant_holds_that_is_not_expected_nor_falcons_is_a_difference() {
+        for path in [
+            "state",
+            "mitre_attack",
+            "search.extra",
+            "operation.expires_on",
+            "operation.schedule.extra",
+        ] {
+            assert!(
+                !unchanged(&with(&held(), path, Some("x".into())), &sent()),
+                "{path}"
+            );
+            // Even held empty: its form is not known.
+            assert!(
+                !unchanged(&with(&held(), path, Some("".into())), &sent()),
+                "{path} empty"
+            );
+        }
+    }
+
+    #[test]
+    fn each_member_sent_that_the_tenant_holds_differently_is_a_difference() {
+        for (path, value) in [
+            ("name", "N2"),
+            ("description", "D2"),
+            ("customer_id", "abd"),
+            ("status", "inactive"),
+            ("tactic", "TA0003"),
+            ("technique", "T1060"),
+            ("search.outcome", "incident"),
+            ("search.filter", "a=c"),
+            ("search.trigger_mode", "verbose"),
+            ("search.lookback", "2h"),
+            ("operation.schedule.definition", "@every 2h"),
+            ("operation.start_on", "2025-04-15T19:00:01Z"),
+            ("operation.stop_on", "2026-01-01T10:00:01Z"),
+            ("comment", "other"),
+        ] {
+            assert!(
+                !unchanged(&held(), &with(&sent(), path, Some(value.into()))),
+                "{path}"
+            );
+        }
+        assert!(!unchanged(
+            &held(),
+            &with(&sent(), "severity", Some(Json::Int(90)))
+        ));
+    }
+
+    #[test]
+    fn a_member_sent_that_the_tenant_does_not_hold_is_a_difference() {
+        for path in [
+            "name",
+            "description",
+            "customer_id",
+            "severity",
+            "status",
+            "search",
+            "search.filter",
+            "search.lookback",
+            "operation.schedule.definition",
+            "operation.start_on",
+            "tactic",
+        ] {
+            assert!(!unchanged(&with(&held(), path, None), &sent()), "{path}");
+        }
+        // A sent `search` the tenant holds as a string is not the same value.
+        assert!(!unchanged(
+            &with(&held(), "search", Some("x".into())),
+            &sent()
+        ));
+    }
+
+    #[test]
+    fn a_cleared_member_is_the_same_as_one_the_tenant_holds_empty_or_not_at_all() {
+        let clears = |path: &str| with(&sent(), path, Some("".into()));
+        for path in ["tactic", "technique"] {
+            // Sent as `""`: held absent, `null` or `""` is unchanged; held set is not.
+            assert!(
+                unchanged(&with(&held(), path, None), &clears(path)),
+                "{path} absent"
+            );
+            assert!(
+                unchanged(&with(&held(), path, Some(Json::Null)), &clears(path)),
+                "{path} null"
+            );
+            assert!(
+                unchanged(&with(&held(), path, Some("".into())), &clears(path)),
+                "{path} empty"
+            );
+            assert!(!unchanged(&held(), &clears(path)), "{path} set");
+            // Sent as `null`, the same.
+            let nulled = with(&sent(), path, Some(Json::Null));
+            assert!(
+                unchanged(&with(&held(), path, None), &nulled),
+                "{path} null sent"
+            );
+            assert!(!unchanged(&held(), &nulled), "{path} null sent, held set");
+        }
+        // A member sent set that the tenant holds empty is a difference.
+        assert!(!unchanged(
+            &with(&held(), "tactic", Some("".into())),
+            &sent()
+        ));
+        // Only those two members are cleared by an empty value: an empty
+        // name is not the absent one.
+        assert!(!unchanged(
+            &with(&held(), "name", None),
+            &with(&sent(), "name", Some("".into()))
+        ));
+    }
+
+    #[test]
+    fn a_bound_the_tenant_holds_that_the_update_does_not_send_is_a_difference() {
+        // The repository no longer sets it, and a PATCH would keep it: drift reports it.
+        for path in ["operation.start_on", "operation.stop_on"] {
+            let expected = with(&sent(), path, None);
+            assert!(!unchanged(&held(), &expected), "{path} held");
+            // Whatever form the tenant holds it in, even an empty one.
+            for form in [Json::Null, "".into()] {
+                assert!(
+                    !unchanged(&with(&held(), path, Some(form)), &expected),
+                    "{path} held empty"
+                );
+            }
+            assert!(
+                unchanged(&with(&held(), path, None), &expected),
+                "{path} held none"
+            );
+        }
+    }
+
+    #[test]
+    fn numbers_are_compared_by_value() {
+        let by = |severity: Json| unchanged(&held(), &with(&sent(), "severity", Some(severity)));
+        assert!(by(Json::Int(70)));
+        assert!(by(Json::Float(70.0)));
+        assert!(!by(Json::Float(70.5)));
+        assert!(!by(Json::Int(7)));
+        // The tenant's `70.0` is `70`; a number is not its text.
+        assert!(unchanged(
+            &with(&held(), "severity", Some(Json::Float(70.0))),
+            &sent()
+        ));
+        assert!(!by("70".into()));
+    }
+
+    #[test]
+    fn durations_are_compared_by_their_length() {
+        let definition = |text: &str| {
+            unchanged(
+                &held(),
+                &with(&sent(), "operation.schedule.definition", Some(text.into())),
+            )
+        };
+        for same in [
+            "@every 1h0m",
+            "@every 1h",
+            "@every 60m",
+            "@every 3600s",
+            "@every 59m60s",
+            "@every 3600000ms",
+        ] {
+            assert!(definition(same), "{same}");
+        }
+        for different in ["@every 2h", "@every 1h1s", "@every 1m", "@every 1"] {
+            assert!(!definition(different), "{different}");
+        }
+        // The same text that is no duration on either side is the same.
+        let odd = |held: &str, sent: &str| {
+            unchanged(
+                &with(&self::held(), "search.lookback", Some(held.into())),
+                &with(&self::sent(), "search.lookback", Some(sent.into())),
+            )
+        };
+        assert!(odd("soon", "soon"));
+        assert!(!odd("soon", "later"));
+        assert!(!odd("1h", "soon"));
+        assert!(!odd("", "1h"));
+        assert!(!odd("1h", ""));
+        let lookback = |text: &str| {
+            unchanged(
+                &with(&held(), "search.lookback", Some("90m".into())),
+                &with(&sent(), "search.lookback", Some(text.into())),
+            )
+        };
+        assert!(lookback("1h30m"));
+        assert!(lookback("5400s"));
+        assert!(!lookback("1h31m"));
+    }
+
+    #[test]
+    fn a_go_duration_is_integer_amounts_with_units() {
+        for (text, nanoseconds) in [
+            ("1ns", 1),
+            ("1us", 1_000),
+            ("1\u{b5}s", 1_000),
+            ("1\u{3bc}s", 1_000),
+            ("1ms", 1_000_000),
+            ("1s", 1_000_000_000),
+            ("1m", 60_000_000_000),
+            ("1h", 3_600_000_000_000),
+            ("1h30m15s", 5_415_000_000_000),
+            ("0s", 0),
+        ] {
+            assert_eq!(super::nanoseconds(text), Some(nanoseconds), "{text}");
+        }
+        for text in [
+            "",
+            "h",
+            "1",
+            "1d",
+            "1.5h",
+            "-1h",
+            "1h 30m",
+            "1hh",
+            "99999999999999999999999999999999999999h",
+        ] {
+            assert_eq!(super::nanoseconds(text), None, "{text}");
+        }
+    }
+
+    #[test]
+    fn instants_are_compared_by_the_moment_they_name() {
+        let start = |text: &str| {
+            unchanged(
+                &held(),
+                &with(&sent(), "operation.start_on", Some(text.into())),
+            )
+        };
+        assert!(start("2025-04-15T19:00:00Z"));
+        assert!(start("2025-04-15T19:00:00.000Z"));
+        assert!(start("2025-04-15T21:00:00+02:00"));
+        assert!(!start("2025-04-15T19:00:01Z"));
+        // Text that is no timestamp is the same only as itself.
+        let held_text = |held: &str, sent: &str| {
+            unchanged(
+                &with(&self::held(), "operation.start_on", Some(held.into())),
+                &with(&self::sent(), "operation.start_on", Some(sent.into())),
+            )
+        };
+        assert!(held_text("someday", "someday"));
+        assert!(!held_text("someday", "sometime"));
+        assert!(!held_text("2025-04-15T19:00:00Z", "someday"));
+    }
+
+    #[test]
+    fn the_comment_is_compared_like_any_member() {
+        assert!(!unchanged(&with(&held(), "comment", None), &sent()));
+        assert!(!unchanged(
+            &with(&held(), "comment", Some("other".into())),
+            &sent()
+        ));
+    }
+
+    #[test]
+    fn a_rule_or_an_update_that_is_not_an_object_is_never_unchanged() {
+        assert!(!unchanged(&Json::Null, &sent()));
+        assert!(!unchanged(&Json::Array(vec![held()]), &sent()));
+        assert!(!unchanged(&held(), &Json::Null));
+        assert!(!unchanged(&held(), &Json::Array(vec![sent()])));
+        // An update that sends nothing but its id holds only what Falcon writes.
+        assert!(!unchanged(&held(), &parse(r#"{"id":"cs-1"}"#)));
+        assert!(unchanged(
+            &parse(r#"{"id":"cs-1","version":2}"#),
+            &parse(r#"{"id":"cs-1"}"#)
+        ));
     }
 }

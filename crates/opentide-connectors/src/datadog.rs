@@ -221,6 +221,18 @@ pub struct TenantError {
     pub message: String,
 }
 
+impl TenantError {
+    /// The HTTP status of the answer that refused the tenant: [`UNAUTHORIZED`]'s
+    /// message ends its first clause `: HTTP <status>` (`Session::refused`),
+    /// and this reads it back; `None` for an error that is no answer
+    /// ([`SITE`]).
+    pub fn http_status(&self) -> Option<u16> {
+        let (_, after) = self.message.split_once(": HTTP ")?;
+        let digits: String = after.chars().take_while(char::is_ascii_digit).collect();
+        digits.parse().ok()
+    }
+}
+
 impl std::fmt::Display for TenantError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         write!(f, "{}: {}", self.code, self.message)
@@ -1201,18 +1213,7 @@ pub fn with_defaults(compiled: &Json) -> Json {
 /// every deploy. A third-party rule's `queries` and `cases` are Datadog's,
 /// derived from its `thirdPartyCases` (RFC 0031), and not compared.
 pub fn differences(compiled: &Json, stored: &Object) -> Vec<&'static str> {
-    let mut compiled = with_defaults(compiled);
-    let method = compiled
-        .get("options")
-        .and_then(|options| options.get("detectionMethod"))
-        .and_then(Json::as_str)
-        .map(str::to_owned);
-    if method.as_deref() == Some("anomaly_detection")
-        && let Some(Json::Object(options)) = compiled.get_mut("options")
-    {
-        options.shift_remove("evaluationWindow");
-    }
-    let third_party = method.as_deref() == Some("third_party");
+    let (compiled, third_party) = compared(compiled);
     let compiled = &compiled;
     OWNED
         .iter()
@@ -1230,6 +1231,71 @@ pub fn differences(compiled: &Json, stored: &Object) -> Vec<&'static str> {
             }
         })
         .collect()
+}
+
+/// The compiled body as [`differences`] reads it: Datadog's defaults written
+/// in ([`with_defaults`]), an anomaly rule without its `evaluationWindow`,
+/// and whether the rule is a third-party rule (whose `queries` and `cases`
+/// are Datadog's).
+fn compared(compiled: &Json) -> (Json, bool) {
+    let mut compiled = with_defaults(compiled);
+    let method = compiled
+        .get("options")
+        .and_then(|options| options.get("detectionMethod"))
+        .and_then(Json::as_str)
+        .map(str::to_owned);
+    if method.as_deref() == Some("anomaly_detection")
+        && let Some(Json::Object(options)) = compiled.get_mut("options")
+    {
+        options.shift_remove("evaluationWindow");
+    }
+    (compiled, method.as_deref() == Some("third_party"))
+}
+
+/// The deploy's unchanged check (RFC 0031 section 8.2): the owned properties
+/// a deploy would send because the tenant's rule (`stored`) differs, empty
+/// when the deploy skips the write. A DISABLEMENT compares `isEnabled` alone:
+/// the rule is turned off and nothing else. Any other rule is
+/// [`differences`] of the compiled `body`.
+///
+/// The deploy calls this before it writes, and `opentide drift` calls the
+/// same function for its verdict ([`crate::connector::Audit::of`]).
+pub fn unchanged_check(body: &Json, disable: bool, stored: &Object) -> Vec<&'static str> {
+    if disable {
+        if stored.get("isEnabled") == Some(&Json::Bool(false)) {
+            Vec::new()
+        } else {
+            vec!["isEnabled"]
+        }
+    } else {
+        differences(body, stored)
+    }
+}
+
+/// The fields [`unchanged_check`] rejects, each at its path with both values
+/// ([`DRIFT`]): `opentide drift`'s explanation of a rule the deploy would
+/// write. The expected side is the body as [`differences`] reads it
+/// (`compared`); a DISABLEMENT expects `isEnabled: false` and nothing
+/// else ([`DRIFT_DISABLED`]).
+pub fn explain(body: &Json, disable: bool, stored: &Object) -> Vec<crate::drift::Difference> {
+    let mut held = Json::Object(stored.clone());
+    if disable {
+        let mut expected = Object::new();
+        expected.insert("isEnabled".into(), Json::Bool(false));
+        return crate::drift::diff(&Json::Object(expected), &held, &DRIFT_DISABLED);
+    }
+    let (mut expected, third_party) = compared(body);
+    if third_party {
+        for key in ["queries", "cases"] {
+            if let Json::Object(fields) = &mut expected {
+                fields.shift_remove(key);
+            }
+            if let Json::Object(fields) = &mut held {
+                fields.shift_remove(key);
+            }
+        }
+    }
+    crate::drift::diff(&expected, &held, &DRIFT)
 }
 
 // ---------------------------------------------------------------------------
@@ -1466,26 +1532,21 @@ async fn run(
         return Ok(());
     }
     let version = stored.get("version").cloned().unwrap_or(Json::Null);
+    let changed = unchanged_check(&rule.body, rule.disable, &stored);
+    if changed.is_empty() {
+        outcome.done = Some((crate::connector::RULE_UNCHANGED, rule_id.clone()));
+        return Ok(());
+    }
+    outcome.changed = changed;
     let body = if rule.disable {
         // A DISABLEMENT turns the rule off and nothing else (RFC §8.2): it is
-        // neither compared nor validated, so a rule whose content Datadog
-        // would now refuse is still disabled.
-        if stored.get("isEnabled") == Some(&Json::Bool(false)) {
-            outcome.done = Some((crate::connector::RULE_UNCHANGED, rule_id.clone()));
-            return Ok(());
-        }
-        outcome.changed = vec!["isEnabled"];
+        // not validated, so a rule whose content Datadog would now refuse is
+        // still disabled.
         let mut body = Object::new();
         body.insert("isEnabled".into(), Json::Bool(false));
         body.insert("version".into(), version);
         body
     } else {
-        let changed = differences(&rule.body, &stored);
-        if changed.is_empty() {
-            outcome.done = Some((crate::connector::RULE_UNCHANGED, rule_id.clone()));
-            return Ok(());
-        }
-        outcome.changed = changed;
         outcome.calls.push("POST validation");
         if let Err(failure) = session.validate_rule(&rule.body).await {
             outcome.failure = Some(rule_failure(failure)?);
@@ -2289,6 +2350,110 @@ impl Platform for Datadog {
     fn query_runner(&self) -> Option<&dyn QueryRunner> {
         Some(self)
     }
+
+    fn auditor(&self) -> Option<&dyn crate::connector::Auditor> {
+        Some(self)
+    }
+}
+
+/// What Datadog does to a rule between the write and the read, as
+/// [`differences`] reads it (`opentide drift`'s explanation): only the
+/// members opentide owns ([`OWNED`]) are compared, tags as a set, a member
+/// Datadog leaves out (or answers `null`) equals its zero value, a string's
+/// trailing whitespace is Datadog's, and what Datadog adds inside a member
+/// (`hasOptionalGroupByFields`, ...) is never a difference, since an update
+/// sends the member whole.
+pub const DRIFT: crate::drift::Profile = crate::drift::Profile {
+    owned: Some(&OWNED),
+    server: &[],
+    report_added: false,
+    default: drift_default,
+    omitted: drift_default,
+    required: &[],
+    null_is_absent: true,
+    empties_equal: false,
+    durations: &[],
+    seconds: crate::drift::no_seconds,
+    sets: &["tags"],
+    trim_end: true,
+    // A message carries the notification handles (`@slack-...`, an address,
+    // a pager service) of whoever edited it: a report says only that it
+    // changed.
+    secrets: &["message"],
+};
+
+/// What a DISABLEMENT compares: `isEnabled`, which the tenant always answers.
+pub const DRIFT_DISABLED: crate::drift::Profile = crate::drift::Profile {
+    owned: Some(&["isEnabled"]),
+    required: &["isEnabled"],
+    ..DRIFT
+};
+
+/// [`DRIFT`]'s defaults: Datadog's zero values ([`default_like`]).
+fn drift_default(_: &str, value: &Json) -> bool {
+    default_like(value)
+}
+
+/// What a failed call is, by its class and status alone.
+fn audit_error(failure: Failure) -> crate::connector::AuditError {
+    use crate::connector::{AuditError, AuditFailure};
+    match failure {
+        Failure::NoAnswer(error) => AuditError::of(&error),
+        Failure::Tenant(error) if error.code == UNAUTHORIZED => AuditError {
+            class: AuditFailure::Authentication,
+            status: error.http_status(),
+        },
+        Failure::Tenant(_) => AuditError::new(AuditFailure::Setup),
+        Failure::Api(error) => AuditError::answered(error.status),
+        Failure::RateLimited(_) => AuditError::with_status(AuditFailure::Unavailable, 429),
+    }
+}
+
+impl crate::connector::Auditor for Datadog {
+    /// `GET /security_monitoring/rules/{id}`, the read a deploy makes before
+    /// it updates, and the verdict of the deploy's own check
+    /// ([`unchanged_check`]), the DISABLEMENT case included. [`explain`]
+    /// lists the fields that differ. A rule `GET` finds gone (`404`,
+    /// `isDeleted`) is missing.
+    fn audit<'a>(
+        &'a self,
+        cx: TenantContext<'a>,
+        request: &'a crate::connector::AuditRequest,
+    ) -> BoxFuture<'a, Result<crate::connector::Audit, crate::connector::AuditError>> {
+        Box::pin(async move {
+            let session = self.session(cx).map_err(audit_error)?;
+            let held = session
+                .get_rule(&request.rule_id)
+                .await
+                .map_err(audit_error)?
+                .map(Json::Object);
+            Ok(audit_held(request, held.as_ref()))
+        })
+    }
+}
+
+/// The verdict on the rule the tenant holds (`held`, `None` when it has
+/// none): [`unchanged_check`] decides, [`explain`] lists the fields.
+pub fn audit_held(
+    request: &crate::connector::AuditRequest,
+    held: Option<&Json>,
+) -> crate::connector::Audit {
+    crate::connector::Audit::of(
+        request.expect,
+        held,
+        |held| {
+            held.as_object().is_none_or(|stored| {
+                let body = crate::drift::resolve_placeholders(&request.body, held);
+                !unchanged_check(&body, request.disabled, stored).is_empty()
+            })
+        },
+        |held| {
+            held.as_object().map_or_else(Vec::new, |stored| {
+                let body = crate::drift::resolve_placeholders(&request.body, held);
+                explain(&body, request.disabled, stored)
+            })
+        },
+    )
 }
 
 #[cfg(test)]
@@ -2637,6 +2802,12 @@ mod tests {
                 "type": "log_detection"}"#,
         );
         assert_eq!(differences(&compiled, &stored), Vec::<&str>::new());
+        // `opentide drift` agrees with the deploy: nothing to report.
+        let held = Json::Object(stored);
+        assert_eq!(
+            crate::drift::diff(&with_defaults(&compiled), &held, &DRIFT),
+            Vec::new()
+        );
     }
 
     #[test]
@@ -2664,6 +2835,35 @@ mod tests {
                 "tags",
                 "groupSignalsBy",
                 "hasExtendedTitle"
+            ]
+        );
+        // `opentide drift` names the same members, each at its path.
+        let held = Json::Object(stored);
+        let found = crate::drift::diff(&with_defaults(&compiled), &held, &DRIFT);
+        let mut tops: Vec<String> = found
+            .iter()
+            .map(|difference| {
+                difference
+                    .path
+                    .split(['.', '['])
+                    .next()
+                    .unwrap_or_default()
+                    .to_owned()
+            })
+            .collect();
+        tops.dedup();
+        assert_eq!(
+            tops,
+            vec![
+                "name",
+                "isEnabled",
+                "queries",
+                "cases",
+                "options",
+                "message",
+                "tags",
+                "hasExtendedTitle",
+                "groupSignalsBy"
             ]
         );
     }
@@ -2965,5 +3165,30 @@ mod tests {
         assert_eq!(rate_limit_reset(" 0 "), Some(Duration::ZERO));
         assert_eq!(rate_limit_reset("-1"), None);
         assert_eq!(rate_limit_reset("soon"), None);
+    }
+
+    #[test]
+    fn a_refused_tenants_status_is_read_back_from_its_message() {
+        let error = |code, message: &str| TenantError {
+            code,
+            message: message.to_owned(),
+        };
+        assert_eq!(
+            error(
+                UNAUTHORIZED,
+                "tenant eu refused read the rule: HTTP 403 (denied): a hint"
+            )
+            .http_status(),
+            Some(403)
+        );
+        assert_eq!(
+            error(UNAUTHORIZED, "tenant eu refused x: HTTP 401").http_status(),
+            Some(401)
+        );
+        assert_eq!(error(SITE, "tenant eu: no site").http_status(), None);
+        assert_eq!(
+            error(UNAUTHORIZED, "tenant eu refused x: HTTP abc").http_status(),
+            None
+        );
     }
 }

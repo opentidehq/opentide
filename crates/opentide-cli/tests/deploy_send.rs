@@ -384,8 +384,8 @@ fn carbon_black_creates_the_report_with_the_documented_requests() {
 #[test]
 fn carbon_black_updates_the_report_with_the_documented_requests() {
     let ws = cbc_workspace();
-    // The watchlists, both reports, then the rule's own report replaced.
-    let (proxy, env, _ca) = replay("carbon_black/deploy", &[4, 5, 6, 7], "CBC_TOKEN");
+    // The watchlists and both reports: the rule's own is held as sent, so no write.
+    let (proxy, env, _ca) = replay("carbon_black/deploy", &[4, 5, 6], "CBC_TOKEN");
     let (sent, _) = deploy(
         ws.path(),
         "carbon_black_cloud",

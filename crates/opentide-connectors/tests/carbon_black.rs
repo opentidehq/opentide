@@ -10,6 +10,7 @@ mod support;
 
 use std::time::Duration;
 
+use opentide_cassette::cassette::Body;
 use opentide_compile::json::Json;
 use opentide_connectors::ConnectorError;
 use opentide_connectors::carbon_black::{self, CarbonBlack, ReportChange, ReportDeploy};
@@ -65,13 +66,52 @@ fn plan(step: &Json, now: i64) -> ReportDeploy {
     }
 }
 
+/// The index, in `carbon_black/deploy`, of the `PUT` that replaces the rule's
+/// own report in the second step: its lookup (interaction 6) already answers
+/// the report as that `PUT` sends it, so a deploy sends none.
+const UPDATE_WRITE: usize = 7;
+
+/// The recording as a deploy of an unchanged report sends it: without the
+/// second step's `PUT` (the tenant's report is the body it would send).
+fn unchanged_second_step() -> Replayed {
+    start(unchanged_second_step_cassette(usize::MAX))
+}
+
+/// [`unchanged_second_step`]'s recording, cut to its first *len* interactions.
+fn unchanged_second_step_cassette(len: usize) -> opentide_cassette::Cassette {
+    let recorded = support::cassette("carbon_black/deploy");
+    let interactions = recorded
+        .interactions
+        .iter()
+        .enumerate()
+        .filter(|(index, _)| *index != UPDATE_WRITE)
+        .map(|(_, interaction)| interaction.clone())
+        .take(len)
+        .collect();
+    opentide_cassette::Cassette::new(
+        &recorded.scenario,
+        recorded.recorded_from.clone(),
+        interactions,
+    )
+}
+
+fn start(cassette: opentide_cassette::Cassette) -> Replayed {
+    Replayed::start_with(
+        cassette,
+        carbon_black::PLATFORM,
+        SETUP,
+        "CBC_TOKEN",
+        &carbon_black::http_settings(Duration::from_secs(120)),
+    )
+}
+
 #[test]
 fn carbon_black_deploy_sends_the_documented_requests() {
     let inputs = fixture("carbon_black");
     let Json::Int(now) = inputs.get("now").unwrap() else {
         panic!("now is a number")
     };
-    let tenant = replay("carbon_black/deploy");
+    let tenant = unchanged_second_step();
     let connector = CarbonBlack;
     let outcomes = block_on(async {
         let mut outcomes = Vec::new();
@@ -94,7 +134,7 @@ fn carbon_black_deploy_sends_the_documented_requests() {
         changes,
         [
             Some(ReportChange::Created),
-            Some(ReportChange::Updated),
+            Some(ReportChange::Unchanged),
             Some(ReportChange::Updated),
             Some(ReportChange::IocRemoved),
             Some(ReportChange::Deleted),
@@ -270,7 +310,7 @@ fn carbon_black_the_deployer_sends_the_documented_requests() {
         panic!("now is a number")
     };
     let now = jiff::Timestamp::from_second(*now).unwrap();
-    let tenant = replay("carbon_black/deploy");
+    let tenant = unchanged_second_step();
     let outcomes = block_on(async {
         let mut outcomes = Vec::new();
         for step in items(inputs.get("deploy").unwrap()) {
@@ -302,6 +342,27 @@ fn carbon_black_the_deployer_sends_the_documented_requests() {
     })
     .unwrap();
     assert_eq!(tenant.verify(), Vec::new());
+    // The unchanged report says so, and is still the rule's remote id.
+    let second = outcomes[1].as_ref().unwrap();
+    assert!(second.unchanged(), "{second:?}");
+    assert_eq!(
+        second
+            .events
+            .iter()
+            .map(|event| event.name.as_str())
+            .collect::<Vec<_>>(),
+        ["rule_unchanged"]
+    );
+    assert_eq!(
+        second.remote_id.as_deref(),
+        Some(
+            plan(&items(inputs.get("deploy").unwrap())[1], 0)
+                .uuid
+                .as_str()
+        )
+    );
+    assert!(outcomes[0].as_ref().unwrap().events.is_empty());
+    assert!(!outcomes[2].as_ref().unwrap().unchanged());
     let warnings: Vec<Vec<DeployWarning>> = outcomes[..5]
         .iter()
         .map(|outcome| outcome.as_ref().unwrap().warnings.clone())
@@ -317,6 +378,93 @@ fn carbon_black_the_deployer_sends_the_documented_requests() {
     let refused = outcomes[5].as_ref().unwrap_err();
     assert_eq!(refused.scope, DeployScope::Rule);
     assert_eq!(refused.failure.code, "tenant_refused");
+}
+
+/// The rule's own report as the tenant holds it, answered by lookup
+/// (interaction 6), edited by *edit*; the deploy that follows.
+fn second_step_over(edit: impl FnOnce(&mut serde_json::Value)) -> (Replayed, ReportChange) {
+    let inputs = fixture("carbon_black");
+    let Json::Int(now) = inputs.get("now").unwrap() else {
+        panic!("now is a number")
+    };
+    let step = plan(&items(inputs.get("deploy").unwrap())[1], *now);
+    let mut recorded = support::cassette("carbon_black/deploy");
+    let Body::Text(answer) = &mut recorded.interactions[6].response.body else {
+        panic!("the lookup's answer is text");
+    };
+    let mut held: serde_json::Value = serde_json::from_str(answer).unwrap();
+    edit(&mut held);
+    *answer = held.to_string();
+    // The first step's writes are not under test.
+    recorded.interactions.drain(..4);
+    // The lookup's three reads and the one write.
+    recorded.interactions.truncate(4);
+    let tenant = start(recorded);
+    let change = block_on(async { CarbonBlack.deploy_report(tenant.cx(), &step).await })
+        .unwrap()
+        .unwrap();
+    (tenant, change)
+}
+
+/// The report the tenant holds is the report the deploy would send (its
+/// timestamp aside): nothing is written, the lookup's three reads alone.
+#[test]
+fn carbon_black_a_report_held_as_sent_is_read_and_not_written() {
+    // The create's four calls, then the second step's three reads.
+    let tenant = start(unchanged_second_step_cassette(7));
+    let inputs = fixture("carbon_black");
+    let now = 1_793_088_000;
+    let steps = items(inputs.get("deploy").unwrap());
+    let _ = block_on(async {
+        CarbonBlack
+            .deploy_report(tenant.cx(), &plan(&steps[0], now))
+            .await
+    });
+    let before = tenant.proxy.requests().len();
+    let change2 = block_on(async {
+        CarbonBlack
+            .deploy_report(tenant.cx(), &plan(&steps[1], now + 60))
+            .await
+    })
+    .unwrap()
+    .unwrap();
+    assert_eq!(change2, ReportChange::Unchanged);
+    let sent: Vec<(String, String)> = tenant.proxy.requests()[before..]
+        .iter()
+        .map(|request| (request.method.clone(), request.url.clone()))
+        .collect();
+    assert!(sent.iter().all(|(method, _)| method == "GET"), "{sent:?}");
+    assert_eq!(sent.len(), 3, "{sent:?}");
+    assert!(sent[2].1.ends_with("/reports/report-1"), "{sent:?}");
+    assert_eq!(tenant.verify(), Vec::new());
+}
+
+/// The same lookup, the report differing in what the deploy sends (a
+/// severity the tenant holds lower): exactly one `PUT`, the recorded one.
+#[test]
+fn carbon_black_a_report_that_differs_is_read_then_written_once() {
+    let (tenant, change) = second_step_over(|held| held["severity"] = serde_json::json!(3));
+    assert_eq!(change, ReportChange::Updated);
+    let puts: Vec<_> = tenant
+        .proxy
+        .requests()
+        .into_iter()
+        .filter(|request| request.method == "PUT")
+        .collect();
+    assert_eq!(puts.len(), 1);
+    assert!(puts[0].url.ends_with("/reports/report-1"));
+    assert_eq!(tenant.verify(), Vec::new());
+}
+
+/// A lookup that answers the report with only a different IOC (the query
+/// someone changed in the console) is written.
+#[test]
+fn carbon_black_a_report_whose_ioc_was_edited_is_written_back() {
+    let (tenant, change) = second_step_over(|held| {
+        held["iocs_v2"][0]["values"] = serde_json::json!(["process_name:calc.exe"]);
+    });
+    assert_eq!(change, ReportChange::Updated);
+    assert_eq!(tenant.verify(), Vec::new());
 }
 
 /// The first step (a new report) reads the watchlists once: the Python

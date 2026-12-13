@@ -1,0 +1,241 @@
+---
+title: "Design: opentide drift"
+description: How opentide drift compares each tenant with the repository, why its verdict is the platform's unchanged check, what each platform's read-back returns, how an object kind joins, and the rollout.
+---
+
+# Design: `opentide drift`
+
+**Conclusion.** `opentide drift` reports drift between the repository and each tenant, read-only,
+on a nightly schedule. A rule is **in sync exactly when the next `opentide deploy` would send it
+nothing**, and **the verdict is the platform's unchanged check**: a pure `unchanged(expected, held)` beside the
+deploy that models the deploy's write. A deploy that reads first calls it before it writes (#1711),
+and drift calls the same function, never a second implementation of it. The
+platform's profile only *explains* a verdict that is not `in_sync`, by listing the fields that differ.
+The normative text is [RFC 0024](https://github.com/opentidehq/specifications/blob/main/rfcs/0024-drift-detection.md)
+sections 4 to 11.
+
+This release ships the command, the JSON and Markdown reports, the nightly CI on GitHub, GitLab and
+Azure, and read-backs for Sentinel, Elastic and Datadog. The other eleven platforms report
+`unsupported`, never a pass. Inflight reconciliation, the other object kinds (Sysdig's), the drift
+policy and `drift fix` are follow-ups that build on the extension point in section 3.
+
+## 1. The problem: what we send is not what we read back
+
+The dry run compiles the exact body a deploy sends. A naive drift check would `GET` the rule and
+compare the two bodies as JSON. That check reports drift on every rule of every tenant, because
+the platform's answer differs from the request in predictable ways:
+
+| Difference | Example | Treatment in the profile |
+|---|---|---|
+| Fields the server writes | ARM `etag`, `systemData`, `lastModifiedUtc`; Kibana `id`, `revision`, `updated_at`, `created_by` | ignored (`Profile.server`) |
+| Defaults filled in | Sentinel `triggerThreshold: 0`; Kibana `max_signals: 100` | a member only the tenant has equals the default (`Profile.default`) |
+| Zero values a tenant may leave out | Datadog `0`, `false`, `[]` | `Profile.omitted` |
+| Members the tenant always answers | ARM `enabled` | a sent member the tenant lacks is a difference even when empty (`Profile.required`) |
+| `null` and empty values | Datadog: a held `null` is a member left out; Sentinel: two empty values are equal; Elastic: neither | `Profile.null_is_absent`, `Profile.empties_equal` |
+| Durations in another form | ARM `PT1H` for `PT01H00M00S`; `P1D` or `PT24H` | compared in seconds (`Profile.durations`) |
+| Lists the platform sorts | Datadog `tags`, compared as a set (repeats ignored, as the deploy's `tag_set`) | `Profile.sets` |
+| Whitespace | trailing newline on a query | `Profile.trim_end` |
+| Fields we do not own | Datadog `filters` | only the owned top-level keys are compared (`Profile.owned`) |
+| Fields a replace keeps from the tenant | Kibana `PRESERVED_FIELDS` (`actions`, `exceptions_list`) | copied before comparing, as the deploy does (`elastic::replaced`) |
+| Values known only when sending | `<send-time:…>`, `<tenant-read:…>`, `<tenant:…>` | never compared |
+
+The first prototype compared with the profile alone and kept it in step with each deploy by parity
+tests. Its review (#3523) found it had already diverged: every disabled Datadog rule reported as
+drifted (the deploy checks `isEnabled == false` and sends nothing), Datadog's anomaly and
+third-party rules reported as drifted, and a profile default that accepted a member the deploy
+would replace (false `in_sync`). All three had one cause: a second implementation of the check.
+
+## 2. Architecture
+
+```
+repository ──► opentide_compile::dry_run::run (PREVIEW + RELEASE, all, keep deprecated)
+                 │ changes[]: uuid, name, platform, tenant, status, action
+                 │ payloads[platform][]: bodies[tenant] / api_request.body
+                 ▼
+             Expected { platform, tenant, uuid, action, body }
+                 │ remote id: plan::state_id (tenant-assigned ids) or the uuid
+                 ▼
+  per (platform, tenant):  deploy_connection(..., Resolve::Required) ──► Auditor::audit
+                 │ GET the rule (read-only)                       (Sentinel, Elastic, Datadog)
+                 ▼
+   Audit::of(expect, held, would_write, explain)
+        in_sync = !would_write(held)             # the platform's unchanged check, called
+        differences = explain(held)              # drift::diff under the profile, only when it writes
+                 ▼
+             Finding { kind, state, differences[], reason } ─► summary · JSON · Markdown · exit code
+```
+
+| Piece | Where |
+|---|---|
+| Diff engine: `Profile`, `Difference { path, kind, expected, observed }`, `diff()`, `resolve_placeholders()`, the masker and cut (`mask`, `masked`, `shorten`) | `crates/opentide-connectors/src/drift.rs` |
+| Paths: `Segment`, `PatSeg`, `join` (injective, with `\` escapes), `split` (its inverse), `parse_pattern`, `matches`, `covers`; plain Rust over text, no JSON, the module a proof is written against (#2587) | `crates/opentide-connectors/src/drift/path.rs` |
+| `Auditor` trait, `AuditRequest { rule_id, expect, disabled, body }`, `Audit::of`, `AuditState`, `AuditError`; `Platform::auditor()` defaults to `None` | `crates/opentide-connectors/src/connector.rs` |
+| The deploy's checks drift calls | `sentinel::holds`, `elastic::unchanged`, `datadog::unchanged_check` |
+| Read-backs | `sentinel.rs`, `elastic.rs`, `datadog.rs`: `impl Auditor` and `audit_held` |
+| Command | `crates/opentide-cli/src/commands/drift.rs`, `drift/markdown.rs` |
+| CI | `crates/opentide-compile/src/ci/templates/drift-{github,azure}.yml.j2`, the `drift` job in `gitlab-ci.yml.j2`; `setup ci --drift` |
+
+The deploy and drift call the same function in each connector. Elastic's deploy calls
+`unchanged(remote, payload, disabled, block)` (`holds` of `update_body` of `replaced`), the body it then sends; Datadog's calls
+`unchanged_check(body, disable, stored)`, the disablement case included (a rule whose status is
+`DISABLED` compares `isEnabled` alone); Sentinel's calls `holds(held, sent)`.
+
+A **placeholder** (`<send-time:…>`, `<tenant-read:…>`, `<tenant:…>`) in the expected body is replaced by the held value at the same path, or removed when the tenant holds none, before the deploy's check is called (`resolve_placeholders`, in each `audit_held`), so it never makes the check reject.
+
+### Parity fixtures
+
+`crates/opentide-connectors/tests/fixtures/drift/<platform>/` is laid out so the specifications
+repository can copy it as it stands (`fixtures/drift/`):
+
+```text
+<platform>/compiled.json              the body a deploy sends
+<platform>/compiled/<name>.json       another body a case can name
+<platform>/held/<case>.json           what the tenant holds
+<platform>/expected/<case>.json       {"in_sync": bool, "differences": [{path, kind, expected, observed}]}
+<platform>/cases.json                 per case: "compiled": "<name>", "disabled": true
+```
+
+`tests/drift_parity.rs` runs every case through the read-back's own comparison and the deploy's
+own check, and holds that the verdict is the check's, that the differences are exactly the fixture's,
+and that they are **non-empty exactly when the check says the deploy would write**. Each difference
+class of RFC 0024 section 4.3 has a case, and so does every case the #3523 review names (Datadog
+disablement, an anomaly rule's `evaluationWindow`, a third-party rule's `queries` and `cases`,
+duplicate tags, Elastic's missing `max_signals` and `interval`, a held `null`, Sentinel's missing
+`enabled` and `triggerOperator`, Elastic's `replaced` path). `tests/drift_readback.rs` runs the real
+Datadog and Elastic read-backs over a stand-in tenant for the same bodies.
+
+## 3. The extension point: an object kind
+
+An object kind is **a key, an expectation, a read and a predicate** (RFC 0024 section 12). Rules are
+the first kind, and `opentide drift --kind` names kinds (`KINDS` in the command module; only `rule`
+is registered). The trait and the profile are general, so a follow-up adds a kind without changing
+the report's shape:
+
+| Part | Where it lives today | What a new kind adds |
+|---|---|---|
+| Key | `Expected` (platform, tenant, uuid); `Finding.kind` | its own key (a Falco entry's `{kind, name, append}`; a membership's rule and policy) |
+| Expectation | `dry_run`'s changes and payloads, `expectations()` | the dry run's entries of the kind |
+| Read | an `Auditor` implementation: `audit(cx, request)`, one read, no writer | its own `Auditor` (or an `Auditor` per kind on `Platform`), reading by the remote id deployment state records |
+| Predicate | `Audit::of`'s `would_write`: the platform's unchanged check for the kind | the kind's `unchanged`, which its deploy calls where it reads first; a platform whose deploy writes blind still gets one |
+| Explanation | `Profile` and `drift::diff` | its profile, or none: a `drifted` object may list no difference |
+
+A kind is reported for a platform only once its read, its parity fixtures and the extension of
+`KINDS` land; until then its objects are `unsupported`, never `in_sync`.
+
+## 4. States and exit codes
+
+| State | Meaning | Counts as drift |
+|---|---|:-:|
+| `in_sync` | The next deploy would send nothing | |
+| `drifted` | The deploy would write the rule; the fields that differ are listed (possibly none) | ✅ |
+| `missing` | Expected present, absent on the tenant | ✅ |
+| `lingering` | Status `REMOVED` (expected absent), still present | ✅ |
+| `not_deployed` | A tenant-assigned-id platform with no recorded id | ✅ |
+| `unreadable` | The tenant answered but refused the read, or sent something unreadable | |
+| `not_reached` | Credential unset, network failure | |
+| `unsupported` | No read-back for the platform | |
+
+| Exit | `status` | `failure.code` |
+|---:|---|---|
+| 0 | `passed` | |
+| 0 | `skipped` (every expectation `unsupported`) | |
+| 1 | `issues` | `drift_found` (`--allow-drift`: exit 0) |
+| 1 | `failed` | `drift_incomplete` |
+| 2 | `failed` | `usage_*`, and every cause that is not drift: the configuration does not load, the plan fails, `output_not_written` |
+
+Exit 1 always means a finished comparison with its report. An unread rule is never reported as in
+sync, and the Markdown title says "N objects could not be read". The CI templates read this: the
+issue step runs for exit 1 with the report written, and closes the issue only on status `passed`.
+
+## 5. Safety
+
+- **Read-only by construction.** The `Auditor` trait has one method, `audit`, and every implementation
+  calls only the connector's read. `tests/drift_read_only.rs` greps each read-back's source for the
+  platform's write calls, and the `drift` command's module for any writer, and fails if one appears.
+  The CI job holds `contents: read` and `issues: write`, nothing else, and never runs `deploy`.
+- **Production credentials, narrow use.** The GitHub job uses `environment: production`, so the
+  environment's protection rules and secrets apply; the GitLab job uses `environment: production`
+  with `action: access` (the scoped variables reach it, no deployment is recorded) and the deploy's
+  `resource_group`. Each maps only the enabled platforms' variables, as the deploy jobs do.
+- **Redaction.** A report becomes a public issue in a public repository. A `reason` is the error's class
+  and HTTP status with a fixed message (`AuditError::reason`: `credentials refused (HTTP 403)`), never
+  the vendor's text or a URL, which carry subscription, workspace and principal ids. Every printed value and path passes through the
+  proved masker `opentide_core::mask` with the tenant's own settings as identifiers
+  (`drift::mask`), is cut at 240 characters on a character boundary by the proved
+  `opentide_core::text::cut` (`drift::shorten`), and a path in `Profile.secrets` (matched as a
+  pattern of `drift::path`: `[]` any index, `*` any key, `\*` the literal; a `server` or `secrets` pattern covers every path below it, `default`, `durations` and `sets` apply to the path they match) prints `<redacted>`: Elastic
+  `actions[].params` and `response_actions[].params`, Datadog `message`. Drift reports differences,
+  not whole bodies. Still to do: person identifiers in fields the profile does not ignore.
+- **Verus.** The functions changed here, against the five rules of `.agents/skills/verus/SKILL.md`
+  section 1: `drift::shorten` and `drift::mask` call the proved kernels (`text::cut`,
+  `mask::mask_identifiers`) and add nothing to prove; `Audit::of` fails rule 3, a five-arm table the
+  unit test takes arm by arm; `drift::matches` fails rule 1, because its spec (each key of the
+  pattern is the key of the path, or `*`) restates the code; `drift::diff` and the profiles fail
+  rule 5, since they mirror each vendor's answers. No proof issue is opened.
+- **GitLab schedules.** A schedule on the default branch ran the whole pipeline, `deploy_production`
+  included, because `workflow:rules` admits every default-branch pipeline. With `--drift` every job
+  except `drift` starts with a schedule `never` rule. **Recommendation: emit that guard always, not
+  only with `--drift`.**
+- **Waiting on deploys.** The production deploy is in no concurrency group, so the GitHub drift job
+  asks the Actions API for a queued or running run of the generated deploy workflow on the default
+  branch, for up to 30 minutes, before it reads a tenant. A timeout fails the job and leaves the
+  issue alone. GitLab uses the deploy's `resource_group`.
+- **Remote ids.** An id in a read URL is one encoded path segment (`opentide_compile::path::seg`),
+  as deploy writes it; Elastic's is a form-encoded query value. `tests/drift_readback.rs` reads with
+  ids holding `/`, `?`, `#` and `..`.
+- **One issue, not one a night.** The Markdown starts with `<!-- opentide-drift -->`, and the
+  GitHub job finds the open issue labelled `opentide-drift`. It edits that issue and comments
+  when drift persists, and closes it on a `passed` run. Bodies above 60 000 characters are cut, under
+  GitHub's 65 536 limit.
+
+## 5. Per-platform read-back research
+
+| Platform | Read endpoint | Ownership marker | Notes for its auditor |
+|---|---|---|---|
+| `sentinel` ✅ | ARM `GET …/alertRules/{uuid}` | none (the uuid is the name) | durations in seconds; `arm_default`; ordered lists |
+| `microsoft_defender` | Graph beta `GET /security/rules/detectionRules/{id}` | `opentide-` id prefix | `status: autoDisabled` is a drift of its own; the update never clears `recommendedActions` (a deploy bug); tactics as sets |
+| `splunk` | `GET saved/searches/<name>` (Atom) | description line `opentide rule <uuid>` | booleans `1/true`; **`holds` ignores a hand-disabled search** (a deploy bug): check `disabled` even when not sent |
+| `sentinel_one` | `GET /web/api/v2.1/cloud-detection/rules?ids=` | none | ids about 1.9e18: never parse them as floats |
+| `crowdstrike` | `GET /correlation-rules/entities/rules/v1?ids=` | `comment` prefix | PATCH strips nulls, so stale tactics and techniques stay (a deploy bug) |
+| `harfanglab` | `SigmaRule/{uuid}/`; YARA by name | none | YARA is created without an id but deleted by uuid; `yara()` ignores status |
+| `carbon_black_cloud` | watchlist, report, IOC (three objects) | report title | N+1 reads; cache per run; IOC order is not drift |
+| `elastic` ✅ | `GET /api/detection_engine/rules?rule_id=` | tags | per space; `revision`, `updated_by` as evidence; `required_fields` may gain `ecs` (unverified) |
+| `sysdig` | `get_rule` + policies | none | disabled means in no enabled policy; never write (version lock) |
+| `bitdefender` | `getCustomRulesList` `type: 1`, paged | `opentide:<uuid>` tag | `type` defaults to 2 (exclusions); 50 YARA rules a tenant |
+| `graylog` | `GET /api/events/definitions/{id}` | `opentide.<uuid>` tag (7.2+) | notification aliases resolve per tenant: compile with the tenant |
+| `exabeam` | `GET /correlation-rules/v2/rules/{id}` | description line | `autoDisabled`; 100 req/min: use the shared pacer, prefer the list |
+| `google_secops` | rule + RuleDeployment | none | compare the latest revision only; never `revisionId` |
+| `datadog` ✅ | `GET /api/v2/security_monitoring/rules/{id}` | `opentide_uuid:` tag | only `OWNED` keys; tags as a set; 429 with `X-RateLimit-Reset` |
+
+The Python plugin API would gain an optional `PlatformPlugin.inspect(rule_id)` and `list_managed()`
+behind the same `Auditor` trait. A plugin platform without them reports `unsupported`.
+
+## 6. Rollout
+
+| Phase | Scope |
+|---|---|
+| 1 (this change) | Command, JSON and Markdown; CI templates; Sentinel, Elastic, Datadog read-backs whose verdict is the platform's unchanged check; parity fixtures; `--kind` with the one kind `rule` |
+| 2 | Inflight reconciliation on `PREVIEW` tenants; compile with tenant reads so Graylog aliases and `<tenant-read:…>` compare instead of being skipped |
+| 3 | Sysdig's object kinds (Falco definitions, policy membership, policy names) |
+| 4 | Read-backs for the remaining platforms, one PR each, each with parity fixtures and its deploy's check exposed as Datadog's is |
+| 5 | The drift policy (`drift.toml`) and `drift fix`; `direction` and `expressible` then carry values |
+| 6 | `unmanaged` discovery: rules carrying the platform's ownership marker that the repository no longer has |
+
+## 7. Deploy bugs found on the way
+
+These are separate issues to open. Each is a case where a redeploy does not repair drift, so drift
+would report the same drift every night:
+
+1. Splunk `holds` ignores `disabled`, so a search disabled by hand counts as unchanged.
+2. Defender's update never clears `recommendedActions`.
+3. CrowdStrike's PATCH strips nulls, so removed tactics and techniques stay.
+4. Sentinel and Elastic keep fields the repository no longer sends.
+5. HarfangLab YARA: created by POST without an id, deleted at `YaraFile/{uuid}/`.
+6. A GitLab schedule on the default branch deploys to production (section 4).
+7. `src/opentide/plugins.py` `BUILTIN_PLATFORMS` lists 9 of the 14 built-in platforms.
+
+## 8. Before merge
+
+- `cargo mutants --in-diff` counts in the PR body (a step of `PR gate`).
+- The companion PR on opentidehq/skills (the new command, the `--drift` flag and `--kind`) is the
+  orchestrator's.

@@ -1,0 +1,781 @@
+//! `opentide drift` through the CLI flow (#drift): the dry run's plan
+//! of the `deploy-bodies` workspace (one Datadog rule to create, one to
+//! disable, one to delete, on two tenants, with vendor ids in deployment
+//! state), each rule read back through a scripted auditor, and the report's
+//! states, document, Markdown and exit code. The connectors' own reads and
+//! comparisons are held by their unit tests, each against its deploy's
+//! read-before-write (`opentide_connectors::drift`).
+
+#![expect(clippy::unwrap_used, reason = "a test: a failed set-up is a failure")]
+
+use std::path::Path;
+use std::sync::{Arc, Mutex};
+
+use opentide_cli::commands::drift::{Args, Context, run_with};
+use opentide_cli::commands::result::{ExitCode, Status};
+use opentide_cli::env::Env;
+use opentide_cli::json::Json;
+use opentide_connectors::Registry;
+use opentide_connectors::connector::{
+    Audit, AuditError, AuditRequest, AuditState, Auditor, BoxFuture, Expect, Platform,
+    TenantContext,
+};
+use opentide_connectors::drift::{Difference, Kind};
+
+/// A Datadog whose reads are scripted by remote id, and which keeps every
+/// request it was asked.
+struct Scripted {
+    asked: Arc<Mutex<Vec<Asked>>>,
+}
+
+/// One read the scripted platform was asked for: tenant, remote id, what is
+/// expected, disabled, the body.
+type Asked = (String, String, Expect, bool, Json);
+
+impl Auditor for Scripted {
+    fn audit<'a>(
+        &'a self,
+        cx: TenantContext<'a>,
+        request: &'a AuditRequest,
+    ) -> BoxFuture<'a, Result<Audit, AuditError>> {
+        self.asked.lock().unwrap().push((
+            cx.tenant.label.tenant.clone(),
+            request.rule_id.clone(),
+            request.expect,
+            request.disabled,
+            request.body.clone(),
+        ));
+        let audit = match request.rule_id.as_str() {
+            "abc-123-eu" => Ok(Audit {
+                state: AuditState::Drifted,
+                differences: vec![Difference {
+                    path: "isEnabled".into(),
+                    kind: Kind::Changed,
+                    expected: Some(Json::Bool(false)),
+                    observed: Some(Json::Bool(true)),
+                }],
+            }),
+            "abc-456-eu" => Ok(Audit {
+                state: AuditState::InSync,
+                differences: Vec::new(),
+            }),
+            "abc-456-us" => Ok(Audit {
+                state: AuditState::Lingering,
+                differences: Vec::new(),
+            }),
+            _ => Err(AuditError::answered(403)),
+        };
+        Box::pin(async move { audit })
+    }
+}
+
+impl Platform for Scripted {
+    fn id(&self) -> &'static str {
+        "datadog"
+    }
+    fn auditor(&self) -> Option<&dyn Auditor> {
+        Some(self)
+    }
+}
+
+/// A Datadog whose every read fails with `error`, and one whose rule
+/// `abc-123-eu` differs in a value that names the tenant.
+struct Failing {
+    error: AuditError,
+    leaking: bool,
+}
+
+impl Auditor for Failing {
+    fn audit<'a>(
+        &'a self,
+        _cx: TenantContext<'a>,
+        request: &'a AuditRequest,
+    ) -> BoxFuture<'a, Result<Audit, AuditError>> {
+        let audit = if self.leaking && request.rule_id == "abc-123-eu" {
+            Ok(Audit {
+                state: AuditState::Drifted,
+                differences: vec![Difference {
+                    path: "message".into(),
+                    kind: Kind::Changed,
+                    expected: Some(Json::str("page @slack-soc-eu")),
+                    observed: Some(Json::str(
+                        "tenant datadoghq.eu key key-eu-secret-1 region:eu $DATADOG_EU_API_KEY",
+                    )),
+                }],
+            })
+        } else {
+            Err(self.error)
+        };
+        Box::pin(async move { audit })
+    }
+}
+
+impl Platform for Failing {
+    fn id(&self) -> &'static str {
+        "datadog"
+    }
+    fn auditor(&self) -> Option<&dyn Auditor> {
+        Some(self)
+    }
+}
+
+/// The value at a `/`-separated path of keys and list indexes; `null` when
+/// there is none.
+fn at<'a>(value: &'a Json, path: &str) -> &'a Json {
+    static NULL: Json = Json::Null;
+    path.split('/').fold(value, |value, step| {
+        let next = match step.parse::<usize>() {
+            Ok(index) => value.as_array().and_then(|items| items.get(index)),
+            Err(_) => value.get(step),
+        };
+        next.unwrap_or(&NULL)
+    })
+}
+
+fn workspace() -> tempfile::TempDir {
+    let dir = tempfile::tempdir().unwrap();
+    let from =
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/golden/fixtures/deploy-bodies");
+    copy(&from, dir.path());
+    dir
+}
+
+fn copy(from: &Path, to: &Path) {
+    std::fs::create_dir_all(to).unwrap();
+    for entry in std::fs::read_dir(from).unwrap() {
+        let entry = entry.unwrap();
+        let target = to.join(entry.file_name());
+        if entry.file_type().unwrap().is_dir() {
+            copy(&entry.path(), &target);
+        } else {
+            std::fs::copy(entry.path(), target).unwrap();
+        }
+    }
+}
+
+fn env() -> Env {
+    Env::from_pairs([
+        ("DATADOG_EU_API_KEY", "key-eu-secret-1"),
+        ("DATADOG_EU_APP_KEY", "app-eu-secret-1"),
+        ("DATADOG_US_API_KEY", "key-us-secret-1"),
+        ("DATADOG_US_APP_KEY", "app-us-secret-1"),
+    ])
+}
+
+fn run(ws: &Path, args: &Args, registry: &Registry) -> opentide_cli::commands::Report {
+    let env = env();
+    let never = || false;
+    let repo = ws.to_string_lossy().into_owned();
+    run_with(
+        args,
+        &Context {
+            repo: Some(&repo),
+            env: &env,
+            cwd: ws,
+            proxy: None,
+            version: "9.9.9",
+            interrupted: &never,
+        },
+        registry,
+    )
+}
+
+fn states(report: &opentide_cli::commands::Report) -> Vec<(String, String, String)> {
+    report.outcome.data["findings"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|row| {
+            let text = |key: &str| at(row, key).as_str().unwrap_or_default().to_owned();
+            (text("tenant"), text("uuid"), text("state"))
+        })
+        .collect()
+}
+
+#[test]
+fn each_rule_is_read_back_by_the_id_a_deploy_addresses_and_reported() {
+    let ws = workspace();
+    let asked = Arc::new(Mutex::new(Vec::new()));
+    let mut registry = Registry::new();
+    registry
+        .register(Box::new(Scripted {
+            asked: Arc::clone(&asked),
+        }))
+        .unwrap();
+    let report = run(ws.path(), &Args::default(), &registry);
+    let asked: Vec<(String, String, Expect, bool)> = asked
+        .lock()
+        .unwrap()
+        .iter()
+        .map(|(tenant, id, expect, disabled, _)| (tenant.clone(), id.clone(), *expect, *disabled))
+        .collect();
+    assert_eq!(
+        asked,
+        vec![
+            ("eu".into(), "abc-123-eu".into(), Expect::Present, true),
+            ("eu".into(), "abc-456-eu".into(), Expect::Absent, false),
+            ("us".into(), "abc-456-us".into(), Expect::Absent, false),
+        ]
+    );
+    // The rule to create has no vendor id on either tenant: never deployed.
+    assert_eq!(
+        states(&report),
+        vec![
+            (
+                "eu".into(),
+                "00000000-0000-4000-8051-000000000001".into(),
+                "not_deployed".into()
+            ),
+            (
+                "eu".into(),
+                "00000000-0000-4000-8051-000000000002".into(),
+                "drifted".into()
+            ),
+            (
+                "eu".into(),
+                "00000000-0000-4000-8051-000000000004".into(),
+                "not_deployed".into()
+            ),
+            (
+                "eu".into(),
+                "00000000-0000-4000-8051-000000000005".into(),
+                "not_deployed".into()
+            ),
+            (
+                "us".into(),
+                "00000000-0000-4000-8051-000000000001".into(),
+                "not_deployed".into()
+            ),
+            (
+                "us".into(),
+                "00000000-0000-4000-8051-000000000003".into(),
+                "lingering".into()
+            ),
+            (
+                "us".into(),
+                "00000000-0000-4000-8051-000000000004".into(),
+                "not_deployed".into()
+            ),
+            (
+                "us".into(),
+                "00000000-0000-4000-8051-000000000005".into(),
+                "not_deployed".into()
+            ),
+        ]
+    );
+    assert_eq!(report.outcome.status, Status::Issues);
+    assert_eq!(report.outcome.exit_code, ExitCode::Failure);
+    assert_eq!(
+        report
+            .outcome
+            .failure
+            .as_ref()
+            .map(|failure| failure.code.as_str()),
+        Some("drift_found")
+    );
+    assert_eq!(
+        *at(&report.outcome.data["summary"], "in_sync"),
+        Json::from(1usize)
+    );
+    assert_eq!(
+        *at(&report.outcome.data["summary"], "objects"),
+        Json::from(9usize)
+    );
+    let drifted = at(&report.outcome.data["findings"], "1");
+    assert_eq!(*at(drifted, "expect"), Json::str("disabled"));
+    assert_eq!(*at(drifted, "differences/0/path"), Json::str("isEnabled"));
+}
+
+#[test]
+fn the_markdown_report_is_written_for_an_issue_and_drift_can_be_allowed() {
+    let ws = workspace();
+    let mut registry = Registry::new();
+    registry
+        .register(Box::new(Scripted {
+            asked: Arc::new(Mutex::new(Vec::new())),
+        }))
+        .unwrap();
+    let args = Args {
+        format: Some("markdown".into()),
+        output: Some("drift.md".into()),
+        allow_drift: true,
+        ..Args::default()
+    };
+    let report = run(ws.path(), &args, &registry);
+    assert_eq!(report.outcome.exit_code, ExitCode::Success);
+    assert_eq!(report.outcome.status, Status::Issues);
+    let text = std::fs::read_to_string(ws.path().join("drift.md")).unwrap();
+    assert!(
+        text.starts_with("<!-- opentide-drift -->\n# opentide drift: 8 objects out of step"),
+        "{text}"
+    );
+    assert!(text.contains("## Changed on the tenant (1)"), "{text}");
+    assert!(
+        text.contains("| `isEnabled` | changed | `false` | `true` |"),
+        "{text}"
+    );
+    assert!(text.contains("## Never recorded as deployed (6)"), "{text}");
+}
+
+#[test]
+fn a_platform_without_read_back_is_unsupported_never_a_pass() {
+    let ws = workspace();
+    let report = run(ws.path(), &Args::default(), &Registry::new());
+    assert_eq!(report.outcome.status, Status::Skipped);
+    assert_eq!(report.outcome.exit_code, ExitCode::Success);
+    assert_eq!(
+        *at(&report.outcome.data["summary"], "unsupported"),
+        Json::from(9usize)
+    );
+    assert_eq!(
+        *at(&report.outcome.data["platforms"], "0/supported"),
+        Json::Bool(false)
+    );
+}
+
+#[test]
+fn an_unknown_format_is_a_usage_error() {
+    let ws = workspace();
+    let args = Args {
+        format: Some("html".into()),
+        ..Args::default()
+    };
+    let report = run(ws.path(), &args, &Registry::new());
+    assert_eq!(report.outcome.exit_code, ExitCode::Usage);
+}
+
+fn failing(error: AuditError, leaking: bool) -> Registry {
+    let mut registry = Registry::new();
+    registry
+        .register(Box::new(Failing { error, leaking }))
+        .unwrap();
+    registry
+}
+
+fn reasons(report: &opentide_cli::commands::Report) -> Vec<(String, String)> {
+    report.outcome.data["findings"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|row| *at(row, "state") == Json::str("unreadable"))
+        .map(|row| {
+            (
+                at(row, "remote_id").as_str().unwrap().to_owned(),
+                at(row, "reason").as_str().unwrap().to_owned(),
+            )
+        })
+        .collect()
+}
+
+#[test]
+fn a_failed_read_is_its_class_and_status_never_the_vendors_text() {
+    let ws = workspace();
+    for (error, reason) in [
+        (AuditError::answered(503), "tenant unavailable (HTTP 503)"),
+        (AuditError::answered(400), "refused (HTTP 400)"),
+    ] {
+        let report = run(ws.path(), &Args::default(), &failing(error, false));
+        assert_eq!(
+            reasons(&report),
+            vec![
+                ("abc-123-eu".to_owned(), reason.to_owned()),
+                ("abc-456-eu".to_owned(), reason.to_owned()),
+                ("abc-456-us".to_owned(), reason.to_owned()),
+            ]
+        );
+        // The rules that were never deployed are drift; the ones that could
+        // not be read are not compared.
+        assert_eq!(report.outcome.exit_code, ExitCode::Failure);
+        assert_eq!(
+            *at(&report.outcome.data["summary"], "unreadable"),
+            Json::from(3usize)
+        );
+        assert_eq!(
+            *at(&report.outcome.data["summary"], "not_deployed"),
+            Json::from(6usize)
+        );
+        // Nothing explains a `not_deployed` object but its state.
+        for row in report.outcome.data["findings"].as_array().unwrap() {
+            if *at(row, "state") == Json::str("not_deployed") {
+                assert_eq!(*at(row, "reason"), Json::Null);
+            }
+        }
+    }
+}
+
+/// A Datadog that counts its reads and fails each with `error`.
+struct Counting {
+    error: AuditError,
+    calls: Arc<Mutex<Vec<String>>>,
+}
+
+impl Auditor for Counting {
+    fn audit<'a>(
+        &'a self,
+        _cx: TenantContext<'a>,
+        request: &'a AuditRequest,
+    ) -> BoxFuture<'a, Result<Audit, AuditError>> {
+        self.calls.lock().unwrap().push(request.rule_id.clone());
+        let error = self.error;
+        Box::pin(async move { Err(error) })
+    }
+}
+
+impl Platform for Counting {
+    fn id(&self) -> &'static str {
+        "datadog"
+    }
+    fn auditor(&self) -> Option<&dyn Auditor> {
+        Some(self)
+    }
+}
+
+fn counting(error: AuditError) -> (Registry, Arc<Mutex<Vec<String>>>) {
+    let calls = Arc::new(Mutex::new(Vec::new()));
+    let mut registry = Registry::new();
+    registry
+        .register(Box::new(Counting {
+            error,
+            calls: Arc::clone(&calls),
+        }))
+        .unwrap();
+    (registry, calls)
+}
+
+/// A failure of the tenant (it cannot be reached, it answers no one, its
+/// credentials are refused, its route is not found) marks that rule and the
+/// rest of the tenant `not_reached`, and no further request is made to it.
+/// A refusal of one read does not.
+#[test]
+fn a_failure_of_the_tenant_ends_its_reads_and_one_of_the_rule_does_not() {
+    use opentide_connectors::connector::AuditFailure;
+    let ws = workspace();
+    for class in [
+        AuditFailure::Unreachable,
+        AuditFailure::Timeout,
+        AuditFailure::Authentication,
+        AuditFailure::Credentials,
+        AuditFailure::Setup,
+        AuditFailure::Route,
+        AuditFailure::Cancelled,
+    ] {
+        let (registry, calls) = counting(AuditError::new(class));
+        let report = run(ws.path(), &Args::default(), &registry);
+        // One read of each tenant: eu stops at its first rule.
+        assert_eq!(
+            *calls.lock().unwrap(),
+            vec!["abc-123-eu".to_owned(), "abc-456-us".to_owned()],
+            "{class:?}"
+        );
+        // The rules left unread are counted, not dropped.
+        let summary = &report.outcome.data["summary"];
+        assert_eq!(*at(summary, "not_reached"), Json::from(3usize), "{class:?}");
+        assert_eq!(*at(summary, "objects"), Json::from(9usize), "{class:?}");
+        assert_eq!(*at(summary, "unreadable"), Json::from(0usize), "{class:?}");
+        let reasons: Vec<&str> = report.outcome.data["findings"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|row| *at(row, "state") == Json::str("not_reached"))
+            .map(|row| at(row, "reason").as_str().unwrap())
+            .collect();
+        assert_eq!(reasons.len(), 3);
+        assert!(
+            reasons.iter().all(|reason| *reason == reasons[0]),
+            "{reasons:?}"
+        );
+    }
+    // A refusal of the read does not stop the tenant: every rule is read.
+    for error in [
+        AuditError::answered(400),
+        AuditError::answered(503),
+        AuditError::new(AuditFailure::Unreadable),
+        AuditError::new(AuditFailure::Crashed),
+    ] {
+        let (registry, calls) = counting(error);
+        let report = run(ws.path(), &Args::default(), &registry);
+        assert_eq!(calls.lock().unwrap().len(), 3, "{error:?}");
+        assert_eq!(
+            *at(&report.outcome.data["summary"], "unreadable"),
+            Json::from(3usize),
+            "{error:?}"
+        );
+    }
+}
+
+#[test]
+fn a_tenants_identifiers_are_masked_in_every_value_a_report_prints() {
+    let ws = workspace();
+    let report = run(
+        ws.path(),
+        &Args::default(),
+        &failing(AuditError::answered(403), true),
+    );
+    let drifted = report.outcome.data["findings"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|row| *at(row, "state") == Json::str("drifted"))
+        .unwrap();
+    // The tenant's identifier keys, resolved (the site, the key), are masked;
+    // a tag is not an identifier, and the name of a variable is not a value.
+    assert_eq!(
+        *at(drifted, "differences/0/expected"),
+        Json::str("page @slack-soc-eu")
+    );
+    assert_eq!(
+        *at(drifted, "differences/0/observed"),
+        Json::str("tenant <redacted> key <redacted> region:eu $DATADOG_EU_API_KEY")
+    );
+    // The difference carries no direction and is not expressible: no
+    // write-back exists yet.
+    assert_eq!(*at(drifted, "differences/0/direction"), Json::Null);
+    assert_eq!(*at(drifted, "differences/0/expressible"), Json::Bool(false));
+    assert_eq!(*at(drifted, "kind"), Json::str("rule"));
+}
+
+#[test]
+fn the_document_counts_objects_and_names_the_kinds_compared() {
+    let ws = workspace();
+    let report = run(ws.path(), &Args::default(), &Registry::new());
+    assert_eq!(
+        *at(&report.outcome.data["summary"], "objects"),
+        Json::from(9usize)
+    );
+    assert_eq!(*at(&report.outcome.data["summary"], "rules"), Json::Null);
+    assert_eq!(
+        *at(&report.outcome.data["platforms"], "0/kinds"),
+        Json::Array(vec![Json::str("rule")])
+    );
+}
+
+#[test]
+fn a_kind_that_is_not_registered_is_a_usage_error_naming_the_registered_ones() {
+    let ws = workspace();
+    for kinds in [vec!["macro"], vec!["rule", "macro"], vec!["Rule"]] {
+        let args = Args {
+            kinds: kinds.iter().map(|kind| (*kind).to_owned()).collect(),
+            ..Args::default()
+        };
+        let report = run(ws.path(), &args, &Registry::new());
+        assert_eq!(report.outcome.exit_code, ExitCode::Usage, "{kinds:?}");
+        let failure = report.outcome.failure.as_ref().unwrap();
+        assert_eq!(failure.code, "usage_invalid_choice");
+        assert_eq!(failure.argument.as_deref(), Some("--kind"));
+        assert!(
+            failure
+                .message
+                .starts_with("--kind must be one of the registered kinds (rule), not "),
+            "{}",
+            failure.message
+        );
+    }
+    // `rule`, once or repeated, is the registered kind.
+    for kinds in [vec!["rule"], vec!["rule", "rule"]] {
+        let args = Args {
+            kinds: kinds.iter().map(|kind| (*kind).to_owned()).collect(),
+            ..Args::default()
+        };
+        let report = run(ws.path(), &args, &Registry::new());
+        assert_eq!(report.outcome.status, Status::Skipped, "{kinds:?}");
+    }
+}
+
+#[test]
+fn a_run_that_is_not_a_comparison_exits_2_never_with_drifts_code() {
+    // A report that cannot be written: `--output` is a directory.
+    let ws = workspace();
+    let args = Args {
+        format: Some("markdown".into()),
+        output: Some(".".into()),
+        ..Args::default()
+    };
+    let report = run(ws.path(), &args, &Registry::new());
+    assert_eq!(report.outcome.exit_code, ExitCode::Usage);
+    assert_eq!(
+        report
+            .outcome
+            .failure
+            .as_ref()
+            .map(|failure| failure.code.as_str()),
+        Some("output_not_written")
+    );
+    // A workspace whose configuration does not load.
+    let broken = workspace();
+    let config = broken
+        .path()
+        .join(".opentide/configurations/platforms/datadog.toml");
+    std::fs::write(&config, "[platform\nenabled = true\n").unwrap();
+    let report = run(broken.path(), &Args::default(), &Registry::new());
+    assert_eq!(report.outcome.exit_code, ExitCode::Usage);
+    assert_eq!(report.outcome.status, Status::Failed);
+}
+
+/// A Datadog whose read of `abc-123-eu` is `drifted` with no field the
+/// profile identified, and whose other reads are `in_sync`.
+struct Unexplained;
+
+impl Auditor for Unexplained {
+    fn audit<'a>(
+        &'a self,
+        _cx: TenantContext<'a>,
+        request: &'a AuditRequest,
+    ) -> BoxFuture<'a, Result<Audit, AuditError>> {
+        let state = if request.rule_id == "abc-123-eu" {
+            AuditState::Drifted
+        } else {
+            AuditState::InSync
+        };
+        Box::pin(async move {
+            Ok(Audit {
+                state,
+                differences: Vec::new(),
+            })
+        })
+    }
+}
+
+impl Platform for Unexplained {
+    fn id(&self) -> &'static str {
+        "datadog"
+    }
+    fn auditor(&self) -> Option<&dyn Auditor> {
+        Some(self)
+    }
+}
+
+#[test]
+fn a_rule_the_deploy_would_rewrite_with_no_field_identified_says_so() {
+    let ws = workspace();
+    let mut registry = Registry::new();
+    registry.register(Box::new(Unexplained)).unwrap();
+    let args = Args {
+        format: Some("markdown".into()),
+        output: Some("drift.md".into()),
+        ..Args::default()
+    };
+    let report = run(ws.path(), &args, &registry);
+    let drifted = report.outcome.data["findings"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|row| *at(row, "state") == Json::str("drifted"))
+        .unwrap();
+    assert_eq!(*at(drifted, "differences"), Json::Array(Vec::new()));
+    assert_eq!(
+        *at(drifted, "notes"),
+        Json::Array(vec![Json::str("no_field_identified")])
+    );
+    assert_eq!(*at(drifted, "inflight"), Json::Null);
+    // The other findings carry no note.
+    let other = at(&report.outcome.data["findings"], "0");
+    assert_eq!(*at(other, "notes"), Json::Array(Vec::new()));
+    let text = std::fs::read_to_string(ws.path().join("drift.md")).unwrap();
+    assert!(
+        text.contains("The next deploy would rewrite it; no differing field was identified."),
+        "{text}"
+    );
+}
+
+#[test]
+fn allow_drift_never_makes_a_run_that_could_not_read_an_object_a_pass() {
+    let ws = workspace();
+    let failing = |error| failing(error, true);
+    // Drift and unread objects, without --allow-drift: drift is the verdict.
+    let report = run(
+        ws.path(),
+        &Args::default(),
+        &failing(AuditError::answered(403)),
+    );
+    assert_eq!(report.outcome.exit_code, ExitCode::Failure);
+    assert_eq!(report.outcome.status, Status::Issues);
+    assert_eq!(report.outcome.failure.as_ref().unwrap().code, "drift_found");
+    // With it: the unread objects decide, exit 1.
+    let allow = Args {
+        allow_drift: true,
+        ..Args::default()
+    };
+    let report = run(ws.path(), &allow, &failing(AuditError::answered(403)));
+    assert_eq!(report.outcome.exit_code, ExitCode::Failure);
+    assert_eq!(report.outcome.status, Status::Failed);
+    assert_eq!(
+        report.outcome.failure.as_ref().unwrap().code,
+        "drift_incomplete"
+    );
+    assert_eq!(
+        report.outcome.message,
+        "2 objects could not be read back, and 7 objects out of step with the repository"
+    );
+}
+
+#[test]
+fn allow_drift_with_every_object_compared_exits_0_and_still_names_the_drift() {
+    let ws = workspace();
+    let mut registry = Registry::new();
+    registry.register(Box::new(Unexplained)).unwrap();
+    let allow = Args {
+        allow_drift: true,
+        ..Args::default()
+    };
+    let report = run(ws.path(), &allow, &registry);
+    assert_eq!(report.outcome.exit_code, ExitCode::Success);
+    assert_eq!(report.outcome.status, Status::Issues);
+    // `failure` is null at exit 0 (the envelope's contract): the drift is in
+    // `status` and `message`.
+    assert_eq!(report.outcome.failure, None);
+    assert_eq!(
+        report.outcome.message,
+        "7 objects out of step with the repository"
+    );
+}
+
+#[test]
+fn a_strategy_that_is_neither_preview_nor_release_is_refused() {
+    let ws = workspace();
+    let args = Args {
+        strategies: vec!["STAGING".into()],
+        ..Args::default()
+    };
+    let report = run(ws.path(), &args, &Registry::new());
+    assert_eq!(report.outcome.exit_code, ExitCode::Usage);
+    assert_eq!(report.outcome.status, Status::Failed);
+    // Either of the two, alone or together, is a run.
+    for strategies in [vec!["RELEASE"], vec!["PREVIEW", "RELEASE"]] {
+        let args = Args {
+            strategies: strategies.iter().map(|s| (*s).to_owned()).collect(),
+            ..Args::default()
+        };
+        let report = run(ws.path(), &args, &Registry::new());
+        assert_eq!(report.outcome.status, Status::Skipped, "{strategies:?}");
+    }
+}
+
+#[test]
+fn the_summary_counts_inflight_and_a_plan_failure_keeps_its_own_code() {
+    let ws = workspace();
+    let report = run(ws.path(), &Args::default(), &Registry::new());
+    assert_eq!(
+        *at(&report.outcome.data["summary"], "inflight"),
+        Json::from(0usize)
+    );
+    // A dry run that fails: exit 2, and the code the dry run gives it.
+    let args = Args {
+        strategies: vec!["STAGING".into()],
+        ..Args::default()
+    };
+    let report = run(ws.path(), &args, &Registry::new());
+    assert_eq!(report.outcome.exit_code, ExitCode::Usage);
+    let failure = report.outcome.failure.as_ref().unwrap();
+    assert!(failure.code.starts_with("usage_"), "{}", failure.code);
+    assert_eq!(failure.argument.as_deref(), Some("--strategy"));
+    // A rule file that does not read keeps its own code.
+    let broken = workspace();
+    std::fs::write(
+        broken.path().join("objects/rules/broken.yaml"),
+        "- not\n- a mapping\n",
+    )
+    .unwrap();
+    let report = run(broken.path(), &Args::default(), &Registry::new());
+    assert_eq!(report.outcome.exit_code, ExitCode::Usage);
+    assert_eq!(report.outcome.failure.as_ref().unwrap().code, "yaml_parse");
+}

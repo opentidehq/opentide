@@ -1,0 +1,29 @@
+{
+  "in_sync": false,
+  "differences": [
+    {
+      "path": "threat[0].technique",
+      "kind": "changed",
+      "expected": [
+        {
+          "id": "T1059",
+          "name": "Command and Scripting Interpreter",
+          "reference": "https://attack.mitre.org/techniques/T1059/"
+        }
+      ],
+      "observed": [
+        {
+          "id": "T1059",
+          "name": "Command and Scripting Interpreter",
+          "reference": "https://attack.mitre.org/techniques/T1059/",
+          "subtechnique": []
+        },
+        {
+          "id": "T1027",
+          "name": "Obfuscated Files",
+          "reference": "https://attack.mitre.org/techniques/T1027/"
+        }
+      ]
+    }
+  ]
+}

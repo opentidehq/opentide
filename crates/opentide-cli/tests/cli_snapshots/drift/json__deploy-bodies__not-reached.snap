@@ -1,0 +1,190 @@
+---
+source: crates/opentide-cli/tests/common/snapshot.rs
+description: drift/json/deploy-bodies/not-reached
+---
+args: opentide --json drift
+exit: 1
+
+━━━ stdout · json, 1 lines
+{
+  "command": "drift",
+  "duration_ms": 0,
+  "error": "9 objects could not be read back; 0 others in sync",
+  "exit_code": 1,
+  "failure": {
+    "argument": null,
+    "code": "drift_incomplete",
+    "crash_log": null,
+    "message": "9 objects could not be read back; 0 others in sync",
+    "suggestion": null
+  },
+  "findings": [
+    {
+      "differences": [],
+      "expect": "enabled",
+      "inflight": null,
+      "kind": "rule",
+      "name": "Datadog differs by tenant",
+      "notes": [],
+      "platform": "datadog",
+      "reason": "credentials not set",
+      "remote_id": null,
+      "state": "not_reached",
+      "status": "PRODUCTION",
+      "tenant": "eu",
+      "uuid": "00000000-0000-4000-8051-000000000001"
+    },
+    {
+      "differences": [],
+      "expect": "disabled",
+      "inflight": null,
+      "kind": "rule",
+      "name": "Datadog disabled on one tenant",
+      "notes": [],
+      "platform": "datadog",
+      "reason": "credentials not set",
+      "remote_id": null,
+      "state": "not_reached",
+      "status": "DISABLED",
+      "tenant": "eu",
+      "uuid": "00000000-0000-4000-8051-000000000002"
+    },
+    {
+      "differences": [],
+      "expect": "absent",
+      "inflight": null,
+      "kind": "rule",
+      "name": "Datadog removed",
+      "notes": [],
+      "platform": "datadog",
+      "reason": "credentials not set",
+      "remote_id": null,
+      "state": "not_reached",
+      "status": "REMOVED",
+      "tenant": "eu",
+      "uuid": "00000000-0000-4000-8051-000000000003"
+    },
+    {
+      "differences": [],
+      "expect": "enabled",
+      "inflight": null,
+      "kind": "rule",
+      "name": "Datadog new value",
+      "notes": [],
+      "platform": "datadog",
+      "reason": "credentials not set",
+      "remote_id": null,
+      "state": "not_reached",
+      "status": "PRODUCTION",
+      "tenant": "eu",
+      "uuid": "00000000-0000-4000-8051-000000000004"
+    },
+    {
+      "differences": [],
+      "expect": "enabled",
+      "inflight": null,
+      "kind": "rule",
+      "name": "Datadog ordered condition",
+      "notes": [],
+      "platform": "datadog",
+      "reason": "credentials not set",
+      "remote_id": null,
+      "state": "not_reached",
+      "status": "PRODUCTION",
+      "tenant": "eu",
+      "uuid": "00000000-0000-4000-8051-000000000005"
+    },
+    {
+      "differences": [],
+      "expect": "enabled",
+      "inflight": null,
+      "kind": "rule",
+      "name": "Datadog differs by tenant",
+      "notes": [],
+      "platform": "datadog",
+      "reason": "credentials not set",
+      "remote_id": null,
+      "state": "not_reached",
+      "status": "PRODUCTION",
+      "tenant": "us",
+      "uuid": "00000000-0000-4000-8051-000000000001"
+    },
+    {
+      "differences": [],
+      "expect": "absent",
+      "inflight": null,
+      "kind": "rule",
+      "name": "Datadog removed",
+      "notes": [],
+      "platform": "datadog",
+      "reason": "credentials not set",
+      "remote_id": null,
+      "state": "not_reached",
+      "status": "REMOVED",
+      "tenant": "us",
+      "uuid": "00000000-0000-4000-8051-000000000003"
+    },
+    {
+      "differences": [],
+      "expect": "enabled",
+      "inflight": null,
+      "kind": "rule",
+      "name": "Datadog new value",
+      "notes": [],
+      "platform": "datadog",
+      "reason": "credentials not set",
+      "remote_id": null,
+      "state": "not_reached",
+      "status": "PRODUCTION",
+      "tenant": "us",
+      "uuid": "00000000-0000-4000-8051-000000000004"
+    },
+    {
+      "differences": [],
+      "expect": "enabled",
+      "inflight": null,
+      "kind": "rule",
+      "name": "Datadog ordered condition",
+      "notes": [],
+      "platform": "datadog",
+      "reason": "credentials not set",
+      "remote_id": null,
+      "state": "not_reached",
+      "status": "PRODUCTION",
+      "tenant": "us",
+      "uuid": "00000000-0000-4000-8051-000000000005"
+    }
+  ],
+  "message": "9 objects could not be read back; 0 others in sync",
+  "next_actions": [],
+  "ok": false,
+  "platforms": [
+    {
+      "kinds": [
+        "rule"
+      ],
+      "platform": "datadog",
+      "supported": true,
+      "tenants": [
+        "eu",
+        "us"
+      ]
+    }
+  ],
+  "schema_version": 1,
+  "status": "failed",
+  "summary": {
+    "drifted": 0,
+    "in_sync": 0,
+    "inflight": 0,
+    "lingering": 0,
+    "missing": 0,
+    "not_deployed": 0,
+    "not_reached": 9,
+    "objects": 9,
+    "unreadable": 0,
+    "unsupported": 0
+  }
+}
+
+━━━ stderr · empty
