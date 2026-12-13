@@ -57,7 +57,7 @@ The names are the spec's, spelled as `--json` prints them. Every enum has `name(
 | Type | Variants or fields | Spec |
 |---|---|---|
 | `Status` | `skipped`, `unreachable`, `unsupported`, `would_deactivate`, `excepted`, `grandfathered`, `over`, `incomplete`, `no_data`, `within`, in the order the first that applies is taken | Statuses and levels |
-| `Level` | `off` < `info` < `warning` < `error`, ordered | Terminology |
+| `Level` | `off`, `info`, `warning`, `error`, in that order (`off` lowest) | Terminology |
 | `LowerBound` | `truncated`, `aborted`, `partial`, `timed_out`, `quota_exhausted` | Completeness |
 | `Note` | `clipped`, `sampled`, `streaming`, `retention_limit`, `self_check_mismatch`, `time_relative_query`, `state_reset`, `exception_pending`, `exception_expired`, `config_changed`, and `native_fallback` (09's, not in the spec yet) | Completeness |
 | `PlanKind` | `native`, `folded`, `per_run`, `estimate` | Output |
