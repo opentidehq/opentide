@@ -35,6 +35,7 @@ fn request(name: &str, expect: Expect, disabled: bool) -> AuditRequest {
         expect,
         disabled,
         body: fixture(name),
+        compiled: None,
     }
 }
 
@@ -146,6 +147,7 @@ fn an_empty_list_is_missing_even_when_expected_disabled() {
         expect: Expect::Absent,
         disabled: false,
         body: Json::Null,
+        compiled: None,
     };
     let (audited, _) = audit(&gone, ok(r#"{"data":[]}"#));
     assert_eq!(audited.unwrap().state, AuditState::InSync);

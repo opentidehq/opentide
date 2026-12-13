@@ -1823,6 +1823,7 @@ mod tests {
             expect,
             disabled,
             body: json(body),
+            compiled: None,
         }
     }
 
@@ -1835,6 +1836,7 @@ mod tests {
             expect: Expect::Present,
             disabled: false,
             body: json(SENT),
+            compiled: None,
         };
         assert_eq!(audit_held(&present, Some(&held)).state, AuditState::InSync);
         // No envelope, a filter naming no (or two) scopes, a disablement that is
