@@ -1,0 +1,11 @@
+{
+  "in_sync": false,
+  "differences": [
+    {
+      "path": "scheduleCustomizations.ensureEnrichmentCompleteness",
+      "kind": "changed",
+      "expected": false,
+      "observed": true
+    }
+  ]
+}
