@@ -126,6 +126,9 @@ impl GateOptions<'_> {
             cve_check: None,
             platform_configurations: self.platform_configurations,
             compile_check: Some(&crate::validate::Compilers),
+            // A write-back never edits `drift.toml`, and its check sits above
+            // this crate.
+            drift_policy: None,
             memo: None,
             stop: None,
         };
