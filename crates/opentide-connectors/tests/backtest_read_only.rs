@@ -55,16 +55,53 @@ struct Declared {
     commented: bool,
 }
 
-/// The text before its `#[cfg(test)]` tail.
-fn without_tests(text: &str) -> &str {
-    text.find("\n#[cfg(test)]")
-        .and_then(|end| text.get(..end))
-        .unwrap_or(text)
+/// The text without its `#[cfg(test)]` items: each attribute and the item it
+/// is on (a block up to its closing brace at the attribute's own indent, any
+/// other item up to its `;`). What follows a test item is still code, so a
+/// `#[cfg(test)]` in the middle of a file hides nothing after it.
+fn without_tests(text: &str) -> String {
+    let mut kept = Vec::new();
+    let mut lines = text.lines();
+    while let Some(line) = lines.next() {
+        let trimmed = line.trim_start();
+        if !trimmed.starts_with("#[cfg(test)]") {
+            kept.push(line);
+            continue;
+        }
+        let indent = line.strip_suffix(trimmed).unwrap_or_default();
+        let closing = format!("{indent}}}");
+        // The item's first line: the attribute's own when the item follows it
+        // there, else the next that is not another attribute.
+        let mut head = trimmed.trim_start_matches("#[cfg(test)]").trim().to_owned();
+        while head.is_empty() || head.starts_with("#[") {
+            match lines.next() {
+                Some(next) => next.trim().clone_into(&mut head),
+                None => break,
+            }
+        }
+        if head.ends_with('{') {
+            for next in lines.by_ref() {
+                if next == closing {
+                    break;
+                }
+            }
+        } else {
+            let mut last = head;
+            while !last.ends_with(';') && !last.ends_with('}') {
+                match lines.next() {
+                    Some(next) => next.trim().clone_into(&mut last),
+                    None => break,
+                }
+            }
+        }
+    }
+    kept.join("\n")
 }
 
 /// The code of `text`, and its declaration if it has one.
 fn declared(text: &str) -> (String, Option<Declared>) {
     let text = without_tests(text);
+    let text = text.as_str();
     let Some(start) = text.find(DECLARATION) else {
         return (text.to_owned(), None);
     };
@@ -304,6 +341,41 @@ mod tests {
     #[test]
     fn t() { assert!(\"retrohunts\".len() > 0); }
 }
+";
+    assert_eq!(
+        check(&[file("google_secops.rs", text)], &[]),
+        Vec::<String>::new()
+    );
+}
+
+#[test]
+fn code_after_a_test_item_in_the_middle_of_a_file_is_still_scanned() {
+    let list = "pub(crate) const FORBIDDEN: &[&str] = &[\"retrohunts\"];\n";
+    // A `#[cfg(test)]` import, a test module, then code naming the endpoint:
+    // cutting the file at the first attribute would not see it.
+    for between in [
+        "#[cfg(test)]\nuse std::fmt::Debug;\n",
+        "#[cfg(test)]\nmod tests {\n    fn t() { let _ = 1; }\n}\n",
+        "#[cfg(test)]\n#[allow(dead_code)]\nmod tests {\n    fn t() {}\n}\n",
+    ] {
+        let text = format!("{list}{between}fn f() {{ send(\"retrohunts\"); }}\n");
+        assert_eq!(
+            check(&[file("google_secops.rs", &text)], &[]),
+            ["google_secops.rs names `retrohunts`"],
+            "{between}"
+        );
+    }
+}
+
+#[test]
+fn a_name_inside_a_test_module_in_the_middle_of_a_file_is_not_code() {
+    let text = "\
+pub(crate) const FORBIDDEN: &[&str] = &[\"retrohunts\"];
+#[cfg(test)]
+mod tests {
+    fn t() { let _ = \"retrohunts\"; }
+}
+fn f() {}
 ";
     assert_eq!(
         check(&[file("google_secops.rs", text)], &[]),

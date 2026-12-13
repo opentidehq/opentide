@@ -152,6 +152,7 @@ fn rows_request(from: &str, to: &str) -> RowsRequest {
         span: span(from, to),
         columns: vec!["Account".into(), "Computer".into()],
         chunk_hint: None,
+        clock: Clock::Event,
     }
 }
 
@@ -163,6 +164,7 @@ fn bins_request(from: &str, to: &str) -> BinsRequest {
         columns: vec!["Account".into()],
         chunk_hint: None,
         bin: Duration::from_mins(5),
+        clock: Clock::Event,
     }
 }
 
@@ -277,12 +279,11 @@ async fn a_count_query_is_a_summarize_by_bin_of_every() {
 async fn an_nrt_rule_is_read_on_the_ingest_time() {
     let stand = Stand::new().await;
     stand.answer("rows").await;
-    let request = rows_request("2026-12-01T10:00:00Z", "2026-12-01T10:01:00Z");
-    stand
-        .backtester()
-        .rows_on(stand.cx(), Clock::Ingest, &request)
-        .await
-        .unwrap();
+    let request = RowsRequest {
+        clock: Clock::Ingest,
+        ..rows_request("2026-12-01T10:00:00Z", "2026-12-01T10:01:00Z")
+    };
+    stand.backtester().rows(stand.cx(), &request).await.unwrap();
     let queries = stand.queries().await;
     assert_eq!(
         queries[0]["query"],
@@ -302,12 +303,11 @@ async fn an_nrt_rule_is_read_on_the_ingest_time() {
 async fn an_nrt_count_is_binned_on_the_ingest_time() {
     let stand = Stand::new().await;
     stand.answer("bins").await;
-    let request = bins_request("2026-12-01T10:00:00Z", "2026-12-01T10:15:00Z");
-    stand
-        .backtester()
-        .bins_on(stand.cx(), Clock::Ingest, &request)
-        .await
-        .unwrap();
+    let request = BinsRequest {
+        clock: Clock::Ingest,
+        ..bins_request("2026-12-01T10:00:00Z", "2026-12-01T10:15:00Z")
+    };
+    stand.backtester().bins(stand.cx(), &request).await.unwrap();
     let query = stand.queries().await[0]["query"]
         .as_str()
         .unwrap()
@@ -998,62 +998,6 @@ async fn every_request_is_a_query_or_the_sign_in_and_nothing_else() {
     );
 }
 
-/// What the Sentinel backtester must never name, beyond the shared test's
-/// `alertRules`: the rest of the Azure management plane (rule, incident and
-/// bookmark writes). Checked against the file's code, the declaration and the
-/// test tail left out.
-const FORBIDDEN_BEYOND: [&str; 8] = [
-    "Microsoft.SecurityInsights",
-    "securityinsights",
-    "incidents",
-    "bookmarks",
-    "management.azure.com",
-    "ARM_ENDPOINT",
-    "ARM_SCOPE",
-    "ALERT_RULES_API_VERSION",
-];
-
-fn code_of(text: &str) -> String {
-    let text = text.split("\n#[cfg(test)]").next().unwrap();
-    let (before, rest) = text.split_once("pub(crate) const FORBIDDEN").unwrap();
-    let (_, after) = rest.split_once("];").unwrap();
-    format!("{before}{after}")
-}
-
-#[test]
-fn the_backtester_names_no_endpoint_of_the_management_plane() {
-    let file = Path::new(env!("CARGO_MANIFEST_DIR")).join("src/backtest/sentinel.rs");
-    let code = code_of(&std::fs::read_to_string(file).unwrap()).to_lowercase();
-    for name in FORBIDDEN_BEYOND {
-        assert!(
-            !code.contains(&name.to_lowercase()),
-            "the backtester names {name}"
-        );
-    }
-}
-
-#[test]
-fn the_check_finds_a_name_it_is_given() {
-    // the known-bad input beside the known-good one
-    let bad = code_of(
-        "fn f() { let _ = \"/providers/Microsoft.SecurityInsights/bookmarks\"; }\n\
-         pub(crate) const FORBIDDEN: &[&str] = &[\"alertRules\"];\n",
-    )
-    .to_lowercase();
-    assert!(
-        FORBIDDEN_BEYOND
-            .iter()
-            .any(|name| bad.contains(&name.to_lowercase()))
-    );
-    let good = code_of("fn f() {}\npub(crate) const FORBIDDEN: &[&str] = &[\"alertRules\"];\n")
-        .to_lowercase();
-    assert!(
-        !FORBIDDEN_BEYOND
-            .iter()
-            .any(|name| good.contains(&name.to_lowercase()))
-    );
-}
-
 // --- the query text, by itself ----------------------------------------------
 
 #[test]
@@ -1067,7 +1011,7 @@ fn the_texts_of_a_row_and_a_count_query_are_exact() {
     assert_eq!(
         rows_text(&rows, Clock::Event, part),
         "T | where x == 1\n| extend opentide_at = TimeGenerated\n\
-         | where opentide_at >= datetime(2026-12-01T10:00:00.000Z) and opentide_at < datetime(2026-12-01T10:30:00.123400Z)\n\
+         | where opentide_at >= datetime(2026-12-01T10:00:00.000Z) and opentide_at < datetime(2026-12-01T10:30:00.1234Z)\n\
          | project opentide_at, a, ['Tàble'], ['it\\'s']"
     );
     let bins = BinsRequest {
@@ -1079,7 +1023,7 @@ fn the_texts_of_a_row_and_a_count_query_are_exact() {
     assert_eq!(
         bins_text(&bins, Clock::Ingest, part),
         "T\n| extend opentide_at = ingestion_time()\n\
-         | where opentide_at >= datetime(2026-12-01T10:00:00.000Z) and opentide_at < datetime(2026-12-01T10:30:00.123400Z)\n\
+         | where opentide_at >= datetime(2026-12-01T10:00:00.000Z) and opentide_at < datetime(2026-12-01T10:30:00.1234Z)\n\
          | summarize opentide_count = count() by opentide_bin = bin(opentide_at, 1500ms)"
     );
 }

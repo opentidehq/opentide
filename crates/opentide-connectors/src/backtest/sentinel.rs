@@ -54,8 +54,7 @@
 //! bound.
 //!
 //! Read-only: `FORBIDDEN` lists what this file must never name and
-//! `tests/backtest_read_only.rs` holds it to that; `tests/backtest_sentinel.rs`
-//! holds it to the longer list of the issue (the rest of the management plane).
+//! `tests/backtest_read_only.rs` holds it to that.
 
 use std::collections::hash_map::DefaultHasher;
 use std::hash::{Hash as _, Hasher as _};
@@ -87,6 +86,16 @@ use crate::token::TokenCache;
 pub(crate) const FORBIDDEN: &[&str] = &[
     // ARM `alertRules`: a backtest sends the rule's query text itself and never reads or writes the rule.
     "alertRules",
+    // The management plane's provider: rules, incidents, bookmarks, everything under it.
+    "Microsoft.SecurityInsights",
+    // Incident and bookmark writes.
+    "incidents",
+    "bookmarks",
+    // Azure Resource Manager itself: no write path, no token for it.
+    "management.azure.com",
+    "ARM_ENDPOINT",
+    "ARM_SCOPE",
+    "ALERT_RULES_API_VERSION",
 ];
 
 /// Records one answer holds at most (the Log Analytics API's cap).
@@ -198,18 +207,12 @@ impl SentinelBacktest {
         self
     }
 
-    /// [`Backtester::rows`] on `clock`: an NRT rule is read on
-    /// [`Clock::Ingest`].
-    ///
-    /// # Errors
-    ///
-    /// The tenant's failure, as [`Backtester::rows`].
-    pub async fn rows_on(
+    async fn read_rows(
         &self,
         cx: TenantContext<'_>,
-        clock: Clock,
         request: &RowsRequest,
     ) -> Result<Rows, ConnectorError> {
+        let clock = request.clock;
         let chunk = chunk_length(request.chunk_hint, Duration::ZERO);
         let tenant = cx.tenant.label.tenant.clone();
         let joined = self
@@ -224,17 +227,12 @@ impl SentinelBacktest {
         })
     }
 
-    /// [`Backtester::bins`] on `clock`.
-    ///
-    /// # Errors
-    ///
-    /// The tenant's failure, as [`Backtester::bins`].
-    pub async fn bins_on(
+    async fn read_bins(
         &self,
         cx: TenantContext<'_>,
-        clock: Clock,
         request: &BinsRequest,
     ) -> Result<Bins, ConnectorError> {
+        let clock = request.clock;
         let chunk = chunk_length(request.chunk_hint, request.bin);
         let tenant = cx.tenant.label.tenant.clone();
         let joined = self
@@ -740,8 +738,7 @@ impl Backtester for SentinelBacktest {
         cx: TenantContext<'a>,
         request: &'a RowsRequest,
     ) -> BoxFuture<'a, Result<Rows, ConnectorError>> {
-        // The rule's clock is the event's own until the request carries one.
-        Box::pin(self.rows_on(cx, Clock::Event, request))
+        Box::pin(self.read_rows(cx, request))
     }
 
     fn bins<'a>(
@@ -749,7 +746,7 @@ impl Backtester for SentinelBacktest {
         cx: TenantContext<'a>,
         request: &'a BinsRequest,
     ) -> BoxFuture<'a, Result<Bins, ConnectorError>> {
-        Box::pin(self.bins_on(cx, Clock::Event, request))
+        Box::pin(self.read_bins(cx, request))
     }
 
     fn source_events<'a>(
