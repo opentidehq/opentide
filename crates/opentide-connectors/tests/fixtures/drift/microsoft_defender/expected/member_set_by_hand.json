@@ -1,0 +1,15 @@
+{
+  "in_sync": false,
+  "differences": [
+    {
+      "path": "detectionAction.responseActions",
+      "kind": "added",
+      "expected": null,
+      "observed": [
+        {
+          "@odata.type": "#microsoft.graph.security.isolateDeviceResponseAction"
+        }
+      ]
+    }
+  ]
+}

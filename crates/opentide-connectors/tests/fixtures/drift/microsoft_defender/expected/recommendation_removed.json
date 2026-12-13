@@ -1,0 +1,11 @@
+{
+  "in_sync": false,
+  "differences": [
+    {
+      "path": "detectionAction.alertTemplate.recommendedActions",
+      "kind": "changed",
+      "expected": "",
+      "observed": "Review the command line and isolate the device if it is malicious."
+    }
+  ]
+}

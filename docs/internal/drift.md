@@ -15,7 +15,7 @@ The normative text is [RFC 0024](https://github.com/opentidehq/specifications/bl
 sections 4 to 11.
 
 This release ships the command, the JSON and Markdown reports, the nightly CI on GitHub, GitLab and
-Azure, and read-backs for Sentinel, Elastic and Datadog. The other eleven platforms report
+Azure, and read-backs for Sentinel, Elastic, Datadog and Microsoft Defender. The other ten platforms report
 `unsupported`, never a pass. Inflight reconciliation, the other object kinds (Sysdig's), the drift
 policy and `drift fix` are follow-ups that build on the extension point in section 3.
 
@@ -56,7 +56,7 @@ repository ──► opentide_compile::dry_run::run (PREVIEW + RELEASE, all, kee
                  │ remote id: plan::state_id (tenant-assigned ids) or the uuid
                  ▼
   per (platform, tenant):  deploy_connection(..., Resolve::Required) ──► Auditor::audit
-                 │ GET the rule (read-only)                       (Sentinel, Elastic, Datadog)
+                 │ GET the rule (read-only)                       (Sentinel, Elastic, Datadog, Defender)
                  ▼
    Audit::of(expect, held, would_write, explain)
         in_sync = !would_write(held)             # the platform's unchanged check, called
@@ -193,7 +193,7 @@ issue step runs for exit 1 with the report written, and closes the issue only on
 | Platform | Read endpoint | Ownership marker | Notes for its auditor |
 |---|---|---|---|
 | `sentinel` ✅ | ARM `GET …/alertRules/{uuid}` | none (the uuid is the name) | durations in seconds; `arm_default`; ordered lists |
-| `microsoft_defender` | Graph beta `GET /security/rules/detectionRules/{id}` | `opentide-` id prefix | `status: autoDisabled` is a drift of its own; the update never clears `recommendedActions` (a deploy bug); tactics as sets |
+| `microsoft_defender` ✅ | Graph beta `GET /security/rules/detectionRules/{id}` | `opentide-` id prefix | `status: autoDisabled` is a drift of its own (`microsoft_defender::changes`); tactics as sets; a `404` naming the rule is `missing`, any other is the route's |
 | `splunk` | `GET saved/searches/<name>` (Atom) | description line `opentide rule <uuid>` | booleans `1/true`; **`holds` ignores a hand-disabled search** (a deploy bug): check `disabled` even when not sent |
 | `sentinel_one` | `GET /web/api/v2.1/cloud-detection/rules?ids=` | none | ids about 1.9e18: never parse them as floats |
 | `crowdstrike` | `GET /correlation-rules/entities/rules/v1?ids=` | `comment` prefix | PATCH strips nulls, so stale tactics and techniques stay (a deploy bug) |

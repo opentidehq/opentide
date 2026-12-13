@@ -28,10 +28,11 @@ const WRITES: [&str; 14] = [
 ];
 
 /// What a read-back must call: the read of the rule.
-const READS: [(&str, &str); 3] = [
+const READS: [(&str, &str); 4] = [
     ("sentinel", ".read(cx"),
     ("elastic", ".get_rule("),
     ("datadog", ".get_rule("),
+    ("microsoft_defender", "Method::GET"),
 ];
 
 fn source(file: &str) -> String {
@@ -58,6 +59,7 @@ fn each_read_back_calls_only_the_platforms_read() {
             match platform {
                 "sentinel" => "Sentinel",
                 "elastic" => "Elastic",
+                "microsoft_defender" => "MicrosoftDefender",
                 _ => "Datadog",
             }
         );
@@ -81,8 +83,17 @@ fn each_read_back_calls_only_the_platforms_read() {
 
 /// The helpers a read-back calls besides its own implementation: the deploy's
 /// check and what it is built from, the explanation, the error mapping.
-const HELPERS: [(&str, &[&str]); 3] = [
+const HELPERS: [(&str, &[&str]); 4] = [
     ("sentinel.rs", &["pub fn holds("]),
+    (
+        "microsoft_defender.rs",
+        &[
+            "pub fn changes(",
+            "fn differences(",
+            "fn same_status(",
+            "fn names_rule(",
+        ],
+    ),
     (
         "elastic.rs",
         &[
@@ -136,6 +147,7 @@ fn the_check_is_not_vacuous() {
         ("sentinel", "create_or_update"),
         ("elastic", "update_rule"),
         ("datadog", "update_rule"),
+        ("microsoft_defender", "Method::PATCH"),
     ] {
         assert!(
             source(&format!("{platform}.rs")).contains(write),

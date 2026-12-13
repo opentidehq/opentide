@@ -8,7 +8,8 @@
 //! - `expected/<case>.json`: `{"in_sync": bool, "differences": [{path, kind,
 //!   expected, observed}]}`;
 //! - `cases.json`: per case, optionally `"compiled": "<name>"` and
-//!   `"disabled": true`.
+//!   `"disabled": true`. A held `null` is a rule the tenant does not hold
+//!   (Defender's DISABLEMENT, which creates nothing).
 //!
 //! On every case the verdict is the deploy's own unchanged check, and the
 //! differences are non-empty exactly when that check says the deploy would
@@ -22,7 +23,7 @@ use std::path::{Path, PathBuf};
 use opentide_compile::Json;
 use opentide_connectors::connector::{Audit, AuditRequest, AuditState, Expect};
 use opentide_connectors::drift::resolve_placeholders;
-use opentide_connectors::{datadog, elastic, sentinel};
+use opentide_connectors::{datadog, elastic, microsoft_defender, sentinel};
 
 fn root() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/drift")
@@ -172,6 +173,23 @@ fn datadog_drift_is_the_deploys_check_and_explains_it() {
                 held.as_object().unwrap(),
             )
             .is_empty()
+        },
+    );
+}
+
+#[test]
+fn defender_drift_is_the_deploys_check_and_explains_it() {
+    check(
+        "microsoft_defender",
+        |request, held| microsoft_defender::audit_held(request, (!held.is_null()).then_some(held)),
+        |request, held| {
+            if held.is_null() {
+                // A DISABLEMENT finds no rule and creates nothing; anything
+                // else would create one.
+                return !request.disabled;
+            }
+            !microsoft_defender::changes(held, &resolve_placeholders(&request.body, held))
+                .is_empty()
         },
     );
 }
