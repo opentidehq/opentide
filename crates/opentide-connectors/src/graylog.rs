@@ -1893,7 +1893,7 @@ pub fn explain(held: &Json, expected: &Json, enabled: bool) -> Vec<crate::drift:
 /// none): [`unchanged`], the deploy's own check, decides; [`explain`] lists
 /// the fields. A rule expected disabled is in sync when the tenant holds it
 /// disabled or does not hold it: Graylog's disable creates nothing for a
-/// definition it does not find ([`recreate`]).
+/// definition it does not find (the deploy's `recreate`).
 pub fn audit_held(
     request: &crate::connector::AuditRequest,
     held: Option<&Json>,
