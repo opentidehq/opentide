@@ -177,7 +177,7 @@ fn number(value: &Json) -> Option<String> {
 
 /// What HarfangLab does to a rule between the write and the read, as [`crate::drift::diff`] lists
 /// it (`opentide drift`'s explanation of [`unchanged`], which alone decides): only the members
-/// [`WRITTEN`] are compared, the tenant's own (`id`, dates, counters) never; a member the body
+/// `WRITTEN` are compared, the tenant's own (`id`, dates, counters) never; a member the body
 /// leaves out that the tenant holds is a difference; a `null` is a member left out. No member is a
 /// secret, a duration, a set or trimmed: [`unchanged`] compares each exactly (a number by its
 /// value), and so does the profile.
@@ -776,8 +776,8 @@ impl Platform for HarfangLab {
 
 impl crate::connector::Auditor for HarfangLab {
     /// `GET` of the rule at its kind's endpoint by its uuid ([`rule_path`]), and the verdict of
-    /// [`unchanged`]. A `404` that names the rule ([`is_rule_not_found`]) is a missing rule; any
-    /// other is the route's. A `200` that is no rule ([`held_rule`]) is unreadable.
+    /// [`unchanged`]. A `404` that names the rule (`is_rule_not_found`) is a missing rule; any
+    /// other is the route's. A `200` that is no rule (`held_rule`) is unreadable.
     fn audit<'a>(
         &'a self,
         cx: TenantContext<'a>,
@@ -802,7 +802,7 @@ impl crate::connector::Auditor for HarfangLab {
     }
 }
 
-/// The members of [`WRITTEN`] that the body leaves out and the tenant holds with a value, which
+/// The members of `WRITTEN` that the body leaves out and the tenant holds with a value, which
 /// [`unchanged`] rejects and [`crate::drift::diff`] omits when the value is empty (`false`): a
 /// YARA file's `enabled` held `false`, the file disabled by hand. *listed* are the differences
 /// `diff` found, never repeated.
