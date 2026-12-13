@@ -203,6 +203,14 @@ impl Finding {
 
     /// The finding as the document holds it.
     pub fn to_json(&self) -> Json {
+        self.to_json_with(&|_| None)
+    }
+
+    /// The finding as the document holds it, each difference's `direction`
+    /// being what *direction* says of it (`tenant`, `repository`), `null` for
+    /// none: the direction that would apply under the run's `--to` and the
+    /// drift policy.
+    pub fn to_json_with(&self, direction: &dyn Fn(&Difference) -> Option<&'static str>) -> Json {
         let mut row = Object::new();
         row.insert("kind".into(), Json::str(self.expected.kind));
         row.insert("platform".into(), Json::str(&self.expected.platform));
@@ -226,7 +234,20 @@ impl Finding {
         row.insert("state".into(), Json::str(self.state));
         row.insert(
             "differences".into(),
-            Json::Array(self.differences.iter().map(Difference::to_json).collect()),
+            Json::Array(
+                self.differences
+                    .iter()
+                    .map(|difference| {
+                        let mut json = difference.to_json();
+                        if let (Json::Object(members), Some(direction)) =
+                            (&mut json, direction(difference))
+                        {
+                            members.insert("direction".into(), Json::str(direction));
+                        }
+                        json
+                    })
+                    .collect(),
+            ),
         );
         row.insert("inflight".into(), Json::Null);
         row.insert(
@@ -389,13 +410,43 @@ fn usage_error(args: &Args) -> Option<Report> {
 /// Runs `opentide drift`, each rule read back through its platform in
 /// `registry` (the built-in platforms, or a test's scripted ones).
 pub fn run_with(args: &Args, cx: &Context<'_>, registry: &Registry) -> Report {
+    match compare(args, cx, registry) {
+        Ok(findings) => report(args, cx, &findings),
+        Err(report) => *report,
+    }
+}
+
+/// The strategies the comparison runs the dry run under: `--strategy`'s, or
+/// both when it names none (or `all`).
+pub fn run_strategies(args: &Args) -> Vec<String> {
+    if args.strategies.is_empty() || args.strategies.iter().any(|s| s == "all") {
+        vec!["PREVIEW".into(), "RELEASE".into()]
+    } else {
+        args.strategies.clone()
+    }
+}
+
+/// The comparison `opentide drift` makes, without its report: every expected
+/// object read back from its tenant, one [`Finding`] each. An `Err` is the
+/// report of a run that kept the comparison from running (a usage error, a
+/// workspace that does not load, a plan that fails). Reads only: `opentide
+/// drift fix` (`super::drift_fix`) starts from the same comparison.
+///
+/// # Errors
+///
+/// The report of the run that could not compare.
+pub fn compare(
+    args: &Args,
+    cx: &Context<'_>,
+    registry: &Registry,
+) -> Result<Vec<Finding>, Box<Report>> {
     if let Some(usage) = usage_error(args) {
-        return usage;
+        return Err(Box::new(usage));
     }
     let (_, options) = placement(cx.repo, cx.env, cx.cwd);
     let workspace = match super::open_for(COMMAND, options) {
         Ok(workspace) => workspace,
-        Err(refused) => return not_a_comparison(*refused),
+        Err(refused) => return Err(Box::new(not_a_comparison(*refused))),
     };
     let owned = match Owned::new(
         &Vocabularies::bundled(),
@@ -403,19 +454,15 @@ pub fn run_with(args: &Args, cx: &Context<'_>, registry: &Registry) -> Report {
     ) {
         Ok(owned) => owned,
         Err(error) => {
-            return Report::failed(
+            return Err(Box::new(Report::failed(
                 COMMAND,
                 ExitCode::Usage,
                 Failure::new(error.code(), error.to_string()),
-            );
+            )));
         }
     };
     let request = Request {
-        strategies: if args.strategies.is_empty() || args.strategies.iter().any(|s| s == "all") {
-            vec!["PREVIEW".into(), "RELEASE".into()]
-        } else {
-            args.strategies.clone()
-        },
+        strategies: run_strategies(args),
         all: true,
         platform: args.platform.clone(),
         keep_deprecated: Some(true),
@@ -430,7 +477,7 @@ pub fn run_with(args: &Args, cx: &Context<'_>, registry: &Registry) -> Report {
     let is_set = |name: &str| cx.env.get(name).is_some();
     let outcome = dry_run::run(&workspace, &owned, &request, &changed, &is_set);
     if outcome.usage.is_some() || outcome.exit_code != 0 {
-        return plan_failure(&outcome);
+        return Err(Box::new(plan_failure(&outcome)));
     }
     let expected: Vec<Expected> = expectations(&outcome.payload)
         .into_iter()
@@ -477,7 +524,7 @@ pub fn run_with(args: &Args, cx: &Context<'_>, registry: &Registry) -> Report {
         findings.extend(kinds::audit(&others, &owned, cx, registry));
     }
     crate::app::release(workspace);
-    report(args, cx, &findings)
+    Ok(findings)
 }
 
 /// Whether the run compares *kind*: `--kind` names it, or names none.
@@ -904,6 +951,16 @@ pub fn counts(findings: &[Finding]) -> IndexMap<&'static str, usize> {
 /// `platforms` (each with the kinds compared) and `findings` (every object
 /// that is not in sync).
 pub fn document(findings: &[Finding], selected: &[String]) -> Object {
+    document_with(findings, selected, &|_, _| None)
+}
+
+/// [`document`], each difference of each finding carrying the `direction`
+/// that *direction* gives it.
+pub fn document_with(
+    findings: &[Finding],
+    selected: &[String],
+    direction: &dyn Fn(&Finding, &Difference) -> Option<&'static str>,
+) -> Object {
     let mut data = Object::new();
     let counts = counts(findings);
     let mut summary = Object::new();
@@ -955,7 +1012,7 @@ pub fn document(findings: &[Finding], selected: &[String]) -> Object {
             findings
                 .iter()
                 .filter(|finding| finding.is_listed())
-                .map(Finding::to_json)
+                .map(|finding| finding.to_json_with(&|difference| direction(finding, difference)))
                 .collect(),
         ),
     );

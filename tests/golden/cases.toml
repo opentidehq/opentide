@@ -1488,6 +1488,94 @@ variant = "bad-strategy"
 args = ["drift", "--strategy", "STAGING"]
 fixtures = ["drift-unbound"]
 
+# ---- drift fix ----
+
+# `drift fix` (drift 1.4, "Fix mode"). No network, as `drift`'s cases: every
+# case stops before a tenant answers, so what is held is the `--json`
+# contract of `data.fixes`, the report a run writes and the exit code of each
+# outcome. The reads and the narrowed deploys are
+# crates/opentide-cli/tests/drift_fix.rs's (a scripted tenant) and
+# tests/deploy_definitions.rs's (a stand-in Sysdig tenant).
+
+# `--to tenant` on rules that were never deployed (no vendor id is recorded,
+# so none is read): a create would leave a second copy, so each is `reported`,
+# and a run with a finding that is only reported is `drift_unresolved`, exit 1.
+[[case]]
+command = "drift fix"
+variant = "to-tenant-reported"
+args = ["drift", "fix", "--to", "tenant"]
+fixtures = ["drift-unbound"]
+env = { DATADOG_EU_API_KEY = "golden-stand-in-credential", DATADOG_EU_APP_KEY = "golden-stand-in-credential", DATADOG_US_API_KEY = "golden-stand-in-credential", DATADOG_US_APP_KEY = "golden-stand-in-credential" }
+
+# No `--to` and no policy: no finding has a direction, so every one is
+# `no_direction` and nothing is fixed.
+[[case]]
+command = "drift fix"
+variant = "no-direction"
+args = ["drift", "fix"]
+fixtures = ["drift-unbound"]
+env = { DATADOG_EU_API_KEY = "golden-stand-in-credential", DATADOG_EU_APP_KEY = "golden-stand-in-credential", DATADOG_US_API_KEY = "golden-stand-in-credential", DATADOG_US_APP_KEY = "golden-stand-in-credential" }
+
+# `--to report` lists every finding, fixes none and does not exit 1.
+[[case]]
+command = "drift fix"
+variant = "to-report"
+args = ["drift", "fix", "--to", "report"]
+fixtures = ["drift-unbound"]
+env = { DATADOG_EU_API_KEY = "golden-stand-in-credential", DATADOG_EU_APP_KEY = "golden-stand-in-credential", DATADOG_US_API_KEY = "golden-stand-in-credential", DATADOG_US_APP_KEY = "golden-stand-in-credential" }
+
+# Credentials unset: no tenant is opened, so every rule is `not_reached` and
+# is neither compared nor fixed, with `--yes` too: `drift_incomplete`, exit 1,
+# and nothing is sent.
+[[case]]
+command = "drift fix"
+variant = "not-reached"
+args = ["drift", "fix", "--to", "tenant", "--yes"]
+fixtures = ["deploy-bodies"]
+
+# The Markdown report written to a file, as CI writes it: the marker first,
+# the fixes table, and the footer of a dry run.
+[[case]]
+command = "drift fix"
+variant = "markdown-output"
+args = ["drift", "fix", "--to", "tenant", "--format", "markdown", "--output", "drift.md"]
+fixtures = ["drift-unbound"]
+env = { DATADOG_EU_API_KEY = "golden-stand-in-credential", DATADOG_EU_APP_KEY = "golden-stand-in-credential", DATADOG_US_API_KEY = "golden-stand-in-credential", DATADOG_US_APP_KEY = "golden-stand-in-credential" }
+
+# Usage errors, exit 2: a direction that is not one, `--select` (reserved for
+# a later version), and an option given to `drift` before `fix` (`--allow-drift`
+# is `drift`'s alone), which would otherwise be dropped.
+[[case]]
+command = "drift fix"
+variant = "bad-direction"
+args = ["drift", "fix", "--to", "sideways"]
+fixtures = ["deploy-bodies"]
+
+[[case]]
+command = "drift fix"
+variant = "select-reserved"
+args = ["drift", "fix", "--select", "abc"]
+fixtures = ["deploy-bodies"]
+
+[[case]]
+command = "drift fix"
+variant = "allow-drift-refused"
+args = ["drift", "--allow-drift", "fix", "--to", "tenant"]
+fixtures = ["deploy-bodies"]
+
+[[case]]
+command = "drift fix"
+variant = "option-before-fix-refused"
+args = ["drift", "--platform", "sysdig", "fix", "--to", "tenant"]
+fixtures = ["deploy-bodies"]
+
+# The comparison's own usage errors reach the fix: a kind that is not one.
+[[case]]
+command = "drift fix"
+variant = "unknown-kind"
+args = ["drift", "fix", "--kind", "macro"]
+fixtures = ["deploy-bodies"]
+
 # ---- sync ----
 
 # #3452: `sync sysdig`. A sync from the stand-in tenant (the
