@@ -323,6 +323,11 @@ kind = "copy"
 source = "tests/golden/fixtures/drift-unbound"
 about = "deploy-bodies without its deployment state: no rule has a vendor id on either tenant, so a drift run reads nothing: each rule to create is `not_deployed`, each to disable or delete is skipped, and no tenant is asked (#3477)"
 
+[fixtures.drift-inflight]
+kind = "copy"
+source = "tests/golden/fixtures/drift-inflight"
+about = "a Datadog workspace whose `eu` tenant accepts PREVIEW alone and `us` both, two rules in DEVELOPMENT with no vendor id, each with an inflight shard (one written in 2999, one in 2001), and a third rule only a shard holds: nothing is read, so a drift run shows which shard it applies and which it calls stale (drift 1.4, Inflight)"
+
 [fixtures.deploy-bodies-bad-config]
 kind = "copy"
 source = "tests/golden/fixtures/deploy-bodies"
@@ -1420,6 +1425,20 @@ command = "drift"
 variant = "allow-drift"
 args = ["drift", "--kind", "rule", "--allow-drift"]
 fixtures = ["drift-unbound"]
+env = { DATADOG_EU_API_KEY = "golden-stand-in-credential", DATADOG_EU_APP_KEY = "golden-stand-in-credential", DATADOG_US_API_KEY = "golden-stand-in-credential", DATADOG_US_APP_KEY = "golden-stand-in-credential" }
+
+# Inflight shards (drift, Inflight): `eu` accepts PREVIEW alone and takes the
+# shards, `us` accepts both and never does. No rule has a vendor id, so nothing is
+# read: the rule with a shard written in 2999 is `not_deployed` as any is, the one
+# whose shard was written in 2001 carries the note `stale_inflight` on `eu` alone,
+# and the rule only a shard holds is no finding (its pull request's rule was
+# never deployed). What a tenant holds against a shard is the integration
+# tests' (crates/opentide-cli/tests/drift.rs): no case here reaches a tenant.
+[[case]]
+command = "drift"
+variant = "inflight-shards"
+args = ["drift"]
+fixtures = ["drift-inflight"]
 env = { DATADOG_EU_API_KEY = "golden-stand-in-credential", DATADOG_EU_APP_KEY = "golden-stand-in-credential", DATADOG_US_API_KEY = "golden-stand-in-credential", DATADOG_US_APP_KEY = "golden-stand-in-credential" }
 
 # Sysdig's other kinds (#3627, drift 1.4): the Falco entries of the file, the
