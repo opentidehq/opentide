@@ -20,6 +20,7 @@
 
 use opentide_core::LanguageId;
 
+mod classify;
 pub mod cql;
 pub mod exabeam;
 pub mod kql;
@@ -117,13 +118,8 @@ mod tests {
         NOW.parse().unwrap()
     }
 
-    const WITH_FILES: [LanguageId; 5] = [
-        LanguageId::Kql,
-        LanguageId::Spl,
-        LanguageId::Cql,
-        LanguageId::Exabeam,
-        LanguageId::Lucene,
-    ];
+    /// The languages with a file whose body 06b has not filled yet.
+    const WITH_FILES: [LanguageId; 3] = [LanguageId::Cql, LanguageId::Exabeam, LanguageId::Lucene];
 
     const WITHOUT_FILES: [LanguageId; 6] = [
         LanguageId::Esql,
@@ -175,6 +171,53 @@ mod tests {
                 "{language:?}"
             );
         }
+    }
+
+    #[test]
+    fn kql_is_dispatched_to_its_file() {
+        assert_eq!(
+            classify(LanguageId::Kql, "T | where a == 1"),
+            QueryShape::RowWise
+        );
+        assert_eq!(
+            classify(LanguageId::Kql, "T | summarize count()"),
+            QueryShape::Aggregating
+        );
+        assert!(time_relative(LanguageId::Kql, "T | where t > ago(1h)"));
+        assert_eq!(
+            rebase(LanguageId::Kql, "T | where t > ago(1h)", now()),
+            Ok("T | where t > datetime(2026-12-04T01:00:00Z) - 1h".to_owned())
+        );
+    }
+
+    #[test]
+    fn spl_is_dispatched_to_its_file() {
+        assert_eq!(
+            classify(LanguageId::Spl, "index=main | where a=1"),
+            QueryShape::RowWise
+        );
+        assert_eq!(
+            classify(LanguageId::Spl, "index=main | stats count"),
+            QueryShape::Aggregating
+        );
+        assert!(time_relative(LanguageId::Spl, "index=main earliest=-1h"));
+        assert_eq!(
+            rebase(LanguageId::Spl, "index=main earliest=-1h", now()),
+            Ok("index=main earliest=-1h".to_owned())
+        );
+    }
+
+    #[test]
+    fn a_query_is_read_by_the_language_it_is_told_to_be_in() {
+        // `take 10` is a KQL operator; to SPL it is no command of the catalog, to Falco no query.
+        assert_eq!(
+            classify(LanguageId::Kql, "T | take 10"),
+            QueryShape::Aggregating
+        );
+        assert_eq!(
+            classify(LanguageId::Falco, "T | take 10"),
+            QueryShape::Unknown
+        );
     }
 
     #[test]
