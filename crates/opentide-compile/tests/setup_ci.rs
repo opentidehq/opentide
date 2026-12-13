@@ -77,6 +77,7 @@ fn options(inputs: &toml::Table) -> Options {
         drift: inputs
             .get("drift")
             .is_some_and(|value| value.as_bool().unwrap()),
+        drift_options: opentide_compile::ci::DriftOptions::default(),
         user_region: None,
     }
 }

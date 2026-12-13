@@ -224,8 +224,8 @@ mod tests {
     use super::spellings::{SPELLINGS, innermost, matches};
     use super::*;
     use crate::tree::{
-        AppToken, ExplorerPages, IncludePrebuilt, Inflight, Install, KeepDeprecated, LintChanged,
-        Promotion, Prune, Publish, Sharing, Staging,
+        AppToken, DriftFixPr, DriftIssue, ExplorerPages, IncludePrebuilt, Inflight, Install,
+        KeepDeprecated, LintChanged, Promotion, Prune, Publish, Sharing, Staging,
     };
 
     /// Every spelling of `P` on `words` gives what the flag typed last says.
@@ -249,6 +249,8 @@ mod tests {
             check::<ExplorerPages>(words);
             check::<AppToken>(words);
             check::<Prune>(words);
+            check::<DriftIssue>(words);
+            check::<DriftFixPr>(words);
         }
         check::<Install>(&["setup", "hooks"]);
         check::<Publish>(&["share"]);

@@ -1079,3 +1079,280 @@ fn no_drift_removes_the_generated_drift_file_and_a_file_that_is_not_ours_is_neve
         "name: mine\non: push\n"
     );
 }
+
+/// The first line of a pipeline: its `regenerate with` header.
+fn header_of(path: &Path) -> String {
+    std::fs::read_to_string(path)
+        .unwrap()
+        .lines()
+        .next()
+        .unwrap()
+        .to_owned()
+}
+
+/// The options of the nightly drift run (#3591) are recorded in the header of
+/// each provider's pipeline, and a regenerate keeps them, as `--prune` is kept:
+/// a flag given again replaces its value, `--no-drift` then `--drift` starts
+/// over, and the files written are the same byte for byte.
+#[test]
+fn a_regenerate_keeps_the_drift_options_and_a_flag_replaces_one() {
+    for (provider, main, drift_file) in [
+        (
+            "github",
+            ".github/workflows/opentide.yml",
+            Some(".github/workflows/opentide-drift.yml"),
+        ),
+        ("gitlab", ".gitlab-ci.yml", None),
+        ("azure", "azure-pipelines.yml", Some("opentide-drift.yml")),
+    ] {
+        keeps_and_replaces(provider, main, drift_file);
+    }
+}
+
+/// One provider of [`a_regenerate_keeps_the_drift_options_and_a_flag_replaces_one`].
+fn keeps_and_replaces(provider: &str, main: &str, drift_file: Option<&str>) {
+    let (_scratch, ws) = tide_corpus();
+    let first = [
+        "--drift",
+        "--drift-strategy",
+        "all",
+        "--drift-platform",
+        "sentinel",
+        "--drift-schedule",
+        "0 4 * * 1",
+        "--no-drift-issue",
+        "--drift-fix-pr",
+    ];
+    let mut words = vec!["setup", "ci", provider];
+    words.extend(first);
+    words.push("--yes");
+    let (code, stdout, stderr) = opentide(&ws, &words);
+    assert_eq!(code, 0, "{provider}: {stdout}{stderr}");
+    let recorded = "--drift --drift-strategy all --drift-platform sentinel --drift-schedule '0 4 * * 1' --no-drift-issue --drift-fix-pr`";
+    assert!(header_of(&ws.join(main)).ends_with(recorded), "{provider}");
+    let drift_text = drift_file.map(|file| std::fs::read_to_string(ws.join(file)).unwrap());
+    let written = std::fs::read_to_string(ws.join(main)).unwrap();
+    // Regenerate with nothing about drift: everything is kept, and the
+    // warning says so.
+    let (code, stdout, stderr) = opentide(&ws, &["setup", "ci", provider, "--yes"]);
+    assert_eq!(code, 0, "{provider}: {stdout}{stderr}");
+    assert!(
+        stderr.contains("keeping --drift-strategy all --drift-platform sentinel --drift-schedule '0 4 * * 1' --no-drift-issue --drift-fix-pr from"),
+        "{provider}: {stderr}"
+    );
+    assert_eq!(
+        std::fs::read_to_string(ws.join(main)).unwrap(),
+        written,
+        "{provider}"
+    );
+    if let Some(file) = drift_file {
+        assert_eq!(
+            std::fs::read_to_string(ws.join(file)).ok(),
+            drift_text,
+            "{provider}"
+        );
+    }
+    // One flag replaces its value and keeps the rest.
+    let (code, stdout, stderr) = opentide(
+        &ws,
+        &[
+            "setup",
+            "ci",
+            provider,
+            "--drift-strategy",
+            "RELEASE",
+            "--drift-issue",
+            "--yes",
+        ],
+    );
+    assert_eq!(code, 0, "{provider}: {stdout}{stderr}");
+    assert!(
+        header_of(&ws.join(main)).ends_with(
+            "--drift --drift-platform sentinel --drift-schedule '0 4 * * 1' --drift-fix-pr`"
+        ),
+        "{provider}: {}",
+        header_of(&ws.join(main))
+    );
+    assert!(
+        stderr.contains(
+            "keeping --drift-platform sentinel --drift-schedule '0 4 * * 1' --drift-fix-pr from"
+        ),
+        "{provider}: {stderr}"
+    );
+    // `--no-drift-fix-pr`, and a schedule back to the default.
+    let (code, stdout, stderr) = opentide(
+        &ws,
+        &[
+            "setup",
+            "ci",
+            provider,
+            "--no-drift-fix-pr",
+            "--drift-schedule",
+            "17 3 * * *",
+            "--yes",
+        ],
+    );
+    assert_eq!(code, 0, "{provider}: {stdout}{stderr}");
+    assert!(
+        header_of(&ws.join(main)).ends_with("--drift --drift-platform sentinel`"),
+        "{provider}: {}",
+        header_of(&ws.join(main))
+    );
+    // `--no-drift` and then `--drift` starts over.
+    let (code, stdout, stderr) = opentide(&ws, &["setup", "ci", provider, "--no-drift", "--yes"]);
+    assert_eq!(code, 0, "{provider}: {stdout}{stderr}");
+    assert!(!header_of(&ws.join(main)).contains("drift"), "{provider}");
+    let (code, stdout, stderr) = opentide(&ws, &["setup", "ci", provider, "--drift", "--yes"]);
+    assert_eq!(code, 0, "{provider}: {stdout}{stderr}");
+    assert!(
+        header_of(&ws.join(main)).ends_with(
+            "setup ci {provider} --drift`"
+                .replace("{provider}", provider)
+                .as_str()
+        ),
+        "{provider}"
+    );
+    assert!(!stderr.contains("keeping"), "{provider}: {stderr}");
+}
+
+/// Drift options are checked where they are given: a schedule that is no cron
+/// and a platform the repository does not enable are usage errors that write
+/// nothing; options without `--drift` are ignored with a warning; and a
+/// recorded platform the repository no longer enables is dropped with one.
+#[test]
+fn bad_drift_options_are_refused_and_stale_ones_are_dropped() {
+    let (_scratch, ws) = tide_corpus();
+    for (flags, message) in [
+        (
+            &["--drift-schedule", "61 3 * * *"][..],
+            "is not a schedule: the minute field has `61`",
+        ),
+        (&["--drift-schedule", "daily"][..], "a cron has five fields"),
+        (
+            &["--drift-platform", "datadog"][..],
+            "\"datadog\" is not an enabled platform",
+        ),
+    ] {
+        let mut words = vec!["setup", "ci", "github", "--drift"];
+        words.extend(flags);
+        words.push("--yes");
+        let (code, stdout, stderr) = opentide(&ws, &words);
+        assert_eq!(code, 2, "{flags:?}: {stdout}{stderr}");
+        assert!(
+            format!("{stdout}{stderr}").contains(message),
+            "{flags:?}: {stdout}{stderr}"
+        );
+        assert!(!ws.join(".github/workflows").exists(), "{flags:?}");
+    }
+    // An unknown platform id is clap's own refusal.
+    let (code, _, _) = opentide(
+        &ws,
+        &[
+            "setup",
+            "ci",
+            "github",
+            "--drift",
+            "--drift-platform",
+            "nope",
+            "--yes",
+        ],
+    );
+    assert_eq!(code, 2);
+    // Without --drift, nothing is written for them, and the warning says so.
+    let (code, stdout, stderr) = opentide(
+        &ws,
+        &[
+            "setup",
+            "ci",
+            "github",
+            "--drift-strategy",
+            "all",
+            "--no-drift-issue",
+            "--yes",
+        ],
+    );
+    assert_eq!(code, 0, "{stdout}{stderr}");
+    assert!(
+        stderr.contains("--drift-strategy, --no-drift-issue were ignored: the nightly drift run is off; pass --drift"),
+        "{stderr}"
+    );
+    assert!(!ws.join(".github/workflows/opentide-drift.yml").exists());
+    // A pipeline whose header records a platform this repository does not enable.
+    let (code, stdout, stderr) = opentide(
+        &ws,
+        &[
+            "setup",
+            "ci",
+            "github",
+            "--drift",
+            "--drift-platform",
+            "sentinel",
+            "--yes",
+        ],
+    );
+    assert_eq!(code, 0, "{stdout}{stderr}");
+    let main = ws.join(".github/workflows/opentide.yml");
+    let text = std::fs::read_to_string(&main).unwrap();
+    std::fs::write(
+        &main,
+        text.replacen("--drift-platform sentinel", "--drift-platform datadog", 1),
+    )
+    .unwrap();
+    let (code, stdout, stderr) = opentide(&ws, &["setup", "ci", "github", "--yes"]);
+    assert_eq!(code, 0, "{stdout}{stderr}");
+    assert!(
+        stderr.contains("dropping --drift-platform datadog from"),
+        "{stderr}"
+    );
+    assert!(
+        header_of(&main).ends_with("setup ci github --drift`"),
+        "{}",
+        header_of(&main)
+    );
+}
+
+/// The `setup` group takes the same options and hands them to its CI step.
+#[test]
+fn the_setup_group_passes_the_drift_options_to_its_ci_step() {
+    let (_scratch, ws) = tide_corpus();
+    let (code, stdout, stderr) = opentide(
+        &ws,
+        &[
+            "setup",
+            "--ci",
+            "github",
+            "--drift",
+            "--drift-strategy",
+            "PREVIEW",
+            "--drift-fix-pr",
+            "--drift-platform",
+            "sentinel",
+            "--yes",
+        ],
+    );
+    assert_eq!(code, 0, "{stdout}{stderr}");
+    assert!(
+        header_of(&ws.join(".github/workflows/opentide.yml")).ends_with(
+            "--drift --drift-strategy PREVIEW --drift-platform sentinel --drift-fix-pr`"
+        ),
+        "{}",
+        header_of(&ws.join(".github/workflows/opentide.yml"))
+    );
+    // Without a pipeline to write, they are ignored with the group's warning.
+    let (_scratch, ws) = tide_corpus();
+    let (code, stdout, stderr) = opentide(
+        &ws,
+        &[
+            "setup",
+            "--drift-strategy",
+            "all",
+            "--drift-fix-pr",
+            "--yes",
+        ],
+    );
+    assert_eq!(code, 0, "{stdout}{stderr}");
+    assert!(
+        format!("{stdout}{stderr}").contains("CI flags --drift-strategy, --drift-fix-pr were ignored because no CI platform was selected"),
+        "{stdout}{stderr}"
+    );
+}

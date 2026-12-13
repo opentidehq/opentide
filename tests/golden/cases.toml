@@ -2962,6 +2962,61 @@ variant = "own-pipeline-plan"
 args = ["setup", "--ci", "gitlab", "--plan"]
 fixtures = ["vscode-own-pipeline"]
 
+# #3591: the nightly drift run's options. `--drift` alone writes the run of
+# the first release (RELEASE tenants, every enabled platform, 03:17 UTC, an
+# issue, no fix); each option is recorded in the header's `regenerate with`
+# line, and `--drift-platform` limits the credentials the drift job maps.
+[[case]]
+command = "setup ci"
+variant = "drift-github"
+args = ["setup", "ci", "github", "--default-branch", "main", "--drift", "--yes"]
+fixtures = ["tenants"]
+
+[[case]]
+command = "setup ci"
+variant = "drift-gitlab"
+args = ["setup", "ci", "gitlab", "--drift", "--yes"]
+fixtures = ["tenants"]
+
+[[case]]
+command = "setup ci"
+variant = "drift-options-github"
+args = ["setup", "ci", "github", "--default-branch", "main", "--drift", "--drift-strategy", "all", "--drift-platform", "sentinel", "--drift-platform", "elastic", "--drift-schedule", "0 4 * * 1", "--drift-fix-pr", "--no-drift-issue", "--yes"]
+fixtures = ["tenants"]
+
+[[case]]
+command = "setup ci"
+variant = "drift-options-gitlab"
+args = ["setup", "ci", "gitlab", "--drift", "--drift-strategy", "PREVIEW", "--drift-platform", "sentinel", "--drift-schedule", "0 4 * * 1", "--drift-fix-pr", "--yes"]
+fixtures = ["tenants"]
+
+[[case]]
+command = "setup ci"
+variant = "drift-options-azure"
+args = ["setup", "ci", "azure", "--default-branch", "main", "--drift", "--drift-strategy", "PREVIEW", "--drift-platform", "splunk", "--drift-schedule", "*/30 2-4 * * MON-FRI", "--drift-fix-pr", "--yes"]
+fixtures = ["tenants"]
+
+# A schedule that is no cron and a platform the repository does not enable
+# are usage errors (exit 2), and write nothing.
+[[case]]
+command = "setup ci"
+variant = "drift-schedule-refused"
+args = ["setup", "ci", "github", "--drift", "--drift-schedule", "61 3 * * *", "--yes"]
+fixtures = ["tenants"]
+
+[[case]]
+command = "setup ci"
+variant = "drift-platform-not-enabled"
+args = ["setup", "ci", "github", "--drift", "--drift-platform", "datadog", "--yes"]
+fixtures = ["tenants"]
+
+# Drift options without --drift are ignored, with a warning.
+[[case]]
+command = "setup ci"
+variant = "drift-options-without-drift"
+args = ["setup", "ci", "github", "--drift-strategy", "all", "--drift-fix-pr", "--yes"]
+fixtures = ["tenants"]
+
 # --python-version is written into the pipeline as it is: a version opentide
 # does not install on exits 2 and writes nothing (#1656).
 [[case]]

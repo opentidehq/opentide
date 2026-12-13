@@ -185,6 +185,11 @@ pub struct Options {
     /// a schedule setting `OPENTIDE_DRIFT` starts, every other job kept
     /// out of scheduled pipelines). Recorded in the header.
     pub drift: bool,
+    /// What the nightly drift run compares and when it runs
+    /// (`--drift-strategy`, `--drift-platform`, `--drift-schedule`,
+    /// `--drift-issue`, `--drift-fix-pr`); read only with [`Self::drift`].
+    /// Each non-default value is recorded in the header.
+    pub drift_options: DriftOptions,
     /// What sits between the markers of the pipeline's user-owned region
     /// ([`USER_BEGIN`], [`USER_END`]), as [`user_region`] read it from the
     /// file being replaced; `None` for an empty region.
@@ -229,28 +234,256 @@ pub const DRIFT_WAIT_SECONDS: u32 = 1800;
 /// Where the drift run writes its Markdown report.
 pub const DRIFT_MARKDOWN: &str = "opentide-reports/drift.md";
 
-/// The shell every provider's drift run starts with: the tenants compared
-/// (`$OPENTIDE_DRIFT_STRATEGY`, default `RELEASE`, production; `PREVIEW` or
-/// `all` add the staging tenants, which hold a pull request's preview), and
-/// optionally one platform and one tenant, each passed as one argument
-/// (`$OPENTIDE_DRIFT_PLATFORM`, `$OPENTIDE_DRIFT_TENANT`); the report as
-/// Markdown and as the `--json` document, and the exit code in `$code` (0:
-/// in sync, or nothing could be compared; 1: a finished comparison that found
-/// drift or could not read a tenant; 2: the run could not be made). Exit 1
-/// always means a finished comparison, so its report exists; the status
-/// (`passed`, `skipped`, `issues`, `failed`) is in `drift.json`.
-pub const DRIFT_RUN: &str = "mkdir -p opentide-reports
+/// The tenants a drift run compares (`--drift-strategy`): the strategies of
+/// the tenants in scope ([drift](https://github.com/opentidehq/specifications/blob/main/specs/drift.md)).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum DriftStrategy {
+    /// `RELEASE`: production tenants only.
+    #[default]
+    Release,
+    /// `PREVIEW`: staging tenants, which hold the inflight shards.
+    Preview,
+    /// `all`: both, as `--strategy PREVIEW --strategy RELEASE`.
+    All,
+}
+
+impl DriftStrategy {
+    /// The word the command line and the header spell it with.
+    pub const fn name(self) -> &'static str {
+        "" /* ~ changed by cargo-mutants ~ */
+    }
+
+    /// The strategy `name` spells, exactly as [`Self::name`] does.
+    pub fn parse(name: &str) -> Option<Self> {
+        [Self::Release, Self::Preview, Self::All]
+            .into_iter()
+            .find(|strategy| strategy.name() == name)
+    }
+
+    /// Whether the scope holds the staging tenants, which hold a pull
+    /// request's preview: the run prunes the inflight shards first.
+    pub const fn has_preview(self) -> bool {
+        !matches!(self, Self::Release)
+    }
+}
+
+/// What `--drift-strategy`, `--drift-platform`, `--drift-schedule`,
+/// `--drift-issue` and `--drift-fix-pr` set on the nightly drift run.
+/// [`Default`] is the run `--drift` alone writes.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DriftOptions {
+    /// The tenants compared; a manual run can still pick another.
+    pub strategy: DriftStrategy,
+    /// The platforms read, as `configurations` keys, in the order given;
+    /// empty for every enabled platform. Also limits the credentials the
+    /// job maps.
+    pub platforms: Vec<String>,
+    /// The cron the schedule runs on, UTC ([`validate_cron`] has checked it).
+    pub schedule: String,
+    /// Open, update and close the issue; off, the run only fails and keeps
+    /// its reports.
+    pub issue: bool,
+    /// Write the findings whose drift policy says `repository` back on a
+    /// branch and open a pull request (`opentide drift fix`, which an
+    /// opentide without it answers with a usage error).
+    pub fix_pr: bool,
+}
+
+impl Default for DriftOptions {
+    fn default() -> Self {
+        Self {
+            strategy: DriftStrategy::default(),
+            platforms: Vec::new(),
+            schedule: DRIFT_CRON.to_owned(),
+            issue: true,
+            fix_pr: false,
+        }
+    }
+}
+
+/// Why a `--drift-schedule` is not a cron the providers accept.
+///
+/// # Errors
+///
+/// The reason, naming the field.
+pub fn validate_cron(cron: &str) -> Result<String, String> {
+    const MONTHS: [&str; 12] = [
+        "JAN", "FEB", "MAR", "APR", "MAY", "JUN", "JUL", "AUG", "SEP", "OCT", "NOV", "DEC",
+    ];
+    const DAYS: [&str; 7] = ["SUN", "MON", "TUE", "WED", "THU", "FRI", "SAT"];
+    // (name, lowest, highest, the names a value may be spelled with, and
+    // the number the first of them stands for)
+    let fields: [(&str, u32, u32, &[&str], u32); 5] = [
+        ("minute", 0, 59, &[], 0),
+        ("hour", 0, 23, &[], 0),
+        ("day of month", 1, 31, &[], 0),
+        ("month", 1, 12, &MONTHS, 1),
+        ("day of week", 0, 6, &DAYS, 0),
+    ];
+    let words: Vec<&str> = cron.split_whitespace().collect();
+    if words.len() != fields.len() {
+        return Err(format!(
+            "a cron has five fields (minute hour day-of-month month day-of-week), not {}",
+            words.len()
+        ));
+    }
+    for (word, (field, low, high, names, first)) in words.iter().zip(fields) {
+        let value = |text: &str| -> Option<u32> {
+            text.parse::<u32>().ok().or_else(|| {
+                names
+                    .iter()
+                    .position(|name| name.eq_ignore_ascii_case(text))
+                    .and_then(|at| u32::try_from(at).ok())
+                    .map(|at| at + first)
+            })
+        };
+        for part in word.split(',') {
+            let (range, step) = match part.split_once('/') {
+                Some((range, step)) => (range, Some(step)),
+                None => (part, None),
+            };
+            if let Some(step) = step
+                && !step
+                    .parse::<u32>()
+                    .is_ok_and(|step| (1..=high).contains(&step))
+            {
+                return Err(format!(
+                    "the {field} field has the step `{step}`: a step is a number from 1 to {high}"
+                ));
+            }
+            let bounds = if range == "*" {
+                Some((low, high))
+            } else if let Some((from, to)) = range.split_once('-') {
+                value(from).zip(value(to))
+            } else {
+                value(range).map(|at| (at, at))
+            };
+            let Some((from, to)) = bounds else {
+                return Err(format!(
+                    "the {field} field has `{part}`: expected `*`, a number or name, a range `a-b`, each with an optional `/step`, joined by commas"
+                ));
+            };
+            if from < low || to > high || from > to {
+                return Err(format!(
+                    "the {field} field has `{part}`, outside {low} to {high}"
+                ));
+            }
+        }
+    }
+    Ok(words.join(" "))
+}
+
+/// The shell that turns the drift run's scope into `"$@"`, the arguments
+/// `opentide drift` and `opentide drift fix` share: the tenants compared
+/// (`$OPENTIDE_DRIFT_STRATEGY`, defaulting to the strategy the pipeline was
+/// written with, `RELEASE` for production; `PREVIEW` adds the staging
+/// tenants, which hold a pull request's preview, and `all` is both
+/// `--strategy` flags), the platforms (`$OPENTIDE_DRIFT_PLATFORM` for one,
+/// else the ones the pipeline was written with, else every enabled platform)
+/// and optionally one tenant (`$OPENTIDE_DRIFT_TENANT`), each passed as one
+/// argument.
+pub fn drift_scope(options: &Options) -> String {
+    let drift = &options.drift_options;
+    let mut shell = format!(
+        "strategy=\"${{OPENTIDE_DRIFT_STRATEGY:-{}}}\"
+case \"$strategy\" in
+  all) set -- --strategy PREVIEW --strategy RELEASE ;;
+  *) set -- --strategy \"$strategy\" ;;
+esac
+if [ -n \"${{OPENTIDE_DRIFT_PLATFORM:-}}\" ]; then set -- \"$@\" --platform \"$OPENTIDE_DRIFT_PLATFORM\"",
+        drift.strategy.name()
+    );
+    if drift.platforms.is_empty() {
+        shell.push_str("; fi");
+    } else {
+        let names: Vec<String> = drift
+            .platforms
+            .iter()
+            .map(|name| shell_word(name).into_owned())
+            .collect();
+        shell.push_str(&format!(
+            "
+else for platform in {}; do set -- \"$@\" --platform \"$platform\"; done; fi",
+            names.join(" ")
+        ));
+    }
+    shell.push_str(
+        "
+if [ -n \"${OPENTIDE_DRIFT_TENANT:-}\" ]; then set -- \"$@\" --tenant \"$OPENTIDE_DRIFT_TENANT\"; fi",
+    );
+    shell
+}
+
+/// The shell every provider's drift run starts with: [`drift_scope`], then
+/// the comparison. In `PREVIEW` scope it first prunes the inflight shards the
+/// default branch already holds, in its own workspace and without committing.
+/// The report is written as Markdown and as the `--json` document, and the
+/// exit code is left in `$code` (0: in sync, or nothing could be compared; 1:
+/// a finished comparison that found drift or could not read a tenant; 2: the
+/// run could not be made). Exit 1 always means a finished comparison, so its
+/// report exists; the status (`passed`, `skipped`, `issues`, `failed`) is in
+/// `drift.json`.
+pub fn drift_run(options: &Options) -> String {
+    format!(
+        "mkdir -p opentide-reports
 set +e
-set -- --strategy \"${OPENTIDE_DRIFT_STRATEGY:-RELEASE}\"
-if [ -n \"${OPENTIDE_DRIFT_PLATFORM:-}\" ]; then set -- \"$@\" --platform \"$OPENTIDE_DRIFT_PLATFORM\"; fi
-if [ -n \"${OPENTIDE_DRIFT_TENANT:-}\" ]; then set -- \"$@\" --tenant \"$OPENTIDE_DRIFT_TENANT\"; fi
+{}
+if [ \"$strategy\" != RELEASE ]; then opentide generate inflight prune || exit $?; fi
 opentide --json drift \"$@\" --format markdown --output opentide-reports/drift.md > opentide-reports/drift.json
 code=$?
-set -e";
+set -e",
+        drift_scope(options)
+    )
+}
+
+/// The label of the pull request `--drift-fix-pr` opens.
+pub const DRIFT_FIX_LABEL: &str = "opentide-drift-fix";
+
+/// The branch prefix of that pull request: the branch is
+/// `opentide/drift-fix-<date>`, and never the default branch.
+pub const DRIFT_FIX_BRANCH: &str = "opentide/drift-fix-";
+
+/// The title of that pull request.
+pub const DRIFT_FIX_TITLE: &str = "opentide drift fix: write back what the tenants changed";
+
+/// `--drift-fix-pr`: the shell after [`drift_run`] (the scope in `"$@"`, the
+/// exit code in `$code`) that writes the findings whose drift policy says
+/// `repository` back and pushes them to a branch, never the default one.
+/// `opentide drift fix --only repository --yes` writes only the repository
+/// (the other findings are listed as `excluded` and stay in the issue), and its
+/// exit 1, `drift_unresolved`, keeps the pull request; any other failure fails
+/// the job. It leaves `$branch` set, and `$fixed` set to `true` when a commit
+/// was pushed; the provider opens or updates the pull request (`$branch`
+/// names the branch of the open one, when there is one, so one pull request
+/// is kept). Needs an opentide that has `drift fix`.
+fn drift_fix(push: &str) -> String {
+    format!(
+        "# opentide drift fix needs an opentide release that has it.
+mkdir -p opentide-reports
+set +e
+opentide --json drift fix --only repository --yes \"$@\" > opentide-reports/drift-fix.json
+fix=$?
+set -e
+if [ \"$fix\" -gt 1 ]; then echo \"opentide drift fix failed (exit $fix)\" >&2; exit \"$fix\"; fi
+fixed=false
+if git diff --quiet; then
+  echo \"drift fix: no finding is written back to the repository\"
+else
+  branch=\"${{branch:-{DRIFT_FIX_BRANCH}$(date -u +%F)}}\"
+  git config user.name \"opentide drift\"
+  git config user.email \"opentide-drift@users.noreply.invalid\"
+  git switch -C \"$branch\"
+  git add -u
+  git commit -q -m \"fix(drift): write back what the tenants changed\"
+  {push}
+  fixed=true
+fi"
+    )
+}
 
 /// GitLab: opens, updates or closes the drift issue through the issues API
 /// with `$OPENTIDE_DRIFT_TOKEN` (a project access token with the `api`
-/// scope; the job token cannot write issues), after [`DRIFT_RUN`]. It uses
+/// scope; the job token cannot write issues), after [`drift_run`]. It uses
 /// the standard library of `python3` only: the job's image has nothing else.
 pub const GITLAB_DRIFT_ISSUE: &str = r#"if [ -z "${OPENTIDE_DRIFT_TOKEN:-}" ]; then
   echo "OPENTIDE_DRIFT_TOKEN is not set: no issue is opened or closed" >&2
@@ -292,6 +525,151 @@ elif issue:
     call("PUT", f"/issues/{issue}", {"state_event": "close"})
 PY
 fi"#;
+
+/// GitHub, `--drift-fix-pr`: [`drift_scope`], then [`drift_fix`] pushing the
+/// branch, then the pull request: the open one labelled
+/// [`DRIFT_FIX_LABEL`] on a branch of [`DRIFT_FIX_BRANCH`] is updated
+/// (its branch replaced), else one is opened. `$RUN_URL` names the run.
+fn github_drift_fix(options: &Options) -> String {
+    format!(
+        "{scope}
+label=\"{DRIFT_FIX_LABEL}\"
+gh label create \"$label\" --color 0E8A16 --description \"Findings of opentide drift written back to the repository\" 2>/dev/null || true
+existing=\"$(gh pr list --label \"$label\" --state open --json number,headRefName --jq '[.[] | select(.headRefName | startswith(\"{DRIFT_FIX_BRANCH}\"))][0] // empty | \"\\(.number) \\(.headRefName)\"')\"
+pr=\"\"
+branch=\"\"
+if [ -n \"$existing\" ]; then pr=\"${{existing% *}}\"; branch=\"${{existing#* }}\"; fi
+{fix}
+if [ \"$fixed\" = true ]; then
+  if [ -n \"$pr\" ]; then
+    gh pr comment \"$pr\" --body \"Updated by $RUN_URL\"
+  else
+    gh pr create --base {base} --head \"$branch\" --title \"{DRIFT_FIX_TITLE}\" --label \"$label\" --body \"opentide drift fix wrote back, on this branch, the findings whose drift policy says repository. The others stay in the drift issue. Review the diff and merge it. Run: $RUN_URL\"
+  fi
+fi",
+        scope = drift_scope(options),
+        fix = drift_fix("git push --force origin \"HEAD:refs/heads/$branch\""),
+        base = shell_word(&options.default_branch),
+    )
+}
+
+/// The Python the GitLab and Azure drift runs ask their API for the open
+/// pull request of `--drift-fix-pr` with (`find`: print the branch of the
+/// open one, if any) and open one with (`open BRANCH`). Standard library only.
+fn gitlab_drift_pr_script() -> String {
+    format!(
+        r#"cat > opentide-reports/drift-mr.py <<'PY'
+import json, os, sys, urllib.parse, urllib.request
+api = f"{{os.environ['CI_API_V4_URL']}}/projects/{{os.environ['CI_PROJECT_ID']}}"
+def call(method, path, data=None):
+    body = urllib.parse.urlencode(data).encode() if data else None
+    request = urllib.request.Request(api + path, data=body, method=method, headers={{"PRIVATE-TOKEN": os.environ["OPENTIDE_DRIFT_TOKEN"]}})
+    with urllib.request.urlopen(request, timeout=30) as answer:
+        return json.load(answer)
+open_ones = call("GET", "/merge_requests?" + urllib.parse.urlencode({{"labels": "{DRIFT_FIX_LABEL}", "state": "opened", "per_page": 20}}))
+mine = [mr for mr in open_ones if mr["source_branch"].startswith("{DRIFT_FIX_BRANCH}")]
+if sys.argv[1] == "find":
+    print(mine[0]["source_branch"] if mine else "")
+elif mine:
+    call("POST", f"/merge_requests/{{mine[0]['iid']}}/notes", {{"body": f"Updated by {{os.environ.get('CI_PIPELINE_URL', '')}}"}})
+else:
+    call("POST", "/merge_requests", {{"source_branch": sys.argv[2], "target_branch": os.environ["CI_DEFAULT_BRANCH"], "title": "{DRIFT_FIX_TITLE}", "labels": "{DRIFT_FIX_LABEL}", "remove_source_branch": "true", "description": "opentide drift fix wrote back, on this branch, the findings whose drift policy says repository. The others stay in the drift issue. Review the diff and merge it. Run: " + os.environ.get("CI_PIPELINE_URL", "")}})
+PY"#
+    )
+}
+
+/// GitLab, `--drift-fix-pr`, after the issue: with `$OPENTIDE_DRIFT_TOKEN`
+/// (it pushes the branch and opens the merge request; the job token can do
+/// neither) and a finished comparison that found drift.
+fn gitlab_drift_fix(options: &Options) -> String {
+    format!(
+        r#"if [ -z "${{OPENTIDE_DRIFT_TOKEN:-}}" ]; then
+  echo "OPENTIDE_DRIFT_TOKEN is not set: no merge request is opened" >&2
+elif [ "$code" -eq 1 ] && [ -f opentide-reports/drift.md ]; then
+{scope}
+  branch="$(python3 opentide-reports/drift-mr.py find)"
+{fix}
+  if [ "$fixed" = true ]; then python3 opentide-reports/drift-mr.py open "$branch"; fi
+fi"#,
+        scope = indent_lines(&drift_scope(options), 2),
+        fix = indent_lines(
+            &drift_fix(
+                "git push --force \"https://oauth2:${OPENTIDE_DRIFT_TOKEN}@${CI_SERVER_HOST}/${CI_PROJECT_PATH}.git\" \"HEAD:refs/heads/$branch\""
+            ),
+            2
+        ),
+    )
+}
+
+/// The GitLab drift job's script: the run, the issue (`--drift-issue`), the
+/// merge request (`--drift-fix-pr`), then the run's exit code.
+fn gitlab_drift_script(options: &Options) -> String {
+    let mut script = drift_run(options);
+    script.push('\n');
+    if options.drift_options.issue {
+        script.push_str(GITLAB_DRIFT_ISSUE);
+        script.push('\n');
+    }
+    if options.drift_options.fix_pr {
+        // The helper is written at the margin: a heredoc's terminator and a
+        // Python body cannot be indented with the `if` that runs it.
+        script.push_str(&gitlab_drift_pr_script());
+        script.push('\n');
+        script.push_str(&gitlab_drift_fix(options));
+        script.push('\n');
+    }
+    script.push_str("exit \"$code\"\n");
+    script
+}
+
+/// Azure Pipelines, `--drift-fix-pr`: the same, through the Azure DevOps
+/// pull request API with the build's `$SYSTEM_ACCESSTOKEN`.
+fn azure_drift_fix(options: &Options) -> String {
+    format!(
+        r#"cat > opentide-reports/drift-pr.py <<'PY'
+import json, os, sys, urllib.parse, urllib.request
+api = f"{{os.environ['SYSTEM_COLLECTIONURI']}}{{urllib.parse.quote(os.environ['SYSTEM_TEAMPROJECT'])}}/_apis/git/repositories/{{os.environ['BUILD_REPOSITORY_ID']}}/pullrequests"
+def call(method, query, data=None):
+    body = json.dumps(data).encode() if data else None
+    request = urllib.request.Request(api + query, data=body, method=method, headers={{"Authorization": "Bearer " + os.environ["SYSTEM_ACCESSTOKEN"], "Content-Type": "application/json"}})
+    with urllib.request.urlopen(request, timeout=30) as answer:
+        return json.load(answer)
+active = call("GET", "?api-version=7.1&searchCriteria.status=active&$top=100")["value"]
+mine = [pr for pr in active if pr["sourceRefName"].startswith("refs/heads/{DRIFT_FIX_BRANCH}") and any(label["name"] == "{DRIFT_FIX_LABEL}" for label in pr.get("labels", []))]
+if sys.argv[1] == "find":
+    print(mine[0]["sourceRefName"].removeprefix("refs/heads/") if mine else "")
+elif not mine:
+    call("POST", "?api-version=7.1", {{"sourceRefName": "refs/heads/" + sys.argv[2], "targetRefName": "refs/heads/" + sys.argv[3], "title": "{DRIFT_FIX_TITLE}", "labels": [{{"name": "{DRIFT_FIX_LABEL}"}}], "description": "opentide drift fix wrote back, on this branch, the findings whose drift policy says repository. Review the diff and merge it."}})
+PY
+if [ "$code" -eq 1 ] && [ -f opentide-reports/drift.md ]; then
+{scope}
+  branch="$(python3 opentide-reports/drift-pr.py find)"
+{fix}
+  if [ "$fixed" = true ]; then python3 opentide-reports/drift-pr.py open "$branch" {base}; fi
+fi"#,
+        scope = indent_lines(&drift_scope(options), 2),
+        fix = indent_lines(
+            &drift_fix("git push --force origin \"HEAD:refs/heads/$branch\""),
+            2
+        ),
+        base = shell_word(&options.default_branch),
+    )
+}
+
+/// `text` with every non-empty line `by` spaces further in.
+fn indent_lines(text: &str, by: usize) -> String {
+    let pad = " ".repeat(by);
+    text.lines()
+        .map(|line| {
+            if line.is_empty() {
+                String::new()
+            } else {
+                format!("{pad}{line}")
+            }
+        })
+        .collect::<Vec<_>>()
+        .join("\n")
+}
 
 /// The nightly drift pipeline's file, when `options` ask for it
 /// (`--drift`) and the provider keeps it in a file of its own: its path and
@@ -624,6 +1002,22 @@ pub fn secret_names(options: &Options) -> Vec<String> {
         .platforms
         .iter()
         .chain(options.credentials.keys())
+        .flat_map(|platform| platform_secret_names(options, platform))
+        .collect();
+    names.sort();
+    names.dedup();
+    names
+}
+
+/// The variables the drift job maps: [`secret_names`], limited to the
+/// platforms `--drift-platform` names when it names any.
+pub fn drift_secret_names(options: &Options) -> Vec<String> {
+    let platforms = &options.drift_options.platforms;
+    if platforms.is_empty() {
+        return secret_names(options);
+    }
+    let mut names: Vec<String> = platforms
+        .iter()
         .flat_map(|platform| platform_secret_names(options, platform))
         .collect();
     names.sort();
@@ -1047,13 +1441,117 @@ pub fn drift(text: &str) -> bool {
     records(text, "--drift")
 }
 
+/// The flags of `drift` that the header records: each one that is not the
+/// default, so that a regenerate keeps it.
+pub fn drift_flags(drift: &DriftOptions) -> String {
+    let mut flags = String::new();
+    if drift.strategy != DriftStrategy::default() {
+        flags.push_str(&format!(" --drift-strategy {}", drift.strategy.name()));
+    }
+    for platform in &drift.platforms {
+        flags.push_str(&format!(" --drift-platform {}", shell_word(platform)));
+    }
+    if drift.schedule != DRIFT_CRON {
+        flags.push_str(&format!(
+            " --drift-schedule {}",
+            shell_word(&drift.schedule)
+        ));
+    }
+    if !drift.issue {
+        flags.push_str(" --no-drift-issue");
+    }
+    if drift.fix_pr {
+        flags.push_str(" --drift-fix-pr");
+    }
+    flags
+}
+
+/// The words of the command the header's first line gives to run again: what
+/// is between its backticks, split as a shell does for single quotes.
+fn header_words(text: &str) -> Vec<String> {
+    let line = text
+        .trim_start_matches('\u{feff}')
+        .lines()
+        .next()
+        .unwrap_or_default();
+    let Some((_, rest)) = line.split_once('`') else {
+        return Vec::new();
+    };
+    let command = rest.rsplit_once('`').map_or(rest, |(command, _)| command);
+    let (mut words, mut word) = (Vec::new(), None::<String>);
+    let (mut quoted, mut escaped) = (false, false);
+    for character in command.chars() {
+        match character {
+            _ if escaped => {
+                word.get_or_insert_with(String::new).push(character);
+                escaped = false;
+            }
+            '\\' if !quoted => escaped = true,
+            '\'' => {
+                quoted = !quoted;
+                word.get_or_insert_with(String::new);
+            }
+            _ if character.is_whitespace() && !quoted => words.extend(word.take()),
+            _ => word.get_or_insert_with(String::new).push(character),
+        }
+    }
+    words.extend(word);
+    words
+}
+
+/// The drift options the pipeline `text` was written with: its header's
+/// `regenerate with` line records each one that is not the default. A value
+/// that is no longer valid is left out.
+pub fn drift_options(text: &str) -> DriftOptions {
+    let words = header_words(text);
+    let mut options = DriftOptions::default();
+    let mut words = words.iter().map(String::as_str);
+    while let Some(word) = words.next() {
+        match word {
+            "--drift-strategy" => {
+                if let Some(strategy) = words.next().and_then(DriftStrategy::parse) {
+                    options.strategy = strategy;
+                }
+            }
+            "--drift-platform" => {
+                if let Some(platform) = words.next()
+                    && is_platform_id(platform)
+                    && !options.platforms.iter().any(|kept| kept == platform)
+                {
+                    options.platforms.push(platform.to_owned());
+                }
+            }
+            "--drift-schedule" => {
+                if let Some(cron) = words.next().and_then(|cron| validate_cron(cron).ok()) {
+                    options.schedule = cron;
+                }
+            }
+            "--no-drift-issue" => options.issue = false,
+            "--drift-fix-pr" => options.fix_pr = true,
+            _ => {}
+        }
+    }
+    options
+}
+
+/// Whether `name` is spelled as a platform id (`microsoft_defender`).
+fn is_platform_id(name: &str) -> bool {
+    !name.is_empty()
+        && name
+            .chars()
+            .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '_')
+}
+
 /// The first lines of the drift pipeline's own file: how to regenerate
 /// it, what it needs, and the variables it maps.
 fn drift_header(options: &Options, names: &[String]) -> String {
     let mut header = header(options, names);
     let provider = match options.provider {
-        Provider::GitHub => {
+        Provider::GitHub if options.drift_options.issue => {
             "It opens one issue labelled opentide-drift while a tenant is out of step, updates it every night, and closes it once every tenant is in sync.\n"
+        }
+        Provider::GitHub => {
+            "A run that finds drift fails, with the report as its summary and an artifact: it opens no issue (--no-drift-issue).\n"
         }
         Provider::Azure => {
             "Create a pipeline from this file in Azure DevOps. A run that finds drift fails, with the report as its summary.\n"
@@ -1121,13 +1619,33 @@ fn header(options: &Options, names: &[String]) -> String {
         }
         if options.drift {
             header.push_str(" --drift");
+            header.push_str(&drift_flags(&options.drift_options));
         }
         header.push_str("`\n");
     }
     if options.drift && options.provider == Provider::GitLab {
-        header.push_str(
-            "# --drift: create a pipeline schedule on the default branch (CI/CD > Schedules) with the variable OPENTIDE_DRIFT=true; any other schedule starts nothing.\n#   OPENTIDE_DRIFT_TOKEN (masked variable: a project access token with the api scope, which opens, updates and closes the drift issue)\n",
-        );
+        let drift = &options.drift_options;
+        header.push_str(&format!(
+            "# --drift: create a pipeline schedule on the default branch (CI/CD > Schedules) with the cron {} (UTC) and the variable OPENTIDE_DRIFT=true; any other schedule starts nothing.\n",
+            shell_word(&drift.schedule)
+        ));
+        if drift.issue || drift.fix_pr {
+            header.push_str(&format!(
+                "#   OPENTIDE_DRIFT_TOKEN (masked variable: a project access token with the {}, {})\n",
+                if drift.fix_pr {
+                    "api and write_repository scopes"
+                } else {
+                    "api scope"
+                },
+                match (drift.issue, drift.fix_pr) {
+                    (true, true) => {
+                        "which opens, updates and closes the drift issue and the merge request of --drift-fix-pr"
+                    }
+                    (true, false) => "which opens, updates and closes the drift issue",
+                    _ => "which pushes the branch and opens the merge request of --drift-fix-pr",
+                }
+            ));
+        }
     }
     if options.app_token {
         header.push_str(&format!(
@@ -1147,10 +1665,15 @@ fn header(options: &Options, names: &[String]) -> String {
 }
 
 /// The template's values.
+#[expect(
+    clippy::too_many_lines,
+    reason = "one context entry per template variable of every provider"
+)]
 fn values(options: &Options) -> Value {
     let branch = options.default_branch.as_str();
     let quoted_branch = shell_word(branch).into_owned();
     let header_names = secret_names(options);
+    let drift_names = drift_secret_names(options);
     let header = header(options, &header_names);
     let restore = match options.provider {
         Provider::GitLab => trusted_config("\"$CI_DEFAULT_BRANCH\""),
@@ -1194,14 +1717,28 @@ fn values(options: &Options) -> Value {
         variable_groups => options.variable_groups,
         app_token => options.app_token,
         drift => options.drift,
-        drift_header => drift_header(options, &header_names),
-        drift_run => DRIFT_RUN,
+        drift_header => drift_header(options, &drift_names),
+        drift_run => drift_run(options),
+        drift_scope => drift_scope(options),
+        drift_credentials => drift_names,
+        drift_strategy => options.drift_options.strategy.name(),
+        drift_platforms => options.drift_options.platforms,
+        drift_issue => options.drift_options.issue,
+        drift_fix_pr => options.drift_options.fix_pr,
+        github_drift_fix => github_drift_fix(options),
+        gitlab_drift_fix => gitlab_drift_fix(options),
+        azure_drift_fix => azure_drift_fix(options),
+        drift_preview_only => options.drift_options.strategy == DriftStrategy::Preview,
+        drift_resource_group => if options.drift_options.strategy == DriftStrategy::Preview { "opentide-staging" } else { "opentide-production" },
+        drift_environment => if options.drift_options.strategy == DriftStrategy::Preview { "staging/drift" } else { "production" },
+        gitlab_drift_script => gitlab_drift_script(options),
+        drift_cron_comment => options.drift_options.schedule.clone(),
         deploy_workflow => Provider::GitHub.path().rsplit('/').next().unwrap_or_default(),
         drift_wait_seconds => DRIFT_WAIT_SECONDS,
         drift_markdown => DRIFT_MARKDOWN,
         drift_label => DRIFT_LABEL,
         drift_title => DRIFT_TITLE,
-        drift_cron => DRIFT_CRON,
+        drift_cron => options.drift_options.schedule.clone(),
         gitlab_issue => GITLAB_DRIFT_ISSUE,
         user_region => user_block(options),
         version_json => serde_json::to_string(&options.opentide_version).unwrap_or_default(),
@@ -1397,6 +1934,7 @@ mod tests {
             app_token: false,
             prune: true,
             drift: false,
+            drift_options: DriftOptions::default(),
             user_region: None,
         }
     }

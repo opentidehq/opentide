@@ -44,17 +44,28 @@ jobs:
         deploy:
           steps:
             - checkout: self
+{% if drift_fix_pr %}
+              persistCredentials: true
+{% endif %}
             - task: UsePythonVersion@0
               inputs:
                 versionSpec: '[[ python ]]'
             - script: [[ pip ]]
               displayName: Install opentide
             - script: |
-{% if credentials %}
-                set -- [[ credentials | join(" ") ]]; for name; do if [ "$(printenv "$name")" = "\$($name)" ]; then unset "$name"; fi; done
+{% if drift_credentials %}
+                set -- [[ drift_credentials | join(" ") ]]; for name; do if [ "$(printenv "$name")" = "\$($name)" ]; then unset "$name"; fi; done
 {% endif %}
                 [[ drift_run | indent(16) ]]
                 if [ -f "[[ drift_markdown ]]" ]; then echo "##vso[task.uploadsummary]$(Build.SourcesDirectory)/[[ drift_markdown ]]"; fi
+{% if drift_fix_pr %}
+                # --drift-fix-pr: the findings whose drift policy says `repository` are written
+                # back on a branch and one pull request is opened or updated, never a commit to
+                # the default branch. `opentide drift fix` needs an opentide release that has it.
+                # The build service needs Contribute, Create branch and Contribute to pull requests
+                # on the repository.
+                [[ azure_drift_fix | indent(16) ]]
+{% endif %}
                 # Exit 1 is a finished comparison with its report; exit 2, or exit 1 with
                 # no report, is a run that could not be made. Either fails the run.
                 if [ "$code" -eq 1 ] && [ -f "[[ drift_markdown ]]" ]; then
@@ -64,11 +75,14 @@ jobs:
                 fi
                 exit "$code"
               displayName: Compare the tenants with the repository
-{% if credentials %}
+{% if drift_credentials or drift_fix_pr %}
               env:
-{% for name in credentials %}
+{% for name in drift_credentials %}
                 [[ name | scalar(16) ]]: $([[ name ]])
 {% endfor %}
+{% if drift_fix_pr %}
+                SYSTEM_ACCESSTOKEN: $(System.AccessToken)
+{% endif %}
 {% endif %}
             - task: PublishBuildArtifacts@1
               displayName: Keep the reports

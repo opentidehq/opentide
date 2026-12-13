@@ -19,13 +19,13 @@ on:
       strategy:
         description: "Tenants to compare: RELEASE (production), PREVIEW (staging, holding a pull request's preview) or all"
         type: choice
-        default: RELEASE
+        default: [[ drift_strategy ]]
         options:
           - RELEASE
           - PREVIEW
           - all
       platform:
-        description: "Only this platform (default: every enabled platform)"
+        description: "Only this platform (default: [[ 'the platforms the workflow was written with' if drift_platforms else 'every enabled platform' ]])"
         type: string
         default: ""
       tenant:
@@ -34,8 +34,13 @@ on:
         default: ""
 
 permissions:
-  contents: read
+  contents: [[ 'write' if drift_fix_pr else 'read' ]]
+{% if drift_issue %}
   issues: write
+{% endif %}
+{% if drift_fix_pr %}
+  pull-requests: write
+{% endif %}
   # Reads the deploy workflow's runs, to wait for one in progress.
   actions: read
 
@@ -56,8 +61,8 @@ jobs:
     runs-on: ubuntu-latest
     # The production environment's secrets, as the deploy reads them.
     environment: production
-{% if credentials %}
-    [[ secrets(credentials) | indent(4) ]]
+{% if drift_credentials %}
+    [[ secrets(drift_credentials) | indent(4) ]]
 {% endif %}
     steps:
       - uses: actions/checkout@v7
@@ -125,12 +130,31 @@ jobs:
           name: opentide-drift
           path: opentide-reports/drift.*
           if-no-files-found: ignore
+{% if drift_fix_pr %}
+      # --drift-fix-pr: the findings whose drift policy says `repository` are
+      # written back on a branch, and one pull request is opened or updated,
+      # never a commit to the default branch. `opentide drift fix` needs an
+      # opentide release that has it. In Settings, Actions, General, allow
+      # GitHub Actions to create pull requests; a pull request opened with
+      # GITHUB_TOKEN starts no workflow.
+      - name: Write the repository findings back in a pull request
+        if: ${{ steps.drift.outputs.exit_code == '1' && steps.drift.outputs.report == 'true' }}
+        env:
+          OPENTIDE_DRIFT_STRATEGY: ${{ inputs.strategy }}
+          OPENTIDE_DRIFT_PLATFORM: ${{ inputs.platform }}
+          OPENTIDE_DRIFT_TENANT: ${{ inputs.tenant }}
+          GH_TOKEN: ${{ github.token }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          [[ github_drift_fix | indent(10) ]]
+{% endif %}
+{% if drift_issue %}
       # Drift with its report opens or updates the issue; a run that compared
       # everything and found it in sync (`passed`) closes it. A run that compared
       # nothing (`skipped`) never says the tenants are in sync, and leaves the
       # issue alone, as does a run that could not be made.
       - name: Open, update or close the drift issue
-        if: ${{ (steps.drift.outputs.exit_code == '1' && steps.drift.outputs.report == 'true') || (steps.drift.outputs.exit_code == '0' && steps.drift.outputs.status == 'passed') }}
+        if: ${{ [[ '!cancelled() && (' if drift_fix_pr else '' ]](steps.drift.outputs.exit_code == '1' && steps.drift.outputs.report == 'true') || (steps.drift.outputs.exit_code == '0' && steps.drift.outputs.status == 'passed')[[ ')' if drift_fix_pr else '' ]] }}
         env:
           GH_TOKEN: ${{ github.token }}
           DRIFT_EXIT: ${{ steps.drift.outputs.exit_code }}
@@ -157,3 +181,9 @@ jobs:
             gh issue close "$issue" --comment "Every tenant in sync on $(date -u +%F): $RUN_URL"
           fi
           exit "$DRIFT_EXIT"
+{% else %}
+      # Without an issue, the run itself fails when a tenant is out of step; the reports are kept.
+      - name: Fail when a tenant is out of step
+        if: ${{ !cancelled() && steps.drift.outputs.exit_code == '1' && steps.drift.outputs.report == 'true' }}
+        run: exit 1
+{% endif %}

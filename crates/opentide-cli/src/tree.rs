@@ -94,6 +94,22 @@ toggle::pair! {
 }
 
 toggle::pair! {
+    /// `--drift-issue` / `--no-drift-issue`.
+    DriftIssue {
+        on: ("drift_issue", "drift-issue", "The drift run opens, updates and closes one issue (the default, unless the existing pipeline records --no-drift-issue); with --drift only"),
+        off: ("no_drift_issue", "no-drift-issue", "The drift run only fails and keeps its reports, and opens no issue; recorded in the pipeline's header, so a regenerate keeps it until --drift-issue"),
+    }
+}
+
+toggle::pair! {
+    /// `--drift-fix-pr` / `--no-drift-fix-pr`.
+    DriftFixPr {
+        on: ("drift_fix_pr", "drift-fix-pr", "The drift run writes the findings whose drift policy says `repository` back on a branch and opens a pull request (opentide drift fix --only repository --yes), never a commit to the default branch; needs an opentide release that has `drift fix`; with --drift only. Recorded in the pipeline's header, so a regenerate keeps it"),
+        off: ("no_drift_fix_pr", "no-drift-fix-pr", "Turn --drift-fix-pr off, including one the existing pipeline records"),
+    }
+}
+
+toggle::pair! {
     /// `--prune` / `--no-prune`.
     Prune {
         on: ("prune", "prune", "The production job's RELEASE deploy retires the rules whose file the push deleted (deploy --prune); the default, unless the existing pipeline records --no-prune"),
@@ -270,6 +286,18 @@ pub enum Check {
     Configuration,
     #[value(name = "queries")]
     Queries,
+}
+
+/// The values of `setup ci --drift-strategy`, as the command line spells
+/// them: the tenants the nightly drift run compares.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, ValueEnum)]
+pub enum DriftStrategy {
+    #[value(name = "RELEASE")]
+    Release,
+    #[value(name = "PREVIEW")]
+    Preview,
+    #[value(name = "all")]
+    All,
 }
 
 /// The values of `Queries`, as the command line spells them.
@@ -819,6 +847,30 @@ pub struct SetupPipelineFields {
     pub prune: Toggle<Prune>,
     #[command(flatten)]
     pub drift: Toggle<Drift>,
+    #[arg(
+        long = "drift-strategy",
+        value_enum,
+        help = "With --drift, the tenants the nightly run compares: RELEASE (production, the default), PREVIEW (staging, which holds a pull request's preview) or all (both). Omit to keep what the existing pipeline records",
+        value_name = "STRATEGY"
+    )]
+    pub drift_strategy: Option<DriftStrategy>,
+    #[arg(
+        long = "drift-platform",
+        help = "With --drift, a platform the nightly run reads and maps credentials for (repeatable; default: every enabled platform). Replaces what the existing pipeline records",
+        action = clap::ArgAction::Append,
+        value_name = "PLATFORM"
+    )]
+    pub drift_platform: Vec<Platform>,
+    #[arg(
+        long = "drift-schedule",
+        help = "With --drift, the cron (five fields, UTC) the nightly run starts on (default: 17 3 * * *; GitLab keeps it in the pipeline schedule). Omit to keep what the existing pipeline records",
+        value_name = "CRON"
+    )]
+    pub drift_schedule: Option<String>,
+    #[command(flatten)]
+    pub drift_issue: Toggle<DriftIssue>,
+    #[command(flatten)]
+    pub drift_fix_pr: Toggle<DriftFixPr>,
     #[arg(
         long = "default-branch",
         help = "Branch that deploys and receives inflight shards (default: origin/HEAD, then the checked-out branch, then init.defaultBranch, then main; GitLab uses $CI_DEFAULT_BRANCH)"
@@ -1969,7 +2021,7 @@ pub enum RootCommand {
         after_help = "Examples:\n  $ opentide setup\n  $ opentide setup --yes --name \"Detections\" --platform sentinel --ci github\n  $ opentide setup --plan --platform sentinel --mcp vscode --hooks --env",
         subcommand_value_name = "COMMAND"
     )]
-    Setup(SetupArgs),
+    Setup(Box<SetupArgs>),
     #[command(
         name = "doctor",
         about = "Check the installation, the workspace and its integrations",

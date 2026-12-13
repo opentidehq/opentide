@@ -33,6 +33,7 @@ fn options(provider: Provider) -> Options {
         app_token: false,
         prune: true,
         drift: false,
+        drift_options: opentide_compile::ci::DriftOptions::default(),
         user_region: None,
     }
 }

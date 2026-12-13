@@ -93,6 +93,25 @@ Options:
       --drift, --no-drift
           Add the nightly drift run: opentide drift on a schedule, one issue kept open while a tenant is out of step (a file of its own on GitHub and Azure, a scheduled job on GitLab); omit to keep what the existing pipeline has
 
+      --drift-strategy <STRATEGY>
+          With --drift, the tenants the nightly run compares: RELEASE (production, the default), PREVIEW (staging, which holds a pull request's preview) or all (both). Omit to keep what the existing pipeline records
+          
+          [possible values: RELEASE, PREVIEW, all]
+
+      --drift-platform <PLATFORM>
+          With --drift, a platform the nightly run reads and maps credentials for (repeatable; default: every enabled platform). Replaces what the existing pipeline records
+          
+          [possible values: sentinel, microsoft_defender, splunk, sentinel_one, crowdstrike, harfanglab, carbon_black_cloud, elastic, sysdig, bitdefender, graylog, exabeam, google_secops, datadog]
+
+      --drift-schedule <CRON>
+          With --drift, the cron (five fields, UTC) the nightly run starts on (default: 17 3 * * *; GitLab keeps it in the pipeline schedule). Omit to keep what the existing pipeline records
+
+      --drift-issue, --no-drift-issue
+          The drift run opens, updates and closes one issue (the default, unless the existing pipeline records --no-drift-issue); with --drift only
+
+      --drift-fix-pr, --no-drift-fix-pr
+          The drift run writes the findings whose drift policy says `repository` back on a branch and opens a pull request (opentide drift fix --only repository --yes), never a commit to the default branch; needs an opentide release that has `drift fix`; with --drift only. Recorded in the pipeline's header, so a regenerate keeps it
+
       --default-branch <DEFAULT_BRANCH>
           Branch that deploys and receives inflight shards (default: origin/HEAD, then the checked-out branch, then init.defaultBranch, then main; GitLab uses $CI_DEFAULT_BRANCH)
 

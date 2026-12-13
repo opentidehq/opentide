@@ -1226,6 +1226,9 @@ pub struct GroupArgs {
     pub prune: Option<bool>,
     /// `--drift/--no-drift`; `None` keeps the existing pipeline's.
     pub drift: Option<bool>,
+    /// `--drift-strategy`, `--drift-platform`, `--drift-schedule`,
+    /// `--drift-issue` and `--drift-fix-pr`.
+    pub drift_flags: super::DriftFlags,
     /// `--promotion/--no-promotion`.
     pub promotion: Option<bool>,
     /// `--promotion-target`.
@@ -1285,6 +1288,7 @@ fn ignored_ci_flags(args: &GroupArgs) -> Vec<String> {
     if args.prune == Some(false) {
         ignored.push("--no-prune");
     }
+    ignored.extend(args.drift_flags.given());
     if args.python_version != "3.12" {
         ignored.push("--python-version");
     }
@@ -1668,6 +1672,7 @@ fn base_ci_args(args: &GroupArgs, provider: Provider) -> CiArgs {
         app_token: args.app_token,
         prune: args.prune,
         drift: args.drift,
+        drift_flags: args.drift_flags.clone(),
         stdout: false,
         default_branch: args.default_branch.clone(),
         plan: args.plan,
