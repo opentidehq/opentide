@@ -1267,7 +1267,7 @@ pub fn unchanged_check(body: &Json, disable: bool, stored: &Object) -> Vec<&'sta
 /// The fields [`unchanged_check`] rejects, each at its path with both values
 /// ([`DRIFT`]): `opentide drift`'s explanation of a rule the deploy would
 /// write. The expected side is the body as [`differences`] reads it
-/// ([`compared`]); a DISABLEMENT expects `isEnabled: false` and nothing
+/// (`compared`); a DISABLEMENT expects `isEnabled: false` and nothing
 /// else ([`DRIFT_DISABLED`]).
 pub fn explain(body: &Json, disable: bool, stored: &Object) -> Vec<crate::drift::Difference> {
     let mut held = Json::Object(stored.clone());

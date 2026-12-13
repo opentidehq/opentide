@@ -92,6 +92,10 @@ impl Difference {
 /// A *pattern* names a member by its path with every list index written
 /// `[]`: `properties.lastModifiedUtc`, `queries[].hasOptionalGroupByFields`.
 #[derive(Clone, Copy, Debug)]
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "a profile is a platform's flags, one per thing its API does to a rule; a state machine or enums would only rename them"
+)]
 pub struct Profile {
     /// Only these top-level members are compared, when given (the members
     /// opentide owns: Datadog's `OWNED`); `None` compares every member.
@@ -136,7 +140,7 @@ pub struct Profile {
     pub trim_end: bool,
     /// Paths whose values a report never prints (a webhook URL, a token, a
     /// notification handle): a difference there says only that the value
-    /// changed. A path is a pattern ([`matches`]): `[]` for any list index,
+    /// changed. A path is a pattern ([`fn@matches`]): `[]` for any list index,
     /// `*` for any one key, and it covers everything below it.
     pub secrets: &'static [&'static str],
 }

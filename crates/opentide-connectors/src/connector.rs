@@ -1508,7 +1508,9 @@ pub enum AuditFailure {
     Unreadable,
     /// A gateway answered for the tenant, or the tenant failed.
     Unavailable,
-    /// The tenant's settings or credentials cannot be used.
+    /// A credential of the tenant is not set.
+    Credentials,
+    /// The tenant's settings cannot be used.
     Setup,
     /// The connector stopped unexpectedly.
     Crashed,
@@ -1542,6 +1544,7 @@ impl AuditError {
             AuditFailure::Refused => "refused",
             AuditFailure::Unreadable => "answer not readable",
             AuditFailure::Unavailable => "tenant unavailable",
+            AuditFailure::Credentials => "credentials not set",
             AuditFailure::Setup => "tenant setup unusable",
             AuditFailure::Crashed => "read stopped unexpectedly",
         };
@@ -1563,16 +1566,15 @@ impl AuditError {
                 Self::new(AuditFailure::Timeout)
             }
             ConnectorError::Answer { .. } => Self::new(AuditFailure::Unreadable),
-            ConnectorError::Setup { .. } | ConnectorError::MissingCredential { .. } => {
-                Self::new(AuditFailure::Setup)
-            }
+            ConnectorError::MissingCredential { .. } => Self::new(AuditFailure::Credentials),
+            ConnectorError::Setup { .. } => Self::new(AuditFailure::Setup),
             ConnectorError::Authentication { .. } => Self::new(AuditFailure::Authentication),
             ConnectorError::Gateway { status, .. }
             | ConnectorError::Inconclusive { status, .. } => {
                 Self::with_status(AuditFailure::Unavailable, *status)
             }
             ConnectorError::Refused { .. } => Self::new(AuditFailure::Refused),
-            _ => Self::new(AuditFailure::Crashed),
+            ConnectorError::Crashed { .. } => Self::new(AuditFailure::Crashed),
         }
     }
 
@@ -2270,6 +2272,7 @@ mod tests {
         assert_eq!(reason(AuditFailure::Refused), "refused");
         assert_eq!(reason(AuditFailure::Unreadable), "answer not readable");
         assert_eq!(reason(AuditFailure::Unavailable), "tenant unavailable");
+        assert_eq!(reason(AuditFailure::Credentials), "credentials not set");
         assert_eq!(reason(AuditFailure::Setup), "tenant setup unusable");
         assert_eq!(reason(AuditFailure::Crashed), "read stopped unexpectedly");
         assert_eq!(
@@ -2350,7 +2353,7 @@ mod tests {
                 key: "k".into(),
                 variable: "V".into()
             }),
-            AuditError::new(AuditFailure::Setup)
+            AuditError::new(AuditFailure::Credentials)
         );
         assert_eq!(
             of(ConnectorError::authentication(&p, &t, text.clone())),

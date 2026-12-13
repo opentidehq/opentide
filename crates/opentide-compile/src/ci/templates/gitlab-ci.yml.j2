@@ -272,6 +272,12 @@ drift:
   rules:
     - if: $CI_PIPELINE_SOURCE == "schedule" && $OPENTIDE_DRIFT == "true"
   needs: []
+  # Waits for a deploy in progress, and reads the production environment's
+  # variables (RFC 0024 section 10.1): `access` records no deployment.
+  resource_group: opentide-production
+  environment:
+    name: production
+    action: access
   artifacts:
     when: always
     expose_as: opentide drift

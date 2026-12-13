@@ -42,11 +42,11 @@ fn source(file: &str) -> String {
 /// The item that starts with `start`, up to the first `\n}\n` after it.
 fn item<'a>(text: &'a str, start: &str) -> &'a str {
     let begin = text.find(start).unwrap_or_else(|| panic!("no `{start}`"));
-    let rest = &text[begin..];
+    let rest = text.get(begin..).unwrap_or_default();
     let end = rest
         .find("\n}\n")
         .unwrap_or_else(|| panic!("`{start}` does not end"));
-    &rest[..end]
+    rest.get(..end).unwrap_or_default()
 }
 
 #[test]

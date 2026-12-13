@@ -1784,8 +1784,8 @@ fn elastic_tenant_failure(error: ElasticError, tenant: &str) -> DeployError {
 
 /// What Kibana does to a rule between the write and the lookup, as
 /// [`holds`] reads it (`opentide drift`): the members Kibana writes itself
-/// ([`KIBANA_WRITES`]) and the defaults it gives a member the rule leaves out
-/// ([`kibana_default`]). A replace writes the whole rule, so a member set by
+/// (`KIBANA_WRITES`) and the defaults it gives a member the rule leaves out
+/// (`kibana_default`). A replace writes the whole rule, so a member set by
 /// hand in Kibana is a difference.
 pub const DRIFT: crate::drift::Profile = crate::drift::Profile {
     owned: None,

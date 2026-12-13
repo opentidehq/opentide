@@ -127,7 +127,7 @@ pub struct Finding {
     pub expected: Expected,
     /// The id the tenant was asked for.
     pub remote_id: Option<String>,
-    /// The verdict: an [`AuditState`]'s name, or `not_deployed` (no vendor
+    /// The verdict: an `AuditState`'s name, or `not_deployed` (no vendor
     /// id recorded), `unreadable` (the read failed), `not_reached` (the
     /// tenant was not opened) or `unsupported` (no read-back).
     pub state: &'static str,
@@ -280,13 +280,13 @@ pub fn run(args: &Args, cx: &Context<'_>) -> Report {
     run_with(args, cx, &opentide_connectors::builtin_with(&environment))
 }
 
-/// Runs `opentide drift`, each rule read back through its platform in
-/// `registry` (the built-in platforms, or a test's scripted ones).
-pub fn run_with(args: &Args, cx: &Context<'_>, registry: &Registry) -> Report {
+/// The usage error `args` is, when it is one: a `--format` or a `--kind` that
+/// is not one of its values.
+fn usage_error(args: &Args) -> Option<Report> {
     if let Some(format) = args.format.as_deref()
         && !FORMATS.contains(&format)
     {
-        return Report::usage(
+        return Some(Report::usage(
             COMMAND,
             format!(
                 "--format must be one of {}, not {format}",
@@ -296,14 +296,14 @@ pub fn run_with(args: &Args, cx: &Context<'_>, registry: &Registry) -> Report {
             "--format",
             Some(format),
             &FORMATS,
-        );
+        ));
     }
     if let Some(kind) = args
         .kinds
         .iter()
         .find(|kind| !KINDS.contains(&kind.as_str()))
     {
-        return Report::usage(
+        return Some(Report::usage(
             COMMAND,
             format!(
                 "--kind must be one of the registered kinds ({}), not {kind}",
@@ -313,7 +313,16 @@ pub fn run_with(args: &Args, cx: &Context<'_>, registry: &Registry) -> Report {
             "--kind",
             Some(kind),
             &KINDS,
-        );
+        ));
+    }
+    None
+}
+
+/// Runs `opentide drift`, each rule read back through its platform in
+/// `registry` (the built-in platforms, or a test's scripted ones).
+pub fn run_with(args: &Args, cx: &Context<'_>, registry: &Registry) -> Report {
+    if let Some(usage) = usage_error(args) {
+        return usage;
     }
     let (_, options) = placement(cx.repo, cx.env, cx.cwd);
     let workspace = match super::open_for(COMMAND, options) {
@@ -680,7 +689,7 @@ fn outcome(
     if drift > 0 {
         let message = format!(
             "{} out of step with the repository",
-            crate::render::progress::plural(drift, "rule", None)
+            crate::render::progress::plural(drift, "object", None)
         );
         (
             Status::Issues,
@@ -695,7 +704,7 @@ fn outcome(
     } else if unchecked > 0 {
         let message = format!(
             "{} could not be read back; {} in sync",
-            crate::render::progress::plural(unchecked, "rule", None),
+            crate::render::progress::plural(unchecked, "object", None),
             crate::render::progress::plural(checked, "other", None)
         );
         (
@@ -709,7 +718,7 @@ fn outcome(
             Status::Skipped,
             ExitCode::Success,
             None,
-            "No rule could be compared: no tenant with a read-back is configured".to_owned(),
+            "No object could be compared: no tenant with a read-back is configured".to_owned(),
         )
     } else {
         (
@@ -718,7 +727,7 @@ fn outcome(
             None,
             format!(
                 "{} in sync with the repository",
-                crate::render::progress::plural(checked, "rule", None)
+                crate::render::progress::plural(checked, "object", None)
             ),
         )
     }

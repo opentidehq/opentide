@@ -1,0 +1,85 @@
+---
+source: crates/opentide-cli/tests/common/snapshot.rs
+description: drift/json/deploy-tenants/unsupported
+---
+args: opentide --json drift --platform crowdstrike
+exit: 0
+
+━━━ stdout · json, 1 lines
+{
+  "command": "drift",
+  "duration_ms": 0,
+  "exit_code": 0,
+  "failure": null,
+  "findings": [
+    {
+      "differences": [],
+      "expect": "enabled",
+      "kind": "rule",
+      "name": "CrowdStrike create rule",
+      "platform": "crowdstrike",
+      "reason": "crowdstrike has no read-back yet: drift cannot compare its rules (supported: false)",
+      "remote_id": null,
+      "state": "unsupported",
+      "status": "STAGING",
+      "tenant": "lab",
+      "uuid": "00000000-0000-4000-8047-000000000021"
+    },
+    {
+      "differences": [],
+      "expect": "enabled",
+      "kind": "rule",
+      "name": "CrowdStrike update rule",
+      "platform": "crowdstrike",
+      "reason": "crowdstrike has no read-back yet: drift cannot compare its rules (supported: false)",
+      "remote_id": null,
+      "state": "unsupported",
+      "status": "PRODUCTION",
+      "tenant": "lab",
+      "uuid": "00000000-0000-4000-8047-000000000022"
+    },
+    {
+      "differences": [],
+      "expect": "absent",
+      "kind": "rule",
+      "name": "CrowdStrike retire rule",
+      "platform": "crowdstrike",
+      "reason": "crowdstrike has no read-back yet: drift cannot compare its rules (supported: false)",
+      "remote_id": null,
+      "state": "unsupported",
+      "status": "REMOVED",
+      "tenant": "lab",
+      "uuid": "00000000-0000-4000-8047-000000000023"
+    }
+  ],
+  "message": "No object could be compared: no tenant with a read-back is configured",
+  "next_actions": [],
+  "ok": true,
+  "platforms": [
+    {
+      "kinds": [
+        "rule"
+      ],
+      "platform": "crowdstrike",
+      "supported": false,
+      "tenants": [
+        "lab"
+      ]
+    }
+  ],
+  "schema_version": 1,
+  "status": "skipped",
+  "summary": {
+    "drifted": 0,
+    "in_sync": 0,
+    "lingering": 0,
+    "missing": 0,
+    "not_deployed": 0,
+    "not_reached": 0,
+    "objects": 3,
+    "unreadable": 0,
+    "unsupported": 3
+  }
+}
+
+━━━ stderr · empty

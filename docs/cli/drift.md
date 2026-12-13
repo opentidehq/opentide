@@ -10,16 +10,20 @@ Compare the rules on each tenant with the repository, and report every differenc
 ```bash
 opentide drift
 opentide drift --platform sentinel --tenant prod
+opentide drift --kind rule
 opentide drift --format markdown --output opentide-reports/drift.md
 opentide --json drift --format markdown --output opentide-reports/drift.md > opentide-reports/drift.json
 ```
 
-A rule is **in sync** exactly when the next `opentide deploy` would send it nothing. Drift builds the request a `RELEASE` and `PREVIEW` deploy would send, as [`deploy --dry-run`](./deploy.md) does, reads the rule back from the tenant, and compares the two with the same rules the deploy uses to decide that a rule is unchanged. A field the platform writes itself (ids, timestamps, versions), a default the platform fills in, a duration written another way (`PT1H` and `1h`) or a list the platform sorts is not drift.
+A rule is **in sync** exactly when the next `opentide deploy` would send it nothing. Drift builds the request a `RELEASE` and `PREVIEW` deploy would send, as [`deploy --dry-run`](./deploy.md) does, and reads the rule back from the tenant.
+
+**The verdict is the deploy's own.** Each platform's deploy reads a rule before it writes, and skips the write when the tenant already holds what it would send. Drift calls that same check, the function the deploy calls, for its verdict: a rule the deploy would skip is `in_sync`, and one it would write is `drifted`. It never keeps a second copy of the check, so a change to a deploy cannot make drift's verdict wrong. The platform's profile only **explains** a rule the deploy would write, by listing the fields that differ. A field the platform writes itself (ids, timestamps, versions), a default the platform fills in, a duration written another way (`PT1H` and `01H00M00S`) or a list the platform sorts is not listed. When the deploy would write a rule and no field is identified, the state is still `drifted`, with no differences, and the Markdown report says so.
 
 | Option | Purpose |
 |--------|---------|
 | `--platform` | Only this platform. Omitted: every enabled platform |
 | `--tenant` | Only this tenant. Repeatable |
+| `--kind` | Only this object kind. Repeatable. `rule` is the one kind registered; any other value is a usage error (exit `2`) that lists the registered ones |
 | `--format` | `text` (the default), `markdown` or `json`. `markdown` and `json` print the report as the whole of stdout, or write it to `--output` |
 | `--output` | Write the `markdown` or `json` report to this file; stdout keeps the command's own result |
 | `--allow-drift` | Report drift but exit `0` |
@@ -41,33 +45,44 @@ Each rule on each tenant it deploys to gets one state.
 | `not_reached` | The tenant could not be reached: a credential unset, a network failure | |
 | `unsupported` | The platform has no read-back yet. Never reported as in sync | |
 
-A drifted rule lists each field that differs: its path, `changed`, `missing` (the repository sends it, the tenant lacks it) or `added` (the tenant holds a field the repository does not send, for platforms whose deploy replaces the whole rule), and both values. Values are cut at 240 characters, and secret fields are never printed.
+A drifted rule lists each field that differs: its path, `changed`, `missing` (the repository sends it, the tenant lacks it) or `added` (the tenant holds a field the repository does not send, for platforms whose deploy replaces the whole rule), and both values.
+
+**What a report prints.** Reports become issues, which everyone who can read the repository can read.
+
+- A field the platform's profile marks secret is never printed: a difference there says only that the value changed (`<redacted>`). That covers an Elastic rule's `actions[].params` and `response_actions[].params` and a Datadog rule's `message`, which carries notification handles.
+- Every printed value, and every path, goes through opentide's identifier masker, with the tenant's own settings (a subscription, a resource group, a workspace, a site) as the identifiers, so an ARM id never prints its subscription.
+- Values are cut at 240 characters.
+- A `reason` is never the vendor's response text or a request's URL. It is the error's class and the HTTP status, with a fixed message: `credentials refused (HTTP 403)`, `refused (HTTP 400)`, `tenant unavailable (HTTP 503)`, `credentials not set`.
 
 ## Platforms
 
-| Platform | Read-back |
-|----------|-----------|
-| `sentinel` | ✅ The analytics rule's ARM resource |
-| `elastic` | ✅ `GET /api/detection_engine/rules?rule_id=` |
-| `datadog` | ✅ `GET /api/v2/security_monitoring/rules/{id}`; only the fields opentide owns |
-| The other eleven | `unsupported` |
+| Platform | Read-back | The deploy's check drift calls |
+|----------|-----------|--------------------------------|
+| `sentinel` | ✅ The analytics rule's ARM resource | `holds`: a `PUT` replaces the rule, so every member held must be one ARM writes itself, empty, or a default |
+| `elastic` | ✅ `GET /api/detection_engine/rules?rule_id=` | `unchanged`: `holds` of the rule a replace would write, with the fields a replace keeps from the tenant (`actions`, `exceptions_list`) copied in |
+| `datadog` | ✅ `GET /api/v2/security_monitoring/rules/{id}` | `unchanged_check`: only the fields opentide owns; a rule whose status is `DISABLED` compares `isEnabled` alone; an anomaly rule's `evaluationWindow` and a third-party rule's `queries` and `cases` are Datadog's |
+| The other eleven | `unsupported` | |
 
 ## Exit codes
 
 | Exit | `status` | `failure.code` | When |
 |-----:|----------|----------------|------|
-| `0` | `passed` | | Every compared rule is in sync |
-| `0` | `skipped` | | Nothing could be compared: every platform is `unsupported` |
-| `1` | `issues` | `drift_found` | At least one rule drifted, is missing, lingers or was not deployed. `--allow-drift` makes it exit `0` with `status: issues` |
-| `1` | `failed` | `drift_incomplete` | No drift, but some rules could not be read |
-| `2` | `failed` | `usage_*` | A usage error, such as `--format html` |
+| `0` | `passed` | | Every compared object is in sync |
+| `0` | `skipped` | | Nothing could be compared: every expectation is `unsupported` |
+| `1` | `issues` | `drift_found` | At least one object drifted, is missing, lingers or was not deployed. `--allow-drift` makes it exit `0` with `status: issues` |
+| `1` | `failed` | `drift_incomplete` | No drift, but some objects could not be read |
+| `2` | `failed` | `usage_*` | A usage error, such as `--format html` or `--kind macro` |
+| `2` | `failed` | the cause's own code | A run that kept the comparison from running or its report from being written: the configuration does not load, the plan fails, `output_not_written` |
+
+Exit `1` always means a finished comparison, with its report. Anything else that is not drift exits `2`, so a pipeline can tell a drifted tenant from a broken run. A `skipped` run compared nothing, so a pipeline never reads it as "in sync".
 
 ## JSON
 
-`data.summary` counts each state; `data.platforms` lists each platform, whether it has a read-back and the tenants read; `data.findings` holds every rule that is not in sync. This finding is illustrative, not captured output: a real run needs a live tenant.
+`data.summary` counts the objects (`objects`) and each state; `data.platforms` lists each platform, whether it has a read-back, the `kinds` compared and the tenants read; `data.findings` holds every object that is not in sync, each with its `kind` (`rule`). Each difference carries `direction` and `expressible`: no write-back exists yet, so `direction` is `null` and `expressible` is `false`. This finding is illustrative, not captured output: a real run needs a live tenant.
 
 ```json illustrative
 {
+  "kind": "rule",
   "platform": "datadog",
   "tenant": "eu",
   "uuid": "00000000-0000-4000-8051-000000000002",
@@ -77,7 +92,8 @@ A drifted rule lists each field that differs: its path, `changed`, `missing` (th
   "remote_id": "abc-123-eu",
   "state": "drifted",
   "differences": [
-    { "path": "isEnabled", "kind": "changed", "expected": false, "observed": true }
+    { "path": "isEnabled", "kind": "changed", "expected": false, "observed": true,
+      "direction": null, "expressible": false }
   ],
   "reason": null
 }
@@ -85,8 +101,8 @@ A drifted rule lists each field that differs: its path, `changed`, `missing` (th
 
 ## Markdown
 
-The Markdown report starts with the line `<!-- opentide-drift -->`, so a job can find the issue it opened before. A title says how many rules are out of step; a table counts each state per tenant; each state then lists its rules with a table of the fields that differ. It ends by saying that nothing was written to any tenant.
+The Markdown report starts with the line `<!-- opentide-drift -->`, so a job can find the issue it opened before. A title says how many objects are out of step; a table counts each state per tenant; each state then lists its objects, each with its kind and a table of the fields that differ (a path is printed in a code span, its backticks safe, since a tenant chooses its keys). An object the deploy would rewrite with no differing field identified says so. It ends by saying that nothing was written to any tenant.
 
 ## In CI
 
-[`opentide setup ci --drift`](./setup.md) adds a nightly run that keeps one issue open while a tenant is out of step: see [Nightly drift](../usage/workflows/ci-cd.md#nightly-drift).
+[`opentide setup ci --drift`](./setup.md) adds a nightly run that keeps one issue open while a tenant is out of step: see [Nightly drift](../usage/workflows/ci-cd.md#nightly-drift). The issue step runs only for exit `1` with the report written, and closes the issue only on status `passed`.

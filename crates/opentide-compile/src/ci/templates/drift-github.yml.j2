@@ -50,9 +50,22 @@ jobs:
         run: |
           [[ drift_run | indent(10) ]]
           echo "exit_code=$code" >> "$GITHUB_OUTPUT"
-          if [ -f "[[ drift_markdown ]]" ]; then cat "[[ drift_markdown ]]" >> "$GITHUB_STEP_SUMMARY"; fi
-          # 2 and above: the run itself could not be made (usage, configuration).
+          # The command's status: `passed` (every object compared and in sync),
+          # `skipped` (nothing could be compared), `issues` or `failed`.
+          status="$(jq -r '.status // empty' opentide-reports/drift.json 2>/dev/null || true)"
+          echo "status=$status" >> "$GITHUB_OUTPUT"
+          if [ -f "[[ drift_markdown ]]" ]; then
+            echo "report=true" >> "$GITHUB_OUTPUT"
+            cat "[[ drift_markdown ]]" >> "$GITHUB_STEP_SUMMARY"
+          fi
+          # 2 and above: the run itself could not be made (usage, configuration,
+          # a report that could not be written). Exit 1 is a finished comparison,
+          # so its report exists; without it the run is broken, not drifted.
           if [ "$code" -ge 2 ]; then exit "$code"; fi
+          if [ "$code" -eq 1 ] && [ ! -f "[[ drift_markdown ]]" ]; then
+            echo "::error::opentide drift exited 1 without a report"
+            exit 1
+          fi
       - name: Keep the reports
         if: ${{ !cancelled() }}
         uses: actions/upload-artifact@v7
@@ -60,8 +73,12 @@ jobs:
           name: opentide-drift
           path: opentide-reports/drift.*
           if-no-files-found: ignore
+      # Drift with its report opens or updates the issue; a run that compared
+      # everything and found it in sync (`passed`) closes it. A run that compared
+      # nothing (`skipped`) never says the tenants are in sync, and leaves the
+      # issue alone, as does a run that could not be made.
       - name: Open, update or close the drift issue
-        if: ${{ steps.drift.outputs.exit_code == '0' || steps.drift.outputs.exit_code == '1' }}
+        if: ${{ (steps.drift.outputs.exit_code == '1' && steps.drift.outputs.report == 'true') || (steps.drift.outputs.exit_code == '0' && steps.drift.outputs.status == 'passed') }}
         env:
           GH_TOKEN: ${{ github.token }}
           DRIFT_EXIT: ${{ steps.drift.outputs.exit_code }}

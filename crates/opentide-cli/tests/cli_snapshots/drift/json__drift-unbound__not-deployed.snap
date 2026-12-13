@@ -1,0 +1,137 @@
+---
+source: crates/opentide-cli/tests/common/snapshot.rs
+description: drift/json/drift-unbound/not-deployed
+---
+args: opentide --json drift
+exit: 1
+
+━━━ stdout · json, 1 lines
+{
+  "command": "drift",
+  "duration_ms": 0,
+  "error": "6 objects out of step with the repository",
+  "exit_code": 1,
+  "failure": {
+    "argument": null,
+    "code": "drift_found",
+    "crash_log": null,
+    "message": "6 objects out of step with the repository",
+    "suggestion": null
+  },
+  "findings": [
+    {
+      "differences": [],
+      "expect": "enabled",
+      "kind": "rule",
+      "name": "Datadog differs by tenant",
+      "platform": "datadog",
+      "reason": "deployment state records no id for the rule on this tenant: it was never deployed, or its state was lost (a rule created then would be a duplicate)",
+      "remote_id": null,
+      "state": "not_deployed",
+      "status": "PRODUCTION",
+      "tenant": "eu",
+      "uuid": "00000000-0000-4000-8051-000000000001"
+    },
+    {
+      "differences": [],
+      "expect": "enabled",
+      "kind": "rule",
+      "name": "Datadog new value",
+      "platform": "datadog",
+      "reason": "deployment state records no id for the rule on this tenant: it was never deployed, or its state was lost (a rule created then would be a duplicate)",
+      "remote_id": null,
+      "state": "not_deployed",
+      "status": "PRODUCTION",
+      "tenant": "eu",
+      "uuid": "00000000-0000-4000-8051-000000000004"
+    },
+    {
+      "differences": [],
+      "expect": "enabled",
+      "kind": "rule",
+      "name": "Datadog ordered condition",
+      "platform": "datadog",
+      "reason": "deployment state records no id for the rule on this tenant: it was never deployed, or its state was lost (a rule created then would be a duplicate)",
+      "remote_id": null,
+      "state": "not_deployed",
+      "status": "PRODUCTION",
+      "tenant": "eu",
+      "uuid": "00000000-0000-4000-8051-000000000005"
+    },
+    {
+      "differences": [],
+      "expect": "enabled",
+      "kind": "rule",
+      "name": "Datadog differs by tenant",
+      "platform": "datadog",
+      "reason": "deployment state records no id for the rule on this tenant: it was never deployed, or its state was lost (a rule created then would be a duplicate)",
+      "remote_id": null,
+      "state": "not_deployed",
+      "status": "PRODUCTION",
+      "tenant": "us",
+      "uuid": "00000000-0000-4000-8051-000000000001"
+    },
+    {
+      "differences": [],
+      "expect": "enabled",
+      "kind": "rule",
+      "name": "Datadog new value",
+      "platform": "datadog",
+      "reason": "deployment state records no id for the rule on this tenant: it was never deployed, or its state was lost (a rule created then would be a duplicate)",
+      "remote_id": null,
+      "state": "not_deployed",
+      "status": "PRODUCTION",
+      "tenant": "us",
+      "uuid": "00000000-0000-4000-8051-000000000004"
+    },
+    {
+      "differences": [],
+      "expect": "enabled",
+      "kind": "rule",
+      "name": "Datadog ordered condition",
+      "platform": "datadog",
+      "reason": "deployment state records no id for the rule on this tenant: it was never deployed, or its state was lost (a rule created then would be a duplicate)",
+      "remote_id": null,
+      "state": "not_deployed",
+      "status": "PRODUCTION",
+      "tenant": "us",
+      "uuid": "00000000-0000-4000-8051-000000000005"
+    }
+  ],
+  "message": "6 objects out of step with the repository",
+  "next_actions": [
+    {
+      "command": "opentide --json deploy --strategy RELEASE --all --dry-run",
+      "reason": "preview what a deploy would put back on the drifted tenants"
+    }
+  ],
+  "ok": true,
+  "platforms": [
+    {
+      "kinds": [
+        "rule"
+      ],
+      "platform": "datadog",
+      "supported": true,
+      "tenants": [
+        "eu",
+        "us"
+      ]
+    }
+  ],
+  "schema_version": 1,
+  "status": "issues",
+  "summary": {
+    "drifted": 0,
+    "in_sync": 0,
+    "lingering": 0,
+    "missing": 0,
+    "not_deployed": 6,
+    "not_reached": 0,
+    "objects": 6,
+    "unreadable": 0,
+    "unsupported": 0
+  }
+}
+
+━━━ stderr · empty

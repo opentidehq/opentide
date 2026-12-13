@@ -78,6 +78,45 @@ impl Platform for Scripted {
     }
 }
 
+/// A Datadog whose every read fails with `error`, and one whose rule
+/// `abc-123-eu` differs in a value that names the tenant.
+struct Failing {
+    error: AuditError,
+    leaking: bool,
+}
+
+impl Auditor for Failing {
+    fn audit<'a>(
+        &'a self,
+        _cx: TenantContext<'a>,
+        request: &'a AuditRequest,
+    ) -> BoxFuture<'a, Result<Audit, AuditError>> {
+        let audit = if self.leaking && request.rule_id == "abc-123-eu" {
+            Ok(Audit {
+                state: AuditState::Drifted,
+                differences: vec![Difference {
+                    path: "message".into(),
+                    kind: Kind::Changed,
+                    expected: Some(Json::str("page @slack-soc-eu")),
+                    observed: Some(Json::str("tenant datadoghq.eu notifies @someone else")),
+                }],
+            })
+        } else {
+            Err(self.error)
+        };
+        Box::pin(async move { audit })
+    }
+}
+
+impl Platform for Failing {
+    fn id(&self) -> &'static str {
+        "datadog"
+    }
+    fn auditor(&self) -> Option<&dyn Auditor> {
+        Some(self)
+    }
+}
+
 /// The value at a `/`-separated path of keys and list indexes; `null` when
 /// there is none.
 fn at<'a>(value: &'a Json, path: &str) -> &'a Json {
@@ -301,4 +340,165 @@ fn an_unknown_format_is_a_usage_error() {
     };
     let report = run(ws.path(), &args, &Registry::new());
     assert_eq!(report.outcome.exit_code, ExitCode::Usage);
+}
+
+fn failing(error: AuditError, leaking: bool) -> Registry {
+    let mut registry = Registry::new();
+    registry
+        .register(Box::new(Failing { error, leaking }))
+        .unwrap();
+    registry
+}
+
+fn reasons(report: &opentide_cli::commands::Report) -> Vec<(String, String)> {
+    report.outcome.data["findings"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|row| *at(row, "state") == Json::str("unreadable"))
+        .map(|row| {
+            (
+                at(row, "remote_id").as_str().unwrap().to_owned(),
+                at(row, "reason").as_str().unwrap().to_owned(),
+            )
+        })
+        .collect()
+}
+
+#[test]
+fn a_failed_read_is_its_class_and_status_never_the_vendors_text() {
+    let ws = workspace();
+    for (error, reason) in [
+        (AuditError::answered(403), "credentials refused (HTTP 403)"),
+        (AuditError::answered(503), "tenant unavailable (HTTP 503)"),
+        (AuditError::answered(400), "refused (HTTP 400)"),
+    ] {
+        let report = run(ws.path(), &Args::default(), &failing(error, false));
+        assert_eq!(
+            reasons(&report),
+            vec![
+                ("abc-123-eu".to_owned(), reason.to_owned()),
+                ("abc-456-eu".to_owned(), reason.to_owned()),
+                ("abc-456-us".to_owned(), reason.to_owned()),
+            ]
+        );
+        // The rules that were never deployed are drift; the ones that could
+        // not be read are not compared.
+        assert_eq!(report.outcome.exit_code, ExitCode::Failure);
+        assert_eq!(
+            *at(&report.outcome.data["summary"], "unreadable"),
+            Json::from(3usize)
+        );
+        assert_eq!(
+            *at(&report.outcome.data["summary"], "not_deployed"),
+            Json::from(6usize)
+        );
+    }
+}
+
+#[test]
+fn a_tenants_identifiers_are_masked_in_every_value_a_report_prints() {
+    let ws = workspace();
+    let report = run(
+        ws.path(),
+        &Args::default(),
+        &failing(AuditError::answered(403), true),
+    );
+    let drifted = report.outcome.data["findings"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|row| *at(row, "state") == Json::str("drifted"))
+        .unwrap();
+    // The site and the notification handle are the tenant's setup.
+    assert_eq!(
+        *at(drifted, "differences/0/expected"),
+        Json::str("page <redacted>")
+    );
+    assert_eq!(
+        *at(drifted, "differences/0/observed"),
+        Json::str("tenant <redacted> notifies @someone else")
+    );
+    // The difference carries no direction and is not expressible: no
+    // write-back exists yet.
+    assert_eq!(*at(drifted, "differences/0/direction"), Json::Null);
+    assert_eq!(*at(drifted, "differences/0/expressible"), Json::Bool(false));
+    assert_eq!(*at(drifted, "kind"), Json::str("rule"));
+}
+
+#[test]
+fn the_document_counts_objects_and_names_the_kinds_compared() {
+    let ws = workspace();
+    let report = run(ws.path(), &Args::default(), &Registry::new());
+    assert_eq!(
+        *at(&report.outcome.data["summary"], "objects"),
+        Json::from(9usize)
+    );
+    assert_eq!(*at(&report.outcome.data["summary"], "rules"), Json::Null);
+    assert_eq!(
+        *at(&report.outcome.data["platforms"], "0/kinds"),
+        Json::Array(vec![Json::str("rule")])
+    );
+}
+
+#[test]
+fn a_kind_that_is_not_registered_is_a_usage_error_naming_the_registered_ones() {
+    let ws = workspace();
+    for kinds in [vec!["macro"], vec!["rule", "macro"], vec!["Rule"]] {
+        let args = Args {
+            kinds: kinds.iter().map(|kind| (*kind).to_owned()).collect(),
+            ..Args::default()
+        };
+        let report = run(ws.path(), &args, &Registry::new());
+        assert_eq!(report.outcome.exit_code, ExitCode::Usage, "{kinds:?}");
+        let failure = report.outcome.failure.as_ref().unwrap();
+        assert_eq!(failure.code, "usage_invalid_choice");
+        assert_eq!(failure.argument.as_deref(), Some("--kind"));
+        assert!(
+            failure
+                .message
+                .starts_with("--kind must be one of the registered kinds (rule), not "),
+            "{}",
+            failure.message
+        );
+    }
+    // `rule`, once or repeated, is the registered kind.
+    for kinds in [vec!["rule"], vec!["rule", "rule"]] {
+        let args = Args {
+            kinds: kinds.iter().map(|kind| (*kind).to_owned()).collect(),
+            ..Args::default()
+        };
+        let report = run(ws.path(), &args, &Registry::new());
+        assert_eq!(report.outcome.status, Status::Skipped, "{kinds:?}");
+    }
+}
+
+#[test]
+fn a_run_that_is_not_a_comparison_exits_2_never_with_drifts_code() {
+    // A report that cannot be written: `--output` is a directory.
+    let ws = workspace();
+    let args = Args {
+        format: Some("markdown".into()),
+        output: Some(".".into()),
+        ..Args::default()
+    };
+    let report = run(ws.path(), &args, &Registry::new());
+    assert_eq!(report.outcome.exit_code, ExitCode::Usage);
+    assert_eq!(
+        report
+            .outcome
+            .failure
+            .as_ref()
+            .map(|failure| failure.code.as_str()),
+        Some("output_not_written")
+    );
+    // A workspace whose configuration does not load.
+    let broken = workspace();
+    let config = broken
+        .path()
+        .join(".opentide/configurations/platforms/datadog.toml");
+    std::fs::write(&config, "[platform\nenabled = true\n").unwrap();
+    let report = run(broken.path(), &Args::default(), &Registry::new());
+    assert_eq!(report.outcome.exit_code, ExitCode::Usage);
+    assert_eq!(report.outcome.status, Status::Failed);
 }

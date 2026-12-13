@@ -43,8 +43,12 @@ steps:
 {% endif %}
       [[ drift_run | indent(6) ]]
       if [ -f "[[ drift_markdown ]]" ]; then echo "##vso[task.uploadsummary]$(Build.SourcesDirectory)/[[ drift_markdown ]]"; fi
-      if [ "$code" -eq 1 ]; then
+      # Exit 1 is a finished comparison with its report; exit 2, or exit 1 with
+      # no report, is a run that could not be made. Either fails the run.
+      if [ "$code" -eq 1 ] && [ -f "[[ drift_markdown ]]" ]; then
         echo "##vso[task.logissue type=error]opentide drift: tenants out of step with the repository, see the run's summary"
+      elif [ "$code" -ne 0 ]; then
+        echo "##vso[task.logissue type=error]opentide drift could not compare the tenants (exit $code)"
       fi
       exit "$code"
     displayName: Compare the tenants with the repository

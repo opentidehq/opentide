@@ -159,3 +159,129 @@ fn a_gitlab_schedule_runs_the_drift_job_alone() {
         workflow.as_array().unwrap()[1..].to_vec()
     )));
 }
+
+fn github_step<'a>(document: &'a Json, name: &str) -> &'a Json {
+    document
+        .get("jobs")
+        .and_then(|jobs| jobs.get("drift"))
+        .and_then(|job| job.get("steps"))
+        .and_then(Json::as_array)
+        .unwrap()
+        .iter()
+        .find(|step| step.get("name").and_then(Json::as_str) == Some(name))
+        .unwrap_or_else(|| panic!("no step {name}"))
+}
+
+/// The issue step runs for drift only when the comparison finished and wrote
+/// its report (exit 1, a report), and closes the issue only for `passed`:
+/// never for `skipped`, where nothing was compared.
+#[test]
+fn the_github_issue_is_opened_by_a_finished_comparison_and_closed_only_by_passed() {
+    let (_, text) = render_drift(&options(Provider::GitHub, true))
+        .unwrap()
+        .unwrap();
+    let document = data(&text);
+    let step = github_step(&document, "Open, update or close the drift issue");
+    assert_eq!(
+        step.get("if").and_then(Json::as_str),
+        Some(
+            "${{ (steps.drift.outputs.exit_code == '1' && steps.drift.outputs.report == 'true') \
+             || (steps.drift.outputs.exit_code == '0' && steps.drift.outputs.status == 'passed') }}"
+        )
+    );
+    // The status is read from the command's own envelope.
+    let compare = github_step(&document, "Compare the tenants with the repository")
+        .get("run")
+        .and_then(Json::as_str)
+        .unwrap();
+    assert!(
+        compare.contains("jq -r '.status // empty' opentide-reports/drift.json"),
+        "{compare}"
+    );
+    assert!(
+        compare.contains("echo \"report=true\" >> \"$GITHUB_OUTPUT\""),
+        "{compare}"
+    );
+    // Exit 2 fails the job, and so does exit 1 with no report.
+    assert!(
+        compare.contains("if [ \"$code\" -ge 2 ]; then exit \"$code\"; fi"),
+        "{compare}"
+    );
+    assert!(
+        compare.contains("if [ \"$code\" -eq 1 ] && [ ! -f \"opentide-reports/drift.md\" ]; then"),
+        "{compare}"
+    );
+    // The close is the exit-0 branch of the issue step; drift is exit 1.
+    let issue = step.get("run").and_then(Json::as_str).unwrap();
+    assert!(
+        issue.contains("if [ \"$DRIFT_EXIT\" = 1 ]; then"),
+        "{issue}"
+    );
+    assert!(issue.contains("gh issue close"), "{issue}");
+}
+
+/// The GitLab issue script returns before it touches the issue unless the
+/// comparison finished (exit 1 with its report) or passed (exit 0 and status
+/// `passed`).
+#[test]
+fn the_gitlab_issue_script_leaves_the_issue_alone_for_a_skipped_or_broken_run() {
+    let text = render(&options(Provider::GitLab, true)).unwrap();
+    let script = data(&text)
+        .get("drift")
+        .and_then(|job| job.get("script"))
+        .and_then(Json::as_array)
+        .and_then(|script| script.first())
+        .and_then(Json::as_str)
+        .unwrap()
+        .to_owned();
+    for line in [
+        "json.load(document).get(\"status\")",
+        "if exit_code == \"1\" and not os.path.exists(\"opentide-reports/drift.md\"):",
+        "if exit_code == \"0\" and status != \"passed\":",
+        "    raise SystemExit(0)",
+    ] {
+        assert!(script.contains(line), "{line}\n{script}");
+    }
+    // Both guards come before the first call of the issues API.
+    let guard = script.find("status != \"passed\"").unwrap();
+    assert!(guard < script.find("call(\"GET\"").unwrap(), "{script}");
+}
+
+/// The job runs in the production environment, so variables scoped to it
+/// reach it, and joins the deploy's resource group, so it never reads a
+/// tenant halfway through a write (RFC 0024 section 10.1).
+#[test]
+fn the_gitlab_drift_job_reads_the_production_environment_after_any_deploy() {
+    let text = render(&options(Provider::GitLab, true)).unwrap();
+    let job = data(&text);
+    let job = job.get("drift").unwrap();
+    let environment = job.get("environment").unwrap();
+    assert_eq!(
+        environment.get("name").and_then(Json::as_str),
+        Some("production")
+    );
+    // `access`: the job reads the environment, and records no deployment.
+    assert_eq!(
+        environment.get("action").and_then(Json::as_str),
+        Some("access")
+    );
+    assert_eq!(
+        job.get("resource_group").and_then(Json::as_str),
+        Some("opentide-production")
+    );
+}
+
+#[test]
+fn azure_fails_a_run_that_could_not_compare_and_says_why() {
+    let (_, text) = render_drift(&options(Provider::Azure, true))
+        .unwrap()
+        .unwrap();
+    for line in [
+        "if [ \"$code\" -eq 1 ] && [ -f \"opentide-reports/drift.md\" ]; then",
+        "elif [ \"$code\" -ne 0 ]; then",
+        "opentide drift could not compare the tenants (exit $code)",
+        "exit \"$code\"",
+    ] {
+        assert!(text.contains(line), "{line}\n{text}");
+    }
+}

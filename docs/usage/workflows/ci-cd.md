@@ -175,11 +175,11 @@ opentide --json drift --format markdown --output opentide-reports/drift.md > ope
 
 | Provider | Where | Schedule | Issue |
 |----------|-------|----------|-------|
-| GitHub | `.github/workflows/opentide-drift.yml`, `schedule` and `workflow_dispatch` only, `environment: production`, `permissions: contents: read, issues: write` | `17 3 * * *` (UTC) | `gh`: one open issue labelled `opentide-drift`; drift edits it and adds a comment, a clean run closes it |
+| GitHub | `.github/workflows/opentide-drift.yml`, `schedule` and `workflow_dispatch` only, `environment: production`, `permissions: contents: read, issues: write` | `17 3 * * *` (UTC) | `gh`: one open issue labelled `opentide-drift`; drift (exit `1` with the report written) edits it and adds a comment, a run with status `passed` closes it. A run that compared nothing (`skipped`) leaves it alone |
 | Azure | `opentide-drift.yml`, `trigger: none`, `pr: none`, a `schedules` entry with `always: true` on the default branch | `17 3 * * *` (UTC) | none: the run fails, logs an error and publishes the reports as the `opentide-drift` artifact |
 | GitLab | a `drift` job in `.gitlab-ci.yml` | a pipeline schedule you create on the default branch with the variable `OPENTIDE_DRIFT=true` | the GitLab issues API with the CI/CD variable `OPENTIDE_DRIFT_TOKEN` (a project access token with `api`); without it the job only fails |
 
-The run reads tenants with the production credentials and never writes to them. The job fails on drift (`drift_found`) and on rules it could not read (`drift_incomplete`), so the schedule shows red; the Markdown report is the issue body and the job summary, and both reports are kept as an artifact. On GitLab, `--drift` also keeps every other job out of scheduled pipelines: through this release a schedule on the default branch ran the whole pipeline, the production deploy included. Platforms without a read-back are listed as `unsupported`, never as in sync.
+The run reads tenants with the production credentials and never writes to them. The job fails on drift (`drift_found`) and on objects it could not read (`drift_incomplete`), so the schedule shows red, and on a run that could not compare (exit `2`, or exit `1` with no report), which never reaches the issue; the Markdown report is the issue body and the job summary, and both reports are kept as an artifact. On GitLab, `--drift` also keeps every other job out of scheduled pipelines: through this release a schedule on the default branch ran the whole pipeline, the production deploy included. Platforms without a read-back are listed as `unsupported`, never as in sync.
 
 ### Your own jobs: the user-owned region
 

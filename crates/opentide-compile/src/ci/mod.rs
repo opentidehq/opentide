@@ -227,7 +227,10 @@ pub const DRIFT_MARKDOWN: &str = "opentide-reports/drift.md";
 
 /// The shell every provider's drift run starts with: the report as
 /// Markdown and as the `--json` document, and the exit code in `$code` (0:
-/// in sync, 1: drift or a tenant not read, 2: the run could not be made).
+/// in sync, or nothing could be compared; 1: a finished comparison that found
+/// drift or could not read a tenant; 2: the run could not be made). Exit 1
+/// always means a finished comparison, so its report exists; the status
+/// (`passed`, `skipped`, `issues`, `failed`) is in `drift.json`.
 pub const DRIFT_RUN: &str = "mkdir -p opentide-reports
 set +e
 opentide --json drift --format markdown --output opentide-reports/drift.md > opentide-reports/drift.json
@@ -250,11 +253,24 @@ def call(method, path, data=None):
     request = urllib.request.Request(api + path, data=body, method=method, headers={"PRIVATE-TOKEN": os.environ["OPENTIDE_DRIFT_TOKEN"]})
     with urllib.request.urlopen(request, timeout=30) as answer:
         return json.load(answer)
+# Exit 1 with no report is no finished comparison: leave the issue alone.
+# Exit 0 closes it only when every object was compared and in sync (`passed`),
+# never when nothing could be compared (`skipped`).
+try:
+    with open("opentide-reports/drift.json", encoding="utf-8") as document:
+        status = json.load(document).get("status")
+except (OSError, ValueError):
+    status = None
+exit_code = os.environ["DRIFT_EXIT"]
+if exit_code == "1" and not os.path.exists("opentide-reports/drift.md"):
+    raise SystemExit(0)
+if exit_code == "0" and status != "passed":
+    raise SystemExit(0)
 found = call("GET", "/issues?" + urllib.parse.urlencode({"labels": label, "state": "opened", "per_page": 1}))
 issue = found[0]["iid"] if found else None
-with open("opentide-reports/drift.md", encoding="utf-8") as report:
-    text = report.read()
-if os.environ["DRIFT_EXIT"] == "1":
+if exit_code == "1":
+    with open("opentide-reports/drift.md", encoding="utf-8") as report:
+        text = report.read()
     if issue:
         call("PUT", f"/issues/{issue}", {"description": text})
         call("POST", f"/issues/{issue}/notes", {"body": f"Still out of step: {run}"})

@@ -448,9 +448,9 @@ const DURATIONS: [&str; 4] = [
 /// Whether the workspace's rule *held* is what a `PUT` of *sent* would leave:
 /// a `PUT` replaces the whole resource, so every member opentide sends has
 /// the same value on the workspace (`same`), and every other member the
-/// workspace has is one ARM writes itself ([`SERVER_FIELDS`],
+/// workspace has is one ARM writes itself (`SERVER_FIELDS`,
 /// `lastModifiedUtc`), is empty (`null`, `false`, `""`, `[]`, `{}`) or is a
-/// default ARM gives a member the rule leaves out ([`arm_default`]). A
+/// default ARM gives a member the rule leaves out (`arm_default`). A
 /// member opentide sent once and no longer sends keeps its value until a
 /// write replaces it: the rule is then not held, and is written.
 ///
@@ -1051,9 +1051,9 @@ impl Deployer for Sentinel {
 
 /// What ARM does to an analytics rule between the `PUT` and the `GET`, as
 /// [`holds`] reads it (`opentide drift`): the members ARM writes itself
-/// ([`SERVER_FIELDS`], `lastModifiedUtc`), the durations it answers in its
-/// own form, compared by their seconds ([`DURATIONS`]), and the trigger it
-/// gives a rule that sends none ([`arm_default`]). A `PUT` replaces the whole
+/// (`SERVER_FIELDS`, `lastModifiedUtc`), the durations it answers in its
+/// own form, compared by their seconds (`DURATIONS`), and the trigger it
+/// gives a rule that sends none (`arm_default`). A `PUT` replaces the whole
 /// rule, so a member set by hand in the portal is a difference.
 pub const DRIFT: crate::drift::Profile = crate::drift::Profile {
     owned: None,
