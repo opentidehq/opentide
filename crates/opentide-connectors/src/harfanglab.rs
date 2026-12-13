@@ -201,6 +201,7 @@ pub const DRIFT: crate::drift::Profile = crate::drift::Profile {
         "rule_level_override",
     ],
     null_is_absent: true,
+    empties_equal: false,
     // A held `false` that no body sends is a value: `unchanged` rejects any member of `WRITTEN`
     // the body leaves out that the tenant holds, `false` included (a YARA file's `enabled`).
     false_is_empty: false,
