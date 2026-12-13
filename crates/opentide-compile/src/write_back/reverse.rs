@@ -138,19 +138,28 @@ const CROWDSTRIKE: &[Field] = &[
 /// `enabled: false`; a Sysdig rule is compiled from the block's parts and its
 /// expanded macros and lists.
 pub fn unwritable(platform: &str, path: &str) -> Option<(&'static str, String)> {
-    let last = split(path, false)?
-        .into_iter()
-        .rev()
-        .find_map(|seg| match seg {
-            Seg::Key(name) => Some(name),
-            _ => None,
-        })?;
+    let segs = split(path, false)?;
+    let last = segs.iter().rev().find_map(|seg| match seg {
+        Seg::Key(name) => Some(name.clone()),
+        _ => None,
+    })?;
+    // `status` is a rule's enabled state only as a member of the body itself:
+    // Datadog's `cases[].status` is the case's severity.
+    let top_status = segs.len() == 1 && last == "status";
     let own = match (platform, last.as_str()) {
-        (_, "autoDisabled") | ("microsoft_defender", "status") => Some((
+        (_, "autoDisabled") => Some((
             "platform_disabled",
             "the platform disabled the rule itself, which must not become `enabled: false`",
         )),
-        (_, "enabled" | "isEnabled" | "disabled" | "status") => Some((
+        ("microsoft_defender", "status") if top_status => Some((
+            "platform_disabled",
+            "the platform disabled the rule itself, which must not become `enabled: false`",
+        )),
+        (_, "enabled" | "isEnabled" | "disabled") => Some((
+            "enabled_state",
+            "whether the rule is enabled on the tenant follows its status, which choosing is a person's decision",
+        )),
+        _ if top_status => Some((
             "enabled_state",
             "whether the rule is enabled on the tenant follows its status, which choosing is a person's decision",
         )),
@@ -550,5 +559,20 @@ mod tests {
         assert!(!matches("a.b", "a..b"));
         assert!(matches("a\\.b", "a\\.b"));
         assert!(!matches("a", "b"));
+    }
+
+    #[test]
+    fn a_status_is_an_enabled_state_only_at_the_top_of_the_body() {
+        let code = |platform: &str, path: &str| unwritable(platform, path).map(|(code, _)| code);
+        // Datadog's `cases[].status` is the case's severity, not whether the rule runs.
+        assert_eq!(code("datadog", "cases[0].status"), None);
+        assert_eq!(code("datadog", "options.status"), None);
+        assert_eq!(code("datadog", "status"), Some("enabled_state"));
+        assert_eq!(
+            code("microsoft_defender", "status"),
+            Some("platform_disabled")
+        );
+        assert_eq!(code("microsoft_defender", "detectionAction.status"), None);
+        assert_eq!(code("exabeam", "autoDisabled"), Some("platform_disabled"));
     }
 }
