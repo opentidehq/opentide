@@ -961,6 +961,73 @@ fn microsoft_defender_a_member_set_on_the_tenant_only_is_a_drift() {
     assert_eq!(methods, ["GET", "PATCH"]);
 }
 
+/// The update of a rule whose block dropped its recommendation: Graph's
+/// update keeps what the body leaves out, so it sends `""` (RFC 0024 §11.2,
+/// item 2).
+fn cleared() -> Json {
+    let mut body = update();
+    body.get_mut("detectionAction")
+        .and_then(|action| action.get_mut("alertTemplate"))
+        .and_then(Json::as_object_mut)
+        .unwrap()
+        .insert("recommendedActions".into(), Json::str(""));
+    body
+}
+
+/// The tenant still holds the recommendation the block dropped: that is a
+/// difference, the write sends the explicit `""`, and the outcome names it.
+#[test]
+fn microsoft_defender_a_recommendation_the_block_dropped_is_cleared_on_the_tenant() {
+    use opentide_connectors::connector::Operation;
+    let (done, methods) = deploy_fixture(
+        Operation::Update,
+        &cleared(),
+        vec![Call::Get(200, stored(|_| {})), Call::Patch(cleared(), 200)],
+    );
+    let done = done.unwrap();
+    assert_eq!(
+        event(&done),
+        (
+            "microsoft_defender_rule_updated",
+            vec![
+                ("rule_id", FIXTURE_ID),
+                (
+                    "changed",
+                    "detectionAction.alertTemplate.recommendedActions"
+                ),
+            ]
+        )
+    );
+    assert_eq!(methods, ["GET", "PATCH"]);
+}
+
+/// Once cleared, the tenant answers with no recommendation (empty, or the
+/// member dropped): the next run reads it and writes nothing.
+#[test]
+fn microsoft_defender_a_cleared_recommendation_is_not_a_drift() {
+    use opentide_connectors::connector::Operation;
+    for held in [
+        stored(|rule| {
+            rule["detectionAction"]["alertTemplate"]["recommendedActions"] = "".into();
+        }),
+        stored(|rule| {
+            rule["detectionAction"]["alertTemplate"]
+                .as_object_mut()
+                .unwrap()
+                .remove("recommendedActions");
+        }),
+        stored(|rule| {
+            rule["detectionAction"]["alertTemplate"]["recommendedActions"] =
+                serde_json::Value::Null;
+        }),
+    ] {
+        let (done, methods) =
+            deploy_fixture(Operation::Update, &cleared(), vec![Call::Get(200, held)]);
+        assert!(done.unwrap().unchanged());
+        assert_eq!(methods, ["GET"]);
+    }
+}
+
 /// A stored rule the comparison cannot read (a `200` that is not JSON) is
 /// written, never skipped.
 #[test]

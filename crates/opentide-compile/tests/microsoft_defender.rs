@@ -193,7 +193,7 @@ fn an_update_sends_every_unset_key_as_its_default_and_a_create_omits_it() {
     assert_eq!(id, "opentide-00000000-0000-4000-8003-0000000000e9");
     assert_eq!(
         body.to_compact(),
-        r#"{"displayName":"Minimal","description":"A rule.","status":"enabled","queryCondition":{"queryText":"DeviceProcessEvents | take 1"},"schedule":{"frequency":"PT0S"},"detectionAction":{"alertTemplate":{"title":"Minimal","description":"A rule.","severity":"medium","entityMappings":EMPTY_KINDS,"customDetails":{},"eventGroupingKind":"alertPerEvent"},"automatedActions":EMPTY_ACTIONS,"organizationalScope":{"deviceGroups":[]},"incidentConfiguration":{"isExcludedFromIncidentCorrelation":false}}}"#
+        r#"{"displayName":"Minimal","description":"A rule.","status":"enabled","queryCondition":{"queryText":"DeviceProcessEvents | take 1"},"schedule":{"frequency":"PT0S"},"detectionAction":{"alertTemplate":{"title":"Minimal","description":"A rule.","severity":"medium","recommendedActions":"","entityMappings":EMPTY_KINDS,"customDetails":{},"eventGroupingKind":"alertPerEvent"},"automatedActions":EMPTY_ACTIONS,"organizationalScope":{"deviceGroups":[]},"incidentConfiguration":{"isExcludedFromIncidentCorrelation":false}}}"#
         .replace("EMPTY_KINDS", &empty_kinds(&ENTITY_KINDS))
         .replace("EMPTY_ACTIONS", &empty_kinds(&ACTIONS))
     );
@@ -317,6 +317,28 @@ fn removed_custom_details_are_sent_empty_on_update_only() {
     let (update, create) = both(&set);
     assert_eq!(at(&update, &path), Some(r#"{"Name":"DeviceName"}"#.into()));
     assert_eq!(at(&create, &path), Some(r#"{"Name":"DeviceName"}"#.into()));
+}
+
+/// RFC 0024 §11.2 item 2, `alert.recommendation`: unset, an update sends `""`
+/// (Graph keeps a property the body leaves out), a create omits it.
+#[test]
+fn a_removed_recommendation_is_sent_empty_on_update_only() {
+    let (update, create) = both(&minimal("", ""));
+    let path = ["detectionAction", "alertTemplate", "recommendedActions"];
+    assert_eq!(at(&update, &path), Some(r#""""#.into()));
+    assert_eq!(at(&create, &path), None);
+    let set = minimal(
+        "",
+        "    alert:\n      recommendation: Isolate the device.\n",
+    );
+    let (update, create) = both(&set);
+    assert_eq!(at(&update, &path), Some(r#""Isolate the device.""#.into()));
+    assert_eq!(at(&create, &path), Some(r#""Isolate the device.""#.into()));
+    // Written empty, it is unset.
+    let blank = minimal("", "    alert:\n      recommendation: \"\"\n");
+    let (update, create) = both(&blank);
+    assert_eq!(at(&update, &path), Some(r#""""#.into()));
+    assert_eq!(at(&create, &path), None);
 }
 
 /// #1891, entity mappings: an update clears every kind the block does not
