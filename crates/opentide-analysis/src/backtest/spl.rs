@@ -31,7 +31,7 @@ use jiff::Timestamp;
 use opentide_spl::{SyntaxKind as K, SyntaxNode};
 
 use super::classify::{Operators, combine};
-use super::{NotRebasable, QueryShape, SourceFilter};
+use super::{NotRebasable, QueryShape, Rebase, SourceFilter};
 use QueryShape::{Aggregating, RowWise, Unknown};
 
 /// Each command of the SPL catalog (`data/catalogs/spl/commands.toml`), by its lower-case name,
@@ -303,28 +303,37 @@ fn reads_clock(node: &SyntaxNode) -> bool {
     }
 }
 
-/// `text` moved to `now`: as it is, because Splunk takes the instant as a parameter of the job
-/// (`now`, beside `earliest_time` and `latest_time`) and `now()`, `relative_time(now(), ...)` and
-/// the time modifiers follow it.
+/// [`Rebase::JobParameter`]: Splunk takes the instant as a parameter of the job (`now`, beside
+/// `earliest_time` and `latest_time`), and `now()`, `relative_time(now(), ...)` and the time
+/// modifiers follow it, so the text is sent as it is.
 ///
-/// [`NotRebasable::Unsupported`] for text the job's `now` does not move: `time()`, `makeresults`,
-/// `gentimes`, `reltime` and a macro; and for text that does not parse.
-pub(super) fn rebase(text: &str, now: Timestamp) -> Result<String, NotRebasable> {
+/// Refused, for text the job's `now` does not move: [`NotRebasable::Generator`] for `time()`,
+/// `makeresults`, `gentimes` and `reltime`; [`NotRebasable::Unsupported`] for a macro (which may
+/// hide any of them); [`NotRebasable::Malformed`] for text that does not parse.
+pub(super) fn rebase(text: &str, now: Timestamp) -> Result<Rebase, NotRebasable> {
     let _ = now;
-    let root = opentide_spl::syntax_tree(text).ok_or(NotRebasable::Unsupported)?;
-    let refused = root.descendants().any(|node| match node.kind() {
-        K::MACRO_CALL => true,
-        K::FUNCTION_CALL => command_name(&node).is_some_and(|name| name == "time"),
-        kind if node.parent().is_some_and(|p| p.kind() == K::PIPELINE) => {
-            kind != K::BARE_SEARCH
-                && command_name(&node).is_some_and(|name| READS_THE_CLOCK.contains(&name.as_str()))
+    let root = opentide_spl::syntax_tree(text).ok_or(NotRebasable::Malformed)?;
+    let mut macros = false;
+    for node in root.descendants() {
+        match node.kind() {
+            K::MACRO_CALL => macros = true,
+            K::FUNCTION_CALL if command_name(&node).is_some_and(|name| name == "time") => {
+                return Err(NotRebasable::Generator);
+            }
+            kind if node.parent().is_some_and(|p| p.kind() == K::PIPELINE)
+                && kind != K::BARE_SEARCH
+                && command_name(&node)
+                    .is_some_and(|name| READS_THE_CLOCK.contains(&name.as_str())) =>
+            {
+                return Err(NotRebasable::Generator);
+            }
+            _ => {}
         }
-        _ => false,
-    });
-    if refused {
+    }
+    if macros {
         Err(NotRebasable::Unsupported)
     } else {
-        Ok(text.to_owned())
+        Ok(Rebase::JobParameter)
     }
 }
 
@@ -344,7 +353,7 @@ mod tests {
         classify(text)
     }
 
-    fn rebased(text: &str) -> Result<String, NotRebasable> {
+    fn rebased(text: &str) -> Result<Rebase, NotRebasable> {
         rebase(text, NOW.parse().unwrap())
     }
 
@@ -678,7 +687,7 @@ mod tests {
             "index=main | where _time > relative_time(now(), \"-1d@d\")",
             "index=main a=1 | stats count",
         ] {
-            assert_eq!(rebased(query), Ok(query.to_owned()), "{query}");
+            assert_eq!(rebased(query), Ok(Rebase::JobParameter), "{query}");
         }
     }
 
@@ -689,25 +698,32 @@ mod tests {
             "| makeresults | eval a=1",
             "index=main | reltime",
             "index=main | eval a = time()",
-            "index=main `window` | where a=1",
             "index=main | where _time > now() | eval a = time()",
         ] {
-            assert_eq!(rebased(query), Err(NotRebasable::Unsupported), "{query}");
+            assert_eq!(rebased(query), Err(NotRebasable::Generator), "{query}");
         }
+    }
+
+    #[test]
+    fn a_macro_is_not_rebasable_because_it_hides_what_it_reads() {
+        assert_eq!(
+            rebased("index=main `window` | where a=1"),
+            Err(NotRebasable::Unsupported)
+        );
     }
 
     #[test]
     fn text_that_does_not_parse_is_not_rebasable() {
         assert_eq!(
             rebased("index=main | where (a=1"),
-            Err(NotRebasable::Unsupported)
+            Err(NotRebasable::Malformed)
         );
     }
 
     #[test]
     fn a_generator_named_in_a_string_does_not_stop_a_rebase() {
         let query = "index=main a=\"| makeresults\" | where b=\"time()\"";
-        assert_eq!(rebased(query), Ok(query.to_owned()));
+        assert_eq!(rebased(query), Ok(Rebase::JobParameter));
     }
 
     #[test]

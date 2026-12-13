@@ -34,7 +34,7 @@ use jiff::Timestamp;
 use opentide_kql::{SyntaxKind as K, SyntaxNode};
 
 use super::classify::{Operators, combine};
-use super::{NotRebasable, QueryShape, SourceFilter};
+use super::{NotRebasable, QueryShape, Rebase, SourceFilter};
 use QueryShape::{Aggregating, RowWise, Unknown};
 
 /// Each KQL tabular operator of the catalog (`data/catalogs/kql/core/operators.toml`), by name,
@@ -353,24 +353,32 @@ fn clock_call(node: &SyntaxNode) -> Option<Clock> {
 /// `text` with every `now()` and `ago(d)` moved to `now`: `datetime(<now>)` and
 /// `datetime(<now>) - d`.
 ///
-/// Text that has no such call is returned as it is. [`NotRebasable::Unsupported`] when the text
-/// does not parse, when a `let` or a parameter is named `now` or `ago` (the name may be a
-/// function of the query's own), or when a call has the wrong number of arguments or a named one.
-pub(super) fn rebase(text: &str, now: Timestamp) -> Result<String, NotRebasable> {
-    let root = opentide_kql::inspect::syntax_tree(text).ok_or(NotRebasable::Unsupported)?;
+/// Text that has no such call is returned as it is. [`NotRebasable::Malformed`] when the text
+/// does not parse or a call has the wrong number of arguments or a named one,
+/// [`NotRebasable::Shadowed`] when a `let` or a parameter is named `now` or `ago` (the name may be
+/// a function of the query's own).
+pub(super) fn rebase(text: &str, now: Timestamp) -> Result<Rebase, NotRebasable> {
+    let root = opentide_kql::inspect::syntax_tree(text).ok_or(NotRebasable::Malformed)?;
     if !root.descendants().any(|node| clock_call(&node).is_some()) {
-        return Ok(text.to_owned());
+        return Ok(Rebase::Rewritten {
+            text: text.to_owned(),
+            substitutions: 0,
+        });
     }
     if let_names(&root)
         .iter()
         .any(|name| name == "now" || name == "ago")
     {
-        return Err(NotRebasable::Unsupported);
+        return Err(NotRebasable::Shadowed);
     }
     let instant = datetime_literal(now);
     let mut out = String::with_capacity(text.len() + 32);
-    render(&root, &instant, &mut out)?;
-    Ok(out)
+    let mut substitutions = 0;
+    render(&root, &instant, &mut out, &mut substitutions)?;
+    Ok(Rebase::Rewritten {
+        text: out,
+        substitutions,
+    })
 }
 
 /// The KQL literal of `now`: `datetime(2026-12-04T01:00:00Z)`, to the millisecond (a finer
@@ -382,14 +390,19 @@ fn datetime_literal(now: Timestamp) -> String {
 }
 
 /// Writes `node`'s text to `out`, with each clock call below it rewritten.
-fn render(node: &SyntaxNode, instant: &str, out: &mut String) -> Result<(), NotRebasable> {
+fn render(
+    node: &SyntaxNode,
+    instant: &str,
+    out: &mut String,
+    count: &mut usize,
+) -> Result<(), NotRebasable> {
     for element in node.children_with_tokens() {
         if let Some(token) = element.as_token() {
             out.push_str(token.text());
         } else if let Some(child) = element.as_node() {
             match clock_call(child) {
-                Some(clock) => rewrite(child, clock, instant, out)?,
-                None => render(child, instant, out)?,
+                Some(clock) => rewrite(child, clock, instant, out, count)?,
+                None => render(child, instant, out, count)?,
             }
         }
     }
@@ -402,7 +415,9 @@ fn rewrite(
     clock: Clock,
     instant: &str,
     out: &mut String,
+    count: &mut usize,
 ) -> Result<(), NotRebasable> {
+    *count += 1;
     let mut arguments = call.children();
     let argument = arguments.next();
     if arguments.next().is_some()
@@ -410,7 +425,7 @@ fn rewrite(
             .as_ref()
             .is_some_and(|a| a.kind() == K::NAMED_ARGUMENT)
     {
-        return Err(NotRebasable::Unsupported);
+        return Err(NotRebasable::Malformed);
     }
     // A bare `datetime(...)` is one operand wherever it stands.
     let wrap = argument.is_some() && !stands_alone(call);
@@ -431,12 +446,12 @@ fn rewrite(
             if !bare {
                 out.push('(');
             }
-            render_argument(&argument, instant, out)?;
+            render_argument(&argument, instant, out, count)?;
             if !bare {
                 out.push(')');
             }
         }
-        (Clock::Ago, None) => return Err(NotRebasable::Unsupported),
+        (Clock::Ago, None) => return Err(NotRebasable::Malformed),
     }
     if wrap {
         out.push(')');
@@ -449,10 +464,11 @@ fn render_argument(
     argument: &SyntaxNode,
     instant: &str,
     out: &mut String,
+    count: &mut usize,
 ) -> Result<(), NotRebasable> {
     match clock_call(argument) {
-        Some(clock) => rewrite(argument, clock, instant, out),
-        None => render(argument, instant, out),
+        Some(clock) => rewrite(argument, clock, instant, out, count),
+        None => render(argument, instant, out, count),
     }
 }
 
@@ -497,8 +513,16 @@ mod tests {
         classify(text)
     }
 
+    /// The rewritten text; a test that wants the count calls [`rebase`].
+    fn text_of(rebase: Rebase) -> String {
+        match rebase {
+            Rebase::Rewritten { text, .. } => text,
+            Rebase::JobParameter => panic!("KQL has no job parameter"),
+        }
+    }
+
     fn rebased(text: &str) -> String {
-        rebase(text, at(NOW)).unwrap()
+        text_of(rebase(text, at(NOW)).unwrap())
     }
 
     /// One query per operator of the catalog, and the class it has: written here, not read from
@@ -1098,8 +1122,8 @@ mod tests {
     #[test]
     fn two_instants_give_texts_that_differ_in_the_literal_only() {
         let query = "T | where t > ago(1h) and t < now() | extend d = startofday(now())";
-        let first = rebase(query, at(NOW)).unwrap();
-        let second = rebase(query, at(LATER)).unwrap();
+        let first = rebased(query);
+        let second = text_of(rebase(query, at(LATER)).unwrap());
         assert_ne!(first, second);
         assert_eq!(
             first.replace("2026-12-04T01:00:00Z", "2026-12-05T07:30:15Z"),
@@ -1134,11 +1158,15 @@ mod tests {
     #[test]
     fn the_instant_is_written_to_the_millisecond() {
         assert_eq!(
-            rebase("T | where t < now()", at("2026-12-04T01:00:00.123456789Z")).unwrap(),
+            rebase("T | where t < now()", at("2026-12-04T01:00:00.123456789Z"))
+                .map(text_of)
+                .unwrap(),
             "T | where t < datetime(2026-12-04T01:00:00.123Z)"
         );
         assert_eq!(
-            rebase("T | where t < now()", at("2026-12-04T01:00:00.5Z")).unwrap(),
+            rebase("T | where t < now()", at("2026-12-04T01:00:00.5Z"))
+                .map(text_of)
+                .unwrap(),
             "T | where t < datetime(2026-12-04T01:00:00.5Z)"
         );
     }
@@ -1147,7 +1175,7 @@ mod tests {
     fn text_that_does_not_parse_is_not_rebasable() {
         assert_eq!(
             rebase("T | where t > ago(1h", at(NOW)),
-            Err(NotRebasable::Unsupported)
+            Err(NotRebasable::Malformed)
         );
     }
 
@@ -1158,14 +1186,14 @@ mod tests {
                 "let ago = (x: timespan) { x }; T | where t > ago(1h)",
                 at(NOW)
             ),
-            Err(NotRebasable::Unsupported)
+            Err(NotRebasable::Shadowed)
         );
         assert_eq!(
             rebase(
                 "let f = (now: datetime) { now }; T | where t > now()",
                 at(NOW)
             ),
-            Err(NotRebasable::Unsupported)
+            Err(NotRebasable::Shadowed)
         );
     }
 
@@ -1179,10 +1207,23 @@ mod tests {
         ] {
             assert_eq!(
                 rebase(query, at(NOW)),
-                Err(NotRebasable::Unsupported),
+                Err(NotRebasable::Malformed),
                 "{query}"
             );
         }
+    }
+
+    #[test]
+    fn the_substitutions_are_counted_nested_ones_each() {
+        let count = |query: &str| match rebase(query, at(NOW)).unwrap() {
+            Rebase::Rewritten { substitutions, .. } => substitutions,
+            Rebase::JobParameter => unreachable!(),
+        };
+        assert_eq!(count("T | where a == 1"), 0);
+        assert_eq!(count("T | where t > ago(1h)"), 1);
+        assert_eq!(count("T | where t > ago(1h) and t < now()"), 2);
+        assert_eq!(count("T | where t > ago(totimespan(now() - x))"), 2);
+        assert_eq!(count("T | where a == \"now()\" // ago(1h)"), 0);
     }
 
     #[test]

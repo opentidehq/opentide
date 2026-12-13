@@ -44,12 +44,44 @@ pub enum QueryShape {
     Unknown,
 }
 
-/// Why a query's time functions cannot be moved to a run's own "now".
+/// How a query's time functions were moved to a run's own "now".
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Rebase {
+    /// The text was rewritten: send `text`. `substitutions` is how many time functions were
+    /// replaced (0 when the query reads no clock, and `text` is the query as it was).
+    Rewritten {
+        /// The query with its time functions moved to the run's instant.
+        text: String,
+        /// The number of time functions replaced.
+        substitutions: usize,
+    },
+    /// The text needs no rewrite: the platform takes the instant as a parameter of the job
+    /// (Splunk's `now`, `earliest_time` and `latest_time`). Send the query as it is and the
+    /// instant as the job's parameter (issue 11c).
+    JobParameter,
+}
+
+/// Why a query's time functions cannot be moved to a run's own "now". In every case the executor
+/// replays the query as written, `estimated`, with the note `time_relative_query`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
 pub enum NotRebasable {
-    /// The language has no rebasing, or it is not filled in yet.
+    /// The language has no rebasing, it is not filled in yet, or the text hides what it reads
+    /// (a Splunk macro). The caller replays as written.
     #[error("rebasing the time functions of this language is not supported")]
     Unsupported,
+    /// The query binds a name the clock functions go by (`let ago = ...`, a parameter `now`):
+    /// a call of it may be the query's own function, not the clock. The caller replays as written.
+    #[error("a name the query binds shadows a function that reads the clock")]
+    Shadowed,
+    /// The text does not parse, or a clock call has arguments the language does not give it
+    /// (`ago()`, `ago(1h, 2h)`). The caller replays as written, and the text is `validate`'s to
+    /// report.
+    #[error("the query is malformed where it reads the clock")]
+    Malformed,
+    /// The query generates rows by the real clock (`makeresults`, `gentimes`, `reltime`, `time()`),
+    /// which a run's instant does not move. The caller replays as written.
+    #[error("the query generates events by the real clock")]
+    Generator,
 }
 
 /// How `text`, a query in `language`, relates to the rows each run sees.
@@ -78,12 +110,13 @@ pub fn time_relative(language: LanguageId, text: &str) -> bool {
 }
 
 /// `text` with its time functions moved to `now`, so that a run at `now` reads
-/// what the rule read when it ran there.
+/// what the rule read when it ran there, or [`Rebase::JobParameter`] where the platform takes the
+/// instant itself.
 pub fn rebase(
     language: LanguageId,
     text: &str,
     now: jiff::Timestamp,
-) -> Result<String, NotRebasable> {
+) -> Result<Rebase, NotRebasable> {
     match language {
         LanguageId::Kql => kql::rebase(text, now),
         LanguageId::Spl => spl::rebase(text, now),
@@ -186,7 +219,10 @@ mod tests {
         assert!(time_relative(LanguageId::Kql, "T | where t > ago(1h)"));
         assert_eq!(
             rebase(LanguageId::Kql, "T | where t > ago(1h)", now()),
-            Ok("T | where t > datetime(2026-12-04T01:00:00Z) - 1h".to_owned())
+            Ok(Rebase::Rewritten {
+                text: "T | where t > datetime(2026-12-04T01:00:00Z) - 1h".to_owned(),
+                substitutions: 1
+            })
         );
     }
 
@@ -203,7 +239,7 @@ mod tests {
         assert!(time_relative(LanguageId::Spl, "index=main earliest=-1h"));
         assert_eq!(
             rebase(LanguageId::Spl, "index=main earliest=-1h", now()),
-            Ok("index=main earliest=-1h".to_owned())
+            Ok(Rebase::JobParameter)
         );
     }
 
@@ -217,6 +253,22 @@ mod tests {
         assert_eq!(
             classify(LanguageId::Falco, "T | take 10"),
             QueryShape::Unknown
+        );
+    }
+
+    #[test]
+    fn each_reason_says_what_blocks_the_rebase() {
+        assert_eq!(
+            NotRebasable::Shadowed.to_string(),
+            "a name the query binds shadows a function that reads the clock"
+        );
+        assert_eq!(
+            NotRebasable::Malformed.to_string(),
+            "the query is malformed where it reads the clock"
+        );
+        assert_eq!(
+            NotRebasable::Generator.to_string(),
+            "the query generates events by the real clock"
         );
     }
 

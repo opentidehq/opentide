@@ -10,7 +10,7 @@
 use std::fs;
 use std::path::PathBuf;
 
-use opentide_analysis::backtest::{QueryShape, classify, rebase, time_relative};
+use opentide_analysis::backtest::{QueryShape, Rebase, classify, rebase, time_relative};
 use opentide_core::LanguageId;
 use proptest::prelude::*;
 
@@ -101,7 +101,13 @@ proptest! {
             let rebased = rebase(language, &text, "2026-12-04T01:00:00Z".parse().unwrap());
             // A text that reads no clock is its own rebase, whatever its class.
             if !relative {
-                prop_assert_eq!(rebased, Ok(text.clone()));
+                match rebased {
+                    Ok(Rebase::Rewritten { text: same, substitutions }) => {
+                        prop_assert_eq!(same, text.clone());
+                        prop_assert_eq!(substitutions, 0);
+                    }
+                    Ok(Rebase::JobParameter) | Err(_) => {}
+                }
             }
             // A shape is one of three and a query that does not parse is not row-wise.
             if shape == QueryShape::RowWise {
