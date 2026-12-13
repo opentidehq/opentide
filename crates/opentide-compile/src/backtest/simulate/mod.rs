@@ -113,6 +113,12 @@ pub fn simulate(
         for alert in &capped.raised {
             seen.mark(&alert.consumed);
         }
+        // A folded candidate raises its alert in a later run, so its documents
+        // are seen now: an overlapping run must not raise a fresh candidate
+        // for the same document beside the carried one.
+        for late in &capped.carry {
+            seen.mark(&late.consumed);
+        }
         carry = capped.carry;
         raised.extend(capped.raised);
     }
@@ -174,12 +180,29 @@ fn plan(
     walk
 }
 
+/// The UTC calendar days `window` touches, from the day of `from` to the day
+/// of its last instant. It is [`Window::days`] for a window of whole days, and
+/// for one clipped at the start; a window whose `to` is not a midnight touches
+/// one more day than its length rounded up when `from` is not one either.
+fn calendar_days(window: &Window) -> usize {
+    if window.to <= window.from {
+        return 0;
+    }
+    let first = window
+        .from
+        .as_second()
+        .div_euclid(super::window::DAY_SECONDS);
+    let last = (window.to.as_second() - 1).div_euclid(super::window::DAY_SECONDS);
+    usize::try_from(last - first + 1).unwrap_or(usize::MAX)
+}
+
 /// The alerts per UTC day of `window`, from its first day, by the alert's
 /// time: the day is the UTC calendar day, so a window that does not start at
-/// midnight (a clipped one) still buckets at midnight. An alert outside the
-/// window's days has none.
+/// midnight (a clipped one) still buckets at midnight, and one that does not
+/// end at midnight keeps its last calendar day ([`calendar_days`]). An alert
+/// outside the window's days has none.
 fn bucket(alerts: &[Alert], window: &Window) -> Daily {
-    let mut days = vec![0u32; window.days() as usize];
+    let mut days = vec![0u32; calendar_days(window)];
     let first = window
         .from
         .as_second()
@@ -875,6 +898,140 @@ mod state_tests {
         // 10:10 alerts; 10:40 and 11:09:59 are inside [10:10, 11:10); 11:10, the
         // exact end, alerts and opens the next window, which holds 11:40.
         assert_eq!(at, [ts("2026-12-01T10:10:00Z"), ts("2026-12-01T11:10:00Z")]);
+    }
+
+    #[test]
+    fn a_folded_document_is_seen_when_carried_and_no_overlapping_run_raises_it_twice() {
+        let model = AlertModel {
+            dedup: Dedup::ByDocument,
+            cap: Some(Cap {
+                n: 1,
+                past: Past::Fold,
+            }),
+            ..AlertModel::new(Unit::PerResult)
+        };
+        let rows = [
+            doc("2026-12-01T09:55:00Z", "d1"),
+            doc("2026-12-01T09:56:00Z", "d2"),
+            doc("2026-12-01T10:01:00Z", "d3"),
+        ];
+        // Each run reads 10 minutes. Run one raises d1 and carries d2; run two
+        // (d1, d2 and d3 in view) raises the carried d2 and carries d3; run
+        // three raises d3. Three documents, three alerts.
+        let runs = [
+            run("2026-12-01T10:00:00Z"),
+            run("2026-12-01T10:05:00Z"),
+            run("2026-12-01T10:10:00Z"),
+        ];
+        assert_eq!(daily(&model, &runs, &rows), [3, 0]);
+        let simulated = simulate(&model, &runs, &rows, &two_days()).unwrap();
+        let at: Vec<_> = simulated.alerts.iter().map(|alert| alert.at).collect();
+        assert_eq!(
+            at,
+            [
+                ts("2026-12-01T10:00:00Z"),
+                ts("2026-12-01T10:05:00Z"),
+                ts("2026-12-01T10:10:00Z"),
+            ]
+        );
+        // By columns, the entity is seen the same way.
+        let by_host = AlertModel {
+            dedup: Dedup::ByColumns(vec!["host".into()]),
+            ..model.clone()
+        };
+        let hosts = [
+            Observation::new(ts("2026-12-01T09:55:00Z")).with_group(["a"]),
+            Observation::new(ts("2026-12-01T09:56:00Z")).with_group(["b"]),
+        ];
+        assert_eq!(daily(&by_host, &runs, &hosts), [2, 0]);
+    }
+
+    #[test]
+    fn a_dropped_document_is_still_unseen_beside_a_folded_one() {
+        let model = |past| AlertModel {
+            dedup: Dedup::ByDocument,
+            cap: Some(Cap { n: 1, past }),
+            ..AlertModel::new(Unit::PerResult)
+        };
+        let rows = [
+            doc("2026-12-01T09:55:00Z", "d1"),
+            doc("2026-12-01T09:56:00Z", "d2"),
+        ];
+        let runs = [run("2026-12-01T10:00:00Z"), run("2026-12-01T10:05:00Z")];
+        // Dropped, d2 raised nothing: the overlapping second run alerts it.
+        assert_eq!(daily(&model(Past::Drop), &runs, &rows), [2, 0]);
+        // Folded, d2 is carried into the second run and raised there, once.
+        assert_eq!(daily(&model(Past::Fold), &runs, &rows), [2, 0]);
+        // Folded and read by one run only, the carry never finds a later run.
+        assert_eq!(daily(&model(Past::Fold), &runs[..1], &rows), [1, 0]);
+    }
+
+    #[test]
+    fn a_window_that_ends_mid_day_keeps_its_last_calendar_day() {
+        let model = AlertModel::new(Unit::PerEvent);
+        let rows = [
+            "2026-12-01T07:00:00Z",
+            "2026-12-02T12:00:00Z",
+            "2026-12-03T03:00:00Z",
+            "2026-12-03T05:59:59Z",
+            "2026-12-03T06:00:00Z", // `to`: outside
+        ]
+        .map(|at| Observation::new(ts(at)));
+        let window = Window {
+            from: ts("2026-12-01T06:00:00Z"),
+            to: ts("2026-12-03T06:00:00Z"),
+        };
+        assert_eq!(window.days(), 2);
+        let simulated = simulate(&model, &[], &rows, &window).unwrap();
+        assert_eq!(simulated.daily.as_slice(), [1, 1, 2]);
+        assert_eq!(simulated.alerts.len(), 4);
+    }
+
+    #[test]
+    fn the_calendar_days_of_a_window_are_counted_at_their_edges() {
+        let days = |from: &str, to: &str| {
+            calendar_days(&Window {
+                from: ts(from),
+                to: ts(to),
+            })
+        };
+        assert_eq!(days("2026-12-01T00:00:00Z", "2026-12-02T00:00:00Z"), 1);
+        assert_eq!(days("2026-12-01T00:00:00Z", "2026-12-02T00:00:01Z"), 2);
+        assert_eq!(days("2026-12-01T23:59:59Z", "2026-12-02T00:00:00Z"), 1);
+        assert_eq!(days("2026-12-01T23:59:59Z", "2026-12-02T00:00:01Z"), 2);
+        assert_eq!(days("2026-12-01T06:00:00Z", "2026-12-03T06:00:00Z"), 3);
+        assert_eq!(days("2026-12-01T06:00:00Z", "2026-12-01T06:00:00Z"), 0);
+        assert_eq!(days("2026-12-02T00:00:00Z", "2026-12-01T00:00:00Z"), 0);
+    }
+
+    #[test]
+    fn a_group_the_cap_dropped_opens_no_window_and_alerts_in_the_next_run() {
+        // `x` takes the run's one place; `a`'s first candidate is dropped, and
+        // its second was suppressed behind it, so the group raises nothing in
+        // run one (the doc of `Windows::pass`) and nothing blocks run two.
+        let model = AlertModel {
+            group_by: vec!["host".into()],
+            cap: Some(Cap {
+                n: 1,
+                past: Past::Drop,
+            }),
+            suppression: Some(Suppression {
+                duration: Duration::from_hours(1),
+                group_by: vec!["host".into()],
+            }),
+            ..AlertModel::new(Unit::PerResult)
+        };
+        let host = |at: &str, host: &str| Observation::new(ts(at)).with_group([host]);
+        let rows = [
+            host("2026-12-01T09:55:00Z", "x"),
+            host("2026-12-01T09:56:00Z", "a"),
+            host("2026-12-01T09:57:00Z", "a"),
+            host("2026-12-01T10:05:00Z", "a"),
+        ];
+        let runs = [run("2026-12-01T10:00:00Z"), run("2026-12-01T10:10:00Z")];
+        let simulated = simulate(&model, &runs, &rows, &two_days()).unwrap();
+        let keys: Vec<_> = simulated.alerts.iter().map(|a| a.key.clone()).collect();
+        assert_eq!(keys, [vec!["x".to_owned()], vec!["a".to_owned()]]);
     }
 
     #[test]

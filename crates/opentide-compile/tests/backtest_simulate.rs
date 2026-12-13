@@ -180,12 +180,12 @@ fn files() -> Vec<(String, Value)> {
 #[test]
 fn every_fixture_holds() {
     let files = files();
-    assert_eq!(files.len(), 15, "a fixture was added or lost: update this");
+    assert_eq!(files.len(), 16, "a fixture was added or lost: update this");
     let mut cases = 0;
     for (name, fixture) in &files {
         cases += check(name, fixture).unwrap_or_else(|error| panic!("{error}"));
     }
-    assert_eq!(cases, 37);
+    assert_eq!(cases, 39);
 }
 
 #[test]
