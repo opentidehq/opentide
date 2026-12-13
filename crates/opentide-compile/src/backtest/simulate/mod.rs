@@ -56,9 +56,10 @@ pub enum SimError {
 /// has no runs: each row in the window is a run of its own at its own time,
 /// without trigger or cap. Alerts are counted in the UTC day of the run time.
 ///
-/// The model must not need stages that are not filled in: a correlation
-/// ([`correlate::correlate`]) or an open signal ([`signal::open_signals`])
-/// returns [`SimError::NotModelled`] (issue 05b).
+/// A correlation ([`correlate::correlate`]) first reduces the rows to those
+/// that complete it; an open signal ([`signal::open_signals`]) then absorbs the
+/// raised alerts of a group that arrive within its keep-alive, so it counts
+/// signals, not matches.
 ///
 /// Deterministic: no clock, no randomness; ties keep the input's order.
 pub fn simulate(
@@ -67,8 +68,8 @@ pub fn simulate(
     observations: &[Observation],
     window: &Window,
 ) -> Result<Simulated, SimError> {
-    // The stages that are not filled in answer before any walk, so a model with
-    // no runs says so too (issue 05b replaces both calls).
+    // A correlation turns the rows into the rows that complete it, before any
+    // walk (issue 05b).
     let correlated;
     let rows: &[Observation] = if model.correlation.is_some() {
         correlated = correlate::correlate(model, observations)?;
@@ -76,9 +77,6 @@ pub fn simulate(
     } else {
         observations
     };
-    if matches!(model.dedup, Dedup::OpenSignal { .. }) {
-        signal::open_signals(model, &[])?;
-    }
     let mut sorted: Vec<&Observation> = rows.iter().collect();
     sorted.sort_by_key(|row| row.at);
 
@@ -130,6 +128,12 @@ pub fn simulate(
             key: candidate.key,
         })
         .collect();
+    // An open signal absorbs the alerts that fall within its keep-alive.
+    let alerts = if matches!(model.dedup, Dedup::OpenSignal { .. }) {
+        signal::open_signals(model, &alerts)?
+    } else {
+        alerts
+    };
     let daily = bucket(&alerts, window);
     let would_deactivate = model
         .guardrail
