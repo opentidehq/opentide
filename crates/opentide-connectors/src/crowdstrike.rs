@@ -16,6 +16,13 @@
 //! The rule bodies are `opentide-compile`'s (`crowdstrike::compile`), as
 //! bytes: a create's correlation rule, an update's (or a disable's) one-rule
 //! list with the id.
+//!
+//! An update (or a disable) reads the bound rule first
+//! (`GET <rules>?ids=<id>`, [`Session::read_detection_rule`]) and sends
+//! nothing when the tenant already holds what the body would write
+//! ([`unchanged`]): the outcome carries the shared `rule_unchanged` event.
+//! A rule the read does not find is sent as before; any other failed read
+//! fails the rule and writes nothing.
 
 use std::sync::Arc;
 use std::time::Duration;
@@ -301,6 +308,160 @@ fn messages_of(status: &Status) -> Vec<String> {
         .collect()
 }
 
+/// The rule a read answered: `resources[0]`, when it is an object.
+fn held_rule(answer: &Answer) -> Option<Json> {
+    let Json::Object(mut body) = answer.json()? else {
+        return None;
+    };
+    match body.swap_remove("resources")? {
+        Json::Array(mut rules) if matches!(rules.first(), Some(Json::Object(_))) => {
+            Some(rules.swap_remove(0))
+        }
+        _ => None,
+    }
+}
+
+/// Members whose empty value, `""` or `null`, is the same as the tenant
+/// holding none: an update sends them empty to clear them (`PATCH` keeps a
+/// field it omits, [`opentide_compile::crowdstrike::update_rule`]).
+const CLEARED: [&str; 4] = [
+    "tactic",
+    "technique",
+    "operation.start_on",
+    "operation.stop_on",
+];
+
+/// Whether the write *sent* (a `PATCH` of one rule) would change nothing on
+/// a tenant whose read endpoint answers *held* for the rule.
+///
+/// A `PATCH` merges, so only the members *sent* are compared; every other
+/// member the tenant holds (its ids, `created_on`, `last_updated_on`,
+/// `version`, its creator) is its own, and is no difference. The rule's `id`
+/// is the key, not a field. A member sent as `""` or `null` that the tenant
+/// holds empty or not at all (a [`CLEARED`] one) is unchanged. Numbers are
+/// compared by value (`70` is `70.0`), `@every` and `lookback` durations by
+/// their length (`1h` is `60m` is `1h0m`), `start_on` and `stop_on` by the
+/// instant they name. The `comment` is the update's note, not the rule's
+/// state: it is compared only when the tenant reports one. A *held* that is
+/// not an object, or a *sent* that is not, is never unchanged.
+#[must_use]
+pub fn unchanged(held: &Json, sent: &Json) -> bool {
+    match (held, sent) {
+        (Json::Object(held), Json::Object(sent)) => sent
+            .iter()
+            .filter(|(key, _)| key.as_str() != "id")
+            .all(|(key, value)| holds(key, value, held.get(key))),
+        _ => false,
+    }
+}
+
+/// Whether the tenant's *held* value (`None`: no such member) is what *sent*
+/// writes at *path*.
+fn holds(path: &str, sent: &Json, held: Option<&Json>) -> bool {
+    if CLEARED.contains(&path) && is_empty(sent) {
+        return held.is_none_or(is_empty);
+    }
+    if path == "comment" && held.is_none() {
+        return true;
+    }
+    let Some(held) = held else {
+        return false;
+    };
+    match (sent, held) {
+        (Json::Object(sent), Json::Object(held)) => sent
+            .iter()
+            .all(|(key, value)| holds(&format!("{path}.{key}"), value, held.get(key))),
+        (Json::Str(sent), Json::Str(held)) => match path {
+            "operation.schedule.definition" => same_duration(
+                sent.strip_prefix("@every ").unwrap_or(sent),
+                held.strip_prefix("@every ").unwrap_or(held),
+            ),
+            "search.lookback" => same_duration(sent, held),
+            "operation.start_on" | "operation.stop_on" => same_instant(sent, held),
+            _ => sent == held,
+        },
+        _ => match (number(sent), number(held)) {
+            (Some(sent), Some(held)) => sent == held,
+            _ => sent == held,
+        },
+    }
+}
+
+/// `null`, `""`, `[]` and `{}`.
+fn is_empty(value: &Json) -> bool {
+    match value {
+        Json::Null => true,
+        Json::Str(text) => text.is_empty(),
+        Json::Array(items) => items.is_empty(),
+        Json::Object(members) => members.is_empty(),
+        _ => false,
+    }
+}
+
+/// A number as text, `70.0` as `70`, so `70` and `70.0` are one value.
+fn number(value: &Json) -> Option<String> {
+    match value {
+        Json::Int(_) | Json::UInt(_) | Json::Float(_) => {
+            let text = value.to_compact();
+            Some(text.strip_suffix(".0").map_or(text.clone(), str::to_owned))
+        }
+        _ => None,
+    }
+}
+
+/// Two Go durations (`1h0m`, `90m`, `30s`) by their length; text that is
+/// not a Go duration on both sides is the same only when it is the same
+/// text.
+fn same_duration(sent: &str, held: &str) -> bool {
+    match (nanoseconds(sent), nanoseconds(held)) {
+        (Some(sent), Some(held)) => sent == held,
+        _ => sent == held,
+    }
+}
+
+/// The length of a Go duration (`1h30m`, `500ms`): integer amounts with the
+/// units `ns`, `us`, `µs`, `ms`, `s`, `m` and `h`, at least one.
+fn nanoseconds(text: &str) -> Option<u128> {
+    let mut rest = text;
+    let mut total: u128 = 0;
+    let mut any = false;
+    while !rest.is_empty() {
+        let digits = rest
+            .find(|c: char| !c.is_ascii_digit())
+            .unwrap_or(rest.len());
+        let amount: u128 = rest.get(..digits)?.parse().ok()?;
+        rest = rest.get(digits..)?;
+        let unit = rest
+            .find(|c: char| c.is_ascii_digit())
+            .unwrap_or(rest.len());
+        let scale: u128 = match rest.get(..unit)? {
+            "ns" => 1,
+            "us" | "\u{b5}s" | "\u{3bc}s" => 1_000,
+            "ms" => 1_000_000,
+            "s" => 1_000_000_000,
+            "m" => 60_000_000_000,
+            "h" => 3_600_000_000_000,
+            _ => return None,
+        };
+        total = total.checked_add(amount.checked_mul(scale)?)?;
+        rest = rest.get(unit..)?;
+        any = true;
+    }
+    any.then_some(total)
+}
+
+/// Two timestamps by the instant they name; text that is not a timestamp on
+/// both sides is the same only when it is the same text.
+fn same_instant(sent: &str, held: &str) -> bool {
+    match (
+        sent.parse::<jiff::Timestamp>(),
+        held.parse::<jiff::Timestamp>(),
+    ) {
+        (Ok(sent), Ok(held)) => sent == held,
+        _ => sent == held,
+    }
+}
+
 /// The body of a 2xx answer as the object type `T`: its default where it is
 /// JSON of another shape, and `None` for a body that is not JSON.
 fn object_of<T: DeserializeOwned + Default>(answer: &Answer) -> Option<T> {
@@ -427,6 +588,52 @@ impl<'a> Session<'a> {
             ),
             Some(answer.text()),
         ))
+    }
+
+    /// Reads the rule *rule_id* (`GET ?ids=`, 200): the rule as the tenant
+    /// holds it, or `None` for one it does not hold (a `404`, or a `200`
+    /// that lists no rule). Any other answer is a refusal and nothing is
+    /// written after it.
+    pub async fn read_detection_rule(&self, rule_id: &str) -> Result<Option<Json>, ConnectorError> {
+        let url = format!(
+            "{}{RULES}?{}",
+            self.base,
+            url::form_urlencoded::Serializer::new(String::new())
+                .extend_pairs([("ids", rule_id)])
+                .finish()
+        );
+        let answer = self
+            .call(crate::transport::Method::GET, &url, None, self.cx.cancel)
+            .await?;
+        match answer.status {
+            200 => Ok(held_rule(&answer)),
+            404 => Ok(None),
+            status => Err(refused(
+                self.cx,
+                format!(
+                    "Was not able to read rule with id {rule_id} against tenant {} - Error Code {status}",
+                    self.cx.tenant.label.tenant
+                ),
+                Some(answer.text()),
+            )),
+        }
+    }
+
+    /// Whether the update *body* (the one-rule list, as sent) would change
+    /// nothing: the tenant holds the rule and [`unchanged`] accepts it. A
+    /// body that is not a list of one rule is not read against, and a rule the
+    /// tenant does not hold is sent as it was before the read.
+    async fn holds_update(&self, rule_id: &str, body: &[u8]) -> Result<bool, ConnectorError> {
+        let Ok(Json::Array(rules)) = serde_json::from_slice::<Json>(body) else {
+            return Ok(false);
+        };
+        let [sent] = rules.as_slice() else {
+            return Ok(false);
+        };
+        Ok(self
+            .read_detection_rule(rule_id)
+            .await?
+            .is_some_and(|held| unchanged(&held, sent)))
     }
 
     /// Deletes the rule *rule_id* (`delete_detection_rule`: `DELETE ?ids=`,
@@ -770,6 +977,25 @@ impl Deployer for Crowdstrike {
             let remote_id = match request.operation {
                 Operation::Create => Some(session.create_detection_rule(&request.body).await?),
                 Operation::Update | Operation::Disable => {
+                    // The body checked is the body sent: its bytes, once.
+                    if session
+                        .holds_update(&request.rule_id, &request.body)
+                        .await?
+                    {
+                        return Ok(DeployOutcome {
+                            id_change: None,
+                            sysdig: None,
+                            events: vec![
+                                crate::connector::DeployEvent::new(
+                                    crate::connector::RULE_UNCHANGED,
+                                )
+                                .with_field("rule_id", request.rule_id.clone()),
+                            ],
+                            remote_id: Some(request.rule_id.clone()),
+                            operation: request.operation,
+                            warnings: Vec::new(),
+                        });
+                    }
                     session
                         .update_detection_rule(&request.rule_id, &request.body)
                         .await?;
@@ -1030,5 +1256,337 @@ mod tests {
         assert!(opentide_cql::parses(&written));
         // With a space before them the slashes are a comment: no pipe is there.
         assert_eq!(cql_with_limit("% //H|", 10), "% //H|\n| head(limit=11)");
+    }
+
+    fn parse(text: &str) -> Json {
+        serde_json::from_str(text).unwrap()
+    }
+
+    /// The rule as the read answers it: the members the deploy sends, and
+    /// the ones Falcon writes itself (ids, timestamps, a version, a creator,
+    /// a state, an `expires_on`, an unsent search member).
+    fn held() -> Json {
+        parse(
+            r#"{"id":"cs-1","rule_id":"r-1","name":"N","description":"D","customer_id":"abc",
+            "severity":70,"status":"active","tactic":"TA0002","technique":"T1059",
+            "search":{"outcome":"detection","filter":"a=b","lookback":"1h0m",
+            "trigger_mode":"summary","extra":"x"},
+            "operation":{"schedule":{"definition":"@every 1h0m"},"start_on":"2025-04-15T19:00:00Z",
+            "stop_on":"2026-01-01T10:00:00Z","expires_on":"2030-01-01T00:00:00Z"},
+            "comment":"c","created_on":"2025-01-01T00:00:00Z","last_updated_on":"2025-02-01T00:00:00Z",
+            "version":4,"user_id":"u","state":"enabled"}"#,
+        )
+    }
+
+    /// The update the deploy sends for [`held`], its durations written
+    /// another way (`1h` for `1h0m`, `60m` for `1h`).
+    fn sent() -> Json {
+        parse(
+            r#"{"name":"N","description":"D","customer_id":"abc","severity":70,
+            "search":{"outcome":"detection","filter":"a=b","lookback":"1h","trigger_mode":"summary"},
+            "operation":{"schedule":{"definition":"@every 60m"},"start_on":"2025-04-15T19:00:00Z",
+            "stop_on":"2026-01-01T10:00:00Z"},
+            "status":"active","tactic":"TA0002","technique":"T1059","comment":"c","id":"cs-1"}"#,
+        )
+    }
+
+    /// *base* with the member at *path* (dot-separated) set to *value*, or
+    /// removed for `None`.
+    fn with(base: &Json, path: &str, value: Option<Json>) -> Json {
+        fn walk(node: &mut Json, path: &[&str], value: Option<Json>) {
+            let Json::Object(object) = node else {
+                panic!("not an object at {path:?}")
+            };
+            let (key, rest) = path.split_first().unwrap();
+            if rest.is_empty() {
+                match value {
+                    Some(value) => {
+                        object.insert((*key).to_owned(), value);
+                    }
+                    None => {
+                        object.shift_remove(*key);
+                    }
+                }
+            } else {
+                walk(object.get_mut(*key).unwrap(), rest, value);
+            }
+        }
+        let mut copy = base.clone();
+        walk(&mut copy, &path.split('.').collect::<Vec<_>>(), value);
+        copy
+    }
+
+    #[test]
+    fn a_rule_held_as_sent_is_unchanged_whatever_else_the_tenant_writes() {
+        assert!(unchanged(&held(), &sent()));
+        // The id of the update is its key, not a field.
+        assert!(unchanged(
+            &held(),
+            &with(&sent(), "id", Some("other".into()))
+        ));
+        // A change in a member the update does not send is no difference: a
+        // PATCH leaves it as it is.
+        for path in [
+            "version",
+            "last_updated_on",
+            "user_id",
+            "state",
+            "search.extra",
+            "operation.expires_on",
+        ] {
+            assert!(
+                unchanged(&with(&held(), path, Some("changed".into())), &sent()),
+                "{path}"
+            );
+        }
+    }
+
+    #[test]
+    fn each_member_sent_that_the_tenant_holds_differently_is_a_difference() {
+        for (path, value) in [
+            ("name", "N2"),
+            ("description", "D2"),
+            ("customer_id", "abd"),
+            ("status", "inactive"),
+            ("tactic", "TA0003"),
+            ("technique", "T1060"),
+            ("search.outcome", "incident"),
+            ("search.filter", "a=c"),
+            ("search.trigger_mode", "verbose"),
+            ("search.lookback", "2h"),
+            ("operation.schedule.definition", "@every 2h"),
+            ("operation.start_on", "2025-04-15T19:00:01Z"),
+            ("operation.stop_on", "2026-01-01T10:00:01Z"),
+            ("comment", "other"),
+        ] {
+            assert!(
+                !unchanged(&held(), &with(&sent(), path, Some(value.into()))),
+                "{path}"
+            );
+        }
+        assert!(!unchanged(
+            &held(),
+            &with(&sent(), "severity", Some(Json::Int(90)))
+        ));
+    }
+
+    #[test]
+    fn a_member_sent_that_the_tenant_does_not_hold_is_a_difference() {
+        for path in [
+            "name",
+            "description",
+            "customer_id",
+            "severity",
+            "status",
+            "search",
+            "search.filter",
+            "search.lookback",
+            "operation.schedule.definition",
+            "operation.start_on",
+            "tactic",
+        ] {
+            assert!(!unchanged(&with(&held(), path, None), &sent()), "{path}");
+        }
+        // A sent `search` the tenant holds as a string is not the same value.
+        assert!(!unchanged(
+            &with(&held(), "search", Some("x".into())),
+            &sent()
+        ));
+    }
+
+    #[test]
+    fn a_cleared_member_is_the_same_as_one_the_tenant_holds_empty_or_not_at_all() {
+        let clears = |path: &str| with(&sent(), path, Some("".into()));
+        for path in [
+            "tactic",
+            "technique",
+            "operation.start_on",
+            "operation.stop_on",
+        ] {
+            // Sent as `""`: held absent, `null` or `""` is unchanged; held set is not.
+            assert!(
+                unchanged(&with(&held(), path, None), &clears(path)),
+                "{path} absent"
+            );
+            assert!(
+                unchanged(&with(&held(), path, Some(Json::Null)), &clears(path)),
+                "{path} null"
+            );
+            assert!(
+                unchanged(&with(&held(), path, Some("".into())), &clears(path)),
+                "{path} empty"
+            );
+            assert!(!unchanged(&held(), &clears(path)), "{path} set");
+            // Sent as `null`, the same.
+            let nulled = with(&sent(), path, Some(Json::Null));
+            assert!(
+                unchanged(&with(&held(), path, None), &nulled),
+                "{path} null sent"
+            );
+            assert!(!unchanged(&held(), &nulled), "{path} null sent, held set");
+        }
+        // A member sent set that the tenant holds empty is a difference.
+        assert!(!unchanged(
+            &with(&held(), "tactic", Some("".into())),
+            &sent()
+        ));
+        // Only those four members are cleared by an empty value: an empty
+        // name is not the absent one.
+        assert!(!unchanged(
+            &with(&held(), "name", None),
+            &with(&sent(), "name", Some("".into()))
+        ));
+    }
+
+    #[test]
+    fn numbers_are_compared_by_value() {
+        let by = |severity: Json| unchanged(&held(), &with(&sent(), "severity", Some(severity)));
+        assert!(by(Json::Int(70)));
+        assert!(by(Json::Float(70.0)));
+        assert!(!by(Json::Float(70.5)));
+        assert!(!by(Json::Int(7)));
+        // The tenant's `70.0` is `70`; a number is not its text.
+        assert!(unchanged(
+            &with(&held(), "severity", Some(Json::Float(70.0))),
+            &sent()
+        ));
+        assert!(!by("70".into()));
+    }
+
+    #[test]
+    fn durations_are_compared_by_their_length() {
+        let definition = |text: &str| {
+            unchanged(
+                &held(),
+                &with(&sent(), "operation.schedule.definition", Some(text.into())),
+            )
+        };
+        for same in [
+            "@every 1h0m",
+            "@every 1h",
+            "@every 60m",
+            "@every 3600s",
+            "@every 59m60s",
+            "@every 3600000ms",
+        ] {
+            assert!(definition(same), "{same}");
+        }
+        for different in ["@every 2h", "@every 1h1s", "@every 1m", "@every 1"] {
+            assert!(!definition(different), "{different}");
+        }
+        // The same text that is no duration on either side is the same.
+        let odd = |held: &str, sent: &str| {
+            unchanged(
+                &with(&self::held(), "search.lookback", Some(held.into())),
+                &with(&self::sent(), "search.lookback", Some(sent.into())),
+            )
+        };
+        assert!(odd("soon", "soon"));
+        assert!(!odd("soon", "later"));
+        assert!(!odd("1h", "soon"));
+        assert!(!odd("", "1h"));
+        assert!(!odd("1h", ""));
+        let lookback = |text: &str| {
+            unchanged(
+                &with(&held(), "search.lookback", Some("90m".into())),
+                &with(&sent(), "search.lookback", Some(text.into())),
+            )
+        };
+        assert!(lookback("1h30m"));
+        assert!(lookback("5400s"));
+        assert!(!lookback("1h31m"));
+    }
+
+    #[test]
+    fn a_go_duration_is_integer_amounts_with_units() {
+        for (text, nanoseconds) in [
+            ("1ns", 1),
+            ("1us", 1_000),
+            ("1\u{b5}s", 1_000),
+            ("1\u{3bc}s", 1_000),
+            ("1ms", 1_000_000),
+            ("1s", 1_000_000_000),
+            ("1m", 60_000_000_000),
+            ("1h", 3_600_000_000_000),
+            ("1h30m15s", 5_415_000_000_000),
+            ("0s", 0),
+        ] {
+            assert_eq!(super::nanoseconds(text), Some(nanoseconds), "{text}");
+        }
+        for text in [
+            "",
+            "h",
+            "1",
+            "1d",
+            "1.5h",
+            "-1h",
+            "1h 30m",
+            "1hh",
+            "99999999999999999999999999999999999999h",
+        ] {
+            assert_eq!(super::nanoseconds(text), None, "{text}");
+        }
+    }
+
+    #[test]
+    fn instants_are_compared_by_the_moment_they_name() {
+        let start = |text: &str| {
+            unchanged(
+                &held(),
+                &with(&sent(), "operation.start_on", Some(text.into())),
+            )
+        };
+        assert!(start("2025-04-15T19:00:00Z"));
+        assert!(start("2025-04-15T19:00:00.000Z"));
+        assert!(start("2025-04-15T21:00:00+02:00"));
+        assert!(!start("2025-04-15T19:00:01Z"));
+        // Text that is no timestamp is the same only as itself.
+        let held_text = |held: &str, sent: &str| {
+            unchanged(
+                &with(&self::held(), "operation.start_on", Some(held.into())),
+                &with(&self::sent(), "operation.start_on", Some(sent.into())),
+            )
+        };
+        assert!(held_text("someday", "someday"));
+        assert!(!held_text("someday", "sometime"));
+        assert!(!held_text("2025-04-15T19:00:00Z", "someday"));
+    }
+
+    #[test]
+    fn the_comment_is_compared_only_when_the_tenant_reports_one() {
+        assert!(unchanged(&with(&held(), "comment", None), &sent()));
+        assert!(!unchanged(
+            &with(&held(), "comment", Some("other".into())),
+            &sent()
+        ));
+    }
+
+    #[test]
+    fn a_rule_or_an_update_that_is_not_an_object_is_never_unchanged() {
+        assert!(!unchanged(&Json::Null, &sent()));
+        assert!(!unchanged(&Json::Array(vec![held()]), &sent()));
+        assert!(!unchanged(&held(), &Json::Null));
+        assert!(!unchanged(&held(), &Json::Array(vec![sent()])));
+        // An update that sends nothing but its id writes nothing.
+        assert!(unchanged(&held(), &parse(r#"{"id":"cs-1"}"#)));
+    }
+
+    #[test]
+    fn the_rule_a_read_answers_is_its_first_resource() {
+        let rule = |text: &str| held_rule(&answered(text));
+        assert_eq!(
+            rule(r#"{"resources":[{"id":"a","name":"N"},{"id":"b"}],"errors":[]}"#),
+            Some(parse(r#"{"id":"a","name":"N"}"#))
+        );
+        for none in [
+            r#"{"resources":[],"errors":[]}"#,
+            r#"{"resources":["a"]}"#,
+            r#"{"resources":{"id":"a"}}"#,
+            r#"{"errors":[]}"#,
+            r#"[{"id":"a"}]"#,
+            "not json",
+        ] {
+            assert_eq!(rule(none), None, "{none}");
+        }
     }
 }

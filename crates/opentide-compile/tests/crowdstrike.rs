@@ -218,3 +218,45 @@ fn a_block_the_model_refuses_fails_at_its_field() {
         );
     }
 }
+
+/// A rule's `update_rule` list member and its create body as JSON text.
+fn update_of(text: &str, id: &str) -> String {
+    crowdstrike::update_rule(&compiled(text).unwrap(), id).to_compact()
+}
+
+#[test]
+fn an_update_clears_what_the_block_no_longer_sets_and_a_create_omits_it() {
+    // No tactic, technique, start or end: an update sends each empty (a PATCH keeps
+    // a field it omits), the id last.
+    let minimal = rule("", &minimal());
+    assert_eq!(
+        update_of(&minimal, "cs-1"),
+        r##"{"name":"CS","description":"A rule.","customer_id":"abcdef","severity":10,"search":{"outcome":"detection","filter":"#event_simpleName=ProcessRollup2","lookback":"2h","trigger_mode":"summary"},"operation":{"schedule":{"definition":"@every 1h"},"start_on":"","stop_on":""},"status":"active","comment":"Updated by opentide Crowdstrike Deployer - Author(s) : Detection Team","tactic":"","technique":"","id":"cs-1"}"##
+    );
+    // The create sends none of them.
+    assert_eq!(
+        compact(&minimal),
+        r##"{"name":"CS","description":"A rule.","customer_id":"abcdef","severity":10,"search":{"outcome":"detection","filter":"#event_simpleName=ProcessRollup2","lookback":"2h","trigger_mode":"summary"},"operation":{"schedule":{"definition":"@every 1h"}},"status":"active","comment":"Updated by opentide Crowdstrike Deployer - Author(s) : Detection Team"}"##
+    );
+}
+
+#[test]
+fn an_update_keeps_the_bounds_the_block_sets_and_clears_the_other() {
+    let block = |bound: &str| rule("", &format!("{QUERY}{DETAILS}{SCHEDULE}      {bound}\n",));
+    let operation = |text: &str| {
+        let update = update_of(&block(text), "cs-1");
+        let start = update.find(r#""operation":"#).unwrap();
+        let end = update.find(r#""status""#).unwrap();
+        update[start..end].to_owned()
+    };
+    // Only the start set: the stop is cleared.
+    assert_eq!(
+        operation("start: '2025-04-15T19:00:00Z'"),
+        r#""operation":{"schedule":{"definition":"@every 1h"},"start_on":"2025-04-15T19:00:00Z","stop_on":""},"#
+    );
+    // Only the end set: the start is cleared.
+    assert_eq!(
+        operation("end: '2026-01-01T10:00:00Z'"),
+        r#""operation":{"schedule":{"definition":"@every 1h"},"stop_on":"2026-01-01T10:00:00Z","start_on":""},"#
+    );
+}
