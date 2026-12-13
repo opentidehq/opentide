@@ -72,8 +72,17 @@ fn the_fixtures_vocabulary_values_are_not_in_the_bundled_vocabularies() {
         .filter(|issue| issue.code == "vocab_unknown")
         .map(|issue| issue.field_path.iter().map(String::as_str).collect())
         .collect();
-    assert!(vocab.contains(&vec!["objective", "composition", "strategy"]), "{vocab:?}");
-    assert_eq!(issues.iter().filter(|issue| issue.code != "vocab_unknown").count(), 1);
+    assert!(
+        vocab.contains(&vec!["objective", "composition", "strategy"]),
+        "{vocab:?}"
+    );
+    assert_eq!(
+        issues
+            .iter()
+            .filter(|issue| issue.code != "vocab_unknown")
+            .count(),
+        1
+    );
 }
 
 #[test]
@@ -139,7 +148,10 @@ fn a_reuse_that_is_not_a_uuid_v4_is_invalid_uuid_at_its_value() {
         found(&issues),
         [("invalid_uuid", vec!["objective", "signals", "0", "reuse"])]
     );
-    assert_eq!(issues[0].message, "UUID \"not-a-uuid\" is not a valid UUIDv4");
+    assert_eq!(
+        issues[0].message,
+        "UUID \"not-a-uuid\" is not a valid UUIDv4"
+    );
 }
 
 #[test]

@@ -505,7 +505,9 @@ fn schema_checks(subject: &Subject<'_>, graph: &Graph<'_>, root: Node<'_>, found
                 schema = revision_schema(revision.identifier);
                 if revision.identifier == "objective::1.0" {
                     bindings = bindings_on_1_0(root);
-                    found.issues.extend(binding_requires_1_1(subject, &bindings));
+                    found
+                        .issues
+                        .extend(binding_requires_1_1(subject, &bindings));
                 }
             }
             if let Err(errors) = read.result {
