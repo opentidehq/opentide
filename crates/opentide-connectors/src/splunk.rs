@@ -1714,20 +1714,23 @@ const SEND_TIME_KEY: &str = "cron_schedule";
 /// texts; `None` when it has none): [`SavedSearch::unchanged`], the check
 /// deploy calls before it writes, decides; [`explain`] lists the fields.
 pub fn audit_held(request: &AuditRequest, held: Option<&Json>) -> Audit {
-    let settings = expected_settings(&request.body)
-        .map(|(_, settings)| settings)
-        .unwrap_or_default();
+    // A body that is not the dry run's writes says nothing of what the
+    // deploy would send: uncertain is changed, never in sync.
+    let settings = expected_settings(&request.body).map(|(_, settings)| settings);
     Audit::of(
         request.expect,
         held,
         |held| {
-            SavedSearch::from_json(held)
-                .is_none_or(|saved| !saved.unchanged(&resolved(&settings, held)))
+            let (Some(settings), Some(saved)) = (&settings, SavedSearch::from_json(held)) else {
+                return true;
+            };
+            !saved.unchanged(&resolved(settings, held))
         },
         |held| {
-            SavedSearch::from_json(held).map_or_else(Vec::new, |saved| {
-                explain(&saved, &resolved(&settings, held))
-            })
+            let (Some(settings), Some(saved)) = (&settings, SavedSearch::from_json(held)) else {
+                return Vec::new();
+            };
+            explain(&saved, &resolved(settings, held))
         },
     )
 }
@@ -1840,6 +1843,32 @@ mod tests {
         assert!(!with(&[("disabled", "")]).disabled());
         assert!(!with(&[("is_scheduled", "1")]).disabled());
         assert!(!with(&[]).disabled());
+    }
+
+    /// A body that is not the dry run's writes is never in sync, whatever
+    /// the tenant holds: uncertain is changed (drift 1.3).
+    #[test]
+    fn a_body_that_is_not_the_dry_runs_writes_is_never_in_sync() {
+        use crate::connector::{AuditState, Expect};
+        let held: Json = serde_json::from_str(r#"{"search": "index=main", "disabled": "0"}"#)
+            .unwrap_or(Json::Null);
+        for body in [
+            Json::Null,
+            Json::Object(Object::new()),
+            Json::Array(Vec::new()),
+            Json::Str("writes".into()),
+            serde_json::from_str(r#"[{"body": {"search": "x"}}]"#).unwrap_or(Json::Null),
+        ] {
+            let request = AuditRequest {
+                rule_id: "id".into(),
+                expect: Expect::Present,
+                disabled: false,
+                body: body.clone(),
+            };
+            let audited = audit_held(&request, Some(&held));
+            assert_eq!(audited.state, AuditState::Drifted, "{body:?}");
+            assert!(audited.differences.is_empty(), "{body:?}");
+        }
     }
 
     /// A `<send-time:…>` field of a `current` schedule's cron matches any
