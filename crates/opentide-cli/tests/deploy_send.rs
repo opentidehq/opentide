@@ -4275,8 +4275,7 @@ fn graylog_block(status: &str, query: &str) -> String {
 
 /// A stand-in Graylog of `version`: the query check refuses a query that
 /// says `refused` and warns on one that says `odd`; a create answers
-/// `CREATED_ID`; the read before an update of `LOST_ID` is a 404, of any other
-/// id a definition somebody edited, which an update then writes (a 200); a
+/// `CREATED_ID`; an update of `LOST_ID` is a 404, of any other id a 200; a
 /// delete a 204.
 fn graylog_stand(rt: &tokio::runtime::Runtime, version: &str) -> wiremock::MockServer {
     use wiremock::matchers::{method, path, path_regex};
@@ -4317,23 +4316,6 @@ fn graylog_stand(rt: &tokio::runtime::Runtime, version: &str) -> wiremock::MockS
                 wiremock::ResponseTemplate::new(201)
                     .set_body_json(serde_json::json!({"id": GRAYLOG_CREATED})),
             )
-            .mount(&server)
-            .await;
-        // The read before an update: a lost definition is a 404, any other
-        // one is held as somebody edited it, so every update is written.
-        wiremock::Mock::given(method("GET"))
-            .and(path(format!("/api/events/definitions/{GRAYLOG_LOST}")))
-            .respond_with(
-                wiremock::ResponseTemplate::new(404)
-                    .set_body_json(serde_json::json!({"type": "ApiError", "message": "Not found"})),
-            )
-            .mount(&server)
-            .await;
-        wiremock::Mock::given(method("GET"))
-            .and(path_regex("^/api/events/definitions/[0-9a-f]{24}$"))
-            .respond_with(wiremock::ResponseTemplate::new(200).set_body_json(
-                serde_json::json!({"title": "Edited in Graylog", "state": "ENABLED"}),
-            ))
             .mount(&server)
             .await;
         wiremock::Mock::given(method("PUT"))

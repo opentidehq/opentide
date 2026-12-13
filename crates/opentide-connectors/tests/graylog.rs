@@ -146,37 +146,6 @@ fn deploy(
     runtime.block_on(deploy_rule(cx, rule))
 }
 
-/// The definition `PUT` sends for `compiled` (`update_body`), as Graylog
-/// answers a `GET` of it, with the scheduling `state` and the members it
-/// writes itself.
-fn held(compiled: &CompiledDefinition, state: &str) -> serde_json::Value {
-    let mut held = serde_json::to_value(compile::update_body(compiled, DEFINITION_ID)).unwrap();
-    held["state"] = state.into();
-    held["updated_at"] = "2026-12-13T10:00:00.000Z".into();
-    held["storage"] = serde_json::json!([]);
-    held["scheduler"] = serde_json::json!({"is_scheduled": state == "ENABLED"});
-    held
-}
-
-/// A definition somebody edited: it differs from every compiled one.
-fn edited() -> serde_json::Value {
-    serde_json::json!({"id": DEFINITION_ID, "title": "Edited in Graylog", "state": "ENABLED"})
-}
-
-/// `GET /api/events/definitions/{DEFINITION_ID}` answers `template`.
-async fn mount_get(server: &MockServer, template: ResponseTemplate) {
-    Mock::given(method("GET"))
-        .and(path(format!("/api/events/definitions/{DEFINITION_ID}")))
-        .respond_with(template)
-        .mount(server)
-        .await;
-}
-
-/// `GET /api/events/definitions/{DEFINITION_ID}` answers `held`.
-async fn mount_held(server: &MockServer, held: serde_json::Value) {
-    mount_get(server, ResponseTemplate::new(200).set_body_json(held)).await;
-}
-
 fn ok_verdict() -> ResponseTemplate {
     ResponseTemplate::new(200).set_body_json(serde_json::json!({"status": "OK"}))
 }
@@ -347,7 +316,6 @@ fn a_warning_verdict_saves_and_warns() {
             })),
         )
         .await;
-        mount_held(&server, edited()).await;
         Mock::given(method("PUT"))
             .and(path(format!("/api/events/definitions/{DEFINITION_ID}")))
             .and(query_param("schedule", "true"))
@@ -374,8 +342,7 @@ fn a_warning_verdict_saves_and_warns() {
     );
     // The update sends the whole definition with its id.
     let requests = runtime.block_on(server.received_requests()).unwrap();
-    let body: serde_json::Value = requests[2].body_json().unwrap();
-    assert_eq!(requests[2].method.as_str(), "PUT");
+    let body: serde_json::Value = requests[1].body_json().unwrap();
     assert_eq!(body["id"], DEFINITION_ID);
     assert_eq!(body["_scope"], "DEFAULT");
 }
@@ -384,7 +351,6 @@ fn a_warning_verdict_saves_and_warns() {
 fn a_disablement_skips_the_query_check_and_unschedules() {
     let (runtime, server) = server();
     runtime.block_on(async {
-        mount_held(&server, edited()).await;
         Mock::given(method("PUT"))
             .and(path(format!("/api/events/definitions/{DEFINITION_ID}")))
             .and(query_param("schedule", "false"))
@@ -404,8 +370,8 @@ fn a_disablement_skips_the_query_check_and_unschedules() {
     .unwrap();
     assert!(outcome.failure.is_none());
     let requests = runtime.block_on(server.received_requests()).unwrap();
-    let sent: Vec<&str> = requests.iter().map(|r| r.method.as_str()).collect();
-    assert_eq!(sent, ["GET", "PUT"], "no query check on a disablement");
+    assert_eq!(requests.len(), 1, "no query check on a disablement");
+    assert_eq!(requests[0].method.as_str(), "PUT");
 }
 
 #[test]
@@ -413,12 +379,13 @@ fn an_update_of_a_definition_graylog_lost_creates_it_again() {
     let (runtime, server) = server();
     runtime.block_on(async {
         mount_validate(&server, ok_verdict()).await;
-        mount_get(
-            &server,
-            ResponseTemplate::new(404)
-                .set_body_json(serde_json::json!({"message": "Event definition not found"})),
-        )
-        .await;
+        Mock::given(method("PUT"))
+            .respond_with(
+                ResponseTemplate::new(404)
+                    .set_body_json(serde_json::json!({"message": "Event definition not found"})),
+            )
+            .mount(&server)
+            .await;
         Mock::given(method("POST"))
             .and(path("/api/events/definitions"))
             .respond_with(
@@ -439,67 +406,16 @@ fn an_update_of_a_definition_graylog_lost_creates_it_again() {
     .unwrap();
     assert_eq!(outcome.warnings[0].event, "graylog_definition_recreated");
     assert_eq!(outcome.state, IdChange::Record(DEFINITION_ID.to_owned()));
-    // Read, checked, created: nothing was written over a definition that is gone.
-    let requests = runtime.block_on(server.received_requests()).unwrap();
-    let sent: Vec<(&str, &str)> = requests
-        .iter()
-        .map(|r| (r.method.as_str(), r.url.path()))
-        .collect();
-    assert_eq!(
-        sent,
-        [
-            ("GET", "/api/events/definitions/65f1c0de2a3b4c5d6e7f0000"),
-            ("POST", "/api/search/validate"),
-            ("POST", "/api/events/definitions"),
-        ]
-    );
-}
-
-#[test]
-fn a_definition_lost_between_the_read_and_the_write_is_created_again() {
-    let (runtime, server) = server();
-    runtime.block_on(async {
-        mount_validate(&server, ok_verdict()).await;
-        mount_held(&server, edited()).await;
-        Mock::given(method("PUT"))
-            .respond_with(ResponseTemplate::new(404).set_body_json(serde_json::json!({})))
-            .mount(&server)
-            .await;
-        Mock::given(method("POST"))
-            .and(path("/api/events/definitions"))
-            .respond_with(
-                ResponseTemplate::new(201)
-                    .set_body_json(serde_json::json!({"id": "65f1c0de2a3b4c5d6e7f0001"})),
-            )
-            .mount(&server)
-            .await;
-    });
-    let outcome = deploy(
-        &runtime,
-        &server,
-        &step(
-            Action::Update(DEFINITION_ID.to_owned()),
-            false,
-            Version(7, 2, 0),
-        ),
-    )
-    .unwrap();
-    assert_eq!(outcome.warnings[0].event, "graylog_definition_recreated");
-    assert_eq!(
-        outcome.state,
-        IdChange::Record("65f1c0de2a3b4c5d6e7f0001".to_owned())
-    );
 }
 
 #[test]
 fn a_definition_graylog_lost_under_a_disablement_is_forgotten() {
     let (runtime, server) = server();
     runtime.block_on(async {
-        mount_get(
-            &server,
-            ResponseTemplate::new(404).set_body_json(serde_json::json!({})),
-        )
-        .await;
+        Mock::given(method("PUT"))
+            .respond_with(ResponseTemplate::new(404).set_body_json(serde_json::json!({})))
+            .mount(&server)
+            .await;
     });
     let outcome = deploy(
         &runtime,
@@ -512,8 +428,6 @@ fn a_definition_graylog_lost_under_a_disablement_is_forgotten() {
     )
     .unwrap();
     assert_eq!(outcome.warnings[0].event, "graylog_definition_missing");
-    let requests = runtime.block_on(server.received_requests()).unwrap();
-    assert_eq!(requests.len(), 1, "only the read");
     assert_eq!(outcome.state, IdChange::Forget);
 }
 
@@ -522,11 +436,10 @@ fn a_recreate_deployment_state_refuses_is_not_created() {
     let (runtime, server) = server();
     runtime.block_on(async {
         mount_validate(&server, ok_verdict()).await;
-        mount_get(
-            &server,
-            ResponseTemplate::new(404).set_body_json(serde_json::json!({})),
-        )
-        .await;
+        Mock::given(method("PUT"))
+            .respond_with(ResponseTemplate::new(404).set_body_json(serde_json::json!({})))
+            .mount(&server)
+            .await;
     });
     let mut rule = step(
         Action::Update(DEFINITION_ID.to_owned()),
@@ -605,7 +518,6 @@ fn the_failure_table_names_each_refusal() {
     ] {
         let (runtime, server) = server();
         runtime.block_on(async {
-            mount_held(&server, edited()).await;
             mount_validate(&server, ok_verdict()).await;
             Mock::given(method("PUT"))
                 .respond_with(ResponseTemplate::new(status).set_body_json(body.clone()))
@@ -1425,7 +1337,6 @@ fn a_refused_update_keeps_its_code_status_and_the_warnings_before_it() {
     let (outcome, _) = deploy_on_7_2(
         |server, runtime| {
             runtime.block_on(async {
-                mount_held(server, edited()).await;
                 mount_validate(
                     server,
                     ResponseTemplate::new(200).set_body_json(serde_json::json!({
@@ -1472,7 +1383,10 @@ fn a_lost_definition_is_not_created_again_under_a_refusal() {
         |server, runtime| {
             runtime.block_on(async {
                 mount_validate(server, ok_verdict()).await;
-                mount_get(server, ResponseTemplate::new(404)).await;
+                Mock::given(method("PUT"))
+                    .respond_with(ResponseTemplate::new(404))
+                    .mount(server)
+                    .await;
             });
         },
         &request,
@@ -1539,7 +1453,6 @@ fn the_platform_sends_the_compiled_body_byte_for_byte() {
     let (outcome, requests) = deploy_on_7_2(
         |server, runtime| {
             runtime.block_on(async {
-                mount_held(server, edited()).await;
                 mount_validate(server, ok_verdict()).await;
                 Mock::given(method("PUT"))
                     .respond_with(ResponseTemplate::new(200))
@@ -1551,7 +1464,7 @@ fn the_platform_sends_the_compiled_body_byte_for_byte() {
     );
     outcome.unwrap();
     assert_eq!(
-        requests[2].body,
+        requests[1].body,
         serde_json::to_vec(&compile::update_body(&compiled, DEFINITION_ID)).unwrap()
     );
 }
@@ -1611,272 +1524,4 @@ fn an_unconfirmed_create_names_the_rules_own_tag() {
     );
     assert!(!error.failure.message.contains(decoy), "{error:?}");
     assert!(error.failure.field("detail").is_some(), "{error:?}");
-}
-
-/// The unchanged check: what a deploy of a bound definition does after it
-/// reads what the tenant holds.
-fn update(compiled: &CompiledDefinition, disable: bool) -> RuleDeploy {
-    RuleDeploy {
-        action: Action::Update(DEFINITION_ID.to_owned()),
-        compiled: compiled.clone(),
-        disable,
-        recreate_refusal: None,
-    }
-}
-
-/// `(method, path, schedule)` of each request, in order.
-fn sent(runtime: &tokio::runtime::Runtime, server: &MockServer) -> Vec<(String, String)> {
-    runtime
-        .block_on(server.received_requests())
-        .unwrap()
-        .iter()
-        .map(|r| {
-            (
-                r.method.as_str().to_owned(),
-                match r.url.query() {
-                    Some(query) => format!("{}?{query}", r.url.path()),
-                    None => r.url.path().to_owned(),
-                },
-            )
-        })
-        .collect()
-}
-
-#[test]
-fn a_definition_the_tenant_holds_as_sent_is_read_and_not_written() {
-    for version in [Version(6, 3, 0), Version(7, 2, 0)] {
-        let compiled = definition(version);
-        let (runtime, server) = server();
-        runtime.block_on(mount_held(&server, held(&compiled, "ENABLED")));
-        let outcome = deploy(&runtime, &server, &update(&compiled, false)).unwrap();
-        assert!(outcome.failure.is_none());
-        assert_eq!(outcome.state, IdChange::Keep);
-        assert!(outcome.warnings.is_empty());
-        assert_eq!(
-            outcome.event,
-            Some(("rule_unchanged", DEFINITION_ID.to_owned()))
-        );
-        assert_eq!(
-            sent(&runtime, &server),
-            [(
-                "GET".to_owned(),
-                format!("/api/events/definitions/{DEFINITION_ID}")
-            )],
-            "{version:?}: no query check, no write"
-        );
-    }
-}
-
-#[test]
-fn a_definition_that_differs_is_written_once_with_the_body_that_was_checked() {
-    let compiled = definition(Version(7, 2, 0));
-    let mut held = held(&compiled, "ENABLED");
-    held["priority"] = 1.into();
-    let (runtime, server) = server();
-    runtime.block_on(async {
-        mount_held(&server, held).await;
-        mount_validate(&server, ok_verdict()).await;
-        Mock::given(method("PUT"))
-            .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({})))
-            .mount(&server)
-            .await;
-    });
-    let outcome = deploy(&runtime, &server, &update(&compiled, false)).unwrap();
-    assert!(outcome.failure.is_none());
-    assert_eq!(
-        outcome.event,
-        Some(("graylog_definition_updated", DEFINITION_ID.to_owned()))
-    );
-    assert_eq!(
-        sent(&runtime, &server),
-        [
-            (
-                "GET".to_owned(),
-                format!("/api/events/definitions/{DEFINITION_ID}")
-            ),
-            ("POST".to_owned(), "/api/search/validate".to_owned()),
-            (
-                "PUT".to_owned(),
-                format!("/api/events/definitions/{DEFINITION_ID}?schedule=true")
-            ),
-        ]
-    );
-    let requests = runtime.block_on(server.received_requests()).unwrap();
-    assert_eq!(
-        requests[2].body,
-        serde_json::to_vec(&compile::update_body(&compiled, DEFINITION_ID)).unwrap()
-    );
-}
-
-#[test]
-fn a_definition_the_tenant_holds_unscheduled_is_scheduled_again() {
-    let compiled = definition(Version(7, 2, 0));
-    let (runtime, server) = server();
-    runtime.block_on(async {
-        mount_held(&server, held(&compiled, "DISABLED")).await;
-        mount_validate(&server, ok_verdict()).await;
-        Mock::given(method("PUT"))
-            .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({})))
-            .mount(&server)
-            .await;
-    });
-    let outcome = deploy(&runtime, &server, &update(&compiled, false)).unwrap();
-    assert_eq!(
-        outcome.event,
-        Some(("graylog_definition_updated", DEFINITION_ID.to_owned()))
-    );
-    let puts: Vec<_> = sent(&runtime, &server)
-        .into_iter()
-        .filter(|(method, _)| method == "PUT")
-        .collect();
-    assert_eq!(
-        puts,
-        [(
-            "PUT".to_owned(),
-            format!("/api/events/definitions/{DEFINITION_ID}?schedule=true")
-        )]
-    );
-}
-
-#[test]
-fn a_disablement_unschedules_a_definition_whose_body_is_unchanged() {
-    let compiled = definition(Version(7, 2, 0));
-    let (runtime, server) = server();
-    runtime.block_on(async {
-        mount_held(&server, held(&compiled, "ENABLED")).await;
-        Mock::given(method("PUT"))
-            .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({})))
-            .mount(&server)
-            .await;
-    });
-    let outcome = deploy(&runtime, &server, &update(&compiled, true)).unwrap();
-    assert_eq!(
-        outcome.event,
-        Some(("graylog_definition_updated", DEFINITION_ID.to_owned()))
-    );
-    assert_eq!(
-        sent(&runtime, &server)[1],
-        (
-            "PUT".to_owned(),
-            format!("/api/events/definitions/{DEFINITION_ID}?schedule=false")
-        )
-    );
-}
-
-#[test]
-fn a_disablement_of_a_definition_already_unscheduled_writes_nothing() {
-    let compiled = definition(Version(7, 2, 0));
-    let (runtime, server) = server();
-    runtime.block_on(mount_held(&server, held(&compiled, "DISABLED")));
-    let outcome = deploy(&runtime, &server, &update(&compiled, true)).unwrap();
-    assert_eq!(
-        outcome.event,
-        Some(("rule_unchanged", DEFINITION_ID.to_owned()))
-    );
-    assert_eq!(sent(&runtime, &server).len(), 1);
-}
-
-#[test]
-fn a_read_graylog_refuses_fails_the_rule_and_writes_nothing() {
-    let compiled = definition(Version(7, 2, 0));
-    for (status, code) in [
-        (500, "graylog_request_failed"),
-        (403, "graylog_forbidden"),
-        (400, "graylog_request_failed"),
-    ] {
-        let (runtime, server) = server();
-        runtime.block_on(mount_get(
-            &server,
-            ResponseTemplate::new(status).set_body_json(serde_json::json!({"message": "no"})),
-        ));
-        let outcome = deploy(&runtime, &server, &update(&compiled, false)).unwrap();
-        let failure = outcome.failure.unwrap();
-        assert_eq!(failure.code, code, "{status}");
-        assert_eq!(failure.status, Some(status), "{status}");
-        assert_eq!(outcome.event, None);
-        assert_eq!(outcome.state, IdChange::Keep);
-        assert!(
-            sent(&runtime, &server)
-                .iter()
-                .all(|(method, _)| method == "GET"),
-            "{status}: nothing is written"
-        );
-    }
-}
-
-#[test]
-fn an_answer_that_is_not_a_definition_fails_the_rule_and_writes_nothing() {
-    let compiled = definition(Version(7, 2, 0));
-    for template in [
-        ResponseTemplate::new(200).set_body_string("<html>proxy</html>"),
-        ResponseTemplate::new(200).set_body_string("[]"),
-        ResponseTemplate::new(200).set_body_string("null"),
-        ResponseTemplate::new(204),
-    ] {
-        let (runtime, server) = server();
-        runtime.block_on(mount_get(&server, template));
-        let outcome = deploy(&runtime, &server, &update(&compiled, false)).unwrap();
-        let failure = outcome.failure.unwrap();
-        assert_eq!(failure.code, "graylog_request_failed");
-        assert_eq!(sent(&runtime, &server).len(), 1);
-    }
-}
-
-#[test]
-fn a_refused_token_on_the_read_stops_the_tenant() {
-    let compiled = definition(Version(7, 2, 0));
-    let (runtime, server) = server();
-    runtime.block_on(mount_get(&server, ResponseTemplate::new(401)));
-    let error = deploy(&runtime, &server, &update(&compiled, false)).unwrap_err();
-    assert_eq!(error.code, Some("graylog_tenant_unauthorized"));
-    assert_eq!(sent(&runtime, &server).len(), 1);
-}
-
-#[test]
-fn a_recorded_id_is_one_path_segment_and_a_dot_is_refused_before_any_request() {
-    let compiled = definition(Version(7, 2, 0));
-    let (runtime, server) = server();
-    runtime.block_on(
-        Mock::given(method("GET"))
-            .respond_with(ResponseTemplate::new(404))
-            .mount(&server),
-    );
-    let mut rule = update(&compiled, true);
-    rule.action = Action::Update("a/b?c#d".to_owned());
-    deploy(&runtime, &server, &rule).unwrap();
-    assert_eq!(
-        sent(&runtime, &server),
-        [(
-            "GET".to_owned(),
-            "/api/events/definitions/a%2Fb%3Fc%23d".to_owned()
-        )]
-    );
-    for id in ["", ".", ".."] {
-        let (runtime, fresh) = self::server();
-        rule.action = Action::Update(id.to_owned());
-        assert!(deploy(&runtime, &fresh, &rule).is_err(), "{id:?}");
-        assert!(sent(&runtime, &fresh).is_empty(), "{id:?}");
-    }
-}
-
-/// Through the platform, the unchanged definition is the outcome's
-/// `rule_unchanged` event, with nothing recorded.
-#[test]
-fn the_platform_reports_a_definition_held_as_sent_unchanged() {
-    let compiled = definition(Version(7, 2, 0));
-    let request = DeployRequest::new(DEFINITION_ID, Operation::Update, create_body_7_2());
-    let (outcome, requests) = deploy_on_7_2(
-        |server, runtime| runtime.block_on(mount_held(server, held(&compiled, "ENABLED"))),
-        &request,
-    );
-    let outcome = outcome.unwrap();
-    assert!(outcome.unchanged());
-    assert_eq!(outcome.events.len(), 1);
-    assert_eq!(outcome.events[0].name, "rule_unchanged");
-    assert_eq!(
-        outcome.events[0].fields,
-        [("definition_id".to_owned(), DEFINITION_ID.to_owned())]
-    );
-    assert_eq!(requests.len(), 1);
-    assert_eq!(requests[0].method.as_str(), "GET");
 }

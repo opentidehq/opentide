@@ -23,8 +23,8 @@ use std::time::Duration;
 
 use opentide_compile::Json;
 use opentide_compile::graylog::{
-    self, CompiledDefinition, DEFINITIONS_PATH, MINIMUM_VERSION, VALIDATE_PATH, Version,
-    create_body, create_path, delete_path, update_body, update_path, validate_body,
+    self, CompiledDefinition, MINIMUM_VERSION, VALIDATE_PATH, Version, create_body, create_path,
+    delete_path, update_body, update_path, validate_body,
 };
 use opentide_compile::json::Object;
 use regex::Regex;
@@ -40,7 +40,6 @@ use crate::error::ConnectorError;
 use crate::http::HttpSettings;
 use crate::reply::{Lenient, Member, Obj, lenient, object};
 use crate::retry::RetryPolicy;
-use crate::segment::seg;
 
 /// The platform's identifier.
 pub const PLATFORM: &str = "graylog";
@@ -711,32 +710,6 @@ impl<'a> Client<'a> {
             .map(|payload| Created::from_json(&payload))))
     }
 
-    /// `GET /api/events/definitions/{id}`: the definition the tenant holds, as
-    /// [`unchanged`] reads it (`get`). A 2xx answer that is not an object is the
-    /// rule's failure, so nothing is written over what could not be read.
-    pub async fn get(&self, definition_id: &str) -> Result<Result<Json, ApiError>, CodedError> {
-        let method = crate::transport::Method::GET;
-        let path = format!(
-            "{DEFINITIONS_PATH}/{}",
-            seg(&self.cx.tenant.label, definition_id)?
-        );
-        let answer = match self.send(method.clone(), &path, None, None).await? {
-            Ok(answer) => answer,
-            Err(error) => return Ok(Err(error)),
-        };
-        Ok(match Self::json(&answer, &method, &path) {
-            Ok(held @ Json::Object(_)) => Ok(held),
-            Ok(_) => Err(ApiError {
-                method: method.as_str().to_owned(),
-                path,
-                status: answer.status,
-                message: "not an object".to_owned(),
-                errors: Vec::new(),
-            }),
-            Err(error) => Err(error),
-        })
-    }
-
     /// `PUT /api/events/definitions/{id}?schedule=<enabled>` with the whole
     /// definition (`update`).
     pub async fn update(
@@ -890,28 +863,29 @@ const SERVER_FIELDS: [&str; 7] = [
 /// The members whose items are a set: Graylog's tags and ATT&CK ids.
 const SETS: [&str; 2] = ["tags", "tactics_techniques"];
 
-/// Whether the definition the tenant *holds* is what a `PUT` of *sent*, with
-/// `?schedule=<enabled>`, would leave, so that deploying it changes nothing.
+/// Whether the definition the tenant *holds* (its `GET /api/events/definitions/{id}`
+/// answer) is what a `PUT` of *expected* would leave, so that writing it changes
+/// nothing. It is a pure comparison: no deploy calls it yet.
 ///
-/// A `PUT` replaces the whole definition, so every member opentide sends has
-/// the same value on the tenant, and every other member the tenant holds is
-/// one Graylog writes itself ([`SERVER_FIELDS`]) or is empty (`null`, `""`,
-/// `[]`, `{}`). A member opentide sent once and no longer sends keeps its value
-/// until a write replaces it: the definition is then not unchanged. Numbers
-/// compare by value (`5` and `5.0`), lists in order but for [`SETS`], and a
-/// member the tenant answers empty equals one opentide leaves out (Graylog
-/// returns a `count` series without a field as `"field": null`).
+/// A `PUT` replaces the whole definition, so every member *expected* carries
+/// has the same value on the tenant, and every other member the tenant holds
+/// is one Graylog writes itself ([`SERVER_FIELDS`], at the top level only,
+/// since the names under `field_spec` are the rule's own) or is empty (`null`,
+/// `""`, `[]`, `{}`). A member sent once and no longer sent keeps its value
+/// until a write replaces it: the definition is then changed. Numbers compare
+/// by value (`5` and `5.0`), lists in order but for [`SETS`], and a member the
+/// tenant answers empty equals one left out (Graylog returns a `count` series
+/// without a field as `"field": null`). Anything else that differs, or is not an
+/// object, is a change.
 ///
-/// The scheduling is the `?schedule` of the `PUT`, not a member of its body:
-/// the tenant's `state` must be `ENABLED` when `enabled`, `DISABLED` otherwise.
-/// A definition that answers no `state` (or another word) is not known to be
-/// scheduled as wanted, and is not unchanged, so a disablement is never
-/// skipped. `sent` is the body the deploy sends ([`update_body`]), after its
-/// aliases are resolved: the one value a deploy checks and sends.
+/// Scheduling is not in the body of a `PUT` but in its `?schedule`, and the
+/// tenant answers it as `state` (`ENABLED` or `DISABLED`). The caller that wants
+/// it compared puts `state` in *expected*, which is then compared like any member
+/// (a tenant that answers no `state` is changed); one that leaves it out gets
+/// the `state` ignored, as one of [`SERVER_FIELDS`].
 #[must_use]
-pub fn unchanged(held: &Json, sent: &Json, enabled: bool) -> bool {
-    let wanted = if enabled { "ENABLED" } else { "DISABLED" };
-    held.get("state").and_then(Json::as_str) == Some(wanted) && same_object(sent, held, true)
+pub fn unchanged(held: &Json, expected: &Json) -> bool {
+    same_object(expected, held, true)
 }
 
 /// Whether *held* has what *sent* has and nothing more: an object's members one
@@ -983,29 +957,15 @@ async fn run(
         Action::Update(definition_id) => Some(definition_id.clone()),
     };
     let enabled = !rule.disable;
-    let Some(definition_id) = definition_id else {
-        if !query_checked(client, rule, outcome).await? {
-            return Ok(());
-        }
-        return create(client, rule, outcome).await;
-    };
-    // One body, checked against the tenant's definition and then sent.
-    let body = update_body(&rule.compiled, &definition_id);
-    let lost = match client.get(&definition_id).await? {
-        Ok(held) if unchanged(&held, &body, enabled) => {
-            outcome.event = Some((crate::connector::RULE_UNCHANGED, definition_id));
-            return Ok(());
-        }
-        Ok(_) => false,
-        Err(error) if error.not_found() => true,
-        Err(error) => return Err(Failure::Rule(error)),
-    };
-    if !query_checked(client, rule, outcome).await? {
+    // A DISABLEMENT skips the query check (graylog-1.1): an unscheduled
+    // definition never runs its query.
+    if enabled && !query_accepted(client, &rule.compiled, outcome).await? {
         return Ok(());
     }
-    if lost {
-        return recreate(client, rule, outcome).await;
-    }
+    let Some(definition_id) = definition_id else {
+        return create(client, rule, outcome).await;
+    };
+    let body = update_body(&rule.compiled, &definition_id);
     match client.update(&definition_id, &body, enabled).await? {
         Ok(()) => {
             outcome.event = Some(("graylog_definition_updated", definition_id));
@@ -1014,17 +974,6 @@ async fn run(
         Err(error) if error.not_found() => recreate(client, rule, outcome).await,
         Err(error) => Err(Failure::Rule(error)),
     }
-}
-
-/// Whether the rule may be saved as far as its query goes: a DISABLEMENT skips
-/// the check (graylog-1.1), since an unscheduled definition never runs its
-/// query; any other rule needs Graylog's verdict ([`query_accepted`]).
-async fn query_checked(
-    client: &Client<'_>,
-    rule: &RuleDeploy,
-    outcome: &mut RuleOutcome,
-) -> Result<bool, Failure> {
-    Ok(rule.disable || query_accepted(client, &rule.compiled, outcome).await?)
 }
 
 /// Graylog's verdict on the query, before anything is saved: `false` on
@@ -2481,7 +2430,12 @@ mod tests {
     }
 
     fn unchanged_with(change: impl FnOnce(&mut serde_json::Value), enabled: bool) -> bool {
-        unchanged(&held_with(change), &json_of(SENT), enabled)
+        let mut expected = json_of(SENT);
+        expected.as_object_mut().unwrap().insert(
+            "state".into(),
+            if enabled { "ENABLED" } else { "DISABLED" }.into(),
+        );
+        unchanged(&held_with(change), &expected)
     }
 
     #[test]
@@ -2498,10 +2452,13 @@ mod tests {
             },
             true
         ));
+        assert!(unchanged(
+            &json_of(r#"{"title": "T"}"#),
+            &json_of(r#"{"title": "T"}"#)
+        ));
         assert!(!unchanged(
-            &json_of(r#"{"title": "T"}"#),
-            &json_of(r#"{"title": "T"}"#),
-            true
+            &json_of(r#"{"title": "U"}"#),
+            &json_of(r#"{"title": "T"}"#)
         ));
     }
 
@@ -2527,8 +2484,19 @@ mod tests {
         ));
         let mut bare = held_with(|_| {});
         bare.as_object_mut().unwrap().shift_remove("state");
-        assert!(!unchanged(&bare, &json_of(SENT), true));
-        assert!(!unchanged(&bare, &json_of(SENT), false));
+        let mut expected = json_of(SENT);
+        expected
+            .as_object_mut()
+            .unwrap()
+            .insert("state".into(), "ENABLED".into());
+        assert!(!unchanged(&bare, &expected));
+        // An expectation that names no state leaves the tenant's out of it.
+        assert!(unchanged(&bare, &json_of(SENT)));
+        assert!(unchanged(&held_with(|_| {}), &json_of(SENT)));
+        assert!(unchanged(
+            &held_with(|held| held["state"] = "DISABLED".into()),
+            &json_of(SENT)
+        ));
     }
 
     #[test]
@@ -2589,37 +2557,34 @@ mod tests {
         for member in ["title", "priority", "alert", "tags", "config"] {
             let mut held = held_with(|_| {});
             held.as_object_mut().unwrap().shift_remove(member);
-            assert!(!unchanged(&held, &json_of(SENT), true), "{member}");
+            assert!(!unchanged(&held, &json_of(SENT)), "{member}");
         }
         let sent = json_of(
             r#"{"title": "T", "remediation_steps": "", "tags": [], "x": {}, "y": null, "z": 0}"#,
         );
         let held = json_of(r#"{"title": "T", "state": "ENABLED", "z": 0}"#);
-        assert!(unchanged(&held, &sent, true));
+        assert!(unchanged(&held, &sent));
         for member in [r#""z": 1"#, r#""z": false"#, r#""x": 0"#] {
             let held = json_of(&format!(
                 r#"{{"title": "T", "state": "ENABLED", {member}}}"#
             ));
-            assert!(!unchanged(&held, &sent, true), "{member}");
+            assert!(!unchanged(&held, &sent), "{member}");
         }
         // A sent member the tenant does not hold is a difference when it has a value.
         let sent = json_of(r#"{"title": "T", "summary": "s"}"#);
         assert!(!unchanged(
             &json_of(r#"{"title": "T", "state": "ENABLED"}"#),
-            &sent,
-            true
+            &sent
         ));
         let sent = json_of(r#"{"title": "T", "flag": false}"#);
         assert!(!unchanged(
             &json_of(r#"{"title": "T", "state": "ENABLED"}"#),
-            &sent,
-            true
+            &sent
         ));
         let sent = json_of(r#"{"title": "T", "n": 0}"#);
         assert!(!unchanged(
             &json_of(r#"{"title": "T", "state": "ENABLED"}"#),
-            &sent,
-            true
+            &sent
         ));
     }
 
@@ -2636,14 +2601,14 @@ mod tests {
             r#""priority": 0"#,
         ] {
             let held = json_of(&format!(r#"{{"title": "T", "state": "ENABLED", {extra}}}"#));
-            assert!(!unchanged(&held, &sent, true), "{extra}");
+            assert!(!unchanged(&held, &sent), "{extra}");
         }
         // Empty ones are what Graylog answers for a member left out.
         let held = json_of(
             r#"{"title": "T", "state": "ENABLED", "remediation_steps": null, "tags": [],
                 "config": {}, "description": ""}"#,
         );
-        assert!(unchanged(&held, &sent, true));
+        assert!(unchanged(&held, &sent));
     }
 
     #[test]
@@ -2653,9 +2618,9 @@ mod tests {
         let held = json_of(
             r#"{"state": "ENABLED", "field_spec": {"a": {}, "state": {"data_type": "string"}}}"#,
         );
-        assert!(!unchanged(&held, &sent, true));
+        assert!(!unchanged(&held, &sent));
         let held = json_of(r#"{"state": "ENABLED", "config": {"id": "x", "updated_at": "t"}}"#);
-        assert!(!unchanged(&held, &json_of(r#"{"config": {}}"#), true));
+        assert!(!unchanged(&held, &json_of(r#"{"config": {}}"#)));
     }
 
     #[test]
@@ -2675,18 +2640,15 @@ mod tests {
         let sent = json_of(r#"{"x": 5.0}"#);
         assert!(unchanged(
             &json_of(r#"{"state": "ENABLED", "x": 5}"#),
-            &sent,
-            true
+            &sent
         ));
         assert!(!unchanged(
             &json_of(r#"{"state": "ENABLED", "x": 6}"#),
-            &sent,
-            true
+            &sent
         ));
         assert!(!unchanged(
             &json_of(r#"{"state": "ENABLED", "x": 5.1}"#),
-            &sent,
-            true
+            &sent
         ));
     }
 
@@ -2739,22 +2701,20 @@ mod tests {
         // A set named under `config` is no set.
         let sent = json_of(r#"{"config": {"tags": ["a", "b"]}}"#);
         let held = json_of(r#"{"state": "ENABLED", "config": {"tags": ["b", "a"]}}"#);
-        assert!(!unchanged(&held, &sent, true));
+        assert!(!unchanged(&held, &sent));
     }
 
     #[test]
     fn what_is_not_an_object_is_not_unchanged() {
-        assert!(!unchanged(&json_of("[]"), &json_of("{}"), true));
+        assert!(!unchanged(&json_of("[]"), &json_of("{}")));
         assert!(!unchanged(
             &json_of(r#"{"state": "ENABLED"}"#),
-            &json_of("[]"),
-            true
+            &json_of("[]")
         ));
-        assert!(!unchanged(&json_of("null"), &json_of("{}"), true));
+        assert!(!unchanged(&json_of("null"), &json_of("{}")));
         assert!(unchanged(
             &json_of(r#"{"state": "ENABLED"}"#),
-            &json_of("{}"),
-            true
+            &json_of("{}")
         ));
     }
 }
