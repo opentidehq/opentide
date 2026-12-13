@@ -76,12 +76,18 @@ jobs:
     name: Validate
     runs-on: ubuntu-latest
     steps:
-      [[ setup(full_history=(queries or lint_changed)) | indent(6) ]]
+      [[ setup(full_history=(queries or backtests or lint_changed)) | indent(6) ]]
 {% for command in validate_sarif %}
       - run: [[ command ]]
 {% endfor %}
 {% for query in queries %}
       [[ reviewed("Validate " ~ query.platform ~ " queries on reviewed tenants", [query.command], not_skipped, query.secrets) | indent(6) ]]
+{% endfor %}
+{% for backtest in backtests %}
+      [[ reviewed("Backtest " ~ backtest.platform ~ " rules", [backtest.command], "github.event_name == 'pull_request' && " ~ not_skipped, backtest.secrets) | indent(6) ]]
+      - name: Summarise the [[ backtest.platform ]] backtest
+        if: ${{ !cancelled() && hashFiles('[[ backtest.report ]]') != '' }}
+        run: cat [[ backtest.report ]] >> "$GITHUB_STEP_SUMMARY"
 {% endfor %}
       - name: Upload opentide reports
         if: ${{ !cancelled() }}

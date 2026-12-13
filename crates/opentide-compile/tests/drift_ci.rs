@@ -36,6 +36,8 @@ fn options(provider: Provider, drift: bool) -> Options {
         app_token: false,
         prune: true,
         drift,
+        backtest: false,
+        backtest_platforms: Vec::new(),
         user_region: None,
     }
 }

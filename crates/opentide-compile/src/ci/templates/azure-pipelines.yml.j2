@@ -155,6 +155,9 @@ stages:
 {% for query in queries %}
       [[ job("validate_query_" ~ query.id, "Validate query (" ~ query.platform ~ ")", steps([skip_guard] + restore + [query.command], persist=true, full_history=true, secrets=query.secrets, push_base=true)) | indent(6) ]]
 {% endfor %}
+{% for backtest in backtests %}
+      [[ job("validate_backtest_" ~ backtest.id, "Backtest (" ~ backtest.platform ~ ")", steps([skip_guard] + restore + [backtest.azure_script], persist=true, full_history=true, secrets=backtest.secrets, push_base=true), "eq(variables['Build.Reason'], 'PullRequest')") | indent(6) ]]
+{% endfor %}
 
   - stage: Generate
     displayName: Generate

@@ -118,6 +118,10 @@ generate:
     - job: validate_query_[[ query.id ]]
       optional: true
 {% endfor %}
+{% for backtest in backtests %}
+    - job: validate_backtest_[[ backtest.id ]]
+      optional: true
+{% endfor %}
 {% for query in queries %}
 
 validate_query_[[ query.id ]]:
@@ -135,6 +139,27 @@ validate_query_[[ query.id ]]:
 [[ install(git=true) ]]
   script:
 [[ (restore + [query.command]) | items(4) ]]
+{% endfor %}
+{% for backtest in backtests %}
+
+validate_backtest_[[ backtest.id ]]:
+  stage: validate
+  image: [[ image | scalar(4) ]]
+  rules:
+{% if drift %}
+[[ not_scheduled() ]]
+{% endif %}
+[[ skip_rules() ]]
+    - if: $CI_PIPELINE_SOURCE == "merge_request_event"
+  variables:
+    GIT_DEPTH: "0"
+  artifacts:
+    when: always
+    paths:
+      - [[ backtest.report ]]
+[[ install(git=true) ]]
+  script:
+[[ (restore + [backtest.gitlab_script]) | items(4) ]]
 {% endfor %}
 {% if staging %}
 

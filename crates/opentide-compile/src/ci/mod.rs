@@ -185,6 +185,16 @@ pub struct Options {
     /// a schedule setting `OPENTIDE_DRIFT` starts, every other job kept
     /// out of scheduled pipelines). Recorded in the header.
     pub drift: bool,
+    /// The backtest step (`--backtest`): one step per platform of
+    /// [`Options::backtest_platforms`] that the repository enables, which
+    /// runs `opentide backtest --changed` on pull requests ([`backtest_command`]).
+    /// Recorded in the header once a step is written.
+    pub backtest: bool,
+    /// The platforms whose `backtest` capability is `Available`
+    /// ([`backtest_platforms`]; callers pass that, tests inject a set). A
+    /// platform outside it gets no step, so with none the pipeline is the
+    /// one written before the step existed.
+    pub backtest_platforms: Vec<String>,
     /// What sits between the markers of the pipeline's user-owned region
     /// ([`USER_BEGIN`], [`USER_END`]), as [`user_region`] read it from the
     /// file being replaced; `None` for an empty region.
@@ -491,6 +501,93 @@ fn trusted_config(branch: &str) -> Vec<String> {
         "if ! git cat-file -e FETCH_HEAD:.opentide/configurations 2>/dev/null; then echo \"The default branch has no .opentide/configurations yet, so no tenant is reviewed. Skipped without using platform credentials.\"; exit 0; fi".to_owned(),
         "git checkout FETCH_HEAD -- .opentide/configurations".to_owned(),
     ]
+}
+
+/// Where the backtest step of `platform` writes its report.
+pub fn backtest_report(platform: &str) -> String {
+    format!("{REPORTS_DIR}/backtest-{platform}.md")
+}
+
+/// The backtest command of one platform: the rules the run changed, replayed
+/// on the tenants they deploy to, the report written as Markdown.
+pub fn backtest_command(platform: &str) -> String {
+    format!(
+        "opentide backtest --changed --platform {platform} --format markdown --output {}",
+        backtest_report(platform)
+    )
+}
+
+/// The platforms whose `backtest` capability is `Available`, in the platform
+/// table's order. The registry has no such capability yet (#3633 adds the
+/// column, #3667 flips it per platform), so no platform has a backtest step
+/// today and every pipeline is written as before.
+pub fn backtest_platforms() -> Vec<&'static str> {
+    Vec::new()
+}
+
+/// The `opentide backtest` step, in a script that keeps its exit code: the
+/// report is handed to the provider (`publish`, run only when the report
+/// exists, whatever the code), then the script exits with the command's
+/// code. There is no credential guard: a tenant whose variables are unset is
+/// `unreachable` in the report, and fails the step only once the gate is on.
+fn backtest_script(platform: &str, publish: &str) -> String {
+    let report = backtest_report(platform);
+    format!(
+        "code=0\n{} || code=$?\nif [ -f {report} ]; then\n{publish}\nfi\nexit \"$code\"",
+        backtest_command(platform)
+    )
+}
+
+/// Azure: the report becomes a build summary.
+fn azure_backtest_script(platform: &str) -> String {
+    backtest_script(
+        platform,
+        &format!(
+            "  echo \"##vso[task.uploadsummary]$PWD/{}\"",
+            backtest_report(platform)
+        ),
+    )
+}
+
+/// GitLab: the report is posted as a merge-request note through the notes
+/// API with `$OPENTIDE_BACKTEST_TOKEN` (a project access token with the `api`
+/// scope; the job token cannot write notes), as the drift job's issue script
+/// is ([`GITLAB_DRIFT_ISSUE`]). A note this job posted before (it starts with
+/// a marker naming the platform) is updated, so a pipeline run adds none.
+/// Without the token the job says so and posts nothing. It uses the standard
+/// library of `python3` only: the job's image has nothing else.
+fn gitlab_backtest_script(platform: &str) -> String {
+    let publish = format!(
+        r#"  if [ -z "${{OPENTIDE_BACKTEST_TOKEN:-}}" ]; then
+    echo "OPENTIDE_BACKTEST_TOKEN is not set: no merge request note is posted" >&2
+  else
+    python3 - <<'PY'
+import json, os, urllib.parse, urllib.request
+api = f"{{os.environ['CI_API_V4_URL']}}/projects/{{os.environ['CI_PROJECT_ID']}}/merge_requests/{{os.environ['CI_MERGE_REQUEST_IID']}}/notes"
+marker = "<!-- opentide-backtest:{platform} -->"
+def call(method, url, data=None):
+    body = urllib.parse.urlencode(data).encode() if data else None
+    request = urllib.request.Request(url, data=body, method=method, headers={{"PRIVATE-TOKEN": os.environ["OPENTIDE_BACKTEST_TOKEN"]}})
+    with urllib.request.urlopen(request, timeout=30) as answer:
+        return json.load(answer)
+with open("{report}", encoding="utf-8") as report:
+    text = marker + "\n" + report.read()
+page = 1
+while True:
+    notes = call("GET", api + "?" + urllib.parse.urlencode({{"per_page": 100, "page": page}}))
+    mine = [note["id"] for note in notes if note.get("body", "").startswith(marker)]
+    if mine:
+        call("PUT", f"{{api}}/{{mine[0]}}", {{"body": text}})
+        break
+    if len(notes) < 100:
+        call("POST", api, {{"body": text}})
+        break
+    page += 1
+PY
+  fi"#,
+        report = backtest_report(platform)
+    );
+    backtest_script(platform, &publish)
 }
 
 /// The live check of the rules a run changed, skipped (exit 2) when a
@@ -1047,6 +1144,27 @@ pub fn drift(text: &str) -> bool {
     records(text, "--drift")
 }
 
+/// Whether the pipeline `text` was written with `--backtest`: its header's
+/// `regenerate with` line records the flag (once the pipeline has a backtest
+/// step; [`Options::backtest_platforms`]).
+pub fn backtest(text: &str) -> bool {
+    records(text, "--backtest")
+}
+
+/// The platforms that get a backtest step: those the repository enables
+/// that [`Options::backtest_platforms`] lists, in the repository's order,
+/// none without `--backtest`.
+fn backtest_steps(options: &Options) -> Vec<&String> {
+    if !options.backtest {
+        return Vec::new();
+    }
+    options
+        .platforms
+        .iter()
+        .filter(|platform| options.backtest_platforms.contains(platform))
+        .collect()
+}
+
 /// The first lines of the drift pipeline's own file: how to regenerate
 /// it, what it needs, and the variables it maps.
 fn drift_header(options: &Options, names: &[String]) -> String {
@@ -1107,7 +1225,13 @@ fn header(options: &Options, names: &[String]) -> String {
         "# Generated by opentide — regenerate with `opentide setup ci {}`\n",
         options.provider.name()
     );
-    if !options.variable_groups.is_empty() || options.app_token || !options.prune || options.drift {
+    let backtests = !backtest_steps(options).is_empty();
+    if !options.variable_groups.is_empty()
+        || options.app_token
+        || !options.prune
+        || options.drift
+        || backtests
+    {
         // Keep the flags through a regenerate: the line is what people run.
         header.truncate(header.len() - "`\n".len());
         for group in &options.variable_groups {
@@ -1122,11 +1246,19 @@ fn header(options: &Options, names: &[String]) -> String {
         if options.drift {
             header.push_str(" --drift");
         }
+        if backtests {
+            header.push_str(" --backtest");
+        }
         header.push_str("`\n");
     }
     if options.drift && options.provider == Provider::GitLab {
         header.push_str(
             "# --drift: create a pipeline schedule on the default branch (CI/CD > Schedules) with the variable OPENTIDE_DRIFT=true; any other schedule starts nothing.\n#   OPENTIDE_DRIFT_TOKEN (masked variable: a project access token with the api scope, which opens, updates and closes the drift issue)\n",
+        );
+    }
+    if backtests && options.provider == Provider::GitLab {
+        header.push_str(
+            "# --backtest: the report of each backtest job is posted on the merge request as a note.\n#   OPENTIDE_BACKTEST_TOKEN (masked variable: a project access token with the api scope; without it the report is a job artifact only)\n",
         );
     }
     if options.app_token {
@@ -1144,6 +1276,24 @@ fn header(options: &Options, names: &[String]) -> String {
         header.push_str(&format!("#   {name}\n"));
     }
     header
+}
+
+/// The template's `backtests`: one entry per platform that gets a step.
+fn backtest_values(options: &Options) -> Vec<Value> {
+    backtest_steps(options)
+        .into_iter()
+        .map(|platform| {
+            context! {
+                platform => platform,
+                id => platform.replace('_', "-"),
+                command => backtest_command(platform),
+                report => backtest_report(platform),
+                gitlab_script => gitlab_backtest_script(platform),
+                azure_script => azure_backtest_script(platform),
+                secrets => platform_secret_names(options, platform),
+            }
+        })
+        .collect()
 }
 
 /// The template's values.
@@ -1171,6 +1321,7 @@ fn values(options: &Options) -> Value {
             }
         })
         .collect();
+    let backtests = backtest_values(options);
     let docs = vec![format!(
         "opentide generate docs --output {}",
         shell_word(&options.docs_output)
@@ -1212,6 +1363,7 @@ fn values(options: &Options) -> Value {
         pip => PIP_INSTALL,
         restore => restore,
         queries => queries,
+        backtests => backtests,
         lint_changed => options.lint_changed,
         validate_sarif => gate("sarif", options.lint_changed),
         validate_codequality => gate("codequality", options.lint_changed),
@@ -1397,6 +1549,8 @@ mod tests {
             app_token: false,
             prune: true,
             drift: false,
+            backtest: false,
+            backtest_platforms: Vec::new(),
             user_region: None,
         }
     }
