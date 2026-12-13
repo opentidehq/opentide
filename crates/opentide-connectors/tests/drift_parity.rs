@@ -8,7 +8,8 @@
 //! - `expected/<case>.json`: `{"in_sync": bool, "differences": [{path, kind,
 //!   expected, observed}]}`;
 //! - `cases.json`: per case, optionally `"compiled": "<name>"` and
-//!   `"disabled": true`.
+//!   `"disabled": true`, and for Google SecOps `"scope"` (the tenant's data
+//!   access scope, which no body carries).
 //!
 //! On every case the verdict is the deploy's own unchanged check, and the
 //! differences are non-empty exactly when that check says the deploy would
@@ -22,6 +23,8 @@ use std::path::{Path, PathBuf};
 use opentide_compile::Json;
 use opentide_connectors::connector::{Audit, AuditRequest, AuditState, Expect};
 use opentide_connectors::drift::resolve_placeholders;
+use opentide_connectors::google_secops::audit as google_secops;
+use opentide_connectors::google_secops::deploy::holds as google_secops_holds;
 use opentide_connectors::{datadog, elastic, sentinel};
 
 fn root() -> PathBuf {
@@ -36,6 +39,8 @@ fn read(path: &Path) -> Json {
 struct Case {
     name: String,
     request: AuditRequest,
+    /// The tenant's data access scope (`cases.json`'s `scope`).
+    scope: Option<String>,
     held: Json,
     in_sync: bool,
     differences: Vec<Json>,
@@ -71,6 +76,10 @@ fn cases(platform: &str) -> Vec<Case> {
                     disabled,
                     body,
                 },
+                scope: options
+                    .and_then(|options| options.get("scope"))
+                    .and_then(Json::as_str)
+                    .map(str::to_owned),
                 held: read(&dir.join(format!("held/{name}.json"))),
                 in_sync: expected.get("in_sync") == Some(&Json::Bool(true)),
                 differences: expected
@@ -105,37 +114,42 @@ fn check(
     let all = cases(platform);
     assert!(all.len() >= 10, "{platform} has {} cases", all.len());
     for case in all {
-        let name = format!("{platform}/{}", case.name);
         let audited = audit(&case.request, &case.held);
         let deploy_writes = would_write(&case.request, &case.held);
-        // The verdict is the deploy's check.
-        assert_eq!(
-            audited.state == AuditState::InSync,
-            !deploy_writes,
-            "{name}: the verdict is not the deploy's"
-        );
-        // The fixture holds the same verdict.
-        assert_eq!(audited.state == AuditState::InSync, case.in_sync, "{name}");
-        // The explanation is non-empty exactly when the deploy would write.
-        assert_eq!(
-            !audited.differences.is_empty(),
-            deploy_writes,
-            "{name}: differences {:?}",
-            audited.differences
-        );
-        let found: Vec<Json> = audited.differences.iter().map(four).collect();
-        assert_eq!(found, case.differences, "{name}");
-        // A rule the deploy skips reports no difference; one it writes is drifted.
-        assert_eq!(
-            audited.state,
-            if deploy_writes {
-                AuditState::Drifted
-            } else {
-                AuditState::InSync
-            },
-            "{name}"
-        );
+        assert_case(platform, &case, &audited, deploy_writes);
     }
+}
+
+/// One case: the verdict is the deploy's check, and the fixture's.
+fn assert_case(platform: &str, case: &Case, audited: &Audit, deploy_writes: bool) {
+    let name = format!("{platform}/{}", case.name);
+    // The verdict is the deploy's check.
+    assert_eq!(
+        audited.state == AuditState::InSync,
+        !deploy_writes,
+        "{name}: the verdict is not the deploy's"
+    );
+    // The fixture holds the same verdict.
+    assert_eq!(audited.state == AuditState::InSync, case.in_sync, "{name}");
+    // The explanation is non-empty exactly when the deploy would write.
+    assert_eq!(
+        !audited.differences.is_empty(),
+        deploy_writes,
+        "{name}: differences {:?}",
+        audited.differences
+    );
+    let found: Vec<Json> = audited.differences.iter().map(four).collect();
+    assert_eq!(found, case.differences, "{name}");
+    // A rule the deploy skips reports no difference; one it writes is drifted.
+    assert_eq!(
+        audited.state,
+        if deploy_writes {
+            AuditState::Drifted
+        } else {
+            AuditState::InSync
+        },
+        "{name}"
+    );
 }
 
 #[test]
@@ -174,4 +188,20 @@ fn datadog_drift_is_the_deploys_check_and_explains_it() {
             .is_empty()
         },
     );
+}
+
+#[test]
+fn google_secops_drift_is_the_deploys_check_and_explains_it() {
+    let all = cases("google_secops");
+    assert!(all.len() >= 20, "google_secops has {} cases", all.len());
+    for case in all {
+        let scope = case.scope.as_deref();
+        let audited = google_secops::audit_held(&case.request, scope, true, Some(&case.held))
+            .unwrap_or_else(|error| panic!("{}: {error:?}", case.name));
+        // The deploy's check, called directly on the same two bodies.
+        let expected =
+            google_secops::expected_of(&case.request.body, scope, case.request.disabled).unwrap();
+        let deploy_writes = !google_secops_holds(&case.held, &expected, case.request.disabled);
+        assert_case("google_secops", &case, &audited, deploy_writes);
+    }
 }

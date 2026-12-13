@@ -242,6 +242,23 @@ pub fn unchanged(held: &Json, expected: &Json) -> bool {
     !wanted.differs_from(deployment)
 }
 
+/// Whether a deploy leaves a bound rule alone because it is archived: a
+/// `DISABLEMENT` never touches an archived rule, so it holds the rule as
+/// the deploy leaves it whatever else the tenant has (`opentide drift`
+/// asks the same).
+pub fn left_archived(deployment: &Json, disabling: bool) -> bool {
+    disabling && deployment.get("archived").is_some_and(Json::is_true)
+}
+
+/// Whether a deploy of the rule sends nothing to `held`: an archived rule a
+/// `DISABLEMENT` leaves alone ([`left_archived`]), else [`unchanged`]. The
+/// deploy's skip and `opentide drift`'s verdict are this function.
+pub fn holds(held: &Json, expected: &Json, disabling: bool) -> bool {
+    held.get("deployment")
+        .is_some_and(|deployment| left_archived(deployment, disabling))
+        || unchanged(held, expected)
+}
+
 /// Whether every member `unchanged` compares is in the form Google
 /// documents, so that an unreadable one is never read as a default.
 fn readable(rule: &Json, deployment: &Json, body: &Object) -> bool {
@@ -532,7 +549,7 @@ async fn update(
     };
     health(&remote, &deployment, outcome);
     let archived = deployment.get("archived").is_some_and(Json::is_true);
-    if disabling && archived {
+    if left_archived(&deployment, disabling) {
         // Held as a deploy leaves it: archived rules are not touched.
         outcome.unchanged = true;
         return Ok(());

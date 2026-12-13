@@ -1,0 +1,11 @@
+{
+  "in_sync": false,
+  "differences": [
+    {
+      "path": "text",
+      "kind": "changed",
+      "expected": "rule short_example {\n  meta:\n    severity = \"Medium\"\n\n  events:\n    $e.metadata.event_type = \"PROCESS_LAUNCH\"\n\n  condition:\n    $e\n}\n",
+      "observed": "rule short_example {\n  meta:\n    severity = \"Medium\"\n\n  events:\n    $e.metadata.event_type = \"USER_LOGIN\"\n\n  condition:\n    $e\n}\n"
+    }
+  ]
+}

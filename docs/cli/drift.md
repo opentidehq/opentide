@@ -64,7 +64,8 @@ A drifted rule lists each field that differs: its path (keys joined by `.`, an i
 | `sentinel` | ✅ The analytics rule's ARM resource | `holds`: a `PUT` replaces the rule, so every member held must be one ARM writes itself, empty, or a default |
 | `elastic` | ✅ `GET /api/detection_engine/rules?rule_id=` | `unchanged`: `holds` of the rule a replace would write, with the fields a replace keeps from the tenant (`actions`, `exceptions_list`) copied in |
 | `datadog` | ✅ `GET /api/v2/security_monitoring/rules/{id}` | `unchanged_check`: only the fields opentide owns; a rule whose status is `DISABLED` compares `isEnabled` alone; an anomaly rule's `evaluationWindow` and a third-party rule's `queries` and `cases` are Datadog's |
-| The other eleven | `unsupported` | |
+| `google_secops` | ⚠️ not yet qualified: `GET rules/{id}` and `GET rules/{id}/deployment`, the latest revision only (never `revisionId`) | `holds`: `unchanged` (the rule's `text`, its scope by id, `enabled`, `alerting`, and `runFrequency` with its schedule only when the block names one), and an archived rule a `DISABLEMENT` leaves as it is. A rule expected disabled is in sync held disabled or absent; a `DELETION` is in sync archived, or absent when the tenant's `deletion` is `delete`. A `404` naming the rule is `missing`; any other `404`, a `401` and a `403` are `not_reached` for the rest of the tenant. The compared fixtures are synthetic, not recorded tenant answers |
+| The other ten | `unsupported` | |
 
 ## Exit codes
 
