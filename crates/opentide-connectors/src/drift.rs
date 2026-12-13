@@ -2,16 +2,23 @@
 //! to a tenant (the compiled body) against the rule the tenant holds (the
 //! connector's read of it), field by field.
 //!
-//! The comparison is the deploy's own idempotency check made to speak: a
-//! deploy that finds the tenant's rule already as a write would leave it
-//! sends nothing (`rule_unchanged`, #1711), and drift reports **no drift
-//! exactly when that deploy would send nothing**. Each platform describes
-//! what its API does to a rule in a [`Profile`]: the members the server
-//! writes itself, the defaults it gives a member the rule leaves out, the
-//! members it answers in another form (a duration in seconds), the lists
+//! **The verdict is the deploy's own.** A deploy that finds the tenant's rule
+//! already as a write would leave it sends nothing (`rule_unchanged`,
+//! #1711); drift reports `in_sync` exactly when that deploy would skip the
+//! write, by calling the very function the deploy calls (Sentinel `holds`,
+//! Elastic `unchanged`, Datadog `unchanged_check`), never a second
+//! implementation of it ([`crate::connector::Audit::of`]).
+//!
+//! [`diff`] only *explains* a verdict that is not `in_sync`. Each platform
+//! describes what its API does to a rule in a [`Profile`]: the members the
+//! server writes itself, the defaults it gives a member the rule leaves out,
+//! the members it answers in another form (a duration in seconds), the lists
 //! whose order it does not keep, and the members whose value a report never
-//! prints. [`diff`] walks both documents under that profile and returns
-//! every [`Difference`], each at its path; an empty list is a rule in sync.
+//! prints. [`diff`] walks both documents under that profile and returns every
+//! [`Difference`], each at its path. A rule the deploy would write and the
+//! profile finds no field in is still drifted, with no difference listed;
+//! the platforms' parity fixtures hold that to a rare case
+//! (`tests/drift_parity.rs`).
 //!
 //! Nothing here reads a tenant or prints: the connectors read
 //! ([`crate::connector::Auditor`]) and the command line reports.
@@ -59,7 +66,9 @@ pub struct Difference {
 }
 
 impl Difference {
-    /// `{"path", "kind", "expected", "observed"}`.
+    /// `{"path", "kind", "expected", "observed", "direction",
+    /// "expressible"}`: no write-back exists yet (RFC 0024 section 14), so
+    /// `direction` is `null` and `expressible` is `false`.
     pub fn to_json(&self) -> Json {
         let mut object = opentide_compile::json::Object::new();
         object.insert("path".into(), Json::Str(self.path.clone()));
@@ -72,6 +81,8 @@ impl Difference {
             "observed".into(),
             self.observed.clone().unwrap_or(Json::Null),
         );
+        object.insert("direction".into(), Json::Null);
+        object.insert("expressible".into(), Json::Bool(false));
         Json::Object(object)
     }
 }
@@ -95,8 +106,24 @@ pub struct Profile {
     /// members it sends.
     pub report_added: bool,
     /// The value the server gives a member the rule leaves out: `true` when
-    /// *value* at *pattern* is that default.
+    /// *value* at *pattern* is that default. It excuses a member only the
+    /// tenant has.
     pub default: fn(pattern: &str, value: &Json) -> bool,
+    /// A member a deploy sends with a value the tenant may leave out,
+    /// besides an empty one ([`is_empty`]): `true` when *value* at *pattern*
+    /// is such a value. Datadog's zero values; Sentinel and Elastic have
+    /// none, and accept only an empty one.
+    pub omitted: fn(pattern: &str, value: &Json) -> bool,
+    /// Members the tenant always answers, whatever the rule sent: a sent
+    /// member with this last key (`enabled`) that the tenant does not hold is
+    /// a difference even when its value is empty.
+    pub required: &'static [&'static str],
+    /// Whether a held `null` is a member the tenant leaves out (Datadog), not
+    /// a value of its own.
+    pub null_is_absent: bool,
+    /// Whether two empty values (`null`, `false`, `""`, `[]`, `{}`) are the
+    /// same value (Sentinel), or only equal ones are (Elastic).
+    pub empties_equal: bool,
     /// Members the server answers as a duration in its own form, compared by
     /// their seconds ([`Profile::seconds`]).
     pub durations: &'static [&'static str],
@@ -107,8 +134,10 @@ pub struct Profile {
     /// Whether trailing whitespace of a string is the server's (it trims
     /// it).
     pub trim_end: bool,
-    /// Members whose values a report never prints (a webhook URL, a token):
-    /// a difference there says only that the value changed.
+    /// Paths whose values a report never prints (a webhook URL, a token, a
+    /// notification handle): a difference there says only that the value
+    /// changed. A path is a pattern ([`matches`]): `[]` for any list index,
+    /// `*` for any one key, and it covers everything below it.
     pub secrets: &'static [&'static str],
 }
 
@@ -129,6 +158,10 @@ impl Default for Profile {
             server: &[],
             report_added: true,
             default: no_default,
+            omitted: no_default,
+            required: &[],
+            null_is_absent: false,
+            empties_equal: false,
             durations: &[],
             seconds: no_seconds,
             sets: &[],
@@ -142,6 +175,15 @@ impl Default for Profile {
 /// cut there, with `…`.
 pub const SHOWN_CHARS: usize = 240;
 
+/// `text` cut to [`SHOWN_CHARS`] characters, with `…` after a cut: the cut
+/// is on a character boundary, by the proved [`opentide_core::text::cut`].
+pub fn shorten(text: &str) -> String {
+    match text.char_indices().nth(SHOWN_CHARS) {
+        Some((end, _)) => format!("{}…", opentide_core::text::cut(text, 0, end)),
+        None => text.to_owned(),
+    }
+}
+
 /// What a report prints of a value at `pattern`: `"<redacted>"` for a
 /// secret member, a long string cut to [`SHOWN_CHARS`], each member and
 /// item likewise.
@@ -151,13 +193,10 @@ pub fn shown(profile: &Profile, pattern: &str, value: &Json) -> Json {
         .iter()
         .any(|secret| matches(secret, pattern))
     {
-        return Json::Str("<redacted>".into());
+        return Json::Str(REDACTED.into());
     }
     match value {
-        Json::Str(text) if text.chars().count() > SHOWN_CHARS => {
-            let cut: String = text.chars().take(SHOWN_CHARS).collect();
-            Json::Str(format!("{cut}…"))
-        }
+        Json::Str(text) => Json::Str(shorten(text)),
         Json::Array(items) => Json::Array(
             items
                 .iter()
@@ -171,6 +210,58 @@ pub fn shown(profile: &Profile, pattern: &str, value: &Json) -> Json {
                 .collect(),
         ),
         other => other.clone(),
+    }
+}
+
+/// What replaces a secret value, and an identifier a report must not print.
+pub const REDACTED: &str = "<redacted>";
+
+/// `text` with every identifier that is a whole word (a subscription id, a
+/// resource group, a workspace) replaced by [`REDACTED`], by the proved
+/// [`opentide_core::mask`]: never a redaction of our own.
+pub fn mask(text: &str, identifiers: &[&str]) -> String {
+    let identifiers: Vec<&str> = identifiers
+        .iter()
+        .copied()
+        .filter(|identifier| !identifier.is_empty())
+        .collect();
+    opentide_core::mask::mask_identifiers(text, &identifiers, REDACTED)
+}
+
+/// `value` with every string masked ([`mask`]), then cut ([`shorten`]).
+pub fn masked(value: &Json, identifiers: &[&str]) -> Json {
+    match value {
+        Json::Str(text) => Json::Str(shorten(&mask(text, identifiers))),
+        Json::Array(items) => {
+            Json::Array(items.iter().map(|item| masked(item, identifiers)).collect())
+        }
+        Json::Object(members) => Json::Object(
+            members
+                .iter()
+                .map(|(key, item)| (key.clone(), masked(item, identifiers)))
+                .collect(),
+        ),
+        other => other.clone(),
+    }
+}
+
+impl Difference {
+    /// The difference with every printed value, and its path, masked of
+    /// `identifiers` ([`mask`]).
+    #[must_use]
+    pub fn masked(&self, identifiers: &[&str]) -> Self {
+        Self {
+            path: shorten(&mask(&self.path, identifiers)),
+            kind: self.kind,
+            expected: self
+                .expected
+                .as_ref()
+                .map(|value| masked(value, identifiers)),
+            observed: self
+                .observed
+                .as_ref()
+                .map(|value| masked(value, identifiers)),
+        }
     }
 }
 
@@ -227,10 +318,15 @@ fn join(parent: &str, key: &str) -> String {
     }
 }
 
-/// Whether `pattern` names the member at `at` (a pattern, list indexes
-/// written `[]`).
-fn matches(pattern: &str, at: &str) -> bool {
-    pattern == at
+/// Whether `pattern` names the member at `at`, or one above it (a path of
+/// dotted keys, list indexes written `[]`): each key of the pattern is the
+/// key at the same place of `at`, or `*`, which is any one key. `actions[].params`
+/// covers `actions[].params.token`.
+pub fn matches(pattern: &str, at: &str) -> bool {
+    let mut path = at.split('.');
+    pattern
+        .split('.')
+        .all(|key| path.next().is_some_and(|have| key == "*" || key == have))
 }
 
 /// One member a deploy sends, at `path` (`pattern` its pattern), against
@@ -246,9 +342,17 @@ fn member(
     if is_placeholder(sent) || profile.server.contains(&pattern) {
         return;
     }
-    match held.filter(|held| !held.is_null()) {
+    let held = if profile.null_is_absent {
+        held.filter(|held| !held.is_null())
+    } else {
+        held
+    };
+    let required = profile
+        .required
+        .contains(&pattern.rsplit('.').next().unwrap_or(pattern));
+    match held {
         Some(held) => compare(profile, path, pattern, sent, held, found),
-        None if is_empty(sent) || (profile.default)(pattern, sent) => {}
+        None if !required && (is_empty(sent) || (profile.omitted)(pattern, sent)) => {}
         None => found.push(Difference {
             path: path.to_owned(),
             kind: Kind::Missing,
@@ -308,10 +412,12 @@ fn compare(
             }
         }
         (Json::Array(ours), Json::Array(theirs)) if profile.sets.contains(&pattern) => {
+            // A set: its order and its repeated items are not differences.
             let canon = |items: &[Json]| {
-                let mut texts: Vec<String> = items.iter().map(canonical).collect();
-                texts.sort();
-                texts
+                items
+                    .iter()
+                    .map(canonical)
+                    .collect::<std::collections::BTreeSet<String>>()
             };
             if canon(ours) != canon(theirs) {
                 changed(found);
@@ -358,7 +464,7 @@ fn same_scalar(profile: &Profile, pattern: &str, sent: &Json, held: &Json) -> bo
         }
         return ours == theirs;
     }
-    sent == held || (is_empty(sent) && is_empty(held))
+    sent == held || (profile.empties_equal && is_empty(sent) && is_empty(held))
 }
 
 /// A number's value.

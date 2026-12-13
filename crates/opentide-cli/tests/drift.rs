@@ -15,11 +15,12 @@ use opentide_cli::commands::drift::{Args, Context, run_with};
 use opentide_cli::commands::result::{ExitCode, Status};
 use opentide_cli::env::Env;
 use opentide_cli::json::Json;
+use opentide_connectors::Registry;
 use opentide_connectors::connector::{
-    Audit, AuditRequest, AuditState, Auditor, BoxFuture, Expect, Platform, TenantContext,
+    Audit, AuditError, AuditRequest, AuditState, Auditor, BoxFuture, Expect, Platform,
+    TenantContext,
 };
 use opentide_connectors::drift::{Difference, Kind};
-use opentide_connectors::{ConnectorError, Registry};
 
 /// A Datadog whose reads are scripted by remote id, and which keeps every
 /// request it was asked.
@@ -36,7 +37,7 @@ impl Auditor for Scripted {
         &'a self,
         cx: TenantContext<'a>,
         request: &'a AuditRequest,
-    ) -> BoxFuture<'a, Result<Audit, ConnectorError>> {
+    ) -> BoxFuture<'a, Result<Audit, AuditError>> {
         self.asked.lock().unwrap().push((
             cx.tenant.label.tenant.clone(),
             request.rule_id.clone(),
@@ -62,12 +63,7 @@ impl Auditor for Scripted {
                 state: AuditState::Lingering,
                 differences: Vec::new(),
             }),
-            other => Err(ConnectorError::refused(
-                "datadog",
-                "?",
-                format!("unexpected id {other}"),
-                None,
-            )),
+            _ => Err(AuditError::answered(403)),
         };
         Box::pin(async move { audit })
     }
@@ -241,7 +237,7 @@ fn each_rule_is_read_back_by_the_id_a_deploy_addresses_and_reported() {
         Json::from(1usize)
     );
     assert_eq!(
-        *at(&report.outcome.data["summary"], "rules"),
+        *at(&report.outcome.data["summary"], "objects"),
         Json::from(9usize)
     );
     let drifted = at(&report.outcome.data["findings"], "1");
@@ -269,7 +265,7 @@ fn the_markdown_report_is_written_for_an_issue_and_drift_can_be_allowed() {
     assert_eq!(report.outcome.status, Status::Issues);
     let text = std::fs::read_to_string(ws.path().join("drift.md")).unwrap();
     assert!(
-        text.starts_with("<!-- opentide-drift -->\n# opentide drift: 8 rules out of step"),
+        text.starts_with("<!-- opentide-drift -->\n# opentide drift: 8 objects out of step"),
         "{text}"
     );
     assert!(text.contains("## Changed on the tenant (1)"), "{text}");

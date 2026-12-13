@@ -11,9 +11,6 @@ use crate::json::Json;
 /// finds it by this marker.
 pub const MARKER: &str = "<!-- opentide-drift -->";
 
-/// The longest value a table cell shows, in characters.
-const CELL_CHARS: usize = 120;
-
 /// What a state is called in a heading.
 fn heading(state: &str) -> &'static str {
     match state {
@@ -58,8 +55,29 @@ fn advice(state: &str) -> &'static str {
     }
 }
 
-/// A value as one table cell: compact JSON, cut, pipes and newlines escaped,
-/// in a code span.
+/// `text` as a code span of one line, safe in a table cell: a tenant chooses
+/// its keys and its values, so the span is fenced by more backticks than the
+/// text holds in a row (a backtick cannot be escaped inside a span), its pipes
+/// are escaped and its line breaks are spaces.
+fn code(text: &str) -> String {
+    let flat = text.replace(['\r', '\n'], " ");
+    let mut longest = 0;
+    let mut run = 0;
+    for character in flat.chars() {
+        run = if character == '`' { run + 1 } else { 0 };
+        longest = longest.max(run);
+    }
+    let fence = "`".repeat(longest + 1);
+    let flat = flat.replace('|', "\\|");
+    if longest == 0 {
+        format!("{fence}{flat}{fence}")
+    } else {
+        format!("{fence} {flat} {fence}")
+    }
+}
+
+/// A value as one table cell: compact JSON, cut at the report's length
+/// ([`opentide_connectors::drift::shorten`]), in a code span.
 fn cell(value: Option<&Json>) -> String {
     let Some(value) = value else {
         return "—".to_owned();
@@ -68,16 +86,7 @@ fn cell(value: Option<&Json>) -> String {
         Json::Str(text) => text.clone(),
         other => other.to_compact(),
     };
-    let mut cut: String = text.chars().take(CELL_CHARS).collect();
-    if text.chars().count() > CELL_CHARS {
-        cut.push('…');
-    }
-    let escaped = cut
-        .replace('\\', "\\\\")
-        .replace('|', "\\|")
-        .replace(['\r', '\n'], " ")
-        .replace('`', "'");
-    format!("`{escaped}`")
+    code(&opentide_connectors::drift::shorten(&text))
 }
 
 /// Plain text in a table cell or a heading: pipes escaped, one line.
@@ -95,13 +104,16 @@ fn title(all: &IndexMap<&'static str, usize>, drift: usize) -> String {
             .sum()
     };
     let unread = count(&["unreadable", "not_reached"]);
-    let rules = |n: usize| if n == 1 { "rule" } else { "rules" };
+    let objects = |n: usize| if n == 1 { "object" } else { "objects" };
     if drift > 0 {
-        format!("# opentide drift: {drift} {} out of step\n\n", rules(drift))
+        format!(
+            "# opentide drift: {drift} {} out of step\n\n",
+            objects(drift)
+        )
     } else if unread > 0 {
         format!(
             "# opentide drift: {unread} {} could not be read\n\n",
-            rules(unread)
+            objects(unread)
         )
     } else if count(&["in_sync"]) == 0 {
         "# opentide drift: nothing compared\n\n".to_owned()
@@ -156,32 +168,35 @@ fn summary(out: &mut String, findings: &[Finding], all: &IndexMap<&'static str, 
 fn rule_section(out: &mut String, finding: &Finding) {
     let rule = &finding.expected;
     out.push_str(&format!(
-        "### {} — `{}/{}`\n\n",
+        "### {} — {}\n\n",
         plain(&rule.name),
-        rule.platform,
-        rule.tenant
+        code(&format!("{}/{}", rule.platform, rule.tenant))
     ));
     out.push_str(&format!(
-        "UUID `{}` · status `{}` · expected {}",
-        rule.uuid,
-        rule.status,
+        "kind `{}` · UUID {} · status {} · expected {}",
+        super::RULE,
+        code(&rule.uuid),
+        code(&rule.status),
         super::expect_name(&rule.action)
     ));
     if let Some(id) = &finding.remote_id
         && id != &rule.uuid
     {
-        out.push_str(&format!(" · remote id `{}`", plain(id)));
+        out.push_str(&format!(" · remote id {}", code(id)));
     }
     out.push_str("\n\n");
     if let Some(reason) = &finding.reason {
         out.push_str(&format!("> {}\n\n", plain(reason)));
     }
+    if finding.state == "drifted" && finding.differences.is_empty() {
+        out.push_str("The next deploy would rewrite it; no differing field was identified.\n\n");
+    }
     if !finding.differences.is_empty() {
         out.push_str("| Field | Change | Repository | Tenant |\n|---|---|---|---|\n");
         for difference in &finding.differences {
             out.push_str(&format!(
-                "| `{}` | {} | {} | {} |\n",
-                plain(&difference.path),
+                "| {} | {} | {} | {} |\n",
+                code(&difference.path),
                 difference.kind.name(),
                 cell(difference.expected.as_ref()),
                 cell(difference.observed.as_ref()),
@@ -290,7 +305,7 @@ mod tests {
         );
         assert!(text.starts_with(MARKER), "{text}");
         assert!(
-            text.contains("# opentide drift: 1 rule out of step"),
+            text.contains("# opentide drift: 1 object out of step"),
             "{text}"
         );
         assert!(text.contains("| sentinel | prod | 1 | 1 |"), "{text}");
@@ -321,7 +336,7 @@ mod tests {
             "9.9.9",
         );
         assert!(
-            text.contains("# opentide drift: 1 rule could not be read"),
+            text.contains("# opentide drift: 1 object could not be read"),
             "{text}"
         );
         assert!(!text.contains("tenants in sync"), "{text}");

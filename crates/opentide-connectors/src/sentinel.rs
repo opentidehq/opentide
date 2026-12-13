@@ -453,7 +453,10 @@ const DURATIONS: [&str; 4] = [
 /// default ARM gives a member the rule leaves out ([`arm_default`]). A
 /// member opentide sent once and no longer sends keeps its value until a
 /// write replaces it: the rule is then not held, and is written.
-fn holds(held: &Json, sent: &Json) -> bool {
+///
+/// A deploy calls this before its `PUT`, and `opentide drift` calls the same
+/// function for its verdict ([`crate::connector::Audit::of`]).
+pub fn holds(held: &Json, sent: &Json) -> bool {
     same_object(sent, held, Level::Rule)
 }
 
@@ -1073,7 +1076,14 @@ pub const DRIFT: crate::drift::Profile = crate::drift::Profile {
     seconds: drift_seconds,
     sets: &[],
     trim_end: false,
+    // ARM ids and the people behind `systemData` are the server's, never
+    // compared; the tenant's own identifiers are masked from every printed
+    // value (`crate::drift::mask`).
     secrets: &[],
+    omitted: crate::drift::no_default,
+    required: &["enabled"],
+    null_is_absent: false,
+    empties_equal: true,
 };
 
 /// [`DRIFT`]'s defaults: ARM's trigger ([`arm_default`]).
@@ -1092,23 +1102,26 @@ fn drift_seconds(text: &str) -> Option<i64> {
 }
 
 impl crate::connector::Auditor for Sentinel {
-    /// The `GET` of the analytics rule a deploy makes before its `PUT`,
-    /// compared as the deploy compares it ([`DRIFT`]).
+    /// The `GET` of the analytics rule a deploy makes before its `PUT`, and
+    /// the verdict of the deploy's own check ([`holds`]): the rule is in sync
+    /// when a deploy would not write it. [`DRIFT`] lists the fields that
+    /// differ.
     fn audit<'a>(
         &'a self,
         cx: TenantContext<'a>,
         request: &'a crate::connector::AuditRequest,
-    ) -> BoxFuture<'a, Result<crate::connector::Audit, ConnectorError>> {
+    ) -> BoxFuture<'a, Result<crate::connector::Audit, crate::connector::AuditError>> {
         Box::pin(async move {
             self.open_tenant(cx).await?;
-            let held = self.read(cx, &request.rule_id).await?.map_err(|error| {
-                ConnectorError::refused(PLATFORM, &cx.tenant.label.tenant, error.to_string(), None)
-            })?;
+            let held = self
+                .read(cx, &request.rule_id)
+                .await?
+                .map_err(|error| crate::connector::AuditError::answered(error.status))?;
             Ok(crate::connector::Audit::of(
                 request.expect,
-                &request.body,
                 held.as_ref(),
-                &DRIFT,
+                |held| !holds(held, &request.body),
+                |held| crate::drift::diff(&request.body, held, &DRIFT),
             ))
         })
     }

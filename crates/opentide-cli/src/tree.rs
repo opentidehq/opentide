@@ -667,6 +667,13 @@ pub struct DriftArgs {
     )]
     pub tenants: Vec<String>,
     #[arg(
+        long = "kind",
+        help = "Only this object kind (repeatable); `rule` is the one registered",
+        action = clap::ArgAction::Append,
+        value_name = "KIND"
+    )]
+    pub kinds: Vec<String>,
+    #[arg(
         long = "format",
         help = "Report format: text, markdown (an issue's body) or json (the report alone)",
         value_name = "FORMAT"
@@ -1928,7 +1935,7 @@ pub enum RootCommand {
     #[command(
         name = "drift",
         about = "Compare each tenant's rules with the repository and report drift",
-        long_about = "Compare each tenant's rules with the repository and report drift\n\nEvery rule the repository deploys is compiled for each tenant it reaches,\nas deploy --dry-run compiles it, then read back from the tenant and\ncompared field by field, as a deploy compares it before it writes. A rule\nis in sync when the next deploy would send it nothing. Nothing is written\nto a tenant. Exits 1 when a rule drifted or could not be read.",
+        long_about = "Compare each tenant's rules with the repository and report drift\n\nEvery rule the repository deploys is compiled for each tenant it reaches,\nas deploy --dry-run compiles it, then read back from the tenant and\ncompared field by field, as a deploy compares it before it writes. A rule\nis in sync when the next deploy would send it nothing. Nothing is written\nto a tenant. Exits 1 when a rule drifted or could not be read, and 2 when\nthe comparison could not run.",
         after_help = "Examples:\n  $ opentide drift\n  $ opentide drift --platform sentinel --tenant prod\n  $ opentide --json drift --format markdown --output drift.md"
     )]
     Drift(DriftArgs),

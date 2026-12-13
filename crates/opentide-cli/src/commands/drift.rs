@@ -12,7 +12,10 @@
 //! rule is in sync exactly when the next deploy would send it nothing.
 //!
 //! Nothing is written to a tenant. A platform with no read-back is reported
-//! `supported: false`, never as a pass. The report prints as text, as the
+//! `supported: false`, never as a pass. A run that fails for any cause but
+//! drift (a configuration that does not load, a plan that fails, a report
+//! that cannot be written) exits 2: exit 1 always means a finished
+//! comparison. The report prints as text, as the
 //! `--json` document, or as Markdown (`--format markdown`) for an issue's
 //! body, to stdout or to `--output`.
 
@@ -21,10 +24,12 @@ use std::path::Path;
 use indexmap::IndexMap;
 use opentide_compile::Owned;
 use opentide_compile::dry_run::{self, Request};
-use opentide_connectors::connector::{Audit, AuditRequest, Auditor, Expect, TenantContext};
+use opentide_connectors::connector::{
+    Audit, AuditError, AuditFailure, AuditRequest, Auditor, Expect, TenantContext,
+};
 use opentide_connectors::credentials::Mode as Resolve;
 use opentide_connectors::drift::Difference;
-use opentide_connectors::{ConnectorError, Environment, Registry};
+use opentide_connectors::{Environment, Registry};
 use opentide_schema::platforms::PlatformKey;
 use opentide_schema::vocab::Vocabularies;
 use opentide_workspace::OsFs;
@@ -52,6 +57,14 @@ pub const DRIFT_INCOMPLETE: &str = "drift_incomplete";
 /// `--format`'s values.
 pub const FORMATS: [&str; 3] = ["text", "markdown", "json"];
 
+/// The object kinds drift compares (RFC 0024 section 12): a platform
+/// registers each kind it deploys. Only `rule` is registered; another kind
+/// joins by registering a read and an unchanged check for it.
+pub const KINDS: [&str; 1] = ["rule"];
+
+/// The kind of a deployed rule.
+pub const RULE: &str = "rule";
+
 /// The command's arguments.
 #[derive(Clone, Debug, Default)]
 pub struct Args {
@@ -59,6 +72,9 @@ pub struct Args {
     pub platform: Option<String>,
     /// `--tenant`: only these tenants (by name).
     pub tenants: Vec<String>,
+    /// `--kind`: only these object kinds ([`KINDS`]); every registered kind
+    /// when empty.
+    pub kinds: Vec<String>,
     /// `--format`: `text` (default), `markdown` or `json` (the report
     /// alone, without the envelope).
     pub format: Option<String>,
@@ -118,7 +134,8 @@ pub struct Finding {
     /// The fields that differ, for `drifted`.
     pub differences: Vec<Difference>,
     /// Why, for `unreadable`, `not_reached`, `not_deployed` and
-    /// `unsupported`.
+    /// `unsupported`: a class and a status with a fixed message, never the
+    /// vendor's text or a request's URL.
     pub reason: Option<String>,
 }
 
@@ -140,6 +157,7 @@ impl Finding {
     /// The finding as the document holds it.
     pub fn to_json(&self) -> Json {
         let mut row = Object::new();
+        row.insert("kind".into(), Json::str(RULE));
         row.insert("platform".into(), Json::str(&self.expected.platform));
         row.insert("tenant".into(), Json::str(&self.expected.tenant));
         row.insert("uuid".into(), Json::str(&self.expected.uuid));
@@ -280,10 +298,27 @@ pub fn run_with(args: &Args, cx: &Context<'_>, registry: &Registry) -> Report {
             &FORMATS,
         );
     }
+    if let Some(kind) = args
+        .kinds
+        .iter()
+        .find(|kind| !KINDS.contains(&kind.as_str()))
+    {
+        return Report::usage(
+            COMMAND,
+            format!(
+                "--kind must be one of the registered kinds ({}), not {kind}",
+                KINDS.join(", ")
+            ),
+            "usage_invalid_choice",
+            "--kind",
+            Some(kind),
+            &KINDS,
+        );
+    }
     let (_, options) = placement(cx.repo, cx.env, cx.cwd);
     let workspace = match super::open_for(COMMAND, options) {
         Ok(workspace) => workspace,
-        Err(refused) => return *refused,
+        Err(refused) => return not_a_comparison(*refused),
     };
     let owned = match Owned::new(
         &Vocabularies::bundled(),
@@ -293,7 +328,7 @@ pub fn run_with(args: &Args, cx: &Context<'_>, registry: &Registry) -> Report {
         Err(error) => {
             return Report::failed(
                 COMMAND,
-                ExitCode::Failure,
+                ExitCode::Usage,
                 Failure::new(error.code(), error.to_string()),
             );
         }
@@ -336,7 +371,7 @@ pub fn run_with(args: &Args, cx: &Context<'_>, registry: &Registry) -> Report {
             .to_owned();
         return Report::failed(
             COMMAND,
-            ExitCode::Failure,
+            ExitCode::Usage,
             Failure::new(
                 super::COMMAND_FAILED,
                 format!("drift needs the deploy plan: {message}"),
@@ -350,6 +385,15 @@ pub fn run_with(args: &Args, cx: &Context<'_>, registry: &Registry) -> Report {
     let findings = audit_all(&expected, &owned, &root, cx, registry);
     crate::app::release(workspace);
     report(args, cx, &findings)
+}
+
+/// A run that kept the comparison from running exits 2, never with drift's
+/// code 1 (RFC 0024 section 8.2).
+fn not_a_comparison(mut report: Report) -> Report {
+    if report.outcome.exit_code == ExitCode::Failure {
+        report.outcome.exit_code = ExitCode::Usage;
+    }
+    report
 }
 
 /// Reads back every expected rule, tenant by tenant.
@@ -385,7 +429,8 @@ fn audit_all(
                 state: "unsupported",
                 differences: Vec::new(),
                 reason: Some(format!(
-                    "{platform} has no read-back yet: drift cannot compare its rules (supported: false)"
+                    "{platform} has no read-back yet: drift cannot compare its rules \
+                     (supported: false)"
                 )),
             }));
             continue;
@@ -448,7 +493,7 @@ fn audit_tenant(
         cx.proxy,
     ) {
         Ok(connection) => connection,
-        Err(error) => return unchecked("not_reached", error.to_string()),
+        Err(error) => return unchecked("not_reached", AuditError::of(&error).reason()),
     };
     let cancel = CancellationToken::new();
     let context = TenantContext {
@@ -456,6 +501,8 @@ fn audit_tenant(
         http: &http,
         cancel: &cancel,
     };
+    let ids = identifiers(setup);
+    let identifiers: Vec<&str> = ids.iter().map(String::as_str).collect();
     let mut findings = Vec::new();
     for rule in rules {
         let Some(id) = remote_id(root, rule) else {
@@ -488,17 +535,23 @@ fn audit_tenant(
                 expected: (*rule).clone(),
                 remote_id: Some(id),
                 state: state.name(),
-                differences,
+                differences: differences
+                    .iter()
+                    .map(|difference| difference.masked(&identifiers))
+                    .collect(),
                 reason: None,
             },
             Err(error) => {
-                let stop = matches!(error, ConnectorError::Cancelled);
+                let stop = error.class == AuditFailure::Cancelled;
                 let finding = Finding {
                     expected: (*rule).clone(),
                     remote_id: Some(id),
                     state: if stop { "not_reached" } else { "unreadable" },
                     differences: Vec::new(),
-                    reason: Some(error.to_string()),
+                    reason: Some(opentide_connectors::drift::mask(
+                        &error.reason(),
+                        &identifiers,
+                    )),
                 };
                 if stop {
                     findings.push(finding);
@@ -511,6 +564,26 @@ fn audit_tenant(
     findings
 }
 
+/// The identifiers of a tenant's setup (a subscription, a resource group, a
+/// workspace, a site, a space): every text of at least four characters, which
+/// a report masks wherever it appears in a printed value
+/// ([`opentide_connectors::drift::mask`]).
+fn identifiers(setup: &opentide_core::json::Object) -> Vec<String> {
+    fn walk(value: &Json, found: &mut Vec<String>) {
+        match value {
+            Json::Str(text) if text.chars().count() >= 4 => found.push(text.clone()),
+            Json::Array(items) => items.iter().for_each(|item| walk(item, found)),
+            Json::Object(members) => members.values().for_each(|item| walk(item, found)),
+            _ => {}
+        }
+    }
+    let mut found = Vec::new();
+    setup.values().for_each(|value| walk(value, &mut found));
+    found.sort();
+    found.dedup();
+    found
+}
+
 /// One read, on the shared runtime, Ctrl-C watched.
 fn read_one(
     auditor: &dyn Auditor,
@@ -518,26 +591,18 @@ fn read_one(
     request: &AuditRequest,
     cancel: &CancellationToken,
     cx: &Context<'_>,
-) -> Result<Audit, ConnectorError> {
+) -> Result<Audit, AuditError> {
     let ran = opentide_connectors::runtime::sync_call(|| {
         opentide_connectors::runtime::block_on(watched(
-            auditor.audit(context, request),
+            async { Ok(auditor.audit(context, request).await) },
             cancel,
             cx.interrupted,
         ))
     });
     match ran {
-        Ok(Ok(result)) => result,
-        Ok(Err(error)) => Err(ConnectorError::Crashed {
-            platform: context.tenant.label.platform.clone(),
-            tenant: context.tenant.label.tenant.clone(),
-            message: error.to_string(),
-        }),
-        Err(_) => Err(ConnectorError::Crashed {
-            platform: context.tenant.label.platform.clone(),
-            tenant: context.tenant.label.tenant.clone(),
-            message: "the read stopped unexpectedly".into(),
-        }),
+        Ok(Ok(Ok(result))) => result,
+        Ok(Ok(Err(error))) => Err(AuditError::of(&error)),
+        Ok(Err(_)) | Err(_) => Err(AuditError::new(AuditFailure::Crashed)),
     }
 }
 
@@ -551,13 +616,14 @@ pub fn counts(findings: &[Finding]) -> IndexMap<&'static str, usize> {
     counts
 }
 
-/// The report's document: `summary`, `platforms` and `findings` (every
-/// rule that is not in sync).
+/// The report's document: `summary` (the objects counted by state),
+/// `platforms` (each with the kinds compared) and `findings` (every object
+/// that is not in sync).
 pub fn document(findings: &[Finding]) -> Object {
     let mut data = Object::new();
     let counts = counts(findings);
     let mut summary = Object::new();
-    summary.insert("rules".into(), Json::from(findings.len()));
+    summary.insert("objects".into(), Json::from(findings.len()));
     for (state, count) in &counts {
         summary.insert((*state).into(), Json::from(*count));
     }
@@ -580,6 +646,7 @@ pub fn document(findings: &[Finding]) -> Object {
                     let mut row = Object::new();
                     row.insert("platform".into(), Json::str(platform));
                     row.insert("supported".into(), Json::Bool(supported));
+                    row.insert("kinds".into(), Json::Array(vec![Json::str(RULE)]));
                     row.insert(
                         "tenants".into(),
                         Json::Array(tenants.into_iter().map(Json::str).collect()),

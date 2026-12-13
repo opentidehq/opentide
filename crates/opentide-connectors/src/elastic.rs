@@ -1240,11 +1240,8 @@ impl Elastic {
             deployed,
             warnings: warnings.clone(),
         };
-        let mut compiled = rule.payload.as_object().cloned().unwrap_or_default();
-        compiled.insert(
-            "enabled".into(),
-            Json::Bool(rule.strategy != Strategy::Disablement),
-        );
+        let disabled = rule.strategy == Strategy::Disablement;
+        let compiled = replaced(&rule.payload, disabled, None);
         let get = match client.get_rule(cx, rule_id).await {
             Ok(answer) => answer,
             Err(error @ (ConnectorError::Cancelled | ConnectorError::Unreachable { .. })) => {
@@ -1260,7 +1257,7 @@ impl Elastic {
         };
         tenant_refused_lookup(cx, &get)?;
         if get.status == 404 {
-            let answer = match client.create_rule(cx, &Json::Object(compiled)).await {
+            let answer = match client.create_rule(cx, &compiled).await {
                 Ok(answer) => answer,
                 Err(error @ (ConnectorError::Cancelled | ConnectorError::Unreachable { .. })) => {
                     return Err(error.into());
@@ -1300,17 +1297,10 @@ impl Elastic {
                 error: "refusing to modify prebuilt rule".into(),
             }));
         }
-        for key in PRESERVED_FIELDS {
-            if !compiled.contains_key(key)
-                && let Some(value) = remote.get(key)
-            {
-                compiled.insert(key.into(), value.clone());
-            }
-        }
-        let compiled = Json::Object(compiled);
         // The tenant holds the rule as a replace would write it: nothing to
-        // send (#1711).
-        if holds(&remote, &compiled) {
+        // send (#1711). `opentide drift` asks the same function.
+        let compiled = replaced(&rule.payload, disabled, Some(&remote));
+        if unchanged(&remote, &rule.payload, disabled) {
             return Ok(with(Deployed::Unchanged));
         }
         if remote.get("type") != compiled.get("type") {
@@ -1806,12 +1796,26 @@ pub const DRIFT: crate::drift::Profile = crate::drift::Profile {
     seconds: crate::drift::no_seconds,
     sets: &[],
     trim_end: false,
-    secrets: &[],
+    // What an action or a response action carries (a webhook body, an email,
+    // a command) is the tenant's; a report says only that it changed.
+    secrets: &["actions[].params", "response_actions[].params"],
+    omitted: crate::drift::no_default,
+    required: &[],
+    null_is_absent: false,
+    empties_equal: false,
 };
 
 /// [`DRIFT`]'s defaults: Kibana's, at the top of the rule.
 fn drift_default(pattern: &str, value: &Json) -> bool {
     kibana_default(pattern).is_some_and(|default| same(&default, value))
+}
+
+/// Whether the tenant's rule (`remote`) is already what a deploy of `body`
+/// would leave, so that the deploy writes nothing: [`holds`] of the rule
+/// [`replaced`] would write. The deploy's own check, which `opentide drift`
+/// calls for its verdict.
+pub fn unchanged(remote: &Json, body: &Json, disabled: bool) -> bool {
+    holds(remote, &replaced(body, disabled, Some(remote)))
 }
 
 /// The rule a replace would leave on the tenant, from the dry run's body
@@ -1837,50 +1841,42 @@ pub fn replaced(body: &Json, disabled: bool, remote: Option<&Json>) -> Json {
 
 impl crate::connector::Auditor for Elastic {
     /// The rule lookup a deploy makes before it writes (`GET
-    /// .../api/detection_engine/rules?rule_id=`), compared as the deploy
-    /// compares it ([`DRIFT`], [`replaced`]). A `404` is a missing rule; a
-    /// refused key or a gateway fails the tenant.
+    /// .../api/detection_engine/rules?rule_id=`), and the verdict of the
+    /// deploy's own check ([`unchanged`]): the rule is in sync when a deploy
+    /// would not replace it. [`DRIFT`] lists the fields that differ, against
+    /// the rule a replace would write ([`replaced`]). A `404` is a missing
+    /// rule.
     fn audit<'a>(
         &'a self,
         cx: TenantContext<'a>,
         request: &'a crate::connector::AuditRequest,
-    ) -> BoxFuture<'a, Result<crate::connector::Audit, ConnectorError>> {
+    ) -> BoxFuture<'a, Result<crate::connector::Audit, crate::connector::AuditError>> {
         Box::pin(async move {
-            let tenant = cx.tenant.label.tenant.clone();
+            use crate::connector::AuditError;
             let client = client(cx)?;
             let get = client.get_rule(cx, &request.rule_id).await?;
             if let Err(error) = tenant_refused_lookup(cx, &get) {
                 return Err(match error {
-                    ElasticError::Connector(error) => error,
-                    other => ConnectorError::refused(PLATFORM, &tenant, other.to_string(), None),
+                    ElasticError::Connector(error) => AuditError::of(&error),
+                    _ => AuditError::answered(get.status),
                 });
             }
             let remote = match get.status {
                 404 => None,
-                200 => Some(get.json().ok_or_else(|| ConnectorError::Answer {
-                    platform: PLATFORM.into(),
-                    tenant: tenant.clone(),
-                    address: client.kibana_base.clone(),
-                    reason: "Kibana answered the rule lookup with a body that is not JSON".into(),
-                })?),
-                status => {
-                    return Err(ConnectorError::refused(
-                        PLATFORM,
-                        &tenant,
-                        format!(
-                            "the rule lookup answered HTTP {status}: {}",
-                            kibana_error(&get)
-                        ),
-                        None,
-                    ));
-                }
+                200 => Some(
+                    get.json()
+                        .ok_or(AuditError::new(crate::connector::AuditFailure::Unreadable))?,
+                ),
+                status => return Err(AuditError::answered(status)),
             };
-            let expected = replaced(&request.body, request.disabled, remote.as_ref());
             Ok(crate::connector::Audit::of(
                 request.expect,
-                &expected,
                 remote.as_ref(),
-                &DRIFT,
+                |remote| !unchanged(remote, &request.body, request.disabled),
+                |remote| {
+                    let expected = replaced(&request.body, request.disabled, Some(remote));
+                    crate::drift::diff(&expected, remote, &DRIFT)
+                },
             ))
         })
     }

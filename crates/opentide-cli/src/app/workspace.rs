@@ -83,6 +83,7 @@ impl Run<'_> {
             &crate::commands::drift::Args {
                 platform: args.platform.as_ref().map(|platform| platform.0.clone()),
                 tenants: args.tenants.clone(),
+                kinds: args.kinds.clone(),
                 format: args.format.clone(),
                 output: args.output.clone(),
                 allow_drift: args.allow_drift,

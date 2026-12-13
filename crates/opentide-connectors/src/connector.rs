@@ -1449,29 +1449,148 @@ pub struct Audit {
 
 impl Audit {
     /// The verdict on the rule the tenant answered (`held`, `None` when it
-    /// has none) under the platform's `profile`: [`crate::drift::diff`] of
-    /// `expected`, the body a deploy would send, against it.
+    /// has none).
+    ///
+    /// `would_write` is the platform's own unchanged check, the function its
+    /// deploy calls before it writes (Sentinel `holds`, Elastic `unchanged`,
+    /// Datadog `unchanged_check`): `true` when the deploy would write the rule
+    /// to `held`. It alone decides between [`AuditState::InSync`] and
+    /// [`AuditState::Drifted`]. `explain` lists the fields that differ
+    /// ([`crate::drift::diff`] under the platform's profile), and runs only
+    /// for a rule the deploy would write: a rule it skips is in sync whatever
+    /// the profile would list. A rule the deploy would write and `explain`
+    /// finds no field in is still [`AuditState::Drifted`], with no
+    /// differences.
     pub fn of(
         expect: Expect,
-        expected: &opentide_compile::Json,
         held: Option<&opentide_compile::Json>,
-        profile: &crate::drift::Profile,
+        would_write: impl FnOnce(&opentide_compile::Json) -> bool,
+        explain: impl FnOnce(&opentide_compile::Json) -> Vec<crate::drift::Difference>,
     ) -> Self {
         let (state, differences) = match (expect, held) {
             (Expect::Absent, None) => (AuditState::InSync, Vec::new()),
             (Expect::Absent, Some(_)) => (AuditState::Lingering, Vec::new()),
             (Expect::Present, None) => (AuditState::Missing, Vec::new()),
-            (Expect::Present, Some(held)) => {
-                let found = crate::drift::diff(expected, held, profile);
-                let state = if found.is_empty() {
-                    AuditState::InSync
-                } else {
-                    AuditState::Drifted
-                };
-                (state, found)
+            (Expect::Present, Some(held)) if would_write(held) => {
+                (AuditState::Drifted, explain(held))
             }
+            (Expect::Present, Some(_)) => (AuditState::InSync, Vec::new()),
         };
         Self { state, differences }
+    }
+}
+
+/// Why a read-back failed: a fixed class and, when the tenant answered, its
+/// HTTP status, never the vendor's text or the request's URL (which carry
+/// subscription, workspace, project and principal ids; RFC 0024 section 9.3).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct AuditError {
+    /// What failed.
+    pub class: AuditFailure,
+    /// The HTTP status the tenant answered, when it did.
+    pub status: Option<u16>,
+}
+
+/// The classes of [`AuditError`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum AuditFailure {
+    /// The run was stopped (Ctrl-C).
+    Cancelled,
+    /// The tenant could not be reached.
+    Unreachable,
+    /// The tenant sent no complete answer in time.
+    Timeout,
+    /// The tenant refused the credentials.
+    Authentication,
+    /// The tenant refused the read.
+    Refused,
+    /// The tenant answered with a body that could not be read.
+    Unreadable,
+    /// A gateway answered for the tenant, or the tenant failed.
+    Unavailable,
+    /// The tenant's settings or credentials cannot be used.
+    Setup,
+    /// The connector stopped unexpectedly.
+    Crashed,
+}
+
+impl AuditError {
+    /// A failure of `class`, without a status.
+    pub const fn new(class: AuditFailure) -> Self {
+        Self {
+            class,
+            status: None,
+        }
+    }
+
+    /// A failure of `class` with the HTTP `status` the tenant answered.
+    pub const fn with_status(class: AuditFailure, status: u16) -> Self {
+        Self {
+            class,
+            status: Some(status),
+        }
+    }
+
+    /// The reason a report prints: the class and the status, with a fixed
+    /// message (`refused (HTTP 403)`).
+    pub fn reason(self) -> String {
+        let class = match self.class {
+            AuditFailure::Cancelled => "interrupted",
+            AuditFailure::Unreachable => "tenant unreachable",
+            AuditFailure::Timeout => "no answer in time",
+            AuditFailure::Authentication => "credentials refused",
+            AuditFailure::Refused => "refused",
+            AuditFailure::Unreadable => "answer not readable",
+            AuditFailure::Unavailable => "tenant unavailable",
+            AuditFailure::Setup => "tenant setup unusable",
+            AuditFailure::Crashed => "read stopped unexpectedly",
+        };
+        match self.status {
+            Some(status) => format!("{class} (HTTP {status})"),
+            None => class.to_owned(),
+        }
+    }
+
+    /// The failure a [`ConnectorError`] is, by its class alone: its text
+    /// can carry the tenant's own words.
+    pub fn of(error: &ConnectorError) -> Self {
+        match error {
+            ConnectorError::Cancelled => Self::new(AuditFailure::Cancelled),
+            ConnectorError::Unreachable { .. } | ConnectorError::NetworkUnavailable { .. } => {
+                Self::new(AuditFailure::Unreachable)
+            }
+            ConnectorError::Timeout { .. } | ConnectorError::QueryTimedOut { .. } => {
+                Self::new(AuditFailure::Timeout)
+            }
+            ConnectorError::Answer { .. } => Self::new(AuditFailure::Unreadable),
+            ConnectorError::Setup { .. } | ConnectorError::MissingCredential { .. } => {
+                Self::new(AuditFailure::Setup)
+            }
+            ConnectorError::Authentication { .. } => Self::new(AuditFailure::Authentication),
+            ConnectorError::Gateway { status, .. }
+            | ConnectorError::Inconclusive { status, .. } => {
+                Self::with_status(AuditFailure::Unavailable, *status)
+            }
+            ConnectorError::Refused { .. } => Self::new(AuditFailure::Refused),
+            _ => Self::new(AuditFailure::Crashed),
+        }
+    }
+
+    /// A tenant's answer of `status` to the read: `401` and `403` are
+    /// refused credentials, a 5xx an unavailable tenant, anything else a
+    /// refusal.
+    pub const fn answered(status: u16) -> Self {
+        match status {
+            401 | 403 => Self::with_status(AuditFailure::Authentication, status),
+            500..=599 => Self::with_status(AuditFailure::Unavailable, status),
+            _ => Self::with_status(AuditFailure::Refused, status),
+        }
+    }
+}
+
+impl From<ConnectorError> for AuditError {
+    fn from(error: ConnectorError) -> Self {
+        Self::of(&error)
     }
 }
 
@@ -1485,7 +1604,7 @@ pub trait Auditor: Send + Sync {
         &'a self,
         cx: TenantContext<'a>,
         request: &'a AuditRequest,
-    ) -> BoxFuture<'a, Result<Audit, ConnectorError>>;
+    ) -> BoxFuture<'a, Result<Audit, AuditError>>;
 }
 
 /// A platform and what it can do.
