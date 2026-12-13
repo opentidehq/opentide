@@ -2989,6 +2989,75 @@ mod tests {
         assert!(joined(&tenant, &listing, "okta").is_empty());
     }
 
+    /// An update is unchanged ([`RULE_UNCHANGED`], #3548) only when it wrote
+    /// nothing, failed nothing, kept its id and left the binding deployment
+    /// state records as it was: each condition failing alone, the others
+    /// holding, makes it a change.
+    #[test]
+    fn only_an_update_that_wrote_nothing_and_kept_its_binding_is_unchanged() {
+        let recorded = Recorded::new("Shell in container", [7]);
+        let request = |operation: Operation, recorded: Option<Recorded>| {
+            DeployRequest::new("42", operation, Vec::new()).with_recorded(recorded)
+        };
+        let held = RuleOutcome {
+            state: IdChange::Keep,
+            binding: Some(recorded.clone()),
+            warnings: Vec::new(),
+            failure: None,
+            replaces: None,
+            landed: Vec::new(),
+        };
+        let update = request(Operation::Update, Some(recorded.clone()));
+        assert!(held_as_requested(&update, &held));
+
+        // Not an update, all else held.
+        for operation in [Operation::Create, Operation::Disable, Operation::Delete] {
+            assert!(
+                !held_as_requested(&request(operation, Some(recorded.clone())), &held),
+                "{operation:?}"
+            );
+        }
+        // The update failed, wrote nothing.
+        let failed = RuleOutcome {
+            failure: Some(ApiError {
+                code: REQUEST_FAILED,
+                status: Some(500),
+                message: "refused".to_owned(),
+            }),
+            ..held.clone()
+        };
+        assert!(!held_as_requested(&update, &failed));
+        // A write landed.
+        let wrote = RuleOutcome {
+            landed: vec!["joined policy 7 ('Runtime')".to_owned()],
+            ..held.clone()
+        };
+        assert!(!held_as_requested(&update, &wrote));
+        // The id changed.
+        for state in [IdChange::Record("43".to_owned()), IdChange::Forget] {
+            let moved = RuleOutcome {
+                state: state.clone(),
+                ..held.clone()
+            };
+            assert!(!held_as_requested(&update, &moved), "{state:?}");
+        }
+        // Nothing recorded for the rule, and the deploy records nothing.
+        let unbound = RuleOutcome {
+            binding: None,
+            ..held.clone()
+        };
+        assert!(!held_as_requested(
+            &request(Operation::Update, None),
+            &unbound
+        ));
+        // The binding moved: other policies hold the rule.
+        let rebound = RuleOutcome {
+            binding: Some(Recorded::new("Shell in container", [7, 8])),
+            ..held.clone()
+        };
+        assert!(!held_as_requested(&update, &rebound));
+    }
+
     /// `doctor --live` asks for each event source of the workspace's rules a
     /// listed policy the tenant has of the type it joins.
     #[test]
