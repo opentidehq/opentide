@@ -435,7 +435,7 @@ fn configuration_bundled_files_are_the_folder_and_the_models() {
         .iter()
         .map(|path| path.as_str().unwrap())
         .collect();
-    // The oracle is what 0.23.0 shipped; the files added since are listed here.
+    // The recorded table lists what 0.23.0 shipped; the files added since are listed here.
     let added_since_oracle = ["backtest.toml"];
     let without_added: Vec<&str> = every
         .iter()
