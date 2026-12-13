@@ -244,13 +244,28 @@ impl Sentinel {
         cx: TenantContext<'_>,
         rule_id: &str,
     ) -> Result<Result<Option<Json>, ArmError>, ConnectorError> {
+        Ok(match self.read_raw(cx, rule_id).await? {
+            Ok(held) => Ok(Some(held)),
+            Err(error) if error.status == 404 => Ok(None),
+            Err(error) => Err(error),
+        })
+    }
+
+    /// [`Self::read`] with a `404` kept as the [`ArmError`] ARM answered, so
+    /// that `opentide drift` can tell a rule that is gone from a wrong
+    /// workspace ([`rule_not_found`]).
+    async fn read_raw(
+        &self,
+        cx: TenantContext<'_>,
+        rule_id: &str,
+    ) -> Result<Result<Json, ArmError>, ConnectorError> {
         let url = Self::rules_url(cx, Some(rule_id))?;
         match self
             .arm(cx, crate::transport::Method::GET, &url, None)
             .await?
         {
             Ok(answer) => match answer.json() {
-                Some(held) => Ok(Ok(Some(held))),
+                Some(held) => Ok(Ok(held)),
                 None => Err(ConnectorError::Answer {
                     platform: PLATFORM.into(),
                     tenant: cx.tenant.label.tenant.clone(),
@@ -261,7 +276,6 @@ impl Sentinel {
                     ),
                 }),
             },
-            Err(error) if error.status == 404 => Ok(Ok(None)),
             Err(error) => Ok(Err(error)),
         }
     }
@@ -1114,13 +1128,44 @@ impl crate::connector::Auditor for Sentinel {
     ) -> BoxFuture<'a, Result<crate::connector::Audit, crate::connector::AuditError>> {
         Box::pin(async move {
             self.open_tenant(cx).await?;
-            let held = self
-                .read(cx, &request.rule_id)
-                .await?
-                .map_err(|error| crate::connector::AuditError::answered(error.status))?;
+            use crate::connector::{AuditError, AuditFailure};
+            let held = match self.read_raw(cx, &request.rule_id).await? {
+                Ok(held) => Some(held),
+                Err(error) if error.status == 404 && rule_not_found(&error, &request.rule_id) => {
+                    None
+                }
+                // Any other `404` is the route's (a workspace, a resource
+                // group or a subscription that is not there): every rule of
+                // the tenant would read alike.
+                Err(error) if error.status == 404 => {
+                    return Err(AuditError::with_status(AuditFailure::Route, 404));
+                }
+                Err(error) => return Err(AuditError::answered(error.status)),
+            };
             Ok(audit_held(request, held.as_ref()))
         })
     }
+}
+
+/// Whether an ARM `404` to a read of `rule_id` is ARM's answer for that
+/// rule: the error `code` is `ResourceNotFound` (or Sentinel's `NotFound`)
+/// and its `message` names the rule's resource name. ARM words a missing
+/// resource as "The Resource '<type>/<name>' under resource group '<group>'
+/// was not found." ([Resource not found errors][arm]); a missing parent has
+/// its own code (`ResourceGroupNotFound`, `SubscriptionNotFound`,
+/// `ParentResourceNotFound`, `WorkspaceNotFound`) and is the route's, like a
+/// body that is not an ARM error (no code), a message that names another
+/// resource, or one that names none.
+///
+/// [arm]: https://learn.microsoft.com/en-us/azure/azure-resource-manager/troubleshooting/error-not-found
+fn rule_not_found(error: &ArmError, rule_id: &str) -> bool {
+    !rule_id.is_empty()
+        && (error.code.eq_ignore_ascii_case("ResourceNotFound")
+            || error.code.eq_ignore_ascii_case("NotFound"))
+        && error
+            .message
+            .to_lowercase()
+            .contains(&rule_id.to_lowercase())
 }
 
 /// The verdict on the rule the tenant holds (`held`, `None` when it has

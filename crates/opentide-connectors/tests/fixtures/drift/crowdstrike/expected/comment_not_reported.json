@@ -1,4 +1,5 @@
 {
+  "state": "drifted",
   "differences": [
     {
       "expected": "Updated by opentide Crowdstrike Deployer - Author(s) : Amine",
@@ -6,6 +7,5 @@
       "observed": null,
       "path": "comment"
     }
-  ],
-  "in_sync": false
+  ]
 }

@@ -834,12 +834,19 @@ impl<'a> Session<'a> {
     /// `GET /security_monitoring/rules/{id}`: the rule, or `None` when it is
     /// gone (`404`, or `isDeleted: true`).
     pub async fn get_rule(&self, rule_id: &str) -> Result<Option<Object>, Failure> {
+        self.read_rule(rule_id, true).await
+    }
+
+    /// [`Self::get_rule`], where a `404` is the rule's gone (`gone_on_404`)
+    /// or an [`ApiError`] (drift: Datadog's `404` body does not name the id,
+    /// so it cannot be told from a route's).
+    async fn read_rule(&self, rule_id: &str, gone_on_404: bool) -> Result<Option<Object>, Failure> {
         let path = format!("{RULES_PATH}/{}", seg(&self.cx.tenant.label, rule_id)?);
         let action = format!("GET {path}");
         let reply = self
             .request(&crate::transport::Method::GET, &path, None, None)
             .await?;
-        if reply.answer.status == 404 {
+        if reply.answer.status == 404 && gone_on_404 {
             return Ok(None);
         }
         if reply.answer.status >= 300 {
@@ -2122,7 +2129,19 @@ pub struct Datadog {
     clock: Arc<dyn Clock>,
     /// The org's listings of the run, by tenant (#3433).
     listings: Listings,
+    /// The custom rules `opentide drift` listed to tell a rule that is gone
+    /// from a route's `404`: one listing per tenant per run, cleared by
+    /// [`Auditor::begin_run`](crate::connector::Auditor::begin_run).
+    audit_lists: std::sync::Mutex<AuditLists>,
 }
+
+/// [`Datadog::audit_lists`]: each tenant's (by name) behind a lock a read
+/// holds while it asks the tenant, so two audits of one tenant list it once.
+/// `None` until read; a failure is kept as the listing.
+type AuditLists = std::collections::BTreeMap<
+    String,
+    Arc<tokio::sync::Mutex<Option<Result<Arc<Vec<Listed>>, crate::connector::AuditError>>>>,
+>;
 
 impl std::fmt::Debug for Datadog {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -2147,6 +2166,7 @@ impl Datadog {
         Self {
             clock,
             listings: Listings::default(),
+            audit_lists: std::sync::Mutex::default(),
         }
     }
 
@@ -2405,17 +2425,78 @@ fn audit_error(failure: Failure) -> crate::connector::AuditError {
             status: error.http_status(),
         },
         Failure::Tenant(_) => AuditError::new(AuditFailure::Setup),
+        // Datadog's `404` body does not name the rule id (its public API
+        // reference gives only `{"errors": [...]}`), so a rule that is gone
+        // reads like a wrong site or path: the route's, never `missing`.
+        Failure::Api(error) if error.status == 404 => {
+            AuditError::with_status(AuditFailure::Route, 404)
+        }
         Failure::Api(error) => AuditError::answered(error.status),
         Failure::RateLimited(_) => AuditError::with_status(AuditFailure::Unavailable, 429),
     }
 }
 
+impl Datadog {
+    /// Whether the org's custom rules, listed once per tenant for the run,
+    /// hold `rule_id`. A listing that did not complete is its error for every
+    /// rule, never an absence.
+    async fn lists(
+        &self,
+        session: &Session<'_>,
+        tenant: &str,
+        rule_id: &str,
+    ) -> Result<bool, crate::connector::AuditError> {
+        let slot = Arc::clone(
+            self.audit_lists
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .entry(tenant.to_owned())
+                .or_default(),
+        );
+        let mut listing = slot.lock().await;
+        if listing.is_none() {
+            *listing = Some(session.list_rules().await.map(Arc::new).map_err(|failure| {
+                let error = audit_error(failure);
+                if error.stops_the_tenant() {
+                    error
+                } else {
+                    // A listing that cannot be read proves nothing:
+                    // the `404` stays the route's.
+                    crate::connector::AuditError::with_status(
+                        crate::connector::AuditFailure::Route,
+                        404,
+                    )
+                }
+            }));
+        }
+        match listing.as_ref() {
+            Some(Ok(rules)) => Ok(rules.iter().any(|listed| listed.id == rule_id)),
+            Some(Err(error)) => Err(*error),
+            None => Err(crate::connector::AuditError::new(
+                crate::connector::AuditFailure::Crashed,
+            )),
+        }
+    }
+}
+
 impl crate::connector::Auditor for Datadog {
+    /// Forgets every listing: a run never answers with an older run's.
+    fn begin_run(&self) {
+        self.audit_lists
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .clear();
+    }
+
     /// `GET /security_monitoring/rules/{id}`, the read a deploy makes before
     /// it updates, and the verdict of the deploy's own check
     /// ([`unchanged_check`]), the DISABLEMENT case included. [`explain`]
-    /// lists the fields that differ. A rule `GET` finds gone (`404`,
-    /// `isDeleted`) is missing.
+    /// lists the fields that differ. `isDeleted: true` is a rule that is
+    /// gone. Datadog's `404` body does not name the rule (its API reference
+    /// gives only `{"errors": [...]}`), so a `404` proves nothing alone: the
+    /// org's custom rules are listed (once per tenant per run) and the rule
+    /// is gone only when that complete listing lacks its id. A listing that
+    /// holds it, or that fails, leaves the `404` the route's (`not_reached`).
     fn audit<'a>(
         &'a self,
         cx: TenantContext<'a>,
@@ -2423,23 +2504,42 @@ impl crate::connector::Auditor for Datadog {
     ) -> BoxFuture<'a, Result<crate::connector::Audit, crate::connector::AuditError>> {
         Box::pin(async move {
             let session = self.session(cx).map_err(audit_error)?;
-            let held = session
-                .get_rule(&request.rule_id)
-                .await
-                .map_err(audit_error)?
-                .map(Json::Object);
+            let held = match session.read_rule(&request.rule_id, false).await {
+                Ok(held) => held.map(Json::Object),
+                Err(Failure::Api(error)) if error.status == 404 => {
+                    let tenant = cx.tenant.label.tenant.as_str();
+                    if self.lists(&session, tenant, &request.rule_id).await? {
+                        return Err(crate::connector::AuditError::with_status(
+                            crate::connector::AuditFailure::Route,
+                            404,
+                        ));
+                    }
+                    None
+                }
+                Err(failure) => return Err(audit_error(failure)),
+            };
             Ok(audit_held(request, held.as_ref()))
         })
     }
 }
 
 /// The verdict on the rule the tenant holds (`held`, `None` when it has
-/// none): [`unchanged_check`] decides, [`explain`] lists the fields.
+/// none): [`unchanged_check`] decides, [`explain`] lists the fields. A rule
+/// expected disabled that the tenant does not hold is in sync: Datadog's
+/// disable creates nothing for a rule it does not find (`gone`: a warning and
+/// the binding forgotten).
 pub fn audit_held(
     request: &crate::connector::AuditRequest,
     held: Option<&Json>,
 ) -> crate::connector::Audit {
-    crate::connector::Audit::of(
+    use crate::connector::{Audit, AuditState, Expect};
+    if held.is_none() && request.expect == Expect::Present && request.disabled {
+        return Audit {
+            state: AuditState::InSync,
+            differences: Vec::new(),
+        };
+    }
+    Audit::of(
         request.expect,
         held,
         |held| {
