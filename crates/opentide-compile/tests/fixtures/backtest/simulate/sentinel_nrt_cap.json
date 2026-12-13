@@ -1,0 +1,98 @@
+{
+  "behaviour": "Sentinel NRT: at most 30 alerts a run, the 30th a summary (29 + 1)",
+  "source": "RFC 0023 Appendix A.1 (NRT: 30). Microsoft Learn, 'Work with near-real-time (NRT) analytics rules in Microsoft Sentinel'. UNVERIFIED (spec).",
+  "verified": false,
+  "window": {
+    "from": "2026-12-01T00:00:00Z",
+    "to": "2026-12-03T00:00:00Z"
+  },
+  "model": {
+    "unit": "per_result",
+    "trigger": {
+      "comparator": "gt",
+      "threshold": 0
+    },
+    "cap": {
+      "n": 30,
+      "past": "summary"
+    }
+  },
+  "read": {
+    "lookback": "1m",
+    "delay": "2m"
+  },
+  "cases": [
+    {
+      "name": "29_results",
+      "runs": [
+        "2026-12-01T10:02:00Z"
+      ],
+      "observations": [
+        {
+          "at": "2026-12-01T09:59:30Z",
+          "count": 29
+        }
+      ],
+      "expected": {
+        "daily": [
+          29,
+          0
+        ]
+      }
+    },
+    {
+      "name": "30_results",
+      "runs": [
+        "2026-12-01T10:02:00Z"
+      ],
+      "observations": [
+        {
+          "at": "2026-12-01T09:59:30Z",
+          "count": 30
+        }
+      ],
+      "expected": {
+        "daily": [
+          30,
+          0
+        ]
+      }
+    },
+    {
+      "name": "31_results",
+      "runs": [
+        "2026-12-01T10:02:00Z"
+      ],
+      "observations": [
+        {
+          "at": "2026-12-01T09:59:30Z",
+          "count": 31
+        }
+      ],
+      "expected": {
+        "daily": [
+          30,
+          0
+        ]
+      }
+    },
+    {
+      "name": "500_results",
+      "runs": [
+        "2026-12-01T10:02:00Z"
+      ],
+      "observations": [
+        {
+          "at": "2026-12-01T09:59:30Z",
+          "count": 500
+        }
+      ],
+      "expected": {
+        "daily": [
+          30,
+          0
+        ]
+      }
+    }
+  ]
+}

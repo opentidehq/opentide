@@ -1,0 +1,5 @@
+{
+  "field": "severity",
+  "held": "critical",
+  "refused": "outside_schema"
+}

@@ -1,0 +1,5 @@
+{
+  "field": "query",
+  "held": "process_name:cmd.exe AND command_line:*whoami*",
+  "text": "process_name:cmd.exe AND command_line:*whoami*"
+}

@@ -1,0 +1,118 @@
+{
+  "behaviour": "Splunk trigger.throttling per field: after an alert for a value, none for that value for the duration; a result without the field is one group of its own",
+  "source": "RFC 0023 Appendix A.3; Splunk docs, 'Throttle alerts' ('Events with the same value for these fields are suppressed'). The page is silent on a missing field: modelled as one group of the empty value, UNVERIFIED.",
+  "verified": false,
+  "window": {
+    "from": "2026-12-01T00:00:00Z",
+    "to": "2026-12-03T00:00:00Z"
+  },
+  "model": {
+    "unit": "per_result",
+    "suppression": {
+      "duration": "1h",
+      "group_by": [
+        "host"
+      ]
+    }
+  },
+  "read": {
+    "lookback": "15m",
+    "delay": "0s"
+  },
+  "cases": [
+    {
+      "name": "same_value_in_a_run_raises_once",
+      "runs": [
+        "2026-12-01T10:00:00Z"
+      ],
+      "observations": [
+        {
+          "at": "2026-12-01T09:50:00Z",
+          "group": [
+            "a"
+          ]
+        },
+        {
+          "at": "2026-12-01T09:51:00Z",
+          "group": [
+            "a"
+          ]
+        },
+        {
+          "at": "2026-12-01T09:52:00Z",
+          "group": [
+            "b"
+          ]
+        }
+      ],
+      "expected": {
+        "daily": [
+          2,
+          0
+        ]
+      }
+    },
+    {
+      "name": "missing_field_is_one_group",
+      "runs": [
+        "2026-12-01T10:00:00Z"
+      ],
+      "observations": [
+        {
+          "at": "2026-12-01T09:50:00Z",
+          "group": []
+        },
+        {
+          "at": "2026-12-01T09:51:00Z",
+          "group": []
+        },
+        {
+          "at": "2026-12-01T09:52:00Z",
+          "group": [
+            "a"
+          ]
+        }
+      ],
+      "expected": {
+        "daily": [
+          2,
+          0
+        ]
+      }
+    },
+    {
+      "name": "window_ends_at_its_end",
+      "runs": [
+        "2026-12-01T10:00:00Z",
+        "2026-12-01T10:59:00Z",
+        "2026-12-01T11:00:00Z"
+      ],
+      "observations": [
+        {
+          "at": "2026-12-01T09:50:00Z",
+          "group": [
+            "a"
+          ]
+        },
+        {
+          "at": "2026-12-01T10:50:00Z",
+          "group": [
+            "a"
+          ]
+        },
+        {
+          "at": "2026-12-01T10:55:00Z",
+          "group": [
+            "a"
+          ]
+        }
+      ],
+      "expected": {
+        "daily": [
+          2,
+          0
+        ]
+      }
+    }
+  ]
+}
