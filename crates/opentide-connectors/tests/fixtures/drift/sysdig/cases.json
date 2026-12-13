@@ -1,0 +1,46 @@
+{
+  "info_for_informational": {
+    "compiled": "informational"
+  },
+  "exception_with_falco_defaults": {
+    "compiled": "with-exceptions"
+  },
+  "tuning_without_description": {
+    "compiled": "tuning"
+  },
+  "exception_removed_on_the_tenant": {
+    "compiled": "with-exceptions"
+  },
+  "deleted_rule_absent": {
+    "expect": "absent"
+  },
+  "deleted_rule_still_held": {
+    "expect": "absent"
+  },
+  "disabled_rule_left_in_a_recorded_policy": {
+    "disabled": true
+  },
+  "disabled_rule_in_no_policy": {
+    "disabled": true
+  },
+  "disabled_rule_joined_by_hand": {
+    "disabled": true
+  },
+  "disabled_rule_in_a_deleted_policy": {
+    "disabled": true
+  },
+  "disabled_rule_absent": {
+    "disabled": true
+  },
+  "disabled_rule_edited_by_hand_too": {
+    "disabled": true
+  },
+  "disabled_tuning_still_held": {
+    "compiled": "tuning",
+    "disabled": true
+  },
+  "disabled_tuning_gone": {
+    "compiled": "tuning",
+    "disabled": true
+  }
+}

@@ -31,7 +31,7 @@ use opentide_connectors::google_secops::deploy::holds as google_secops_holds;
 use opentide_connectors::splunk::{self, SavedSearch};
 use opentide_connectors::{
     bitdefender, carbon_black, crowdstrike, datadog, elastic, exabeam, graylog, harfanglab,
-    microsoft_defender, sentinel, sentinel_one,
+    microsoft_defender, sentinel, sentinel_one, sysdig,
 };
 
 fn root() -> PathBuf {
@@ -287,6 +287,115 @@ fn splunk_drift_is_the_deploys_check_and_explains_it() {
             !SavedSearch::from_json(held).unwrap().unchanged(&resolved)
         },
     );
+}
+
+/// One Sysdig case: the rule the tenant answers (`None`: it answers `404`
+/// naming the rule), the policies it lists and the ones deployment state
+/// records for the rule. `held/<case>.json` is
+/// `{"rule", "policies", "recorded"}`; `expected/<case>.json` also names the
+/// `state`, since a rule can be missing or lingering as well as drifted.
+#[test]
+fn sysdig_drift_is_the_deploys_check_and_explains_it() {
+    let dir = root().join("sysdig");
+    let compiled = read(&dir.join("compiled.json"));
+    let meta = read(&dir.join("cases.json"));
+    let mut names: Vec<String> = std::fs::read_dir(dir.join("held"))
+        .unwrap()
+        .map(|entry| {
+            let name = entry.unwrap().file_name().into_string().unwrap();
+            name.strip_suffix(".json").unwrap().to_owned()
+        })
+        .collect();
+    names.sort();
+    assert!(names.len() >= 10, "sysdig has {} cases", names.len());
+    for name in names {
+        let options = meta.get(&name);
+        let option = |key: &str| options.and_then(|options| options.get(key));
+        let body = match option("compiled") {
+            Some(Json::Str(variant)) => read(&dir.join(format!("compiled/{variant}.json"))),
+            _ => compiled.clone(),
+        };
+        let disabled = option("disabled") == Some(&Json::Bool(true));
+        let absent = option("expect") == Some(&Json::Str("absent".into()));
+        let request = AuditRequest {
+            rule_id: "4242".into(),
+            expect: if absent {
+                Expect::Absent
+            } else {
+                Expect::Present
+            },
+            disabled,
+            body: body.clone(),
+            compiled: None,
+        };
+        let held = read(&dir.join(format!("held/{name}.json")));
+        let expected = read(&dir.join(format!("expected/{name}.json")));
+        let rule = held.get("rule").filter(|rule| !rule.is_null());
+        let listed: Vec<opentide_compile::json::Object> = held
+            .get("policies")
+            .and_then(Json::as_array)
+            .unwrap()
+            .iter()
+            .map(|policy| policy.as_object().unwrap().clone())
+            .collect();
+        let recorded: Vec<i64> = held
+            .get("recorded")
+            .and_then(Json::as_array)
+            .unwrap()
+            .iter()
+            .map(|id| id.as_i64().unwrap())
+            .collect();
+        let holding = rule
+            .and_then(|rule| rule.get("name"))
+            .and_then(Json::as_str)
+            .map_or_else(Vec::new, |rule_name| {
+                sysdig::held_by_recorded(&listed, &recorded, rule_name).unwrap()
+            });
+        let audited = sysdig::audit_held(&request, rule, &holding);
+        let name = format!("sysdig/{name}");
+        let shown = |audit: &Audit| format!("{:?} {:?}", audit.state, audit.differences);
+        // The agreement: drifted exactly when differences are listed.
+        assert_eq!(
+            audited.state == AuditState::Drifted,
+            !audited.differences.is_empty(),
+            "{name}: {}",
+            shown(&audited)
+        );
+        // The verdict, worked out from the deploy's own check beside it.
+        let tuning = body
+            .get("details")
+            .and_then(|details| details.get("append"))
+            == Some(&Json::Bool(true));
+        let state = match (rule, absent || (disabled && tuning)) {
+            (None, true) => AuditState::InSync,
+            (Some(_), true) => AuditState::Lingering,
+            (None, false) if disabled => AuditState::InSync,
+            (None, false) => AuditState::Missing,
+            (Some(rule), false) => {
+                let leaves = disabled && !holding.is_empty();
+                if sysdig::unchanged(&resolve_placeholders(&body, rule), rule) && !leaves {
+                    AuditState::InSync
+                } else {
+                    AuditState::Drifted
+                }
+            }
+        };
+        assert_eq!(audited.state, state, "{name}: {}", shown(&audited));
+        // The fixture holds the same verdict and the same differences.
+        let word = expected.get("state").and_then(Json::as_str).unwrap();
+        assert_eq!(audited.state.name(), word, "{name}");
+        assert_eq!(
+            expected.get("in_sync"),
+            Some(&Json::Bool(audited.state == AuditState::InSync)),
+            "{name}"
+        );
+        let found: Vec<Json> = audited.differences.iter().map(four).collect();
+        assert_eq!(
+            Json::Array(found),
+            expected.get("differences").cloned().unwrap(),
+            "{name}"
+        );
+    }
 }
 
 /// What the tenant holds: a case's `null` is a tenant with no such report.

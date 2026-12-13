@@ -1,0 +1,26 @@
+{
+  "in_sync": false,
+  "state": "drifted",
+  "differences": [
+    {
+      "path": "details.exceptions",
+      "kind": "missing",
+      "expected": [
+        {
+          "name": "known_hosts",
+          "fields": [
+            "fd.sip",
+            "proc.name"
+          ],
+          "values": [
+            [
+              "10.0.0.1",
+              "nc"
+            ]
+          ]
+        }
+      ],
+      "observed": null
+    }
+  ]
+}

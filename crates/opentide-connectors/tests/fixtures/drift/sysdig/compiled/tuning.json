@@ -1,0 +1,13 @@
+{
+  "name": "Netcat Spawned",
+  "description": "",
+  "tags": [],
+  "details": {
+    "ruleType": "FALCO",
+    "append": true,
+    "condition": {
+      "condition": "and not proc.pname = backup",
+      "components": []
+    }
+  }
+}

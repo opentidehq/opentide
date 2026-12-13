@@ -1422,16 +1422,6 @@ args = ["drift", "--kind", "rule", "--allow-drift"]
 fixtures = ["drift-unbound"]
 env = { DATADOG_EU_API_KEY = "golden-stand-in-credential", DATADOG_EU_APP_KEY = "golden-stand-in-credential", DATADOG_US_API_KEY = "golden-stand-in-credential", DATADOG_US_APP_KEY = "golden-stand-in-credential" }
 
-# Nothing could be compared: every rule is on a platform with no read-back
-# (Sysdig, whose read-back comes last, with its object kinds). This case needs
-# a platform with no auditor: it is retired when none is left.
-# `skipped`, exit 0: a run that compared nothing is never a pass.
-[[case]]
-command = "drift"
-variant = "unsupported"
-args = ["drift", "--platform", "sysdig"]
-fixtures = ["deploy-tenants"]
-
 # A kind that is not registered is a usage error, exit 2, naming the kinds.
 [[case]]
 command = "drift"
