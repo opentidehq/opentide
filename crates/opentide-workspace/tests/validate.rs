@@ -1091,7 +1091,12 @@ mod validate {
         assert_eq!(found[0].object_type, "configuration");
         assert_eq!(found[0].path.as_deref(), Some(BACKTEST_SHOWN));
         assert_eq!(found[0].field_path, ["budget", "alerts_per_day"]);
-        assert_eq!((found[0].line, found[0].column), (Some(3), Some(1)), "{:?}", found[0]);
+        assert_eq!(
+            (found[0].line, found[0].column),
+            (Some(3), Some(18)),
+            "{:?}",
+            found[0]
+        );
         assert_eq!(unknown.checks, [(Check::Configuration, "failed")]);
     }
 

@@ -1114,9 +1114,11 @@ fn node_issues(document: Node<'_>, layer: usize, out: &mut Vec<BacktestIssue>) {
             let Value::Map(keys) = entry.value() else {
                 continue;
             };
-            let sets_a_budget_key = keys
-                .iter()
-                .any(|key| key.key.as_str().is_some_and(|key| BUDGET_KEYS.contains(&key)));
+            let sets_a_budget_key = keys.iter().any(|key| {
+                key.key
+                    .as_str()
+                    .is_some_and(|key| BUDGET_KEYS.contains(&key))
+            });
             if array == "overrides" {
                 if let Some(conditions) = entry.get("conditions")
                     && matches!(conditions.value(), Value::Map(set) if set.is_empty())
@@ -1227,18 +1229,32 @@ pub fn read_layers(layers: &[Node<'_>], today: jiff::civil::Date) -> Read {
         settings = model.backtest.over(settings);
         budget = budget.over(model.budget.budget());
         for (index, entry) in model.overrides.iter().enumerate() {
-            put_by_name(&mut overrides, |entry| &entry.name, entry.to_override(), (layer, index));
+            put_by_name(
+                &mut overrides,
+                |entry| &entry.name,
+                entry.to_override(),
+                (layer, index),
+            );
         }
         for (index, entry) in model.exceptions.iter().enumerate() {
-            put_by_name(&mut exceptions, |entry| &entry.name, entry.to_exception(), (layer, index));
+            put_by_name(
+                &mut exceptions,
+                |entry| &entry.name,
+                entry.to_exception(),
+                (layer, index),
+            );
         }
     }
     for (exception, (layer, index)) in &exceptions {
-        issues.extend(date_issues(exception, *layer, *index, settings.max_exception_days, today));
+        issues.extend(date_issues(
+            exception,
+            *layer,
+            *index,
+            settings.max_exception_days,
+            today,
+        ));
     }
-    let failed = issues
-        .iter()
-        .any(|found| found.severity == Severity::Error);
+    let failed = issues.iter().any(|found| found.severity == Severity::Error);
     Read {
         config: (!failed).then(|| BacktestConfig {
             backtest: settings,

@@ -31,7 +31,11 @@ const NEITHER: [&str; 6] = ["", "abc", "m", "1x", "-1m", "1.5h"];
 #[test]
 fn the_budget_files_durations_read_as_the_shorthand_does() {
     for (text, seconds) in SHARED {
-        assert_eq!(parse_duration(text), Some(Duration::from_secs(seconds)), "{text}");
+        assert_eq!(
+            parse_duration(text),
+            Some(Duration::from_secs(seconds)),
+            "{text}"
+        );
         assert_eq!(sentinel_seconds(text), Ok(seconds), "{text}");
     }
 }

@@ -309,7 +309,12 @@ const BAD: Result<Settings, Vec<&str>> = Err(Vec::new());
 
 #[test]
 fn window_is_whole_days_from_1_to_90() {
-    for (text, days) in [("\"1d\"", 1), ("\"14d\"", 14), ("\"89d\"", 89), ("\"90d\"", 90)] {
+    for (text, days) in [
+        ("\"1d\"", 1),
+        ("\"14d\"", 14),
+        ("\"89d\"", 89),
+        ("\"90d\"", 90),
+    ] {
         assert_eq!(backtest_value("window", text).unwrap().window_days, days);
     }
     for bad in [
@@ -342,8 +347,19 @@ fn timeout_is_a_positive_whole_number_and_m_h_or_d() {
         );
     }
     for bad in [
-        "\"0m\"", "\"0h\"", "\"1s\"", "\"1w\"", "\"1h10m\"", "\"PT1H\"", "\"-5m\"", "\"m\"",
-        "\"\"", "\" 30m\"", "\"30 m\"", "\"99999999999999999999m\"", "30",
+        "\"0m\"",
+        "\"0h\"",
+        "\"1s\"",
+        "\"1w\"",
+        "\"1h10m\"",
+        "\"PT1H\"",
+        "\"-5m\"",
+        "\"m\"",
+        "\"\"",
+        "\" 30m\"",
+        "\"30 m\"",
+        "\"99999999999999999999m\"",
+        "30",
     ] {
         assert_eq!(
             backtest_value("timeout", bad).map(|_| ()),
@@ -397,11 +413,23 @@ fn max_exception_days_is_1_to_365() {
 
 #[test]
 fn daily_peak_is_an_integer_and_daily_mean_a_number() {
-    assert_eq!(budget_value("daily_mean", "2.5").unwrap().daily_mean, Some(2.5));
-    assert_eq!(budget_value("daily_mean", "0").unwrap().daily_mean, Some(0.0));
-    assert_eq!(budget_value("daily_mean", "7").unwrap().daily_mean, Some(7.0));
+    assert_eq!(
+        budget_value("daily_mean", "2.5").unwrap().daily_mean,
+        Some(2.5)
+    );
+    assert_eq!(
+        budget_value("daily_mean", "0").unwrap().daily_mean,
+        Some(0.0)
+    );
+    assert_eq!(
+        budget_value("daily_mean", "7").unwrap().daily_mean,
+        Some(7.0)
+    );
     assert_eq!(budget_value("daily_peak", "0").unwrap().daily_peak, Some(0));
-    assert_eq!(budget_value("daily_peak", "30").unwrap().daily_peak, Some(30));
+    assert_eq!(
+        budget_value("daily_peak", "30").unwrap().daily_peak,
+        Some(30)
+    );
     assert_eq!(
         budget_value("max_increase", "0.5").unwrap().max_increase,
         Some(0.5)
@@ -442,7 +470,15 @@ fn a_level_is_one_of_four_lower_case_names() {
             assert_eq!(set, Some(level), "{key}");
         }
     }
-    for bad in ["\"fail\"", "\"Error\"", "\"ERROR\"", "\"warn\"", "\"\"", "1", "true"] {
+    for bad in [
+        "\"fail\"",
+        "\"Error\"",
+        "\"ERROR\"",
+        "\"warn\"",
+        "\"\"",
+        "1",
+        "true",
+    ] {
         assert_eq!(
             budget_value("breach", bad).map(|_| ()),
             Err(vec!["backtest_invalid_value"]),
@@ -479,11 +515,32 @@ fn the_duration_grammar_is_one_positive_whole_number_and_a_unit() {
         ("14d", 14 * 86_400),
         ("90d", 90 * 86_400),
     ] {
-        assert_eq!(parse_duration(text), Some(Duration::from_secs(seconds)), "{text}");
+        assert_eq!(
+            parse_duration(text),
+            Some(Duration::from_secs(seconds)),
+            "{text}"
+        );
     }
     for bad in [
-        "", "m", "0m", "00m", "01m", "-1m", "+1m", "1", "1s", "1M", "1 m", " 1m", "1m ", "1.5h",
-        "1h10m", "PT1H", "٣m", "99999999999999999999d", "18446744073709551615d",
+        "",
+        "m",
+        "0m",
+        "00m",
+        "01m",
+        "-1m",
+        "+1m",
+        "1",
+        "1s",
+        "1M",
+        "1 m",
+        " 1m",
+        "1m ",
+        "1.5h",
+        "1h10m",
+        "PT1H",
+        "٣m",
+        "99999999999999999999d",
+        "18446744073709551615d",
     ] {
         assert_eq!(parse_duration(bad), None, "{bad:?}");
     }
@@ -494,8 +551,14 @@ fn the_duration_grammar_is_one_positive_whole_number_and_a_unit() {
 #[test]
 fn an_unknown_key_is_reported_wherever_it_is() {
     for (text, at) in [
-        ("[budget]\nalerts_per_day = 5\n", path(&["budget", "alerts_per_day"])),
-        ("[backtest]\nwindows = \"1d\"\n", path(&["backtest", "windows"])),
+        (
+            "[budget]\nalerts_per_day = 5\n",
+            path(&["budget", "alerts_per_day"]),
+        ),
+        (
+            "[backtest]\nwindows = \"1d\"\n",
+            path(&["backtest", "windows"]),
+        ),
         ("[extra]\na = 1\n", path(&["extra"])),
         (
             "[[overrides]]\nname = \"a\"\nconditions = { region = [\"eu\"] }\nbreach = \"off\"\n",
@@ -625,9 +688,7 @@ fn an_override_needs_a_name_and_conditions_an_exception_a_name_and_a_rule() {
             ),
         ]
     );
-    let only_conditions = self::read(&[
-        "[[overrides]]\nname = \"a\"\nbreach = \"off\"\n",
-    ]);
+    let only_conditions = self::read(&["[[overrides]]\nname = \"a\"\nbreach = \"off\"\n"]);
     assert_eq!(
         found(&only_conditions),
         [(
@@ -691,12 +752,7 @@ fn an_exception_needs_reason_owner_expires_and_a_budget_key() {
         let read = read(&[&base(without)]);
         assert_eq!(
             found(&read),
-            [(
-                "backtest_exception_incomplete",
-                Severity::Error,
-                1,
-                at
-            )],
+            [("backtest_exception_incomplete", Severity::Error, 1, at)],
             "without {without}"
         );
     }
@@ -891,7 +947,8 @@ fn an_exception_may_expire_max_exception_days_from_today_and_not_a_day_later() {
     assert_eq!(at_91.config, None);
     // A shorter bound set in the same file, at and one past it (30 days
     // after today is 2027-01-12).
-    let shorter = |expires: &str| exception_expiring(expires, "[backtest]\nmax_exception_days = 30\n");
+    let shorter =
+        |expires: &str| exception_expiring(expires, "[backtest]\nmax_exception_days = 30\n");
     assert_eq!(read(&[&shorter("2027-01-12")]).issues, []);
     assert_eq!(
         codes_of(&read(&[&shorter("2027-01-13")])),
@@ -925,9 +982,17 @@ fn an_exception_may_expire_max_exception_days_from_today_and_not_a_day_later() {
 #[test]
 fn the_date_checks_follow_the_injected_today_not_the_clock() {
     let text = exception_expiring("2027-01-15", "");
-    assert_eq!(read_on(&[&text], date(2020, 1, 1)).issues.len(), 1, "too far");
+    assert_eq!(
+        read_on(&[&text], date(2020, 1, 1)).issues.len(),
+        1,
+        "too far"
+    );
     assert_eq!(read_on(&[&text], date(2026, 12, 13)).issues, []);
-    assert_eq!(read_on(&[&text], date(2099, 1, 1)).issues.len(), 1, "expired");
+    assert_eq!(
+        read_on(&[&text], date(2099, 1, 1)).issues.len(),
+        1,
+        "expired"
+    );
 }
 
 // --- layers ----------------------------------------------------------------------------------
@@ -1129,7 +1194,11 @@ fn a_backtest_file_is_a_configuration_file_and_its_findings_carry_code_path_and_
     assert_eq!(found[0].severity, Severity::Error);
     assert_eq!(found[0].field_path, ["budget", "alerts_per_day"]);
     assert_eq!(found[0].file_path.as_deref(), Some(PATH));
-    assert!(found[0].message.contains("alerts_per_day"), "{}", found[0].message);
+    assert!(
+        found[0].message.contains("alerts_per_day"),
+        "{}",
+        found[0].message
+    );
 
     let expired = issues_for(&exception_expiring("2026-12-12", ""), &pinned());
     assert_eq!(expired.len(), 1);
@@ -1147,7 +1216,11 @@ fn a_file_that_is_not_toml_is_backtest_invalid_value() {
     assert_eq!(found.len(), 1);
     assert_eq!(found[0].code, codes::BACKTEST_INVALID_VALUE);
     assert_eq!(found[0].severity, Severity::Error);
-    assert!(found[0].message.starts_with("Not valid TOML"), "{}", found[0].message);
+    assert!(
+        found[0].message.starts_with("Not valid TOML"),
+        "{}",
+        found[0].message
+    );
     // Any other configuration file keeps `config_parse`.
     let other = checks::text_issues(
         "/w/.opentide/configurations/paths.toml",
@@ -1200,7 +1273,10 @@ fn a_layered_files_findings_name_the_layers_file() {
             "/parent/.opentide/configurations/backtest.toml".to_owned(),
             Some("[budget]\nbreach = \"nope\"\n".to_owned()),
         ),
-        ("/ws/.opentide/configurations/backtest.toml".to_owned(), None),
+        (
+            "/ws/.opentide/configurations/backtest.toml".to_owned(),
+            None,
+        ),
         (
             "/other/.opentide/configurations/backtest.toml".to_owned(),
             Some("[budget\n".to_owned()),
@@ -1241,7 +1317,11 @@ fn a_layered_files_findings_name_the_layers_file() {
             ),
         ]
     );
-    assert!(found.iter().all(|finding| finding.context["file"] == "backtest.toml"));
+    assert!(
+        found
+            .iter()
+            .all(|finding| finding.context["file"] == "backtest.toml")
+    );
     assert_eq!(
         checks::backtest_config_issues(&layers[..1], TODAY),
         [],
@@ -1333,15 +1413,19 @@ fn the_three_tables_carry_the_same_budget_keys_the_schema_requires_the_right_one
     assert_eq!(properties(&schema, "OverrideEntry"), override_keys);
 
     let mut exception_keys = budget_keys;
-    exception_keys.extend(
-        ["name", "rule", "tenants", "reason", "owner", "expires"].map(str::to_owned),
-    );
+    exception_keys
+        .extend(["name", "rule", "tenants", "reason", "owner", "expires"].map(str::to_owned));
     exception_keys.sort();
     assert_eq!(properties(&schema, "ExceptionEntry"), exception_keys);
 
     assert_eq!(
         properties(&schema, "BacktestTable"),
-        ["max_exception_days", "max_queries_per_rule", "timeout", "window"]
+        [
+            "max_exception_days",
+            "max_queries_per_rule",
+            "timeout",
+            "window"
+        ]
     );
     assert_eq!(
         properties(&schema, "ConditionsTable"),
