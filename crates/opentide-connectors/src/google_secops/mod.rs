@@ -30,7 +30,8 @@ use opentide_schema::objects::platform::google_secops::yaral::SECTION_KEYS;
 use crate::connector::{
     BoxFuture, CREDENTIALS_UNAVAILABLE, CodedError, DeployError, DeployEvent, DeployFailure,
     DeployOutcome, DeployRequest, DeployScope, DeployWarning, Deployer, LiveCheck, LiveValidator,
-    Operation, Platform, Prober, QueryOutcome, QueryRequest, QueryRunner, TenantContext,
+    Operation, Platform, Prober, QueryOutcome, QueryRequest, QueryRunner, RULE_UNCHANGED,
+    TenantContext,
 };
 use crate::error::ConnectorError;
 use crate::http::HttpSettings;
@@ -533,6 +534,7 @@ fn outcome_of(
     request: &DeployRequest,
     tenant: &str,
 ) -> Result<DeployOutcome, DeployError> {
+    let unchanged = outcome.unchanged && outcome.failures.is_empty();
     let recorded = match &outcome.state {
         deploy::IdChange::Record(id) => Some(id.clone()),
         deploy::IdChange::Keep | deploy::IdChange::Forget => None,
@@ -550,6 +552,7 @@ fn outcome_of(
                 recorded
                     .iter()
                     .map(|id| DeployEvent::new(RULE_CREATED).with_field("rule_id", id.as_str()))
+                    .chain(unchanged.then(|| DeployEvent::new(RULE_UNCHANGED)))
                     .collect(),
             );
     let mut failures = outcome.failures.into_iter().map(|failure| {

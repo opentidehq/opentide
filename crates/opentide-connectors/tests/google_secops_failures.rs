@@ -481,6 +481,94 @@ fn an_update_writes_only_what_changed_and_reports_what_failed() {
     });
 }
 
+/// A bound rule the instance holds as the deploy would write it is read and
+/// left alone: no verify, no write, and the outcome says so; a rule that
+/// differs in one thing is written once, in that thing only.
+#[test]
+fn a_rule_held_as_sent_is_read_and_not_written() {
+    runtime().block_on(async {
+        let held = |enabled: bool| async move {
+            let api = server().await;
+            let remote = json!({"text": TEXT, "etag": "e1", "revisionId": "v1"});
+            serve(&api, on("GET", &rule_path()), answer(200, remote), 1).await;
+            let state = json!({"enabled": enabled, "alerting": enabled, "archived": false});
+            serve(&api, on("GET", &deployment()), answer(200, state), 1).await;
+            api
+        };
+        let mut releasing = rule(Action::Update(ID.to_owned()));
+        releasing.run_state = opentide_compile::google_secops::run_state(
+            &opentide_compile::google_secops::RunSettings::default(),
+            opentide_compile::strategy::StatusStrategy::Release,
+        );
+
+        // Held as sent: only the two reads.
+        let api = held(true).await;
+        serve(&api, on("POST", VERIFY), verified(), 0).await;
+        serve(&api, on("PATCH", &deployment()), ok(), 0).await;
+        serve(&api, on("PATCH", &rule_path()), ok(), 0).await;
+        let outcome = deploy(&api, &releasing).await;
+        assert!(outcome.unchanged, "{outcome:?}");
+        assert!(outcome.failures.is_empty(), "{:?}", outcome.failures);
+        assert_eq!(outcome.state, IdChange::Keep);
+        api.verify().await;
+        assert_eq!(api.received_requests().await.unwrap().len(), 3);
+
+        // The run state differs: one write, the run state alone.
+        let api = held(false).await;
+        serve(&api, on("POST", VERIFY), verified(), 0).await;
+        serve(&api, patch(&deployment(), "enabled,alerting"), ok(), 1).await;
+        serve(&api, on("PATCH", &rule_path()), ok(), 0).await;
+        let outcome = deploy(&api, &releasing).await;
+        assert!(!outcome.unchanged, "{outcome:?}");
+        api.verify().await;
+
+        // A disablement of a rule held disabled writes nothing either.
+        let api = held(false).await;
+        serve(&api, on("PATCH", &deployment()), ok(), 0).await;
+        let mut disabling = rule(Action::Update(ID.to_owned()));
+        disabling.disabling = true;
+        disabling.retiring = true;
+        let outcome = deploy(&api, &disabling).await;
+        assert!(outcome.unchanged, "{outcome:?}");
+        api.verify().await;
+
+        // A rule the deploy would create or retire is never unchanged.
+        let api = server().await;
+        serve(&api, on("POST", VERIFY), verified(), 1).await;
+        let created = answer(200, json!({"name": format!("{RESOURCE}/rules/{ID}")}));
+        serve(&api, on("POST", "/rules"), created, 1).await;
+        serve(&api, on("PATCH", &deployment()), ok(), 1).await;
+        let outcome = deploy(&api, &rule(Action::Create)).await;
+        assert!(!outcome.unchanged);
+    });
+}
+
+/// Through the framework trait, an update of a rule held as sent raises the
+/// `rule_unchanged` event, which the command line reports as `unchanged`.
+#[test]
+fn the_deployer_trait_reports_a_rule_held_as_sent_as_unchanged() {
+    runtime().block_on(async {
+        let api = server().await;
+        let remote = json!({"text": TEXT, "etag": "e1"});
+        serve(&api, on("GET", &rule_path()), answer(200, remote), 1).await;
+        let state = json!({"enabled": true, "alerting": true});
+        serve(&api, on("GET", &deployment()), answer(200, state), 1).await;
+        serve(&api, on("PATCH", &deployment()), ok(), 0).await;
+        serve(&api, on("PATCH", &rule_path()), ok(), 0).await;
+        let request = DeployRequest::new(
+            ID.to_owned(),
+            Operation::Update,
+            serde_json::to_vec(&json!({"text": TEXT})).unwrap(),
+        );
+        let done = with_tenant(&api, "", &HttpSettings::default(), async |cx, connector| {
+            connector.deploy(cx, &request).await.unwrap()
+        })
+        .await;
+        assert!(done.unchanged(), "{done:?}");
+        api.verify().await;
+    });
+}
+
 #[test]
 fn a_disablement_disables_the_rule_even_when_its_new_text_does_not_compile() {
     runtime().block_on(async {

@@ -93,6 +93,9 @@ pub struct RuleOutcome {
     /// Failures, in order: under DISABLEMENT a failed text update fails the
     /// rule and the rule is disabled all the same.
     pub failures: Vec<RuleFailure>,
+    /// The tenant already held the rule as this deploy would write it
+    /// ([`unchanged`]), so nothing was written.
+    pub unchanged: bool,
 }
 
 impl RuleOutcome {
@@ -167,6 +170,46 @@ fn etag(remote: &Json) -> Option<String> {
         .map(Json::to_text)
 }
 
+/// Whether a write would change nothing: the tenant holds the rule, as its
+/// two read endpoints answer it (`rule`: `GET rules/<id>`, `deployment`:
+/// `GET rules/<id>/deployment`), as a deploy would write it.
+///
+/// A deploy writes three things, each a merge (`PATCH` with an
+/// `updateMask`), so only what it sends is compared:
+///
+/// - the rule `text`, exactly (every text change is a new revision);
+/// - the `scope`, by scope id; an empty `scope` is the global rule, so a
+///   scope the rule holds that the deploy does not name is a difference;
+/// - the run state ([`RunState::changes`]): `enabled` and `alerting`, a
+///   missing boolean being `false`, and `runFrequency` with its schedule
+///   only when the deploy names one (without it the rule keeps its own).
+///
+/// An archived rule is a difference: a deploy unarchives it first. The
+/// `etag`, the revision, the compilation and execution state and every
+/// other field Google writes itself are not compared.
+pub fn unchanged(
+    rule: &Json,
+    deployment: &Json,
+    text: &str,
+    scope: &str,
+    run_state: &RunState,
+) -> bool {
+    if deployment.get("archived").is_some_and(Json::is_true) {
+        return false;
+    }
+    if rule.get("text").and_then(Json::as_str) != Some(text) {
+        return false;
+    }
+    let held = rule
+        .get("scope")
+        .filter(|value| value.is_filled())
+        .map(Json::to_text)
+        .unwrap_or_default();
+    // Compared by scope id: Google may name the project by number where the
+    // tenant names it by id, and a rule's scope is always in its own instance.
+    scope_id(&held) == scope_id(scope) && !run_state.differs_from(deployment)
+}
+
 /// `RuleDeployment.executionState` values under which Google does not run
 /// the rule as asked.
 const LIMITED: [&str; 2] = ["LIMITED", "PAUSED"];
@@ -219,6 +262,7 @@ pub async fn deploy_rule(
         state: IdChange::Keep,
         warnings: Vec::new(),
         failures: Vec::new(),
+        unchanged: false,
     };
     let run = match &rule.action {
         Action::Delete(rule_id) => retire(&client, rule, rule_id, &mut outcome).await,
@@ -380,6 +424,13 @@ async fn create(
     Ok(())
 }
 
+/// The rule and its deployment, as Google answers them.
+async fn read_bound(client: &Client<'_>, rule_id: &str) -> Result<(Json, Json), Failure> {
+    let remote = client.get_rule(rule_id).await?;
+    let deployment = client.get_deployment(rule_id).await?;
+    Ok((remote, deployment))
+}
+
 /// A bound rule: read it, unarchive, update its text, its scope, then its
 /// run state. Under DISABLEMENT a failed verify or text update fails the
 /// rule, and the rule is disabled all the same; an archived rule is left as
@@ -391,12 +442,7 @@ async fn update(
     outcome: &mut RuleOutcome,
 ) -> Result<(), CodedError> {
     let disabling = rule.disabling;
-    let read = async {
-        let remote = client.get_rule(rule_id).await?;
-        let deployment = client.get_deployment(rule_id).await?;
-        Ok::<_, Failure>((remote, deployment))
-    };
-    let (remote, mut deployment) = match read.await {
+    let (remote, mut deployment) = match read_bound(client, rule_id).await {
         Ok(read) => read,
         Err(failure) => {
             let error = api(failure)?;
@@ -410,6 +456,19 @@ async fn update(
     health(&remote, &deployment, outcome);
     let archived = deployment.get("archived").is_some_and(Json::is_true);
     if disabling && archived {
+        // Held as a deploy leaves it: archived rules are not touched.
+        outcome.unchanged = true;
+        return Ok(());
+    }
+    let wanted = rule.scope.clone().unwrap_or_default();
+    if unchanged(
+        &remote,
+        &deployment,
+        &rule.assembled.text,
+        &wanted,
+        &rule.run_state,
+    ) {
+        outcome.unchanged = true;
         return Ok(());
     }
     let mut allowed: Vec<String> = match remote.get("allowedRunFrequencies") {
@@ -461,6 +520,30 @@ async fn update(
             }
         }
     }
+    settle(
+        client,
+        rule,
+        rule_id,
+        outcome,
+        &remote,
+        &deployment,
+        tag.as_deref(),
+    )
+    .await
+}
+
+/// The last writes of a bound rule's update: its scope where it differs,
+/// then the run state fields that differ, each with the latest `etag`.
+async fn settle(
+    client: &Client<'_>,
+    rule: &RuleDeploy,
+    rule_id: &str,
+    outcome: &mut RuleOutcome,
+    remote: &Json,
+    deployment: &Json,
+    tag: Option<&str>,
+) -> Result<(), CodedError> {
+    let disabling = rule.disabling;
     let wanted = rule.scope.clone().unwrap_or_default();
     // Compared by scope id: Google may name the project by number where the
     // tenant names it by id, and a rule's scope is always in its own instance.
@@ -470,7 +553,7 @@ async fn update(
         .map(Json::to_text)
         .unwrap_or_default();
     if scope_id(&current) != scope_id(&wanted)
-        && let Err(failure) = client.update_scope(rule_id, &wanted, tag.as_deref()).await
+        && let Err(failure) = client.update_scope(rule_id, &wanted, tag).await
     {
         let error = api(failure)?;
         if error.not_found() {
@@ -481,7 +564,7 @@ async fn update(
             return Ok(());
         }
     }
-    let Some(update) = rule.run_state.changes(&deployment) else {
+    let Some(update) = rule.run_state.changes(deployment) else {
         return Ok(());
     };
     if let Err(failure) = client.update_deployment(rule_id, &update).await {
@@ -610,5 +693,140 @@ mod tests {
         );
         assert_eq!(returned_rule_id(Some(&Json::Int(1))), None);
         assert_eq!(returned_rule_id(None), None);
+    }
+
+    use opentide_compile::google_secops::{RunSettings, run_state};
+    use opentide_compile::strategy::StatusStrategy;
+    use opentide_schema::objects::platform::google_secops::RunFrequency;
+
+    const TEXT: &str = "rule r {\n  events:\n    $e\n  condition:\n    $e\n}\n";
+    const SCOPE: &str = "projects/p/locations/eu/instances/i/dataAccessScopes/s1";
+
+    fn json(text: &str) -> Json {
+        Json::parse(text).unwrap()
+    }
+
+    fn release() -> RunState {
+        run_state(&RunSettings::default(), StatusStrategy::Release)
+    }
+
+    /// The rule and the deployment Google answers after a RELEASE deploy.
+    fn held() -> (Json, Json) {
+        (
+            json(
+                r#"{"name":"rules/ru_1","text":"rule r {\n  events:\n    $e\n  condition:\n    $e\n}\n",
+                    "etag":"e1","revisionId":"v_1","compilationState":"SUCCEEDED",
+                    "createTime":"2026-01-01T00:00:00Z","author":"a"}"#,
+            ),
+            json(
+                r#"{"name":"rules/ru_1/deployment","enabled":true,"alerting":true,
+                    "executionState":"DEFAULT","runFrequency":"LIVE","archived":false,
+                    "lastAlertStatusChangeTime":"2026-01-02T00:00:00Z"}"#,
+            ),
+        )
+    }
+
+    #[test]
+    fn a_rule_held_as_sent_is_unchanged_whatever_google_writes_itself() {
+        let (rule, deployment) = held();
+        assert!(unchanged(&rule, &deployment, TEXT, "", &release()));
+        // A false boolean is left out of Google's answer.
+        let (rule, _) = held();
+        let off = json(r#"{"executionState":"DEFAULT"}"#);
+        assert!(unchanged(&rule, &off, TEXT, "", &RunState::disabled()));
+    }
+
+    #[test]
+    fn each_field_the_deploy_sends_is_a_difference() {
+        let (rule, deployment) = held();
+        // The text, down to a byte.
+        let edited = TEXT.replace("$e\n}", "$e \n}");
+        assert!(!unchanged(&rule, &deployment, &edited, "", &release()));
+        assert!(!unchanged(&json("{}"), &deployment, TEXT, "", &release()));
+        // The run state.
+        for held in [
+            r#"{"enabled":false,"alerting":true}"#,
+            r#"{"enabled":true,"alerting":false}"#,
+            r#"{"enabled":true}"#,
+            r"{}",
+        ] {
+            assert!(
+                !unchanged(&rule, &json(held), TEXT, "", &release()),
+                "{held}"
+            );
+        }
+        assert!(!unchanged(
+            &rule,
+            &json(r#"{"enabled":true,"alerting":true}"#),
+            TEXT,
+            "",
+            &RunState::disabled()
+        ));
+        // An archived rule is unarchived by a deploy.
+        let archived = json(r#"{"enabled":true,"alerting":true,"archived":true}"#);
+        assert!(!unchanged(&rule, &archived, TEXT, "", &release()));
+    }
+
+    #[test]
+    fn a_scope_is_compared_by_id_and_an_omitted_one_is_global() {
+        let (mut rule, deployment) = held();
+        let Json::Object(object) = &mut rule else {
+            unreachable!()
+        };
+        object.insert("scope".into(), Json::Str(SCOPE.into()));
+        assert!(unchanged(&rule, &deployment, TEXT, SCOPE, &release()));
+        // Google names the project by number where the tenant names it by id.
+        let numbered = "projects/1/locations/eu/instances/i/dataAccessScopes/s1";
+        assert!(unchanged(&rule, &deployment, TEXT, numbered, &release()));
+        assert!(unchanged(&rule, &deployment, TEXT, "s1", &release()));
+        assert!(!unchanged(&rule, &deployment, TEXT, "s2", &release()));
+        // A scope the deploy does not name is removed: a difference.
+        assert!(!unchanged(&rule, &deployment, TEXT, "", &release()));
+        // The rule is global and the deploy names one.
+        let (global, deployment) = held();
+        assert!(!unchanged(&global, &deployment, TEXT, SCOPE, &release()));
+        // An empty scope on the rule is global too.
+        let mut empty = global;
+        let Json::Object(object) = &mut empty else {
+            unreachable!()
+        };
+        object.insert("scope".into(), Json::Str(String::new()));
+        assert!(unchanged(&empty, &deployment, TEXT, "", &release()));
+    }
+
+    #[test]
+    fn the_run_frequency_and_schedule_count_only_when_the_deploy_names_one() {
+        let (rule, deployment) = held();
+        // Not named: the rule keeps its own, whatever it is.
+        assert!(unchanged(&rule, &deployment, TEXT, "", &release()));
+        let daily = run_state(
+            &RunSettings {
+                run_frequency: Some(RunFrequency::Daily),
+                ..RunSettings::default()
+            },
+            StatusStrategy::Release,
+        );
+        assert!(!unchanged(&rule, &deployment, TEXT, "", &daily));
+        let live = run_state(
+            &RunSettings {
+                run_frequency: Some(RunFrequency::Live),
+                ..RunSettings::default()
+            },
+            StatusStrategy::Release,
+        );
+        assert!(unchanged(&rule, &deployment, TEXT, "", &live));
+        // A schedule the rule holds that the deploy does not name is cleared.
+        let scheduled = json(
+            r#"{"enabled":true,"alerting":true,"runFrequency":"LIVE",
+                "scheduleCustomizations":{"lateArrivingDataAdjustment":"1800s"}}"#,
+        );
+        assert!(!unchanged(&rule, &scheduled, TEXT, "", &live));
+        // Durations compare by meaning, an absent boolean as false.
+        let zeros = json(
+            r#"{"enabled":true,"alerting":true,"runFrequency":"LIVE",
+                "scheduleCustomizations":{"ensureEnrichmentCompleteness":false,
+                                          "lateArrivingDataAdjustment":"0.000s"}}"#,
+        );
+        assert!(unchanged(&rule, &zeros, TEXT, "", &live));
     }
 }
