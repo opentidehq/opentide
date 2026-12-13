@@ -64,7 +64,8 @@ A drifted rule lists each field that differs: its path (keys joined by `.`, an i
 | `sentinel` | ✅ The analytics rule's ARM resource | `holds`: a `PUT` replaces the rule, so every member held must be one ARM writes itself, empty, or a default |
 | `elastic` | ✅ `GET /api/detection_engine/rules?rule_id=` | `unchanged`: `holds` of the rule a replace would write, with the fields a replace keeps from the tenant (`actions`, `exceptions_list`) copied in |
 | `datadog` | ✅ `GET /api/v2/security_monitoring/rules/{id}` | `unchanged_check`: only the fields opentide owns; a rule whose status is `DISABLED` compares `isEnabled` alone; an anomaly rule's `evaluationWindow` and a third-party rule's `queries` and `cases` are Datadog's |
-| The other eleven | `unsupported` | |
+| `graylog` | ✅ `GET /api/events/definitions/{id}` (not yet qualified: no recorded tenant answer backs it) | `unchanged`: every member sent equals the held one, and every other member held is Graylog's own (`id`, `state`, `storage`, `scheduler`, `updated_at`, `matched_at`, `_entity_source`) or empty; tags and ATT&CK ids are sets; `state` must be `ENABLED`, or `DISABLED` for a DISABLEMENT. A rule that should be disabled is in sync when it is absent, since Graylog's disable creates nothing |
+| The other ten | `unsupported` | |
 
 ## Exit codes
 

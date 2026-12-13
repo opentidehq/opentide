@@ -1,0 +1,22 @@
+{
+  "in_sync": false,
+  "differences": [
+    {
+      "path": "notifications",
+      "kind": "changed",
+      "expected": [
+        {
+          "notification_id": "65f0c0ffee0123456789abcf"
+        }
+      ],
+      "observed": [
+        {
+          "notification_id": "65f0c0ffee0123456789abcf"
+        },
+        {
+          "notification_id": "65f0c0ffee0123456789abd3"
+        }
+      ]
+    }
+  ]
+}
