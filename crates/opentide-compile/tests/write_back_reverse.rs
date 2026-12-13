@@ -691,3 +691,25 @@ fn an_exabeam_severity_the_block_sets_is_written_there_and_only_a_name_it_takes(
     assert!(out.files.is_empty());
     assert_eq!(out.not_expressible[0].code, "outside_schema");
 }
+
+#[test]
+fn a_sentinel_one_block_severity_takes_only_its_names() {
+    let own = |text: String| {
+        text.replacen(
+            "    condition:\n",
+            "    details:\n      severity: Low\n    condition:\n",
+            1,
+        )
+    };
+    let held = |name: &str| format!(r#"{{"data":{{"severity":"{name}"}}}}"#);
+    let ok = plan_for("sentinel_one", own, "data.severity", &held("High"));
+    assert!(ok.not_expressible.is_empty(), "{:?}", ok.not_expressible);
+    assert!(
+        ok.files[0].after.contains("      severity: High\n"),
+        "{}",
+        ok.files[0].after
+    );
+    let out = plan_for("sentinel_one", own, "data.severity", &held("Informational"));
+    assert!(out.files.is_empty());
+    assert_eq!(out.not_expressible[0].code, "outside_schema");
+}

@@ -2132,3 +2132,26 @@ fn an_empty_or_null_block_field_is_unset_and_the_shared_level_is_written_instead
         );
     }
 }
+
+#[test]
+fn a_defender_query_with_exclusions_is_compiled_from_parts() {
+    let (ws, _) = workspace_with(
+        &[(
+            "/ws/objects/rules/rule-0002-defender-kql.yaml",
+            "    status: STAGING\n",
+            "    status: STAGING\n    exclusions:\n      - query: \"| where x == 1\"\n        reason: noise\n",
+        )],
+        &[],
+    );
+    let held = r#"{"queryCondition":{"queryText":"DeviceProcessEvents | take 2"}}"#;
+    let finding = rule(
+        "microsoft_defender",
+        DEFENDER_UUID,
+        State::Drifted,
+        json(held),
+        &["queryCondition.queryText"],
+    );
+    let write_back = plan(&ws, &[finding], &options());
+    assert_eq!(codes(&write_back), ["compiled_from_parts"]);
+    assert!(write_back.files.is_empty());
+}
