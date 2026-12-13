@@ -2252,3 +2252,66 @@ fn a_carbon_black_entry_of_another_rule_or_a_shared_reports_severity_is_not_writ
     assert!(write_back.files().is_empty(), "{:?}", write_back.files());
     assert_eq!(codes(&write_back), ["shared_block"]);
 }
+
+fn carbon_black_setup() -> (String, String) {
+    setup(
+        "carbon_black_cloud",
+        "url = \"https://cbc.example/\"\norg_key = \"ORG\"\nwatchlist = \"Tenant List\"\n",
+    )
+}
+
+fn carbon_black_severity(path: &str, config: &str, rule_edit: Option<&str>) -> Vec<&'static str> {
+    let edits: Vec<(&str, &str, &str)> = rule_edit
+        .map(|report| {
+            (
+                "/ws/objects/rules/rule-0005-carbon-black-lucene.yaml",
+                "    status: STAGING\n",
+                report,
+            )
+        })
+        .into_iter()
+        .collect();
+    let (ws, _) = workspace_with(&edits, &[(path, config)]);
+    let finding = rule(
+        "carbon_black_cloud",
+        CBC_UUID,
+        State::Drifted,
+        json(r#"{"severity":3}"#),
+        &["severity"],
+    );
+    codes(&plan(&ws, &[finding], &options()))
+}
+
+#[test]
+fn a_report_a_tenant_modifier_sets_is_shared_though_the_rule_does_not_say_so() {
+    let (path, config) = carbon_black_setup();
+    assert!(carbon_black_severity(&path, &config, None).is_empty());
+    // For `prod` a `[[modifiers]]` entry puts the rule in a shared report.
+    let modified = format!(
+        "{config}\n[[modifiers]]\nconditions = {{ tenants = [\"prod\"] }}\nset = {{ report = \"Shared Report\" }}\n"
+    );
+    assert_eq!(
+        carbon_black_severity(&path, &modified, None),
+        ["shared_block"]
+    );
+}
+
+#[test]
+fn a_report_that_differs_from_the_name_by_white_space_is_another_report() {
+    // The connector compares the report as written with the trimmed name,
+    // so a trailing space names another (shared) report.
+    let (path, config) = carbon_black_setup();
+    let codes = carbon_black_severity(
+        &path,
+        &config,
+        Some("    status: STAGING\n    report: \"Carbon Black Lucene Rule \"\n"),
+    );
+    assert_eq!(codes, ["shared_block"]);
+    // The very name is the rule's own report.
+    let own = carbon_black_severity(
+        &path,
+        &config,
+        Some("    status: STAGING\n    report: Carbon Black Lucene Rule\n"),
+    );
+    assert!(own.is_empty(), "{own:?}");
+}

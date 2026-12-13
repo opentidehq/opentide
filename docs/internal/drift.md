@@ -373,7 +373,7 @@ that every difference it names finds its row.
 | `sentinel_one` | sub-query | `correlationParams.subQueries[i].subQuery` | `condition.correlation.sub_queries[i].query` |
 | `sentinel_one` | severity | `severity` | `details.severity`, else the shared level (Low stands for Informational and Low: written as `Low`) |
 | `carbon_black_cloud` | query | `iocs_v2.<id>.values[i]` | `query` of the rule's own IOC (key = the rule's uuid); the forward mapping replaces a line break with a space, so a held query with one is refused |
-| `carbon_black_cloud` | severity | `severity` (1 to 10) | the shared level only: the block has no severity; refused (`shared_block`) when the block's `report` names a report other than the rule's own, whose severity is the highest of its rules |
+| `carbon_black_cloud` | severity | `severity` (1 to 10) | the shared level only: the block has no severity; refused (`shared_block`) when the block's `report`, as the deploy sends it to the tenant (a `[[modifiers]]` entry may set it), is not the rule's trimmed name compared untrimmed: such a report is shared, and holds the highest severity of its rules |
 | `graylog` | query | `config.query` | `query` |
 | `graylog` | priority | `priority` (2, 3, 4) | `priority`, else the shared level. A held 0 or 1 is `version_dependent` and never written: Graylog sends Informational as 1 before 7.1 and as 0 from it, and Low as 1 from 7.1, and the read-back carries no server version |
 | `exabeam` | query | `sequencesConfig.sequences[i].query` | `sequences[i].query` |
