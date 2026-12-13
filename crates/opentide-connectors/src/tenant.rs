@@ -296,7 +296,7 @@ const IDENTITY_KEYS: [&str; 4] = [
 /// supplies replaces the `setup`'s; every other `setup` key (URLs, workspace
 /// ids, region) stays.
 ///
-/// - A table that sets a secret (anything but [`IDENTITY_KEYS`]) holds the
+/// - A table that sets a secret (anything but `IDENTITY_KEYS`) holds the
 ///   connection's credential: the result is [`CredentialSource::ReadOnly`].
 ///   A table that sets only an identity key is an error, never `ReadOnly`.
 /// - On Sentinel and Microsoft Defender the table supplies the **whole**
