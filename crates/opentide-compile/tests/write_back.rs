@@ -12,7 +12,7 @@ use std::sync::Arc;
 
 use opentide_compile::Json;
 use opentide_compile::write_back::{
-    Finding, Kind, Options, State, apply, apply_to_copy, default_validate, plan,
+    Finding, GateOptions, Kind, Options, State, apply, apply_to_copy, plan,
 };
 use opentide_workspace::{FileSystem, MemoryFs, Options as WsOptions, RootOptions, Workspace};
 
@@ -94,7 +94,7 @@ fn proof(
     ws: &Workspace,
     write_back: &opentide_compile::write_back::WriteBack,
 ) -> opentide_compile::write_back::Validated {
-    apply_to_copy(write_back, ws, &default_validate)
+    apply_to_copy(write_back, ws, &GateOptions::default())
         .proof
         .unwrap()
 }
@@ -852,7 +852,7 @@ fn the_gate_passes_a_write_back_the_workspace_still_validates_with() {
     let (ws, _) = workspace();
     let held = r#"{"properties":{"query":"SecurityEvent | take 2"}}"#;
     let write_back = plan(&ws, &[sentinel(held, &["properties.query"])], &options());
-    let verdict = apply_to_copy(&write_back, &ws, &default_validate);
+    let verdict = apply_to_copy(&write_back, &ws, &GateOptions::default());
     assert!(verdict.valid, "{:?}", verdict.diagnostics);
     assert!(verdict.broke.is_empty());
 }
@@ -882,7 +882,7 @@ fn the_gate_fails_a_write_back_that_breaks_validation_and_names_the_finding() {
         "{:?}",
         write_back.not_expressible
     );
-    let verdict = apply_to_copy(&write_back, &ws, &default_validate);
+    let verdict = apply_to_copy(&write_back, &ws, &GateOptions::default());
     assert!(!verdict.valid);
     assert!(
         verdict
@@ -991,7 +991,7 @@ fn a_workspace_that_failed_validate_before_blames_no_finding() {
     );
     let write_back = plan(&ws, &[fine], &options());
     assert_eq!(write_back.files.len(), 1);
-    let verdict = apply_to_copy(&write_back, &ws, &default_validate);
+    let verdict = apply_to_copy(&write_back, &ws, &GateOptions::default());
     assert!(!verdict.valid);
     assert!(verdict.baseline_failed);
     assert!(verdict.broke.is_empty());
@@ -1002,7 +1002,7 @@ fn a_write_back_with_nothing_to_write_is_valid() {
     let (ws, _) = workspace();
     let write_back = plan(&ws, &[], &options());
     assert!(write_back.is_empty());
-    assert!(apply_to_copy(&write_back, &ws, &default_validate).valid);
+    assert!(apply_to_copy(&write_back, &ws, &GateOptions::default()).valid);
 }
 
 // --- the rest of the planner's refusals -----------------------------------
@@ -1673,10 +1673,10 @@ fn nothing_is_written_without_the_proof_of_this_write_back() {
         r#"{"condition":"b"}"#,
     );
     let write_back = plan(&ws, &[breaking], &options());
-    let verdict = apply_to_copy(&write_back, &ws, &default_validate);
+    let verdict = apply_to_copy(&write_back, &ws, &GateOptions::default());
     assert!(!verdict.valid && verdict.proof.is_none());
     assert!(
-        apply_to_copy(&write_back, &ws, &default_validate)
+        apply_to_copy(&write_back, &ws, &GateOptions::default())
             .proof
             .is_none()
     );
@@ -1876,6 +1876,21 @@ fn a_crlf_sysdig_file_is_written_back_with_crlf_and_only_the_edited_values_chang
         .replace("items = [\"a\", \"b\"]", "items = [\"a\", \"b\", \"c\"]")
     );
     assert!(!after.replace("\r\n", "").contains('\n'));
+}
+
+#[test]
+fn a_rule_field_is_not_written_when_the_platforms_tenants_cannot_be_read() {
+    // A tenant whose name is no string: the configuration opens, its tenants do not read.
+    let config = format!(
+        "{}\n[[tenants]]\nname = 5\n",
+        text(
+            "tests/fixtures/tide_corpus/current/.opentide/configurations/platforms/crowdstrike.toml"
+        )
+    );
+    let (ws, _) = workspace_with(&[], &[(CS_CONFIG, &config)]);
+    let write_back = plan(&ws, &[filter("prod", "index=new")], &options());
+    assert!(write_back.files.is_empty());
+    assert_eq!(codes(&write_back), ["config_unreadable"]);
 }
 
 // --- the platforms written back after the first six ---------------------------

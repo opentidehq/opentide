@@ -20,6 +20,7 @@ fn compare_args(scope: &DriftScope, allow_drift: bool) -> crate::commands::drift
         format: scope.format.clone(),
         output: scope.output.clone(),
         allow_drift,
+        inflight_max_age: None,
     }
 }
 

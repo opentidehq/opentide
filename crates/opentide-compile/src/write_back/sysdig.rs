@@ -154,7 +154,7 @@ fn definition_intent(p: &Planner<'_>, index: usize, finding: &Finding) -> Result
             path: vec![Seg::key(array), Seg::Index(at), Seg::key(field)],
             value: held_value(finding, field)?,
         }),
-        check: None,
+        checks: Vec::new(),
     })
 }
 
@@ -265,7 +265,7 @@ pub(super) fn policy_name(p: &mut Planner<'_>, index: usize, finding: &Finding) 
             ],
             value: New::Text(name.to_owned()),
         }),
-        check: None,
+        checks: Vec::new(),
     });
 }
 
@@ -402,7 +402,7 @@ pub(super) fn finish_memberships(p: &mut Planner<'_>) {
                 ],
                 value: yaml::Value::Ints(membership.wanted),
             }),
-            check: None,
+            checks: Vec::new(),
         });
     }
 }

@@ -109,7 +109,6 @@ pub fn apply(source: &str, ops: &[Op]) -> Result<String, Error> {
     let mut document: DocumentMut = text
         .parse()
         .map_err(|error: toml_edit::TomlError| Error::Unreadable(error.message().to_owned()))?;
-    let before = document.clone();
     for op in ops {
         let path = dotted(&op.path);
         let value = locate(&mut document, &op.path).ok_or_else(|| Error::NotFound(path.clone()))?;
@@ -125,32 +124,50 @@ pub fn apply(source: &str, ops: &[Op]) -> Result<String, Error> {
         }
     }
     let out = document.to_string();
-    verify(&before, &out, ops)?;
-    Ok(if crlf { out.replace('\n', "\r\n") } else { out })
+    let out = if crlf { out.replace('\n', "\r\n") } else { out };
+    // The bytes that will be written are what is read back.
+    verify(source, &out, ops)?;
+    Ok(out)
 }
 
-/// The result must read back as the original with the ops applied: compared
-/// as values (each text read straight into a [`crate::Json`]), so layout never
-/// counts.
-fn verify(before: &DocumentMut, after: &str, ops: &[Op]) -> Result<(), Error> {
-    let mut expected = before.clone();
-    for op in ops {
-        let Some(slot) = locate(&mut expected, &op.path) else {
-            return Err(Error::Changed);
-        };
-        *slot = match &op.value {
-            New::Text(text) => Value::from(text.as_str()),
-            New::Texts(texts) => Value::Array(texts.iter().map(String::as_str).collect()),
-        };
-    }
+/// The result must read back as the original with the ops applied: both read
+/// straight into a [`crate::Json`], the original with each op's value put in
+/// place as the op states it, so layout never counts and a value that the
+/// file's line breaks would change (a multi-line string in a CRLF file) does.
+fn verify(source: &str, after: &str, ops: &[Op]) -> Result<(), Error> {
     let read = |text: &str| -> Result<crate::Json, Error> {
         ::toml::from_str(text).map_err(|error| Error::Unreadable(error.message().to_owned()))
     };
-    if read(after)? == read(&expected.to_string())? {
+    let mut expected = read(source)?;
+    for op in ops {
+        let new = match &op.value {
+            New::Text(text) => crate::Json::Str(text.clone()),
+            New::Texts(texts) => crate::Json::Array(
+                texts
+                    .iter()
+                    .map(|text| crate::Json::Str(text.clone()))
+                    .collect(),
+            ),
+        };
+        let slot = json_at(&mut expected, &op.path).ok_or(Error::Changed)?;
+        *slot = new;
+    }
+    if read(after)? == expected {
         Ok(())
     } else {
         Err(Error::Changed)
     }
+}
+
+fn json_at<'a>(mut json: &'a mut crate::Json, path: &[Seg]) -> Option<&'a mut crate::Json> {
+    for seg in path {
+        json = match (json, seg) {
+            (crate::Json::Object(map), Seg::Key(key)) => map.get_mut(key)?,
+            (crate::Json::Array(items), Seg::Index(index)) => items.get_mut(*index)?,
+            _ => return None,
+        };
+    }
+    Some(json)
 }
 
 /// The value at `path`, through tables, arrays of tables, inline tables and
@@ -651,5 +668,37 @@ mod tests {
             .collect();
         assert_eq!(items, ["a", "b"]);
         assert!(got.contains("# none yet"), "{got}");
+    }
+
+    #[test]
+    fn a_multi_line_string_in_a_crlf_file_is_written_only_as_the_value_it_is() {
+        for before in [
+            "[[macros]]\r\ncondition = \'\'\'\r\nx\r\ny\'\'\'\r\n",
+            "[[macros]]\r\ncondition = \"\"\"\r\nx\r\ny\"\"\"\r\n",
+        ] {
+            let got = apply(before, &[text(&at("macros", 0, "condition"), "m\nn")]);
+            // Either the bytes read back as "m\nn" (and are written), or the
+            // edit is refused: never a value with other breaks than asked.
+            match got {
+                Ok(out) => {
+                    let value: crate::Json = ::toml::from_str(&out).unwrap();
+                    let held = value.get("macros").and_then(crate::Json::as_array).unwrap()[0]
+                        .get("condition")
+                        .and_then(crate::Json::as_str)
+                        .unwrap()
+                        .to_owned();
+                    assert_eq!(held, "m\nn", "{out:?}");
+                    assert!(!out.replace("\r\n", "").contains('\n'), "{out:?}");
+                }
+                Err(error) => assert_eq!(error, Error::Changed),
+            }
+            // A one-line value is fine; an unchanged file is the same bytes.
+            let one = apply(before, &[text(&at("macros", 0, "condition"), "m n")]).unwrap();
+            assert!(
+                one.contains("m n") && !one.replace("\r\n", "").contains('\n'),
+                "{one:?}"
+            );
+            assert_eq!(apply(before, &[]).unwrap(), before);
+        }
     }
 }

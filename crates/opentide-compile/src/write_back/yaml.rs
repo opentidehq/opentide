@@ -111,6 +111,8 @@ pub enum Error {
     Overlap(String),
     /// Reading the result back found more changed than the ops name.
     Changed,
+    /// The file mixes `\r\n` and `\n` line breaks, which an edit would unify.
+    MixedLineEndings,
 }
 
 impl std::fmt::Display for Error {
@@ -121,6 +123,7 @@ impl std::fmt::Display for Error {
             Self::Unreadable(why) => write!(f, "the file does not read as YAML: {why}"),
             Self::Overlap(path) => write!(f, "two edits touch {path}"),
             Self::Changed => f.write_str("the edit would change more than the named values"),
+            Self::MixedLineEndings => f.write_str("the file mixes \\r\\n and \\n line breaks"),
         }
     }
 }
@@ -168,6 +171,9 @@ enum Style {
 /// An [`Error`] naming why an op cannot be made, or that the result is not the
 /// document the ops describe. Nothing is returned in part.
 pub fn apply(source: &str, ops: &[Op]) -> Result<String, Error> {
+    if source.contains("\r\n") && source.replace("\r\n", "").contains('\n') {
+        return Err(Error::MixedLineEndings);
+    }
     let document = node::load(source).map_err(|error| Error::Unreadable(error.to_string()))?;
     let offsets = CharOffsets::new(source);
     let root = document
@@ -449,8 +455,15 @@ impl Cx<'_> {
         let header = part(self.source, start, header_end).trim_end_matches('\r');
         let token = header.find(char::is_whitespace).unwrap_or(header.len());
         let rest = after(header, token);
-        let (content_end, content_indent) = self.content(header_end, parent);
-        let indent = content_indent.unwrap_or(parent + 2);
+        // An explicit indentation indicator (`|2`) puts the content `N` columns
+        // in from the key.
+        let explicit = before(header, token)
+            .chars()
+            .find_map(|c| c.to_digit(10))
+            .and_then(|digits| usize::try_from(digits).ok())
+            .map(|digits| parent + digits);
+        let (content_end, content_indent) = self.content(header_end, parent, explicit);
+        let indent = explicit.or(content_indent).unwrap_or(parent + 2);
         let marker = if header.starts_with('>') && !text.contains('\n') && !text.starts_with(' ') {
             ">"
         } else {
@@ -473,7 +486,12 @@ impl Cx<'_> {
     /// The end (before its break) of the last non-blank line after
     /// `header_end` indented deeper than `parent`, and the indent of the
     /// first; `header_end` and `None` when there is none.
-    fn content(&self, header_end: usize, parent: usize) -> (usize, Option<usize>) {
+    fn content(
+        &self,
+        header_end: usize,
+        parent: usize,
+        explicit: Option<usize>,
+    ) -> (usize, Option<usize>) {
         let len = self.source.len();
         let mut end = header_end;
         let mut indent = None;
@@ -492,7 +510,10 @@ impl Cx<'_> {
             let deep = line.len() - line.trim_start_matches(' ').len();
             // Once the first content line sets the indent, a line indented less
             // than it (a comment, say) is not the block's.
-            if deep <= parent || indent.is_some_and(|first| deep < first) {
+            // An explicit indicator fixes the indent; else it is the first
+            // line's.
+            let floor = explicit.or(indent);
+            if deep <= parent || floor.is_some_and(|floor| deep < floor) {
                 break;
             }
             indent.get_or_insert(deep);
@@ -1006,7 +1027,7 @@ mod tests {
     #[test]
     fn everything_outside_the_edited_values_is_byte_for_byte() {
         let before = "\
-# header\r
+# header
 name:    Spaced   # c
 metadata:
     version:   7
@@ -1381,5 +1402,64 @@ configurations:
                 );
             }
         }
+    }
+
+    fn q_of(source: &str) -> String {
+        let document = node::load(source).unwrap();
+        document
+            .root_node()
+            .unwrap()
+            .get("a")
+            .unwrap()
+            .get("q")
+            .unwrap()
+            .as_str()
+            .unwrap()
+            .to_owned()
+    }
+
+    #[test]
+    fn a_block_scalar_with_an_indentation_indicator_can_be_rewritten_again_and_again() {
+        for (header, eol) in [
+            ("|2", "\n"),
+            (">2", "\n"),
+            ("|2-", "\n"),
+            ("|2", "\r\n"),
+            (">2-", "\r\n"),
+        ] {
+            let before =
+                format!("a:{eol}  q: {header}{eol}      indented{eol}    next{eol}  r: 1{eol}");
+            let first = q_of(&before);
+            let a = edit(&before, &[text("a.q", "  one\ntwo\n")]);
+            assert_eq!(q_of(&a), "  one\ntwo\n", "{header} {eol:?}: {a:?}");
+            let b = edit(&a, &[text("a.q", " three\nfour")]);
+            assert_eq!(q_of(&b), " three\nfour", "{header} {eol:?}: {b:?}");
+            let c = edit(&b, &[text("a.q", "plain\n")]);
+            assert_eq!(q_of(&c), "plain\n", "{header} {eol:?}");
+            assert!(c.ends_with(&format!("  r: 1{eol}")), "{c:?}");
+            assert!(!first.is_empty());
+        }
+    }
+
+    #[test]
+    fn an_explicit_indentation_indicator_bounds_the_block_at_the_keys_column_plus_it() {
+        // `    next` is content (indent 4 >= 2 + 2), `  r: 1` is not.
+        let before = "a:\n  q: |2\n      deep\n    next\n  r: 1\n";
+        assert_eq!(q_of(before), "  deep\nnext\n");
+        let after = edit(before, &[text("a.q", "x\n")]);
+        // The new text needs no indicator: its first line sets the indent.
+        assert_eq!(after, "a:\n  q: |\n    x\n  r: 1\n");
+    }
+
+    #[test]
+    fn a_file_that_mixes_line_breaks_is_refused() {
+        assert_eq!(
+            apply("a: 1\r\nb: 2\n", &[text("a", "x")]),
+            Err(Error::MixedLineEndings)
+        );
+        assert!(Error::MixedLineEndings.to_string().contains("mixes"));
+        // Only LF, or only CRLF, is fine.
+        assert!(apply("a: 1\nb: 2\n", &[text("a", "x")]).is_ok());
+        assert!(apply("a: 1\r\nb: 2\r\n", &[text("a", "x")]).is_ok());
     }
 }

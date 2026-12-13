@@ -18,7 +18,7 @@ This release ships the command, the JSON and Markdown reports, the nightly CI on
 Azure, and read-backs for Sentinel, Elastic, Datadog and Splunk, and for CrowdStrike, Graylog, Google SecOps,
 Exabeam, Microsoft Defender, HarfangLab and Carbon Black Cloud that are not yet qualified. The other three
 platforms report
-`unsupported`, never a pass. Inflight reconciliation, the other object kinds (Sysdig's), the drift
+`unsupported`, never a pass. Inflight reconciliation (section 3.1) has landed; the drift
 policy and `drift fix` are follow-ups that build on the extension point in section 3.
 
 ## 1. The problem: what we send is not what we read back
@@ -137,6 +137,42 @@ entries are the plan of a full deploy (`deploy_definitions::plan`), not a second
 membership's desired policies are the block's `policies`, else the tenant's policies of the type its source
 joins, and what it records is deployment state's binding.
 
+### 3.1 Inflight reconciliation
+
+Specified in [`specs/drift.md`](https://github.com/opentidehq/specifications/blob/main/specs/drift.md),
+"Inflight". `drift/inflight.rs` plans the rule a second time and `drift.rs` reads each rule against
+both plans.
+
+- **One shard reader.** The shards come from `generate::inflight::load` and `previews` (the reader
+  `generate inflight` and the explorer use), so the overlay rule (a higher `metadata.version`, or an
+  equal one in a wrapped shard) and the model check are theirs, not a copy. Shards are applied only to
+  rule objects; a shard the model check leaves out is a warning, as in `generate`.
+- **The second plan.** The shard's object is served from memory, at the committed rule's file (or, for a
+  rule only a shard holds, at `<rules folder>/<uuid>.yaml`), to a second workspace opened over
+  `promotion_preview::Overlay`. The dry run of the committed plan runs again on it; nothing is written.
+  A plan that fails with the shards is a warning, and every rule is then compared with its committed
+  object.
+- **Which tenants.** A tenant takes a shard when its `strategies` list exactly `PREVIEW`
+  (`plan::Tenant::from_config`), and neither the committed nor the shard's status maps to `UNIVERSAL`.
+- **Reads.** The committed expectation is read first, by the unchanged check, as before. Only a rule it
+  rejects is read against the shard's expectation: `in_sync` there is `inflight`, anything else leaves
+  `drifted` with the shard's differences in `inflight.differences` (the spec names no field for them).
+  The read-back is called a second time rather than split into a read and a verdict, because the
+  `Auditor` trait offers one call per expectation; a platform that caches its listing for the run
+  (Bitdefender, Carbon Black Cloud) answers the second call from it.
+- **Which verdicts read the shard.** A rule the committed expectation rejects as `drifted`, `missing` or
+  `lingering` is read against the shard's expectation too; `unreadable` and `not_reached` are not. A
+  shard whose status is a deletion or a disablement is not planned for a tenant that accepts `PREVIEW`
+  alone (only a `RELEASE` run retires), so it has no expectation there, and a committed deletion has
+  none either; a restoring shard is then the only expectation, as for a new rule.
+- **Two choices the spec is silent on.** A rule only a shard holds, found absent, is dropped: read as "not
+  drift of the repository", since the pull request's rule was never deployed. A `written_at` in the
+  future counts as fresh (the golden fixture uses 2999 for that).
+- **Stale shards.** `written_at` older than `inflight_max_age` whole days, or one that does not read, is
+  stale: not applied, and the note `stale_inflight` on the rule's findings on the tenants that would
+  have taken it. The value is `Args::inflight_max_age` (14 when `None`); the loader of `drift.toml`
+  fills it.
+
 ## 4. States and exit codes
 
 | State | Meaning | Counts as drift |
@@ -230,7 +266,7 @@ behind the same `Auditor` trait. A plugin platform without them reports `unsuppo
 | Phase | Scope |
 |---|---|
 | 1 (this change) | Command, JSON and Markdown; CI templates; Sentinel, Elastic, Datadog and Splunk read-backs whose verdict is the platform's unchanged check; parity fixtures; `--kind` with the one kind `rule` |
-| 2 | Inflight reconciliation on `PREVIEW` tenants; compile with tenant reads so Graylog aliases and `<tenant-read:…>` compare instead of being skipped |
+| 2 | Inflight reconciliation on `PREVIEW` tenants (done: `drift/inflight.rs`, section 3.1); compile with tenant reads so Graylog aliases and `<tenant-read:…>` compare instead of being skipped (open) |
 | 3 | Sysdig's object kinds (Falco definitions, policy membership, policy names): `KindAuditor` (`sysdig/kinds.rs`), the file's entries from the deploy's own plan (`deploy_definitions::plan`), parity fixtures per kind |
 | 4 | Read-backs for the remaining platforms, one PR each, each with parity fixtures and its deploy's check exposed as Datadog's is |
 | 5 | The drift policy (`drift.toml`) and `drift fix`; `direction` and `expressible` then carry values. The write-back engine toward the repository is section 9 |
@@ -263,7 +299,7 @@ the edits, and writes only through a `WriteFs` it is handed.
 
 ```text
 plan(&Workspace, &[Finding], &Options { date, delete }) -> WriteBack { files, not_expressible, reported }
-apply_to_copy(&WriteBack, &Workspace, &validate)        -> Verdict { valid, diagnostics, broke, baseline_failed, proof }
+apply_to_copy(&WriteBack, &Workspace, &GateOptions)     -> Verdict { valid, diagnostics, broke, baseline_failed, proof }
 apply(&WriteBack, &dyn WriteFs, &Validated)             -> Result<Applied, ApplyError>
 ```
 
@@ -278,12 +314,14 @@ apply(&WriteBack, &dyn WriteFs, &Validated)             -> Result<Applied, Apply
   value that is never written, with a `code` and a reason; `reported` lists the findings whose state
   1.0 only reports. A finding with one expressible and one inexpressible field is written for the
   one and listed for the other.
-* `apply_to_copy` copies the workspace into memory (`.git`, `node_modules`, `target`, `.venv` and
-  links left out), writes the edits over the copy and runs the validate entry point the caller
-  passes (`default_validate` runs every check but the offline query engines, which are the command
-  line's: it passes its own). It never touches the disk. On failure `broke` names the findings that
-  fail validation alone; when the workspace failed before the write-back (`baseline_failed`) no
-  finding is blamed. The command maps `!valid` to `drift_fix_invalid`.
+* `apply_to_copy` validates the workspace as it would stand after the write-back, with `opentide validate`'s own
+  entry point (every check but the offline query engines, which the command line passes in `GateOptions`:
+  `query_check`, `platform_configurations`). It lays the edits over the workspace's own filesystem as an
+  overlay: reads go through, except the files written, which read as their new text, and nothing is copied or
+  written, so there is no size limit and no question about links. The validation itself cannot be supplied by
+  the caller, so a proof cannot be minted without running it. On failure `broke` names the findings that fail
+  validation alone; when the workspace failed before the write-back (`baseline_failed`) no finding is blamed.
+  The command maps `!valid` to `drift_fix_invalid`.
 * `Verdict.proof` is a `Validated` token, `Some` exactly when the gate passed, issued for this write-back
   (a fingerprint of its files); `apply` takes it and refuses (`NotValidated`) any other, so a caller
   cannot write what did not pass.
@@ -296,8 +334,6 @@ apply(&WriteBack, &dyn WriteFs, &Validated)             -> Result<Applied, Apply
   `no_change`.
 * A rule field is written only when its block serves one tenant of the platform, or every tenant has a finding
   that writes the same value (`shared_block` otherwise): the next deploy sends the block to all of them.
-* The copy the gate validates is faithful: only the root's `.git`, `node_modules`, `target` and `.venv` are
-  left out, a linked folder inside the root is followed, and a file over 16 MiB fails the copy.
 
 ### Edits
 

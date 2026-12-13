@@ -1,13 +1,16 @@
-//! Validated or nothing: the whole write-back is applied to a copy of the
-//! workspace, and the validate entry point runs on the copy. A write-back that
+//! Validated or nothing: the whole write-back is laid over the workspace as an
+//! overlay (no copy: reads go to the workspace, except the files written), and
+//! the validate entry point runs on it. A write-back that
 //! fails it is not written, and the finding that broke it is named.
 
-use std::collections::{BTreeSet, HashSet};
+use std::collections::{BTreeSet, HashMap};
+use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use opentide_workspace::validate::{Options, Validation};
-use opentide_workspace::{Diagnostic, FileSystem, MemoryFs, Workspace, WriteFs, fs::EntryKind};
+use opentide_workspace::fs::{DirEntry, EntryKind};
+use opentide_workspace::validate::{Options, PlatformConfigurations, QueryCheck, Validation};
+use opentide_workspace::{Diagnostic, FileSystem, Workspace, WriteFs};
 
 use super::{FileEdit, WriteBack};
 
@@ -51,87 +54,91 @@ pub struct Verdict {
     pub proof: Option<Validated>,
 }
 
-/// The folders a copy leaves out.
-const SKIPPED: [&str; 4] = [".git", "node_modules", "target", ".venv"];
-
-/// The largest file a copy takes (an object, a configuration, a state file).
-const LARGEST: usize = 16 * 1024 * 1024;
-
-/// A copy of `ws` in memory with `files` written over it, opened as a
-/// workspace of its own. It is a faithful one: a symbolic link inside the
-/// root is followed (a linked object is indexed, as in the workspace), a
-/// folder is entered once, and a file over [`LARGEST`] fails the copy rather
-/// than going missing from it.
-pub(crate) fn copy_with(ws: &Workspace, files: &[FileEdit]) -> Result<Workspace, String> {
-    let mem = Arc::new(MemoryFs::new());
-    let source = ws.fs();
-    let root = ws.root().to_path_buf();
-    let inside = source.resolve(&root);
-    let mut entered: HashSet<PathBuf> = HashSet::new();
-    let mut stack: Vec<PathBuf> = vec![root.clone()];
-    while let Some(dir) = stack.pop() {
-        if !entered.insert(source.resolve(&dir)) {
-            continue;
-        }
-        mem.create_dir(&dir);
-        let entries = source
-            .read_dir(&dir)
-            .map_err(|error| format!("{} cannot be listed: {error}", dir.display()))?;
-        for entry in entries {
-            let path = dir.join(&entry.file_name);
-            match entry.kind {
-                // The folders a copy leaves out are the root's own.
-                EntryKind::Dir if dir == root && SKIPPED.contains(&entry.name.as_str()) => {}
-                // A linked folder is followed only when it lies inside the
-                // root: one that leaves it is not the workspace's.
-                EntryKind::Dir if entry.symlink && !source.resolve(&path).starts_with(&inside) => {}
-                EntryKind::Dir => stack.push(path),
-                EntryKind::File => {
-                    let bytes = source
-                        .read(&path)
-                        .map_err(|error| format!("{} cannot be read: {error}", path.display()))?;
-                    if bytes.len() > LARGEST {
-                        return Err(format!(
-                            "{} is over {} MiB: a copy would not hold it",
-                            path.display(),
-                            LARGEST / (1024 * 1024)
-                        ));
-                    }
-                    mem.write(&path, bytes);
-                }
-                EntryKind::Other => {}
-            }
-        }
-    }
-    for file in files {
-        mem.write(&file.path, file.after.clone().into_bytes());
-    }
-    Workspace::open(mem as Arc<dyn FileSystem>, ws.options().clone())
-        .map_err(|error| format!("the copy does not open: {error}"))
+/// A filesystem that reads through to the workspace's own, except the files a
+/// write-back writes, which read as their new text. It writes nothing, copies
+/// nothing and follows no link of its own, so a workspace opened on it sees
+/// what `opentide validate` would see once the write-back is made.
+struct Overlay {
+    inner: Arc<dyn FileSystem>,
+    files: HashMap<PathBuf, Vec<u8>>,
 }
 
-/// `validate`'s run with the checks this crate can supply: every check but the
-/// offline query engines (the command line passes its own).
-pub fn default_validate(ws: &mut Workspace) -> Validation {
-    let options = Options {
-        check: None,
-        selection: None,
-        strict: false,
-        queries: opentide_workspace::validate::QueriesMode::default(),
-        query_check: None,
-        cve_check: None,
-        platform_configurations: None,
-        compile_check: Some(&crate::validate::Compilers),
-        memo: None,
-        stop: None,
+impl FileSystem for Overlay {
+    fn read(&self, path: &Path) -> io::Result<Vec<u8>> {
+        match self.files.get(path) {
+            Some(bytes) => Ok(bytes.clone()),
+            None => self.inner.read(path),
+        }
+    }
+
+    fn kind(&self, path: &Path) -> io::Result<EntryKind> {
+        self.inner.kind(path)
+    }
+
+    fn read_dir(&self, path: &Path) -> io::Result<Vec<DirEntry>> {
+        self.inner.read_dir(path)
+    }
+
+    fn resolve(&self, path: &Path) -> PathBuf {
+        self.inner.resolve(path)
+    }
+}
+
+/// `ws` with `files` written over it, opened as a workspace of its own on an
+/// [`Overlay`].
+pub(crate) fn overlay_workspace(ws: &Workspace, files: &[FileEdit]) -> Result<Workspace, String> {
+    let overlay = Overlay {
+        inner: Arc::clone(ws.fs()),
+        files: files
+            .iter()
+            .map(|file| (file.path.clone(), file.after.clone().into_bytes()))
+            .collect(),
     };
-    ws.validate(&options)
+    Workspace::open(Arc::new(overlay), ws.options().clone())
+        .map_err(|error| format!("the workspace with the write-back does not open: {error}"))
 }
 
-/// Applies `write_back` to a copy of `ws` and validates the copy with
-/// `validate` (`opentide validate`'s own entry point; [`default_validate`]
-/// where the host has no more).
-pub fn apply_to_copy(
+/// What the gate's validation may be given beyond what this crate runs itself:
+/// the offline query engines and the plugin platforms' block checks, which
+/// the command line owns. They narrow nothing: a check passed here is a check
+/// `opentide validate` runs.
+#[derive(Clone, Copy, Default)]
+pub struct GateOptions<'a> {
+    /// The query analysis; without one the queries check reports nothing.
+    pub query_check: Option<&'a dyn QueryCheck>,
+    /// The plugin platforms' block checks.
+    pub platform_configurations: Option<&'a dyn PlatformConfigurations>,
+}
+
+impl GateOptions<'_> {
+    /// `opentide validate`'s own entry point over `ws`.
+    fn validate(&self, ws: &mut Workspace) -> Validation {
+        let options = Options {
+            check: None,
+            selection: None,
+            strict: false,
+            queries: opentide_workspace::validate::QueriesMode::default(),
+            query_check: self.query_check,
+            cve_check: None,
+            platform_configurations: self.platform_configurations,
+            compile_check: Some(&crate::validate::Compilers),
+            memo: None,
+            stop: None,
+        };
+        ws.validate(&options)
+    }
+}
+
+/// Validates `ws` as it would stand once `write_back` is made, with
+/// `opentide validate`'s own entry point, and issues the proof [`apply`]
+/// takes when it passes. Nothing is copied or written.
+pub fn apply_to_copy(write_back: &WriteBack, ws: &Workspace, options: &GateOptions<'_>) -> Verdict {
+    validate_with(write_back, ws, &|copy| options.validate(copy))
+}
+
+/// [`apply_to_copy`] with the validation given: the seam its own tests use,
+/// never public, since a validation a caller supplies could say anything.
+pub(crate) fn validate_with(
     write_back: &WriteBack,
     ws: &Workspace,
     validate: &dyn Fn(&mut Workspace) -> Validation,
@@ -149,7 +156,7 @@ pub fn apply_to_copy(
         };
     }
     let run = |files: &[FileEdit]| -> Result<Validation, String> {
-        let mut copy = copy_with(ws, files)?;
+        let mut copy = overlay_workspace(ws, files)?;
         Ok(validate(&mut copy))
     };
     let validation = match run(&write_back.files) {
@@ -353,7 +360,7 @@ pub fn apply(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use opentide_workspace::{Options, RootOptions};
+    use opentide_workspace::{MemoryFs, Options as WsOptions, RootOptions};
 
     fn workspace(extra: &[(&str, Vec<u8>)]) -> (Workspace, Arc<MemoryFs>) {
         let fs = Arc::new(MemoryFs::new());
@@ -364,7 +371,7 @@ mod tests {
         }
         let ws = Workspace::open(
             Arc::clone(&fs) as Arc<dyn FileSystem>,
-            Options {
+            WsOptions {
                 roots: RootOptions {
                     repo: Some(PathBuf::from("/ws")),
                     cwd: PathBuf::from("/ws"),
@@ -376,52 +383,97 @@ mod tests {
         (ws, fs)
     }
 
-    #[test]
-    fn the_skipped_folders_are_the_roots_own() {
-        let (ws, _) = workspace(&[
-            ("/ws/.git/HEAD", b"ref".to_vec()),
-            ("/ws/target/x", b"t".to_vec()),
-            ("/ws/objects/rules/nested/target/y", b"kept".to_vec()),
-            ("/ws/objects/rules/nested/.git/z", b"kept".to_vec()),
-            ("/ws/docs/node_modules/m", b"kept".to_vec()),
-        ]);
-        let copy = copy_with(&ws, &[]).unwrap();
-        let has = |path: &str| copy.fs().read(Path::new(path)).is_ok();
-        assert!(!has("/ws/.git/HEAD"));
-        assert!(!has("/ws/target/x"));
-        assert!(has("/ws/objects/rules/nested/target/y"));
-        assert!(has("/ws/objects/rules/nested/.git/z"));
-        assert!(has("/ws/docs/node_modules/m"));
-    }
-
-    #[test]
-    fn a_file_over_the_limit_fails_the_copy_instead_of_going_missing() {
-        let (ws, _) = workspace(&[("/ws/objects/rules/big.bin", vec![0; LARGEST + 1])]);
-        let error = copy_with(&ws, &[]).map(|_| ()).unwrap_err();
-        assert!(
-            error.contains("big.bin") && error.contains("16 MiB"),
-            "{error}"
-        );
-        let (ws, _) = workspace(&[("/ws/objects/rules/edge.bin", vec![0; LARGEST])]);
-        assert!(
-            copy_with(&ws, &[]).is_ok(),
-            "a file of exactly the limit is copied"
-        );
-    }
-
-    #[test]
-    fn the_copy_holds_the_edits_over_the_files() {
-        let (ws, _) = workspace(&[("/ws/a.txt", b"before".to_vec())]);
-        let edit = FileEdit {
-            path: PathBuf::from("/ws/a.txt"),
+    fn edit(path: &str, before: &str, after: &str) -> FileEdit {
+        FileEdit {
+            path: PathBuf::from(path),
             object: None,
             paths: Vec::new(),
             findings: vec![0],
-            before: "before".to_owned(),
-            after: "after".to_owned(),
-        };
-        let copy = copy_with(&ws, &[edit]).unwrap();
-        assert_eq!(copy.fs().read(Path::new("/ws/a.txt")).unwrap(), b"after");
+            before: before.to_owned(),
+            after: after.to_owned(),
+        }
+    }
+
+    #[test]
+    fn the_overlay_reads_the_edited_files_as_written_and_the_rest_as_they_are() {
+        let (ws, fs) = workspace(&[
+            ("/ws/a.txt", b"before".to_vec()),
+            ("/ws/b.txt", b"same".to_vec()),
+            ("/ws/objects/rules/big.bin", vec![0; 20 * 1024 * 1024]),
+        ]);
+        let overlaid = overlay_workspace(&ws, &[edit("/ws/a.txt", "before", "after")]).unwrap();
+        let read = |path: &str| overlaid.fs().read(Path::new(path)).unwrap();
+        assert_eq!(read("/ws/a.txt"), b"after");
+        assert_eq!(read("/ws/b.txt"), b"same");
+        assert_eq!(
+            read("/ws/objects/rules/big.bin").len(),
+            20 * 1024 * 1024,
+            "no size limit"
+        );
+        // The workspace itself is untouched, and nothing was written.
         assert_eq!(ws.fs().read(Path::new("/ws/a.txt")).unwrap(), b"before");
+        assert_eq!(fs.read(Path::new("/ws/a.txt")).unwrap(), b"before");
+    }
+
+    #[test]
+    fn the_overlay_lists_and_resolves_as_the_workspace_does() {
+        let (ws, _) = workspace(&[("/ws/objects/rules/x.yaml", b"a: 1".to_vec())]);
+        let overlaid = overlay_workspace(&ws, &[]).unwrap();
+        let names = |fs: &Arc<dyn FileSystem>| {
+            let mut names: Vec<String> = fs
+                .read_dir(Path::new("/ws/objects/rules"))
+                .unwrap()
+                .into_iter()
+                .map(|entry| entry.name)
+                .collect();
+            names.sort();
+            names
+        };
+        assert_eq!(names(overlaid.fs()), names(ws.fs()));
+        assert_eq!(names(ws.fs()), ["x.yaml"]);
+        assert_eq!(
+            overlaid.fs().kind(Path::new("/ws/objects/rules")).unwrap(),
+            EntryKind::Dir
+        );
+        assert_eq!(
+            overlaid.fs().resolve(Path::new("/ws/a/../b")),
+            ws.fs().resolve(Path::new("/ws/a/../b"))
+        );
+    }
+
+    #[test]
+    fn a_workspace_with_a_linked_rules_folder_keeps_its_rules_under_the_overlay() {
+        use std::os::unix::fs::symlink;
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().join("ws");
+        let legacy = dir.path().join("legacy/Detection Rules");
+        std::fs::create_dir_all(root.join(".opentide/configurations/platforms")).unwrap();
+        std::fs::create_dir_all(root.join("objects")).unwrap();
+        std::fs::create_dir_all(&legacy).unwrap();
+        for (name, uuid) in [("one.yaml", 1), ("two.yaml", 2)] {
+            std::fs::write(
+                legacy.join(name),
+                format!(
+                    "name: R{uuid}\nmetadata:\n  uuid: 00000000-0000-4000-8003-00000000000{uuid}\n  schema: rule::1.0\n  version: 1\n  created: 2026-01-01\n  modified: 2026-01-02\n  tlp: clear\n"
+                ),
+            )
+            .unwrap();
+        }
+        symlink(&legacy, root.join("objects/rules")).unwrap();
+        let ws = Workspace::open(
+            Arc::new(opentide_workspace::OsFs),
+            WsOptions {
+                roots: RootOptions {
+                    repo: Some(root.clone()),
+                    cwd: root.clone(),
+                    ..RootOptions::default()
+                },
+            },
+        )
+        .unwrap();
+        let before = ws.index().rules().count();
+        assert_eq!(before, 2, "the workspace indexes both linked rules");
+        let overlaid = overlay_workspace(&ws, &[]).unwrap();
+        assert_eq!(overlaid.index().rules().count(), 2);
     }
 }

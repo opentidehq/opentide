@@ -40,6 +40,7 @@ Each rule on each tenant it deploys to gets one state.
 | State | Meaning | Drift |
 |-------|---------|:-----:|
 | `in_sync` | The tenant holds what the next deploy would send | |
+| `inflight` | On a tenant that accepts only `PREVIEW`, the rule matches an open pull request's version (its [inflight shard](#inflight-shards)) and not the committed one: not drift | |
 | `drifted` | The rule is on the tenant but a field differs: an edit in the console, a rule enabled or disabled by hand, a deploy that failed part way | ✅ |
 | `missing` | The repository deploys the rule but the tenant does not hold it: deleted in the console | ✅ |
 | `lingering` | The rule's status asks for it to be deleted (`REMOVED`), but the tenant still holds it | ✅ |
@@ -77,11 +78,27 @@ A drifted rule lists each field that differs: its path (keys joined by `.`, an i
 | `google_secops` | ⚠️ not yet qualified: `GET rules/{id}` and `GET rules/{id}/deployment`, the latest revision only (never `revisionId`) | `holds`: `unchanged` (the rule's `text`, its scope by id, `enabled`, `alerting`, and `runFrequency` with its schedule only when the block names one), and an archived rule a `DISABLEMENT` leaves as it is. A rule expected disabled is in sync held disabled or absent; a `DELETION` is in sync archived, or absent when the tenant's `deletion` is `delete`. A `404` naming the rule is `missing`; any other `404`, a `401` and a `403` are `not_reached` for the rest of the tenant. The compared fixtures are synthetic, not recorded tenant answers |
 CrowdStrike, SentinelOne, Bitdefender and Sysdig are not yet qualified: the platform's `drift` capability in the specifications is still `no`, the read-back has parity fixtures but no recorded tenant answer, and a member name or answer form is unverified. Bitdefender's unverified forms (the list's `pagesCount`, `targets` read as `companies`, the order of `tags`, the names inside `automaticActions` settings) read `drifted` or `unreadable`, never `in_sync`.
 
+## Inflight shards
+
+The staging job deploys each pull request with `--strategy PREVIEW`, and [`generate inflight`](./generate.md) then commits that pull request's objects to `.opentide/inflight/`. A tenant that accepts **only** `PREVIEW` therefore holds the last pull request's version of a rule, which is not the committed object and is not drift. For a rule with a shard, drift compiles the rule twice (from the committed object, and from the shard's object laid over it by the same overlay rule `generate inflight` uses: a higher `metadata.version`, or an equal one in a wrapped shard) and reads the tenant against both. A body *matches* an expectation when the platform's unchanged check accepts it.
+
+| The tenant holds | State | Notes |
+|------------------|-------|-------|
+| The committed version (whether or not it is also the shard's) | `in_sync` | |
+| Only the shard's version | `inflight` | `differences` are against the committed object; `inflight` names the shard's `number`, `url` and `written_at` |
+| Neither | `drifted` | `differences` are against the committed object; `inflight` names the shard's pull request and holds the shard's own `differences`, so an edit made on top of a preview is visible |
+
+- A rule that exists only in a shard (a new rule of an open pull request) is expected on those tenants, and is `inflight` when held. When it is not held, it is no finding.
+- A tenant that accepts `RELEASE`, or both strategies, takes no shard, and neither does a rule whose status maps to `UNIVERSAL`: the pull request's version found there is `drifted`.
+- A shard whose `written_at` is more than `inflight_max_age` days old (14 unless set) is stale: it is not applied, the rule is compared with the committed object alone, and the finding carries the note `stale_inflight`, as a rule that is in sync does. A pull request that closed without merging leaves such a shard until `opentide generate inflight prune` removes it. A `written_at` that does not read counts as stale.
+- Drift only reads shards: it never writes or removes one.
+- The platform's read-back runs again for the shard's expectation, only for a rule the committed expectation rejects.
+
 ## Exit codes
 
 | Exit | `status` | `failure.code` | When |
 |-----:|----------|----------------|------|
-| `0` | `passed` | | Every compared object is in sync |
+| `0` | `passed` | | Every compared object is in sync or `inflight` |
 | `0` | `skipped` | | Nothing could be compared: every expectation is `unsupported` |
 | `1` | `issues` | `drift_found` | At least one object drifted, is missing, lingers or was not deployed. `--allow-drift` makes it exit `0` with `status: issues` (and `failure` `null`, as for every exit `0`), when every object was compared |
 | `1` | `failed` | `drift_incomplete` | No drift, but some objects could not be read. With `--allow-drift`, also when drift was found: a run that could not read a tenant is never a pass |
@@ -92,7 +109,7 @@ Without `--allow-drift`, `drift_found` takes precedence over `drift_incomplete`.
 
 ## JSON
 
-`data.summary` counts the objects (`objects`) and each state (`inflight` is `0` until inflight reconciliation lands); `data.platforms` lists each platform, whether it has a read-back, the `kinds` compared and the tenants read; `data.findings` holds every object that is not in sync, each with its `kind` (`rule`). `reason` is `null` except for `unreadable` and `not_reached`. Each finding also carries `inflight` (`null` until inflight reconciliation lands) and `notes`, the codes that qualify it (`no_field_identified`). Each difference carries `direction` and `expressible`: no write-back exists yet, so `direction` is `null` and `expressible` is `false`. This finding is illustrative, not captured output: a real run needs a live tenant.
+`data.summary` counts the objects (`objects`) and each state (`inflight` counts the rules held as an open pull request's version); `data.platforms` lists each platform, whether it has a read-back, the `kinds` compared and the tenants read; `data.findings` holds every object that is not in sync, each with its `kind` (`rule`). `reason` is `null` except for `unreadable` and `not_reached`. Each finding also carries `inflight` (`null`, or the shard's `number`, `url` and `written_at`; see [Inflight shards](#inflight-shards)) and `notes`, the codes that qualify it (`no_field_identified`, `stale_inflight`). Each difference carries `direction` and `expressible`: no write-back exists yet, so `direction` is `null` and `expressible` is `false`. This finding is illustrative, not captured output: a real run needs a live tenant.
 
 ```json illustrative
 {
