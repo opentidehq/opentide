@@ -1,0 +1,11 @@
+{
+  "in_sync": false,
+  "differences": [
+    {
+      "path": "alert\\.suppress\\.period",
+      "kind": "changed",
+      "expected": "",
+      "observed": "1h"
+    }
+  ]
+}

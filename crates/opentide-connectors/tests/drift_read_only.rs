@@ -28,11 +28,12 @@ const WRITES: [&str; 14] = [
 ];
 
 /// What a read-back must call: the read of the rule.
-const READS: [(&str, &str); 4] = [
+const READS: [(&str, &str); 5] = [
     ("sentinel", ".read(cx"),
     ("elastic", ".get_rule("),
     ("datadog", ".get_rule("),
     ("microsoft_defender", "Method::GET"),
+    ("splunk", ".saved_search("),
 ];
 
 fn source(file: &str) -> String {
@@ -60,6 +61,7 @@ fn each_read_back_calls_only_the_platforms_read() {
                 "sentinel" => "Sentinel",
                 "elastic" => "Elastic",
                 "microsoft_defender" => "MicrosoftDefender",
+                "splunk" => "Splunk",
                 _ => "Datadog",
             }
         );
@@ -83,7 +85,7 @@ fn each_read_back_calls_only_the_platforms_read() {
 
 /// The helpers a read-back calls besides its own implementation: the deploy's
 /// check and what it is built from, the explanation, the error mapping.
-const HELPERS: [(&str, &[&str]); 4] = [
+const HELPERS: [(&str, &[&str]); 5] = [
     ("sentinel.rs", &["pub fn holds("]),
     (
         "microsoft_defender.rs",
@@ -92,6 +94,15 @@ const HELPERS: [(&str, &[&str]); 4] = [
             "fn differences(",
             "fn same_status(",
             "fn names_rule(",
+        ],
+    ),
+    (
+        "splunk.rs",
+        &[
+            "pub fn expected_settings(",
+            "pub fn explain(",
+            "fn resolved(",
+            "fn matches_send_time(",
         ],
     ),
     (
@@ -148,6 +159,7 @@ fn the_check_is_not_vacuous() {
         ("elastic", "update_rule"),
         ("datadog", "update_rule"),
         ("microsoft_defender", "Method::PATCH"),
+        ("splunk", "update_saved_search"),
     ] {
         assert!(
             source(&format!("{platform}.rs")).contains(write),

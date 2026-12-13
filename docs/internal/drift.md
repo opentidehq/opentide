@@ -15,7 +15,7 @@ The normative text is [RFC 0024](https://github.com/opentidehq/specifications/bl
 sections 4 to 11.
 
 This release ships the command, the JSON and Markdown reports, the nightly CI on GitHub, GitLab and
-Azure, and read-backs for Sentinel, Elastic, Datadog and Microsoft Defender. The other ten platforms report
+Azure, and read-backs for Sentinel, Elastic, Datadog, Splunk and Microsoft Defender. The other nine platforms report
 `unsupported`, never a pass. Inflight reconciliation, the other object kinds (Sysdig's), the drift
 policy and `drift fix` are follow-ups that build on the extension point in section 3.
 
@@ -56,7 +56,7 @@ repository ──► opentide_compile::dry_run::run (PREVIEW + RELEASE, all, kee
                  │ remote id: plan::state_id (tenant-assigned ids) or the uuid
                  ▼
   per (platform, tenant):  deploy_connection(..., Resolve::Required) ──► Auditor::audit
-                 │ GET the rule (read-only)                       (Sentinel, Elastic, Datadog, Defender)
+                 │ GET the rule (read-only)                       (Sentinel, Elastic, Datadog, Splunk, Defender)
                  ▼
    Audit::of(expect, held, would_write, explain)
         in_sync = !would_write(held)             # the platform's unchanged check, called
@@ -71,11 +71,11 @@ repository ──► opentide_compile::dry_run::run (PREVIEW + RELEASE, all, kee
 | Paths: `Segment`, `PatSeg`, `join` (injective, with `\` escapes), `split` (its inverse), `parse_pattern`, `matches`, `covers`; plain Rust over text, no JSON, the module a proof is written against (#2587) | `crates/opentide-connectors/src/drift/path.rs` |
 | `Auditor` trait, `AuditRequest { rule_id, expect, disabled, body }`, `Audit::of`, `AuditState`, `AuditError`; `Platform::auditor()` defaults to `None` | `crates/opentide-connectors/src/connector.rs` |
 | The deploy's checks drift calls | `sentinel::holds`, `elastic::unchanged`, `datadog::unchanged_check` |
-| Read-backs | `sentinel.rs`, `elastic.rs`, `datadog.rs`: `impl Auditor` and `audit_held` |
+| Read-backs | `sentinel.rs`, `elastic.rs`, `datadog.rs`, `splunk.rs`: `impl Auditor` and `audit_held` |
 | Command | `crates/opentide-cli/src/commands/drift.rs`, `drift/markdown.rs` |
 | CI | `crates/opentide-compile/src/ci/templates/drift-{github,azure}.yml.j2`, the `drift` job in `gitlab-ci.yml.j2`; `setup ci --drift` |
 
-The deploy and drift call the same function in each connector. Elastic's deploy calls
+The deploy and drift call the same function in each connector. Splunk's deploy calls `SavedSearch::unchanged` on the dry run's body (`DeployRequest::dry_body`), where a `current` schedule's minute is a `<send-time:minute>` that matches any field; drift calls it on the same body, over the saved search `GET saved/searches/<name>` answers as texts. Elastic's deploy calls
 `unchanged(remote, payload, disabled, block)` (`holds` of `update_body` of `replaced`), the body it then sends; Datadog's calls
 `unchanged_check(body, disable, stored)`, the disablement case included (a rule whose status is
 `DISABLED` compares `isEnabled` alone); Sentinel's calls `holds(held, sent)`.
@@ -194,7 +194,7 @@ issue step runs for exit 1 with the report written, and closes the issue only on
 |---|---|---|---|
 | `sentinel` ✅ | ARM `GET …/alertRules/{uuid}` | none (the uuid is the name) | durations in seconds; `arm_default`; ordered lists |
 | `microsoft_defender` ✅ | Graph beta `GET /security/rules/detectionRules/{id}` | `opentide-` id prefix | `status: autoDisabled` is a drift of its own (`microsoft_defender::changes`); tactics as sets; a `404` naming the rule is `missing`, any other is the route's |
-| `splunk` | `GET saved/searches/<name>` (Atom) | description line `opentide rule <uuid>` | booleans `1/true`; **`holds` ignores a hand-disabled search** (a deploy bug): check `disabled` even when not sent |
+| `splunk` ✅ | `GET saved/searches/<name>` (Atom) | description line `opentide rule <uuid>` | booleans `1/true`; `SavedSearch::unchanged` (`holds` of `wanted`) reads `disabled` even when not sent, and ignores the send-time cron minute; `wanted` restores a documented typed setting the block stops setting (`TYPED_DEFAULTS`, #3610); the typed settings with no documented default stay the tenant's (specifications `specs/drift.md` 1.3, *The unchanged check*) |
 | `sentinel_one` | `GET /web/api/v2.1/cloud-detection/rules?ids=` | none | ids about 1.9e18: never parse them as floats |
 | `crowdstrike` | `GET /correlation-rules/entities/rules/v1?ids=` | `comment` prefix | PATCH strips nulls, so stale tactics and techniques stay (a deploy bug) |
 | `harfanglab` | `SigmaRule/{uuid}/`; YARA by name | none | YARA is created without an id but deleted by uuid; `yara()` ignores status |
@@ -214,7 +214,7 @@ behind the same `Auditor` trait. A plugin platform without them reports `unsuppo
 
 | Phase | Scope |
 |---|---|
-| 1 (this change) | Command, JSON and Markdown; CI templates; Sentinel, Elastic, Datadog read-backs whose verdict is the platform's unchanged check; parity fixtures; `--kind` with the one kind `rule` |
+| 1 (this change) | Command, JSON and Markdown; CI templates; Sentinel, Elastic, Datadog and Splunk read-backs whose verdict is the platform's unchanged check; parity fixtures; `--kind` with the one kind `rule` |
 | 2 | Inflight reconciliation on `PREVIEW` tenants; compile with tenant reads so Graylog aliases and `<tenant-read:…>` compare instead of being skipped |
 | 3 | Sysdig's object kinds (Falco definitions, policy membership, policy names) |
 | 4 | Read-backs for the remaining platforms, one PR each, each with parity fixtures and its deploy's check exposed as Datadog's is |

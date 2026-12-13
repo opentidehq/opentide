@@ -1160,7 +1160,8 @@ pub struct DefenderAlert {
     /// sent as `high`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub severity: Option<String>,
-    /// Recommended actions text. Not sent when unset. No Graph constraint.
+    /// Recommended actions text. When unset, a create omits it and an update sends `""` (Unset
+    /// keys). No Graph constraint.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub recommendation: Option<String>,
     /// MITRE ATT&CK technique or sub-technique ids (`T1528`, `T1059.001`). An empty list counts

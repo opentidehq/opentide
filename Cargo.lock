@@ -4056,6 +4056,7 @@ dependencies = [
 name = "opentide-lucene"
 version = "1.3.1"
 dependencies = [
+ "foldhash",
  "insta",
  "opentide-core",
  "opentide-dataset",

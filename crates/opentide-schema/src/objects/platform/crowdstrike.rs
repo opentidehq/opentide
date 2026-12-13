@@ -88,10 +88,10 @@ pub struct CrowdstrikeDetails {
     #[from_node(with = "crate::objects::platform::optional_severity")]
     #[garde(custom(crate::objects::platform::garde_optional_severity))]
     pub severity: Option<String>,
-    /// Falcon tactic. Sent as given.
+    /// Falcon tactic. Sent as given; an update sends `""` when omitted (see Deploy).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub tactic: Option<String>,
-    /// Falcon technique. Sent as given.
+    /// Falcon technique. Sent as given; an update sends `""` when omitted (see Deploy).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub technique: Option<String>,
 }

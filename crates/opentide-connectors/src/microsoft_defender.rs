@@ -1238,6 +1238,8 @@ pub const DRIFT: crate::drift::Profile = crate::drift::Profile {
     required: &[],
     null_is_absent: false,
     empties_equal: true,
+    // `changes` reads a held `false` as empty, at the top level too.
+    false_is_empty: true,
     durations: &DURATIONS,
     seconds: drift_seconds,
     sets: &SETS,
@@ -1461,6 +1463,23 @@ mod tests {
         edit(&mut sent, "status", Some(Json::str("autoDisabled")));
         edit(&mut held, "status", Some(Json::str("autoDisabled")));
         assert_eq!(changes(&held, &sent), Vec::<String>::new());
+    }
+
+    /// `changes` reads a held `false` as empty (`is_empty`), a member at the
+    /// top level included, and the explanation agrees ([`DRIFT`]'s
+    /// `false_is_empty`): a flag Graph answers `false` is no difference, one
+    /// it answers `true` is.
+    #[test]
+    fn a_held_false_nobody_sent_is_empty_for_the_check_and_the_explanation() {
+        let (sent, mut held) = update_and_stored();
+        edit(&mut held, "someFlag", Some(Json::Bool(false)));
+        assert_eq!(changes(&held, &sent), Vec::<String>::new());
+        assert!(crate::drift::diff(&sent, &held, &DRIFT).is_empty());
+        edit(&mut held, "someFlag", Some(Json::Bool(true)));
+        assert_eq!(changes(&held, &sent), ["someFlag"]);
+        let found = crate::drift::diff(&sent, &held, &DRIFT);
+        assert_eq!(found.len(), 1);
+        assert_eq!(found[0].path, "someFlag");
     }
 
     /// Graph does not keep the tactics in order: a reordered list is the same
