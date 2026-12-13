@@ -47,10 +47,12 @@
 workflow:
   rules:
 {% if drift %}
-    # The nightly drift schedule sets OPENTIDE_DRIFT; any other schedule
-    # starts nothing.
-    - if: $CI_PIPELINE_SOURCE == "schedule" && $OPENTIDE_DRIFT == "true"
-[[ not_scheduled() ]]
+    # The nightly drift schedule sets OPENTIDE_DRIFT, and so does a pipeline
+    # run by hand for drift on the default branch; any other schedule starts
+    # nothing.
+    - if: ($CI_PIPELINE_SOURCE == "schedule" || $CI_PIPELINE_SOURCE == "web") && $OPENTIDE_DRIFT == "true" && $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH
+    - if: $CI_PIPELINE_SOURCE == "schedule"
+      when: never
 {% endif %}
     - if: $CI_PIPELINE_SOURCE == "merge_request_event"
     - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH

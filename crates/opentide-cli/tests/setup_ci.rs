@@ -1465,6 +1465,16 @@ fn drift_strategy_all_is_refused_and_says_why() {
         "{}",
         header_of(&main)
     );
+    // Turning drift off drops the recorded options, which are not validated.
+    let text = std::fs::read_to_string(&main).unwrap();
+    std::fs::write(
+        &main,
+        text.replacen("--drift`", "--drift --drift-strategy all`", 1),
+    )
+    .unwrap();
+    let (code, stdout, stderr) = opentide(&ws, &["setup", "ci", "github", "--no-drift", "--yes"]);
+    assert_eq!(code, 0, "{stdout}{stderr}");
+    assert!(!header_of(&main).contains("drift"), "{}", header_of(&main));
 }
 
 /// The lines of the `run: |` block of the step named `step` in a workflow, as

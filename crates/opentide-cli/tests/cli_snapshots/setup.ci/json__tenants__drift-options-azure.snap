@@ -750,6 +750,19 @@ schedules:
         - main
     always: true
 
+# A manual run takes one platform and one tenant, by name; empty is every
+# platform and tenant the file was generated for. They reach the script as
+# environment variables, never in its text.
+parameters:
+  - name: platform
+    displayName: "Only this platform (default: the platforms the pipeline was written with)"
+    type: string
+    default: ""
+  - name: tenant
+    displayName: "Only this tenant, by name (default: every tenant in scope)"
+    type: string
+    default: ""
+
 pool:
   vmImage: ubuntu-latest
 
@@ -850,6 +863,8 @@ jobs:
                 exit "$code"
               displayName: Compare the tenants with the repository
               env:
+                OPENTIDE_DRIFT_PLATFORM: ${{ parameters.platform }}
+                OPENTIDE_DRIFT_TENANT: ${{ parameters.tenant }}
                 SPLUNK_TOKEN: $(SPLUNK_TOKEN)
                 SYSTEM_ACCESSTOKEN: $(System.AccessToken)
             - task: PublishBuildArtifacts@1

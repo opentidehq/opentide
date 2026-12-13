@@ -805,14 +805,16 @@ fn drift_options(
     pipeline: &str,
     before: &Result<Option<String>, String>,
     enabled: &[String],
+    on: bool,
     warnings: &mut Vec<String>,
 ) -> Result<ci::DriftOptions, Box<Report>> {
     let flags = &args.drift_flags;
+    // With the run off its recorded options are dropped, and not validated.
     let recorded = match before {
-        Ok(Some(old)) if generated(old) && ci::drift(old) => ci::drift_options(old),
+        Ok(Some(old)) if on && generated(old) && ci::drift(old) => ci::drift_options(old),
         _ => ci::DriftOptions::default(),
     };
-    if matches!(before, Ok(Some(old)) if generated(old) && ci::records_drift_strategy_all(old))
+    if matches!(before, Ok(Some(old)) if on && generated(old) && ci::records_drift_strategy_all(old))
         && flags.strategy.is_none()
     {
         return Err(bad_parameter(
@@ -906,7 +908,14 @@ fn apply_existing(
     options.app_token = app_token(args, pipeline, before, warnings);
     options.prune = prune(args, pipeline, before, warnings);
     options.drift = drift(args, pipeline, before, warnings);
-    options.drift_options = drift_options(args, pipeline, before, &options.platforms, warnings)?;
+    options.drift_options = drift_options(
+        args,
+        pipeline,
+        before,
+        &options.platforms,
+        options.drift,
+        warnings,
+    )?;
     drift_warnings(args, pipeline, options, before, warnings);
     Ok(())
 }

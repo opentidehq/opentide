@@ -14,6 +14,19 @@ schedules:
         - [[ branch | scalar(10) ]]
     always: true
 
+# A manual run takes one platform and one tenant, by name; empty is every
+# platform and tenant the file was generated for. They reach the script as
+# environment variables, never in its text.
+parameters:
+  - name: platform
+    displayName: "Only this platform (default: [[ 'the platforms the pipeline was written with' if drift_platforms else 'every enabled platform' ]])"
+    type: string
+    default: ""
+  - name: tenant
+    displayName: "Only this tenant, by name (default: every tenant in scope)"
+    type: string
+    default: ""
+
 pool:
   vmImage: ubuntu-latest
 
@@ -75,14 +88,14 @@ jobs:
                 fi
                 exit "$code"
               displayName: Compare the tenants with the repository
-{% if drift_credentials or drift_fix_pr %}
               env:
+                OPENTIDE_DRIFT_PLATFORM: ${{ parameters.platform }}
+                OPENTIDE_DRIFT_TENANT: ${{ parameters.tenant }}
 {% for name in drift_credentials %}
                 [[ name | scalar(16) ]]: $([[ name ]])
 {% endfor %}
 {% if drift_fix_pr %}
                 SYSTEM_ACCESSTOKEN: $(System.AccessToken)
-{% endif %}
 {% endif %}
             - task: PublishBuildArtifacts@1
               displayName: Keep the reports

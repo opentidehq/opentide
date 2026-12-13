@@ -104,7 +104,8 @@ jobs:
       # The production deploy is in no concurrency group (deployment state's
       # first requirement), so drift asks the jobs API and waits until no
       # `deploy_production` job on the default branch and no `deploy_staging`
-      # job on any branch is queued or in progress, in either scope: it does
+      # job on any branch is queued, waiting for an approval or in progress (a run
+      # that has no jobs yet counts), in either scope: it does
       # not read a tenant halfway through a write. The wait narrows the window
       # and does not close it. A deploy still running at the timeout fails the
       # job, and leaves the issue alone.
@@ -116,13 +117,14 @@ jobs:
           deadline=$(( $(date +%s) + 1800 ))
           while :; do
             busy=0
-            for state in in_progress queued; do
+            for state in in_progress queued waiting requested pending; do
               runs="$(gh api -X GET "repos/$GITHUB_REPOSITORY/actions/workflows/opentide.yml/runs" -f status="$state" -F per_page=100 --jq '.workflow_runs[] | "\(.id) \(.head_branch)"')"
               while read -r run_id run_branch; do
                 [ -n "$run_id" ] || continue
-                jobs="$(gh api -X GET "repos/$GITHUB_REPOSITORY/actions/runs/$run_id/jobs" -F per_page=100 --jq '.jobs[] | select(.status != "completed") | .name')"
+                jobs="$(gh api -X GET "repos/$GITHUB_REPOSITORY/actions/runs/$run_id/jobs" -F per_page=100 --jq '.jobs | if length == 0 then "none" else (.[] | select(.status != "completed") | .name) end')"
                 while IFS= read -r job; do
                   case "$job" in
+                    none) busy=$((busy + 1)) ;;
                     "Deploy Staging") busy=$((busy + 1)) ;;
                     "Deploy Production") if [ "$run_branch" = "$BRANCH" ]; then busy=$((busy + 1)); fi ;;
                   esac

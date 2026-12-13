@@ -162,11 +162,25 @@ fn a_gitlab_schedule_runs_the_drift_job_alone() {
     assert!(script.starts_with(&run), "{script}");
     assert!(script.contains("OPENTIDE_DRIFT_TOKEN"), "{script}");
     assert!(script.trim_end().ends_with("exit \"$code\""), "{script}");
-    // A schedule without the variable starts nothing.
+    // The workflow admits a drift schedule and a drift pipeline run by hand
+    // on the default branch first, and starts nothing for another schedule.
     let workflow = document.get("workflow").unwrap().get("rules").unwrap();
-    assert!(schedule_never(&Json::Array(
-        workflow.as_array().unwrap()[1..].to_vec()
-    )));
+    let workflow = workflow.as_array().unwrap();
+    assert_eq!(
+        workflow[0].get("if").and_then(Json::as_str),
+        Some(
+            "($CI_PIPELINE_SOURCE == \"schedule\" || $CI_PIPELINE_SOURCE == \"web\") && \
+             $OPENTIDE_DRIFT == \"true\" && $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH"
+        )
+    );
+    assert_eq!(
+        workflow[1].get("if").and_then(Json::as_str),
+        Some("$CI_PIPELINE_SOURCE == \"schedule\"")
+    );
+    assert_eq!(
+        workflow[1].get("when").and_then(Json::as_str),
+        Some("never")
+    );
 }
 
 fn github_step<'a>(document: &'a Json, name: &str) -> &'a Json {
@@ -332,7 +346,7 @@ fn the_github_drift_job_waits_for_a_deploy_before_it_reads_a_tenant() {
         .and_then(Json::as_str)
         .unwrap();
     for line in [
-        "for state in in_progress queued; do",
+        "for state in in_progress queued waiting requested pending; do",
         "gh api -X GET \"repos/$GITHUB_REPOSITORY/actions/workflows/opentide.yml/runs\" -f status=\"$state\" -F per_page=100",
         "gh api -X GET \"repos/$GITHUB_REPOSITORY/actions/runs/$run_id/jobs\" -F per_page=100",
         "deadline=$(( $(date +%s) + 1800 ))",
@@ -1756,4 +1770,275 @@ fn no_gitlab_job_but_drift_runs_in_a_drift_pipeline() {
     // Without --drift nothing changes.
     let plain = render(&self::options(Provider::GitLab, false)).unwrap();
     assert!(!plain.contains("OPENTIDE_DRIFT"), "{plain}");
+}
+
+// ---- GitLab rules, evaluated ----
+
+/// The value of a GitLab rule operand: `$NAME` from `vars` (unset is empty),
+/// or a quoted literal.
+fn operand(text: &str, vars: &[(&str, &str)]) -> String {
+    let text = text.trim();
+    if let Some(name) = text.strip_prefix('$') {
+        vars.iter()
+            .find(|(key, _)| *key == name)
+            .map_or_else(String::new, |(_, value)| (*value).to_owned())
+    } else {
+        text.trim_matches('"').to_owned()
+    }
+}
+
+/// Splits `text` at the top-level (outside parentheses and quotes) `separator`.
+fn split_top<'a>(text: &'a str, separator: &str) -> Vec<&'a str> {
+    let (mut parts, mut depth, mut quoted, mut start) = (Vec::new(), 0_i32, false, 0);
+    let bytes = text.as_bytes();
+    let mut at = 0;
+    while at < bytes.len() {
+        match bytes[at] {
+            b'"' => quoted = !quoted,
+            b'(' if !quoted => depth += 1,
+            b')' if !quoted => depth -= 1,
+            _ if !quoted && depth == 0 && text[at..].starts_with(separator) => {
+                parts.push(&text[start..at]);
+                at += separator.len();
+                start = at;
+                continue;
+            }
+            _ => {}
+        }
+        at += 1;
+    }
+    parts.push(&text[start..]);
+    parts
+}
+
+/// A GitLab `if:` of the forms the generated pipeline uses: `||`, `&&`,
+/// parentheses, `==`, `!=`, and `=~` (a regular expression never matches here).
+fn evaluate(expression: &str, vars: &[(&str, &str)]) -> bool {
+    let expression = expression.trim();
+    let alternatives = split_top(expression, "||");
+    if alternatives.len() > 1 {
+        return alternatives.iter().any(|part| evaluate(part, vars));
+    }
+    let conjuncts = split_top(expression, "&&");
+    if conjuncts.len() > 1 {
+        return conjuncts.iter().all(|part| evaluate(part, vars));
+    }
+    if let Some(inner) = expression
+        .strip_prefix('(')
+        .and_then(|rest| rest.strip_suffix(')'))
+    {
+        return evaluate(inner, vars);
+    }
+    if expression.contains("=~") {
+        return false;
+    }
+    if let Some((left, right)) = expression.split_once("==") {
+        return operand(left, vars) == operand(right, vars);
+    }
+    if let Some((left, right)) = expression.split_once("!=") {
+        return operand(left, vars) != operand(right, vars);
+    }
+    panic!("an `if` form the evaluator does not read: {expression}");
+}
+
+/// Whether a list of `rules` runs under `vars`: the first rule that matches
+/// decides, and `when: never` is no run.
+fn runs(rules: &Json, vars: &[(&str, &str)]) -> bool {
+    for rule in rules.as_array().unwrap() {
+        let matches = rule
+            .get("if")
+            .and_then(Json::as_str)
+            .is_none_or(|expression| evaluate(expression, vars));
+        if matches {
+            return rule.get("when").and_then(Json::as_str) != Some("never");
+        }
+    }
+    false
+}
+
+/// What each kind of pipeline does with a GitLab pipeline written with
+/// `--drift`: the drift schedule and a drift pipeline run by hand on the
+/// default branch run the drift job and nothing else; a push to the default
+/// branch runs the deploy and no drift; another schedule starts no pipeline.
+#[test]
+fn the_gitlab_rules_send_each_pipeline_to_the_right_jobs() {
+    let mut options = options(Provider::GitLab, true);
+    options.sharing = true;
+    let document = data(&render(&options).unwrap());
+    let workflow = document.get("workflow").unwrap().get("rules").unwrap();
+    let base = [("CI_DEFAULT_BRANCH", "main"), ("CI_COMMIT_BRANCH", "main")];
+    let with_source = |source: &'static str, drift: bool| {
+        let mut vars = vec![("CI_PIPELINE_SOURCE", source)];
+        vars.extend(base);
+        if drift {
+            vars.push(("OPENTIDE_DRIFT", "true"));
+        }
+        vars
+    };
+    let jobs: Vec<(&String, &Json)> = document
+        .as_object()
+        .unwrap()
+        .iter()
+        .filter(|(_, value)| value.get("stage").is_some())
+        .collect();
+    assert!(jobs.len() >= 6);
+    for (label, vars, pipeline, drift_job, others) in [
+        (
+            "drift schedule",
+            with_source("schedule", true),
+            true,
+            true,
+            false,
+        ),
+        ("drift by hand", with_source("web", true), true, true, false),
+        (
+            "push to the default branch",
+            with_source("push", false),
+            true,
+            false,
+            true,
+        ),
+        (
+            "another schedule",
+            with_source("schedule", false),
+            false,
+            false,
+            false,
+        ),
+    ] {
+        assert_eq!(runs(workflow, &vars), pipeline, "{label}: the pipeline");
+        if !pipeline {
+            continue;
+        }
+        for (name, job) in &jobs {
+            let rules = job
+                .get("rules")
+                .unwrap_or_else(|| panic!("{name} has no rules"));
+            let expected = if name.as_str() == "drift" {
+                drift_job
+            } else if matches!(name.as_str(), "validate" | "generate" | "deploy_production") {
+                others
+            } else {
+                continue;
+            };
+            assert_eq!(runs(rules, &vars), expected, "{label}: {name}");
+        }
+    }
+    // The rules the evaluator reads: a merge request pipeline runs none of drift.
+    let merge_request = [
+        ("CI_PIPELINE_SOURCE", "merge_request_event"),
+        ("CI_DEFAULT_BRANCH", "main"),
+    ];
+    assert!(runs(workflow, &merge_request));
+    assert!(!runs(
+        document.get("drift").unwrap().get("rules").unwrap(),
+        &merge_request
+    ));
+}
+
+// ---- the GitHub wait and the main workflow ----
+
+/// The job names the drift wait looks for are the `name:` of the deploy
+/// workflow's jobs.
+#[test]
+fn the_github_wait_matches_the_names_of_the_deploy_jobs() {
+    let mut options = options(Provider::GitHub, true);
+    options.staging = true;
+    let main = data(&render(&options).unwrap());
+    let jobs = main.get("jobs").unwrap();
+    let name = |id: &str| {
+        jobs.get(id)
+            .and_then(|job| job.get("name"))
+            .and_then(Json::as_str)
+            .unwrap_or_else(|| panic!("no job {id}"))
+            .to_owned()
+    };
+    let wait = wait_script(DriftStrategy::Release);
+    assert!(
+        wait.contains(&format!("\"{}\") busy=", name("deploy_staging"))),
+        "{wait}"
+    );
+    assert!(
+        wait.contains(&format!("\"{}\") if", name("deploy_production"))),
+        "{wait}"
+    );
+    assert!(
+        wait.contains("actions/workflows/opentide.yml/runs"),
+        "{wait}"
+    );
+}
+
+/// A deploy waiting for an approval, or a run with no jobs yet, is busy.
+#[test]
+fn the_github_wait_counts_waiting_runs_and_runs_with_no_jobs() {
+    let script = wait_script(DriftStrategy::Release);
+    for status in ["waiting", "requested", "pending"] {
+        assert!(script.contains(status), "{script}");
+    }
+    let (code, out) = run_wait(&script, &["5:main"], &[("5", "")]);
+    assert_eq!(code, 0, "{out}");
+    assert!(out.contains("(1): waiting"), "{out}");
+}
+
+// ---- Azure's runtime parameters ----
+
+/// A manual Azure run takes a platform and a tenant, passed as environment
+/// variables and never expanded into the script's text.
+#[test]
+fn the_azure_run_takes_a_platform_and_a_tenant_parameter_through_the_environment() {
+    let text = text_of(&with(Provider::Azure, |drift| {
+        drift.platforms = vec!["sentinel".into()];
+    }));
+    let document = data(&text);
+    let parameters = document.get("parameters").and_then(Json::as_array).unwrap();
+    let names: Vec<&str> = parameters
+        .iter()
+        .filter_map(|parameter| parameter.get("name").and_then(Json::as_str))
+        .collect();
+    assert_eq!(names, ["platform", "tenant"]);
+    for parameter in parameters {
+        assert_eq!(parameter.get("type").and_then(Json::as_str), Some("string"));
+        assert_eq!(parameter.get("default").and_then(Json::as_str), Some(""));
+    }
+    let steps = document
+        .get("jobs")
+        .and_then(Json::as_array)
+        .and_then(|jobs| jobs.first())
+        .and_then(|job| job.get("strategy"))
+        .and_then(|s| s.get("runOnce"))
+        .and_then(|s| s.get("deploy"))
+        .and_then(|s| s.get("steps"))
+        .and_then(Json::as_array)
+        .unwrap();
+    let step = steps
+        .iter()
+        .find(|step| {
+            step.get("script")
+                .and_then(Json::as_str)
+                .is_some_and(|s| s.contains("drift"))
+        })
+        .unwrap();
+    let env = step.get("env").unwrap();
+    assert_eq!(
+        env.get("OPENTIDE_DRIFT_PLATFORM").and_then(Json::as_str),
+        Some("${{ parameters.platform }}")
+    );
+    assert_eq!(
+        env.get("OPENTIDE_DRIFT_TENANT").and_then(Json::as_str),
+        Some("${{ parameters.tenant }}")
+    );
+    let script = step.get("script").and_then(Json::as_str).unwrap();
+    assert!(!script.contains("parameters."), "{script}");
+    // A hostile value is one argument.
+    let argv = run_with_stub(
+        &script.replace("$(Build.SourcesDirectory)", "."),
+        &[
+            ("OPENTIDE_DRIFT_PLATFORM", "a b; touch pwned"),
+            ("OPENTIDE_DRIFT_TENANT", "$(id)"),
+        ],
+    );
+    assert_eq!(
+        argv,
+        "--json drift --strategy RELEASE --platform a b; touch pwned --tenant $(id) --format markdown --output opentide-reports/drift.md\n"
+    );
 }
