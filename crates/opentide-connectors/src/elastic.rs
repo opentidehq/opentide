@@ -86,48 +86,45 @@ const KIBANA_WRITES: [&str; 10] = [
     "execution_summary",
 ];
 
-/// The fields of the block's `actions` table, as the Kibana rule keys they
-/// compile to, with the value that clears each ([`keep_unmanaged`]).
-const ACTIONS_FIELDS: [(&str, fn() -> Json); 4] = [
-    ("actions", || Json::Array(Vec::new())),
-    ("response_actions", || Json::Array(Vec::new())),
-    ("timeline_id", || Json::Str(String::new())),
-    ("timeline_title", || Json::Str(String::new())),
-];
-
-/// Completes `compiled`, the body a replace sends, from the tenant's rule
-/// (`remote`): a field the block cannot set keeps the tenant's value
-/// ([`PRESERVED_FIELDS`]), and so does one the block can set when the block
-/// has no table for it (`actions`, `exceptions`), which a person manages in
-/// Kibana. Where the block has the table (`block.actions`,
+/// The body a replace sends for a rule the tenant holds (`remote`, as its
+/// lookup answered), from the body the block compiles to (`compiled`) and
+/// the rule's `elastic` block (`block`, `null` when the request had none):
+/// `compiled` completed from the tenant. A field the block cannot set keeps
+/// the tenant's value ([`PRESERVED_FIELDS`]), and so does one the block can
+/// set when the block has no table for it (`actions`, `exceptions`), which a
+/// person manages in Kibana. Where the block has the table (`block.actions`,
 /// `block.exceptions`), it is the whole truth: a field it no longer sends is
 /// not copied back, and a value the tenant holds for it is cleared with the
-/// explicit empty (`[]`, or `""` for the Timeline), never by omission.
-fn keep_unmanaged(compiled: &mut Object, remote: &Json, block: &Json) {
+/// explicit empty (`[]`, or `""` for the Timeline), never by omission. The
+/// deploy sends this body and skips the write when [`holds`] accepts it, and
+/// so does drift.
+pub fn update_body(remote: &Json, compiled: &Json, block: &Json) -> Json {
+    let mut body = compiled.as_object().cloned().unwrap_or_default();
     let actions = block.get("actions").and_then(Json::as_object).is_some();
     let exceptions = block.get("exceptions").and_then(Json::as_object).is_some();
     for key in PRESERVED_FIELDS {
-        let managed = match key {
-            "actions" | "response_actions" | "timeline_id" | "timeline_title" => actions,
-            "exceptions_list" => exceptions,
-            _ => false,
-        };
-        if compiled.contains_key(key) {
+        if body.contains_key(key) {
             continue;
         }
         let Some(value) = remote.get(key) else {
             continue;
         };
+        let managed = match key {
+            "actions" | "response_actions" | "timeline_id" | "timeline_title" => actions,
+            "exceptions_list" => exceptions,
+            _ => false,
+        };
         if !managed {
-            compiled.insert(key.into(), value.clone());
+            body.insert(key.into(), value.clone());
         } else if !is_empty(value) {
-            let cleared = ACTIONS_FIELDS
-                .iter()
-                .find(|(name, _)| *name == key)
-                .map_or_else(|| Json::Array(Vec::new()), |(_, empty)| empty());
-            compiled.insert(key.into(), cleared);
+            let cleared = match key {
+                "timeline_id" | "timeline_title" => Json::Str(String::new()),
+                _ => Json::Array(Vec::new()),
+            };
+            body.insert(key.into(), cleared);
         }
     }
+    Json::Object(body)
 }
 
 /// The value Kibana gives `key` when a rule leaves it out, where it is not
@@ -1344,8 +1341,7 @@ impl Elastic {
                 error: "refusing to modify prebuilt rule".into(),
             }));
         }
-        keep_unmanaged(&mut compiled, &remote, &rule.block);
-        let compiled = Json::Object(compiled);
+        let compiled = update_body(&remote, &Json::Object(compiled), &rule.block);
         // The tenant holds the rule as a replace would write it: nothing to
         // send (#1711).
         if holds(&remote, &compiled) {
@@ -3636,11 +3632,9 @@ mod tests {
     }
 
     /// The body a replace sends for `block`, `payload` and the tenant's rule
-    /// `remote`, as `write_rule` completes it.
+    /// `remote`, as `update_body` completes it.
     fn completed(payload: &str, remote: &str, block: &str) -> Json {
-        let mut compiled = rule_json(payload).as_object().cloned().unwrap();
-        keep_unmanaged(&mut compiled, &rule_json(remote), &rule_json(block));
-        Json::Object(compiled)
+        update_body(&rule_json(remote), &rule_json(payload), &rule_json(block))
     }
 
     /// A field the block's `actions` or `exceptions` table no longer sends is
