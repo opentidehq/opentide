@@ -1817,8 +1817,8 @@ impl Platform for Graylog {
 /// [`explain`] reads it (`opentide drift`'s explanation of what
 /// [`unchanged`] rejects): a `PUT` replaces the whole definition, so a member
 /// the tenant holds and no deploy sends is reported; Graylog's own members
-/// ([`SERVER_FIELDS`]) are never a difference, the tags and ATT&CK ids are
-/// sets ([`SETS`]), and a member the tenant answers empty equals one opentide
+/// (`SERVER_FIELDS`) are never a difference, the tags and ATT&CK ids are
+/// sets (`SETS`), and a member the tenant answers empty equals one opentide
 /// leaves out. No member of a definition carries a credential (stream and
 /// notification ids are identifiers, not secrets), so none is redacted.
 pub const DRIFT: crate::drift::Profile = crate::drift::Profile {
