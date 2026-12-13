@@ -207,7 +207,7 @@ py_model! {
         r#type: String = "Detection type vocabulary.",
         description: String = "Objective narrative.",
         signals: Vec<schema::objects::objective::DetectionSignal> = "Detection signals. At least one.",
-        composition: schema::objects::objective::ObjectiveComposition = "Nested composition (same semantics as top-level).",
+        composition: schema::objects::objective::ObjectiveComposition = "Composition strategy and description.",
         investment: Option<String> = "Investment level.",
         threats: Option<Vec<String>> = "Threat vector UUIDs.",
         mitre_attack: Option<Vec<String>> = "ATT&CK technique ids (`att&ck::1.2`).",
