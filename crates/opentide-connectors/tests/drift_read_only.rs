@@ -28,12 +28,13 @@ const WRITES: [&str; 14] = [
 ];
 
 /// What a read-back must call: the read of the rule.
-const READS: [(&str, &str); 5] = [
+const READS: [(&str, &str); 6] = [
     ("sentinel", ".read(cx"),
     ("elastic", ".get_rule("),
     ("datadog", ".get_rule("),
     ("crowdstrike", ".get_rules("),
     ("splunk", ".saved_search("),
+    ("sysdig", ".read_rule("),
 ];
 
 fn source(file: &str) -> String {
@@ -62,6 +63,7 @@ fn each_read_back_calls_only_the_platforms_read() {
                 "elastic" => "Elastic",
                 "crowdstrike" => "Crowdstrike",
                 "splunk" => "Splunk",
+                "sysdig" => "Sysdig",
                 _ => "Datadog",
             }
         );
@@ -88,7 +90,7 @@ fn each_read_back_calls_only_the_platforms_read() {
 /// CrowdStrike's `sent_by_update` is not listed: it builds the update's body
 /// with `opentide_compile::crowdstrike::update_rule`, a pure function that
 /// sends nothing, whose name is a write helper's by this list.
-const HELPERS: [(&str, &[&str]); 5] = [
+const HELPERS: [(&str, &[&str]); 6] = [
     (
         "crowdstrike.rs",
         &[
@@ -100,6 +102,20 @@ const HELPERS: [(&str, &[&str]); 5] = [
         ],
     ),
     ("sentinel.rs", &["pub fn holds("]),
+    (
+        "sysdig.rs",
+        &[
+            "pub fn unchanged(",
+            "pub fn differences(",
+            "pub fn held_by_recorded(",
+            "fn value_at<",
+            "fn is_tuning(",
+            "fn names_id(",
+            "fn audit_error(",
+            // `Client::read_rule` and `Client::holding`: the reads of a read-back.
+            "async fn read_rule(",
+        ],
+    ),
     (
         "splunk.rs",
         &[
@@ -164,6 +180,7 @@ fn the_check_is_not_vacuous() {
         ("datadog", "update_rule"),
         ("crowdstrike", "update_detection_rule"),
         ("splunk", "update_saved_search"),
+        ("sysdig", "update_rule"),
     ] {
         assert!(
             source(&format!("{platform}.rs")).contains(write),

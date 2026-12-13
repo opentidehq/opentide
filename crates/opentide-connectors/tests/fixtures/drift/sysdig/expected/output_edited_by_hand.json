@@ -1,0 +1,12 @@
+{
+  "in_sync": false,
+  "state": "drifted",
+  "differences": [
+    {
+      "path": "details.output",
+      "kind": "changed",
+      "expected": "Netcat spawned (user=%user.name command=%proc.cmdline)",
+      "observed": "changed"
+    }
+  ]
+}

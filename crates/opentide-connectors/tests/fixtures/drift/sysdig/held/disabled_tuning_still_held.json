@@ -1,0 +1,35 @@
+{
+  "rule": {
+    "name": "Netcat Spawned",
+    "description": "",
+    "tags": [],
+    "details": {
+      "ruleType": "FALCO",
+      "append": true,
+      "condition": {
+        "condition": "and not proc.pname = backup",
+        "components": [
+          {
+            "type": "filter"
+          }
+        ]
+      },
+      "description": "",
+      "minimumEngineVersion": null
+    },
+    "id": 4242,
+    "version": 3,
+    "origin": "Secure UI",
+    "createdOn": 1700000000000,
+    "modifiedOn": 1700000100000
+  },
+  "policies": [
+    {
+      "id": 101,
+      "name": "Runtime",
+      "type": "falco",
+      "ruleNames": []
+    }
+  ],
+  "recorded": []
+}

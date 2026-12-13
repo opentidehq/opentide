@@ -200,7 +200,7 @@ issue step runs for exit 1 with the report written, and closes the issue only on
 | `harfanglab` | `SigmaRule/{uuid}/`; YARA by name | none | YARA is created without an id but deleted by uuid; `yara()` ignores status |
 | `carbon_black_cloud` | watchlist, report, IOC (three objects) | report title | N+1 reads; cache per run; IOC order is not drift |
 | `elastic` ✅ | `GET /api/detection_engine/rules?rule_id=` | tags | per space; `revision`, `updated_by` as evidence; `required_fields` may gain `ecs` (unverified) |
-| `sysdig` | `get_rule` + policies | none | disabled means in no enabled policy; never write (version lock) |
+| `sysdig` ✅ (not yet qualified, `rule` kind) | `GET /api/secure/rules/{id}`; a rule to disable also reads the one `GET /api/v2/policies` listing | none | `sysdig::unchanged` (the deploy's `changed`); disabled means held by no policy deployment state records for the rule (`Auditor::audit_recorded` hands the binding's `policies`), a tuning's disable deletes it, a rule gone is in sync when disabled; a `404` is `missing` only when it names the id |
 | `bitdefender` | `getCustomRulesList` `type: 1`, paged | `opentide:<uuid>` tag | `type` defaults to 2 (exclusions); 50 YARA rules a tenant |
 | `graylog` | `GET /api/events/definitions/{id}` | `opentide.<uuid>` tag (7.2+) | notification aliases resolve per tenant: compile with the tenant |
 | `exabeam` | `GET /correlation-rules/v2/rules/{id}` | description line | `autoDisabled`; 100 req/min: use the shared pacer, prefer the list |
