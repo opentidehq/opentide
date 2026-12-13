@@ -394,28 +394,40 @@ pub fn run_with(args: &Args, cx: &Context<'_>, registry: &Registry) -> Report {
     let expected: Vec<Expected> = expectations(&outcome.payload)
         .into_iter()
         .filter(|rule| args.tenants.is_empty() || args.tenants.contains(&rule.tenant))
-        .map(|rule| with_compiled(rule, &workspace, &owned))
+        .map(|rule| with_compiled(rule, &workspace, &owned, registry))
         .collect();
     let findings = audit_all(&expected, &owned, &root, cx, registry);
     crate::app::release(workspace);
     report(args, cx, &findings)
 }
 
-/// *rule* with what its platform's read-back needs beyond the dry run's body:
-/// the body a deploy hands the Carbon Black Cloud deployer, compiled as the
-/// dry run compiles the rule for its tenant ([`preview::carbon_black_body`]).
-fn with_compiled(mut rule: Expected, workspace: &Workspace, owned: &Owned) -> Expected {
-    if rule.platform != "carbon_black_cloud" {
+/// *rule* with what its platform's read-back needs beyond the dry run's body,
+/// when its auditor asks ([`Auditor::wants_compiled`]): the body a deploy hands
+/// the deployer, compiled as the dry run compiles the rule for its tenant.
+/// Carbon Black Cloud is the one auditor that asks, so the compile called is
+/// its own ([`preview::carbon_black_body`]); another platform that asks adds
+/// its compile here.
+fn with_compiled(
+    mut rule: Expected,
+    workspace: &Workspace,
+    owned: &Owned,
+    registry: &Registry,
+) -> Expected {
+    let asks = registry
+        .get(&rule.platform)
+        .and_then(|platform| platform.auditor())
+        .is_some_and(Auditor::wants_compiled);
+    if !asks {
         return rule;
     }
     let index = workspace.index();
     let cx = owned.context(index);
     rule.compiled = index.get("rule", &rule.uuid).and_then(|object| {
-        let rule_file = Rule::new(
+        let file = Rule::new(
             object.root()?,
             Some(object.path.to_string_lossy().into_owned()),
         );
-        preview::carbon_black_body(&cx, &rule_file, &rule.tenant)
+        preview::carbon_black_body(&cx, &file, &rule.tenant)
     });
     rule
 }

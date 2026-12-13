@@ -1633,6 +1633,14 @@ pub trait Auditor: Send + Sync {
         cx: TenantContext<'a>,
         request: &'a AuditRequest,
     ) -> BoxFuture<'a, Result<Audit, AuditError>>;
+
+    /// Whether the auditor reads [`AuditRequest::compiled`], the body the
+    /// platform's deploy hands its deployer, beside the dry run's `body`.
+    /// `false` unless the dry run's body is not enough to read the rule back
+    /// with (Carbon Black Cloud's shows the writes, which name no watchlist).
+    fn wants_compiled(&self) -> bool {
+        false
+    }
 }
 
 /// A platform and what it can do.

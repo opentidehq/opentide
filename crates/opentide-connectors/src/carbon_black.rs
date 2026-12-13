@@ -1705,6 +1705,12 @@ impl crate::connector::Auditor for CarbonBlack {
             audit_held(request, held.as_ref())
         })
     }
+
+    /// The watchlist and report a rule goes to are in the compiled deploy
+    /// body, not in the dry run's writes ([`AuditRequest::compiled`]).
+    fn wants_compiled(&self) -> bool {
+        true
+    }
 }
 
 impl Platform for CarbonBlack {
