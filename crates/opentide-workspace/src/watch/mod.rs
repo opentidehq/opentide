@@ -539,6 +539,7 @@ impl Validate for WorkspaceValidate<'_> {
             cve_check: None,
             platform_configurations: self.platform_configurations,
             compile_check: self.compile_check,
+            drift_policy: None,
             memo: None,
             stop: None,
         });

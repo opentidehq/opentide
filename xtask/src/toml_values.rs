@@ -79,6 +79,12 @@ pub const ALLOWED: &[Allowed] = &[
               looseness: `tenants_of` hands `toml::Value`s between its own functions.",
     },
     Allowed {
+        path: "crates/opentide-connectors/src/drift/policy.rs",
+        why: "Reader: parses `drift.toml`'s TOML text once and checks each key and value by \
+              hand, so that every fault is `drift_policy_invalid` with a message that names \
+              the rule; the result is the typed `Policy`.",
+    },
+    Allowed {
         path: "crates/opentide-core/src/datasets.rs",
         why: "Reader: `DeclaredDatasets::from_visibility` reads a `visibility.toml` into its \
               typed `DeclaredDatasets`.",

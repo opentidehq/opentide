@@ -77,6 +77,10 @@ A drifted rule lists each field that differs: its path (keys joined by `.`, an i
 | `google_secops` | ⚠️ not yet qualified: `GET rules/{id}` and `GET rules/{id}/deployment`, the latest revision only (never `revisionId`) | `holds`: `unchanged` (the rule's `text`, its scope by id, `enabled`, `alerting`, and `runFrequency` with its schedule only when the block names one), and an archived rule a `DISABLEMENT` leaves as it is. A rule expected disabled is in sync held disabled or absent; a `DELETION` is in sync archived, or absent when the tenant's `deletion` is `delete`. A `404` naming the rule is `missing`; any other `404`, a `401` and a `403` are `not_reached` for the rest of the tenant. The compared fixtures are synthetic, not recorded tenant answers |
 CrowdStrike, SentinelOne, Bitdefender and Sysdig are not yet qualified: the platform's `drift` capability in the specifications is still `no`, the read-back has parity fixtures but no recorded tenant answer, and a member name or answer form is unverified. Bitdefender's unverified forms (the list's `pagesCount`, `targets` read as `companies`, the order of `tags`, the names inside `automaticActions` settings) read `drifted` or `unreadable`, never `in_sync`.
 
+## The drift policy
+
+`.opentide/configurations/drift.toml` sets, per object kind, platform, tenant or field, the direction in which a finding is to be resolved (`tenant`, `repository` or `report`), and after how many days an inflight shard is stale (`inflight_max_age`, default 14). Without the file every finding is only reported, as it is here. The file is read and checked on every run: a policy that does not read, or whose rules overlap, stops the run before a tenant is read, with `drift_policy_invalid` and exit `2`. Its keys, how the most specific rule wins and what an overlap is are in [Configuration](../usage/configuration.md#the-drift-policy).
+
 ## Exit codes
 
 | Exit | `status` | `failure.code` | When |
@@ -86,6 +90,7 @@ CrowdStrike, SentinelOne, Bitdefender and Sysdig are not yet qualified: the plat
 | `1` | `issues` | `drift_found` | At least one object drifted, is missing, lingers or was not deployed. `--allow-drift` makes it exit `0` with `status: issues` (and `failure` `null`, as for every exit `0`), when every object was compared |
 | `1` | `failed` | `drift_incomplete` | No drift, but some objects could not be read. With `--allow-drift`, also when drift was found: a run that could not read a tenant is never a pass |
 | `2` | `failed` | `usage_*` | A usage error, such as `--format html` or `--kind macro` |
+| `2` | `failed` | `drift_policy_invalid` | `.opentide/configurations/drift.toml` does not read, or two of its rules overlap |
 | `2` | `failed` | the cause's own code | A run that kept the comparison from running or its report from being written: the configuration does not load, the plan fails, `output_not_written` |
 
 Without `--allow-drift`, `drift_found` takes precedence over `drift_incomplete`. Exit `1` always means a finished comparison, with its report. Anything else that is not drift exits `2`, so a pipeline can tell a drifted tenant from a broken run. A `skipped` run compared nothing, so a pipeline never reads it as "in sync".

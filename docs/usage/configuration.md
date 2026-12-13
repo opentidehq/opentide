@@ -26,6 +26,7 @@ You only ever edit **layer 3** — your workspace. You override just the keys yo
 ├── deployment.toml         # statuses, promotion + the bulk-change guard
 ├── visibility.toml         # what is exposed/deployed
 ├── documentation.toml      # `opentide generate docs` settings
+├── drift.toml              # the direction in which `opentide drift` findings are resolved
 ├── lint.toml               # `opentide lint` checks and required metadata
 ├── organisation.toml       # the organisation `opentide new` writes (from `setup --org`)
 └── platforms/
@@ -323,6 +324,48 @@ opentide 0.17.0 removed deployment plans: `--plan`, `DEPLOYMENT_PLAN`, and the t
 ## Unknown keys are errors
 
 Each file is checked against its model when a command reads it, after your file is merged onto the package default. A misspelt key, a value of the wrong type, or a strategy outside the enum fails the command and names the file and key, for example `deployment.toml is invalid: promotion.enabeld: unknown key`. The value itself is never printed, so a credential in a tenant `setup` table stays out of logs. The JSON Schema of each file, for editor completion and hover, is generated from the same models; see [Configuration models](../sdk/configuration.md).
+
+## The drift policy
+
+`.opentide/configurations/drift.toml` (contract `drift.policy::1.0`) sets, ahead of a run, the direction in which a finding of [`opentide drift`](../cli/drift.md) is resolved: `tenant` (the repository is right, and the tenant is realigned with it), `repository` (the tenant is right, and the workspace is updated to hold what it holds) or `report` (the finding is only reported, the default). The file is optional: without it, `default = "report"` and there are no rules.
+
+```toml
+default = "report"                 # report | tenant | repository
+inflight_max_age = 14              # days after which an inflight shard is stale
+
+[[policy]]
+kind = "rule"                      # the repository wins for every rule …
+direction = "tenant"
+
+[[policy]]
+kind = "rule"                      # … except a Splunk search tuned by hand in production
+platform = "splunk"
+tenant = "splunk-prod"
+fields = ["search"]
+direction = "repository"
+
+[[policy]]
+kind = "sysdig_policy_name"
+direction = "repository"
+```
+
+| Key | Type | Required | Meaning |
+|-----|------|:--------:|---------|
+| `default` | string | no | `report`, `tenant` or `repository`: the direction of a difference no rule matches. Default `report` |
+| `inflight_max_age` | integer | no | Days after which an inflight shard is stale, at least 1. Default 14 |
+| `[[policy]]` | array of tables | no | The rules |
+| `policy.kind` | string | yes | An object kind: `rule`, `sysdig_falco_definition`, `sysdig_policy_membership` or `sysdig_policy_name` |
+| `policy.platform` | string | no | A platform identifier. Narrows the rule |
+| `policy.tenant` | string | no | A tenant name. Narrows the rule |
+| `policy.fields` | array of strings | no | Path patterns, as a difference's `path` is written (`queries[0].query`, `properties.enabled`): `[]` matches any one list index and `*` any one key (`action.*`). A pattern covers a path it matches and everything below it, so `fields = ["queries"]` takes `queries[0].query`. Narrows the rule |
+| `policy.direction` | string | yes | `report`, `tenant` or `repository` |
+
+- **The most specific rule wins.** Each difference takes the direction of the most specific rule that matches it. Specificity, highest first: `fields`, then `tenant`, then `platform`, then `kind` alone, then `default`. A rule is as specific as the highest of the narrowing keys it sets. A rule with `fields` matches only a difference that has a path, so a missing, lingering or not deployed object, which carries no field, takes the direction of the kind, platform and tenant. A rule of `report` is a rule like any other: it wins over the less specific ones and gives the difference no direction.
+- **Rules must not overlap.** Two rules of the same specificity that could match one difference are an error, whatever their directions: the same `kind`; each of `platform` and `tenant` unset in either rule or equal in both; and, for rules with `fields`, a pattern of one and a pattern of the other that both cover some path (`items[]` and `items[0]`, `a.*` and `a.b`, `queries` and `queries[0].query`). Rules of different specificity may overlap, which is how an exception is written.
+- **One direction for a kind.** `sysdig_policy_name` is `repository` only, because opentide never renames a policy, so a rule that sets `tenant` for it is an error. A `default` that a kind does not support is not: that kind's findings have no direction.
+- **`opentide drift fix --to tenant|repository` ignores the file** and sets the direction for the whole run.
+
+Unknown keys, a `direction` or `default` outside the three words, a rule without `kind` or `direction`, an unknown kind, an `inflight_max_age` below 1, a `fields` entry that is not a path pattern, a file that cannot be read and two overlapping rules are `drift_policy_invalid`. [`opentide validate`](../cli/validate.md) reports it in its `configuration` check with the file and the cause, and `opentide drift` stops with exit `2` before it reads a tenant. TOML that does not parse is `config_parse`, as in every file of this folder. See [`drift_policy_invalid`](../cli/diagnostics.md).
 
 ## Visibility and documentation
 

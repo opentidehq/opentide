@@ -176,6 +176,8 @@ impl Check {
                 "falco_append_condition",
                 "falco_definition_cycle",
                 "sysdig_falco_file_moved",
+                // `drift.toml`, read by the host's [`DriftPolicyCheck`].
+                DRIFT_POLICY_INVALID,
             ],
         }
     }
@@ -201,6 +203,7 @@ pub const VALIDATION_CODES: &[&str] = &[
     "deployment_state_shape",
     "deployment_state_uuid_mismatch",
     "deprecated_field",
+    "drift_policy_invalid",
     "duplicate_id",
     "duplicate_name",
     "engine_unavailable",
@@ -374,6 +377,49 @@ pub trait CompileCheck: Sync {
     ) -> Vec<Vec<CompileFailure>>;
 }
 
+/// The drift policy check, which the host supplies: the policy is read with
+/// the connectors' path patterns (`opentide-connectors`' `drift::policy`),
+/// which sit above this crate.
+pub trait DriftPolicyCheck: Sync {
+    /// The faults of the workspace's `.opentide/configurations/drift.toml`
+    /// (`drift_policy_invalid`), none when it is valid or does not exist.
+    fn check(&self, fs: &dyn FileSystem, root: &Path) -> Vec<DriftPolicyFault>;
+}
+
+/// One fault of the drift policy ([`DriftPolicyCheck`]).
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct DriftPolicyFault {
+    /// What is wrong, one sentence.
+    pub message: String,
+    /// The bytes of the file the fault points at, when it has a position.
+    pub span: Option<std::ops::Range<usize>>,
+}
+
+impl DriftPolicyFault {
+    /// A fault with no position in the file.
+    #[must_use]
+    pub fn new(message: impl Into<String>) -> Self {
+        Self {
+            message: message.into(),
+            span: None,
+        }
+    }
+
+    /// The fault at `span`, bytes of the file.
+    #[must_use]
+    pub fn at(mut self, span: std::ops::Range<usize>) -> Self {
+        self.span = Some(span);
+        self
+    }
+}
+
+/// The drift policy's file, relative to the workspace.
+const DRIFT_POLICY_FILE: &str = ".opentide/configurations/drift.toml";
+
+/// The code of a fault of the drift policy.
+pub const DRIFT_POLICY_INVALID: &str = "drift_policy_invalid";
+
 /// One finding of a plugin platform's own check of a rule's block
 /// ([`PlatformConfigurations`]).
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -437,6 +483,9 @@ pub struct Options<'a> {
     /// The platform compilers (the compile check); without them nothing is
     /// compiled.
     pub compile_check: Option<&'a dyn CompileCheck>,
+    /// The drift policy check (`.opentide/configurations/drift.toml`); without
+    /// it the file is not checked.
+    pub drift_policy: Option<&'a dyn DriftPolicyCheck>,
     /// Where a run that may stop keeps what it checked, so that the next
     /// run goes on from there (see [`Options::stop`]).
     pub memo: Option<&'a ObjectMemo>,
@@ -495,6 +544,7 @@ impl std::fmt::Debug for Options<'_> {
                 &self.platform_configurations.is_some(),
             )
             .field("compile_check", &self.compile_check.is_some())
+            .field("drift_policy", &self.drift_policy.is_some())
             .field("memo", &self.memo.is_some())
             .field("stop", &self.stop.is_some())
             .finish()
@@ -2046,6 +2096,49 @@ impl<'a> Run<'a> {
                 warnings.push(diagnostic);
             }
         }
+        issues.extend(self.drift_policy_faults());
+    }
+
+    /// The drift policy (`drift.toml`, `drift.policy::1.0`): what the host's
+    /// check finds wrong in it, each as `drift_policy_invalid` at the file.
+    fn drift_policy_faults(&self) -> Vec<Diagnostic> {
+        let Some(check) = self.options.drift_policy else {
+            return Vec::new();
+        };
+        let faults = check.check(self.fs, self.root);
+        if faults.is_empty() {
+            return Vec::new();
+        }
+        let file = self.root.join(DRIFT_POLICY_FILE);
+        let text = self
+            .fs
+            .read(&file)
+            .ok()
+            .and_then(|bytes| String::from_utf8(bytes).ok())
+            .unwrap_or_default();
+        faults
+            .into_iter()
+            .map(|fault| {
+                let mut diagnostic = Diagnostic::error(
+                    DRIFT_POLICY_INVALID,
+                    format!("drift.toml: {}", fault.message),
+                )
+                .object("", "")
+                .with("file", "drift.toml");
+                diagnostic.file_path = Some(file.clone());
+                diagnostic.path = Some(DRIFT_POLICY_FILE.to_owned());
+                // A fault with a position in the text points there; the rest
+                // point at the start of the file.
+                let span = fault.span.unwrap_or(0..0);
+                let (line, column) = line_and_column(&text, span.start);
+                let (end_line, end_column) = line_and_column(&text, span.end);
+                diagnostic.line = Some(line);
+                diagnostic.column = Some(column);
+                diagnostic.end_line = Some(end_line);
+                diagnostic.end_column = Some(end_column);
+                diagnostic
+            })
+            .collect()
     }
 
     /// sysdig-1.1, Tenant policy checks, offline: each policy a Sysdig

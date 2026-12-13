@@ -29,6 +29,7 @@ use opentide_connectors::connector::{
 };
 use opentide_connectors::credentials::Mode as Resolve;
 use opentide_connectors::drift::Difference;
+use opentide_connectors::drift::policy::Policy;
 use opentide_connectors::{Environment, Registry};
 use opentide_schema::platforms::PlatformKey;
 use opentide_schema::vocab::Vocabularies;
@@ -65,15 +66,12 @@ pub const FORMATS: [&str; 3] = ["text", "markdown", "json"];
 /// others (`sysdig_falco_definition`, `sysdig_policy_membership`,
 /// `sysdig_policy_name`) join it with their reads, unchanged checks and parity
 /// fixtures.
-pub const KINDS: [&str; 4] = [
-    RULE,
-    opentide_connectors::sysdig::kinds::FALCO_DEFINITION,
-    opentide_connectors::sysdig::kinds::POLICY_MEMBERSHIP,
-    opentide_connectors::sysdig::kinds::POLICY_NAME,
-];
+///
+/// The one list, the drift policy's too: `drift.toml` names a kind of it.
+pub const KINDS: [&str; 4] = opentide_connectors::drift::policy::KINDS;
 
 /// The kind of a deployed rule.
-pub const RULE: &str = "rule";
+pub const RULE: &str = opentide_connectors::drift::policy::RULE;
 
 /// The command's arguments.
 #[derive(Clone, Debug, Default)]
@@ -386,6 +384,18 @@ fn usage_error(args: &Args) -> Option<Report> {
     None
 }
 
+/// The report of a drift policy that is invalid: its faults, exit 2.
+pub fn policy_invalid(invalid: &opentide_connectors::drift::policy::Invalid) -> Report {
+    Report::failed(
+        COMMAND,
+        ExitCode::Usage,
+        Failure::new(
+            opentide_connectors::drift::policy::CODE,
+            format!("drift.toml: {invalid}"),
+        ),
+    )
+}
+
 /// Runs `opentide drift`, each rule read back through its platform in
 /// `registry` (the built-in platforms, or a test's scripted ones).
 pub fn run_with(args: &Args, cx: &Context<'_>, registry: &Registry) -> Report {
@@ -397,6 +407,11 @@ pub fn run_with(args: &Args, cx: &Context<'_>, registry: &Registry) -> Report {
         Ok(workspace) => workspace,
         Err(refused) => return not_a_comparison(*refused),
     };
+    // The drift policy that does not read, or is ambiguous, stops the run
+    // before anything is compared (`drift_policy_invalid`, exit 2).
+    if let Err(invalid) = Policy::load(&OsFs, workspace.root()) {
+        return policy_invalid(&invalid);
+    }
     let owned = match Owned::new(
         &Vocabularies::bundled(),
         &workspace.configuration().resolved,
