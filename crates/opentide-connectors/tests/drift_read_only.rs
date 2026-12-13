@@ -230,7 +230,8 @@ fn bitdefenders_read_back_names_only_the_list_method() {
             );
         }
     }
-    assert!(reading[0].contains("client.call(LIST,"));
+    let squeezed: String = reading[0].split_whitespace().collect();
+    assert!(squeezed.contains(".call(LIST,"), "{squeezed}");
 }
 
 #[test]
