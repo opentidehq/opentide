@@ -407,28 +407,56 @@ async fn a_changed_datadog_message_is_never_printed() {
     );
 }
 
+/// What the org's rule list answers (one page): the rules, by id.
+async fn datadog_lists(stand: &Stand, status: u16, ids: &[&str]) {
+    let data: Vec<_> = ids
+        .iter()
+        .map(|id| serde_json::json!({"id": id, "name": "n", "tags": []}))
+        .collect();
+    Mock::given(method("GET"))
+        .and(path("/api/v2/security_monitoring/rules"))
+        .respond_with(
+            ResponseTemplate::new(status).set_body_json(serde_json::json!({"data": data})),
+        )
+        .mount(&stand.server)
+        .await;
+}
+
+async fn datadog_audit(
+    stand: &Stand,
+    platform: &datadog::Datadog,
+    expect: Expect,
+    disabled: bool,
+) -> Result<Audit, AuditError> {
+    let compiled = match (expect, disabled) {
+        (Expect::Absent, _) => Json::Null,
+        (_, true) => fixture("datadog", "compiled/disable"),
+        _ => fixture("datadog", "compiled"),
+    };
+    stand
+        .audit(platform, &request(compiled, expect, disabled))
+        .await
+}
+
 #[tokio::test]
-async fn a_datadog_rule_the_tenant_lost_is_missing_or_a_deleted_one_is_gone() {
-    let compiled = fixture("datadog", "compiled");
+async fn a_datadog_rule_the_answer_says_is_deleted_is_gone() {
+    let deleted = serde_json::json!({"id": "abc-123", "isDeleted": true});
     let stand = Stand::datadog().await;
-    datadog_holds(&stand, 404, serde_json::json!({"errors": ["Not Found"]})).await;
-    let audit = stand
-        .audit(
-            &datadog::Datadog::new(),
-            &request(compiled.clone(), Expect::Present, false),
-        )
-        .await
-        .unwrap();
-    assert_eq!(audit.state, AuditState::Missing);
-    // A DELETION that finds it gone is in sync; one that finds it is lingering.
-    let audit = stand
-        .audit(
-            &datadog::Datadog::new(),
-            &request(Json::Null, Expect::Absent, false),
-        )
-        .await
-        .unwrap();
-    assert_eq!(audit.state, AuditState::InSync);
+    datadog_holds(&stand, 200, deleted.clone()).await;
+    let platform = datadog::Datadog::new();
+    for (expect, disabled, state) in [
+        (Expect::Present, false, AuditState::Missing),
+        // A DELETION that finds it gone is in sync.
+        (Expect::Absent, false, AuditState::InSync),
+        // Datadog's disable creates nothing for a rule it does not find.
+        (Expect::Present, true, AuditState::InSync),
+    ] {
+        let audit = datadog_audit(&stand, &platform, expect, disabled)
+            .await
+            .unwrap();
+        assert_eq!(audit.state, state, "{expect:?} {disabled}");
+    }
+    // A live rule is lingering under a DELETION.
     let kept = Stand::datadog().await;
     datadog_holds(
         &kept,
@@ -436,14 +464,131 @@ async fn a_datadog_rule_the_tenant_lost_is_missing_or_a_deleted_one_is_gone() {
         as_value(&fixture("datadog", "held/as_datadog_answers")),
     )
     .await;
-    let audit = kept
-        .audit(
-            &datadog::Datadog::new(),
-            &request(Json::Null, Expect::Absent, false),
-        )
+    let audit = datadog_audit(&kept, &platform, Expect::Absent, false)
         .await
         .unwrap();
     assert_eq!(audit.state, AuditState::Lingering);
+}
+
+/// Datadog's `404` body does not name the rule, so the org's rules are
+/// listed: a rule the complete list lacks is gone (`missing`, `in_sync` when
+/// expected disabled or deleted), whatever the `404` says.
+#[tokio::test]
+async fn a_datadog_404_is_a_missing_rule_when_the_complete_list_lacks_it() {
+    for body in [
+        serde_json::json!({"errors": ["Not Found"]}),
+        serde_json::json!({"errors": ["rule other-id not found"]}),
+    ] {
+        let stand = Stand::datadog().await;
+        datadog_holds(&stand, 404, body).await;
+        datadog_lists(&stand, 200, &["other-1", "other-2"]).await;
+        let platform = datadog::Datadog::new();
+        for (expect, disabled, state) in [
+            (Expect::Present, false, AuditState::Missing),
+            (Expect::Absent, false, AuditState::InSync),
+            (Expect::Present, true, AuditState::InSync),
+        ] {
+            let audit = datadog_audit(&stand, &platform, expect, disabled)
+                .await
+                .unwrap();
+            assert_eq!(audit.state, state, "{expect:?} {disabled}");
+        }
+    }
+}
+
+/// A `404` the list does not explain, or cannot be checked against, is the
+/// route's: `not_reached` for the tenant, and no rule expected gone or
+/// disabled is in sync on it.
+#[tokio::test]
+async fn a_datadog_404_the_list_does_not_confirm_is_the_tenants_route() {
+    // (list status, ids it holds): the list holds the rule, or fails.
+    for (status, ids) in [
+        (200, vec!["abc-123"]),
+        (403, vec![]),
+        (500, vec![]),
+        (400, vec![]),
+        (404, vec![]),
+    ] {
+        let stand = Stand::datadog().await;
+        datadog_holds(&stand, 404, serde_json::json!({"errors": ["Not Found"]})).await;
+        datadog_lists(&stand, status, &ids).await;
+        let platform = datadog::Datadog::new();
+        for (expect, disabled) in [
+            (Expect::Present, false),
+            (Expect::Present, true),
+            (Expect::Absent, false),
+        ] {
+            let error = datadog_audit(&stand, &platform, expect, disabled)
+                .await
+                .unwrap_err();
+            assert!(
+                error.stops_the_tenant(),
+                "{status} {ids:?}: {}",
+                error.reason()
+            );
+        }
+    }
+    // The 404's route case: the list answered with the rule, so it names a
+    // route the rule is in.
+    let stand = Stand::datadog().await;
+    datadog_holds(&stand, 404, serde_json::json!({})).await;
+    datadog_lists(&stand, 200, &["abc-123"]).await;
+    let error = datadog_audit(&stand, &datadog::Datadog::new(), Expect::Present, false)
+        .await
+        .unwrap_err();
+    assert_eq!(error.class, AuditFailure::Route);
+    assert_eq!(error.reason(), "tenant route not found (HTTP 404)");
+}
+
+/// One tenant is listed once per run, for every rule, and `begin_run` makes
+/// the next run list again.
+#[tokio::test]
+async fn a_datadog_run_lists_the_org_once_and_begin_run_forgets_it() {
+    let stand = Stand::datadog().await;
+    datadog_holds(&stand, 404, serde_json::json!({"errors": ["Not Found"]})).await;
+    datadog_lists(&stand, 200, &["other"]).await;
+    let platform = datadog::Datadog::new();
+    let listings = || async {
+        stand
+            .received()
+            .await
+            .iter()
+            .filter(|call| *call == "GET /api/v2/security_monitoring/rules")
+            .count()
+    };
+    for _ in 0..3 {
+        let audit = datadog_audit(&stand, &platform, Expect::Present, false)
+            .await
+            .unwrap();
+        assert_eq!(audit.state, AuditState::Missing);
+    }
+    assert_eq!(listings().await, 1);
+    platform.auditor().unwrap().begin_run();
+    datadog_audit(&stand, &platform, Expect::Present, false)
+        .await
+        .unwrap();
+    assert_eq!(listings().await, 2);
+}
+
+/// The verdict of an absent rule: expected disabled, Datadog's disable
+/// creates nothing for it, so it is in sync; expected enabled, it is missing.
+#[test]
+fn a_datadog_rule_expected_disabled_that_is_absent_is_in_sync() {
+    let disabled = datadog::audit_held(
+        &request(
+            fixture("datadog", "compiled/disable"),
+            Expect::Present,
+            true,
+        ),
+        None,
+    );
+    assert_eq!(disabled.state, AuditState::InSync);
+    assert!(disabled.differences.is_empty());
+    let enabled = datadog::audit_held(
+        &request(fixture("datadog", "compiled"), Expect::Present, false),
+        None,
+    );
+    assert_eq!(enabled.state, AuditState::Missing);
 }
 
 /// A failed read is an error class and a status: the vendor's text never
@@ -715,6 +860,8 @@ async fn a_kibana_answer_that_is_not_json_is_unreadable() {
 async fn a_remote_id_is_one_encoded_segment_of_a_datadog_read() {
     for id in ["a/b?c#d", "a/../b", "x\\y%2F"] {
         let stand = Stand::datadog().await;
+        // The org's list (the `404`'s proof) is mounted first, so it wins.
+        datadog_lists(&stand, 200, &[]).await;
         Mock::given(method("GET"))
             .respond_with(ResponseTemplate::new(404))
             .mount(&stand.server)
@@ -724,7 +871,7 @@ async fn a_remote_id_is_one_encoded_segment_of_a_datadog_read() {
         let audit = stand.audit(&datadog::Datadog::new(), &asked).await.unwrap();
         assert_eq!(audit.state, AuditState::Missing);
         let received = stand.server.received_requests().await.unwrap();
-        assert_eq!(received.len(), 1, "{id}");
+        assert_eq!(received.len(), 2, "{id}");
         let raw = received[0].url.path();
         let segment = raw
             .strip_prefix("/api/v2/security_monitoring/rules/")

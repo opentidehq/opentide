@@ -822,3 +822,131 @@ fn sentinel_a_read_answered_with_a_page_fails_the_rule_and_writes_nothing() {
     assert!(answer.is_err(), "{answer:?}");
     assert_eq!(tenant.verify(), Vec::new());
 }
+
+// ------------------------------------------------------------------- drift
+
+/// `opentide drift`'s read of the rule, answered with `status` and `body`
+/// (the answer to the one `GET`), and the verdict or failure it comes to.
+#[expect(
+    clippy::unwrap_used,
+    reason = "a test helper: a failed set-up is a failure"
+)]
+fn audit_reading(
+    status: u16,
+    body: &str,
+    expect: opentide_connectors::connector::Expect,
+    disabled: bool,
+) -> Result<opentide_connectors::connector::Audit, opentide_connectors::connector::AuditError> {
+    use opentide_connectors::connector::{AuditRequest, Auditor};
+    let inputs = fixture("sentinel");
+    let rule_id = text(inputs.get("deploy").unwrap().get("rule_id").unwrap()).to_owned();
+    let full = support::cassette("sentinel/deploy");
+    let mut read = full.interactions[6].clone();
+    read.request.method = "GET".into();
+    read.response.status = status;
+    read.response.body = opentide_cassette::cassette::Body::Text(body.to_owned());
+    let tenant = Replayed::start_with(
+        opentide_cassette::Cassette::new(
+            &full.scenario,
+            full.recorded_from,
+            vec![
+                full.interactions[0].clone(),
+                full.interactions[1].clone(),
+                read,
+            ],
+        ),
+        sentinel::PLATFORM,
+        SETUP,
+        "AZURE_CLIENT_SECRET",
+        &sentinel::http_settings(Duration::from_secs(60)),
+    );
+    let request = AuditRequest {
+        rule_id,
+        expect,
+        disabled,
+        body: Json::Object(opentide_compile::json::Object::new()),
+        compiled: None,
+    };
+    let connector = connector();
+    block_on(async { connector.audit(tenant.cx(), &request).await }).unwrap()
+}
+
+fn arm_not_found(code: &str, message: &str) -> String {
+    serde_json::json!({"error": {"code": code, "message": message}}).to_string()
+}
+
+#[expect(
+    clippy::unwrap_used,
+    reason = "a test helper: a failed set-up is a failure"
+)]
+fn drift_rule_id() -> String {
+    text(
+        fixture("sentinel")
+            .get("deploy")
+            .unwrap()
+            .get("rule_id")
+            .unwrap(),
+    )
+    .to_owned()
+}
+
+/// ARM's `ResourceNotFound` that names the rule's resource name identifies
+/// the rule: it is `missing`, and gone when a DELETION expected it so.
+#[test]
+fn sentinel_drift_a_404_naming_the_rule_is_missing() {
+    use opentide_connectors::connector::{AuditState, Expect};
+    let message = format!(
+        "The Resource 'Microsoft.OperationalInsights/workspaces/soc workspace/providers/\
+         Microsoft.SecurityInsights/alertRules/{}' under resource group 'soc-rg' was not found.",
+        drift_rule_id()
+    );
+    let body = arm_not_found("ResourceNotFound", &message);
+    let audit = audit_reading(404, &body, Expect::Present, false).unwrap();
+    assert_eq!(audit.state, AuditState::Missing);
+    let audit = audit_reading(404, &body, Expect::Absent, false).unwrap();
+    assert_eq!(audit.state, AuditState::InSync);
+    // Sentinel's PUT creates the rule: a disable does not find it in sync.
+    let audit = audit_reading(404, &body, Expect::Present, true).unwrap();
+    assert_eq!(audit.state, AuditState::Missing);
+}
+
+/// A `404` that does not identify the rule is the route's (a workspace, a
+/// resource group, a subscription that is not there, a body that is not
+/// ARM's): `not_reached` for the tenant, never `missing`, and never in sync
+/// for a rule expected gone.
+#[test]
+fn sentinel_drift_a_404_that_does_not_name_the_rule_is_the_route() {
+    use opentide_connectors::connector::{AuditFailure, Expect};
+    let own = drift_rule_id();
+    let cases = [
+        // Another resource (the workspace) is not found.
+        arm_not_found(
+            "ResourceNotFound",
+            "The Resource 'Microsoft.OperationalInsights/workspaces/soc workspace' under \
+             resource group 'soc-rg' was not found.",
+        ),
+        // Parent resources have their own codes, even when the message
+        // carries the rule's path.
+        arm_not_found(
+            "ResourceGroupNotFound",
+            &format!("Resource group 'soc-rg' could not be found (alertRules/{own})."),
+        ),
+        arm_not_found(
+            "SubscriptionNotFound",
+            "The subscription 'sub-0001' was not found.",
+        ),
+        arm_not_found("ParentResourceNotFound", &format!("alertRules/{own}")),
+        // An ARM error with no code, an empty body, a page.
+        serde_json::json!({"error": {"message": own}}).to_string(),
+        String::new(),
+        "<html><title>Not Found</title></html>".to_owned(),
+    ];
+    for body in cases {
+        for expect in [Expect::Present, Expect::Absent] {
+            let error = audit_reading(404, &body, expect, false).unwrap_err();
+            assert_eq!(error.class, AuditFailure::Route, "{body}");
+            assert_eq!(error.status, Some(404));
+            assert!(error.stops_the_tenant());
+        }
+    }
+}

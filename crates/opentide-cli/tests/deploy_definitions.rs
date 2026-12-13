@@ -1731,3 +1731,76 @@ fn a_rule_that_joins_no_policy_leads_its_error_with_the_code() {
         "no rule is written for it"
     );
 }
+
+// ------------------------------------------------------------- drift fix
+
+/// `opentide drift fix` toward the tenant (drift 1.4, "Toward the tenant"):
+/// a deploy narrowed to the entries drift found, by their key on the tenant.
+#[test]
+fn drift_fix_deploys_only_the_definition_that_drifted_and_a_dry_run_sends_nothing() {
+    let tenant = Tenant::new();
+    // `ci_runners` was edited on the tenant; `unrelated` is as the file has it.
+    tenant.hold(
+        "list",
+        7001,
+        "ci_runners",
+        false,
+        json!({"items": ["gitlab-runner", "jenkins-agent"]}),
+    );
+    tenant.hold("list", 7002, "unrelated", false, json!({"items": ["y"]}));
+    let (rt, server) = serve(&tenant);
+    let file = format!(
+        "{CI_RUNNERS}\n[[lists]]\nname = \"unrelated\"\ntenants = [\"eu3\"]\nitems = [\"y\"]\n"
+    );
+    let ws = workspace(&server.uri(), &file, &[]);
+    record(
+        ws.path(),
+        &[
+            json!({"append": false, "id": "7001", "kind": "list", "name": "ci_runners", "version": 1}),
+            json!({"append": false, "id": "7002", "kind": "list", "name": "unrelated", "version": 1}),
+        ],
+    );
+    let fix = [
+        "--json",
+        "drift",
+        "fix",
+        "--to",
+        "tenant",
+        "--platform",
+        "sysdig",
+    ];
+    // A dry run reads, plans and writes nothing.
+    let (code, out, err) = cli(ws.path(), &fix);
+    let document = Json::parse(&out).unwrap_or_else(|_| panic!("{out}\n{err}"));
+    assert_eq!(code, 0, "{out}\n{err}");
+    assert_eq!(text(&document, "status"), "planned", "{out}");
+    let requests = sent(&rt, &server);
+    assert!(
+        requests.iter().all(|line| line.starts_with("GET ")),
+        "a dry run only reads: {requests:?}"
+    );
+    // The fix: one PUT, to the entry that drifted.
+    let mut yes = fix.to_vec();
+    yes.push("--yes");
+    let (code, out, err) = cli(ws.path(), &yes);
+    let document = Json::parse(&out).unwrap_or_else(|_| panic!("{out}\n{err}"));
+    assert_eq!(code, 0, "{out}\n{err}");
+    assert_eq!(text(&document, "status"), "passed", "{out}");
+    let requests = sent(&rt, &server);
+    let writes: Vec<&String> = requests
+        .iter()
+        .filter(|line| !line.starts_with("GET "))
+        .collect();
+    assert_eq!(writes, ["PUT /api/secure/falco/lists/7001"], "{requests:?}");
+    let fixes = rows(&document, "fixes");
+    assert_eq!(fixes.len(), 1, "{out}");
+    assert_eq!(text(fixes[0], "kind"), "sysdig_falco_definition");
+    assert_eq!(text(fixes[0], "result"), "applied");
+    assert_eq!(text(fixes[0], "action"), "deploy");
+    let deploy = rows(fixes[0], "deploy");
+    assert_eq!(text(deploy[0], "id"), "list/ci_runners");
+    // The tenant holds what the file says again, and a second comparison finds
+    // nothing to fix.
+    let (code, out, err) = cli(ws.path(), &["--json", "drift", "--platform", "sysdig"]);
+    assert_eq!(code, 0, "{out}\n{err}");
+}
