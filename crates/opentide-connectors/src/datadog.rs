@@ -2367,6 +2367,7 @@ pub const DRIFT: crate::drift::Profile = crate::drift::Profile {
     owned: Some(&OWNED),
     server: &[],
     report_added: false,
+    false_is_empty: true,
     default: drift_default,
     omitted: drift_default,
     required: &[],

@@ -26,3 +26,8 @@ Where each shape comes from:
 Cases: `cases.json` names a compiled variant (`compiled/<name>.json`) or
 `"disabled": true` where a case needs one. `expected/<case>.json` is the
 verdict and the differences the read-back must report.
+
+`false_member_added_on_the_tenant` holds a `muted: false` member that no
+Graylog version is known to answer; it stands for any member the tenant holds
+as `false` and a deploy does not send. `unchanged` takes a `false` to be a
+value (the profile's `false_is_empty` is `false`), so it is a difference.

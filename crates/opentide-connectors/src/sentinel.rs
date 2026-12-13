@@ -1066,6 +1066,7 @@ pub const DRIFT: crate::drift::Profile = crate::drift::Profile {
         "properties.lastModifiedUtc",
     ],
     report_added: true,
+    false_is_empty: true,
     default: drift_default,
     durations: &[
         "properties.queryFrequency",

@@ -127,6 +127,11 @@ pub struct Profile {
     /// member with this last key (`enabled`) that the tenant does not hold is
     /// a difference even when its value is empty.
     pub required: &'static [&'static str],
+    /// Whether a `false` is what the tenant answers for a member nobody set
+    /// ([`is_empty`]): `true` for every platform but one whose unchanged check
+    /// holds a member sent or held as `false` to be a value (Graylog), so the
+    /// explanation lists what the check rejects.
+    pub false_is_empty: bool,
     /// Whether a held `null` is a member the tenant leaves out (Datadog), not
     /// a value of its own.
     pub null_is_absent: bool,
@@ -166,6 +171,7 @@ impl Default for Profile {
             owned: None,
             server: &[],
             report_added: true,
+            false_is_empty: true,
             default: no_default,
             omitted: no_default,
             required: &[],
@@ -415,7 +421,8 @@ fn member(
         matches!(at.last(), Some(Segment::Key(key)) if profile.required.contains(&key.as_str()));
     match held {
         Some(held) => compare(profile, at, sent, held, found),
-        None if !required && (is_empty(sent) || (profile.omitted)(&path::join(at), sent)) => {}
+        None if !required && (empty(profile, sent) || (profile.omitted)(&path::join(at), sent)) => {
+        }
         None => found.push(Difference {
             path: path::join(at),
             kind: Kind::Missing,
@@ -428,7 +435,7 @@ fn member(
 /// A member only the tenant's rule has: a difference unless it is the
 /// server's, empty or the default.
 fn added(profile: &Profile, at: &[Segment], held: &Json, found: &mut Vec<Difference>) {
-    if is_server(profile, at) || is_empty(held) || (profile.default)(&path::join(at), held) {
+    if is_server(profile, at) || empty(profile, held) || (profile.default)(&path::join(at), held) {
         return;
     }
     found.push(Difference {
@@ -572,6 +579,11 @@ fn canonical(value: &Json) -> String {
         ),
         other => number(other).map_or_else(|| other.to_compact(), |number| number.to_string()),
     }
+}
+
+/// [`is_empty`] under `profile`: a `false` is a value where the profile says so.
+fn empty(profile: &Profile, value: &Json) -> bool {
+    is_empty(value) && (profile.false_is_empty || value != &Json::Bool(false))
 }
 
 /// Whether a value is what an API answers for a member nobody set: `null`,

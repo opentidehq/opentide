@@ -1827,6 +1827,7 @@ pub const DRIFT: crate::drift::Profile = crate::drift::Profile {
     owned: None,
     server: &KIBANA_WRITES,
     report_added: true,
+    false_is_empty: true,
     default: drift_default,
     durations: &[],
     seconds: crate::drift::no_seconds,

@@ -1825,6 +1825,7 @@ pub const DRIFT: crate::drift::Profile = crate::drift::Profile {
     owned: None,
     server: &SERVER_FIELDS,
     report_added: true,
+    false_is_empty: false,
     default: crate::drift::no_default,
     omitted: crate::drift::no_default,
     required: &[],
@@ -3030,5 +3031,35 @@ mod tests {
     fn a_body_that_is_no_definition_is_drifted_never_in_sync() {
         let audit = audit_held(&request("null", false), Some(&held_with(|_| {})));
         assert_eq!(audit.state, crate::connector::AuditState::Drifted);
+    }
+    /// A `false` is a value, as `unchanged` takes it: the explanation lists
+    /// what the check rejects, at the top level and below.
+    #[test]
+    fn a_false_member_the_check_rejects_is_a_difference() {
+        use crate::connector::AuditState;
+        let body = format!(r#"{{"entity": {SENT}, "share_request": null}}"#);
+        for (name, change) in [
+            (
+                "held-only, top",
+                (|h: &mut serde_json::Value| h["muted"] = false.into()) as fn(&mut _),
+            ),
+            ("held-only, nested", |h| h["config"]["muted"] = false.into()),
+            ("sent false, held lacks it", |h| {
+                h["config"]
+                    .as_object_mut()
+                    .unwrap()
+                    .remove("use_cron_scheduling");
+            }),
+        ] {
+            let held = held_with(change);
+            let audit = audit_held(&request(&body, false), Some(&held));
+            assert_eq!(audit.state, AuditState::Drifted, "{name}");
+            assert_eq!(
+                audit.differences.len(),
+                1,
+                "{name}: {:?}",
+                audit.differences
+            );
+        }
     }
 }
