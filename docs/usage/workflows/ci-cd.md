@@ -170,7 +170,7 @@ The header's `regenerate with` line records the flag. Regenerating without it ke
 
 `setup ci --backtest` (the default for a new pipeline) adds one step per enabled platform that can backtest, in the validate job, beside the live query step and on pull requests only:
 
-```bash
+```text
 opentide backtest --changed --platform <platform> --format markdown --output opentide-reports/backtest-<platform>.md
 ```
 
