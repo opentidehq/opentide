@@ -1,18 +1,14 @@
 [
   {
+    "state": "in_sync",
+    "differences": [],
     "key": {
       "rule": "00000000-0000-4000-8047-000000000031",
       "policy_id": "101"
     },
-    "state": "in_sync",
-    "differences": [],
     "notes": []
   },
   {
-    "key": {
-      "rule": "00000000-0000-4000-8047-000000000031",
-      "policy_id": "102"
-    },
     "state": "drifted",
     "differences": [
       {
@@ -22,6 +18,10 @@
         "observed": "Netcat Spawned"
       }
     ],
+    "key": {
+      "rule": "00000000-0000-4000-8047-000000000031",
+      "policy_id": "102"
+    },
     "notes": []
   }
 ]

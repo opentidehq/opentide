@@ -1,4 +1,5 @@
 {
+  "state": "drifted",
   "differences": [
     {
       "expected": "Active",
@@ -6,6 +7,5 @@
       "observed": "Disabled",
       "path": "status"
     }
-  ],
-  "in_sync": false
+  ]
 }
