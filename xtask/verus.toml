@@ -123,7 +123,10 @@ verified = [
   # only what may be resent, pacing keeps a tenant's rate, pagers stop;
   # `share/ledger`, `elastic` query masking, the import file names: the
   # ledger's collapse and lookups, a mask of the same length and still
-  # UTF-8, a unique stem and a run's names each once.
+  # UTF-8, a unique stem and a run's names each once;
+  # `drift::path`: a drift path reads back as the segments it was written
+  # from, a text no `join` writes has no segments, and a pattern covers a path
+  # when it matches the path or a prefix of it.
   "opentide-connectors",
   # `regexp`: `\xHH` is two hex digits, decoded; `check`: constant folding
   # over i128, and the filesize comparisons it decides.
