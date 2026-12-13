@@ -1657,7 +1657,10 @@ pub trait Auditor: Send + Sync {
     /// rule's id, for a platform whose verdict needs it (Sysdig: the
     /// policies deploy recorded for the rule, which a disabled rule must
     /// leave). `None` when the state holds no readable record. A platform
-    /// that records nothing else reads as `audit` does.
+    /// that records nothing else reads as `audit` does. `opentide drift`
+    /// calls this method for every rule, never `audit`; an implementation
+    /// that needs the record overrides it, and `audit` is then its
+    /// no-record case.
     fn audit_recorded<'a>(
         &'a self,
         cx: TenantContext<'a>,
