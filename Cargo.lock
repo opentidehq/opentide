@@ -3525,6 +3525,7 @@ version = "1.3.1"
 dependencies = [
  "indexmap",
  "insta",
+ "jiff",
  "opentide-core",
  "opentide-cql",
  "opentide-datadog",
@@ -3711,6 +3712,7 @@ dependencies = [
  "hyper-util",
  "jiff",
  "jsonwebtoken",
+ "opentide-analysis",
  "opentide-cassette",
  "opentide-compile",
  "opentide-core",

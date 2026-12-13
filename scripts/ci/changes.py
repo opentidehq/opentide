@@ -200,6 +200,9 @@ PARSER_CRATES = (
 FACADE_SOURCES = (
     "opentide-analysis",
     "opentide-cli",
+    # Reached through `Platform::backtester()` (the `Backtester` trait names the
+    # compile crate's backtest types), not by a re-export of its own.
+    "opentide-compile",
     "opentide-connectors",
     "opentide-core",
     "opentide-highlight",

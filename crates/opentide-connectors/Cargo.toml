@@ -25,6 +25,10 @@ opentide-spec.workspace = true
 # Elastic's advisory codes (UC-4.2b) and Python's float `repr` in messages.
 opentide-core = { workspace = true, features = ["digest"] }
 opentide-schema.workspace = true
+# `backtest`: a query's shape, its time functions and its sources, read off the
+# parse tree (decision D1 of the backtest epic, #3632). Without its `queries`
+# feature, which pulls the workspace's filesystem-using module.
+opentide-analysis.workspace = true
 # `cql_with_limit` reads the query's parse tree, not its text (#2813).
 opentide-cql.workspace = true
 opentide-esql.workspace = true

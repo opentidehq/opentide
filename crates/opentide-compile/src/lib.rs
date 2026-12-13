@@ -19,6 +19,8 @@
 //!   runs and a tenant checks.
 //! - [`state_plan`]: what a rule does on a tenant that keeps ids, from deployment
 //!   state alone, and why a rule is refused before any request.
+//! - [`backtest`]: the offline core of `opentide backtest`: schedules, alert models,
+//!   the simulator, budgets and the gate (epic #3632).
 //! - [`duration`], [`kql`], [`attack`]: what the compilers share.
 //!
 //! The crate does no I/O: the workspace (`opentide-workspace`) is loaded by
@@ -28,6 +30,8 @@
 //! [`opentide`](https://docs.rs/opentide) crate, its Rust SDK, instead.
 
 pub mod attack;
+#[doc(hidden)]
+pub mod backtest;
 pub mod bitdefender;
 pub mod carbon_black;
 pub mod ci;

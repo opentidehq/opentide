@@ -40,6 +40,8 @@ opentide-dataset.workspace = true
 # The Sysdig block's exception shape, which the model checks for `validate`
 # (`tide::falco::exception_diagnostics` leaves an exception it refuses to it).
 opentide-schema.workspace = true
+# `backtest`: the instant a query's time functions are rebased on.
+jiff.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 # Floats printed as opentide 0.23.0's YAML loader printed them (`tide::yaml::number_text`).
