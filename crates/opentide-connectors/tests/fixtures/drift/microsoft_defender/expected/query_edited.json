@@ -1,0 +1,11 @@
+{
+  "in_sync": false,
+  "differences": [
+    {
+      "path": "queryCondition.queryText",
+      "kind": "changed",
+      "expected": "DeviceProcessEvents\n| where FileName =~ \"powershell.exe\" and ProcessCommandLine has \"-enc\"\n",
+      "observed": "DeviceProcessEvents | take 1"
+    }
+  ]
+}

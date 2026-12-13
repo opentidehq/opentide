@@ -1,0 +1,13 @@
+{
+  "in_sync": false,
+  "differences": [
+    {
+      "path": "delayConfig",
+      "kind": "missing",
+      "expected": {
+        "delay": false
+      },
+      "observed": null
+    }
+  ]
+}

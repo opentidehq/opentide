@@ -8,6 +8,7 @@ use arbitrary::Unstructured;
 use opentide_analysis::LanguageId;
 
 pub mod objects;
+pub mod sysdig_falco;
 pub mod workspace;
 
 use super::lang::exercise;
@@ -38,6 +39,11 @@ pub const TARGETS: &[Target] = &[
         name: "semantic",
         format: 2,
         run: semantic_target,
+    },
+    Target {
+        name: "sysdig_falco",
+        format: 1,
+        run: sysdig_falco::run,
     },
 ];
 
@@ -879,8 +885,8 @@ mod tests {
 
     #[test]
     fn the_validation_runs_the_query_engines_and_the_compile_check() {
-        // Seed 2's rule has a KQL block, 39's a block that compiles to nothing.
-        let kql = semantic_run(&with_query(2, "\"T | where (\"")).expect("runs");
+        // Seed 4's rule has a KQL block, 196's a block that compiles to nothing.
+        let kql = semantic_run(&with_query(4, "\"T | where (\"")).expect("runs");
         let codes: Vec<&str> = kql
             .validation
             .report
@@ -889,7 +895,7 @@ mod tests {
             .map(|i| i.code.as_str())
             .collect();
         assert!(codes.contains(&"kql_parse_error"), "{codes:?}");
-        let empty = semantic_run(&with_query(39, "\"T | where (\"")).expect("runs");
+        let empty = semantic_run(&with_query(196, "\"T | where (\"")).expect("runs");
         let codes: Vec<&str> = empty
             .validation
             .report

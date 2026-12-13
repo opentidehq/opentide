@@ -1,0 +1,11 @@
+{
+  "in_sync": false,
+  "differences": [
+    {
+      "path": "schedule.frequency",
+      "kind": "changed",
+      "expected": "PT1H",
+      "observed": "PT2H"
+    }
+  ]
+}

@@ -1,0 +1,11 @@
+{
+  "in_sync": false,
+  "differences": [
+    {
+      "path": "config.query",
+      "kind": "changed",
+      "expected": "process_name:powershell.exe AND command_line:*-enc*",
+      "observed": "process_name:powershell.exe"
+    }
+  ]
+}

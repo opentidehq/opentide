@@ -1,0 +1,11 @@
+{
+  "in_sync": false,
+  "differences": [
+    {
+      "path": "sequencesConfig.outcomes.sendEmail",
+      "kind": "missing",
+      "expected": false,
+      "observed": null
+    }
+  ]
+}
