@@ -192,11 +192,11 @@ pub fn explain(expected: &Json, held: &Json) -> Vec<Difference> {
 /// Whether the tenant's deploy retires a rule by archiving it (the default)
 /// and not by deleting it (`deletion = "delete"`).
 pub fn archives(tenant: &crate::Tenant) -> bool {
-    !tenant
+    tenant
         .setup
         .get("deletion")
         .and_then(crate::Credential::secret)
-        .is_some_and(|value| value.expose() == "delete")
+        .is_none_or(|value| value.expose() != "delete")
 }
 
 /// The verdict on the rule the tenant holds (`held`, `None` when it has
@@ -224,7 +224,7 @@ pub fn audit_held(
     {
         return Err(AuditError::new(AuditFailure::Unreadable));
     }
-    let archived = |held: &Json| {
+    let is_archived = |held: &Json| {
         held.get("deployment")
             .is_some_and(|deployment| left_archived(deployment, true))
     };
@@ -233,7 +233,7 @@ pub fn audit_held(
         // the rule is as a deploy leaves it.
         Expect::Absent => Ok(Audit::of(
             Expect::Absent,
-            held.filter(|held| !(archives && archived(held))),
+            held.filter(|held| !(archives && is_archived(held))),
             |_| false,
             |_| Vec::new(),
         )),
