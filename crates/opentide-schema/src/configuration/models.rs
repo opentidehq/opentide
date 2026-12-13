@@ -821,6 +821,14 @@ macro_rules! backtest_table {
 backtest_table!(
     /// `[tenants.backtest]` for Microsoft Sentinel.
     SentinelBacktest, "SentinelBacktest", {
+        /// The sign-in mode of the backtest credential: `client_secret` or `oidc`. Left out,
+        /// the tenant's `setup` mode. A table that sets a credential supplies all of it for
+        /// its mode: nothing of `setup`'s secret or token is used.
+        #[serde(default)]
+        auth: Option<EntraAuth>,
+        /// For `auth = "oidc"` with GitHub: the audience asked of GitHub.
+        #[serde(default)]
+        azure_oidc_audience: Option<NonEmptyString>,
         /// Replaces `setup`'s `azure_tenant_id` for a backtest: a `$NAME` placeholder.
         #[serde(default, skip_serializing)]
         azure_tenant_id: Option<EnvPlaceholder>,
@@ -875,6 +883,14 @@ backtest_table!(
 backtest_table!(
     /// `[tenants.backtest]` for Microsoft Defender.
     MicrosoftDefenderBacktest, "MicrosoftDefenderBacktest", {
+        /// The sign-in mode of the backtest credential: `client_secret` or `oidc`. Left out,
+        /// the tenant's `setup` mode. A table that sets a credential supplies all of it for
+        /// its mode: nothing of `setup`'s secret or token is used.
+        #[serde(default)]
+        auth: Option<EntraAuth>,
+        /// For `auth = "oidc"` with GitHub: the audience asked of GitHub.
+        #[serde(default)]
+        oidc_audience: Option<NonEmptyString>,
         /// Replaces `setup`'s `tenant_id` for a backtest: a `$NAME` placeholder.
         #[serde(default, skip_serializing)]
         tenant_id: Option<EnvPlaceholder>,

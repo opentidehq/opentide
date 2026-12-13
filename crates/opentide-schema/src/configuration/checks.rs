@@ -463,7 +463,7 @@ fn validate(key: &str, merged: Node<'_>) -> Vec<Finding> {
             let message = native_jobs_message(key, &error.path)
                 .unwrap_or_else(|| describe_error(error.kind, &error.message));
             Finding::new(
-                code_of(error.kind),
+                backtest_code(&error.path, code_of(error.kind)),
                 if tolerated {
                     Severity::Warning
                 } else {
@@ -477,6 +477,21 @@ fn validate(key: &str, merged: Node<'_>) -> Vec<Finding> {
         .collect();
     issues.extend(cross.into_iter().flatten());
     issues
+}
+
+/// The code of a finding inside a tenant's `[tenants.backtest]` (specifications
+/// `backtest` 1.0, "Validation"): a key the table does not take is
+/// `backtest_unknown_key`, any other fault (a wrong type, a literal where a
+/// `$NAME` placeholder belongs) `backtest_invalid_value`. `code` for a finding
+/// elsewhere.
+fn backtest_code(path: &[String], code: &'static str) -> &'static str {
+    let inside =
+        matches!(path, [tenants, _, table, ..] if tenants == "tenants" && table == "backtest");
+    match (inside, code == codes::UNKNOWN_KEY) {
+        (false, _) => code,
+        (true, true) => codes::BACKTEST_UNKNOWN_KEY,
+        (true, false) => codes::BACKTEST_INVALID_VALUE,
+    }
 }
 
 /// What `[tenants.backtest]`'s `native_jobs` says on a platform file that is not

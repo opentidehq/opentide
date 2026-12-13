@@ -282,9 +282,30 @@ impl Backtest {
     }
 }
 
-/// *setup* with the credentials of a tenant's `[tenants.backtest]` table in
-/// their place, key by key for the keys the table sets: every other `setup` key
-/// (URLs, workspace ids) stays. With the settings the table makes.
+/// The keys of a credential that name who signs in, not the secret that does:
+/// a table that sets only these holds no credential of its own.
+const IDENTITY_KEYS: [&str; 4] = [
+    "azure_tenant_id",
+    "azure_client_id",
+    "tenant_id",
+    "client_id",
+];
+
+/// *setup* with the credential of a tenant's `[tenants.backtest]` table in its
+/// place, and the settings the table makes. Only a credential the table
+/// supplies replaces the `setup`'s; every other `setup` key (URLs, workspace
+/// ids, region) stays.
+///
+/// - A table that sets a secret (anything but [`IDENTITY_KEYS`]) holds the
+///   connection's credential: the result is [`CredentialSource::ReadOnly`].
+///   A table that sets only an identity key is an error, never `ReadOnly`.
+/// - On Sentinel and Microsoft Defender the table supplies the **whole**
+///   credential for its `auth` mode (the table's, else the `setup`'s): the
+///   `setup`'s secret, token and audience are dropped, never merged in, so a
+///   deploy secret is not used for a backtest. An incomplete credential is an
+///   error naming the missing key.
+/// - On CrowdStrike and Exabeam a table sets `client_id` and `client_secret`
+///   together. Elsewhere each key it sets replaces the `setup`'s.
 ///
 /// A `null` value is unset, as in a `setup`. A credential must be a `$NAME`
 /// placeholder: a literal secret is refused, and the message names the key,
@@ -293,9 +314,9 @@ impl Backtest {
 /// # Errors
 ///
 /// [`ConnectorError::Setup`] for a key that is not one of *platform*'s
-/// credential keys, a credential that is not a `$NAME` placeholder, a
-/// `native_jobs` that is not a boolean, and `native_jobs` on any platform but
-/// Datadog.
+/// credential keys, a credential that is not a `$NAME` placeholder, an
+/// incomplete or contradictory credential, a `native_jobs` that is not a
+/// boolean, and `native_jobs` on any platform but Datadog.
 pub fn backtest_setup(
     platform: &str,
     name: &str,
@@ -312,8 +333,8 @@ pub fn backtest_setup(
         Vec::new,
         opentide_schema::configuration::models::backtest_credential_keys,
     );
-    let mut merged = setup.clone();
     let mut settings = Backtest::SETUP;
+    let mut supplied: Vec<(&String, &Json)> = Vec::new();
     for (key, value) in table {
         if value.is_null() {
             continue;
@@ -335,15 +356,135 @@ pub fn backtest_setup(
                 "{key} is not a credential of {platform}: only its credential keys are replaced"
             )));
         }
+        // `auth` and the audience name a mode and a service, not a secret.
+        let plain = key == "auth" || key.ends_with("oidc_audience");
         let is_placeholder = value
             .as_str()
             .is_some_and(|text| opentide_workspace::info::env_reference(text).is_some());
-        if !is_placeholder {
+        if !plain && !is_placeholder {
             return Err(setup_error(format!("{key} must be a $NAME placeholder")));
         }
-        merged.insert(key.clone(), value.clone());
-        settings.source = CredentialSource::ReadOnly;
+        if plain && value.as_str().is_none_or(str::is_empty) {
+            return Err(setup_error(format!("{key} must be text")));
+        }
+        supplied.push((key, value));
     }
+    let mut merged = setup.clone();
+    if supplied.is_empty() {
+        return Ok((merged, settings));
+    }
+    if supplied
+        .iter()
+        .all(|(key, _)| IDENTITY_KEYS.contains(&key.as_str()))
+    {
+        let named: Vec<&str> = supplied.iter().map(|(key, _)| key.as_str()).collect();
+        return Err(setup_error(format!(
+            "sets {} and no secret: a backtest credential supplies the secret that signs in",
+            named.join(", ")
+        )));
+    }
+    let has = |key: &str| supplied.iter().any(|(held, _)| held == &key);
+    let missing = |key: &str| {
+        setup_error(format!(
+            "{key} is missing: the table supplies the whole credential"
+        ))
+    };
+    match id {
+        Some(entra @ (PlatformId::Sentinel | PlatformId::MicrosoftDefender)) => {
+            let prefix = if entra == PlatformId::Sentinel {
+                "azure_"
+            } else {
+                ""
+            };
+            let k = |suffix: &str| format!("{prefix}{suffix}");
+            let text = |object: &Object, key: &str| {
+                object.get(key).and_then(Json::as_str).map(str::to_owned)
+            };
+            let auth = text(table, "auth")
+                .or_else(|| text(setup, "auth"))
+                .unwrap_or_else(|| "client_secret".to_owned());
+            let (secret, token, file, url, request, audience) = (
+                k("client_secret"),
+                k("federated_token"),
+                k("federated_token_file"),
+                k("oidc_request_url"),
+                k("oidc_request_token"),
+                k("oidc_audience"),
+            );
+            // The `setup`'s secret, token and audience are never used for a backtest.
+            for dropped in [&secret, &token, &file, &url, &request, &audience] {
+                merged.shift_remove(dropped);
+            }
+            let client = k("client_id");
+            if !has(&client) {
+                return Err(missing(&client));
+            }
+            match auth.as_str() {
+                "client_secret" => {
+                    if !has(&secret) {
+                        return Err(missing(&secret));
+                    }
+                    if let Some(extra) = [&token, &file, &url, &request, &audience]
+                        .into_iter()
+                        .find(|key| has(key))
+                    {
+                        return Err(setup_error(format!(
+                            "{extra} is for auth = \"oidc\", not \"client_secret\""
+                        )));
+                    }
+                }
+                "oidc" => {
+                    if has(&secret) {
+                        return Err(setup_error(format!(
+                            "{secret} is for auth = \"client_secret\", not \"oidc\""
+                        )));
+                    }
+                    let pair = has(&url) || has(&request);
+                    match [has(&token), has(&file), pair]
+                        .iter()
+                        .filter(|held| **held)
+                        .count()
+                    {
+                        0 => {
+                            return Err(setup_error(format!(
+                                "auth = \"oidc\" needs one of {token}, {file}, or {url} with {request}"
+                            )));
+                        }
+                        1 => {}
+                        _ => {
+                            return Err(setup_error(format!(
+                                "auth = \"oidc\" takes exactly one of {token}, {file}, or {url} with {request}"
+                            )));
+                        }
+                    }
+                    if pair {
+                        for half in [&url, &request] {
+                            if !has(half) {
+                                return Err(missing(half));
+                            }
+                        }
+                    }
+                }
+                other => {
+                    return Err(setup_error(format!(
+                        "auth is client_secret or oidc, not {other}"
+                    )));
+                }
+            }
+        }
+        Some(PlatformId::Crowdstrike | PlatformId::Exabeam) => {
+            for key in ["client_id", "client_secret"] {
+                if !has(key) {
+                    return Err(missing(key));
+                }
+            }
+        }
+        _ => {}
+    }
+    for (key, value) in supplied {
+        merged.insert(key.clone(), value.clone());
+    }
+    settings.source = CredentialSource::ReadOnly;
     Ok((merged, settings))
 }
 

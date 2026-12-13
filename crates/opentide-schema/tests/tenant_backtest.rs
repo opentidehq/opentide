@@ -140,6 +140,7 @@ fn a_literal_credential_is_refused_at_its_key() {
             "{platform}"
         );
         assert_eq!(found[0].severity, Severity::Error, "{platform}");
+        assert_eq!(found[0].code, "backtest_invalid_value", "{platform}");
         assert!(
             !found[0].message.contains("hunter2-literal"),
             "{platform}: {}",
@@ -156,7 +157,7 @@ fn a_key_that_is_not_a_credential_is_an_unknown_key() {
         assert_eq!(
             rows(&found),
             [(
-                "unknown_key".to_owned(),
+                "backtest_unknown_key".to_owned(),
                 Severity::Error,
                 ["tenants", "0", "backtest", "url"]
                     .map(String::from)
@@ -173,7 +174,7 @@ fn a_table_the_setup_does_not_have_a_key_for_is_refused() {
     let (_, setup, _) = TENANTS[0];
     let found = issues("sentinel", setup, &backtest("client_secret = \"$X\"\n"));
     assert_eq!(found.len(), 1, "{found:?}");
-    assert_eq!(found[0].code, "unknown_key");
+    assert_eq!(found[0].code, "backtest_unknown_key");
 }
 
 #[test]
@@ -189,6 +190,7 @@ fn native_jobs_is_accepted_on_datadog_and_a_boolean() {
     }
     let found = issues("datadog", setup, &backtest("native_jobs = \"yes\"\n"));
     assert_eq!(found.len(), 1, "{found:?}");
+    assert_eq!(found[0].code, "backtest_invalid_value");
     assert_eq!(
         found[0].field_path,
         ["tenants", "0", "backtest", "native_jobs"]
@@ -205,6 +207,7 @@ fn native_jobs_is_an_error_naming_the_platform_on_every_other_platform() {
         let found = issues(platform, setup, &backtest("native_jobs = true\n"));
         assert_eq!(found.len(), 1, "{platform}: {found:?}");
         assert_eq!(found[0].severity, Severity::Error, "{platform}");
+        assert_eq!(found[0].code, "backtest_unknown_key", "{platform}");
         assert_eq!(
             found[0].field_path,
             ["tenants", "0", "backtest", "native_jobs"],
@@ -227,6 +230,60 @@ fn a_native_jobs_error_is_only_reworded_at_that_key() {
     let found = issues("sentinel", setup, &backtest("other = true\n"));
     assert_eq!(found.len(), 1, "{found:?}");
     assert_eq!(found[0].message, "unknown key");
+    assert_eq!(found[0].code, "backtest_unknown_key");
+}
+
+#[test]
+fn a_table_that_is_not_a_table_is_an_invalid_value() {
+    let (_, setup, _) = TENANTS[0];
+    let text = format!("[[tenants]]\nname = \"prod\"\nbacktest = \"x\"\n[tenants.setup]\n{setup}");
+    let found = checks::text_issues(
+        "/w/.opentide/configurations/platforms/sentinel.toml",
+        &text,
+        &Layers::default(),
+    );
+    assert_eq!(found.len(), 1, "{found:?}");
+    assert_eq!(found[0].code, "backtest_invalid_value");
+    assert_eq!(found[0].field_path, ["tenants", "0", "backtest"]);
+}
+
+#[test]
+fn native_jobs_false_is_still_unknown_off_datadog() {
+    // The key does not exist there, whatever its value.
+    let (_, setup, _) = TENANTS[0];
+    let found = issues("sentinel", setup, &backtest("native_jobs = false\n"));
+    assert_eq!(found.len(), 1, "{found:?}");
+    assert_eq!(found[0].code, "backtest_unknown_key");
+}
+
+#[test]
+fn a_finding_outside_the_table_keeps_its_own_code() {
+    let (_, setup, _) = TENANTS[0];
+    let found = issues("sentinel", setup, "oops = 1\n");
+    assert_eq!(found.len(), 1, "{found:?}");
+    assert_eq!(found[0].code, "unknown_key");
+}
+
+/// What the editor's hover reads is the schema generated from these models:
+/// the table and each credential key are in it, with their documentation.
+#[test]
+fn the_editor_schema_lists_the_table_and_its_keys() {
+    let schemas = opentide_schema::generate::configuration::configuration_schemas();
+    let (_, schema) = schemas
+        .iter()
+        .find(|(name, _)| name.contains("sentinel") && !name.contains("one"))
+        .expect("a sentinel configuration schema");
+    let table = &schema["$defs"]["SentinelBacktest"]["properties"];
+    for key in backtest_credential_keys(PlatformId::Sentinel) {
+        assert!(table[key].is_object(), "{key}: {table}");
+    }
+    assert!(
+        table["azure_client_secret"]["description"]
+            .as_str()
+            .is_some_and(|text| text.contains("Replaces `setup`")),
+        "{table}"
+    );
+    assert!(schema["$defs"]["SentinelTenant"]["properties"]["backtest"].is_object());
 }
 
 #[test]
@@ -235,6 +292,8 @@ fn each_platform_lists_its_own_credential_keys() {
     assert_eq!(
         keys("sentinel"),
         [
+            "auth",
+            "azure_oidc_audience",
             "azure_tenant_id",
             "azure_client_id",
             "azure_client_secret",
@@ -247,6 +306,8 @@ fn each_platform_lists_its_own_credential_keys() {
     assert_eq!(
         keys("microsoft_defender"),
         [
+            "auth",
+            "oidc_audience",
             "tenant_id",
             "client_id",
             "client_secret",

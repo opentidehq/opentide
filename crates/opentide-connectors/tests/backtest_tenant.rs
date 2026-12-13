@@ -78,18 +78,203 @@ fn the_table_replaces_exactly_the_credentials_it_sets() {
     );
 }
 
+fn oidc_setup() -> Object {
+    let mut setup = sentinel_setup();
+    setup.shift_remove("azure_client_secret");
+    setup.insert("auth".to_owned(), Json::Str("oidc".to_owned()));
+    setup.insert(
+        "azure_federated_token".to_owned(),
+        Json::Str("$DEPLOY_FEDERATED".to_owned()),
+    );
+    setup.insert(
+        "azure_oidc_audience".to_owned(),
+        Json::Str("api://deploy-audience".to_owned()),
+    );
+    setup
+}
+
+fn refused(platform: &str, setup: &Object, backtest: &str) -> String {
+    message(&backtest_setup(platform, "prod", setup, &table(backtest)).unwrap_err())
+}
+
 #[test]
-fn a_credential_the_setup_lacks_is_added() {
-    // An OIDC token for a backtest, where the setup signs in with a secret.
-    let setup = sentinel_setup();
-    let backtest = table("azure_federated_token = \"${RO_TOKEN}\"\n");
-    let (merged, settings) = backtest_setup("sentinel", "prod", &setup, &backtest).unwrap();
+fn auth_set_by_the_table_selects_the_mode() {
+    // The setup signs in with a secret; the table brings an OIDC token.
+    let backtest = table(
+        "auth = \"oidc\"\nazure_client_id = \"$RO_CLIENT\"\nazure_federated_token = \"${RO_TOKEN}\"\n",
+    );
+    let (merged, settings) =
+        backtest_setup("sentinel", "prod", &sentinel_setup(), &backtest).unwrap();
     assert_eq!(settings.source, CredentialSource::ReadOnly);
+    assert_eq!(text(&merged, "auth").as_deref(), Some("oidc"));
     assert_eq!(
         text(&merged, "azure_federated_token").as_deref(),
         Some("${RO_TOKEN}")
     );
-    assert_eq!(merged.len(), setup.len() + 1);
+    assert_eq!(
+        text(&merged, "azure_client_id").as_deref(),
+        Some("$RO_CLIENT")
+    );
+    // The deploy secret is gone, not merged in.
+    assert!(merged.get("azure_client_secret").is_none());
+    assert_eq!(
+        text(&merged, "azure_tenant_id").as_deref(),
+        Some("$DEPLOY_TENANT")
+    );
+}
+
+#[test]
+fn auth_is_inherited_from_the_setup_when_the_table_omits_it() {
+    let mut setup = sentinel_setup();
+    setup.insert("auth".to_owned(), Json::Str("client_secret".to_owned()));
+    let backtest =
+        table("azure_client_id = \"$RO_CLIENT\"\nazure_client_secret = \"$RO_SECRET\"\n");
+    let (merged, settings) = backtest_setup("sentinel", "prod", &setup, &backtest).unwrap();
+    assert_eq!(settings.source, CredentialSource::ReadOnly);
+    assert_eq!(text(&merged, "auth").as_deref(), Some("client_secret"));
+    assert_eq!(
+        text(&merged, "azure_client_secret").as_deref(),
+        Some("$RO_SECRET")
+    );
+}
+
+#[test]
+fn an_oidc_setup_never_lends_its_token_to_a_table_with_a_client_secret() {
+    // The usual CI setup signs in with a federated token that may write.
+    let backtest = table(
+        "auth = \"client_secret\"\nazure_client_id = \"$RO_CLIENT\"\nazure_client_secret = \"$RO_SECRET\"\n",
+    );
+    let (merged, settings) = backtest_setup("sentinel", "prod", &oidc_setup(), &backtest).unwrap();
+    assert_eq!(settings.source, CredentialSource::ReadOnly);
+    assert_eq!(text(&merged, "auth").as_deref(), Some("client_secret"));
+    assert_eq!(
+        text(&merged, "azure_client_secret").as_deref(),
+        Some("$RO_SECRET")
+    );
+    for gone in ["azure_federated_token", "azure_oidc_audience"] {
+        assert!(merged.get(gone).is_none(), "{gone}");
+    }
+    // Left to inherit `auth = "oidc"`, the table's secret is refused, not mixed.
+    assert_eq!(
+        refused(
+            "sentinel",
+            &oidc_setup(),
+            "azure_client_id = \"$RO_CLIENT\"\nazure_client_secret = \"$RO_SECRET\"\n"
+        ),
+        "sentinel tenant 'prod' setup: [tenants.backtest] azure_client_secret is for auth = \"client_secret\", not \"oidc\""
+    );
+}
+
+#[test]
+fn a_table_with_only_an_identity_key_is_an_error_not_read_only() {
+    for (platform, setup, key) in [
+        ("sentinel", sentinel_setup(), "azure_tenant_id"),
+        ("sentinel", sentinel_setup(), "azure_client_id"),
+        ("microsoft_defender", Object::default(), "tenant_id"),
+        ("crowdstrike", Object::default(), "client_id"),
+    ] {
+        assert_eq!(
+            refused(platform, &setup, &format!("{key} = \"$X\"\n")),
+            format!(
+                "{platform} tenant 'prod' setup: [tenants.backtest] sets {key} and no secret: a backtest credential supplies the secret that signs in"
+            )
+        );
+    }
+}
+
+#[test]
+fn an_incomplete_credential_names_the_missing_key() {
+    // A secret without the client it belongs to.
+    assert_eq!(
+        refused(
+            "sentinel",
+            &sentinel_setup(),
+            "azure_client_secret = \"$S\"\n"
+        ),
+        "sentinel tenant 'prod' setup: [tenants.backtest] azure_client_id is missing: the table supplies the whole credential"
+    );
+    // A client without the secret of its mode: the setup's is not borrowed.
+    assert_eq!(
+        refused(
+            "sentinel",
+            &sentinel_setup(),
+            "azure_client_id = \"$C\"\nazure_oidc_audience = \"api://x\"\n"
+        ),
+        "sentinel tenant 'prod' setup: [tenants.backtest] azure_client_secret is missing: the table supplies the whole credential"
+    );
+    // OIDC with no token source, and with half of GitHub's pair.
+    assert_eq!(
+        refused(
+            "sentinel",
+            &oidc_setup(),
+            "azure_client_id = \"$C\"\nazure_oidc_audience = \"api://x\"\n"
+        ),
+        "sentinel tenant 'prod' setup: [tenants.backtest] auth = \"oidc\" needs one of azure_federated_token, azure_federated_token_file, or azure_oidc_request_url with azure_oidc_request_token"
+    );
+    assert_eq!(
+        refused(
+            "sentinel",
+            &oidc_setup(),
+            "azure_client_id = \"$C\"\nazure_oidc_request_url = \"$U\"\n"
+        ),
+        "sentinel tenant 'prod' setup: [tenants.backtest] azure_oidc_request_token is missing: the table supplies the whole credential"
+    );
+    // CrowdStrike's pair.
+    assert_eq!(
+        refused(
+            "crowdstrike",
+            &Object::default(),
+            "client_secret = \"$S\"\n"
+        ),
+        "crowdstrike tenant 'prod' setup: [tenants.backtest] client_id is missing: the table supplies the whole credential"
+    );
+}
+
+#[test]
+fn contradicting_credentials_are_refused() {
+    assert_eq!(
+        refused(
+            "sentinel",
+            &oidc_setup(),
+            "azure_client_id = \"$C\"\nazure_federated_token = \"$T\"\nazure_federated_token_file = \"$F\"\n"
+        ),
+        "sentinel tenant 'prod' setup: [tenants.backtest] auth = \"oidc\" takes exactly one of azure_federated_token, azure_federated_token_file, or azure_oidc_request_url with azure_oidc_request_token"
+    );
+    assert_eq!(
+        refused(
+            "sentinel",
+            &sentinel_setup(),
+            "azure_client_id = \"$C\"\nazure_client_secret = \"$S\"\nazure_federated_token = \"$T\"\n"
+        ),
+        "sentinel tenant 'prod' setup: [tenants.backtest] azure_federated_token is for auth = \"oidc\", not \"client_secret\""
+    );
+    assert_eq!(
+        refused(
+            "sentinel",
+            &sentinel_setup(),
+            "auth = \"password\"\nazure_client_id = \"$C\"\nazure_client_secret = \"$S\"\n"
+        ),
+        "sentinel tenant 'prod' setup: [tenants.backtest] auth is client_secret or oidc, not password"
+    );
+}
+
+#[test]
+fn defender_takes_the_same_whole_credential() {
+    let setup = table("tenant_id = \"$T\"\nclient_id = \"$C\"\nclient_secret = \"$S\"\n");
+    let backtest = table("client_id = \"$RO_C\"\nclient_secret = \"$RO_S\"\n");
+    let (merged, settings) =
+        backtest_setup("microsoft_defender", "prod", &setup, &backtest).unwrap();
+    assert_eq!(settings.source, CredentialSource::ReadOnly);
+    assert_eq!(text(&merged, "client_secret").as_deref(), Some("$RO_S"));
+    assert_eq!(text(&merged, "tenant_id").as_deref(), Some("$T"));
+    assert_eq!(
+        refused(
+            "microsoft_defender",
+            &setup,
+            "client_id = \"$RO_C\"\noidc_audience = \"api://x\"\n"
+        ),
+        "microsoft_defender tenant 'prod' setup: [tenants.backtest] client_secret is missing: the table supplies the whole credential"
+    );
 }
 
 #[test]
@@ -150,7 +335,10 @@ fn a_setting_is_not_replaced_by_the_table() {
 fn another_platforms_credential_key_is_refused() {
     // `client_secret` is Defender's; Sentinel's is `azure_client_secret`.
     let backtest = table("client_secret = \"$X\"\n");
-    assert!(backtest_setup("sentinel", "prod", &sentinel_setup(), &backtest).is_err());
+    assert_eq!(
+        message(&backtest_setup("sentinel", "prod", &sentinel_setup(), &backtest).unwrap_err()),
+        "sentinel tenant 'prod' setup: [tenants.backtest] client_secret is not a credential of sentinel: only its credential keys are replaced"
+    );
 }
 
 #[test]
