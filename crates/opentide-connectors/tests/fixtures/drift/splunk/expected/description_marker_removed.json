@@ -1,0 +1,11 @@
+{
+  "in_sync": false,
+  "differences": [
+    {
+      "path": "description",
+      "kind": "changed",
+      "expected": "Repeated failed sign-ins.\n\nopentide rule 0b4d0e4e-1c33-4f53-8a6b-4c5b6e7f8a9b",
+      "observed": "Repeated failed sign-ins."
+    }
+  ]
+}

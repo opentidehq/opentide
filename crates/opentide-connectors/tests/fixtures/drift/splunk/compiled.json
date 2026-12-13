@@ -1,0 +1,33 @@
+[
+  {
+    "method": "POST",
+    "url": "https://splunk.example.com:8089/servicesNS/nobody/search/saved/searches/",
+    "body": {
+      "name": "Repeated failed sign-ins",
+      "search": "index=auth action=failure | stats count by user"
+    }
+  },
+  {
+    "method": "POST",
+    "url": "https://splunk.example.com:8089/servicesNS/nobody/search/saved/searches/Repeated%20failed%20sign-ins",
+    "body": {
+      "action.webhook.param.url": "https://hooks.example.com/services/T0/B0/not-a-real-token",
+      "alert.managedBy": "",
+      "alert.severity": 5,
+      "cron_schedule": "<send-time:minute> */2 * * *",
+      "description": "Repeated failed sign-ins.\n\nopentide rule 0b4d0e4e-1c33-4f53-8a6b-4c5b6e7f8a9b",
+      "dispatch.earliest_time": "-2h",
+      "search": "index=auth action=failure | stats count by user"
+    }
+  },
+  {
+    "method": "POST",
+    "url": "https://splunk.example.com:8089/servicesNS/nobody/search/saved/searches/Repeated%20failed%20sign-ins",
+    "body": {
+      "actions": "webhook",
+      "alert.suppress": "0",
+      "is_scheduled": 1,
+      "search": "index=auth action=failure | stats count by user"
+    }
+  }
+]
