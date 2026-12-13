@@ -130,6 +130,16 @@ pub fn parses(source: &str) -> bool {
     parser::parse(source).1.errors.is_empty()
 }
 
+/// The tree of `source` when it parses without a syntax error, `None` otherwise: a broken
+/// tree's parts are not certain. For `opentide-analysis`'s backtest classification, which reads
+/// the typed tree and never the text. Not part of the API.
+#[doc(hidden)]
+#[must_use]
+pub fn syntax_tree(source: &str) -> Option<SyntaxNode> {
+    let (root, parse) = parser::parse(source);
+    parse.errors.is_empty().then_some(root)
+}
+
 /// Whether the grammar reports an error in `source`, and the `Debug` names of
 /// the kinds of its tree, nodes and tokens in preorder: what the corpus gate of
 /// `opentide-analysis` reads. Not part of the API.
