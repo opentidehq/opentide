@@ -1,4 +1,5 @@
 {
+  "state": "drifted",
   "differences": [
     {
       "expected": {},
@@ -13,6 +14,5 @@
       },
       "path": "targets"
     }
-  ],
-  "in_sync": false
+  ]
 }

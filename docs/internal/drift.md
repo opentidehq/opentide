@@ -86,14 +86,17 @@ A **placeholder** (`<send-time:…>`, `<tenant-read:…>`, `<tenant:…>`) in th
 
 ### Parity fixtures
 
-`crates/opentide-connectors/tests/fixtures/drift/<platform>/` is laid out so the specifications
-repository can copy it as it stands (`fixtures/drift/`):
+`crates/opentide-connectors/tests/fixtures/drift/<platform>/` holds the specifications'
+conformance fixtures (`fixtures/drift/` in opentidehq/specifications, drift 1.6). The spec's copy is
+canonical: opentide copies it and does not edit these files on its own, so a change to a case or an
+expected answer is made in the specifications first and copied here. (`compiled`, `held`, `cases` and
+`expected` are the spec's; a platform's `README.md` may be newer here until the spec takes it.)
 
 ```text
 <platform>/compiled.json              the body a deploy sends
 <platform>/compiled/<name>.json       another body a case can name
 <platform>/held/<case>.json           what the tenant holds
-<platform>/expected/<case>.json       {"in_sync": bool, "differences": [{path, kind, expected, observed}]}
+<platform>/expected/<case>.json       {"state": "in_sync"|"drifted"|..., "differences": [{path, kind, expected, observed}]}
 <platform>/cases.json                 per case: "compiled": "<name>", "disabled": true
 ```
 
