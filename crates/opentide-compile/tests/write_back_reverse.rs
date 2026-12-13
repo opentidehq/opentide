@@ -666,3 +666,28 @@ fn a_splunk_severity_the_trigger_sets_is_written_as_the_number_it_holds() {
     let out = plan_for("splunk", own, r"alert\.severity", r#"{"alert.severity":9}"#);
     assert_eq!(out.not_expressible[0].code, "outside_schema");
 }
+
+#[test]
+fn an_exabeam_severity_the_block_sets_is_written_there_and_only_a_name_it_takes() {
+    let own =
+        |text: String| text.replacen("    sequences:\n", "    severity: low\n    sequences:\n", 1);
+    let write_back = plan_for("exabeam", own, "severity", r#"{"severity":"high"}"#);
+    assert!(
+        write_back.not_expressible.is_empty(),
+        "{:?}",
+        write_back.not_expressible
+    );
+    assert!(
+        write_back.files[0].after.contains("    severity: high\n"),
+        "{}",
+        write_back.files[0].after
+    );
+    assert_eq!(
+        write_back.files[0].paths[0],
+        "configurations.exabeam.severity"
+    );
+    // A value outside the block's names is refused, not written.
+    let out = plan_for("exabeam", own, "severity", r#"{"severity":"urgent"}"#);
+    assert!(out.files.is_empty());
+    assert_eq!(out.not_expressible[0].code, "outside_schema");
+}
