@@ -23,6 +23,8 @@ mod visibility;
 mod position;
 pub use position::LineStarts;
 
+#[doc(hidden)]
+pub mod backtest;
 pub mod config;
 #[cfg(feature = "queries")]
 pub mod queries;
