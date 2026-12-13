@@ -103,7 +103,7 @@ fn with_reads(mut cassette: opentide_cassette::Cassette) -> opentide_cassette::C
     for recorded in std::mem::take(&mut cassette.interactions) {
         if recorded.request.method == "PUT" {
             let mut read = recorded.clone();
-            read.request.method = "GET".to_owned();
+            "GET".clone_into(&mut read.request.method);
             read.request.body = opentide_cassette::cassette::Body::Text(String::new());
             read.response.status = 404;
             read.response.body =
