@@ -17,6 +17,14 @@ Every finding `opentide validate` and `opentide lint` report carries a stable `c
 | [`api_key_unset`](#api_key_unset) | An enabled sharing target has no API key. |
 | [`asset_unknown`](#asset_unknown) | A `visibility.toml` log source or detector names an asset that `[[assets]]` does not declare. |
 | [`authentication_failed`](#authentication_failed) | A tenant refused the check itself, not a query: its credentials, or the account's rights on it. |
+| [`backtest_duplicate_name`](#backtest_duplicate_name) | Two `[[overrides]]` entries, or two `[[exceptions]]` entries, of one `backtest.toml` have the same `name`. |
+| [`backtest_empty_conditions`](#backtest_empty_conditions) | An `[[overrides]]` entry of `backtest.toml` has empty `conditions`, or an empty list in them, or sets no budget key. |
+| [`backtest_exception_expired`](#backtest_exception_expired) | An `[[exceptions]]` entry's `expires` is before today (UTC): the exception no longer applies. |
+| [`backtest_exception_incomplete`](#backtest_exception_incomplete) | An `[[exceptions]]` entry of `backtest.toml` has no `reason`, `owner` or `expires`, or sets no budget key. |
+| [`backtest_exception_too_long`](#backtest_exception_too_long) | An `[[exceptions]]` entry's `expires` is more than `max_exception_days` after today (UTC). |
+| [`backtest_invalid_value`](#backtest_invalid_value) | `backtest.toml` is not valid TOML, or a value is of the wrong type or out of range. |
+| [`backtest_missing_key`](#backtest_missing_key) | An `[[overrides]]` entry of `backtest.toml` has no `name` or no `conditions`, or an `[[exceptions]]` entry has no `name` or no `rule`. |
+| [`backtest_unknown_key`](#backtest_unknown_key) | `backtest.toml` has a table or a key the budget file does not have. |
 | [`bitdefender_action_scope`](#bitdefender_action_scope) | An automatic action is not allowed for the rule's kind or target. |
 | [`bitdefender_actions_unsupported`](#bitdefender_actions_unsupported) | The block sets `actions`, and the tenant's subscription has no automatic actions. |
 | [`bitdefender_contains_no_wildcard`](#bitdefender_contains_no_wildcard) | A `contains` criterion has neither `*` nor `?`, so GravityZone matches the value as written. |
@@ -715,6 +723,172 @@ opentide validate query --live --platform splunk
 ### How to fix
 
 Check the credentials of the tenant named in `tenant` (the environment variables its setup names) and the account's rights on the tenant.
+
+## backtest_duplicate_name
+
+Two `[[overrides]]` entries, or two `[[exceptions]]` entries, of one `backtest.toml` have the same `name`.
+
+Severity: error. Reported by `opentide validate` (its `configuration` check) and in an editor running `opentide lsp start`, at each entry that repeats a name. Across layers a name is how an entry replaces the one before it (the bundled file, the workspace's, then a parent instance's), so within one file it must name one entry.
+
+### Example
+
+```toml
+[[overrides]]
+name = "twice"
+conditions = { severity = ["High"] }
+daily_mean = 2
+daily_peak = 10
+
+[[overrides]]
+name = "twice"
+conditions = { severity = ["Low"] }
+daily_mean = 3
+daily_peak = 12
+```
+
+### How to fix
+
+Give each entry its own `name`. An exception's name works best as a ticket id.
+
+## backtest_empty_conditions
+
+An `[[overrides]]` entry of `backtest.toml` has empty `conditions`, or an empty list in them, or sets no budget key.
+
+Severity: error. Reported by `opentide validate` (its `configuration` check) and in an editor running `opentide lsp start`, at the entry's `conditions` (or at the entry, when it sets no key). An empty `conditions` table is an error, not a match-all: `[budget]` is the match-all. An empty list matches nothing. An override that sets no budget key changes nothing.
+
+### Example
+
+```toml
+[[overrides]]
+name = "match-nothing-yet"
+conditions = {}
+daily_mean = 2
+daily_peak = 10
+```
+
+### How to fix
+
+Name at least one of `platforms`, `tenants`, `severity`, `status` and `flags`, each with at least one value, and at least one budget key (`daily_mean`, `daily_peak`, `max_increase`, `breach`, `unmeasured`, `estimated_breach`, `grandfather`). To change every rule, edit `[budget]`.
+
+## backtest_exception_expired
+
+An `[[exceptions]]` entry's `expires` is before today (UTC): the exception no longer applies.
+
+Severity: warning. Reported by `opentide validate` (its `configuration` check) and in an editor running `opentide lsp start`, at `expires`. `expires` is the last day the exception applies, so one that expires today is not expired. An expired exception is not an error, so trunk never turns red on a date: the rule is held to the budget it would have without it, and only the next change to the rule that is over that budget fails.
+
+### Example
+
+```toml
+[[exceptions]]
+name = "DET-5001"
+rule = "9f3c2a1e-0d4b-4c6e-8a2f-1b7d5e3c9a40"
+daily_mean = 60
+daily_peak = 150
+reason = "Entra ID migration."
+owner = "soc-detection"
+expires = 2026-12-12
+```
+
+### How to fix
+
+Delete the exception, or renew it (a new `expires`, within `max_exception_days`) through a reviewed change.
+
+## backtest_exception_incomplete
+
+An `[[exceptions]]` entry of `backtest.toml` has no `reason`, `owner` or `expires`, or sets no budget key.
+
+Severity: error. Reported by `opentide validate` (its `configuration` check) and in an editor running `opentide lsp start`, at the entry. An exception is a reviewed budget for one rule: it says why the volume is acceptable, who answers for it and when it ends, and it sets at least one budget key (`breach = "off"` alone counts).
+
+### Example
+
+```toml
+[[exceptions]]
+name = "DET-4002"
+rule = "9f3c2a1e-0d4b-4c6e-8a2f-1b7d5e3c9a40"
+daily_mean = 6
+daily_peak = 30
+reason = "No owner."
+expires = 2027-01-15
+```
+
+### How to fix
+
+Add the missing `reason`, `owner` or `expires`, or the budget key the exception sets. An exception without `name` or `rule` is `backtest_missing_key`.
+
+## backtest_exception_too_long
+
+An `[[exceptions]]` entry's `expires` is more than `max_exception_days` after today (UTC).
+
+Severity: error. Reported by `opentide validate` (its `configuration` check) and in an editor running `opentide lsp start`, at `expires`. The bound is checked against the current date, never a commit date, which the author sets and a shallow clone lacks. `max_exception_days` is 90 by default (1 to 365, in `[backtest]`); an exception that expires exactly that many days from today is allowed.
+
+### Example
+
+```toml
+[[exceptions]]
+name = "DET-4003"
+rule = "9f3c2a1e-0d4b-4c6e-8a2f-1b7d5e3c9a40"
+daily_mean = 6
+daily_peak = 30
+reason = "Too far away."
+owner = "soc-detection"
+expires = 2028-01-01
+```
+
+### How to fix
+
+Set `expires` no later than today plus `max_exception_days`, and renew the exception through a reviewed change when it lapses. Raising `max_exception_days` is a decision for whoever owns the budget.
+
+## backtest_invalid_value
+
+`backtest.toml` is not valid TOML, or a value is of the wrong type or out of range.
+
+Severity: error. Reported by `opentide validate` (its `configuration` check) and in an editor running `opentide lsp start`, at the value. The checks are: a level is `"error"`, `"warning"`, `"info"` or `"off"` (lower case); `window` is whole days from `"1d"` to `"90d"`; `timeout` is a positive whole number and `m`, `h` or `d`; `max_queries_per_rule` is a whole number from 1; `max_exception_days` from 1 to 365; `daily_mean` and `max_increase` are numbers from 0; `daily_peak` is a whole number from 0; `grandfather` is `true` or `false`; `expires` is a date (`2027-01-15`); `rule` is a lower-case canonical UUID; `name`, `reason` and `owner` are not empty or blank.
+
+### Example
+
+```toml
+[budget]
+breach = "fail"
+```
+
+### How to fix
+
+Write the value the key takes (the list above, or the key's row in `docs/usage/configuration.md`). A value of the wrong type is not converted: `daily_peak = 2.5` and `grandfather = "true"` are both refused.
+
+## backtest_missing_key
+
+An `[[overrides]]` entry of `backtest.toml` has no `name` or no `conditions`, or an `[[exceptions]]` entry has no `name` or no `rule`.
+
+Severity: error. Reported by `opentide validate` (its `configuration` check) and in an editor running `opentide lsp start`, at the entry. `name` is what merges an entry across layers and what a report names, so an entry without one cannot be layered. An override applies to the results its `conditions` match, and an exception to one rule.
+
+### Example
+
+```toml
+[[overrides]]
+daily_mean = 2
+daily_peak = 10
+```
+
+### How to fix
+
+Add the missing key: a unique `name`, and for an override the `conditions` it applies to; for an exception the `rule`'s UUID. An exception that lacks `reason`, `owner` or `expires` is `backtest_exception_incomplete`.
+
+## backtest_unknown_key
+
+`backtest.toml` has a table or a key the budget file does not have.
+
+Severity: error. Reported by `opentide validate` (its `configuration` check) and in an editor running `opentide lsp start`, at the key. The file has four tables: `[backtest]`, `[budget]`, `[[overrides]]` and `[[exceptions]]`, each with a fixed set of keys; `conditions` takes `platforms`, `tenants`, `severity`, `status` and `flags`. A key outside them is refused rather than ignored, so a misspelling cannot leave a limit unset without a word.
+
+### Example
+
+```toml
+[budget]
+alerts_per_day = 5
+```
+
+### How to fix
+
+Use the key the table has: `daily_mean`, `daily_peak`, `max_increase`, `breach`, `unmeasured`, `estimated_breach` or `grandfather` in `[budget]`, an override or an exception. `docs/usage/configuration.md` lists every key.
 
 ## bitdefender_action_scope
 
