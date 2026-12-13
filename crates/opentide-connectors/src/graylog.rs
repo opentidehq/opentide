@@ -130,6 +130,18 @@ impl ApiError {
         self.status == 404
     }
 
+    /// Whether Graylog's message names `definition_id`: the `404` of a
+    /// `GET` for a definition it does not have says `Event definition
+    /// <id> doesn't exist`, and the `404` of a route (a wrong address, a proxy)
+    /// names no definition.
+    pub fn names(&self, definition_id: &str) -> bool {
+        !definition_id.is_empty()
+            && self
+                .message
+                .to_lowercase()
+                .contains(&definition_id.to_lowercase())
+    }
+
     /// `403`.
     pub fn forbidden(&self) -> bool {
         self.status == 403
@@ -534,10 +546,11 @@ impl<'a> Client<'a> {
             .header("Content-Type", "application/json")
             .header("X-Requested-By", REQUESTED_BY)
             .basic_auth(token.expose(), Some("token"));
-        if path == VALIDATE_PATH || path == MESSAGES_PATH {
-            // A query's check or search writes nothing (`HttpClient::writes_taken`),
-            // so a 408, a 429 or a gateway's 502, 503 or 504 is sent again
-            // (`crate::retry`, #3425).
+        if path == VALIDATE_PATH || path == MESSAGES_PATH || method == crate::transport::Method::GET
+        {
+            // A query's check or search, and a `GET`, write nothing
+            // (`HttpClient::writes_taken`), so a 408, a 429 or a gateway's 502,
+            // 503 or 504 is sent again (`crate::retry`, #3425).
             builder = builder.read_only().idempotent();
         }
         if let Some(timeout) = timeout {
@@ -708,6 +721,20 @@ impl<'a> Client<'a> {
         Ok(Ok(answer
             .json()
             .map(|payload| Created::from_json(&payload))))
+    }
+
+    /// `GET /api/events/definitions/{id}`: the definition as the tenant holds
+    /// it, read only (`opentide drift`). A `404` is the rule's [`ApiError`]
+    /// ([`ApiError::names`] tells a definition that is gone from a route that
+    /// is not there); a 2xx that is not JSON is an error with that status.
+    pub async fn get(&self, definition_id: &str) -> Result<Result<Json, ApiError>, CodedError> {
+        let method = crate::transport::Method::GET;
+        let path = delete_path(definition_id);
+        let answer = match self.send(method.clone(), &path, None, None).await? {
+            Ok(answer) => answer,
+            Err(error) => return Ok(Err(error)),
+        };
+        Ok(Self::json(&answer, &method, &path))
     }
 
     /// `PUT /api/events/definitions/{id}?schedule=<enabled>` with the whole
@@ -1776,6 +1803,165 @@ impl Platform for Graylog {
     fn query_runner(&self) -> Option<&dyn QueryRunner> {
         Some(self)
     }
+
+    fn auditor(&self) -> Option<&dyn crate::connector::Auditor> {
+        Some(self)
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Drift.
+// ---------------------------------------------------------------------------
+
+/// What Graylog does to a definition between the write and the read, as
+/// [`explain`] reads it (`opentide drift`'s explanation of what
+/// [`unchanged`] rejects): a `PUT` replaces the whole definition, so a member
+/// the tenant holds and no deploy sends is reported; Graylog's own members
+/// (`SERVER_FIELDS`) are never a difference, the tags and ATT&CK ids are
+/// sets (`SETS`), and a member the tenant answers empty equals one opentide
+/// leaves out. No member of a definition carries a credential (stream and
+/// notification ids are identifiers, not secrets), so none is redacted.
+pub const DRIFT: crate::drift::Profile = crate::drift::Profile {
+    owned: None,
+    server: &SERVER_FIELDS,
+    report_added: true,
+    false_is_empty: false,
+    default: crate::drift::no_default,
+    omitted: crate::drift::no_default,
+    required: &[],
+    null_is_absent: false,
+    empties_equal: false,
+    durations: &[],
+    seconds: crate::drift::no_seconds,
+    sets: &SETS,
+    trim_end: false,
+    secrets: &[],
+};
+
+/// The definition `body` carries, as [`update_body`] sends it but for its
+/// `id` (the address, which Graylog writes itself): a create body's `entity`
+/// when it has one (7.0 and later), else the body itself, without the
+/// `share_request` beside the definition. `None` when the body is no object.
+pub fn expected_definition(body: &Json) -> Option<Json> {
+    let entity = body
+        .get("entity")
+        .filter(|entity| entity.as_object().is_some());
+    let Json::Object(object) = entity.unwrap_or(body) else {
+        return None;
+    };
+    let mut definition = object.clone();
+    definition.shift_remove("share_request");
+    definition.shift_remove("id");
+    Some(Json::Object(definition))
+}
+
+/// The definition a `GET /api/events/definitions/{id}` answered, in the shape
+/// [`unchanged`] takes: the bare definition, with the `state` it keeps
+/// beside it. `None` for a read the auditor cannot interpret (not an object,
+/// or a `state` that is neither `ENABLED` nor `DISABLED`): such a rule is
+/// never in sync.
+pub fn held_definition(answer: &Json) -> Option<Json> {
+    let state = answer.get("state").and_then(Json::as_str)?;
+    (answer.as_object().is_some() && matches!(state, "ENABLED" | "DISABLED"))
+        .then(|| answer.clone())
+}
+
+/// The fields [`unchanged`] rejects, each at its path with both values
+/// ([`DRIFT`]); the scheduling is a difference at `state`. `expected` is
+/// [`expected_definition`] with its placeholders resolved.
+pub fn explain(held: &Json, expected: &Json, enabled: bool) -> Vec<crate::drift::Difference> {
+    let wanted = if enabled { "ENABLED" } else { "DISABLED" };
+    let mut found = Vec::new();
+    let state = held.get("state").and_then(Json::as_str);
+    if state != Some(wanted) {
+        found.push(crate::drift::Difference {
+            path: "state".to_owned(),
+            kind: crate::drift::Kind::Changed,
+            expected: Some(Json::Str(wanted.to_owned())),
+            observed: state.map(|state| Json::Str(state.to_owned())),
+        });
+    }
+    let mut sent = expected.clone();
+    if let Json::Object(members) = &mut sent {
+        // The scheduling is the `?schedule` of the `PUT`, not a member.
+        members.shift_remove("state");
+    }
+    found.extend(crate::drift::diff(&sent, held, &DRIFT));
+    found
+}
+
+/// The verdict on the definition the tenant holds (`held`, `None` when it has
+/// none): [`unchanged`], the deploy's own check, decides; [`explain`] lists
+/// the fields. A rule expected disabled is in sync when the tenant holds it
+/// disabled or does not hold it: Graylog's disable creates nothing for a
+/// definition it does not find (the deploy's `recreate`).
+pub fn audit_held(
+    request: &crate::connector::AuditRequest,
+    held: Option<&Json>,
+) -> crate::connector::Audit {
+    use crate::connector::{Audit, AuditState, Expect};
+    if request.expect == Expect::Present && request.disabled && held.is_none() {
+        return Audit {
+            state: AuditState::InSync,
+            differences: Vec::new(),
+        };
+    }
+    let enabled = !request.disabled;
+    let resolved = |held: &Json| {
+        expected_definition(&request.body)
+            .map(|expected| crate::drift::resolve_placeholders(&expected, held))
+    };
+    Audit::of(
+        request.expect,
+        held,
+        |held| resolved(held).is_none_or(|expected| !unchanged(held, &expected, enabled)),
+        |held| resolved(held).map_or_else(Vec::new, |expected| explain(held, &expected, enabled)),
+    )
+}
+
+/// What a failed read is, by its class and status alone.
+fn audit_error(error: &CodedError) -> crate::connector::AuditError {
+    use crate::connector::{AuditError, AuditFailure};
+    if error.code == Some(TENANT_UNAUTHORIZED) {
+        return AuditError::with_status(AuditFailure::Authentication, 401);
+    }
+    AuditError::of(&error.error)
+}
+
+impl crate::connector::Auditor for Graylog {
+    /// `GET /api/events/definitions/{id}`, the definition as the tenant holds
+    /// it, and the verdict of the deploy's own check ([`unchanged`]).
+    /// A `404` naming the definition is missing; a `401`, a `403` or a `404`
+    /// that names none (the route) fails the tenant, and a read that is not a
+    /// definition is unreadable.
+    fn audit<'a>(
+        &'a self,
+        cx: TenantContext<'a>,
+        request: &'a crate::connector::AuditRequest,
+    ) -> BoxFuture<'a, Result<crate::connector::Audit, crate::connector::AuditError>> {
+        use crate::connector::{AuditError, AuditFailure};
+        Box::pin(async move {
+            // The id is one path segment: a definition's id is 24 hex digits.
+            if !definition_id_pattern().is_match(&request.rule_id) {
+                return Err(AuditError::new(AuditFailure::Refused));
+            }
+            let read = Client::new(cx)
+                .get(&request.rule_id)
+                .await
+                .map_err(|error| audit_error(&error))?;
+            let held = match read {
+                Ok(answer) => {
+                    Some(held_definition(&answer).ok_or_else(|| AuditError::answered(200))?)
+                }
+                Err(error) if error.not_found() && error.names(&request.rule_id) => None,
+                Err(error) if error.not_found() => {
+                    return Err(AuditError::with_status(AuditFailure::Route, 404));
+                }
+                Err(error) => return Err(AuditError::answered(error.status)),
+            };
+            Ok(audit_held(request, held.as_ref()))
+        })
+    }
 }
 
 #[cfg(test)]
@@ -2730,5 +2916,150 @@ mod tests {
             &json_of("{}"),
             true
         ));
+    }
+    #[test]
+    fn the_expected_definition_is_the_update_body_without_its_address() {
+        let flat = json_of(r#"{"title": "T", "id": "x", "share_request": null}"#);
+        let wrapped = json_of(r#"{"entity": {"title": "T"}, "share_request": null}"#);
+        let bare = json_of(r#"{"title": "T"}"#);
+        assert_eq!(expected_definition(&flat), Some(bare.clone()));
+        assert_eq!(expected_definition(&wrapped), Some(bare));
+        // An `entity` that is no object is a member of a flat body.
+        assert_eq!(
+            expected_definition(&json_of(r#"{"entity": 1, "share_request": null}"#)),
+            Some(json_of(r#"{"entity": 1}"#))
+        );
+        for body in ["null", "[]", r#""text""#, "3"] {
+            assert_eq!(expected_definition(&json_of(body)), None, "{body}");
+        }
+    }
+
+    #[test]
+    fn a_read_is_a_definition_only_with_a_state_graylog_keeps() {
+        for state in ["ENABLED", "DISABLED"] {
+            let read = json_of(&format!(r#"{{"id": "x", "state": "{state}"}}"#));
+            assert_eq!(held_definition(&read), Some(read));
+        }
+        for read in [
+            "{}",
+            r#"{"state": "enabled"}"#,
+            r#"{"state": "PAUSED"}"#,
+            r#"{"state": null}"#,
+            r#"{"state": 1}"#,
+            "[]",
+            r#""ENABLED""#,
+            "null",
+        ] {
+            assert_eq!(held_definition(&json_of(read)), None, "{read}");
+        }
+    }
+
+    /// A message names a definition when it holds its id, in either case.
+    #[test]
+    fn a_404_names_the_definition_it_is_for() {
+        let gone = api(
+            "GET",
+            404,
+            "Event definition <65F1C0DE2A3B4C5D6E7F8091> doesn't exist",
+        );
+        assert!(gone.names("65f1c0de2a3b4c5d6e7f8091"));
+        assert!(!gone.names("65f1c0de2a3b4c5d6e7f8092"));
+        assert!(!gone.names(""));
+        assert!(!api("GET", 404, "HTTP 404 Not Found").names("65f1c0de2a3b4c5d6e7f8091"));
+    }
+
+    fn request(body: &str, disabled: bool) -> crate::connector::AuditRequest {
+        crate::connector::AuditRequest {
+            rule_id: "65f1c0de2a3b4c5d6e7f8091".into(),
+            expect: crate::connector::Expect::Present,
+            disabled,
+            body: json_of(body),
+        }
+    }
+
+    /// The verdict is `unchanged` on the definition the body carries, wrapped
+    /// or not, and the differences are non-empty exactly when it rejects.
+    #[test]
+    fn the_drift_verdict_is_unchanged_and_the_explanation_follows_it() {
+        use crate::connector::AuditState;
+        let body = format!(r#"{{"entity": {SENT}, "share_request": null}}"#);
+        // (held state, member changed by hand, the rule should be enabled, verdict)
+        for (held_state, change, enabled, state) in [
+            ("ENABLED", None, true, AuditState::InSync),
+            ("DISABLED", None, false, AuditState::InSync),
+            ("DISABLED", None, true, AuditState::Drifted),
+            ("ENABLED", None, false, AuditState::Drifted),
+            ("ENABLED", Some(("priority", 1)), true, AuditState::Drifted),
+        ] {
+            let held = held_with(|held| {
+                held["state"] = held_state.into();
+                if let Some((member, value)) = change {
+                    held[member] = value.into();
+                }
+            });
+            let audit = audit_held(&request(&body, !enabled), Some(&held));
+            let writes = !unchanged(&held, &json_of(SENT), enabled);
+            assert_eq!(audit.state, state);
+            assert_eq!(!audit.differences.is_empty(), writes);
+            assert_eq!(audit.state == AuditState::InSync, !writes);
+        }
+    }
+
+    #[test]
+    fn a_disabled_rule_is_in_sync_absent_and_missing_when_it_should_be_enabled() {
+        use crate::connector::{AuditState, Expect};
+        let body = format!(r#"{{"entity": {SENT}, "share_request": null}}"#);
+        assert_eq!(
+            audit_held(&request(&body, true), None).state,
+            AuditState::InSync
+        );
+        assert_eq!(
+            audit_held(&request(&body, false), None).state,
+            AuditState::Missing
+        );
+        let mut gone = request(&body, true);
+        gone.expect = Expect::Absent;
+        assert_eq!(audit_held(&gone, None).state, AuditState::InSync);
+        assert_eq!(
+            audit_held(&gone, Some(&held_with(|_| {}))).state,
+            AuditState::Lingering
+        );
+    }
+
+    /// A body that is no definition is never read as in sync.
+    #[test]
+    fn a_body_that_is_no_definition_is_drifted_never_in_sync() {
+        let audit = audit_held(&request("null", false), Some(&held_with(|_| {})));
+        assert_eq!(audit.state, crate::connector::AuditState::Drifted);
+    }
+    /// A `false` is a value, as `unchanged` takes it: the explanation lists
+    /// what the check rejects, at the top level and below.
+    #[test]
+    fn a_false_member_the_check_rejects_is_a_difference() {
+        use crate::connector::AuditState;
+        let body = format!(r#"{{"entity": {SENT}, "share_request": null}}"#);
+        for (name, change) in [
+            (
+                "held-only, top",
+                (|h: &mut serde_json::Value| h["muted"] = false.into()) as fn(&mut _),
+            ),
+            ("held-only, nested", |h| h["config"]["muted"] = false.into()),
+            ("sent false, held lacks it", |h| {
+                h["config"]
+                    .as_object_mut()
+                    .unwrap()
+                    .remove("use_cron_scheduling");
+            }),
+        ] {
+            let held = held_with(change);
+            let audit = audit_held(&request(&body, false), Some(&held));
+            assert_eq!(audit.state, AuditState::Drifted, "{name}");
+            assert_eq!(
+                audit.differences.len(),
+                1,
+                "{name}: {:?}",
+                audit.differences
+            );
+        }
     }
 }
