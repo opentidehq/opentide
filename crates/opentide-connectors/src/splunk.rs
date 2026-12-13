@@ -381,10 +381,44 @@ impl SavedSearch {
             else {
                 return sent.is_empty();
             };
+            if key == "cron_schedule" && sent.contains(SEND_TIME) {
+                return matches_send_time(&sent, held);
+            }
             sent == held
                 || matches!((flag(&sent), flag(held)), (Some(sent), Some(held)) if sent == held)
         })
     }
+}
+
+/// The prefix of a placeholder for a value only the send knows
+/// (`<send-time:minute>`), which the dry run writes into a `current`
+/// schedule's cron.
+const SEND_TIME: &str = "<send-time:";
+
+/// Whether *held* is the cron *sent*, where a field of *sent* that is a
+/// `<send-time:…>` placeholder matches any field (the minute a `current`
+/// schedule runs at is the send's, not the repository's) and every other
+/// field is compared as text (specifications `specs/drift.md`,
+/// *Placeholders*). Uncertain is changed: a different number of fields is
+/// not held.
+fn matches_send_time(sent: &str, held: &str) -> bool {
+    let (sent, held): (Vec<&str>, Vec<&str>) = (
+        sent.split_whitespace().collect(),
+        held.split_whitespace().collect(),
+    );
+    sent.len() == held.len()
+        && sent
+            .iter()
+            .zip(&held)
+            .all(|(sent, held)| sent == held || is_send_time(sent))
+}
+
+/// Whether a cron field is exactly one `<send-time:NAME>` placeholder.
+fn is_send_time(field: &str) -> bool {
+    field
+        .strip_prefix(SEND_TIME)
+        .and_then(|rest| rest.strip_suffix('>'))
+        .is_some_and(|name| !name.is_empty() && name.chars().all(|c| c.is_ascii_lowercase()))
 }
 
 /// A Splunk boolean as text (`1`, `true`, `0`, `false`, any case), for
@@ -976,7 +1010,21 @@ impl Splunk {
             // The tenant already having it as sent (`Some(false)`) is
             // unchanged; the rename cleanup below runs all the same, so an
             // old copy a failed delete left is found on the next deploy.
-            unchanged = self.apply_saved_search(cx, name, &settings, false).await? == Some(false);
+            // The check reads the dry run's body, where a `current` schedule's
+            // minute is a `<send-time:minute>` placeholder: the minute the
+            // send writes is not the repository's (#3606).
+            let template = request
+                .dry_body
+                .as_deref()
+                .and_then(|body| serde_json::from_slice::<Json>(body).ok())
+                .and_then(|body| match body {
+                    Json::Object(template) => Some(template),
+                    _ => None,
+                });
+            unchanged = self
+                .apply_saved_search_checked(cx, name, &settings, template.as_ref(), false)
+                .await?
+                == Some(false);
         }
         // The saved searches an earlier name of the rule left (a rename,
         // or ` - Rule` added or dropped), found by the rule's UUID on the
@@ -1033,6 +1081,22 @@ impl Splunk {
         settings: &Object,
         deletion: bool,
     ) -> Result<Option<bool>, ConnectorError> {
+        self.apply_saved_search_checked(cx, name, settings, None, deletion)
+            .await
+    }
+
+    /// [`Splunk::apply_saved_search`], where *template* (the dry run's body
+    /// for *settings*, with `<send-time:…>` where the send writes a value of
+    /// its own) is what [`SavedSearch::unchanged`] checks instead of
+    /// *settings*: the same check drift calls. `None` checks *settings*.
+    pub async fn apply_saved_search_checked(
+        &self,
+        cx: TenantContext<'_>,
+        name: &str,
+        settings: &Object,
+        template: Option<&Object>,
+        deletion: bool,
+    ) -> Result<Option<bool>, ConnectorError> {
         let query = settings
             .get("search")
             .map(Json::to_text)
@@ -1047,7 +1111,7 @@ impl Splunk {
             return Ok(None);
         }
         // The body checked is the body sent: `wanted` (RFC 0024 §11.2).
-        if saved.unchanged(settings) {
+        if saved.unchanged(template.unwrap_or(settings)) {
             return Ok(Some(false));
         }
         let mut first = saved.wanted(settings);
@@ -1561,6 +1625,57 @@ mod tests {
         assert!(!with(&[("disabled", "")]).disabled());
         assert!(!with(&[("is_scheduled", "1")]).disabled());
         assert!(!with(&[]).disabled());
+    }
+
+    /// A `<send-time:…>` field of a `current` schedule's cron matches any
+    /// field the tenant holds, and the rest of the cron is compared (#3606).
+    #[test]
+    fn a_send_time_field_of_the_cron_matches_any_field() {
+        let held = |cron: &str| SavedSearch {
+            path: "saved/searches/x".into(),
+            search: None,
+            content: vec![("cron_schedule".into(), cron.into())],
+        };
+        let sent = |cron: &str| -> Object {
+            [("cron_schedule".to_owned(), Json::Str(cron.into()))]
+                .into_iter()
+                .collect()
+        };
+        let minute = sent("<send-time:minute> */2 * * *");
+        assert!(held("07 */2 * * *").holds(&minute));
+        assert!(held("59 */2 * * *").holds(&minute));
+        assert!(!held("07 */3 * * *").holds(&minute), "the rest is compared");
+        assert!(!held("07 */2 * *").holds(&minute), "a field is missing");
+        assert!(!held("07 */2 * * * *").holds(&minute), "a field too many");
+        let both = sent("<send-time:minute> <send-time:hour> */1 * *");
+        assert!(held("5 13 */1 * *").holds(&both));
+        assert!(!held("5 13 */2 * *").holds(&both));
+        // A tenant that holds no cron does not hold it; a send-time cron is
+        // not a text to match elsewhere.
+        let none = SavedSearch {
+            content: Vec::new(),
+            ..held("")
+        };
+        assert!(!none.holds(&minute));
+        let other: Object = [(
+            "search".to_owned(),
+            Json::Str("<send-time:minute> x".into()),
+        )]
+        .into_iter()
+        .collect();
+        let searching = SavedSearch {
+            content: vec![("search".into(), "7 x".into())],
+            ..held("")
+        };
+        assert!(!searching.holds(&other), "only cron_schedule has the rule");
+        // A cron with no placeholder is the exact text it was: a `custom`
+        // or `random` schedule at another minute is a change.
+        assert!(!held("08 */2 * * *").holds(&sent("07 */2 * * *")));
+        assert!(!held("7  */2 * * *").holds(&sent("7 */2 * * *")));
+        assert!(!is_send_time("<send-time:>"));
+        assert!(!is_send_time("<send-time:Minute>"));
+        assert!(!is_send_time("<send-time:minute>/5"));
+        assert!(is_send_time("<send-time:hour>"));
     }
 
     /// `unchanged` and `wanted` read `disabled` even when the request sends
