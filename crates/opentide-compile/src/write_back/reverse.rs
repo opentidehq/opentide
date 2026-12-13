@@ -1032,7 +1032,17 @@ mod tests {
         assert_eq!(severity.text(&Json::Int(1)), Ok(Value::Int(1)));
         assert_eq!(severity.text(&Json::Int(6)), Ok(Value::Int(6)));
         assert!(severity.text(&Json::Int(0)).is_err());
-        assert!(severity.text(&Json::Int(7)).is_err());
+        // An integer out of range says which one, not that it is "another type".
+        let out = severity.text(&Json::Int(7)).unwrap_err();
+        assert_eq!(out.code, "outside_schema");
+        assert!(out.reason.contains("holds 7 for"), "{}", out.reason);
+        assert!(
+            severity
+                .text(&Json::Str("7".into()))
+                .unwrap_err()
+                .reason
+                .contains("another type")
+        );
         assert!(severity.text(&Json::Str("5".into())).is_err());
         assert_eq!(
             severity.shared_text(&Json::Int(2)),
