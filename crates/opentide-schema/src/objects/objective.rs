@@ -207,7 +207,6 @@ pub const DEFINITION_KEYS: &[&str] = &[
     "detectors",
     "examples",
     "parent",
-    "tlp",
 ];
 
 /// The error code of a binding that also carries definition fields.

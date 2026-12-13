@@ -948,3 +948,45 @@ fn an_objective_1_1_round_trips_through_serde_json() {
     let back: ObjectiveV1_1 = serde_json::from_value(value).unwrap();
     assert_eq!(back, objective);
 }
+
+#[test]
+fn a_binding_beside_tlp_is_an_unknown_key_not_a_mixed_entry() {
+    let text = objective_1_1(&format!("\n    - reuse: {SIGNAL_A}\n      tlp: amber"));
+    let errors = read::<ObjectiveV1_1>(&text).unwrap_err();
+    assert_eq!(errors.len(), 1, "{errors:?}");
+    assert_eq!(errors[0].kind, crate::ErrorKind::UnknownKey);
+    assert_eq!(errors[0].field_path(), ["objective", "signals", "0", "tlp"]);
+}
+
+#[test]
+fn an_entry_with_neither_reuse_nor_a_definition_field_is_signal_entry_mixed() {
+    for entry in ["{}", "{note: x}", "{tlp: amber}"] {
+        let errors =
+            read::<ObjectiveV1_1>(&objective_1_1(&format!("\n    - {entry}"))).unwrap_err();
+        assert_eq!(errors.len(), 1, "{entry}: {errors:?}");
+        assert_eq!(errors[0].kind, crate::ErrorKind::Constraint("signal_entry_mixed"), "{entry}");
+        assert_eq!(errors[0].field_path(), ["objective", "signals", "0"], "{entry}");
+        assert!(errors[0].message.contains("neither `reuse` nor a definition field"));
+    }
+}
+
+#[test]
+fn a_definition_uuid_on_1_1_must_be_a_uuid_v4_and_its_other_errors_are_independent() {
+    let bad = definition(SIGNAL_A).replace(SIGNAL_A, "not-a-uuid").replace("severity: Medium\n      ", "");
+    let errors = read::<ObjectiveV1_1>(&objective_1_1(&bad)).unwrap_err();
+    let found: Vec<(String, crate::ErrorKind)> =
+        errors.iter().map(|e| (e.field_path().join("."), e.kind)).collect();
+    assert_eq!(
+        found,
+        [
+            ("objective.signals.0.uuid".to_owned(), crate::ErrorKind::Constraint("invalid_uuid")),
+            ("objective.signals.0.severity".to_owned(), crate::ErrorKind::Missing),
+        ]
+    );
+    // On objective::1.0 a definition's uuid stays unchecked.
+    let old = OBJECTIVE.replace("00000000-0000-4000-8000-000000000099", "not-a-uuid");
+    assert!(read::<ObjectiveV1_0>(&old).is_ok());
+    // An uppercase v4 is kept as written.
+    let upper = definition(&SIGNAL_A.to_uppercase());
+    assert!(read::<ObjectiveV1_1>(&objective_1_1(&upper)).is_ok());
+}
