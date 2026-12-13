@@ -1629,6 +1629,7 @@ pub const DRIFT: crate::drift::Profile = crate::drift::Profile {
     required: &[],
     null_is_absent: false,
     empties_equal: false,
+    false_is_empty: true,
     durations: &[],
     seconds: crate::drift::no_seconds,
     sets: &[],
