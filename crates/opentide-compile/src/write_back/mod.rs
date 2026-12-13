@@ -229,8 +229,8 @@ pub struct WriteBack {
     pub root: PathBuf,
     /// The day of the fix.
     pub date: String,
-    /// The files to change, in path order.
-    pub files: Vec<FileEdit>,
+    /// The files to change, in path order (read through [`WriteBack::files`]).
+    files: Vec<FileEdit>,
     /// The values the repository cannot hold. They are never written.
     pub not_expressible: Vec<NotExpressible>,
     /// The findings only reported.
@@ -244,6 +244,12 @@ pub struct WriteBack {
 }
 
 impl WriteBack {
+    /// The files to change, in path order. Read-only: the proof [`apply`]
+    /// takes is bound to them.
+    pub fn files(&self) -> &[FileEdit] {
+        &self.files
+    }
+
     /// Whether nothing is to be written.
     pub fn is_empty(&self) -> bool {
         self.files.is_empty()

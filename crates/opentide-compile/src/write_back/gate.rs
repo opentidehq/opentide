@@ -52,6 +52,10 @@ pub struct Verdict {
     pub baseline_failed: bool,
     /// The proof [`apply`] takes: `Some` exactly when `valid`.
     pub proof: Option<Validated>,
+    /// Why the blame in `broke` is missing or partial, when it is: the
+    /// workspace failed before the write-back, the write-back does not open
+    /// as a workspace, or only some of many candidate findings were tried.
+    pub blame_note: Option<String>,
 }
 
 /// A filesystem that reads through to the workspace's own, except the files a
@@ -153,6 +157,7 @@ pub(crate) fn validate_with(
             proof: Some(Validated {
                 digest: digest(write_back),
             }),
+            blame_note: None,
         };
     }
     let run = |files: &[FileEdit]| -> Result<Validation, String> {
@@ -169,6 +174,10 @@ pub(crate) fn validate_with(
                 error: Some(error),
                 baseline_failed: false,
                 proof: None,
+                blame_note: Some(
+                    "no finding could be blamed: the write-back does not open as a workspace"
+                        .to_owned(),
+                ),
             };
         }
     };
@@ -182,6 +191,7 @@ pub(crate) fn validate_with(
             proof: Some(Validated {
                 digest: digest(write_back),
             }),
+            blame_note: None,
         };
     }
     let diagnostics: Vec<Diagnostic> = validation
@@ -193,8 +203,14 @@ pub(crate) fn validate_with(
         .collect();
     // A workspace that failed before the write-back blames no finding.
     let baseline_failed = run(&[]).is_ok_and(|baseline| baseline.failed);
-    let broke = if baseline_failed {
-        Vec::new()
+    let (broke, blame_note) = if baseline_failed {
+        (
+            Vec::new(),
+            Some(
+                "no finding could be blamed: the workspace failed validate before the write-back"
+                    .to_owned(),
+            ),
+        )
     } else {
         blame(write_back, ws, &diagnostics, &run)
     };
@@ -205,17 +221,22 @@ pub(crate) fn validate_with(
         error: None,
         baseline_failed,
         proof: None,
+        blame_note,
     }
 }
 
+/// The most candidate findings [`blame`] tries one by one.
+const BLAME_LIMIT: usize = 32;
+
 /// The findings that break validation when their edits are made alone,
-/// among those whose files the diagnostics name.
+/// among those whose files the diagnostics name, and a note when the blame is
+/// partial. A finding whose edits do not open as a workspace is broken.
 fn blame(
     write_back: &WriteBack,
     ws: &Workspace,
     diagnostics: &[Diagnostic],
     run: &dyn Fn(&[FileEdit]) -> Result<Validation, String>,
-) -> Vec<usize> {
+) -> (Vec<usize>, Option<String>) {
     let named: BTreeSet<&Path> = diagnostics
         .iter()
         .filter_map(|diagnostic| diagnostic.file_path.as_deref())
@@ -230,19 +251,25 @@ fn blame(
         candidates = write_back.resolved();
     }
     if candidates.len() == 1 {
-        return candidates.into_iter().collect();
+        return (candidates.into_iter().collect(), None);
     }
+    let total = candidates.len();
     let mut broke = Vec::new();
-    for finding in candidates.into_iter().take(32) {
+    for finding in candidates.into_iter().take(BLAME_LIMIT) {
         let rendered = write_back.render_only(ws, finding);
         if rendered.files.is_empty() {
             continue;
         }
-        if run(&rendered.files).is_ok_and(|validation| validation.failed) {
-            broke.push(finding);
+        // An overlay that does not open is as broken as one that fails.
+        if run(&rendered.files).is_ok_and(|validation| !validation.failed) {
+            continue;
         }
+        broke.push(finding);
     }
-    broke
+    let note = (total > BLAME_LIMIT).then(|| {
+        format!("only the first {BLAME_LIMIT} of {total} candidate findings were tried one by one")
+    });
+    (broke, note)
 }
 
 /// What [`apply`] wrote.
@@ -257,6 +284,9 @@ pub struct Applied {
 pub enum ApplyError {
     /// The proof was issued for another write-back, or none passed the gate.
     NotValidated,
+    /// A file of the plan lies outside the workspace's root (or names a `..`):
+    /// nothing was written.
+    OutsideRoot(PathBuf),
     /// A file is no longer what the plan read: nothing was written.
     Changed(PathBuf),
     /// A write failed. The files written before it were put back, except the
@@ -275,6 +305,9 @@ impl std::fmt::Display for ApplyError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             Self::NotValidated => f.write_str("the write-back did not pass the validate gate"),
+            Self::OutsideRoot(path) => {
+                write!(f, "{} is outside the workspace", path.display())
+            }
             Self::Changed(path) => write!(f, "{} changed since the plan was made", path.display()),
             Self::Io {
                 path,
@@ -305,6 +338,12 @@ impl std::fmt::Display for ApplyError {
 
 impl std::error::Error for ApplyError {}
 
+/// Whether `path` lies under `root` by its components, with no `..`.
+fn inside(root: &Path, path: &Path) -> bool {
+    use std::path::Component;
+    path.starts_with(root) && !path.components().any(|part| part == Component::ParentDir)
+}
+
 /// Writes the plan's files: each only while it still holds the text the plan
 /// read, and all of them put back when one fails. `proof` is the
 /// [`Verdict::proof`] of this very write-back: a write-back that did not pass
@@ -314,7 +353,8 @@ impl std::error::Error for ApplyError {}
 ///
 /// [`ApplyError::NotValidated`] when `proof` was not issued for this
 /// write-back; [`ApplyError::Changed`] when a file differs from the plan's
-/// `before` (nothing is written); [`ApplyError::Io`] when a write fails.
+/// `before` (nothing is written); [`ApplyError::OutsideRoot`] when a file is
+/// not under the root; [`ApplyError::Io`] when a write fails.
 pub fn apply(
     write_back: &WriteBack,
     fs: &dyn WriteFs,
@@ -322,6 +362,14 @@ pub fn apply(
 ) -> Result<Applied, ApplyError> {
     if proof.digest != digest(write_back) {
         return Err(ApplyError::NotValidated);
+    }
+    // Nothing outside the workspace is written, whatever the plan holds.
+    if let Some(file) = write_back
+        .files
+        .iter()
+        .find(|file| !inside(&write_back.root, &file.path))
+    {
+        return Err(ApplyError::OutsideRoot(file.path.clone()));
     }
     for file in &write_back.files {
         match fs.read(&file.path) {
@@ -441,6 +489,7 @@ mod tests {
         );
     }
 
+    #[cfg(unix)]
     #[test]
     fn a_workspace_with_a_linked_rules_folder_keeps_its_rules_under_the_overlay() {
         use std::os::unix::fs::symlink;
@@ -475,5 +524,123 @@ mod tests {
         assert_eq!(before, 2, "the workspace indexes both linked rules");
         let overlaid = overlay_workspace(&ws, &[]).unwrap();
         assert_eq!(overlaid.index().rules().count(), 2);
+    }
+
+    fn plan_of(files: Vec<FileEdit>) -> WriteBack {
+        WriteBack {
+            root: PathBuf::from("/ws"),
+            date: "2026-12-13".to_owned(),
+            files,
+            not_expressible: Vec::new(),
+            reported: Vec::new(),
+            intents: Vec::new(),
+            findings: 1,
+            tenants: vec!["t".to_owned()],
+            dropped: BTreeSet::new(),
+        }
+    }
+
+    #[test]
+    fn apply_writes_nothing_outside_the_workspace_root() {
+        for outside in ["/etc/elsewhere", "/ws/../etc/elsewhere", "/wsx/a.txt"] {
+            let (_, fs) = workspace(&[("/ws/a.txt", b"one".to_vec()), (outside, b"x".to_vec())]);
+            let plan = plan_of(vec![
+                edit("/ws/a.txt", "one", "two"),
+                edit(outside, "x", "y"),
+            ]);
+            // A proof for exactly this plan (the gate would issue one: it reads only the root).
+            let proof = Validated {
+                digest: digest(&plan),
+            };
+            let error = apply(&plan, fs.as_ref(), &proof).unwrap_err();
+            assert!(
+                matches!(&error, ApplyError::OutsideRoot(path) if path == Path::new(outside)),
+                "{outside}: {error:?}"
+            );
+            assert!(error.to_string().contains("outside the workspace"));
+            // Not even the file inside was written.
+            assert_eq!(fs.read(Path::new("/ws/a.txt")).unwrap(), b"one");
+            assert_eq!(fs.read(Path::new(outside)).unwrap(), b"x");
+        }
+        let (_, fs) = workspace(&[("/ws/a.txt", b"one".to_vec())]);
+        let plan = plan_of(vec![edit("/ws/a.txt", "one", "two")]);
+        let proof = Validated {
+            digest: digest(&plan),
+        };
+        assert!(apply(&plan, fs.as_ref(), &proof).is_ok());
+        assert_eq!(fs.read(Path::new("/ws/a.txt")).unwrap(), b"two");
+    }
+
+    fn set(id: usize, finding: usize, key: &str, value: &str) -> super::super::Intent {
+        use super::super::{FileOp, Intent, yaml};
+        Intent {
+            id,
+            findings: vec![finding],
+            file: PathBuf::from("/ws/x.yaml"),
+            op: FileOp::Yaml(yaml::Op::Set {
+                path: vec![yaml::Seg::key(key)],
+                value: yaml::Value::Text(value.to_owned()),
+            }),
+            checks: Vec::new(),
+        }
+    }
+
+    #[test]
+    fn a_finding_whose_edits_do_not_open_is_blamed_and_a_pass_is_not() {
+        let (ws, _) = workspace(&[("/ws/x.yaml", b"a: 1\nb: 2\nc: 3\n".to_vec())]);
+        let mut plan = plan_of(vec![FileEdit {
+            findings: vec![0, 1, 2],
+            ..edit("/ws/x.yaml", "a: 1\nb: 2\nc: 3\n", "a: x\nb: y\nc: z\n")
+        }]);
+        plan.findings = 3;
+        plan.tenants = vec!["t".to_owned(); 3];
+        plan.intents = vec![
+            set(0, 0, "a", "x"),
+            set(1, 1, "b", "y"),
+            set(2, 2, "c", "z"),
+        ];
+        // The overlay of finding 1 does not open; finding 2's fails validation; finding 0's passes.
+        let run = |files: &[FileEdit]| -> Result<Validation, String> {
+            let after = &files[0].after;
+            let mut result = default_validation(&ws);
+            if after.contains("b: y") {
+                return Err("does not open".to_owned());
+            }
+            result.failed = after.contains("c: z");
+            Ok(result)
+        };
+        let (broke, note) = blame(&plan, &ws, &[], &run);
+        assert_eq!(broke, [1, 2]);
+        assert_eq!(note, None);
+    }
+
+    #[test]
+    fn blame_says_when_it_tried_only_some_of_the_candidates() {
+        let (ws, _) = workspace(&[("/ws/x.yaml", b"a: 1\n".to_vec())]);
+        let many = BLAME_LIMIT + 3;
+        let mut plan = plan_of(vec![FileEdit {
+            findings: (0..many).collect(),
+            ..edit("/ws/x.yaml", "a: 1\n", "a: x\n")
+        }]);
+        plan.findings = many;
+        plan.tenants = vec!["t".to_owned(); many];
+        plan.intents = (0..many).map(|n| set(n, n, "a", "x")).collect();
+        let run = |_: &[FileEdit]| -> Result<Validation, String> { Err("closed".to_owned()) };
+        let (broke, note) = blame(&plan, &ws, &[], &run);
+        assert_eq!(
+            broke.len(),
+            BLAME_LIMIT,
+            "each of the first {BLAME_LIMIT} is broken"
+        );
+        let note = note.unwrap();
+        assert!(
+            note.contains(&format!("first {BLAME_LIMIT} of {many}")),
+            "{note}"
+        );
+    }
+
+    fn default_validation(ws: &Workspace) -> Validation {
+        let mut copy = overlay_workspace(ws, &[]).unwrap();
+        GateOptions::default().validate(&mut copy)
     }
 }

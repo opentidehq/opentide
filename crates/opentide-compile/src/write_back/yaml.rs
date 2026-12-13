@@ -171,7 +171,10 @@ enum Style {
 /// An [`Error`] naming why an op cannot be made, or that the result is not the
 /// document the ops describe. Nothing is returned in part.
 pub fn apply(source: &str, ops: &[Op]) -> Result<String, Error> {
-    if source.contains("\r\n") && source.replace("\r\n", "").contains('\n') {
+    // Breaks are all `\r\n` or all `\n`: a lone `\n` beside a `\r\n`, or any
+    // `\r` that is not part of one, is a mix an edit would unify.
+    let stripped = source.replace("\r\n", "");
+    if stripped.contains('\r') || (stripped.len() != source.len() && stripped.contains('\n')) {
         return Err(Error::MixedLineEndings);
     }
     let document = node::load(source).map_err(|error| Error::Unreadable(error.to_string()))?;
@@ -1461,5 +1464,16 @@ configurations:
         // Only LF, or only CRLF, is fine.
         assert!(apply("a: 1\nb: 2\n", &[text("a", "x")]).is_ok());
         assert!(apply("a: 1\r\nb: 2\r\n", &[text("a", "x")]).is_ok());
+    }
+
+    #[test]
+    fn a_lone_carriage_return_is_a_mixed_line_ending() {
+        for source in ["a: 1\r\nb: 2\r", "a: 1\rb: 2\r", "a: 1\nb: 2\r"] {
+            assert_eq!(
+                apply(source, &[text("a", "x")]),
+                Err(Error::MixedLineEndings),
+                "{source:?}"
+            );
+        }
     }
 }

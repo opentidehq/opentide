@@ -152,8 +152,8 @@ fn a_sentinel_query_is_written_back_with_the_object_version_bumped() {
         "{:?}",
         write_back.not_expressible
     );
-    assert_eq!(write_back.files.len(), 1);
-    let file = &write_back.files[0];
+    assert_eq!(write_back.files().len(), 1);
+    let file = &write_back.files()[0];
     assert_eq!(file.path, Path::new(SENTINEL));
     assert_eq!(file.object.as_deref(), Some(SENTINEL_UUID));
     assert_eq!(
@@ -193,7 +193,7 @@ fn a_semantic_version_is_bumped_in_its_patch_part_and_a_quoted_date_keeps_its_qu
     );
     let held = r#"{"properties":{"query":"SecurityEvent | take 2"}}"#;
     let write_back = plan(&ws, &[sentinel(held, &["properties.query"])], &options());
-    let after = &write_back.files[0].after;
+    let after = &write_back.files()[0].after;
     assert!(after.contains("version: \"1.4.10\"\n"), "{after}");
     assert!(after.contains("modified: \"2026-12-13\"\n"), "{after}");
     // The query was a block scalar: it stays one.
@@ -208,7 +208,7 @@ fn an_object_whose_version_cannot_rise_is_not_written() {
     let (ws, _) = workspace_with(&[(SENTINEL, "version: 1\n", "version: \"v1\"\n")], &[]);
     let held = r#"{"properties":{"query":"SecurityEvent | take 2"}}"#;
     let write_back = plan(&ws, &[sentinel(held, &["properties.query"])], &options());
-    assert!(write_back.files.is_empty());
+    assert!(write_back.files().is_empty());
     assert_eq!(write_back.not_expressible.len(), 1);
     assert_eq!(write_back.not_expressible[0].code, "edit_failed");
     assert!(
@@ -246,9 +246,9 @@ fn a_field_opentide_does_not_send_is_not_expressible_and_the_rest_is_written() {
             ("outside_schema", Some("properties.severity")),
         ]
     );
-    assert_eq!(write_back.files.len(), 1);
+    assert_eq!(write_back.files().len(), 1);
     assert_eq!(
-        write_back.files[0].paths[0],
+        write_back.files()[0].paths[0],
         "configurations.sentinel.query"
     );
 }
@@ -265,7 +265,7 @@ fn a_query_compiled_from_parts_is_never_written() {
     );
     let held = r#"{"properties":{"query":"SecurityEvent | take 2"}}"#;
     let write_back = plan(&ws, &[sentinel(held, &["properties.query"])], &options());
-    assert!(write_back.files.is_empty());
+    assert!(write_back.files().is_empty());
     assert_eq!(write_back.not_expressible[0].code, "compiled_from_parts");
 }
 
@@ -274,9 +274,9 @@ fn a_severity_is_written_to_the_shared_field_only_where_one_block_reads_it() {
     let (ws, _) = workspace();
     let held = r#"{"properties":{"severity":"Low"}}"#;
     let write_back = plan(&ws, &[sentinel(held, &["properties.severity"])], &options());
-    assert_eq!(write_back.files[0].paths[0], "response.alert_severity");
+    assert_eq!(write_back.files()[0].paths[0], "response.alert_severity");
     assert!(
-        write_back.files[0]
+        write_back.files()[0]
             .after
             .contains("response:\n  alert_severity: Low\n")
     );
@@ -290,7 +290,7 @@ fn a_severity_is_written_to_the_shared_field_only_where_one_block_reads_it() {
         &[],
     );
     let write_back = plan(&ws, &[sentinel(held, &["properties.severity"])], &options());
-    assert!(write_back.files.is_empty());
+    assert!(write_back.files().is_empty());
     assert_eq!(write_back.not_expressible[0].code, "shared_field");
 }
 
@@ -311,13 +311,13 @@ fn a_severity_number_is_written_as_the_name_the_forward_table_maps_to_it() {
         "{:?}",
         write_back.not_expressible
     );
-    assert_eq!(write_back.files[0].path, Path::new(CROWDSTRIKE));
+    assert_eq!(write_back.files()[0].path, Path::new(CROWDSTRIKE));
     assert!(
-        write_back.files[0]
+        write_back.files()[0]
             .after
             .contains("response:\n  alert_severity: Critical\n"),
         "{}",
-        write_back.files[0].after
+        write_back.files()[0].after
     );
 }
 
@@ -338,7 +338,7 @@ fn a_splunk_search_is_written_back() {
         "{:?}",
         write_back.not_expressible
     );
-    let file = &write_back.files[0];
+    let file = &write_back.files()[0];
     assert_eq!(file.path, Path::new(SPLUNK));
     assert!(
         file.after.contains("    query: index=main | head 5\n"),
@@ -368,7 +368,7 @@ fn a_text_the_rule_does_not_compile_back_to_is_refused() {
         &["properties.query"],
     );
     let write_back = plan(&ws, &[finding], &options());
-    assert!(write_back.files.is_empty());
+    assert!(write_back.files().is_empty());
     assert_eq!(write_back.not_expressible[0].code, "no_reverse_mapping");
 }
 
@@ -387,7 +387,7 @@ fn only_drifted_rules_are_written_the_other_states_are_reported() {
         rule("sentinel", SENTINEL_UUID, State::Missing, Json::Null, &[]),
     ];
     let write_back = plan(&ws, &findings, &options());
-    assert!(write_back.files.is_empty());
+    assert!(write_back.files().is_empty());
     let codes: Vec<&str> = write_back.reported.iter().map(|entry| entry.code).collect();
     assert_eq!(codes, ["lingering", "not_deployed", "missing"]);
 }
@@ -418,7 +418,7 @@ fn two_findings_that_write_one_field_differently_conflict() {
     assert_eq!(write_back.not_expressible.len(), 1);
     assert_eq!(write_back.not_expressible[0].finding, 1);
     assert_eq!(write_back.not_expressible[0].code, "conflict");
-    assert_eq!(write_back.files[0].findings, [0, 2]);
+    assert_eq!(write_back.files()[0].findings, [0, 2]);
 }
 
 #[test]
@@ -428,7 +428,7 @@ fn a_bad_date_writes_nothing() {
     bad.date = "13/12/2026".to_owned();
     let held = r#"{"properties":{"query":"x"}}"#;
     let write_back = plan(&ws, &[sentinel(held, &["properties.query"])], &bad);
-    assert!(write_back.files.is_empty());
+    assert!(write_back.files().is_empty());
     assert_eq!(write_back.not_expressible[0].code, "bad_date");
 }
 
@@ -513,7 +513,7 @@ fn a_missing_rule_loses_its_block_only_with_delete_and_a_recorded_object() {
     let missing = rule("crowdstrike", TWO_UUID, State::Missing, Json::Null, &[]);
     // Without the flag: reported.
     let write_back = plan(&ws, std::slice::from_ref(&missing), &options());
-    assert!(write_back.files.is_empty());
+    assert!(write_back.files().is_empty());
     assert_eq!(write_back.reported[0].code, "missing");
     // With it, and the state recording the object: the block goes, the rest
     // of the object stays, and the object's version rises.
@@ -525,7 +525,7 @@ fn a_missing_rule_loses_its_block_only_with_delete_and_a_recorded_object() {
         "{:?}",
         write_back.not_expressible
     );
-    let file = &write_back.files[0];
+    let file = &write_back.files()[0];
     let expected = TWO_BLOCKS
         .replace("version: 3\n", "version: 4\n")
         .replace("modified: 2026-01-02", "modified: 2026-12-13")
@@ -552,7 +552,7 @@ fn a_missing_rule_deployment_state_does_not_record_is_reported() {
     delete.delete = true;
     let missing = rule("crowdstrike", TWO_UUID, State::Missing, Json::Null, &[]);
     let write_back = plan(&ws, &[missing], &delete);
-    assert!(write_back.files.is_empty());
+    assert!(write_back.files().is_empty());
     assert_eq!(write_back.reported[0].code, "not_recorded");
 }
 
@@ -700,8 +700,8 @@ fn a_falco_macro_and_list_are_written_to_the_entry_for_the_tenant_and_no_object_
         "{:?}",
         write_back.not_expressible
     );
-    assert_eq!(write_back.files.len(), 1);
-    let file = &write_back.files[0];
+    assert_eq!(write_back.files().len(), 1);
+    let file = &write_back.files()[0];
     assert_eq!(file.path, Path::new(SYSDIG_FILE));
     assert_eq!(file.object, None, "a configuration file is no object");
     assert_eq!(file.paths, ["macros[0].condition", "lists[0].items"]);
@@ -723,7 +723,7 @@ fn an_entry_shared_by_several_tenants_is_not_written_back_for_one() {
         r#"{"condition":"b"}"#,
     );
     let write_back = plan(&ws, &[shared], &options());
-    assert!(write_back.files.is_empty());
+    assert!(write_back.files().is_empty());
     assert_eq!(write_back.not_expressible[0].code, "shared_entry");
 }
 
@@ -741,9 +741,9 @@ fn a_policy_name_is_written_to_its_label_when_the_table_has_one() {
         r#"{"name":"x"}"#,
     );
     let write_back = plan(&ws, &[renamed, unlabelled], &options());
-    assert_eq!(write_back.files.len(), 1);
+    assert_eq!(write_back.files().len(), 1);
     assert_eq!(
-        write_back.files[0].after,
+        write_back.files()[0].after,
         SYSDIG_TOML.replace(
             "\"opentide managed detections\"   # label",
             "\"renamed in the console\"   # label"
@@ -753,7 +753,7 @@ fn a_policy_name_is_written_to_its_label_when_the_table_has_one() {
     assert_eq!(write_back.not_expressible[0].finding, 1);
     assert_eq!(write_back.not_expressible[0].code, "label_unset");
     assert_eq!(
-        write_back.files[0].after,
+        write_back.files()[0].after,
         text("crates/opentide-compile/tests/fixtures/write_back/sysdig_policy_name/after.toml")
     );
 }
@@ -786,7 +786,7 @@ fn a_membership_is_written_to_the_blocks_policies_when_it_sets_them() {
         "{:?}",
         write_back.not_expressible
     );
-    let file = &write_back.files[0];
+    let file = &write_back.files()[0];
     assert_eq!(file.object.as_deref(), Some(SYSDIG_UUID));
     assert!(
         file.after.contains("    policies: [7, 11]  # runtime\n"),
@@ -806,7 +806,7 @@ fn a_membership_the_tenant_chose_by_type_is_not_expressible() {
         r#"{"holds":true}"#,
     );
     let write_back = plan(&ws, &[joined], &options());
-    assert!(write_back.files.is_empty());
+    assert!(write_back.files().is_empty());
     assert_eq!(write_back.not_expressible[0].code, "membership_by_type");
 }
 
@@ -826,7 +826,7 @@ fn a_rule_the_tenant_holds_in_no_policy_cannot_leave_its_block_without_policies(
         r#"{"holds":false}"#,
     );
     let write_back = plan(&ws, &[left], &options());
-    assert!(write_back.files.is_empty());
+    assert!(write_back.files().is_empty());
     assert_eq!(write_back.not_expressible[0].code, "policy_required");
 }
 
@@ -841,7 +841,7 @@ fn a_sysdig_rule_is_never_written_from_its_expanded_body() {
         &["details.condition.condition"],
     );
     let write_back = plan(&ws, &[finding], &options());
-    assert!(write_back.files.is_empty());
+    assert!(write_back.files().is_empty());
     assert_eq!(write_back.not_expressible[0].code, "compiled_from_parts");
 }
 
@@ -877,7 +877,7 @@ fn the_gate_fails_a_write_back_that_breaks_validation_and_names_the_finding() {
     );
     let write_back = plan(&ws, &[fine, breaking], &options());
     assert_eq!(
-        write_back.files.len(),
+        write_back.files().len(),
         1,
         "{:?}",
         write_back.not_expressible
@@ -907,7 +907,7 @@ fn apply_writes_each_file_only_while_it_holds_what_the_plan_read() {
     // Someone edited the file since: nothing is written.
     fs.write(
         SENTINEL,
-        format!("{}# edited\n", write_back.files[0].before),
+        format!("{}# edited\n", write_back.files()[0].before),
     );
     let error = apply(&write_back, fs.as_ref(), &proof(&ws, &write_back)).unwrap_err();
     assert!(
@@ -916,15 +916,15 @@ fn apply_writes_each_file_only_while_it_holds_what_the_plan_read() {
     );
     assert_eq!(
         String::from_utf8(fs.read(Path::new(SENTINEL)).unwrap()).unwrap(),
-        format!("{}# edited\n", write_back.files[0].before)
+        format!("{}# edited\n", write_back.files()[0].before)
     );
     // Put it back: the write lands.
-    fs.write(SENTINEL, write_back.files[0].before.clone());
+    fs.write(SENTINEL, write_back.files()[0].before.clone());
     let applied = apply(&write_back, fs.as_ref(), &proof(&ws, &write_back)).unwrap();
     assert_eq!(applied.written, [PathBuf::from(SENTINEL)]);
     assert_eq!(
         String::from_utf8(fs.read(Path::new(SENTINEL)).unwrap()).unwrap(),
-        write_back.files[0].after
+        write_back.files()[0].after
     );
 }
 
@@ -959,7 +959,7 @@ fn a_platforms_own_disable_and_the_enabled_state_are_never_written() {
         ),
     ];
     let write_back = plan(&ws, &findings, &options());
-    assert!(write_back.files.is_empty());
+    assert!(write_back.files().is_empty());
     let codes: Vec<&str> = write_back
         .not_expressible
         .iter()
@@ -990,7 +990,7 @@ fn a_workspace_that_failed_validate_before_blames_no_finding() {
         r#"{"condition":"proc.name in (bash)"}"#,
     );
     let write_back = plan(&ws, &[fine], &options());
-    assert_eq!(write_back.files.len(), 1);
+    assert_eq!(write_back.files().len(), 1);
     let verdict = apply_to_copy(&write_back, &ws, &GateOptions::default());
     assert!(!verdict.valid);
     assert!(verdict.baseline_failed);
@@ -1132,12 +1132,16 @@ fn a_block_s_own_severity_is_written_where_it_is_even_beside_other_blocks() {
         write_back.not_expressible
     );
     assert_eq!(
-        write_back.files[0].paths[0],
+        write_back.files()[0].paths[0],
         "configurations.sentinel.alert.severity"
     );
-    assert!(write_back.files[0].after.contains("      severity: High\n"));
     assert!(
-        write_back.files[0]
+        write_back.files()[0]
+            .after
+            .contains("      severity: High\n")
+    );
+    assert!(
+        write_back.files()[0]
             .after
             .contains("response:\n  alert_severity: High\n")
     );
@@ -1176,7 +1180,7 @@ fn a_held_text_that_does_not_compile_back_to_itself_is_refused() {
         &["search"],
     );
     let write_back = plan(&ws, &[finding], &options());
-    assert!(write_back.files.is_empty());
+    assert!(write_back.files().is_empty());
     assert_eq!(codes(&write_back), ["round_trip"]);
     assert!(
         write_back.not_expressible[0]
@@ -1194,7 +1198,7 @@ fn an_object_without_its_metadata_cannot_be_bumped() {
         let (ws, _) = workspace_with(&[(SENTINEL, edit, "")], &[]);
         let held = r#"{"properties":{"query":"x | take 1"}}"#;
         let write_back = plan(&ws, &[sentinel(held, &["properties.query"])], &options());
-        assert!(write_back.files.is_empty());
+        assert!(write_back.files().is_empty());
         assert_eq!(codes(&write_back), ["edit_failed"]);
         assert!(
             write_back.not_expressible[0].reason.contains(needle),
@@ -1284,7 +1288,7 @@ fn a_sysdig_object_that_is_not_drifted_is_reported() {
     let write_back = plan(&ws, &findings, &options());
     let reported: Vec<&str> = write_back.reported.iter().map(|entry| entry.code).collect();
     assert_eq!(reported, ["missing", "lingering", "not_deployed"]);
-    assert!(write_back.files.is_empty() && write_back.not_expressible.is_empty());
+    assert!(write_back.files().is_empty() && write_back.not_expressible.is_empty());
 }
 
 #[test]
@@ -1370,7 +1374,7 @@ fn a_falco_definition_that_cannot_be_matched_or_written_is_refused() {
     for (workspace, finding, code) in cases {
         let write_back = plan(workspace, std::slice::from_ref(&finding), &options());
         assert_eq!(codes(&write_back), [code], "{:?}", finding.key);
-        assert!(write_back.files.is_empty());
+        assert!(write_back.files().is_empty());
     }
     // No file at all.
     let (bare, fs) = workspace();
@@ -1409,7 +1413,7 @@ fn a_policy_name_that_cannot_be_matched_is_refused() {
         &[name(r#"{"policy_id":"7"}"#, r#"{"name":"by digits"}"#)],
         &options(),
     );
-    assert_eq!(write_back.files.len(), 1);
+    assert_eq!(write_back.files().len(), 1);
     // No file at all.
     let (bare, fs) = workspace();
     fs.remove(SYSDIG_FILE);
@@ -1555,7 +1559,7 @@ fn a_write_that_fails_puts_back_the_files_written_before_it() {
         ),
     ];
     let write_back = plan(&ws, &findings, &options());
-    assert_eq!(write_back.files.len(), 2);
+    assert_eq!(write_back.files().len(), 2);
     let flaky = Flaky {
         inner: Arc::clone(&fs),
         fails: vec![1],
@@ -1571,7 +1575,7 @@ fn a_write_that_fails_puts_back_the_files_written_before_it() {
         message.contains("disk full") && message.contains("put back"),
         "{message}"
     );
-    for file in &write_back.files {
+    for file in write_back.files() {
         assert_eq!(
             String::from_utf8(fs.read(&file.path).unwrap()).unwrap(),
             file.before
@@ -1604,7 +1608,7 @@ fn a_failed_restore_does_not_stop_the_others_and_is_named() {
     ];
     let write_back = plan(&ws, &findings, &options());
     assert_eq!(
-        write_back.files.len(),
+        write_back.files().len(),
         3,
         "{:?}",
         write_back.not_expressible
@@ -1619,19 +1623,19 @@ fn a_failed_restore_does_not_stop_the_others_and_is_named() {
     let opentide_compile::write_back::ApplyError::Io { not_restored, .. } = &error else {
         panic!("{error:?}");
     };
-    assert_eq!(not_restored, &[write_back.files[0].path.clone()]);
+    assert_eq!(not_restored, &[write_back.files()[0].path.clone()]);
     assert!(
         error.to_string().contains("could not be put back"),
         "{error}"
     );
     // The second file was put back all the same.
     assert_eq!(
-        String::from_utf8(fs.read(&write_back.files[1].path).unwrap()).unwrap(),
-        write_back.files[1].before
+        String::from_utf8(fs.read(&write_back.files()[1].path).unwrap()).unwrap(),
+        write_back.files()[1].before
     );
     assert_eq!(
-        String::from_utf8(fs.read(&write_back.files[0].path).unwrap()).unwrap(),
-        write_back.files[0].after
+        String::from_utf8(fs.read(&write_back.files()[0].path).unwrap()).unwrap(),
+        write_back.files()[0].after
     );
 }
 
@@ -1660,7 +1664,7 @@ fn nothing_is_written_without_the_proof_of_this_write_back() {
     assert!(error.to_string().contains("did not pass"));
     assert_eq!(
         String::from_utf8(fs.read(Path::new(SENTINEL)).unwrap()).unwrap(),
-        one.files[0].before
+        one.files()[0].before
     );
     // An invalid write-back yields no proof.
     let toml = format!(
@@ -1711,7 +1715,7 @@ fn a_rule_field_of_a_block_that_serves_several_tenants_is_written_only_when_ever
 {
     let (ws, _) = two_tenants();
     let alone = plan(&ws, &[filter("prod", "index=new")], &options());
-    assert!(alone.files.is_empty());
+    assert!(alone.files().is_empty());
     assert_eq!(codes(&alone), ["shared_block"]);
     assert!(alone.not_expressible[0].reason.contains("2 tenants"));
     // Both tenants hold the same value: one edit resolves both findings.
@@ -1725,7 +1729,7 @@ fn a_rule_field_of_a_block_that_serves_several_tenants_is_written_only_when_ever
         "{:?}",
         both.not_expressible
     );
-    assert_eq!(both.files[0].findings, [0, 1]);
+    assert_eq!(both.files()[0].findings, [0, 1]);
     // Different values conflict; a tenant that holds another value than the
     // one written is not covered.
     let differ = plan(
@@ -1733,7 +1737,7 @@ fn a_rule_field_of_a_block_that_serves_several_tenants_is_written_only_when_ever
         &[filter("prod", "index=a"), filter("other", "index=b")],
         &options(),
     );
-    assert!(differ.files.is_empty());
+    assert!(differ.files().is_empty());
     assert_eq!(codes(&differ).len(), 2);
 }
 
@@ -1804,7 +1808,7 @@ fn every_finding_ends_in_exactly_one_outcome() {
     for index in 0..findings.len() {
         let places = [
             write_back
-                .files
+                .files()
                 .iter()
                 .any(|file| file.findings.contains(&index)),
             write_back
@@ -1834,9 +1838,9 @@ fn one_field_that_does_not_round_trip_leaves_the_findings_other_fields_planned()
         &[sentinel(held, &["properties.query", "properties.severity"])],
         &options(),
     );
-    assert_eq!(write_back.files.len(), 1);
+    assert_eq!(write_back.files().len(), 1);
     assert_eq!(
-        write_back.files[0].paths[0],
+        write_back.files()[0].paths[0],
         "configurations.sentinel.query"
     );
     assert_eq!(codes(&write_back), ["outside_schema"]);
@@ -1866,7 +1870,7 @@ fn a_crlf_sysdig_file_is_written_back_with_crlf_and_only_the_edited_values_chang
         "{:?}",
         write_back.not_expressible
     );
-    let after = &write_back.files[0].after;
+    let after = &write_back.files()[0].after;
     assert_eq!(
         *after,
         crlf.replace(
@@ -1889,6 +1893,6 @@ fn a_rule_field_is_not_written_when_the_platforms_tenants_cannot_be_read() {
     );
     let (ws, _) = workspace_with(&[], &[(CS_CONFIG, &config)]);
     let write_back = plan(&ws, &[filter("prod", "index=new")], &options());
-    assert!(write_back.files.is_empty());
+    assert!(write_back.files().is_empty());
     assert_eq!(codes(&write_back), ["config_unreadable"]);
 }
