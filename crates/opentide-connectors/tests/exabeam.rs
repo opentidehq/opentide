@@ -1266,3 +1266,190 @@ async fn an_empty_rule_id_is_refused_and_not_sent() {
         "{received:?}"
     );
 }
+
+// ---------------------------------------------------------------------------
+// Drift's read-back.
+// ---------------------------------------------------------------------------
+
+mod drift {
+    use super::*;
+    use opentide_connectors::connector::{
+        AuditError, AuditFailure, AuditRequest, AuditState, Expect,
+    };
+
+    fn drift_fixture(name: &str) -> Json {
+        let file = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("tests/fixtures/drift/exabeam")
+            .join(format!("{name}.json"));
+        serde_json::from_str(&std::fs::read_to_string(file).unwrap()).unwrap()
+    }
+
+    fn request(disabled: bool) -> AuditRequest {
+        AuditRequest {
+            rule_id: FIRST_ID.into(),
+            expect: Expect::Present,
+            disabled,
+            body: drift_fixture(if disabled {
+                "compiled/disable"
+            } else {
+                "compiled"
+            }),
+        }
+    }
+
+    fn not_found() -> ResponseTemplate {
+        ResponseTemplate::new(404).set_body_json(serde_json::json!({
+            "errors": [{"code": "NOT_FOUND", "message": "Rule not found"}],
+            "traceId": "t"
+        }))
+    }
+
+    async fn audit(stand: &Stand, request: &AuditRequest) -> Result<AuditState, AuditError> {
+        let platform = Exabeam::with_pacer(Arc::clone(&stand.pacer));
+        platform
+            .auditor()
+            .unwrap()
+            .audit(stand.cx(), request)
+            .await
+            .map(|audit| audit.state)
+    }
+
+    #[tokio::test]
+    async fn a_rule_held_as_deployed_is_in_sync_and_only_read() {
+        let stand = Stand::start().await;
+        stand.token().await;
+        stand
+            .on(
+                "GET",
+                &format!("{RULES}/{FIRST_ID}"),
+                ResponseTemplate::new(200)
+                    .set_body_json(as_json(&drift_fixture("held/as_exabeam_answers"))),
+            )
+            .await;
+        assert_eq!(audit(&stand, &request(false)).await, Ok(AuditState::InSync));
+        assert_eq!(
+            stand.routes().await,
+            [
+                format!("POST {}", exabeam::TOKEN_PATH),
+                format!("GET {RULES}/{FIRST_ID}")
+            ]
+        );
+    }
+
+    #[tokio::test]
+    async fn an_edited_rule_is_drifted_and_a_stopped_one_too() {
+        for case in ["query_edited_by_hand", "auto_disabled_while_still_enabled"] {
+            let stand = Stand::start().await;
+            stand.token().await;
+            stand
+                .on(
+                    "GET",
+                    &format!("{RULES}/{FIRST_ID}"),
+                    ResponseTemplate::new(200)
+                        .set_body_json(as_json(&drift_fixture(&format!("held/{case}")))),
+                )
+                .await;
+            assert_eq!(
+                audit(&stand, &request(false)).await,
+                Ok(AuditState::Drifted),
+                "{case}"
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn a_404_for_the_rule_is_missing_unless_a_disablement_expects_it_gone() {
+        let stand = Stand::start().await;
+        stand.token().await;
+        stand
+            .on("GET", &format!("{RULES}/{FIRST_ID}"), not_found())
+            .await;
+        assert_eq!(
+            audit(&stand, &request(false)).await,
+            Ok(AuditState::Missing)
+        );
+        assert_eq!(audit(&stand, &request(true)).await, Ok(AuditState::InSync));
+        let mut gone = request(false);
+        gone.expect = Expect::Absent;
+        assert_eq!(audit(&stand, &gone).await, Ok(AuditState::InSync));
+    }
+
+    #[tokio::test]
+    async fn a_404_that_is_not_exabeams_for_the_rule_is_the_routes_and_stops_the_tenant() {
+        for answer in [
+            ResponseTemplate::new(404),
+            ResponseTemplate::new(404).set_body_string("<html>not found</html>"),
+            ResponseTemplate::new(404).set_body_json(serde_json::json!({"message": "x"})),
+        ] {
+            let stand = Stand::start().await;
+            stand.token().await;
+            stand
+                .on("GET", &format!("{RULES}/{FIRST_ID}"), answer)
+                .await;
+            // Even a disablement does not read a route's 404 as "gone".
+            for disabled in [false, true] {
+                let error = audit(&stand, &request(disabled)).await.unwrap_err();
+                assert_eq!(error.class, AuditFailure::Route);
+                assert!(error.stops_the_tenant());
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn refused_credentials_and_unreadable_answers_are_never_in_sync() {
+        for (status, class, stops) in [
+            (401, AuditFailure::Authentication, true),
+            (403, AuditFailure::Authentication, true),
+            (409, AuditFailure::Setup, true),
+            (500, AuditFailure::Unavailable, false),
+        ] {
+            let stand = Stand::start().await;
+            stand.token().await;
+            stand
+                .on(
+                    "GET",
+                    &format!("{RULES}/{FIRST_ID}"),
+                    ResponseTemplate::new(status),
+                )
+                .await;
+            // A disablement does not turn a refusal into "absent".
+            let error = audit(&stand, &request(true)).await.unwrap_err();
+            assert_eq!(error.class, class, "{status}");
+            assert_eq!(error.stops_the_tenant(), stops, "{status}");
+        }
+        for body in ["[]", "null", "\"x\"", "not json"] {
+            let stand = Stand::start().await;
+            stand.token().await;
+            stand
+                .on(
+                    "GET",
+                    &format!("{RULES}/{FIRST_ID}"),
+                    ResponseTemplate::new(200).set_body_string(body),
+                )
+                .await;
+            let error = audit(&stand, &request(true)).await.unwrap_err();
+            assert_eq!(error.class, AuditFailure::Unreadable, "{body}");
+        }
+    }
+
+    #[tokio::test]
+    async fn an_id_is_one_path_segment_and_the_read_is_paced() {
+        let stand = Stand::start().await;
+        stand.token().await;
+        stand
+            .on(
+                "GET",
+                "/correlation-rules/v2/rules/a%2Fb%3F%23..",
+                not_found(),
+            )
+            .await;
+        let mut odd = request(false);
+        odd.rule_id = "a/b?#..".into();
+        assert_eq!(audit(&stand, &odd).await, Ok(AuditState::Missing));
+        // Past the hundredth read of the minute it waits on the shared pacer.
+        for _ in 0..exabeam::PACED_CALLS {
+            let _ = audit(&stand, &odd).await;
+        }
+        assert!(!stand.clock.slept.lock().unwrap().is_empty());
+    }
+}

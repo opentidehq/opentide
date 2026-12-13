@@ -15,7 +15,7 @@ The normative text is [RFC 0024](https://github.com/opentidehq/specifications/bl
 sections 4 to 11.
 
 This release ships the command, the JSON and Markdown reports, the nightly CI on GitHub, GitLab and
-Azure, and read-backs for Sentinel, Elastic and Datadog. The other eleven platforms report
+Azure, and read-backs for Sentinel, Elastic and Datadog, and one for Exabeam that is not yet qualified. The other ten platforms report
 `unsupported`, never a pass. Inflight reconciliation, the other object kinds (Sysdig's), the drift
 policy and `drift fix` are follow-ups that build on the extension point in section 3.
 

@@ -22,7 +22,7 @@ use std::path::{Path, PathBuf};
 use opentide_compile::Json;
 use opentide_connectors::connector::{Audit, AuditRequest, AuditState, Expect};
 use opentide_connectors::drift::resolve_placeholders;
-use opentide_connectors::{datadog, elastic, sentinel};
+use opentide_connectors::{datadog, elastic, exabeam, sentinel};
 
 fn root() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/drift")
@@ -173,5 +173,14 @@ fn datadog_drift_is_the_deploys_check_and_explains_it() {
             )
             .is_empty()
         },
+    );
+}
+
+#[test]
+fn exabeam_drift_is_the_deploys_check_and_explains_it() {
+    check(
+        "exabeam",
+        |request, held| exabeam::audit_held(request, Some(held)),
+        |request, held| !exabeam::unchanged(held, &resolve_placeholders(&request.body, held)),
     );
 }

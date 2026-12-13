@@ -28,10 +28,11 @@ const WRITES: [&str; 14] = [
 ];
 
 /// What a read-back must call: the read of the rule.
-const READS: [(&str, &str); 3] = [
+const READS: [(&str, &str); 4] = [
     ("sentinel", ".read(cx"),
     ("elastic", ".get_rule("),
     ("datadog", ".get_rule("),
+    ("exabeam", ".get_rule("),
 ];
 
 fn source(file: &str) -> String {
@@ -58,6 +59,7 @@ fn each_read_back_calls_only_the_platforms_read() {
             match platform {
                 "sentinel" => "Sentinel",
                 "elastic" => "Elastic",
+                "exabeam" => "Exabeam",
                 _ => "Datadog",
             }
         );
@@ -81,7 +83,7 @@ fn each_read_back_calls_only_the_platforms_read() {
 
 /// The helpers a read-back calls besides its own implementation: the deploy's
 /// check and what it is built from, the explanation, the error mapping.
-const HELPERS: [(&str, &[&str]); 3] = [
+const HELPERS: [(&str, &[&str]); 4] = [
     ("sentinel.rs", &["pub fn holds("]),
     (
         "elastic.rs",
@@ -92,6 +94,15 @@ const HELPERS: [(&str, &[&str]); 3] = [
             "pub fn parts(",
             "pub fn with_held_placeholders(",
             "fn is_rule_not_found(",
+        ],
+    ),
+    (
+        "exabeam.rs",
+        &[
+            "pub fn unchanged(",
+            "fn same(",
+            "fn is_rule_not_found(",
+            "fn audit_error(",
         ],
     ),
     (
@@ -136,6 +147,7 @@ fn the_check_is_not_vacuous() {
         ("sentinel", "create_or_update"),
         ("elastic", "update_rule"),
         ("datadog", "update_rule"),
+        ("exabeam", "update_rule"),
     ] {
         assert!(
             source(&format!("{platform}.rs")).contains(write),

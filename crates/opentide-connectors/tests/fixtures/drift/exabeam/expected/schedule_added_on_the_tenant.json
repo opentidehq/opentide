@@ -1,0 +1,19 @@
+{
+  "in_sync": false,
+  "differences": [
+    {
+      "path": "scheduleConfig",
+      "kind": "added",
+      "expected": null,
+      "observed": {
+        "recurrences": [
+          {
+            "recurrenceType": "DAILY",
+            "startTime": "08:00Z",
+            "endTime": "18:00Z"
+          }
+        ]
+      }
+    }
+  ]
+}

@@ -64,7 +64,8 @@ A drifted rule lists each field that differs: its path (keys joined by `.`, an i
 | `sentinel` | ✅ The analytics rule's ARM resource | `holds`: a `PUT` replaces the rule, so every member held must be one ARM writes itself, empty, or a default |
 | `elastic` | ✅ `GET /api/detection_engine/rules?rule_id=` | `unchanged`: `holds` of the rule a replace would write, with the fields a replace keeps from the tenant (`actions`, `exceptions_list`) copied in |
 | `datadog` | ✅ `GET /api/v2/security_monitoring/rules/{id}` | `unchanged_check`: only the fields opentide owns; a rule whose status is `DISABLED` compares `isEnabled` alone; an anomaly rule's `evaluationWindow` and a third-party rule's `queries` and `cases` are Datadog's |
-| The other eleven | `unsupported` | |
+| `exabeam` | `GET /correlation-rules/v2/rules/{id}` by the id deployment state keeps, paced to 100 requests a minute with every other Exabeam request. **Not yet qualified:** the platform spec does not state the read-back yet, so its `drift` capability stays `no`. | `unchanged`: a `PUT` replaces the rule, so every member held must be one the body sends, empty or `false`, or one Exabeam writes itself (`id`, `type`, `author`, `lastModifier`, `createdAt`, `updatedAt`, `lastTriggeredAt`, `timesTriggered`, `timesSuppressed`); a rule Exabeam stopped (`autoDisabled: true`) is `drifted` at `autoDisabled` unless it is expected disabled; a rule expected disabled is in sync held disabled or absent. A `404` Exabeam answers for the rule is `missing`; any other `404`, a `401` or a `403` is `not_reached` |
+| The other ten | `unsupported` | |
 
 ## Exit codes
 
