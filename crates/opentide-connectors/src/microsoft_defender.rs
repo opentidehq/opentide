@@ -735,8 +735,8 @@ const NAMED: [&str; 5] = [
 ///    Graph writes itself (`SERVER_MEMBERS`);
 /// 3. a held `status: autoDisabled` is a difference at `status`, unless the
 ///    body sends `disabled`: Defender's own disable is a disabled rule
-///    ([`same_status`]);
-/// 4. the alert's tactics are the same items in any order ([`SETS`]).
+///    (`same_status`);
+/// 4. the alert's tactics are the same items in any order (`SETS`).
 ///
 /// What cannot be read is a difference, never a skipped write: a stored rule
 /// that is not an object (an empty answer, a page) names every member the
@@ -1224,8 +1224,8 @@ impl Deployer for MicrosoftDefender {
 
 /// What Graph does to a custom detection rule between the `PATCH` and the
 /// `GET`, as [`changes`] reads it (`opentide drift`'s explanation): the
-/// members Graph writes itself ([`SERVER_MEMBERS`]), a duration in its own
-/// form (`P1D` for `PT24H`, [`DURATIONS`]), the tactics as a set, and an
+/// members Graph writes itself (`SERVER_MEMBERS`), a duration in its own
+/// form (`P1D` for `PT24H`, `DURATIONS`), the tactics as a set, and an
 /// object whose members are all empty as a member left out (`automatedActions`
 /// with every kind `[]`). A `PATCH` keeps what it does not send, so a member
 /// set by hand on the tenant is a difference, as [`changes`] has it.
