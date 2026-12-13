@@ -2,11 +2,11 @@
 //! sends, and the telemetry searches `opentide query` runs.
 //!
 //! Every request carries the `Token` header. A Sigma rule is put by the
-//! rule's UUID and created with `POST` when the tenant answers 404; a YARA
-//! file is posted, and the tenant creates or overwrites it; a delete goes to
-//! the endpoint of the rule's kind ([`Client`]). Each rule's kind picks its
-//! endpoint: every tenant takes Sigma rules and YARA files
-//! (platform-harfanglab 1.6). A query reads one telemetry source filtered by
+//! rule's UUID and created with `POST` when the tenant answers 404, and so
+//! is a YARA file, whose created body carries the UUID as its `id`; a delete
+//! goes to the endpoint of the rule's kind, by the same UUID ([`Client`]).
+//! Each rule's kind picks its endpoint: every tenant takes Sigma rules and
+//! YARA files (platform-harfanglab 1.6). A query reads one telemetry source filtered by
 //! `field=value` words ([`parse_telemetry_query`]). HarfangLab has no live
 //! validation (`supported: false`) and no query language for a rule:
 //! `opentide query` runs a telemetry search, never a rule's query (no
@@ -28,7 +28,6 @@ use crate::error::ConnectorError;
 use crate::http::HttpSettings;
 use crate::reply::{Lenient, Member, lenient};
 use crate::retry::RetryPolicy;
-use crate::segment::seg;
 
 /// The platform's identifier.
 pub const PLATFORM: &str = "harfanglab";
@@ -83,6 +82,21 @@ pub use opentide_compile::harfanglab::Kind;
 
 /// The code of a deploy request whose body is not `{"kind": .., "rule": ..}`.
 pub const REQUEST_INVALID: &str = "harfanglab_request_invalid";
+
+/// The path, after the tenant's URL, of the rule *rule_id* (its UUID) of *kind*: the one address a
+/// create's `PUT`, a delete and a read of it use, so that a caller that reads the rule back (a drift
+/// check) asks for the object a deploy wrote. Pure: nothing is sent.
+///
+/// # Errors
+///
+/// *rule_id* is empty, `.` or `..`, which no path segment can carry.
+pub fn rule_path(kind: Kind, rule_id: &str) -> Result<String, opentide_compile::path::NotASegment> {
+    Ok(format!(
+        "{}{}/",
+        if kind == Kind::Sigma { SIGMA } else { YARA },
+        opentide_compile::path::seg(rule_id)?
+    ))
+}
 
 fn refused(cx: TenantContext<'_>, message: String, detail: Option<String>) -> ConnectorError {
     ConnectorError::Refused {
@@ -181,6 +195,17 @@ impl<'a> Client<'a> {
         refused(self.cx, message, Some(answer.text()))
     }
 
+    /// The URL of the rule *rule_id* of *kind* ([`rule_path`]).
+    fn rule_url(&self, kind: Kind, rule_id: &str) -> Result<String, ConnectorError> {
+        let path = rule_path(kind, rule_id).map_err(|error| ConnectorError::Refused {
+            platform: self.cx.tenant.label.platform.clone(),
+            tenant: self.cx.tenant.label.tenant.clone(),
+            message: error.to_string(),
+            detail: None,
+        })?;
+        Ok(format!("{}{path}", self.base()?))
+    }
+
     fn endpoint(&self, kind: Kind) -> Result<String, ConnectorError> {
         Ok(format!(
             "{}{}",
@@ -192,12 +217,25 @@ impl<'a> Client<'a> {
     /// Puts the Sigma rule *rule_id* (the rule's UUID) from its compiled
     /// *body*, and creates it with `POST` when the tenant answers 404.
     pub async fn put_sigma_rule(&self, rule_id: &str, body: &[u8]) -> Result<(), ConnectorError> {
-        let endpoint = self.endpoint(Kind::Sigma)?;
+        self.put_rule(Kind::Sigma, rule_id, body).await
+    }
+
+    /// Puts the YARA file *rule_id* (the rule's UUID, also the `id` of *body*)
+    /// from its compiled *body*, and creates it with `POST` when the tenant
+    /// answers 404: the file is then held under the id a delete addresses.
+    pub async fn put_yara_rule(&self, rule_id: &str, body: &[u8]) -> Result<(), ConnectorError> {
+        self.put_rule(Kind::Yara, rule_id, body).await
+    }
+
+    /// Puts the rule *rule_id* of *kind* at its own address, and creates it
+    /// with `POST` to the kind's endpoint when the tenant answers 404.
+    async fn put_rule(&self, kind: Kind, rule_id: &str, body: &[u8]) -> Result<(), ConnectorError> {
+        let endpoint = self.endpoint(kind)?;
         let put = self
             .send(
                 self.request(
                     crate::transport::Method::PUT,
-                    &format!("{endpoint}{}/", seg(&self.cx.tenant.label, rule_id)?),
+                    &self.rule_url(kind, rule_id)?,
                 )?
                 .body(body.to_vec()),
             )
@@ -219,32 +257,19 @@ impl<'a> Client<'a> {
         } else {
             put
         };
-        Err(self.http_error(&answer, "Could not create or update the Sigma rule"))
-    }
-
-    /// Posts a YARA file from its compiled *body*, which the tenant creates
-    /// or overwrites.
-    pub async fn post_yara_rule(&self, body: &[u8]) -> Result<(), ConnectorError> {
-        let endpoint = self.endpoint(Kind::Yara)?;
-        let answer = self
-            .send(
-                self.request(crate::transport::Method::POST, &endpoint)?
-                    .body(body.to_vec()),
-            )
-            .await?;
-        if matches!(answer.status, 200 | 201) {
-            return Ok(());
-        }
-        Err(self.http_error(&answer, "Could not create or update the YARA file"))
+        Err(self.http_error(
+            &answer,
+            if kind == Kind::Sigma {
+                "Could not create or update the Sigma rule"
+            } else {
+                "Could not create or update the YARA file"
+            },
+        ))
     }
 
     /// Deletes the rule *rule_id* of *kind*: 200 or 204 is deleted.
     pub async fn delete_rule(&self, kind: Kind, rule_id: &str) -> Result<(), ConnectorError> {
-        let url = format!(
-            "{}{}/",
-            self.endpoint(kind)?,
-            seg(&self.cx.tenant.label, rule_id)?
-        );
+        let url = self.rule_url(kind, rule_id)?;
         let answer = self
             .send(self.request(crate::transport::Method::DELETE, &url)?)
             .await?;
@@ -477,7 +502,7 @@ impl Deployer for HarfangLab {
         crate::connector::opening(async move { resolve(cx) })
     }
 
-    /// Puts a Sigma rule (creating it on a 404) or posts a YARA file, by
+    /// Puts a Sigma rule or a YARA file by its UUID (creating it on a 404), by
     /// the kind *request*'s body names; a delete removes it from that kind's
     /// endpoint. *request*'s `rule_id` is the rule's UUID, its body
     /// `{"kind": "Sigma" | "YARA", "rule": <the compiled rule>}`
@@ -494,7 +519,7 @@ impl Deployer for HarfangLab {
             match (request.operation, kind) {
                 (Operation::Delete, kind) => client.delete_rule(kind, &request.rule_id).await?,
                 (_, Kind::Sigma) => client.put_sigma_rule(&request.rule_id, &rule).await?,
-                (_, Kind::Yara) => client.post_yara_rule(&rule).await?,
+                (_, Kind::Yara) => client.put_yara_rule(&request.rule_id, &rule).await?,
             }
             Ok(DeployOutcome {
                 id_change: None,
@@ -584,6 +609,28 @@ impl Platform for HarfangLab {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A rule's address is one function of its kind and uuid, the same for the put, the delete and
+    /// a read-back (#3574): the uuid is one encoded segment under its kind's endpoint.
+    #[test]
+    fn a_rule_is_addressed_by_its_uuid_under_its_kinds_endpoint() {
+        let uuid = "00000000-0000-4000-8005-000000000603";
+        assert_eq!(
+            rule_path(Kind::Yara, uuid).unwrap(),
+            "/api/data/threat_intelligence/YaraFile/00000000-0000-4000-8005-000000000603/"
+        );
+        assert_eq!(
+            rule_path(Kind::Sigma, uuid).unwrap(),
+            "/api/data/threat_intelligence/SigmaRule/00000000-0000-4000-8005-000000000603/"
+        );
+        assert_eq!(
+            rule_path(Kind::Yara, "a/b?c#d").unwrap(),
+            "/api/data/threat_intelligence/YaraFile/a%2Fb%3Fc%23d/"
+        );
+        for refused in ["", ".", ".."] {
+            assert!(rule_path(Kind::Yara, refused).is_err(), "{refused:?}");
+        }
+    }
 
     /// A search answer's rows and count: the objects of `results`, flattened,
     /// and a `count` that is a non-negative integer; nothing for the rest.
