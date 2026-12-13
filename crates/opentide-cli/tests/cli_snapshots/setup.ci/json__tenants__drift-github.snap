@@ -114,10 +114,12 @@ jobs:
           python-version: "3.12"
       - run: pip install "opentide==$OPENTIDE_VERSION"
       # The production deploy is in no concurrency group (deployment state's
-      # first requirement), so drift waits for a run of it, queued or in
-      # progress on the default branch, to finish: it never reads a tenant
-      # halfway through a write. A deploy still running at the timeout fails
-      # the job, and leaves the issue alone.
+      # first requirement), so drift asks the jobs API and waits until no
+      # `deploy_production` job on the default branch and no `deploy_staging`
+      # job on any branch is queued or in progress, in either scope: it does
+      # not read a tenant halfway through a write. The wait narrows the window
+      # and does not close it. A deploy still running at the timeout fails the
+      # job, and leaves the issue alone.
       - name: Wait for a deploy in progress
         env:
           GH_TOKEN: ${{ github.token }}
@@ -127,15 +129,24 @@ jobs:
           while :; do
             busy=0
             for state in in_progress queued; do
-              runs="$(gh api -X GET "repos/$GITHUB_REPOSITORY/actions/workflows/opentide.yml/runs" -f branch="$BRANCH" -f status="$state" -F per_page=1 --jq .total_count)"
-              busy=$((busy + runs))
+              runs="$(gh api -X GET "repos/$GITHUB_REPOSITORY/actions/workflows/opentide.yml/runs" -f status="$state" -F per_page=100 --jq '.workflow_runs[] | "\(.id) \(.head_branch)"')"
+              while read -r run_id run_branch; do
+                [ -n "$run_id" ] || continue
+                jobs="$(gh api -X GET "repos/$GITHUB_REPOSITORY/actions/runs/$run_id/jobs" -F per_page=100 --jq '.jobs[] | select(.status != "completed") | .name')"
+                while IFS= read -r job; do
+                  case "$job" in
+                    "Deploy Staging") busy=$((busy + 1)) ;;
+                    "Deploy Production") if [ "$run_branch" = "$BRANCH" ]; then busy=$((busy + 1)); fi ;;
+                  esac
+                done <<< "$jobs"
+              done <<< "$runs"
             done
             if [ "$busy" -eq 0 ]; then break; fi
             if [ "$(date +%s)" -ge "$deadline" ]; then
-              echo "::error::A deploy of opentide.yml was still queued or running after 1800 seconds: drift did not read the tenants"
+              echo "::error::A deploy job of opentide.yml was still queued or running after 1800 seconds: drift did not read the tenants"
               exit 1
             fi
-            echo "A deploy is queued or running ($busy): waiting"
+            echo "A deploy job is queued or running ($busy): waiting"
             sleep 30
           done
       - name: Compare the tenants with the repository

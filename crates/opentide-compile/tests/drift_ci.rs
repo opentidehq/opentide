@@ -120,7 +120,8 @@ fn a_gitlab_schedule_runs_the_drift_job_alone() {
     let document = data(&text);
     let schedule_never = |rules: &Json| {
         rules.as_array().unwrap().first().is_some_and(|rule| {
-            rule.get("if").and_then(Json::as_str) == Some("$CI_PIPELINE_SOURCE == \"schedule\"")
+            rule.get("if").and_then(Json::as_str)
+                == Some("$CI_PIPELINE_SOURCE == \"schedule\" || $OPENTIDE_DRIFT == \"true\"")
                 && rule.get("when").and_then(Json::as_str) == Some("never")
         })
     };
@@ -332,10 +333,11 @@ fn the_github_drift_job_waits_for_a_deploy_before_it_reads_a_tenant() {
         .unwrap();
     for line in [
         "for state in in_progress queued; do",
-        "gh api -X GET \"repos/$GITHUB_REPOSITORY/actions/workflows/opentide.yml/runs\" -f branch=\"$BRANCH\" -f status=\"$state\" -F per_page=1 --jq .total_count",
+        "gh api -X GET \"repos/$GITHUB_REPOSITORY/actions/workflows/opentide.yml/runs\" -f status=\"$state\" -F per_page=100",
+        "gh api -X GET \"repos/$GITHUB_REPOSITORY/actions/runs/$run_id/jobs\" -F per_page=100",
         "deadline=$(( $(date +%s) + 1800 ))",
         "if [ \"$(date +%s)\" -ge \"$deadline\" ]; then",
-        "A deploy of opentide.yml was still queued or running after 1800 seconds",
+        "A deploy job of opentide.yml was still queued or running after 1800 seconds",
         "sleep 30",
     ] {
         assert!(wait.contains(line), "{line}\n{wait}");
@@ -751,9 +753,6 @@ fn github_and_azure_take_the_environment_of_the_strategy() {
             .unwrap()
             .clone();
         assert_eq!(job.get("environment").and_then(Json::as_str), Some(site));
-        let by_branch = github.contains("-f branch=\"$BRANCH\" -f status=");
-        assert_eq!(by_branch, strategy == DriftStrategy::Release, "{github}");
-        assert!(github.contains("-f status=\"$state\""), "{github}");
         let azure = text_of(&with(Provider::Azure, |drift| drift.strategy = strategy));
         let job = data(&azure).get("jobs").and_then(Json::as_array).unwrap()[0].clone();
         assert_eq!(job.get("environment").and_then(Json::as_str), Some(site));
@@ -940,6 +939,7 @@ impl FixWorkspace {
         std::fs::write(work.join("rule.yaml"), "a: 1\n").unwrap();
         std::fs::create_dir_all(work.join(".opentide/inflight")).unwrap();
         std::fs::write(work.join(".opentide/inflight/shard.json"), "{}\n").unwrap();
+        std::fs::write(work.join(".opentide/inflight/other.json"), "{}\n").unwrap();
         this.git(&["add", "."], &work);
         this.git(&["commit", "-q", "-m", "init"], &work);
         this.git(&["push", "-q", "origin", "HEAD:main"], &work);
@@ -947,7 +947,7 @@ impl FixWorkspace {
         for (name, body) in [
             (
                 "opentide",
-                "#!/bin/sh\necho \"$*\" >> \"$LOG\"\ncase \"$*\" in\n  'generate inflight prune') rm -f .opentide/inflight/shard.json ;;\n  *'drift fix'*) if [ -z \"$FIX_NOOP\" ]; then echo 'a: 2' > rule.yaml; fi; exit \"${FIX_EXIT:-0}\" ;;\n  *' drift '*) echo report > opentide-reports/drift.md; exit \"${STUB_EXIT:-0}\" ;;\nesac\n",
+                "#!/bin/sh\necho \"$*\" >> \"$LOG\"\ncase \"$*\" in\n  'generate inflight prune') rm -f .opentide/inflight/shard.json; echo changed > .opentide/inflight/other.json; echo new > .opentide/inflight/new.json ;;\n  *'drift fix'*) if [ -z \"$FIX_NOOP\" ]; then echo 'a: 2' > rule.yaml; fi; exit \"${FIX_EXIT:-0}\" ;;\n  *' drift '*) echo report > opentide-reports/drift.md; exit \"${STUB_EXIT:-0}\" ;;\nesac\n",
             ),
             ("gh", "#!/bin/sh\necho \"gh $*\" >> \"$LOG\"\n"),
             (
@@ -1461,7 +1461,16 @@ fn what_the_inflight_prune_removed_never_reaches_the_fix_pull_request() {
             .exists()
     );
     // A write-back is committed alone: the pruned shard is not part of it.
-    std::fs::remove_file(workspace.work().join(".opentide/inflight/shard.json")).unwrap();
+    let (code, _, stderr) = workspace.run(
+        "bash",
+        &compare,
+        &[
+            ("STUB_EXIT", "1"),
+            ("GITHUB_OUTPUT", "/dev/null"),
+            ("GITHUB_STEP_SUMMARY", "/dev/null"),
+        ],
+    );
+    assert_eq!(code, 0, "{stderr}");
     let (code, log, stderr) = workspace.run("bash", &fix, &[]);
     assert_eq!(code, 0, "{stderr}\n{log}");
     let remote = workspace.dir.path().join("remote.git");
@@ -1474,7 +1483,17 @@ fn what_the_inflight_prune_removed_never_reaches_the_fix_pull_request() {
         .to_owned();
     let changed = workspace.git(&["diff", "--name-only", "main", &branch], &remote);
     assert_eq!(changed.trim(), "rule.yaml");
-    // The same on GitLab, the whole job in one script.
+}
+
+/// The same on GitLab, the whole job in one script.
+#[test]
+fn what_the_inflight_prune_removed_never_reaches_the_gitlab_merge_request() {
+    let preview = |provider| {
+        text_of(&with(provider, |drift| {
+            drift.strategy = DriftStrategy::Preview;
+            drift.fix_pr = true;
+        }))
+    };
     let workspace = FixWorkspace::new();
     let gitlab = preview(Provider::GitLab);
     let script = data(&gitlab)
@@ -1557,4 +1576,184 @@ fn a_recorded_strategy_all_is_found_in_the_header() {
         drift_options(&line("--drift-strategy all")),
         DriftOptions::default()
     );
+}
+
+/// The GitHub wait script of `strategy`.
+fn wait_script(strategy: DriftStrategy) -> String {
+    let text = text_of(&with(Provider::GitHub, |drift| drift.strategy = strategy));
+    let document = data(&text);
+    github_step(&document, "Wait for a deploy in progress")
+        .get("run")
+        .and_then(Json::as_str)
+        .unwrap()
+        .to_owned()
+}
+
+/// Runs the wait with a `gh` that answers from `$STATE_DIR` (what the jobs API
+/// would say), a `sleep` that moves to the next state, and the real `jq` for
+/// the filters; returns the exit code and what it printed.
+fn run_wait(script: &str, runs: &[&str], jobs: &[(&str, &str)]) -> (i32, String) {
+    use std::os::unix::fs::PermissionsExt;
+    let dir = tempfile::tempdir().unwrap();
+    let bin = dir.path().join("bin");
+    std::fs::create_dir(&bin).unwrap();
+    // The runs listing is a JSON document per state; the jobs one per run id.
+    let listing = |ids: &[&str]| {
+        let items: Vec<String> = ids
+            .iter()
+            .map(|id| {
+                let (id, branch) = id.split_once(':').unwrap();
+                format!("{{\"id\":{id},\"head_branch\":\"{branch}\"}}")
+            })
+            .collect();
+        format!("{{\"workflow_runs\":[{}]}}", items.join(","))
+    };
+    std::fs::write(dir.path().join("in_progress.json"), listing(runs)).unwrap();
+    std::fs::write(dir.path().join("queued.json"), listing(&[])).unwrap();
+    for (id, names) in jobs {
+        let items: Vec<String> = names
+            .split(',')
+            .filter(|name| !name.is_empty())
+            .map(|name| {
+                let (name, status) = name.split_once('=').unwrap();
+                format!("{{\"name\":\"{name}\",\"status\":\"{status}\"}}")
+            })
+            .collect();
+        std::fs::write(
+            dir.path().join(format!("jobs-{id}.json")),
+            format!("{{\"jobs\":[{}]}}", items.join(",")),
+        )
+        .unwrap();
+    }
+    let gh = "#!/bin/bash\nurl=\"\"; state=\"\"; filter=\"\"\nwhile [ $# -gt 0 ]; do case \"$1\" in api|-X|GET|-F|per_page=100) ;; -f) shift; state=\"${1#status=}\" ;; --jq) shift; filter=\"$1\" ;; repos/*) url=\"$1\" ;; esac; shift; done\ncase \"$url\" in */runs) file=\"$STATE_DIR/$state.json\" ;; */jobs) id=\"${url%/jobs}\"; file=\"$STATE_DIR/jobs-${id##*/}.json\" ;; esac\nif [ -f \"$file\" ]; then jq -r \"$filter\" \"$file\"; fi\n";
+    for (name, body) in [
+        ("gh", gh),
+        ("sleep", "#!/bin/sh\nrm -f \"$STATE_DIR\"/jobs-*.json\n"),
+    ] {
+        let path = bin.join(name);
+        std::fs::write(&path, body).unwrap();
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
+    }
+    let output = std::process::Command::new("bash")
+        .current_dir(dir.path())
+        .env(
+            "PATH",
+            format!("{}:{}", bin.display(), std::env::var("PATH").unwrap()),
+        )
+        .env("STATE_DIR", dir.path())
+        .env("GITHUB_REPOSITORY", "o/r")
+        .env("BRANCH", "main")
+        .args(["-e", "-c", script])
+        .output()
+        .unwrap();
+    (
+        output.status.code().unwrap(),
+        format!(
+            "{}{}",
+            String::from_utf8_lossy(&output.stdout),
+            String::from_utf8_lossy(&output.stderr)
+        ),
+    )
+}
+
+/// In either scope the wait ignores a run whose deploy jobs are done, waits for
+/// a `Deploy Production` job on the default branch and for a `Deploy Staging`
+/// job on any branch, and ignores the production job of another branch.
+#[test]
+fn the_github_wait_asks_the_jobs_api_in_either_scope() {
+    for strategy in [DriftStrategy::Release, DriftStrategy::Preview] {
+        let script = wait_script(strategy);
+        // A run in progress whose deploy jobs have all finished: no wait.
+        let (code, out) = run_wait(
+            &script,
+            &["1:main"],
+            &[(
+                "1",
+                "Validate=in_progress,Deploy Production=completed,Deploy Staging=completed",
+            )],
+        );
+        assert_eq!(code, 0, "{strategy:?}: {out}");
+        assert!(!out.contains("waiting"), "{out}");
+        // A production deploy on the default branch: it waits (the stubbed
+        // `sleep` then ends the deploy), and goes on.
+        let (code, out) = run_wait(
+            &script,
+            &["1:main"],
+            &[("1", "Deploy Production=in_progress")],
+        );
+        assert_eq!(code, 0, "{out}");
+        assert!(
+            out.contains("A deploy job is queued or running (1): waiting"),
+            "{out}"
+        );
+        // A queued staging deploy of a pull request's branch waits too.
+        let (code, out) = run_wait(&script, &["2:feature"], &[("2", "Deploy Staging=queued")]);
+        assert_eq!(code, 0, "{out}");
+        assert!(out.contains("(1): waiting"), "{out}");
+        // A production job of another branch is no deploy of the default branch.
+        let (code, out) = run_wait(
+            &script,
+            &["3:feature"],
+            &[("3", "Deploy Production=queued")],
+        );
+        assert_eq!(code, 0, "{out}");
+        assert!(!out.contains("waiting"), "{out}");
+    }
+}
+
+/// A deploy that never ends fails the job at the timeout.
+#[test]
+fn the_github_wait_fails_at_its_timeout() {
+    let script = wait_script(DriftStrategy::Release)
+        .replace("deadline=$(( $(date +%s) + 1800 ))", "deadline=$(date +%s)")
+        .replace("sleep 30", "true");
+    let (code, out) = run_wait(
+        &script,
+        &["1:main"],
+        &[("1", "Deploy Production=in_progress")],
+    );
+    assert_eq!(code, 1, "{out}");
+    assert!(
+        out.contains(
+            "was still queued or running after 1800 seconds: drift did not read the tenants"
+        ),
+        "{out}"
+    );
+}
+
+/// With `--drift`, no job but the drift job runs in a scheduled pipeline or in
+/// a pipeline run by hand with `OPENTIDE_DRIFT` set: every other job leads
+/// with a rule that never runs it.
+#[test]
+fn no_gitlab_job_but_drift_runs_in_a_drift_pipeline() {
+    let mut options = options(Provider::GitLab, true);
+    options.sharing = true;
+    let text = render(&options).unwrap();
+    let document = data(&text);
+    let never = "$CI_PIPELINE_SOURCE == \"schedule\" || $OPENTIDE_DRIFT == \"true\"";
+    let mut checked = 0;
+    for (name, job) in document.as_object().unwrap() {
+        let Some(rules) = job.get("rules").and_then(Json::as_array) else {
+            continue;
+        };
+        if name == "drift" || name == "workflow" {
+            continue;
+        }
+        let first = rules.first().unwrap();
+        assert_eq!(
+            first.get("if").and_then(Json::as_str),
+            Some(never),
+            "{name}"
+        );
+        assert_eq!(
+            first.get("when").and_then(Json::as_str),
+            Some("never"),
+            "{name}"
+        );
+        checked += 1;
+    }
+    assert!(checked >= 5, "{checked} jobs: {text}");
+    // Without --drift nothing changes.
+    let plain = render(&self::options(Provider::GitLab, false)).unwrap();
+    assert!(!plain.contains("OPENTIDE_DRIFT"), "{plain}");
 }

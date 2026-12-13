@@ -59,7 +59,7 @@ workflow:
     # The nightly drift schedule sets OPENTIDE_DRIFT; any other schedule
     # starts nothing.
     - if: $CI_PIPELINE_SOURCE == "schedule" && $OPENTIDE_DRIFT == "true"
-    - if: $CI_PIPELINE_SOURCE == "schedule"
+    - if: $CI_PIPELINE_SOURCE == "schedule" || $OPENTIDE_DRIFT == "true"
       when: never
     - if: $CI_PIPELINE_SOURCE == "merge_request_event"
     - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH
@@ -82,7 +82,7 @@ validate:
   stage: validate
   image: python:3.12-slim
   rules:
-    - if: $CI_PIPELINE_SOURCE == "schedule"
+    - if: $CI_PIPELINE_SOURCE == "schedule" || $OPENTIDE_DRIFT == "true"
       when: never
     - when: on_success
   artifacts:
@@ -130,7 +130,7 @@ generate:
   stage: generate
   image: python:3.12-slim
   rules:
-    - if: $CI_PIPELINE_SOURCE == "schedule"
+    - if: $CI_PIPELINE_SOURCE == "schedule" || $OPENTIDE_DRIFT == "true"
       when: never
     - when: on_success
   before_script:
@@ -156,7 +156,7 @@ validate_query_carbon-black-cloud:
   stage: validate
   image: python:3.12-slim
   rules:
-    - if: $CI_PIPELINE_SOURCE == "schedule"
+    - if: $CI_PIPELINE_SOURCE == "schedule" || $OPENTIDE_DRIFT == "true"
       when: never
     - if: $CI_COMMIT_MESSAGE =~ /\[skip deploy\]/
       when: never
@@ -186,7 +186,7 @@ validate_query_elastic:
   stage: validate
   image: python:3.12-slim
   rules:
-    - if: $CI_PIPELINE_SOURCE == "schedule"
+    - if: $CI_PIPELINE_SOURCE == "schedule" || $OPENTIDE_DRIFT == "true"
       when: never
     - if: $CI_COMMIT_MESSAGE =~ /\[skip deploy\]/
       when: never
@@ -216,7 +216,7 @@ validate_query_microsoft-defender:
   stage: validate
   image: python:3.12-slim
   rules:
-    - if: $CI_PIPELINE_SOURCE == "schedule"
+    - if: $CI_PIPELINE_SOURCE == "schedule" || $OPENTIDE_DRIFT == "true"
       when: never
     - if: $CI_COMMIT_MESSAGE =~ /\[skip deploy\]/
       when: never
@@ -246,7 +246,7 @@ validate_query_sentinel:
   stage: validate
   image: python:3.12-slim
   rules:
-    - if: $CI_PIPELINE_SOURCE == "schedule"
+    - if: $CI_PIPELINE_SOURCE == "schedule" || $OPENTIDE_DRIFT == "true"
       when: never
     - if: $CI_COMMIT_MESSAGE =~ /\[skip deploy\]/
       when: never
@@ -276,7 +276,7 @@ validate_query_sentinel-one:
   stage: validate
   image: python:3.12-slim
   rules:
-    - if: $CI_PIPELINE_SOURCE == "schedule"
+    - if: $CI_PIPELINE_SOURCE == "schedule" || $OPENTIDE_DRIFT == "true"
       when: never
     - if: $CI_COMMIT_MESSAGE =~ /\[skip deploy\]/
       when: never
@@ -306,7 +306,7 @@ validate_query_splunk:
   stage: validate
   image: python:3.12-slim
   rules:
-    - if: $CI_PIPELINE_SOURCE == "schedule"
+    - if: $CI_PIPELINE_SOURCE == "schedule" || $OPENTIDE_DRIFT == "true"
       when: never
     - if: $CI_COMMIT_MESSAGE =~ /\[skip deploy\]/
       when: never
@@ -336,7 +336,7 @@ deploy_staging:
   stage: deploy
   image: python:3.12-slim
   rules:
-    - if: $CI_PIPELINE_SOURCE == "schedule"
+    - if: $CI_PIPELINE_SOURCE == "schedule" || $OPENTIDE_DRIFT == "true"
       when: never
     - if: $CI_COMMIT_MESSAGE =~ /\[skip deploy\]/
       when: never
@@ -374,7 +374,7 @@ deploy_production:
   stage: deploy
   image: python:3.12-slim
   rules:
-    - if: $CI_PIPELINE_SOURCE == "schedule"
+    - if: $CI_PIPELINE_SOURCE == "schedule" || $OPENTIDE_DRIFT == "true"
       when: never
     - if: $CI_COMMIT_MESSAGE =~ /\[skip deploy\]/
       when: never
@@ -615,7 +615,7 @@ inflight_shards:
   stage: deploy
   image: python:3.12-slim
   rules:
-    - if: $CI_PIPELINE_SOURCE == "schedule"
+    - if: $CI_PIPELINE_SOURCE == "schedule" || $OPENTIDE_DRIFT == "true"
       when: never
     - if: $CI_PIPELINE_SOURCE == "merge_request_event" && $CI_MERGE_REQUEST_TARGET_BRANCH_NAME == $CI_DEFAULT_BRANCH
   variables:
@@ -683,7 +683,7 @@ inflight_prune:
   stage: deploy
   image: python:3.12-slim
   rules:
-    - if: $CI_PIPELINE_SOURCE == "schedule"
+    - if: $CI_PIPELINE_SOURCE == "schedule" || $OPENTIDE_DRIFT == "true"
       when: never
     - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH
   variables:
@@ -739,7 +739,7 @@ document:
   stage: document
   image: python:3.12-slim
   rules:
-    - if: $CI_PIPELINE_SOURCE == "schedule"
+    - if: $CI_PIPELINE_SOURCE == "schedule" || $OPENTIDE_DRIFT == "true"
       when: never
     - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH
   artifacts:

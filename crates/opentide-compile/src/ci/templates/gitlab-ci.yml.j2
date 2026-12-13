@@ -11,11 +11,11 @@
     - if: $CI_MERGE_REQUEST_LABELS =~ /(^|,)skip-deploy(,|$)/
       when: never
 {%- endmacro %}
-{#- With --drift, a scheduled pipeline runs the drift job alone: every
-    other job is never part of one (a schedule on the default branch would
-    otherwise deploy to production). -#}
+{#- With --drift, a scheduled pipeline, and a pipeline run by hand with
+    OPENTIDE_DRIFT set, run the drift job alone: every other job is never part
+    of one (either would otherwise deploy to production). -#}
 {% macro not_scheduled() %}
-    - if: $CI_PIPELINE_SOURCE == "schedule"
+    - if: $CI_PIPELINE_SOURCE == "schedule" || $OPENTIDE_DRIFT == "true"
       when: never
 {%- endmacro %}
 {% macro install(git=false) %}
