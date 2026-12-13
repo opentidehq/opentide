@@ -9,16 +9,16 @@ exit: 2
 {
   "command": "drift fix",
   "duration_ms": 0,
-  "error": "--allow-drift belongs to opentide drift: a fix reports what it could not resolve with its own exit codes",
+  "error": "--allow-drift was given before fix, to opentide drift: put it after fix (opentide drift fix --allow-drift …)",
   "exit_code": 2,
   "failure": {
     "argument": "--allow-drift",
     "code": "usage_error",
     "crash_log": null,
-    "message": "--allow-drift belongs to opentide drift: a fix reports what it could not resolve with its own exit codes",
+    "message": "--allow-drift was given before fix, to opentide drift: put it after fix (opentide drift fix --allow-drift …)",
     "suggestion": null
   },
-  "message": "--allow-drift belongs to opentide drift: a fix reports what it could not resolve with its own exit codes",
+  "message": "--allow-drift was given before fix, to opentide drift: put it after fix (opentide drift fix --allow-drift …)",
   "next_actions": [],
   "ok": false,
   "schema_version": 1,

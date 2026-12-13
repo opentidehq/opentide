@@ -4,10 +4,42 @@ use super::Run;
 use super::dispatch::Line;
 use crate::mode::Mode;
 use crate::tree::{
-    DoctorArgs, DriftArgs, DriftCommand, DriftFixArgs, MigrateArgs, MigrateCommand, RootCommand,
-    SyncArgs, SyncCommand,
+    DoctorArgs, DriftArgs, DriftCommand, DriftFixArgs, DriftScope, MigrateArgs, MigrateCommand,
+    RootCommand, SyncArgs, SyncCommand,
 };
 use std::io::Write;
+
+/// The comparison's arguments, from the options `drift` and `drift fix`
+/// share.
+fn compare_args(scope: &DriftScope, allow_drift: bool) -> crate::commands::drift::Args {
+    crate::commands::drift::Args {
+        platform: scope.platform.as_ref().map(|platform| platform.0.clone()),
+        tenants: scope.tenants.clone(),
+        strategies: scope.strategies.clone(),
+        kinds: scope.kinds.clone(),
+        format: scope.format.clone(),
+        output: scope.output.clone(),
+        allow_drift,
+    }
+}
+
+/// The first option given to `opentide drift` itself while its subcommand
+/// `fix` was named: the options of the group before `fix` are not the
+/// fix's.
+fn misplaced_option(parent: &DriftArgs) -> Option<&'static str> {
+    let scope = &parent.scope;
+    [
+        (scope.platform.is_some(), "--platform"),
+        (!scope.tenants.is_empty(), "--tenant"),
+        (!scope.strategies.is_empty(), "--strategy"),
+        (!scope.kinds.is_empty(), "--kind"),
+        (scope.format.is_some(), "--format"),
+        (scope.output.is_some(), "--output"),
+        (parent.allow_drift, "--allow-drift"),
+    ]
+    .into_iter()
+    .find_map(|(given, name)| given.then_some(name))
+}
 
 impl Run<'_> {
     /// Runs `setup`, `doctor`, `migrate vocab-scope` or `tui`; the exit code,
@@ -80,18 +112,10 @@ impl Run<'_> {
     fn drift(&self, args: &DriftArgs) -> crate::commands::Report {
         let interrupt = self.host.interrupt.clone();
         let interrupted = || interrupt.requested();
-        let compare = crate::commands::drift::Args {
-            platform: args.platform.as_ref().map(|platform| platform.0.clone()),
-            tenants: args.tenants.clone(),
-            strategies: args.strategies.clone(),
-            kinds: args.kinds.clone(),
-            format: args.format.clone(),
-            output: args.output.clone(),
-            allow_drift: args.allow_drift,
-        };
         if let Some(DriftCommand::Fix(fix)) = &args.command {
-            return self.drift_fix(compare, fix, &interrupted);
+            return self.drift_fix(args, fix, &interrupted);
         }
+        let compare = compare_args(&args.scope, args.allow_drift);
         crate::commands::drift::run(
             &compare,
             &crate::commands::drift::Context {
@@ -105,29 +129,31 @@ impl Run<'_> {
         )
     }
 
-    /// `opentide drift fix`, from its parsed arguments. `--allow-drift` is
-    /// `opentide drift`'s, so a run that names it with `fix` is refused
-    /// rather than leaving it out.
+    /// `opentide drift fix`, from its parsed arguments. An option given to
+    /// `opentide drift` before `fix` belongs to the comparison of `drift`
+    /// alone, so a run that names one is refused rather than leaving it out.
     fn drift_fix(
         &self,
-        compare: crate::commands::drift::Args,
+        parent: &DriftArgs,
         fix: &DriftFixArgs,
         interrupted: &(dyn Fn() -> bool + Sync),
     ) -> crate::commands::Report {
         use crate::commands::drift_fix::{Args, Context, Direction, To};
-        if compare.allow_drift {
+        if let Some(option) = misplaced_option(parent) {
             return crate::commands::Report::usage(
                 crate::commands::drift_fix::COMMAND,
-                "--allow-drift belongs to opentide drift: a fix reports what it could not resolve \
-                 with its own exit codes",
+                format!(
+                    "{option} was given before fix, to opentide drift: put it after fix \
+                     (opentide drift fix {option} …)"
+                ),
                 crate::envelope::code::USAGE_ERROR,
-                "--allow-drift",
+                option,
                 None,
                 &[],
             );
         }
         let args = Args {
-            compare,
+            compare: compare_args(&fix.scope, false),
             to: fix.to.as_deref().and_then(To::parse),
             only: fix.only.as_deref().and_then(Direction::parse),
             delete: fix.delete,

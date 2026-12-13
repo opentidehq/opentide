@@ -649,12 +649,12 @@ pub struct MigrateVocabScopeArgs {
     pub force: bool,
 }
 
-/// `opentide drift`.
+/// The options `opentide drift` and `opentide drift fix` share: what the
+/// comparison reads and where its report goes.
 #[derive(Debug, Args)]
-pub struct DriftArgs {
+pub struct DriftScope {
     #[arg(
         long = "platform",
-        global = true,
         help = "Only this platform: sentinel, microsoft_defender, splunk, sentinel_one, crowdstrike, harfanglab, carbon_black_cloud, elastic, sysdig, bitdefender, graylog, exabeam, google_secops, datadog",
         value_name = "PLATFORM",
         value_parser = PlatformName
@@ -662,7 +662,6 @@ pub struct DriftArgs {
     pub platform: Option<PlatformValue>,
     #[arg(
         long = "tenant",
-        global = true,
         help = "Only this tenant, by name (repeatable)",
         action = clap::ArgAction::Append,
         value_name = "NAME"
@@ -670,7 +669,6 @@ pub struct DriftArgs {
     pub tenants: Vec<String>,
     #[arg(
         long = "strategy",
-        global = true,
         help = "Only the tenants that accept this strategy: PREVIEW or RELEASE (repeatable), or all. Default: both",
         action = clap::ArgAction::Append,
         value_name = "STRATEGY"
@@ -678,7 +676,6 @@ pub struct DriftArgs {
     pub strategies: Vec<String>,
     #[arg(
         long = "kind",
-        global = true,
         help = "Only this object kind (repeatable); `rule` is the one registered",
         action = clap::ArgAction::Append,
         value_name = "KIND"
@@ -686,18 +683,23 @@ pub struct DriftArgs {
     pub kinds: Vec<String>,
     #[arg(
         long = "format",
-        global = true,
         help = "Report format: text, markdown (an issue's body) or json (the report alone)",
         value_name = "FORMAT"
     )]
     pub format: Option<String>,
     #[arg(
         long = "output",
-        global = true,
         help = "Write the --format report to this file instead of stdout",
         value_name = "FILE"
     )]
     pub output: Option<String>,
+}
+
+/// `opentide drift`.
+#[derive(Debug, Args)]
+pub struct DriftArgs {
+    #[command(flatten)]
+    pub scope: DriftScope,
     #[arg(
         long = "allow-drift",
         help = "Report drift and exit 0 (a tenant that could not be read still exits 1)"
@@ -713,7 +715,7 @@ pub enum DriftCommand {
     #[command(
         name = "fix",
         about = "Resolve what drift found: deploy it back to the tenant, or write it back to the repository",
-        long_about = "Resolve what drift found.\n\nRuns the comparison of opentide drift, then resolves each finding in its\ndirection: --to tenant realigns the tenant with the repository through a\nnarrowed opentide deploy of exactly the drifted objects (rules by uuid,\nFalco definitions by key, memberships by the rule's uuid); --to repository\nedits the repository to hold what the tenant holds (not available yet).\nIt takes the comparison's options (--platform, --tenant, --strategy, --kind,\n--format, --output) as opentide drift does. Without --to, a finding has the direction the drift policy gives it, else\nnone and is only reported. Without --yes it is a dry run: it prints the\nplan and writes nothing. Exits 1 when a finding was left unresolved, a fix\nfailed or an object could not be read, and 2 when the comparison could not\nrun.",
+        long_about = "Resolve what drift found.\n\nRuns the comparison of opentide drift, then resolves each finding in its\ndirection: --to tenant realigns the tenant with the repository through a\nnarrowed opentide deploy of exactly the drifted objects (rules by uuid,\nFalco definitions by key, memberships by the rule's uuid); --to repository\nedits the repository to hold what the tenant holds (not available yet).\nWithout --to, a finding has the direction the drift policy gives it, else\nnone and is only reported. Without --yes it is a dry run: it prints the\nplan and writes nothing. Exits 1 when a finding was left unresolved, a fix\nfailed or an object could not be read, and 2 when the comparison could not\nrun.",
         after_help = "Examples:\n  $ opentide drift fix --to tenant --platform sysdig\n  $ opentide drift fix --to tenant --platform sysdig --yes\n  $ opentide --json drift fix --only tenant --format markdown --output drift.md"
     )]
     Fix(DriftFixArgs),
@@ -723,6 +725,8 @@ pub enum DriftCommand {
 /// `--strategy`, `--kind`, `--format`, `--output`) are `opentide drift`'s.
 #[derive(Debug, Args)]
 pub struct DriftFixArgs {
+    #[command(flatten)]
+    pub scope: DriftScope,
     #[arg(
         long = "to",
         help = "Resolve every finding in this direction, whatever the drift policy says: tenant (a narrowed deploy), repository (a write-back) or report (list, fix nothing)",

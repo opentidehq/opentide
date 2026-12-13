@@ -118,7 +118,7 @@ impl To {
 /// specifications "The drift policy"): the direction a rule of the policy
 /// gives one difference of an object, `None` for `report` or no rule.
 ///
-/// `path` is the difference's path ([`Difference::path`]), `None` for a
+/// `path` is the difference's path ([`opentide_connectors::drift::Difference::path`]), `None` for a
 /// finding that carries none (`missing`, `lingering`, `not_deployed`, or a
 /// drifted object with no field identified): those take the direction of the
 /// object's kind, platform and tenant. `--to` never reaches the policy: the

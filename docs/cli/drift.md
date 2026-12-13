@@ -127,7 +127,7 @@ opentide drift fix --to tenant --platform sysdig --yes
 opentide --json drift fix --to tenant --only tenant --format markdown --output opentide-reports/drift.md
 ```
 
-`drift fix` is a subcommand of its own, not a flag of `drift`, so `opentide drift` holds no writer. It takes the comparison's options (`--platform`, `--tenant`, `--strategy`, `--kind`, `--format`, `--output`; `--allow-drift` is `drift`'s and a usage error here) and:
+`drift fix` is a subcommand of its own, not a flag of `drift`, so `opentide drift` holds no writer. It takes the comparison's options (`--platform`, `--tenant`, `--strategy`, `--kind`, `--format`, `--output`) after `fix`; the same option given to `opentide drift` before `fix`, and `--allow-drift`, which is `drift`'s alone, are usage errors, never dropped. And:
 
 | Option | Purpose |
 |--------|---------|
