@@ -1,0 +1,17 @@
+{
+  "text": "rule short_example {\n  meta:\n    severity = \"Medium\"\n\n  events:\n    $e.metadata.event_type = \"PROCESS_LAUNCH\"\n\n  condition:\n    $e\n}\n",
+  "name": "short_example",
+  "run_state": {
+    "mask": "enabled,alerting,runFrequency",
+    "body": {
+      "enabled": true,
+      "alerting": true,
+      "runFrequency": "LIVE_CUSTOMIZABLE",
+      "scheduleCustomizations": {
+        "ensureEnrichmentCompleteness": true,
+        "lateArrivingDataAdjustment": "1800s"
+      }
+    }
+  },
+  "run_frequency": "LIVE_CUSTOMIZABLE"
+}

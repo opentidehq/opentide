@@ -100,6 +100,7 @@ tide = { class = "structured", crates = ["opentide-analysis", "opentide-compile"
 from_node = { class = "structured", crates = ["opentide-analysis", "opentide-compile", "opentide-schema", "opentide-workspace"] }
 config = { class = "structured", crates = ["opentide-analysis", "opentide-compile", "opentide-schema", "opentide-workspace"] }
 semantic = { class = "structured", crates = ["opentide-analysis", "opentide-compile", "opentide-schema", "opentide-workspace", "opentide-kql", "opentide-spl", "opentide-esql", "opentide-eql", "opentide-kuery", "opentide-lucene", "opentide-cql", "opentide-datadog", "opentide-exabeam", "opentide-falco", "opentide-yara", "opentide-yaral"] }
+sysdig_falco = { class = "structured", crates = ["opentide-analysis", "opentide-core", "opentide-falco", "opentide-lsp", "opentide-workspace"] }
 revisions = { class = "structured", crates = ["opentide-core", "opentide-schema"] }
 config_resolve = { class = "structured", crates = ["opentide-core", "opentide-schema"] }
 vocabularies = { class = "structured", crates = ["opentide-core", "opentide-schema"] }

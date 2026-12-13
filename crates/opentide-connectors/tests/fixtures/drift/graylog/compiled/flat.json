@@ -1,0 +1,56 @@
+{
+  "_scope": "DEFAULT",
+  "title": "Encoded PowerShell command",
+  "description": "A PowerShell process started with an encoded command.",
+  "priority": 3,
+  "alert": true,
+  "tags": [
+    "opentide",
+    "opentide.7f3b2a10-5c4d-4e6f-8a9b-0c1d2e3f4a5b",
+    "attack.execution"
+  ],
+  "tactics_techniques": [
+    "T1059.001"
+  ],
+  "config": {
+    "type": "aggregation-v1",
+    "query": "process_name:powershell.exe AND command_line:*-enc*",
+    "streams": [
+      "65f0c0ffee0123456789abc1"
+    ],
+    "series": [
+      {
+        "id": "count-",
+        "type": "count"
+      }
+    ],
+    "search_within_ms": 900000,
+    "execute_every_ms": 300000,
+    "use_cron_scheduling": false
+  },
+  "field_spec": {
+    "host": {
+      "data_type": "string",
+      "providers": [
+        {
+          "type": "template-v1",
+          "template": "${source.host}",
+          "require_values": false
+        }
+      ]
+    }
+  },
+  "key_spec": [
+    "host"
+  ],
+  "notification_settings": {
+    "grace_period_ms": 0,
+    "backlog_size": 0
+  },
+  "notifications": [
+    {
+      "notification_id": "65f0c0ffee0123456789abcf"
+    }
+  ],
+  "share_request": null
+}
