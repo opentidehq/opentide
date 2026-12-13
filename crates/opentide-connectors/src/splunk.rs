@@ -1982,6 +1982,8 @@ mod tests {
         keys.sort_unstable();
         keys.dedup();
         assert_eq!(keys.len(), TYPED_DEFAULTS.len());
+    }
+
     /// A body that is not the dry run's writes is never in sync, whatever
     /// the tenant holds: uncertain is changed (drift 1.3).
     #[test]
