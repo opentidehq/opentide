@@ -174,69 +174,56 @@ fn json_is_the_specs_document_in_its_key_order() {
     let text = emit(Format::Json, &report(vec![over()]));
     let parsed: serde_json::Value = serde_json::from_str(&text).unwrap();
     assert!(text.ends_with("}\n") && !text.ends_with("\n\n"));
-    let keys = |value: &serde_json::Value| -> Vec<String> {
-        value.as_object().unwrap().keys().cloned().collect()
-    };
-    // `serde_json` keeps the document's order only with `preserve_order`: read the text.
+    // Key order is the contract: the serialised document, compared as text.
     let top = opentide_cli::json::Json::parse(&text).unwrap();
-    let names = |json: &opentide_cli::json::Json| -> Vec<String> {
-        match json {
-            opentide_cli::json::Json::Object(members) => members.keys().cloned().collect(),
-            other => panic!("not an object: {other:?}"),
-        }
-    };
-    assert_eq!(names(&top), ["window", "results", "summary"]);
-    let result = top.get("results").unwrap();
-    let opentide_cli::json::Json::Array(items) = result else {
-        panic!("results is not an array")
-    };
-    assert_eq!(
-        names(&items[0]),
-        [
-            "rule",
-            "platform",
-            "tenant",
-            "status",
-            "level",
-            "reason",
-            "fidelity",
-            "plan",
-            "window",
-            "schedule",
-            "alerts",
-            "daily_mean",
-            "daily_peak",
-            "daily",
-            "interval",
-            "source_events",
-            "lower_bound",
-            "notes",
-            "queries_sent",
-            "base",
-            "budget",
-            "breaches",
-            "exception"
-        ]
+    let expected = concat!(
+        r#"{"window":{"from":"2026-11-20T00:00:00Z","to":"2026-12-04T00:00:00Z","days":14},"#,
+        r#""results":[{"rule":{"uuid":"9f3c2a1e-0d4b-4c6e-8a2f-1b7d5e3c9a40","name":"Rare parent of rundll32","path":"rules/rundll32_rare_parent.yaml"},"#,
+        r#""platform":"sentinel","tenant":"sentinel-prod","status":"over","level":"error","reason":null,"#,
+        r#""fidelity":"replayed","plan":"folded","#,
+        r#""window":{"from":"2026-11-20T00:00:00Z","to":"2026-12-04T00:00:00Z","days":14},"#,
+        r#""schedule":{"every":"1h","lookback":"2h","delay":"5m","runs":336},"#,
+        r#""alerts":577,"daily_mean":41.2,"daily_peak":{"date":"2026-11-26","alerts":97},"#,
+        r#""daily":[38,41,29,44,40,39,97,42,35,37,31,36,33,35],"interval":null,"source_events":1840233,"#,
+        r#""lower_bound":[],"notes":[],"queries_sent":2,"#,
+        r#""base":{"daily_mean":3.2,"daily_peak":{"date":"2026-11-26","alerts":9}},"#,
+        r#""budget":{"daily_mean":5,"daily_peak":25,"max_increase":null,"breach":"error","unmeasured":"error","estimated_breach":"error","grandfather":true,"#,
+        r#""from":{"daily_mean":"[budget]","daily_peak":"[budget]","max_increase":"[budget]","breach":"[budget]","unmeasured":"as breach","estimated_breach":"as breach","grandfather":"[budget]"}},"#,
+        r#""breaches":["daily_mean","daily_peak"],"exception":null}],"#,
+        r#""summary":{"within":0,"over":1,"grandfathered":0,"excepted":0,"incomplete":0,"no_data":0,"unsupported":0,"unreachable":0,"would_deactivate":0,"skipped":0}}"#
     );
-    assert_eq!(
-        names(top.get("summary").unwrap()),
-        [
-            "within",
-            "over",
-            "grandfathered",
-            "excepted",
-            "incomplete",
-            "no_data",
-            "unsupported",
-            "unreachable",
-            "would_deactivate",
-            "skipped"
-        ]
+    assert_eq!(top.to_compact(), expected);
+    // The optional keys follow `exception`, and `interval` and `exception` hold their order too.
+    let mut full = over();
+    full.measurement.interval = Some(SampleInterval {
+        daily_mean: Range {
+            low: 30.5,
+            high: 52.0,
+        },
+        daily_peak: Range {
+            low: 80.0,
+            high: 120.0,
+        },
+    });
+    full.exception = Some(ExceptionRef {
+        name: "DET-1".into(),
+        owner: "soc".into(),
+        expires: date(2027, 1, 15),
+    });
+    full.samples = vec![Sample {
+        key: vec!["h".into()],
+        alerts: 2,
+    }];
+    full.cause = Some("why".into());
+    let text = emit(Format::Json, &report(vec![full]));
+    let compact = opentide_cli::json::Json::parse(&text).unwrap().to_compact();
+    assert!(
+        compact.contains(
+            r#""interval":{"daily_mean":{"low":30.5,"high":52},"daily_peak":{"low":80,"high":120}}"#
+        ),
+        "{compact}"
     );
-    assert_eq!(
-        keys(&parsed["window"]),
-        ["days", "from", "to"].map(String::from)
-    );
+    assert!(compact.contains(r#""exception":{"name":"DET-1","owner":"soc","expires":"2027-01-15"},"samples":[{"key":["h"],"alerts":2}],"cause":"why"}"#), "{compact}");
     assert_eq!(
         parsed["window"],
         serde_json::json!({"from": "2026-11-20T00:00:00Z", "to": "2026-12-04T00:00:00Z", "days": 14})
@@ -737,7 +724,15 @@ fn markdown_has_a_section_only_for_the_levels_present() {
     assert!(quiet.contains("# opentide backtest: within budget\n"));
     assert!(!quiet.contains("##"));
     let empty = markdown_of(Vec::new());
-    assert!(empty.contains("# opentide backtest: nothing measured\n"));
+    assert!(empty.contains("# opentide backtest: no rules selected\n"));
+    let mut skipped = plain(Status::Skipped, Level::Off, &[]);
+    skipped.measurement = unmeasured();
+    skipped.reason = Some(SkipReason::Unchanged);
+    let nothing = markdown_of(vec![skipped.clone(), skipped]);
+    assert!(
+        nothing.contains("# opentide backtest: nothing to measure\n"),
+        "{nothing}"
+    );
 }
 
 #[test]
@@ -954,7 +949,9 @@ fn markdown_names_why_an_unmeasured_result_was_not() {
     result.cause = Some("set SENTINEL_TENANT_ID\nand SENTINEL_CLIENT_SECRET".into());
     let text = markdown_of(vec![result]);
     assert!(
-        text.contains("- Not measured: set SENTINEL_TENANT_ID and SENTINEL_CLIENT_SECRET\n"),
+        text.contains(
+            "- Not measured: set SENTINEL\\_TENANT\\_ID and SENTINEL\\_CLIENT\\_SECRET\n"
+        ),
         "{text}"
     );
     assert!(!text.contains("- Measured:"), "{text}");
@@ -1085,11 +1082,12 @@ fn sarif_of_two_results_has_one_per_result_and_each_rule_once() {
         .iter()
         .map(|r| r["ruleId"].as_str().unwrap())
         .collect();
+    // Sorted by tenant: sentinel-dev first.
     assert_eq!(
         ids,
         [
-            "backtest/daily_mean",
             "backtest/no_data",
+            "backtest/daily_mean",
             "backtest/no_data"
         ]
     );
@@ -1213,7 +1211,7 @@ fn every_format_masks_a_secret_in_what_it_prints_but_not_the_tenant() {
     }
     assert!(emit(Format::Json, &run).contains("rule *** name"));
     assert!(emit(Format::Table, &run).contains("***"));
-    assert!(emit(Format::Markdown, &run).contains("token *** refused"));
+    assert!(emit(Format::Markdown, &run).contains("token \\*\\*\\* refused"));
 }
 
 #[test]
@@ -1335,4 +1333,96 @@ fn markdown_leaves_the_budget_s_max_increase_out_when_it_is_not_checked() {
         "- Budget: `daily_mean` 5 (`[budget]`), `daily_peak` 25 (`[budget]`), `max_increase`"
     ));
     assert!(text.contains("`breach` error (`[budget]`)\n"));
+}
+
+#[test]
+fn every_format_is_the_same_bytes_whatever_order_the_results_come_in() {
+    let mut a = named("A", "tenant-b", Status::Over, Level::Error, &SPEC_DAILY);
+    a.rule.uuid = "00000000-0000-4000-8000-000000000001".into();
+    let mut b = named("B", "tenant-a", Status::NoData, Level::Warning, &[0; 14]);
+    b.rule.uuid = "00000000-0000-4000-8000-000000000002".into();
+    let mut c = named("C", "tenant-a", Status::NoData, Level::Warning, &[0; 14]);
+    c.rule.uuid = "00000000-0000-4000-8000-000000000001".into();
+    let mut d = named("D", "tenant-a", Status::Within, Level::Off, &FLAT_14);
+    d.platform = PlatformId::Splunk;
+    let forward = vec![a, b, c, d];
+    let mut reversed = forward.clone();
+    reversed.reverse();
+    for format in Format::ALL {
+        let one = emit(format, &report(forward.clone()));
+        let two = emit(format, &report(reversed.clone()));
+        assert_eq!(one, two, "{format:?}");
+    }
+    let table = emit(Format::Table, &report(reversed));
+    let at = |name: &str| {
+        table
+            .find(&format!("\n{name} "))
+            .unwrap_or_else(|| panic!("{name} in {table}"))
+    };
+    // Platform first (sentinel before splunk, which is off here), then tenant, then uuid.
+    assert!(at("C") < at("B") && at("B") < at("A"), "{table}");
+}
+
+#[test]
+fn markdown_escapes_a_cause_like_any_other_free_text() {
+    let mut result = named("rule", "tenant", Status::Unreachable, Level::Error, &[]);
+    result.measurement = unmeasured();
+    result.cause = Some("set `X` <b>now</b> & ping @octocat [a](http://e)".into());
+    let text = markdown_of(vec![result]);
+    assert!(
+        text.contains("- Not measured: set \\`X\\` &lt;b&gt;now&lt;/b&gt; &amp; ping @\u{200b}octocat \\[a\\](http://e)\n"),
+        "{text}"
+    );
+}
+
+#[test]
+fn table_and_sarif_name_the_variables_to_set_for_an_unreachable_tenant() {
+    let mut result = named("rule", "tenant", Status::Unreachable, Level::Error, &[]);
+    result.measurement = unmeasured();
+    result.cause = Some("set SENTINEL_CLIENT_SECRET".into());
+    let table = table_of(vec![result.clone()]);
+    assert!(
+        table.ends_with("\nNot measured, rule on tenant: set SENTINEL_CLIENT_SECRET\n"),
+        "{table}"
+    );
+    let sarif = sarif_of(vec![result]);
+    let text = sarif["runs"][0]["results"][0]["message"]["text"]
+        .as_str()
+        .unwrap();
+    assert!(
+        text.contains("; not measured: set SENTINEL_CLIENT_SECRET;"),
+        "{text}"
+    );
+}
+
+#[test]
+fn a_sarif_fingerprint_follows_rule_tenant_and_status_not_the_limit_and_has_a_region() {
+    let fingerprint = |breaches: Vec<Breach>, status: Status, tenant: &str| -> String {
+        let mut result = plain(status, Level::Error, &FLAT_14);
+        result.breaches = breaches;
+        result.tenant = tenant.into();
+        sarif_of(vec![result])["runs"][0]["results"][0]["partialFingerprints"]["opentide/backtest/v1"]
+            .as_str()
+            .unwrap()
+            .to_owned()
+    };
+    let mean = fingerprint(vec![Breach::DailyMean], Status::Over, "t");
+    assert_eq!(
+        mean,
+        fingerprint(vec![Breach::DailyPeak], Status::Over, "t")
+    );
+    assert_ne!(
+        mean,
+        fingerprint(vec![Breach::DailyMean], Status::NoData, "t")
+    );
+    assert_ne!(
+        mean,
+        fingerprint(vec![Breach::DailyMean], Status::Over, "u")
+    );
+    let document = sarif_of(vec![over()]);
+    assert_valid_sarif(&document);
+    assert_eq!(
+        document["runs"][0]["results"][0]["locations"][0]["physicalLocation"]["region"],
+        serde_json::json!({"startLine": 1})
+    );
 }

@@ -95,6 +95,9 @@ fn message(report: &Report, result: &BacktestResult) -> String {
     if let Some(fidelity) = measurement.fidelity {
         text.push_str(&format!("; {}", fidelity.name()));
     }
+    if let Some(cause) = &result.cause {
+        text.push_str(&format!("; not measured: {}", flat(cause)));
+    }
     text.push_str(&format!(
         "; window {} to {}",
         report.window.from, report.window.to
@@ -141,7 +144,13 @@ pub fn document(report: &Report, results: &[BacktestResult]) -> Json {
         .map(|(result, level)| {
             let id = rule_id(result);
             let fingerprint = opentide_core::text::sha256_hex(
-                format!("{}\u{1f}{}\u{1f}{id}", result.rule.uuid, result.tenant).as_bytes(),
+                format!(
+                    "{}\u{1f}{}\u{1f}{}",
+                    result.rule.uuid,
+                    result.tenant,
+                    result.status.name()
+                )
+                .as_bytes(),
             );
             Json::object([
                 ("ruleId", Json::str(&id)),
@@ -155,7 +164,10 @@ pub fn document(report: &Report, results: &[BacktestResult]) -> Json {
                     "locations",
                     Json::Array(vec![Json::object([(
                         "physicalLocation",
-                        Json::object([("artifactLocation", artifact_location(&result.rule.path))]),
+                        Json::object([
+                            ("artifactLocation", artifact_location(&result.rule.path)),
+                            ("region", Json::object([("startLine", Json::Int(1))])),
+                        ]),
                     )])]),
                 ),
                 (

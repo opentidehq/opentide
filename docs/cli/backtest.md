@@ -77,7 +77,7 @@ Merge it through a pull request that `CODEOWNERS` routes to the budget's owners,
 
 ### SARIF
 
-SARIF 2.1.0 for code scanning. One result for each result at level `info` or above, on the rule's file, so the breach shows on the diff: `error` is `error`, `warning` is `warning` and `info` is `note`. The rule id is `backtest/<status>`, and for an `over` result the first limit it breached: `backtest/daily_mean`, `backtest/daily_peak` or `backtest/max_increase`. The message names every limit and the counts. Each result carries a fingerprint of the rule, the tenant and the rule id, so code scanning follows it from run to run.
+SARIF 2.1.0 for code scanning. One result for each result at level `info` or above, on the rule's file, so the breach shows on the diff: `error` is `error`, `warning` is `warning` and `info` is `note`. The rule id is `backtest/<status>`, and for an `over` result the first limit it breached: `backtest/daily_mean`, `backtest/daily_peak` or `backtest/max_increase`. The message names every limit and the counts. Each result carries a fingerprint of the rule, the tenant and the status (not the limit breached), so code scanning follows it from run to run.
 
 ### What a report never prints
 

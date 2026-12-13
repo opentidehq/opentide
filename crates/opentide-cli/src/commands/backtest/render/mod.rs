@@ -87,7 +87,12 @@ pub struct Report {
 
 /// The report as text in `format`.
 pub fn emit(format: Format, report: &Report) -> String {
-    let results = redacted(&report.results, &report.secrets);
+    let mut sorted = report.results.clone();
+    // The same bytes whatever order the results were measured in.
+    sorted.sort_by(|a, b| {
+        (a.platform, &a.tenant, &a.rule.uuid).cmp(&(b.platform, &b.tenant, &b.rule.uuid))
+    });
+    let results = redacted(&sorted, &report.secrets);
     match format {
         Format::Table => table::render(&results),
         Format::Json => json::render(&report.window, &results),
@@ -220,6 +225,27 @@ pub fn flat(text: &str) -> String {
         .collect()
 }
 
+/// Free text as Markdown prose that cannot format, link, mention or inject
+/// HTML: one line, with backticks, angle brackets, `&`, `@`, `|` and the
+/// characters Markdown gives a meaning escaped.
+pub fn prose(text: &str) -> String {
+    let mut out = String::new();
+    for character in flat(text).chars() {
+        match character {
+            '<' => out.push_str("&lt;"),
+            '>' => out.push_str("&gt;"),
+            '&' => out.push_str("&amp;"),
+            '@' => out.push_str("@\u{200b}"),
+            '`' | '\\' | '*' | '_' | '[' | ']' | '|' | '#' | '~' => {
+                out.push('\\');
+                out.push(character);
+            }
+            other => out.push(other),
+        }
+    }
+    out
+}
+
 /// A grouping key as one line: its columns joined by ` / `.
 pub fn key_text(sample: &Sample) -> String {
     flat(&sample.key.join(" / "))
@@ -247,6 +273,20 @@ mod tests {
         assert_eq!(mean_text(41.2142), "41.2");
         assert_eq!(limit_text(5.0), "5");
         assert_eq!(limit_text(2.5), "2.5");
+    }
+
+    #[test]
+    fn prose_cannot_format_link_mention_or_inject_html() {
+        assert_eq!(
+            prose("a `b` <i>&</i>"),
+            "a \\`b\\` &lt;i&gt;&amp;&lt;/i&gt;"
+        );
+        assert_eq!(
+            prose("ping @octo [x](y) *z* _w_ | #1 ~s"),
+            "ping @\u{200b}octo \\[x\\](y) \\*z\\* \\_w\\_ \\| \\#1 \\~s"
+        );
+        assert_eq!(prose("a\nb\\c"), "a b\\\\c");
+        assert_eq!(prose("héllo ✓"), "héllo ✓");
     }
 
     #[test]

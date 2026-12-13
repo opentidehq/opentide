@@ -54,6 +54,17 @@ pub fn render(results: &[BacktestResult]) -> String {
         lines.push(String::new());
         lines.push(format!("* over budget. Reproduce: {}", reproduce(first)));
     }
+    for result in rows.iter().filter(|result| result.cause.is_some()) {
+        if let Some(cause) = &result.cause {
+            lines.push(String::new());
+            lines.push(format!(
+                "Not measured, {} on {}: {}",
+                flat(&result.rule.name),
+                flat(&result.tenant),
+                flat(cause)
+            ));
+        }
+    }
     for result in rows.iter().filter(|result| !result.samples.is_empty()) {
         lines.push(String::new());
         lines.push(format!(

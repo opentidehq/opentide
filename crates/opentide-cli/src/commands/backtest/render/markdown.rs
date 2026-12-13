@@ -17,9 +17,10 @@ use jiff::Span;
 use opentide_compile::backtest::{BacktestResult, Breach, Key, Level, Status};
 use opentide_core::escape::{self, Escapes};
 
+use super::prose;
 use super::sparkline::sparkline;
 use super::{Report, breached, flat, limit_text, listed, mean_text, measured, reproduce};
-use crate::commands::drift::markdown::{code, plain};
+use crate::commands::drift::markdown::code;
 
 /// The first line of every report: a pipeline that keeps one comment finds it
 /// by this marker.
@@ -43,11 +44,16 @@ pub fn render(report: &Report, results: &[BacktestResult]) -> String {
     let mut out = String::new();
     out.push_str(MARKER);
     out.push_str("\n\n");
+    let skipped = results
+        .iter()
+        .filter(|result| result.status == Status::Skipped)
+        .count();
     out.push_str(&title(
         errors.len(),
         warnings.len(),
         notes.len(),
         results.len(),
+        skipped,
     ));
     let window = &report.window;
     let _ = write!(
@@ -80,7 +86,7 @@ fn plural(count: usize, word: &str) -> String {
 }
 
 /// The heading: what the reader must act on first.
-fn title(errors: usize, warnings: usize, notes: usize, all: usize) -> String {
+fn title(errors: usize, warnings: usize, notes: usize, all: usize, skipped: usize) -> String {
     let head = "# opentide backtest";
     if errors + warnings > 0 {
         let mut parts = Vec::new();
@@ -93,10 +99,12 @@ fn title(errors: usize, warnings: usize, notes: usize, all: usize) -> String {
         format!("{head}: {}\n", parts.join(", "))
     } else if notes > 0 {
         format!("{head}: no errors or warnings\n")
-    } else if all > 0 {
-        format!("{head}: within budget\n")
+    } else if all == 0 {
+        format!("{head}: no rules selected\n")
+    } else if skipped == all {
+        format!("{head}: nothing to measure\n")
     } else {
-        format!("{head}: nothing measured\n")
+        format!("{head}: within budget\n")
     }
 }
 
@@ -125,7 +133,7 @@ fn section(report: &Report, result: &BacktestResult) -> String {
         let _ = writeln!(out, "- Reason: `{}`", reason.name());
     }
     if let Some(cause) = &result.cause {
-        let _ = writeln!(out, "- Not measured: {}", plain(&flat(cause)));
+        let _ = writeln!(out, "- Not measured: {}", prose(cause));
     }
     for breach in &result.breaches {
         let _ = writeln!(out, "- Breached: {}", breach_text(result, *breach));
@@ -468,6 +476,10 @@ mod tests {
         );
         let thirty = "x".repeat(30);
         assert_eq!(commented(&thirty, "c"), format!("{thirty} # c"));
+        let thirty_one = "x".repeat(31);
+        assert_eq!(commented(&thirty_one, "c"), format!("{thirty_one} # c"));
+        let thirty_two = "x".repeat(32);
+        assert_eq!(commented(&thirty_two, "c"), format!("{thirty_two} # c"));
         let long = "x".repeat(40);
         assert_eq!(commented(&long, "c"), format!("{long} # c"));
     }
@@ -482,16 +494,24 @@ mod tests {
     #[test]
     fn the_title_names_errors_then_warnings_then_what_is_left() {
         assert_eq!(
-            title(1, 2, 3, 9),
+            title(1, 2, 3, 9, 0),
             "# opentide backtest: 1 error, 2 warnings\n"
         );
-        assert_eq!(title(0, 1, 0, 9), "# opentide backtest: 1 warning\n");
-        assert_eq!(title(2, 0, 0, 9), "# opentide backtest: 2 errors\n");
+        assert_eq!(title(0, 1, 0, 9, 0), "# opentide backtest: 1 warning\n");
+        assert_eq!(title(2, 0, 0, 9, 0), "# opentide backtest: 2 errors\n");
         assert_eq!(
-            title(0, 0, 1, 9),
+            title(0, 0, 1, 9, 0),
             "# opentide backtest: no errors or warnings\n"
         );
-        assert_eq!(title(0, 0, 0, 1), "# opentide backtest: within budget\n");
-        assert_eq!(title(0, 0, 0, 0), "# opentide backtest: nothing measured\n");
+        assert_eq!(title(0, 0, 0, 1, 0), "# opentide backtest: within budget\n");
+        assert_eq!(title(0, 0, 0, 2, 1), "# opentide backtest: within budget\n");
+        assert_eq!(
+            title(0, 0, 0, 2, 2),
+            "# opentide backtest: nothing to measure\n"
+        );
+        assert_eq!(
+            title(0, 0, 0, 0, 0),
+            "# opentide backtest: no rules selected\n"
+        );
     }
 }
