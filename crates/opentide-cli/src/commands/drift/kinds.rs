@@ -153,6 +153,7 @@ fn falco(workspace: &Workspace, owned: &Owned, in_scope: &[&str]) -> Vec<Item> {
         platform: Some(PLATFORM),
         retire: false,
         selecting: false,
+        keys: &[],
         rules: &none,
     });
     run.items

@@ -4,9 +4,43 @@ use super::Run;
 use super::dispatch::Line;
 use crate::mode::Mode;
 use crate::tree::{
-    DoctorArgs, DriftArgs, MigrateArgs, MigrateCommand, RootCommand, SyncArgs, SyncCommand,
+    DoctorArgs, DriftArgs, DriftCommand, DriftFixArgs, DriftScope, MigrateArgs, MigrateCommand,
+    RootCommand, SyncArgs, SyncCommand,
 };
 use std::io::Write;
+
+/// The comparison's arguments, from the options `drift` and `drift fix`
+/// share.
+fn compare_args(scope: &DriftScope, allow_drift: bool) -> crate::commands::drift::Args {
+    crate::commands::drift::Args {
+        platform: scope.platform.as_ref().map(|platform| platform.0.clone()),
+        tenants: scope.tenants.clone(),
+        strategies: scope.strategies.clone(),
+        kinds: scope.kinds.clone(),
+        format: scope.format.clone(),
+        output: scope.output.clone(),
+        allow_drift,
+        inflight_max_age: None,
+    }
+}
+
+/// The first option given to `opentide drift` itself while its subcommand
+/// `fix` was named: the options of the group before `fix` are not the
+/// fix's.
+fn misplaced_option(parent: &DriftArgs) -> Option<&'static str> {
+    let scope = &parent.scope;
+    [
+        (scope.platform.is_some(), "--platform"),
+        (!scope.tenants.is_empty(), "--tenant"),
+        (!scope.strategies.is_empty(), "--strategy"),
+        (!scope.kinds.is_empty(), "--kind"),
+        (scope.format.is_some(), "--format"),
+        (scope.output.is_some(), "--output"),
+        (parent.allow_drift, "--allow-drift"),
+    ]
+    .into_iter()
+    .find_map(|(given, name)| given.then_some(name))
+}
 
 impl Run<'_> {
     /// Runs `setup`, `doctor`, `migrate vocab-scope` or `tui`; the exit code,
@@ -79,17 +113,12 @@ impl Run<'_> {
     fn drift(&self, args: &DriftArgs) -> crate::commands::Report {
         let interrupt = self.host.interrupt.clone();
         let interrupted = || interrupt.requested();
+        if let Some(DriftCommand::Fix(fix)) = &args.command {
+            return self.drift_fix(args, fix, &interrupted);
+        }
+        let compare = compare_args(&args.scope, args.allow_drift);
         crate::commands::drift::run(
-            &crate::commands::drift::Args {
-                platform: args.platform.as_ref().map(|platform| platform.0.clone()),
-                tenants: args.tenants.clone(),
-                strategies: args.strategies.clone(),
-                kinds: args.kinds.clone(),
-                format: args.format.clone(),
-                output: args.output.clone(),
-                allow_drift: args.allow_drift,
-                inflight_max_age: None,
-            },
+            &compare,
             &crate::commands::drift::Context {
                 repo: self.globals.repo.as_deref(),
                 env: self.env,
@@ -97,6 +126,63 @@ impl Run<'_> {
                 proxy: self.globals.proxy.as_deref(),
                 version: &self.host.version,
                 interrupted: &interrupted,
+            },
+        )
+    }
+
+    /// `opentide drift fix`, from its parsed arguments. An option given to
+    /// `opentide drift` before `fix` belongs to the comparison of `drift`
+    /// alone, so a run that names one is refused rather than leaving it out.
+    fn drift_fix(
+        &self,
+        parent: &DriftArgs,
+        fix: &DriftFixArgs,
+        interrupted: &(dyn Fn() -> bool + Sync),
+    ) -> crate::commands::Report {
+        use crate::commands::drift_fix::{Args, Context, Direction, To};
+        if let Some(option) = misplaced_option(parent) {
+            return crate::commands::Report::usage(
+                crate::commands::drift_fix::COMMAND,
+                format!(
+                    "{option} was given before fix, to opentide drift: put it after fix \
+                     (opentide drift fix {option} …)"
+                ),
+                crate::envelope::code::USAGE_ERROR,
+                option,
+                None,
+                &[],
+            );
+        }
+        let args = Args {
+            compare: compare_args(&fix.scope, false),
+            to: fix.to.as_deref().and_then(To::parse),
+            only: fix.only.as_deref().and_then(Direction::parse),
+            delete: fix.delete,
+            yes: fix.yes,
+        };
+        let json = self.mode == Mode::Json;
+        let lines = crate::commands::deploy_send::Lines {
+            sink: self.host.log_sink.clone(),
+            console: self.console(self.host.stderr_tty),
+            silent: matches!(self.mode, Mode::Json | Mode::Mcp),
+            quiet: self.globals.quiet,
+            progress: crate::render::progress::Progress::from_env(self.env).enabled(),
+            terminal: self.mode == Mode::Human && self.host.stderr_tty,
+            live: None,
+        };
+        crate::commands::drift_fix::run(
+            &args,
+            &Context {
+                repo: self.globals.repo.as_deref(),
+                env: self.env,
+                cwd: &self.cwd,
+                proxy: self.globals.proxy.as_deref(),
+                version: &self.host.version,
+                interrupted,
+                now: jiff::Timestamp::now(),
+                lines,
+                json,
+                debug: self.globals.debug,
             },
         )
     }

@@ -67,7 +67,7 @@ pub(super) fn log_unrouted(
 
 /// The run's sender, before it sends anything.
 pub(super) fn sender<'s, 'c>(
-    args: &Args,
+    args: &'s Args,
     cx: &'s Context<'c>,
     workspace: &'s Workspace,
     compile: &'s opentide_compile::Context<'s>,
@@ -81,6 +81,7 @@ pub(super) fn sender<'s, 'c>(
         compile,
         runs,
         wide: args.wide,
+        tenants: &args.tenants,
         persist: args.persist_state_externally
             || cx
                 .env
