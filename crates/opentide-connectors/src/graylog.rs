@@ -863,10 +863,10 @@ const SERVER_FIELDS: [&str; 7] = [
 /// The members whose items are a set: Graylog's tags and ATT&CK ids.
 const SETS: [&str; 2] = ["tags", "tactics_techniques"];
 
-/// Whether the definition the tenant *holds* is what a `PUT` of *sent*, with
+/// Whether the definition the tenant *holds* is what a `PUT` of *expected*, with
 /// `?schedule=<enabled>`, would leave, so that deploying it changes nothing.
 ///
-/// A `PUT` replaces the whole definition, so every member opentide sends has
+/// A `PUT` replaces the whole definition, so every member of *expected* has
 /// the same value on the tenant, and every other member the tenant holds is
 /// one Graylog writes itself ([`SERVER_FIELDS`]) or is empty (`null`, `""`,
 /// `[]`, `{}`). A member opentide sent once and no longer sends keeps its value
@@ -879,11 +879,12 @@ const SETS: [&str; 2] = ["tags", "tactics_techniques"];
 /// the tenant's `state` must be `ENABLED` when `enabled`, `DISABLED` otherwise.
 /// A definition that answers no `state` (or another word) is not known to be
 /// scheduled as wanted, and is not unchanged, so a disablement is never
-/// skipped. `sent` is the body a deploy sends ([`update_body`]), aliases resolved.
+/// skipped. `state` is never read from *expected*, whose members are the body of
+/// a `PUT` ([`update_body`], aliases resolved): `enabled` alone decides it.
 #[must_use]
-pub fn unchanged(held: &Json, sent: &Json, enabled: bool) -> bool {
+pub fn unchanged(held: &Json, expected: &Json, enabled: bool) -> bool {
     let wanted = if enabled { "ENABLED" } else { "DISABLED" };
-    held.get("state").and_then(Json::as_str) == Some(wanted) && same_object(sent, held, true)
+    held.get("state").and_then(Json::as_str) == Some(wanted) && same_object(expected, held, true)
 }
 
 /// Whether *held* has what *sent* has and nothing more: an object's members one
@@ -892,13 +893,18 @@ fn same_object(sent: &Json, held: &Json, top: bool) -> bool {
     let (Some(sent), Some(held)) = (sent.as_object(), held.as_object()) else {
         return false;
     };
-    sent.iter().all(|(key, value)| match held.get(key) {
-        Some(have) if top && SETS.contains(&key.as_str()) => same_set(value, have),
-        Some(have) => same(value, have),
-        None => is_empty(value),
-    }) && held.iter().all(|(key, have)| {
-        sent.contains_key(key) || (top && SERVER_FIELDS.contains(&key.as_str())) || is_empty(have)
-    })
+    sent.iter()
+        .filter(|(key, _)| !(top && *key == "state"))
+        .all(|(key, value)| match held.get(key) {
+            Some(have) if top && SETS.contains(&key.as_str()) => same_set(value, have),
+            Some(have) => same(value, have),
+            None => is_empty(value),
+        })
+        && held.iter().all(|(key, have)| {
+            sent.contains_key(key)
+                || (top && SERVER_FIELDS.contains(&key.as_str()))
+                || is_empty(have)
+        })
 }
 
 /// Whether a member sent and the one held are the same value.
@@ -2476,6 +2482,27 @@ mod tests {
         bare.as_object_mut().unwrap().shift_remove("state");
         assert!(!unchanged(&bare, &json_of(SENT), true));
         assert!(!unchanged(&bare, &json_of(SENT), false));
+    }
+
+    #[test]
+    fn a_state_in_the_expected_body_is_not_read() {
+        let mut expected = json_of(SENT);
+        expected
+            .as_object_mut()
+            .unwrap()
+            .insert("state".into(), "DISABLED".into());
+        // The tenant's state must match `enabled`, whatever the body says.
+        assert!(unchanged(&held_with(|_| {}), &expected, true));
+        assert!(!unchanged(&held_with(|_| {}), &expected, false));
+        expected
+            .as_object_mut()
+            .unwrap()
+            .insert("state".into(), "ENABLED".into());
+        assert!(unchanged(
+            &held_with(|held| held["state"] = "DISABLED".into()),
+            &expected,
+            false
+        ));
     }
 
     #[test]
