@@ -2010,6 +2010,16 @@ severity = "warning"
 command = ["lint"]
 target = { family = "rule", platform = "sysdig" }
 ops = [
+    { op = "set", path = "configurations.sysdig.condition", value = "spawned_process and concat(proc.name, \"-\", proc.pname) = bash-sshd\n" },
+]
+
+[[kind]]
+id = "falco-modifier-unsupported"
+codes = ["falco_modifier_unsupported"]
+severity = "error"
+command = ["validate"]
+target = { family = "rule", platform = "sysdig" }
+ops = [
     { op = "set", path = "configurations.sysdig.condition", value = "spawned_process and proc.name = anyof (bash, sh)\n" },
 ]
 

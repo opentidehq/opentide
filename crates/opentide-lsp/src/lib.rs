@@ -15,6 +15,7 @@
 mod blocks;
 mod checks;
 mod edit;
+mod falco_config;
 mod fixes;
 mod frame;
 mod handlers;

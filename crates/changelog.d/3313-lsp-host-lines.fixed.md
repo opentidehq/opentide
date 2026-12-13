@@ -1,2 +1,0 @@
-#### `opentide-lsp`
-- **Selection ranges, folding ranges, UUID lookup and Tide schema detection read lines as LSP 3.17 does** ([#3313](https://github.com/opentidehq/opentide/issues/3313)). A document whose lines end in a lone `\r` was one line to `textDocument/selectionRange` (the whole document), `textDocument/foldingRange`, go-to-definition on a UUID and the check that a YAML file names a Tide schema. A line now ends at `\n`, at `\r\n` or at a lone `\r`.

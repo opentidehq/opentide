@@ -1,0 +1,28 @@
+# A hosts mapping that sets five identifier fields. Expected constraint code: microsoft_defender_entity_identifier.
+name: Microsoft Defender invalid block (rule-microsoft-defender-entity-identifiers.yaml)
+metadata:
+  uuid: e504720d-ecba-4dda-9492-b3d293e9423f
+  schema: rule::1.0
+  version: 1
+  created: "2026-11-24"
+  modified: "2026-11-24"
+  tlp: clear
+description: |
+  Invalid Microsoft Defender block fixture.
+response:
+  alert_severity: Medium
+configurations:
+  microsoft_defender:
+    enabled: true
+    schema: platform::microsoft_defender::1.0
+    status: STAGING
+    query: DeviceProcessEvents | take 1
+    schedule:
+      frequency: 1H
+    entities:
+      hosts:
+        - device_id: DeviceId
+          name: DeviceName
+          dns_domain: DnsDomain
+          netbios_name: NetBiosName
+          nt_domain: NtDomain

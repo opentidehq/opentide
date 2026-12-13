@@ -354,8 +354,8 @@ file) and builds in `CARGO_TARGET_DIR`; `--cap-lints false` keeps the build's ow
 reuse a warm build; without them, cargo-mutants copies the tree and builds the workspace from
 scratch. A whole crate takes hours; `--shard k/n` splits it, `-f <file>` and `-F <regex>` narrow it.
 
-The `--in-diff` run is required before review for a pull request that adds or changes Rust logic,
-with its counts in the PR body ([`mutants`](../../.agents/skills/mutants/SKILL.md) section 6).
+A pull request runs no mutation testing (since 2026-12-12): the nightly mutates each night's diff
+([`mutants`](../../.agents/skills/mutants/SKILL.md) section 6).
 
 ### Every night
 
@@ -478,12 +478,10 @@ behind #3240 to #3243 had.
   `choose!` and its command dispatch `dispatch!`, from 201 mutants to 154, none of them an arm or
   a guard: 110 from the code as it was, and 44 new ones, a body replaced in each of the 22
   functions its arms moved to, all 44 caught.
-- **Pull requests: the counts line, checked.** A step of `PR gate` itself
-  (`scripts/ci/pr_mutants.py`; a second or two, no job of its own, so pull requests pay no runner
-  for it) fails a pull request that changes Rust cargo-mutants mutates without
-  a `cargo mutants --in-diff: N caught, 0 missed` line (or misses each `equivalent:` with a reason,
-  or `not needed:` with one). It runs nothing; the review checks the line is true by running the
-  mutants of the diff's riskiest function. The nightly stays the backstop.
+- **Pull requests: no counts line (since 2026-12-12).** A step of `PR gate` once failed a pull
+  request that changed mutated Rust without a `cargo mutants --in-diff` counts line. The runs it
+  asked for, sharded across agent sessions for the CLI and the connectors, held merges back for
+  hours, so it was removed: the nightly mutates every night's diff and files what survives.
 
 ### What is mutated: the census's digest and the oracles (2026-12-09)
 

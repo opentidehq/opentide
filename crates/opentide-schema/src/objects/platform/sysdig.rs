@@ -75,9 +75,10 @@ pub struct SysdigException {
     /// One Falco field (the single-field form) or a list of fields (the tuple form).
     pub fields: OneOrMany,
     /// Comparison operators, leading and trailing blanks ignored. Tuple form: a list aligned with
-    /// `fields`, each a Falco operator or a modified operator; default `=` for each field.
-    /// Single-field form: `in`, `pmatch`, `intersects`, or a modified operator (`startswith oneof`);
-    /// default `in`.
+    /// `fields`, each a Falco operator or, in Falco only, a modified operator; default `=` for
+    /// each field.
+    /// Single-field form: `in`, `pmatch`, `intersects`, or, in Falco only, a modified operator
+    /// (`startswith oneof`): Sysdig parses no modifier (`falco_modifier_unsupported`); default `in`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub comps: Option<OneOrMany>,
     /// Tuple form: a list of rows, each a list aligned with `fields`. An item is a value or a list

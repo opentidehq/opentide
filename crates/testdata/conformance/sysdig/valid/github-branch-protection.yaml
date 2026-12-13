@@ -1,0 +1,28 @@
+# Hand-written in Sysdig's shape: fields Sysdig serves for github.
+name: Conformance github-branch-protection
+metadata:
+  uuid: 2d30da5b-19a0-5876-bca4-8bd8e5500262
+  schema: rule::1.0
+  version: 1
+  created: '2026-12-11'
+  modified: '2026-12-11'
+  tlp: clear
+  author: opentide
+  organisation:
+    uuid: 6f1d2c3b-4a5e-4f60-8a71-9b2c3d4e5f60
+    name: opentide
+description: |
+  A valid github rule: fields Sysdig serves for github.
+response:
+  alert_severity: Low
+configurations:
+  sysdig:
+    enabled: true
+    schema: platform::sysdig::1.0
+    status: STAGING
+    name: Conformance github-branch-protection
+    source: github
+    condition: >-
+      github.type = branch_protection_rule and github.action = deleted
+    output: >-
+      Branch protection removed (repo=%github.repo user=%github.user)

@@ -106,13 +106,13 @@ edits = [{ path = "objects/rules/rule-0006-crowdstrike-deploy-only.yaml", find =
 [fixtures.tide-corpus-defender-entity-identifier]
 kind = "tide-corpus"
 source = "tests/fixtures/tide_corpus/current"
-about = "tide-corpus whose Defender rule maps #1884's entities: a registry value without its `key`, which Graph refuses at deploy (`microsoft_defender_entity_identifier`, an error at `entities.registry_values.0`), and beside the issue's account by UPN an account by name alone (`microsoft_defender_impacted_asset_identifier`, a warning). Its query ends without the `project` the base corpus has, so the columns those entities name are the table's and #1885's output checks report nothing"
-edits = [{ path = "objects/rules/rule-0002-defender-kql.yaml", find = "    entities:\n      hosts:\n        - device_id: DeviceId\n", replace = "    entities:\n      accounts:\n        - upn: InitiatingProcessAccountUpn\n        - name: AccountName\n      registry_values:\n        - value_name: RegistryValueName   # no key\n" }, { path = "objects/rules/rule-0002-defender-kql.yaml", find = "      | take 1\n      | project Timestamp, DeviceId, ReportId\n", replace = "      | take 1\n" }]
+about = "tide-corpus whose Defender rule maps a device with five identifier fields, which Graph refuses when it enables the rule (`microsoft_defender_entity_identifier`, an error at `entities.hosts.0`, #3500), and beside #1884's account by UPN an account by name alone (`microsoft_defender_impacted_asset_identifier`, a warning). Its query ends without the `project` the base corpus has, so the columns those entities name are the table's and #1885's output checks report nothing"
+edits = [{ path = "objects/rules/rule-0002-defender-kql.yaml", find = "    entities:\n      hosts:\n        - device_id: DeviceId\n", replace = "    entities:\n      accounts:\n        - upn: InitiatingProcessAccountUpn\n        - name: AccountName\n      hosts:\n        - device_id: DeviceId\n          name: DeviceName\n          dns_domain: DeviceDnsDomain\n          netbios_name: DeviceNetBiosName\n          nt_domain: DeviceNtDomain\n" }, { path = "objects/rules/rule-0002-defender-kql.yaml", find = "      | take 1\n      | project Timestamp, DeviceId, ReportId\n", replace = "      | take 1\n" }]
 
 [fixtures.tide-corpus-defender-limits]
 kind = "tide-corpus"
 source = "tests/fixtures/tide_corpus/current"
-about = "tide-corpus with its Microsoft Defender rule past limits Microsoft's custom detection docs set (#1890): four `{{Column}}` columns in `alert.title` (`microsoft_defender_placeholder_limit`, validate's and lint's) and `frequency: NRT` on a query with a comment (`microsoft_defender_nrt_query`, lint's); the query projects the four columns, so #1885's output checks find nothing"
+about = "tide-corpus with its Microsoft Defender rule past limits Graph enforces (#1890, #3500): four `{{Column}}` columns in `alert.title` (`microsoft_defender_placeholder_limit`, an error, validate's and lint's) and `frequency: NRT` on a query with a comment (`microsoft_defender_nrt_query`, lint's); the query projects the four columns, so #1885's output checks find nothing"
 edits = [{ path = "objects/rules/rule-0002-defender-kql.yaml", find = "      title: Defender KQL Rule\n", replace = "      title: '{{DeviceName}} ran {{FileName}} as {{AccountName}} from {{FolderPath}}'\n" }, { path = "objects/rules/rule-0002-defender-kql.yaml", find = "      frequency: 1H\n", replace = "      frequency: NRT\n" }, { path = "objects/rules/rule-0002-defender-kql.yaml", find = "    query: |\n      DeviceProcessEvents\n", replace = "    query: |\n      // one device\n      DeviceProcessEvents\n" }, { path = "objects/rules/rule-0002-defender-kql.yaml", find = "      | project Timestamp, DeviceId, ReportId\n", replace = "      | project Timestamp, DeviceId, ReportId, DeviceName, FileName, AccountName, FolderPath\n" }]
 
 [fixtures.tide-corpus-harfanglab-sigma]
@@ -283,6 +283,17 @@ kind = "copy"
 source = "tests/golden/fixtures/deploy-tenants"
 about = "`deploy-tenants` whose Sysdig bindings record the rules under earlier names: Sysdig keeps a rule's name on update, so a deploy replaces both, and the dry run's rows carry `replaces` and `replaces_name` (#3509)"
 edits = [{ path = ".opentide/states/deployment/00000000-0000-4000-8047-000000000032.json", find = "\"name\": \"Sysdig rule the tenant lost\"", replace = "\"name\": \"Sysdig rule before its rename\"" }, { path = ".opentide/states/deployment/00000000-0000-4000-8047-000000000033.json", find = "\"name\": \"Sysdig rule to disable the tenant lost\"", replace = "\"name\": \"Sysdig rule to disable before its rename\"" }]
+
+[fixtures.deploy-falco-definitions]
+kind = "copy"
+source = "tests/golden/fixtures/deploy-falco-definitions"
+about = "a Sysdig workspace with two tenants and `[[macros]]` and `[[lists]]` in `sysdig.toml` (#3560) whose entries are in every state: a list to update on one tenant and create on the other, an append to create, a base switched off (retirable) and an append the file dropped, with the state file of the tenant that records them (#3457)"
+
+[fixtures.deploy-falco-definitions-staging]
+kind = "copy"
+source = "tests/golden/fixtures/deploy-falco-definitions"
+about = "`deploy-falco-definitions` whose rule is in STAGING, so a PREVIEW run sends it: a narrowed run writes the entries that rule names and nothing the file dropped (#3457)"
+edits = [{ path = "objects/rules/tune-shell.yaml", find = "    status: PRODUCTION\n", replace = "    status: STAGING\n" }]
 
 [fixtures.deploy-defender-read-refused]
 kind = "copy"
@@ -2375,6 +2386,39 @@ command = "deploy"
 variant = "dry-run-sysdig-replace"
 args = ["deploy", "--dry-run", "--platform", "sysdig", "--strategy", "PREVIEW", "--strategy", "RELEASE", "--all", "--keep-deprecated"]
 fixtures = ["deploy-sysdig-renamed"]
+
+# #3457: the dry run shows one row per entry and tenant (`create`, `update`,
+# `delete`, `retirable`) with its `kind` and `append`, and sends nothing.
+[[case]]
+command = "deploy"
+variant = "dry-run-falco-definitions"
+args = ["deploy", "--dry-run", "--platform", "sysdig", "--strategy", "PREVIEW", "--strategy", "RELEASE", "--all", "--keep-deprecated"]
+fixtures = ["deploy-falco-definitions"]
+
+# #3457: a run that retires definitions shows the base the file dropped as a
+# `retire` row.
+[[case]]
+command = "deploy"
+variant = "dry-run-falco-definitions-retire"
+args = ["deploy", "--dry-run", "--platform", "sysdig", "--strategy", "RELEASE", "--all", "--retire-definitions", "--keep-deprecated"]
+fixtures = ["deploy-falco-definitions"]
+
+# #3457: a PREVIEW run is narrowed: it writes only the entries its rules name,
+# so the plan holds no delete and no retirable base.
+[[case]]
+command = "deploy"
+variant = "dry-run-falco-definitions-narrowed"
+args = ["deploy", "--dry-run", "--platform", "sysdig", "--strategy", "PREVIEW", "--all", "--keep-deprecated"]
+fixtures = ["deploy-falco-definitions-staging"]
+
+# #3457: `--retire-definitions` reads the whole workspace for what names a
+# base, so a run narrowed by `--uuid`, or one that is not a RELEASE run, is a
+# usage error (exit 2).
+[[case]]
+command = "deploy"
+variant = "retire-definitions-not-release"
+args = ["deploy", "--dry-run", "--strategy", "PREVIEW", "--retire-definitions", "--all"]
+fixtures = ["deploy-falco-definitions"]
 
 # #1657: retiring a Splunk rule also deletes the saved searches an earlier
 # name of it left, which only the tenant knows: a dry run that plans only a

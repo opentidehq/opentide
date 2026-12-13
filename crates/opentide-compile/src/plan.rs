@@ -1069,6 +1069,40 @@ pub fn read_object_file(fs: &dyn FileSystem, path: &Path) -> Result<NodeRef, Obj
     document.root_ref().ok_or(ObjectFileProblem::Empty)
 }
 
+/// The rule files a run has read, each parsed once: a plan read twice (the
+/// dry run's own, and the one that counts what `--all` leaves out, #3489)
+/// does not parse every file again. A file is read through the first `fs` it
+/// is asked for with; a cache lives for one run.
+#[derive(Debug, Default)]
+pub struct ReadCache {
+    files: std::sync::Mutex<std::collections::HashMap<PathBuf, Result<NodeRef, ObjectFileProblem>>>,
+}
+
+impl ReadCache {
+    /// [`read_object_file`], from the cache when `path` was read before.
+    ///
+    /// # Errors
+    ///
+    /// [`ObjectFileProblem`], as [`read_object_file`] gives it (also cached).
+    pub fn read(&self, fs: &dyn FileSystem, path: &Path) -> Result<NodeRef, ObjectFileProblem> {
+        let cached = self
+            .files
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .get(path)
+            .cloned();
+        if let Some(read) = cached {
+            return read;
+        }
+        let read = read_object_file(fs, path);
+        self.files
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .insert(path.to_path_buf(), read.clone());
+        read
+    }
+}
+
 /// Why a plan could not be made.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum PlanError {
@@ -4280,5 +4314,45 @@ mod tests {
         );
         assert_eq!(scope.files, [rules.join("a.yaml")]);
         assert_eq!(scope.nested, ["objects/rules/sub/b.yaml"]);
+    }
+
+    /// #3489: a file read twice through one cache is read and parsed once,
+    /// and a file that does not read keeps its problem.
+    #[test]
+    fn a_cache_reads_each_file_once() {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+
+        use opentide_workspace::fs::{DirEntry, EntryKind};
+
+        struct Counted(AtomicUsize);
+        impl FileSystem for Counted {
+            fn read(&self, path: &Path) -> std::io::Result<Vec<u8>> {
+                self.0.fetch_add(1, Ordering::Relaxed);
+                opentide_workspace::OsFs.read(path)
+            }
+            fn kind(&self, path: &Path) -> std::io::Result<EntryKind> {
+                opentide_workspace::OsFs.kind(path)
+            }
+            fn read_dir(&self, path: &Path) -> std::io::Result<Vec<DirEntry>> {
+                opentide_workspace::OsFs.read_dir(path)
+            }
+            fn resolve(&self, path: &Path) -> PathBuf {
+                opentide_workspace::OsFs.resolve(path)
+            }
+        }
+
+        let dir = tempfile::tempdir().unwrap();
+        let good = dir.path().join("a.yaml");
+        let missing = dir.path().join("gone.yaml");
+        std::fs::write(&good, "name: a\n").unwrap();
+        let fs = Counted(AtomicUsize::new(0));
+        let cache = ReadCache::default();
+        assert!(cache.read(&fs, &good).is_ok());
+        assert!(cache.read(&fs, &good).is_ok());
+        assert_eq!(fs.0.load(Ordering::Relaxed), 1, "the second read is cached");
+        let first = cache.read(&fs, &missing);
+        assert!(matches!(first, Err(ObjectFileProblem::Unreadable(_))));
+        assert_eq!(cache.read(&fs, &missing), first);
+        assert_eq!(fs.0.load(Ordering::Relaxed), 2, "a failure is cached too");
     }
 }

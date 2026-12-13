@@ -92,3 +92,54 @@ fn a_parse_given_finds_what_the_engine_s_own_parse_finds() {
     assert!(compared >= 100, "{compared} files");
     assert!(with_blocks > 0);
 }
+
+/// A host with one snapshotted Sysdig tenant that has no rule.
+struct Snapshotted;
+
+impl opentide_analysis::WorkspaceHost for Snapshotted {
+    fn document(&self, _uri: &str) -> Option<String> {
+        None
+    }
+
+    fn documents(&self) -> Vec<(String, String)> {
+        Vec::new()
+    }
+
+    fn sysdig_tenants(&self) -> Option<std::sync::Arc<opentide_core::sysdig::Tenants>> {
+        Some(std::sync::Arc::new(
+            [(
+                "eu3".to_owned(),
+                std::sync::Arc::new(opentide_core::sysdig::TenantNames::default()),
+            )]
+            .into_iter()
+            .collect(),
+        ))
+    }
+}
+
+/// #3493 (c): the parse-taking entry point resolves a Sysdig block's names
+/// against the host's tenant snapshots, as [`analyze_blocks`] does: an `append_to_rule`
+/// the tenant lacks is an error naming it, and not an empty result.
+#[test]
+fn analyze_blocks_parsed_resolves_names_against_the_snapshots() {
+    let text = "name: A\nmetadata:\n  uuid: 11111111-1111-4111-8111-111111111111\n  \
+                schema: rule::1.1\nconfigurations:\n  sysdig:\n    enabled: true\n    \
+                schema: platform::sysdig::1.0\n    name: A\n    source: syscall\n    \
+                append_to_rule: Terminal shell in container\n    condition: evt.type=execve\n";
+    let document = opentide_core::node::load(text).unwrap();
+    let parsed = opentide_analysis::analyze_blocks_parsed(&Snapshotted, text, &document);
+    let unknown: Vec<_> = parsed
+        .iter()
+        .filter(|d| d.code == opentide_analysis::codes::FALCO_UNKNOWN_RULE)
+        .collect();
+    assert_eq!(unknown.len(), 1, "{parsed:?}");
+    assert!(unknown[0].message.contains("eu3"), "{}", unknown[0].message);
+    assert_eq!(
+        format!("{parsed:?}"),
+        format!(
+            "{:?}",
+            opentide_analysis::analyze_blocks(&Snapshotted, text)
+        ),
+        "the parsed entry point reports what the text one does"
+    );
+}

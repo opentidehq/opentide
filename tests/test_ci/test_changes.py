@@ -545,22 +545,21 @@ def test_the_nightlys_features_are_a_full_runs() -> None:
         ("xtask/src/codegen.rs", {"wiring"}),
         ("src/opentide/data/vocabulary/README.md", set()),
         # Shared configuration runs every check, as a push does.
-        ("Cargo.lock", {"vocab", "fields", "stubs", "wiring", "website", "verify", "fuzz"}),
+        ("Cargo.lock", {"vocab", "fields", "stubs", "wiring", "website", "verify"}),
         (
             ".github/workflows/ci.yml",
-            {"vocab", "fields", "stubs", "wiring", "website", "verify", "fuzz"},
+            {"vocab", "fields", "stubs", "wiring", "website", "verify"},
         ),
-        # The fuzzing engine's smoke test (`fuzz-smoke`, #2761): the engine, the command
-        # that builds and runs it, and the toolchain. A crate's `build` checks stay quiet.
-        ("crates/opentide-fuzz-engine/src/hooks.rs", {"fuzz", "wiring"}),
-        ("crates/opentide-fuzz-engine/Cargo.toml", {"fuzz", "website"}),
-        ("xtask/src/fuzz/wrapper.rs", {"fuzz", "wiring"}),
-        # `magic` and `kql` are the smoke test's fixtures (the harness crate, #2760).
-        ("crates/opentide-fuzz/src/targets/builtin.rs", {"fuzz", "wiring"}),
-        ("crates/opentide-fuzz/seeds/magic/zeros", {"fuzz"}),
+        # The fuzzing engine and harness: no check of their own on a pull request or a
+        # push; the nightly fuzzes them (engine-fuzz.yml). A crate's `build` checks stay quiet.
+        ("crates/opentide-fuzz-engine/src/hooks.rs", {"wiring"}),
+        ("crates/opentide-fuzz-engine/Cargo.toml", {"website"}),
+        ("xtask/src/fuzz/wrapper.rs", {"wiring"}),
+        ("crates/opentide-fuzz/src/targets/builtin.rs", {"wiring"}),
+        ("crates/opentide-fuzz/seeds/magic/zeros", set()),
         (
             "rust-toolchain.toml",
-            {"vocab", "fields", "stubs", "wiring", "website", "verify", "fuzz"},
+            {"vocab", "fields", "stubs", "wiring", "website", "verify"},
         ),
         ("xtask/src/bench/mod.rs", {"wiring"}),
         # The files outside a crate that the language wiring test reads.

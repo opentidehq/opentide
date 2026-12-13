@@ -82,7 +82,7 @@ Both harnesses were checked to fail when the engine is wrong (a reordered list-o
 | `icontains`, `startswith`, `endswith`, `glob`, `iglob`, `pmatch`, `regex` | string (`startswith`, `endswith` also buffer) | yes |
 | `bcontains`, `bstartswith` | buffer; values are an even number of hex digits | yes |
 | `in`, `intersects` | every non-list type; the only operators (with `exists`) for list fields; list fields only for `CHARBUF`, `UINT64`, `RELTIME`, `ABSTIME`, `BOOL`, `IPADDR`, `IPNET` | yes |
-| modifiers `oneof`, `anyof`, `allof` | after string operators; on IP fields only with `=`, `!=` | yes; `falco_newer_syntax` (libs 0.25.0) |
+| modifiers `oneof`, `anyof`, `allof` | after string operators; on IP fields only with `=`, `!=` | yes; `falco_newer_syntax` (libs 0.25.0). In a Sysdig block, on every source, `falco_modifier_unsupported`: none of Sysdig's validators parses a modifier (EU3, 2026-12-11), so write `in (...)` or expand with `or`/`and` |
 
 All proven by `compiler.json` (each operator against `CHARBUF`, `BYTEBUF`, `BOOL`, numeric, `IPADDR`, `IPNET`, list fields) and `compile.rs` `operators_values_and_transformers`.
 
@@ -187,4 +187,4 @@ Counts agree with all 15 warnings of `compiler.json`.
 - A port given as a service name is a warning: whether it resolves depends on the agent host's `/etc/services`.
 - Not reported: unused macros and lists (`LOAD_UNUSED_*`), `skip-if-unknown-filter`, `warn_evttypes`: the block has no keys for them.
 - Fields the Sysdig agent adds beyond libsinsp and the published plugins are unknown: an error, as on Falco OSS.
-- **Documented differences from Falco OSS**, the only ones the oracle allows: an undefined macro or list, a tuning of a rule the default rules do not have, and an event type libsinsp's table lacks. Falco OSS refuses them; on a Sysdig tenant the first three may be ones Sysdig manages and the event one the Sysdig agent knows, so the engine warns (`falco_unknown_macro`, `falco_unknown_list`, `falco_unknown_rule`, `falco_unknown_event`).
+- **Documented differences from Falco OSS**, the only ones the oracle allows: an undefined macro or list, a tuning of a rule the default rules do not have, and an event type libsinsp's table lacks. Falco OSS refuses them; on a Sysdig tenant the first three may be ones Sysdig manages and the event one the Sysdig agent knows, so the engine warns (`falco_unknown_macro`, `falco_unknown_list`, `falco_unknown_rule`, `falco_unknown_event`). One goes the other way: an operator modifier (`oneof`, `anyof`, `allof`), which Falco OSS loads and Sysdig refuses (`falco_modifier_unsupported`, #3499), so the engine refuses it in a Sysdig block.

@@ -1,6 +1,0 @@
-- **The Tide YAML grammar's scopes are those of a YAML file** ([#1809](https://github.com/opentidehq/opentide/issues/1809)). The scopes shipped in 1.0.0 are renamed, so an editor, a theme or a `semanticTokenScopes` setting that keys on them no longer matches.
-  - A key: `variable.other.property.tide` is now `entity.name.tag.yaml.tide`.
-  - A plain value: `string.unquoted.plain.tide` is now `string.unquoted.plain.out.yaml.tide`.
-  - The text of a block scalar: `string.unquoted.block.tide` is now `string.unquoted.block.yaml.tide`.
-  - A quoted value: `string.quoted.opentide` is now `string.quoted.opentide string.unquoted.plain.out.yaml.tide`.
-  - An enumeration member: `variable.other.enummember.tide` is now `variable.other.enummember.tide support.constant.enum.tide`.

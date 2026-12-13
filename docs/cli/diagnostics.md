@@ -242,14 +242,17 @@ Every finding `opentide validate` and `opentide lint` report carries a stable `c
 | [`exabeam_wildcard_in_phrase`](#exabeam_wildcard_in_phrase) | A quoted Exabeam value with a space holds * or ?, which Exabeam does not expand inside a phrase. |
 | [`external_id_in_rule`](#external_id_in_rule) | A rule still carries a vendor rule id key, which belongs in deployment state. |
 | [`external_id_shape`](#external_id_shape) | A vendor rule id in deployment state has the wrong form. |
-| [`falco_append_condition`](#falco_append_condition) | A tuning's condition is appended to the tuned rule's condition and must start with `and` or `or`; a new rule's condition must not. |
+| [`falco_append_condition`](#falco_append_condition) | An appended condition has to start with `and` or `or`; a new rule's condition must not. |
 | [`falco_bare_list_operand`](#falco_bare_list_operand) | In a Sysdig rule of source `k8s_audit`, `in`, `intersects` or `pmatch` takes a bare word or list name instead of a list in parentheses: libsinsp accepts it, but Sysdig's `k8s_audit` validator refuses the rule at deploy. Write `in (create)`. |
+| [`falco_definition_cycle`](#falco_definition_cycle) | The `[[macros]]` and `[[lists]]` entries of `platforms/sysdig.toml` name each other in a cycle on a tenant. |
+| [`falco_definition_name`](#falco_definition_name) | A Falco macro's or list's name is not a Falco identifier. |
 | [`falco_deprecated_field`](#falco_deprecated_field) | A field Falco deprecates (`evt.dir`, `evt.latency`): it no longer carries the value it used to. |
 | [`falco_exception`](#falco_exception) | A rule exception Falco refuses: comparison operators, field and value counts, or a value the field's type cannot hold. |
 | [`falco_field_argument`](#falco_field_argument) | A known Falco field is used with an argument it refuses, or without one it requires (libsinsp's field rules: `proc.aname[N]` takes an index, `evt.arg.NAME` an event argument). |
 | [`falco_field_as_value`](#falco_field_as_value) | A constant value that is a field name: compare with `val(field)` to read the field. |
 | [`falco_invalid_regex`](#falco_invalid_regex) | The `regex` pattern does not compile. |
 | [`falco_misplaced_list`](#falco_misplaced_list) | A list is used where its expansion breaks the condition: as a macro, or as a single value; a list belongs inside a value list, `in (name)`. |
+| [`falco_modifier_unsupported`](#falco_modifier_unsupported) | An operator modifier (`anyof`, `allof`, `oneof`) in a Sysdig rule: none of Sysdig's validators parses one, so Sysdig refuses the rule. Write `in (...)`, or expand the comparison with `or` or `and`. |
 | [`falco_newer_syntax`](#falco_newer_syntax) | Syntax that only recent libsinsp releases parse (operator modifiers, `join`, `concat`, `getopt`, transformer arguments); an older Falco or Sysdig agent refuses the rule. |
 | [`falco_no_evttype`](#falco_no_evttype) | The rule cannot be narrowed to a few event types (`evt.type`), so it runs on every event; Falco and Sysdig warn about the performance penalty. |
 | [`falco_operator_type`](#falco_operator_type) | The operator does not apply to the field's type (libsinsp `flt_is_comparable`); Falco refuses to load the rule. |
@@ -405,8 +408,8 @@ Every finding `opentide validate` and `opentide lint` report carries a stable `c
 | [`microsoft_defender_column_not_in_output`](#microsoft_defender_column_not_in_output) | A column a Microsoft Defender block names is not a column of its query's output. |
 | [`microsoft_defender_column_type`](#microsoft_defender_column_type) | A Microsoft Defender entity or action is mapped from a column that holds no identifier, name or address. |
 | [`microsoft_defender_custom_details`](#microsoft_defender_custom_details) | A Microsoft Defender block's `alert.custom_details` is not a mapping of non-blank names to result columns. |
-| [`microsoft_defender_custom_details_limit`](#microsoft_defender_custom_details_limit) | A Microsoft Defender block's `alert.custom_details` is past the limits Microsoft documents. |
-| [`microsoft_defender_entity_identifier`](#microsoft_defender_entity_identifier) | A Microsoft Defender entity mapping lacks an identifier Graph requires of its kind. |
+| [`microsoft_defender_custom_details_limit`](#microsoft_defender_custom_details_limit) | A Microsoft Defender block's `alert.custom_details` is past the limits Graph and Microsoft set. |
+| [`microsoft_defender_entity_identifier`](#microsoft_defender_entity_identifier) | A Microsoft Defender entity mapping sets more than the four identifier fields Graph accepts. |
 | [`microsoft_defender_entity_kind`](#microsoft_defender_entity_kind) | A key of a Microsoft Defender block's `entities` is not an entity kind. |
 | [`microsoft_defender_entity_mapping`](#microsoft_defender_entity_mapping) | A Microsoft Defender entity mapping is empty, is not a mapping, or names a field its kind does not have. |
 | [`microsoft_defender_frequency`](#microsoft_defender_frequency) | A Microsoft Defender block's `schedule.frequency` is not `NRT`, `<n>H` or `<n>D`. |
@@ -414,10 +417,10 @@ Every finding `opentide validate` and `opentide lint` report carries a stable `c
 | [`microsoft_defender_impacted_asset_identifier`](#microsoft_defender_impacted_asset_identifier) | A Microsoft Defender device or user mapping sets no strong identifier of its impacted asset. |
 | [`microsoft_defender_incident`](#microsoft_defender_incident) | A Microsoft Defender block's `incident` is not a mapping whose `exclude_from_correlation` is `true` or `false`. |
 | [`microsoft_defender_isolation_type`](#microsoft_defender_isolation_type) | A Microsoft Defender `isolate_devices` target's `isolation_type` is not `full` or `selective`. |
-| [`microsoft_defender_lookback`](#microsoft_defender_lookback) | A Microsoft Defender block's `schedule.lookback` is not a duration, is set on a near-real-time rule, or is shorter than its frequency. |
+| [`microsoft_defender_lookback`](#microsoft_defender_lookback) | A Microsoft Defender block's `schedule.lookback` is not a duration, is set on a near-real-time rule, is shorter than its frequency, or is over 30 days. |
 | [`microsoft_defender_no_entities`](#microsoft_defender_no_entities) | A Microsoft Defender block maps no entity. |
 | [`microsoft_defender_nrt_query`](#microsoft_defender_nrt_query) | A Microsoft Defender rule runs continuously (`frequency: NRT`), and its query is one Microsoft documents NRT cannot run. |
-| [`microsoft_defender_placeholder_limit`](#microsoft_defender_placeholder_limit) | A Microsoft Defender alert title or description references more than three columns. |
+| [`microsoft_defender_placeholder_limit`](#microsoft_defender_placeholder_limit) | A Microsoft Defender alert title or description references more than the three columns Graph accepts. |
 | [`microsoft_defender_required_columns`](#microsoft_defender_required_columns) | A Microsoft Defender query's output lacks a column a custom detection needs. |
 | [`microsoft_defender_rule_absent`](#microsoft_defender_rule_absent) | A Microsoft Defender rule to disable is not on the tenant, so nothing was disabled or created. |
 | [`microsoft_defender_rule_conflict`](#microsoft_defender_rule_conflict) | Graph refused to create a Microsoft Defender rule because another rule most likely holds its display name or alert title. |
@@ -425,7 +428,7 @@ Every finding `opentide validate` and `opentide lint` report carries a stable `c
 | [`microsoft_defender_scope`](#microsoft_defender_scope) | A Microsoft Defender block's `scope` is not a non-empty list of device group names. |
 | [`microsoft_defender_severity`](#microsoft_defender_severity) | A Microsoft Defender block's `alert.severity` is not one of opentide's five severities. |
 | [`microsoft_defender_unprojected_output`](#microsoft_defender_unprojected_output) | A Microsoft Defender query returns columns nothing in its block uses. |
-| [`microsoft_defender_xdr_schedule`](#microsoft_defender_xdr_schedule) | A Microsoft Defender rule whose query reads Defender XDR data has a `schedule.frequency` Defender does not run it at, or a `schedule.lookback` Defender does not take. |
+| [`microsoft_defender_xdr_schedule`](#microsoft_defender_xdr_schedule) | Retired in opentide 1.3.0; Graph accepts a frequency or lookback outside the ones Microsoft documents, so nothing reports one (microsoft-defender-1.0 1.6). |
 | [`missing_author`](#missing_author) | Retired in opentide 0.24.0; `opentide lint` reports a missing recommended metadata field as `metadata_recommended`. |
 | [`missing_field`](#missing_field) | A configuration file is missing a required key, once it is merged with the bundled file and the parent instance. |
 | [`missing_organisation`](#missing_organisation) | Retired in opentide 0.24.0; `opentide lint` reports a missing recommended metadata field as `metadata_recommended`. |
@@ -496,6 +499,22 @@ Every finding `opentide validate` and `opentide lint` report carries a stable `c
 | [`sysdig_definition_order`](#sysdig_definition_order) | A block macro uses itself or a macro defined after it: Falco gives a macro no view of itself or later macros, and refuses it as an undefined macro. |
 | [`sysdig_deploy_partial`](#sysdig_deploy_partial) | Some of a Sysdig rule's writes landed and some did not. |
 | [`sysdig_exception_shape`](#sysdig_exception_shape) | An exception's fields, comps, and values do not have a shape Falco's rule loader accepts (`validate_exception_info`). |
+| [`sysdig_falco_base_missing`](#sysdig_falco_base_missing) | An append to a Falco macro or list has no base on the Sysdig tenant or in the run. |
+| [`sysdig_falco_changed`](#sysdig_falco_changed) | A Falco entry on the tenant was changed since the last deploy, and deploy overwrites it. |
+| [`sysdig_falco_config`](#sysdig_falco_config) | A `[[macros]]` or `[[lists]]` entry of `platforms/sysdig.toml` has a shape the entry does not allow. |
+| [`sysdig_falco_duplicate`](#sysdig_falco_duplicate) | Two enabled `[[macros]]` or `[[lists]]` entries of `platforms/sysdig.toml` are one entry on a tenant. |
+| [`sysdig_falco_failed`](#sysdig_falco_failed) | Sysdig refused a Falco entry's write, so the rules that name it are held back. |
+| [`sysdig_falco_file_moved`](#sysdig_falco_file_moved) | The workspace still has `platforms/sysdig-falco.toml`, whose Falco macros and lists now belong in `platforms/sysdig.toml`. |
+| [`sysdig_falco_in_use`](#sysdig_falco_in_use) | A Falco base to delete is still named, or Sysdig refused the delete. |
+| [`sysdig_falco_managed`](#sysdig_falco_managed) | A Falco macro or list that deploy would write is managed by Sysdig. |
+| [`sysdig_falco_name_taken`](#sysdig_falco_name_taken) | A Falco macro or list base is already defined on the Sysdig tenant. |
+| [`sysdig_falco_not_deployed`](#sysdig_falco_not_deployed) | A Sysdig rule names a macro or list that `platforms/sysdig.toml` defines for other tenants, not for one the rule reaches. |
+| [`sysdig_falco_overwritten`](#sysdig_falco_overwritten) | A Falco entry was written by someone else right after deploy's update. |
+| [`sysdig_falco_recreated`](#sysdig_falco_recreated) | A Falco entry was gone from the tenant, and deploy created it again. |
+| [`sysdig_falco_retirable`](#sysdig_falco_retirable) | A Falco base is kept on the tenant until a run retires definitions. |
+| [`sysdig_falco_retire_skipped`](#sysdig_falco_retire_skipped) | A Falco base was not retired because a rule of the run failed on the tenant. |
+| [`sysdig_falco_tenant`](#sysdig_falco_tenant) | A `[[macros]]` or `[[lists]]` entry of `platforms/sysdig.toml` names a tenant that is not one of its `[[tenants]]`. |
+| [`sysdig_falco_unverified`](#sysdig_falco_unverified) | A Falco base to retire is on a tenant with no committed snapshot. |
 | [`sysdig_list_in_value`](#sysdig_list_in_value) | A block list name appears in an exception value where Falco's expansion would not produce a value list. |
 | [`sysdig_list_self_reference`](#sysdig_list_self_reference) | A block list names itself as one of its items, so its own name stays in the expanded condition. |
 | [`sysdig_policy_disabled`](#sysdig_policy_disabled) | A policy a Sysdig rule joins is disabled on the tenant. |
@@ -504,9 +523,7 @@ Every finding `opentide validate` and `opentide lint` report carries a stable `c
 | [`sysdig_policy_missing`](#sysdig_policy_missing) | A runtime policy a Sysdig rule should join is not on the tenant. |
 | [`sysdig_policy_renamed`](#sysdig_policy_renamed) | A runtime policy has another name on the tenant than its label in the tenant setup. |
 | [`sysdig_policy_required`](#sysdig_policy_required) | A new Sysdig rule joins no runtime policy. |
-| [`sysdig_policy_type`](#sysdig_policy_type) | A policy in a Sysdig block's `policies` has a type that does not fit the block's `source`. |
 | [`sysdig_policy_type_mismatch`](#sysdig_policy_type_mismatch) | A runtime policy a Sysdig rule should join has a type that does not run the rule's source. |
-| [`sysdig_policy_unknown`](#sysdig_policy_unknown) | A policy id in a Sysdig block's `policies` is not in a tenant's snapshot. |
 | [`sysdig_policy_unrecorded`](#sysdig_policy_unrecorded) | A runtime policy holds the Sysdig rule, but deployment state does not record it and the block does not name it: deploy leaves it alone. |
 | [`sysdig_policy_write_conflict`](#sysdig_policy_write_conflict) | A runtime policy changed on the tenant while deploy added the rule to it or took it out, and the retry did not land either. |
 | [`sysdig_priority`](#sysdig_priority) | `priority` is not one of Falco's eight priorities (or `INFO`), compared case-insensitively. |
@@ -522,7 +539,7 @@ Every finding `opentide validate` and `opentide lint` report carries a stable `c
 | [`sysdig_source_managed_only`](#sysdig_source_managed_only) | The Sysdig block's `source` is one only Sysdig-managed policies hold. |
 | [`sysdig_source_unknown`](#sysdig_source_unknown) | The Sysdig block's `source` is not an event source Sysdig runs. |
 | [`sysdig_sync_failed`](#sysdig_sync_failed) | A Sysdig tenant's snapshot could not be read from the tenant, or written into the workspace. |
-| [`sysdig_tenant_policies`](#sysdig_tenant_policies) | A Sysdig tenant's `policies` is not a table of policy types, each an array of `{ id, name }`. |
+| [`sysdig_tenant_policies`](#sysdig_tenant_policies) | A Sysdig tenant's `policies` is not a flat list of `{ id, name, description }` tables. |
 | [`sysdig_tenant_unauthorized`](#sysdig_tenant_unauthorized) | A Sysdig tenant refused the API token. |
 | [`sysdig_tenant_unreachable`](#sysdig_tenant_unreachable) | A Sysdig tenant could not be reached. |
 | [`sysdig_tuning_keys`](#sysdig_tuning_keys) | A tuning (`append_to_rule`) inherits `output`, `priority`, `policies`, `source`, and `name` from the rule it tunes, so it must not set them. |
@@ -4660,19 +4677,22 @@ Write the id the platform returned. Defender and SentinelOne ids are canonical d
 
 ## falco_append_condition
 
-A tuning's condition is appended to the tuned rule's condition and must start with `and` or `or`; a new rule's condition must not.
+An appended condition has to start with `and` or `or`; a new rule's condition must not.
 
-Reported by the analysis engine in a Falco condition query, at the place in the query: as an error, a query the platform would reject, by `opentide validate` (its `queries` check) and `opentide validate query`; as a warning or a note, style, by `opentide lint` (its `queries` check). An editor running `opentide lsp start` shows both.
+Severity: error. Reported at the place in the condition:
+
+- by the analysis engine in a rule's `append_to_rule` tuning and in a block macro's `condition`: the tuning's condition is appended to the tuned rule's, and a new rule's condition must not start with `and` or `or`. It is an error by `opentide validate` (its `queries` check) and `opentide validate query`, a warning or a note by `opentide lint`; an editor running `opentide lsp start` shows both;
+- by `opentide validate` (its `configuration` check) at the `condition` of a `[[macros]]` entry of `platforms/sysdig.toml` with `append = true`: Sysdig joins a name's entries with a single space, base first.
 
 ### Example
 
-```text
-opentide validate query
+```text illustrative
+falco_append_condition: an appended macro's condition starts with `and` or `or`
 ```
 
 ### How to fix
 
-Change the query where the frame points, then run `opentide validate query` (`--file` for one rule or query file) or `opentide lint --check queries` again. The [Falco condition reference](https://falco.org/docs/concepts/rules/conditions/) describes the syntax and the commands the engine checks against.
+Start an appended condition with `and` or `or`, such as `and proc.pname = make`.
 
 ## falco_bare_list_operand
 
@@ -4689,6 +4709,38 @@ opentide validate query
 ### How to fix
 
 Change the query where the frame points, then run `opentide validate query` (`--file` for one rule or query file) or `opentide lint --check queries` again. The [Falco condition reference](https://falco.org/docs/concepts/rules/conditions/) describes the syntax and the commands the engine checks against.
+
+## falco_definition_cycle
+
+The `[[macros]]` and `[[lists]]` entries of `platforms/sysdig.toml` name each other in a cycle on a tenant.
+
+Severity: error. Reported by `opentide validate` (its `configuration` check) at the first entry of the cycle: on one tenant, a macro's condition names another entry whose text names it back (a list through its items), so no order deploys them.
+
+### Example
+
+```text illustrative
+falco_definition_cycle: the macro 'ci_shell' names itself through the entries of tenant 'sysdig-eu3'
+```
+
+### How to fix
+
+Break the cycle: remove the name from one entry's text, or define the name for another tenant only.
+
+## falco_definition_name
+
+A Falco macro's or list's name is not a Falco identifier.
+
+Severity: error. Reported by `opentide validate` (its `configuration` check) at the `name` of a `[[macros]]` or `[[lists]]` entry of `platforms/sysdig.toml`: the name has to match `[A-Za-z_][A-Za-z0-9_]*` and not be a Falco operator or keyword (`and`, `or`, `not`, `in`, `exists`, `val`, `contains`, and the rest).
+
+### Example
+
+```text illustrative
+falco_definition_name: 'ci-runners' is not a Falco name
+```
+
+### How to fix
+
+Write the name with letters, digits and underscores, not starting with a digit, such as `ci_runners`.
 
 ## falco_deprecated_field
 
@@ -4773,6 +4825,22 @@ Change the query where the frame points, then run `opentide validate query` (`--
 ## falco_misplaced_list
 
 A list is used where its expansion breaks the condition: as a macro, or as a single value; a list belongs inside a value list, `in (name)`.
+
+Reported by the analysis engine in a Falco condition query, at the place in the query: as an error, a query the platform would reject, by `opentide validate` (its `queries` check) and `opentide validate query`; as a warning or a note, style, by `opentide lint` (its `queries` check). An editor running `opentide lsp start` shows both.
+
+### Example
+
+```text
+opentide validate query
+```
+
+### How to fix
+
+Change the query where the frame points, then run `opentide validate query` (`--file` for one rule or query file) or `opentide lint --check queries` again. The [Falco condition reference](https://falco.org/docs/concepts/rules/conditions/) describes the syntax and the commands the engine checks against.
+
+## falco_modifier_unsupported
+
+An operator modifier (`anyof`, `allof`, `oneof`) in a Sysdig rule: none of Sysdig's validators parses one, so Sysdig refuses the rule. Write `in (...)`, or expand the comparison with `or` or `and`.
 
 Reported by the analysis engine in a Falco condition query, at the place in the query: as an error, a query the platform would reject, by `opentide validate` (its `queries` check) and `opentide validate query`; as a warning or a note, style, by `opentide lint` (its `queries` check). An editor running `opentide lsp start` shows both.
 
@@ -7531,9 +7599,9 @@ Write a mapping: `custom_details: {CommandLine: ProcessCommandLine}`.
 
 ## microsoft_defender_custom_details_limit
 
-A Microsoft Defender block's `alert.custom_details` is past the limits Microsoft documents.
+A Microsoft Defender block's `alert.custom_details` is past the limits Graph and Microsoft set.
 
-Severity: warning. Reported by `opentide validate` (its `schema` check) and `opentide lint` (its `queries` check) on a `microsoft_defender` block (microsoft-defender-1.0), at `alert.custom_details`, when it has more than 20 details, or when the details' names alone take more than 4 KB (4096 bytes). Microsoft's [custom detection docs](https://learn.microsoft.com/en-us/defender-xdr/custom-detection-rules) (read 2026-11-26) say: "Each rule is limited to up to 20 key-value pairs of custom details. The combined size limit for all custom details and their values in a single alert is 4 KB. If the custom details array exceeds this limit, the whole custom details array is dropped from the alert." The values are the query's results, known only when the rule runs, so opentide reports the size only when the names fill the limit on their own. Graph's answer to a 21st detail is not documented, so this is an advisory: the rule validates and deploys, and `validate --strict` reports it without failing until a tenant check settles it. `lint --strict` fails on it, as on every warning; `microsoft_defender_custom_details_limit = "info"` under `[queries.codes]` in `lint.toml` keeps it reported without failing.
+Severity: error. Reported by `opentide validate` (its `schema` check) and `opentide lint` (its `queries` check) on a `microsoft_defender` block (microsoft-defender-1.0), at `alert.custom_details`, when it has more than 20 details, or when the details' names alone take more than 4 KB (4096 bytes). Graph refuses a 21st detail when it creates the rule (`HTTP 400`, "customDetails cannot contain more than 20 entries (received 21).", observed on 2026-12-11); 20 are accepted at create and at enable. Microsoft's [custom detection docs](https://learn.microsoft.com/en-us/defender-xdr/custom-detection-rules) (read 2026-11-26) say: "Each rule is limited to up to 20 key-value pairs of custom details. The combined size limit for all custom details and their values in a single alert is 4 KB. If the custom details array exceeds this limit, the whole custom details array is dropped from the alert." The values are the query's results, known only when the rule runs, so opentide reports the size only when the names fill the limit on their own. It was a warning until opentide 1.3.0 (microsoft-defender-1.0 1.6, #3500); `opentide validate` now fails on it.
 
 ### Example
 
@@ -7553,17 +7621,17 @@ Keep the details an analyst needs first, at most 20, and keep their values short
 
 ## microsoft_defender_entity_identifier
 
-A Microsoft Defender entity mapping lacks an identifier Graph requires of its kind.
+A Microsoft Defender entity mapping sets more than the four identifier fields Graph accepts.
 
-Severity: error. Reported by `opentide validate` (its `schema` check) and by an editor running `opentide lsp start`, on a `microsoft_defender` block (microsoft-defender-1.0). Graph checks a rule's mappings when it creates the rule and each time it enables it, but not on an update to a disabled rule (#1884); whether it checks a rule created disabled is not confirmed. So a disabled rule with a bad mapping can sit in the tenant and fail on the deploy that enables it. The finding is on `entities.<kind>.<N>`, and its message names the missing field, Graph's identifier for it and the property it is sent as.
-
-One rule is enforced: a `registry_values` mapping sets `key` (identifier `RegKey`, sent as `keyColumn`). Without it Graph answers:
+Severity: error. Reported by `opentide validate` (its `schema` check) and by an editor running `opentide lsp start`, on a `microsoft_defender` block (microsoft-defender-1.0), at `entities.<kind>.<N>`. Graph maps between one and four identifiers to an entity. It creates a rule whose mapping has five, six or seven fields (`201`) and refuses it when the rule is enabled (`400`), observed on 2026-12-11:
 
 ```text illustrative
-HTTP 400 · Entity mapping for type 'RegistryValue' does not include a required identifier. Supported identifiers: RegKey | Name
+Entity 'Machine' must be mapped with between 1 and 4 identifiers, but has 5.
 ```
 
-The other kinds need any one of their fields (`microsoft_defender_entity_mapping`): Microsoft documents no further requirement for them, and none has been observed.
+(`'User'` for `accounts`.) So a rule with such a mapping deploys disabled and fails on the deploy that enables it. Only `hosts` (five fields) and `accounts` (seven) have more than four fields, so only a mapping that names most of them breaks it. The count is of the fields the mapping sets, whichever they are. The message names the kind and the number of fields.
+
+No kind requires a field now. Until opentide 1.3.0 a `registry_values` mapping had to set `key` (opentide#1884), but a mapping with `value_name` alone was created and enabled on 2026-12-11, so it is valid (microsoft-defender-1.0 1.6, #3500). A mapping needs any one of its kind's fields (`microsoft_defender_entity_mapping`).
 
 ### Example
 
@@ -7571,13 +7639,17 @@ The other kinds need any one of their fields (`microsoft_defender_entity_mapping
 configurations:
   microsoft_defender:
     entities:
-      registry_values:
-        - value_name: RegistryValueName
+      hosts:
+        - device_id: DeviceId
+          name: DeviceName
+          dns_domain: DeviceDnsDomain
+          netbios_name: DeviceNetBiosName
+          nt_domain: DeviceNtDomain
 ```
 
 ### How to fix
 
-Map the missing field to the result column that holds it, and have the query return that column: `registry_values: [{key: RegistryKey, value_name: RegistryValueName}]`.
+Split the mapping in two, each with at most four fields: `hosts: [{device_id: DeviceId, name: DeviceName, dns_domain: DeviceDnsDomain}, {netbios_name: DeviceNetBiosName, nt_domain: DeviceNtDomain}]`. Or drop the fields Defender does not need to find the entity.
 
 ## microsoft_defender_entity_kind
 
@@ -7662,7 +7734,7 @@ Write `single_alert` or `alert_per_event`, or remove the key: Defender then crea
 
 A Microsoft Defender device or user mapping sets no strong identifier of its impacted asset.
 
-Severity: warning, which `opentide validate --strict` reports without failing. Reported by `opentide validate`, `opentide lint` (its `queries` check) and an editor running `opentide lsp start`, on a `microsoft_defender` block (microsoft-defender-1.0). `hosts` and `accounts` map the alert's impacted devices and users. Microsoft's custom detection page lists the result columns its rule wizard maps to an impacted asset by itself, each a strong identifier: for a device `DeviceId` (`device_id`) or `DeviceName`, `RemoteDeviceName` (`name`); for a user `AccountObjectId` (`aad_user_id`), `AccountSid`, `InitiatingProcessAccountSid` (`sid`) or `AccountUpn`, `InitiatingProcessAccountUpn` (`upn`). Microsoft Sentinel's entity reference adds the strong combinations: a user's `name` with `nt_domain`, `dns_domain` or `upn_suffix`, and a device's `netbios_name` with `nt_domain` or `dns_domain`. A mapping with none of these (an account's `name` alone, a device's `dns_domain` alone) may not tell Defender which device or user the alert is about. Neither page says Graph refuses such a mapping, so the rule validates and deploys. The finding is on `entities.<kind>.<N>`.
+Severity: warning; `opentide validate --strict` fails on it, as on every warning. Reported by `opentide validate`, `opentide lint` (its `queries` check) and an editor running `opentide lsp start`, on a `microsoft_defender` block (microsoft-defender-1.0). `hosts` and `accounts` map the alert's impacted devices and users. Microsoft's custom detection page lists the result columns its rule wizard maps to an impacted asset by itself, each a strong identifier: for a device `DeviceId` (`device_id`) or `DeviceName`, `RemoteDeviceName` (`name`); for a user `AccountObjectId` (`aad_user_id`), `AccountSid`, `InitiatingProcessAccountSid` (`sid`) or `AccountUpn`, `InitiatingProcessAccountUpn` (`upn`). Microsoft Sentinel's entity reference adds the strong combinations: a user's `name` with `nt_domain`, `dns_domain` or `upn_suffix`, and a device's `netbios_name` with `nt_domain` or `dns_domain`. A mapping with none of these (an account's `name` alone, a device's `dns_domain` alone) may not tell Defender which device or user the alert is about. Neither page says Graph refuses such a mapping, so the rule validates and deploys. The finding is on `entities.<kind>.<N>`.
 
 ### Example
 
@@ -7720,9 +7792,9 @@ Write `full` or `selective`, lower case.
 
 ## microsoft_defender_lookback
 
-A Microsoft Defender block's `schedule.lookback` is not a duration, is set on a near-real-time rule, or is shorter than its frequency.
+A Microsoft Defender block's `schedule.lookback` is not a duration, is set on a near-real-time rule, is shorter than its frequency, or is over 30 days.
 
-Severity: error. Reported by `opentide validate` (its `schema` check) on a `microsoft_defender` block (microsoft-defender-1.0). `lookback` is beta-only and is `<n>H` or `<n>D`. Graph requires it to be at least `frequency` and does not take it with `frequency: NRT` (`1D` counts as `24H`). The finding is on `schedule.lookback`.
+Severity: error. Reported by `opentide validate` (its `schema` check) on a `microsoft_defender` block (microsoft-defender-1.0). `lookback` is beta-only and is `<n>H` or `<n>D`. Graph requires it to be at least `frequency` does not take it with `frequency: NRT` (`1D` counts as `24H`), and refuses one over 30 days (43,200 minutes: `30D` and `720H` pass, `31D` and `721H` do not) when it enables the rule, not when it creates it (`P31D` at `PT1H` was created and refused at its enable, observed on 2026-12-11). The finding is on `schedule.lookback`.
 
 ### Example
 
@@ -7736,7 +7808,7 @@ configurations:
 
 ### How to fix
 
-Remove `lookback` from a near-real-time rule, or make it at least the frequency (`frequency: 1H`, `lookback: 4H`).
+Remove `lookback` from a near-real-time rule, make it at least the frequency (`frequency: 1H`, `lookback: 4H`), and keep it to 30 days (`720H`) at most.
 
 ## microsoft_defender_no_entities
 
@@ -7788,9 +7860,9 @@ Move comments to the rule's description, and filter one table from the list with
 
 ## microsoft_defender_placeholder_limit
 
-A Microsoft Defender alert title or description references more than three columns.
+A Microsoft Defender alert title or description references more than the three columns Graph accepts.
 
-Severity: warning. Reported by `opentide validate` (its `schema` check) and `opentide lint` (its `queries` check) on a `microsoft_defender` block (microsoft-defender-1.0), at `alert.title` or `alert.description`, when the field references more than three distinct columns as `{{Column}}`. Only an identifier between the braces, with no space, counts (`{{AccountName}}`, the form the docs show): JSON or prose in braces, and `{{ AccountName }}`, whose substitution is not documented, do not. Microsoft's [custom detection docs](https://learn.microsoft.com/en-us/defender-xdr/custom-detection-rules) (read 2026-11-26) say of a dynamic alert title and description: "You can reference up to three columns in each field." A column referenced twice counts once. What Defender does with a fourth is not documented, so this is an advisory: the rule validates and deploys, and `validate --strict` reports it without failing until a tenant check settles it. `lint --strict` fails on it, as on every warning; `microsoft_defender_placeholder_limit = "info"` under `[queries.codes]` in `lint.toml` keeps it reported without failing.
+Severity: error. Reported by `opentide validate` (its `schema` check) and `opentide lint` (its `queries` check) on a `microsoft_defender` block (microsoft-defender-1.0), at `alert.title` or `alert.description`, when the field references more than three distinct columns as `{{Column}}`. Only an identifier between the braces, with no space, counts (`{{AccountName}}`, the form the docs show): JSON or prose in braces, and `{{ AccountName }}`, whose substitution is not documented, do not. Microsoft's [custom detection docs](https://learn.microsoft.com/en-us/defender-xdr/custom-detection-rules) (read 2026-11-26) say of a dynamic alert title and description: "You can reference up to three columns in each field." A column referenced twice counts once. Graph creates a rule with a fourth (`201`) and refuses it when the rule is enabled (`400`, "Dynamic properties in alertTitle and alertDescription must not exceed 3 fields.", observed on 2026-12-11), so a deploy that enables the rule fails. It was a warning until opentide 1.3.0 (microsoft-defender-1.0 1.6, #3500); `opentide validate` now fails on it.
 
 ### Example
 
@@ -7939,28 +8011,21 @@ End the query with a `project` of the columns a custom detection needs and the o
 
 ## microsoft_defender_xdr_schedule
 
-A Microsoft Defender rule whose query reads Defender XDR data has a `schedule.frequency` Defender does not run it at, or a `schedule.lookback` Defender does not take.
+Retired in opentide 1.3.0; Graph accepts a frequency or lookback outside the ones Microsoft documents, so nothing reports one (microsoft-defender-1.0 1.6).
 
-Severity: warning. Reported by the analysis engine on the KQL query of a `microsoft_defender` block that names a Defender XDR advanced hunting table: `opentide lint` (its `queries` check) and an editor running `opentide lsp start` show it; `opentide validate` does not report it. `lint --strict` fails on it, as on every warning; `microsoft_defender_xdr_schedule = "info"` under `[queries.codes]` in `lint.toml` keeps it reported without failing. Microsoft's [custom detection docs](https://learn.microsoft.com/en-us/defender-xdr/custom-detection-rules) (read 2026-11-30) say a rule runs every 24 hours, every 12 hours, every 3 hours, every hour, or continuously (NRT); a custom frequency "is available if the rule is based only on data that is ingested to Microsoft Sentinel". They also say that for a rule that includes Defender XDR data "a fixed lookback period is applied depending on the rule frequency": 30 days at `24H`, 48 hours at `12H`, 12 hours at `3H` and four hours at `1H`. Only a rule on Microsoft Sentinel data sets its own lookback.
+Severity: warning, while it was reported. A Microsoft Defender rule whose query reads Defender XDR data had a `schedule.frequency` Defender does not run it at, or a `schedule.lookback` Defender does not take.
 
-The finding is on `schedule.frequency` when it is none of `NRT`, `1H`, `3H`, `12H` and `24H` (`1D` is `24H`), and on `schedule.lookback` when it is not the one Defender applies to the frequency. A query that names no Defender XDR table may read Microsoft Sentinel data only, whose frequency and lookback are free, so nothing is judged; neither is a frequency or lookback `validate` already refuses. Whether Graph refuses or ignores such a value is not documented, so the rule may still deploy.
+Until opentide 1.3.0, the analysis engine reported it as a warning on the KQL query of a `microsoft_defender` block that names a Defender XDR table, in `opentide lint` and an editor running `opentide lsp start`. Write probes of disabled rules on a production tenant (#3500) showed Graph creating and enabling `PT2H`, `PT6H` and `P2D` as `period: Custom`, and `PT1H` with a lookback of `P7D` as sent, so the warning was wrong. No command reports `microsoft_defender_xdr_schedule` now.
 
 ### Example
 
-```yaml
-configurations:
-  microsoft_defender:
-    schedule:
-      frequency: 6H
-      lookback: 8H
-    query: |
-      DeviceProcessEvents
-      | where FileName =~ "powershell.exe"
+```text
+opentide explain microsoft_defender_lookback
 ```
 
 ### How to fix
 
-Run the rule at `1H`, `3H`, `12H`, `24H` or `NRT`, and leave `lookback` out, or write the one Defender applies: `4H`, `12H`, `48H` or `720H` (30 days). A rule that needs its own frequency or lookback reads Microsoft Sentinel data only.
+Nothing to fix: no command reports this code any more. A suppression list or SARIF baseline that names it can drop it.
 
 ## missing_author
 
@@ -9252,6 +9317,262 @@ opentide validate
 
 Change the file where the frame points, then run `opentide validate` again.
 
+## sysdig_falco_base_missing
+
+An append to a Falco macro or list has no base on the Sysdig tenant or in the run.
+
+Severity: error. Reported by `opentide deploy` on a `[[macros]]` or `[[lists]]` entry of `.opentide/configurations/platforms/sysdig.toml` (sysdig-falco-1.0, Deploy to Sysdig). On an entry with `append = true`, before its create: `GET /api/secure/falco/macros/groups?name=<name>` (lists likewise) holds no entry that is not an append, and no workspace base of that name deploys to the tenant earlier in the run. Sysdig refuses such an append (`400`, `could not find the parent`), and deploy matches that message to the same code. Nothing is written.
+
+### Example
+
+```text illustrative
+sysdig_falco_base_missing: the macro 'user_hook' appends to a definition that is on neither the tenant nor this run; Sysdig refuses an append with no base (could not find the parent)
+```
+
+### How to fix
+
+Deploy the base first: add it to the file as an entry of its own (`append = false`) on the tenant, or, if Sysdig ships the name, check the spelling and that the tenant has the Sysdig rules that define it.
+
+## sysdig_falco_changed
+
+A Falco entry on the tenant was changed since the last deploy, and deploy overwrites it.
+
+Severity: warning. Reported by `opentide deploy` on a `[[macros]]` or `[[lists]]` entry of `.opentide/configurations/platforms/sysdig.toml` (sysdig-falco-1.0, Deploy to Sysdig). Before an update, deploy reads the entry: its `version` is above the one the state file records, so someone wrote it since the last deploy. Sysdig does not check `version`, so deploy goes on and replaces the entry with the workspace's content. A state entry with no `version` (an adopted entry) gives no warning.
+
+### Example
+
+```text illustrative
+sysdig_falco_changed: the list 'ci_runners' (id 5120) is at version 5 on the tenant, above the 3 deploy last left: it was changed since, and is overwritten with the workspace's
+```
+
+### How to fix
+
+If the console edit should stay, copy it into the entry in `sysdig.toml` before the next deploy.
+
+## sysdig_falco_config
+
+A `[[macros]]` or `[[lists]]` entry of `platforms/sysdig.toml` has a shape the entry does not allow.
+
+Severity: error. Reported by `opentide validate` (its `configuration` check) and every command that loads the configuration, at the key or table it concerns: an unknown key, a missing or mistyped `name`, `tenants`, `condition` or `items`, an empty `tenants`, a macro with `items`, a list with `condition`, an appended list with no item, a flag that is no boolean, or a `macros` or `lists` that is no array of tables. The rest of the file is its model's to check (`unknown_key`, `missing_field`). Deploy sends nothing for Sysdig while one stands.
+
+### Example
+
+```text illustrative
+sysdig_falco_config: unknown key `status` in [[lists]]; it takes name, tenants, items, description, append, enabled
+```
+
+### How to fix
+
+Give each `[[macros]]` entry a `name`, its `tenants` and a `condition`, and each `[[lists]]` entry a `name`, its `tenants` and `items`; remove the key the message names. `append` and `enabled` are `true` or `false`.
+
+## sysdig_falco_duplicate
+
+Two enabled `[[macros]]` or `[[lists]]` entries of `platforms/sysdig.toml` are one entry on a tenant.
+
+Severity: error. Reported by `opentide validate` (its `configuration` check) at the second entry's `name`: two entries of one kind, name and `append` flag name the same tenant, or a macro and a list of one name do. A name has one base and one append per tenant.
+
+### Example
+
+```text illustrative
+sysdig_falco_duplicate: the list 'ci_runners' is defined for tenant 'sysdig-eu3' in another entry
+```
+
+### How to fix
+
+Give each variant of a name its own tenants (`tenants = ["sysdig-eu3"]` in one entry, `["sysdig-us2"]` in the other), merge the two, or set `enabled = false` on the one you do not want.
+
+## sysdig_falco_failed
+
+Sysdig refused a Falco entry's write, so the rules that name it are held back.
+
+Severity: error. Reported by `opentide deploy` on a `[[macros]]` or `[[lists]]` entry of `.opentide/configurations/platforms/sysdig.toml` (sysdig-falco-1.0, Deploy to Sysdig). An entry's create, update or delete was refused with a `400` that no other `sysdig_falco_*` code names, or the entry recorded in the state file is not the entry's (its name or append flag differs). The message carries Sysdig's own. For the rest of the run, every rule that names the entry on that tenant is not sent, and fails with this code too.
+
+### Example
+
+```text illustrative
+sysdig_falco_failed: create macro 'm': Sysdig refused it (HTTP 400): syntax error near 'and'
+```
+
+### How to fix
+
+Read Sysdig's message, fix the entry, and deploy again. Sysdig does not validate a macro's fields, so `opentide validate` checks them first (`falco_unknown_field`).
+
+## sysdig_falco_file_moved
+
+The workspace still has `platforms/sysdig-falco.toml`, whose Falco macros and lists now belong in `platforms/sysdig.toml`.
+
+Severity: error. Reported by `opentide validate` (its `configuration` check), by `opentide deploy` and in an editor running `opentide lsp start`, at the start of `.opentide/configurations/platforms/sysdig-falco.toml`. opentide 1.3.0 kept an organisation's Falco macros and lists for Sysdig in that file; since 1.3.1 they are the top-level `[[macros]]` and `[[lists]]` of `platforms/sysdig.toml`, beside the `[[tenants]]` they name. The old file is never read, whatever it holds, so its entries are not deployed, and deploy sends nothing for Sysdig while it stands. The deploy state of the entries, in `.opentide/states/sysdig-falco/`, stays where it is.
+
+### Example
+
+```text illustrative
+sysdig_falco_file_moved: `platforms/sysdig-falco.toml` is no longer read: move its `[[macros]]` and `[[lists]]` into `platforms/sysdig.toml`, then delete it
+```
+
+### How to fix
+
+Copy every `[[macros]]` and `[[lists]]` table of `.opentide/configurations/platforms/sysdig-falco.toml`, unchanged, to the end of `.opentide/configurations/platforms/sysdig.toml`, then delete `sysdig-falco.toml`. Each entry keeps its keys (`name`, `tenants`, `condition` or `items`, `description`, `append`, `enabled`); `opentide validate --check configuration` then checks them where they are.
+
+## sysdig_falco_in_use
+
+A Falco base to delete is still named, or Sysdig refused the delete.
+
+Severity: error. Reported by `opentide deploy` on a `[[macros]]` or `[[lists]]` entry of `.opentide/configurations/platforms/sysdig.toml` (sysdig-falco-1.0, Deploy to Sysdig). On `--retire-definitions`, a base the file dropped is deleted only when nothing names it: no workspace rule, no entry of the file, no macro of the snapshot, and, read live just before the `DELETE`, no append someone else made. The message lists each referrer. Separately, Sysdig refuses to delete a macro a rule names (`400`, `Undefined macro`), also reported with this code: the state entry stays, and the next deploy tries again.
+
+### Example
+
+```text illustrative
+sysdig_falco_in_use: the base list 'old_images' (id 5004) is still named by rule 00000000-0000-4000-8099-000000000310 (Shell), append 7312 (not made by this workspace); it is not deleted
+```
+
+### How to fix
+
+Remove the references, or leave the base where it is. A rule only the console holds is not seen by these checks: retiring a base is the operator's decision.
+
+## sysdig_falco_managed
+
+A Falco macro or list that deploy would write is managed by Sysdig.
+
+Severity: error. Reported by `opentide deploy` on a `[[macros]]` or `[[lists]]` entry of `.opentide/configurations/platforms/sysdig.toml` (sysdig-falco-1.0, Deploy to Sysdig). The entry the tenant's state file records, or one adopted by hand, has `origin` `Sysdig`. Deploy never creates, updates or deletes a Sysdig-managed entry; it may append to one. Nothing is written.
+
+### Example
+
+```text illustrative
+sysdig_falco_managed: the list 'ci_runners' (id 5120) is managed by Sysdig; opentide never writes one. Append to it with an entry of your own
+```
+
+### How to fix
+
+Remove the entry from the tenant's state file and make it an append to the managed entry (`append = true`), or give it a name of your own.
+
+## sysdig_falco_name_taken
+
+A Falco macro or list base is already defined on the Sysdig tenant.
+
+Severity: error. Reported by `opentide deploy` on a `[[macros]]` or `[[lists]]` entry of `.opentide/configurations/platforms/sysdig.toml` (sysdig-falco-1.0, Deploy to Sysdig). On an entry that is not an append, before its create: `groups?name=` holds a base of that name, Sysdig's own included, other than the one deployment state binds. Sysdig refuses a second base (`400`, `without append flag`), and deploy matches that message to the same code. Deploy never adopts an entry by itself. Nothing is written.
+
+### Example
+
+```text illustrative
+sysdig_falco_name_taken: the list 'ci_runners' is already defined on the tenant (id 5120); Sysdig refuses a second base of a name. Append to it, or adopt it by recording its id in deployment state
+```
+
+### How to fix
+
+Make the entry an append (`append = true`) to the base the tenant has, rename it, or adopt the existing entry by writing it into the tenant's state file `.opentide/states/sysdig-falco/<tenant>.json` as `{"append": false, "id": "5120", "kind": "list", "name": "ci_runners"}`; the next deploy reads it and updates it from then on.
+
+## sysdig_falco_not_deployed
+
+A Sysdig rule names a macro or list that `platforms/sysdig.toml` defines for other tenants, not for one the rule reaches.
+
+Severity: error. Reported by the analysis engine on the rule's condition (and a macro's), by `opentide validate` (its `queries` check) and in an editor running `opentide lsp start`. A bare name resolves for each tenant the rule deploys to (its `tenants`, else every Sysdig tenant of `platforms/sysdig.toml`): the block's own macros and lists, then that tenant's enabled entries, then its snapshot, then (only without a snapshot) the Falco defaults. The finding names each tenant where none of them defines the name.
+
+### Example
+
+```text illustrative
+sysdig_falco_not_deployed: `ci_runners` is a Falco list that `platforms/sysdig.toml` defines for other tenants, not for tenant `sysdig-us2`
+```
+
+### How to fix
+
+Add the tenant to the entry's `tenants`, or define the name for it in another entry, or limit the rule's `tenants` to those that have it.
+
+## sysdig_falco_overwritten
+
+A Falco entry was written by someone else right after deploy's update.
+
+Severity: error. Reported by `opentide deploy` on a `[[macros]]` or `[[lists]]` entry of `.opentide/configurations/platforms/sysdig.toml` (sysdig-falco-1.0, Deploy to Sysdig). After a `PUT`, deploy read the entry back: its `version` is above the one the `PUT` answered, or its content differs from what was sent. Sysdig does not check a definition's `version`, so the last writer wins, and this is the only way a later write is seen. The state entry is left as it was, so the next deploy warns `sysdig_falco_changed` and writes the workspace's content again.
+
+### Example
+
+```text illustrative
+sysdig_falco_overwritten: the list 'ci_runners' (id 5120) was written by someone else right after the update: it is at version 5, above the 4 the update answered
+```
+
+### How to fix
+
+Find who edits the entry in the console, and make the workspace its only writer; then deploy again.
+
+## sysdig_falco_recreated
+
+A Falco entry was gone from the tenant, and deploy created it again.
+
+Severity: warning. Reported by `opentide deploy` on a `[[macros]]` or `[[lists]]` entry of `.opentide/configurations/platforms/sysdig.toml` (sysdig-falco-1.0, Deploy to Sysdig). The entry deployment state binds answered `404`, so deploy created it again and recorded the new id (for an entry the file no longer holds, it only removes the state entry).
+
+### Example
+
+```text illustrative
+sysdig_falco_recreated: the list 'ci_runners' (id 5120) is gone from the tenant, so it is created again
+```
+
+### How to fix
+
+Nothing, unless the entry was deleted on purpose: then remove it from the file.
+
+## sysdig_falco_retirable
+
+A Falco base is kept on the tenant until a run retires definitions.
+
+Severity: warning. Reported by `opentide deploy` on a `[[macros]]` or `[[lists]]` entry of `.opentide/configurations/platforms/sysdig.toml` (sysdig-falco-1.0, Deploy to Sysdig). A base the file no longer holds for a tenant (the entry was removed, set `enabled = false`, or lost the tenant) is never deleted as a side effect: Sysdig deletes a list a macro names inside a value list, with its appends, and a deploy cannot read the tenant's rule conditions. A full run reports it, and the dry run and `--json` list it with its known `referrers`.
+
+### Example
+
+```text illustrative
+sysdig_falco_retirable: the base list 'old_images' (id 5004) is kept on the tenant and in the state file until a run retires definitions (`opentide deploy --retire-definitions`)
+```
+
+### How to fix
+
+Check the `referrers`, then run `opentide deploy --strategy RELEASE --all --retire-definitions` once a committed snapshot of the tenant is current.
+
+## sysdig_falco_retire_skipped
+
+A Falco base was not retired because a rule of the run failed on the tenant.
+
+Severity: warning. Reported by `opentide deploy` on a `[[macros]]` or `[[lists]]` entry of `.opentide/configurations/platforms/sysdig.toml` (sysdig-falco-1.0, Deploy to Sysdig). `--retire-definitions` deletes a base only when no rule of the run on the tenant failed, was held back, or ended in `sysdig_deploy_partial`: a rule that fails may be the one that names it.
+
+### Example
+
+```text illustrative
+sysdig_falco_retire_skipped: a rule failed, was held back, or ended partial on this tenant, so no Falco base is retired there
+```
+
+### How to fix
+
+Fix the failed rule and deploy again.
+
+## sysdig_falco_tenant
+
+A `[[macros]]` or `[[lists]]` entry of `platforms/sysdig.toml` names a tenant that is not one of its `[[tenants]]`.
+
+Severity: error. Reported by `opentide validate` (its `configuration` check) at the entry's `tenants`. An entry is defined on the tenants it names, and Sysdig only has the ones the workspace configures.
+
+### Example
+
+```text illustrative
+sysdig_falco_tenant: the list 'ci_runners' names tenant 'sysdig-eu9', which is no Sysdig tenant of platforms/sysdig.toml
+```
+
+### How to fix
+
+Name a tenant by the `name` of a `[[tenants]]` table of `platforms/sysdig.toml`, or add the tenant there.
+
+## sysdig_falco_unverified
+
+A Falco base to retire is on a tenant with no committed snapshot.
+
+Severity: error. Reported by `opentide deploy` on a `[[macros]]` or `[[lists]]` entry of `.opentide/configurations/platforms/sysdig.toml` (sysdig-falco-1.0, Deploy to Sysdig). `--retire-definitions` checks that no macro of the tenant names the base, which it reads from the tenant's committed snapshot (`opentide sync sysdig`). Without one deploy cannot check, and sends nothing.
+
+### Example
+
+```text illustrative
+sysdig_falco_unverified: tenant sysdig-eu3 has no committed snapshot, so deploy cannot check that nothing names the base 'old_images'; run opentide sync sysdig and commit it
+```
+
+### How to fix
+
+Run `opentide sync sysdig`, commit `.opentide/catalogs/sysdig/`, and deploy again.
+
 ## sysdig_list_in_value
 
 A block list name appears in an exception value where Falco's expansion would not produce a value list.
@@ -9301,7 +9622,7 @@ Remove the item, or name the other list you meant. To extend a list with another
 
 A policy a Sysdig rule joins is disabled on the tenant.
 
-Severity: warning. Reported by `opentide deploy` on a `sysdig` block (its preflight, before the rule is written) and by `opentide doctor --live` (its `tenant_setup` check) for a policy the tenant setup names; an editor running `opentide lsp start` shows it from the tenants' snapshots (`opentide sync sysdig`). A policy whose `enabled` is `false` takes the rule, so deploy carries on and the rule joins it, but a disabled policy raises no event: the rule cannot alert there until the policy is enabled. A rule being disabled leaves its policies and is not warned.
+Severity: warning. Reported by `opentide deploy` on a `sysdig` block (its preflight, before the rule is written) and by `opentide doctor --live` (its `tenant_setup` check) for a policy the tenant setup names; an editor running `opentide lsp start` shows it from the tenants' snapshots (`opentide sync sysdig`). A policy whose `enabled` is `false` takes the rule, so deploy carries on and the rule joins it, but a disabled policy raises no event: the rule cannot alert there until the policy is enabled. A rule being disabled leaves its policies and is not warned. The editor also checks each tenant's `[tenants.setup.policies]` in `sysdig.toml` against that tenant's snapshot, at the entry's `id`.
 
 ### Example
 
@@ -9337,7 +9658,7 @@ Name each policy once, by its Sysdig id: `policies: [101]`. The Sysdig Secure co
 
 A runtime policy a Sysdig rule should join is managed by Sysdig.
 
-Severity: error. Reported by `opentide deploy` on a `sysdig` block (sysdig-1.1, Preflight) before any write for the rule, and by `opentide doctor --live` (its `tenant_setup` check); an editor running `opentide lsp start` shows it at a rule's `configurations.sysdig.policies` item, from the tenants' snapshots (`opentide sync sysdig`). A policy whose `isDefault` is `true` or whose `templateId` is not 0 is one of Sysdig's own (the "Sysdig Runtime Threat Detection" family): it takes no custom rule, and writing it may detach it from Sysdig's updates. Deploy never writes one.
+Severity: error. Reported by `opentide deploy` on a `sysdig` block (sysdig-1.1, Preflight) before any write for the rule, and by `opentide doctor --live` (its `tenant_setup` check); an editor running `opentide lsp start` shows it at a rule's `configurations.sysdig.policies` item, from the tenants' snapshots (`opentide sync sysdig`). A policy whose `isDefault` is `true` or whose `templateId` is not 0 is one of Sysdig's own (the "Sysdig Runtime Threat Detection" family): it takes no custom rule, and writing it may detach it from Sysdig's updates. Deploy never writes one. The editor also checks each tenant's `[tenants.setup.policies]` in `sysdig.toml` against that tenant's snapshot, at the entry's `id`.
 
 ### Example
 
@@ -9353,7 +9674,7 @@ Create a custom runtime policy of the right type in Sysdig Secure (or use one yo
 
 A runtime policy a Sysdig rule should join is not on the tenant.
 
-Severity: error. Reported by `opentide deploy` on a `sysdig` block (sysdig-1.1, Preflight) before any write for the rule, and by `opentide doctor --live` (its `tenant_setup` check) for a policy the tenant setup names. Deploy lists the tenant's runtime policies once per run (`GET /api/v2/policies`) and looks each desired policy up by its id: the block's `policies`, else the tenant setup's. A policy that is not there fails the rule before anything is written, so no rule is created that joins no policy. A policy deleted between the listing and the write (`GET /api/v2/policies/{id}` answers `404`) is reported the same way.
+Severity: error. Reported by `opentide deploy` on a `sysdig` block (sysdig-1.1, Preflight) before any write for the rule, and by `opentide doctor --live` (its `tenant_setup` check) for a policy the tenant setup names. Deploy lists the tenant's runtime policies once per run (`GET /api/v2/policies`) and looks each desired policy up by its id: the block's `policies`, else the tenant setup's. A policy that is not there fails the rule before anything is written, so no rule is created that joins no policy. A policy deleted between the listing and the write (`GET /api/v2/policies/{id}` answers `404`) is reported the same way. An editor running `opentide lsp start` reports it as a warning, from the tenants' snapshots (`opentide sync sysdig`), which may predate the policy: at a rule's `configurations.sysdig.policies` item, naming the tenants whose snapshot lacks the id, and at a `[tenants.setup.policies]` entry's `id` in `sysdig.toml`.
 
 ### Example
 
@@ -9369,13 +9690,14 @@ Find the policy's id in Sysdig Secure (Policies > Runtime Policies; the id is in
 
 A runtime policy has another name on the tenant than its label in the tenant setup.
 
-Severity: warning. Reported by `opentide deploy`, once a tenant run, for a rule that joins the tenant setup's policies (its block names none), when the run read the tenant's policies; and by `opentide doctor --live` (its `tenant_setup` check) on a `sysdig` tenant (sysdig-1.1, Tenant setup). A tenant setup names each policy by its `id`, keyed by policy type; the `name` beside it is only a label for readers of the file. Deploy addresses the policy by id, so a rename in the Sysdig Secure console changes nothing it does; the warning only says the label is out of date, or was written wrong.
+Severity: warning. Reported by `opentide deploy`, once a tenant run, for a rule that joins the tenant setup's listed policies (its block names none), when the run read the tenant's policies; and by `opentide doctor --live` (its `tenant_setup` check) on a `sysdig` tenant (sysdig-1.1, Tenant setup). A tenant setup names each policy by its `id`; the `name` beside it is only a label for readers of the file (its `description` is never compared). Deploy addresses the policy by id, so a rename in the Sysdig Secure console changes nothing it does; the warning only says the label is out of date, or was written wrong. An editor running `opentide lsp start` shows it too, at the entry's `name` in `sysdig.toml`, from the tenant's snapshot (`opentide sync sysdig`).
 
 ### Example
 
 ```toml
-[tenants.setup.policies]
-falco = [{ id = 101, name = "opentide runtime detections" }]   # Sysdig now calls 101 "Runtime detections"
+[[tenants.setup.policies]]
+id = 101
+name = "opentide runtime detections"   # Sysdig now calls 101 "Runtime detections"
 ```
 
 ### How to fix
@@ -9386,7 +9708,7 @@ Change the label in the tenant setup to the policy's name on the tenant, or leav
 
 A new Sysdig rule joins no runtime policy.
 
-Severity: error. Reported by `opentide validate` (its `schema` check) on a Sysdig rule (`sysdig`) whose `configurations.sysdig.policies` is an empty list, and shown by an editor running `opentide lsp start`. With a tenant configured, `opentide validate`'s compile check, `opentide deploy --dry-run` and `opentide deploy` also report it, before any write, for a rule whose block names no `policies` on a tenant whose `[tenants.setup.policies]` names none of the type its source joins (`falco` for `syscall`); a rule to disable (status `DISABLEMENT`) is exempt. Sysdig runs only the rules a policy holds, so a rule in no policy never alerts. A block's `policies` replaces the tenant's, so an empty list does not mean "the tenant's": leave `policies` out to take them. A tuning (`append_to_rule`) joins no policy and is exempt. `opentide deploy` neither creates such a rule nor takes it out of the policies it is in.
+Severity: error. Reported by `opentide validate` (its `schema` check) on a Sysdig rule (`sysdig`) whose `configurations.sysdig.policies` is an empty list, and shown by an editor running `opentide lsp start`. A rule whose block names no `policies` joins the policies the tenant lists in `[[tenants.setup.policies]]` whose type is the one its source joins (`falco` for `syscall`, any other source its own name), the type being the tenant's own. `opentide deploy` reports it before any write for the rule when the tenant's policy listing has no listed policy of that type, `opentide deploy --dry-run` and `opentide doctor --live` likewise (the dry run from the tenant's snapshot, `opentide sync sysdig`). `opentide validate`'s compile check, `opentide lint` and an editor running `opentide lsp start` report it only when a snapshot gives the tenant's policy types, apart from the certain case of a tenant that lists no policy at all, which `validate` reports without one. A rule to disable (status `DISABLEMENT`) is exempt. Sysdig runs only the rules a policy holds, so a rule in no policy never alerts. A block's `policies` replaces the tenant's, so an empty list does not mean "the tenant's": leave `policies` out to take them. A tuning (`append_to_rule`) joins no policy and is exempt. `opentide deploy` neither creates such a rule nor takes it out of the policies it is in.
 
 ### Example
 
@@ -9400,39 +9722,19 @@ configurations:
 
 ### How to fix
 
-Name at least one Sysdig policy id (`policies: [101]`), or leave `policies` out so the rule joins the tenant's policies, and give each tenant a policy of the source's type:
+Name at least one Sysdig policy id (`policies: [101]`), or leave `policies` out so the rule joins the tenant's policies, and list in each tenant a policy of the source's type:
 
 ```toml
-[tenants.setup.policies]
-falco = [{ id = 101, name = "opentide runtime detections" }]
+[[tenants.setup.policies]]
+id = 101
+name = "opentide runtime detections"
 ```
-
-## sysdig_policy_type
-
-A policy in a Sysdig block's `policies` has a type that does not fit the block's `source`.
-
-Severity: error. Shown by an editor running `opentide lsp start`, at the item of `configurations.sysdig.policies`, from the tenants' snapshots (`opentide sync sysdig`). A rule of source `syscall` (the default) or `observation` joins a `falco` policy; a rule of any other source joins a policy of the type that bears its name (`awscloudtrail`, `okta`, ...). Sysdig refuses a rule in a policy of another type.
-
-### Example
-
-```yaml
-configurations:
-  sysdig:
-    status: STAGING
-    condition: spawned_process and container and proc.name = sh
-    policies:
-      - 201  # Cloud (an awscloudtrail policy)
-```
-
-### How to fix
-
-Name a policy of the type the source joins (completion offers only those), or set the `source` the rule is written for.
 
 ## sysdig_policy_type_mismatch
 
 A runtime policy a Sysdig rule should join has a type that does not run the rule's source.
 
-Severity: error. Reported by `opentide deploy` on a `sysdig` block (sysdig-1.1, Preflight) before any write for the rule, and by `opentide doctor --live` (its `tenant_setup` check). A Sysdig policy runs only rules of the sources its type holds: a `syscall` rule joins a `falco` policy, an `awscloudtrail` rule an `awscloudtrail` policy, and every other source the policy type of its own name (the source registry of sysdig-1.1). `awscloudtrail_stateful` and `malware` policies hold no Falco rule at all. Sysdig itself refuses such a join with `400 refers to a rule that does not exist`, which deploy reports under this code too: that message also means the rule was deleted meanwhile.
+Severity: error. Reported by `opentide deploy` on a `sysdig` block (sysdig-1.1, Preflight) before any write for the rule, and by `opentide doctor --live` (its `tenant_setup` check). A Sysdig policy runs only rules of the sources its type holds: a `syscall` rule joins a `falco` policy, an `awscloudtrail` rule an `awscloudtrail` policy, and every other source the policy type of its own name (the source registry of sysdig-1.1). `awscloudtrail_stateful` and `malware` policies hold no Falco rule at all. Sysdig itself refuses such a join with `400 refers to a rule that does not exist`, which deploy reports under this code too: that message also means the rule was deleted meanwhile. An editor running `opentide lsp start` reports it from the tenants' snapshots (`opentide sync sysdig`): at a rule's `configurations.sysdig.policies` item whose policy's type does not fit the block's `source`.
 
 ### Example
 
@@ -9442,28 +9744,7 @@ sysdig_policy_type_mismatch: preflight on tenant sysdig-eu3: policy 102 ('openti
 
 ### How to fix
 
-Name a policy of the type the block's `source` joins, or correct the `source`. In the tenant setup, put each policy under the key of its own type.
-
-## sysdig_policy_unknown
-
-A policy id in a Sysdig block's `policies` is not in a tenant's snapshot.
-
-Severity: error. Shown by an editor running `opentide lsp start`, at the item of `configurations.sysdig.policies`, for each tenant the block reaches that has a snapshot (`opentide sync sysdig`, `.opentide/catalogs/sysdig/<tenant>/`): the block's `tenants` when it lists any, else every tenant with a snapshot. The message names the tenants that lack the id. `opentide validate` does not read snapshots, and a deploy reports a missing policy as `sysdig_policy_missing`.
-
-### Example
-
-```yaml
-configurations:
-  sysdig:
-    status: STAGING
-    condition: spawned_process and container and proc.name = sh
-    policies:
-      - 999
-```
-
-### How to fix
-
-Name a policy the tenant has: completion in `policies` lists the policies of the tenants' snapshots. If the policy was created on the tenant since the snapshot was taken, run `opentide sync sysdig`.
+Name a policy of the type the block's `source` joins, or correct the `source`. It concerns a block's own `policies` only: a policy the tenant setup lists is joined only by the rules whose source has its type, and a rule of another type simply does not join it.
 
 ## sysdig_policy_unrecorded
 
@@ -9722,27 +10003,39 @@ Read the row's `error`. For a refused token, check `api_token` in `.opentide/con
 
 ## sysdig_tenant_policies
 
-A Sysdig tenant's `policies` is not a table of policy types, each an array of `{ id, name }`.
+A Sysdig tenant's `policies` is not a flat list of `{ id, name, description }` tables.
 
-Severity: error. Reported by `opentide validate` (its `configuration` check) on `.opentide/configurations/platforms/sysdig.toml`, at the value it concerns. sysdig-1.1 keys a tenant's policies by the policy type a rule's source joins (`falco` for `syscall`), because Sysdig names are unique only per type. Each key is one of the ten types a custom rule may join (`falco`, `awscloudtrail`, `azure_platformlogs`, `azure_entra`, `gcp_auditlog`, `github`, `guardduty`, `k8s_audit`, `okta`, `windows`); each policy is a table with an integer `id` of at least 1, distinct within its type, and an optional `name`, a label for readers. A list of policy names, the sysdig-1.0 form, is this error too.
+Severity: error. Reported by `opentide validate` (its `configuration` check) on `.opentide/configurations/platforms/sysdig.toml`, at the value it concerns. A tenant lists the runtime policies a custom rule may join, one `[[tenants.setup.policies]]` table each (an inline array is read the same): an integer `id` of at least 1, distinct within the tenant, and optional string `name` and `description`, labels for readers of the file. The policy's type is the tenant's, not the file's: a rule whose block names no `policies` joins the listed policies whose type is the one its source joins. The table keyed by policy type of earlier releases (`falco = [{ id = 101 }]`), a list of policy names (the sysdig-1.0 form) and any other key of a policy are this error too.
 
 ### Example
 
 ```toml
-[tenants.setup.policies]
-falco = [{ id = 101 }, { id = 101 }]      # an id twice
-# policies = ["opentide runtime detections"] (names, the 1.0 form) is refused too
-malware = [{ id = 7 }]                    # no custom rule joins a malware policy
+[[tenants.setup.policies]]
+id = 101
+[[tenants.setup.policies]]
+id = 101                                  # an id twice
+[[tenants.setup.policies]]
+name = "no id"                            # id is required
+```
+
+```toml
+[tenants.setup.policies]                  # keyed by policy type: replaced by the list
+falco = [{ id = 101 }]
 ```
 
 ### How to fix
 
-Name each policy once, under the type of the sources whose rules should join it:
+List each policy once, without its type:
 
 ```toml
-[tenants.setup.policies]
-falco = [{ id = 101, name = "opentide runtime detections" }]
-awscloudtrail = [{ id = 102, name = "opentide AWS detections" }]
+[[tenants.setup.policies]]
+id = 101
+name = "opentide runtime detections"
+description = "Custom syscall detections"
+
+[[tenants.setup.policies]]
+id = 102
+name = "opentide AWS detections"
 ```
 
 ## sysdig_tenant_unauthorized

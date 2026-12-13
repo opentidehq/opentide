@@ -1,2 +1,0 @@
-#### `opentide-yara`
-- **`format` leaves a text the analysis reports as `yara_parse_error` as it is** ([#2961](https://github.com/opentidehq/opentide/issues/2961)). It refused only the parser's errors, so a rule with an empty text string (`$a = ""`), which the checker reports as `yara_parse_error`, "a text string cannot be empty", was reformatted: an editor's format-on-save rewrote a buffer that had a syntax error. `format` now returns `None` for it, and for the parser's errors as before; the analysis and `format` read the one check.

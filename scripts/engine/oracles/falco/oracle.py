@@ -75,6 +75,11 @@ DOCUMENTED_DIFFERENCES = (
     ("unknown event type", "falco_unknown_event"),
 )
 
+#: The other direction: what Falco OSS loads and a Sysdig block refuses, because none of
+#: Sysdig's validators parses it (docs/engine/FALCO.md, "Operators and modifiers";
+#: #3499). A mismatch is documented when every engine error is one of these.
+SYSDIG_REFUSALS = ("falco_modifier_unsupported",)
+
 #: Falco load warnings and the engine code that reports the same condition.
 WARNING_MAP = {
     "LOAD_NO_EVTTYPE": "falco_no_evttype",
@@ -251,7 +256,11 @@ def _documented(
     theirs: dict[str, Any], our_errors: list[str], our_warnings: list[str]
 ) -> str | None:
     """The documented difference that explains a verdict mismatch, if exactly one does."""
-    if theirs["successful"] or our_errors or len(theirs["errors"]) != 1:
+    if theirs["successful"]:
+        if our_errors and all(code in SYSDIG_REFUSALS for code in our_errors):
+            return our_errors[0] if len(set(our_errors)) == 1 else None
+        return None
+    if our_errors or len(theirs["errors"]) != 1:
         return None
     message = theirs["errors"][0]["message"]
     for needle, code in DOCUMENTED_DIFFERENCES:

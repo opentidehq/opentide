@@ -13,7 +13,9 @@ use crate::tree::{Node, Value};
 
 use super::{
     ACTIONS, DEVICE_GROUPS, Duration, ENTITY_KINDS, Evidence, GROUPINGS, ISOLATION_TYPE,
-    ISOLATION_TYPES, Kind, SCHEMA, SEVERITIES, entity_identifiers,
+    ISOLATION_TYPES, Kind, MAX_CUSTOM_DETAILS, MAX_CUSTOM_DETAILS_BYTES, MAX_ENTITY_IDENTIFIERS,
+    MAX_LOOKBACK_HOURS, MAX_PLACEHOLDER_COLUMNS, SCHEMA, SEVERITIES, entity_identifiers,
+    placeholder_columns,
 };
 
 /// `schema`, when set, is `platform::microsoft_defender::1.0`.
@@ -21,7 +23,7 @@ pub const SCHEMA_CODE: &str = opentide_core::codes::MICROSOFT_DEFENDER_SCHEMA;
 /// `schedule.frequency` is `NRT`, `<n>H`, or `<n>D`.
 pub const FREQUENCY: &str = opentide_core::codes::MICROSOFT_DEFENDER_FREQUENCY;
 /// `schedule.lookback` is `<n>H` or `<n>D`, not with `NRT`, not shorter than
-/// `frequency`.
+/// `frequency`, not over 30 days ([`MAX_LOOKBACK_HOURS`]).
 pub const LOOKBACK: &str = opentide_core::codes::MICROSOFT_DEFENDER_LOOKBACK;
 /// `alert.severity` is one of the five severities.
 pub const SEVERITY: &str = opentide_core::codes::MICROSOFT_DEFENDER_SEVERITY;
@@ -29,13 +31,20 @@ pub const SEVERITY: &str = opentide_core::codes::MICROSOFT_DEFENDER_SEVERITY;
 pub const GROUPING: &str = opentide_core::codes::MICROSOFT_DEFENDER_GROUPING;
 /// `alert.custom_details` is a map of non-blank names to strings.
 pub const CUSTOM_DETAILS: &str = opentide_core::codes::MICROSOFT_DEFENDER_CUSTOM_DETAILS;
+/// `alert.custom_details` has at most [`MAX_CUSTOM_DETAILS`] details, and its
+/// names take at most [`MAX_CUSTOM_DETAILS_BYTES`].
+pub const CUSTOM_DETAILS_LIMIT: &str =
+    opentide_core::codes::MICROSOFT_DEFENDER_CUSTOM_DETAILS_LIMIT;
+/// `alert.title` and `alert.description` each reference at most
+/// [`MAX_PLACEHOLDER_COLUMNS`] distinct columns as `{{Column}}`.
+pub const PLACEHOLDER_LIMIT: &str = opentide_core::codes::MICROSOFT_DEFENDER_PLACEHOLDER_LIMIT;
 /// Every key of `entities` is an entity kind.
 pub const ENTITY_KIND: &str = opentide_core::codes::MICROSOFT_DEFENDER_ENTITY_KIND;
 /// Every kind holds a list of mappings, each with at least one field and
 /// only its kind's fields.
 pub const ENTITY_MAPPING: &str = opentide_core::codes::MICROSOFT_DEFENDER_ENTITY_MAPPING;
-/// Every mapping sets the identifiers Graph requires of its kind
-/// ([`super::ENTITY_IDENTIFIERS`]).
+/// Every mapping sets at most [`MAX_ENTITY_IDENTIFIERS`] fields, and each
+/// field Graph requires of its kind ([`super::ENTITY_IDENTIFIERS`]).
 pub const ENTITY_IDENTIFIER: &str = opentide_core::codes::MICROSOFT_DEFENDER_ENTITY_IDENTIFIER;
 /// Every key of `actions` is an automated action.
 pub const ACTION_KIND: &str = opentide_core::codes::MICROSOFT_DEFENDER_ACTION_KIND;
@@ -52,13 +61,15 @@ pub const SCOPE: &str = opentide_core::codes::MICROSOFT_DEFENDER_SCOPE;
 pub const INCIDENT: &str = opentide_core::codes::MICROSOFT_DEFENDER_INCIDENT;
 
 /// Every code [`block_findings`] reports, in the specification's order.
-pub const CONSTRAINT_CODES: [&str; 15] = [
+pub const CONSTRAINT_CODES: [&str; 17] = [
     SCHEMA_CODE,
     FREQUENCY,
     LOOKBACK,
     SEVERITY,
     GROUPING,
     CUSTOM_DETAILS,
+    CUSTOM_DETAILS_LIMIT,
+    PLACEHOLDER_LIMIT,
     ENTITY_KIND,
     ENTITY_MAPPING,
     ENTITY_IDENTIFIER,
@@ -203,6 +214,18 @@ fn schedule(value: Node<'_>, found: &mut Vec<Finding>) {
              reads each event as it arrives"
                 .to_owned(),
         ),
+        // Past `u64` hours is past 30 days.
+        Some(window)
+            if window
+                .hours()
+                .is_none_or(|hours| hours > MAX_LOOKBACK_HOURS) =>
+        {
+            Some(format!(
+                "schedule.lookback {} is over 30 days (720H): Graph refuses a lookback of more \
+                 than 43,200 minutes when it enables the rule",
+                shown(lookback)
+            ))
+        }
         Some(window) => match (window.hours(), parsed_frequency.and_then(Duration::hours)) {
             (Some(window), Some(every)) if window < every => Some(format!(
                 "schedule.lookback {} is shorter than frequency {}: Graph requires the lookback \
@@ -273,6 +296,7 @@ fn alert(value: Node<'_>, found: &mut Vec<Finding>) {
                 });
             }
             Some("custom_details") => custom_details(node, found),
+            Some(field @ ("title" | "description")) => placeholders(field, node, found),
             _ => {}
         }
     }
@@ -291,6 +315,7 @@ fn custom_details(value: Node<'_>, found: &mut Vec<Finding>) {
         });
         return;
     };
+    custom_details_limit(details, &base, found);
     for detail in details {
         let name = key_text(detail);
         let blank_name = detail
@@ -322,6 +347,69 @@ fn custom_details(value: Node<'_>, found: &mut Vec<Finding>) {
                 ),
             }),
         }
+    }
+}
+
+/// `microsoft_defender_custom_details_limit`: more than
+/// [`MAX_CUSTOM_DETAILS`] details (Graph refuses a 21st when it creates the
+/// rule), or names that alone take more than [`MAX_CUSTOM_DETAILS_BYTES`]
+/// (Defender drops every detail from an alert whose details and values
+/// exceed 4 KB; the values are known only when the rule runs).
+fn custom_details_limit(
+    details: crate::tree::Entries<'_>,
+    base: &[PathSegment],
+    found: &mut Vec<Finding>,
+) {
+    let names: usize = details
+        .iter()
+        .filter_map(|entry| entry.key.as_str())
+        .map(str::len)
+        .sum();
+    let message = if details.len() > MAX_CUSTOM_DETAILS {
+        format!(
+            "alert.custom_details has {} details; Graph refuses more than {MAX_CUSTOM_DETAILS} \
+             per rule",
+            details.len()
+        )
+    } else if names > MAX_CUSTOM_DETAILS_BYTES {
+        format!(
+            "alert.custom_details' names alone are {names} bytes; Defender drops every custom \
+             detail from an alert whose details and values exceed 4 KB"
+        )
+    } else {
+        return;
+    };
+    found.push(Finding {
+        code: CUSTOM_DETAILS_LIMIT,
+        path: base.to_vec(),
+        message,
+    });
+}
+
+/// `microsoft_defender_placeholder_limit`: `alert.title` or
+/// `alert.description` referencing more than [`MAX_PLACEHOLDER_COLUMNS`]
+/// distinct columns as `{{Column}}`; Graph refuses it when it enables the
+/// rule. A value that is not a string is the model's to report.
+fn placeholders(field: &str, value: Node<'_>, found: &mut Vec<Finding>) {
+    let Some(text) = value.as_str() else {
+        return;
+    };
+    let columns = placeholder_columns(text);
+    if columns.len() > MAX_PLACEHOLDER_COLUMNS {
+        found.push(Finding {
+            code: PLACEHOLDER_LIMIT,
+            path: vec![key("alert"), key(field)],
+            message: format!(
+                "alert.{field} references {} columns ({}); Graph refuses more than \
+                 {MAX_PLACEHOLDER_COLUMNS} per field",
+                columns.len(),
+                columns
+                    .iter()
+                    .map(|column| format!("{{{{{column}}}}}"))
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            ),
+        });
     }
 }
 
@@ -449,10 +537,12 @@ fn entities(value: Node<'_>, found: &mut Vec<Finding>) {
     }
 }
 
-/// `microsoft_defender_entity_identifier`: each field Graph requires of the
-/// kind's mappings ([`super::ENTITY_IDENTIFIERS`]) that the mapping `fields`
-/// does not set. A field set to a blank column is
-/// `microsoft_defender_column`'s, not a missing one.
+/// `microsoft_defender_entity_identifier`: a mapping that sets more than
+/// [`MAX_ENTITY_IDENTIFIERS`] fields (Graph refuses it when it enables the
+/// rule), and each field Graph requires of the kind's mappings
+/// ([`super::ENTITY_IDENTIFIERS`]) that the mapping `fields` does not set. A
+/// field set to a blank column is `microsoft_defender_column`'s, not a
+/// missing one.
 fn identifiers(
     kind: &Kind,
     fields: crate::tree::Entries<'_>,
@@ -460,6 +550,19 @@ fn identifiers(
     path: &[PathSegment],
     found: &mut Vec<Finding>,
 ) {
+    if fields.len() > MAX_ENTITY_IDENTIFIERS {
+        found.push(Finding {
+            code: ENTITY_IDENTIFIER,
+            path: path.to_vec(),
+            message: format!(
+                "{label} sets {} fields: Graph maps between 1 and {MAX_ENTITY_IDENTIFIERS} \
+                 identifiers to an entity and refuses more when it enables the rule; split the \
+                 {} mapping in two",
+                fields.len(),
+                kind.key
+            ),
+        });
+    }
     let Some(rules) = entity_identifiers(kind.key) else {
         return;
     };

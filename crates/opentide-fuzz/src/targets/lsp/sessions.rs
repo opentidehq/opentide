@@ -248,6 +248,19 @@ pub enum Op {
     },
 }
 
+/// Sysdig blocks that name the policies of `generate::sysdig`'s snapshots
+/// (ids 101 to 105, tenants `eu3`, `us2` and `lab`): a policy of the tenants,
+/// one nothing holds, a source another policy type holds, a list written
+/// across lines.
+const SYSDIG_BLOCKS: [&str; 4] = [
+    "  sysdig:\n    enabled: true\n    schema: platform::sysdig::1.1\n    policies: [101, 999]\n",
+    "  sysdig:\n    enabled: true\n    schema: platform::sysdig::1.1\n    tenants: [eu3]\n    \
+     policies:\n      - 102  # Policy 2\n      - 103\n      - \n",
+    "  sysdig:\n    enabled: true\n    schema: platform::sysdig::1.1\n    source: awscloudtrail\n    \
+     policies: [101, 104]\n",
+    "  sysdig:\n    enabled: true\n    schema: platform::sysdig::1.1\n    policies: [\n",
+];
+
 /// A rule's text: a few fields that matter to the checks (the shape of the
 /// differential test's `Spec`), or arbitrary text.
 fn rule_text(u: &mut Unstructured<'_>) -> arbitrary::Result<String> {
@@ -261,7 +274,11 @@ fn rule_text(u: &mut Unstructured<'_>) -> arbitrary::Result<String> {
                 "",
                 "  graylog:\n    enabled: true\n",
                 "  exabeam:\n    enabled: true\n",
-            ][u.int_in_range(0..=2)?];
+                SYSDIG_BLOCKS[0],
+                SYSDIG_BLOCKS[1],
+                SYSDIG_BLOCKS[2],
+                SYSDIG_BLOCKS[3],
+            ][u.int_in_range(0..=6)?];
             format!(
                 "name: Rule {name}\nmetadata:\n  uuid: 00000000-0000-4000-8003-{uuid:012}\n  \
                  schema: rule::1.0\n  version: 1\n  created: 2026-01-01\n  modified: 2026-01-02\n  \
@@ -387,6 +404,10 @@ pub struct Plan {
     pub workspace: bool,
     /// Per file: its text on disk at the start, or nothing.
     pub disk: Vec<Option<String>>,
+    /// The Sysdig tenants' snapshots on disk (`generate::sysdig`): path from
+    /// the workspace and text. The server reads them for the policies and the
+    /// names a Sysdig rule's block names.
+    pub sysdig: Vec<(String, String)>,
     pub ops: Vec<Op>,
 }
 
@@ -407,10 +428,16 @@ impl Plan {
         for _ in 0..u.int_in_range(0..=MAX_OPS)? {
             ops.push(Op::draw(u)?);
         }
+        let sysdig = if u.int_in_range(0..=2)? == 0 {
+            crate::generate::sysdig::snapshot(&mut crate::generate::Draw::new(u)).0
+        } else {
+            Vec::new()
+        };
         Ok(Self {
             init,
             workspace,
             disk,
+            sysdig,
             ops,
         })
     }
@@ -1085,6 +1112,9 @@ fn prepare(base: &Path, plan: &Plan) {
         if let Some(text) = text {
             Effect::Write(base.join(FILES[file].0), text.clone()).apply();
         }
+    }
+    for (path, text) in &plan.sysdig {
+        Effect::Write(base.join(path), text.clone()).apply();
     }
 }
 
@@ -2006,6 +2036,7 @@ mod tests {
             },
             workspace: true,
             disk: vec![Some(rule), None, None, None, None, None],
+            sysdig: Vec::new(),
             ops: vec![
                 Op::Open {
                     file: 0,
@@ -2107,6 +2138,7 @@ mod tests {
             init: Init::default(),
             workspace: false,
             disk,
+            sysdig: Vec::new(),
             ops,
         };
         build(&plan, Path::new("/ws"))
@@ -2587,6 +2619,7 @@ mod tests {
             },
             workspace: false,
             disk: vec![None; FILES.len()],
+            sysdig: Vec::new(),
             ops: Vec::new(),
         };
         check(&plan, Mode::Stepwise);
@@ -2743,6 +2776,7 @@ mod tests {
             init: Init::default(),
             workspace: false,
             disk,
+            sysdig: Vec::new(),
             ops: Vec::new(),
         };
         prepare(&base, &plan);
@@ -2813,6 +2847,7 @@ mod tests {
                 },
                 workspace: false,
                 disk,
+                sysdig: Vec::new(),
                 ops,
             };
             prepare(&base, &plan);
@@ -2888,6 +2923,7 @@ mod tests {
             },
             workspace: false,
             disk: vec![None; FILES.len()],
+            sysdig: Vec::new(),
             ops: Vec::new(),
         };
         for mode in [Mode::Batch, Mode::Stepwise] {
@@ -2989,6 +3025,7 @@ mod tests {
             },
             workspace: false,
             disk,
+            sysdig: Vec::new(),
             ops,
         };
         build(&plan, Path::new("/ws"))
@@ -3140,6 +3177,7 @@ mod tests {
             },
             workspace: false,
             disk,
+            sysdig: Vec::new(),
             ops,
         };
         build(&plan, Path::new("/ws"))

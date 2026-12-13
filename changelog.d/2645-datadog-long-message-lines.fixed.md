@@ -1,1 +1,0 @@
-- **A Datadog rule's `message` with many template tags on one line no longer slows its check by the square of the line's length** ([#2645](https://github.com/opentidehq/opentide/issues/2645)). The lexer searched for the end of the line again at every tag; it now searches once per line.

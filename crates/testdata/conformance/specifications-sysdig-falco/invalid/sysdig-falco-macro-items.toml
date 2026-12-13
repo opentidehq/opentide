@@ -1,0 +1,6 @@
+# sysdig_falco_config: a macro with items.
+[[macros]]
+name = "ci_build_container"
+tenants = ["sysdig-eu3"]
+condition = "proc.name = make"
+items = ["make"]

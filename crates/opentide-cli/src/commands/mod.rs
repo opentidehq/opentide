@@ -11,6 +11,8 @@
 pub(crate) mod completion;
 pub(crate) mod cve;
 pub(crate) mod deploy;
+pub(crate) mod deploy_bindings;
+pub(crate) mod deploy_definitions;
 pub mod deploy_promote;
 pub(crate) mod deploy_read;
 pub(crate) mod deploy_replace;

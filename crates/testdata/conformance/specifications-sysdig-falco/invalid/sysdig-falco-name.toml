@@ -1,0 +1,5 @@
+# falco_definition_name: a name that is not a Falco identifier.
+[[lists]]
+name = "ci-runners"
+tenants = ["sysdig-eu3"]
+items = ["gitlab-runner"]

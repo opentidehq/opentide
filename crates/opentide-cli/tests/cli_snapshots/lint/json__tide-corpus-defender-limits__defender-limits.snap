@@ -15,7 +15,7 @@ exit: 0
     "queries"
   ],
   "command": "lint",
-  "count": 26,
+  "count": 25,
   "duration_ms": 0,
   "exit_code": 0,
   "failure": null,
@@ -270,28 +270,6 @@ exit: 0
       "yaml_line": 27
     },
     {
-      "check": "queries",
-      "code": "microsoft_defender_placeholder_limit",
-      "column": 15,
-      "end_column": 85,
-      "end_line": 35,
-      "explain": "opentide explain microsoft_defender_placeholder_limit",
-      "field_path": [
-        "configurations",
-        "microsoft_defender",
-        "alert",
-        "title"
-      ],
-      "fix": null,
-      "help": null,
-      "line": 35,
-      "message": "alert.title references 4 columns ({{DeviceName}}, {{FileName}}, {{AccountName}}, {{FolderPath}}); Defender documents at most 3 per field",
-      "path": "objects/rules/rule-0002-defender-kql.yaml",
-      "severity": "warning",
-      "uuid": "00000000-0000-4000-8003-000000000002",
-      "yaml_line": 34
-    },
-    {
       "check": "filenames",
       "code": "filename_mismatch",
       "column": null,
@@ -523,10 +501,10 @@ exit: 0
   "summary": {
     "errors": 0,
     "files": 12,
-    "findings": 26,
+    "findings": 25,
     "fixed": 0,
     "notes": 12,
-    "warnings": 14
+    "warnings": 13
   }
 }
 

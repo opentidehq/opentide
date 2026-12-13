@@ -1,0 +1,10 @@
+# falco_definition_cycle: two macros that name each other on one tenant.
+[[macros]]
+name = "ci_shell"
+tenants = ["sysdig-eu3"]
+condition = "ci_runner_parent and proc.name = sh"
+
+[[macros]]
+name = "ci_runner_parent"
+tenants = ["sysdig-eu3"]
+condition = "proc.pname = gitlab-runner or ci_shell"

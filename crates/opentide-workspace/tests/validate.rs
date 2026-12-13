@@ -503,11 +503,11 @@ mod validate {
         );
     }
 
-    /// #1884: an account mapped by name alone is a warning `--strict` reports
-    /// without failing, as `platform_not_enabled` is: Microsoft advises a
-    /// strong identifier, and nothing says Graph refuses the mapping.
+    /// #1884: an account mapped by name alone is a warning, and `--strict`
+    /// fails on it as on any other warning (microsoft-defender-1.0 1.6,
+    /// #3500); only `platform_not_enabled` is exempt.
     #[test]
-    fn a_defender_asset_without_a_strong_identifier_warns_without_failing_strict() {
+    fn a_defender_asset_without_a_strong_identifier_warns_and_fails_strict() {
         let fs = workspace();
         fs.write(
             "/ws/objects/rules/a.yaml",
@@ -539,68 +539,59 @@ mod validate {
             ]
         );
         assert!(
-            validation.report.warnings.iter().all(|warning| {
-                opentide_workspace::validate::STRICT_EXEMPT_WARNINGS
-                    .contains(&warning.code.as_str())
-            }),
-            "{:?}",
-            validation.report.warnings
+            validation.warned,
+            "microsoft_defender_impacted_asset_identifier fails --strict"
         );
         assert!(
-            !validation.warned,
-            "microsoft_defender_impacted_asset_identifier is exempt from --strict"
+            !opentide_workspace::validate::STRICT_EXEMPT_WARNINGS
+                .contains(&"microsoft_defender_impacted_asset_identifier")
         );
     }
 
-    /// #1890: the limits Microsoft's custom detection docs set on an alert
-    /// are warnings `--strict` reports without failing until a tenant
-    /// check says what Graph does past them.
+    /// #3500: the limits Graph enforces on an alert are errors at the keys
+    /// they are on, with or without `--strict`, and fail the run.
     #[test]
-    fn defender_documented_limits_warn_without_failing_strict() {
-        let fs = workspace();
-        let details = (1..=21)
-            .map(|n| format!("        Detail{n}: Column{n}\n"))
-            .collect::<Vec<_>>()
-            .concat();
-        fs.write(
-            "/ws/objects/rules/a.yaml",
-            format!(
-                "{}configurations:\n  microsoft_defender:\n    status: X\n    query: Q\n    \
-                 schedule:\n      frequency: 1H\n    entities:\n      hosts:\n        - \
-                 device_id: DeviceId\n    alert:\n      title: '{{{{A}}}} {{{{B}}}} {{{{C}}}} \
-                 {{{{D}}}}'\n      custom_details:\n{details}",
-                rule(U1, "A")
-            ),
-        );
-        let validation = run(
-            &fs,
-            &Options {
-                strict: true,
-                ..Options::default()
-            },
-        );
-        let path = |warning: &Diagnostic| warning.field_path.join(".");
-        let details = with_code(&validation, "microsoft_defender_custom_details_limit");
-        assert_eq!(details.len(), 1, "{:?}", all(&validation));
-        assert_eq!(
-            path(details[0]),
-            "configurations.microsoft_defender.alert.custom_details"
-        );
-        let columns = with_code(&validation, "microsoft_defender_placeholder_limit");
-        assert_eq!(columns.len(), 1, "{:?}", all(&validation));
-        assert_eq!(
-            path(columns[0]),
-            "configurations.microsoft_defender.alert.title"
-        );
-        assert!(
-            validation.report.warnings.iter().all(|warning| {
-                opentide_workspace::validate::STRICT_EXEMPT_WARNINGS
-                    .contains(&warning.code.as_str())
-            }),
-            "{:?}",
-            validation.report.warnings
-        );
-        assert!(!validation.warned, "the limits are exempt from --strict");
+    fn defender_alert_limits_are_errors_that_fail_validation() {
+        for strict in [false, true] {
+            let fs = workspace();
+            let details = (1..=21)
+                .map(|n| format!("        Detail{n}: Column{n}\n"))
+                .collect::<Vec<_>>()
+                .concat();
+            fs.write(
+                "/ws/objects/rules/a.yaml",
+                format!(
+                    "{}configurations:\n  microsoft_defender:\n    status: X\n    query: Q\n    \
+                     schedule:\n      frequency: 1H\n    entities:\n      hosts:\n        - \
+                     device_id: DeviceId\n    alert:\n      title: '{{{{A}}}} {{{{B}}}} {{{{C}}}} \
+                     {{{{D}}}}'\n      custom_details:\n{details}",
+                    rule(U1, "A")
+                ),
+            );
+            let validation = run(
+                &fs,
+                &Options {
+                    strict,
+                    ..Options::default()
+                },
+            );
+            let path = |error: &Diagnostic| error.field_path.join(".");
+            let details = with_code(&validation, "microsoft_defender_custom_details_limit");
+            assert_eq!(details.len(), 1, "{:?}", all(&validation));
+            assert_eq!(details[0].severity, Severity::Error);
+            assert_eq!(
+                path(details[0]),
+                "configurations.microsoft_defender.alert.custom_details"
+            );
+            let columns = with_code(&validation, "microsoft_defender_placeholder_limit");
+            assert_eq!(columns.len(), 1, "{:?}", all(&validation));
+            assert_eq!(columns[0].severity, Severity::Error);
+            assert_eq!(
+                path(columns[0]),
+                "configurations.microsoft_defender.alert.title"
+            );
+            assert!(validation.failed, "{:?}", all(&validation));
+        }
     }
 
     /// Sentinel's documented scheduled-rule bounds (#1916): frequency and
@@ -967,6 +958,99 @@ mod validate {
             unknown[0]
         );
         assert_eq!(validation.summary.files, 1);
+    }
+
+    /// sysdig-falco 1.0 rev. 3 (#3560): what the reader of the `[[macros]]`
+    /// and `[[lists]]` of `platforms/sysdig.toml` finds wrong is a
+    /// configuration finding on that file, at the value, against the Sysdig
+    /// tenants of the same file.
+    #[test]
+    fn the_falco_entries_are_checked_by_the_configuration_check() {
+        let fs = workspace();
+        fs.write("/ws/objects/rules/a.yaml", rule(U1, "A"));
+        let check = |falco: &str| {
+            fs.write(
+                "/ws/.opentide/configurations/platforms/sysdig.toml",
+                format!("enabled = true\n[[tenants]]\nname = \"eu3\"\n{falco}"),
+            );
+            run(
+                &fs,
+                &Options {
+                    check: Some(Check::Configuration),
+                    ..Options::default()
+                },
+            )
+        };
+        let good = check("[[lists]]\nname = \"l\"\ntenants = [\"eu3\"]\nitems = [\"x\"]\n");
+        assert!(with_code(&good, "sysdig_falco_tenant").is_empty());
+        assert!(with_code(&good, "sysdig_falco_config").is_empty());
+        let bad = check("[[lists]]\nname = \"l\"\ntenants = [\"us2\"]\nitems = [\"x\"]\n");
+        let found = with_code(&bad, "sysdig_falco_tenant");
+        assert_eq!(found.len(), 1, "{found:?}");
+        assert_eq!(
+            found[0].path.as_deref(),
+            Some(".opentide/configurations/platforms/sysdig.toml")
+        );
+        assert_eq!(bad.checks, [(Check::Configuration, "failed")]);
+        // It points at the tenant `us2`, on line 6 of `sysdig.toml`.
+        assert_eq!(found[0].line, Some(6), "{:?}", found[0]);
+        assert_eq!(found[0].column, Some(12), "{:?}", found[0]);
+        assert_eq!(found[0].end_line, Some(6));
+        assert_eq!(found[0].end_column, Some(17));
+        // A fault in an entry is the reader's, once: not the model's too.
+        let shape =
+            check("[[lists]]\nname = \"l\"\ntenants = [\"eu3\"]\nitems = [\"x\"]\nbogus = 1\n");
+        assert_eq!(with_code(&shape, "sysdig_falco_config").len(), 1);
+        assert!(
+            shape
+                .report
+                .issues
+                .iter()
+                .all(|d| d.code != "unknown_key" || !d.message.contains("lists")),
+            "{:?}",
+            shape.report.issues
+        );
+    }
+
+    /// #3560: a workspace that still has 1.3.0's
+    /// `platforms/sysdig-falco.toml` fails the configuration check at the
+    /// start of that file, whatever it holds: it is never read, not even as
+    /// TOML, so no other command stops on it.
+    #[test]
+    fn the_moved_falco_file_is_refused_by_the_configuration_check() {
+        let fs = workspace();
+        fs.write("/ws/objects/rules/a.yaml", rule(U1, "A"));
+        fs.write(
+            "/ws/.opentide/configurations/platforms/sysdig.toml",
+            "enabled = true\n[[tenants]]\nname = \"eu3\"\n",
+        );
+        fs.write(
+            "/ws/.opentide/configurations/platforms/sysdig-falco.toml",
+            "[[lists\nnot toml at all",
+        );
+        let found = run(
+            &fs,
+            &Options {
+                check: Some(Check::Configuration),
+                ..Options::default()
+            },
+        );
+        assert_eq!(found.checks, [(Check::Configuration, "failed")]);
+        let moved = with_code(&found, "sysdig_falco_file_moved");
+        assert_eq!(moved.len(), 1, "{:?}", found.report.issues);
+        assert_eq!(
+            moved[0].path.as_deref(),
+            Some(".opentide/configurations/platforms/sysdig-falco.toml")
+        );
+        assert_eq!((moved[0].line, moved[0].column), (Some(1), Some(1)));
+        assert!(
+            moved[0]
+                .message
+                .contains("move its `[[macros]]` and `[[lists]]` into `platforms/sysdig.toml`"),
+            "{}",
+            moved[0].message
+        );
+        assert!(with_code(&found, "config_parse").is_empty());
     }
 
     #[test]
@@ -3288,5 +3372,110 @@ configurations:
                 "every {nth}"
             );
         }
+    }
+
+    /// A workspace whose Sysdig tenant `eu3` lists `listed` and whose
+    /// snapshot holds `policies`.
+    fn sysdig_workspace(policies: &str, listed: &str) -> Arc<MemoryFs> {
+        let fs = workspace();
+        fs.create_dir("/ws/.opentide/configurations/platforms");
+        fs.write(
+            "/ws/.opentide/configurations/platforms/sysdig.toml",
+            format!(
+                "[platform]\nenabled = true\n\n[[tenants]]\nname = \"eu3\"\n[tenants.setup]\n\
+                 url = \"https://x.example\"\napi_token = \"$T\"\n{listed}"
+            ),
+        );
+        let folder = "/ws/.opentide/catalogs/sysdig/eu3";
+        fs.write(
+            format!("{folder}/meta.json"),
+            r#"{"taken": "t", "tenant": "eu3", "url": "https://x.example"}"#,
+        );
+        fs.write(format!("{folder}/policies.json"), policies);
+        for file in ["rules", "macros", "lists"] {
+            fs.write(format!("{folder}/{file}.json"), "[]");
+        }
+        fs
+    }
+
+    const LISTED: &str = "\n[[tenants.setup.policies]]\nid = 1\nname = \"Runtime\"\n\
+         [[tenants.setup.policies]]\nid = 2\n[[tenants.setup.policies]]\nid = 3\n\
+         [[tenants.setup.policies]]\nid = 4\n";
+    const POLICIES: &str = r#"[
+      {"enabled": true, "id": 1, "managed": false, "name": "Renamed", "type": "falco"},
+      {"enabled": true, "id": 2, "managed": true, "name": "Managed", "type": "falco"},
+      {"enabled": false, "id": 3, "managed": false, "name": "Quiet", "type": "falco"}
+    ]"#;
+
+    /// sysdig-1.1, Tenant policy checks: each policy a tenant lists is checked
+    /// once against its snapshot, whatever the rules; the finding comes with
+    /// the field it is at.
+    #[test]
+    fn a_tenants_listed_policies_are_checked_once_from_its_snapshot() {
+        let fs = sysdig_workspace(POLICIES, LISTED);
+        let validation = run(
+            &fs,
+            &Options {
+                check: Some(Check::Configuration),
+                ..Options::default()
+            },
+        );
+        let mut found: Vec<(String, Severity, String)> = all(&validation)
+            .into_iter()
+            .filter(|d| d.code.starts_with("sysdig_policy_"))
+            .map(|d| (d.code.clone(), d.severity, d.field_path.join(".")))
+            .collect();
+        found.sort();
+        let at = |entry: usize, key: &str| format!("tenants.0.setup.policies.{entry}.{key}");
+        let expected = |code: &str, severity, path| (code.to_owned(), severity, path);
+        assert_eq!(
+            found,
+            [
+                expected("sysdig_policy_disabled", Severity::Warning, at(2, "id")),
+                expected("sysdig_policy_managed", Severity::Error, at(1, "id")),
+                expected("sysdig_policy_missing", Severity::Warning, at(3, "id")),
+                expected("sysdig_policy_renamed", Severity::Warning, at(0, "name")),
+            ]
+        );
+        let managed = with_code(&validation, "sysdig_policy_managed");
+        assert!(managed[0].message.contains("`eu3`") && managed[0].message.contains("policy 2"));
+        assert_eq!(
+            managed[0].file_path.as_deref(),
+            Some(Path::new(
+                "/ws/.opentide/configurations/platforms/sysdig.toml"
+            ))
+        );
+        // A tenant without a snapshot is not checked, nor one that lists none.
+        fs.write("/ws/.opentide/catalogs/sysdig/eu3/meta.json", "{}");
+        let other = sysdig_workspace(POLICIES, "");
+        let none = run(
+            &other,
+            &Options {
+                check: Some(Check::Configuration),
+                ..Options::default()
+            },
+        );
+        assert!(
+            all(&none)
+                .iter()
+                .all(|d| !d.code.starts_with("sysdig_policy_"))
+        );
+    }
+
+    /// The policy types of each tenant's snapshot: id to type, by tenant; a
+    /// tenant without a snapshot is left out.
+    #[test]
+    fn the_snapshots_policy_types_are_each_tenants_by_id() {
+        let fs = sysdig_workspace(
+            r#"[{"enabled": true, "id": 5, "managed": false, "name": "a", "type": "okta"}]"#,
+            "",
+        );
+        let types = opentide_workspace::catalogs::sysdig::policy_types(&*fs, Path::new(ROOT));
+        assert_eq!(types.len(), 1);
+        assert_eq!(types["eu3"].get(&5).map(String::as_str), Some("okta"));
+        let bare = workspace();
+        assert!(
+            opentide_workspace::catalogs::sysdig::policy_types(&*bare, Path::new(ROOT)).is_empty()
+        );
     }
 }

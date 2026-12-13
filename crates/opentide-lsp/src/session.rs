@@ -128,6 +128,16 @@ pub(crate) struct Root {
         reason = "None: not read yet; Some(None): read, no snapshot; Some(Some(tenants)): read"
     )]
     sysdig: RefCell<Option<Option<Arc<opentide_core::sysdig::Tenants>>>>,
+    /// The root's Falco definitions (the `[[macros]]` and `[[lists]]` of
+    /// `platforms/sysdig.toml`), read from disk on the first request that
+    /// needs them (sysdig-1.1 1.13, #3493, #3560): `Some(None)` when there
+    /// are none. Dropped when a configuration file changes on disk, or every
+    /// batch when no watcher reports changes.
+    #[expect(
+        clippy::option_option,
+        reason = "None: not read yet; Some(None): read, no definitions; Some(Some(definitions)): read"
+    )]
+    falco: RefCell<Option<Option<Arc<opentide_core::sysdig::FalcoWorkspace>>>>,
     /// The last `visibility.toml` text that parsed: a buffer that is not
     /// TOML yet (mid-edit) keeps these declarations.
     #[expect(
@@ -172,6 +182,36 @@ impl Root {
         self.sysdig.borrow_mut().take();
     }
 
+    /// A configuration file changed on disk (`sysdig.toml`, whose
+    /// `[[macros]]` and `[[lists]]` the definitions are and whose tenants
+    /// they name): the Falco definitions are read again on the next request.
+    pub(crate) fn drop_falco(&self) {
+        self.falco.borrow_mut().take();
+    }
+
+    /// The root's Falco definitions, read once ([`Root::falco`]).
+    fn falco_definitions(
+        &self,
+        warn: impl Fn(&str),
+    ) -> Option<Arc<opentide_core::sysdig::FalcoWorkspace>> {
+        if let Some(read) = self.falco.borrow().as_ref() {
+            return read.clone();
+        }
+        let workspace =
+            opentide_workspace::catalogs::falco::workspace(&opentide_workspace::OsFs, &self.path)
+                .inspect_err(|error| {
+                    warn(&format!(
+                        "Falco definitions not read, the configuration is not usable: {error}"
+                    ));
+                })
+                .ok();
+        let read: Option<Arc<opentide_core::sysdig::FalcoWorkspace>> = workspace
+            .filter(|workspace| !workspace.definitions.is_empty())
+            .map(Arc::new);
+        *self.falco.borrow_mut() = Some(read.clone());
+        read
+    }
+
     /// The root's snapshotted Sysdig tenants, read once ([`Root::sysdig`]);
     /// `warn` hears of each snapshot that does not read, once per read.
     fn sysdig_tenants(&self, warn: impl Fn(&str)) -> Option<Arc<opentide_core::sysdig::Tenants>> {
@@ -198,6 +238,7 @@ impl Root {
             visibility: None,
             catalog: CatalogState::default(),
             sysdig: RefCell::default(),
+            falco: RefCell::default(),
             good_visibility: RefCell::default(),
             disk_visibility: RefCell::default(),
             checks: RefCell::default(),
@@ -1233,8 +1274,16 @@ pub(crate) const VIRTUAL_ROOT: &str = "C:\\opentide-virtual";
 pub(crate) const VIRTUAL_ROOT: &str = "/opentide-virtual";
 
 /// A root's Sysdig tenants' policies and the [`Session::env_epoch`] they
-/// were read in.
-type SysdigCached = (u64, Arc<[SysdigTenantPolicies]>);
+/// were read in, and what the tenants' `sysdig.toml` listed then
+/// ([`Session::sysdig_policies`]), which a changed list renews alone.
+struct SysdigCached {
+    epoch: u64,
+    /// The snapshots, without the tenants' listings.
+    snapshots: Arc<[SysdigTenantPolicies]>,
+    /// The listings read, by tenant, and the snapshots with them.
+    listed: Option<Vec<(String, Vec<i64>)>>,
+    merged: Arc<[SysdigTenantPolicies]>,
+}
 
 /// What a request sees of the workspace: the open documents, the object
 /// files of one root on disk, and their index.
@@ -1312,6 +1361,12 @@ impl WorkspaceHost for SessionHost<'_> {
         self.root
             .and_then(|i| self.session.roots.get(i))
             .and_then(|root| root.sysdig_tenants(|message| self.session.log_warning(message)))
+    }
+
+    fn falco_definitions(&self) -> Option<Arc<opentide_core::sysdig::FalcoWorkspace>> {
+        self.root
+            .and_then(|i| self.session.roots.get(i))
+            .and_then(|root| root.falco_definitions(|message| self.session.log_warning(message)))
     }
 }
 
@@ -1492,8 +1547,10 @@ impl Session {
         {
             r.checked.set(self.batch.get());
             if !self.caps.watch_files {
-                // Nothing reports a sync: the snapshots are read again.
+                // Nothing reports a sync or a saved definition: the
+                // snapshots and the definitions are read again.
                 r.drop_sysdig();
+                r.drop_falco();
             }
             let mut disk = r.disk.borrow_mut();
             if !disk.loaded || !self.caps.watch_files {
@@ -2116,10 +2173,18 @@ impl Session {
                 response.diagnostics.splice(0..0, found);
                 Arc::new(response)
             }
-            LanguageId::Config => Arc::new(AnalyzeResponse {
-                diagnostics: self.configuration_findings(uri, doc),
-                ..AnalyzeResponse::clone(&engine)
-            }),
+            LanguageId::Config => {
+                let mut response = AnalyzeResponse {
+                    diagnostics: self.configuration_findings(uri, doc),
+                    ..AnalyzeResponse::clone(&engine)
+                };
+                // The Falco in the strings of `sysdig.toml`'s `[[macros]]`
+                // and `[[lists]]` (#3493, #3560).
+                if crate::falco_config::is_falco_configuration(&uri_to_path(uri)) {
+                    response.tokens = opentide_analysis::sysdig_falco::highlight_tokens(&doc.text);
+                }
+                Arc::new(response)
+            }
             _ => engine,
         };
         self.analyses.set(self.analyses.get() + 1);
@@ -2732,8 +2797,22 @@ impl Session {
                     .any(|key| key.starts_with(&prefix))
             }
         };
-        let issues = configuration_issues(&path, &doc.text, &open, &read, &is_dir);
-        place_configuration_issues(&doc.text, issues)
+        let mut issues = configuration_issues(&path, &doc.text, &open, &read, &is_dir);
+        // The tenants' policies against their snapshots (#3453).
+        if opentide_analysis::sysdig_setup::is_sysdig_configuration(&path) {
+            issues.extend(opentide_analysis::sysdig_setup::issues(
+                &doc.text,
+                &self.sysdig_policies(doc.root),
+            ));
+        }
+        let mut placed = place_configuration_issues(&doc.text, issues);
+        // An organisation's Falco macros and lists, the `[[macros]]` and
+        // `[[lists]]` of `sysdig.toml`, read by the workspace's parser,
+        // against the tenants the same file configures (#3493, #3560).
+        if crate::falco_config::is_falco_configuration(&path) {
+            placed.extend(self.falco_findings(doc.root, &doc.text));
+        }
+        placed
     }
 
     /// The deepest root whose folder holds `path`, if one does: unlike
@@ -2942,12 +3021,60 @@ impl Session {
     /// snapshot that cannot be read is left out, and logged once per epoch.
     pub(crate) fn sysdig_policies(&self, root: Option<usize>) -> Arc<[SysdigTenantPolicies]> {
         let epoch = self.env_epoch.get();
-        if let Some((at, kept)) = self.sysdig_cache.borrow().get(&root)
-            && *at == epoch
-        {
-            return Arc::clone(kept);
+        let held = {
+            let cache = self.sysdig_cache.borrow();
+            cache
+                .get(&root)
+                .filter(|cached| cached.epoch == epoch)
+                .map(|cached| Arc::clone(&cached.snapshots))
+        };
+        let snapshots = held.unwrap_or_else(|| self.read_sysdig_snapshots(root));
+        if snapshots.is_empty() {
+            return snapshots;
         }
-        let read: Arc<[SysdigTenantPolicies]> = match root.and_then(|root| self.roots.get(root)) {
+        // The tenants' own lists (`[[tenants.setup.policies]]` of
+        // `sysdig.toml`, as the editor has it), which a rule that names no
+        // policies joins by type: read each call, renewed on a change only.
+        let listed = self
+            .sysdig_configuration(root)
+            .map(|text| opentide_analysis::sysdig_setup::listed_policy_ids(&text));
+        let mut cache = self.sysdig_cache.borrow_mut();
+        if let Some(cached) = cache.get(&root)
+            && cached.epoch == epoch
+            && cached.listed == listed
+        {
+            return Arc::clone(&cached.merged);
+        }
+        let merged: Arc<[SysdigTenantPolicies]> = snapshots
+            .iter()
+            .map(|tenant| SysdigTenantPolicies {
+                listed: listed.as_ref().map(|read| {
+                    read.iter()
+                        .find(|(name, _)| *name == tenant.tenant)
+                        .map(|(_, ids)| ids.clone())
+                        .unwrap_or_default()
+                }),
+                ..tenant.clone()
+            })
+            .collect();
+        cache.insert(
+            root,
+            SysdigCached {
+                epoch,
+                snapshots,
+                listed,
+                merged: Arc::clone(&merged),
+            },
+        );
+        merged
+    }
+
+    /// The policies of each Sysdig tenant that has a snapshot under `root`
+    /// (`opentide sync sysdig`), sorted by tenant, read from disk; none
+    /// without a root. A snapshot that cannot be read is left out, and
+    /// logged once per epoch.
+    fn read_sysdig_snapshots(&self, root: Option<usize>) -> Arc<[SysdigTenantPolicies]> {
+        match root.and_then(|root| self.roots.get(root)) {
             None => Arc::from([]),
             Some(r) => {
                 use opentide_workspace::catalogs::sysdig;
@@ -2967,6 +3094,7 @@ impl Session {
                                     managed: policy.managed,
                                 })
                                 .collect(),
+                            listed: None,
                         }),
                         Ok(None) => None,
                         Err(error) => {
@@ -2978,11 +3106,23 @@ impl Session {
                     })
                     .collect()
             }
-        };
-        self.sysdig_cache
-            .borrow_mut()
-            .insert(root, (epoch, Arc::clone(&read)));
-        read
+        }
+    }
+
+    /// `.opentide/configurations/platforms/sysdig.toml` of a root, from the
+    /// editor when it is open, else from disk.
+    fn sysdig_configuration(&self, root: Option<usize>) -> Option<String> {
+        let r = self.roots.get(root?)?;
+        let path = r
+            .path
+            .join(".opentide/configurations")
+            .join(opentide_analysis::sysdig_setup::SYSDIG_CONFIGURATION)
+            .display()
+            .to_string();
+        if let Some(doc) = self.open_at(&path_key(&path)) {
+            return Some(doc.text.clone());
+        }
+        read_text(&path).ok()
     }
 
     /// `.opentide/configurations/platforms/elastic.toml` of a root, from the
@@ -2999,6 +3139,57 @@ impl Session {
             return Some((path, doc.text.clone()));
         }
         read_text(&path).ok().map(|text| (path, text))
+    }
+
+    /// The report entries of the root's Falco files when the editor has not
+    /// opened them, for a pull of the workspace (`only` `None`) or of one
+    /// file (`only`, a [`path_key`]): the findings of the `[[macros]]` and
+    /// `[[lists]]` of `platforms/sysdig.toml` as it is on disk, and
+    /// `sysdig_falco_file_moved` for a `platforms/sysdig-falco.toml` that is
+    /// still there (#3560), which is never read. None for a file that is not
+    /// there, is open, or is not the one asked for.
+    pub(crate) fn closed_falco_entries(
+        &self,
+        root: usize,
+        open: &BTreeSet<String>,
+        build: &dyn Fn(&str, Vec<opentide_core::Diagnostic>) -> Option<ReportEntry>,
+        only: Option<&str>,
+    ) -> Vec<ReportEntry> {
+        let Some(r) = self.roots.get(root) else {
+            return Vec::new();
+        };
+        let path_of = |relative: &str| r.path.join(relative).display().to_string();
+        let wanted = |path: &str| {
+            let key = path_key(path);
+            !open.contains(&key) && only.is_none_or(|only| only == key)
+        };
+        let mut entries = Vec::new();
+        let path = path_of(opentide_workspace::sysdig_falco::FILE);
+        if wanted(&path)
+            && let Ok(text) = read_text(&path)
+        {
+            let text = opentide_core::strip_bom(&text);
+            entries.extend(build(&path, self.falco_findings(Some(root), text)));
+        }
+        let moved = path_of(opentide_workspace::sysdig_falco::MOVED_FILE);
+        if wanted(&moved) && Path::new(&moved).is_file() {
+            entries.extend(build(&moved, crate::falco_config::moved_diagnostics()));
+        }
+        entries
+    }
+
+    /// The findings of the `[[macros]]` and `[[lists]]` of `sysdig.toml`'s
+    /// `text`, in the root `root`: the parser's and the engine's, against the
+    /// tenants the same text configures and their snapshots.
+    pub(crate) fn falco_findings(
+        &self,
+        root: Option<usize>,
+        text: &str,
+    ) -> Vec<opentide_core::Diagnostic> {
+        let snapshots = root
+            .and_then(|root| self.roots.get(root))
+            .and_then(|root| root.sysdig_tenants(|message| self.log_warning(message)));
+        crate::falco_config::diagnostics(text, snapshots.as_deref())
     }
 
     /// The language of a document, or `None` for a document this server does

@@ -9,8 +9,8 @@
 //!   `falco`), managed ones left out, as `<name> · <type> · <id>`; accepting
 //!   one inserts the id, with `  # <name>` after it in a block list;
 //! - hover over an id names the policy and its state on each tenant;
-//! - diagnostics: an id a tenant does not have (`sysdig_policy_unknown`), a
-//!   type that does not fit the source (`sysdig_policy_type`), a managed
+//! - diagnostics: an id a tenant does not have (`sysdig_policy_missing`), a
+//!   type that does not fit the source (`sysdig_policy_type_mismatch`), a managed
 //!   policy (`sysdig_policy_managed`), and a disabled one
 //!   (`sysdig_policy_disabled`, a warning: the rule deploys but raises no
 //!   event there);
@@ -48,6 +48,12 @@ pub struct SysdigTenantPolicies {
     pub tenant: String,
     /// Its policies.
     pub policies: Vec<SysdigPolicy>,
+    /// The policy ids the tenant's setup lists
+    /// (`[[tenants.setup.policies]]` of `sysdig.toml`), which a rule whose
+    /// block names no `policies` joins when their type is its source's;
+    /// `None` when the host did not read the file, and the check that needs
+    /// them stays silent.
+    pub listed: Option<Vec<i64>>,
 }
 
 impl SysdigTenantPolicies {
@@ -82,6 +88,18 @@ struct Block {
     source: String,
     tenants: Vec<String>,
     items: Vec<Item>,
+    /// Whether the block writes `policies` at all, empty or not.
+    names_policies: bool,
+    /// Whether the block tunes another rule (`append_to_rule`), which joins
+    /// no policy.
+    tuning: bool,
+    /// Whether the block's `status` is one a deploy puts in policies: not
+    /// the default statuses that do not deploy (`DESIGN`) or retire
+    /// (`DISABLED`, `REMOVED`).
+    joins: bool,
+    /// Where the finding of a rule that joins none is placed: the block's
+    /// `status`, else the block.
+    anchor: Range,
 }
 
 /// The source range of a node, from its marks.
@@ -135,10 +153,17 @@ fn read_block(source: &str) -> Option<Block> {
                 .collect()
         })
         .unwrap_or_default();
+    let status = node.get("status");
     Some(Block {
         source: source_name,
         tenants,
         items,
+        names_policies: node.get(PATH[2]).is_some(),
+        tuning: node.get("append_to_rule").is_some(),
+        joins: status
+            .and_then(Node::as_str)
+            .is_none_or(|status| !matches!(status, "DESIGN" | "DISABLED" | "REMOVED")),
+        anchor: node_range(status.unwrap_or(node)),
     })
 }
 
@@ -168,14 +193,14 @@ fn quoted(tenants: &[&str]) -> String {
 
 /// `name` on one line: a control character (a newline among them) becomes
 /// a space. A snapshot's names are the tenant's, written by anyone.
-fn one_line(name: &str) -> String {
+pub(crate) fn one_line(name: &str) -> String {
     name.chars()
         .map(|c| if c.is_control() { ' ' } else { c })
         .collect()
 }
 
 /// `text` (on one line) as Markdown shows it, its markup characters escaped.
-fn markdown(text: &str) -> String {
+pub(crate) fn markdown(text: &str) -> String {
     let mut out = String::with_capacity(text.len());
     for c in one_line(text).chars() {
         if matches!(
@@ -189,6 +214,47 @@ fn markdown(text: &str) -> String {
     out
 }
 
+/// `sysdig_policy_required` (sysdig-1.1, Policy resolution): a rule whose
+/// block names no `policies` joins the policies its tenant lists whose type
+/// is the one its source joins; on a tenant whose snapshot has none of that
+/// type among them (the snapshot gives the types: never a guess) it joins
+/// none. A tuning, a rule that is not deployed into policies and a source
+/// Sysdig does not run are exempt.
+fn required(block: &Block, reached: &[&SysdigTenantPolicies]) -> Option<Diagnostic> {
+    if block.names_policies || block.tuning || !block.joins {
+        return None;
+    }
+    let kind = opentide_core::sysdig::policy_type(&block.source)?;
+    let none: Vec<&str> = reached
+        .iter()
+        .filter(|tenant| {
+            tenant.listed.as_ref().is_some_and(|listed| {
+                !listed.iter().any(|id| {
+                    tenant.policy(*id).is_some_and(|policy| {
+                        opentide_core::sysdig::joins(&block.source, &policy.kind)
+                    })
+                })
+            })
+        })
+        .map(|tenant| tenant.tenant.as_str())
+        .collect();
+    if none.is_empty() {
+        return None;
+    }
+    Some(
+        Diagnostic::error(
+            codes::SYSDIG_POLICY_REQUIRED,
+            format!(
+                "the rule joins no policy on {}: its block names no `policies`, and the tenant lists none of type `{kind}` (its source is `{}`) in `[[tenants.setup.policies]]`; name a policy id here, or list a policy of that type in the tenant's setup",
+                quoted(&none),
+                block.source
+            ),
+            block.anchor,
+        )
+        .with_field_path(PATH.iter().map(|part| (*part).to_owned()).collect()),
+    )
+}
+
 /// The findings of the block's `policies` against the tenants' snapshots.
 pub fn diagnostics(source: &str, tenants: &[SysdigTenantPolicies]) -> Vec<Diagnostic> {
     if tenants.is_empty() {
@@ -199,6 +265,7 @@ pub fn diagnostics(source: &str, tenants: &[SysdigTenantPolicies]) -> Vec<Diagno
     };
     let reached = reached(&block.tenants, tenants);
     let mut out = Vec::new();
+    out.extend(required(&block, &reached));
     for item in &block.items {
         // An id below 1 is validate's `sysdig_policy_id`, not a snapshot's.
         let Some(id) = item.id.filter(|id| *id >= 1) else {
@@ -216,8 +283,8 @@ pub fn diagnostics(source: &str, tenants: &[SysdigTenantPolicies]) -> Vec<Diagno
             .map(|tenant| tenant.tenant.as_str())
             .collect();
         if !missing.is_empty() {
-            push(Diagnostic::error(
-                codes::SYSDIG_POLICY_UNKNOWN,
+            push(Diagnostic::warning(
+                codes::SYSDIG_POLICY_MISSING,
                 format!(
                     "policy {id} is not in the snapshot of {}: name a policy the tenant has, or run `opentide sync sysdig` if it was created since",
                     quoted(&missing)
@@ -238,7 +305,7 @@ pub fn diagnostics(source: &str, tenants: &[SysdigTenantPolicies]) -> Vec<Diagno
             let wanted = opentide_core::sysdig::policy_type(&block.source).unwrap_or_default();
             let on: Vec<&str> = misfit.iter().map(|(tenant, _)| *tenant).collect();
             push(Diagnostic::error(
-                codes::SYSDIG_POLICY_TYPE,
+                codes::SYSDIG_POLICY_TYPE_MISMATCH,
                 format!(
                     "policy {id} ({}) is a `{}` policy on {}: a rule of source `{}` joins a `{wanted}` policy",
                     one_line(&policy.name),
@@ -579,10 +646,12 @@ mod tests {
                     policy(103, "Sysdig Runtime", "falco", true, true),
                     policy(201, "Cloud", "awscloudtrail", true, false),
                 ],
+                ..SysdigTenantPolicies::default()
             },
             SysdigTenantPolicies {
                 tenant: "lab".to_owned(),
                 policies: vec![policy(101, "Runtime", "falco", false, false)],
+                ..SysdigTenantPolicies::default()
             },
         ]
     }
@@ -609,14 +678,14 @@ mod tests {
         };
         // 101 is disabled on lab, and missing nowhere.
         assert!(has("sysdig_policy_disabled", 0), "{codes:?}");
-        assert!(!has("sysdig_policy_unknown", 0), "{codes:?}");
+        assert!(!has("sysdig_policy_missing", 0), "{codes:?}");
         // 103 is managed, and lab has no 103.
         assert!(has("sysdig_policy_managed", 1), "{codes:?}");
-        assert!(has("sysdig_policy_unknown", 1), "{codes:?}");
+        assert!(has("sysdig_policy_missing", 1), "{codes:?}");
         // 201 is a cloudtrail policy for a syscall rule.
-        assert!(has("sysdig_policy_type", 2), "{codes:?}");
+        assert!(has("sysdig_policy_type_mismatch", 2), "{codes:?}");
         // 999 is nowhere.
-        assert!(has("sysdig_policy_unknown", 3), "{codes:?}");
+        assert!(has("sysdig_policy_missing", 3), "{codes:?}");
         assert_eq!(codes.len(), 6, "{codes:?}");
     }
 
@@ -766,7 +835,7 @@ mod tests {
             .push(policy(201, "Cloud", "awscloudtrail", true, false));
         let messages: Vec<String> = diagnostics(&rule("    policies: [201]\n"), &both)
             .into_iter()
-            .filter(|d| d.code == "sysdig_policy_type")
+            .filter(|d| d.code == "sysdig_policy_type_mismatch")
             .map(|d| d.message)
             .collect();
         assert_eq!(
@@ -795,6 +864,7 @@ mod tests {
         let odd = vec![SysdigTenantPolicies {
             tenant: "eu3".to_owned(),
             policies: vec![policy(7, "Bad\nname *x* `y`\t[z]", "falco", true, false)],
+            ..SysdigTenantPolicies::default()
         }];
         let source = rule("    policies:\n      - \n");
         let offset = source.len() - 1;
@@ -836,6 +906,23 @@ mod tests {
         let offset = source.find(at).unwrap() + 1;
         let cursor = crate::tide::yaml_path::yaml_cursor(source, offset);
         hover(source, offset, &cursor, &tenants())
+    }
+
+    #[test]
+    fn hover_needs_both_a_snapshot_and_the_policies_list() {
+        // No snapshot: nothing to say, even over a policy id.
+        let source = rule("    policies:\n      - 101\n");
+        let offset = source.find("101").unwrap() + 1;
+        let cursor = crate::tide::yaml_path::yaml_cursor(&source, offset);
+        assert!(in_policies(&cursor));
+        assert!(hover(&source, offset, &cursor, &[]).is_none());
+        // A snapshot, but a number outside `policies` (the YAML does not
+        // parse, so the digits around the cursor would be read).
+        let typing = "name: r7\nconfigurations:\n  sysdig:\n    policies: [101, \n";
+        let offset = typing.find("r7").unwrap() + 1;
+        let cursor = crate::tide::yaml_path::yaml_cursor(typing, offset);
+        assert!(!in_policies(&cursor));
+        assert!(hover(typing, offset, &cursor, &tenants()).is_none());
     }
 
     #[test]
@@ -900,5 +987,97 @@ mod tests {
             .is_empty()
         );
         assert!(inlay_hints(&rule("    policies:\n      - 101\n"), &tenants()).is_empty());
+    }
+
+    /// sysdig-1.1, Policy resolution: a block that names no `policies`
+    /// joins the tenant's listed policies of its source's type, the type
+    /// read from the snapshot: with none, `sysdig_policy_required`, at the
+    /// block's `status`. Silent where no snapshot gives the types, where the
+    /// host reads no listing, and for a block that names its own policies, a
+    /// tuning, or a status that deploys into none.
+    #[test]
+    fn a_rule_that_joins_no_listed_policy_is_required_to() {
+        let listing = |listed: Option<Vec<i64>>| {
+            let mut all = tenants();
+            all[0].listed = listed.clone();
+            all[1].listed = listed;
+            all
+        };
+        let block = |extra: &str| rule(&format!("    status: STAGING\n    condition: x\n{extra}"));
+        let required = |source: &str, tenants: &[SysdigTenantPolicies]| -> Vec<(String, String)> {
+            diagnostics(source, tenants)
+                .into_iter()
+                .filter(|finding| finding.code == "sysdig_policy_required")
+                .map(|finding| {
+                    (
+                        finding.field_path.clone().unwrap_or_default().join("."),
+                        finding
+                            .message
+                            .split(':')
+                            .next()
+                            .unwrap_or_default()
+                            .to_owned(),
+                    )
+                })
+                .collect()
+        };
+        // 201 is `awscloudtrail` on `eu3`, 101 `falco` on both.
+        let path = "configurations.sysdig.policies".to_owned();
+        assert_eq!(
+            required(&block(""), &listing(Some(vec![201]))),
+            [(
+                path.clone(),
+                "the rule joins no policy on `eu3`, `lab`".to_owned()
+            )]
+        );
+        // `lab` lists a falco policy of its own: only `eu3` lacks one.
+        let mut mixed = listing(Some(vec![201]));
+        mixed[1].listed = Some(vec![101]);
+        assert_eq!(
+            required(&block(""), &mixed),
+            [(path.clone(), "the rule joins no policy on `eu3`".to_owned())]
+        );
+        // A listed policy of the source's type, or an awscloudtrail source
+        // and an awscloudtrail policy.
+        assert!(required(&block(""), &listing(Some(vec![101]))).is_empty());
+        let cloud = block("    source: awscloudtrail\n");
+        assert!(
+            required(&cloud, &listing(Some(vec![201]))).len() == 1,
+            "lab has no 201"
+        );
+        let mut eu3 = listing(Some(vec![201]));
+        eu3.truncate(1);
+        assert!(required(&cloud, &eu3).is_empty());
+        // An id the snapshot lacks has no type: it joins nothing.
+        assert_eq!(required(&block(""), &listing(Some(vec![999]))).len(), 1);
+        // No listing read, no snapshot, or a block that is exempt.
+        assert!(required(&block(""), &listing(None)).is_empty());
+        assert!(required(&block(""), &[]).is_empty());
+        let none = listing(Some(Vec::new()));
+        assert_eq!(
+            required(&block(""), &none).len(),
+            1,
+            "a tenant that lists none"
+        );
+        assert!(required(&block("    policies: [101]\n"), &none).is_empty());
+        assert!(required(&block("    policies: []\n"), &none).is_empty());
+        let tuning = rule("    status: STAGING\n    append_to_rule: R\n    condition: and x\n");
+        assert!(required(&tuning, &none).is_empty());
+        for status in ["DESIGN", "DISABLED", "REMOVED"] {
+            let source = rule(&format!("    status: {status}\n    condition: x\n"));
+            assert!(required(&source, &none).is_empty(), "{status}");
+        }
+        // A source Sysdig does not run is the model's finding.
+        assert!(required(&block("    source: aws_cloudtrail\n"), &none).is_empty());
+        // Only the tenants the block reaches are asked.
+        let reaches = block("    tenants: [lab]\n");
+        assert_eq!(
+            required(&reaches, &none),
+            [(path, "the rule joins no policy on `lab`".to_owned())]
+        );
+        // It is an error, at the block's status line.
+        let finding = &diagnostics(&block(""), &none)[0];
+        assert_eq!(finding.severity, opentide_core::Severity::Error);
+        assert_eq!(finding.range.start.line, 4, "{:?}", finding.range);
     }
 }

@@ -1272,6 +1272,11 @@ pub struct DeployArgs {
         help = "With --strategy RELEASE: retire (delete) the rules deployed earlier whose rule file is gone: those the run's diff deleted, or with --all those deployment state records and no file holds. Without it, deploy only warns about them"
     )]
     pub prune: bool,
+    #[arg(
+        long = "retire-definitions",
+        help = "With --strategy RELEASE and no --uuid or --file: also delete the Falco macros and lists (bases) that left the [[macros]] and [[lists]] of platforms/sysdig.toml, once the checks of falco-1.0 hold on the tenant: a committed snapshot, no failed rule, and nothing that names them. Without it a base is only reported retirable"
+    )]
+    pub retire_definitions: bool,
     #[command(subcommand)]
     pub command: Option<DeployCommand>,
 }

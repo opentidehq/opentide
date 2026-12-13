@@ -36,6 +36,7 @@ pub mod objects;
 pub mod pools;
 pub mod query;
 pub mod render;
+pub mod sysdig;
 pub mod vocab;
 pub mod workspace;
 

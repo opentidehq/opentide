@@ -227,11 +227,10 @@ fails when this table, its counts or those pages disagree with the registry.
    level it is used (unit, CLI E2E, MCP). **Behaviour is held by unit and end-to-end tests;
    snapshots hold the `--json` contract, the files a command writes, exit codes and a small
    rendering set** ([`tests/golden/README.md`](tests/golden/README.md)). A new snapshot case runs
-   in json mode; it is not a place to pin wording. New or changed Rust logic also passes
-   `cargo mutants --in-diff` before review, with its counts in the PR body
-   ([`mutants`](.agents/skills/mutants/SKILL.md) section 6); `PR gate` fails a pull
-   request that changes Rust without them (a step of the gate, no job of its own). A fuzz
-   generator's choices are `choose!` and `dispatch!`, held by a census test that pins a digest of
+   in json mode; it is not a place to pin wording. Write the tests to kill mutants
+   ([`mutants`](.agents/skills/mutants/SKILL.md) section 6's habits), but a pull request runs
+   no mutation testing and no fuzzing: both are the nightly's, which files what survives or
+   crashes, and `PR gate` checks neither. A fuzz generator's choices are `choose!` and `dispatch!`, held by a census test that pins a digest of
    what they write (section 6, habit 6); the fuzz targets' oracles are not mutated (section 2).
 2. `scripts/ci-local.sh --full` passes.
 3. User-visible change → a changelog fragment, `changelog.d/<issue>-<slug>.<category>.md` (the

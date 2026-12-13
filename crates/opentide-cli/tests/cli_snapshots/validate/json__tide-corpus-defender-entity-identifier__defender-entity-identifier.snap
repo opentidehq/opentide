@@ -65,14 +65,14 @@ exit: 1
           "configurations",
           "microsoft_defender",
           "entities",
-          "registry_values",
+          "hosts",
           "0"
         ],
         "file_path": "<WS>/objects/rules/rule-0002-defender-kql.yaml",
         "fix": null,
         "help": null,
         "line": 39,
-        "message": "entities.registry_values[0] does not set key: Graph refuses a registry_values mapping without it (identifier RegKey, sent as keyColumn); map key to the result column that holds it",
+        "message": "entities.hosts[0] sets 5 fields: Graph maps between 1 and 4 identifiers to an entity and refuses more when it enables the rule; split the hosts mapping in two",
         "object_type": "rule",
         "object_uuid": "00000000-0000-4000-8003-000000000002",
         "path": "objects/rules/rule-0002-defender-kql.yaml",
@@ -132,7 +132,7 @@ exit: 1
     "warnings": 1
   },
   "warnings": [
-    "<WS>/objects/rules/rule-0002-defender-kql.yaml:37: configurations.microsoft_defender.entities.accounts.1: entities.accounts[1] sets no strong identifier of an impacted user: map one of aad_user_id (AccountObjectId), sid (AccountSid, InitiatingProcessAccountSid), upn (AccountUpn, InitiatingProcessAccountUpn), name + upn_suffix, name + nt_domain, name + dns_domain, so Defender can tell which user the alert is about"
+    "Validation reported warnings"
   ],
   "workspace": "<WS>"
 }

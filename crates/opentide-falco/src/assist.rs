@@ -6,6 +6,7 @@ use crate::cst::parse_memo;
 use crate::syntax::{SyntaxKind as K, SyntaxNode, SyntaxToken};
 use crate::{Catalog, Context, FALCO_DOCS, Field, MODIFIABLE, compile, cut, expr};
 use opentide_core::CompletionItem;
+use opentide_core::sysdig::DefinitionKind;
 use rowan::{NodeOrToken, TextSize};
 
 // ---------------------------------------------------------------------------
@@ -129,6 +130,16 @@ pub fn hover(text: &str, offset: usize, ctx: &Context) -> Option<String> {
                     items.join(", ")
                 ));
             }
+            // The workspace's `[[macros]]` and `[[lists]]` of `sysdig.toml` come before the
+            // snapshot (sysdig-1.1 1.13).
+            if kind == "identifier"
+                && let Some(shown) = workspace_hover(word, DefinitionKind::Macro, ctx)
+            {
+                return Some(shown);
+            }
+            if let Some(shown) = workspace_hover(word, DefinitionKind::List, ctx) {
+                return Some(shown);
+            }
             if ctx.snapshotted() {
                 // With a snapshot, the tenants' definitions, never the
                 // bundled defaults (sysdig-1.1 1.7).
@@ -169,8 +180,40 @@ pub fn hover(text: &str, offset: usize, ctx: &Context) -> Option<String> {
         _ => KEYWORDS
             .iter()
             .find(|(k, _)| *k == word)
-            .map(|(k, d)| format!("**`{k}`** (Falco)\n\n{d}\n\n[Falco docs]({FALCO_DOCS})")),
+            .map(|(k, d)| keyword_hover(k, d, text, offset, ctx)),
     }
+}
+
+/// A keyword's hover. In a Sysdig block an operator modifier says Sysdig
+/// refuses it on every source, with `falco_modifier_unsupported`'s advice for
+/// the operator it modifies, in place of the libsinsp release that added it.
+fn keyword_hover(k: &str, doc: &str, text: &str, offset: usize, ctx: &Context) -> String {
+    if ctx.sysdig && expr::MODIFIERS.contains(&k) {
+        let what = doc.split(" Needs libsinsp").next().unwrap_or(doc);
+        // The parser reads a modifier only after an operator that takes one.
+        let refused = modifier_base(text, offset).map_or_else(
+            || format!("Sysdig does not parse the `{k}` operator modifier and refuses the rule"),
+            |base| compile::modifier_message(&base, k),
+        );
+        return format!(
+            "**`{k}`** (Falco)\n\n{what}\n\n{refused}. Sysdig refuses every operator modifier, \
+             on every source (`falco_modifier_unsupported`).\n\n[Falco docs]({FALCO_DOCS})"
+        );
+    }
+    format!("**`{k}`** (Falco)\n\n{doc}\n\n[Falco docs]({FALCO_DOCS})")
+}
+
+/// The operator the modifier at byte `offset` modifies (`=` in `= anyof`).
+fn modifier_base(text: &str, offset: usize) -> Option<String> {
+    let parsed = parse_memo(text);
+    let token = token_at(&parsed.0, TextSize::from(u32::try_from(offset).ok()?))?;
+    let modifier = token.parent()?;
+    if modifier.kind() != K::OperatorModifier {
+        return None;
+    }
+    let op = modifier.prev_sibling()?;
+    let base: String = op.text().to_string().split_whitespace().collect();
+    Some(base)
 }
 
 /// `condition` in a Markdown code block of Falco, fenced with more
@@ -278,6 +321,166 @@ fn tenant_item(
     item
 }
 
+/// The text the entries of `name` for `tenant` (`None`: all of them) give
+/// it, as Sysdig joins a name's entries ([`Context::workspace_pieces`]): a
+/// macro's conditions joined with a space, a list's items with `, `. Empty
+/// when nothing defines the name for the tenant.
+fn workspace_text(ctx: &Context, kind: DefinitionKind, name: &str, tenant: Option<&str>) -> String {
+    let Some(parts) = ctx.workspace_pieces(kind, name, tenant) else {
+        return String::new();
+    };
+    match kind {
+        DefinitionKind::Macro => parts.join(" "),
+        DefinitionKind::List => parts.join(", "),
+    }
+}
+
+/// The distinct texts of `name` over the tenants the rule reaches, each with
+/// the tenants that have it, in the order the tenants are reached. One
+/// variant with no tenants when the rule's tenants are not known.
+fn workspace_variants<'a>(
+    ctx: &'a Context,
+    kind: DefinitionKind,
+    name: &str,
+) -> Vec<(Vec<&'a str>, String)> {
+    let Some(reached) = ctx.reached() else {
+        let text = workspace_text(ctx, kind, name, None);
+        return if text.is_empty() {
+            Vec::new()
+        } else {
+            vec![(Vec::new(), text)]
+        };
+    };
+    let mut out: Vec<(Vec<&str>, String)> = Vec::new();
+    for tenant in reached {
+        let text = workspace_text(ctx, kind, name, Some(tenant));
+        if text.is_empty() {
+            continue;
+        }
+        match out.iter_mut().find(|(_, t)| *t == text) {
+            Some((tenants, _)) => tenants.push(tenant),
+            None => out.push((vec![tenant], text)),
+        }
+    }
+    out
+}
+
+/// A variant's text as a hover shows it.
+fn shown_text(kind: DefinitionKind, text: &str) -> String {
+    match kind {
+        DefinitionKind::Macro => format!("```falco\n{text}\n```"),
+        DefinitionKind::List => format!("`{text}`"),
+    }
+}
+
+/// Hover of the workspace macro or list `word` (sysdig-1.1 1.13): its text
+/// (per tenant, when the tenants the rule reaches have different texts), the
+/// file, and the tenants the rule reaches that it is not defined for. `None`
+/// when the file has no entry of the name.
+fn workspace_hover(word: &str, kind: DefinitionKind, ctx: &Context) -> Option<String> {
+    let mut files: Vec<String> = Vec::new();
+    for d in ctx.workspace_definitions(kind, word) {
+        let file = format!("`{}`", d.path);
+        if !files.contains(&file) {
+            files.push(file);
+        }
+    }
+    if files.is_empty() {
+        return None;
+    }
+    let what = match kind {
+        DefinitionKind::Macro => "macro",
+        DefinitionKind::List => "list",
+    };
+    let variants = workspace_variants(ctx, kind, word);
+    let verdict = match kind {
+        DefinitionKind::Macro => ctx.workspace_macro(word),
+        DefinitionKind::List => ctx.workspace_list(word),
+    };
+    // Nothing defines the name where the rule reaches (an append with no
+    // base): it is unknown, as the diagnostic says, not a definition.
+    if variants.is_empty() && !matches!(verdict, crate::WorkspaceName::NotDeployed(_)) {
+        return None;
+    }
+    let body = match variants.as_slice() {
+        [] => String::new(),
+        [(_, text)] => shown_text(kind, text),
+        many => many
+            .iter()
+            .map(|(tenants, text)| {
+                format!(
+                    "{}:\n{}",
+                    crate::tenants_shown(tenants),
+                    shown_text(kind, text)
+                )
+            })
+            .collect::<Vec<_>>()
+            .join("\n\n"),
+    };
+    let mut out = format!("**`{word}`** ({what}, workspace definition)\n\n");
+    if !body.is_empty() {
+        out.push_str(&body);
+        out.push_str("\n\n");
+    }
+    out.push_str(&format!("Defined in {}.", files.join(", ")));
+    if let crate::WorkspaceName::NotDeployed(tenants) = verdict {
+        out.push_str(&format!(
+            "\n\nIt is not defined for {}: Sysdig has no `{word}` there.",
+            crate::tenants_shown(&tenants)
+        ));
+    }
+    Some(out)
+}
+
+/// The completion items of the workspace's definitions of `kind` that
+/// deploy to the rule's tenants, without those the block defines, sorted.
+fn workspace_items(ctx: &Context, kind: DefinitionKind) -> Vec<CompletionItem> {
+    let names: std::collections::BTreeSet<&str> = ctx
+        .definitions()
+        .iter()
+        .filter(|d| d.kind == kind)
+        .map(|d| d.name.as_str())
+        .filter(|name| match kind {
+            DefinitionKind::Macro => {
+                !ctx.macros.contains_key(*name)
+                    && ctx.workspace_macro(name) == crate::WorkspaceName::Deployed
+            }
+            DefinitionKind::List => {
+                !ctx.lists.contains_key(*name)
+                    && ctx.workspace_list(name) == crate::WorkspaceName::Deployed
+            }
+        })
+        .collect();
+    let (kind_name, what) = match kind {
+        DefinitionKind::Macro => ("macro", "macro"),
+        DefinitionKind::List => ("variable", "list"),
+    };
+    names
+        .into_iter()
+        .map(|name| {
+            let mut item = CompletionItem::new(name.to_owned(), kind_name);
+            item.detail = Some(format!("{what} (workspace definition)"));
+            let variants = workspace_variants(ctx, kind, name);
+            item.documentation = Some(match variants.as_slice() {
+                [(_, text)] => text.clone(),
+                many => many
+                    .iter()
+                    .map(|(tenants, text)| format!("{}: {text}", crate::tenants_shown(tenants)))
+                    .collect::<Vec<_>>()
+                    .join("\n"),
+            });
+            item
+        })
+        .collect()
+}
+
+/// The workspace defines `name`: a definition that is no append has it
+/// ([`Context::workspace_definitions`]), so the snapshot's and the defaults'
+/// entries of the name are not offered. An append alone defines nothing.
+fn in_workspace(ctx: &Context, kind: DefinitionKind, name: &str) -> bool {
+    ctx.workspace_definitions(kind, name).any(|d| !d.append)
+}
+
 /// The names of the tenant macros (`lists` false) or lists that every
 /// snapshotted tenant defines, sorted, without those the block defines.
 fn tenant_names(ctx: &Context, lists: bool) -> std::collections::BTreeSet<&str> {
@@ -292,9 +495,13 @@ fn tenant_names(ctx: &Context, lists: bool) -> std::collections::BTreeSet<&str> 
         })
         .filter(|name| {
             if lists {
-                !ctx.lists.contains_key(*name) && ctx.lacking_list(name).is_empty()
+                !ctx.lists.contains_key(*name)
+                    && !in_workspace(ctx, DefinitionKind::List, name)
+                    && ctx.lacking_list(name).is_empty()
             } else {
-                !ctx.macros.contains_key(*name) && ctx.lacking_macro(name).is_empty()
+                !ctx.macros.contains_key(*name)
+                    && !in_workspace(ctx, DefinitionKind::Macro, name)
+                    && ctx.lacking_macro(name).is_empty()
             }
         })
         .collect()
@@ -557,8 +764,10 @@ fn field_item(field: &Field) -> CompletionItem {
 }
 
 /// The comparison operators a field's type accepts, with their modified forms
-/// (libsinsp's `flt_is_comparable`).
-fn operator_items(field: Option<&Field>) -> Vec<CompletionItem> {
+/// (libsinsp's `flt_is_comparable`). `modifiers` false leaves the modified
+/// forms (`= anyof`, `startswith oneof`) out: a Sysdig block refuses every one
+/// of them (`falco_modifier_unsupported`).
+fn operator_items(field: Option<&Field>, modifiers: bool) -> Vec<CompletionItem> {
     let mut items = Vec::new();
     let doc = |op: &str| {
         KEYWORDS
@@ -574,6 +783,9 @@ fn operator_items(field: Option<&Field>) -> Vec<CompletionItem> {
         let mut item = CompletionItem::new(*op, "operator");
         item.documentation = doc(op);
         items.push(item);
+    }
+    if !modifiers {
+        return items;
     }
     for op in expr::OPERATORS {
         for m in expr::MODIFIERS {
@@ -655,6 +867,7 @@ pub fn completions(text: &str, offset: usize, ctx: &Context) -> Vec<CompletionIt
                 item.documentation = Some(condition.clone());
                 items.push(item);
             }
+            items.extend(workspace_items(ctx, DefinitionKind::Macro));
             for name in tenant_names(ctx, false) {
                 let definitions: Vec<(String, Vec<&str>)> = ctx
                     .tenant_macro(name)
@@ -665,7 +878,10 @@ pub fn completions(text: &str, offset: usize, ctx: &Context) -> Vec<CompletionIt
             }
             for (name, m) in &catalog.macros {
                 // With a snapshot, the bundled defaults are not offered.
-                if ctx.macros.contains_key(name) || ctx.snapshotted() {
+                if ctx.macros.contains_key(name)
+                    || ctx.snapshotted()
+                    || in_workspace(ctx, DefinitionKind::Macro, name)
+                {
                     continue;
                 }
                 let mut item = CompletionItem::new(name.clone(), "macro");
@@ -679,7 +895,7 @@ pub fn completions(text: &str, offset: usize, ctx: &Context) -> Vec<CompletionIt
         }
         Spot::Operator(at) => {
             let field = resolve_field(&toks, at, ctx);
-            items.extend(operator_items(field));
+            items.extend(operator_items(field, !ctx.sysdig));
         }
         Spot::Value(at) => {
             let field = resolve_field(&toks, at, ctx);
@@ -691,6 +907,7 @@ pub fn completions(text: &str, offset: usize, ctx: &Context) -> Vec<CompletionIt
                 item.detail = Some("list (this block)".into());
                 items.push(item);
             }
+            items.extend(workspace_items(ctx, DefinitionKind::List));
             for name in tenant_names(ctx, true) {
                 let definitions: Vec<(String, Vec<&str>)> = ctx
                     .tenant_list(name)
@@ -700,7 +917,10 @@ pub fn completions(text: &str, offset: usize, ctx: &Context) -> Vec<CompletionIt
                 items.push(tenant_item(name, "variable", "list", &definitions));
             }
             for (name, l) in &catalog.lists {
-                if ctx.lists.contains_key(name) || ctx.snapshotted() {
+                if ctx.lists.contains_key(name)
+                    || ctx.snapshotted()
+                    || in_workspace(ctx, DefinitionKind::List, name)
+                {
                     continue;
                 }
                 let mut item = CompletionItem::new(name.clone(), "variable");

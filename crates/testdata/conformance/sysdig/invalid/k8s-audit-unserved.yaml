@@ -1,0 +1,26 @@
+# Hand-written in Sysdig's shape: an upstream field Sysdig does not serve. Expected code: falco_unknown_field.
+name: Conformance k8s-audit-unserved
+metadata:
+  uuid: 7fc12f6d-5098-57e7-ab73-1679bc9472e5
+  schema: rule::1.0
+  version: 1
+  created: '2026-12-11'
+  modified: '2026-12-11'
+  tlp: clear
+  author: opentide
+  organisation:
+    uuid: 6f1d2c3b-4a5e-4f60-8a71-9b2c3d4e5f60
+    name: opentide
+description: |
+  An invalid k8s_audit rule: an upstream field Sysdig does not serve.
+response:
+  alert_severity: Low
+configurations:
+  sysdig:
+    enabled: true
+    schema: platform::sysdig::1.0
+    status: STAGING
+    name: Conformance k8s-audit-unserved
+    source: k8s_audit
+    condition: >-
+      ka.verb = create and ka.cluster.name = prod

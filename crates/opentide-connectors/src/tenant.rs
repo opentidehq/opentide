@@ -115,35 +115,32 @@ impl Tenant {
             }
             let text = match value {
                 Json::Null => continue,
+                Json::Array(items) if items.iter().any(|item| item.as_object().is_some()) => {
+                    // An array of `{ id, name, .. }` tables (Sysdig's
+                    // `[[tenants.setup.policies]]`): the ids as text under
+                    // the key in `lists`, and each id's `name` under the same
+                    // key in `tables`.
+                    let ids = items
+                        .iter()
+                        .filter_map(|item| item.get("id").map(Json::to_text))
+                        .collect();
+                    let labels = items
+                        .iter()
+                        .filter_map(|item| {
+                            let name = item.get("name")?.as_str()?;
+                            Some((item.get("id")?.to_text(), name.to_owned()))
+                        })
+                        .collect();
+                    lists.insert(key.clone(), ids);
+                    tables.insert(key.clone(), labels);
+                    continue;
+                }
                 Json::Array(items) => {
                     let texts: Vec<String> = items
                         .iter()
                         .filter_map(|item| item.as_str().map(str::to_owned))
                         .collect();
                     lists.insert(key.clone(), texts);
-                    continue;
-                }
-                Json::Object(entries) if entries.values().any(|item| item.as_array().is_some()) => {
-                    // A table of arrays of `{ id, name }` (Sysdig's
-                    // `[tenants.setup.policies]`): per entry, the ids as
-                    // text under `key.entry` in `lists`, and each id's label
-                    // under the same key in `tables`.
-                    for (entry, items) in entries {
-                        let items = items.as_array().map(Vec::as_slice).unwrap_or_default();
-                        let ids = items
-                            .iter()
-                            .filter_map(|item| item.get("id").map(Json::to_text))
-                            .collect();
-                        let labels = items
-                            .iter()
-                            .filter_map(|item| {
-                                let name = item.get("name")?.as_str()?;
-                                Some((item.get("id")?.to_text(), name.to_owned()))
-                            })
-                            .collect();
-                        lists.insert(format!("{key}.{entry}"), ids);
-                        tables.insert(format!("{key}.{entry}"), labels);
-                    }
                     continue;
                 }
                 Json::Object(entries) => {
@@ -380,14 +377,14 @@ mod tests {
         assert_eq!(default_host(PlatformId::Elastic), None);
     }
 
-    /// A table of arrays of `{ id, name }` (Sysdig's `policies`) is kept per
-    /// entry: its ids as text in `lists`, each labelled id in `tables`,
-    /// under `key.entry`; a table of strings stays one table.
+    /// An array of `{ id, name, description }` tables (Sysdig's `policies`)
+    /// is kept as its ids as text in `lists` and each named id in `tables`;
+    /// an array of strings stays one list, a table of strings one table.
     #[test]
-    fn a_table_of_id_arrays_is_kept_per_entry() {
+    fn an_array_of_id_tables_is_kept_as_ids_and_names() {
         let setup: Object = toml::from_str(
-            "url = \"https://s\"\npolicies = { falco = [{ id = 7, name = \"runtime\" }, \
-             { id = 9 }], okta = [] }\nstream_ids = { a = \"1\" }\n",
+            "url = \"https://s\"\npolicies = [{ id = 7, name = \"runtime\", description = \"d\" }, \
+             { id = 9 }]\ntags = [\"a\"]\nstream_ids = { a = \"1\" }\n",
         )
         .unwrap();
         let tenant = Tenant::from_setup(
@@ -399,14 +396,12 @@ mod tests {
             &HttpSettings::default(),
         )
         .unwrap();
-        assert_eq!(tenant.list("policies.falco"), ["7", "9"]);
+        assert_eq!(tenant.list("policies"), ["7", "9"]);
         assert_eq!(
-            tenant.table("policies.falco"),
+            tenant.table("policies"),
             [("7".to_owned(), "runtime".to_owned())]
         );
-        assert!(tenant.list("policies.okta").is_empty());
-        assert!(tenant.list("policies").is_empty());
-        assert!(tenant.table("policies").is_empty());
+        assert_eq!(tenant.list("tags"), ["a"]);
         assert_eq!(
             tenant.table("stream_ids"),
             [("a".to_owned(), "1".to_owned())]

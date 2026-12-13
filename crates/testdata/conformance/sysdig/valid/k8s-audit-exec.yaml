@@ -1,0 +1,28 @@
+# Hand-written in Sysdig's shape: fields Sysdig serves for k8s_audit.
+name: Conformance k8s-audit-exec
+metadata:
+  uuid: 20452cb5-dca4-5ea5-ae19-9c263a1234f8
+  schema: rule::1.0
+  version: 1
+  created: '2026-12-11'
+  modified: '2026-12-11'
+  tlp: clear
+  author: opentide
+  organisation:
+    uuid: 6f1d2c3b-4a5e-4f60-8a71-9b2c3d4e5f60
+    name: opentide
+description: |
+  A valid k8s_audit rule: fields Sysdig serves for k8s_audit.
+response:
+  alert_severity: Low
+configurations:
+  sysdig:
+    enabled: true
+    schema: platform::sysdig::1.0
+    status: STAGING
+    name: Conformance k8s-audit-exec
+    source: k8s_audit
+    condition: >-
+      ka.verb = create and ka.target.resource = pods and ka.target.subresource in (exec, attach)
+    output: >-
+      Exec into a pod (user=%ka.user.name pod=%ka.target.name ns=%ka.target.namespace)

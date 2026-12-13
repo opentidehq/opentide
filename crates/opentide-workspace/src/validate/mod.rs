@@ -167,6 +167,15 @@ impl Check {
                 "modifier_invalid",
                 "config_parse",
                 "retired_configuration_file",
+                // The `[[macros]]` and `[[lists]]` of `platforms/sysdig.toml`,
+                // read by `sysdig_falco::read`, and 1.3.0's file of them.
+                "sysdig_falco_config",
+                "sysdig_falco_tenant",
+                "sysdig_falco_duplicate",
+                "falco_definition_name",
+                "falco_append_condition",
+                "falco_definition_cycle",
+                "sysdig_falco_file_moved",
             ],
         }
     }
@@ -198,6 +207,9 @@ pub const VALIDATION_CODES: &[&str] = &[
     "exabeam_name_duplicate",
     "external_id_in_rule",
     "external_id_shape",
+    "falco_append_condition",
+    "falco_definition_cycle",
+    "falco_definition_name",
     "file_not_found",
     "google_secops_name_duplicate",
     "invalid_cve",
@@ -205,9 +217,7 @@ pub const VALIDATION_CODES: &[&str] = &[
     "invalid_uuid",
     "invalid_value",
     "max_tlp_unknown",
-    "microsoft_defender_custom_details_limit",
     "microsoft_defender_impacted_asset_identifier",
-    "microsoft_defender_placeholder_limit",
     "missing_field",
     "missing_uuid",
     "modifier_invalid",
@@ -226,6 +236,10 @@ pub const VALIDATION_CODES: &[&str] = &[
     "schema_validation",
     "scope_no_match",
     "sharing_directory",
+    "sysdig_falco_config",
+    "sysdig_falco_duplicate",
+    "sysdig_falco_file_moved",
+    "sysdig_falco_tenant",
     "unknown_connector",
     "unknown_key",
     "url_invalid",
@@ -543,22 +557,13 @@ pub struct Summary {
     pub fixable: usize,
 }
 
-/// Warning codes `--strict` reports without failing:
-/// `platform_not_enabled`, and Microsoft Defender's advisories that wait on
-/// a tenant probe (`docs/internal/microsoft-defender-tenant-test.md`):
-/// `microsoft_defender_impacted_asset_identifier`, whose rule is Microsoft's
-/// advice rather than something Graph is known to refuse (check 11), and
-/// `microsoft_defender_custom_details_limit` and
-/// `microsoft_defender_placeholder_limit`, limits Microsoft documents without
-/// saying what Graph does past them (check 9, #1890).
+/// Warning codes `--strict` reports without failing: `platform_not_enabled`.
+/// Microsoft Defender's advisories (`microsoft_defender_no_entities`,
+/// `microsoft_defender_impacted_asset_identifier`) fail it as any warning
+/// does (microsoft-defender-1.0, Advisories, 1.6; #3500).
 ///
 /// A slice, not an array, so a code made exempt does not change its type.
-pub const STRICT_EXEMPT_WARNINGS: &[&str] = &[
-    "platform_not_enabled",
-    opentide_core::codes::MICROSOFT_DEFENDER_IMPACTED_ASSET_IDENTIFIER,
-    opentide_core::codes::MICROSOFT_DEFENDER_CUSTOM_DETAILS_LIMIT,
-    opentide_core::codes::MICROSOFT_DEFENDER_PLACEHOLDER_LIMIT,
-];
+pub const STRICT_EXEMPT_WARNINGS: &[&str] = &["platform_not_enabled"];
 
 /// The object families `validate --type` takes.
 pub const OBJECT_TYPES: [&str; 3] = ["rule", "threat", "objective"];
@@ -1121,6 +1126,25 @@ fn configuration_diagnostic(finding: Finding) -> Diagnostic {
         diagnostic.context.insert(key, ContextValue::from(value));
     }
     diagnostic
+}
+
+/// The 1-based line and column (in code points) of byte `offset` in `text`;
+/// an offset past the end, or inside a character, is the nearest before it.
+pub fn line_and_column(text: &str, offset: usize) -> (usize, usize) {
+    let mut line = 1;
+    let mut column = 1;
+    for (at, ch) in text.char_indices() {
+        if at >= offset {
+            break;
+        }
+        if ch == '\n' {
+            line += 1;
+            column = 1;
+        } else {
+            column += 1;
+        }
+    }
+    (line, column)
 }
 
 /// The platforms deploy sends to, and the keys that misspell `enabled`.
@@ -1970,6 +1994,169 @@ impl<'a> Run<'a> {
                 warnings.push(diagnostic);
             }
         }
+        // The Falco macros and lists of the Sysdig tenants (the `[[macros]]`
+        // and `[[lists]]` of `platforms/sysdig.toml`, sysdig-falco-1.0): what
+        // the one reader of them finds wrong, against the Sysdig tenants of
+        // the same file, and 1.3.0's `platforms/sysdig-falco.toml`, which is
+        // refused at its start and never read (#3560).
+        let tenants = opentide_schema::configuration::checks::configured_sysdig_tenants(
+            self.ws.configuration().resolved.tree.node(),
+        );
+        let falco_text = fs
+            .read(&root.join(crate::sysdig_falco::FILE))
+            .ok()
+            .and_then(|bytes| String::from_utf8(bytes).ok())
+            .unwrap_or_default();
+        for issue in crate::sysdig_falco::read(fs, root, &tenants).issues {
+            let file = issue.file();
+            let finding = opentide_schema::configuration::Finding::new(
+                issue.code,
+                opentide_schema::configuration::Severity::Error,
+                Vec::new(),
+                issue.message,
+                Some(file),
+            )
+            .with(
+                "file",
+                file.strip_prefix(".opentide/configurations/")
+                    .unwrap_or(file),
+            );
+            let mut diagnostic = configuration_diagnostic(finding);
+            diagnostic.file_path = Some(root.join(file));
+            diagnostic.path = Some(file.to_owned());
+            // Where the issue points: 1-based, in code points. The moved
+            // file's issue is at its start, which needs no text.
+            let text = if file == crate::sysdig_falco::FILE {
+                falco_text.as_str()
+            } else {
+                ""
+            };
+            let (line, column) = line_and_column(text, issue.span.start);
+            let (end_line, end_column) = line_and_column(text, issue.span.end);
+            diagnostic.line = Some(line);
+            diagnostic.column = Some(column);
+            diagnostic.end_line = Some(end_line);
+            diagnostic.end_column = Some(end_column);
+            issues.push(diagnostic);
+        }
+        for diagnostic in self.sysdig_tenant_policies() {
+            if diagnostic.is_error() {
+                issues.push(diagnostic);
+            } else {
+                warnings.push(diagnostic);
+            }
+        }
+    }
+
+    /// sysdig-1.1, Tenant policy checks, offline: each policy a Sysdig
+    /// tenant's `[[tenants.setup.policies]]` lists, against that tenant's
+    /// committed snapshot (`opentide sync sysdig`), once per tenant and
+    /// policy, never per rule. One the snapshot lacks is a warning
+    /// (`sysdig_policy_missing`: the snapshot may predate it); a
+    /// Sysdig-managed one an error (`sysdig_policy_managed`); a disabled one
+    /// or a `name` label that is not the tenant's name a warning. A tenant
+    /// without a snapshot is not checked.
+    fn sysdig_tenant_policies(&self) -> Vec<Diagnostic> {
+        use opentide_core::codes;
+        let Some(tenants) = self
+            .ws
+            .configuration()
+            .resolved
+            .get("platforms")
+            .and_then(|platforms| platforms.get("sysdig"))
+            .and_then(|sysdig| sysdig.get("tenants"))
+            .and_then(Node::items)
+        else {
+            return Vec::new();
+        };
+        let file = self
+            .root
+            .join(".opentide/configurations/platforms/sysdig.toml");
+        let file = self.fs.is_file(&file).then_some(file);
+        let mut found = Vec::new();
+        for (tenant_index, tenant) in tenants.iter().enumerate() {
+            let Some(name) = tenant.get("name").and_then(Node::as_str) else {
+                continue;
+            };
+            let Some(listed) = tenant
+                .get("setup")
+                .and_then(|setup| setup.get("policies"))
+                .and_then(Node::items)
+            else {
+                continue;
+            };
+            let Ok(Some(snapshot)) = crate::catalogs::sysdig::policies(self.fs, self.root, name)
+            else {
+                continue;
+            };
+            for (index, entry) in listed.iter().enumerate() {
+                let Some(Value::Int(id)) = entry.get("id").map(|id| id.value()) else {
+                    continue;
+                };
+                let at = |key: &str| {
+                    vec![
+                        "tenants".to_owned(),
+                        tenant_index.to_string(),
+                        "setup".to_owned(),
+                        "policies".to_owned(),
+                        index.to_string(),
+                        key.to_owned(),
+                    ]
+                };
+                let mut push = |code: &str, severity: Severity, key: &str, message: String| {
+                    let mut diagnostic = Diagnostic::new(code, severity, message)
+                        .object("", "configuration")
+                        .at(at(key));
+                    diagnostic.file_path.clone_from(&file);
+                    found.push(diagnostic);
+                };
+                let Some(policy) = snapshot.iter().find(|policy| policy.id == id) else {
+                    push(
+                        codes::SYSDIG_POLICY_MISSING,
+                        Severity::Warning,
+                        "id",
+                        format!(
+                            "tenant `{name}`: policy {id} is not in its snapshot (it may predate the policy: run `opentide sync sysdig`)"
+                        ),
+                    );
+                    continue;
+                };
+                if policy.managed {
+                    push(
+                        codes::SYSDIG_POLICY_MANAGED,
+                        Severity::Error,
+                        "id",
+                        format!(
+                            "tenant `{name}`: policy {id} is Sysdig-managed and takes no custom rule"
+                        ),
+                    );
+                }
+                if !policy.enabled {
+                    push(
+                        codes::SYSDIG_POLICY_DISABLED,
+                        Severity::Warning,
+                        "id",
+                        format!(
+                            "tenant `{name}`: policy {id} is disabled: a rule joins it but raises no event there until it is enabled"
+                        ),
+                    );
+                }
+                if let Some(label) = entry.get("name").and_then(Node::as_str)
+                    && label != policy.name
+                {
+                    push(
+                        codes::SYSDIG_POLICY_RENAMED,
+                        Severity::Warning,
+                        "name",
+                        format!(
+                            "tenant `{name}`: policy {id} is named `{}` on the tenant, not `{label}`: the name is only a label",
+                            policy.name
+                        ),
+                    );
+                }
+            }
+        }
+        found
     }
 
     /// The platforms the workspace enables, for the rules' checks, and the
@@ -2598,6 +2785,20 @@ impl Workspace {
 
 #[cfg(test)]
 mod tests {
+    /// A byte offset is a 1-based line and a column in code points; one past
+    /// the end is the end.
+    #[test]
+    fn a_byte_offset_is_a_line_and_a_column_in_code_points() {
+        let text = "ab\n\u{e9}x\nz";
+        assert_eq!(super::line_and_column(text, 0), (1, 1));
+        assert_eq!(super::line_and_column(text, 2), (1, 3));
+        assert_eq!(super::line_and_column(text, 3), (2, 1));
+        // After the two-byte `\u{e9}`: column 2, not 3.
+        assert_eq!(super::line_and_column(text, 5), (2, 2));
+        assert_eq!(super::line_and_column(text, 7), (3, 1));
+        assert_eq!(super::line_and_column(text, 99), (3, 2));
+    }
+
     #[test]
     fn a_phase_runs_on_one_thread_per_core_but_never_more_than_it_has_items() {
         // (cores, items, workers): 0 means the phase runs on one thread.
@@ -3296,9 +3497,16 @@ mod tests {
         ("microsoft_defender_unprojected_output", "engine"),
         // Microsoft's documented NRT restrictions (#1890): lint's advisory.
         ("microsoft_defender_nrt_query", "engine"),
-        // The fixed frequencies and lookback of a rule on Defender XDR data
-        // (#1890): lint's advisory.
-        ("microsoft_defender_xdr_schedule", "engine"),
+        // A Sysdig rule's names against the workspace's `[[macros]]` and
+        // `[[lists]]` of `sysdig.toml` (#3493, #3560): the Falco engine's
+        // error, and the entries' own findings from the configuration check.
+        ("sysdig_falco_not_deployed", "engine"),
+        ("sysdig_falco_base_missing", "engine"),
+        ("sysdig_falco_name_taken", "engine"),
+        ("sysdig_falco_config", "configuration"),
+        ("sysdig_falco_tenant", "configuration"),
+        ("sysdig_falco_duplicate", "configuration"),
+        ("sysdig_falco_file_moved", "configuration"),
         ("graylog_leading_wildcard", "engine"),
         ("graylog_regex_unsupported", "engine"),
         ("graylog_regex_operator", "engine"),
@@ -3378,8 +3586,8 @@ mod tests {
         ("sysdig_list_self_reference", "schema_validation"),
         // The language server's checks against the tenants' snapshots
         // (#3453): no workspace check reads a snapshot.
-        ("sysdig_policy_unknown", "editor"),
-        ("sysdig_policy_type", "editor"),
+        ("sysdig_policy_missing", "deploy and editor"),
+        ("sysdig_policy_type_mismatch", "deploy and editor"),
         // Deploy's preflight and doctor --live, from the tenant's policies
         // (#3451), and the editor, from the snapshots (#3453): no workspace
         // check reads a tenant.
@@ -3390,11 +3598,12 @@ mod tests {
         ("harfanglab_yara_section_header", "schema_validation"),
         ("harfanglab_yara_import", "schema_validation"),
         ("harfanglab_yara_rule_name", "schema_validation"),
-        // A Sysdig tenant's `[tenants.setup.policies]`: the `configuration`
+        // A Sysdig tenant's `[[tenants.setup.policies]]`: the `configuration`
         // check's finding, and deploy's warning on a label the tenant names
         // otherwise (#3447).
         ("sysdig_tenant_policies", "configuration"),
-        ("sysdig_policy_renamed", "deploy"),
+        // And the editor's, at a label in sysdig.toml (#3453).
+        ("sysdig_policy_renamed", "deploy and editor"),
     ];
 
     /// Every platform's code in `opentide_core::codes::ALL` (named

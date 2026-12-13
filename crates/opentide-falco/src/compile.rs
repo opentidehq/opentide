@@ -99,7 +99,7 @@ struct Check {
     no_transformer: bool,
     /// The field, when the check is one (not a literal or a multivalue transformer).
     field: Option<String>,
-    /// A plain field name: `evt.type`, `evt.around`, for the event checks.
+    /// A plain field name, with no argument: `evt.type`, for the event check.
     plain: Option<String>,
 }
 
@@ -138,8 +138,32 @@ const LIST_TYPES: &[&str] = &[
     "CHARBUF", "UINT64", "RELTIME", "ABSTIME", "BOOL", "IPADDR", "IPNET",
 ];
 
+/// Why Sysdig refuses `base modifier (...)`, and what to write instead: none
+/// of Sysdig's validators (the Linux agent's libsinsp, falcocloud) parses an
+/// operator modifier (EU3, 2026-12-11: `unexpected token after 'anyof'`).
+pub(crate) fn modifier_message(base: &str, modifier: &str) -> String {
+    // `oneof` is exactly one value matching, so only the forms that are
+    // `in` for distinct values rewrite directly; `!= anyof` is nearly always
+    // true as written, and `!= allof` is `not ... in`.
+    let instead = match (base, modifier) {
+        ("=" | "==", "anyof" | "oneof") | ("!=", "oneof") => {
+            "write `in (...)` (for distinct values)".to_string()
+        }
+        ("!=", "allof") => "write `not field in (...)`".to_string(),
+        ("!=", _) => "as written it means `(field != a or field != b)`, which is nearly always true: you likely mean `not field in (...)`".to_string(),
+        (_, "allof") => format!("expand it as `(field {base} a and field {base} b)`"),
+        (_, "oneof") => format!(
+            "there is no direct rewrite, as `oneof` means exactly one value matches: expand it with `and` and `not` (`(field {base} a and not field {base} b) or (not field {base} a and field {base} b)`) or split the rule"
+        ),
+        _ => format!("expand it as `(field {base} a or field {base} b)`"),
+    };
+    format!(
+        "Sysdig does not parse the `{modifier}` operator modifier and refuses the rule: {instead}"
+    )
+}
+
 /// `(op, modifier)` from a parsed operator (`= anyof`, `contains`).
-fn split_op(op: &str) -> (&str, Option<&str>) {
+pub(crate) fn split_op(op: &str) -> (&str, Option<&str>) {
     match op.split_once(' ') {
         Some((o, m)) => (o, Some(m)),
         None => (op, None),
@@ -924,6 +948,12 @@ pub struct Compiler<'c> {
     /// The snapshotted tenants the rule deploys to ([`crate::Context::tenants`]):
     /// a tenant list's name in a value list is then known, or an error.
     pub tenants: Vec<(String, std::sync::Arc<opentide_core::sysdig::TenantNames>)>,
+    /// The workspace's definitions ([`crate::Context::definitions`]): a list
+    /// one of them defines for the rule's tenants is known.
+    pub definitions: Option<std::sync::Arc<[opentide_core::sysdig::Definition]>>,
+    /// The tenants the rule reaches (`Context::reached`); `None`:
+    /// every tenant.
+    pub reached: Option<Vec<String>>,
     pub findings: Vec<Finding>,
 }
 
@@ -935,6 +965,8 @@ impl<'c> Compiler<'c> {
             check_fields: catalog.source(source).is_some(),
             sysdig: false,
             tenants: Vec::new(),
+            definitions: None,
+            reached: None,
             findings: Vec::new(),
         }
     }
@@ -984,11 +1016,36 @@ impl<'c> Compiler<'c> {
                 right,
                 ..
             } => {
+                if self.sysdig
+                    && let (base, Some(modifier)) = split_op(op)
+                {
+                    self.error(
+                        codes::FALCO_MODIFIER_UNSUPPORTED,
+                        modifier_message(base, modifier),
+                        *op_span,
+                    );
+                }
                 let Some(check) = self.extract(left) else {
                     return;
                 };
                 if !self.compare(&check, op, *op_span) {
                     return;
+                }
+                // libsinsp refuses any operator but `=` on `evt.around`
+                // when it reads a value (`evt.around[T] != D`), once, at the
+                // operator. The field always has its argument here.
+                if matches!(&**right, Expr::Value(..) | Expr::List(..))
+                    && split_op(op).0 != "="
+                    && check
+                        .field
+                        .as_deref()
+                        .is_some_and(|f| f.starts_with("evt.around["))
+                {
+                    self.error(
+                        codes::FALCO_OPERATOR_TYPE,
+                        "evt.around supports only '=' comparison operator",
+                        *op_span,
+                    );
                 }
                 self.right_side(&check, op, right);
             }
@@ -1072,6 +1129,67 @@ impl<'c> Compiler<'c> {
         }
     }
 
+    /// Whether the snapshot decides the list name `value`: with a snapshot,
+    /// a list each tenant defines is no value to check, and one some lack is
+    /// an error naming them inside a value list (sysdig-1.1 1.7). `false`:
+    /// no snapshot.
+    fn snapshot_list(&mut self, value: &str, span: Span, in_list: bool) -> bool {
+        if self.tenants.is_empty() {
+            return false;
+        }
+        let lacking: Vec<String> = self
+            .tenants
+            .iter()
+            .filter(|(_, names)| !names.lists.contains_key(value))
+            .map(|(tenant, _)| tenant.clone())
+            .collect();
+        if in_list && !lacking.is_empty() {
+            let lacking: Vec<&str> = lacking.iter().map(String::as_str).collect();
+            self.error(
+                codes::FALCO_UNKNOWN_LIST,
+                format!(
+                    "`{value}` is not a list of this block nor of the snapshot of {}: it is compared as the value '{value}'",
+                    crate::tenants_shown(&lacking)
+                ),
+                span,
+            );
+        }
+        true
+    }
+
+    /// Whether the workspace's definitions decide the list name `value`
+    /// (sysdig-1.1 1.13): one that deploys to the rule's tenants is
+    /// known; one that does not is `sysdig_falco_not_deployed` inside a value
+    /// list. `false`: no definition has the name.
+    fn workspace_list(&mut self, value: &str, span: Span, in_list: bool) -> bool {
+        let reached: Option<Vec<&str>> = self
+            .reached
+            .as_ref()
+            .map(|r| r.iter().map(String::as_str).collect());
+        let lacking: Vec<String> = match crate::workspace_verdict(
+            self.definitions.as_deref().unwrap_or_default(),
+            &self.tenants,
+            opentide_core::sysdig::DefinitionKind::List,
+            value,
+            reached,
+        ) {
+            crate::WorkspaceName::Undefined => return false,
+            crate::WorkspaceName::Deployed => return true,
+            crate::WorkspaceName::NotDeployed(tenants) => {
+                tenants.into_iter().map(str::to_owned).collect()
+            }
+        };
+        if in_list {
+            let lacking: Vec<&str> = lacking.iter().map(String::as_str).collect();
+            self.error(
+                codes::SYSDIG_FALCO_NOT_DEPLOYED,
+                crate::not_deployed(value, "list", &lacking),
+                span,
+            );
+        }
+        true
+    }
+
     /// The values on the right of a comparison.
     fn right_values(&mut self, check: &Check, op: &str, right: &Expr) {
         let values: Vec<(String, Span)> = match right {
@@ -1097,26 +1215,14 @@ impl<'c> Compiler<'c> {
                 && is_list_name(&value)
                 && !matches!(parse_value(&value, &check.ty.name), Ok(None))
             {
-                // With a snapshot the tenants' lists are known: a list each
-                // of them defines is no value to check, and one some lack
-                // is an error naming them (sysdig-1.1 1.7).
-                if !self.tenants.is_empty() {
-                    let lacking: Vec<&str> = self
-                        .tenants
-                        .iter()
-                        .filter(|(_, names)| !names.lists.contains_key(&value))
-                        .map(|(tenant, _)| tenant.as_str())
-                        .collect();
-                    if in_list && !lacking.is_empty() {
-                        self.error(
-                            codes::FALCO_UNKNOWN_LIST,
-                            format!(
-                                "`{value}` is not a list of this block nor of the snapshot of {}: it is compared as the value '{value}'",
-                                crate::tenants_shown(&lacking)
-                            ),
-                            span,
-                        );
-                    }
+                // A workspace list definition (sysdig-1.1 1.13) comes
+                // before the snapshot: one that deploys to the rule's
+                // tenants is known; one that does not is an error.
+                if self.workspace_list(&value, span, in_list) {
+                    continue;
+                }
+                // With a snapshot the tenants' lists are known (sysdig-1.1 1.7).
+                if self.snapshot_list(&value, span, in_list) {
                     continue;
                 }
                 if in_list {
@@ -1173,16 +1279,8 @@ impl<'c> Compiler<'c> {
                     span,
                 );
             }
-            match check.plain.as_deref() {
-                Some("evt.type") => self.event_value(&value, span),
-                Some("evt.around") if base != "=" => {
-                    self.error(
-                        codes::FALCO_OPERATOR_TYPE,
-                        "evt.around supports only '=' comparison operator",
-                        span,
-                    );
-                }
-                _ => {}
+            if check.plain.as_deref() == Some("evt.type") {
+                self.event_value(&value, span);
             }
         }
     }
@@ -1589,22 +1687,25 @@ pub fn regex_simplifiable(v: &str) -> Option<String> {
 /// Syntax only recent libsinsp releases parse, with the release that added
 /// it: operator modifiers, `join`, `concat`, `getopt`, and a field argument on
 /// a transformer. An older Falco or Sysdig agent refuses the rule.
-pub fn newer_syntax(expr: &Expr, out: &mut Vec<(Span, String)>) {
+///
+/// `modifiers` false leaves operator modifiers out: a Sysdig block refuses
+/// them outright (`falco_modifier_unsupported`).
+pub fn newer_syntax(expr: &Expr, modifiers: bool, out: &mut Vec<(Span, String)>) {
     fn needs(out: &mut Vec<(Span, String)>, span: Span, what: &str, version: &str) {
         out.push((
             span,
             format!("{what} needs libsinsp {version} or later: an older Falco or Sysdig agent refuses the rule"),
         ));
     }
-    fn walk(e: &Expr, out: &mut Vec<(Span, String)>) {
+    fn walk(e: &Expr, modifiers: bool, out: &mut Vec<(Span, String)>) {
         match e {
             Expr::And(c, _) | Expr::Or(c, _) | Expr::TransformerList(c, _) => {
                 for x in c {
-                    walk(x, out);
+                    walk(x, modifiers, out);
                 }
             }
-            Expr::Not(c, _) => walk(c, out),
-            Expr::Unary { left, .. } => walk(left, out),
+            Expr::Not(c, _) => walk(c, modifiers, out),
+            Expr::Unary { left, .. } => walk(left, modifiers, out),
             Expr::Binary {
                 left,
                 op,
@@ -1612,7 +1713,7 @@ pub fn newer_syntax(expr: &Expr, out: &mut Vec<(Span, String)>) {
                 right,
                 ..
             } => {
-                if let Some((_, modifier)) = op.split_once(' ') {
+                if modifiers && let Some((_, modifier)) = op.split_once(' ') {
                     needs(
                         out,
                         *op_span,
@@ -1620,8 +1721,8 @@ pub fn newer_syntax(expr: &Expr, out: &mut Vec<(Span, String)>) {
                         "0.25.0",
                     );
                 }
-                walk(left, out);
-                walk(right, out);
+                walk(left, modifiers, out);
+                walk(right, modifiers, out);
             }
             Expr::Transformer {
                 name,
@@ -1638,13 +1739,13 @@ pub fn newer_syntax(expr: &Expr, out: &mut Vec<(Span, String)>) {
                     needs(out, *span, "a field argument on a transformer", "0.25.0");
                 }
                 for x in values {
-                    walk(x, out);
+                    walk(x, modifiers, out);
                 }
             }
             _ => {}
         }
     }
-    walk(expr, out);
+    walk(expr, modifiers, out);
 }
 
 /// Falco's rule-loader warning on a `<NA>` comparison of `ka.` and `jevt.`
@@ -1833,6 +1934,56 @@ mod tests {
         let mut comp = Compiler::new(c, source);
         comp.condition(&parse(text).unwrap());
         comp.findings.iter().map(|f| f.code).collect()
+    }
+
+    /// #3493 (c): with a snapshot, a tenant list's name in a Sysdig value
+    /// position is an error naming the tenants that lack it, and only when
+    /// it is written in a list `(...)`: a bare name after a list operator
+    /// (`pmatch`) is no list of values, so the loader's check holds it, and
+    /// a list every tenant defines is no finding.
+    #[test]
+    fn a_snapshot_reports_a_missing_tenant_list_only_in_a_value_list() {
+        let names = |lists: &[&str]| {
+            std::sync::Arc::new(opentide_core::sysdig::TenantNames {
+                lists: lists
+                    .iter()
+                    .map(|n| ((*n).to_owned(), vec!["10.0.0.1".to_owned()]))
+                    .collect(),
+                ..opentide_core::sysdig::TenantNames::default()
+            })
+        };
+        let found = |text: &str, tenants: &[(&str, &[&str])]| {
+            let mut comp = Compiler::new(Catalog::cached(), "syscall");
+            comp.sysdig = true;
+            comp.tenants = tenants
+                .iter()
+                .map(|(t, lists)| ((*t).to_owned(), names(lists)))
+                .collect();
+            comp.condition(&parse(text).unwrap());
+            comp.findings
+                .iter()
+                .map(|f| (f.code, f.level, f.message.clone()))
+                .collect::<Vec<_>>()
+        };
+        let tenants: &[(&str, &[&str])] = &[("eu3", &["c2_servers"]), ("us2", &[])];
+        // In a list, a name one tenant lacks is an error naming that tenant.
+        let in_list = found("fd.sip in (c2_servers)", tenants);
+        assert_eq!(in_list.len(), 1, "{in_list:?}");
+        assert_eq!(in_list[0].0, codes::FALCO_UNKNOWN_LIST);
+        assert_eq!(in_list[0].1, Level::Error);
+        assert!(in_list[0].2.contains("us2"), "{}", in_list[0].2);
+        assert!(!in_list[0].2.contains("eu3"), "{}", in_list[0].2);
+        // Bare after a list operator: no finding from the compiler.
+        let bare = found("fd.sip pmatch c2_servers", tenants);
+        assert!(
+            bare.iter().all(|f| f.0 != codes::FALCO_UNKNOWN_LIST),
+            "a bare name is the loader's: {bare:?}"
+        );
+        // A list every tenant defines is known.
+        assert_eq!(
+            found("fd.sip in (c2_servers)", &[("eu3", &["c2_servers"])]),
+            []
+        );
     }
 
     #[test]

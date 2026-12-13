@@ -215,7 +215,9 @@ pub fn find(search: &Search<'_>) -> Found {
                 if !shards.is_empty() {
                     found.warnings.push(format!(
                         "the workspace holds no rule, so the {} in .opentide/states/deployment/ \
-                         {} not checked for deleted rules: nothing is retired",
+                         {} not checked for deleted rules: nothing is retired. To retire the \
+                         last rule, deploy it with a DELETION status and delete its file after, \
+                         or keep one other rule file (an INERT one) in the workspace for the run",
                         plan::plural(shards.len(), "deployment state shard"),
                         if shards.len() == 1 { "was" } else { "were" }
                     ));

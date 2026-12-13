@@ -1,0 +1,10 @@
+# sysdig_falco_duplicate: a macro and a list of one name on one tenant.
+[[lists]]
+name = "ci_runners"
+tenants = ["sysdig-eu3"]
+items = ["gitlab-runner"]
+
+[[macros]]
+name = "ci_runners"
+tenants = ["sysdig-eu3"]
+condition = "proc.pname = gitlab-runner"

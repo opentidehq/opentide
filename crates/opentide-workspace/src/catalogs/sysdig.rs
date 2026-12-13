@@ -16,7 +16,9 @@
 //!   every rule of that name and those among them that are tunings, by
 //!   name; never a rule's condition;
 //! - `macros.json` and `lists.json`: one entry per macro ([`Macro`]) and
-//!   list ([`List`]), by name.
+//!   list ([`List`]), by name: the joined condition or items, and the ids
+//!   of the name's entries, those that append and those Sysdig manages
+//!   (falco 1.0, RFC 0029).
 //!
 //! The snapshot holds what the tenant serves to the user's own workspace:
 //! it is never bundled with opentide.
@@ -74,13 +76,49 @@ pub struct Rule {
     pub tunings: Vec<i64>,
 }
 
+/// One entry of a macro: its own condition.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[non_exhaustive]
+pub struct MacroEntry {
+    /// The entry's own condition, not joined with the others.
+    pub condition: String,
+    /// The entry's id.
+    pub id: i64,
+}
+
+/// One entry of a list: its own items.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[non_exhaustive]
+pub struct ListEntry {
+    /// The entry's id.
+    pub id: i64,
+    /// The entry's own items, not joined with the others.
+    pub items: Vec<String>,
+}
+
 /// A Falco macro.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[non_exhaustive]
 pub struct Macro {
+    /// The ids among [`ids`](Self::ids) that append (`append: true`).
+    /// Sorted. Empty in a snapshot taken before falco 1.0.
+    #[serde(default)]
+    pub appends: Vec<i64>,
     /// Its condition: a definition's, with those that append to it after
     /// it, as Falco joins them.
     pub condition: String,
+    /// Each entry's own condition, by ascending id: the base first, then
+    /// each append. Empty in a snapshot taken before spec 1.13.
+    #[serde(default)]
+    pub entries: Vec<MacroEntry>,
+    /// The ids of every entry of the name: its base and its appends.
+    /// Sorted. Empty in a snapshot taken before falco 1.0.
+    #[serde(default)]
+    pub ids: Vec<i64>,
+    /// The ids among [`ids`](Self::ids) that Sysdig manages (`origin`
+    /// `Sysdig`): deploy never writes them. Sorted.
+    #[serde(default)]
+    pub managed: Vec<i64>,
     /// The name.
     pub name: String,
 }
@@ -89,9 +127,25 @@ pub struct Macro {
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[non_exhaustive]
 pub struct List {
+    /// The ids among [`ids`](Self::ids) that append (`append: true`).
+    /// Sorted. Empty in a snapshot taken before falco 1.0.
+    #[serde(default)]
+    pub appends: Vec<i64>,
+    /// Each entry's own items, by ascending id: the base first, then each
+    /// append. Empty in a snapshot taken before spec 1.13.
+    #[serde(default)]
+    pub entries: Vec<ListEntry>,
+    /// The ids of every entry of the name: its base and its appends.
+    /// Sorted. Empty in a snapshot taken before falco 1.0.
+    #[serde(default)]
+    pub ids: Vec<i64>,
     /// Its items, in the tenant's order, those of an appending definition
     /// after them.
     pub items: Vec<String>,
+    /// The ids among [`ids`](Self::ids) that Sysdig manages (`origin`
+    /// `Sysdig`): deploy never writes them. Sorted.
+    #[serde(default)]
+    pub managed: Vec<i64>,
     /// The name.
     pub name: String,
 }
@@ -158,6 +212,12 @@ impl Snapshot {
             rule.tunings.sort_unstable();
         }
         self.rules.sort_by(|a, b| a.name.cmp(&b.name));
+        for read in &mut self.macros {
+            read.entries.sort_by_key(|entry| entry.id);
+        }
+        for list in &mut self.lists {
+            list.entries.sort_by_key(|entry| entry.id);
+        }
         self.macros.sort_by(|a, b| a.name.cmp(&b.name));
         self.lists.sort_by(|a, b| a.name.cmp(&b.name));
         self
@@ -340,8 +400,63 @@ impl Snapshot {
                 .map(|l| (l.name.clone(), l.items.clone()))
                 .collect(),
             rules: self.rules.iter().map(|r| r.name.clone()).collect(),
+            macro_entries: self
+                .macros
+                .iter()
+                .filter(|m| !m.entries.is_empty())
+                .map(|m| {
+                    let entries = m
+                        .entries
+                        .iter()
+                        .map(|e| opentide_core::sysdig::SnapshotEntry {
+                            id: e.id,
+                            append: m.appends.contains(&e.id),
+                            condition: e.condition.clone(),
+                            items: Vec::new(),
+                        })
+                        .collect();
+                    (m.name.clone(), entries)
+                })
+                .collect(),
+            list_entries: self
+                .lists
+                .iter()
+                .filter(|l| !l.entries.is_empty())
+                .map(|l| {
+                    let entries = l
+                        .entries
+                        .iter()
+                        .map(|e| opentide_core::sysdig::SnapshotEntry {
+                            id: e.id,
+                            append: l.appends.contains(&e.id),
+                            condition: String::new(),
+                            items: e.items.clone(),
+                        })
+                        .collect();
+                    (l.name.clone(), entries)
+                })
+                .collect(),
+            recorded: Vec::new(),
         }
     }
+}
+
+/// The policy types of every tenant with a committed snapshot in the
+/// workspace at `root` (`policies.json`): each policy id to its type, by
+/// tenant. A snapshot that cannot be read is left out, as a tenant without
+/// one: a check that needs the types stays silent for it.
+pub fn policy_types(fs: &dyn FileSystem, root: &Path) -> opentide_core::sysdig::PolicyTypes {
+    tenants(fs, root)
+        .into_iter()
+        .filter_map(|tenant| {
+            let policies = policies(fs, root, &tenant).ok().flatten()?;
+            let types = policies
+                .into_iter()
+                .map(|policy| (policy.id, policy.kind))
+                .collect();
+            Some((tenant, types))
+        })
+        .collect()
 }
 
 /// Every tenant with a committed snapshot in the workspace at `root`, with
@@ -357,12 +472,47 @@ pub fn tenant_names(
     tenants(fs, root)
         .into_iter()
         .filter_map(|tenant| match read(fs, root, &tenant) {
-            Ok(Some((snapshot, _))) => Some((tenant, std::sync::Arc::new(snapshot.names()))),
+            Ok(Some((snapshot, _))) => {
+                let mut names = snapshot.names();
+                names.recorded = recorded_entries(fs, root, &tenant);
+                Some((tenant, std::sync::Arc::new(names)))
+            }
             Ok(None) => None,
             Err(error) => {
                 unread(&tenant, &error);
                 None
             }
+        })
+        .collect()
+}
+
+/// The entries of `.opentide/states/sysdig-falco/<tenant>.json` (sysdig-falco
+/// 1.0, Deployment state) as the snapshot's resolution reads them: kind, name,
+/// append flag and id. A state file that is missing or does not read records
+/// nothing.
+fn recorded_entries(
+    fs: &dyn FileSystem,
+    root: &Path,
+    tenant: &str,
+) -> Vec<opentide_core::sysdig::RecordedEntry> {
+    use opentide_core::sysdig::{DefinitionKind, RecordedEntry};
+    let Ok(state) = crate::sysdig_falco::load_state(fs, root, tenant) else {
+        return Vec::new();
+    };
+    state
+        .entries
+        .iter()
+        .filter_map(|entry| {
+            let kind = match crate::sysdig_falco::Kind::parse(&entry.kind)? {
+                crate::sysdig_falco::Kind::Macro => DefinitionKind::Macro,
+                crate::sysdig_falco::Kind::List => DefinitionKind::List,
+            };
+            Some(RecordedEntry {
+                kind,
+                name: entry.name.clone(),
+                append: entry.append,
+                id: entry.id.parse().ok()?,
+            })
         })
         .collect()
 }
@@ -483,19 +633,65 @@ mod tests {
             rules: vec![rule("b", &[9, 4], &[9]), rule("a", &[7], &[])],
             macros: vec![
                 Macro {
+                    appends: vec![],
                     condition: "y".into(),
+                    entries: vec![],
+                    ids: vec![],
+                    managed: vec![],
                     name: "z".into(),
                 },
                 Macro {
+                    appends: vec![12],
                     condition: "x".into(),
+                    entries: vec![],
+                    ids: vec![4, 12],
+                    managed: vec![4],
                     name: "m".into(),
                 },
             ],
             lists: vec![List {
+                appends: vec![],
+                entries: vec![],
+                ids: vec![7],
                 items: vec!["z".into(), "a".into()],
+                managed: vec![],
                 name: "l".into(),
             }],
         }
+    }
+
+    #[test]
+    fn entries_sort_by_id_and_an_older_snapshot_reads_them_empty() {
+        let mut snapshot = snapshot();
+        snapshot.macros[1].entries = vec![
+            MacroEntry {
+                id: 12,
+                condition: "b".into(),
+            },
+            MacroEntry {
+                id: 4,
+                condition: "a".into(),
+            },
+        ];
+        snapshot.lists[0].entries = vec![
+            ListEntry {
+                id: 9,
+                items: vec!["y".into()],
+            },
+            ListEntry {
+                id: 7,
+                items: vec!["x".into()],
+            },
+        ];
+        let sorted = snapshot.sorted();
+        let ids: Vec<i64> = sorted.macros[0].entries.iter().map(|e| e.id).collect();
+        assert_eq!(ids, [4, 12]);
+        let ids: Vec<i64> = sorted.lists[0].entries.iter().map(|e| e.id).collect();
+        assert_eq!(ids, [7, 9]);
+        let old: Macro = serde_json::from_str(r#"{"condition": "x", "name": "m"}"#).unwrap();
+        assert!(old.entries.is_empty());
+        let old: List = serde_json::from_str(r#"{"items": [], "name": "l"}"#).unwrap();
+        assert!(old.entries.is_empty());
     }
 
     #[test]
@@ -554,6 +750,44 @@ mod tests {
                 assert_eq!(keys, sorted);
             }
         }
+    }
+
+    #[test]
+    fn a_snapshot_taken_before_falco_1_0_reads_with_no_ids() {
+        let read: Vec<Macro> =
+            serde_json::from_str(r#"[{"condition": "x", "name": "m"}]"#).unwrap();
+        assert_eq!(read[0].condition, "x");
+        assert!(read[0].ids.is_empty() && read[0].appends.is_empty() && read[0].managed.is_empty());
+        let read: Vec<List> = serde_json::from_str(r#"[{"items": ["a"], "name": "l"}]"#).unwrap();
+        assert_eq!(read[0].items, ["a"]);
+        assert!(read[0].ids.is_empty());
+    }
+
+    #[test]
+    fn a_macro_records_its_entries_ids_under_sorted_keys() {
+        let mut snapshot = snapshot();
+        snapshot.macros[1].entries = vec![
+            MacroEntry {
+                id: 12,
+                condition: "b".into(),
+            },
+            MacroEntry {
+                id: 4,
+                condition: "a".into(),
+            },
+        ];
+        let files = snapshot.files();
+        let (_, macros) = &files[2];
+        assert!(
+            macros.contains(
+                "\"appends\": [\n      12\n    ],\n    \"condition\": \"x\",\n    \
+                 \"entries\": [\n      {\n        \"condition\": \"a\",\n        \"id\": 4\n      },\n      \
+                 {\n        \"condition\": \"b\",\n        \"id\": 12\n      }\n    ],\n    \
+                 \"ids\": [\n      4,\n      12\n    ],\n    \"managed\": [\n      4\n    ],\n    \
+                 \"name\": \"m\""
+            ),
+            "{macros}"
+        );
     }
 
     #[test]
@@ -647,6 +881,70 @@ mod tests {
         assert_eq!(eu3.lists["l"], ["z", "a"]);
         assert_eq!(eu3.rules.iter().collect::<Vec<_>>(), ["a", "b"]);
         assert!(tenant_names(&MemoryFs::new(), root, |_, _| {}).is_empty());
+    }
+
+    /// The snapshot's entries reach the names with their append flag (the
+    /// ids among `appends`); a name with none has none.
+    #[test]
+    fn names_carry_each_entry_of_a_name_with_its_append_flag() {
+        let mut snapshot = snapshot();
+        snapshot.macros[1].entries = vec![
+            MacroEntry {
+                condition: "x".into(),
+                id: 4,
+            },
+            MacroEntry {
+                condition: "or y".into(),
+                id: 12,
+            },
+        ];
+        snapshot.lists[0].entries = vec![ListEntry {
+            id: 7,
+            items: vec!["z".into()],
+        }];
+        let names = snapshot.names();
+        let entries = &names.macro_entries["m"];
+        assert_eq!(
+            entries
+                .iter()
+                .map(|e| (e.id, e.append, e.condition.as_str()))
+                .collect::<Vec<_>>(),
+            [(4, false, "x"), (12, true, "or y")]
+        );
+        let list = &names.list_entries["l"];
+        assert_eq!(list[0].items, ["z"]);
+        assert_eq!(list[0].condition, "");
+        assert!(!list[0].append);
+        // A name without entries (an older snapshot) has none.
+        assert!(!names.macro_entries.contains_key("z"));
+        assert_eq!(names.macro_entries.len(), 1);
+        assert_eq!(names.list_entries.len(), 1);
+    }
+
+    /// sysdig-falco 1.0, Deployment state: the tenant's state file says which
+    /// entries deploy wrote, by kind, name, append flag and id.
+    #[test]
+    fn the_state_file_records_the_entries_deploy_wrote() {
+        let root = Path::new("/ws");
+        let fs = written(&snapshot(), "eu3");
+        fs.write(
+            "/ws/.opentide/states/sysdig-falco/eu3.json",
+            r#"{"entries":[{"append":false,"id":"9","kind":"list","name":"l"},{"append":true,"id":"12","kind":"macro","name":"m","version":1}],"schema":"sysdig.falco.state::1.0","tenant":"eu3"}"#,
+        );
+        let names = tenant_names(&fs, root, |_, _| {});
+        let recorded: Vec<(&str, bool, i64)> = names["eu3"]
+            .recorded
+            .iter()
+            .map(|r| (r.name.as_str(), r.append, r.id))
+            .collect();
+        assert_eq!(recorded, [("l", false, 9), ("m", true, 12)]);
+        // Not JSON: nothing is recorded.
+        fs.write("/ws/.opentide/states/sysdig-falco/eu3.json", "{");
+        assert!(
+            tenant_names(&fs, root, |_, _| {})["eu3"]
+                .recorded
+                .is_empty()
+        );
     }
 
     #[test]

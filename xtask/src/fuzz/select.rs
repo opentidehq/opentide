@@ -1643,16 +1643,6 @@ cli = { class = "deep", crates = ["opentide-cli"], deep = true }
     }
 
     #[test]
-    fn the_selection_budget_is_what_the_workflow_and_the_guide_say() {
-        let guide = include_str!("../../../.github/AGENTS.md");
-        let budget =
-            format!("{MAX_TARGETS} targets, {SHARDS} runners, {CORES} cores x {MINUTES} min");
-        assert!(guide.contains(&budget), "{budget}");
-        let ci = include_str!("../../../.github/workflows/ci.yml");
-        assert!(ci.contains(&format!("at most {MAX_TARGETS} targets")));
-    }
-
-    #[test]
     fn the_summary_names_what_runs_and_what_waits() {
         let out = Selection {
             mode: Mode::Targets,

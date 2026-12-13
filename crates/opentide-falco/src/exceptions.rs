@@ -253,11 +253,35 @@ pub fn check(exceptions: &[Exception], ctx: &Context) -> Vec<ExceptionFinding> {
             Strs::One(_) => {
                 let c = &comps[0];
                 if !matches!(c.as_str(), "in" | "pmatch" | "intersects") && !is_modifier_op(c) {
+                    // Sysdig parses no modifier, so it offers none.
+                    let message = if ctx.sysdig {
+                        "When fields is a single value, comps must be one of (in, pmatch, intersects)"
+                    } else {
+                        "When fields is a single value, comps must be one of (in, pmatch, intersects) or a modifier operator (e.g. startswith oneof)"
+                    };
                     push(
                         "comps",
                         codes::FALCO_EXCEPTION,
                         Level::Error,
-                        "When fields is a single value, comps must be one of (in, pmatch, intersects) or a modifier operator (e.g. startswith oneof)".into(),
+                        message.into(),
+                    );
+                    bad = true;
+                }
+            }
+        }
+        // No Sysdig validator parses an operator modifier (EU3, 2026-12-11),
+        // in an exception's comps as in the condition: reported on `comps`,
+        // and the exception is not compiled further.
+        if ctx.sysdig {
+            for c in &comps {
+                if let (base, Some(modifier)) = crate::compile::split_op(c)
+                    && is_modifier_op(c)
+                {
+                    push(
+                        "comps",
+                        codes::FALCO_MODIFIER_UNSUPPORTED,
+                        Level::Error,
+                        crate::compile::modifier_message(base, modifier),
                     );
                     bad = true;
                 }

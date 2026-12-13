@@ -3878,6 +3878,26 @@ pub mod codes {
         CHAINING_RELATION_UNKNOWN = "chaining_relation_unknown"
             => "A threat chaining relation is not in the chaining_relations vocabulary.";
         DEPRECATED_FIELD = "deprecated_field" => "The field is deprecated in its schema revision.";
+        // The Sysdig Falco definitions, the `[[macros]]` and `[[lists]]` of
+        // `platforms/sysdig.toml` (sysdig-1.1 1.13; sysdig-falco-1.0 rev. 3).
+        FALCO_DEFINITION_NAME = "falco_definition_name"
+            => "A Falco macro's or list's name is not `[A-Za-z_][A-Za-z0-9_]*`, or is a Falco operator or keyword.";
+        SYSDIG_FALCO_CONFIG = "sysdig_falco_config"
+            => "A `[[macros]]` or `[[lists]]` entry of `platforms/sysdig.toml` has a shape the entry does not allow: an unknown key, a missing or mistyped `name`, `tenants`, `condition` or `items`, an empty `tenants`, a macro with `items`, a list with `condition`, or an appended list with no items.";
+        SYSDIG_FALCO_TENANT = "sysdig_falco_tenant"
+            => "A `[[macros]]` or `[[lists]]` entry of `platforms/sysdig.toml` names a tenant that no `[[tenants]]` table of the file configures.";
+        SYSDIG_FALCO_DUPLICATE = "sysdig_falco_duplicate"
+            => "Two enabled `[[macros]]` or `[[lists]]` entries of `platforms/sysdig.toml` share a kind, name, append and tenant: a name has one base and one append per tenant, and a variant for another tenant lists that tenant only.";
+        FALCO_DEFINITION_CYCLE = "falco_definition_cycle"
+            => "On a Sysdig tenant, the `[[macros]]` and `[[lists]]` entries of `platforms/sysdig.toml` name each other in a cycle (macros through their conditions, lists through their items), so no order deploys them.";
+        SYSDIG_FALCO_BASE_MISSING = "sysdig_falco_base_missing"
+            => "An appending `[[macros]]` or `[[lists]]` entry of `platforms/sysdig.toml` has no base on its tenant: no enabled entry of the name, and neither the tenant's snapshot nor (without a snapshot) the Falco defaults define it, so Sysdig refuses the append.";
+        SYSDIG_FALCO_NAME_TAKEN = "sysdig_falco_name_taken"
+            => "A base `[[macros]]` or `[[lists]]` entry of `platforms/sysdig.toml` has a name its tenant already defines with another base (Sysdig's own, or one the tenant's state file does not record), so Sysdig refuses a second base of the name.";
+        SYSDIG_FALCO_NOT_DEPLOYED = "sysdig_falco_not_deployed"
+            => "A rule names a macro or list that `platforms/sysdig.toml` defines for other tenants but not for one the rule reaches (and that tenant's snapshot or the Falco defaults lack), so the name is undefined there.";
+        SYSDIG_FALCO_FILE_MOVED = "sysdig_falco_file_moved"
+            => "The workspace still has `platforms/sysdig-falco.toml`, which opentide no longer reads: its `[[macros]]` and `[[lists]]` belong in `platforms/sysdig.toml`, and deploy sends nothing for Sysdig while the file stands.";
 
         // --- A query, whatever its language.
         // A query on its own at the `rule` position names no platform (#1993).
@@ -4165,6 +4185,8 @@ pub mod codes {
             => "The output template does not format: a `%` at the end, a length with no field, or a token that is no field or transformer.";
         FALCO_NEWER_SYNTAX = "falco_newer_syntax"
             => "Syntax that only recent libsinsp releases parse (operator modifiers, `join`, `concat`, `getopt`, transformer arguments); an older Falco or Sysdig agent refuses the rule.";
+        FALCO_MODIFIER_UNSUPPORTED = "falco_modifier_unsupported"
+            => "An operator modifier (`anyof`, `allof`, `oneof`) in a Sysdig rule: none of Sysdig's validators parses one, so Sysdig refuses the rule. Write `in (...)`, or expand the comparison with `or` or `and`.";
         FALCO_EXCEPTION = "falco_exception"
             => "A rule exception Falco refuses: comparison operators, field and value counts, or a value the field's type cannot hold.";
         FALCO_UNKNOWN_EVENT = "falco_unknown_event" suggests Replacement
@@ -4191,11 +4213,11 @@ pub mod codes {
         SYSDIG_POLICY_ID = "sysdig_policy_id"
             => "An item of `policies` is not a Sysdig policy id (an integer of at least 1), or an id is named twice.";
         SYSDIG_POLICY_REQUIRED = "sysdig_policy_required"
-            => "A new Sysdig rule joins no policy: `policies` is empty, or neither the block nor the tenant names one; Sysdig runs only the rules a policy holds.";
+            => "A new Sysdig rule joins no policy: `policies` is empty, or the block names none and the tenant lists no policy of the type its source joins (`syscall` joins `falco`, any other source its own name); Sysdig runs only the rules a policy holds.";
         SYSDIG_TENANT_POLICIES = "sysdig_tenant_policies"
-            => "A Sysdig tenant's `policies` is not a table of the policy types a custom rule joins, each an array of `{ id, name }` with distinct integer ids.";
+            => "A Sysdig tenant's `policies` is not a flat list of `{ id, name, description }` tables (`[[tenants.setup.policies]]`) with distinct integer ids of at least 1, `name` and `description` strings; the table keyed by policy type of earlier releases is refused.";
         SYSDIG_POLICY_RENAMED = "sysdig_policy_renamed"
-            => "The tenant's name for a Sysdig policy differs from the label the tenant setup gives it; the policy is still addressed by its id.";
+            => "The tenant's name for a Sysdig policy differs from the `name` the tenant setup gives it; the policy is still addressed by its id.";
         SYSDIG_EXCEPTION_SHAPE = "sysdig_exception_shape"
             => "An exception's fields, comps, and values do not have a shape Falco's rule loader accepts (`validate_exception_info`).";
         SYSDIG_DEFINITION_NAME = "sysdig_definition_name"
@@ -4210,10 +4232,10 @@ pub mod codes {
             => "A block list names itself: Falco keeps the name as a literal item, which on Sysdig resolves against a tenant list of that name, not this one.";
         // The language server's checks of `policies` against the tenants'
         // snapshots (`opentide sync sysdig`, #3453): the editor's, not validate's.
-        SYSDIG_POLICY_UNKNOWN = "sysdig_policy_unknown"
-            => "A policy id is not in a tenant's snapshot (`opentide sync sysdig`): the tenant has no such policy, or the snapshot is older than the policy.";
-        SYSDIG_POLICY_TYPE = "sysdig_policy_type"
-            => "A policy's type does not fit the block's `source` (`syscall` and `observation` fit `falco`, another source the type of its name): Sysdig refuses the rule in that policy.";
+        SYSDIG_POLICY_MISSING = "sysdig_policy_missing"
+            => "A desired Sysdig policy id is not on the tenant: deploy's preflight and `doctor --live` read the tenant, the editor a snapshot (`opentide sync sysdig`), which may predate the policy.";
+        SYSDIG_POLICY_TYPE_MISMATCH = "sysdig_policy_type_mismatch"
+            => "A desired Sysdig policy's type is not the policy type of the rule's source (`syscall` and `observation` join `falco`): Sysdig refuses the rule in that policy.";
         SYSDIG_POLICY_MANAGED = "sysdig_policy_managed"
             => "A policy is Sysdig-managed: Sysdig changes it with its own releases and does not take a custom rule into it.";
         // A desired policy switched off on the tenant (#3451's preflight and
@@ -4579,7 +4601,7 @@ pub mod codes {
         MICROSOFT_DEFENDER_FREQUENCY = "microsoft_defender_frequency"
             => "`schedule.frequency` is not `NRT`, `<n>H` or `<n>D`.";
         MICROSOFT_DEFENDER_LOOKBACK = "microsoft_defender_lookback"
-            => "`schedule.lookback` is not `<n>H` or `<n>D`, is set with `frequency: NRT`, or is shorter than `frequency`.";
+            => "`schedule.lookback` is not `<n>H` or `<n>D`, is set with `frequency: NRT`, is shorter than `frequency`, or is over 30 days.";
         MICROSOFT_DEFENDER_SEVERITY = "microsoft_defender_severity"
             => "`alert.severity` is not `Informational`, `Low`, `Medium`, `High`, or `Critical`.";
         MICROSOFT_DEFENDER_GROUPING = "microsoft_defender_grouping"
@@ -4591,7 +4613,7 @@ pub mod codes {
         MICROSOFT_DEFENDER_ENTITY_MAPPING = "microsoft_defender_entity_mapping"
             => "An entity kind does not hold a list, or a mapping is empty or names a field its kind does not have.";
         MICROSOFT_DEFENDER_ENTITY_IDENTIFIER = "microsoft_defender_entity_identifier"
-            => "An entity mapping lacks an identifier Graph requires of its kind (a registry value without its `key`).";
+            => "An entity mapping sets more than the four identifier fields Graph accepts.";
         MICROSOFT_DEFENDER_ACTION_KIND = "microsoft_defender_action_kind"
             => "A key of `actions` is not one of the sixteen automated actions.";
         MICROSOFT_DEFENDER_ACTION_TARGET = "microsoft_defender_action_target"
@@ -4617,15 +4639,15 @@ pub mod codes {
             => "The block maps no entity, so the alert names no device, user, or mailbox to triage or act on.";
         MICROSOFT_DEFENDER_IMPACTED_ASSET_IDENTIFIER = "microsoft_defender_impacted_asset_identifier"
             => "A device or user mapping sets no strong identifier of its impacted asset.";
-        // The limits of Microsoft's custom detection docs (#1890).
+        // The limits Graph enforces on the alert (#1890, errors since #3500).
         MICROSOFT_DEFENDER_CUSTOM_DETAILS_LIMIT = "microsoft_defender_custom_details_limit"
-            => "`alert.custom_details` has more than the 20 details Defender documents per rule, or names longer than the 4 KB beyond which Defender drops every detail from the alert.";
+            => "`alert.custom_details` has more than the 20 details Graph accepts per rule, or names longer than the 4 KB beyond which Defender drops every detail from the alert.";
         MICROSOFT_DEFENDER_PLACEHOLDER_LIMIT = "microsoft_defender_placeholder_limit"
-            => "`alert.title` or `alert.description` references more than the three `{{Column}}` columns Defender documents per field.";
+            => "`alert.title` or `alert.description` references more than the three `{{Column}}` columns Graph accepts per field.";
         MICROSOFT_DEFENDER_NRT_QUERY = "microsoft_defender_nrt_query"
             => "A `frequency: NRT` rule's query is one Defender documents it cannot run continuously: it reads more than one table or a table outside the NRT list, joins, unions, uses externaldata, has a comment, or reads `EmailEvents`' `LatestDeliveryLocation` or `LatestDeliveryAction`.";
-        MICROSOFT_DEFENDER_XDR_SCHEDULE = "microsoft_defender_xdr_schedule"
-            => "A rule whose query reads Defender XDR data has a `schedule.frequency` other than NRT, 1H, 3H, 12H or 24H, or a `schedule.lookback` other than the fixed one Defender applies to its frequency.";
+        // microsoft_defender_xdr_schedule is retired (#3500; opentide-cli's
+        // `explain::RETIRED`); its constant stays below, outside the table.
 
         // --- Datadog Cloud SIEM.
 
@@ -4715,6 +4737,11 @@ pub mod codes {
         DATADOG_MESSAGE_TEMPLATE = "datadog_message_template"
             => "A Datadog signal message holds a tag that is a conditional or a helper by its form (`{{#is_mtach ...}}`, `{{evl \"...\"}}`) which Datadog's notification pages do not list.";
     }
+
+    /// Retired in #3500 (Graph accepts any frequency and lookback): no check reports
+    /// it and it is not in [`ALL`]; the constant stays so that the API does not break.
+    #[deprecated(note = "retired: nothing reports this code")]
+    pub const MICROSOFT_DEFENDER_XDR_SCHEDULE: &str = "microsoft_defender_xdr_schedule";
 }
 
 #[derive(Debug, Error)]

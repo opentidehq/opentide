@@ -1,0 +1,4 @@
+# sysdig_falco_config: an entry without tenants.
+[[lists]]
+name = "ci_runners"
+items = ["gitlab-runner"]

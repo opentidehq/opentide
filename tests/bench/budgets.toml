@@ -104,7 +104,10 @@ warmup = 1
 # `[tenants.setup.policies]`, one policy of each type a custom rule joins, which sysdig-1.1
 # needs (a rule in no policy is `sysdig_policy_required`). The rules are the same; the medians
 # stand until a CI run re-records them, in a change of its own.
-digest = "cdef1b2e1948dc35"
+# #3459 moved it from cdef1b2e1948dc35: the Sysdig tenant lists its policies as
+# `[[tenants.setup.policies]]` tables, with no type key. The rules are the same; the medians
+# stand until a CI run re-records them, in a change of its own.
+digest = "748db77a39e93d74"
 # The platforms the heavy workspace holds: the ones opentide 0.23.0 knows, in the connector
 # order (xtask's bench::oracle::ORACLE_PLATFORMS). Bitdefender, Graylog, Exabeam and Google
 # SecOps join when the oracle pin moves past 0.28.

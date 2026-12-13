@@ -11386,9 +11386,10 @@ class SysdigException:
     def comps(self, /) -> str | list[str] | None:
         """
         Comparison operators, leading and trailing blanks ignored. Tuple form: a list aligned with
-        `fields`, each a Falco operator or a modified operator; default `=` for each field.
-        Single-field form: `in`, `pmatch`, `intersects`, or a modified operator (`startswith oneof`);
-        default `in`.
+        `fields`, each a Falco operator or, in Falco only, a modified operator; default `=` for
+        each field.
+        Single-field form: `in`, `pmatch`, `intersects`, or, in Falco only, a modified operator
+        (`startswith oneof`): Sysdig parses no modifier (`falco_modifier_unsupported`); default `in`.
         """
     @property
     def fields(self, /) -> str | list[str]:

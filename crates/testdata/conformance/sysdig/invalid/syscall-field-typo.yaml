@@ -1,0 +1,26 @@
+# Hand-written in Sysdig's shape: a misspelt field. Expected code: falco_unknown_field.
+name: Conformance syscall-field-typo
+metadata:
+  uuid: ff2be5cf-a46b-5919-b4b3-edfb1d8dd66e
+  schema: rule::1.0
+  version: 1
+  created: '2026-12-11'
+  modified: '2026-12-11'
+  tlp: clear
+  author: opentide
+  organisation:
+    uuid: 6f1d2c3b-4a5e-4f60-8a71-9b2c3d4e5f60
+    name: opentide
+description: |
+  An invalid syscall rule: a misspelt field.
+response:
+  alert_severity: Low
+configurations:
+  sysdig:
+    enabled: true
+    schema: platform::sysdig::1.0
+    status: STAGING
+    name: Conformance syscall-field-typo
+    source: syscall
+    condition: >-
+      evt.type = execve and proc.nmae = bash

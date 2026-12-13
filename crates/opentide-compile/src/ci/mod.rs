@@ -758,19 +758,24 @@ pub fn tenant_variables(text: &str) -> Vec<String> {
     names
 }
 
-/// Whether a platform file enables its platform:
-/// a `[platform]` table and an `enabled = true` line.
+/// Whether a platform file enables its platform: an `enabled = true` line
+/// in its `[platform]` table. Another table's `enabled` (a Sysdig
+/// `[[macros]]` or `[[lists]]` entry's, #3560) is not the platform's.
 pub fn enables(text: &str) -> bool {
-    let section = text.lines().any(|line| line.trim_end() == "[platform]");
-    let enabled = text.lines().any(|line| {
+    let mut in_platform = false;
+    text.lines().any(|line| {
+        if line.starts_with('[') {
+            in_platform = line.trim_end() == "[platform]";
+            return false;
+        }
         let Some((key, value)) = line.split_once('=') else {
             return false;
         };
-        key.trim_end().eq_ignore_ascii_case("enabled")
+        in_platform
+            && key.trim_end().eq_ignore_ascii_case("enabled")
             && !key.starts_with(char::is_whitespace)
             && value.trim().eq_ignore_ascii_case("true")
-    });
-    section && enabled
+    })
 }
 
 /// One job-like entry of a pipeline: what it is, where it sits and its name.
@@ -1319,6 +1324,16 @@ mod tests {
         assert!(!enables("[platform]\nenabled = false\n"));
         assert!(!enables("enabled = true\n"));
         assert!(!enables("[platform]\n  enabled = true\n"));
+        // An entry's `enabled` is not the platform's (#3560).
+        assert!(!enables(
+            "[platform]\nenabled = false\n[[macros]]\nname = \"m\"\nenabled = true\n"
+        ));
+        assert!(!enables(
+            "[[lists]]\nenabled = true\n[platform]\nname = \"x\"\n"
+        ));
+        assert!(enables(
+            "[[lists]]\nenabled = false\n[platform]\nname = \"x\"\nenabled = true\n[[tenants]]\n"
+        ));
         assert_eq!(
             tenant_variables(
                 "[[tenants]]\n[tenants.setup]\na = \"$B_ONE\"\nb = \"${A_TWO}\"\nc = \"$not-a-var!\"\nd = \"$B_ONE\"\n"

@@ -76,6 +76,24 @@ pub const RETIRED: &[Retired] = &[
         level: "warning",
     },
     Retired {
+        code: "microsoft_defender_xdr_schedule",
+        retired_in: "opentide 1.3.0",
+        successor: "Graph accepts a frequency or lookback outside the ones Microsoft documents, \
+            so nothing reports one (microsoft-defender-1.0 1.6)",
+        meaning: "A Microsoft Defender rule whose query reads Defender XDR data had a \
+            `schedule.frequency` Defender does not run it at, or a `schedule.lookback` \
+            Defender does not take.",
+        reported_by: "Until opentide 1.3.0, the analysis engine reported it as a warning on the \
+            KQL query of a `microsoft_defender` block that names a Defender XDR table, in \
+            `opentide lint` and an editor running `opentide lsp start`. Write probes of \
+            disabled rules on a production tenant (#3500) showed Graph creating and enabling \
+            `PT2H`, `PT6H` and `P2D` as `period: Custom`, and `PT1H` with a lookback of `P7D` as \
+            sent, so the warning was wrong. No command reports \
+            `microsoft_defender_xdr_schedule` now.",
+        example: "opentide explain microsoft_defender_lookback",
+        level: "warning",
+    },
+    Retired {
         code: "yara_x_incompatible",
         retired_in: "opentide 0.29.0",
         successor: "YARA-X is the YARA language: what it refuses is an error with its own \

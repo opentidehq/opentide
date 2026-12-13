@@ -360,6 +360,8 @@ fn files_changed_on_disk_reach_the_open_documents() {
             "**/.opentide/states/deployment/**",
             "**/.opentide/states",
             "**/.opentide/states/deployment",
+            "**/.opentide/states/sysdig-falco/**",
+            "**/.opentide/states/sysdig-falco",
             "**/.opentide/catalogs/sysdig/**",
             "**/.opentide/catalogs",
             "**/.opentide/catalogs/sysdig",

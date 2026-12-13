@@ -1,2 +1,0 @@
-#### `opentide-yara`
-- **A regular expression's `{` scans are linear** ([#2948](https://github.com/opentidehq/opentide/issues/2948)). `repeat_bounds` and `yara_x_brace` each looked for the next `}` from every `{`, to the end of the text when none followed, so `/{{{{…/` read the rest of the expression from every `{` (599,950,001 reads for 20,000 `{`). Both now use the proved `regexp::brace_close`, which stops at the first byte no brace body holds; a `{` is none, so the scans read disjoint runs. Answers are unchanged.

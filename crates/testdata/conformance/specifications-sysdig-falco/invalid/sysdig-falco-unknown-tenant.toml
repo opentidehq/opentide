@@ -1,0 +1,5 @@
+# sysdig_falco_tenant: a tenant platforms/sysdig.toml does not configure.
+[[lists]]
+name = "ci_runners"
+tenants = ["sysdig-eu9"]
+items = ["gitlab-runner"]

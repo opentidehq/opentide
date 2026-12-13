@@ -130,8 +130,9 @@ pub struct DeployRequest {
     /// Sysdig's runtime policies for the rule, each a Sysdig policy id as
     /// canonical decimal text (`"101"`, sysdig-1.1;
     /// [`DeployRequest::with_policy_ids`] writes them from integers): `None`
-    /// takes the tenant's for the policy type of the rule's source (its
-    /// setup's `[tenants.setup.policies]`), `Some` exactly these, as
+    /// takes the tenant's listed policies (its setup's
+    /// `[[tenants.setup.policies]]`) whose type on the tenant is the policy
+    /// type of the rule's source, `Some` exactly these, as
     /// `opentide deploy` takes a block's own `policies` first (a deploy
     /// plan's Sysdig entry carries them). Any other text, a policy name
     /// included, fails the rule with `sysdig_policy_id` before any write.
@@ -1266,8 +1267,10 @@ pub trait Prober: Send + Sync {
 
     /// After a [`probe`](Self::probe) that passed, checks what the tenant's
     /// setup names against the tenant, reading only (`doctor --live`):
-    /// Sysdig's runtime policies. `Ok(None)` (the default) when the platform
-    /// has nothing to check beyond the probe; `Ok(Some(findings))`, empty
+    /// Sysdig's runtime policies, and, for each event source of `sources`
+    /// (the ones the workspace's rules join the tenant's policies by), that
+    /// the tenant has a policy of the type it joins. `Ok(None)` (the
+    /// default) when the platform has nothing to check beyond the probe; `Ok(Some(findings))`, empty
     /// when every check passed.
     ///
     /// # Errors
@@ -1276,8 +1279,9 @@ pub trait Prober: Send + Sync {
     fn audit<'a>(
         &'a self,
         cx: TenantContext<'a>,
+        sources: &'a [String],
     ) -> BoxFuture<'a, Result<Option<Vec<SetupFinding>>, DeployError>> {
-        let _ = cx;
+        let _ = (cx, sources);
         Box::pin(async { Ok(None) })
     }
 }

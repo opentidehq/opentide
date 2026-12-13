@@ -610,7 +610,7 @@ fn workspace_with_modifiers(block: &str, modifiers: &str) -> Workspace {
         format!(
             "[platform]\nenabled = true\n\n[[tenants]]\nname = \"lab\"\n\
              strategies = [\"PREVIEW\"]\n[tenants.setup]\nurl = \"https://lab.invalid\"\n\
-             api_token = \"$SYSDIG_SECURE_API_TOKEN\"\npolicies = {{ falco = [{{ id = 7 }}] }}\n\n\
+             api_token = \"$SYSDIG_SECURE_API_TOKEN\"\npolicies = [{{ id = 7 }}]\n\n\
              {modifiers}"
         ),
     );
@@ -735,4 +735,119 @@ fn a_modifier_leaves_the_untouched_keys_text_as_written() {
     let details = sent_details(&entry);
     assert!(details.contains("proc.name in ( bash, 1.50 )"), "{details}");
     assert!(details.contains("proc.pname = é"), "{details}");
+}
+
+/// The event sources `doctor --live` asks each tenant a policy of: those of
+/// the rules whose block names no `policies`, is no tuning and has a status
+/// a deploy puts in policies.
+#[test]
+fn the_sources_that_join_a_tenants_policies_by_type() {
+    let sources = |block: &str| -> Vec<String> {
+        let workspace = workspace(block);
+        let owned = Owned::new(
+            &Vocabularies::bundled(),
+            &workspace.configuration().resolved,
+        )
+        .unwrap();
+        let index = workspace.index().clone();
+        let cx = owned.context(&index);
+        let object = index.get("rule", UUID).unwrap();
+        let rule = Rule::new(object.root().unwrap(), None);
+        sysdig::policy_sources(&cx, &[rule])
+    };
+    let block = |extra: &str| format!("    status: STAGING\n    condition: proc.name = x\n{extra}");
+    assert_eq!(sources(&block("")), ["syscall"]);
+    assert_eq!(
+        sources(&block("    source: awscloudtrail\n")),
+        ["awscloudtrail"]
+    );
+    // The block names its own policies: nothing is asked of the tenant's.
+    assert!(sources(&block("    policies: [7]\n")).is_empty());
+    // A tuning joins none, and an inert, disabled or deleted rule is never put
+    // in a policy.
+    assert!(
+        sources("    status: STAGING\n    append_to_rule: R\n    condition: and proc.name = x\n")
+            .is_empty()
+    );
+    for status in ["DESIGN", "DISABLED", "REMOVED"] {
+        let inert = format!("    status: {status}\n    condition: proc.name = x\n");
+        assert!(sources(&inert).is_empty(), "{status}");
+    }
+    // Two rules of one source ask once.
+    let workspace = workspace(&block(""));
+    let owned = Owned::new(
+        &Vocabularies::bundled(),
+        &workspace.configuration().resolved,
+    )
+    .unwrap();
+    let index = workspace.index().clone();
+    let cx = owned.context(&index);
+    let root = index.get("rule", UUID).unwrap().root().unwrap();
+    let twice = [Rule::new(root, None), Rule::new(root, None)];
+    assert_eq!(sysdig::policy_sources(&cx, &twice), ["syscall"]);
+}
+
+/// #3548: the policies a rule binds to on a tenant, as a dry run says them:
+/// the block's own, else the tenant's listed ones of the type its source
+/// joins (all of them without a snapshot to say the types), none for a
+/// tuning or a rule to disable.
+#[test]
+fn the_policies_a_rule_binds_to_on_a_tenant() {
+    use std::collections::BTreeMap;
+    let tenant = opentide_compile::config::Tenant {
+        name: "lab".to_owned(),
+        setup: Json::parse(r#"{"policies": [{"id": 1}, {"id": 2}, {"id": 3}]}"#).unwrap(),
+        ..Default::default()
+    };
+    let bound = |block: &str, typed: bool| -> (Vec<i64>, Vec<i64>) {
+        let workspace = workspace(block);
+        let owned = Owned::new(
+            &Vocabularies::bundled(),
+            &workspace.configuration().resolved,
+        )
+        .unwrap();
+        let owned = if typed {
+            let types: BTreeMap<i64, String> = [(1, "falco"), (2, "awscloudtrail"), (3, "falco")]
+                .into_iter()
+                .map(|(id, kind)| (id, kind.to_owned()))
+                .collect();
+            owned.with_sysdig_policy_types([("lab".to_owned(), types)].into_iter().collect())
+        } else {
+            owned
+        };
+        let index = workspace.index().clone();
+        let cx = owned.context(&index);
+        let rule = Rule::new(index.get("rule", UUID).unwrap().root().unwrap(), None);
+        let bound = sysdig::bound_policies(&cx, &rule, &tenant).unwrap();
+        (bound.named, bound.unresolved)
+    };
+    let block = |extra: &str| format!("    status: STAGING\n    condition: proc.name = x\n{extra}");
+    assert_eq!(
+        bound(&block("    policies: [9, 4]\n"), true),
+        (vec![9, 4], vec![])
+    );
+    assert_eq!(
+        bound(&block("    policies: [9, 4]\n"), false),
+        (vec![9, 4], vec![])
+    );
+    assert_eq!(bound(&block(""), true), (vec![1, 3], vec![]));
+    assert_eq!(
+        bound(&block("    source: awscloudtrail\n"), true),
+        (vec![2], vec![]),
+        "the tenant's type of each listed policy picks the ones its source joins"
+    );
+    // No snapshot to say the types: the tenant's listed ones are not named.
+    assert_eq!(bound(&block(""), false), (vec![], vec![1, 2, 3]));
+    // A tuning joins none; a rule to disable still names what it would leave.
+    assert_eq!(
+        bound(
+            "    status: STAGING\n    append_to_rule: R\n    condition: and proc.name = x\n",
+            true
+        ),
+        (vec![], vec![])
+    );
+    assert_eq!(
+        bound("    status: DISABLED\n    condition: proc.name = x\n", true),
+        (vec![1, 3], vec![])
+    );
 }

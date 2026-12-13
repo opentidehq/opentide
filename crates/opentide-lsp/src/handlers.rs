@@ -791,6 +791,11 @@ fn initialized(session: &mut Session) {
         // event, for the folder (a branch switch).
         "**/.opentide/states".to_string(),
         "**/.opentide/states/deployment".to_string(),
+        // The Falco entries deploy recorded per tenant, whose ids say which
+        // of a snapshot's appends the file's entries already account for
+        // (sysdig-falco 1.0), and their folder.
+        "**/.opentide/states/sysdig-falco/**".to_string(),
+        "**/.opentide/states/sysdig-falco".to_string(),
         // The Sysdig tenants' snapshots `opentide sync sysdig` writes, which
         // a rule's `policies` is completed and checked against (#3453) and a
         // Sysdig block's names resolve against (#3493), and their folders: a
@@ -1129,8 +1134,15 @@ fn watched_files_changed(session: &mut Session, params: lsp::DidChangeWatchedFil
                     .changed([PathBuf::from(&path)]);
                 notified.push(root);
                 match kind {
-                    ScopeKind::Objects => session.touch_object(),
-                    ScopeKind::Configuration => session.touch(),
+                    ScopeKind::Objects => {
+                        session.touch_object();
+                    }
+                    ScopeKind::Configuration => {
+                        // The Falco entries and the Sysdig tenants it names
+                        // are configuration.
+                        session.roots[root].drop_falco();
+                        session.touch();
+                    }
                 }
             }
             // A folder that is one root's layer can be another root's own
@@ -1145,6 +1157,9 @@ fn watched_files_changed(session: &mut Session, params: lsp::DidChangeWatchedFil
                 }
                 session.touch();
             }
+            everything = true;
+        } else if is_falco_state(&normalized) {
+            falco_state_changed(session, &path);
             everything = true;
         } else if crate::checks::is_state_shard(&normalized) {
             // Only `validate` reads a deployment state shard: the findings
@@ -1171,6 +1186,24 @@ fn watched_files_changed(session: &mut Session, params: lsp::DidChangeWatchedFil
     if everything {
         session.mark_all();
     }
+}
+
+/// A tenant's Falco state file changed: the ids deploy recorded say which
+/// appends of a snapshot are the file's already, so every open Sysdig rule's
+/// names resolve against them again.
+fn falco_state_changed(session: &Session, path: &str) {
+    if let Some(root) = session.root_for(path).and_then(|i| session.roots.get(i)) {
+        root.drop_sysdig();
+        root.drop_falco();
+    }
+    session.touch();
+}
+
+/// Whether `path` (with `/` separators) is a tenant's Falco state file or the
+/// folder holding them (`.opentide/states/sysdig-falco/`).
+fn is_falco_state(path: &str) -> bool {
+    path.ends_with("/.opentide/states/sysdig-falco")
+        || path.contains("/.opentide/states/sysdig-falco/")
 }
 
 /// Whether `path` (with `/` separators) is a Sysdig tenant's snapshot or a
@@ -1204,6 +1237,9 @@ fn layered_roots_changed(session: &Session, path: &str, skip: &[usize]) -> bool 
 fn configuration_changed(session: &Session, path: &str) {
     session.touch();
     if let Some(root) = session.root_for(path).and_then(|i| session.roots.get(i)) {
+        // The Falco entries are `sysdig.toml`'s, and so are the configured
+        // Sysdig tenants a rule that names none reaches.
+        root.drop_falco();
         root.checks.borrow_mut().changed([PathBuf::from(path)]);
     }
 }
@@ -1480,7 +1516,8 @@ fn pulled_diagnostics(
         let id = result_id(&found);
         Some(Arc::new((file_uri(path)?, id, found)))
     };
-    let entries = session.closed_entries(root, &open, &host, &build, Some(&key));
+    let mut entries = session.closed_entries(root, &open, &host, &build, Some(&key));
+    entries.extend(session.closed_falco_entries(root, &open, &build, Some(&key)));
     let Some(entry) = entries.first() else {
         return Err(format!(
             "{uri} is not open and is no object file the workspace holds (yet): ask again"
@@ -1717,6 +1754,7 @@ fn workspace_report(session: &Session) -> Vec<crate::session::ReportEntry> {
             Some(Arc::new((uri, id, found)))
         };
         entries.extend(session.closed_entries(root, &open, &host, &build, None));
+        entries.extend(session.closed_falco_entries(root, &open, &build, None));
     }
     entries
 }
@@ -1726,7 +1764,25 @@ fn workspace_report(session: &Session) -> Vec<crate::session::ReportEntry> {
 
 fn handle_hover(session: &mut Session, params: lsp::HoverParams) -> Option<lsp::Hover> {
     let (uri, doc, offset) = at(session, &params.text_document_position_params)?;
-    let value = if doc.language == LanguageId::Config {
+    let path = uri_to_path(uri);
+    let setup = (doc.language == LanguageId::Config
+        && opentide_analysis::sysdig_setup::is_sysdig_configuration(&path))
+    .then(|| {
+        opentide_analysis::sysdig_setup::hover(
+            &doc.text,
+            offset,
+            &session.sysdig_policies(doc.root),
+        )
+    })
+    .flatten()
+    .or_else(|| {
+        crate::falco_config::is_falco_configuration(&path)
+            .then(|| crate::falco_config::hover(&doc.text, offset))
+            .flatten()
+    });
+    let value = if let Some(value) = setup {
+        value
+    } else if doc.language == LanguageId::Config {
         configuration_hover(
             crate::models::configuration_schemas(),
             &uri_to_path(uri),
@@ -1822,17 +1878,7 @@ fn handle_completion(session: &mut Session, params: lsp::CompletionParams) -> Op
     // An item with its own insert text replaces the item's whole value typed
     // so far: a policy searched by `Runtime det` or a non-ASCII name (#3453).
     let value_range = completion_edit_range(&doc.text, value_start(before, word_start), offset);
-    let found = if doc.language == LanguageId::Config {
-        configuration_completions(
-            crate::models::configuration_schemas(),
-            &uri_to_path(uri),
-            &doc.text,
-            offset,
-        )
-    } else {
-        let host = session.host(doc.root);
-        completions(&host, doc.language, &doc.text, offset)
-    };
+    let found = candidates(session, uri, doc, offset);
     let plain = session.caps.plaintext_completion;
     let items = found
         .into_iter()
@@ -1922,6 +1968,42 @@ fn handle_completion(session: &mut Session, params: lsp::CompletionParams) -> Op
         })
         .collect();
     Some(completion_response(session, items))
+}
+
+/// The items completion offers at `offset`, before the editor's shaping:
+/// `sysdig.toml`'s tenant policies from the snapshots (#3453), a
+/// configuration file's keys and values, or the engine's.
+fn candidates(
+    session: &Session,
+    uri: &str,
+    doc: &Document,
+    offset: usize,
+) -> Vec<opentide_core::CompletionItem> {
+    if doc.language != LanguageId::Config {
+        let host = session.host(doc.root);
+        return completions(&host, doc.language, &doc.text, offset);
+    }
+    let path = uri_to_path(uri);
+    if opentide_analysis::sysdig_setup::is_sysdig_configuration(&path)
+        && let Some(items) = opentide_analysis::sysdig_setup::completions(
+            &doc.text,
+            offset,
+            &session.sysdig_policies(doc.root),
+        )
+    {
+        return items;
+    }
+    if crate::falco_config::is_falco_configuration(&path)
+        && let Some(items) = crate::falco_config::completions(&doc.text, offset)
+    {
+        return items;
+    }
+    configuration_completions(
+        crate::models::configuration_schemas(),
+        &path,
+        &doc.text,
+        offset,
+    )
 }
 
 /// Whether a vocabulary value is inserted with its entry's name as a YAML
@@ -3357,6 +3439,19 @@ fn handle_custom_highlight(params: custom::TextParams) -> Result<Value, String> 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A tenant's Falco state file, and its folder, are what the Falco
+    /// resolution watches; the deployment shards and the snapshots are not.
+    #[test]
+    fn a_falco_state_file_is_told_from_the_other_state() {
+        assert!(is_falco_state("/w/.opentide/states/sysdig-falco/eu3.json"));
+        assert!(is_falco_state("/w/.opentide/states/sysdig-falco"));
+        assert!(!is_falco_state("/w/.opentide/states/deployment/a.json"));
+        assert!(!is_falco_state("/w/.opentide/states/sysdig-falco2/a.json"));
+        assert!(!is_falco_state(
+            "/w/.opentide/catalogs/sysdig/eu3/meta.json"
+        ));
+    }
 
     /// An item that inserts its own text replaces the value typed: after a
     /// flow list's `[` or `,` and blanks, a block list's `- `, else the word.

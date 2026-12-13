@@ -25,7 +25,7 @@ use opentide_workspace::review::{WINDOW_POSITIVE, WINDOW_SHAPE, Window, window_t
 use opentide_workspace::state::SCHEMA_ID;
 use opentide_workspace::state::migrate::run::{self, RuleOutcome};
 use opentide_workspace::state::migrate::{self, Binding};
-use opentide_workspace::state::shard::{Shard, state_dir};
+use opentide_workspace::state::shard::{ExternalId, Shard, state_dir};
 use serde_json::{Map, Value, json};
 
 use crate::input::{rest, text};
@@ -130,7 +130,40 @@ fn shard(file: &[u8]) -> bool {
         }
     }
     renders_to_itself(&shard);
+    sysdig_bindings(&shard);
     true
+}
+
+/// What a loaded shard's Sysdig bindings hold (`state::sysdig`): a binding
+/// read is a binding that `set_sysdig` writes back as it was, and `unbind`
+/// removes it with its object, so setting the id again brings nothing back.
+fn sysdig_bindings(shard: &Shard) {
+    let Some(tenants) = shard.platforms.get("sysdig") else {
+        return;
+    };
+    for (tenant, id) in tenants {
+        let Some(binding) = shard.sysdig_binding(tenant) else {
+            continue;
+        };
+        assert_eq!(&binding.id, id, "{tenant}: the binding names another id");
+        assert_eq!(
+            shard.sysdig_recorded(tenant).as_ref(),
+            Some(&binding.recorded)
+        );
+        let mut again = shard.clone();
+        assert_eq!(again.set_sysdig(tenant, &binding).as_ref(), Ok(id));
+        assert_eq!(again.sysdig_binding(tenant).as_ref(), Some(&binding));
+        assert_eq!(again.unbind("sysdig", tenant).as_ref(), Some(id));
+        assert_eq!(again.sysdig_binding(tenant), None);
+        assert_eq!(again.get("sysdig", tenant), None);
+        // A bare id with no object is not a binding.
+        let _ = again.set("sysdig", tenant, &ExternalId::Text(id.clone()));
+        assert_eq!(again.sysdig_binding(tenant), None);
+        assert!(
+            again.render().is_err(),
+            "{tenant}: a bare Sysdig id was written"
+        );
+    }
 }
 
 /// `shard` rendered, written and read again is `shard`, and its render is
@@ -164,7 +197,20 @@ fn renders_to_itself(shard: &Shard) -> String {
 
 /// What a generated shard's pieces are drawn from: a name, a tenant, an id,
 /// each often valid and sometimes not.
-const PLATFORMS: &[&str] = &["sentinel_one", "crowdstrike", "splunk", "", "Sentinel_One"];
+const PLATFORMS: &[&str] = &[
+    "sentinel_one",
+    "crowdstrike",
+    "splunk",
+    "",
+    "Sentinel_One",
+    "sysdig",
+];
+
+/// A Sysdig rule's id: a canonical decimal integer, mostly.
+const SYSDIG_IDS: &[&str] = &["1", "42", "123456789", "0", "007", " 7 ", "x", ""];
+
+/// A Sysdig binding's names (a rule's, and the rule a replacement retires).
+const SYSDIG_NAMES: &[&str] = &["Terminal shell in container", "Tuned rule", " ", ""];
 const TENANTS: &[&str] = &["prod", "dev", "eu west", " padded ", "", "é"];
 const IDS: &[&str] = &[
     "1",
@@ -188,6 +234,51 @@ fn pick(u: &mut Unstructured<'_>, pool: &[&str]) -> arbitrary::Result<String> {
     })
 }
 
+/// A Sysdig binding object (`state::sysdig::read`): the id, the name, the
+/// policies, and now and then a tuning, a replacement or a key it does not
+/// read, each often valid and sometimes not.
+fn sysdig_binding(u: &mut Unstructured<'_>) -> arbitrary::Result<Value> {
+    let mut object = Map::new();
+    if u.ratio(15, 16)? {
+        object.insert("id".into(), Value::String(pick(u, SYSDIG_IDS)?));
+    }
+    if u.ratio(15, 16)? {
+        object.insert("name".into(), Value::String(pick(u, SYSDIG_NAMES)?));
+    }
+    if u.ratio(15, 16)? {
+        let mut policies = Vec::new();
+        for _ in 0..u.int_in_range(0..=3)? {
+            policies.push(match u.int_in_range(0..=7)? {
+                0 => json!(0),
+                1 => json!("7"),
+                _ => json!(u.int_in_range(1..=9)?),
+            });
+        }
+        object.insert("policies".into(), Value::Array(policies));
+    }
+    if u.ratio(1, 4)? {
+        object.insert("tuning".into(), json!(u.ratio(7, 8)?));
+    }
+    if u.ratio(1, 4)? {
+        if u.ratio(7, 8)? {
+            object.insert("replaces".into(), Value::String(pick(u, SYSDIG_IDS)?));
+        }
+        if u.ratio(7, 8)? {
+            object.insert(
+                "replaces_name".into(),
+                Value::String(pick(u, SYSDIG_NAMES)?),
+            );
+        }
+        if u.ratio(1, 4)? {
+            object.insert("replaces_tuning".into(), json!(u.ratio(7, 8)?));
+        }
+    }
+    if u.ratio(1, 32)? {
+        object.insert("note".into(), json!(1));
+    }
+    Ok(Value::Object(object))
+}
+
 /// A shard file from the bytes: its schema, its UUID, its platforms (a few
 /// tenants each, with ids as strings, integers or something else), and keys
 /// of its own that a version does not read.
@@ -197,6 +288,9 @@ fn shard_file(u: &mut Unstructured<'_>) -> arbitrary::Result<String> {
         let mut tenants = Map::new();
         for _ in 0..u.int_in_range(0..=3)? {
             let id = match u.int_in_range(0..=9)? {
+                // A Sysdig platform's bindings are objects (deployment-state
+                // 1.13), drawn for any platform: only `sysdig` reads them.
+                9 => sysdig_binding(u)?,
                 0 => json!(u.arbitrary::<i64>()?),
                 1 => Value::Null,
                 2 => json!(u.arbitrary::<bool>()?),
@@ -566,6 +660,71 @@ mod tests {
     use opentide_workspace::fs::FileSystem;
 
     use super::*;
+
+    /// A shard file with one Sysdig binding, as a deploy writes it.
+    fn sysdig_shard(binding: &Value) -> Vec<u8> {
+        json!({
+            "schema": SCHEMA_ID,
+            "object_uuid": UUID,
+            "platforms": { "sysdig": { "eu3": binding } },
+        })
+        .to_string()
+        .into_bytes()
+    }
+
+    #[test]
+    fn a_sysdig_binding_loads_and_is_held_to_its_oracle() {
+        let binding = json!({ "id": "42", "name": "R", "policies": [2, 1] });
+        assert!(shard(&sysdig_shard(&binding)));
+        let fs = MemoryFs::new();
+        fs.write(shard_path(), sysdig_shard(&binding));
+        let loaded = Shard::load(&fs, Path::new(WORKSPACE), UUID).expect("a shard");
+        assert_eq!(
+            loaded.sysdig_recorded("eu3").map(|r| r.policies),
+            Some(vec![1, 2])
+        );
+    }
+
+    #[test]
+    fn a_bare_sysdig_id_is_no_binding() {
+        let fs = MemoryFs::new();
+        fs.write(shard_path(), sysdig_shard(&json!("42")));
+        assert!(Shard::load(&fs, Path::new(WORKSPACE), UUID).is_err());
+        assert!(shard(&sysdig_shard(&json!("42"))));
+    }
+
+    #[test]
+    fn the_spread_draws_sysdig_bindings_that_load() {
+        let mut loaded = 0;
+        for seed in 0..600u32 {
+            let bytes: Vec<u8> = (0..512u32)
+                .map(|i| {
+                    u8::try_from(
+                        (seed
+                            .wrapping_mul(2_654_435_761)
+                            .wrapping_add(i.wrapping_mul(40_503))
+                            >> 8)
+                            & 0xff,
+                    )
+                    .unwrap_or(0)
+                })
+                .collect();
+            let mut u = Unstructured::new(&bytes);
+            let Ok(file) = shard_file(&mut u) else {
+                continue;
+            };
+            let fs = MemoryFs::new();
+            fs.write(shard_path(), file.as_bytes());
+            if let Ok(shard) = Shard::load(&fs, Path::new(WORKSPACE), UUID)
+                && shard.platforms.get("sysdig").is_some_and(|tenants| {
+                    tenants.keys().any(|t| shard.sysdig_binding(t).is_some())
+                })
+            {
+                loaded += 1;
+            }
+        }
+        assert!(loaded > 0, "no generated shard held a Sysdig binding");
+    }
 
     #[test]
     fn a_valid_rule_migrates_into_its_shard() {

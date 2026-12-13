@@ -1,0 +1,26 @@
+# Hand-written in Sysdig's shape: an operator evt.around does not take. Expected code: falco_operator_type.
+name: Conformance syscall-evt-around
+metadata:
+  uuid: cf2149f8-c1bc-5647-a2a0-b9172dd2cc6c
+  schema: rule::1.0
+  version: 1
+  created: '2026-12-11'
+  modified: '2026-12-11'
+  tlp: clear
+  author: opentide
+  organisation:
+    uuid: 6f1d2c3b-4a5e-4f60-8a71-9b2c3d4e5f60
+    name: opentide
+description: |
+  An invalid syscall rule: an operator evt.around does not take.
+response:
+  alert_severity: Low
+configurations:
+  sysdig:
+    enabled: true
+    schema: platform::sysdig::1.0
+    status: STAGING
+    name: Conformance syscall-evt-around
+    source: syscall
+    condition: >-
+      evt.around[1404996934793590564] != 1000

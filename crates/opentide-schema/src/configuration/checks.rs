@@ -23,6 +23,36 @@ use crate::platforms::PlatformId;
 use crate::tree::{Builder, Node, NodeRef, Value};
 use opentide_core::json::Json;
 
+/// The name stem of `platforms/sysdig-falco.toml`, where 1.3.0 kept the
+/// Falco macros and lists of the Sysdig tenants: they are the `[[macros]]`
+/// and `[[lists]]` of `platforms/sysdig.toml` now (#3560), and the file is
+/// refused while it stands, never read (`sysdig_falco_file_moved`).
+pub const MOVED_FALCO_FILE_STEM: &str = "sysdig-falco";
+
+/// The key of `platforms/sysdig-falco.toml` ([`MOVED_FALCO_FILE_STEM`]).
+pub const MOVED_FALCO_FILE_KEY: &str = "platforms/sysdig-falco.toml";
+
+/// What `sysdig_falco_file_moved` says of `platforms/sysdig-falco.toml`.
+pub const MOVED_FALCO_FILE_MESSAGE: &str = "`platforms/sysdig-falco.toml` is no longer read: move its `[[macros]]` and `[[lists]]` into `platforms/sysdig.toml`, then delete it";
+
+/// The top-level keys of `platforms/sysdig.toml` that hold the Falco macros
+/// and lists of its tenants (#3560). Their own reader
+/// (`opentide_workspace::sysdig_falco`) reports what is wrong in them, under
+/// the `sysdig_falco_*` codes, so the model's findings there are left out.
+pub const SYSDIG_FALCO_KEYS: [&str; 2] = ["macros", "lists"];
+
+/// Whether a model finding of the file `key` at `field_path` belongs to
+/// another reader: a platform file's `[[modifiers]]` ([`modifier_issues`]),
+/// and the `[[macros]]` and `[[lists]]` of `platforms/sysdig.toml`
+/// ([`SYSDIG_FALCO_KEYS`]).
+fn read_elsewhere(key: &str, field_path: &[String]) -> bool {
+    let Some(first) = field_path.first() else {
+        return false;
+    };
+    (key.starts_with("platforms/") && first == "modifiers")
+        || (key == "platforms/sysdig.toml" && SYSDIG_FALCO_KEYS.contains(&first.as_str()))
+}
+
 /// Router key of a platform file opentide has no dedicated model for.
 pub const GENERIC_PLATFORM_FILE: &str = "platforms/*.toml";
 
@@ -113,6 +143,9 @@ pub fn file_key(path: &str) -> Option<String> {
     }
     if count >= 2 && parts[count - 2] == "platforms" {
         let identifier = name.strip_suffix(".toml").unwrap_or(name);
+        if identifier == MOVED_FALCO_FILE_STEM {
+            return Some(MOVED_FALCO_FILE_KEY.to_owned());
+        }
         if PLATFORMS.contains(&identifier) {
             return Some(format!("platforms/{identifier}.toml"));
         }
@@ -190,8 +223,26 @@ pub fn bundled_status_names() -> Vec<String> {
     status_names((bundled::layer("deployment.toml")).node())
 }
 
+/// The one finding of 1.3.0's file of the Sysdig tenants' Falco macros and
+/// lists, `platforms/sysdig-falco.toml`, whatever it holds, for it is never
+/// read (#3560): `sysdig_falco_file_moved`. `None` for any other path.
+fn moved_falco_file(path: &str) -> Option<Vec<Finding>> {
+    (file_key(path).as_deref() == Some(MOVED_FALCO_FILE_KEY)).then(|| {
+        vec![finding(
+            opentide_core::codes::SYSDIG_FALCO_FILE_MOVED,
+            Severity::Error,
+            Vec::new(),
+            MOVED_FALCO_FILE_MESSAGE.to_owned(),
+            path,
+        )]
+    })
+}
+
 /// The findings of a configuration text.
 pub fn text_issues(path: &str, text: &str, layers: &Layers<'_>) -> Vec<Finding> {
+    if let Some(moved) = moved_falco_file(path) {
+        return moved;
+    }
     match toml::parse(text) {
         Ok(document) => file_issues(path, document.node(), layers),
         Err(error) => vec![finding(
@@ -231,6 +282,9 @@ pub fn file_issues(path: &str, document: Node<'_>, layers: &Layers<'_>) -> Vec<F
         .is_some_and(|key| key.starts_with("platforms/"))
     {
         key = file_key(&format!("platforms/{}.toml", stem(name)));
+    }
+    if let Some(moved) = moved_falco_file(path) {
+        return moved;
     }
     let Some(key) = key else {
         let message = if UNMODELLED_FILES.contains(&name) {
@@ -304,13 +358,10 @@ fn merged_findings(
             continue;
         }
         // `[[modifiers]]` are read by their own reader, below: one finding
-        // per fault, under the modifier codes, whatever the model says.
-        if platform_file
-            && issue
-                .field_path
-                .first()
-                .is_some_and(|key| key == "modifiers")
-        {
+        // per fault, under the modifier codes, whatever the model says; so
+        // are `sysdig.toml`'s `[[macros]]` and `[[lists]]`, under the
+        // `sysdig_falco_*` codes ([`read_elsewhere`]).
+        if read_elsewhere(key, &issue.field_path) {
             continue;
         }
         issues.push(Finding {
@@ -727,15 +778,10 @@ pub fn workspace_issues(resolved: Node<'_>) -> Vec<Finding> {
         issues.extend(
             validate(&file_key, document)
                 .into_iter()
-                // `[[modifiers]]` are read by their own reader, below, as in
+                // `[[modifiers]]` are read by their own reader, below, and
+                // `sysdig.toml`'s `[[macros]]` and `[[lists]]` by theirs, as in
                 // `merged_findings`.
-                .filter(|issue| {
-                    platform.is_none()
-                        || issue
-                            .field_path
-                            .first()
-                            .is_none_or(|key| key != "modifiers")
-                })
+                .filter(|issue| !read_elsewhere(&file_key, &issue.field_path))
                 .map(|issue| named(issue, &file_key)),
         );
         if let Some(platform) = platform {
@@ -747,6 +793,28 @@ pub fn workspace_issues(resolved: Node<'_>) -> Vec<Finding> {
         }
     }
     issues
+}
+
+/// The names of the `[[tenants]]` of the resolved `platforms/sysdig.toml`.
+pub fn configured_sysdig_tenants(resolved: Node<'_>) -> Vec<String> {
+    let Some(Value::Seq(tenants)) = resolved
+        .get("platforms")
+        .and_then(|platforms| platforms.get("sysdig"))
+        .and_then(|sysdig| sysdig.get("tenants"))
+        .map(Node::value)
+    else {
+        return Vec::new();
+    };
+    let mut names: Vec<String> = Vec::new();
+    for name in tenants
+        .iter()
+        .filter_map(|tenant| tenant.get("name")?.as_str().map(str::to_owned))
+    {
+        if !names.contains(&name) {
+            names.push(name);
+        }
+    }
+    names
 }
 
 /// The file and key named in the message: a merged document has no single

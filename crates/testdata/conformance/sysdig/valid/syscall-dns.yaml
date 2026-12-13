@@ -1,0 +1,28 @@
+# Hand-written in Sysdig's shape: the agent's DNS fields with an argument, and a list field.
+name: Conformance syscall-dns
+metadata:
+  uuid: ae5031c2-7467-5fbe-becc-1ad7c5de7aad
+  schema: rule::1.0
+  version: 1
+  created: '2026-12-11'
+  modified: '2026-12-11'
+  tlp: clear
+  author: opentide
+  organisation:
+    uuid: 6f1d2c3b-4a5e-4f60-8a71-9b2c3d4e5f60
+    name: opentide
+description: |
+  A valid syscall rule: the agent's DNS fields with an argument, and a list field.
+response:
+  alert_severity: Low
+configurations:
+  sysdig:
+    enabled: true
+    schema: platform::sysdig::1.0
+    status: STAGING
+    name: Conformance syscall-dns
+    source: syscall
+    condition: >-
+      evt.type = connect and dns.query.domain[0] endswith .example.com and connect.domains intersects (a.example.com, b.example.com)
+    output: >-
+      DNS lookup (domain=%dns.query.domain[0])

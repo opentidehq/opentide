@@ -9959,8 +9959,8 @@
               "type": "null"
             }
           ],
-          "description": "Comparison operators, leading and trailing blanks ignored. Tuple form: a list aligned with fields, each a Falco operator or a modified operator; default = for each field. Single-field form: in, pmatch, intersects, or a modified operator (startswith oneof); default in.",
-          "markdownDescription": "Comparison operators, leading and trailing blanks ignored. Tuple form: a list aligned with\n`fields`, each a Falco operator or a modified operator; default `=` for each field.\nSingle-field form: `in`, `pmatch`, `intersects`, or a modified operator (`startswith oneof`);\ndefault `in`."
+          "description": "Comparison operators, leading and trailing blanks ignored. Tuple form: a list aligned with fields, each a Falco operator or, in Falco only, a modified operator; default = for each field. Single-field form: in, pmatch, intersects, or, in Falco only, a modified operator (startswith oneof): Sysdig parses no modifier (falco_modifier_unsupported); default in.",
+          "markdownDescription": "Comparison operators, leading and trailing blanks ignored. Tuple form: a list aligned with\n`fields`, each a Falco operator or, in Falco only, a modified operator; default `=` for\neach field.\nSingle-field form: `in`, `pmatch`, `intersects`, or, in Falco only, a modified operator\n(`startswith oneof`): Sysdig parses no modifier (`falco_modifier_unsupported`); default `in`."
         },
         "fields": {
           "$ref": "#/$defs/OneOrMany",

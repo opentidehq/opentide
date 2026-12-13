@@ -1,6 +1,0 @@
-- **More of Datadog's rule forms in the `datadog` block** ([#3414](https://github.com/opentidehq/opentide/issues/3414)).
-  - Conditions order two conditions with one upper-case `THEN`: `failed > 4 THEN success > 0` (each side may use `&&`, `||` and parentheses; refused with `window: 0`).
-  - `queries[].location` chooses the field impossible travel compares the geolocation of (default `@network.client.geoip`; `@network.client.ip`, `@network.client.geoip.as.domain`).
-  - `detection.baseline_user_locations: true` turns on impossible travel's location baseline with Datadog's own duration; `learning` still sets one.
-  - `new_value` queries may be named, as Datadog's own are.
-  - `detection.learning_threshold: 0` or `1` makes a `new_value` rule learn until a value has been seen that many times (`learningMethod: threshold`), instead of for `learning`.

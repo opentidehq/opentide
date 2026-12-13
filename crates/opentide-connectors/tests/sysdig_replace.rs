@@ -274,6 +274,7 @@ fn update(id: &str, name: &str, policies: &[&str]) -> RuleDeploy {
         tuning: false,
         disable: false,
         policies: policies.iter().map(|policy| (*policy).to_owned()).collect(),
+        by_type: None,
         recorded: None,
         recreate_refusal: None,
     }
@@ -551,8 +552,8 @@ fn sysdig_a_rename_that_joins_no_policy_retires_nothing() {
         "{}",
         failure.message
     );
-    // Refused before any request: the old rule keeps running.
-    assert!(sent.is_empty(), "{sent:?}");
+    // Refused before any write (the rule is read): the old rule keeps running.
+    assert_eq!(sent, ["GET /api/secure/rules/42"]);
     assert_eq!(stand.names(7), json!([OLD]));
 }
 

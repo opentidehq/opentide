@@ -47,7 +47,7 @@ impl Ran {
 
 const SYSDIG: &str = "[platform]\nenabled = true\n\n[[tenants]]\nname = \"one\"\n\
     description = \"d\"\n[tenants.setup]\nssl = true\nurl = \"https://s.example.org\"\n\
-    api_token = \"$SYSDIG_TOKEN\"\npolicies = { falco = [{ id = 7 }] }\n";
+    api_token = \"$SYSDIG_TOKEN\"\npolicies = [{ id = 7 }]\n";
 
 const KEPT: &str = "00000000-0000-4000-8000-0000000000a1";
 const EDITED: &str = "00000000-0000-4000-8000-0000000000a2";

@@ -352,12 +352,14 @@ jobs:
           git config user.name "github-actions[bot]"
           git config user.email "github-actions[bot]@users.noreply.github.com"
           git fetch origin main
-          rm -rf -- .opentide/states/deployment
-          git rm -r -q --cached --ignore-unmatch -- .opentide/states/deployment
-          if git cat-file -e "FETCH_HEAD:.opentide/states/deployment" 2>/dev/null; then
-            git checkout FETCH_HEAD -- .opentide/states/deployment
-          fi
-          if git diff --cached --quiet -- .opentide/states/deployment; then
+          for state_dir in .opentide/states/deployment .opentide/states/sysdig-falco; do
+            rm -rf -- "$state_dir"
+            git rm -r -q --cached --ignore-unmatch -- "$state_dir"
+            if git cat-file -e "FETCH_HEAD:$state_dir" 2>/dev/null; then
+              git checkout FETCH_HEAD -- "$state_dir"
+            fi
+          done
+          if git diff --cached --quiet -- .opentide/states/deployment .opentide/states/sysdig-falco; then
             state_base=$(git rev-parse HEAD)
           else
             state_base=$(git commit-tree "$(git write-tree)" -p HEAD -m "opentide: deployment state of the default branch")
@@ -376,9 +378,11 @@ jobs:
             git reset -q --soft "$(cat "$(git rev-parse --git-path opentide-state-base)")"
           fi
           writeback_status=0
-          if [ -d .opentide/states/deployment ] || [ -n "$(git ls-files -- .opentide/states/deployment)" ]; then
-            git add -A -- .opentide/states/deployment
-          fi
+          for state_dir in .opentide/states/deployment .opentide/states/sysdig-falco; do
+            if [ -d "$state_dir" ] || [ -n "$(git ls-files -- "$state_dir")" ]; then
+              git add -A -- "$state_dir"
+            fi
+          done
           git diff -z --name-only -- objects/rules > "$(git rev-parse --git-path opentide-rule-files)"
           set --
           while IFS= read -r -d '' rule_file; do
@@ -405,7 +409,7 @@ jobs:
             exit_status=$?
             if [ "$state_published" -ne 1 ]; then
               echo "The deployment state did not reach the default branch. The vendor ids this run recorded are printed below and pushed to refs/opentide/deployment-state/<commit>; record them before the next deploy." >&2
-              git --no-pager diff "$state_commit^" "$state_commit" -- .opentide/states/deployment >&2 || true
+              git --no-pager diff "$state_commit^" "$state_commit" -- .opentide/states/deployment .opentide/states/sysdig-falco >&2 || true
               git push origin "$state_commit:refs/opentide/deployment-state/$state_commit" >&2 || true
             fi
             exit "$exit_status"
@@ -428,9 +432,11 @@ jobs:
                 echo "Could not replay the deployment state onto the default branch." >&2
                 exit 1
               fi
-              if [ -d .opentide/states/deployment ] || [ -n "$(git ls-files -- .opentide/states/deployment)" ]; then
-                git add -A -- .opentide/states/deployment
-              fi
+              for state_dir in .opentide/states/deployment .opentide/states/sysdig-falco; do
+                if [ -d "$state_dir" ] || [ -n "$(git ls-files -- "$state_dir")" ]; then
+                  git add -A -- "$state_dir"
+                fi
+              done
               if git diff --staged --quiet; then
                 echo "The default branch already holds this deployment state." >&2
                 state_published=1

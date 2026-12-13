@@ -930,11 +930,19 @@ exit: 0
     },
     {
       "code": "falco_append_condition",
-      "meaning": "A tuning's condition is appended to the tuned rule's condition and must start with `and` or `or`; a new rule's condition must not."
+      "meaning": "An appended condition has to start with `and` or `or`; a new rule's condition must not."
     },
     {
       "code": "falco_bare_list_operand",
       "meaning": "In a Sysdig rule of source `k8s_audit`, `in`, `intersects` or `pmatch` takes a bare word or list name instead of a list in parentheses: libsinsp accepts it, but Sysdig's `k8s_audit` validator refuses the rule at deploy. Write `in (create)`."
+    },
+    {
+      "code": "falco_definition_cycle",
+      "meaning": "The `[[macros]]` and `[[lists]]` entries of `platforms/sysdig.toml` name each other in a cycle on a tenant."
+    },
+    {
+      "code": "falco_definition_name",
+      "meaning": "A Falco macro's or list's name is not a Falco identifier."
     },
     {
       "code": "falco_deprecated_field",
@@ -959,6 +967,10 @@ exit: 0
     {
       "code": "falco_misplaced_list",
       "meaning": "A list is used where its expansion breaks the condition: as a macro, or as a single value; a list belongs inside a value list, `in (name)`."
+    },
+    {
+      "code": "falco_modifier_unsupported",
+      "meaning": "An operator modifier (`anyof`, `allof`, `oneof`) in a Sysdig rule: none of Sysdig's validators parses one, so Sysdig refuses the rule. Write `in (...)`, or expand the comparison with `or` or `and`."
     },
     {
       "code": "falco_newer_syntax",
@@ -1582,11 +1594,11 @@ exit: 0
     },
     {
       "code": "microsoft_defender_custom_details_limit",
-      "meaning": "A Microsoft Defender block's `alert.custom_details` is past the limits Microsoft documents."
+      "meaning": "A Microsoft Defender block's `alert.custom_details` is past the limits Graph and Microsoft set."
     },
     {
       "code": "microsoft_defender_entity_identifier",
-      "meaning": "A Microsoft Defender entity mapping lacks an identifier Graph requires of its kind."
+      "meaning": "A Microsoft Defender entity mapping sets more than the four identifier fields Graph accepts."
     },
     {
       "code": "microsoft_defender_entity_kind",
@@ -1618,7 +1630,7 @@ exit: 0
     },
     {
       "code": "microsoft_defender_lookback",
-      "meaning": "A Microsoft Defender block's `schedule.lookback` is not a duration, is set on a near-real-time rule, or is shorter than its frequency."
+      "meaning": "A Microsoft Defender block's `schedule.lookback` is not a duration, is set on a near-real-time rule, is shorter than its frequency, or is over 30 days."
     },
     {
       "code": "microsoft_defender_no_entities",
@@ -1630,7 +1642,7 @@ exit: 0
     },
     {
       "code": "microsoft_defender_placeholder_limit",
-      "meaning": "A Microsoft Defender alert title or description references more than three columns."
+      "meaning": "A Microsoft Defender alert title or description references more than the three columns Graph accepts."
     },
     {
       "code": "microsoft_defender_required_columns",
@@ -1662,7 +1674,7 @@ exit: 0
     },
     {
       "code": "microsoft_defender_xdr_schedule",
-      "meaning": "A Microsoft Defender rule whose query reads Defender XDR data has a `schedule.frequency` Defender does not run it at, or a `schedule.lookback` Defender does not take."
+      "meaning": "Retired in opentide 1.3.0; Graph accepts a frequency or lookback outside the ones Microsoft documents, so nothing reports one (microsoft-defender-1.0 1.6)."
     },
     {
       "code": "missing_author",
@@ -1945,6 +1957,70 @@ exit: 0
       "meaning": "An exception's fields, comps, and values do not have a shape Falco's rule loader accepts (`validate_exception_info`)."
     },
     {
+      "code": "sysdig_falco_base_missing",
+      "meaning": "An append to a Falco macro or list has no base on the Sysdig tenant or in the run."
+    },
+    {
+      "code": "sysdig_falco_changed",
+      "meaning": "A Falco entry on the tenant was changed since the last deploy, and deploy overwrites it."
+    },
+    {
+      "code": "sysdig_falco_config",
+      "meaning": "A `[[macros]]` or `[[lists]]` entry of `platforms/sysdig.toml` has a shape the entry does not allow."
+    },
+    {
+      "code": "sysdig_falco_duplicate",
+      "meaning": "Two enabled `[[macros]]` or `[[lists]]` entries of `platforms/sysdig.toml` are one entry on a tenant."
+    },
+    {
+      "code": "sysdig_falco_failed",
+      "meaning": "Sysdig refused a Falco entry's write, so the rules that name it are held back."
+    },
+    {
+      "code": "sysdig_falco_file_moved",
+      "meaning": "The workspace still has `platforms/sysdig-falco.toml`, whose Falco macros and lists now belong in `platforms/sysdig.toml`."
+    },
+    {
+      "code": "sysdig_falco_in_use",
+      "meaning": "A Falco base to delete is still named, or Sysdig refused the delete."
+    },
+    {
+      "code": "sysdig_falco_managed",
+      "meaning": "A Falco macro or list that deploy would write is managed by Sysdig."
+    },
+    {
+      "code": "sysdig_falco_name_taken",
+      "meaning": "A Falco macro or list base is already defined on the Sysdig tenant."
+    },
+    {
+      "code": "sysdig_falco_not_deployed",
+      "meaning": "A Sysdig rule names a macro or list that `platforms/sysdig.toml` defines for other tenants, not for one the rule reaches."
+    },
+    {
+      "code": "sysdig_falco_overwritten",
+      "meaning": "A Falco entry was written by someone else right after deploy's update."
+    },
+    {
+      "code": "sysdig_falco_recreated",
+      "meaning": "A Falco entry was gone from the tenant, and deploy created it again."
+    },
+    {
+      "code": "sysdig_falco_retirable",
+      "meaning": "A Falco base is kept on the tenant until a run retires definitions."
+    },
+    {
+      "code": "sysdig_falco_retire_skipped",
+      "meaning": "A Falco base was not retired because a rule of the run failed on the tenant."
+    },
+    {
+      "code": "sysdig_falco_tenant",
+      "meaning": "A `[[macros]]` or `[[lists]]` entry of `platforms/sysdig.toml` names a tenant that is not one of its `[[tenants]]`."
+    },
+    {
+      "code": "sysdig_falco_unverified",
+      "meaning": "A Falco base to retire is on a tenant with no committed snapshot."
+    },
+    {
       "code": "sysdig_list_in_value",
       "meaning": "A block list name appears in an exception value where Falco's expansion would not produce a value list."
     },
@@ -1977,16 +2053,8 @@ exit: 0
       "meaning": "A new Sysdig rule joins no runtime policy."
     },
     {
-      "code": "sysdig_policy_type",
-      "meaning": "A policy in a Sysdig block's `policies` has a type that does not fit the block's `source`."
-    },
-    {
       "code": "sysdig_policy_type_mismatch",
       "meaning": "A runtime policy a Sysdig rule should join has a type that does not run the rule's source."
-    },
-    {
-      "code": "sysdig_policy_unknown",
-      "meaning": "A policy id in a Sysdig block's `policies` is not in a tenant's snapshot."
     },
     {
       "code": "sysdig_policy_unrecorded",
@@ -2050,7 +2118,7 @@ exit: 0
     },
     {
       "code": "sysdig_tenant_policies",
-      "meaning": "A Sysdig tenant's `policies` is not a table of policy types, each an array of `{ id, name }`."
+      "meaning": "A Sysdig tenant's `policies` is not a flat list of `{ id, name, description }` tables."
     },
     {
       "code": "sysdig_tenant_unauthorized",
@@ -2397,13 +2465,13 @@ exit: 0
   "duration_ms": 0,
   "exit_code": 0,
   "failure": null,
-  "message": "596 diagnostic codes",
+  "message": "613 diagnostic codes",
   "next_actions": [],
   "ok": true,
   "schema_version": 1,
   "status": "completed",
   "summary": {
-    "codes": 596
+    "codes": 613
   }
 }
 

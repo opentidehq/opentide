@@ -388,6 +388,27 @@ pub fn run(
     changed: ChangedScope<'_>,
     is_set: &dyn Fn(&str) -> bool,
 ) -> Outcome {
+    run_cached(
+        workspace,
+        owned,
+        request,
+        changed,
+        is_set,
+        &plan::ReadCache::default(),
+    )
+}
+
+/// [`run`], reading each rule file through `reads`, so that a caller that
+/// plans the same files again (the note on what `--all` leaves out) parses
+/// them once (#3489).
+pub fn run_cached(
+    workspace: &Workspace,
+    owned: &Owned,
+    request: &Request,
+    changed: ChangedScope<'_>,
+    is_set: &dyn Fn(&str) -> bool,
+    reads: &plan::ReadCache,
+) -> Outcome {
     let runs = match run_strategies(request, owned) {
         Ok(runs) => runs,
         Err(outcome) => return *outcome,
@@ -409,6 +430,7 @@ pub fn run(
         &runs,
         (&scope, no_commits),
         (&folder, selecting),
+        reads,
     );
     let selection = match selection {
         Ok(selection) => selection,
@@ -604,10 +626,11 @@ fn select_rules(
     runs: &RunStrategies,
     (scope, no_commits): (&Scope, Option<String>),
     (folder, selecting): (&str, bool),
+    reads: &plan::ReadCache,
 ) -> Result<plan::Selection, Box<Outcome>> {
     let fs = workspace.fs().as_ref();
     let enabled = plan::enabled_with(&owned.config, &request.plugins);
-    let read = |path: &Path| plan::read_object_file(fs, path);
+    let read = |path: &Path| reads.read(fs, path);
     let keep_deprecated = request.keep_deprecated.unwrap_or(!request.all);
     let selection = plan::select(
         &owned.statuses,
