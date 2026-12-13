@@ -461,7 +461,7 @@ pub fn compare(
     // The drift policy that does not read, or is ambiguous, stops the run
     // before anything is compared (`drift_policy_invalid`, exit 2).
     if let Err(invalid) = Policy::load(&OsFs, workspace.root()) {
-        return policy_invalid(&invalid);
+        return Err(Box::new(policy_invalid(&invalid)));
     }
     let owned = match Owned::new(
         &Vocabularies::bundled(),
