@@ -43,6 +43,7 @@ use crate::envelope::{Failure, NextAction};
 use crate::json::{Json, Object};
 use crate::render::text::Text;
 
+pub mod inflight;
 mod kinds;
 pub mod markdown;
 
@@ -96,6 +97,10 @@ pub struct Args {
     /// `--allow-drift`: drift is reported and exits 0 (a run that could not
     /// read a tenant still exits 1).
     pub allow_drift: bool,
+    /// `inflight_max_age`: days after which an inflight shard is stale
+    /// ([`inflight::STALE_INFLIGHT`]); [`inflight::DEFAULT_MAX_AGE`] when
+    /// `None`. The drift policy's key, once the policy loads.
+    pub inflight_max_age: Option<u32>,
 }
 
 /// What the command reads besides its arguments.
@@ -165,6 +170,9 @@ pub struct Finding {
     /// The codes that qualify the finding and are information, not drift
     /// (`sysdig_policy_unrecorded`).
     pub info: Vec<&'static str>,
+    /// The pull request whose inflight shard the tenant holds
+    /// (`inflight`), or whose version it matched neither of (`drifted`).
+    pub inflight: Option<inflight::Change>,
 }
 
 impl Finding {
@@ -228,7 +236,12 @@ impl Finding {
             "differences".into(),
             Json::Array(self.differences.iter().map(Difference::to_json).collect()),
         );
-        row.insert("inflight".into(), Json::Null);
+        row.insert(
+            "inflight".into(),
+            self.inflight
+                .as_ref()
+                .map_or(Json::Null, inflight::Change::to_json),
+        );
         row.insert(
             "notes".into(),
             Json::Array(self.notes().into_iter().map(Json::str).collect()),
@@ -432,28 +445,43 @@ pub fn run_with(args: &Args, cx: &Context<'_>, registry: &Registry) -> Report {
     if outcome.usage.is_some() || outcome.exit_code != 0 {
         return plan_failure(&outcome);
     }
+    let wanted = |rule: &Expected| args.tenants.is_empty() || args.tenants.contains(&rule.tenant);
     let expected: Vec<Expected> = expectations(&outcome.payload)
         .into_iter()
-        .filter(|rule| args.tenants.is_empty() || args.tenants.contains(&rule.tenant))
+        .filter(wanted)
         .map(|rule| with_compiled(rule, &workspace, &owned, registry))
         .collect();
+    // The shards of open pull requests, on the tenants that accept only
+    // PREVIEW: each rule with one is expected a second time.
+    let plan = inflight::Plan {
+        workspace: &workspace,
+        owned: &owned,
+        request: &request,
+        scope: &changed,
+        is_set: &is_set,
+        now: jiff::Timestamp::now(),
+        max_age: args.inflight_max_age.unwrap_or(inflight::DEFAULT_MAX_AGE),
+    };
+    let shards = read_shards(args, &plan, &expected, registry);
     // `--kind` narrows what is read; a rule's memberships are planned from
     // the same dry run whether or not its body is compared.
-    let rules: Vec<Expected> = if compares(&args.kinds, RULE) {
+    let mut rules: Vec<Expected> = if compares(&args.kinds, RULE) {
         expected.clone()
     } else {
         Vec::new()
     };
-    let mut findings = audit_all(&rules, &owned, &root, cx, registry);
-    let strategies: Vec<opentide_compile::strategy::StatusStrategy> = request
-        .strategies
-        .iter()
-        .filter_map(|name| match name.as_str() {
-            "PREVIEW" => Some(opentide_compile::strategy::StatusStrategy::Preview),
-            "RELEASE" => Some(opentide_compile::strategy::StatusStrategy::Release),
-            _ => None,
-        })
-        .collect();
+    // A rule only a shard holds is expected where the shard applies.
+    rules.extend(shards.added());
+    let mut findings = audit_all(&rules, &owned, &root, cx, registry, &shards);
+    settle_added(&mut findings, &shards);
+    // A stale shard is said beside the finding of its rule, whatever the
+    // state (a rule never deployed has one too).
+    for finding in &mut findings {
+        if shards.is_stale(&finding.expected) {
+            finding.info.push(inflight::STALE_INFLIGHT);
+        }
+    }
+    let strategies = run_strategies(&request.strategies);
     let others = kinds::items(
         &args.kinds,
         args.platform.as_deref(),
@@ -477,7 +505,70 @@ pub fn run_with(args: &Args, cx: &Context<'_>, registry: &Registry) -> Report {
         findings.extend(kinds::audit(&others, &owned, cx, registry));
     }
     crate::app::release(workspace);
-    report(args, cx, &findings)
+    let mut report = report(args, cx, &findings);
+    report.warnings.extend(shards.warnings);
+    report
+}
+
+/// A rule only a shard holds (a new rule of an open pull request) has the
+/// shard's expectation alone: held as the shard has it, it is `inflight`;
+/// held otherwise, `drifted` against the shard; not held, not drift: the pull
+/// request's rule was not deployed, which is no finding. A read that failed
+/// stays as it is.
+fn settle_added(findings: &mut Vec<Finding>, shards: &inflight::Inflight) {
+    findings.retain_mut(|finding| {
+        let Some(shard) = shards
+            .of(&finding.expected)
+            .filter(|alternative| alternative.added)
+        else {
+            return true;
+        };
+        match finding.state {
+            "in_sync" => {
+                finding.state = "inflight";
+                finding.inflight = Some(shard.change.clone());
+                true
+            }
+            "drifted" => {
+                finding.inflight = Some(shard.change.clone());
+                true
+            }
+            "missing" | "not_deployed" => false,
+            _ => true,
+        }
+    });
+}
+
+/// The strategies a run asks for, as the plan names them.
+fn run_strategies(names: &[String]) -> Vec<opentide_compile::strategy::StatusStrategy> {
+    names
+        .iter()
+        .filter_map(|name| match name.as_str() {
+            "PREVIEW" => Some(opentide_compile::strategy::StatusStrategy::Preview),
+            "RELEASE" => Some(opentide_compile::strategy::StatusStrategy::Release),
+            _ => None,
+        })
+        .collect()
+}
+
+/// The inflight shards of the workspace, planned and ready to be read against:
+/// none when the run does not compare rules.
+fn read_shards(
+    args: &Args,
+    plan: &inflight::Plan<'_>,
+    expected: &[Expected],
+    registry: &Registry,
+) -> inflight::Inflight {
+    if !compares(&args.kinds, RULE) {
+        return inflight::Inflight::default();
+    }
+    inflight::read(plan, expected, |overlaid, planned| {
+        planned
+            .into_iter()
+            .filter(|rule| args.tenants.is_empty() || args.tenants.contains(&rule.tenant))
+            .map(|rule| with_compiled(rule, overlaid, plan.owned, registry))
+            .collect()
+    })
 }
 
 /// Whether the run compares *kind*: `--kind` names it, or names none.
@@ -577,6 +668,7 @@ fn audit_all(
     root: &Path,
     cx: &Context<'_>,
     registry: &Registry,
+    shards: &inflight::Inflight,
 ) -> Vec<Finding> {
     let environment = Environment::from_pairs(cx.env.iter());
     let mut by_tenant: IndexMap<(String, String), Vec<&Expected>> = IndexMap::new();
@@ -618,6 +710,7 @@ fn audit_all(
                 differences: Vec::new(),
                 // The state says it; the report's text explains it.
                 info: Vec::new(),
+                inflight: None,
                 reason: None,
             }));
             continue;
@@ -636,6 +729,7 @@ fn audit_all(
             &environment,
             root,
             cx,
+            shards,
         ));
     }
     findings
@@ -655,6 +749,7 @@ fn audit_tenant(
     environment: &Environment,
     root: &Path,
     cx: &Context<'_>,
+    shards: &inflight::Inflight,
 ) -> Vec<Finding> {
     let unchecked = |state: &'static str, reason: String| -> Vec<Finding> {
         rules
@@ -665,6 +760,7 @@ fn audit_tenant(
                 state,
                 differences: Vec::new(),
                 info: Vec::new(),
+                inflight: None,
                 reason: Some(reason.clone()),
             })
             .collect()
@@ -704,6 +800,7 @@ fn audit_tenant(
                 differences: Vec::new(),
                 // The state says it; the report's text explains it.
                 info: Vec::new(),
+                inflight: None,
                 reason: None,
             });
             continue;
@@ -715,35 +812,24 @@ fn audit_tenant(
                 state: "not_reached",
                 differences: Vec::new(),
                 info: Vec::new(),
+                inflight: None,
                 reason: Some(reason.clone()),
             });
             continue;
         }
-        let request = AuditRequest {
-            rule_id: id.clone(),
-            expect: if rule.action == "delete" {
-                Expect::Absent
-            } else {
-                Expect::Present
-            },
-            disabled: rule.action == "disable",
-            body: rule.body.clone(),
-            compiled: rule.compiled.clone(),
+        let reading = Reading {
+            auditor,
+            context,
+            root,
+            cancel: &cancel,
+            cx,
+            identifiers: &identifiers,
+            shards,
+            platform,
+            tenant,
         };
-        let recorded = recorded_of(root, platform, tenant, rule);
-        let audited = read_one(auditor, context, &request, recorded.as_ref(), &cancel, cx);
-        findings.push(match audited {
-            Ok(Audit { state, differences }) => Finding {
-                expected: (*rule).clone(),
-                remote_id: Some(id),
-                state: state.name(),
-                differences: differences
-                    .iter()
-                    .map(|difference| difference.masked(&identifiers))
-                    .collect(),
-                info: Vec::new(),
-                reason: None,
-            },
+        findings.push(match read_rule(&reading, rule, &id) {
+            Ok(finding) => finding,
             Err(error) => {
                 let (finding, stop) = unread(rule, id, error, &identifiers);
                 if stop.is_some() {
@@ -754,6 +840,119 @@ fn audit_tenant(
         });
     }
     findings
+}
+
+/// What one tenant's reads share.
+struct Reading<'a> {
+    auditor: &'a dyn Auditor,
+    context: TenantContext<'a>,
+    root: &'a Path,
+    cancel: &'a CancellationToken,
+    cx: &'a Context<'a>,
+    identifiers: &'a [&'a str],
+    shards: &'a inflight::Inflight,
+    platform: &'a str,
+    tenant: &'a str,
+}
+
+/// *rule* read from the tenant under *id* and compared with the committed
+/// object; one that is `drifted` on a tenant that takes shards is compared
+/// with the shard's version too ([`reconcile`]).
+fn read_rule(reading: &Reading<'_>, rule: &Expected, id: &str) -> Result<Finding, AuditError> {
+    let Reading {
+        auditor,
+        context,
+        root,
+        cancel,
+        cx,
+        identifiers,
+        shards,
+        platform,
+        tenant,
+    } = *reading;
+    let recorded = recorded_of(root, platform, tenant, rule);
+    let request = request_for(rule, id);
+    let Audit { state, differences } =
+        read_one(auditor, context, &request, recorded.as_ref(), cancel, cx)?;
+    let mut finding = Finding {
+        expected: rule.clone(),
+        remote_id: Some(id.to_owned()),
+        state: state.name(),
+        differences: differences
+            .iter()
+            .map(|difference| difference.masked(identifiers))
+            .collect(),
+        info: Vec::new(),
+        inflight: None,
+        reason: None,
+    };
+    // Held as neither the committed object nor, on a tenant that takes
+    // shards, a pull request's version, is drift.
+    if finding.state == "drifted"
+        && let Some(shard) = shards.of(rule).filter(|shard| !shard.added)
+    {
+        let recorded = recorded_of(root, platform, tenant, &shard.expected);
+        let held = read_one(
+            auditor,
+            context,
+            &request_for(&shard.expected, id),
+            recorded.as_ref(),
+            cancel,
+            cx,
+        );
+        reconcile(&mut finding, &shard.change, held, identifiers);
+    }
+    Ok(finding)
+}
+
+/// What the platform's check is asked of *rule* on the tenant under *id*.
+fn request_for(rule: &Expected, id: &str) -> AuditRequest {
+    AuditRequest {
+        rule_id: id.to_owned(),
+        expect: if rule.action == "delete" {
+            Expect::Absent
+        } else {
+            Expect::Present
+        },
+        disabled: rule.action == "disable",
+        body: rule.body.clone(),
+        compiled: rule.compiled.clone(),
+    }
+}
+
+/// Settles a `drifted` *finding* (against the committed object) by what the
+/// tenant holds against the shard's expectation (*held*): the shard's
+/// version is `inflight` (the committed differences stay, as the spec says),
+/// and a body that is neither stays `drifted` with the shard's differences
+/// beside the committed ones. A read of the shard's side that did not answer
+/// with a verdict leaves the committed finding as it is.
+fn reconcile(
+    finding: &mut Finding,
+    change: &inflight::Change,
+    held: Result<Audit, AuditError>,
+    identifiers: &[&str],
+) {
+    let Ok(Audit { state, differences }) = held else {
+        return;
+    };
+    match state.name() {
+        "in_sync" => {
+            finding.state = "inflight";
+            finding.inflight = Some(change.clone());
+        }
+        "drifted" => {
+            finding.inflight = Some(inflight::Change {
+                differences: Some(
+                    differences
+                        .iter()
+                        .map(|difference| difference.masked(identifiers))
+                        .collect(),
+                ),
+                ..change.clone()
+            });
+        }
+        _ => {}
+    }
 }
 
 /// The finding for a rule whose read failed: `not_reached` when the failure is
@@ -773,6 +972,7 @@ fn unread(
         state: if stop { "not_reached" } else { "unreadable" },
         differences: Vec::new(),
         info: Vec::new(),
+        inflight: None,
         reason: Some(reason.clone()),
     };
     (finding, stop.then_some(reason))

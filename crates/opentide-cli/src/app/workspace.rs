@@ -88,6 +88,7 @@ impl Run<'_> {
                 format: args.format.clone(),
                 output: args.output.clone(),
                 allow_drift: args.allow_drift,
+                inflight_max_age: None,
             },
             &crate::commands::drift::Context {
                 repo: self.globals.repo.as_deref(),
