@@ -750,12 +750,12 @@ schedules:
         - main
     always: true
 
-# A manual run takes one platform and one tenant, by name; empty is every
+# A manual run takes platforms (ids, separated by spaces) and one tenant, by name; empty is every
 # platform and tenant the file was generated for. They reach the script as
 # environment variables, never in its text.
 parameters:
   - name: platform
-    displayName: "Only this platform (default: the platforms the pipeline was written with)"
+    displayName: "Only these platforms, separated by spaces (default: the platforms the pipeline was written with)"
     type: string
     default: ""
   - name: tenant
@@ -794,7 +794,13 @@ jobs:
                 mkdir -p opentide-reports
                 set +e
                 set -- --strategy PREVIEW
-                if [ -n "${OPENTIDE_DRIFT_PLATFORM:-}" ]; then set -- "$@" --platform "$OPENTIDE_DRIFT_PLATFORM"
+                if [ -n "${OPENTIDE_DRIFT_PLATFORM:-}" ]; then
+                  set -f
+                  for platform in $OPENTIDE_DRIFT_PLATFORM; do
+                    case "$platform" in *[!a-z0-9_]*) echo "not a platform id: $platform" >&2; exit 2 ;; esac
+                    set -- "$@" --platform "$platform"
+                  done
+                  set +f
                 else for platform in splunk; do set -- "$@" --platform "$platform"; done; fi
                 if [ -n "${OPENTIDE_DRIFT_TENANT:-}" ]; then set -- "$@" --tenant "$OPENTIDE_DRIFT_TENANT"; fi
                 opentide generate inflight prune || exit $?
@@ -825,7 +831,13 @@ jobs:
                 )"
                 if [ "$code" -eq 1 ] && [ -f opentide-reports/drift.md ]; then
                   set -- --strategy PREVIEW
-                  if [ -n "${OPENTIDE_DRIFT_PLATFORM:-}" ]; then set -- "$@" --platform "$OPENTIDE_DRIFT_PLATFORM"
+                  if [ -n "${OPENTIDE_DRIFT_PLATFORM:-}" ]; then
+                    set -f
+                    for platform in $OPENTIDE_DRIFT_PLATFORM; do
+                      case "$platform" in *[!a-z0-9_]*) echo "not a platform id: $platform" >&2; exit 2 ;; esac
+                      set -- "$@" --platform "$platform"
+                    done
+                    set +f
                   else for platform in splunk; do set -- "$@" --platform "$platform"; done; fi
                   if [ -n "${OPENTIDE_DRIFT_TENANT:-}" ]; then set -- "$@" --tenant "$OPENTIDE_DRIFT_TENANT"; fi
                   branch="$(python3 -c "$helper" find)"

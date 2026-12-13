@@ -17,7 +17,7 @@ on:
   workflow_dispatch:
     inputs:
       platform:
-        description: "Only this platform (default: [[ 'the platforms the workflow was written with' if drift_platforms else 'every enabled platform' ]])"
+        description: "Only these platforms, separated by spaces (default: [[ 'the platforms the workflow was written with' if drift_platforms else 'every enabled platform' ]])"
         type: string
         default: ""
       tenant:

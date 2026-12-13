@@ -113,6 +113,7 @@ impl From<&SetupArgs> for GroupArgs {
             prune: pipeline.prune.get(),
             drift: pipeline.drift.get(),
             drift_flags: DriftFlags::from(pipeline),
+            backtest: pipeline.backtest.get(),
             promotion: pipeline.promotion.get(),
             promotion_target: pipeline.promotion_target.clone(),
             python_version: pipeline.python_version.clone(),

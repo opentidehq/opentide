@@ -94,6 +94,9 @@ pub struct CiArgs {
     /// `--drift-strategy`, `--drift-platform`, `--drift-schedule`,
     /// `--drift-issue` and `--drift-fix-pr`.
     pub drift_flags: DriftFlags,
+    /// `--backtest/--no-backtest`; `None` is on for a new pipeline, else what
+    /// the existing pipeline opentide wrote records.
+    pub backtest: Option<bool>,
     /// `--stdout`: print the pipeline, write nothing.
     pub stdout: bool,
     /// `--default-branch`; `None` detects it.
@@ -908,6 +911,7 @@ fn apply_existing(
     options.app_token = app_token(args, pipeline, before, warnings);
     options.prune = prune(args, pipeline, before, warnings);
     options.drift = drift(args, pipeline, before, warnings);
+    options.backtest = backtest(args, pipeline, before, warnings);
     options.drift_options = drift_options(
         args,
         pipeline,
@@ -998,6 +1002,33 @@ fn drift(
         ));
     }
     kept
+}
+
+/// Whether the pipeline has the backtest step: `--backtest` or
+/// `--no-backtest`, or, when neither is given, what the existing pipeline
+/// opentide wrote records; a new pipeline (none, or one opentide did not
+/// write) has it. `warnings` says so when the recorded choice is kept.
+fn backtest(
+    args: &CiArgs,
+    pipeline: &str,
+    before: &Result<Option<String>, String>,
+    warnings: &mut Vec<String>,
+) -> bool {
+    if let Some(choice) = args.backtest {
+        return choice;
+    }
+    match before {
+        Ok(Some(old)) if generated(old) => {
+            let kept = ci::backtest(old);
+            if kept {
+                warnings.push(format!(
+                    "keeping --backtest from {pipeline}: the backtest steps stay; pass --no-backtest to turn them off"
+                ));
+            }
+            kept
+        }
+        _ => true,
+    }
 }
 
 /// Whether the production job passes `--prune` (#1713): `--prune` or
@@ -1244,6 +1275,32 @@ fn ignored_flag_warnings(args: &CiArgs, warnings: &mut Vec<String>) {
     }
 }
 
+/// The branch the pipeline deploys from: GitLab's `$CI_DEFAULT_BRANCH`, the
+/// `--default-branch` given, or the one detected (`warnings` says how).
+fn pipeline_branch(
+    args: &CiArgs,
+    root: &Path,
+    cx: &Context<'_>,
+    warnings: &mut Vec<String>,
+) -> String {
+    match (&args.provider, &args.default_branch) {
+        (Provider::GitLab, given) => {
+            if given.is_some() {
+                warnings.push(format!(
+                    "GitLab pipelines publish to {GITLAB_DEFAULT_BRANCH}; --default-branch is ignored."
+                ));
+            }
+            GITLAB_DEFAULT_BRANCH.to_owned()
+        }
+        (_, Some(given)) => given.clone(),
+        (_, None) => {
+            let (branch, source) = detect_default_branch(cx.env, root);
+            warnings.extend(default_branch_warnings(cx.env, root, &branch, source));
+            branch
+        }
+    }
+}
+
 /// `setup ci`: everything but the writing.
 pub(crate) fn prepare(
     stage: &stage::Stage,
@@ -1263,22 +1320,7 @@ pub(crate) fn prepare(
         warnings.push(NO_PLATFORMS_WARNING.to_owned());
     }
     ignored_flag_warnings(args, &mut warnings);
-    let branch = match (&args.provider, &args.default_branch) {
-        (Provider::GitLab, given) => {
-            if given.is_some() {
-                warnings.push(format!(
-                    "GitLab pipelines publish to {GITLAB_DEFAULT_BRANCH}; --default-branch is ignored."
-                ));
-            }
-            GITLAB_DEFAULT_BRANCH.to_owned()
-        }
-        (_, Some(given)) => given.clone(),
-        (_, None) => {
-            let (branch, source) = detect_default_branch(cx.env, root);
-            warnings.extend(default_branch_warnings(cx.env, root, &branch, source));
-            branch
-        }
-    };
+    let branch = pipeline_branch(args, root, cx, &mut warnings);
     let (credentials, sharing_credentials) =
         pipeline_variables(stage, root, &platforms, args.sharing, &mut warnings);
     let mut options = ci::Options {
@@ -1301,6 +1343,11 @@ pub(crate) fn prepare(
         prune: true,
         drift: false,
         drift_options: ci::DriftOptions::default(),
+        backtest: false,
+        backtest_platforms: ci::backtest_platforms()
+            .into_iter()
+            .map(str::to_owned)
+            .collect(),
         user_region: None,
     };
     let pipeline = args.provider.path();
@@ -1839,6 +1886,68 @@ mod tests {
         );
     }
 
+    fn backtest_args(choice: Option<bool>) -> CiArgs {
+        CiArgs {
+            provider: Provider::GitHub,
+            path: None,
+            group_path: None,
+            staging: true,
+            inflight: true,
+            sharing: false,
+            lint_changed: false,
+            promotion: None,
+            promotion_target: None,
+            python_version: "3.12".into(),
+            explorer_pages: false,
+            variable_group: Vec::new(),
+            app_token: None,
+            prune: None,
+            drift: None,
+            drift_flags: DriftFlags::default(),
+            backtest: choice,
+            stdout: false,
+            default_branch: None,
+            plan: false,
+            yes: true,
+            group_only: Vec::new(),
+        }
+    }
+
+    /// `--backtest` / `--no-backtest` win; a new pipeline has the step; an
+    /// existing pipeline opentide wrote keeps what its header records (and
+    /// says so); a file that is not opentide's counts as a new pipeline.
+    #[test]
+    fn the_backtest_toggle_is_on_for_a_new_pipeline_and_kept_from_an_old_one() {
+        let recorded =
+            "# Generated by opentide — regenerate with `opentide setup ci github --backtest`
+";
+        let unrecorded = "# Generated by opentide — regenerate with `opentide setup ci github`
+";
+        let theirs = "# regenerate with `opentide setup ci github --backtest`
+name: mine
+";
+        let kept_note = "keeping --backtest from p.yml: the backtest steps stay; pass --no-backtest to turn them off";
+        type Case = (Option<bool>, Result<Option<String>, String>, bool, bool);
+        let cases: [Case; 9] = [
+            (None, Ok(None), true, false),
+            (None, Err("unreadable".to_owned()), true, false),
+            (None, Ok(Some(recorded.to_owned())), true, true),
+            (None, Ok(Some(unrecorded.to_owned())), false, false),
+            (None, Ok(Some(theirs.to_owned())), true, false),
+            (Some(false), Ok(Some(recorded.to_owned())), false, false),
+            (Some(true), Ok(Some(unrecorded.to_owned())), true, false),
+            (Some(true), Ok(None), true, false),
+            (Some(false), Ok(None), false, false),
+        ];
+        for (choice, before, wanted, noted) in cases {
+            let mut warnings = Vec::new();
+            let got = backtest(&backtest_args(choice), "p.yml", &before, &mut warnings);
+            assert_eq!(got, wanted, "{choice:?} {before:?}");
+            let expected: Vec<&str> = if noted { vec![kept_note] } else { Vec::new() };
+            assert_eq!(warnings, expected, "{choice:?} {before:?}");
+        }
+    }
+
     fn po(
         root: &Path,
         args: &CiArgs,
@@ -1886,6 +1995,7 @@ mod tests {
             prune: None,
             drift: None,
             drift_flags: DriftFlags::default(),
+            backtest: None,
             stdout: false,
             default_branch: None,
             plan: false,
@@ -1954,6 +2064,7 @@ mod tests {
             prune: None,
             drift: None,
             drift_flags: DriftFlags::default(),
+            backtest: None,
             stdout: false,
             default_branch: None,
             plan: false,
@@ -2034,6 +2145,7 @@ mod tests {
             prune: None,
             drift: None,
             drift_flags: DriftFlags::default(),
+            backtest: None,
             stdout: false,
             default_branch: None,
             plan: false,

@@ -34,6 +34,8 @@ fn options(provider: Provider) -> Options {
         prune: true,
         drift: false,
         drift_options: opentide_compile::ci::DriftOptions::default(),
+        backtest: false,
+        backtest_platforms: Vec::new(),
         user_region: None,
     }
 }

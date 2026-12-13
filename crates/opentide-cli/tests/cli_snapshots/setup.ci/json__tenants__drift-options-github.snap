@@ -59,7 +59,7 @@ on:
   workflow_dispatch:
     inputs:
       platform:
-        description: "Only this platform (default: the platforms the workflow was written with)"
+        description: "Only these platforms, separated by spaces (default: the platforms the workflow was written with)"
         type: string
         default: ""
       tenant:
@@ -149,7 +149,13 @@ jobs:
           mkdir -p opentide-reports
           set +e
           set -- --strategy PREVIEW
-          if [ -n "${OPENTIDE_DRIFT_PLATFORM:-}" ]; then set -- "$@" --platform "$OPENTIDE_DRIFT_PLATFORM"
+          if [ -n "${OPENTIDE_DRIFT_PLATFORM:-}" ]; then
+            set -f
+            for platform in $OPENTIDE_DRIFT_PLATFORM; do
+              case "$platform" in *[!a-z0-9_]*) echo "not a platform id: $platform" >&2; exit 2 ;; esac
+              set -- "$@" --platform "$platform"
+            done
+            set +f
           else for platform in sentinel elastic; do set -- "$@" --platform "$platform"; done; fi
           if [ -n "${OPENTIDE_DRIFT_TENANT:-}" ]; then set -- "$@" --tenant "$OPENTIDE_DRIFT_TENANT"; fi
           opentide generate inflight prune || exit $?
@@ -195,7 +201,13 @@ jobs:
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
         run: |
           set -- --strategy PREVIEW
-          if [ -n "${OPENTIDE_DRIFT_PLATFORM:-}" ]; then set -- "$@" --platform "$OPENTIDE_DRIFT_PLATFORM"
+          if [ -n "${OPENTIDE_DRIFT_PLATFORM:-}" ]; then
+            set -f
+            for platform in $OPENTIDE_DRIFT_PLATFORM; do
+              case "$platform" in *[!a-z0-9_]*) echo "not a platform id: $platform" >&2; exit 2 ;; esac
+              set -- "$@" --platform "$platform"
+            done
+            set +f
           else for platform in sentinel elastic; do set -- "$@" --platform "$platform"; done; fi
           if [ -n "${OPENTIDE_DRIFT_TENANT:-}" ]; then set -- "$@" --tenant "$OPENTIDE_DRIFT_TENANT"; fi
           label="opentide-drift-fix"

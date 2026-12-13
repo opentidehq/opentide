@@ -1503,10 +1503,10 @@ fn step_script(workflow: &str, step: &str) -> String {
 /// line accepts: every argv the job runs (the comparison and `drift fix`) is
 /// parsed by the real `Cli`, so a flag or a repeat the command refuses fails
 /// here, not in a nightly run.
-fn check_drift_argv(cases: &[(&str, &[&str])]) {
+fn check_drift_argv(cases: &[(&str, &[&str], &str)]) {
     use clap::Parser;
     use std::os::unix::fs::PermissionsExt;
-    for &(strategy, platforms) in cases {
+    for &(strategy, platforms, manual) in cases {
         let (_scratch, ws) = tide_corpus();
         let mut words = vec![
             "setup",
@@ -1565,6 +1565,7 @@ fn check_drift_argv(cases: &[(&str, &[&str])]) {
                 .env("GITHUB_OUTPUT", "/dev/null")
                 .env("GITHUB_STEP_SUMMARY", "/dev/null")
                 .env("RUN_URL", "u")
+                .env("OPENTIDE_DRIFT_PLATFORM", manual)
                 .args(["-e", "-c", &script])
                 .output()
                 .unwrap();
@@ -1583,9 +1584,15 @@ fn check_drift_argv(cases: &[(&str, &[&str])]) {
             if let Err(error) = opentide_cli::tree::Cli::try_parse_from(&argv) {
                 panic!("the real command line refuses `{line}`: {error}");
             }
-            for platform in platforms {
+            let expected: Vec<&str> = if manual.is_empty() {
+                platforms.to_vec()
+            } else {
+                manual.split_whitespace().collect()
+            };
+            for platform in &expected {
                 assert!(line.contains(&format!("--platform {platform}")), "{line}");
             }
+            assert_eq!(line.matches("--platform").count(), expected.len(), "{line}");
             assert!(line.contains(&format!("--strategy {strategy}")), "{line}");
         }
     }
@@ -1594,9 +1601,11 @@ fn check_drift_argv(cases: &[(&str, &[&str])]) {
 #[test]
 fn the_argv_the_drift_job_runs_is_one_the_real_command_line_parses() {
     check_drift_argv(&[
-        ("RELEASE", &["sentinel"]),
-        ("PREVIEW", &[]),
-        ("RELEASE", &[]),
+        ("RELEASE", &["sentinel"], ""),
+        ("PREVIEW", &[], ""),
+        ("RELEASE", &[], ""),
+        // A manual run's platforms replace the generated ones.
+        ("RELEASE", &["splunk"], "sentinel elastic"),
     ]);
 }
 
@@ -1605,5 +1614,48 @@ fn the_argv_the_drift_job_runs_is_one_the_real_command_line_parses() {
 /// repeatable, so this fails until that change is in this branch.
 #[test]
 fn several_drift_platforms_are_several_platform_flags_of_the_real_command_line() {
-    check_drift_argv(&[("PREVIEW", &["sentinel", "elastic"])]);
+    check_drift_argv(&[("PREVIEW", &["sentinel", "elastic"], "")]);
+}
+
+/// No platform can backtest yet (`ci::backtest_platforms` is empty), so the
+/// toggle changes no byte of a pipeline: the default, `--backtest` and
+/// `--no-backtest` write the same file, whose header records nothing.
+#[test]
+fn the_backtest_toggle_changes_no_byte_while_no_platform_can_backtest() {
+    for provider in ["github", "gitlab", "azure"] {
+        let mut written = Vec::new();
+        for flag in [None, Some("--backtest"), Some("--no-backtest")] {
+            let (_scratch, ws) = tide_corpus();
+            let mut words = vec!["setup", "ci", provider, "--yes"];
+            words.extend(flag);
+            let (code, stdout, stderr) = opentide(&ws, &words);
+            assert_eq!(code, 0, "{provider} {flag:?}\n{stdout}{stderr}");
+            let path = match provider {
+                "github" => ".github/workflows/opentide.yml",
+                "gitlab" => ".gitlab-ci.yml",
+                _ => "azure-pipelines.yml",
+            };
+            written.push(std::fs::read_to_string(ws.join(path)).unwrap());
+        }
+        assert!(!written[0].contains("backtest"), "{}", written[0]);
+        assert_eq!(written[0], written[1], "{provider}");
+        assert_eq!(written[0], written[2], "{provider}");
+    }
+}
+
+/// `--no-backtest` on a pipeline that is not opentide's leaves it as it is.
+#[test]
+fn no_backtest_leaves_a_pipeline_opentide_did_not_write_untouched() {
+    let (_scratch, ws) = tide_corpus();
+    let path = ws.join(".github/workflows/opentide.yml");
+    std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+    std::fs::write(&path, "name: mine\non: push\n").unwrap();
+    let (code, stdout, stderr) =
+        opentide(&ws, &["setup", "ci", "github", "--no-backtest", "--yes"]);
+    assert_eq!(code, 0, "{stdout}{stderr}");
+    assert_eq!(
+        std::fs::read_to_string(&path).unwrap(),
+        "name: mine\non: push\n",
+        "{stdout}{stderr}"
+    );
 }

@@ -24,6 +24,8 @@ pub trait Pair {
     const OFF_LONG: &'static str;
     /// The help of the flag that turns the option off.
     const OFF_HELP: &'static str;
+    /// Whether `--help` leaves both flags out (they still work).
+    const HIDDEN: bool = false;
 }
 
 /// What a flag pair was given: `Some(true)` when the flag that turns it on
@@ -128,6 +130,7 @@ impl<P: Pair> Args for Toggle<P> {
                     .long(P::ON_LONG)
                     .help(P::ON_HELP)
                     .action(ArgAction::SetTrue)
+                    .hide(P::HIDDEN)
                     .overrides_with(P::OFF),
             )
             .arg(
@@ -136,6 +139,7 @@ impl<P: Pair> Args for Toggle<P> {
                     .long(P::OFF_LONG)
                     .help(P::OFF_HELP)
                     .action(ArgAction::SetTrue)
+                    .hide(P::HIDDEN)
                     .overrides_with(P::ON),
             )
     }
@@ -153,6 +157,7 @@ macro_rules! pair {
         $name:ident {
             on: ($on:literal, $on_long:literal, $on_help:expr $(,)?),
             off: ($off:literal, $off_long:literal, $off_help:expr $(,)?) $(,)?
+            $(hidden: $hidden:literal $(,)?)?
         }
     ) => {
         $(#[$doc])*
@@ -166,6 +171,7 @@ macro_rules! pair {
             const OFF: &'static str = $off;
             const OFF_LONG: &'static str = $off_long;
             const OFF_HELP: &'static str = $off_help;
+            $(const HIDDEN: bool = $hidden;)?
         }
     };
 }
@@ -224,8 +230,8 @@ mod tests {
     use super::spellings::{SPELLINGS, innermost, matches};
     use super::*;
     use crate::tree::{
-        AppToken, DriftFixPr, DriftIssue, ExplorerPages, IncludePrebuilt, Inflight, Install,
-        KeepDeprecated, LintChanged, Promotion, Prune, Publish, Sharing, Staging,
+        AppToken, Backtest, DriftFixPr, DriftIssue, ExplorerPages, IncludePrebuilt, Inflight,
+        Install, KeepDeprecated, LintChanged, Promotion, Prune, Publish, Sharing, Staging,
     };
 
     /// Every spelling of `P` on `words` gives what the flag typed last says.
@@ -251,6 +257,7 @@ mod tests {
             check::<Prune>(words);
             check::<DriftIssue>(words);
             check::<DriftFixPr>(words);
+            check::<Backtest>(words);
         }
         check::<Install>(&["setup", "hooks"]);
         check::<Publish>(&["share"]);

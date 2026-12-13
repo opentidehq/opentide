@@ -782,7 +782,13 @@ drift:
       mkdir -p opentide-reports
       set +e
       set -- --strategy RELEASE
-      if [ -n "${OPENTIDE_DRIFT_PLATFORM:-}" ]; then set -- "$@" --platform "$OPENTIDE_DRIFT_PLATFORM"; fi
+      if [ -n "${OPENTIDE_DRIFT_PLATFORM:-}" ]; then
+        set -f
+        for platform in $OPENTIDE_DRIFT_PLATFORM; do
+          case "$platform" in *[!a-z0-9_]*) echo "not a platform id: $platform" >&2; exit 2 ;; esac
+          set -- "$@" --platform "$platform"
+        done
+        set +f; fi
       if [ -n "${OPENTIDE_DRIFT_TENANT:-}" ]; then set -- "$@" --tenant "$OPENTIDE_DRIFT_TENANT"; fi
       opentide --json drift "$@" --format markdown --output opentide-reports/drift.md > opentide-reports/drift.json
       code=$?

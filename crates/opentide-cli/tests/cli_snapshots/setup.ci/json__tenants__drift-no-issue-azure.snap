@@ -760,12 +760,12 @@ schedules:
         - main
     always: true
 
-# A manual run takes one platform and one tenant, by name; empty is every
+# A manual run takes platforms (ids, separated by spaces) and one tenant, by name; empty is every
 # platform and tenant the file was generated for. They reach the script as
 # environment variables, never in its text.
 parameters:
   - name: platform
-    displayName: "Only this platform (default: every enabled platform)"
+    displayName: "Only these platforms, separated by spaces (default: every enabled platform)"
     type: string
     default: ""
   - name: tenant
@@ -803,7 +803,13 @@ jobs:
                 mkdir -p opentide-reports
                 set +e
                 set -- --strategy RELEASE
-                if [ -n "${OPENTIDE_DRIFT_PLATFORM:-}" ]; then set -- "$@" --platform "$OPENTIDE_DRIFT_PLATFORM"; fi
+                if [ -n "${OPENTIDE_DRIFT_PLATFORM:-}" ]; then
+                  set -f
+                  for platform in $OPENTIDE_DRIFT_PLATFORM; do
+                    case "$platform" in *[!a-z0-9_]*) echo "not a platform id: $platform" >&2; exit 2 ;; esac
+                    set -- "$@" --platform "$platform"
+                  done
+                  set +f; fi
                 if [ -n "${OPENTIDE_DRIFT_TENANT:-}" ]; then set -- "$@" --tenant "$OPENTIDE_DRIFT_TENANT"; fi
                 opentide --json drift "$@" --format markdown --output opentide-reports/drift.md > opentide-reports/drift.json
                 code=$?

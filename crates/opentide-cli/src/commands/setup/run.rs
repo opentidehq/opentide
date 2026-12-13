@@ -1229,6 +1229,9 @@ pub struct GroupArgs {
     /// `--drift-strategy`, `--drift-platform`, `--drift-schedule`,
     /// `--drift-issue` and `--drift-fix-pr`.
     pub drift_flags: super::DriftFlags,
+    /// `--backtest/--no-backtest`; `None` is on for a new pipeline, else what
+    /// the existing one records.
+    pub backtest: Option<bool>,
     /// `--promotion/--no-promotion`.
     pub promotion: Option<bool>,
     /// `--promotion-target`.
@@ -1673,6 +1676,7 @@ fn base_ci_args(args: &GroupArgs, provider: Provider) -> CiArgs {
         prune: args.prune,
         drift: args.drift,
         drift_flags: args.drift_flags.clone(),
+        backtest: args.backtest,
         stdout: false,
         default_branch: args.default_branch.clone(),
         plan: args.plan,

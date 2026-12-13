@@ -1,0 +1,144 @@
+# Clarifications of "Keys" and "Statuses and levels": breach = "off" still evaluates limits; estimated_breach only for a measured count;
+# a grandfathering base must be measured.
+
+[budgets.gate]
+daily_mean = 5
+daily_peak = 25
+breach = "error"
+unmeasured = "error"
+estimated_breach = "warning"
+grandfather = true
+
+[budgets.est_info]
+daily_mean = 5
+daily_peak = 25
+breach = "error"
+unmeasured = "error"
+estimated_breach = "info"
+grandfather = true
+
+[budgets.exception_off]
+daily_mean = 5
+daily_peak = 25
+breach = "off"
+unmeasured = "off"
+estimated_breach = "off"
+grandfather = true
+
+[[case]]
+name = "exception sets breach off: a breach is excepted"
+budget = "exception_off"
+budget_without_exception = "gate"
+[case.result]
+fidelity = "replayed"
+daily_mean = 41.2
+daily_peak = 97
+exception = "DET-1"
+[case.expect]
+status = "excepted"
+level = "info"
+
+[[case]]
+name = "exception sets breach off but the result is within without it: within"
+budget = "exception_off"
+budget_without_exception = "gate"
+[case.result]
+fidelity = "replayed"
+daily_mean = 1
+daily_peak = 5
+exception = "DET-1"
+[case.expect]
+status = "within"
+level = "off"
+
+[[case]]
+name = "breach off without an exception: over at level off"
+budget = "exception_off"
+[case.result]
+fidelity = "replayed"
+daily_mean = 41.2
+daily_peak = 97
+[case.expect]
+status = "over"
+level = "off"
+
+[[case]]
+name = "estimated lower bound over budget: graded breach, not estimated_breach"
+budget = "est_info"
+[case.result]
+fidelity = "estimated"
+daily_mean = 41.2
+daily_peak = 97
+lower_bound = ["truncated"]
+[case.expect]
+status = "over"
+level = "error"
+
+[[case]]
+name = "estimated and measured: estimated_breach"
+budget = "est_info"
+[case.result]
+fidelity = "estimated"
+daily_mean = 41.2
+daily_peak = 97
+[case.expect]
+status = "over"
+level = "info"
+
+[[case]]
+name = "would_deactivate, estimated: estimated_breach, never below warning"
+budget = "est_info"
+[case.result]
+fidelity = "estimated"
+would_deactivate = true
+[case.expect]
+status = "would_deactivate"
+level = "warning"
+
+[[case]]
+name = "grandfathered, estimated: its level as over (estimated_breach)"
+budget = "est_info"
+[case.result]
+fidelity = "estimated"
+daily_mean = 41.2
+daily_peak = 97
+base = { daily_mean = 45, daily_peak = 100 }
+[case.expect]
+status = "grandfathered"
+level = "info"
+
+[[case]]
+name = "a base that is a lower bound grandfathers nothing"
+budget = "gate"
+[case.result]
+fidelity = "replayed"
+daily_mean = 41.2
+daily_peak = 97
+base = { daily_mean = 45, daily_peak = 100, lower_bound = ["truncated"] }
+[case.expect]
+status = "over"
+level = "error"
+
+[[case]]
+name = "a base on a 2-day window grandfathers nothing"
+budget = "gate"
+[case.result]
+fidelity = "replayed"
+daily_mean = 41.2
+daily_peak = 97
+base = { daily_mean = 45, daily_peak = 100, effective_days = 2 }
+[case.expect]
+status = "over"
+level = "error"
+
+[[case]]
+name = "an unreachable base grandfathers nothing"
+budget = "gate"
+[case.result]
+fidelity = "replayed"
+daily_mean = 41.2
+daily_peak = 97
+base = { daily_mean = 45, daily_peak = 100, unreachable = true }
+[case.expect]
+status = "over"
+level = "error"

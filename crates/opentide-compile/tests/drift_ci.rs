@@ -46,6 +46,8 @@ fn options(provider: Provider, drift: bool) -> Options {
         prune: true,
         drift,
         drift_options: DriftOptions::default(),
+        backtest: false,
+        backtest_platforms: Vec::new(),
         user_region: None,
     }
 }
@@ -381,7 +383,8 @@ fn the_drift_run_compares_release_tenants_by_default_and_quotes_what_narrows_it(
     let run = drift_run(&options(Provider::GitHub, true));
     for line in [
         "set -- --strategy RELEASE\n",
-        "if [ -n \"${OPENTIDE_DRIFT_PLATFORM:-}\" ]; then set -- \"$@\" --platform \"$OPENTIDE_DRIFT_PLATFORM\"; fi",
+        "  for platform in $OPENTIDE_DRIFT_PLATFORM; do",
+        "    case \"$platform\" in *[!a-z0-9_]*) echo \"not a platform id: $platform\" >&2; exit 2 ;; esac",
         "if [ -n \"${OPENTIDE_DRIFT_TENANT:-}\" ]; then set -- \"$@\" --tenant \"$OPENTIDE_DRIFT_TENANT\"; fi",
         "opentide --json drift \"$@\" --format markdown --output opentide-reports/drift.md > opentide-reports/drift.json",
     ] {
@@ -2035,16 +2038,55 @@ fn the_azure_run_takes_a_platform_and_a_tenant_parameter_through_the_environment
     );
     let script = step.get("script").and_then(Json::as_str).unwrap();
     assert!(!script.contains("parameters."), "{script}");
-    // A hostile value is one argument.
+    let script = script.replace("$(Build.SourcesDirectory)", ".");
+    // Several platforms are split on white space, one flag each, never globbed.
     let argv = run_with_stub(
-        &script.replace("$(Build.SourcesDirectory)", "."),
+        &script,
         &[
-            ("OPENTIDE_DRIFT_PLATFORM", "a b; touch pwned"),
+            ("OPENTIDE_DRIFT_PLATFORM", " sentinel   splunk\telastic "),
             ("OPENTIDE_DRIFT_TENANT", "$(id)"),
         ],
     );
     assert_eq!(
         argv,
-        "--json drift --strategy RELEASE --platform a b; touch pwned --tenant $(id) --format markdown --output opentide-reports/drift.md\n"
+        "--json drift --strategy RELEASE --platform sentinel --platform splunk --platform elastic --tenant $(id) --format markdown --output opentide-reports/drift.md\n"
     );
+}
+
+/// A platform value that is not a list of registry ids stops the run before
+/// `opentide` is called: nothing is expanded, globbed or passed on.
+#[test]
+fn a_manual_platform_that_is_no_registry_id_is_refused_before_anything_runs() {
+    let script = drift_run(&options(Provider::Azure, true));
+    for hostile in [
+        "a; touch pwned",
+        "$(touch pwned)",
+        "*",
+        "sentinel Splunk",
+        "sentinel `id`",
+        "../x",
+        "a-b",
+    ] {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join("sentinel"), "").unwrap();
+        let output = std::process::Command::new("sh")
+            .current_dir(dir.path())
+            .env("OPENTIDE_DRIFT_PLATFORM", hostile)
+            .args(["-e", "-c", &script])
+            .output()
+            .unwrap();
+        assert_eq!(
+            output.status.code(),
+            Some(2),
+            "{hostile}: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert!(stderr.contains("not a platform id"), "{hostile}: {stderr}");
+        assert!(!dir.path().join("pwned").exists(), "{hostile}");
+        assert!(
+            !dir.path().join("opentide-reports/drift.json").exists(),
+            "{hostile}"
+        );
+    }
 }
