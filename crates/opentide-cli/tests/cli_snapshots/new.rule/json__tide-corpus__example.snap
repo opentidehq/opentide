@@ -416,7 +416,7 @@ exit: 0
       "properties": {
         "composition": {
           "$ref": "#/$defs/ObjectiveComposition",
-          "description": "Nested composition (same semantics as top-level)."
+          "description": "Composition strategy and description."
         },
         "description": {
           "description": "Objective narrative.",
