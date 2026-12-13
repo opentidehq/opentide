@@ -1,0 +1,11 @@
+{
+  "in_sync": false,
+  "differences": [
+    {
+      "path": "detectionAction.organizationalScope.deviceGroups[0]",
+      "kind": "changed",
+      "expected": "Tier 0",
+      "observed": "Tier 1"
+    }
+  ]
+}

@@ -1,0 +1,18 @@
+{
+  "in_sync": false,
+  "differences": [
+    {
+      "path": "detectionAction.automatedActions.blockFiles",
+      "kind": "changed",
+      "expected": [
+        {
+          "sha256Column": "SHA256",
+          "deviceGroupNames": [
+            "Tier 0"
+          ]
+        }
+      ],
+      "observed": []
+    }
+  ]
+}

@@ -1317,3 +1317,199 @@ fn microsoft_defender_a_dry_run_read_is_retried() {
     assert_eq!(done.unwrap().sent, microsoft_defender::Sent::Unchanged);
     assert_eq!(methods, ["GET", "GET", "GET"]);
 }
+
+/// `opentide drift`'s read of the fixture rule through *calls*: its audit, and
+/// the methods the tenant received after the sign-in.
+fn audit_fixture(
+    expect: opentide_connectors::connector::Expect,
+    disabled: bool,
+    body: &Json,
+    calls: Vec<Call>,
+) -> (
+    Result<opentide_connectors::connector::Audit, opentide_connectors::connector::AuditError>,
+    Vec<String>,
+) {
+    use opentide_connectors::Platform;
+    use opentide_connectors::connector::AuditRequest;
+    let tenant = fixture_tenant(calls);
+    let request = AuditRequest {
+        rule_id: "00000000-0000-4000-8003-0000000000D0".into(),
+        expect,
+        disabled,
+        body: body.clone(),
+    };
+    let connector = MicrosoftDefender::new();
+    let audit = block_on(async {
+        connector
+            .auditor()
+            .unwrap()
+            .audit(tenant.cx(), &request)
+            .await
+    })
+    .unwrap();
+    assert_eq!(tenant.verify(), Vec::new());
+    let methods = tenant
+        .proxy
+        .requests()
+        .into_iter()
+        .skip(1)
+        .map(|request| request.method)
+        .collect();
+    (audit, methods)
+}
+
+/// The read is the `GET` of the deploy (the rule's `opentide-<uuid>` id, from
+/// an upper-case uuid too), alone: the rule is in sync when the deploy would
+/// write nothing, and a held `autoDisabled` is a difference at `status` for a
+/// rule expected enabled, the very check the deploy calls.
+#[test]
+fn microsoft_defender_drift_reads_the_rule_and_the_deploys_check_decides() {
+    use opentide_connectors::connector::{AuditState, Expect, Operation};
+    let (audit, methods) = audit_fixture(
+        Expect::Present,
+        false,
+        &update(),
+        vec![Call::Get(200, stored(|_| {}))],
+    );
+    let audit = audit.unwrap();
+    assert_eq!(audit.state, AuditState::InSync);
+    assert_eq!(methods, ["GET"]);
+
+    let auto = |rule: &mut serde_json::Value| rule["status"] = "autoDisabled".into();
+    let (audit, methods) = audit_fixture(
+        Expect::Present,
+        false,
+        &update(),
+        vec![Call::Get(200, stored(auto))],
+    );
+    let audit = audit.unwrap();
+    assert_eq!(audit.state, AuditState::Drifted);
+    assert_eq!(
+        audit
+            .differences
+            .iter()
+            .map(|difference| difference.path.as_str())
+            .collect::<Vec<_>>(),
+        ["status"]
+    );
+    assert_eq!(methods, ["GET"]);
+    // The deploy sees the same rule as changed at the same member, and
+    // writes.
+    let (done, _) = deploy_fixture(
+        Operation::Update,
+        &update(),
+        vec![Call::Get(200, stored(auto)), Call::Patch(update(), 200)],
+    );
+    assert_eq!(
+        event(&done.unwrap()).1,
+        vec![("rule_id", FIXTURE_ID), ("changed", "status")]
+    );
+}
+
+/// A rule expected disabled that Defender disabled itself is disabled: the
+/// deploy leaves it, and drift agrees.
+#[test]
+fn microsoft_defender_an_auto_disabled_rule_expected_disabled_is_in_sync() {
+    use opentide_connectors::connector::{AuditState, Expect, Operation};
+    let mut body = update();
+    body.as_object_mut()
+        .unwrap()
+        .insert("status".into(), Json::str("disabled"));
+    let held = stored(|rule| rule["status"] = "autoDisabled".into());
+    let (audit, _) = audit_fixture(
+        Expect::Present,
+        true,
+        &body,
+        vec![Call::Get(200, held.clone())],
+    );
+    assert_eq!(audit.unwrap().state, AuditState::InSync);
+    let (done, methods) = deploy_fixture(Operation::Disable, &body, vec![Call::Get(200, held)]);
+    assert!(done.unwrap().unchanged());
+    assert_eq!(methods, ["GET"]);
+}
+
+/// A `404` that names the rule is the rule missing; a DISABLEMENT's absent
+/// rule is in sync (nothing is created), a DELETION's is as it should be.
+#[test]
+fn microsoft_defender_a_404_naming_the_rule_is_a_missing_rule() {
+    use opentide_connectors::connector::{AuditState, Expect};
+    let said = format!(
+        r#"{{"error":{{"code":"NotFound","message":"Detection rule {FIXTURE_ID} was not found."}}}}"#
+    );
+    let get = || vec![Call::Get(404, said.clone())];
+    let (audit, methods) = audit_fixture(Expect::Present, false, &update(), get());
+    let audit = audit.unwrap();
+    assert_eq!(audit.state, AuditState::Missing);
+    assert!(audit.differences.is_empty());
+    assert_eq!(methods, ["GET"]);
+    let (audit, _) = audit_fixture(Expect::Present, true, &update(), get());
+    assert_eq!(audit.unwrap().state, AuditState::InSync);
+    let (audit, _) = audit_fixture(Expect::Absent, false, &update(), get());
+    assert_eq!(audit.unwrap().state, AuditState::InSync);
+    // The rule is there, expected gone.
+    let (audit, _) = audit_fixture(
+        Expect::Absent,
+        false,
+        &update(),
+        vec![Call::Get(200, stored(|_| {}))],
+    );
+    assert_eq!(audit.unwrap().state, AuditState::Lingering);
+}
+
+/// A `404` that does not name the rule is the route's (every rule of the
+/// tenant would read alike), a refused credential is the tenant's, and an
+/// answer that cannot be read is the rule's: none says `missing`.
+#[test]
+fn microsoft_defender_a_404_of_the_route_or_a_refusal_is_not_a_missing_rule() {
+    use opentide_connectors::connector::{AuditFailure, Expect};
+    let other = r#"{"error":{"code":"NotFound","message":"Resource not found for the segment 'detectionRule'."}}"#;
+    for (status, body, class, stops, reason) in [
+        (
+            404,
+            other,
+            AuditFailure::Route,
+            true,
+            "tenant route not found (HTTP 404)",
+        ),
+        (
+            404,
+            "",
+            AuditFailure::Route,
+            true,
+            "tenant route not found (HTTP 404)",
+        ),
+        (
+            403,
+            r#"{"error":{"code":"Forbidden","message":"no"}}"#,
+            AuditFailure::Authentication,
+            true,
+            "credentials refused (HTTP 403)",
+        ),
+        (
+            500,
+            r#"{"error":{"code":"x","message":"down"}}"#,
+            AuditFailure::Unavailable,
+            false,
+            "tenant unavailable (HTTP 500)",
+        ),
+        (
+            200,
+            "<html>a gateway</html>",
+            AuditFailure::Unreadable,
+            false,
+            "answer not readable",
+        ),
+    ] {
+        let (audit, methods) = audit_fixture(
+            Expect::Present,
+            false,
+            &update(),
+            vec![Call::Get(status, body.into())],
+        );
+        let error = audit.unwrap_err();
+        assert_eq!(error.class, class, "{status}");
+        assert_eq!(error.reason(), reason, "{status}");
+        assert_eq!(error.stops_the_tenant(), stops, "{status}");
+        assert_eq!(methods, ["GET"], "{status}");
+    }
+}

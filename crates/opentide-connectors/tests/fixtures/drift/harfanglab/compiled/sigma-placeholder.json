@@ -1,0 +1,19 @@
+[
+  {
+    "method": "PUT",
+    "url": "https://hl-tenant.invalid/api/data/threat_intelligence/SigmaRule/00000000-0000-4000-8005-000000000701/",
+    "body": {
+      "name": "LSASS memory read",
+      "content": "title: LSASS read\nid: 00000000-0000-4000-8005-000000000701\nlogsource:\n    category: process_creation\n    product: windows\ndetection:\n    selection:\n        CommandLine|contains: sekurlsa\n    condition: selection\nlevel: high\n",
+      "source_id": "<tenant:source_id>",
+      "enabled": true,
+      "global_state": "block",
+      "hl_status": "testing",
+      "block_on_agent": true,
+      "quarantine_on_agent": false,
+      "rule_confidence_override": "strong",
+      "rule_level_override": "high",
+      "overwrite": true
+    }
+  }
+]

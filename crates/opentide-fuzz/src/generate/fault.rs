@@ -4,8 +4,9 @@
 //! author does: a key removed, a value of the wrong type, `null`, an empty
 //! string, a name no vocabulary holds, a number out of range, a key the
 //! model does not know. What it did is returned, so a test can name it.
-//! [`multibyte`] is the one more fault: a short text that ends in a
-//! character of more than one byte.
+//! [`multibyte`] and [`extreme_count`] are two more: a short text that ends
+//! in a character of more than one byte, and a duration whose count is at
+//! the edge of what an integer holds.
 
 use opentide_core::json::Json;
 
@@ -37,6 +38,12 @@ pub enum Kind {
     /// [`inject`]: its choices are drawn after every other, so that the
     /// inputs saved for the generators read as they did.
     Multibyte,
+    /// A duration (`1d`, `30m`) keeps its unit and takes a count at the edge
+    /// of an integer: `i64::MAX`, the first count past it, sixteen nines.
+    /// Code that multiplies the count by its unit without a check overflows
+    /// on it (#1928). Made by [`extreme_count`], after every other choice,
+    /// for the same reason as [`Kind::Multibyte`].
+    ExtremeCount,
 }
 
 /// The characters [`multibyte`] ends a text with: two, three and four bytes
@@ -227,6 +234,51 @@ pub fn multibyte(draw: &mut Draw<'_, '_>, value: &mut Json) -> Option<Fault> {
     })
 }
 
+/// The split of a duration (`1d`, `30m`, `90S`) into its digits and its
+/// unit: `None` for a text that is not one or two ASCII letters after at
+/// least one digit.
+fn duration(text: &str) -> Option<(&str, &str)> {
+    let digits = text.len() - text.trim_start_matches(|c: char| c.is_ascii_digit()).len();
+    let (count, unit) = text.split_at(digits);
+    (!count.is_empty()
+        && (1..=2).contains(&unit.len())
+        && unit.chars().all(|c| c.is_ascii_alphabetic()))
+    .then_some((count, unit))
+}
+
+/// Gives one duration of `value` (`1d`, `30m`) a count at the edge of an
+/// integer and keeps its unit (#1928). `None` for a tree with no duration.
+pub fn extreme_count(draw: &mut Draw<'_, '_>, value: &mut Json) -> Option<Fault> {
+    let mut paths = Vec::new();
+    collect(value, &mut Vec::new(), &mut paths);
+    let durations: Vec<Vec<String>> = paths
+        .into_iter()
+        .filter(|path| matches!(at(value, path), Some(Json::Str(text)) if duration(text).is_some()))
+        .collect();
+    let path = durations.get(draw.below(durations.len().max(1)))?.clone();
+    let count = choose!(*draw;
+        // i64::MAX: past it once multiplied by any unit longer than one.
+        1 => "9223372036854775807",
+        // The first count past i64::MAX, and past u64::MAX.
+        1 => "9223372036854775808",
+        1 => "18446744073709551616",
+        // Sixteen nines: in i64, past it in minutes once a day long (#1928).
+        1 => "9999999999999999",
+        // Zero, and a count with leading zeros.
+        1 => "0",
+        else 1 => "0000000000000000000001",
+    );
+    let Json::Str(text) = at(value, &path)? else {
+        return None;
+    };
+    let unit = duration(text)?.1.to_owned();
+    *text = format!("{count}{unit}");
+    Some(Fault {
+        path,
+        kind: Kind::ExtremeCount,
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -307,7 +359,7 @@ mod tests {
         crate::generate::choose::census::assert_every_alternative(
             file!(),
             include_str!("fault.rs"),
-            0x2f13_1468_fe06_1331,
+            0x0aa4_a068_87c9_d4a5,
             |written| {
                 let mut state = 0x1926_u64;
                 for _ in 0..3_000 {
@@ -328,9 +380,56 @@ mod tests {
                     ]);
                     let fault = inject(&mut Draw::new(&mut Unstructured::new(&data)), &mut value);
                     written.add(&(fault, &value));
+                    let mut durations = Json::object([
+                        ("frequency", Json::str("1h")),
+                        ("lookback", Json::str("1d")),
+                    ]);
+                    let fault = extreme_count(
+                        &mut Draw::new(&mut Unstructured::new(&data)),
+                        &mut durations,
+                    );
+                    written.add(&(fault, &durations));
                 }
             },
         );
+    }
+
+    #[test]
+    fn an_extreme_count_keeps_the_unit_of_a_duration() {
+        assert_eq!(duration("1d"), Some(("1", "d")));
+        assert_eq!(duration("90ms"), Some(("90", "ms")));
+        for not in ["d", "1", "1day", "1d!", "STAGING", "", "1é"] {
+            assert_eq!(duration(not), None, "{not:?}");
+        }
+        let mut counts = std::collections::BTreeSet::new();
+        let mut state = 0x1928_u64;
+        for _ in 0..512 {
+            state = state
+                .wrapping_mul(6_364_136_223_846_793_005)
+                .wrapping_add(1);
+            let data = state.to_le_bytes();
+            let mut value = Json::object([
+                ("status", Json::str("STAGING")),
+                ("lookback", Json::str("1d")),
+            ]);
+            let fault = extreme_count(&mut Draw::new(&mut Unstructured::new(&data)), &mut value)
+                .expect("a duration");
+            assert_eq!(fault.path, ["lookback"]);
+            assert_eq!(fault.kind, Kind::ExtremeCount);
+            let Some(Json::Str(text)) = value.get("lookback") else {
+                panic!("the lookback stays a text: {value:?}");
+            };
+            assert!(
+                text.ends_with('d') && text.len() > 2 || text == "0d",
+                "{text}"
+            );
+            assert_eq!(value.get("status"), Some(&Json::str("STAGING")));
+            counts.insert(text.clone());
+        }
+        assert!(counts.contains("9999999999999999d"), "{counts:?}");
+        let mut none = Json::object([("status", Json::str("STAGING"))]);
+        let mut u = Unstructured::new(&[1, 2, 3]);
+        assert_eq!(extreme_count(&mut Draw::new(&mut u), &mut none), None);
     }
 
     #[test]
