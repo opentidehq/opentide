@@ -1,0 +1,20 @@
+{
+  "in_sync": false,
+  "differences": [
+    {
+      "path": "field_spec.host",
+      "kind": "missing",
+      "expected": {
+        "data_type": "string",
+        "providers": [
+          {
+            "type": "template-v1",
+            "template": "${source.host}",
+            "require_values": false
+          }
+        ]
+      },
+      "observed": null
+    }
+  ]
+}

@@ -1,0 +1,11 @@
+{
+  "in_sync": false,
+  "differences": [
+    {
+      "path": "config.streams[0]",
+      "kind": "changed",
+      "expected": "65f0c0ffee0123456789abc1",
+      "observed": "65f0c0ffee0123456789abd2"
+    }
+  ]
+}

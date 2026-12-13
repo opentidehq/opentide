@@ -1,0 +1,11 @@
+{
+  "in_sync": false,
+  "differences": [
+    {
+      "path": "scheduleCustomizations.lateArrivingDataAdjustment",
+      "kind": "changed",
+      "expected": 1800.0,
+      "observed": 3600.0
+    }
+  ]
+}

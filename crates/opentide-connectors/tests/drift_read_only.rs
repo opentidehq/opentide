@@ -10,7 +10,7 @@ use std::path::Path;
 
 /// What a read-back must not call: every write verb, and the platforms'
 /// write helpers.
-const WRITES: [&str; 14] = [
+const WRITES: [&str; 18] = [
     "Method::POST",
     "Method::PUT",
     "Method::PATCH",
@@ -25,17 +25,32 @@ const WRITES: [&str; 14] = [
     "write_rule",
     "put_",
     "DeployRequest",
+    "update_text",
+    "update_scope",
+    "update_deployment",
+    "set_archived",
 ];
 
 /// What a read-back must call: the read of the rule.
-const READS: [(&str, &str); 6] = [
+const READS: [(&str, &str); 8] = [
     ("sentinel", ".read(cx"),
     ("elastic", ".get_rule("),
     ("datadog", ".get_rule("),
     ("crowdstrike", ".get_rules("),
     ("splunk", ".saved_search("),
     ("sysdig", ".read_rule("),
+    ("graylog", ".get(&request.rule_id)"),
+    ("google_secops", "read(&client"),
 ];
+
+/// The file of a platform's read-back, under `src/`: the platform's module,
+/// or, for a platform whose connector is a directory, the read-back's file.
+fn read_back_file(platform: &str) -> String {
+    match platform {
+        "google_secops" => "google_secops/audit.rs".to_owned(),
+        _ => format!("{platform}.rs"),
+    }
+}
 
 fn source(file: &str) -> String {
     std::fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join("src").join(file))
@@ -55,15 +70,17 @@ fn item<'a>(text: &'a str, start: &str) -> &'a str {
 #[test]
 fn each_read_back_calls_only_the_platforms_read() {
     for (platform, read) in READS {
-        let text = source(&format!("{platform}.rs"));
+        let text = source(&read_back_file(platform));
         let auditor = format!(
             "impl crate::connector::Auditor for {} {{",
             match platform {
                 "sentinel" => "Sentinel",
                 "elastic" => "Elastic",
+                "google_secops" => "GoogleSecops",
                 "crowdstrike" => "Crowdstrike",
                 "splunk" => "Splunk",
                 "sysdig" => "Sysdig",
+                "graylog" => "Graylog",
                 _ => "Datadog",
             }
         );
@@ -90,7 +107,7 @@ fn each_read_back_calls_only_the_platforms_read() {
 /// CrowdStrike's `sent_by_update` is not listed: it builds the update's body
 /// with `opentide_compile::crowdstrike::update_rule`, a pure function that
 /// sends nothing, whose name is a write helper's by this list.
-const HELPERS: [(&str, &[&str]); 6] = [
+const HELPERS: [(&str, &[&str]); 9] = [
     (
         "crowdstrike.rs",
         &[
@@ -137,6 +154,16 @@ const HELPERS: [(&str, &[&str]); 6] = [
         ],
     ),
     (
+        "graylog.rs",
+        &[
+            "pub fn unchanged(",
+            "pub fn explain(",
+            "pub fn expected_definition(",
+            "pub fn held_definition(",
+            "fn audit_error(",
+        ],
+    ),
+    (
         "datadog.rs",
         &[
             "pub fn unchanged_check(",
@@ -144,6 +171,28 @@ const HELPERS: [(&str, &[&str]); 6] = [
             "fn compared(",
             "fn audit_error(",
             "pub fn differences(",
+        ],
+    ),
+    (
+        "google_secops/audit.rs",
+        &[
+            "async fn read(",
+            "fn read_failed(",
+            "fn names_rule(",
+            "pub fn expected_of(",
+            "pub fn held_of(",
+            "pub fn explain(",
+            "fn comparable(",
+            "pub fn archives(",
+        ],
+    ),
+    (
+        "google_secops/deploy.rs",
+        &[
+            "pub fn unchanged(",
+            "pub fn holds(",
+            "pub fn left_archived(",
+            "fn readable(",
         ],
     ),
 ];
@@ -178,12 +227,14 @@ fn the_check_is_not_vacuous() {
         ("sentinel", "create_or_update"),
         ("elastic", "update_rule"),
         ("datadog", "update_rule"),
+        ("google_secops", "update_text"),
         ("crowdstrike", "update_detection_rule"),
         ("splunk", "update_saved_search"),
         ("sysdig", "update_rule"),
+        ("graylog", "client.update("),
     ] {
         assert!(
-            source(&format!("{platform}.rs")).contains(write),
+            source(&read_back_file(platform).replace("audit.rs", "deploy.rs")).contains(write),
             "{platform}"
         );
     }

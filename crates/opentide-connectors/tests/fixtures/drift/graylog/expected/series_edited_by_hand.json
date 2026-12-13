@@ -1,0 +1,11 @@
+{
+  "in_sync": false,
+  "differences": [
+    {
+      "path": "config.series[0].type",
+      "kind": "changed",
+      "expected": "count",
+      "observed": "max"
+    }
+  ]
+}

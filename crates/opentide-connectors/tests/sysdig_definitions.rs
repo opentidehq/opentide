@@ -452,6 +452,37 @@ fn a_second_base_of_a_name_is_refused_before_any_write_even_sysdigs() {
     }
 }
 
+/// Only a base takes a name: an append of the name left on the tenant (its
+/// base gone) does not stop a new base, which is created.
+#[test]
+fn an_append_left_on_the_tenant_does_not_take_the_name_from_a_base() {
+    let stand = Stand::new();
+    stand.hold(
+        "macro",
+        12,
+        "user_hook",
+        true,
+        json!({"condition": "or proc.name = ci"}),
+        "Secure UI",
+        1,
+    );
+    let (outcome, sent) = apply(&stand, &macro_of("user_hook", false, "(never_true)"));
+    assert_eq!(
+        sent,
+        [
+            "GET /api/secure/falco/macros/groups?name=user_hook",
+            "POST /api/secure/falco/macros"
+        ]
+    );
+    assert_eq!(outcome.failure, None);
+    assert_eq!(outcome.action, Some(DefinitionAction::Create));
+    assert_eq!(
+        outcome.state,
+        BindingChange::Record(recorded(Kind::Macro, "user_hook", false, "7000", Some(1)))
+    );
+    assert_eq!(stand.ids("macro"), [12, 7000]);
+}
+
 #[test]
 fn an_append_needs_a_base_on_the_tenant_or_earlier_in_the_run() {
     let stand = Stand::new();
