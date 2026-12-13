@@ -1,0 +1,11 @@
+{
+  "in_sync": false,
+  "differences": [
+    {
+      "path": "alert\\.managedBy",
+      "kind": "changed",
+      "expected": "",
+      "observed": "mdr"
+    }
+  ]
+}
