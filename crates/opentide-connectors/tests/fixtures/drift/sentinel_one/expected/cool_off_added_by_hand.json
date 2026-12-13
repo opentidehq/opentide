@@ -1,0 +1,13 @@
+{
+  "differences": [
+    {
+      "expected": null,
+      "kind": "added",
+      "observed": {
+        "renotifyMinutes": 15
+      },
+      "path": "coolOffSetting"
+    }
+  ],
+  "in_sync": false
+}

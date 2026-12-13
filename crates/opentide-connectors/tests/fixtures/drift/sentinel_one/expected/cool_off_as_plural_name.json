@@ -1,0 +1,21 @@
+{
+  "differences": [
+    {
+      "expected": {
+        "renotifyMinutes": 30
+      },
+      "kind": "missing",
+      "observed": null,
+      "path": "coolOffSetting"
+    },
+    {
+      "expected": null,
+      "kind": "added",
+      "observed": {
+        "renotifyMinutes": 30
+      },
+      "path": "coolOffSettings"
+    }
+  ],
+  "in_sync": false
+}

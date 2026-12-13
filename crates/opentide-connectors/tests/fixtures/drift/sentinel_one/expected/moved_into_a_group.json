@@ -1,0 +1,11 @@
+{
+  "differences": [
+    {
+      "expected": null,
+      "kind": "added",
+      "observed": "1900000000000000123",
+      "path": "groupId"
+    }
+  ],
+  "in_sync": false
+}

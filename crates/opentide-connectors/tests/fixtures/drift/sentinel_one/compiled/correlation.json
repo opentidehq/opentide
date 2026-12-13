@@ -1,0 +1,38 @@
+{
+  "data": {
+    "coolOffSetting": {
+      "renotifyMinutes": 30
+    },
+    "correlationParams": {
+      "entity": "endpoint",
+      "matchInOrder": true,
+      "subQueries": [
+        {
+          "matchesRequired": 1,
+          "subQuery": "event.type = \"Login\""
+        },
+        {
+          "matchesRequired": 2,
+          "subQuery": "event.type = \"File Creation\""
+        }
+      ],
+      "timeWindow": {
+        "windowMinutes": 60
+      }
+    },
+    "description": "PowerShell started with an encoded command.",
+    "expirationMode": "Permanent",
+    "name": "Encoded PowerShell",
+    "networkQuarantine": false,
+    "queryLang": "2.0",
+    "queryType": "correlation",
+    "severity": "High",
+    "status": "Active",
+    "treatAsThreat": "Suspicious"
+  },
+  "filter": {
+    "siteIds": [
+      "1900000000000000077"
+    ]
+  }
+}

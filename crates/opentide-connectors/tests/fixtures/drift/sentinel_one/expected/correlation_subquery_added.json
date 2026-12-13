@@ -1,0 +1,33 @@
+{
+  "differences": [
+    {
+      "expected": [
+        {
+          "matchesRequired": 1,
+          "subQuery": "event.type = \"Login\""
+        },
+        {
+          "matchesRequired": 2,
+          "subQuery": "event.type = \"File Creation\""
+        }
+      ],
+      "kind": "changed",
+      "observed": [
+        {
+          "matchesRequired": 1,
+          "subQuery": "event.type = \"Login\""
+        },
+        {
+          "matchesRequired": 2,
+          "subQuery": "event.type = \"File Creation\""
+        },
+        {
+          "matchesRequired": 1,
+          "subQuery": "x"
+        }
+      ],
+      "path": "correlationParams.subQueries"
+    }
+  ],
+  "in_sync": false
+}
