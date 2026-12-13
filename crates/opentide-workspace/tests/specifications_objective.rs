@@ -40,17 +40,15 @@ fn errors(text: &str) -> Vec<Diagnostic> {
     workspace.validate(&Options::default()).report.issues
 }
 
-/// The errors of `text` but the vocabulary finding every fixture earns: they write
-/// `composition.strategy: synergetic`, which the bundled `detection.composition` vocabulary does
-/// not hold (`Combined`, `Independent`, ...). [`the_fixtures_strategy_is_not_in_the_vocabulary`]
-/// holds that difference.
+/// The errors of `text` but the vocabulary and reference findings every fixture earns: they write
+/// `composition.strategy: synergetic` and `methodology: analytics`, which the bundled
+/// vocabularies do not hold, and threats and signals that no workspace here defines. Those are
+/// the vocabulary and reference checks', not the shape's;
+/// [`the_fixtures_vocabulary_values_are_not_in_the_bundled_vocabularies`] holds the difference.
 fn shape_errors(text: &str) -> Vec<Diagnostic> {
     errors(text)
         .into_iter()
-        .filter(|issue| {
-            !(issue.code == "vocab_unknown"
-                && issue.field_path == ["objective", "composition", "strategy"])
-        })
+        .filter(|issue| !matches!(issue.code.as_str(), "vocab_unknown" | "invalid_ref"))
         .collect()
 }
 
@@ -67,12 +65,15 @@ fn found(issues: &[Diagnostic]) -> Vec<(&str, Vec<&str>)> {
 }
 
 #[test]
-fn the_fixtures_strategy_is_not_in_the_vocabulary() {
+fn the_fixtures_vocabulary_values_are_not_in_the_bundled_vocabularies() {
     let issues = errors(&fixture("valid/objective-1.1.yaml"));
-    assert_eq!(
-        found(&issues),
-        [("vocab_unknown", vec!["objective", "composition", "strategy"])]
-    );
+    let vocab: Vec<Vec<&str>> = issues
+        .iter()
+        .filter(|issue| issue.code == "vocab_unknown")
+        .map(|issue| issue.field_path.iter().map(String::as_str).collect())
+        .collect();
+    assert!(vocab.contains(&vec!["objective", "composition", "strategy"]), "{vocab:?}");
+    assert_eq!(issues.iter().filter(|issue| issue.code != "vocab_unknown").count(), 1);
 }
 
 #[test]
@@ -88,10 +89,7 @@ fn the_binding_fixture_is_valid_in_shape() {
     // Its threat is in no workspace here, and its `reuse` names a signal of the other fixture:
     // the references are the cross-object checks'.
     let issues = shape_errors(&fixture("cross-object/objective-reuses-signal.yaml"));
-    assert_eq!(
-        found(&issues),
-        [("invalid_ref", vec!["objective", "threats", "0"])]
-    );
+    assert_eq!(found(&issues), Vec::<(&str, Vec<&str>)>::new());
 }
 
 #[test]
@@ -113,8 +111,8 @@ fn a_binding_on_objective_1_0_is_binding_requires_1_1_at_its_reuse() {
          this objective is `objective::1.0`"
     );
     // The line of `reuse`, from 0, and 1-based in the frame.
-    assert_eq!(issue.yaml_line, Some(14));
-    assert_eq!(issue.line, Some(15));
+    assert_eq!(issue.yaml_line, Some(18));
+    assert_eq!(issue.line, Some(19));
     assert_eq!(
         issue.help.as_deref(),
         Some(

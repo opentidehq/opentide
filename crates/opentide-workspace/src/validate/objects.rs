@@ -543,7 +543,18 @@ fn schema_checks(subject: &Subject<'_>, graph: &Graph<'_>, root: Node<'_>, found
                 .into_iter()
                 .filter(|(path, _)| !seen.contains(path)),
         );
+        // An entry with `reuse` is a binding or an offending entry: its one finding is its own.
+        let reusing = bindings_on_1_0(root);
         for (field_path, diagnostic) in vocab {
+            if field_path.len() > 2
+                && field_path[0] == "objective"
+                && field_path[1] == "signals"
+                && field_path[2]
+                    .parse::<usize>()
+                    .is_ok_and(|index| reusing.contains(&index))
+            {
+                continue;
+            }
             if let Some(value) = diagnostic.value()
                 && shape_rejections.contains(&(without_indexes(&field_path), value.to_owned()))
             {
@@ -710,8 +721,8 @@ fn leaf(path: &[String]) -> Option<&str> {
         .map(String::as_str)
 }
 
-/// The positions of the `objective.signals` entries of an `objective::1.0` document that carry
-/// a `reuse` key: a binding, which only `objective::1.1` takes.
+/// The positions of the `objective.signals` entries that carry a `reuse` key: a binding, which
+/// only `objective::1.1` takes.
 fn bindings_on_1_0(root: Node<'_>) -> Vec<usize> {
     root.get("objective")
         .and_then(|objective| objective.get("signals"))
@@ -967,11 +978,16 @@ fn walk_vocab(
                 continue;
             };
             let item_schema = deref(items, root);
-            if item_schema.get("properties").is_some_and(Json::is_object) {
+            // An item is one model, or one of several (`objective::1.1`'s definition or
+            // binding): a field its alternative does not have is absent, and finds nothing.
+            for item_model in branches(items, root) {
+                if !item_model.get("properties").is_some_and(Json::is_object) {
+                    continue;
+                }
                 for (index, item) in list.iter().enumerate() {
                     if matches!(item.value(), Value::Map(_)) {
                         path.push(index.to_string());
-                        walk_vocab(item, item_schema, root, path, walk, out);
+                        walk_vocab(item, item_model, root, path, walk, out);
                         path.pop();
                     }
                 }

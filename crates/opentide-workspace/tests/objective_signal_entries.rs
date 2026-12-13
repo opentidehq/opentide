@@ -26,7 +26,7 @@ fn objective(schema: &str, signals: &str) -> String {
 fn definition(uuid: &str) -> String {
     format!(
         "\n    - name: Defined\n      uuid: {uuid}\n      description: sig\n      severity: Medium\n      \
-         methodology: analytics\n      entities: [Host::Process]\n      data:\n        \
+         methodology: Artifacts\n      entities: [Host::Process]\n      data:\n        \
          availability: Complete\n        requirements: logs"
     )
 }
@@ -124,18 +124,17 @@ fn each_binding_on_1_0_is_its_own_finding_and_the_definitions_between_are_read()
         definition(DEFINED)
     );
     let found = errors(&objective("objective::1.0", &signals));
+    let (bindings, rest): (Vec<_>, Vec<_>) =
+        found.iter().partition(|(code, _)| code == "binding_requires_1_1");
+    let paths: Vec<&str> = bindings.iter().map(|(_, path)| path.as_str()).collect();
     assert_eq!(
-        &found[..2],
-        [
-            pair("binding_requires_1_1", "objective.signals.0.reuse"),
-            pair("binding_requires_1_1", "objective.signals.2.reuse"),
-        ]
+        paths,
+        ["objective.signals.0.reuse", "objective.signals.2.reuse"]
     );
     // The definition at 3 is still read as the old model reads it.
-    assert_eq!(found.len(), 8, "{found:?}");
+    assert_eq!(rest.len(), 6, "{found:?}");
     assert!(
-        found[2..]
-            .iter()
+        rest.iter()
             .all(|(code, path)| code == "schema_validation" && path.starts_with("objective.signals.3.")),
         "{found:?}"
     );
@@ -188,7 +187,7 @@ fn a_reuse_that_is_not_a_uuid_v4_is_invalid_uuid_at_each_entry() {
             "{bad}"
         );
     }
-    let signals = format!("\n    - reuse: nope\n    - reuse: {A}\n    - reuse: 1234");
+    let signals = format!("\n    - reuse: nope\n    - reuse: {A}\n    - reuse: '1234'");
     assert_eq!(
         errors(&objective("objective::1.1", &signals)),
         [
