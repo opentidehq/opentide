@@ -26,7 +26,7 @@ use opentide_connectors::drift::resolve_placeholders;
 use opentide_connectors::google_secops::audit as google_secops;
 use opentide_connectors::google_secops::deploy::holds as google_secops_holds;
 use opentide_connectors::splunk::{self, SavedSearch};
-use opentide_connectors::{bitdefender, crowdstrike, datadog, elastic, sentinel};
+use opentide_connectors::{bitdefender, crowdstrike, datadog, elastic, exabeam, graylog, sentinel};
 
 fn root() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/drift")
@@ -204,6 +204,15 @@ fn bitdefender_drift_is_the_deploys_check_and_explains_it() {
 }
 
 #[test]
+fn exabeam_drift_is_the_deploys_check_and_explains_it() {
+    check(
+        "exabeam",
+        |request, held| exabeam::audit_held(request, Some(held)),
+        |request, held| !exabeam::unchanged(held, &resolve_placeholders(&request.body, held)),
+    );
+}
+
+#[test]
 fn crowdstrike_drift_is_the_deploys_check_and_explains_it() {
     check(
         "crowdstrike",
@@ -226,6 +235,22 @@ fn splunk_drift_is_the_deploys_check_and_explains_it() {
                 unreachable!("an object resolves to an object")
             };
             !SavedSearch::from_json(held).unwrap().unchanged(&resolved)
+        },
+    );
+}
+
+#[test]
+fn graylog_drift_is_the_deploys_check_and_explains_it() {
+    check(
+        "graylog",
+        |request, held| graylog::audit_held(request, Some(held)),
+        |request, held| {
+            let expected = graylog::expected_definition(&request.body).unwrap();
+            !graylog::unchanged(
+                held,
+                &resolve_placeholders(&expected, held),
+                !request.disabled,
+            )
         },
     );
 }

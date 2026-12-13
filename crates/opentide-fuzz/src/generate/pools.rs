@@ -19,7 +19,8 @@ macro_rules! fixture {
 }
 
 /// The rule files whose `configurations` feed [`blocks`], and the template
-/// rule of the `semantic` target.
+/// rule of the `semantic` target. The template is a saved input of `semantic`:
+/// its first byte is the raw mode's `\0`, which [`blocks`] skips (#3584).
 const RULES: &[&str] = &[
     include_str!("../../seeds/semantic/template.yaml"),
     fixture!("bitdefender/rule-bitdefender-detection-1.0.yaml"),
@@ -69,6 +70,9 @@ pub fn blocks() -> &'static BTreeMap<String, Vec<Json>> {
     BLOCKS.get_or_init(|| {
         let mut blocks: BTreeMap<String, Vec<Json>> = BTreeMap::new();
         for text in RULES {
+            // A seed's mode byte is not YAML: with it the template never loaded, and its
+            // blocks (the Splunk lookback among them) were never drawn (#3584).
+            let text = text.strip_prefix('\0').unwrap_or(text);
             let Ok(document) = node::load(text) else {
                 continue;
             };
@@ -139,6 +143,36 @@ mod tests {
                 platform.id
             );
         }
+    }
+
+    /// Every file of [`RULES`] gives its blocks: none is skipped for not loading, the template
+    /// (a seed, behind its mode byte) included, and the template's Splunk lookback is drawn
+    /// (#3584: without it, `semantic` could not find #1928).
+    #[test]
+    fn every_rule_file_feeds_the_pool() {
+        let total: usize = blocks().values().map(Vec::len).sum();
+        let mut expected = 0;
+        for text in RULES {
+            let text = text.strip_prefix('\0').unwrap_or(text);
+            let document = node::load(text).expect("a rule file of the pool loads");
+            let Json::Object(rule) = Json::from_node(document.root_node().expect("a root")) else {
+                panic!("a rule file of the pool is a mapping");
+            };
+            let Some(Json::Object(configurations)) = rule.get("configurations") else {
+                panic!("a rule file of the pool has configurations");
+            };
+            expected += configurations.len();
+        }
+        assert_eq!(total, expected);
+        assert!(
+            blocks_of("splunk").iter().any(|block| {
+                ["scheduling", "timerange", "lookback"]
+                    .iter()
+                    .try_fold(block, |at, key| at.get(key))
+                    .is_some()
+            }),
+            "no Splunk block of the pool has a lookback"
+        );
     }
 
     #[test]

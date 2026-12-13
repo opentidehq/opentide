@@ -32,13 +32,15 @@ const WRITES: [&str; 18] = [
 ];
 
 /// What a read-back must call: the read of the rule.
-const READS: [(&str, &str); 7] = [
+const READS: [(&str, &str); 9] = [
     ("bitdefender", "list_rules("),
     ("sentinel", ".read(cx"),
     ("elastic", ".get_rule("),
     ("datadog", ".get_rule("),
     ("crowdstrike", ".get_rules("),
+    ("exabeam", ".get_rule("),
     ("splunk", ".saved_search("),
+    ("graylog", ".get(&request.rule_id)"),
     ("google_secops", "read(&client"),
 ];
 
@@ -76,9 +78,11 @@ fn each_read_back_calls_only_the_platforms_read() {
                 "bitdefender" => "Bitdefender",
                 "sentinel" => "Sentinel",
                 "elastic" => "Elastic",
+                "exabeam" => "Exabeam",
                 "google_secops" => "GoogleSecops",
                 "crowdstrike" => "Crowdstrike",
                 "splunk" => "Splunk",
+                "graylog" => "Graylog",
                 _ => "Datadog",
             }
         );
@@ -105,7 +109,7 @@ fn each_read_back_calls_only_the_platforms_read() {
 /// CrowdStrike's `sent_by_update` is not listed: it builds the update's body
 /// with `opentide_compile::crowdstrike::update_rule`, a pure function that
 /// sends nothing, whose name is a write helper's by this list.
-const HELPERS: [(&str, &[&str]); 8] = [
+const HELPERS: [(&str, &[&str]); 10] = [
     (
         "bitdefender.rs",
         &[
@@ -148,6 +152,20 @@ const HELPERS: [(&str, &[&str]); 8] = [
             "pub fn parts(",
             "pub fn with_held_placeholders(",
             "fn is_rule_not_found(",
+        ],
+    ),
+    (
+        "exabeam.rs",
+        &["pub fn unchanged(", "fn same(", "fn is_rule_not_found("],
+    ),
+    (
+        "graylog.rs",
+        &[
+            "pub fn unchanged(",
+            "pub fn explain(",
+            "pub fn expected_definition(",
+            "pub fn held_definition(",
+            "fn audit_error(",
         ],
     ),
     (
@@ -241,10 +259,12 @@ fn the_check_is_not_vacuous() {
         ("sentinel", "create_or_update"),
         ("elastic", "update_rule"),
         ("datadog", "update_rule"),
+        ("exabeam", "update_rule"),
         ("google_secops", "update_text"),
         ("crowdstrike", "update_detection_rule"),
         ("bitdefender", "deploy_rule_with"),
         ("splunk", "update_saved_search"),
+        ("graylog", "client.update("),
     ] {
         assert!(
             source(&read_back_file(platform).replace("audit.rs", "deploy.rs")).contains(write),
