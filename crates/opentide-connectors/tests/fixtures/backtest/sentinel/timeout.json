@@ -1,0 +1,19 @@
+{
+  "synthetic": true,
+  "answer": {
+    "error": {
+      "code": "PartialError",
+      "message": "Query execution has exceeded the allowed limits (timeout)."
+    },
+    "tables": [
+      {
+        "name": "PrimaryResult",
+        "columns": [
+          {"name": "opentide_at", "type": "datetime"},
+          {"name": "Account", "type": "string"}
+        ],
+        "rows": [["2026-12-01T10:00:00Z", "alice"]]
+      }
+    ]
+  }
+}

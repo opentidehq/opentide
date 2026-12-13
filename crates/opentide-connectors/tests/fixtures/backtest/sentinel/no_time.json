@@ -1,0 +1,15 @@
+{
+  "synthetic": true,
+  "answer": {
+    "tables": [
+      {
+        "name": "PrimaryResult",
+        "columns": [
+          {"name": "opentide_at", "type": "datetime"},
+          {"name": "Account", "type": "string"}
+        ],
+        "rows": [[null, "alice"]]
+      }
+    ]
+  }
+}
