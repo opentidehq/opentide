@@ -260,6 +260,24 @@ fn workspace_root_below(
 
 static HOST: RwLock<Option<(String, String)>> = RwLock::new(None);
 
+/// The host's check of `drift.toml`, process-wide.
+static DRIFT_POLICY: RwLock<Option<&'static dyn opentide_workspace::validate::DriftPolicyCheck>> =
+    RwLock::new(None);
+
+/// Register the host's check of the drift policy (`drift.toml`), which an open
+/// buffer of that file is then held to as `opentide validate` holds the
+/// file. The policy is read with path patterns that live above this crate,
+/// so the host supplies them: `opentide lsp start` registers the connectors'.
+pub fn set_drift_policy_check(check: &'static dyn opentide_workspace::validate::DriftPolicyCheck) {
+    *DRIFT_POLICY.write().unwrap_or_else(|p| p.into_inner()) = Some(check);
+}
+
+/// The registered check of the drift policy.
+pub(crate) fn drift_policy_check()
+-> Option<&'static dyn opentide_workspace::validate::DriftPolicyCheck> {
+    *DRIFT_POLICY.read().unwrap_or_else(|p| p.into_inner())
+}
+
 /// Name the host that runs the server, process-wide: `opentide lsp start`
 /// sets `("opentide", <its version>)`. Clients read it from
 /// `capabilities.experimental.opentide.host` at `initialize`.

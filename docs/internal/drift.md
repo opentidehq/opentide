@@ -170,8 +170,8 @@ both plans.
   future counts as fresh (the golden fixture uses 2999 for that).
 - **Stale shards.** `written_at` older than `inflight_max_age` whole days, or one that does not read, is
   stale: not applied, and the note `stale_inflight` on the rule's findings on the tenants that would
-  have taken it. The value is `Args::inflight_max_age` (14 when `None`); the loader of `drift.toml`
-  fills it.
+  have taken it. The value is `Args::inflight_max_age` when set, else `drift.toml`'s `inflight_max_age`
+  (`Policy::inflight_max_age`, 14 without one), narrowed to `u32` by saturating.
 
 ## 4. States and exit codes
 

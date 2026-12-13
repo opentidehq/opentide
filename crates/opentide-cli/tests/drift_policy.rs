@@ -163,40 +163,133 @@ fn the_finding_names_the_file_and_the_cause() {
     );
     assert_eq!(finding["path"], ".opentide/configurations/drift.toml");
     assert_eq!(finding["severity"], "error");
+    // At the value at fault: `default = "both"`.
     assert_eq!(
         (finding["line"].as_u64(), finding["column"].as_u64()),
-        (Some(1), Some(1))
+        (Some(1), Some(11))
     );
 }
 
-/// TOML that does not parse stops the configuration's layering, for every file
-/// of the folder alike: `config_parse`, at the line of the syntax error.
-#[test]
-fn a_toml_syntax_error_is_the_layerings_config_parse_at_its_line() {
-    let ws = workspace(Some("default = \"report\"\n\n[[policy]\n"));
-    let (code, report) = validate(ws.path());
-    assert_eq!(code, 1, "{report}");
-    assert!(findings(&report).is_empty(), "{report}");
+/// The file that cannot be read, in `validate`, `drift` and `drift fix` alike:
+/// `drift_policy_invalid` (not the `config_parse` of the other files), with the
+/// file, line and column.
+fn assert_unreadable(argv: &[&str], ws: &Path, line: Option<u64>, what: &str) {
+    let (_, report) = run_json(ws, argv);
+    assert_eq!(
+        report["failure"]["code"], "drift_policy_invalid",
+        "{argv:?}: {report}"
+    );
     let diagnostic = &report["diagnostics"][0];
-    assert_eq!(diagnostic["code"], "config_parse");
-    assert_eq!(diagnostic["line"], 3);
+    assert_eq!(diagnostic["code"], "drift_policy_invalid", "{report}");
     assert!(
         diagnostic["file_path"]
             .as_str()
             .unwrap()
-            .ends_with("drift.toml")
+            .ends_with("drift.toml"),
+        "{report}"
+    );
+    assert_eq!(
+        diagnostic["line"].as_u64(),
+        line,
+        "{argv:?} {what}: {report}"
+    );
+    assert!(
+        report["failure"]["message"]
+            .as_str()
+            .unwrap()
+            .contains(what),
+        "{report}"
     );
 }
 
-/// A fault that is in the file's meaning, not its syntax, points at the
-/// start of the file.
+const SYNTAX: &str = "default = \"report\"\n\n[[policy]\n";
+
 #[test]
-fn a_fault_of_the_files_meaning_points_at_its_start() {
+fn a_toml_syntax_error_is_drift_policy_invalid_at_its_line_everywhere() {
+    let ws = workspace(Some(SYNTAX));
+    for argv in [
+        &["--json", "validate", "--check", "configuration"][..],
+        &["--json", "validate"][..],
+        &["--json", "drift"][..],
+        &["--json", "drift", "fix"][..],
+    ] {
+        assert_unreadable(argv, ws.path(), Some(3), "drift.toml:3:");
+    }
+    let (code, _) = run_json(ws.path(), &["--json", "drift"]);
+    assert_eq!(code, 2);
+    let (code, _) = run_json(ws.path(), &["--json", "drift", "fix"]);
+    assert_eq!(code, 2);
+    let (code, _) = run_json(ws.path(), &["--json", "validate"]);
+    assert_eq!(code, 1);
+}
+
+#[test]
+fn a_drift_toml_that_is_not_utf8_is_drift_policy_invalid_everywhere() {
+    let ws = workspace(None);
+    std::fs::write(
+        ws.path().join(".opentide/configurations/drift.toml"),
+        [0xff, 0xfe, b'x'],
+    )
+    .unwrap();
+    for argv in [
+        &["--json", "validate", "--check", "configuration"][..],
+        &["--json", "drift"][..],
+        &["--json", "drift", "fix"][..],
+    ] {
+        assert_unreadable(argv, ws.path(), None, "cannot be read");
+    }
+    let (code, _) = run_json(ws.path(), &["--json", "drift", "fix"]);
+    assert_eq!(code, 2);
+}
+
+/// Another configuration file that does not parse is still `config_parse`.
+#[test]
+fn another_file_that_does_not_parse_is_still_config_parse() {
+    let ws = workspace(None);
+    std::fs::write(
+        ws.path().join(".opentide/configurations/deployment.toml"),
+        "x = = 1\n",
+    )
+    .unwrap();
+    let (_, report) = run_json(ws.path(), &["--json", "drift"]);
+    assert_eq!(report["failure"]["code"], "config_parse", "{report}");
+}
+
+/// A fault of the file's meaning points at its key or value.
+#[test]
+fn a_fault_of_the_files_meaning_points_at_its_key() {
     let ws = workspace(Some("# a comment\nmode = 1\n"));
     let (_, report) = validate(ws.path());
     let found = findings(&report);
     assert_eq!(found.len(), 1, "{report}");
-    assert_eq!(found[0]["line"], 1);
+    assert_eq!(
+        (found[0]["line"].as_u64(), found[0]["column"].as_u64()),
+        (Some(2), Some(1))
+    );
+    assert_eq!(found[0]["end_column"], 5);
+    assert!(found[0]["message"].as_str().unwrap().contains("`mode`"));
+}
+
+/// A platform the registry does not have, in the wrong case, is invalid.
+#[test]
+fn an_unknown_platform_fails_validate() {
+    for bad in ["Splunk", "splunkk"] {
+        let ws = workspace(Some(&format!(
+            "[[policy]]\nkind = \"rule\"\nplatform = \"{bad}\"\ndirection = \"tenant\"\n"
+        )));
+        let (code, report) = validate(ws.path());
+        assert_eq!(code, 1, "{report}");
+        let found = findings(&report);
+        assert_eq!(found.len(), 1, "{report}");
+        assert!(
+            found[0]["message"]
+                .as_str()
+                .unwrap()
+                .contains(&format!("unknown platform `{bad}`")),
+            "{report}"
+        );
+        assert_eq!(found[0]["line"], 3);
+    }
 }
 
 /// `opentide drift` stops on a policy that does not read, before it reads a
@@ -214,8 +307,8 @@ fn drift_stops_on_an_invalid_policy_with_exit_2() {
     );
     assert_eq!(
         report["failure"]["message"],
-        "drift.toml: policy 1: kind `sysdig_policy_name` supports only the direction \
-         `repository`, not `tenant`"
+        ".opentide/configurations/drift.toml:3:13: policy 1: kind `sysdig_policy_name` \
+         supports only the direction `repository`, not `tenant`"
     );
 }
 

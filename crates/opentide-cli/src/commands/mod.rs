@@ -518,15 +518,25 @@ pub(crate) fn open_for(command: &str, options: RootOptions) -> Result<Workspace,
         _ => shown.clone(),
     };
     let number = |value: Option<usize>| value.map_or(Json::Null, Json::from);
+    // The drift policy's file that cannot be read is `drift_policy_invalid`,
+    // as the rest of its faults are (specifications `specs/drift.md`,
+    // *Diagnostics*), not the `config_parse` of the other files.
+    let drift = is_drift_policy_file(&path);
+    let code = if drift {
+        opentide_connectors::drift::policy::CODE
+    } else {
+        CONFIG_PARSE
+    };
     let diagnostic = Json::object([
-        ("code", Json::str(CONFIG_PARSE)),
+        ("code", Json::str(code)),
         ("severity", Json::str("error")),
         (
             "message",
-            Json::Str(if unreadable {
-                format!("Could not read the configuration file: {problem}")
-            } else {
-                format!("Could not parse configuration TOML: {problem}")
+            Json::Str(match (drift, unreadable) {
+                (true, true) => format!("drift.toml cannot be read: {problem}"),
+                (true, false) => format!("drift.toml is not valid TOML: {problem}"),
+                (false, true) => format!("Could not read the configuration file: {problem}"),
+                (false, false) => format!("Could not parse configuration TOML: {problem}"),
             }),
         ),
         ("path", Json::str(&shown)),
@@ -544,23 +554,26 @@ pub(crate) fn open_for(command: &str, options: RootOptions) -> Result<Workspace,
                 "fix the TOML syntax at this position, then run the command again"
             }),
         ),
-        ("explain", Json::str("opentide explain config_parse")),
+        ("explain", Json::Str(format!("opentide explain {code}"))),
     ]);
     let message = if unreadable {
         format!("{place}: cannot be read: {problem}")
     } else {
         format!("{place}: {problem}")
     };
-    let mut report = Report::failed(
-        command,
-        ExitCode::Failure,
-        Failure::new(CONFIG_PARSE, message),
-    );
+    let mut report = Report::failed(command, ExitCode::Failure, Failure::new(code, message));
     report
         .outcome
         .data
         .insert("diagnostics".to_owned(), Json::Array(vec![diagnostic]));
     Err(Box::new(report))
+}
+
+/// Whether *path* is a `drift.toml` of a configuration folder (the
+/// workspace's or its parent instance's).
+fn is_drift_policy_file(path: &str) -> bool {
+    let path = Path::new(path);
+    path == Path::new("drift.toml") || path.ends_with(".opentide/configurations/drift.toml")
 }
 
 /// The failed report of a workspace whose configuration holds a key of the

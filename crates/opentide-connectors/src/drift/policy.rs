@@ -4,9 +4,14 @@
 //! of the run by object kind, platform, tenant or field.
 //!
 //! - [`Policy::parse`] and [`Policy::load`] read and validate the file; every
-//!   fault is `drift_policy_invalid` ([`CODE`]), decided on the file alone.
-//!   A missing file is the default policy: `default = "report"`, no rules,
-//!   `inflight_max_age` 14.
+//!   fault is `drift_policy_invalid` ([`CODE`]), decided on the file alone and
+//!   placed at its line and column ([`Issue::span`]). A missing file is the
+//!   default policy: `default = "report"`, no rules, `inflight_max_age` 14.
+//! - [`Policy::load`] layers the file as the configuration folders are layered
+//!   (the workspace's, then its parent instance's, which wins): a table merges
+//!   key by key and an array (`policy`) replaces what was there; a layer without
+//!   `policy` keeps the earlier array. Every check runs on each layer's file on
+//!   its own, and a fault is reported at the file it is in ([`Issue::file`]).
 //! - [`Policy::direction`] is the matcher: a pure function of a kind, a
 //!   platform, a tenant and the difference's path. The most specific rule that
 //!   matches wins: `fields`, then `tenant`, then `platform`, then `kind`
@@ -21,9 +26,12 @@
 use std::fmt;
 use std::io;
 use std::ops::Range;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
+use opentide_schema::platforms;
 use opentide_workspace::fs::FileSystem;
+use toml::Spanned;
+use toml::de::{DeTable, DeValue};
 
 use super::path::{self, PatSeg, Segment};
 use crate::sysdig::kinds as sysdig;
@@ -32,6 +40,8 @@ use crate::sysdig::kinds as sysdig;
 pub const CODE: &str = "drift_policy_invalid";
 /// The file's contract.
 pub const CONTRACT: &str = "drift.policy::1.0";
+/// The file's name, in each configuration folder.
+pub const FILE_NAME: &str = "drift.toml";
 /// The file, relative to the workspace.
 pub const FILE: &str = ".opentide/configurations/drift.toml";
 /// The kind of a deployed rule.
@@ -44,6 +54,8 @@ pub const KINDS: [&str; 4] = [
     sysdig::POLICY_MEMBERSHIP,
     sysdig::POLICY_NAME,
 ];
+/// The platform the kinds other than `rule` belong to.
+const SYSDIG: &str = "sysdig";
 /// `inflight_max_age` when the file does not set it.
 pub const DEFAULT_INFLIGHT_MAX_AGE: u64 = 14;
 
@@ -67,12 +79,22 @@ pub enum Direction {
 }
 
 impl Direction {
-    /// The word the file and `--json` use.
+    /// The word the file, `--to` and `--json` use.
     #[must_use]
     pub const fn as_str(self) -> &'static str {
         match self {
             Self::Tenant => "tenant",
             Self::Repository => "repository",
+        }
+    }
+
+    /// The direction `text` names: `tenant` or `repository`.
+    #[must_use]
+    pub fn parse(text: &str) -> Option<Self> {
+        match text {
+            "tenant" => Some(Self::Tenant),
+            "repository" => Some(Self::Repository),
+            _ => None,
         }
     }
 
@@ -95,9 +117,7 @@ impl Choice {
     fn parse(word: &str) -> Option<Self> {
         match word {
             "report" => Some(Self::Report),
-            "tenant" => Some(Self::Resolve(Direction::Tenant)),
-            "repository" => Some(Self::Resolve(Direction::Repository)),
-            _ => None,
+            other => Direction::parse(other).map(Self::Resolve),
         }
     }
 
@@ -208,18 +228,22 @@ fn patterns_overlap(left: &[PatSeg], right: &[PatSeg]) -> bool {
 /// One fault of the file, as `drift_policy_invalid` reports it.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Issue {
-    /// What is wrong and where, one sentence.
+    /// What is wrong and where in the file, one sentence.
     pub message: String,
-    /// The bytes of the file it points at, when the fault is a TOML syntax
-    /// error: the position TOML names.
+    /// The bytes of the file it points at: the key or the value at fault;
+    /// `None` for a fault of the file as a whole (it cannot be read).
     pub span: Option<Range<usize>>,
+    /// The file it is in, as [`Policy::load`] read it; `None` from
+    /// [`Policy::parse`], which reads text.
+    pub file: Option<PathBuf>,
 }
 
 impl Issue {
-    fn new(message: impl Into<String>) -> Self {
+    fn new(message: impl Into<String>, span: Option<Range<usize>>) -> Self {
         Self {
             message: message.into(),
-            span: None,
+            span,
+            file: None,
         }
     }
 }
@@ -237,12 +261,6 @@ impl Invalid {
     #[must_use]
     pub const fn code(&self) -> &'static str {
         CODE
-    }
-
-    fn one(issue: Issue) -> Self {
-        Self {
-            issues: vec![issue],
-        }
     }
 }
 
@@ -281,30 +299,85 @@ impl Default for Policy {
     }
 }
 
+/// What one file sets: each key it has, validated.
+#[derive(Debug, Default)]
+struct Layer {
+    default: Option<Choice>,
+    inflight_max_age: Option<u64>,
+    rules: Option<Vec<Rule>>,
+}
+
 impl Policy {
-    /// Reads the policy of the workspace at `root` ([`FILE`]): the default
-    /// policy when the file does not exist.
+    /// Reads the policy of the configuration `folders`, the workspace's first
+    /// and its parent instance's after it (`Configuration::folders`): each
+    /// folder's [`FILE_NAME`], layered as the configuration is, the later
+    /// layer winning. Every check runs on each file on its own; the layers
+    /// then merge. The default policy when no folder has the file.
+    ///
+    /// `plugins` are the identifiers of the plugin platforms, which a rule's
+    /// `platform` may name beside the built-in ones.
     ///
     /// # Errors
     ///
-    /// [`Invalid`] when the file cannot be read (a read error other than not
-    /// found, text that is not UTF-8) or does not hold a valid policy.
-    pub fn load(fs: &dyn FileSystem, root: &Path) -> Result<Self, Invalid> {
-        let bytes = match fs.read(&root.join(FILE)) {
-            Ok(bytes) => bytes,
-            Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(Self::default()),
-            Err(error) => {
-                return Err(Invalid::one(Issue::new(format!(
-                    "{FILE} cannot be read: {error}"
-                ))));
+    /// [`Invalid`] when a file cannot be read (a read error other than not
+    /// found, text that is not UTF-8) or does not hold a valid policy; every
+    /// fault of every file, each with its file.
+    pub fn load(
+        fs: &dyn FileSystem,
+        folders: &[PathBuf],
+        plugins: &[String],
+    ) -> Result<Self, Invalid> {
+        let mut issues = Vec::new();
+        let mut layers = Vec::new();
+        for folder in folders {
+            let file = folder.join(FILE_NAME);
+            let in_file = |mut issue: Issue| {
+                issue.file = Some(file.clone());
+                issue
+            };
+            let bytes = match fs.read(&file) {
+                Ok(bytes) => bytes,
+                Err(error) if error.kind() == io::ErrorKind::NotFound => continue,
+                Err(error) => {
+                    issues.push(in_file(Issue::new(
+                        format!("{FILE_NAME} cannot be read: {error}"),
+                        None,
+                    )));
+                    continue;
+                }
+            };
+            let Ok(text) = String::from_utf8(bytes) else {
+                issues.push(in_file(Issue::new(
+                    format!("{FILE_NAME} cannot be read: it is not UTF-8 text"),
+                    None,
+                )));
+                continue;
+            };
+            match layer(&text, plugins) {
+                Ok(layer) => layers.push(layer),
+                Err(found) => issues.extend(found.into_iter().map(in_file)),
             }
-        };
-        let text = String::from_utf8(bytes).map_err(|_| {
-            Invalid::one(Issue::new(format!(
-                "{FILE} cannot be read: it is not UTF-8 text"
-            )))
-        })?;
-        Self::parse(&text)
+        }
+        if issues.is_empty() {
+            Ok(Self::merged(&layers))
+        } else {
+            Err(Invalid { issues })
+        }
+    }
+
+    /// [`Policy::load`] for the workspace at `root`: its own configuration
+    /// folder alone ([`FILE`]).
+    ///
+    /// # Errors
+    ///
+    /// As [`Policy::load`].
+    pub fn load_workspace(
+        fs: &dyn FileSystem,
+        root: &Path,
+        plugins: &[String],
+    ) -> Result<Self, Invalid> {
+        let folder = root.join(FILE).parent().map(Path::to_path_buf);
+        Self::load(fs, &folder.into_iter().collect::<Vec<_>>(), plugins)
     }
 
     /// Reads and validates the policy in `text`.
@@ -315,95 +388,42 @@ impl Policy {
     /// unknown key, a value of the wrong type, a `direction` or `default`
     /// that is not `report`, `tenant` or `repository`, an `inflight_max_age`
     /// below 1, a rule without `kind` or `direction`, an unknown kind, a
-    /// `fields` entry that is not a path pattern, a direction the kind does
-    /// not support, and two rules that overlap.
-    pub fn parse(text: &str) -> Result<Self, Invalid> {
-        let table: toml::Table = text.parse().map_err(|error: toml::de::Error| {
-            Invalid::one(Issue {
-                message: format!("{FILE} is not valid TOML: {}", error.message()),
-                span: error.span(),
-            })
-        })?;
-        let mut issues = Vec::new();
-        for key in table.keys() {
-            if !TOP_KEYS.contains(&key.as_str()) {
-                issues.push(Issue::new(format!(
-                    "unknown key `{key}`: expected {}",
-                    list(&TOP_KEYS)
-                )));
-            }
+    /// `platform` that is no platform, a kind on a platform that does not have
+    /// it, a `fields` entry that is not a path pattern, a direction the kind
+    /// does not support, and two rules that overlap.
+    pub fn parse(text: &str, plugins: &[String]) -> Result<Self, Invalid> {
+        match layer(text, plugins) {
+            Ok(layer) => Ok(Self::merged(&[layer])),
+            Err(issues) => Err(Invalid { issues }),
         }
-        let default = match table.get("default") {
-            None => Choice::Report,
-            Some(value) => choice(value, "default").unwrap_or_else(|issue| {
-                issues.push(issue);
-                Choice::Report
-            }),
-        };
-        let inflight_max_age = match table.get("inflight_max_age") {
-            None => DEFAULT_INFLIGHT_MAX_AGE,
-            Some(toml::Value::Integer(days)) if *days >= 1 => days.unsigned_abs(),
-            Some(toml::Value::Integer(days)) => {
-                issues.push(Issue::new(format!(
-                    "`inflight_max_age` must be at least 1 day, not {days}"
-                )));
-                DEFAULT_INFLIGHT_MAX_AGE
-            }
-            Some(other) => {
-                issues.push(Issue::new(format!(
-                    "`inflight_max_age` must be a whole number of days, not {}",
-                    other.type_str()
-                )));
-                DEFAULT_INFLIGHT_MAX_AGE
-            }
-        };
-        let mut rules = Vec::new();
-        match table.get("policy") {
-            None => {}
-            Some(toml::Value::Array(tables)) => {
-                for (index, value) in tables.iter().enumerate() {
-                    match rule(index + 1, value) {
-                        Ok(rule) => rules.push(Some(rule)),
-                        Err(found) => {
-                            issues.extend(found);
-                            rules.push(None);
-                        }
-                    }
-                }
-            }
-            Some(other) => issues.push(Issue::new(format!(
-                "`policy` must be an array of tables (`[[policy]]`), not {}",
-                other.type_str()
-            ))),
-        }
-        for (left, first) in rules.iter().enumerate() {
-            for (right, second) in rules.iter().enumerate().skip(left + 1) {
-                if let (Some(first), Some(second)) = (first, second)
-                    && first.overlaps(second)
-                {
-                    issues.push(Issue::new(format!(
-                        "policy {} and policy {} overlap: both can match one difference of \
-                         kind `{}` at the same specificity, so the direction is ambiguous",
-                        left + 1,
-                        right + 1,
-                        first.kind
-                    )));
-                }
-            }
-        }
-        if issues.is_empty() {
-            Ok(Self {
-                default,
-                inflight_max_age,
-                rules: rules.into_iter().flatten().collect(),
-            })
-        } else {
-            Err(Invalid { issues })
+    }
+
+    /// The layers, earliest first: each key from the last layer that sets it,
+    /// so a later layer replaces an earlier one, and a layer that sets no
+    /// `policy` keeps the earlier array.
+    fn merged(layers: &[Layer]) -> Self {
+        Self {
+            default: layers
+                .iter()
+                .rev()
+                .find_map(|layer| layer.default)
+                .unwrap_or(Choice::Report),
+            inflight_max_age: layers
+                .iter()
+                .rev()
+                .find_map(|layer| layer.inflight_max_age)
+                .unwrap_or(DEFAULT_INFLIGHT_MAX_AGE),
+            rules: layers
+                .iter()
+                .rev()
+                .find_map(|layer| layer.rules.clone())
+                .unwrap_or_default(),
         }
     }
 
     /// Days after which an inflight shard is stale (`inflight_max_age`): at
-    /// least 1, 14 unless the file sets it.
+    /// least 1, 14 unless the file sets it. Up to `i64::MAX`: a caller that
+    /// narrows it saturates.
     #[must_use]
     pub const fn inflight_max_age(&self) -> u64 {
         self.inflight_max_age
@@ -453,19 +473,12 @@ impl Policy {
         tenant: &str,
         path: Option<&str>,
     ) -> Option<Direction> {
-        match path {
-            None => self.direction(kind, platform, tenant, None),
-            Some(text) => match path::split(text) {
-                Some(segments) => self.direction(kind, platform, tenant, Some(&segments)),
-                None => {
-                    // No pattern covers what is no path: match as a finding
-                    // with no field.
-                    self.direction(kind, platform, tenant, None)
-                }
-            },
-        }
+        let segments = path.and_then(path::split);
+        self.direction(kind, platform, tenant, segments.as_deref())
     }
 }
+
+// ---------------------------------------------------------------- reading
 
 /// `names` as ``a, b or c``.
 fn list(names: &[&str]) -> String {
@@ -477,161 +490,419 @@ fn list(names: &[&str]) -> String {
     }
 }
 
-/// The value of `default` or `direction` named *what*.
-fn choice(value: &toml::Value, what: &str) -> Result<Choice, Issue> {
+/// What a TOML value is, for a message.
+fn type_name(value: &DeValue<'_>) -> &'static str {
     match value {
-        toml::Value::String(word) => Choice::parse(word)
-            .ok_or_else(|| Issue::new(format!("{what} must be {WORDS}, not \"{word}\""))),
-        other => Err(Issue::new(format!(
-            "{what} must be {WORDS}, not {}",
-            other.type_str()
-        ))),
+        DeValue::String(_) => "string",
+        DeValue::Integer(_) => "integer",
+        DeValue::Float(_) => "float",
+        DeValue::Boolean(_) => "boolean",
+        DeValue::Datetime(_) => "datetime",
+        DeValue::Array(_) => "array",
+        DeValue::Table(_) => "table",
     }
 }
 
-/// A string value of a rule's key, or the fault.
-fn text<'a>(number: usize, key: &str, value: &'a toml::Value) -> Result<&'a str, Issue> {
-    match value {
-        toml::Value::String(text) if !text.is_empty() => Ok(text),
-        toml::Value::String(_) => Err(Issue::new(format!(
-            "policy {number}: `{key}` must not be empty"
-        ))),
-        other => Err(Issue::new(format!(
-            "policy {number}: `{key}` must be a string, not {}",
-            other.type_str()
-        ))),
+/// The faults being found in one file.
+#[derive(Default)]
+struct Found(Vec<Issue>);
+
+impl Found {
+    fn at(&mut self, span: &Range<usize>, message: impl Into<String>) {
+        self.0.push(Issue::new(message, Some(span.clone())));
     }
 }
 
-/// One `[[policy]]` table: the rule, or every fault in it.
-fn rule(number: usize, value: &toml::Value) -> Result<Rule, Vec<Issue>> {
-    let toml::Value::Table(table) = value else {
-        return Err(vec![Issue::new(format!(
-            "policy {number} must be a table, not {}",
-            value.type_str()
-        ))]);
-    };
-    let mut issues = Vec::new();
-    for key in table.keys() {
-        if !RULE_KEYS.contains(&key.as_str()) {
-            issues.push(Issue::new(format!(
-                "policy {number}: unknown key `{key}`: expected {}",
-                list(&RULE_KEYS)
-            )));
+/// The word of `default` or `direction`, in a message named *what*.
+fn choice(value: &Spanned<DeValue<'_>>, what: &str, found: &mut Found) -> Option<Choice> {
+    match value.get_ref() {
+        DeValue::String(word) => {
+            let choice = Choice::parse(word);
+            if choice.is_none() {
+                found.at(
+                    &value.span(),
+                    format!("{what} must be {WORDS}, not \"{word}\""),
+                );
+            }
+            choice
         }
-    }
-    let kind = match table.get("kind") {
-        None => {
-            issues.push(Issue::new(format!("policy {number}: `kind` is required")));
+        other => {
+            found.at(
+                &value.span(),
+                format!("{what} must be {WORDS}, not {}", type_name(other)),
+            );
             None
         }
-        Some(value) => match text(number, "kind", value) {
-            Ok(kind) if KINDS.contains(&kind) => Some(kind.to_owned()),
-            Ok(kind) => {
-                issues.push(Issue::new(format!(
-                    "policy {number}: unknown kind `{kind}`: expected {}",
-                    list(&KINDS)
-                )));
-                None
-            }
-            Err(issue) => {
-                issues.push(issue);
-                None
-            }
-        },
-    };
-    let mut name = |key: &str| -> Option<String> {
-        match text(number, key, table.get(key)?) {
-            Ok(name) => Some(name.to_owned()),
-            Err(issue) => {
-                issues.push(issue);
-                None
-            }
-        }
-    };
-    let platform = name("platform");
-    let tenant = name("tenant");
-    let fields = match table.get("fields") {
-        None => None,
-        Some(value) => match patterns(number, value) {
-            Ok(patterns) => Some(patterns),
-            Err(found) => {
-                issues.extend(found);
-                None
-            }
-        },
-    };
-    let direction = match table.get("direction") {
-        None => {
-            issues.push(Issue::new(format!(
-                "policy {number}: `direction` is required"
-            )));
+    }
+}
+
+/// A non-empty string value of a rule's key.
+fn text<'v>(
+    number: usize,
+    key: &str,
+    value: &'v Spanned<DeValue<'_>>,
+    found: &mut Found,
+) -> Option<&'v str> {
+    match value.get_ref() {
+        DeValue::String(text) if !text.is_empty() => Some(text),
+        DeValue::String(_) => {
+            found.at(
+                &value.span(),
+                format!("policy {number}: `{key}` must not be empty"),
+            );
             None
         }
-        Some(value) => match choice(value, &format!("policy {number}: `direction`")) {
-            Ok(choice) => Some(choice),
-            Err(issue) => {
-                issues.push(issue);
+        other => {
+            found.at(
+                &value.span(),
+                format!(
+                    "policy {number}: `{key}` must be a string, not {}",
+                    type_name(other)
+                ),
+            );
+            None
+        }
+    }
+}
+
+/// The whole number of days of `inflight_max_age`.
+fn days(value: &Spanned<DeValue<'_>>, found: &mut Found) -> Option<u64> {
+    match value.get_ref() {
+        DeValue::Integer(number) => {
+            let digits: String = number.as_str().chars().filter(|c| *c != '_').collect();
+            match i64::from_str_radix(&digits, number.radix()) {
+                Ok(days) if days >= 1 => Some(days.unsigned_abs()),
+                Ok(days) => {
+                    found.at(
+                        &value.span(),
+                        format!("`inflight_max_age` must be at least 1 day, not {days}"),
+                    );
+                    None
+                }
+                Err(_) => {
+                    found.at(
+                        &value.span(),
+                        "`inflight_max_age` is out of range: a whole number of days up to \
+                         9223372036854775807",
+                    );
+                    None
+                }
+            }
+        }
+        other => {
+            found.at(
+                &value.span(),
+                format!(
+                    "`inflight_max_age` must be a whole number of days, not {}",
+                    type_name(other)
+                ),
+            );
+            None
+        }
+    }
+}
+
+/// One file: what it sets, or every fault in it.
+fn layer(text: &str, plugins: &[String]) -> Result<Layer, Vec<Issue>> {
+    let document = DeTable::parse(text).map_err(|error| {
+        vec![Issue::new(
+            format!("{FILE_NAME} is not valid TOML: {}", error.message()),
+            error.span(),
+        )]
+    })?;
+    let mut found = Found::default();
+    let mut layer = Layer::default();
+    for (key, value) in document.get_ref() {
+        match key.get_ref().as_ref() {
+            "default" => layer.default = choice(value, "default", &mut found),
+            "inflight_max_age" => layer.inflight_max_age = days(value, &mut found),
+            "policy" => layer.rules = rules(value, text, plugins, &mut found),
+            other => found.at(
+                &key.span(),
+                format!("unknown key `{other}`: expected {}", list(&TOP_KEYS)),
+            ),
+        }
+    }
+    if found.0.is_empty() {
+        Ok(layer)
+    } else {
+        // In the order of the file: the table is read by key.
+        found
+            .0
+            .sort_by_key(|issue| issue.span.as_ref().map(|span| span.start));
+        Err(found.0)
+    }
+}
+
+/// The `[[policy]]` tables: the rules, each checked and then each against the
+/// others for overlap. `None` when a rule has a fault (it is in `found`).
+fn rules(
+    value: &Spanned<DeValue<'_>>,
+    source: &str,
+    plugins: &[String],
+    found: &mut Found,
+) -> Option<Vec<Rule>> {
+    let DeValue::Array(tables) = value.get_ref() else {
+        found.at(
+            &value.span(),
+            format!(
+                "`policy` must be an array of tables (`[[policy]]`), not {}",
+                type_name(value.get_ref())
+            ),
+        );
+        return None;
+    };
+    let mut read: Vec<Option<(Rule, Range<usize>)>> = Vec::new();
+    let mut starts: Vec<usize> = Vec::new();
+    let line = |at: usize| {
+        source
+            .bytes()
+            .take(at)
+            .filter(|byte| *byte == b'\n')
+            .count()
+            + 1
+    };
+    for (index, table) in tables.iter().enumerate() {
+        read.push(rule(index + 1, table, plugins, found).map(|rule| (rule, table.span())));
+        starts.push(table.span().start);
+    }
+    for (left, first) in read.iter().enumerate() {
+        for (right, second) in read.iter().enumerate().skip(left + 1) {
+            if let (Some((first, _)), Some((second, span))) = (first, second)
+                && first.overlaps(second)
+            {
+                found.at(
+                    span,
+                    format!(
+                        "policy {} (line {}) and policy {} (line {}) overlap: both can match one \
+                         difference of kind `{}` at the same specificity, so the direction is \
+                         ambiguous",
+                        left + 1,
+                        line(starts[left]),
+                        right + 1,
+                        line(starts[right]),
+                        first.kind
+                    ),
+                );
+            }
+        }
+    }
+    read.into_iter()
+        .map(|rule| rule.map(|(rule, _)| rule))
+        .collect()
+}
+
+/// One `[[policy]]` table: the rule, or `None` with its faults in `found`.
+fn rule(
+    number: usize,
+    value: &Spanned<DeValue<'_>>,
+    plugins: &[String],
+    found: &mut Found,
+) -> Option<Rule> {
+    let DeValue::Table(table) = value.get_ref() else {
+        found.at(
+            &value.span(),
+            format!(
+                "policy {number} must be a table, not {}",
+                type_name(value.get_ref())
+            ),
+        );
+        return None;
+    };
+    let before = found.0.len();
+    for (key, _) in table {
+        if !RULE_KEYS.contains(&key.get_ref().as_ref()) {
+            found.at(
+                &key.span(),
+                format!(
+                    "policy {number}: unknown key `{}`: expected {}",
+                    key.get_ref(),
+                    list(&RULE_KEYS)
+                ),
+            );
+        }
+    }
+    let member = |name: &str| table.iter().find(|(key, _)| key.get_ref() == name);
+    let kind = match member("kind") {
+        None => {
+            found.at(
+                &value.span(),
+                format!("policy {number}: `kind` is required"),
+            );
+            None
+        }
+        Some((_, kind)) => text(number, "kind", kind, found).and_then(|name| {
+            if KINDS.contains(&name) {
+                Some(name.to_owned())
+            } else {
+                found.at(
+                    &kind.span(),
+                    format!(
+                        "policy {number}: unknown kind `{name}`: expected {}",
+                        list(&KINDS)
+                    ),
+                );
                 None
             }
-        },
+        }),
     };
-    if let (Some(kind), Some(Choice::Resolve(direction))) = (&kind, direction)
-        && !direction.supported_by(kind)
-    {
-        issues.push(Issue::new(format!(
-            "policy {number}: kind `{kind}` supports only the direction `repository`, \
-             not `{}`",
-            direction.as_str()
-        )));
+    let platform = member("platform")
+        .and_then(|(_, platform)| platform_name(number, platform, plugins, found));
+    let tenant = member("tenant")
+        .and_then(|(_, tenant)| text(number, "tenant", tenant, found))
+        .map(str::to_owned);
+    let fields = member("fields").and_then(|(_, fields)| patterns(number, fields, found));
+    let direction = match member("direction") {
+        None => {
+            found.at(
+                &value.span(),
+                format!("policy {number}: `direction` is required"),
+            );
+            None
+        }
+        Some((_, direction)) => choice(direction, &format!("policy {number}: `direction`"), found),
+    };
+    if let Some(kind) = &kind {
+        let own = |key: &str| member(key).map_or_else(|| value.span(), |(_, own)| own.span());
+        kind_checks(
+            number,
+            kind,
+            platform
+                .as_deref()
+                .map(|platform| (platform, own("platform"))),
+            direction.map(|direction| (direction, own("direction"))),
+            found,
+        );
     }
-    match (kind, direction, issues.is_empty()) {
-        (Some(kind), Some(direction), true) => Ok(Rule {
+    match (kind, direction) {
+        (Some(kind), Some(direction)) if found.0.len() == before => Some(Rule {
             kind,
             platform,
             tenant,
             fields,
             direction,
         }),
-        _ => Err(issues),
+        _ => None,
+    }
+}
+
+/// The platform a rule names: a built-in one or one of `plugins`, in its own
+/// case.
+fn platform_name(
+    number: usize,
+    platform: &Spanned<DeValue<'_>>,
+    plugins: &[String],
+    found: &mut Found,
+) -> Option<String> {
+    let name = text(number, "platform", platform, found)?;
+    if platforms::is_builtin(name) || plugins.iter().any(|plugin| plugin == name) {
+        return Some(name.to_owned());
+    }
+    let mut known: Vec<&str> = platforms::ids();
+    known.extend(plugins.iter().map(String::as_str));
+    found.at(
+        &platform.span(),
+        format!(
+            "policy {number}: unknown platform `{name}`: expected one of {}",
+            list(&known)
+        ),
+    );
+    None
+}
+
+/// What a kind allows of a rule: a Sysdig kind only on `sysdig`, and only the
+/// directions it supports. *platform* and *direction* come with the span of
+/// their value.
+fn kind_checks(
+    number: usize,
+    kind: &str,
+    platform: Option<(&str, Range<usize>)>,
+    direction: Option<(Choice, Range<usize>)>,
+    found: &mut Found,
+) {
+    if let Some((platform, span)) = platform
+        && kind != RULE
+        && platform != SYSDIG
+    {
+        found.at(
+            &span,
+            format!(
+                "policy {number}: kind `{kind}` is a Sysdig kind: it has no objects on \
+                 platform `{platform}`"
+            ),
+        );
+    }
+    if let Some((Choice::Resolve(direction), span)) = direction
+        && !direction.supported_by(kind)
+    {
+        found.at(
+            &span,
+            format!(
+                "policy {number}: kind `{kind}` supports only the direction `repository`, \
+                 not `{}`",
+                direction.as_str()
+            ),
+        );
     }
 }
 
 /// A rule's `fields`: path patterns.
-fn patterns(number: usize, value: &toml::Value) -> Result<Vec<Pattern>, Vec<Issue>> {
-    let toml::Value::Array(entries) = value else {
-        return Err(vec![Issue::new(format!(
-            "policy {number}: `fields` must be an array of path patterns, not {}",
-            value.type_str()
-        ))]);
+fn patterns(
+    number: usize,
+    value: &Spanned<DeValue<'_>>,
+    found: &mut Found,
+) -> Option<Vec<Pattern>> {
+    let DeValue::Array(entries) = value.get_ref() else {
+        found.at(
+            &value.span(),
+            format!(
+                "policy {number}: `fields` must be an array of path patterns, not {}",
+                type_name(value.get_ref())
+            ),
+        );
+        return None;
     };
     if entries.is_empty() {
-        return Err(vec![Issue::new(format!(
-            "policy {number}: `fields` must name at least one path pattern"
-        ))]);
+        found.at(
+            &value.span(),
+            format!("policy {number}: `fields` must name at least one path pattern"),
+        );
+        return None;
     }
-    let mut issues = Vec::new();
-    let mut found = Vec::new();
+    let before = found.0.len();
+    let mut read = Vec::new();
     for entry in entries {
-        let toml::Value::String(pattern) = entry else {
-            issues.push(Issue::new(format!(
-                "policy {number}: `fields` holds {}, not a path pattern",
-                entry.type_str()
-            )));
+        let DeValue::String(pattern) = entry.get_ref() else {
+            found.at(
+                &entry.span(),
+                format!(
+                    "policy {number}: `fields` holds {}, not a path pattern",
+                    type_name(entry.get_ref())
+                ),
+            );
             continue;
         };
+        if pattern.is_empty() {
+            found.at(
+                &entry.span(),
+                format!(
+                    "policy {number}: `fields` holds an empty pattern, which covers every \
+                     path: name the path"
+                ),
+            );
+            continue;
+        }
         match path::parse_pattern(pattern) {
-            Some(segments) => found.push(segments),
-            None => issues.push(Issue::new(format!(
-                "policy {number}: `fields` holds \"{pattern}\", which is not a path pattern"
-            ))),
+            Some(segments) => read.push(segments),
+            None => found.at(
+                &entry.span(),
+                format!(
+                    "policy {number}: `fields` holds \"{pattern}\", which is not a path pattern"
+                ),
+            ),
         }
     }
-    if issues.is_empty() {
-        Ok(found)
-    } else {
-        Err(issues)
-    }
+    (found.0.len() == before).then_some(read)
 }
 
 /// `validate`'s drift policy check ([`opentide_workspace::validate::DriftPolicyCheck`]):
@@ -643,21 +914,41 @@ impl opentide_workspace::validate::DriftPolicyCheck for Check {
     fn check(
         &self,
         fs: &dyn FileSystem,
-        root: &Path,
+        folders: &[PathBuf],
+        plugins: &[String],
     ) -> Vec<opentide_workspace::validate::DriftPolicyFault> {
-        match Policy::load(fs, root) {
+        match Policy::load(fs, folders, plugins) {
             Ok(_) => Vec::new(),
-            Err(invalid) => invalid
-                .issues
-                .into_iter()
-                .map(|issue| {
-                    let fault = opentide_workspace::validate::DriftPolicyFault::new(issue.message);
-                    match issue.span {
-                        Some(span) => fault.at(span),
-                        None => fault,
-                    }
-                })
-                .collect(),
+            Err(invalid) => faults(invalid),
         }
     }
+
+    fn check_text(
+        &self,
+        text: &str,
+        plugins: &[String],
+    ) -> Vec<opentide_workspace::validate::DriftPolicyFault> {
+        match Policy::parse(text, plugins) {
+            Ok(_) => Vec::new(),
+            Err(invalid) => faults(invalid),
+        }
+    }
+}
+
+/// Each fault of *invalid* as `validate`'s fault.
+fn faults(invalid: Invalid) -> Vec<opentide_workspace::validate::DriftPolicyFault> {
+    invalid
+        .issues
+        .into_iter()
+        .map(|issue| {
+            let mut fault = opentide_workspace::validate::DriftPolicyFault::new(issue.message);
+            if let Some(span) = issue.span {
+                fault = fault.at(span);
+            }
+            if let Some(file) = issue.file {
+                fault = fault.in_file(file);
+            }
+            fault
+        })
+        .collect()
 }

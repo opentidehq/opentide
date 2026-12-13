@@ -2812,6 +2812,10 @@ impl Session {
         if crate::falco_config::is_falco_configuration(&path) {
             placed.extend(self.falco_findings(doc.root, &doc.text));
         }
+        // The drift policy, read by the host's check (`drift_policy_invalid`).
+        if crate::drift_config::is_drift_configuration(&path) {
+            placed.extend(crate::drift_config::diagnostics(&doc.text));
+        }
         placed
     }
 

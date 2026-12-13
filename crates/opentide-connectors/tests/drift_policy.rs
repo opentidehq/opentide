@@ -37,11 +37,11 @@ fn fixtures(folder: &str) -> Vec<(String, String)> {
 }
 
 fn policy(text: &str) -> Policy {
-    Policy::parse(text).unwrap_or_else(|error| panic!("{text}\n=> {error}"))
+    Policy::parse(text, &[]).unwrap_or_else(|error| panic!("{text}\n=> {error}"))
 }
 
 fn invalid(text: &str) -> Invalid {
-    match Policy::parse(text) {
+    match Policy::parse(text, &[]) {
         Ok(policy) => panic!("{text}\n=> accepted as {policy:?}"),
         Err(error) => error,
     }
@@ -65,9 +65,9 @@ fn path_of(text: &str) -> Vec<Segment> {
 #[test]
 fn every_valid_fixture_loads() {
     let files = fixtures("valid");
-    assert!(files.len() >= 3, "the valid fixtures are not here");
+    assert!(files.len() >= 4, "the valid fixtures are not here");
     for (name, text) in files {
-        if let Err(error) = Policy::parse(&text) {
+        if let Err(error) = Policy::parse(&text, &[]) {
             panic!("valid/{name} must load: {error}");
         }
     }
@@ -76,7 +76,7 @@ fn every_valid_fixture_loads() {
 #[test]
 fn every_invalid_fixture_raises_the_code_on_its_first_line() {
     let files = fixtures("invalid");
-    assert!(files.len() >= 6, "the invalid fixtures are not here");
+    assert!(files.len() >= 9, "the invalid fixtures are not here");
     for (name, text) in files {
         let first = text.lines().next().unwrap();
         let expected = first
@@ -158,13 +158,16 @@ fn the_specificity_fixture_lets_the_most_specific_rule_win() {
 #[test]
 fn a_missing_file_is_default_report_with_no_rules() {
     let fs = MemoryFs::default();
-    let policy = Policy::load(&fs, Path::new("/ws")).unwrap();
+    let policy = Policy::load_workspace(&fs, Path::new("/ws"), &[]).unwrap();
     assert_eq!(policy, Policy::default());
     assert_eq!(policy.inflight_max_age(), 14);
     assert_eq!(policy.inflight_max_age(), DEFAULT_INFLIGHT_MAX_AGE);
     for kind in KINDS {
-        assert_eq!(policy.direction(kind, "p", "t", None), None);
-        assert_eq!(policy.direction(kind, "p", "t", Some(&path_of("a"))), None);
+        assert_eq!(policy.direction(kind, "splunk", "t", None), None);
+        assert_eq!(
+            policy.direction(kind, "splunk", "t", Some(&path_of("a"))),
+            None
+        );
     }
 }
 
@@ -181,12 +184,12 @@ fn load_reads_the_file_of_the_workspace() {
         format!("/ws/{FILE}"),
         "default = \"tenant\"\ninflight_max_age = 3\n",
     );
-    let policy = Policy::load(&fs, Path::new("/ws")).unwrap();
-    assert_eq!(policy.direction(RULE, "p", "t", None), TENANT);
+    let policy = Policy::load_workspace(&fs, Path::new("/ws"), &[]).unwrap();
+    assert_eq!(policy.direction(RULE, "splunk", "t", None), TENANT);
     assert_eq!(policy.inflight_max_age(), 3);
     // Another workspace's file is not this one's.
     assert_eq!(
-        Policy::load(&fs, Path::new("/other")).unwrap(),
+        Policy::load_workspace(&fs, Path::new("/other"), &[]).unwrap(),
         Policy::default()
     );
 }
@@ -200,7 +203,7 @@ fn the_file_is_where_the_configuration_files_are() {
 fn a_file_that_is_not_utf8_is_unreadable() {
     let fs = MemoryFs::default();
     fs.write(format!("/ws/{FILE}"), vec![0xff, 0xfe, b'x']);
-    let error = Policy::load(&fs, Path::new("/ws")).unwrap_err();
+    let error = Policy::load_workspace(&fs, Path::new("/ws"), &[]).unwrap_err();
     assert_eq!(error.code(), CODE);
     assert!(error.to_string().contains("cannot be read"), "{error}");
     assert!(error.to_string().contains("UTF-8"), "{error}");
@@ -211,7 +214,7 @@ fn a_file_that_cannot_be_read_is_invalid() {
     // A directory where the file belongs: not "not found", and not a policy.
     let fs = MemoryFs::default();
     fs.create_dir(format!("/ws/{FILE}"));
-    let error = Policy::load(&fs, Path::new("/ws")).unwrap_err();
+    let error = Policy::load_workspace(&fs, Path::new("/ws"), &[]).unwrap_err();
     assert_eq!(error.code(), CODE);
     assert!(error.to_string().contains("cannot be read"), "{error}");
 }
@@ -230,15 +233,15 @@ fn toml_that_does_not_parse_names_the_position() {
 #[test]
 fn default_takes_the_three_words() {
     assert_eq!(
-        policy("default = \"tenant\"").direction(RULE, "p", "t", None),
+        policy("default = \"tenant\"").direction(RULE, "splunk", "t", None),
         TENANT
     );
     assert_eq!(
-        policy("default = \"repository\"").direction(RULE, "p", "t", None),
+        policy("default = \"repository\"").direction(RULE, "splunk", "t", None),
         REPOSITORY
     );
     assert_eq!(
-        policy("default = \"report\"").direction(RULE, "p", "t", None),
+        policy("default = \"report\"").direction(RULE, "splunk", "t", None),
         None
     );
 }
@@ -368,7 +371,7 @@ fn a_rule_direction_takes_the_three_words() {
         policy(&format!(
             "[[policy]]\nkind = \"rule\"\ndirection = \"{word}\"\n"
         ))
-        .direction(RULE, "p", "t", None)
+        .direction(RULE, "splunk", "t", None)
     };
     assert_eq!(of("tenant"), TENANT);
     assert_eq!(of("repository"), REPOSITORY);
@@ -442,12 +445,22 @@ fn fields_are_path_patterns() {
 fn every_fault_of_the_file_is_reported() {
     let error = invalid(
         "default = \"x\"\nmode = 1\n[[policy]]\nkind = \"nope\"\ndirection = \"y\"\n\
-         [[policy]]\nplatform = \"p\"\n",
+         [[policy]]\nplatform = \"splunk\"\n",
     );
     assert_eq!(error.issues.len(), 6, "{error:?}");
     let shown = error.to_string();
     assert!(shown.contains("; "), "{shown}");
-    assert!(shown.starts_with("unknown key `mode`"), "{shown}");
+    assert!(shown.starts_with("default must be"), "{shown}");
+    // In the order of the file.
+    let starts: Vec<usize> = error
+        .issues
+        .iter()
+        .map(|issue| issue.span.clone().unwrap().start)
+        .collect();
+    assert!(
+        starts.windows(2).all(|pair| pair[0] <= pair[1]),
+        "{starts:?}"
+    );
 }
 
 // ---- kinds that support one direction ----
@@ -627,27 +640,30 @@ fn a_rule_of_report_shadows_the_rules_less_specific_than_it() {
 fn a_rule_with_fields_covers_what_is_below_its_pattern() {
     let policy = rules(&["kind = \"rule\"\nfields = [\"queries\"]\ndirection = \"tenant\""]);
     assert_eq!(
-        policy.direction(RULE, "p", "t", Some(&path_of("queries"))),
+        policy.direction(RULE, "splunk", "t", Some(&path_of("queries"))),
         TENANT
     );
     assert_eq!(
-        policy.direction(RULE, "p", "t", Some(&path_of("queries[0].query"))),
+        policy.direction(RULE, "splunk", "t", Some(&path_of("queries[0].query"))),
         TENANT
     );
     assert_eq!(
-        policy.direction(RULE, "p", "t", Some(&path_of("other"))),
+        policy.direction(RULE, "splunk", "t", Some(&path_of("other"))),
         None
     );
     // The pattern is the member, not a prefix of its name.
     assert_eq!(
-        policy.direction(RULE, "p", "t", Some(&path_of("queries2"))),
+        policy.direction(RULE, "splunk", "t", Some(&path_of("queries2"))),
         None
     );
     // A pattern does not cover the object above it.
     let deep = rules(&["kind = \"rule\"\nfields = [\"a.b\"]\ndirection = \"tenant\""]);
-    assert_eq!(deep.direction(RULE, "p", "t", Some(&path_of("a"))), None);
     assert_eq!(
-        deep.direction(RULE, "p", "t", Some(&path_of("a.b.c"))),
+        deep.direction(RULE, "splunk", "t", Some(&path_of("a"))),
+        None
+    );
+    assert_eq!(
+        deep.direction(RULE, "splunk", "t", Some(&path_of("a.b.c"))),
         TENANT
     );
 }
@@ -657,7 +673,7 @@ fn wildcards_match_one_key_or_one_index() {
     let policy = rules(&[
         "kind = \"rule\"\nfields = [\"action.*\", \"items[].name\"]\ndirection = \"repository\"",
     ]);
-    let of = |text: &str| policy.direction(RULE, "p", "t", Some(&path_of(text)));
+    let of = |text: &str| policy.direction(RULE, "splunk", "t", Some(&path_of(text)));
     assert_eq!(of("action.x"), REPOSITORY);
     assert_eq!(of("action.\\*"), REPOSITORY);
     assert_eq!(of("action"), None);
@@ -667,11 +683,11 @@ fn wildcards_match_one_key_or_one_index() {
     // An escaped `\*` in a pattern is the literal key.
     let literal = rules(&["kind = \"rule\"\nfields = [\"a.\\\\*\"]\ndirection = \"tenant\""]);
     assert_eq!(
-        literal.direction(RULE, "p", "t", Some(&path_of("a.\\*"))),
+        literal.direction(RULE, "splunk", "t", Some(&path_of("a.\\*"))),
         TENANT
     );
     assert_eq!(
-        literal.direction(RULE, "p", "t", Some(&path_of("a.b"))),
+        literal.direction(RULE, "splunk", "t", Some(&path_of("a.b"))),
         None
     );
 }
@@ -684,12 +700,12 @@ fn a_rule_with_fields_never_matches_a_finding_with_no_field() {
     let policy = policy(
         "default = \"report\"\n\
          [[policy]]\nkind = \"rule\"\nfields = [\"a\"]\ndirection = \"repository\"\n\
-         [[policy]]\nkind = \"rule\"\nplatform = \"p\"\ndirection = \"tenant\"\n",
+         [[policy]]\nkind = \"rule\"\nplatform = \"splunk\"\ndirection = \"tenant\"\n",
     );
-    assert_eq!(policy.direction(RULE, "p", "t", None), TENANT);
-    assert_eq!(policy.direction(RULE, "q", "t", None), None);
+    assert_eq!(policy.direction(RULE, "splunk", "t", None), TENANT);
+    assert_eq!(policy.direction(RULE, "sentinel", "t", None), None);
     assert_eq!(
-        policy.direction(RULE, "p", "t", Some(&path_of("a"))),
+        policy.direction(RULE, "splunk", "t", Some(&path_of("a"))),
         REPOSITORY
     );
 }
@@ -699,36 +715,43 @@ fn a_path_as_a_finding_prints_it_is_read_back() {
     let policy =
         rules(&["kind = \"rule\"\nfields = [\"queries[].query\"]\ndirection = \"tenant\""]);
     assert_eq!(
-        policy.direction_of(RULE, "p", "t", Some("queries[0].query")),
+        policy.direction_of(RULE, "splunk", "t", Some("queries[0].query")),
         TENANT
     );
     assert_eq!(
-        policy.direction_of(RULE, "p", "t", Some("queries[0].x")),
+        policy.direction_of(RULE, "splunk", "t", Some("queries[0].x")),
         None
     );
-    assert_eq!(policy.direction_of(RULE, "p", "t", None), None);
+    assert_eq!(policy.direction_of(RULE, "splunk", "t", None), None);
     // Text that is no path has no field: only a rule without `fields` takes it.
-    assert_eq!(policy.direction_of(RULE, "p", "t", Some("queries[")), None);
+    assert_eq!(
+        policy.direction_of(RULE, "splunk", "t", Some("queries[")),
+        None
+    );
     let kind = rules(&["kind = \"rule\"\ndirection = \"repository\""]);
     assert_eq!(
-        kind.direction_of(RULE, "p", "t", Some("queries[")),
+        kind.direction_of(RULE, "splunk", "t", Some("queries[")),
         REPOSITORY
     );
-    assert_eq!(kind.direction_of(RULE, "p", "t", Some("a.b")), REPOSITORY);
-    assert_eq!(kind.direction_of(RULE, "p", "t", None), REPOSITORY);
+    assert_eq!(
+        kind.direction_of(RULE, "splunk", "t", Some("a.b")),
+        REPOSITORY
+    );
+    assert_eq!(kind.direction_of(RULE, "splunk", "t", None), REPOSITORY);
 }
 
 // ---- overlap ----
 
 fn overlaps(first: &str, second: &str) -> bool {
     let text = format!("[[policy]]\n{first}\n[[policy]]\n{second}\n");
-    match Policy::parse(&text) {
+    match Policy::parse(&text, &[]) {
         Ok(_) => false,
         Err(error) => {
             assert_eq!(error.issues.len(), 1, "{error:?}");
             let message = &error.issues[0].message;
             assert!(
-                message.starts_with("policy 1 and policy 2 overlap"),
+                message.starts_with("policy 1 (line 1) and policy 2 (line ")
+                    && message.contains(") overlap: both can match"),
                 "{message}"
             );
             true
@@ -783,35 +806,41 @@ fn platform_and_tenant_must_be_unset_in_either_rule_or_equal_in_both() {
         text
     };
     // Same level (platform): equal platforms overlap, different ones do not.
-    assert!(overlaps(&with(Some("a"), None), &with(Some("a"), None)));
-    assert!(!overlaps(&with(Some("a"), None), &with(Some("b"), None)));
+    assert!(overlaps(
+        &with(Some("splunk"), None),
+        &with(Some("splunk"), None)
+    ));
+    assert!(!overlaps(
+        &with(Some("splunk"), None),
+        &with(Some("sentinel"), None)
+    ));
     // Same level (tenant): the tenant is set in both, the platform may be
     // unset in one.
     assert!(overlaps(&with(None, Some("t")), &with(None, Some("t"))));
     assert!(!overlaps(&with(None, Some("t")), &with(None, Some("u"))));
     assert!(overlaps(
         &with(None, Some("t")),
-        &with(Some("a"), Some("t"))
+        &with(Some("splunk"), Some("t"))
     ));
     assert!(overlaps(
-        &with(Some("a"), Some("t")),
+        &with(Some("splunk"), Some("t")),
         &with(None, Some("t"))
     ));
     assert!(overlaps(
-        &with(Some("a"), Some("t")),
-        &with(Some("a"), Some("t"))
+        &with(Some("splunk"), Some("t")),
+        &with(Some("splunk"), Some("t"))
     ));
     assert!(!overlaps(
-        &with(Some("a"), Some("t")),
-        &with(Some("b"), Some("t"))
+        &with(Some("splunk"), Some("t")),
+        &with(Some("sentinel"), Some("t"))
     ));
     assert!(!overlaps(
-        &with(Some("a"), Some("t")),
-        &with(Some("a"), Some("u"))
+        &with(Some("splunk"), Some("t")),
+        &with(Some("splunk"), Some("u"))
     ));
     assert!(!overlaps(
         &with(None, Some("t")),
-        &with(Some("a"), Some("u"))
+        &with(Some("splunk"), Some("u"))
     ));
 }
 
@@ -840,9 +869,12 @@ fn fields_rule(platform: Option<&str>, tenant: Option<&str>, patterns: &[&str]) 
 fn at_the_fields_level_platform_and_tenant_still_have_to_meet() {
     let a = |platform, tenant| fields_rule(platform, tenant, &["a"]);
     assert!(overlaps(&a(None, None), &a(None, None)));
-    assert!(overlaps(&a(Some("p"), None), &a(None, None)));
-    assert!(overlaps(&a(Some("p"), Some("t")), &a(None, None)));
-    assert!(!overlaps(&a(Some("p"), None), &a(Some("q"), None)));
+    assert!(overlaps(&a(Some("splunk"), None), &a(None, None)));
+    assert!(overlaps(&a(Some("splunk"), Some("t")), &a(None, None)));
+    assert!(!overlaps(
+        &a(Some("splunk"), None),
+        &a(Some("sentinel"), None)
+    ));
     assert!(!overlaps(&a(None, Some("t")), &a(None, Some("u"))));
 }
 
@@ -903,8 +935,8 @@ fn overlap_is_decided_on_the_file_alone_and_names_the_rules() {
     assert_eq!(error.issues.len(), 1);
     assert_eq!(
         error.issues[0].message,
-        "policy 1 and policy 3 overlap: both can match one difference of kind `rule` at the \
-         same specificity, so the direction is ambiguous"
+        "policy 1 (line 1) and policy 3 (line 7) overlap: both can match one difference of \
+         kind `rule` at the same specificity, so the direction is ambiguous"
     );
     // Every pair is reported.
     let error = invalid(&format!(
@@ -925,7 +957,7 @@ fn a_rule_with_a_fault_of_its_own_takes_no_part_in_overlaps() {
     assert!(
         error.issues[1]
             .message
-            .starts_with("policy 2 and policy 3 overlap")
+            .starts_with("policy 2 (line 4) and policy 3 (line 7) overlap")
     );
 }
 
@@ -995,14 +1027,14 @@ proptest! {
         default in prop_oneof![Just("report"), Just("tenant"), Just("repository")],
         generated in prop::collection::vec(
             (
-                prop::option::of(prop_oneof![Just("p"), Just("q")]),
+                prop::option::of(prop_oneof![Just("splunk"), Just("sentinel")]),
                 prop::option::of(prop_oneof![Just("t"), Just("u")]),
                 prop::option::of(pattern_text()),
                 prop_oneof![Just("report"), Just("tenant"), Just("repository")],
             ),
             0..5,
         ),
-        platform in prop_oneof![Just("p"), Just("q"), Just("r")],
+        platform in prop_oneof![Just("splunk"), Just("sentinel"), Just("elastic")],
         tenant in prop_oneof![Just("t"), Just("u"), Just("v")],
         path in prop::option::of(prop::sample::select(witnesses())),
     ) {
@@ -1021,7 +1053,7 @@ proptest! {
             text.push_str(&format!("direction = \"{direction}\"\n"));
         }
         // Ambiguous files are refused; the matcher is for the others.
-        let Ok(policy) = Policy::parse(&text) else {
+        let Ok(policy) = Policy::parse(&text, &[]) else {
             return Ok(());
         };
         let segments = path.as_ref().map(|path| path_of(path));
@@ -1079,21 +1111,443 @@ fn the_validate_check_reports_each_fault_and_the_position_of_a_syntax_error() {
     let fs = MemoryFs::default();
     let root = Path::new("/ws");
     // No file, a valid file: nothing.
-    assert!(Check.check(&fs, root).is_empty());
+    assert!(
+        Check
+            .check(&fs, &[root.join(".opentide/configurations")], &[])
+            .is_empty()
+    );
     fs.write(format!("/ws/{FILE}"), "default = \"report\"\n");
-    assert!(Check.check(&fs, root).is_empty());
+    assert!(
+        Check
+            .check(&fs, &[root.join(".opentide/configurations")], &[])
+            .is_empty()
+    );
     // Two faults: both, with the messages of the loader and no position.
     fs.write(format!("/ws/{FILE}"), "default = \"x\"\nmode = 1\n");
-    let faults = Check.check(&fs, root);
+    let faults = Check.check(&fs, &[root.join(".opentide/configurations")], &[]);
     let expected = invalid("default = \"x\"\nmode = 1\n");
     assert_eq!(faults.len(), 2);
     for (fault, issue) in faults.iter().zip(&expected.issues) {
         assert_eq!(fault.message, issue.message);
-        assert_eq!(fault.span, None);
+        assert_eq!(fault.span, issue.span);
+        assert!(fault.span.is_some());
     }
     // A syntax error carries the position TOML names.
     fs.write(format!("/ws/{FILE}"), "a = \n");
-    let faults = Check.check(&fs, root);
+    let faults = Check.check(&fs, &[root.join(".opentide/configurations")], &[]);
     assert_eq!(faults.len(), 1);
     assert!(faults[0].span.is_some());
+}
+
+// ---- where a fault is ----
+
+/// The text of *text* a fault points at.
+fn at<'t>(text: &'t str, issue: &opentide_connectors::drift::policy::Issue) -> &'t str {
+    text.get(issue.span.clone().unwrap()).unwrap()
+}
+
+#[test]
+fn a_fault_points_at_the_key_or_the_value_at_fault() {
+    let text = "default = \"both\"\nmode = 1\ninflight_max_age = 0\n\n[[policy]]\nkind = \"nope\"\n\
+                direction = \"x\"\nstatus = 1\nfields = [\"a\", \"b[\"]\n";
+    let error = invalid(text);
+    let found: Vec<(&str, &str)> = error
+        .issues
+        .iter()
+        .map(|issue| (at(text, issue), issue.message.as_str()))
+        .collect();
+    let spans: Vec<&str> = found.iter().map(|(span, _)| *span).collect();
+    // Values at fault: the word, the number, the bad pattern; keys at fault:
+    // the unknown ones.
+    assert!(spans.contains(&"\"both\""), "{found:?}");
+    assert!(spans.contains(&"mode"), "{found:?}");
+    assert!(spans.contains(&"0"), "{found:?}");
+    assert!(spans.contains(&"\"nope\""), "{found:?}");
+    assert!(spans.contains(&"\"x\""), "{found:?}");
+    assert!(spans.contains(&"status"), "{found:?}");
+    assert!(spans.contains(&"\"b[\""), "{found:?}");
+    // And every message names the key.
+    for (_, message) in &found {
+        assert!(
+            message.contains('`') || message.contains("default"),
+            "{message}"
+        );
+    }
+}
+
+#[test]
+fn an_overlap_points_at_the_later_rule() {
+    let text = format!("[[policy]]\n{RULE_TENANT}\n[[policy]]\n{RULE_REPOSITORY}\n");
+    let error = invalid(&text);
+    let span = error.issues[0].span.clone().unwrap();
+    // The second table, not the first.
+    assert!(span.start > text.find("[[policy]]").unwrap(), "{span:?}");
+    assert!(
+        text.get(span.start..).unwrap().contains("repository"),
+        "{span:?}"
+    );
+}
+
+#[test]
+fn a_syntax_error_and_a_fault_of_the_meaning_each_have_a_position() {
+    let text = "default = \n";
+    assert!(invalid(text).issues[0].span.is_some());
+    let text = "# c\nmode = 1\n";
+    let issue = &invalid(text).issues[0];
+    assert_eq!(at(text, issue), "mode");
+}
+
+// ---- the platforms ----
+
+#[test]
+fn a_platform_is_a_registered_platform_in_its_own_case() {
+    for name in ["splunk", "sentinel", "sysdig", "datadog", "google_secops"] {
+        policy(&format!(
+            "[[policy]]\nkind = \"rule\"\nplatform = \"{name}\"\ndirection = \"tenant\""
+        ));
+    }
+    for bad in ["Splunk", "splunkk", "SPLUNK", "splunk "] {
+        let message = fault(&format!(
+            "[[policy]]\nkind = \"rule\"\nplatform = \"{bad}\"\ndirection = \"tenant\""
+        ));
+        assert!(
+            message.starts_with(&format!(
+                "policy 1: unknown platform `{bad}`: expected one of "
+            )),
+            "{message}"
+        );
+        assert!(message.contains("`splunk`"), "{message}");
+    }
+}
+
+#[test]
+fn a_plugin_platform_is_a_platform_when_the_caller_names_it() {
+    let text = "[[policy]]\nkind = \"rule\"\nplatform = \"acme\"\ndirection = \"tenant\"";
+    assert!(Policy::parse(text, &[]).is_err());
+    let plugins = vec!["acme".to_owned()];
+    let policy = Policy::parse(text, &plugins).unwrap();
+    assert_eq!(policy.direction(RULE, "acme", "t", None), TENANT);
+    // A built-in platform stays one, and the list names the plugin.
+    let message = Policy::parse(&text.replace("acme", "nope"), &plugins)
+        .unwrap_err()
+        .issues[0]
+        .message
+        .clone();
+    assert!(
+        message.contains("`acme`") && message.contains("`splunk`"),
+        "{message}"
+    );
+}
+
+#[test]
+fn a_sysdig_kind_is_not_on_another_platform() {
+    for kind in [FALCO_DEFINITION, POLICY_MEMBERSHIP, POLICY_NAME] {
+        policy(&format!(
+            "[[policy]]\nkind = \"{kind}\"\nplatform = \"sysdig\"\ndirection = \"repository\""
+        ));
+        assert_eq!(
+            fault(&format!(
+                "[[policy]]\nkind = \"{kind}\"\nplatform = \"splunk\"\ndirection = \"repository\""
+            )),
+            format!(
+                "policy 1: kind `{kind}` is a Sysdig kind: it has no objects on platform `splunk`"
+            )
+        );
+    }
+    // `rule` is on every platform.
+    policy("[[policy]]\nkind = \"rule\"\nplatform = \"splunk\"\ndirection = \"repository\"");
+}
+
+// ---- an empty pattern ----
+
+#[test]
+fn an_empty_pattern_covers_every_path_and_is_refused() {
+    assert_eq!(
+        fault("[[policy]]\nkind = \"rule\"\nfields = [\"\"]\ndirection = \"tenant\""),
+        "policy 1: `fields` holds an empty pattern, which covers every path: name the path"
+    );
+    assert_eq!(
+        invalid("[[policy]]\nkind = \"rule\"\nfields = [\"a\", \"\"]\ndirection = \"tenant\"")
+            .issues
+            .len(),
+        1
+    );
+    // The empty key is a pattern: `\e`.
+    policy("[[policy]]\nkind = \"rule\"\nfields = ['\\e']\ndirection = \"tenant\"");
+}
+
+// ---- layers ----
+
+fn layered(workspace: Option<&str>, parent: Option<&str>) -> MemoryFs {
+    let fs = MemoryFs::default();
+    for (folder, text) in [
+        ("/ws/.opentide/configurations", workspace),
+        ("/.opentide/configurations", parent),
+    ] {
+        fs.create_dir(folder);
+        if let Some(text) = text {
+            fs.write(format!("{folder}/drift.toml"), text);
+        }
+    }
+    fs
+}
+
+fn folders() -> Vec<std::path::PathBuf> {
+    vec![
+        "/ws/.opentide/configurations".into(),
+        "/.opentide/configurations".into(),
+    ]
+}
+
+#[test]
+fn the_parent_instances_file_is_the_later_layer_and_wins() {
+    // Only one layer has a file: it applies, whichever it is.
+    let fs = layered(None, Some("default = \"tenant\"\ninflight_max_age = 3\n"));
+    let policy = Policy::load(&fs, &folders(), &[]).unwrap();
+    assert_eq!(policy.direction(RULE, "splunk", "t", None), TENANT);
+    assert_eq!(policy.inflight_max_age(), 3);
+    let fs = layered(Some("default = \"tenant\"\ninflight_max_age = 3\n"), None);
+    let policy = Policy::load(&fs, &folders(), &[]).unwrap();
+    assert_eq!(policy.direction(RULE, "splunk", "t", None), TENANT);
+    // A key the parent sets replaces the workspace's; one it does not set
+    // keeps the workspace's.
+    let fs = layered(
+        Some("default = \"repository\"\ninflight_max_age = 3\n"),
+        Some("default = \"tenant\"\n"),
+    );
+    let policy = Policy::load(&fs, &folders(), &[]).unwrap();
+    assert_eq!(policy.direction(RULE, "splunk", "t", None), TENANT);
+    assert_eq!(policy.inflight_max_age(), 3);
+    // `[[policy]]` is an array: the parent's replaces the workspace's whole.
+    let workspace = "[[policy]]\nkind = \"rule\"\nplatform = \"splunk\"\ndirection = \"tenant\"\n\
+                     [[policy]]\nkind = \"sysdig_falco_definition\"\ndirection = \"tenant\"\n";
+    let parent =
+        "[[policy]]\nkind = \"rule\"\nplatform = \"sentinel\"\ndirection = \"repository\"\n";
+    let policy = Policy::load(&layered(Some(workspace), Some(parent)), &folders(), &[]).unwrap();
+    assert_eq!(policy.direction(RULE, "sentinel", "t", None), REPOSITORY);
+    assert_eq!(policy.direction(RULE, "splunk", "t", None), None);
+    assert_eq!(
+        policy.direction(FALCO_DEFINITION, "sysdig", "t", None),
+        None
+    );
+    // A parent that sets no `policy` keeps the workspace's array.
+    let policy = Policy::load(
+        &layered(Some(workspace), Some("default = \"repository\"\n")),
+        &folders(),
+        &[],
+    )
+    .unwrap();
+    assert_eq!(policy.direction(RULE, "splunk", "t", None), TENANT);
+    assert_eq!(policy.direction(RULE, "sentinel", "t", None), REPOSITORY);
+    // Neither has one: the default.
+    assert_eq!(
+        Policy::load(&layered(None, None), &folders(), &[]).unwrap(),
+        Policy::default()
+    );
+}
+
+#[test]
+fn every_check_runs_on_each_layers_file_on_its_own() {
+    // The parent's array replaces the workspace's whole, so the merged policy
+    // is valid; the workspace's own file is not, and is reported all the same.
+    let workspace = "[[policy]]\nkind = \"rule\"\ndirection = \"tenant\"\n\
+                     [[policy]]\nkind = \"rule\"\ndirection = \"repository\"\n";
+    let parent = "[[policy]]\nkind = \"rule\"\ndirection = \"tenant\"\n";
+    let error = Policy::load(&layered(Some(workspace), Some(parent)), &folders(), &[]).unwrap_err();
+    assert_eq!(error.issues.len(), 1, "{error:?}");
+    assert_eq!(
+        error.issues[0].file.as_deref(),
+        Some(Path::new("/ws/.opentide/configurations/drift.toml"))
+    );
+    // And a bad value in a file the next layer overrides.
+    let error = Policy::load(
+        &layered(Some("default = \"x\"\n"), Some("default = \"tenant\"\n")),
+        &folders(),
+        &[],
+    )
+    .unwrap_err();
+    assert_eq!(error.issues.len(), 1);
+}
+
+#[test]
+fn a_fault_in_the_parents_file_is_reported_at_that_file() {
+    let fs = layered(Some("default = \"tenant\"\n"), Some("mode = 1\n"));
+    let error = Policy::load(&fs, &folders(), &[]).unwrap_err();
+    assert_eq!(error.issues.len(), 1, "{error:?}");
+    assert_eq!(
+        error.issues[0].file.as_deref(),
+        Some(Path::new("/.opentide/configurations/drift.toml"))
+    );
+    // Both files' faults are found, each with its file.
+    let fs = layered(Some("default = \"x\"\n"), Some("mode = 1\n"));
+    let error = Policy::load(&fs, &folders(), &[]).unwrap_err();
+    let files: Vec<_> = error
+        .issues
+        .iter()
+        .map(|issue| issue.file.clone().unwrap())
+        .collect();
+    assert_eq!(
+        files,
+        [
+            Path::new("/ws/.opentide/configurations/drift.toml"),
+            Path::new("/.opentide/configurations/drift.toml")
+        ]
+    );
+    // A parent's file that cannot be read.
+    let fs = layered(None, None);
+    fs.write("/.opentide/configurations/drift.toml", vec![0xff, 0xfe]);
+    let error = Policy::load(&fs, &folders(), &[]).unwrap_err();
+    assert_eq!(
+        error.issues[0].file.as_deref(),
+        Some(Path::new("/.opentide/configurations/drift.toml"))
+    );
+}
+
+#[test]
+fn directions_are_parsed_by_the_one_type() {
+    assert_eq!(Direction::parse("tenant"), Some(Direction::Tenant));
+    assert_eq!(Direction::parse("repository"), Some(Direction::Repository));
+    assert_eq!(Direction::parse("report"), None);
+    assert_eq!(Direction::parse("Tenant"), None);
+}
+
+// ---- `validate` through the library: the parent instance ----
+
+fn validated(fs: &std::sync::Arc<MemoryFs>) -> opentide_workspace::validate::Validation {
+    use opentide_workspace::validate::{Check as Which, Options};
+    use opentide_workspace::{FileSystem, RootOptions, Workspace};
+    let workspace = Workspace::open(
+        std::sync::Arc::clone(fs) as std::sync::Arc<dyn FileSystem>,
+        opentide_workspace::Options {
+            roots: RootOptions {
+                repo: Some("/top/ws".into()),
+                cwd: "/top/ws".into(),
+                ..RootOptions::default()
+            },
+        },
+    )
+    .unwrap();
+    workspace.validate(&Options {
+        check: Some(Which::Configuration),
+        drift_policy: Some(&opentide_connectors::drift::policy::Check),
+        ..Options::default()
+    })
+}
+
+#[test]
+fn validate_reads_the_parent_instances_policy_and_names_its_file() {
+    let fs = std::sync::Arc::new(MemoryFs::default());
+    for dir in [
+        "/top/.opentide/configurations",
+        "/top/ws/.opentide/configurations",
+        "/top/ws/objects/rules",
+    ] {
+        fs.create_dir(dir);
+    }
+    fs.write(
+        "/top/ws/.opentide/configurations/drift.toml",
+        "default = \"tenant\"\n",
+    );
+    fs.write(
+        "/top/.opentide/configurations/drift.toml",
+        "# parent\nmode = 1\n",
+    );
+    let validation = validated(&fs);
+    let found: Vec<_> = validation
+        .report
+        .issues
+        .iter()
+        .filter(|issue| issue.code == "drift_policy_invalid")
+        .collect();
+    assert_eq!(found.len(), 1, "{:?}", validation.report.issues);
+    let issue = found[0];
+    assert_eq!(
+        issue.file_path.as_deref(),
+        Some(Path::new("/top/.opentide/configurations/drift.toml"))
+    );
+    assert_eq!((issue.line, issue.column), (Some(2), Some(1)));
+    assert_eq!(issue.end_column, Some(5));
+    assert!(validation.failed);
+    // Without the parent's fault, the run is clean.
+    fs.write(
+        "/top/.opentide/configurations/drift.toml",
+        "inflight_max_age = 2\n",
+    );
+    let validation = validated(&fs);
+    assert!(
+        validation
+            .report
+            .issues
+            .iter()
+            .all(|issue| issue.code != "drift_policy_invalid"),
+        "{:?}",
+        validation.report.issues
+    );
+}
+
+#[test]
+fn validate_reports_the_workspaces_own_fault_at_its_own_file() {
+    let fs = std::sync::Arc::new(MemoryFs::default());
+    for dir in ["/top/ws/.opentide/configurations", "/top/ws/objects/rules"] {
+        fs.create_dir(dir);
+    }
+    fs.write(
+        "/top/ws/.opentide/configurations/drift.toml",
+        "[[policy]]\nkind = \"rule\"\nplatform = \"Splunk\"\ndirection = \"tenant\"\n",
+    );
+    let validation = validated(&fs);
+    let issue = validation
+        .report
+        .issues
+        .iter()
+        .find(|issue| issue.code == "drift_policy_invalid")
+        .unwrap();
+    assert_eq!(
+        issue.path.as_deref(),
+        Some(".opentide/configurations/drift.toml")
+    );
+    assert_eq!(issue.line, Some(3));
+    assert!(issue.message.contains("unknown platform `Splunk`"));
+}
+
+// ---- `validate --watch` ----
+
+#[test]
+fn a_watch_pass_checks_the_policy_when_it_is_given_the_check() {
+    use opentide_workspace::validate::{Check as Which, Selection};
+    use opentide_workspace::watch::{Validate as _, WorkspaceValidate};
+    use opentide_workspace::{FileSystem, RootOptions, Workspace};
+    let fs = std::sync::Arc::new(MemoryFs::default());
+    for dir in ["/top/ws/.opentide/configurations", "/top/ws/objects/rules"] {
+        fs.create_dir(dir);
+    }
+    fs.write("/top/ws/.opentide/configurations/drift.toml", "mode = 1\n");
+    let workspace = Workspace::open(
+        std::sync::Arc::clone(&fs) as std::sync::Arc<dyn FileSystem>,
+        opentide_workspace::Options {
+            roots: RootOptions {
+                repo: Some("/top/ws".into()),
+                cwd: "/top/ws".into(),
+                ..RootOptions::default()
+            },
+        },
+    )
+    .unwrap();
+    let mut watch = WorkspaceValidate::new(workspace, Selection::default());
+    watch.check = Some(Which::Configuration);
+    // Without the check the file is not read ...
+    let (found, _) = watch.validate(None);
+    assert!(
+        found
+            .iter()
+            .all(|issue| issue.code != "drift_policy_invalid")
+    );
+    // ... and with it, the pass reports the fault.
+    watch.drift_policy = Some(&opentide_connectors::drift::policy::Check);
+    let (found, _) = watch.validate(None);
+    let issue = found
+        .iter()
+        .find(|issue| issue.code == "drift_policy_invalid")
+        .unwrap_or_else(|| panic!("{found:?}"));
+    assert_eq!(issue.line, Some(1));
 }

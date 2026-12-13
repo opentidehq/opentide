@@ -2,7 +2,7 @@
 
 Copied unchanged from the specifications repository,
 [opentidehq/specifications](https://github.com/opentidehq/specifications),
-`fixtures/drift/policy/` (commit `c8fbb69527e91e1ec34a302094a48831b5852937` of
+`fixtures/drift/policy/` (commit `3d870ff08fc9ec6563bdf8544b9c5fee1c5e1334` of
 `main`), the fixtures of `specs/drift.md`, *The drift policy*
 (`drift.policy::1.0`, RFC 0024). Each file is a `drift.toml`.
 
