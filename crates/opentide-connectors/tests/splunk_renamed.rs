@@ -693,6 +693,68 @@ fn an_unchanged_rule_still_has_its_old_copies_deleted() {
     );
 }
 
+/// A request whose cron is `cron` as sent, and `template` as the dry run
+/// shows it.
+fn scheduled(cron: &str, template: Option<&str>) -> DeployRequest {
+    let with = |cron: &str| {
+        let mut settings: Object =
+            serde_json::from_slice::<Json>(&body(Operation::Update, A, "index=main"))
+                .unwrap()
+                .as_object()
+                .unwrap()
+                .clone();
+        settings.insert("cron_schedule".into(), Json::Str(cron.into()));
+        Json::Object(settings).to_compact().into_bytes()
+    };
+    let request = DeployRequest::new("Rule", Operation::Update, with(cron));
+    match template {
+        Some(template) => request.with_dry_body(with(template)),
+        None => request,
+    }
+}
+
+/// In `current` scheduling the send writes its own minute (#3606): a rule the
+/// tenant holds as defined is unchanged at another minute, and writes
+/// nothing; a change of the rest of the schedule is written.
+#[test]
+fn a_current_schedule_at_another_minute_is_unchanged() {
+    const DRY: &str = "<send-time:minute> */2 * * *";
+    let fake = FakeSplunk::default();
+    let first = send_outcomes(&fake, &[scheduled("07 */2 * * *", Some(DRY))]);
+    assert!(!first[0].as_ref().unwrap().unchanged());
+    fake.0.lock().unwrap().seen.clear();
+    let later = send_outcomes(&fake, &[scheduled("23 */2 * * *", Some(DRY))]);
+    assert!(later[0].as_ref().unwrap().unchanged());
+    assert!(
+        !fake
+            .0
+            .lock()
+            .unwrap()
+            .seen
+            .iter()
+            .any(|call| call.starts_with("POST Rule")),
+        "{:?}",
+        fake.0.lock().unwrap().seen
+    );
+    // The rest of the cron changed: written, at the minute of the send.
+    let slower = send_outcomes(
+        &fake,
+        &[scheduled(
+            "23 */3 * * *",
+            Some("<send-time:minute> */3 * * *"),
+        )],
+    );
+    assert!(!slower[0].as_ref().unwrap().unchanged());
+    assert_eq!(
+        fake.0.lock().unwrap().settings["Rule"]["cron_schedule"],
+        "23 */3 * * *"
+    );
+    // A request with no dry body (a `custom` or `random` schedule, or an
+    // SDK's) compares its cron as written: another minute is a write.
+    let other = send_outcomes(&fake, &[scheduled("24 */3 * * *", None)]);
+    assert!(!other[0].as_ref().unwrap().unchanged());
+}
+
 /// How many times the deploy asked who the token signs in as.
 fn context_reads(fake: &FakeSplunk) -> usize {
     fake.0
