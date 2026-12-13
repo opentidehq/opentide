@@ -4,7 +4,8 @@ use super::Run;
 use super::dispatch::Line;
 use crate::mode::Mode;
 use crate::tree::{
-    DoctorArgs, DriftArgs, MigrateArgs, MigrateCommand, RootCommand, SyncArgs, SyncCommand,
+    DoctorArgs, DriftArgs, DriftCommand, DriftFixArgs, MigrateArgs, MigrateCommand, RootCommand,
+    SyncArgs, SyncCommand,
 };
 use std::io::Write;
 
@@ -79,16 +80,20 @@ impl Run<'_> {
     fn drift(&self, args: &DriftArgs) -> crate::commands::Report {
         let interrupt = self.host.interrupt.clone();
         let interrupted = || interrupt.requested();
+        let compare = crate::commands::drift::Args {
+            platform: args.platform.as_ref().map(|platform| platform.0.clone()),
+            tenants: args.tenants.clone(),
+            strategies: args.strategies.clone(),
+            kinds: args.kinds.clone(),
+            format: args.format.clone(),
+            output: args.output.clone(),
+            allow_drift: args.allow_drift,
+        };
+        if let Some(DriftCommand::Fix(fix)) = &args.command {
+            return self.drift_fix(compare, fix, &interrupted);
+        }
         crate::commands::drift::run(
-            &crate::commands::drift::Args {
-                platform: args.platform.as_ref().map(|platform| platform.0.clone()),
-                tenants: args.tenants.clone(),
-                strategies: args.strategies.clone(),
-                kinds: args.kinds.clone(),
-                format: args.format.clone(),
-                output: args.output.clone(),
-                allow_drift: args.allow_drift,
-            },
+            &compare,
             &crate::commands::drift::Context {
                 repo: self.globals.repo.as_deref(),
                 env: self.env,
@@ -96,6 +101,61 @@ impl Run<'_> {
                 proxy: self.globals.proxy.as_deref(),
                 version: &self.host.version,
                 interrupted: &interrupted,
+            },
+        )
+    }
+
+    /// `opentide drift fix`, from its parsed arguments. `--allow-drift` is
+    /// `opentide drift`'s, so a run that names it with `fix` is refused
+    /// rather than leaving it out.
+    fn drift_fix(
+        &self,
+        compare: crate::commands::drift::Args,
+        fix: &DriftFixArgs,
+        interrupted: &(dyn Fn() -> bool + Sync),
+    ) -> crate::commands::Report {
+        use crate::commands::drift_fix::{Args, Context, Direction, To};
+        if compare.allow_drift {
+            return crate::commands::Report::usage(
+                crate::commands::drift_fix::COMMAND,
+                "--allow-drift belongs to opentide drift: a fix reports what it could not resolve \
+                 with its own exit codes",
+                crate::envelope::code::USAGE_ERROR,
+                "--allow-drift",
+                None,
+                &[],
+            );
+        }
+        let args = Args {
+            compare,
+            to: fix.to.as_deref().and_then(To::parse),
+            only: fix.only.as_deref().and_then(Direction::parse),
+            delete: fix.delete,
+            yes: fix.yes,
+        };
+        let json = self.mode == Mode::Json;
+        let lines = crate::commands::deploy_send::Lines {
+            sink: self.host.log_sink.clone(),
+            console: self.console(self.host.stderr_tty),
+            silent: matches!(self.mode, Mode::Json | Mode::Mcp),
+            quiet: self.globals.quiet,
+            progress: crate::render::progress::Progress::from_env(self.env).enabled(),
+            terminal: self.mode == Mode::Human && self.host.stderr_tty,
+            live: None,
+        };
+        crate::commands::drift_fix::run(
+            &args,
+            &Context {
+                repo: self.globals.repo.as_deref(),
+                env: self.env,
+                cwd: &self.cwd,
+                proxy: self.globals.proxy.as_deref(),
+                version: &self.host.version,
+                interrupted,
+                now: jiff::Timestamp::now(),
+                lines,
+                json,
+                debug: self.globals.debug,
             },
         )
     }

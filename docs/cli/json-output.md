@@ -23,7 +23,7 @@ Every document carries these keys next to the command's own. From 1.0 on, the en
 | Key | Type | Meaning |
 |-----|------|---------|
 | `ok` | bool | `false` when the command failed |
-| `status` | str | `completed`, `passed`, `issues`, `skipped` or `failed` |
+| `status` | str | `completed`, `passed`, `issues`, `skipped` or `failed`; `drift fix` also reports `planned` for a dry run |
 | `message` | str | The outcome in one sentence |
 | `error` | str | On every non-zero exit: the error message, as a string (the `message` unless the command names a more specific error) |
 | `warnings` | list[str] | Present when the command has warnings |
@@ -62,7 +62,10 @@ Every document carries these keys next to the command's own. From 1.0 on, the en
 | `query_unverified` | 2 | `validate query --live`: no query was rejected and none timed out, but a tenant answered at least one with a server error or a rate limit, which says nothing about the query. `unverified` lists them |
 | `deploy_bulk_refused` | 2 | `deploy` would change more rules on a tenant than `max_changed_rules` allows, and was not asked to ([Bulk changes](./deploy.md#bulk-changes)); `bulk` names each tenant, its count and the limit |
 | `drift_found` | 1 | `drift`: at least one object on a tenant differs from what the next deploy would send ([drift](./drift.md#exit-codes)); `--allow-drift` exits `0` |
-| `drift_incomplete` | 1 | `drift`: no drift was found, but some objects could not be read back |
+| `drift_incomplete` | 1 | `drift`: no drift was found, but some objects could not be read back; `drift fix`: some objects could not be read, so they were neither compared nor fixed |
+| `drift_unresolved` | 1 | `drift fix`: some findings had no direction, conflicted, held a value the repository cannot express, or are in a state 1.0 only reports ([drift fix](./drift.md#exit-codes)) |
+| `drift_fix_failed` | 1 | `drift fix`: a deploy failed; what landed is reported in `fixes`, and the rest is left as it was |
+| `drift_fix_invalid` | 1 | `drift fix`: a write-back would fail `opentide validate`. Reserved: the write-back is not available yet |
 | `query_rejected` | 1 | `validate query --live`: a tenant refused at least one query as invalid. `rejected` lists them, each with the rule's `file` and `line` |
 | `credential_unset` | 1 | `validate query --live`: a tenant's setup names an environment variable that is not set |
 | `tenant_unreachable` | 1 | `validate query --live`: a tenant did not answer, so nothing was checked on it |
