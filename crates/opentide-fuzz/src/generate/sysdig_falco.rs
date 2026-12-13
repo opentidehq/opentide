@@ -5,7 +5,7 @@
 //! write their strings in each of TOML's four forms, escapes and line-ending
 //! backslashes included.
 //!
-//! [`file`] draws one. One file in four breaks one constraint the reader
+//! [`file()`] draws one. One file in four breaks one constraint the reader
 //! checks (a fault: an unknown key, no tenants, an unknown tenant, a name
 //! that is no Falco name, a macro with items, a duplicate, a kind clash, an
 //! append that neither `and`s nor `or`s, a cycle, TOML that does not read);
@@ -260,7 +260,7 @@ fn fault(draw: &mut Draw<'_, '_>) -> String {
 }
 
 /// A `sysdig.toml`: `[platform]`, one to three `[[tenants]]`, then up to six
-/// entries; one file in four with a [`fault`] at its end.
+/// entries; one file in four with a `fault` at its end.
 pub fn file(draw: &mut Draw<'_, '_>) -> File {
     let mut out = File::default();
     let count = draw.range(1, 3);
