@@ -1,6 +1,8 @@
 //! Google Security Operations (google-secops-1.0, 0.28.0's platform rev 1.2):
 //! YARA-L 2.0 detection rules through the Chronicle API v1.
 //!
+//! - [`audit`]: `opentide drift`'s read-back of a rule, with the verdict of
+//!   [`deploy`]'s own check.
 //! - [`auth`]: access tokens from a service-account key or Application
 //!   Default Credentials, on the tenant's own client.
 //! - [`client`]: one instance's requests, the bounded waits on 429 and 503.
@@ -13,6 +15,7 @@
 //! The text a rule deploys is `opentide-schema`'s assembled rule, built by
 //! `opentide-compile`'s `google_secops` module with the requests.
 
+pub mod audit;
 pub mod auth;
 pub mod client;
 pub mod deploy;
@@ -661,6 +664,10 @@ impl Platform for GoogleSecops {
     }
 
     fn query_runner(&self) -> Option<&dyn QueryRunner> {
+        Some(self)
+    }
+
+    fn auditor(&self) -> Option<&dyn crate::connector::Auditor> {
         Some(self)
     }
 }
