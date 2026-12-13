@@ -172,13 +172,22 @@ fn rule_section(out: &mut String, finding: &Finding) {
         plain(&rule.name),
         code(&format!("{}/{}", rule.platform, rule.tenant))
     ));
-    out.push_str(&format!(
-        "kind `{}` · UUID {} · status {} · expected {}",
-        super::RULE,
-        code(&rule.uuid),
-        code(&rule.status),
-        super::expect_name(&rule.action)
-    ));
+    if let Some(key) = &rule.key {
+        // An object of another kind is named by its own key.
+        out.push_str(&format!(
+            "kind `{}` · key {}",
+            rule.kind,
+            code(&key.to_compact())
+        ));
+    } else {
+        out.push_str(&format!(
+            "kind `{}` · UUID {} · status {} · expected {}",
+            rule.kind,
+            code(&rule.uuid),
+            code(&rule.status),
+            super::expect_name(&rule.action)
+        ));
+    }
     if let Some(id) = &finding.remote_id
         && id != &rule.uuid
     {
@@ -280,11 +289,15 @@ mod tests {
                 action: "update".into(),
                 body: Json::Null,
                 compiled: None,
+                kind: super::super::RULE,
+                key: None,
+                policies: None,
             },
             remote_id: Some("00000000-0000-4000-8000-000000000001".into()),
             state,
             differences,
             reason: None,
+            info: Vec::new(),
         }
     }
 

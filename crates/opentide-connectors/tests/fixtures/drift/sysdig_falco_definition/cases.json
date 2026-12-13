@@ -1,0 +1,26 @@
+{
+  "list_in_sync": {
+    "compiled": "list"
+  },
+  "append_in_sync": {
+    "compiled": "append-macro"
+  },
+  "list_item_added_on_the_tenant": {
+    "compiled": "list"
+  },
+  "list_item_removed_on_the_tenant": {
+    "compiled": "list"
+  },
+  "list_items_reordered": {
+    "compiled": "list"
+  },
+  "list_answered_as_a_macro": {
+    "compiled": "list"
+  },
+  "removed_append_absent": {
+    "compiled": "removed-append"
+  },
+  "removed_append_still_held": {
+    "compiled": "removed-append"
+  }
+}

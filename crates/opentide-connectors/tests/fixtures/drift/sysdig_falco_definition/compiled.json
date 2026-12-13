@@ -1,0 +1,6 @@
+{
+  "kind": "macro",
+  "name": "spawned_hook",
+  "append": false,
+  "condition": "spawned_process and container"
+}

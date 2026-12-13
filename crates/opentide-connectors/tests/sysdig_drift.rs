@@ -12,7 +12,8 @@ mod cassette_support;
 use opentide_cassette::{Body, Cassette, Interaction};
 use opentide_compile::Json;
 use opentide_connectors::connector::{
-    Audit, AuditError, AuditFailure, AuditRequest, AuditState, Auditor, Expect, TenantContext,
+    Audit, AuditError, AuditFailure, AuditRequest, AuditState, Auditor, Expect, KindAuditor,
+    KindFinding, KindRequest, TenantContext,
 };
 use opentide_connectors::runtime::block_on;
 use opentide_connectors::sysdig::{self, Sysdig};
@@ -254,4 +255,178 @@ fn a_tuning_to_disable_is_expected_absent() {
         &[(RULE_URL, 404, r#"{"message":"Rule 4242 not found"}"#)],
     );
     assert_eq!(gone.unwrap().state, AuditState::InSync);
+}
+
+/// [`audit`] for a kind other than a rule: the tenant's setup lists the
+/// policies 101 and 102, and answers each of `answers` in order.
+fn audit_kind(
+    request: &KindRequest,
+    answers: &[(&str, u16, &str)],
+) -> (Result<Vec<KindFinding>, AuditError>, Vec<String>) {
+    let full = cassette_support::cassette("sysdig/deploy");
+    let interactions = answers
+        .iter()
+        .map(|(url, status, body)| answering(url, *status, body))
+        .collect();
+    let cassette = Cassette::new(&full.scenario, full.recorded_from, interactions);
+    let replay = cassette_support::replay_cassette(cassette, &[TOKEN]);
+    let setup = format!(
+        "{SETUP}policies = [{{ id = 101, name = \"runtime\" }}, {{ id = 102, name = \"second\" }}]\n"
+    );
+    let (tenant, http) = cassette_support::tenant(
+        &replay,
+        "sysdig",
+        "sysdig-eu3",
+        &setup,
+        &sysdig::http_defaults(),
+    );
+    let cancel = CancellationToken::new();
+    let cx = TenantContext {
+        tenant: &tenant,
+        http: &http,
+        cancel: &cancel,
+    };
+    let platform = Sysdig::default();
+    let audited =
+        block_on(async { KindAuditor::audit_kind(&platform, cx, request).await }).unwrap();
+    let seen = replay
+        .proxy
+        .requests()
+        .iter()
+        .map(|seen| format!("{} {}", seen.method, seen.url))
+        .collect();
+    (audited, seen)
+}
+
+const MACRO_URL: &str = "/api/secure/falco/macros/7302";
+
+#[test]
+fn a_falco_definition_is_read_by_its_recorded_id_and_only_read() {
+    use opentide_connectors::sysdig::{Content, kinds};
+    use opentide_workspace::sysdig_falco::Kind;
+    let wanted = Content::Condition("spawned_process and container".into());
+    let request = |wanted: Option<&Content>| {
+        kinds::falco_request(
+            Kind::Macro,
+            "spawned_hook",
+            false,
+            Some("7302".into()),
+            wanted,
+        )
+    };
+    let held = r#"{"id":7302,"name":"spawned_hook","append":false,"version":3,"condition":{"condition":"spawned_process and container"}}"#;
+    let (found, seen) = audit_kind(&request(Some(&wanted)), &[(MACRO_URL, 200, held)]);
+    let found = found.unwrap();
+    assert_eq!(found.len(), 1);
+    assert_eq!(found[0].audit.state, AuditState::InSync);
+    assert_eq!(seen.len(), 1, "{seen:?}");
+    assert!(
+        seen[0].starts_with("GET ") && seen[0].ends_with(MACRO_URL),
+        "{seen:?}"
+    );
+    // Edited by hand.
+    let edited = held.replace("spawned_process and container", "spawned_process");
+    let (found, _) = audit_kind(&request(Some(&wanted)), &[(MACRO_URL, 200, &edited)]);
+    assert_eq!(found.unwrap()[0].audit.state, AuditState::Drifted);
+    // A `404` naming the id is missing; one that does not is the route's.
+    let (gone, _) = audit_kind(
+        &request(Some(&wanted)),
+        &[(MACRO_URL, 404, r#"{"message":"Macro 7302 not found"}"#)],
+    );
+    assert_eq!(gone.unwrap()[0].audit.state, AuditState::Missing);
+    let error = audit_kind(&request(Some(&wanted)), &[(MACRO_URL, 404, "{}")])
+        .0
+        .unwrap_err();
+    assert_eq!(error.class, AuditFailure::Route);
+    // An append the file no longer holds is lingering while the tenant has it.
+    let (lingering, _) = audit_kind(&request(None), &[(MACRO_URL, 200, held)]);
+    assert_eq!(lingering.unwrap()[0].audit.state, AuditState::Lingering);
+    // No recorded id, nothing to read by.
+    let none = kinds::falco_request(Kind::Macro, "spawned_hook", false, None, Some(&wanted));
+    assert_eq!(
+        audit_kind(&none, &[]).0.unwrap_err().class,
+        AuditFailure::Unreadable
+    );
+}
+
+#[test]
+fn memberships_read_each_policy_by_id_once_and_note_one_joined_by_hand() {
+    use opentide_connectors::sysdig::kinds;
+    let listing = r#"[{"id":101,"name":"runtime","type":"falco","ruleNames":["Netcat Spawned"]},{"id":102,"name":"second","type":"falco","ruleNames":[]},{"id":103,"name":"hand","type":"falco","ruleNames":["Netcat Spawned"]}]"#;
+    let policy = |id: i64, names: &str| {
+        format!(r#"{{"id":{id},"name":"p","type":"falco","ruleNames":{names}}}"#)
+    };
+    // The block names no policy: the tenant's policies of its source's type
+    // (101 and 102, from the setup) are the desired ones.
+    let request =
+        kinds::membership_request("u-1", "Netcat Spawned", "syscall", None, &[101], false);
+    let (found, seen) = audit_kind(
+        &request,
+        &[
+            ("/api/v2/policies", 200, listing),
+            (
+                "/api/v2/policies/101",
+                200,
+                &policy(101, r#"["Netcat Spawned"]"#),
+            ),
+            ("/api/v2/policies/102", 200, &policy(102, "[]")),
+        ],
+    );
+    let found = found.unwrap();
+    let states: Vec<(String, &str, usize)> = found
+        .iter()
+        .map(|finding| {
+            (
+                finding.key.get("policy_id").unwrap().to_text(),
+                finding.audit.state.name(),
+                finding.notes.len(),
+            )
+        })
+        .collect();
+    // 101 holds it; 102 is desired and lacks it; 103 was joined by hand.
+    assert_eq!(
+        states,
+        [
+            ("101".to_owned(), "in_sync", 0),
+            ("102".to_owned(), "drifted", 0),
+            ("103".to_owned(), "in_sync", 1),
+        ]
+    );
+    // The listing, then each policy by id: only reads.
+    assert_eq!(seen.len(), 3, "{seen:?}");
+    assert!(seen.iter().all(|call| call.starts_with("GET ")), "{seen:?}");
+}
+
+#[test]
+fn a_policy_name_is_read_by_id_and_compared_with_its_label() {
+    use opentide_connectors::sysdig::kinds;
+    let request = kinds::policy_name_request(101, "runtime");
+    let (found, seen) = audit_kind(
+        &request,
+        &[(
+            "/api/v2/policies/101",
+            200,
+            r#"{"id":101,"name":"runtime"}"#,
+        )],
+    );
+    assert_eq!(found.unwrap()[0].audit.state, AuditState::InSync);
+    assert_eq!(seen.len(), 1, "{seen:?}");
+    let (renamed, _) = audit_kind(
+        &request,
+        &[("/api/v2/policies/101", 200, r#"{"id":101,"name":"other"}"#)],
+    );
+    assert_eq!(renamed.unwrap()[0].audit.state, AuditState::Drifted);
+    let (gone, _) = audit_kind(
+        &request,
+        &[(
+            "/api/v2/policies/101",
+            404,
+            r#"{"message":"Policy 101 not found"}"#,
+        )],
+    );
+    assert_eq!(gone.unwrap()[0].audit.state, AuditState::Missing);
+    let (refused, _) = audit_kind(&request, &[("/api/v2/policies/101", 403, "no")]);
+    let error = refused.unwrap_err();
+    assert_eq!(error.class, AuditFailure::Authentication);
+    assert!(error.stops_the_tenant());
 }

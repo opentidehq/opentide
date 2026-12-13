@@ -1,0 +1,11 @@
+{
+  "state": "drifted",
+  "differences": [
+    {
+      "path": "name",
+      "kind": "changed",
+      "expected": "opentide runtime",
+      "observed": "opentide runtime "
+    }
+  ]
+}

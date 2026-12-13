@@ -395,6 +395,23 @@ fn same_content(wanted: &Content, held: &Content) -> bool {
     }
 }
 
+/// What the entry *held*, as a `GET` answers it, holds: `None` when the answer
+/// is no entry.
+#[must_use]
+pub fn held_content(kind: EntryKind, held: &Json) -> Option<Content> {
+    let value = serde_json::to_value(held).ok()?;
+    let entry: Entry = serde_json::from_value(value).ok()?;
+    Some(entry.content(kind))
+}
+
+/// Whether the entry *held* is what the run would write for *wanted*: the
+/// check the deploy skips an unchanged `PUT` by (`same_content`), and the
+/// one `opentide drift` calls. `None` when the answer is no entry.
+#[must_use]
+pub fn unchanged(wanted: &Content, held: &Json) -> Option<bool> {
+    held_content(wanted.kind(), held).map(|held| same_content(wanted, &held))
+}
+
 fn collection(kind: EntryKind) -> &'static str {
     match kind {
         EntryKind::Macro => MACROS,
@@ -453,7 +470,7 @@ fn refusal_code(message: &str) -> &'static str {
 }
 
 impl Client<'_> {
-    fn entry_path(&self, kind: EntryKind, id: &str) -> Result<String, ConnectorError> {
+    pub(super) fn entry_path(&self, kind: EntryKind, id: &str) -> Result<String, ConnectorError> {
         Ok(format!(
             "{}/{}",
             collection(kind),
