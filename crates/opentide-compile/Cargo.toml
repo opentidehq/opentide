@@ -83,7 +83,7 @@ thiserror.workspace = true
 # The Verus proofs (#2587, xtask/verus.toml): erased from a normal build.
 vstd.workspace = true
 # Exabeam's Search window (`startTime`, `endTime`), in UTC.
-jiff.workspace = true
+jiff = { workspace = true, features = ["serde"] }
 # Log events (a rule without a status), written by the host's layer.
 tracing.workspace = true
 # `setup ci`'s pipelines are templates too (UC-3.2c, #916; `custom_syntax`

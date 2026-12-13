@@ -14,6 +14,11 @@
 
 use std::time::Duration;
 
+/// The bundled `[budget]`'s `daily_mean`: mean alerts a day.
+pub const DEFAULT_DAILY_MEAN: f64 = 5.0;
+/// The bundled `[budget]`'s `daily_peak`: alerts on the busiest day.
+pub const DEFAULT_DAILY_PEAK: u64 = 25;
+
 /// What a result does to the check, as `validate`'s severities, ordered
 /// `off` < `info` < `warning` < `error` (`specs/backtest.md`, Terminology).
 ///
@@ -54,6 +59,15 @@ impl Level {
 impl std::fmt::Display for Level {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.write_str(self.name())
+    }
+}
+
+impl<'de> serde::Deserialize<'de> for Level {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let text = String::deserialize(deserializer)?;
+        Self::parse(&text).ok_or_else(|| {
+            serde::de::Error::unknown_variant(&text, &["off", "info", "warning", "error"])
+        })
     }
 }
 
@@ -136,8 +150,8 @@ impl Budget {
     /// on, `max_increase`, `unmeasured` and `estimated_breach` unset.
     pub const fn bundled() -> Self {
         Self {
-            daily_mean: Some(5.0),
-            daily_peak: Some(25),
+            daily_mean: Some(DEFAULT_DAILY_MEAN),
+            daily_peak: Some(DEFAULT_DAILY_PEAK),
             max_increase: None,
             breach: Some(Level::Warning),
             unmeasured: None,
@@ -365,5 +379,23 @@ mod tests {
         assert_eq!(exception.owner, "soc");
         assert_eq!(exception.expires, day);
         assert!(exception.budget.is_empty());
+    }
+
+    #[test]
+    fn a_level_deserializes_from_its_name_and_from_nothing_else() {
+        for level in Level::ALL {
+            let text = format!("\"{}\"", level.name());
+            assert_eq!(serde_json::from_str::<Level>(&text).unwrap(), level);
+        }
+        for bad in ["\"Error\"", "\"fail\"", "1", "null"] {
+            assert!(serde_json::from_str::<Level>(bad).is_err(), "{bad}");
+        }
+    }
+
+    #[test]
+    fn the_resolved_defaults_are_the_bundled_budgets() {
+        assert_eq!(Budget::bundled().daily_mean, Some(DEFAULT_DAILY_MEAN));
+        assert_eq!(Budget::bundled().daily_peak, Some(DEFAULT_DAILY_PEAK));
+        assert_eq!(Budget::bundled().breach, Some(Level::default()));
     }
 }

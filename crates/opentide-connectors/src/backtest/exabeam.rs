@@ -8,4 +8,7 @@
 /// What this file's code must not contain: the names of the platform's write
 /// endpoints. Read by `tests/backtest_read_only.rs`; the strings inside this
 /// constant are not checked against themselves.
-pub(crate) const FORBIDDEN: &[&str] = &[];
+pub(crate) const FORBIDDEN: &[&str] = &[
+    // None yet: the spec names no write endpoint of this platform's search API.
+    // The platform's issue lists them from its recorded answers.
+];

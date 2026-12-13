@@ -30,6 +30,7 @@
 //! [`opentide`](https://docs.rs/opentide) crate, its Rust SDK, instead.
 
 pub mod attack;
+#[doc(hidden)]
 pub mod backtest;
 pub mod bitdefender;
 pub mod carbon_black;

@@ -8,4 +8,7 @@
 /// What this file's code must not contain: the names of the platform's write
 /// endpoints. Read by `tests/backtest_read_only.rs`; the strings inside this
 /// constant are not checked against themselves.
-pub(crate) const FORBIDDEN: &[&str] = &[];
+pub(crate) const FORBIDDEN: &[&str] = &[
+    // Splunk `saved/searches`: the rule's own saved search, which the backtest never reads or writes.
+    "saved/searches",
+];

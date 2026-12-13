@@ -5,7 +5,7 @@
 
 use std::collections::BTreeMap;
 
-use opentide_schema::configuration::backtest::Level;
+use opentide_schema::configuration::backtest::{DEFAULT_DAILY_MEAN, DEFAULT_DAILY_PEAK, Level};
 use opentide_schema::platforms::PlatformId;
 
 use super::result::Note;
@@ -100,12 +100,12 @@ impl ResolvedBudget {
             (Key::Grandfather, Source::Budget),
         ]);
         Self {
-            daily_mean: 5.0,
-            daily_peak: 25,
+            daily_mean: DEFAULT_DAILY_MEAN,
+            daily_peak: DEFAULT_DAILY_PEAK,
             max_increase: None,
-            breach: Level::Warning,
-            unmeasured: Level::Warning,
-            estimated_breach: Level::Warning,
+            breach: Level::default(),
+            unmeasured: Level::default(),
+            estimated_breach: Level::default(),
             grandfather: true,
             from,
             without_exception: None,
@@ -203,6 +203,7 @@ impl RuleFacts {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use opentide_schema::configuration::backtest::Budget;
 
     #[test]
     fn keys_are_in_the_order_a_result_prints_them() {
@@ -334,5 +335,23 @@ mod tests {
         assert_eq!(facts.severity, "");
         assert_eq!(facts.status, "");
         assert!(facts.flags.is_empty());
+    }
+
+    /// The resolved bundled budget is the schema's bundled `[budget]`, key by
+    /// key: they share their defaults, and this holds them to it.
+    #[test]
+    fn the_resolved_bundled_budget_agrees_with_the_schemas() {
+        let schema = Budget::bundled();
+        let resolved = ResolvedBudget::bundled();
+        assert_eq!(Some(resolved.daily_mean), schema.daily_mean);
+        assert_eq!(Some(resolved.daily_peak), schema.daily_peak);
+        assert_eq!(resolved.max_increase, schema.max_increase);
+        assert_eq!(Some(resolved.breach), schema.breach);
+        assert_eq!(Some(resolved.grandfather), schema.grandfather);
+        // The two keys the schema leaves unset follow `breach`.
+        assert_eq!(schema.unmeasured, None);
+        assert_eq!(schema.estimated_breach, None);
+        assert_eq!(resolved.unmeasured, resolved.breach);
+        assert_eq!(resolved.estimated_breach, resolved.breach);
     }
 }

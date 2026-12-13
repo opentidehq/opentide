@@ -47,11 +47,11 @@ pub mod plan;
 pub mod carbon_black;
 pub mod crowdstrike;
 pub mod datadog;
-pub mod defender;
 pub mod elastic;
 pub mod exabeam;
 pub mod google_secops;
 pub mod graylog;
+pub mod microsoft_defender;
 pub mod sentinel;
 pub mod sentinel_one;
 pub mod splunk;
@@ -83,7 +83,9 @@ pub struct RowsRequest {
     pub language: LanguageId,
     /// The span to read.
     pub span: TimeWindow,
-    /// The columns the alert model needs: the group and the document id.
+    /// The columns the alert model needs, in the order of
+    /// [`AlertModel::columns`](opentide_compile::backtest::AlertModel::columns):
+    /// the value of `columns[i]` is `Observation.group[i]`.
     pub columns: Vec<String>,
     /// A chunk length the planner suggests when the span is long.
     pub chunk_hint: Option<Duration>,
@@ -109,7 +111,8 @@ pub struct BinsRequest {
     pub language: LanguageId,
     /// The span to read.
     pub span: TimeWindow,
-    /// The columns the alert model needs.
+    /// The columns the alert model needs, in the order of
+    /// [`AlertModel::columns`](opentide_compile::backtest::AlertModel::columns).
     pub columns: Vec<String>,
     /// A chunk length the planner suggests when the span is long.
     pub chunk_hint: Option<Duration>,
@@ -257,7 +260,7 @@ pub trait AlertStore: Send + Sync {
 /// eleven platforms with a backtest.
 pub const DENYLISTS: [(&str, &[&str]); 11] = [
     ("sentinel", sentinel::FORBIDDEN),
-    ("microsoft_defender", defender::FORBIDDEN),
+    ("microsoft_defender", microsoft_defender::FORBIDDEN),
     ("splunk", splunk::FORBIDDEN),
     ("sentinel_one", sentinel_one::FORBIDDEN),
     ("crowdstrike", crowdstrike::FORBIDDEN),
@@ -419,14 +422,10 @@ mod tests {
         assert_eq!(by_platform["google_secops"], ["retrohunts"]);
         assert_eq!(by_platform["microsoft_defender"], ["detectionRules"]);
         assert_eq!(by_platform["datadog"], ["siem-historical-detections"]);
-        for id in [
-            "sentinel",
-            "splunk",
-            "sentinel_one",
-            "crowdstrike",
-            "carbon_black_cloud",
-            "exabeam",
-        ] {
+        assert_eq!(by_platform["sentinel"], ["alertRules"]);
+        assert_eq!(by_platform["splunk"], ["saved/searches"]);
+        assert_eq!(by_platform["carbon_black_cloud"], ["watchlistmgr"]);
+        for id in ["sentinel_one", "crowdstrike", "exabeam"] {
             assert!(by_platform[id].is_empty(), "{id}");
         }
     }

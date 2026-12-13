@@ -14,7 +14,8 @@ use crate::json::{Json, Object};
 pub struct Observation {
     /// The row's time on the rule's clock.
     pub at: Timestamp,
-    /// The values of the rule's grouping columns, in column order.
+    /// The values of the model's columns, by position: `group[i]` is
+    /// [`AlertModel::columns`](super::AlertModel::columns)`[i]`.
     pub group: Vec<String>,
     /// The document's identity, where the platform has one (deduplication by
     /// document).
@@ -77,7 +78,7 @@ impl Alert {
 }
 
 /// Alerts per whole UTC day of the window, from its first day.
-#[derive(Debug, Clone, PartialEq, Eq, Default)]
+#[derive(Debug, Clone, PartialEq, Eq, Default, serde::Serialize, serde::Deserialize)]
 pub struct Daily(pub Vec<u32>);
 
 impl Daily {
@@ -108,7 +109,7 @@ impl Daily {
 }
 
 /// The busiest whole UTC day: `{"date": "2026-11-26", "alerts": 97}`.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct Peak {
     /// The day.
     pub date: jiff::civil::Date,
@@ -125,8 +126,6 @@ impl Peak {
         Json::Object(object)
     }
 }
-
-serialize_as_json!(Peak);
 
 #[cfg(test)]
 mod tests {
@@ -205,9 +204,8 @@ mod tests {
             peak.to_json().to_compact(),
             r#"{"date":"2026-11-26","alerts":97}"#
         );
-        assert_eq!(
-            serde_json::to_string(&peak).unwrap(),
-            r#"{"date":"2026-11-26","alerts":97}"#
-        );
+        let text = serde_json::to_string(&peak).unwrap();
+        assert_eq!(text, r#"{"date":"2026-11-26","alerts":97}"#);
+        assert_eq!(serde_json::from_str::<Peak>(&text).unwrap(), peak);
     }
 }

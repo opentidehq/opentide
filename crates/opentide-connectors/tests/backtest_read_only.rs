@@ -5,137 +5,223 @@
 //! **By endpoint, not by verb.** Every KQL, SPL and CQL query is a `POST`, so
 //! `drift_read_only.rs`'s list of verbs cannot be copied. Each platform file
 //! `src/backtest/<platform>.rs` declares what it must never name in its own
-//! `pub(crate) const FORBIDDEN: &[&str]`, and this test reads each file's code
-//! (the file less that constant) against that file's own list: no issue edits
-//! another's. The platforms' files are found by scanning the directory, so a
-//! new one is held to the rule the day it lands.
+//! `pub(crate) const FORBIDDEN: &[&str]`, and this test reads that file's code
+//! against that list: no issue edits another's.
+//!
+//! **Every file is scanned**, found by walking `src/backtest/`, with no count
+//! asserted, so a new file is held to the rule the day it lands:
+//!
+//! - `<platform>.rs` is checked against its own list;
+//! - the files of a directory `<platform>/` are checked against the list in
+//!   `<platform>/mod.rs`;
+//! - the shared files (`mod.rs`, `plan.rs`, `exec.rs`, `cache.rs`) are checked
+//!   against every platform's list together.
+//!
+//! The text read is the file's code: its `FORBIDDEN` declaration (where the
+//! strings are written) and its `#[cfg(test)]` tail are left out. A list that is
+//! empty carries a comment saying why: an empty list is a decision, not an
+//! omission.
 //!
 //! The one write the spec allows, a Datadog historical job on a tenant that
-//! sets `native_jobs`, is an entry of [`ALLOWED_WRITES`]: the file, and the
-//! forbidden string it may name.
+//! sets `native_jobs`, is an entry of [`ALLOWED_WRITES`]: the file (its path
+//! under `src/backtest/`), and the forbidden string it may name.
 
 #![expect(
     clippy::unwrap_used,
     reason = "a panic in an integration test is a failed test"
 )]
 
+use std::collections::BTreeSet;
 use std::path::Path;
 
 /// The writes the spec allows: `(file, forbidden string)`. A file may name
-/// that string of its own list, and no other. Empty until issue 11j adds
+/// that string of its list, and no other. Empty until issue 11j adds
 /// Datadog's historical job.
 const ALLOWED_WRITES: &[(&str, &str)] = &[];
 
-/// The files of `src/backtest/` that are not a platform's.
-const GENERIC: [&str; 4] = ["mod.rs", "plan.rs", "exec.rs", "cache.rs"];
+/// The shared files of `src/backtest/`: checked against every list.
+const SHARED: [&str; 4] = ["mod.rs", "plan.rs", "exec.rs", "cache.rs"];
 
 const DECLARATION: &str = "pub(crate) const FORBIDDEN: &[&str] = &[";
 
-/// The text of a file with its `FORBIDDEN` declaration, and the declaration's
-/// strings, separately: `(code, forbidden)`. `None` when it declares none.
-fn split(text: &str) -> Option<(String, Vec<String>)> {
-    let start = text.find(DECLARATION)?;
-    let rest = text.get(start + DECLARATION.len()..)?;
-    let end = rest.find("];")?;
-    let list = rest.get(..end)?;
-    let mut strings = Vec::new();
+/// A file's `FORBIDDEN` declaration, read.
+#[derive(Debug, PartialEq, Eq)]
+struct Declared {
+    /// The file's text without the declaration and without its test tail.
+    code: String,
+    /// The strings of the list.
+    forbidden: Vec<String>,
+    /// Whether a `//` comment stands inside the list.
+    commented: bool,
+}
+
+/// The text before its `#[cfg(test)]` tail.
+fn without_tests(text: &str) -> &str {
+    text.find("\n#[cfg(test)]")
+        .and_then(|end| text.get(..end))
+        .unwrap_or(text)
+}
+
+/// The code of `text`, and its declaration if it has one.
+fn declared(text: &str) -> (String, Option<Declared>) {
+    let text = without_tests(text);
+    let Some(start) = text.find(DECLARATION) else {
+        return (text.to_owned(), None);
+    };
+    let rest = text.get(start + DECLARATION.len()..).unwrap_or_default();
+    let end = rest.find("];").unwrap_or(rest.len());
+    let list = rest.get(..end).unwrap_or_default();
+    let mut forbidden = Vec::new();
+    let mut commented = false;
     for line in list.lines() {
-        // Comments between the entries explain them; they are not entries.
         let line = line.trim();
         if line.starts_with("//") {
+            commented = true;
             continue;
         }
-        let mut chars = line.split('"');
-        while let (Some(_), Some(literal)) = (chars.next(), chars.next()) {
-            strings.push(literal.to_owned());
+        let mut parts = line.split('"');
+        while let (Some(_), Some(literal)) = (parts.next(), parts.next()) {
+            forbidden.push(literal.to_owned());
         }
     }
     let code = format!(
         "{}{}",
-        text.get(..start)?,
-        text.get(start + DECLARATION.len() + end + 2..)?
+        text.get(..start).unwrap_or_default(),
+        text.get(start + DECLARATION.len() + end..)
+            .and_then(|tail| tail.get(2..))
+            .unwrap_or_default()
     );
-    Some((code, strings))
+    (
+        code.clone(),
+        Some(Declared {
+            code,
+            forbidden,
+            commented,
+        }),
+    )
 }
 
-/// What `file`'s `text` names that it must not: each of its own forbidden
-/// strings its code contains, unless [`ALLOWED_WRITES`] allows it there.
-fn violations(file: &str, text: &str, allowed: &[(&str, &str)]) -> Result<Vec<String>, String> {
-    let (code, forbidden) =
-        split(text).ok_or_else(|| format!("{file} declares no `{DECLARATION}` list"))?;
-    Ok(forbidden
-        .into_iter()
-        .filter(|string| code.contains(string.as_str()))
-        .filter(|string| !allowed.contains(&(file, string.as_str())))
-        .collect())
+/// The forbidden strings of the file `file` (a path under `src/backtest/`),
+/// from `files`, or why it has none.
+fn list_for(file: &str, files: &[(String, String)]) -> Result<Vec<String>, String> {
+    let list_of = |name: &str| -> Result<Vec<String>, String> {
+        let text = &files
+            .iter()
+            .find(|(path, _)| path == name)
+            .ok_or_else(|| format!("{file}: no {name} to hold its list"))?
+            .1;
+        let declaration = declared(text)
+            .1
+            .ok_or_else(|| format!("{name} declares no `{DECLARATION}` list"))?;
+        if declaration.forbidden.is_empty() && !declaration.commented {
+            return Err(format!(
+                "{name}'s FORBIDDEN is empty with no comment saying why"
+            ));
+        }
+        Ok(declaration.forbidden)
+    };
+    if SHARED.contains(&file) {
+        let mut all = BTreeSet::new();
+        for (path, text) in files {
+            if !SHARED.contains(&path.as_str()) && declared(text).1.is_some() {
+                all.extend(list_of(path)?);
+            }
+        }
+        return Ok(all.into_iter().collect());
+    }
+    match file.split_once('/') {
+        Some((directory, _)) => list_of(&format!("{directory}/mod.rs")),
+        None => list_of(file),
+    }
 }
 
-/// Every violation in `files` (`(name, text)`), one line each; a file with no
-/// list is one too. Empty for an empty set.
+/// Every violation in `files` (`(path, text)`), one line each; a file with no
+/// list, or an empty one with no comment, is one too. Empty for an empty set.
 fn check(files: &[(String, String)], allowed: &[(&str, &str)]) -> Vec<String> {
     let mut found = Vec::new();
     for (file, text) in files {
-        match violations(file, text, allowed) {
-            Ok(names) => found.extend(
-                names
-                    .into_iter()
-                    .map(|name| format!("{file} names `{name}`")),
-            ),
-            Err(message) => found.push(message),
+        let forbidden = match list_for(file, files) {
+            Ok(forbidden) => forbidden,
+            Err(message) => {
+                found.push(message);
+                continue;
+            }
+        };
+        let (code, _) = declared(text);
+        for string in forbidden {
+            if code.contains(string.as_str())
+                && !allowed.contains(&(file.as_str(), string.as_str()))
+            {
+                found.push(format!("{file} names `{string}`"));
+            }
         }
     }
+    found.sort();
+    found.dedup();
     found
 }
 
-/// The platform files of `src/backtest/`, found by scanning the directory:
-/// `(file name, text)`, sorted.
-fn platform_files() -> Vec<(String, String)> {
-    let directory = Path::new(env!("CARGO_MANIFEST_DIR")).join("src/backtest");
-    let mut files: Vec<(String, String)> = std::fs::read_dir(&directory)
-        .unwrap()
-        .map(|entry| entry.unwrap().path())
-        .filter(|path| path.extension().is_some_and(|extension| extension == "rs"))
-        .map(|path| {
+/// Every `.rs` file under `src/backtest/`, found by walking it:
+/// `(path under it, text)`, sorted.
+fn tree() -> Vec<(String, String)> {
+    fn walk(directory: &Path, prefix: &str, out: &mut Vec<(String, String)>) {
+        for entry in std::fs::read_dir(directory).unwrap() {
+            let path = entry.unwrap().path();
             let name = path.file_name().unwrap().to_string_lossy().into_owned();
-            (name, std::fs::read_to_string(&path).unwrap())
-        })
-        .filter(|(name, _)| !GENERIC.contains(&name.as_str()))
-        .collect();
+            let relative = if prefix.is_empty() {
+                name.clone()
+            } else {
+                format!("{prefix}/{name}")
+            };
+            if path.is_dir() {
+                walk(&path, &relative, out);
+            } else if path.extension().is_some_and(|extension| extension == "rs") {
+                out.push((relative, std::fs::read_to_string(&path).unwrap()));
+            }
+        }
+    }
+    let mut files = Vec::new();
+    walk(
+        &Path::new(env!("CARGO_MANIFEST_DIR")).join("src/backtest"),
+        "",
+        &mut files,
+    );
     files.sort();
     files
 }
 
+fn file(name: &str, text: &str) -> (String, String) {
+    (name.to_owned(), text.to_owned())
+}
+
 #[test]
-fn no_platform_backtester_names_a_write_endpoint() {
+fn no_backtester_file_names_a_write_endpoint() {
     assert_eq!(
-        check(&platform_files(), ALLOWED_WRITES),
+        check(&tree(), ALLOWED_WRITES),
         Vec::<String>::new(),
-        "a platform's backtester names a write endpoint of its own FORBIDDEN list"
+        "a file under src/backtest/ names an endpoint of a FORBIDDEN list"
     );
 }
 
-/// The test is not vacuous on the tree: the eleven platforms with a backtest
-/// each have a file declaring a list, and the lists the spec names are there.
+/// The check is not vacuous on the tree: it reads files, and the endpoints the
+/// spec names are on their platforms' lists.
 #[test]
-fn each_platform_file_declares_its_list_and_the_specs_endpoints_are_forbidden() {
-    let files = platform_files();
-    assert_eq!(
-        files.len(),
-        11,
-        "{:?}",
-        files.iter().map(|f| &f.0).collect::<Vec<_>>()
-    );
-    let forbidden = |name: &str| {
-        let text = &files.iter().find(|(file, _)| file == name).unwrap().1;
-        split(text).unwrap().1
-    };
+fn the_tree_is_scanned_and_the_specs_endpoints_are_forbidden() {
+    let files = tree();
+    let paths: Vec<&str> = files.iter().map(|(path, _)| path.as_str()).collect();
+    for shared in SHARED {
+        assert!(paths.contains(&shared), "{shared}");
+    }
+    let forbidden = |name: &str| list_for(name, &files).unwrap();
     assert_eq!(forbidden("elastic.rs"), ["_bulk_action"]);
     assert_eq!(forbidden("graylog.rs"), ["events/definitions"]);
     assert_eq!(forbidden("google_secops.rs"), ["retrohunts"]);
-    assert_eq!(forbidden("defender.rs"), ["detectionRules"]);
+    assert_eq!(forbidden("microsoft_defender.rs"), ["detectionRules"]);
     assert_eq!(forbidden("datadog.rs"), ["siem-historical-detections"]);
-    for (file, text) in &files {
-        assert!(split(text).is_some(), "{file} declares no list");
+    // The shared files answer to all of them together.
+    let shared = forbidden("exec.rs");
+    for string in ["_bulk_action", "retrohunts", "alertRules", "watchlistmgr"] {
+        assert!(shared.contains(&string.to_owned()), "{string}");
     }
 }
 
@@ -154,8 +240,8 @@ fn read(client: &Client) {
 }
 ";
     assert_eq!(
-        violations("elastic.rs", planted, &[]),
-        Ok(vec!["_bulk_action".to_owned()])
+        check(&[file("elastic.rs", planted)], &[]),
+        ["elastic.rs names `_bulk_action`"]
     );
 }
 
@@ -168,7 +254,10 @@ fn read(client: &Client) {
     client.post(\"/api/detection_engine/rules/preview\");
 }
 ";
-    assert_eq!(violations("elastic.rs", clean, &[]), Ok(Vec::new()));
+    assert_eq!(
+        check(&[file("elastic.rs", clean)], &[]),
+        Vec::<String>::new()
+    );
 }
 
 #[test]
@@ -178,31 +267,48 @@ pub(crate) const FORBIDDEN: &[&str] = &[\"alpha\", \"beta\", \"gamma\"];
 fn f() { let _ = \"gamma and alpha\"; }
 ";
     assert_eq!(
-        violations("x.rs", planted, &[]),
-        Ok(vec!["alpha".to_owned(), "gamma".to_owned()])
+        check(&[file("x.rs", planted)], &[]),
+        ["x.rs names `alpha`", "x.rs names `gamma`"]
     );
 }
 
 #[test]
 fn the_list_itself_is_not_checked_against_itself() {
-    // Naming the string in its own declaration is how a file forbids it.
     let only_the_list = "pub(crate) const FORBIDDEN: &[&str] = &[\"retrohunts\"];\n";
     assert_eq!(
-        violations("google_secops.rs", only_the_list, &[]),
-        Ok(Vec::new())
+        check(&[file("google_secops.rs", only_the_list)], &[]),
+        Vec::<String>::new()
     );
 }
 
 #[test]
-fn code_after_the_list_and_before_it_are_both_read() {
+fn code_before_and_after_the_list_are_both_read() {
     let before = "fn f() { send(\"retrohunts\"); }\npub(crate) const FORBIDDEN: &[&str] = &[\"retrohunts\"];\n";
     let after = "pub(crate) const FORBIDDEN: &[&str] = &[\"retrohunts\"];\nfn f() { send(\"retrohunts\"); }\n";
     for text in [before, after] {
         assert_eq!(
-            violations("google_secops.rs", text, &[]),
-            Ok(vec!["retrohunts".to_owned()])
+            check(&[file("google_secops.rs", text)], &[]),
+            ["google_secops.rs names `retrohunts`"]
         );
     }
+}
+
+#[test]
+fn a_test_tail_is_not_code() {
+    let text = "\
+pub(crate) const FORBIDDEN: &[&str] = &[\"retrohunts\"];
+fn f() {}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn t() { assert!(\"retrohunts\".len() > 0); }
+}
+";
+    assert_eq!(
+        check(&[file("google_secops.rs", text)], &[]),
+        Vec::<String>::new()
+    );
 }
 
 #[test]
@@ -212,59 +318,125 @@ pub(crate) const FORBIDDEN: &[&str] = &[\"siem-historical-detections\", \"rules/
 fn job() { post(\"/api/v2/siem-historical-detections/jobs\"); }
 ";
     let allowed = [("datadog.rs", "siem-historical-detections")];
-    assert_eq!(violations("datadog.rs", text, &allowed), Ok(Vec::new()));
+    assert_eq!(
+        check(&[file("datadog.rs", text)], &allowed),
+        Vec::<String>::new()
+    );
     // Another file does not inherit it.
     assert_eq!(
-        violations("datadog_jobs.rs", text, &allowed),
-        Ok(vec!["siem-historical-detections".to_owned()])
+        check(&[file("datadog_jobs.rs", text)], &allowed),
+        ["datadog_jobs.rs names `siem-historical-detections`"]
     );
     // Another string of the same file is not allowed by it.
     let other = text.replace("siem-historical-detections/jobs", "rules/bulk");
     assert_eq!(
-        violations("datadog.rs", &other, &allowed),
-        Ok(vec!["rules/bulk".to_owned()])
+        check(&[file("datadog.rs", &other)], &allowed),
+        ["datadog.rs names `rules/bulk`"]
     );
 }
 
 #[test]
 fn a_file_without_a_list_is_an_error_not_a_pass() {
     assert_eq!(
-        violations("new_platform.rs", "fn f() {}\n", &[]),
-        Err(format!("new_platform.rs declares no `{DECLARATION}` list"))
+        check(&[file("new_platform.rs", "fn f() {}\n")], &[]),
+        [format!("new_platform.rs declares no `{DECLARATION}` list")]
+    );
+}
+
+#[test]
+fn an_empty_list_needs_a_comment_saying_why() {
+    let bare = "pub(crate) const FORBIDDEN: &[&str] = &[];\n";
+    assert_eq!(
+        check(&[file("sentinel_one.rs", bare)], &[]),
+        ["sentinel_one.rs's FORBIDDEN is empty with no comment saying why"]
+    );
+    let explained = "pub(crate) const FORBIDDEN: &[&str] = &[\n    // None yet: why.\n];\n";
+    assert_eq!(
+        check(&[file("sentinel_one.rs", explained)], &[]),
+        Vec::<String>::new()
+    );
+    // A comment in a non-empty list is fine too, and a comment elsewhere does not count.
+    let elsewhere = "// None yet.\npub(crate) const FORBIDDEN: &[&str] = &[];\n";
+    assert_eq!(
+        check(&[file("sentinel_one.rs", elsewhere)], &[]),
+        ["sentinel_one.rs's FORBIDDEN is empty with no comment saying why"]
+    );
+}
+
+#[test]
+fn the_files_of_a_platform_directory_answer_to_its_mod_rs() {
+    let list = "pub(crate) const FORBIDDEN: &[&str] = &[\"retrohunts\"];\n";
+    let clean = file("google_secops/mod.rs", list);
+    let bad = file(
+        "google_secops/test_rule.rs",
+        "fn f() { send(\"retrohunts\"); }\n",
+    );
+    let good = file("google_secops/chunks.rs", "fn f() {}\n");
+    assert_eq!(
+        check(&[clean.clone(), good.clone()], &[]),
+        Vec::<String>::new()
+    );
+    assert_eq!(
+        check(&[clean, good, bad], &[]),
+        ["google_secops/test_rule.rs names `retrohunts`"]
+    );
+    // A directory with no mod.rs holds no list.
+    assert_eq!(
+        check(&[file("orphan/a.rs", "fn f() {}\n")], &[]),
+        ["orphan/a.rs: no orphan/mod.rs to hold its list"]
+    );
+}
+
+#[test]
+fn the_shared_files_answer_to_every_platforms_list() {
+    let elastic = file(
+        "elastic.rs",
+        "pub(crate) const FORBIDDEN: &[&str] = &[\"_bulk_action\"];\n",
+    );
+    let graylog = file(
+        "graylog.rs",
+        "pub(crate) const FORBIDDEN: &[&str] = &[\"events/definitions\"];\n",
+    );
+    for (shared, string) in [
+        ("plan.rs", "events/definitions"),
+        ("exec.rs", "_bulk_action"),
+    ] {
+        let bad = file(shared, &format!("fn f() {{ send(\"{string}\"); }}\n"));
+        assert_eq!(
+            check(&[elastic.clone(), graylog.clone(), bad], &[]),
+            [format!("{shared} names `{string}`")]
+        );
+    }
+    let clean = file("cache.rs", "fn f() {}\n");
+    assert_eq!(check(&[elastic, graylog, clean], &[]), Vec::<String>::new());
+}
+
+#[test]
+fn an_empty_set_passes_and_one_bad_file_among_good_ones_fails_and_names_it() {
+    assert_eq!(check(&[], ALLOWED_WRITES), Vec::<String>::new());
+    let good = file(
+        "sentinel.rs",
+        "pub(crate) const FORBIDDEN: &[&str] = &[\"alertRules\"];\n",
+    );
+    let bad = file(
+        "graylog.rs",
+        "pub(crate) const FORBIDDEN: &[&str] = &[\"events/definitions\"];\nfn f() { get(\"/api/events/definitions/1/execute\"); }\n",
+    );
+    let none = file("splunk.rs", "fn f() {}\n");
+    assert_eq!(
+        check(std::slice::from_ref(&good), &[]),
+        Vec::<String>::new()
+    );
+    assert_eq!(
+        check(&[good, bad, none], &[]),
+        [
+            "graylog.rs names `events/definitions`".to_owned(),
+            format!("splunk.rs declares no `{DECLARATION}` list"),
+        ]
     );
 }
 
 #[test]
 fn the_allowed_writes_start_empty() {
     assert!(ALLOWED_WRITES.is_empty());
-}
-
-#[test]
-fn an_empty_platform_set_passes() {
-    assert_eq!(check(&[], ALLOWED_WRITES), Vec::<String>::new());
-}
-
-#[test]
-fn a_set_with_one_bad_file_among_good_ones_fails_and_names_it() {
-    let good = (
-        "sentinel.rs".to_owned(),
-        "pub(crate) const FORBIDDEN: &[&str] = &[];\n".to_owned(),
-    );
-    let bad = (
-        "graylog.rs".to_owned(),
-        "pub(crate) const FORBIDDEN: &[&str] = &[\"events/definitions\"];\nfn f() { get(\"/api/events/definitions/1/execute\"); }\n"
-            .to_owned(),
-    );
-    let none = ("splunk.rs".to_owned(), "fn f() {}\n".to_owned());
-    assert_eq!(
-        check(std::slice::from_ref(&good), &[]),
-        Vec::<String>::new()
-    );
-    assert_eq!(
-        check(&[good.clone(), bad.clone(), none], &[]),
-        [
-            "graylog.rs names `events/definitions`".to_owned(),
-            format!("splunk.rs declares no `{DECLARATION}` list"),
-        ]
-    );
 }

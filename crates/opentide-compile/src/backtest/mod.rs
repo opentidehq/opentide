@@ -27,7 +27,7 @@
 
 /// An enum of names: the variants, [`name`](#method.name) (the spelling
 /// `--json` and `backtest.toml` use), `parse` (its inverse, exact), `ALL` (in
-/// declaration order), `Display` and `Serialize`.
+/// declaration order), `Display`, `Serialize` and `Deserialize`.
 macro_rules! string_enum {
     (
         $(#[$meta:meta])*
@@ -69,11 +69,22 @@ macro_rules! string_enum {
                 serializer.serialize_str(self.name())
             }
         }
+
+        impl<'de> serde::Deserialize<'de> for $name {
+            fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+                let text = String::deserialize(deserializer)?;
+                Self::parse(&text).ok_or_else(|| {
+                    serde::de::Error::unknown_variant(&text, &[$($text),+])
+                })
+            }
+        }
     };
 }
 
 /// A type that prints as the JSON of `to_json` (the one value type, never a
-/// `serde_json::Value`): its `Serialize` is that document's.
+/// `serde_json::Value`): its `Serialize` is that report document. A type the
+/// on-disk cache keeps derives `Serialize` and `Deserialize` instead, which are
+/// the lossless form; `to_json` is only what a report prints.
 macro_rules! serialize_as_json {
     ($($type:ty),+ $(,)?) => {
         $(impl serde::Serialize for $type {
@@ -106,9 +117,9 @@ pub use opentide_schema::configuration::backtest::Level;
 pub use opentide_schema::platforms::{BacktestSupport, Fidelity};
 pub use result::{
     BacktestResult, Base, Breach, ExceptionRef, LowerBound, Measurement, Note, PlanKind, Range,
-    RuleRef, SampleInterval, SkipReason, Status,
+    RuleRef, Sample, SampleInterval, SkipReason, Status,
 };
-pub use schedule::{Clock, Run, Runs, Schedule, ScheduleSummary};
+pub use schedule::{Active, Clock, Mask, Run, Runs, Schedule, ScheduleSummary};
 pub use simulate::{SimError, Simulated};
 pub use window::{Window, WindowError};
 
@@ -158,12 +169,23 @@ mod tests {
             "\"the_second\""
         );
         assert!(Sample::First < Sample::Second);
+        assert_eq!(
+            serde_json::from_str::<Sample>("\"the_second\"").unwrap(),
+            Sample::Second
+        );
     }
 
     #[test]
     fn the_macro_parses_nothing_but_the_exact_name() {
         for bad in ["", "First", "second", "the_second ", " first", "FIRST"] {
             assert_eq!(Sample::parse(bad), None, "{bad:?}");
+        }
+    }
+
+    #[test]
+    fn the_macro_deserializes_nothing_but_the_exact_name() {
+        for bad in ["\"First\"", "\"second\"", "\"\"", "1", "null"] {
+            assert!(serde_json::from_str::<Sample>(bad).is_err(), "{bad}");
         }
     }
 

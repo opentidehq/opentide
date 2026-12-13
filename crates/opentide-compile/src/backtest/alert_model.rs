@@ -56,7 +56,7 @@ string_enum! {
 
 /// A result-count condition per run: Sentinel `trigger.operator` and
 /// `threshold`, Splunk `trigger.comparator` and `threshold`.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct Trigger {
     /// The comparison of a run's result count with the threshold.
     pub comparator: Comparator,
@@ -65,7 +65,7 @@ pub struct Trigger {
 }
 
 /// A per-run cap: at most `n` alerts a run, and what happens past it.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct Cap {
     /// The most alerts one run raises.
     pub n: u32,
@@ -76,7 +76,7 @@ pub struct Cap {
 /// Deduplication across runs: what happens when consecutive runs read the same
 /// data. Whether that duplicates alerts is the platform's choice, so it lives
 /// here, not in the schedule.
-#[derive(Debug, Clone, PartialEq, Eq, Default)]
+#[derive(Debug, Clone, PartialEq, Eq, Default, serde::Serialize, serde::Deserialize)]
 pub enum Dedup {
     /// Overlapping lookbacks duplicate (Sentinel; Graylog once per hop).
     #[default]
@@ -99,7 +99,7 @@ pub enum Dedup {
 /// Suppression: after an alert, none for `duration`, for the whole rule or per
 /// group (Sentinel `alert.suppression`, Splunk `trigger.throttling`, SecOps
 /// `options.suppression_window`, SentinelOne `condition.cool_off`).
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct Suppression {
     /// How long after an alert the next one is suppressed.
     pub duration: Duration,
@@ -109,7 +109,7 @@ pub struct Suppression {
 
 /// The volume past which the platform disables the rule (CrowdStrike 50 or 100
 /// outcomes a day, Exabeam 50 triggers in 5 minutes).
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct Guardrail {
     /// More outcomes than this in `per` crosses the guardrail.
     pub outcomes: u32,
@@ -126,7 +126,7 @@ pub struct Guardrail {
 ///
 /// Issue 05b fills the semantics; the shape is here so extraction (04) and the
 /// simulator (05) agree on it.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct Correlation {
     /// The labels of the sub-queries ([`Observation::label`](super::Observation::label)).
     pub labels: Vec<String>,
@@ -140,10 +140,21 @@ pub struct Correlation {
 }
 
 /// A platform's alert model for one rule.
-#[derive(Debug, Clone, PartialEq, Eq, Default)]
+///
+/// **Columns.** The model names columns (a deduplication's, a suppression's,
+/// the grouping's); an [`Observation`](super::Observation) carries their values
+/// by position. [`AlertModel::columns`] is the one order: `group[i]` of every
+/// observation is `columns()[i]`, and a backtester selects exactly those
+/// columns, in that order.
+///
+/// `Serialize` and `Deserialize` are the lossless form the cache keys and keeps.
+#[derive(Debug, Clone, PartialEq, Eq, Default, serde::Serialize, serde::Deserialize)]
 pub struct AlertModel {
     /// What one alert is.
     pub unit: Unit,
+    /// The columns that name a group for a per-group unit (Graylog `group_by`,
+    /// Datadog `group_by`); empty when the unit is not per group.
+    pub group_by: Vec<String>,
     /// The per-run condition, when the platform has one.
     pub trigger: Option<Trigger>,
     /// The per-run cap.
@@ -159,13 +170,35 @@ pub struct AlertModel {
 }
 
 impl AlertModel {
-    /// A model of `unit` with nothing else: no trigger, cap, dedup,
+    /// A model of `unit` with nothing else: no group, trigger, cap, dedup,
     /// suppression, guardrail or correlation.
     pub fn new(unit: Unit) -> Self {
         Self {
             unit,
             ..Self::default()
         }
+    }
+
+    /// The columns an observation carries, in the canonical order: the
+    /// deduplication's columns ([`Dedup::ByColumns`]), then the suppression's
+    /// (`group_by`), then the unit's grouping (`group_by`), each name once, at
+    /// its first position. `Observation.group[i]` is `columns()[i]`.
+    pub fn columns(&self) -> Vec<String> {
+        let dedup = match &self.dedup {
+            Dedup::ByColumns(columns) => columns.as_slice(),
+            Dedup::None | Dedup::ByDocument | Dedup::OpenSignal { .. } => &[],
+        };
+        let suppression = self
+            .suppression
+            .as_ref()
+            .map_or(&[][..], |suppression| suppression.group_by.as_slice());
+        let mut columns: Vec<String> = Vec::new();
+        for name in dedup.iter().chain(suppression).chain(&self.group_by) {
+            if !columns.contains(name) {
+                columns.push(name.clone());
+            }
+        }
+        columns
     }
 }
 
@@ -206,6 +239,7 @@ mod tests {
         assert_eq!(model.suppression, None);
         assert_eq!(model.guardrail, None);
         assert_eq!(model.correlation, None);
+        assert!(model.group_by.is_empty());
     }
 
     #[test]
@@ -227,6 +261,7 @@ mod tests {
     fn a_model_holds_every_part_it_is_given() {
         let model = AlertModel {
             unit: Unit::PerResult,
+            group_by: vec!["Account".into()],
             trigger: Some(Trigger {
                 comparator: Comparator::Gt,
                 threshold: 0,
@@ -269,5 +304,118 @@ mod tests {
             Dedup::ByColumns(vec!["b".into()])
         );
         assert_eq!(Dedup::default(), Dedup::None);
+    }
+
+    fn model_with(dedup: &[&str], suppression: &[&str], group: &[&str]) -> AlertModel {
+        let owned = |names: &[&str]| {
+            names
+                .iter()
+                .map(|name| (*name).to_owned())
+                .collect::<Vec<_>>()
+        };
+        AlertModel {
+            dedup: if dedup.is_empty() {
+                Dedup::None
+            } else {
+                Dedup::ByColumns(owned(dedup))
+            },
+            suppression: (!suppression.is_empty()).then(|| Suppression {
+                duration: Duration::from_mins(5),
+                group_by: owned(suppression),
+            }),
+            group_by: owned(group),
+            ..AlertModel::default()
+        }
+    }
+
+    #[test]
+    fn a_model_with_no_column_has_none() {
+        assert_eq!(AlertModel::default().columns(), Vec::<String>::new());
+        assert_eq!(model_with(&[], &[], &[]).columns(), Vec::<String>::new());
+    }
+
+    #[test]
+    fn each_source_of_columns_alone_is_listed() {
+        assert_eq!(model_with(&["a", "b"], &[], &[]).columns(), ["a", "b"]);
+        assert_eq!(model_with(&[], &["c"], &[]).columns(), ["c"]);
+        assert_eq!(model_with(&[], &[], &["d", "e"]).columns(), ["d", "e"]);
+    }
+
+    #[test]
+    fn columns_are_the_dedup_then_the_suppression_then_the_grouping() {
+        assert_eq!(
+            model_with(&["a", "b"], &["c"], &["d"]).columns(),
+            ["a", "b", "c", "d"]
+        );
+    }
+
+    #[test]
+    fn a_column_named_twice_is_listed_once_at_its_first_place() {
+        assert_eq!(
+            model_with(&["a", "b"], &["b", "c"], &["a", "c", "d"]).columns(),
+            ["a", "b", "c", "d"]
+        );
+        assert_eq!(model_with(&[], &["x", "x"], &[]).columns(), ["x"]);
+    }
+
+    #[test]
+    fn dedup_that_is_not_by_columns_names_none() {
+        for dedup in [
+            Dedup::None,
+            Dedup::ByDocument,
+            Dedup::OpenSignal {
+                keep_alive: Duration::from_hours(1),
+                max_duration: Duration::from_hours(24),
+            },
+        ] {
+            let model = AlertModel {
+                dedup,
+                group_by: vec!["g".into()],
+                ..AlertModel::default()
+            };
+            assert_eq!(model.columns(), ["g"]);
+        }
+    }
+
+    #[test]
+    fn a_model_round_trips_through_the_cache_form() {
+        let model = AlertModel {
+            unit: Unit::PerGroup,
+            group_by: vec!["host".into()],
+            trigger: Some(Trigger {
+                comparator: Comparator::Ge,
+                threshold: 3,
+            }),
+            cap: Some(Cap {
+                n: 150,
+                past: Past::Drop,
+            }),
+            dedup: Dedup::OpenSignal {
+                keep_alive: Duration::from_hours(1),
+                max_duration: Duration::from_hours(24),
+            },
+            suppression: Some(Suppression {
+                duration: Duration::from_mins(5),
+                group_by: vec!["user".into()],
+            }),
+            guardrail: Some(Guardrail {
+                outcomes: 50,
+                per: Duration::from_hours(24),
+                verified: true,
+            }),
+            correlation: Some(Correlation {
+                labels: vec!["a".into(), "b".into()],
+                within: Duration::from_mins(1),
+                matches_required: 2,
+                ordered: true,
+            }),
+        };
+        let text = serde_json::to_string(&model).unwrap();
+        assert_eq!(serde_json::from_str::<AlertModel>(&text).unwrap(), model);
+        let other = AlertModel {
+            unit: Unit::PerEvent,
+            ..model.clone()
+        };
+        assert_ne!(serde_json::to_string(&other).unwrap(), text);
     }
 }

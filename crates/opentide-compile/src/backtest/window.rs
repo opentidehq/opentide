@@ -18,7 +18,10 @@ pub const SETTLE_SECONDS: i64 = 3_600;
 /// [`Window::ending_before`] and [`Window::new`] make whole UTC days. The
 /// effective window ([`Window::effective`]) starts at the first run that has
 /// data, so it need not.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+///
+/// `Serialize` and `Deserialize` are the lossless form the cache keeps
+/// (`{"from", "to"}`); the report prints [`Window::to_json`], which adds `days`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
 pub struct Window {
     /// The first instant, inclusive.
     pub from: Timestamp,
@@ -73,7 +76,8 @@ impl Window {
 
     /// The default window: `to` is the last UTC midnight at least one hour
     /// before `now`, so the last day's late data has landed, and `from` is
-    /// `to` minus `days` whole days.
+    /// `to` minus `days` whole days. `days` is not checked here: the file's
+    /// `window` is held to 1 to 90 days where it is read (issue 01).
     pub fn ending_before(now: Timestamp, days: u32) -> Self {
         let settled = now.as_second() - SETTLE_SECONDS;
         let to = settled.div_euclid(DAY_SECONDS) * DAY_SECONDS;
@@ -83,11 +87,21 @@ impl Window {
         }
     }
 
-    /// Whole days from `from` to `to`, rounded down; 0 when `to` is not after
-    /// `from`.
+    /// The UTC days the window touches: from `from` to `to`, a partial first
+    /// day counted as a day, 0 when `to` is not after `from`. It is the length
+    /// of the `daily` series of a measurement over this window, and what the
+    /// report prints as `days`; for a window of whole days it is their number.
     pub fn days(&self) -> u32 {
         let seconds = self.to.as_second() - self.from.as_second();
-        u32::try_from(seconds.div_euclid(DAY_SECONDS).max(0)).unwrap_or(u32::MAX)
+        u32::try_from(u64::try_from(seconds).unwrap_or(0).div_ceil(86_400)).unwrap_or(u32::MAX)
+    }
+
+    /// The whole days from `from` to `to`, rounded down: what "an effective
+    /// window under 3 days" reads. Less than [`Window::days`] when `from` is
+    /// not a midnight.
+    pub fn whole_days(&self) -> u32 {
+        let seconds = self.to.as_second() - self.from.as_second();
+        u32::try_from(seconds.max(0).div_euclid(DAY_SECONDS)).unwrap_or(u32::MAX)
     }
 
     /// Whether `t` falls in `[from, to)`.
@@ -114,8 +128,6 @@ impl Window {
         Json::Object(object)
     }
 }
-
-serialize_as_json!(Window);
 
 #[cfg(test)]
 mod tests {
@@ -268,20 +280,37 @@ mod tests {
     }
 
     #[test]
-    fn days_rounds_down_and_never_goes_negative() {
+    fn days_counts_a_partial_day_and_whole_days_does_not() {
         let from = ts("2026-12-01T00:00:00Z");
-        let day = |text: &str| Window { from, to: ts(text) };
-        assert_eq!(day("2026-12-01T23:59:59Z").days(), 0);
-        assert_eq!(day("2026-12-02T00:00:00Z").days(), 1);
-        assert_eq!(day("2026-12-03T23:59:59Z").days(), 2);
-        assert_eq!(
-            Window {
-                from: ts("2026-12-03T00:00:00Z"),
-                to: from
-            }
-            .days(),
-            0
-        );
+        let window = |text: &str| Window { from, to: ts(text) };
+        for (to, days, whole) in [
+            ("2026-12-01T00:00:00Z", 0, 0),
+            ("2026-12-01T00:00:01Z", 1, 0),
+            ("2026-12-01T23:59:59Z", 1, 0),
+            ("2026-12-02T00:00:00Z", 1, 1),
+            ("2026-12-02T00:00:01Z", 2, 1),
+            ("2026-12-03T23:59:59Z", 3, 2),
+        ] {
+            assert_eq!(window(to).days(), days, "{to}");
+            assert_eq!(window(to).whole_days(), whole, "{to}");
+        }
+    }
+
+    #[test]
+    fn a_window_that_ends_before_it_starts_has_no_days() {
+        let backwards = Window {
+            from: ts("2026-12-03T00:00:00Z"),
+            to: ts("2026-12-01T00:00:00Z"),
+        };
+        assert_eq!((backwards.days(), backwards.whole_days()), (0, 0));
+    }
+
+    #[test]
+    fn an_effective_window_from_the_middle_of_a_day_counts_that_day() {
+        let window = Window::new(ts("2026-12-01T00:00:00Z"), ts("2026-12-08T00:00:00Z")).unwrap();
+        let effective = window.effective(ts("2026-12-04T06:00:00Z"));
+        // 3.75 days: four UTC days touched, three whole.
+        assert_eq!((effective.days(), effective.whole_days()), (4, 3));
     }
 
     #[test]
@@ -314,10 +343,20 @@ mod tests {
             window.to_json().to_compact(),
             r#"{"from":"2026-11-20T00:00:00Z","to":"2026-12-04T00:00:00Z","days":14}"#
         );
+    }
+
+    #[test]
+    fn the_cache_form_is_lossless_and_has_no_days() {
+        let window = Window::new(ts("2026-11-20T00:00:00Z"), ts("2026-12-04T00:00:00Z")).unwrap();
+        let text = serde_json::to_string(&window).unwrap();
         assert_eq!(
-            serde_json::to_string(&window).unwrap(),
-            r#"{"from":"2026-11-20T00:00:00Z","to":"2026-12-04T00:00:00Z","days":14}"#
+            text,
+            r#"{"from":"2026-11-20T00:00:00Z","to":"2026-12-04T00:00:00Z"}"#
         );
+        assert_eq!(serde_json::from_str::<Window>(&text).unwrap(), window);
+        let effective = window.effective(ts("2026-11-22T06:30:00Z"));
+        let text = serde_json::to_string(&effective).unwrap();
+        assert_eq!(serde_json::from_str::<Window>(&text).unwrap(), effective);
     }
 
     #[test]

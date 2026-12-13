@@ -83,10 +83,6 @@ string_enum! {
         /// The change touches `.opentide/configurations/`, which was read from
         /// the base.
         ConfigChanged => "config_changed",
-        /// A native plan fell back to a replay or an estimate for lack of a
-        /// credential that can run it (`[tenants.backtest]`, issue 09). Not in
-        /// `specs/backtest.md` 1.0 yet.
-        NativeFallback => "native_fallback",
     }
 }
 
@@ -127,7 +123,7 @@ string_enum! {
 }
 
 /// A closed interval of a sampled estimate.
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, Copy, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct Range {
     /// The lower end.
     pub low: f64,
@@ -136,7 +132,7 @@ pub struct Range {
 }
 
 /// The 90% intervals of a sampled result (`interval`).
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, Copy, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct SampleInterval {
     /// The interval of `daily_mean`.
     pub daily_mean: Range,
@@ -192,14 +188,15 @@ pub struct Base {
 }
 
 /// A result before grading: what was counted and how.
-#[derive(Debug, Clone, PartialEq)]
+///
+/// `Serialize` and `Deserialize` are the lossless form the on-disk cache keeps;
+/// a report prints [`BacktestResult::to_json`].
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct Measurement {
     /// The alerts over the effective window.
     pub alerts: u64,
     /// Alerts per UTC day of the effective window.
     pub daily: Daily,
-    /// The busiest day; `None` when no day was measured.
-    pub peak: Option<Peak>,
     /// Events in the rule's source over the window; `None` when not counted.
     pub source_events: Option<u64>,
     /// Why the count may be too low; empty when it is exact.
@@ -230,7 +227,6 @@ impl Measurement {
         Self {
             alerts: 0,
             daily: Daily::default(),
-            peak: None,
             source_events: None,
             lower_bound: Vec::new(),
             notes: Vec::new(),
@@ -256,6 +252,26 @@ impl Measurement {
         )]
         let mean = self.alerts as f64 / days as f64;
         mean
+    }
+
+    /// The busiest UTC day, the earliest when several tie; `None` when no day
+    /// was measured. Derived from [`Measurement::daily`] and the window's first
+    /// day, so it cannot disagree with them.
+    pub fn peak(&self) -> Option<Peak> {
+        let (index, alerts) = self
+            .daily
+            .as_slice()
+            .iter()
+            .copied()
+            .enumerate()
+            .rev()
+            .max_by_key(|(_, alerts)| *alerts)?;
+        let first = jiff::tz::Offset::UTC.to_datetime(self.window.from).date();
+        let days = i32::try_from(index).ok()?;
+        Some(Peak {
+            date: first.checked_add(jiff::Span::new().days(days)).ok()?,
+            alerts,
+        })
     }
 
     /// Whether the count may be too low: any lower-bound reason.
@@ -290,6 +306,57 @@ pub struct BacktestResult {
     pub breaches: Vec<Breach>,
     /// The exception that applies or is noted.
     pub exception: Option<ExceptionRef>,
+    /// The noisiest grouping keys of `--samples N`: in the JSON and the table
+    /// only, never in Markdown or SARIF. Empty unless asked for. The JSON key
+    /// (`samples`) is provisional until the spec names it.
+    pub samples: Vec<Sample>,
+    /// Why the tenant was `unreachable`, and the variables to set: a sentence,
+    /// never a secret. The JSON key (`cause`) is provisional until the spec
+    /// names it.
+    pub cause: Option<String>,
+}
+
+impl Base {
+    /// `{"daily_mean", "daily_peak"}`, the mean to one decimal.
+    pub fn to_json(&self) -> Json {
+        let mut object = Object::new();
+        object.insert("daily_mean".into(), number(one_decimal(self.daily_mean)));
+        object.insert("daily_peak".into(), self.daily_peak.to_json());
+        Json::Object(object)
+    }
+}
+
+impl ExceptionRef {
+    /// `{"name", "owner", "expires"}`.
+    pub fn to_json(&self) -> Json {
+        let mut object = Object::new();
+        object.insert("name".into(), Json::Str(self.name.clone()));
+        object.insert("owner".into(), Json::Str(self.owner.clone()));
+        object.insert("expires".into(), Json::Str(self.expires.to_string()));
+        Json::Object(object)
+    }
+}
+
+impl Sample {
+    /// `{"key", "alerts"}`.
+    pub fn to_json(&self) -> Json {
+        let mut object = Object::new();
+        object.insert(
+            "key".into(),
+            Json::Array(self.key.iter().cloned().map(Json::Str).collect()),
+        );
+        object.insert("alerts".into(), uint(self.alerts));
+        Json::Object(object)
+    }
+}
+
+/// One grouping key of `--samples`, and the alerts it raised.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Sample {
+    /// The key: the values of [`AlertModel::columns`](super::AlertModel::columns).
+    pub key: Vec<String>,
+    /// The alerts it raised over the window.
+    pub alerts: u64,
 }
 
 /// `value` rounded to one decimal, as the spec's sample prints a mean (`41.2`).
@@ -311,7 +378,8 @@ impl BacktestResult {
     /// `platform`, `tenant`, `status`, `level`, `reason`, `fidelity`, `plan`,
     /// `window`, `schedule`, `alerts`, `daily_mean`, `daily_peak`, `daily`,
     /// `interval`, `source_events`, `lower_bound`, `notes`, `queries_sent`,
-    /// `base`, `budget`, `breaches`, `exception`.
+    /// `base`, `budget`, `breaches`, `exception`, then `samples` and `cause`
+    /// when set.
     ///
     /// `daily_mean` is rounded to one decimal, as the sample prints it. Counts,
     /// never rows: nothing here is data from the tenant.
@@ -360,7 +428,7 @@ impl BacktestResult {
         );
         object.insert(
             "daily_peak".into(),
-            measured.peak.as_ref().map_or(Json::Null, Peak::to_json),
+            measured.peak().as_ref().map_or(Json::Null, Peak::to_json),
         );
         object.insert(
             "daily".into(),
@@ -395,30 +463,31 @@ impl BacktestResult {
         );
         object.insert(
             "base".into(),
-            self.base.map_or(Json::Null, |base| {
-                let mut object = Object::new();
-                object.insert("daily_mean".into(), number(one_decimal(base.daily_mean)));
-                object.insert("daily_peak".into(), base.daily_peak.to_json());
-                Json::Object(object)
-            }),
+            self.base.as_ref().map_or(Json::Null, Base::to_json),
         );
         object.insert("budget".into(), self.budget.to_json());
         object.insert("breaches".into(), names(&self.breaches, Breach::name));
         object.insert(
             "exception".into(),
-            self.exception.as_ref().map_or(Json::Null, |exception| {
-                let mut object = Object::new();
-                object.insert("name".into(), Json::Str(exception.name.clone()));
-                object.insert("owner".into(), Json::Str(exception.owner.clone()));
-                object.insert("expires".into(), Json::Str(exception.expires.to_string()));
-                Json::Object(object)
-            }),
+            self.exception
+                .as_ref()
+                .map_or(Json::Null, ExceptionRef::to_json),
         );
+        // Not in the spec's sample: present only when asked for or known.
+        if !self.samples.is_empty() {
+            object.insert(
+                "samples".into(),
+                Json::Array(self.samples.iter().map(Sample::to_json).collect()),
+            );
+        }
+        if let Some(cause) = &self.cause {
+            object.insert("cause".into(), Json::Str(cause.clone()));
+        }
         Json::Object(object)
     }
 }
 
-serialize_as_json!(BacktestResult, SampleInterval);
+serialize_as_json!(BacktestResult);
 
 #[cfg(test)]
 mod tests {
@@ -479,8 +548,7 @@ mod tests {
                 "state_reset",
                 "exception_pending",
                 "exception_expired",
-                "config_changed",
-                "native_fallback"
+                "config_changed"
             ]
         );
     }
@@ -555,10 +623,6 @@ mod tests {
         let measurement = Measurement {
             alerts: daily.total(),
             daily,
-            peak: Some(Peak {
-                date: jiff::civil::date(2026, 11, 26),
-                alerts: 97,
-            }),
             source_events: Some(1_840_233),
             queries_sent: 2,
             fidelity: Some(Fidelity::Replayed),
@@ -600,6 +664,8 @@ mod tests {
             budget,
             breaches: vec![Breach::DailyMean, Breach::DailyPeak],
             exception: None,
+            samples: Vec::new(),
+            cause: None,
         }
     }
 
@@ -740,7 +806,7 @@ mod tests {
         let empty = Measurement::empty(window());
         assert_eq!(empty.alerts, 0);
         assert!(empty.daily.is_empty());
-        assert_eq!(empty.peak, None);
+        assert_eq!(empty.peak(), None);
         assert_eq!(empty.source_events, None);
         assert!(empty.lower_bound.is_empty());
         assert!(empty.notes.is_empty());
@@ -790,6 +856,140 @@ mod tests {
         assert_eq!(
             from.get("daily_peak"),
             Some(&Json::Str("exception DET-1432".into()))
+        );
+    }
+
+    #[test]
+    fn the_peak_is_the_busiest_day_with_its_date() {
+        let mut measurement = Measurement::empty(window());
+        measurement.daily = Daily::new(vec![3, 9, 4]);
+        assert_eq!(
+            measurement.peak(),
+            Some(Peak {
+                date: jiff::civil::date(2026, 11, 21),
+                alerts: 9
+            })
+        );
+        measurement.daily = Daily::new(vec![9, 1, 2]);
+        assert_eq!(
+            measurement.peak(),
+            Some(Peak {
+                date: jiff::civil::date(2026, 11, 20),
+                alerts: 9
+            })
+        );
+        measurement.daily = Daily::new(vec![1, 2, 7]);
+        assert_eq!(
+            measurement.peak(),
+            Some(Peak {
+                date: jiff::civil::date(2026, 11, 22),
+                alerts: 7
+            })
+        );
+    }
+
+    #[test]
+    fn the_earliest_of_tied_days_is_the_peak() {
+        let mut measurement = Measurement::empty(window());
+        measurement.daily = Daily::new(vec![1, 5, 2, 5, 5]);
+        assert_eq!(
+            measurement.peak(),
+            Some(Peak {
+                date: jiff::civil::date(2026, 11, 21),
+                alerts: 5
+            })
+        );
+    }
+
+    #[test]
+    fn the_peak_of_a_quiet_window_is_its_first_day_at_zero() {
+        let mut measurement = Measurement::empty(window());
+        measurement.daily = Daily::new(vec![0, 0]);
+        assert_eq!(
+            measurement.peak(),
+            Some(Peak {
+                date: jiff::civil::date(2026, 11, 20),
+                alerts: 0
+            })
+        );
+        assert_eq!(Measurement::empty(window()).peak(), None);
+    }
+
+    #[test]
+    fn the_peak_counts_from_the_day_of_an_effective_windows_start() {
+        let mut measurement =
+            Measurement::empty(window().effective("2026-11-22T06:00:00Z".parse().unwrap()));
+        measurement.daily = Daily::new(vec![1, 4]);
+        assert_eq!(
+            measurement.peak(),
+            Some(Peak {
+                date: jiff::civil::date(2026, 11, 23),
+                alerts: 4
+            })
+        );
+    }
+
+    #[test]
+    fn a_measurement_round_trips_through_the_cache_form() {
+        let measurement = sample().measurement;
+        let text = serde_json::to_string(&measurement).unwrap();
+        assert_eq!(
+            serde_json::from_str::<Measurement>(&text).unwrap(),
+            measurement
+        );
+        let mut sampled = measurement;
+        sampled.lower_bound = vec![LowerBound::Truncated];
+        sampled.notes = vec![Note::Sampled];
+        sampled.interval = Some(SampleInterval {
+            daily_mean: Range {
+                low: 1.5,
+                high: 2.5,
+            },
+            daily_peak: Range {
+                low: 3.0,
+                high: 4.0,
+            },
+        });
+        let text = serde_json::to_string(&sampled).unwrap();
+        assert_eq!(serde_json::from_str::<Measurement>(&text).unwrap(), sampled);
+    }
+
+    #[test]
+    fn samples_and_the_cause_print_after_the_exception_only_when_set() {
+        let mut result = sample();
+        let keys = |result: &BacktestResult| -> Vec<String> {
+            result
+                .to_json()
+                .as_object()
+                .unwrap()
+                .keys()
+                .cloned()
+                .collect()
+        };
+        assert_eq!(keys(&result).last().map(String::as_str), Some("exception"));
+        result.samples = vec![
+            Sample {
+                key: vec!["host-1".into(), "alice".into()],
+                alerts: 40,
+            },
+            Sample {
+                key: vec!["host-2".into()],
+                alerts: 3,
+            },
+        ];
+        result.cause = Some("Set SENTINEL_CLIENT_ID".into());
+        assert_eq!(
+            keys(&result)[keys(&result).len() - 2..],
+            ["samples", "cause"]
+        );
+        let json = result.to_json();
+        assert_eq!(
+            json.get("samples").unwrap().to_compact(),
+            r#"[{"key":["host-1","alice"],"alerts":40},{"key":["host-2"],"alerts":3}]"#
+        );
+        assert_eq!(
+            json.get("cause"),
+            Some(&Json::Str("Set SENTINEL_CLIENT_ID".into()))
         );
     }
 }

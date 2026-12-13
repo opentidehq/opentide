@@ -816,6 +816,15 @@ impl std::fmt::Display for Fidelity {
     }
 }
 
+impl<'de> serde::Deserialize<'de> for Fidelity {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let text = String::deserialize(deserializer)?;
+        Self::parse(&text).ok_or_else(|| {
+            serde::de::Error::unknown_variant(&text, &["native", "replayed", "estimated"])
+        })
+    }
+}
+
 impl serde::Serialize for Fidelity {
     fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
         serializer.serialize_str(self.name())
@@ -1450,6 +1459,18 @@ mod tests {
         }
         for bad in ["", "Native", "estimate", " native", "replayed "] {
             assert_eq!(F::parse(bad), None, "{bad:?}");
+        }
+    }
+
+    #[test]
+    fn a_fidelity_deserializes_from_its_name_and_from_nothing_else() {
+        use super::Fidelity as F;
+        for fidelity in F::ALL {
+            let text = format!("\"{}\"", fidelity.name());
+            assert_eq!(serde_json::from_str::<F>(&text).unwrap(), fidelity);
+        }
+        for bad in ["\"Native\"", "\"exact\"", "1", "null"] {
+            assert!(serde_json::from_str::<F>(bad).is_err(), "{bad}");
         }
     }
 }
