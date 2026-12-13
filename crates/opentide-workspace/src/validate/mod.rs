@@ -124,7 +124,6 @@ impl Check {
                 "external_id_in_rule",
                 "external_id_shape",
                 "binding_requires_1_1",
-                "signal_entry_mixed",
                 "exabeam_name_duplicate",
                 "google_secops_name_duplicate",
                 "deployment_state_uuid_mismatch",

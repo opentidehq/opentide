@@ -212,6 +212,10 @@ pub const DEFINITION_KEYS: &[&str] = &[
 /// The error code of a binding that also carries definition fields.
 pub const SIGNAL_ENTRY_MIXED: &str = "signal_entry_mixed";
 
+/// The codes an objective reports as its own, which fail `validate`'s `schema` check
+/// ([`super::platform::constraint_codes`]). `invalid_uuid` is the `uuid-format` check's.
+pub const CONSTRAINT_CODES: [&str; 1] = [SIGNAL_ENTRY_MIXED];
+
 /// The error code of a `reuse` value that is not a UUIDv4.
 pub const INVALID_UUID: &str = "invalid_uuid";
 
