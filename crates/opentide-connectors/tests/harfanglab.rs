@@ -10,7 +10,7 @@ mod cassette_support;
 
 use std::time::Duration;
 
-use cassette_support::{json, replay_cassette, rows, tenant, window};
+use cassette_support::{json, replay, replay_cassette, rows, tenant, window};
 use opentide_compile::Json;
 use opentide_connectors::ConnectorError;
 use opentide_connectors::Registry;
@@ -95,27 +95,6 @@ fn yara(name: &str) -> Vec<u8> {
     .unwrap()
 }
 
-/// The Python client's recording with the read a deploy now makes before each `PUT`: a `GET` of the
-/// same address the tenant answers `404`, after which the recorded `PUT` and what follows are sent
-/// as recorded. (The recording was made by a client that sends no read; it is not edited on disk.)
-fn with_reads(mut cassette: opentide_cassette::Cassette) -> opentide_cassette::Cassette {
-    let mut interactions = Vec::new();
-    for recorded in std::mem::take(&mut cassette.interactions) {
-        if recorded.request.method == "PUT" {
-            let mut read = recorded.clone();
-            "GET".clone_into(&mut read.request.method);
-            read.request.body = opentide_cassette::cassette::Body::Text(String::new());
-            read.response.status = 404;
-            read.response.body =
-                opentide_cassette::cassette::Body::Text(r#"{"detail": "Not found."}"#.to_owned());
-            interactions.push(read);
-        }
-        interactions.push(recorded);
-    }
-    cassette.interactions = interactions;
-    cassette
-}
-
 fn registry() -> Registry {
     let mut registry = Registry::new();
     registry.register(Box::new(HarfangLab)).unwrap();
@@ -144,10 +123,7 @@ fn deploy_refusal(error: &DeployError) -> (String, Option<String>) {
 
 #[test]
 fn harfanglab_deploy_sends_the_documented_requests() {
-    let replay = replay_cassette(
-        with_reads(cassette_support::cassette("harfanglab/deploy")),
-        &[TOKEN],
-    );
+    let replay = replay("harfanglab/deploy", &[TOKEN]);
     let registry = registry();
     let platform = registry.get("harfanglab").unwrap();
     assert!(platform.live_validator().is_none(), "no live validation");
@@ -573,30 +549,20 @@ fn a_yara_file_is_created_updated_and_deleted_under_the_rules_uuid() {
     };
     // The tenant does not hold the file: the put is a 404 and the create
     // posts the body, whose `id` is the uuid.
-    answer("GET", &at, 404);
     answer("PUT", &at, 404);
     answer("POST", ENDPOINT, 201);
     send(Operation::Create, yara("HarfangLab YARA Loader"));
     assert_eq!(
         received(),
         [
-            ("GET".to_owned(), at.clone(), serde_json::Value::Null),
             ("PUT".to_owned(), at.clone(), body()),
             ("POST".to_owned(), ENDPOINT.to_owned(), body()),
         ]
     );
-    // The tenant holds it, as another rule (`{}`): one put, no post.
-    runtime.block_on(server.reset());
-    answer("GET", &at, 200);
+    // The tenant holds it: one put, no post.
     answer("PUT", &at, 200);
     send(Operation::Update, yara("HarfangLab YARA Loader"));
-    assert_eq!(
-        received(),
-        [
-            ("GET".to_owned(), at.clone(), serde_json::Value::Null),
-            ("PUT".to_owned(), at.clone(), body())
-        ]
-    );
+    assert_eq!(received(), [("PUT".to_owned(), at.clone(), body())]);
     // The delete asks for the address the put did.
     answer("DELETE", &at, 204);
     send(Operation::Delete, Vec::new());
@@ -605,249 +571,4 @@ fn a_yara_file_is_created_updated_and_deleted_under_the_rules_uuid() {
         [("DELETE".to_owned(), at.clone(), serde_json::Value::Null)]
     );
     assert_eq!(body()["id"], RULE_ID);
-}
-
-/// A mock HarfangLab tenant: the server, and what a deploy to it needs.
-struct Mock {
-    runtime: tokio::runtime::Runtime,
-    server: wiremock::MockServer,
-    tenant: opentide_connectors::Tenant,
-    http: opentide_connectors::HttpClient,
-    /// How many of the server's requests `received` has already reported.
-    seen: std::cell::Cell<usize>,
-}
-
-fn mock() -> Mock {
-    let runtime = tokio::runtime::Runtime::new().unwrap();
-    let server = runtime.block_on(wiremock::MockServer::start());
-    let env = opentide_connectors::Environment::from_pairs([TOKEN]);
-    let setup: opentide_core::json::Object = toml::from_str(&format!(
-        "url = \"{}/\"\napi_token = \"$HARFANGLAB_API_TOKEN\"\nsource_id = \"src-0001\"\n",
-        server.uri()
-    ))
-    .unwrap();
-    let tenant = opentide_connectors::Tenant::from_setup(
-        "harfanglab",
-        "hl",
-        &setup,
-        &env,
-        opentide_connectors::credentials::Mode::Required,
-        &harfanglab::http_defaults(),
-    )
-    .unwrap();
-    let http =
-        opentide_connectors::HttpClient::new(&tenant.label, &tenant.http, &env, None).unwrap();
-    Mock {
-        runtime,
-        server,
-        tenant,
-        http,
-        seen: std::cell::Cell::new(0),
-    }
-}
-
-impl Mock {
-    /// Forgets the answers and the requests so far.
-    fn reset(&self) {
-        self.runtime.block_on(self.server.reset());
-        self.seen.set(0);
-    }
-
-    /// The tenant answers `verb` at `at` with `status` and `body`.
-    fn answer(&self, verb: &str, at: &str, status: u16, body: &str) {
-        self.runtime.block_on(
-            wiremock::Mock::given(wiremock::matchers::method(verb))
-                .and(wiremock::matchers::path(at))
-                .respond_with(wiremock::ResponseTemplate::new(status).set_body_string(body))
-                .mount(&self.server),
-        );
-    }
-
-    /// Deploys one rule of `kind` with the compiled `rule`.
-    fn deploy(
-        &self,
-        kind: &str,
-        operation: Operation,
-        rule: &[u8],
-    ) -> Result<opentide_connectors::connector::DeployOutcome, DeployError> {
-        let registry = registry();
-        let deployer = registry.get("harfanglab").unwrap().deployer().unwrap();
-        let cancel = CancellationToken::new();
-        let cx = TenantContext {
-            tenant: &self.tenant,
-            http: &self.http,
-            cancel: &cancel,
-        };
-        let request = DeployRequest::new(RULE_ID.to_owned(), operation, envelope(kind, rule));
-        block_on(async { deployer.deploy(cx, &request).await }).unwrap()
-    }
-
-    /// What the tenant received since the last call: method and path.
-    fn received(&self) -> Vec<(String, String)> {
-        let requests = self
-            .runtime
-            .block_on(self.server.received_requests())
-            .unwrap();
-        let fresh = requests.len() - self.seen.replace(requests.len());
-        requests[requests.len() - fresh..]
-            .iter()
-            .map(|request| (request.method.to_string(), request.url.path().to_owned()))
-            .collect()
-    }
-}
-
-/// The rule as the tenant answers a read of it: what was sent, less the write's flag, and what
-/// the tenant adds.
-fn held(sent: &[u8]) -> String {
-    let mut held: serde_json::Value = serde_json::from_slice(sent).unwrap();
-    let members = held.as_object_mut().unwrap();
-    members.remove("overwrite");
-    members.insert("id".into(), RULE_ID.into());
-    members.insert("creation_date".into(), "2026-12-01T00:00:00Z".into());
-    members.insert("hits".into(), 3.into());
-    held.to_string()
-}
-
-fn at_of(kind: &str) -> String {
-    let endpoint = if kind == "Sigma" {
-        "SigmaRule"
-    } else {
-        "YaraFile"
-    };
-    format!("/api/data/threat_intelligence/{endpoint}/{RULE_ID}/")
-}
-
-/// A rule the tenant holds as the deploy would write it is read and left alone, for a Sigma rule
-/// and a YARA file; a held rule that differs in one sent member is read and written exactly once
-/// (the `PUT`, no `POST`).
-#[test]
-fn a_rule_the_tenant_holds_as_sent_is_not_written_again() {
-    let mock = mock();
-    for (kind, rule) in [
-        ("Sigma", sigma("Mimikatz: sekurlsa", true)),
-        ("YARA", yara("HarfangLab YARA Loader")),
-    ] {
-        let at = at_of(kind);
-        mock.answer("GET", &at, 200, &held(&rule));
-        mock.answer("PUT", &at, 200, "{}");
-        for operation in [Operation::Create, Operation::Update] {
-            let outcome = mock.deploy(kind, operation, &rule).unwrap();
-            assert!(outcome.unchanged(), "{kind} {operation:?}");
-            assert_eq!(outcome.operation, operation);
-            assert_eq!(
-                mock.received(),
-                [("GET".to_owned(), at.clone())],
-                "{kind} {operation:?}"
-            );
-        }
-        // The same rule, one setting changed on the tenant.
-        let mut drifted: serde_json::Value = serde_json::from_str(&held(&rule)).unwrap();
-        drifted["global_state"] = "disabled".into();
-        mock.reset();
-        mock.answer("GET", &at, 200, &drifted.to_string());
-        mock.answer("PUT", &at, 200, "{}");
-        let outcome = mock.deploy(kind, Operation::Update, &rule).unwrap();
-        assert!(!outcome.unchanged(), "{kind}");
-        assert_eq!(
-            mock.received(),
-            [
-                ("GET".to_owned(), at.clone()),
-                ("PUT".to_owned(), at.clone())
-            ],
-            "{kind}"
-        );
-        mock.reset();
-    }
-}
-
-/// A rule the tenant does not hold (`404` on the read) takes the create path: the `PUT`, answered
-/// `404`, then the `POST` to the kind's endpoint.
-#[test]
-fn a_rule_the_tenant_lacks_is_created_after_its_read() {
-    let mock = mock();
-    for (kind, endpoint, rule) in [
-        ("Sigma", "SigmaRule", sigma("Mimikatz: sekurlsa", true)),
-        ("YARA", "YaraFile", yara("HarfangLab YARA Loader")),
-    ] {
-        let at = at_of(kind);
-        let posted = format!("/api/data/threat_intelligence/{endpoint}/");
-        mock.answer("GET", &at, 404, r#"{"detail": "Not found."}"#);
-        mock.answer("PUT", &at, 404, "{}");
-        mock.answer("POST", &posted, 201, "{}");
-        let outcome = mock.deploy(kind, Operation::Create, &rule).unwrap();
-        assert!(!outcome.unchanged(), "{kind}");
-        assert_eq!(
-            mock.received(),
-            [
-                ("GET".to_owned(), at.clone()),
-                ("PUT".to_owned(), at.clone()),
-                ("POST".to_owned(), posted),
-            ],
-            "{kind}"
-        );
-        mock.reset();
-    }
-}
-
-/// A read the tenant refuses (any answer but `200` and `404`) fails the rule with the refusal
-/// the write's failure has, and writes nothing; a `200` that is not JSON is a difference, so the
-/// rule is written.
-#[test]
-fn a_read_the_tenant_refuses_fails_the_rule_and_writes_nothing() {
-    let mock = mock();
-    let rule = sigma("Mimikatz: sekurlsa", true);
-    let at = at_of("Sigma");
-    mock.answer("PUT", &at, 200, "{}");
-    for (status, message) in [
-        (
-            403,
-            "HarfangLab tenant hl forbids it (HTTP 403): check the API token's permissions",
-        ),
-        (
-            400,
-            "Could not read the Sigma rule 00000000-0000-4000-8003-000000000007 on HarfangLab tenant hl (HTTP 400)",
-        ),
-    ] {
-        mock.reset();
-        mock.answer("PUT", &at, 200, "{}");
-        mock.answer("GET", &at, status, "refused");
-        let error = mock.deploy("Sigma", Operation::Update, &rule).unwrap_err();
-        let (got, detail) = deploy_refusal(&error);
-        assert_eq!(got, message, "{status}");
-        assert_eq!(detail.as_deref(), Some("refused"));
-        assert_eq!(
-            mock.received(),
-            [("GET".to_owned(), at.clone())],
-            "{status}"
-        );
-    }
-    let yara_error = {
-        mock.reset();
-        mock.answer("GET", &at_of("YARA"), 400, "refused");
-        mock.deploy("YARA", Operation::Update, &yara("HarfangLab YARA Loader"))
-            .unwrap_err()
-    };
-    assert!(
-        deploy_refusal(&yara_error)
-            .0
-            .starts_with("Could not read the YARA file ")
-    );
-    // A body that is not JSON cannot be compared: it is written.
-    mock.reset();
-    mock.answer("GET", &at, 200, "<html>");
-    mock.answer("PUT", &at, 200, "{}");
-    let outcome = mock.deploy("Sigma", Operation::Update, &rule).unwrap();
-    assert!(!outcome.unchanged());
-    assert_eq!(mock.received().len(), 2);
-}
-
-/// A delete reads nothing: it is the one `DELETE`.
-#[test]
-fn a_delete_reads_nothing() {
-    let mock = mock();
-    let at = at_of("YARA");
-    mock.answer("DELETE", &at, 204, "");
-    let outcome = mock.deploy("YARA", Operation::Delete, &[]).unwrap();
-    assert!(!outcome.unchanged());
-    assert_eq!(mock.received(), [("DELETE".to_owned(), at)]);
 }

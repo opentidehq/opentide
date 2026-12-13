@@ -15,10 +15,8 @@
 //! The rule bodies are `opentide-compile`'s (`harfanglab::compile`), as
 //! bytes. HarfangLab keeps no deployment state: a rule is known by its UUID.
 //!
-//! A create or update reads the rule first, with a `GET` at [`rule_path`], and
-//! writes nothing when the tenant already holds it as the body has it
-//! ([`unchanged`], the one function a drift check calls too); a `404` takes
-//! the create path, any other answer fails the rule.
+//! [`unchanged`] says whether the rule a tenant holds (a `GET` at [`rule_path`]) is the one a deploy
+//! would write: the function a drift check calls. The deploy itself reads nothing.
 
 use opentide_compile::Json;
 use opentide_compile::json::Object;
@@ -26,9 +24,8 @@ use serde::Deserialize;
 
 use crate::answer::Answer;
 use crate::connector::{
-    BoxFuture, DeployEvent, DeployOutcome, DeployRequest, Deployer, Operation, Platform, Prober,
-    QueryOutcome, QueryRequest, QueryRunner, RULE_UNCHANGED, Row, TenantContext, TimeWindow,
-    columns_of, flatten, probe_verdict,
+    BoxFuture, DeployOutcome, DeployRequest, Deployer, Operation, Platform, Prober, QueryOutcome,
+    QueryRequest, QueryRunner, Row, TenantContext, TimeWindow, columns_of, flatten, probe_verdict,
 };
 use crate::error::ConnectorError;
 use crate::http::HttpSettings;
@@ -122,44 +119,44 @@ const WRITTEN: [&str; 10] = [
 ];
 
 /// Whether the rule the tenant holds (*held*, the answer of the `GET` at [`rule_path`]) is the one
-/// a deploy would write (*sent*, the compiled body of a Sigma rule or a YARA file, never the
-/// request's `{"kind", "rule"}` envelope), so that a deploy sends nothing and a drift check says
-/// the rule is in sync. Pure: nothing is sent.
+/// a deploy would write (*expected*, the compiled body of a Sigma rule or a YARA file, never the
+/// request's `{"kind", "rule"}` envelope), so that a drift check says the rule is in sync. Pure:
+/// nothing is sent.
 ///
 /// HarfangLab's `PUT` sets the members the body sends, so:
 ///
-/// 1. every member *sent*, but `overwrite` and `id`, is on *held* with the same value (a string
-///    exactly, a number by its value, `73` and `73.0` alike), a `null` sent being the same as a
-///    member *held* lacks or holds `null`;
-/// 2. no member of `WRITTEN` that *sent* leaves out is held with a value.
+/// 1. every member of *expected*, but `overwrite` and `id`, is on *held* with the same value (a
+///    string exactly, a number by its value, `73` and `73.0` alike); a member *held* answers in a
+///    different form is a difference, and a `null` expected is the same as a member *held* lacks
+///    or holds `null`;
+/// 2. no member of `WRITTEN` that *expected* leaves out is held with a value.
 ///
 /// `id` is the address the read was made at, and `overwrite` the write's flag: neither is compared.
-/// Anything that cannot be read as an object, on either side, is a difference: the rule is
-/// written, never skipped.
-pub fn unchanged(held: &Json, sent: &Json) -> bool {
-    let (Some(held), Some(sent)) = (held.as_object(), sent.as_object()) else {
+/// Anything that cannot be read as an object, on either side, is a difference.
+pub fn unchanged(held: &Json, expected: &Json) -> bool {
+    let (Some(held), Some(expected)) = (held.as_object(), expected.as_object()) else {
         return false;
     };
-    let sent_same = sent
+    let same_members = expected
         .iter()
         .filter(|(key, _)| !matches!(key.as_str(), "overwrite" | "id"))
         .all(|(key, value)| match held.get(key) {
             Some(held) => same(value, held),
             None => value.is_null(),
         });
-    sent_same
+    same_members
         && WRITTEN
             .iter()
-            .filter(|key| !sent.contains_key(**key))
+            .filter(|key| !expected.contains_key(**key))
             .all(|key| held.get(*key).is_none_or(Json::is_null))
 }
 
-/// Whether the value sent is the one held: the same scalar (a number by its value), the same
+/// Whether the value expected is the one held: the same scalar (a number by its value), the same
 /// string exactly, or `null` against `null`.
-fn same(sent: &Json, held: &Json) -> bool {
-    match (number(sent), number(held)) {
-        (Some(sent), Some(held)) => sent == held,
-        _ => sent == held,
+fn same(expected: &Json, held: &Json) -> bool {
+    match (number(expected), number(held)) {
+        (Some(expected), Some(held)) => expected == held,
+        _ => expected == held,
     }
 }
 
@@ -288,66 +285,6 @@ impl<'a> Client<'a> {
             self.base()?,
             if kind == Kind::Sigma { SIGMA } else { YARA }
         ))
-    }
-
-    /// The rule *rule_id* of *kind* as the tenant holds it: `GET` at [`rule_path`] (a `GET`, so the
-    /// retry policy sends it again after a transient answer). `None` on a `404`, the only signal
-    /// that the rule is absent; a `200` whose body is not JSON is `Json::Null`, which [`unchanged`]
-    /// reads as a difference.
-    ///
-    /// # Errors
-    ///
-    /// The `GET` was not sent, or the tenant answered it other than `200` or `404`: the rule fails
-    /// and nothing is written.
-    pub async fn read_rule(
-        &self,
-        kind: Kind,
-        rule_id: &str,
-    ) -> Result<Option<Json>, ConnectorError> {
-        let url = self.rule_url(kind, rule_id)?;
-        let answer = self
-            .send(self.request(crate::transport::Method::GET, &url)?)
-            .await?;
-        match answer.status {
-            200 => Ok(Some(answer.json().unwrap_or(Json::Null))),
-            404 => Ok(None),
-            _ => Err(self.http_error(
-                &answer,
-                &format!(
-                    "Could not read the {} {rule_id}",
-                    if kind == Kind::Sigma {
-                        "Sigma rule"
-                    } else {
-                        "YARA file"
-                    }
-                ),
-            )),
-        }
-    }
-
-    /// Writes the rule *rule_id* of *kind* from its compiled *body* unless the tenant already holds
-    /// it as *body* has it: `true` when nothing was sent ([`unchanged`]). The body read, compared
-    /// and sent is *body*, once.
-    ///
-    /// # Errors
-    ///
-    /// The read or the write failed ([`Client::read_rule`], `Client::put_rule`).
-    pub async fn upsert_rule(
-        &self,
-        kind: Kind,
-        rule_id: &str,
-        body: &[u8],
-    ) -> Result<bool, ConnectorError> {
-        if let Some(held) = self.read_rule(kind, rule_id).await? {
-            let sent = std::str::from_utf8(body)
-                .ok()
-                .and_then(|text| Json::parse(text).ok());
-            if sent.is_some_and(|sent| unchanged(&held, &sent)) {
-                return Ok(true);
-            }
-        }
-        self.put_rule(kind, rule_id, body).await?;
-        Ok(false)
     }
 
     /// Puts the Sigma rule *rule_id* (the rule's UUID) from its compiled
@@ -638,8 +575,7 @@ impl Deployer for HarfangLab {
         crate::connector::opening(async move { resolve(cx) })
     }
 
-    /// Reads a Sigma rule or a YARA file by its UUID and, unless the tenant holds it as the body has
-    /// it ([`unchanged`]: [`RULE_UNCHANGED`], nothing written), puts it (creating it on a 404), by
+    /// Puts a Sigma rule or a YARA file by its UUID (creating it on a 404), by
     /// the kind *request*'s body names; a delete removes it from that kind's
     /// endpoint. *request*'s `rule_id` is the rule's UUID, its body
     /// `{"kind": "Sigma" | "YARA", "rule": <the compiled rule>}`
@@ -653,18 +589,15 @@ impl Deployer for HarfangLab {
         Box::pin(async move {
             let client = Client::new(cx);
             let (kind, rule) = read_request(request)?;
-            let mut events = Vec::new();
-            if request.operation == Operation::Delete {
-                client.delete_rule(kind, &request.rule_id).await?;
-            } else if client.upsert_rule(kind, &request.rule_id, &rule).await? {
-                events.push(
-                    DeployEvent::new(RULE_UNCHANGED).with_field("rule_id", request.rule_id.clone()),
-                );
+            match (request.operation, kind) {
+                (Operation::Delete, kind) => client.delete_rule(kind, &request.rule_id).await?,
+                (_, Kind::Sigma) => client.put_sigma_rule(&request.rule_id, &rule).await?,
+                (_, Kind::Yara) => client.put_yara_rule(&request.rule_id, &rule).await?,
             }
             Ok(DeployOutcome {
                 id_change: None,
                 sysdig: None,
-                events,
+                events: Vec::new(),
                 remote_id: None,
                 operation: request.operation,
                 warnings: Vec::new(),
