@@ -1451,6 +1451,83 @@ impl Platform for Bitdefender {
 mod tests {
     use super::*;
 
+    use crate::connector::{AuditState, Expect};
+
+    fn parsed(text: &str) -> Json {
+        serde_json::from_str(text).unwrap()
+    }
+
+    fn audit_request(body: &str, expect: Expect, disabled: bool) -> AuditRequest {
+        AuditRequest {
+            rule_id: "r1".into(),
+            expect,
+            disabled,
+            body: parsed(body),
+        }
+    }
+
+    const UPDATE_PARAMS: &str = r#"{"ruleId":"r1","type":1,"name":"n","description":"d","tags":[],
+        "settings":{"status":1},"targets":{}}"#;
+
+    #[test]
+    fn the_update_the_read_is_compared_with_is_the_deploys_and_never_guessed() {
+        let held = Json::Null;
+        let sent = |body: &str, disabled| {
+            sent_by_update(&audit_request(body, Expect::Present, disabled), &held)
+        };
+        // An update, bare or as the JSON-RPC request, is its params.
+        let bare = sent(UPDATE_PARAMS, false).unwrap();
+        let wrapped =
+            format!(r#"{{"jsonrpc":"2.0","method":"updateCustomRule","params":{UPDATE_PARAMS}}}"#);
+        assert_eq!(sent(&wrapped, false), Some(bare.clone()));
+        // A create's params become the update the deploy would send.
+        let create = r#"{"type":1,"subtype":0,"name":"n","description":"d","tags":[],
+            "settings":{"status":1},"returnRuleId":true}"#;
+        let made = sent(create, false).unwrap();
+        assert_eq!(made.get("ruleId"), Some(&"r1".into()));
+        assert_eq!(made.get("targets"), Some(&parsed("{}")));
+        assert_eq!(made.get("returnRuleId"), None);
+        // Anything else is no expectation.
+        for body in ["null", "[]", "\"x\"", r#"{"params":{"name":"n"}}"#] {
+            assert_eq!(sent(body, false), None, "{body}");
+        }
+        // Expected disabled, the settings must say status 0.
+        assert_eq!(sent(UPDATE_PARAMS, true), None);
+        let off = UPDATE_PARAMS.replace(r#""status":1"#, r#""status":0"#);
+        assert!(sent(&off, true).is_some());
+    }
+
+    #[test]
+    fn an_uninterpretable_expectation_is_drifted_never_in_sync() {
+        let held = parsed(
+            r#"{"id":"r1","owner":"o","companyId":"c","subtype":0,"type":1,"name":"n",
+            "description":"d","tags":[],"settings":{"status":1,"enableAutomaticActions":true},
+            "targets":{}}"#,
+        );
+        let present = audit_request(UPDATE_PARAMS, Expect::Present, false);
+        assert_eq!(audit_held(&present, Some(&held)).state, AuditState::InSync);
+        let broken = audit_request("null", Expect::Present, false);
+        let audited = audit_held(&broken, Some(&held));
+        assert_eq!(audited.state, AuditState::Drifted);
+        assert!(audited.differences.is_empty());
+        // Absent: missing, except under a disablement; expected gone and
+        // absent is in sync, expected gone and held is lingering.
+        assert_eq!(audit_held(&present, None).state, AuditState::Missing);
+        let disabled = audit_request(UPDATE_PARAMS, Expect::Present, true);
+        assert_eq!(audit_held(&disabled, None).state, AuditState::InSync);
+        let gone = audit_request("null", Expect::Absent, false);
+        assert_eq!(audit_held(&gone, None).state, AuditState::InSync);
+        assert_eq!(audit_held(&gone, Some(&held)).state, AuditState::Lingering);
+    }
+
+    #[test]
+    fn the_list_is_asked_for_detection_rules_by_page() {
+        let params = list_params(3);
+        assert_eq!(params.get("type"), Some(&Json::Int(1)));
+        assert_eq!(params.get("page"), Some(&Json::Int(3)));
+        assert_eq!(params.get("perPage"), Some(&Json::Int(100)));
+    }
+
     /// A key long enough to be masked where an answer echoes it.
     const KEY: &str = "key-0123456789abcdef";
 
