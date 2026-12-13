@@ -1,0 +1,120 @@
+//! `opentide drift` writes nothing (RFC 0024 section 9.1): each read-back's
+//! source holds no call of its platform's write endpoints, and the `drift`
+//! command's module reaches neither a deploy nor the workspace's state.
+//!
+//! The read-back is the platform's `Auditor` implementation and its
+//! `audit_held`; the deploy beside them in the same module writes, so the
+//! check reads only those two items.
+
+use std::path::Path;
+
+/// What a read-back must not call: every write verb, and the platforms'
+/// write helpers.
+const WRITES: [&str; 14] = [
+    "Method::POST",
+    "Method::PUT",
+    "Method::PATCH",
+    "Method::DELETE",
+    "create_rule",
+    "update_rule",
+    "delete_rule",
+    "validate_rule",
+    "create_or_update",
+    ".delete(",
+    "deploy_rule",
+    "write_rule",
+    "put_",
+    "DeployRequest",
+];
+
+/// What a read-back must call: the read of the rule.
+const READS: [(&str, &str); 3] = [
+    ("sentinel", ".read(cx"),
+    ("elastic", ".get_rule("),
+    ("datadog", ".get_rule("),
+];
+
+fn source(file: &str) -> String {
+    std::fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join("src").join(file))
+        .unwrap_or_default()
+}
+
+/// The item that starts with `start`, up to the first `\n}\n` after it.
+fn item<'a>(text: &'a str, start: &str) -> &'a str {
+    let begin = text.find(start).unwrap_or_else(|| panic!("no `{start}`"));
+    let rest = &text[begin..];
+    let end = rest
+        .find("\n}\n")
+        .unwrap_or_else(|| panic!("`{start}` does not end"));
+    &rest[..end]
+}
+
+#[test]
+fn each_read_back_calls_only_the_platforms_read() {
+    for (platform, read) in READS {
+        let text = source(&format!("{platform}.rs"));
+        let auditor = format!(
+            "impl crate::connector::Auditor for {} {{",
+            match platform {
+                "sentinel" => "Sentinel",
+                "elastic" => "Elastic",
+                _ => "Datadog",
+            }
+        );
+        let readback = format!(
+            "{}\n{}",
+            item(&text, &auditor),
+            item(&text, "pub fn audit_held(")
+        );
+        assert!(
+            readback.contains(read),
+            "{platform}'s read-back does not read: {readback}"
+        );
+        for write in WRITES {
+            assert!(
+                !readback.contains(write),
+                "{platform}'s read-back calls `{write}`:\n{readback}"
+            );
+        }
+    }
+}
+
+#[test]
+fn the_check_is_not_vacuous() {
+    // The deploy of each platform, beside its read-back, does write.
+    for (platform, write) in [
+        ("sentinel", "create_or_update"),
+        ("elastic", "update_rule"),
+        ("datadog", "update_rule"),
+    ] {
+        assert!(
+            source(&format!("{platform}.rs")).contains(write),
+            "{platform}"
+        );
+    }
+    // The cut finds the end of an item.
+    assert_eq!(item("a\nfn x() {\n  b\n}\nrest", "fn x"), "fn x() {\n  b");
+}
+
+#[test]
+fn the_drift_command_reaches_no_writer() {
+    let command = std::fs::read_to_string(
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../opentide-cli/src/commands/drift.rs"),
+    )
+    .unwrap();
+    for writer in [
+        "Deployer",
+        "deploy_rule",
+        "DeployRequest",
+        "state::write",
+        "write_state",
+        "save_state",
+        "persist",
+        "std::fs::write",
+    ] {
+        assert!(
+            !command.contains(writer),
+            "the drift command reaches `{writer}`"
+        );
+    }
+}

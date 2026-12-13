@@ -1,0 +1,11 @@
+{
+  "in_sync": false,
+  "differences": [
+    {
+      "path": "max_signals",
+      "kind": "missing",
+      "expected": 100,
+      "observed": null
+    }
+  ]
+}

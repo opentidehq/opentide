@@ -1,0 +1,36 @@
+{
+  "name": "r",
+  "type": "log_detection",
+  "isEnabled": true,
+  "queries": [
+    {
+      "query": "source:sshd",
+      "groupByFields": [],
+      "distinctFields": [],
+      "aggregation": "count",
+      "name": "failed",
+      "dataSource": "logs"
+    }
+  ],
+  "cases": [
+    {
+      "name": "",
+      "status": "low",
+      "notifications": [],
+      "condition": "failed > 0.99"
+    }
+  ],
+  "options": {
+    "detectionMethod": "anomaly_detection",
+    "evaluationWindow": 900,
+    "keepAlive": 3600,
+    "maxSignalDuration": 86400,
+    "anomalyDetectionOptions": {},
+    "decreaseCriticalityBasedOnEnv": false
+  },
+  "hasExtendedTitle": false,
+  "message": "m",
+  "tags": [
+    "a:1"
+  ]
+}

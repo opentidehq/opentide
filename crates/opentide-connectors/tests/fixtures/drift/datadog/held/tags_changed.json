@@ -1,0 +1,50 @@
+{
+  "id": "abc-123",
+  "version": 3,
+  "name": "r",
+  "isEnabled": true,
+  "isDefault": false,
+  "createdAt": 1,
+  "defaultTags": [
+    "x:y"
+  ],
+  "type": "log_detection",
+  "queries": [
+    {
+      "name": "a",
+      "query": "x",
+      "dataSource": "logs",
+      "aggregation": "count",
+      "groupByFields": [],
+      "distinctFields": [],
+      "hasOptionalGroupByFields": false,
+      "index": "",
+      "metrics": []
+    }
+  ],
+  "cases": [
+    {
+      "name": "",
+      "status": "high",
+      "condition": "a > 1",
+      "notifications": [],
+      "actions": []
+    }
+  ],
+  "options": {
+    "detectionMethod": "threshold",
+    "evaluationWindow": 300.0,
+    "keepAlive": 3600,
+    "maxSignalDuration": 86400,
+    "decreaseCriticalityBasedOnEnv": false,
+    "newValueOptions": {
+      "forgetAfter": 7
+    }
+  },
+  "message": "m\n",
+  "tags": [
+    "a:1"
+  ],
+  "filters": [],
+  "hasExtendedTitle": false
+}

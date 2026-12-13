@@ -1,0 +1,14 @@
+{
+  "response_action_as_sent": {
+    "compiled": "with-response-action"
+  },
+  "response_action_params_changed": {
+    "compiled": "with-response-action"
+  },
+  "disabled_rule_as_kibana_answers": {
+    "disabled": true
+  },
+  "disabled_rule_still_enabled": {
+    "disabled": true
+  }
+}

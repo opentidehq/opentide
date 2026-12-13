@@ -1117,14 +1117,24 @@ impl crate::connector::Auditor for Sentinel {
                 .read(cx, &request.rule_id)
                 .await?
                 .map_err(|error| crate::connector::AuditError::answered(error.status))?;
-            Ok(crate::connector::Audit::of(
-                request.expect,
-                held.as_ref(),
-                |held| !holds(held, &request.body),
-                |held| crate::drift::diff(&request.body, held, &DRIFT),
-            ))
+            Ok(audit_held(request, held.as_ref()))
         })
     }
+}
+
+/// The verdict on the rule the tenant holds (`held`, `None` when it has
+/// none): [`holds`] decides, [`DRIFT`] explains. The read-back's whole
+/// comparison, apart from the read, which the parity fixtures run.
+pub fn audit_held(
+    request: &crate::connector::AuditRequest,
+    held: Option<&Json>,
+) -> crate::connector::Audit {
+    crate::connector::Audit::of(
+        request.expect,
+        held,
+        |held| !holds(held, &request.body),
+        |held| crate::drift::diff(&request.body, held, &DRIFT),
+    )
 }
 
 impl QueryRunner for Sentinel {

@@ -219,6 +219,8 @@ pub struct TenantError {
     pub code: &'static str,
     /// What happened.
     pub message: String,
+    /// The HTTP status the tenant answered, when it did.
+    pub status: Option<u16>,
 }
 
 impl std::fmt::Display for TenantError {
@@ -577,6 +579,7 @@ pub fn base_url(cx: TenantContext<'_>) -> Result<String, TenantError> {
     let api_url = setting(cx, "api_url");
     opentide_schema::configuration::models::datadog_base_url(site.as_deref(), api_url.as_deref())
         .ok_or_else(|| TenantError {
+            status: None,
             code: SITE,
             message: format!(
                 "tenant {}: {} is not a Datadog site ({}); set site, or api_url for another site \
@@ -814,6 +817,7 @@ impl<'a> Session<'a> {
             message.push_str(&format!(": {FORBIDDEN_HINT}"));
         }
         TenantError {
+            status: Some(reply.answer.status),
             code: UNAUTHORIZED,
             message,
         }
@@ -2387,9 +2391,10 @@ fn audit_error(failure: Failure) -> crate::connector::AuditError {
     use crate::connector::{AuditError, AuditFailure};
     match failure {
         Failure::NoAnswer(error) => AuditError::of(&error),
-        Failure::Tenant(error) if error.code == UNAUTHORIZED => {
-            AuditError::new(AuditFailure::Authentication)
-        }
+        Failure::Tenant(error) if error.code == UNAUTHORIZED => AuditError {
+            class: AuditFailure::Authentication,
+            status: error.status,
+        },
         Failure::Tenant(_) => AuditError::new(AuditFailure::Setup),
         Failure::Api(error) => AuditError::answered(error.status),
         Failure::RateLimited(_) => AuditError::with_status(AuditFailure::Unavailable, 429),
@@ -2414,22 +2419,31 @@ impl crate::connector::Auditor for Datadog {
                 .await
                 .map_err(audit_error)?
                 .map(Json::Object);
-            Ok(crate::connector::Audit::of(
-                request.expect,
-                held.as_ref(),
-                |held| {
-                    held.as_object().is_none_or(|stored| {
-                        !unchanged_check(&request.body, request.disabled, stored).is_empty()
-                    })
-                },
-                |held| {
-                    held.as_object().map_or_else(Vec::new, |stored| {
-                        explain(&request.body, request.disabled, stored)
-                    })
-                },
-            ))
+            Ok(audit_held(request, held.as_ref()))
         })
     }
+}
+
+/// The verdict on the rule the tenant holds (`held`, `None` when it has
+/// none): [`unchanged_check`] decides, [`explain`] lists the fields.
+pub fn audit_held(
+    request: &crate::connector::AuditRequest,
+    held: Option<&Json>,
+) -> crate::connector::Audit {
+    crate::connector::Audit::of(
+        request.expect,
+        held,
+        |held| {
+            held.as_object().is_none_or(|stored| {
+                !unchanged_check(&request.body, request.disabled, stored).is_empty()
+            })
+        },
+        |held| {
+            held.as_object().map_or_else(Vec::new, |stored| {
+                explain(&request.body, request.disabled, stored)
+            })
+        },
+    )
 }
 
 #[cfg(test)]

@@ -1,0 +1,36 @@
+{
+  "name": "r",
+  "type": "log_detection",
+  "isEnabled": true,
+  "queries": [],
+  "cases": [],
+  "options": {
+    "detectionMethod": "third_party",
+    "keepAlive": 3600,
+    "maxSignalDuration": 86400,
+    "thirdPartyRuleOptions": {
+      "defaultStatus": "low",
+      "defaultNotifications": [],
+      "rootQueries": [
+        {
+          "query": "source:x",
+          "groupByFields": []
+        }
+      ]
+    }
+  },
+  "hasExtendedTitle": false,
+  "message": "m",
+  "tags": [
+    "a:1",
+    "b:2"
+  ],
+  "thirdPartyCases": [
+    {
+      "name": "c",
+      "status": "low",
+      "query": "@severity:low",
+      "notifications": []
+    }
+  ]
+}

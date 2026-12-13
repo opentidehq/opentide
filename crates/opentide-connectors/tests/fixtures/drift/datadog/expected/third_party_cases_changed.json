@@ -1,0 +1,11 @@
+{
+  "in_sync": false,
+  "differences": [
+    {
+      "path": "thirdPartyCases[0].status",
+      "kind": "changed",
+      "expected": "low",
+      "observed": "high"
+    }
+  ]
+}

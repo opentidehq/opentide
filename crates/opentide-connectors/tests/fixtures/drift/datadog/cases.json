@@ -1,0 +1,29 @@
+{
+  "tags_duplicated_on_the_compiled_side": {
+    "compiled": "duplicate-tags"
+  },
+  "disablement_of_an_edited_rule": {
+    "compiled": "disable",
+    "disabled": true
+  },
+  "disablement_of_an_enabled_rule": {
+    "compiled": "disable",
+    "disabled": true
+  },
+  "disablement_without_isEnabled": {
+    "compiled": "disable",
+    "disabled": true
+  },
+  "anomaly_with_datadogs_window": {
+    "compiled": "anomaly"
+  },
+  "anomaly_option_changed": {
+    "compiled": "anomaly"
+  },
+  "third_party_with_datadogs_queries": {
+    "compiled": "third-party"
+  },
+  "third_party_cases_changed": {
+    "compiled": "third-party"
+  }
+}

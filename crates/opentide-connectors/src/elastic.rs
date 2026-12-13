@@ -1869,17 +1869,27 @@ impl crate::connector::Auditor for Elastic {
                 ),
                 status => return Err(AuditError::answered(status)),
             };
-            Ok(crate::connector::Audit::of(
-                request.expect,
-                remote.as_ref(),
-                |remote| !unchanged(remote, &request.body, request.disabled),
-                |remote| {
-                    let expected = replaced(&request.body, request.disabled, Some(remote));
-                    crate::drift::diff(&expected, remote, &DRIFT)
-                },
-            ))
+            Ok(audit_held(request, remote.as_ref()))
         })
     }
+}
+
+/// The verdict on the rule the tenant holds (`remote`, `None` when it has
+/// none): [`unchanged`] decides, [`DRIFT`] explains, against the rule a replace
+/// would write ([`replaced`]).
+pub fn audit_held(
+    request: &crate::connector::AuditRequest,
+    remote: Option<&Json>,
+) -> crate::connector::Audit {
+    crate::connector::Audit::of(
+        request.expect,
+        remote,
+        |remote| !unchanged(remote, &request.body, request.disabled),
+        |remote| {
+            let expected = replaced(&request.body, request.disabled, Some(remote));
+            crate::drift::diff(&expected, remote, &DRIFT)
+        },
+    )
 }
 
 impl Platform for Elastic {

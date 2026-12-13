@@ -1,0 +1,645 @@
+//! `opentide drift`'s real read-backs against a stand-in tenant (wiremock):
+//! Datadog's disablement, an anomaly rule and a third-party rule, and
+//! Elastic's replace, each read as the connector reads it and compared by its
+//! deploy's own unchanged check. The bodies are the parity fixtures
+//! (`tests/fixtures/drift/`), so the two tests hold one set of data.
+
+#![expect(clippy::unwrap_used, reason = "a test: a failed set-up is a failure")]
+
+use std::path::Path;
+use std::time::Duration;
+
+use opentide_compile::Json;
+use opentide_connectors::connector::{
+    Audit, AuditError, AuditFailure, AuditRequest, AuditState, Auditor, Expect, TenantContext,
+};
+use opentide_connectors::credentials::Mode as Resolve;
+use opentide_connectors::{Environment, HttpClient, Platform, Tenant, datadog, elastic};
+use tokio_util::sync::CancellationToken;
+use wiremock::matchers::{method, path, query_param};
+use wiremock::{Mock, MockServer, ResponseTemplate};
+
+fn fixture(platform: &str, name: &str) -> Json {
+    let file = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("tests/fixtures/drift")
+        .join(platform)
+        .join(format!("{name}.json"));
+    serde_json::from_str(&std::fs::read_to_string(file).unwrap()).unwrap()
+}
+
+fn as_value(json: &Json) -> serde_json::Value {
+    serde_json::to_value(json).unwrap()
+}
+
+/// A stand-in tenant and what a call needs.
+struct Stand {
+    server: MockServer,
+    tenant: Tenant,
+    http: HttpClient,
+    cancel: CancellationToken,
+}
+
+impl Stand {
+    async fn datadog() -> Self {
+        let server = MockServer::start().await;
+        let setup = format!(
+            "ssl = true\nsite = \"datadoghq.eu\"\napi_key = \"$DD_API_KEY\"\n\
+             app_key = \"$DD_APP_KEY\"\napi_url = \"{}/\"\n",
+            server.uri()
+        );
+        let env = Environment::default()
+            .with("DD_API_KEY", "api-key")
+            .with("DD_APP_KEY", "app-key");
+        Self::at(
+            server,
+            "datadog",
+            "datadog-eu",
+            &setup,
+            &env,
+            &datadog::http_defaults(),
+        )
+    }
+
+    async fn elastic() -> Self {
+        let server = MockServer::start().await;
+        let setup = format!(
+            "ssl = true\nurl = \"{0}\"\nelasticsearch_url = \"{0}\"\n\
+             api_key = \"$ELASTIC_API_KEY\"\nindex = [\"logs-*\"]\n",
+            server.uri()
+        );
+        let env = Environment::default().with("ELASTIC_API_KEY", "elastic-key");
+        Self::at(
+            server,
+            "elastic",
+            "elastic-soc",
+            &setup,
+            &env,
+            &elastic::http_settings(Duration::from_secs(30)),
+        )
+    }
+
+    fn at(
+        server: MockServer,
+        platform: &str,
+        name: &str,
+        setup: &str,
+        env: &Environment,
+        settings: &opentide_connectors::HttpSettings,
+    ) -> Self {
+        let setup: opentide_core::json::Object = toml::from_str(setup).unwrap();
+        let tenant =
+            Tenant::from_setup(platform, name, &setup, env, Resolve::Required, settings).unwrap();
+        let http = HttpClient::new(&tenant.label, &tenant.http, env, None).unwrap();
+        Self {
+            server,
+            tenant,
+            http,
+            cancel: CancellationToken::new(),
+        }
+    }
+
+    fn cx(&self) -> TenantContext<'_> {
+        TenantContext {
+            tenant: &self.tenant,
+            http: &self.http,
+            cancel: &self.cancel,
+        }
+    }
+
+    /// Reads the rule through `platform`'s auditor.
+    async fn audit(
+        &self,
+        platform: &dyn Platform,
+        request: &AuditRequest,
+    ) -> Result<Audit, AuditError> {
+        let auditor: &dyn Auditor = platform.auditor().unwrap();
+        auditor.audit(self.cx(), request).await
+    }
+
+    /// Every request the tenant took, as `METHOD path`.
+    async fn received(&self) -> Vec<String> {
+        self.server
+            .received_requests()
+            .await
+            .unwrap()
+            .iter()
+            .map(|request| format!("{} {}", request.method, request.url.path()))
+            .collect()
+    }
+}
+
+const DATADOG_RULE: &str = "/api/v2/security_monitoring/rules/abc-123";
+
+fn request(body: Json, expect: Expect, disabled: bool) -> AuditRequest {
+    AuditRequest {
+        rule_id: "abc-123".into(),
+        expect,
+        disabled,
+        body,
+    }
+}
+
+async fn datadog_holds(stand: &Stand, status: u16, body: serde_json::Value) {
+    Mock::given(method("GET"))
+        .and(path(DATADOG_RULE))
+        .respond_with(ResponseTemplate::new(status).set_body_json(body))
+        .mount(&stand.server)
+        .await;
+}
+
+fn changed(path: &str, expected: Json, observed: Json) -> Json {
+    serde_json::from_value(serde_json::json!({
+        "path": path, "kind": "changed",
+        "expected": as_value(&expected), "observed": as_value(&observed)}))
+    .unwrap()
+}
+
+fn four(audit: &Audit) -> Vec<Json> {
+    audit
+        .differences
+        .iter()
+        .map(|difference| {
+            let json = difference.to_json();
+            serde_json::from_value(serde_json::json!({
+                "path": as_value(json.get("path").unwrap()),
+                "kind": as_value(json.get("kind").unwrap()),
+                "expected": as_value(json.get("expected").unwrap()),
+                "observed": as_value(json.get("observed").unwrap())}))
+            .unwrap()
+        })
+        .collect()
+}
+
+// ------------------------------------------------------------------ Datadog
+
+/// A DISABLEMENT sends `{isEnabled: false, version}`: the deploy sends nothing
+/// to a rule that is off, whatever else it holds, so the rule is in sync. The
+/// first prototype compared the body under the whole profile and reported
+/// every disabled rule as drifted, every night.
+#[tokio::test]
+async fn a_disabled_datadog_rule_is_in_sync_whatever_else_it_holds() {
+    let stand = Stand::datadog().await;
+    datadog_holds(
+        &stand,
+        200,
+        as_value(&fixture("datadog", "held/disablement_of_an_edited_rule")),
+    )
+    .await;
+    let audit = stand
+        .audit(
+            &datadog::Datadog::new(),
+            &request(
+                fixture("datadog", "compiled/disable"),
+                Expect::Present,
+                true,
+            ),
+        )
+        .await
+        .unwrap();
+    assert_eq!(audit.state, AuditState::InSync);
+    assert_eq!(audit.differences, Vec::new());
+    // The read-back is one GET of the rule.
+    assert_eq!(stand.received().await, [format!("GET {DATADOG_RULE}")]);
+}
+
+#[tokio::test]
+async fn a_disabled_datadog_rule_found_enabled_differs_by_isenabled_alone() {
+    let stand = Stand::datadog().await;
+    datadog_holds(
+        &stand,
+        200,
+        as_value(&fixture("datadog", "held/as_datadog_answers")),
+    )
+    .await;
+    let audit = stand
+        .audit(
+            &datadog::Datadog::new(),
+            &request(
+                fixture("datadog", "compiled/disable"),
+                Expect::Present,
+                true,
+            ),
+        )
+        .await
+        .unwrap();
+    assert_eq!(audit.state, AuditState::Drifted);
+    assert_eq!(
+        four(&audit),
+        [changed("isEnabled", Json::Bool(false), Json::Bool(true))]
+    );
+}
+
+/// Datadog stores an `evaluationWindow` of 1800 on every anomaly rule it
+/// creates, whatever was sent (#3409); the deploy does not compare it, so
+/// neither does drift.
+#[tokio::test]
+async fn an_anomaly_rule_with_datadogs_window_is_in_sync_and_an_option_change_is_not() {
+    let compiled = fixture("datadog", "compiled/anomaly");
+    let stand = Stand::datadog().await;
+    datadog_holds(
+        &stand,
+        200,
+        as_value(&fixture("datadog", "held/anomaly_with_datadogs_window")),
+    )
+    .await;
+    let audit = stand
+        .audit(
+            &datadog::Datadog::new(),
+            &request(compiled.clone(), Expect::Present, false),
+        )
+        .await
+        .unwrap();
+    assert_eq!(audit.state, AuditState::InSync);
+    assert_eq!(audit.differences, Vec::new());
+
+    let other = Stand::datadog().await;
+    datadog_holds(
+        &other,
+        200,
+        as_value(&fixture("datadog", "held/anomaly_option_changed")),
+    )
+    .await;
+    let audit = other
+        .audit(
+            &datadog::Datadog::new(),
+            &request(compiled, Expect::Present, false),
+        )
+        .await
+        .unwrap();
+    assert_eq!(audit.state, AuditState::Drifted);
+    assert_eq!(
+        four(&audit),
+        [changed(
+            "options.anomalyDetectionOptions.detectionTolerance",
+            Json::Int(5),
+            Json::Int(3)
+        )]
+    );
+}
+
+/// A third-party rule's `queries` and `cases` are Datadog's, derived from its
+/// `thirdPartyCases`: the deploy does not compare them, so neither does drift.
+#[tokio::test]
+async fn a_third_party_rule_is_compared_by_its_own_cases_only() {
+    let compiled = fixture("datadog", "compiled/third-party");
+    let stand = Stand::datadog().await;
+    datadog_holds(
+        &stand,
+        200,
+        as_value(&fixture(
+            "datadog",
+            "held/third_party_with_datadogs_queries",
+        )),
+    )
+    .await;
+    let audit = stand
+        .audit(
+            &datadog::Datadog::new(),
+            &request(compiled.clone(), Expect::Present, false),
+        )
+        .await
+        .unwrap();
+    assert_eq!(audit.state, AuditState::InSync);
+    assert_eq!(audit.differences, Vec::new());
+
+    let other = Stand::datadog().await;
+    datadog_holds(
+        &other,
+        200,
+        as_value(&fixture("datadog", "held/third_party_cases_changed")),
+    )
+    .await;
+    let audit = other
+        .audit(
+            &datadog::Datadog::new(),
+            &request(compiled, Expect::Present, false),
+        )
+        .await
+        .unwrap();
+    assert_eq!(audit.state, AuditState::Drifted);
+    assert_eq!(
+        four(&audit),
+        [changed(
+            "thirdPartyCases[0].status",
+            Json::Str("low".into()),
+            Json::Str("high".into())
+        )]
+    );
+}
+
+/// A message carries notification handles: a report says only that it changed.
+#[tokio::test]
+async fn a_changed_datadog_message_is_never_printed() {
+    let stand = Stand::datadog().await;
+    let mut held = as_value(&fixture("datadog", "held/as_datadog_answers"));
+    held["message"] = "page @pagerduty-secret-service and @someone@example.com".into();
+    datadog_holds(&stand, 200, held).await;
+    let audit = stand
+        .audit(
+            &datadog::Datadog::new(),
+            &request(fixture("datadog", "compiled"), Expect::Present, false),
+        )
+        .await
+        .unwrap();
+    assert_eq!(
+        four(&audit),
+        [changed(
+            "message",
+            Json::Str("<redacted>".into()),
+            Json::Str("<redacted>".into())
+        )]
+    );
+}
+
+#[tokio::test]
+async fn a_datadog_rule_the_tenant_lost_is_missing_or_a_deleted_one_is_gone() {
+    let compiled = fixture("datadog", "compiled");
+    let stand = Stand::datadog().await;
+    datadog_holds(&stand, 404, serde_json::json!({"errors": ["Not Found"]})).await;
+    let audit = stand
+        .audit(
+            &datadog::Datadog::new(),
+            &request(compiled.clone(), Expect::Present, false),
+        )
+        .await
+        .unwrap();
+    assert_eq!(audit.state, AuditState::Missing);
+    // A DELETION that finds it gone is in sync; one that finds it is lingering.
+    let audit = stand
+        .audit(
+            &datadog::Datadog::new(),
+            &request(Json::Null, Expect::Absent, false),
+        )
+        .await
+        .unwrap();
+    assert_eq!(audit.state, AuditState::InSync);
+    let kept = Stand::datadog().await;
+    datadog_holds(
+        &kept,
+        200,
+        as_value(&fixture("datadog", "held/as_datadog_answers")),
+    )
+    .await;
+    let audit = kept
+        .audit(
+            &datadog::Datadog::new(),
+            &request(Json::Null, Expect::Absent, false),
+        )
+        .await
+        .unwrap();
+    assert_eq!(audit.state, AuditState::Lingering);
+}
+
+/// A failed read is an error class and a status: the vendor's text never
+/// reaches the report.
+#[tokio::test]
+async fn a_failed_datadog_read_is_its_class_and_status_never_the_vendors_text() {
+    for (status, reason) in [
+        (403, "credentials refused (HTTP 403)"),
+        (500, "tenant unavailable (HTTP 500)"),
+        (400, "refused (HTTP 400)"),
+    ] {
+        let stand = Stand::datadog().await;
+        datadog_holds(
+            &stand,
+            status,
+            serde_json::json!({"errors": ["subscription 00000000-aaaa leaked SECRET-CANARY"]}),
+        )
+        .await;
+        let error = stand
+            .audit(
+                &datadog::Datadog::new(),
+                &request(fixture("datadog", "compiled"), Expect::Present, false),
+            )
+            .await
+            .unwrap_err();
+        assert_eq!(error.reason(), reason, "{status}");
+        assert!(!error.reason().contains("CANARY"));
+    }
+}
+
+// ------------------------------------------------------------------ Elastic
+
+const ELASTIC_RULES: &str = "/api/detection_engine/rules";
+
+async fn kibana_holds(stand: &Stand, status: u16, body: serde_json::Value) {
+    Mock::given(method("GET"))
+        .and(path(ELASTIC_RULES))
+        .and(query_param("rule_id", "r1"))
+        .respond_with(ResponseTemplate::new(status).set_body_json(body))
+        .mount(&stand.server)
+        .await;
+}
+
+fn elastic_request(expect: Expect, disabled: bool, variant: Option<&str>) -> AuditRequest {
+    AuditRequest {
+        rule_id: "r1".into(),
+        expect,
+        disabled,
+        body: match variant {
+            Some(variant) => fixture("elastic", &format!("compiled/{variant}")),
+            None => fixture("elastic", "compiled"),
+        },
+    }
+}
+
+/// A replace keeps what the tenant holds of `actions`, `exceptions_list` and
+/// the other preserved fields before it compares ([`elastic::replaced`]): a
+/// rule whose actions were added in Kibana is in sync, as the deploy finds it.
+/// A `max_signals` Kibana left out is not: the deploy sends it.
+#[tokio::test]
+async fn a_kibana_rule_is_compared_as_a_replace_would_leave_it() {
+    let stand = Stand::elastic().await;
+    kibana_holds(
+        &stand,
+        200,
+        as_value(&fixture("elastic", "held/actions_kept_by_a_replace")),
+    )
+    .await;
+    let audit = stand
+        .audit(
+            &elastic::Elastic,
+            &elastic_request(Expect::Present, false, None),
+        )
+        .await
+        .unwrap();
+    assert_eq!(audit.state, AuditState::InSync);
+    assert_eq!(audit.differences, Vec::new());
+    assert_eq!(
+        stand.received().await,
+        [format!("GET {ELASTIC_RULES}")],
+        "one lookup, nothing written"
+    );
+
+    let other = Stand::elastic().await;
+    kibana_holds(
+        &other,
+        200,
+        as_value(&fixture("elastic", "held/max_signals_missing")),
+    )
+    .await;
+    let audit = other
+        .audit(
+            &elastic::Elastic,
+            &elastic_request(Expect::Present, false, None),
+        )
+        .await
+        .unwrap();
+    assert_eq!(audit.state, AuditState::Drifted);
+    assert_eq!(
+        four(&audit),
+        [serde_json::from_value(serde_json::json!({
+            "path": "max_signals", "kind": "missing", "expected": 100, "observed": null}))
+        .unwrap()]
+    );
+}
+
+/// A DISABLEMENT expects `enabled: false`, which the status gives and the
+/// compiled payload does not hold.
+#[tokio::test]
+async fn a_disabled_kibana_rule_expects_enabled_false() {
+    let stand = Stand::elastic().await;
+    kibana_holds(
+        &stand,
+        200,
+        as_value(&fixture("elastic", "held/disabled_rule_as_kibana_answers")),
+    )
+    .await;
+    let audit = stand
+        .audit(
+            &elastic::Elastic,
+            &elastic_request(Expect::Present, true, None),
+        )
+        .await
+        .unwrap();
+    assert_eq!(audit.state, AuditState::InSync);
+    let other = Stand::elastic().await;
+    kibana_holds(
+        &other,
+        200,
+        as_value(&fixture("elastic", "held/as_kibana_answers")),
+    )
+    .await;
+    let audit = other
+        .audit(
+            &elastic::Elastic,
+            &elastic_request(Expect::Present, true, None),
+        )
+        .await
+        .unwrap();
+    assert_eq!(audit.state, AuditState::Drifted);
+    assert_eq!(
+        four(&audit),
+        [changed("enabled", Json::Bool(false), Json::Bool(true))]
+    );
+}
+
+/// What an action or a response action carries is the tenant's.
+#[tokio::test]
+async fn a_changed_response_action_is_never_printed() {
+    let stand = Stand::elastic().await;
+    kibana_holds(
+        &stand,
+        200,
+        as_value(&fixture("elastic", "held/response_action_params_changed")),
+    )
+    .await;
+    let audit = stand
+        .audit(
+            &elastic::Elastic,
+            &elastic_request(Expect::Present, false, Some("with-response-action")),
+        )
+        .await
+        .unwrap();
+    assert_eq!(
+        four(&audit),
+        [changed(
+            "response_actions[0].params.command",
+            Json::Str("<redacted>".into()),
+            Json::Str("<redacted>".into())
+        )]
+    );
+}
+
+#[tokio::test]
+async fn an_absent_or_refused_kibana_lookup_is_missing_lingering_or_a_fixed_reason() {
+    let stand = Stand::elastic().await;
+    kibana_holds(&stand, 404, serde_json::json!({"message": "not found"})).await;
+    let audit = stand
+        .audit(
+            &elastic::Elastic,
+            &elastic_request(Expect::Present, false, None),
+        )
+        .await
+        .unwrap();
+    assert_eq!(audit.state, AuditState::Missing);
+    let audit = stand
+        .audit(
+            &elastic::Elastic,
+            &elastic_request(Expect::Absent, false, None),
+        )
+        .await
+        .unwrap();
+    assert_eq!(audit.state, AuditState::InSync);
+
+    for (status, class, reason) in [
+        (
+            401,
+            AuditFailure::Authentication,
+            "credentials refused (HTTP 401)",
+        ),
+        (
+            403,
+            AuditFailure::Authentication,
+            "credentials refused (HTTP 403)",
+        ),
+        (
+            503,
+            AuditFailure::Unavailable,
+            "tenant unavailable (HTTP 503)",
+        ),
+        (
+            500,
+            AuditFailure::Unavailable,
+            "tenant unavailable (HTTP 500)",
+        ),
+        (418, AuditFailure::Refused, "refused (HTTP 418)"),
+    ] {
+        let stand = Stand::elastic().await;
+        kibana_holds(
+            &stand,
+            status,
+            serde_json::json!({"message": "space soc of user elastic leaked SECRET-CANARY"}),
+        )
+        .await;
+        let error = stand
+            .audit(
+                &elastic::Elastic,
+                &elastic_request(Expect::Present, false, None),
+            )
+            .await
+            .unwrap_err();
+        assert_eq!(error.class, class, "{status}");
+        assert_eq!(error.reason(), reason, "{status}");
+        assert!(!error.reason().contains("CANARY"));
+    }
+}
+
+/// The tenant answered 200 with something that is not JSON.
+#[tokio::test]
+async fn a_kibana_answer_that_is_not_json_is_unreadable() {
+    let stand = Stand::elastic().await;
+    Mock::given(method("GET"))
+        .and(path(ELASTIC_RULES))
+        .respond_with(ResponseTemplate::new(200).set_body_string("<html>sign in</html>"))
+        .mount(&stand.server)
+        .await;
+    let error = stand
+        .audit(
+            &elastic::Elastic,
+            &elastic_request(Expect::Present, false, None),
+        )
+        .await
+        .unwrap_err();
+    assert_eq!(error.reason(), "answer not readable");
+}

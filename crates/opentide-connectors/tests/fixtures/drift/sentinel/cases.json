@@ -1,0 +1,14 @@
+{
+  "trigger_sent_as_answered": {
+    "compiled": "with-trigger"
+  },
+  "trigger_operator_missing": {
+    "compiled": "with-trigger"
+  },
+  "disabled_rule_as_arm_answers": {
+    "compiled": "disabled-rule"
+  },
+  "disabled_rule_enabled_missing": {
+    "compiled": "disabled-rule"
+  }
+}

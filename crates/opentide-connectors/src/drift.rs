@@ -643,4 +643,227 @@ mod tests {
             Some(SHOWN_CHARS + 1)
         );
     }
+
+    #[test]
+    fn a_pattern_covers_its_path_and_everything_below_it() {
+        assert!(matches("message", "message"));
+        assert!(matches("actions[].params", "actions[].params"));
+        assert!(matches("actions[].params", "actions[].params.token.value"));
+        assert!(matches("action.*", "action.email"));
+        assert!(matches("a.*.c", "a.b.c.d"));
+        assert!(!matches("action.*", "action"));
+        assert!(!matches("actions[].params", "actions[].param"));
+        assert!(!matches("actions[].params", "actions[].other"));
+        assert!(!matches("a.*.c", "a.b.d"));
+        assert!(!matches("message", "messages"));
+        assert!(!matches("a.b", "a"));
+    }
+
+    #[test]
+    fn a_secret_pattern_hides_a_value_below_it_and_only_the_path_it_names() {
+        let profile = Profile {
+            secrets: &["actions[].params"],
+            ..Profile::default()
+        };
+        let sent = json(r#"{"actions": [{"id": "x", "params": {"token": "t1"}}]}"#);
+        let held = json(r#"{"actions": [{"id": "y", "params": {"token": "t2"}}]}"#);
+        let found = diff(&sent, &held, &profile);
+        assert_eq!(
+            found
+                .iter()
+                .map(|d| (d.path.as_str(), d.expected.clone(), d.observed.clone()))
+                .collect::<Vec<_>>(),
+            vec![
+                (
+                    "actions[0].id",
+                    Some(Json::Str("x".into())),
+                    Some(Json::Str("y".into()))
+                ),
+                (
+                    "actions[0].params.token",
+                    Some(Json::Str(REDACTED.into())),
+                    Some(Json::Str(REDACTED.into()))
+                ),
+            ]
+        );
+    }
+
+    #[test]
+    fn a_value_is_cut_at_240_characters_on_a_character_boundary() {
+        let exact = "x".repeat(SHOWN_CHARS);
+        assert_eq!(shorten(&exact), exact);
+        let long = "y".repeat(SHOWN_CHARS + 1);
+        assert_eq!(shorten(&long), format!("{}…", "y".repeat(SHOWN_CHARS)));
+        let wide = "é".repeat(SHOWN_CHARS + 5);
+        let cut = shorten(&wide);
+        assert_eq!(cut.chars().count(), SHOWN_CHARS + 1);
+        assert_eq!(cut, format!("{}…", "é".repeat(SHOWN_CHARS)));
+        assert_eq!(shorten(""), "");
+    }
+
+    #[test]
+    fn identifiers_are_masked_as_whole_words_only() {
+        assert_eq!(
+            mask(
+                "/subscriptions/sub-0001/resourceGroups/soc-rg/x sub-00012",
+                &["sub-0001", "soc-rg", ""]
+            ),
+            "/subscriptions/<redacted>/resourceGroups/<redacted>/x sub-00012"
+        );
+        assert_eq!(mask("nothing here", &["secret"]), "nothing here");
+        assert_eq!(mask("keep", &[]), "keep");
+    }
+
+    #[test]
+    fn a_difference_is_masked_in_its_path_and_both_values() {
+        let difference = Difference {
+            path: "tags[0]".into(),
+            kind: Kind::Changed,
+            expected: Some(json(
+                r#"{"id": "/subscriptions/sub-0001/x", "n": 3, "l": ["soc-rg"]}"#,
+            )),
+            observed: Some(Json::Str(format!("soc-rg {}", "z".repeat(SHOWN_CHARS + 1)))),
+        };
+        let masked = difference.masked(&["sub-0001", "soc-rg"]);
+        assert_eq!(masked.path, "tags[0]");
+        assert_eq!(masked.kind, Kind::Changed);
+        assert_eq!(
+            masked.expected,
+            Some(json(
+                r#"{"id": "/subscriptions/<redacted>/x", "n": 3, "l": ["<redacted>"]}"#
+            ))
+        );
+        assert_eq!(
+            masked.observed,
+            Some(Json::Str(format!(
+                "<redacted> {}…",
+                "z".repeat(SHOWN_CHARS - 11)
+            )))
+        );
+    }
+
+    #[test]
+    fn a_difference_says_no_direction_and_not_expressible_until_a_write_back_exists() {
+        let difference = Difference {
+            path: "a".into(),
+            kind: Kind::Missing,
+            expected: Some(Json::Int(1)),
+            observed: None,
+        };
+        assert_eq!(
+            difference.to_json().to_compact(),
+            r#"{"path":"a","kind":"missing","expected":1,"observed":null,"direction":null,"expressible":false}"#
+        );
+    }
+
+    #[test]
+    fn a_required_member_is_a_difference_even_when_empty_and_an_omitted_value_is_not() {
+        fn zero(_: &str, value: &Json) -> bool {
+            *value == Json::Int(0)
+        }
+        let sent = json(r#"{"enabled": false, "count": 0, "list": []}"#);
+        let held = json("{}");
+        // Only an empty value may be left out; `enabled` must be held.
+        let strict = Profile {
+            required: &["enabled"],
+            ..Profile::default()
+        };
+        assert_eq!(
+            paths(&diff(&sent, &held, &strict)),
+            vec![
+                ("enabled".to_owned(), "missing"),
+                ("count".to_owned(), "missing")
+            ]
+        );
+        // `omitted` excuses a zero as well.
+        let lenient = Profile {
+            required: &["enabled"],
+            omitted: zero,
+            ..Profile::default()
+        };
+        assert_eq!(
+            paths(&diff(&sent, &held, &lenient)),
+            vec![("enabled".to_owned(), "missing")]
+        );
+        // `required` matches the member's own key, at any depth.
+        let nested = json(r#"{"a": {"enabled": false}}"#);
+        assert_eq!(
+            paths(&diff(&nested, &json(r#"{"a": {}}"#), &strict)),
+            vec![("a.enabled".to_owned(), "missing")]
+        );
+        assert!(diff(&nested, &json(r#"{"a": {}}"#), &Profile::default()).is_empty());
+    }
+
+    #[test]
+    fn a_held_null_is_absent_or_a_value_by_the_profile() {
+        let sent = json(r#"{"m": "x"}"#);
+        let held = json(r#"{"m": null}"#);
+        let absent = Profile {
+            null_is_absent: true,
+            ..Profile::default()
+        };
+        assert_eq!(
+            paths(&diff(&sent, &held, &absent)),
+            vec![("m".to_owned(), "missing")]
+        );
+        assert_eq!(
+            paths(&diff(&sent, &held, &Profile::default())),
+            vec![("m".to_owned(), "changed")]
+        );
+        // A null the tenant holds for an empty member is the member left out.
+        let empty = json(r#"{"m": []}"#);
+        assert!(diff(&empty, &held, &absent).is_empty());
+    }
+
+    #[test]
+    fn two_empty_values_are_one_value_only_where_the_profile_says_so() {
+        let sent = json(r#"{"m": []}"#);
+        let held = json(r#"{"m": null}"#);
+        let equal = Profile {
+            empties_equal: true,
+            ..Profile::default()
+        };
+        assert!(diff(&sent, &held, &equal).is_empty());
+        assert_eq!(
+            paths(&diff(&sent, &held, &Profile::default())),
+            vec![("m".to_owned(), "changed")]
+        );
+        // Not an empty list against a full one.
+        assert_eq!(
+            paths(&diff(&sent, &json(r#"{"m": [1]}"#), &equal)),
+            vec![("m".to_owned(), "changed")]
+        );
+    }
+
+    #[test]
+    fn a_set_ignores_order_and_repeats() {
+        let profile = Profile {
+            sets: &["tags"],
+            ..Profile::default()
+        };
+        let sent = json(r#"{"tags": ["a", "a", "b"]}"#);
+        assert!(diff(&sent, &json(r#"{"tags": ["b", "a"]}"#), &profile).is_empty());
+        assert_eq!(
+            paths(&diff(&sent, &json(r#"{"tags": ["a"]}"#), &profile)),
+            vec![("tags".to_owned(), "changed")]
+        );
+    }
+
+    #[test]
+    fn a_default_excuses_a_member_only_the_tenant_has_not_one_the_rule_sends() {
+        fn default(pattern: &str, value: &Json) -> bool {
+            pattern == "max" && *value == Json::Int(100)
+        }
+        let profile = Profile {
+            default,
+            ..Profile::default()
+        };
+        // Held and not sent: the default is excused.
+        assert!(diff(&json("{}"), &json(r#"{"max": 100}"#), &profile).is_empty());
+        // Sent and not held: the deploy sends it, so it is a difference.
+        assert_eq!(
+            paths(&diff(&json(r#"{"max": 100}"#), &json("{}"), &profile)),
+            vec![("max".to_owned(), "missing")]
+        );
+    }
 }

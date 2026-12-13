@@ -1711,6 +1711,8 @@ impl Registry {
 
 #[cfg(test)]
 mod tests {
+    use super::{Audit, AuditError, AuditFailure, AuditState, Expect};
+
     /// A plan's integer policy ids travel as their canonical decimal text.
     #[test]
     fn policy_ids_are_written_as_their_decimal_text() {
@@ -2171,5 +2173,218 @@ mod tests {
     fn a_block_comment_is_code() {
         // Kusto's comments are `//` only (the Kusto grammar's `KqlTokens.g4`).
         assert_eq!(kql_code("/* T */ U"), "/* T */ U");
+    }
+
+    /// A [`crate::drift::Difference`] at `path`, for the verdict tests.
+    fn difference(path: &str) -> crate::drift::Difference {
+        crate::drift::Difference {
+            path: path.into(),
+            kind: crate::drift::Kind::Changed,
+            expected: None,
+            observed: None,
+        }
+    }
+
+    #[test]
+    fn the_verdict_is_the_deploys_check_and_the_profile_only_explains_it() {
+        use std::cell::Cell;
+        let held = opentide_compile::Json::Bool(true);
+        let run = |expect, held: Option<&opentide_compile::Json>, write: bool, found: Vec<_>| {
+            let (asked, explained) = (Cell::new(0), Cell::new(0));
+            let audit = Audit::of(
+                expect,
+                held,
+                |_| {
+                    asked.set(asked.get() + 1);
+                    write
+                },
+                |_| {
+                    explained.set(explained.get() + 1);
+                    found.clone()
+                },
+            );
+            (audit, asked.get(), explained.get())
+        };
+        // The deploy skips the write: in sync, nothing explained, whatever
+        // the profile would list.
+        let (audit, asked, explained) =
+            run(Expect::Present, Some(&held), false, vec![difference("a")]);
+        assert_eq!(
+            (audit.state, audit.differences, asked, explained),
+            (AuditState::InSync, Vec::new(), 1, 0)
+        );
+        // The deploy writes: drifted, with the profile's fields.
+        let (audit, asked, explained) =
+            run(Expect::Present, Some(&held), true, vec![difference("a")]);
+        assert_eq!(
+            (audit.state, audit.differences, asked, explained),
+            (AuditState::Drifted, vec![difference("a")], 1, 1)
+        );
+        // The deploy writes and the profile finds no field: still drifted.
+        let (audit, ..) = run(Expect::Present, Some(&held), true, Vec::new());
+        assert_eq!(
+            (audit.state, audit.differences),
+            (AuditState::Drifted, Vec::new())
+        );
+        // Not there: missing; the check is not asked.
+        let (audit, asked, explained) = run(Expect::Present, None, true, vec![difference("a")]);
+        assert_eq!(
+            (audit.state, audit.differences, asked, explained),
+            (AuditState::Missing, Vec::new(), 0, 0)
+        );
+        // Expected gone: lingering when held, in sync when not.
+        let (audit, asked, explained) =
+            run(Expect::Absent, Some(&held), true, vec![difference("a")]);
+        assert_eq!(
+            (audit.state, audit.differences, asked, explained),
+            (AuditState::Lingering, Vec::new(), 0, 0)
+        );
+        let (audit, asked, explained) = run(Expect::Absent, None, true, vec![difference("a")]);
+        assert_eq!(
+            (audit.state, audit.differences, asked, explained),
+            (AuditState::InSync, Vec::new(), 0, 0)
+        );
+    }
+
+    #[test]
+    fn each_state_has_its_name() {
+        assert_eq!(
+            [
+                AuditState::InSync,
+                AuditState::Drifted,
+                AuditState::Missing,
+                AuditState::Lingering
+            ]
+            .map(AuditState::name),
+            ["in_sync", "drifted", "missing", "lingering"]
+        );
+    }
+
+    #[test]
+    fn a_reason_is_a_class_and_a_status_with_a_fixed_message() {
+        let reason = |class| AuditError::new(class).reason();
+        assert_eq!(reason(AuditFailure::Cancelled), "interrupted");
+        assert_eq!(reason(AuditFailure::Unreachable), "tenant unreachable");
+        assert_eq!(reason(AuditFailure::Timeout), "no answer in time");
+        assert_eq!(reason(AuditFailure::Authentication), "credentials refused");
+        assert_eq!(reason(AuditFailure::Refused), "refused");
+        assert_eq!(reason(AuditFailure::Unreadable), "answer not readable");
+        assert_eq!(reason(AuditFailure::Unavailable), "tenant unavailable");
+        assert_eq!(reason(AuditFailure::Setup), "tenant setup unusable");
+        assert_eq!(reason(AuditFailure::Crashed), "read stopped unexpectedly");
+        assert_eq!(
+            AuditError::with_status(AuditFailure::Refused, 403).reason(),
+            "refused (HTTP 403)"
+        );
+    }
+
+    #[test]
+    fn an_answer_status_is_classed_by_its_band() {
+        for (status, class) in [
+            (401, AuditFailure::Authentication),
+            (403, AuditFailure::Authentication),
+            (400, AuditFailure::Refused),
+            (404, AuditFailure::Refused),
+            (429, AuditFailure::Refused),
+            (499, AuditFailure::Refused),
+            (500, AuditFailure::Unavailable),
+            (503, AuditFailure::Unavailable),
+            (599, AuditFailure::Unavailable),
+            (600, AuditFailure::Refused),
+        ] {
+            assert_eq!(
+                AuditError::answered(status),
+                AuditError::with_status(class, status)
+            );
+        }
+    }
+
+    #[test]
+    fn an_error_is_read_by_its_class_never_by_its_text() {
+        let (p, t) = ("datadog".to_owned(), "eu".to_owned());
+        let text = "subscription 0000 SECRET".to_owned();
+        let of = |error: ConnectorError| AuditError::of(&error);
+        assert_eq!(
+            of(ConnectorError::Cancelled),
+            AuditError::new(AuditFailure::Cancelled)
+        );
+        assert_eq!(
+            of(ConnectorError::Unreachable {
+                platform: p.clone(),
+                tenant: t.clone(),
+                address: text.clone(),
+                reason: text.clone()
+            }),
+            AuditError::new(AuditFailure::Unreachable)
+        );
+        assert_eq!(
+            of(ConnectorError::Timeout {
+                platform: p.clone(),
+                tenant: t.clone(),
+                address: text.clone(),
+                seconds: 30
+            }),
+            AuditError::new(AuditFailure::Timeout)
+        );
+        assert_eq!(
+            of(ConnectorError::Answer {
+                platform: p.clone(),
+                tenant: t.clone(),
+                address: text.clone(),
+                reason: text.clone()
+            }),
+            AuditError::new(AuditFailure::Unreadable)
+        );
+        assert_eq!(
+            of(ConnectorError::Setup {
+                platform: p.clone(),
+                tenant: t.clone(),
+                message: text.clone()
+            }),
+            AuditError::new(AuditFailure::Setup)
+        );
+        assert_eq!(
+            of(ConnectorError::MissingCredential {
+                platform: p.clone(),
+                tenant: t.clone(),
+                key: "k".into(),
+                variable: "V".into()
+            }),
+            AuditError::new(AuditFailure::Setup)
+        );
+        assert_eq!(
+            of(ConnectorError::authentication(&p, &t, text.clone())),
+            AuditError::new(AuditFailure::Authentication)
+        );
+        assert_eq!(
+            of(ConnectorError::refused(
+                &p,
+                &t,
+                text.clone(),
+                Some(text.clone())
+            )),
+            AuditError::new(AuditFailure::Refused)
+        );
+        assert_eq!(
+            of(ConnectorError::Gateway {
+                platform: p.clone(),
+                tenant: t.clone(),
+                message: text.clone(),
+                status: 504
+            }),
+            AuditError::with_status(AuditFailure::Unavailable, 504)
+        );
+        assert_eq!(
+            of(ConnectorError::Crashed {
+                platform: p,
+                tenant: t,
+                message: text
+            }),
+            AuditError::new(AuditFailure::Crashed)
+        );
+        assert_eq!(
+            AuditError::from(ConnectorError::Cancelled),
+            AuditError::new(AuditFailure::Cancelled)
+        );
     }
 }

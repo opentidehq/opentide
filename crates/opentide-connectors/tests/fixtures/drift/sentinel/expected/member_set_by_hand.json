@@ -1,0 +1,13 @@
+{
+  "in_sync": false,
+  "differences": [
+    {
+      "path": "properties.tactics",
+      "kind": "added",
+      "expected": null,
+      "observed": [
+        "Execution"
+      ]
+    }
+  ]
+}

@@ -771,7 +771,7 @@ fn report(args: &Args, cx: &Context<'_>, findings: &[Finding]) -> Report {
                 Err(error) => {
                     return Report::failed(
                         COMMAND,
-                        ExitCode::Failure,
+                        ExitCode::Usage,
                         Failure::new(
                             "output_not_written",
                             format!("{output} could not be written: {error}"),
