@@ -40,6 +40,8 @@ pub(super) fn extract(block: &Json, tenant_setup: &Json) -> Result<Extracted, Un
         .get("type")
         .and_then(Json::as_str)
         .ok_or_else(|| Unsupported::Kind("type is required".to_owned()))?;
+    // #3650 may make this native, if rule preview replays ML jobs (spec,
+    // Platforms: "native where the vendor's engine replays them").
     if kind == "machine_learning" {
         return Err(Unsupported::Kind(
             "an Elastic machine_learning rule depends on an anomaly job's state, which only the \

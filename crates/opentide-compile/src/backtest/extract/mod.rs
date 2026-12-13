@@ -44,17 +44,17 @@ pub struct Extracted {
     /// A sentence for `--plan` about where the rule's source is named in the
     /// block (the table, index or stream), where it can be said.
     pub source_note: Option<String>,
-    /// What the model leaves off or takes as stated until a probe or
-    /// calibration settles it (`specs/backtest.md`, Platforms, **(unverified)**),
-    /// one sentence each, which `--plan` prints. Empty when nothing is.
+    /// Behaviours the model leaves off because no vendor source confirms them
+    /// (`specs/backtest.md`, Platforms, **(unverified)**), one sentence each;
+    /// `--plan` prints them. Empty when there are none.
     pub unverified: Vec<String>,
-    /// Why the rule's alerts are reported beside the budget, not counted
-    /// (`specs/backtest.md`, What counts as an alert: an Elastic
-    /// `building_block` rule); `None` for a rule that counts.
+    /// The reason this rule's alerts are reported beside the budget, not
+    /// counted (`specs/backtest.md`, What counts as an alert); `None` for a
+    /// rule that counts. Per-alert exclusions stay in the simulator.
     pub not_counted: Option<String>,
-    /// A search the planner appends to the one it replays: Splunk's
-    /// `trigger.custom_condition`, run over the results. `None` for a rule
-    /// that has none.
+    /// Query text in the rule's own language, appended to the replayed search
+    /// by the planner (#3644). Splunk's `trigger.custom_condition` is the one
+    /// user today; `None` for a rule that has none.
     pub append_search: Option<String>,
 }
 

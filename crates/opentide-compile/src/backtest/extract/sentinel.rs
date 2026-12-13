@@ -530,16 +530,19 @@ mod tests {
 
     #[test]
     fn what_is_unverified_is_named_for_the_rule_it_applies_to() {
+        const DELAY: &str = "Sentinel's built-in delay of 5 minutes between a run and the data it reads is modelled as stated, not observed";
+        let cap = |n: u32| {
+            format!(
+                "an AlertPerResult run is modelled as capped at {n} alerts, the last a summary, as stated, not observed"
+            )
+        };
         let got = run(&scheduled("1h", "1h", "SingleAlert")).unwrap();
-        assert_eq!(got.unverified.len(), 1);
-        assert!(got.unverified[0].contains("5 minutes"));
+        assert_eq!(got.unverified, [DELAY]);
         let got = run(&scheduled("1h", "1h", "AlertPerResult")).unwrap();
-        assert_eq!(got.unverified.len(), 2);
-        assert!(got.unverified[1].contains("150 alerts"));
+        assert_eq!(got.unverified, [DELAY.to_owned(), cap(150)]);
         let got =
             run(r#"{"scheduling":{"nrt":true},"grouping":{"event":"AlertPerResult"}}"#).unwrap();
-        assert_eq!(got.unverified.len(), 1);
-        assert!(got.unverified[0].contains("30 alerts"));
+        assert_eq!(got.unverified, [cap(30)]);
         let got = run(r#"{"scheduling":{"nrt":true},"grouping":{"event":"SingleAlert"}}"#).unwrap();
         assert_eq!(got.unverified, Vec::<String>::new());
         assert_eq!(got.not_counted, None);

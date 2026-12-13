@@ -390,18 +390,17 @@ mod tests {
     /// alerts; the entity dedup always.
     #[test]
     fn the_unverified_behaviours_are_listed_and_modelled_off() {
+        const CAP: &str = "a run is modelled as raising an alert for every result: a cap of 150 alerts per run is not modelled (unverified, RFC 0023 question 13)";
+        const DEDUP: &str = "runs that see the same entities are modelled as raising an alert each: deduplication by entity is not modelled (unverified, RFC 0023 question 13)";
         let per_event = run(XDR, r#"{"frequency":"1H"}"#, "").unwrap();
-        assert_eq!(per_event.unverified.len(), 2);
-        assert!(per_event.unverified[0].contains("150 alerts per run"));
-        assert!(per_event.unverified[1].contains("deduplication by entity"));
+        assert_eq!(per_event.unverified, [CAP, DEDUP]);
         let single = run(
             XDR,
             r#"{"frequency":"1H"}"#,
             r#","alert":{"grouping":"single_alert"}"#,
         )
         .unwrap();
-        assert_eq!(single.unverified.len(), 1);
-        assert!(single.unverified[0].contains("deduplication by entity"));
+        assert_eq!(single.unverified, [DEDUP]);
         assert_eq!(single.not_counted, None);
     }
 
