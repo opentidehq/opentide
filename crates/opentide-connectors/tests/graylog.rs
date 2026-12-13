@@ -605,6 +605,7 @@ fn the_failure_table_names_each_refusal() {
     ] {
         let (runtime, server) = server();
         runtime.block_on(async {
+            mount_held(&server, edited()).await;
             mount_validate(&server, ok_verdict()).await;
             Mock::given(method("PUT"))
                 .respond_with(ResponseTemplate::new(status).set_body_json(body.clone()))
@@ -1827,7 +1828,7 @@ fn a_refused_token_on_the_read_stops_the_tenant() {
     let (runtime, server) = server();
     runtime.block_on(mount_get(&server, ResponseTemplate::new(401)));
     let error = deploy(&runtime, &server, &update(&compiled, false)).unwrap_err();
-    assert_eq!(error.code, "graylog_tenant_unauthorized");
+    assert_eq!(error.code, Some("graylog_tenant_unauthorized"));
     assert_eq!(sent(&runtime, &server).len(), 1);
 }
 
@@ -1851,10 +1852,10 @@ fn a_recorded_id_is_one_path_segment_and_a_dot_is_refused_before_any_request() {
         )]
     );
     for id in ["", ".", ".."] {
-        let (runtime, server) = server();
+        let (runtime, fresh) = self::server();
         rule.action = Action::Update(id.to_owned());
-        assert!(deploy(&runtime, &server, &rule).is_err(), "{id:?}");
-        assert!(sent(&runtime, &server).is_empty(), "{id:?}");
+        assert!(deploy(&runtime, &fresh, &rule).is_err(), "{id:?}");
+        assert!(sent(&runtime, &fresh).is_empty(), "{id:?}");
     }
 }
 
