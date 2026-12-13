@@ -1,0 +1,75 @@
+---
+source: crates/opentide-cli/tests/common/snapshot.rs
+description: drift/json/deploy-falco-definitions/sysdig-falco-not-deployed
+---
+args: opentide --json drift --platform sysdig --kind sysdig_falco_definition --tenant us2
+exit: 1
+
+━━━ stdout · json, 1 lines
+{
+  "command": "drift",
+  "duration_ms": 0,
+  "error": "1 object out of step with the repository",
+  "exit_code": 1,
+  "failure": {
+    "argument": null,
+    "code": "drift_found",
+    "crash_log": null,
+    "message": "1 object out of step with the repository",
+    "suggestion": null
+  },
+  "findings": [
+    {
+      "differences": [],
+      "inflight": null,
+      "key": {
+        "append": false,
+        "kind": "list",
+        "name": "ci_runners"
+      },
+      "kind": "sysdig_falco_definition",
+      "notes": [],
+      "platform": "sysdig",
+      "reason": null,
+      "remote_id": null,
+      "state": "not_deployed",
+      "tenant": "us2"
+    }
+  ],
+  "message": "1 object out of step with the repository",
+  "next_actions": [
+    {
+      "command": "opentide --json deploy --strategy RELEASE --all --dry-run",
+      "reason": "preview what a deploy would put back on the drifted tenants"
+    }
+  ],
+  "ok": true,
+  "platforms": [
+    {
+      "kinds": [
+        "sysdig_falco_definition"
+      ],
+      "platform": "sysdig",
+      "supported": true,
+      "tenants": [
+        "us2"
+      ]
+    }
+  ],
+  "schema_version": 1,
+  "status": "issues",
+  "summary": {
+    "drifted": 0,
+    "in_sync": 0,
+    "inflight": 0,
+    "lingering": 0,
+    "missing": 0,
+    "not_deployed": 1,
+    "not_reached": 0,
+    "objects": 1,
+    "unreadable": 0,
+    "unsupported": 0
+  }
+}
+
+━━━ stderr · empty

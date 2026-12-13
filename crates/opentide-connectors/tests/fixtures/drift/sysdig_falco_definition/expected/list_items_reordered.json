@@ -1,0 +1,17 @@
+{
+  "state": "drifted",
+  "differences": [
+    {
+      "path": "items",
+      "kind": "changed",
+      "expected": [
+        "gitlab-runner",
+        "buildkite-agent"
+      ],
+      "observed": [
+        "buildkite-agent",
+        "gitlab-runner"
+      ]
+    }
+  ]
+}

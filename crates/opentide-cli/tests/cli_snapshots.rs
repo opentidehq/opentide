@@ -114,7 +114,7 @@ const GROUPS: &[(&str, &[&str], usize)] = &[
     ),
     // Dry runs, and sends to tenants served from cassettes; `drift`, whose
     // cases all stop before a tenant answers (#3477).
-    ("deploy", &["deploy", "deploy.migrate-state", "drift"], 86),
+    ("deploy", &["deploy", "deploy.migrate-state", "drift"], 88),
     // Offline, and against tenants served from cassettes.
     // The commands that read a tenant: `query`, `validate query --live` and
     // `sync sysdig` (#3452).

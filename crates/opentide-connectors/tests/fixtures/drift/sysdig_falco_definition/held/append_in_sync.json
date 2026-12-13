@@ -1,0 +1,11 @@
+{
+  "id": 7303,
+  "name": "spawned_hook",
+  "append": true,
+  "origin": "Secure UI",
+  "version": 3,
+  "filename": "falco_rules_local.yaml",
+  "condition": {
+    "condition": "and not proc.name = backup"
+  }
+}
