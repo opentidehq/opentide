@@ -9,7 +9,8 @@
 //!   expected, observed}]}`;
 //! - `cases.json`: per case, optionally `"compiled": "<name>"` and
 //!   `"disabled": true`, and for Google SecOps `"scope"` (the tenant's data
-//!   access scope, which no body carries).
+//!   access scope, which no body carries). A held `null` is a rule the
+//!   tenant does not hold (Defender's DISABLEMENT, which creates nothing).
 //!
 //! On every case the verdict is the deploy's own unchanged check, and the
 //! differences are non-empty exactly when that check says the deploy would
@@ -26,7 +27,9 @@ use opentide_connectors::drift::resolve_placeholders;
 use opentide_connectors::google_secops::audit as google_secops;
 use opentide_connectors::google_secops::deploy::holds as google_secops_holds;
 use opentide_connectors::splunk::{self, SavedSearch};
-use opentide_connectors::{bitdefender, crowdstrike, datadog, elastic, exabeam, graylog, sentinel};
+use opentide_connectors::{
+    bitdefender, crowdstrike, datadog, elastic, exabeam, graylog, microsoft_defender, sentinel,
+};
 
 fn root() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/drift")
@@ -139,6 +142,14 @@ fn assert_case(platform: &str, case: &Case, audited: &Audit, deploy_writes: bool
         "{name}: differences {:?}",
         audited.differences
     );
+    // Drifted exactly when a difference is listed: never a verdict without
+    // its explanation, never an explanation of a rule in sync.
+    assert_eq!(
+        audited.state == AuditState::Drifted,
+        !audited.differences.is_empty(),
+        "{name}: {:?}",
+        audited.state
+    );
     let found: Vec<Json> = audited.differences.iter().map(four).collect();
     assert_eq!(found, case.differences, "{name}");
     // A rule the deploy skips reports no difference; one it writes is drifted.
@@ -235,6 +246,23 @@ fn splunk_drift_is_the_deploys_check_and_explains_it() {
                 unreachable!("an object resolves to an object")
             };
             !SavedSearch::from_json(held).unwrap().unchanged(&resolved)
+        },
+    );
+}
+
+#[test]
+fn defender_drift_is_the_deploys_check_and_explains_it() {
+    check(
+        "microsoft_defender",
+        |request, held| microsoft_defender::audit_held(request, (!held.is_null()).then_some(held)),
+        |request, held| {
+            if held.is_null() {
+                // A DISABLEMENT finds no rule and creates nothing; anything
+                // else would create one.
+                return !request.disabled;
+            }
+            !microsoft_defender::changes(held, &resolve_placeholders(&request.body, held))
+                .is_empty()
         },
     );
 }

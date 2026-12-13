@@ -704,6 +704,10 @@ const SERVER_MEMBERS: [&str; 16] = [
 /// seconds.
 const DURATIONS: [&str; 2] = ["schedule.frequency", "schedule.lookback"];
 
+/// The lists Graph does not keep in order, compared as sets: the alert's
+/// tactics (specifications `specs/drift.md`, Read endpoints).
+const SETS: [&str; 1] = ["detectionAction.alertTemplate.tactics"];
+
 /// The objects whose members a difference is named by: the rule's, and
 /// those of its `queryCondition`, `schedule`, `detectionAction` and
 /// `alertTemplate`. A value below them (an entity mapping, an automated
@@ -728,7 +732,11 @@ const NAMED: [&str; 5] = [
 ///    member the stored rule lacks matches an empty value sent (`null`,
 ///    `false`, `""`, `[]`, `{}`);
 /// 2. every member stored that the body does not send is empty or is one
-///    Graph writes itself (`SERVER_MEMBERS`).
+///    Graph writes itself (`SERVER_MEMBERS`);
+/// 3. a held `status: autoDisabled` is a difference at `status`, unless the
+///    body sends `disabled`: Defender's own disable is a disabled rule
+///    (`same_status`);
+/// 4. the alert's tactics are the same items in any order (`SETS`).
 ///
 /// What cannot be read is a difference, never a skipped write: a stored rule
 /// that is not an object (an empty answer, a page) names every member the
@@ -770,6 +778,8 @@ fn differences(path: &str, sent: &Object, held: &Object, changed: &mut Vec<Strin
                 false
             }
             Some(have) if DURATIONS.contains(&at.as_str()) => same_duration(value, have),
+            Some(have) if at == "status" => same_status(value, have),
+            Some(have) if SETS.contains(&at.as_str()) => same_set(value, have),
             Some(have) => same(value, have),
             None => is_empty(value),
         };
@@ -782,6 +792,31 @@ fn differences(path: &str, sent: &Object, held: &Object, changed: &mut Vec<Strin
         if !sent.contains_key(key) && !SERVER_MEMBERS.contains(&at.as_str()) && !is_empty(have) {
             changed.push(at);
         }
+    }
+}
+
+/// The rule's `status` as the tenant holds it: the one sent, or, for a rule
+/// expected disabled (`disabled` is sent), the `autoDisabled` Defender gives a
+/// rule that keeps failing, which is disabled too. A held `autoDisabled` is a
+/// difference for a rule expected enabled, and its member is `status`
+/// (specifications `specs/drift.md`, The unchanged check). One check for the
+/// deploy and for `opentide drift`.
+fn same_status(sent: &Json, held: &Json) -> bool {
+    match (sent.as_str(), held.as_str()) {
+        (Some("disabled"), Some("autoDisabled")) => true,
+        _ => same(sent, held),
+    }
+}
+
+/// Two lists with the same items in any order ([`same`] item by item). One
+/// that is not a list on both sides is compared as [`same`] does.
+fn same_set(sent: &Json, held: &Json) -> bool {
+    match (sent, held) {
+        (Json::Array(sent), Json::Array(held)) => {
+            let found = |items: &[Json], item: &Json| items.iter().any(|other| same(item, other));
+            sent.iter().all(|item| found(held, item)) && held.iter().all(|item| found(sent, item))
+        }
+        _ => same(sent, held),
     }
 }
 
@@ -1187,6 +1222,124 @@ impl Deployer for MicrosoftDefender {
     }
 }
 
+/// What Graph does to a custom detection rule between the `PATCH` and the
+/// `GET`, as [`changes`] reads it (`opentide drift`'s explanation): the
+/// members Graph writes itself (`SERVER_MEMBERS`), a duration in its own
+/// form (`P1D` for `PT24H`, `DURATIONS`), the tactics as a set, and an
+/// object whose members are all empty as a member left out (`automatedActions`
+/// with every kind `[]`). A `PATCH` keeps what it does not send, so a member
+/// set by hand on the tenant is a difference, as [`changes`] has it.
+pub const DRIFT: crate::drift::Profile = crate::drift::Profile {
+    owned: None,
+    server: &SERVER_MEMBERS,
+    report_added: true,
+    default: all_empty,
+    omitted: all_empty,
+    required: &[],
+    null_is_absent: false,
+    empties_equal: true,
+    // `changes` reads a held `false` as empty, at the top level too.
+    false_is_empty: true,
+    durations: &DURATIONS,
+    seconds: drift_seconds,
+    sets: &SETS,
+    trim_end: false,
+    secrets: &[],
+};
+
+/// [`DRIFT`]'s defaults and omitted members: a value that is empty through
+/// its nested objects ([`is_empty`]), as [`changes`] reads Graph's answer.
+fn all_empty(_: &str, value: &Json) -> bool {
+    is_empty(value)
+}
+
+/// [`DRIFT`]'s durations: an ISO 8601 duration's seconds, in opentide's form
+/// or Graph's.
+fn drift_seconds(text: &str) -> Option<i64> {
+    opentide_compile::duration::sentinel_seconds(text)
+        .ok()
+        .and_then(|seconds| i64::try_from(seconds).ok())
+}
+
+/// Whether a `404` of the rule `id` is Graph's answer for a rule that does
+/// not exist: an error that names the rule. Any other `404` (an empty body, a
+/// route Graph does not know) is the tenant's route, and every rule of the
+/// tenant would read alike.
+fn names_rule(answer: &Answer, id: &str) -> bool {
+    answer
+        .text()
+        .to_ascii_lowercase()
+        .contains(&id.to_ascii_lowercase())
+}
+
+impl crate::connector::Auditor for MicrosoftDefender {
+    /// The `GET {base}/{id}` a deploy makes before it writes, and the verdict
+    /// of the deploy's own check ([`changes`]): the rule is in sync when a
+    /// deploy would not write it. [`DRIFT`] lists the fields that differ. A
+    /// `404` that names the rule is a missing rule; any other `404`, and a
+    /// `401` or `403`, fail the tenant.
+    fn audit<'a>(
+        &'a self,
+        cx: TenantContext<'a>,
+        request: &'a crate::connector::AuditRequest,
+    ) -> BoxFuture<'a, Result<crate::connector::Audit, crate::connector::AuditError>> {
+        Box::pin(async move {
+            use crate::connector::{AuditError, AuditFailure};
+            self.open_tenant(cx).await?;
+            let id = opentide_compile::microsoft_defender::rule_id_of(&request.rule_id);
+            let url = opentide_compile::microsoft_defender::rule_url(&id);
+            let answer = self
+                .graph(cx, crate::transport::Method::GET, &url, None)
+                .await
+                .map_err(|error| AuditError::of(&error.into_connector(&cx.tenant.label.tenant)))?;
+            let held = match answer.status {
+                200 => Some(
+                    answer
+                        .json()
+                        .ok_or(AuditError::new(AuditFailure::Unreadable))?,
+                ),
+                404 if names_rule(&answer, &id) => None,
+                404 => return Err(AuditError::with_status(AuditFailure::Route, 404)),
+                status => return Err(AuditError::answered(status)),
+            };
+            Ok(audit_held(request, held.as_ref()))
+        })
+    }
+}
+
+/// The verdict on the rule the tenant holds (`held`, `None` when it has
+/// none): [`changes`] decides, [`DRIFT`] explains, each on the body with its
+/// placeholders replaced by what the tenant holds. A rule expected disabled
+/// that the tenant does not hold is in sync: a DISABLEMENT creates nothing
+/// (microsoft-defender-1.3, Deploy).
+pub fn audit_held(
+    request: &crate::connector::AuditRequest,
+    held: Option<&Json>,
+) -> crate::connector::Audit {
+    use crate::connector::{Audit, AuditState, Expect};
+    if held.is_none() && request.expect == Expect::Present && request.disabled {
+        return Audit {
+            state: AuditState::InSync,
+            differences: Vec::new(),
+        };
+    }
+    Audit::of(
+        request.expect,
+        held,
+        |held| {
+            !changes(
+                held,
+                &crate::drift::resolve_placeholders(&request.body, held),
+            )
+            .is_empty()
+        },
+        |held| {
+            let sent = crate::drift::resolve_placeholders(&request.body, held);
+            crate::drift::diff(&sent, held, &DRIFT)
+        },
+    )
+}
+
 impl QueryRunner for MicrosoftDefender {
     /// An advanced hunting query over the request's window; the 30-day
     /// retention is counted from now.
@@ -1231,6 +1384,10 @@ impl Platform for MicrosoftDefender {
     }
 
     fn query_runner(&self) -> Option<&dyn QueryRunner> {
+        Some(self)
+    }
+
+    fn auditor(&self) -> Option<&dyn crate::connector::Auditor> {
         Some(self)
     }
 }
@@ -1281,6 +1438,74 @@ mod tests {
     #[test]
     fn the_stored_fixture_rule_is_the_update_golden() {
         let (sent, held) = update_and_stored();
+        assert_eq!(changes(&held, &sent), Vec::<String>::new());
+    }
+
+    /// A held `autoDisabled` is a difference at `status` for a rule sent
+    /// `enabled`, and is the disabled rule sent `disabled`: the check the
+    /// deploy and `opentide drift` share (specifications `specs/drift.md`,
+    /// The unchanged check).
+    #[test]
+    fn an_auto_disabled_rule_differs_unless_it_is_sent_disabled() {
+        let (mut sent, mut held) = update_and_stored();
+        edit(&mut held, "status", Some(Json::str("autoDisabled")));
+        assert_eq!(changes(&held, &sent), ["status"]);
+        edit(&mut sent, "status", Some(Json::str("disabled")));
+        assert_eq!(changes(&held, &sent), Vec::<String>::new());
+        // Only Defender's own disable is the disabled rule: any other status
+        // differs from a disabled one, and a disabled one from an enabled one.
+        edit(&mut held, "status", Some(Json::str("enabled")));
+        assert_eq!(changes(&held, &sent), ["status"]);
+        edit(&mut held, "status", Some(Json::str("disabled")));
+        assert_eq!(changes(&held, &sent), Vec::<String>::new());
+        edit(&mut sent, "status", Some(Json::str("enabled")));
+        assert_eq!(changes(&held, &sent), ["status"]);
+        edit(&mut sent, "status", Some(Json::str("autoDisabled")));
+        edit(&mut held, "status", Some(Json::str("autoDisabled")));
+        assert_eq!(changes(&held, &sent), Vec::<String>::new());
+    }
+
+    /// `changes` reads a held `false` as empty (`is_empty`), a member at the
+    /// top level included, and the explanation agrees ([`DRIFT`]'s
+    /// `false_is_empty`): a flag Graph answers `false` is no difference, one
+    /// it answers `true` is.
+    #[test]
+    fn a_held_false_nobody_sent_is_empty_for_the_check_and_the_explanation() {
+        let (sent, mut held) = update_and_stored();
+        edit(&mut held, "someFlag", Some(Json::Bool(false)));
+        assert_eq!(changes(&held, &sent), Vec::<String>::new());
+        assert!(crate::drift::diff(&sent, &held, &DRIFT).is_empty());
+        edit(&mut held, "someFlag", Some(Json::Bool(true)));
+        assert_eq!(changes(&held, &sent), ["someFlag"]);
+        let found = crate::drift::diff(&sent, &held, &DRIFT);
+        assert_eq!(found.len(), 1);
+        assert_eq!(found[0].path, "someFlag");
+    }
+
+    /// Graph does not keep the tactics in order: a reordered list is the same
+    /// rule for the deploy and for drift, a changed one is not.
+    #[test]
+    fn the_tactics_are_a_set() {
+        let path = ["detectionAction", "alertTemplate", "tactics"].join(".");
+        let (sent, mut held) = update_and_stored();
+        let tactics = |rule: &Json| {
+            rule.get("detectionAction")
+                .and_then(|action| action.get("alertTemplate"))
+                .and_then(|template| template.get("tactics"))
+                .and_then(Json::as_array)
+                .unwrap()
+                .clone()
+        };
+        let mut reordered = tactics(&held);
+        reordered.reverse();
+        assert_ne!(reordered, tactics(&held));
+        edit(&mut held, &path, Some(Json::Array(reordered.clone())));
+        assert_eq!(changes(&held, &sent), Vec::<String>::new());
+        reordered.pop();
+        edit(&mut held, &path, Some(Json::Array(reordered)));
+        assert_eq!(changes(&held, &sent), std::slice::from_ref(&path));
+        // The items inside a tactic stay as sent.
+        edit(&mut held, &path, Some(Json::Array(tactics(&sent))));
         assert_eq!(changes(&held, &sent), Vec::<String>::new());
     }
 
