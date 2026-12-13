@@ -2533,9 +2533,10 @@ mod tests {
 
     #[test]
     fn each_member_sent_that_differs_is_a_difference() {
-        let cases: &[(&str, fn(&mut serde_json::Value))] = &[
+        type Change = fn(&mut serde_json::Value);
+        let cases: &[(&str, Change)] = &[
             ("title", |held: &mut serde_json::Value| {
-                held["title"] = "U".into()
+                held["title"] = "U".into();
             }),
             ("description", |held| held["description"] = "e".into()),
             ("priority", |held| held["priority"] = 2.into()),
@@ -2545,37 +2546,37 @@ mod tests {
             ("query", |held| held["config"]["query"] = "r".into()),
             ("type", |held| held["config"]["type"] = "other".into()),
             ("streams", |held| {
-                held["config"]["streams"] = serde_json::json!(["s2", "s1"])
+                held["config"]["streams"] = serde_json::json!(["s2", "s1"]);
             }),
             ("series", |held| {
-                held["config"]["series"][0]["type"] = "avg".into()
+                held["config"]["series"][0]["type"] = "avg".into();
             }),
             ("window", |held| {
-                held["config"]["search_within_ms"] = 1.into()
+                held["config"]["search_within_ms"] = 1.into();
             }),
             ("every", |held| {
-                held["config"]["execute_every_ms"] = 1.into()
+                held["config"]["execute_every_ms"] = 1.into();
             }),
             ("cron", |held| {
-                held["config"]["use_cron_scheduling"] = true.into()
+                held["config"]["use_cron_scheduling"] = true.into();
             }),
             ("field_spec", |held| {
-                held["field_spec"]["state"]["data_type"] = "number".into()
+                held["field_spec"]["state"]["data_type"] = "number".into();
             }),
             ("grace", |held| {
-                held["notification_settings"]["grace_period_ms"] = 1.into()
+                held["notification_settings"]["grace_period_ms"] = 1.into();
             }),
             ("backlog", |held| {
-                held["notification_settings"]["backlog_size"] = 1.into()
+                held["notification_settings"]["backlog_size"] = 1.into();
             }),
             ("notifications", |held| {
-                held["notifications"][0]["notification_id"] = "n2".into()
+                held["notifications"][0]["notification_id"] = "n2".into();
             }),
             ("tags", |held| {
-                held["tags"] = serde_json::json!(["opentide"])
+                held["tags"] = serde_json::json!(["opentide"]);
             }),
             ("techniques", |held| {
-                held["tactics_techniques"] = serde_json::json!(["T1059"])
+                held["tactics_techniques"] = serde_json::json!(["T1059"]);
             }),
         ];
         for (name, change) in cases {
