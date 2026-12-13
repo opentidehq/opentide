@@ -1,0 +1,11 @@
+{
+  "in_sync": false,
+  "differences": [
+    {
+      "path": "cron_schedule",
+      "kind": "changed",
+      "expected": "5 4 * * *",
+      "observed": "6 4 * * *"
+    }
+  ]
+}
