@@ -556,7 +556,7 @@ fi",
 /// open one, if any) and open one with (`open BRANCH`). Standard library only.
 fn gitlab_drift_pr_script() -> String {
     format!(
-        r#"cat > opentide-reports/drift-mr.py <<'PY'
+        r#"helper="$(cat <<'PY'
 import json, os, sys, urllib.parse, urllib.request
 api = f"{{os.environ['CI_API_V4_URL']}}/projects/{{os.environ['CI_PROJECT_ID']}}"
 def call(method, path, data=None):
@@ -572,7 +572,8 @@ elif mine:
     call("POST", f"/merge_requests/{{mine[0]['iid']}}/notes", {{"body": f"Updated by {{os.environ.get('CI_PIPELINE_URL', '')}}"}})
 else:
     call("POST", "/merge_requests", {{"source_branch": sys.argv[2], "target_branch": os.environ["CI_DEFAULT_BRANCH"], "title": "{DRIFT_FIX_TITLE}", "labels": "{DRIFT_FIX_LABEL}", "remove_source_branch": "true", "description": "opentide drift fix wrote back, on this branch, the findings whose drift policy says repository. The others stay in the drift issue. Review the diff and merge it. Run: " + os.environ.get("CI_PIPELINE_URL", "")}})
-PY"#
+PY
+)""#
     )
 }
 
@@ -585,9 +586,9 @@ fn gitlab_drift_fix(options: &Options) -> String {
   echo "OPENTIDE_DRIFT_TOKEN is not set: no merge request is opened" >&2
 elif [ "$code" -eq 1 ] && [ -f opentide-reports/drift.md ]; then
 {scope}
-  branch="$(python3 opentide-reports/drift-mr.py find)"
+  branch="$(python3 -c "$helper" find)"
 {fix}
-  if [ "$fixed" = true ]; then python3 opentide-reports/drift-mr.py open "$branch"; fi
+  if [ "$fixed" = true ]; then python3 -c "$helper" open "$branch"; fi
 fi"#,
         scope = indent_lines(&drift_scope(options), 2),
         fix = indent_lines(
@@ -624,7 +625,7 @@ fn gitlab_drift_script(options: &Options) -> String {
 /// pull request API with the build's `$SYSTEM_ACCESSTOKEN`.
 fn azure_drift_fix(options: &Options) -> String {
     format!(
-        r#"cat > opentide-reports/drift-pr.py <<'PY'
+        r#"helper="$(cat <<'PY'
 import json, os, sys, urllib.parse, urllib.request
 api = f"{{os.environ['SYSTEM_COLLECTIONURI']}}{{urllib.parse.quote(os.environ['SYSTEM_TEAMPROJECT'])}}/_apis/git/repositories/{{os.environ['BUILD_REPOSITORY_ID']}}/pullrequests"
 def call(method, query, data=None):
@@ -639,11 +640,12 @@ if sys.argv[1] == "find":
 elif not mine:
     call("POST", "?api-version=7.1", {{"sourceRefName": "refs/heads/" + sys.argv[2], "targetRefName": "refs/heads/" + sys.argv[3], "title": "{DRIFT_FIX_TITLE}", "labels": [{{"name": "{DRIFT_FIX_LABEL}"}}], "description": "opentide drift fix wrote back, on this branch, the findings whose drift policy says repository. Review the diff and merge it."}})
 PY
+)"
 if [ "$code" -eq 1 ] && [ -f opentide-reports/drift.md ]; then
 {scope}
-  branch="$(python3 opentide-reports/drift-pr.py find)"
+  branch="$(python3 -c "$helper" find)"
 {fix}
-  if [ "$fixed" = true ]; then python3 opentide-reports/drift-pr.py open "$branch" {base}; fi
+  if [ "$fixed" = true ]; then python3 -c "$helper" open "$branch" {base}; fi
 fi"#,
         scope = indent_lines(&drift_scope(options), 2),
         fix = indent_lines(

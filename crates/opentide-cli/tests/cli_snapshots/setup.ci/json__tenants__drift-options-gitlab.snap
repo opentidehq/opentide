@@ -834,7 +834,7 @@ drift:
           call("PUT", f"/issues/{issue}", {"state_event": "close"})
       PY
       fi
-      cat > opentide-reports/drift-mr.py <<'PY'
+      helper="$(cat <<'PY'
       import json, os, sys, urllib.parse, urllib.request
       api = f"{os.environ['CI_API_V4_URL']}/projects/{os.environ['CI_PROJECT_ID']}"
       def call(method, path, data=None):
@@ -851,6 +851,7 @@ drift:
       else:
           call("POST", "/merge_requests", {"source_branch": sys.argv[2], "target_branch": os.environ["CI_DEFAULT_BRANCH"], "title": "opentide drift fix: write back what the tenants changed", "labels": "opentide-drift-fix", "remove_source_branch": "true", "description": "opentide drift fix wrote back, on this branch, the findings whose drift policy says repository. The others stay in the drift issue. Review the diff and merge it. Run: " + os.environ.get("CI_PIPELINE_URL", "")})
       PY
+      )"
       if [ -z "${OPENTIDE_DRIFT_TOKEN:-}" ]; then
         echo "OPENTIDE_DRIFT_TOKEN is not set: no merge request is opened" >&2
       elif [ "$code" -eq 1 ] && [ -f opentide-reports/drift.md ]; then
@@ -862,7 +863,7 @@ drift:
         if [ -n "${OPENTIDE_DRIFT_PLATFORM:-}" ]; then set -- "$@" --platform "$OPENTIDE_DRIFT_PLATFORM"
         else for platform in sentinel; do set -- "$@" --platform "$platform"; done; fi
         if [ -n "${OPENTIDE_DRIFT_TENANT:-}" ]; then set -- "$@" --tenant "$OPENTIDE_DRIFT_TENANT"; fi
-        branch="$(python3 opentide-reports/drift-mr.py find)"
+        branch="$(python3 -c "$helper" find)"
         # opentide drift fix needs an opentide release that has it.
         mkdir -p opentide-reports
         set +e
@@ -883,7 +884,7 @@ drift:
           git push --force "https://oauth2:${OPENTIDE_DRIFT_TOKEN}@${CI_SERVER_HOST}/${CI_PROJECT_PATH}.git" "HEAD:refs/heads/$branch"
           fixed=true
         fi
-        if [ "$fixed" = true ]; then python3 opentide-reports/drift-mr.py open "$branch"; fi
+        if [ "$fixed" = true ]; then python3 -c "$helper" open "$branch"; fi
       fi
       exit "$code"
 

@@ -798,7 +798,7 @@ jobs:
                 # the default branch. `opentide drift fix` needs an opentide release that has it.
                 # The build service needs Contribute, Create branch and Contribute to pull requests
                 # on the repository.
-                cat > opentide-reports/drift-pr.py <<'PY'
+                helper="$(cat <<'PY'
                 import json, os, sys, urllib.parse, urllib.request
                 api = f"{os.environ['SYSTEM_COLLECTIONURI']}{urllib.parse.quote(os.environ['SYSTEM_TEAMPROJECT'])}/_apis/git/repositories/{os.environ['BUILD_REPOSITORY_ID']}/pullrequests"
                 def call(method, query, data=None):
@@ -813,6 +813,7 @@ jobs:
                 elif not mine:
                     call("POST", "?api-version=7.1", {"sourceRefName": "refs/heads/" + sys.argv[2], "targetRefName": "refs/heads/" + sys.argv[3], "title": "opentide drift fix: write back what the tenants changed", "labels": [{"name": "opentide-drift-fix"}], "description": "opentide drift fix wrote back, on this branch, the findings whose drift policy says repository. Review the diff and merge it."})
                 PY
+                )"
                 if [ "$code" -eq 1 ] && [ -f opentide-reports/drift.md ]; then
                   strategy="${OPENTIDE_DRIFT_STRATEGY:-PREVIEW}"
                   case "$strategy" in
@@ -822,7 +823,7 @@ jobs:
                   if [ -n "${OPENTIDE_DRIFT_PLATFORM:-}" ]; then set -- "$@" --platform "$OPENTIDE_DRIFT_PLATFORM"
                   else for platform in splunk; do set -- "$@" --platform "$platform"; done; fi
                   if [ -n "${OPENTIDE_DRIFT_TENANT:-}" ]; then set -- "$@" --tenant "$OPENTIDE_DRIFT_TENANT"; fi
-                  branch="$(python3 opentide-reports/drift-pr.py find)"
+                  branch="$(python3 -c "$helper" find)"
                   # opentide drift fix needs an opentide release that has it.
                   mkdir -p opentide-reports
                   set +e
@@ -843,7 +844,7 @@ jobs:
                     git push --force origin "HEAD:refs/heads/$branch"
                     fixed=true
                   fi
-                  if [ "$fixed" = true ]; then python3 opentide-reports/drift-pr.py open "$branch" main; fi
+                  if [ "$fixed" = true ]; then python3 -c "$helper" open "$branch" main; fi
                 fi
                 # Exit 1 is a finished comparison with its report; exit 2, or exit 1 with
                 # no report, is a run that could not be made. Either fails the run.

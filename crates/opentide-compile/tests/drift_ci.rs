@@ -945,7 +945,7 @@ impl FixWorkspace {
             ("gh", "#!/bin/sh\necho \"gh $*\" >> \"$LOG\"\n"),
             (
                 "python3",
-                "#!/bin/sh\necho \"python3 $*\" >> \"$LOG\"\ncat > /dev/null < /dev/null\n",
+                "#!/bin/sh\nif [ \"$1\" = -c ]; then printf '%s\\n' \"$2\" > helper.txt; shift 2; fi\necho \"python3 -c helper $*\" >> \"$LOG\"\ncat > /dev/null < /dev/null\n",
             ),
         ] {
             let path = root.join("bin").join(name);
@@ -1156,12 +1156,9 @@ fn the_gitlab_fix_script_runs_and_writes_a_helper_that_parses() {
     ];
     let (code, log, stderr) = workspace.run("sh", &script, &env);
     assert_eq!(code, 1, "{stderr}\n{log}");
+    assert!(log.contains("python3 -c helper find"), "{log}");
     assert!(
-        log.contains("python3 opentide-reports/drift-mr.py find"),
-        "{log}"
-    );
-    assert!(
-        log.contains("python3 opentide-reports/drift-mr.py open opentide/drift-fix-"),
+        log.contains("python3 -c helper open opentide/drift-fix-"),
         "{log}"
     );
     assert!(
@@ -1170,7 +1167,7 @@ fn the_gitlab_fix_script_runs_and_writes_a_helper_that_parses() {
         workspace.remote().0
     );
     assert_eq!(workspace.remote().1, "a: 1\n");
-    parses(&workspace, "opentide-reports/drift-mr.py");
+    parses(&workspace, "helper.txt");
     // Without the token it writes nothing back and says so; a run that found
     // nothing opens nothing.
     workspace.reset();
@@ -1217,13 +1214,13 @@ fn the_azure_fix_script_runs_and_writes_a_helper_that_parses() {
     let (code, log, stderr) = workspace.run("bash", &script, &[("STUB_EXIT", "1")]);
     assert_eq!(code, 1, "{stderr}\n{log}");
     assert!(
-        log.contains("python3 opentide-reports/drift-pr.py open opentide/drift-fix-"),
+        log.contains("python3 -c helper open opentide/drift-fix-"),
         "{log}"
     );
     assert!(log.contains(" main"), "{log}");
     assert!(workspace.remote().0.contains("opentide/drift-fix-"));
     assert_eq!(workspace.remote().1, "a: 1\n");
-    parses(&workspace, "opentide-reports/drift-pr.py");
+    parses(&workspace, "helper.txt");
 }
 
 #[test]
@@ -1242,7 +1239,7 @@ fn the_gitlab_and_azure_fix_scripts_open_a_merge_or_pull_request_with_the_api() 
         "elif [ \"$code\" -eq 1 ] && [ -f opentide-reports/drift.md ]; then",
         "opentide --json drift fix --only repository --yes \"$@\"",
         "git push --force \"https://oauth2:${OPENTIDE_DRIFT_TOKEN}@${CI_SERVER_HOST}/${CI_PROJECT_PATH}.git\" \"HEAD:refs/heads/$branch\"",
-        "python3 opentide-reports/drift-mr.py open \"$branch\"",
+        "python3 -c \"$helper\" open \"$branch\"",
         "\"labels\": \"opentide-drift-fix\"",
         "\"target_branch\": os.environ[\"CI_DEFAULT_BRANCH\"]",
     ] {
@@ -1288,7 +1285,7 @@ fn the_gitlab_and_azure_fix_scripts_open_a_merge_or_pull_request_with_the_api() 
     for line in [
         "opentide --json drift fix --only repository --yes \"$@\"",
         "git push --force origin \"HEAD:refs/heads/$branch\"",
-        "python3 opentide-reports/drift-pr.py open \"$branch\" main",
+        "python3 -c \"$helper\" open \"$branch\" main",
     ] {
         assert!(script.contains(line), "{line}\n{script}");
     }
