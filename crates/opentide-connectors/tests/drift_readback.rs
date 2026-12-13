@@ -813,6 +813,7 @@ fn graylog_request(expect: Expect, disabled: bool) -> AuditRequest {
         expect,
         disabled,
         body: fixture("graylog", "compiled"),
+        compiled: None,
     }
 }
 
@@ -1052,6 +1053,7 @@ fn hl_request(id: &str, variant: &str, expect: Expect) -> AuditRequest {
         expect,
         disabled: false,
         body: fixture("harfanglab", variant),
+        compiled: None,
     }
 }
 
@@ -1193,6 +1195,7 @@ async fn an_absent_rule_is_missing_or_in_sync_and_a_present_one_lingers() {
             expect: Expect::Absent,
             disabled: false,
             body: hl_deletion(&url_path),
+            compiled: None,
         };
         let audit = stand.audit(&harfanglab::HarfangLab, &gone).await.unwrap();
         assert_eq!(audit.state, AuditState::InSync, "{url_path}");
@@ -1314,6 +1317,7 @@ async fn an_answer_that_is_no_rule_is_unreadable() {
             expect: Expect::Present,
             disabled: false,
             body: Json::parse(body).unwrap(),
+            compiled: None,
         };
         let error = stand
             .audit(&harfanglab::HarfangLab, &asked)
