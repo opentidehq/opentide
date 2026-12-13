@@ -672,7 +672,7 @@ fn recorded_of(
     if platform != opentide_workspace::state::sysdig::PLATFORM {
         return None;
     }
-    opentide_workspace::state::Shard::load(&OsFs, root, &rule.uuid)
+    opentide_workspace::state::shard::Shard::load(&OsFs, root, &rule.uuid)
         .ok()?
         .sysdig_recorded(tenant)
 }

@@ -1106,7 +1106,7 @@ fn dropped(sent: &Json, answer: &Json) -> Option<String> {
 }
 
 /// Whether the rule *held* is the rule *sent*, as far as a deploy compares
-/// them ([`changed`]): a deploy sends no `PUT` for such a rule
+/// them (`changed`): a deploy sends no `PUT` for such a rule
 /// (sysdig-1.1, Unchanged rules), and `opentide drift` calls this same
 /// function for its verdict.
 #[must_use]
@@ -2943,7 +2943,7 @@ fn identity(rule: Option<&Json>) -> (String, bool) {
 }
 
 /// What `opentide drift` makes of a rule's read-back. The verdict is
-/// [`changed`], the check the deploy skips an unchanged `PUT` by; this profile
+/// `changed`, the check the deploy skips an unchanged `PUT` by; this profile
 /// only prints the values of the fields it names ([`differences`]), so that
 /// the differences can never disagree with the verdict. A Falco rule holds no
 /// secret and Sysdig writes no member the check reads, so nothing is ignored,
@@ -2973,7 +2973,7 @@ fn value_at<'a>(value: &'a Json, field: &str) -> Option<&'a Json> {
         .filter(|value| !value.is_null())
 }
 
-/// The fields of *held* that [`changed`] names against *sent*, each as a
+/// The fields of *held* that `changed` names against *sent*, each as a
 /// [`Difference`](crate::drift::Difference): the walk of the deploy's own
 /// check, so these are non-empty exactly when it rejects the rule.
 #[must_use]
@@ -3014,7 +3014,7 @@ fn is_tuning(body: &Json) -> bool {
 
 /// The verdict on the rule the tenant answered (`held`, `None` when it has
 /// none), against *request*'s compiled body: the deploy's own unchanged check
-/// ([`changed`]) decides, and a rule to disable must also be held by none of
+/// (`changed`) decides, and a rule to disable must also be held by none of
 /// the policies deployment state records for it (*holding*: those that do),
 /// since a disable leaves them all (sysdig-1.1, Reconcile). A tuning's
 /// disable deletes it, so it is expected absent; any other rule that is gone
@@ -3168,7 +3168,7 @@ pub fn held_by_recorded(listed: &[Object], recorded: &[i64], name: &str) -> Opti
 
 impl crate::connector::Auditor for Sysdig {
     /// A read-back without deployment state's record of the rule
-    /// ([`Self::audit_recorded`] with none).
+    /// (`audit_recorded` with none).
     fn audit<'a>(
         &'a self,
         cx: TenantContext<'a>,
@@ -3178,7 +3178,7 @@ impl crate::connector::Auditor for Sysdig {
     }
 
     /// `GET /api/secure/rules/{id}`, the read a deploy makes before it
-    /// updates, and the verdict of the deploy's own check ([`changed`]).
+    /// updates, and the verdict of the deploy's own check (`changed`).
     /// A rule to disable is also read against the tenant's one policy listing
     /// (`GET /api/v2/policies`): it must be held by none of the policies
     /// *recorded* for it. Without a record a rule to disable cannot be judged
