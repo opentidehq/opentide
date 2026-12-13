@@ -272,6 +272,22 @@ pub fn set_drift_policy_check(check: &'static dyn opentide_workspace::validate::
     *DRIFT_POLICY.write().unwrap_or_else(|p| p.into_inner()) = Some(check);
 }
 
+/// Runs `body` with `check` registered, alone: tests of the process-wide check
+/// take turns behind one lock, and the check is cleared afterwards, so that
+/// no test sees another's.
+#[cfg(test)]
+pub(crate) fn with_drift_check<T>(
+    check: &'static dyn opentide_workspace::validate::DriftPolicyCheck,
+    body: impl FnOnce() -> T,
+) -> T {
+    static LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    let _turn = LOCK.lock().unwrap_or_else(|p| p.into_inner());
+    set_drift_policy_check(check);
+    let result = body();
+    *DRIFT_POLICY.write().unwrap_or_else(|p| p.into_inner()) = None;
+    result
+}
+
 /// The registered check of the drift policy.
 pub(crate) fn drift_policy_check()
 -> Option<&'static dyn opentide_workspace::validate::DriftPolicyCheck> {

@@ -89,8 +89,7 @@ mod tests {
 
     #[test]
     fn a_buffer_has_the_registered_checks_faults_at_their_places() {
-        crate::server::set_drift_policy_check(&Fake);
-        let found = diagnostics("# c\nmode = 1\n");
+        let found = crate::server::with_drift_check(&Fake, || diagnostics("# c\nmode = 1\n"));
         assert_eq!(found.len(), 2, "{found:?}");
         assert_eq!(found[0].code, "drift_policy_invalid");
         assert_eq!(found[0].message, "drift.toml: unknown key `mode`");

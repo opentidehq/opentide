@@ -4122,8 +4122,8 @@ mod tests {
             serial: 0,
         };
         let uri = "file:///w/.opentide/configurations/drift.toml";
-        crate::server::set_drift_policy_check(&Reads);
-        let found = session.configuration_findings(uri, &doc);
+        let found =
+            crate::server::with_drift_check(&Reads, || session.configuration_findings(uri, &doc));
         let codes: Vec<&str> = found.iter().map(|d| d.code.as_str()).collect();
         assert_eq!(codes, ["drift_policy_invalid"], "{found:?}");
         // Another configuration file keeps its generic check.
