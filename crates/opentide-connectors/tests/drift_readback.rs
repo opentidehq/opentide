@@ -14,7 +14,9 @@ use opentide_connectors::connector::{
     Audit, AuditError, AuditFailure, AuditRequest, AuditState, Auditor, Expect, TenantContext,
 };
 use opentide_connectors::credentials::Mode as Resolve;
-use opentide_connectors::{Environment, HttpClient, Platform, Tenant, datadog, elastic, graylog};
+use opentide_connectors::{
+    Environment, HttpClient, Platform, Tenant, carbon_black, datadog, elastic, graylog, harfanglab,
+};
 use tokio_util::sync::CancellationToken;
 use wiremock::matchers::{method, path, query_param};
 use wiremock::{Mock, MockServer, ResponseTemplate};
@@ -40,6 +42,42 @@ struct Stand {
 }
 
 impl Stand {
+    async fn carbon_black() -> Self {
+        let server = MockServer::start().await;
+        let setup = format!(
+            "ssl = true\nurl = \"{}\"\norg_key = \"ORGKEY01\"\ntoken = \"$CBC_TOKEN\"\n\
+             watchlist = \"opentide\"\n",
+            server.uri()
+        );
+        let env = Environment::default().with("CBC_TOKEN", "cbc-token");
+        Self::at(
+            server,
+            "carbon_black_cloud",
+            "cbc-soc",
+            &setup,
+            &env,
+            &carbon_black::http_settings(Duration::from_secs(30)),
+        )
+    }
+
+    async fn harfanglab() -> Self {
+        let server = MockServer::start().await;
+        let setup = format!(
+            "ssl = true\nurl = \"{}/\"\napi_token = \"$HARFANGLAB_API_TOKEN\"\n\
+             source_id = \"src-0001\"\n",
+            server.uri()
+        );
+        let env = Environment::default().with("HARFANGLAB_API_TOKEN", "hl-token");
+        Self::at(
+            server,
+            "harfanglab",
+            "hl-soc",
+            &setup,
+            &env,
+            &harfanglab::http_defaults(),
+        )
+    }
+
     async fn datadog() -> Self {
         let server = MockServer::start().await;
         let setup = format!(
@@ -153,6 +191,7 @@ fn request(body: Json, expect: Expect, disabled: bool) -> AuditRequest {
         expect,
         disabled,
         body,
+        compiled: None,
     }
 }
 
@@ -462,6 +501,7 @@ fn elastic_request(expect: Expect, disabled: bool, variant: Option<&str>) -> Aud
             Some(variant) => fixture("elastic", &format!("compiled/{variant}")),
             None => fixture("elastic", "compiled"),
         },
+        compiled: None,
     }
 }
 
@@ -773,6 +813,7 @@ fn graylog_request(expect: Expect, disabled: bool) -> AuditRequest {
         expect,
         disabled,
         body: fixture("graylog", "compiled"),
+        compiled: None,
     }
 }
 
@@ -988,4 +1029,773 @@ async fn a_graylog_id_that_is_not_a_definition_id_is_never_sent() {
         assert_eq!(error.reason(), "refused", "{id:?}");
         assert_eq!(stand.received().await, Vec::<String>::new(), "{id:?}");
     }
+}
+
+// -------------------------------------------------------------- HarfangLab
+//
+// The answers here are synthetic stand-ins (`tests/fixtures/drift/harfanglab/README.md`).
+
+const SIGMA_UUID: &str = "00000000-0000-4000-8005-000000000701";
+const YARA_UUID: &str = "00000000-0000-4000-8005-000000000702";
+
+fn sigma_path(id: &str) -> String {
+    format!("/api/data/threat_intelligence/SigmaRule/{id}/")
+}
+
+fn yara_path(id: &str) -> String {
+    format!("/api/data/threat_intelligence/YaraFile/{id}/")
+}
+
+/// An expectation of `fixture` (`compiled` or `compiled/<name>`) for the rule `id`.
+fn hl_request(id: &str, variant: &str, expect: Expect) -> AuditRequest {
+    AuditRequest {
+        rule_id: id.into(),
+        expect,
+        disabled: false,
+        body: fixture("harfanglab", variant),
+        compiled: None,
+    }
+}
+
+/// The dry run's body for a rule whose status deletes it: one `DELETE`, no body.
+fn hl_deletion(url_path: &str) -> Json {
+    serde_json::from_value(serde_json::json!([{
+        "method": "DELETE",
+        "url": format!("https://hl-tenant.invalid{url_path}"),
+        "body": null
+    }]))
+    .unwrap()
+}
+
+async fn hl_holds(stand: &Stand, url_path: &str, status: u16, body: serde_json::Value) {
+    Mock::given(method("GET"))
+        .and(path(url_path))
+        .respond_with(ResponseTemplate::new(status).set_body_json(body))
+        .mount(&stand.server)
+        .await;
+}
+
+/// Each kind is read at its own endpoint by its uuid, with one `GET` and nothing else; the Sigma
+/// rule and the YARA file the fixtures hold are in sync and drifted as their cases say.
+#[tokio::test]
+async fn a_sigma_rule_and_a_yara_file_are_each_read_by_uuid_with_one_get() {
+    let stand = Stand::harfanglab().await;
+    hl_holds(
+        &stand,
+        &sigma_path(SIGMA_UUID),
+        200,
+        as_value(&fixture("harfanglab", "held/sigma_as_the_tenant_answers")),
+    )
+    .await;
+    let audit = stand
+        .audit(
+            &harfanglab::HarfangLab,
+            &hl_request(SIGMA_UUID, "compiled", Expect::Present),
+        )
+        .await
+        .unwrap();
+    assert_eq!(audit.state, AuditState::InSync);
+    assert_eq!(audit.differences, Vec::new());
+    assert_eq!(
+        stand.received().await,
+        vec![format!("GET {}", sigma_path(SIGMA_UUID))]
+    );
+
+    let stand = Stand::harfanglab().await;
+    hl_holds(
+        &stand,
+        &yara_path(YARA_UUID),
+        200,
+        as_value(&fixture("harfanglab", "held/yara_disabled_by_hand")),
+    )
+    .await;
+    let audit = stand
+        .audit(
+            &harfanglab::HarfangLab,
+            &hl_request(YARA_UUID, "compiled/yara", Expect::Present),
+        )
+        .await
+        .unwrap();
+    assert_eq!(audit.state, AuditState::Drifted);
+    assert_eq!(audit.differences.len(), 1);
+    assert_eq!(audit.differences[0].path, "enabled");
+    assert_eq!(
+        stand.received().await,
+        vec![format!("GET {}", yara_path(YARA_UUID))]
+    );
+}
+
+/// A DISABLEMENT is the dry run's body: a Sigma rule disabled, a YARA file as the body has it.
+#[tokio::test]
+async fn a_disablement_is_expected_as_the_dry_runs_body_has_it() {
+    for (variant, held, id, url_path, state) in [
+        (
+            "compiled/sigma-disablement",
+            "held/sigma_disablement_held_as_sent",
+            SIGMA_UUID,
+            sigma_path(SIGMA_UUID),
+            AuditState::InSync,
+        ),
+        (
+            "compiled/sigma-disablement",
+            "held/sigma_disablement_found_enabled",
+            SIGMA_UUID,
+            sigma_path(SIGMA_UUID),
+            AuditState::Drifted,
+        ),
+        (
+            "compiled/yara-disablement",
+            "held/yara_disablement_held_as_the_dry_run_has_it",
+            YARA_UUID,
+            yara_path(YARA_UUID),
+            AuditState::InSync,
+        ),
+    ] {
+        let stand = Stand::harfanglab().await;
+        hl_holds(
+            &stand,
+            &url_path,
+            200,
+            as_value(&fixture("harfanglab", held)),
+        )
+        .await;
+        let mut asked = hl_request(id, variant, Expect::Present);
+        asked.disabled = true;
+        let audit = stand.audit(&harfanglab::HarfangLab, &asked).await.unwrap();
+        assert_eq!(audit.state, state, "{held}");
+    }
+}
+
+/// A `404` that names the rule is a missing rule, for either kind; a deletion expects it, and a
+/// rule still there lingers.
+#[tokio::test]
+async fn an_absent_rule_is_missing_or_in_sync_and_a_present_one_lingers() {
+    for (id, variant, url_path) in [
+        (SIGMA_UUID, "compiled", sigma_path(SIGMA_UUID)),
+        (YARA_UUID, "compiled/yara", yara_path(YARA_UUID)),
+    ] {
+        let stand = Stand::harfanglab().await;
+        hl_holds(
+            &stand,
+            &url_path,
+            404,
+            serde_json::json!({"detail": "Not found."}),
+        )
+        .await;
+        let audit = stand
+            .audit(
+                &harfanglab::HarfangLab,
+                &hl_request(id, variant, Expect::Present),
+            )
+            .await
+            .unwrap();
+        assert_eq!(audit.state, AuditState::Missing, "{url_path}");
+        let gone = AuditRequest {
+            rule_id: id.into(),
+            expect: Expect::Absent,
+            disabled: false,
+            body: hl_deletion(&url_path),
+            compiled: None,
+        };
+        let audit = stand.audit(&harfanglab::HarfangLab, &gone).await.unwrap();
+        assert_eq!(audit.state, AuditState::InSync, "{url_path}");
+
+        let stand = Stand::harfanglab().await;
+        hl_holds(
+            &stand,
+            &url_path,
+            200,
+            as_value(&fixture("harfanglab", "held/sigma_as_the_tenant_answers")),
+        )
+        .await;
+        let audit = stand.audit(&harfanglab::HarfangLab, &gone).await.unwrap();
+        assert_eq!(audit.state, AuditState::Lingering, "{url_path}");
+    }
+}
+
+/// A `404` that does not name the rule is the route's (every rule of the tenant would read
+/// alike), and so are a `401` and a `403`: the rest of the tenant is not read.
+#[tokio::test]
+async fn a_route_404_and_refused_credentials_stop_the_tenant() {
+    for (status, body, reason) in [
+        (
+            404,
+            "<html><h1>Not Found</h1></html>",
+            "tenant route not found (HTTP 404)",
+        ),
+        (404, "", "tenant route not found (HTTP 404)"),
+        (
+            404,
+            "{\"message\": \"x\"}",
+            "tenant route not found (HTTP 404)",
+        ),
+        (
+            401,
+            "{\"detail\": \"SECRET-CANARY\"}",
+            "credentials refused (HTTP 401)",
+        ),
+        (
+            403,
+            "{\"detail\": \"SECRET-CANARY\"}",
+            "credentials refused (HTTP 403)",
+        ),
+    ] {
+        let stand = Stand::harfanglab().await;
+        Mock::given(method("GET"))
+            .respond_with(ResponseTemplate::new(status).set_body_string(body))
+            .mount(&stand.server)
+            .await;
+        let error = stand
+            .audit(
+                &harfanglab::HarfangLab,
+                &hl_request(SIGMA_UUID, "compiled", Expect::Present),
+            )
+            .await
+            .unwrap_err();
+        assert_eq!(error.reason(), reason, "{status} {body}");
+        assert!(error.stops_the_tenant(), "{status} {body}");
+        assert!(!error.reason().contains("CANARY"));
+    }
+    // A refusal of the one read, or a failing tenant, is that rule's.
+    for (status, reason) in [
+        (400, "refused (HTTP 400)"),
+        (500, "tenant unavailable (HTTP 500)"),
+    ] {
+        let stand = Stand::harfanglab().await;
+        hl_holds(
+            &stand,
+            &sigma_path(SIGMA_UUID),
+            status,
+            serde_json::json!({}),
+        )
+        .await;
+        let error = stand
+            .audit(
+                &harfanglab::HarfangLab,
+                &hl_request(SIGMA_UUID, "compiled", Expect::Present),
+            )
+            .await
+            .unwrap_err();
+        assert_eq!(error.reason(), reason);
+        assert!(!error.stops_the_tenant());
+    }
+}
+
+/// An answer the auditor cannot read as a rule is `unreadable`, never in sync and never a
+/// difference; so is a body that names no kind, which is not even read.
+#[tokio::test]
+async fn an_answer_that_is_no_rule_is_unreadable() {
+    for answer in [
+        "[]",
+        "null",
+        "\"a rule\"",
+        "{\"results\": [], \"count\": 0}",
+        "{\"name\": \"R\"}",
+        "{\"name\": \"R\", \"content\": null}",
+        "<html></html>",
+        "",
+    ] {
+        let stand = Stand::harfanglab().await;
+        Mock::given(method("GET"))
+            .respond_with(ResponseTemplate::new(200).set_body_string(answer))
+            .mount(&stand.server)
+            .await;
+        let error = stand
+            .audit(
+                &harfanglab::HarfangLab,
+                &hl_request(SIGMA_UUID, "compiled", Expect::Present),
+            )
+            .await
+            .unwrap_err();
+        assert_eq!(error.class, AuditFailure::Unreadable, "{answer}");
+        assert!(!error.stops_the_tenant(), "{answer}");
+    }
+    let stand = Stand::harfanglab().await;
+    for body in ["null", "[]", "{\"rule\": {}}"] {
+        let asked = AuditRequest {
+            rule_id: SIGMA_UUID.into(),
+            expect: Expect::Present,
+            disabled: false,
+            body: Json::parse(body).unwrap(),
+            compiled: None,
+        };
+        let error = stand
+            .audit(&harfanglab::HarfangLab, &asked)
+            .await
+            .unwrap_err();
+        assert_eq!(error.class, AuditFailure::Unreadable, "{body}");
+    }
+    assert_eq!(stand.received().await, Vec::<String>::new());
+}
+
+/// An id in the read's URL is one encoded path segment, as a deploy writes it.
+#[tokio::test]
+async fn a_remote_id_is_one_encoded_segment_of_a_harfanglab_read() {
+    for id in ["a/b?c#d", "a/../b", "x\\y%2F"] {
+        let stand = Stand::harfanglab().await;
+        Mock::given(method("GET"))
+            .respond_with(
+                ResponseTemplate::new(404).set_body_json(serde_json::json!({"detail": "x"})),
+            )
+            .mount(&stand.server)
+            .await;
+        let audit = stand
+            .audit(
+                &harfanglab::HarfangLab,
+                &hl_request(id, "compiled", Expect::Present),
+            )
+            .await
+            .unwrap();
+        assert_eq!(audit.state, AuditState::Missing);
+        let received = stand.server.received_requests().await.unwrap();
+        assert_eq!(received.len(), 1, "{id}");
+        let raw = received[0].url.path();
+        let segment = raw
+            .strip_prefix("/api/data/threat_intelligence/SigmaRule/")
+            .and_then(|rest| rest.strip_suffix('/'))
+            .unwrap();
+        assert!(!segment.contains('/') && !segment.contains('?'), "{raw}");
+        assert_eq!(
+            percent_encoding::percent_decode_str(segment)
+                .decode_utf8()
+                .unwrap(),
+            id
+        );
+        assert_eq!(received[0].url.query(), None, "{id}");
+    }
+    for id in ["..", ".", ""] {
+        let stand = Stand::harfanglab().await;
+        let error = stand
+            .audit(
+                &harfanglab::HarfangLab,
+                &hl_request(id, "compiled", Expect::Present),
+            )
+            .await
+            .unwrap_err();
+        assert_eq!(error.reason(), "refused", "{id:?}");
+        assert_eq!(stand.received().await, Vec::<String>::new(), "{id:?}");
+    }
+}
+
+// ------------------------------------------------------ Carbon Black Cloud
+
+const CBC: &str = "/threathunter/watchlistmgr/v3/orgs/ORGKEY01";
+
+/// What the dry run shows of a Carbon Black Cloud rule: its two writes, which
+/// name neither the watchlist nor the rule. The auditor does not read it.
+fn cbc_writes() -> Json {
+    serde_json::from_value(serde_json::json!([
+        {"method": "POST", "url": "https://x.invalid/reports", "body": {"title": "Suspicious PowerShell",
+         "iocs_v2": [], "severity": 8, "tags": [], "timestamp": "<send-time:timestamp>"}},
+        {"method": "PUT", "url": "https://x.invalid/watchlists/<tenant-read:watchlist_id>",
+         "body": "<tenant-read:watchlist>"},
+    ]))
+    .unwrap()
+}
+
+/// The request `opentide drift` makes of a rule of the parity fixtures: the
+/// dry run's writes as its `body`, the compile's deploy body as `compiled`.
+fn cbc_request(variant: Option<&str>, expect: Expect, disabled: bool) -> AuditRequest {
+    let compiled = match variant {
+        Some(variant) => fixture("carbon_black_cloud", &format!("compiled/{variant}")),
+        None => fixture("carbon_black_cloud", "compiled"),
+    };
+    AuditRequest {
+        rule_id: "11111111-2222-4333-8444-555555555555".into(),
+        expect,
+        disabled,
+        body: cbc_writes(),
+        compiled: Some(compiled),
+    }
+}
+
+/// The tenant holds the watchlist `opentide`, with the reports `ids`.
+async fn cbc_watchlist(stand: &Stand, ids: &[&str]) {
+    Mock::given(method("GET"))
+        .and(path(format!("{CBC}/watchlists")))
+        .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+            "results": [
+                {"id": "wl-0", "name": "other", "report_ids": ["elsewhere"]},
+                {"id": "wl-1", "name": "opentide", "report_ids": ids},
+            ]
+        })))
+        .mount(&stand.server)
+        .await;
+}
+
+/// `GET reports/<id>` answers `status` and `body`.
+async fn cbc_report(stand: &Stand, id: &str, status: u16, body: serde_json::Value) {
+    Mock::given(method("GET"))
+        .and(path(format!("{CBC}/reports/{id}")))
+        .respond_with(ResponseTemplate::new(status).set_body_json(body))
+        .mount(&stand.server)
+        .await;
+}
+
+fn held(case: &str) -> serde_json::Value {
+    as_value(&fixture("carbon_black_cloud", &format!("held/{case}")))
+}
+
+/// The other rule's report, which the watchlist holds beside the rule's own.
+fn other_report() -> serde_json::Value {
+    serde_json::json!({
+        "id": "report-other", "timestamp": 1_790_000_000, "title": "Another rule",
+        "description": "Another rule's report.", "severity": 3, "link": null,
+        "tags": ["PRODUCTION"], "visibility": null,
+        "iocs_v2": [{"id": "ioc-other", "match_type": "query",
+                     "values": ["process_name:other.exe"], "field": null, "link": null}],
+    })
+}
+
+/// The watchlist, then each report once, whatever the number of rules: a run
+/// reads N+1 times, and writes nothing.
+#[tokio::test]
+async fn a_run_reads_the_watchlist_once_and_each_report_once_and_writes_nothing() {
+    let stand = Stand::carbon_black().await;
+    cbc_watchlist(&stand, &["report-other", "report-1", "report-2"]).await;
+    cbc_report(&stand, "report-other", 200, other_report()).await;
+    cbc_report(&stand, "report-1", 200, held("as_deployed")).await;
+    cbc_report(&stand, "report-2", 200, held("shared_report_as_deployed")).await;
+    let platform = carbon_black::CarbonBlack::default();
+    for (variant, expect) in [
+        (None, Expect::Present),
+        (Some("shared-report"), Expect::Present),
+    ] {
+        for _ in 0..3 {
+            let audit = stand
+                .audit(&platform, &cbc_request(variant, expect, false))
+                .await
+                .unwrap();
+            assert_eq!(audit.state, AuditState::InSync, "{variant:?}");
+        }
+    }
+    let received = stand.received().await;
+    assert_eq!(
+        received.len(),
+        4,
+        "one watchlist read and three report reads: {received:?}"
+    );
+    assert!(
+        received.iter().all(|line| line.starts_with("GET ")),
+        "{received:?}"
+    );
+}
+
+/// A run forgets what an earlier run read: with `begin_run` between two runs
+/// the tenant is read twice, without it once.
+#[tokio::test]
+async fn a_second_run_reads_the_tenant_afresh_after_begin_run() {
+    use opentide_connectors::connector::Auditor as _;
+    let stand = Stand::carbon_black().await;
+    cbc_watchlist(&stand, &["report-1"]).await;
+    cbc_report(&stand, "report-1", 200, held("as_deployed")).await;
+    let platform = carbon_black::CarbonBlack::default();
+    let watchlists = |received: Vec<String>| {
+        received
+            .iter()
+            .filter(|line| line.ends_with("/watchlists"))
+            .count()
+    };
+    platform.begin_run();
+    for _ in 0..3 {
+        stand
+            .audit(&platform, &cbc_request(None, Expect::Present, false))
+            .await
+            .unwrap();
+    }
+    assert_eq!(watchlists(stand.received().await), 1, "one run, one read");
+    platform.begin_run();
+    stand
+        .audit(&platform, &cbc_request(None, Expect::Present, false))
+        .await
+        .unwrap();
+    assert_eq!(watchlists(stand.received().await), 2, "two runs, two reads");
+}
+
+/// A second tenant is read for itself, never from the first's cache.
+#[tokio::test]
+async fn a_tenant_is_never_served_from_another_tenants_reads() {
+    let platform = carbon_black::CarbonBlack::default();
+    let first = Stand::carbon_black().await;
+    cbc_watchlist(&first, &["report-1"]).await;
+    cbc_report(&first, "report-1", 200, held("as_deployed")).await;
+    let audit = first
+        .audit(&platform, &cbc_request(None, Expect::Present, false))
+        .await
+        .unwrap();
+    assert_eq!(audit.state, AuditState::InSync);
+    // Another tenant of the same name that holds nothing.
+    let second = Stand::carbon_black().await;
+    Mock::given(method("GET"))
+        .and(path(format!("{CBC}/watchlists")))
+        .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({"results": []})))
+        .mount(&second.server)
+        .await;
+    let audit = second
+        .audit(
+            &carbon_black::CarbonBlack::default(),
+            &cbc_request(None, Expect::Present, false),
+        )
+        .await
+        .unwrap();
+    assert_eq!(audit.state, AuditState::Missing);
+}
+
+#[tokio::test]
+async fn the_states_a_read_gives_a_rule() {
+    let platform = carbon_black::CarbonBlack::default();
+    // Drifted: the report was edited in the console.
+    let stand = Stand::carbon_black().await;
+    cbc_watchlist(&stand, &["report-other", "report-1"]).await;
+    cbc_report(&stand, "report-other", 200, other_report()).await;
+    cbc_report(&stand, "report-1", 200, held("description_edited_by_hand")).await;
+    let audit = stand
+        .audit(&platform, &cbc_request(None, Expect::Present, false))
+        .await
+        .unwrap();
+    assert_eq!(audit.state, AuditState::Drifted);
+    assert_eq!(audit.differences.len(), 1);
+    // A rule expected gone, REMOVED or disabled, lingers while its report is held.
+    for (expect, disabled) in [(Expect::Absent, false), (Expect::Present, true)] {
+        let audit = stand
+            .audit(&platform, &cbc_request(None, expect, disabled))
+            .await
+            .unwrap();
+        assert_eq!(audit.state, AuditState::Lingering, "{expect:?} {disabled}");
+    }
+    // Gone: no report of the title, or no such watchlist.
+    let stand = Stand::carbon_black().await;
+    cbc_watchlist(&stand, &["report-other"]).await;
+    cbc_report(&stand, "report-other", 200, other_report()).await;
+    let platform = carbon_black::CarbonBlack::default();
+    let missing = stand
+        .audit(&platform, &cbc_request(None, Expect::Present, false))
+        .await
+        .unwrap();
+    assert_eq!(missing.state, AuditState::Missing);
+    for (expect, disabled) in [(Expect::Absent, false), (Expect::Present, true)] {
+        let audit = stand
+            .audit(&platform, &cbc_request(None, expect, disabled))
+            .await
+            .unwrap();
+        assert_eq!(audit.state, AuditState::InSync, "{expect:?} {disabled}");
+    }
+    let mut elsewhere = cbc_request(None, Expect::Present, false);
+    if let Json::Object(body) = &mut elsewhere.body {
+        body.insert("watchlist".into(), "nonexistent".into());
+    }
+    let audit = stand.audit(&platform, &elsewhere).await.unwrap();
+    assert_eq!(audit.state, AuditState::Missing);
+}
+
+/// A 401, a 403 and a route 404 are the tenant's (every read of it would fail
+/// alike); a refused report, an unavailable tenant and an unreadable answer
+/// are the rule's. No reason carries the vendor's text.
+#[tokio::test]
+async fn a_failed_read_is_its_class_and_status_never_the_vendors_text() {
+    let secret = serde_json::json!({"message": "org ORGKEY01 of SECRET-CANARY"});
+    for (status, class, reason, stops) in [
+        (
+            401,
+            AuditFailure::Authentication,
+            "credentials refused (HTTP 401)",
+            true,
+        ),
+        (
+            403,
+            AuditFailure::Authentication,
+            "credentials refused (HTTP 403)",
+            true,
+        ),
+        (
+            404,
+            AuditFailure::Route,
+            "tenant route not found (HTTP 404)",
+            true,
+        ),
+        (
+            429,
+            AuditFailure::Unavailable,
+            "tenant unavailable (HTTP 429)",
+            false,
+        ),
+        (
+            500,
+            AuditFailure::Unavailable,
+            "tenant unavailable (HTTP 500)",
+            false,
+        ),
+        (400, AuditFailure::Refused, "refused (HTTP 400)", false),
+    ] {
+        let stand = Stand::carbon_black().await;
+        Mock::given(method("GET"))
+            .and(path(format!("{CBC}/watchlists")))
+            .respond_with(ResponseTemplate::new(status).set_body_json(secret.clone()))
+            .mount(&stand.server)
+            .await;
+        let error = stand
+            .audit(
+                &carbon_black::CarbonBlack::default(),
+                &cbc_request(None, Expect::Present, false),
+            )
+            .await
+            .unwrap_err();
+        assert_eq!(error.class, class, "{status}");
+        assert_eq!(error.reason(), reason, "{status}");
+        assert_eq!(error.stops_the_tenant(), stops, "{status}");
+        assert!(!error.reason().contains("CANARY"));
+    }
+    // A report the watchlist lists and the tenant does not know is that
+    // read's refusal: the rule's, not the tenant's.
+    let stand = Stand::carbon_black().await;
+    cbc_watchlist(&stand, &["report-1"]).await;
+    cbc_report(&stand, "report-1", 404, secret.clone()).await;
+    let error = stand
+        .audit(
+            &carbon_black::CarbonBlack::default(),
+            &cbc_request(None, Expect::Present, false),
+        )
+        .await
+        .unwrap_err();
+    assert_eq!(error.reason(), "refused (HTTP 404)");
+    assert!(!error.stops_the_tenant());
+}
+
+/// What cannot be read is `unreadable`, never in sync.
+#[tokio::test]
+async fn an_answer_the_auditor_cannot_interpret_is_unreadable() {
+    let mut unreadable = Vec::new();
+    // The watchlists: not JSON; JSON without `results`; a `report_ids` that is no list.
+    for (listing, report) in [
+        (
+            ResponseTemplate::new(200).set_body_string("<html>sign in</html>"),
+            None,
+        ),
+        (
+            ResponseTemplate::new(200).set_body_json(serde_json::json!({"items": []})),
+            None,
+        ),
+        (ResponseTemplate::new(204), None),
+        (
+            ResponseTemplate::new(200).set_body_json(serde_json::json!(
+                {"results": [{"name": "opentide", "report_ids": "report-1"}]}
+            )),
+            None,
+        ),
+        // A report: not JSON; not an object; its IOCs not a list.
+        (
+            ResponseTemplate::new(200).set_body_json(serde_json::json!(
+                {"results": [{"name": "opentide", "report_ids": ["report-1"]}]}
+            )),
+            Some(ResponseTemplate::new(200).set_body_string("not json")),
+        ),
+        (
+            ResponseTemplate::new(200).set_body_json(serde_json::json!(
+                {"results": [{"name": "opentide", "report_ids": ["report-1"]}]}
+            )),
+            Some(ResponseTemplate::new(200).set_body_json(serde_json::json!(["report"]))),
+        ),
+        (
+            ResponseTemplate::new(200).set_body_json(serde_json::json!(
+                {"results": [{"name": "opentide", "report_ids": ["report-1"]}]}
+            )),
+            Some(ResponseTemplate::new(200).set_body_json(serde_json::json!(
+                {"id": "report-1", "title": "Suspicious PowerShell", "iocs_v2": "none"}
+            ))),
+        ),
+    ] {
+        let stand = Stand::carbon_black().await;
+        Mock::given(method("GET"))
+            .and(path(format!("{CBC}/watchlists")))
+            .respond_with(listing)
+            .mount(&stand.server)
+            .await;
+        if let Some(report) = report {
+            Mock::given(method("GET"))
+                .and(path(format!("{CBC}/reports/report-1")))
+                .respond_with(report)
+                .mount(&stand.server)
+                .await;
+        }
+        for (expect, disabled) in [(Expect::Present, false), (Expect::Absent, false)] {
+            let error = stand
+                .audit(
+                    &carbon_black::CarbonBlack::default(),
+                    &cbc_request(None, expect, disabled),
+                )
+                .await
+                .unwrap_err();
+            unreadable.push((error.class, error.stops_the_tenant()));
+        }
+    }
+    assert_eq!(unreadable.len(), 14);
+    assert!(
+        unreadable
+            .iter()
+            .all(|(class, stops)| *class == AuditFailure::Unreadable && !stops),
+        "{unreadable:?}"
+    );
+}
+
+/// A request that does not say where the rule is makes no read at all: no
+/// compiled body (the dry run's writes alone name no watchlist), a body that is
+/// not the deploy's, a placeholder in the watchlist. It is `unreadable`, never
+/// in sync, and the tenant is not asked.
+#[tokio::test]
+async fn a_request_without_the_deploy_body_is_unreadable_and_asks_nothing() {
+    let stand = Stand::carbon_black().await;
+    let mut placeholder = cbc_request(None, Expect::Present, false);
+    if let Some(Json::Object(body)) = &mut placeholder.compiled {
+        body.insert("watchlist".into(), "<tenant:watchlist>".into());
+    }
+    let mut requests = vec![placeholder];
+    for compiled in [
+        None,
+        Some(cbc_writes()),
+        Some(serde_json::from_value(serde_json::json!([])).unwrap()),
+        Some(Json::Null),
+    ] {
+        for (expect, disabled) in [
+            (Expect::Present, false),
+            (Expect::Absent, false),
+            (Expect::Present, true),
+        ] {
+            requests.push(AuditRequest {
+                rule_id: "id".into(),
+                expect,
+                disabled,
+                // The deploy body in `body` is not what the auditor reads.
+                body: fixture("carbon_black_cloud", "compiled"),
+                compiled: compiled.clone(),
+            });
+        }
+    }
+    for request in &requests {
+        let error = stand
+            .audit(&carbon_black::CarbonBlack::default(), request)
+            .await
+            .unwrap_err();
+        assert_eq!(error.class, AuditFailure::Unreadable, "{request:?}");
+    }
+    assert!(stand.received().await.is_empty());
+}
+
+/// A report id is one encoded segment of the path, as the deploy writes it.
+#[tokio::test]
+async fn a_report_id_is_one_encoded_segment_of_a_read() {
+    let stand = Stand::carbon_black().await;
+    cbc_watchlist(&stand, &["a/b?c#d"]).await;
+    Mock::given(method("GET"))
+        .and(path(format!("{CBC}/reports/a%2Fb%3Fc%23d")))
+        .respond_with(ResponseTemplate::new(200).set_body_json(held("as_deployed")))
+        .mount(&stand.server)
+        .await;
+    let audit = stand
+        .audit(
+            &carbon_black::CarbonBlack::default(),
+            &cbc_request(None, Expect::Present, false),
+        )
+        .await
+        .unwrap();
+    assert_eq!(audit.state, AuditState::InSync);
 }

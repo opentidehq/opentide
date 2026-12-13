@@ -408,6 +408,7 @@ mod tests {
             expect,
             disabled,
             body: json(body),
+            compiled: None,
         }
     }
 

@@ -861,6 +861,7 @@ fn the_read_back_is_the_deploys_check_and_sends_only_reads() {
         expect,
         disabled: false,
         body,
+        compiled: None,
     };
     let present = request(expected_writes(), Expect::Present);
     fake.0.lock().unwrap().seen.clear();

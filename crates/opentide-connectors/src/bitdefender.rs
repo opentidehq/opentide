@@ -44,9 +44,12 @@ use opentide_compile::json::Object;
 use serde::Deserialize;
 
 use crate::connector::{
-    BoxFuture, CodedError, DeployError, DeployEvent, DeployFailure, DeployOutcome, DeployRequest,
-    DeployWarning, Deployer, Operation, Platform, TenantContext,
+    Audit, AuditError, AuditFailure, AuditRequest, BoxFuture, CodedError, DeployError, DeployEvent,
+    DeployFailure, DeployOutcome, DeployRequest, DeployWarning, Deployer, Operation, Platform,
+    TenantContext,
 };
+use crate::drift::path::{self, Segment};
+use crate::drift::{Difference, Kind, Profile, shown};
 use crate::error::ConnectorError;
 use crate::http::HttpSettings;
 use crate::pace::Pacer;
@@ -885,9 +888,36 @@ async fn recreate(
     create(client, rule, outcome).await
 }
 
-/// The platform: a deployer. No live validator and no query runner.
+/// The platform: a deployer and a drift read-back. No live validator and no
+/// query runner.
+///
+/// A run of `opentide drift` lists each tenant's detection rules once, however
+/// many rules it compares (`Listings`); `Auditor::begin_run` forgets the
+/// listings, so the next run reads the tenant afresh. A deploy keeps nothing.
 #[derive(Debug, Default)]
-pub struct Bitdefender;
+pub struct Bitdefender {
+    listings: std::sync::Mutex<Listings>,
+}
+
+/// The listing of each tenant (by name) a run has made, behind a lock a read
+/// holds while it asks the tenant, so that two audits of one tenant never
+/// list it twice. `None` until read; a failure is kept as the listing.
+type Listings =
+    std::collections::BTreeMap<String, std::sync::Arc<tokio::sync::Mutex<Option<Listing>>>>;
+
+/// A tenant's listing, or why it is not complete.
+type Listing = Result<std::sync::Arc<Vec<Json>>, AuditError>;
+
+impl Bitdefender {
+    /// The slot of *tenant*'s listing for this run.
+    fn slot(&self, tenant: &str) -> std::sync::Arc<tokio::sync::Mutex<Option<Listing>>> {
+        let mut kept = self
+            .listings
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        std::sync::Arc::clone(kept.entry(tenant.to_owned()).or_default())
+    }
+}
 
 impl Deployer for Bitdefender {
     /// The console's `url` and `api_key`: nothing is sent.
@@ -1172,6 +1202,275 @@ pub fn compiled_from_create(body: &[u8]) -> Option<GravityZoneRule> {
     })
 }
 
+/// The method drift reads with: one page of the company's custom rules.
+pub const LIST: &str = "getCustomRulesList";
+
+/// Rules a listing page is asked for (the method's maximum: RFC 0016,
+/// "Custom rule methods").
+pub const LIST_PAGE_SIZE: u64 = 100;
+
+/// Pages a listing is read for, at most: a company holds at most 50 YARA
+/// rules and a few thousand Basic ones, so more pages than this is an answer
+/// that does not end, not a tenant ([`list_page`]'s `pagesCount` is
+/// unverified).
+pub const LIST_PAGE_LIMIT: u64 = 500;
+
+/// `getCustomRulesList`'s params for *page*: `type: 1` (without it the list
+/// is the exclusions, which are not opentide's), `perPage` the maximum.
+pub fn list_params(page: u64) -> Json {
+    let mut params = Object::new();
+    params.insert(
+        "type".into(),
+        Json::Int(opentide_compile::bitdefender::RULE_TYPE),
+    );
+    params.insert(
+        "page".into(),
+        Json::Int(i64::try_from(page).unwrap_or(i64::MAX)),
+    );
+    params.insert(
+        "perPage".into(),
+        Json::Int(i64::try_from(LIST_PAGE_SIZE).unwrap_or(i64::MAX)),
+    );
+    Json::Object(params)
+}
+
+/// The rules and the page count of one `getCustomRulesList` `result`: its
+/// `items` (every one an object) and `pagesCount`. A result of another shape
+/// is unreadable, never an empty page: an empty list would make every rule
+/// missing.
+pub fn list_page(result: &Json) -> Result<(Vec<Json>, u64), AuditError> {
+    let unreadable = || AuditError::new(AuditFailure::Unreadable);
+    let items = result
+        .get("items")
+        .and_then(Json::as_array)
+        .ok_or_else(unreadable)?;
+    if items.iter().any(|item| !matches!(item, Json::Object(_))) {
+        return Err(unreadable());
+    }
+    let pages = match result.get("pagesCount") {
+        Some(Json::Int(pages)) => u64::try_from(*pages).map_err(|_| unreadable())?,
+        _ => return Err(unreadable()),
+    };
+    Ok((items.clone(), pages))
+}
+
+/// What a failed call of the listing is to drift, by its class alone (never
+/// the vendor's text): a refused key and an on-premises console without the
+/// Incidents API stop the tenant; no answer is the connector's class; a
+/// JSON-RPC error is the read's refusal, an answer that is no envelope is
+/// unreadable.
+fn audit_error(error: &CallError) -> AuditError {
+    match error {
+        CallError::Api(api) => match api.code {
+            Some(NOT_FOUND) => AuditError::new(AuditFailure::Route),
+            Some(_) => AuditError::new(AuditFailure::Refused),
+            None => AuditError::new(AuditFailure::Unreadable),
+        },
+        CallError::NoAnswer(error) | CallError::Unsent(error) => AuditError::of(error),
+        CallError::Tenant(coded) => match coded.code {
+            Some(TENANT_UNAUTHORIZED) => AuditError::new(AuditFailure::Authentication),
+            Some(INCIDENTS_API_UNAVAILABLE) => AuditError::new(AuditFailure::Route),
+            _ => AuditError::of(&coded.error),
+        },
+    }
+}
+
+/// Every detection rule of the tenant's company, or why the listing is not
+/// complete. It is complete only when every page up to `pagesCount` answered:
+/// a failure on any page is the whole listing's, so a rule is never missing
+/// from a listing that stopped.
+pub async fn list_rules(client: &Client<'_>) -> Result<Vec<Json>, AuditError> {
+    let mut rules = Vec::new();
+    let mut page = 1;
+    loop {
+        let result = client
+            .call(LIST, &list_params(page))
+            .await
+            .map_err(|error| audit_error(&error))?;
+        let (items, pages) = list_page(&result)?;
+        rules.extend(items);
+        if page >= pages {
+            return Ok(rules);
+        }
+        if page >= LIST_PAGE_LIMIT {
+            return Err(AuditError::new(AuditFailure::Unreadable));
+        }
+        page += 1;
+    }
+}
+
+/// The item of *listing* whose `id` is *rule_id*: `Ok(Some(rule))`, `Ok(None)`
+/// when no item is (the listing is complete: [`list_rules`]). An item with no
+/// textual `id`, or two items for one id, is unreadable: the listing cannot
+/// say the rule is absent.
+pub fn held_rule(listing: &[Json], rule_id: &str) -> Result<Option<Json>, AuditError> {
+    let unreadable = || AuditError::new(AuditFailure::Unreadable);
+    let mut found: Option<&Json> = None;
+    for item in listing {
+        let id = item
+            .get("id")
+            .and_then(Json::as_str)
+            .ok_or_else(unreadable)?;
+        if id.eq_ignore_ascii_case(rule_id) && found.replace(item).is_some() {
+            return Err(unreadable());
+        }
+    }
+    Ok(found.cloned())
+}
+
+/// The `updateCustomRule` params a deploy would send for *request*, in the
+/// form [`unchanged`] takes: an update's body as it is, a create's through
+/// the deploy's own `compiled_from_create` and `update_params`. The body is a
+/// JSON-RPC request (`params`) or the params alone. `None` for a body that is
+/// neither, and for a rule expected disabled whose settings do not say
+/// `status: 0`: the comparison is then changed, never a pass.
+pub fn sent_by_update(request: &AuditRequest, held: &Json) -> Option<Json> {
+    let body = crate::drift::resolve_placeholders(&request.body, held);
+    let params = body.get("params").unwrap_or(&body);
+    let sent = if params.get("subtype").is_some() {
+        let bytes = serde_json::to_vec(params).ok()?;
+        update_params(&compiled_from_create(&bytes)?, &request.rule_id)
+    } else if params.get("ruleId").is_some() && params.get("settings").is_some() {
+        params.clone()
+    } else {
+        return None;
+    };
+    if request.disabled
+        && sent
+            .get("settings")
+            .and_then(|settings| settings.get("status"))
+            != Some(&Json::Int(0))
+    {
+        return None;
+    }
+    Some(sent)
+}
+
+/// The fields of *held* that [`unchanged`] rejects against *sent*, each where
+/// it is: a sent member that differs is [`Kind::Changed`] (or
+/// [`Kind::Missing`]), a member the body omits and the tenant holds, which an
+/// update keeps, is [`Kind::Added`].
+pub fn differences(held: &Json, sent: &Json) -> Vec<Difference> {
+    let (Json::Object(held), Json::Object(sent)) = (held, sent) else {
+        return Vec::new();
+    };
+    let profile = Profile::default();
+    let mut found = Vec::new();
+    let mut walk = |at: &[Segment], expected: Option<&Json>, held: Option<&Json>| {
+        let kind = match (expected, held) {
+            (Some(expected), Some(held)) if expected == held => return,
+            (Some(_), Some(_)) => Kind::Changed,
+            (Some(_), None) => Kind::Missing,
+            (None, Some(held)) if is_empty(held) => return,
+            (None, Some(_)) => Kind::Added,
+            (None, None) => return,
+        };
+        found.push(Difference {
+            path: path::join(at),
+            kind,
+            expected: expected.map(|value| shown(&profile, at, value)),
+            observed: held.map(|value| shown(&profile, at, value)),
+        });
+    };
+    let key = |name: &str| vec![Segment::Key(name.to_owned())];
+    for name in sent
+        .keys()
+        .filter(|name| !matches!(name.as_str(), "ruleId" | "settings"))
+    {
+        walk(&key(name), sent.get(name), held.get(name));
+    }
+    for name in OPTIONAL_MEMBERS
+        .iter()
+        .filter(|name| !sent.contains_key(**name))
+    {
+        walk(&key(name), None, held.get(*name));
+    }
+    match (sent.get("settings"), held.get("settings")) {
+        (Some(Json::Object(wanted)), Some(Json::Object(there))) => {
+            for (name, value) in wanted {
+                let mut at = key("settings");
+                at.push(Segment::Key(name.clone()));
+                walk(&at, Some(value), there.get(name));
+            }
+            for (name, value) in there {
+                if wanted.contains_key(name)
+                    || SETTINGS_WRITTEN_BY_GRAVITYZONE.contains(&name.as_str())
+                {
+                    continue;
+                }
+                let mut at = key("settings");
+                at.push(Segment::Key(name.clone()));
+                walk(&at, None, Some(value));
+            }
+        }
+        (sent, held) => walk(&key("settings"), sent, held),
+    }
+    found
+}
+
+/// The verdict on the rule the complete listing holds (*held*, `None` when
+/// it has none): [`unchanged`] decides, on the update a deploy would send
+/// ([`sent_by_update`]); [`differences`] lists the fields. A rule that is gone
+/// is `missing`, except under a DISABLEMENT: GravityZone's disable creates
+/// nothing for a rule it does not find (bitdefender-1.0, deploy decisions), so
+/// a rule expected disabled is in sync held disabled or absent.
+pub fn audit_held(request: &AuditRequest, held: Option<&Json>) -> Audit {
+    if request.disabled && request.expect == crate::connector::Expect::Present && held.is_none() {
+        return Audit::of(
+            crate::connector::Expect::Absent,
+            None,
+            |_| false,
+            |_| Vec::new(),
+        );
+    }
+    Audit::of(
+        request.expect,
+        held,
+        |held| !sent_by_update(request, held).is_some_and(|sent| unchanged(held, &sent)),
+        |held| sent_by_update(request, held).map_or_else(Vec::new, |sent| differences(held, &sent)),
+    )
+}
+
+impl crate::connector::Auditor for Bitdefender {
+    /// Forgets every listing: a run never answers with an older run's.
+    fn begin_run(&self) {
+        self.listings
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .clear();
+    }
+
+    /// The company's detection rules, listed once per tenant for the run
+    /// (`getCustomRulesList`, `type: 1`, paged; kept in `Listings`)
+    /// and scanned for the rule's id; the verdict of [`unchanged`]. A listing
+    /// that did not complete is its error for every rule, never `missing`.
+    fn audit<'a>(
+        &'a self,
+        cx: TenantContext<'a>,
+        request: &'a AuditRequest,
+    ) -> BoxFuture<'a, Result<Audit, AuditError>> {
+        Box::pin(async move {
+            cx.tenant.secret("url")?;
+            cx.tenant.secret("api_key")?;
+            let slot = self.slot(&cx.tenant.label.tenant);
+            let mut slot = slot.lock().await;
+            let listing = match &*slot {
+                Some(kept) => kept.clone(),
+                None => {
+                    let client = Client::new(cx, pacer());
+                    let listed = list_rules(&client).await.map(std::sync::Arc::new);
+                    *slot = Some(listed.clone());
+                    listed
+                }
+            };
+            drop(slot);
+            let rules = listing?;
+            let held = held_rule(&rules, &request.rule_id)?;
+            Ok(audit_held(request, held.as_ref()))
+        })
+    }
+}
+
 impl Platform for Bitdefender {
     fn id(&self) -> &'static str {
         PLATFORM
@@ -1180,11 +1479,93 @@ impl Platform for Bitdefender {
     fn deployer(&self) -> Option<&dyn Deployer> {
         Some(self)
     }
+
+    fn auditor(&self) -> Option<&dyn crate::connector::Auditor> {
+        Some(self)
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    use crate::connector::{AuditState, Expect};
+
+    fn parsed(text: &str) -> Json {
+        serde_json::from_str(text).unwrap()
+    }
+
+    fn audit_request(body: &str, expect: Expect, disabled: bool) -> AuditRequest {
+        AuditRequest {
+            rule_id: "r1".into(),
+            expect,
+            disabled,
+            body: parsed(body),
+            compiled: None,
+        }
+    }
+
+    const UPDATE_PARAMS: &str = r#"{"ruleId":"r1","type":1,"name":"n","description":"d","tags":[],
+        "settings":{"status":1},"targets":{}}"#;
+
+    #[test]
+    fn the_update_the_read_is_compared_with_is_the_deploys_and_never_guessed() {
+        let held = Json::Null;
+        let sent = |body: &str, disabled| {
+            sent_by_update(&audit_request(body, Expect::Present, disabled), &held)
+        };
+        // An update, bare or as the JSON-RPC request, is its params.
+        let bare = sent(UPDATE_PARAMS, false).unwrap();
+        let wrapped =
+            format!(r#"{{"jsonrpc":"2.0","method":"updateCustomRule","params":{UPDATE_PARAMS}}}"#);
+        assert_eq!(sent(&wrapped, false), Some(bare.clone()));
+        // A create's params become the update the deploy would send.
+        let create = r#"{"type":1,"subtype":0,"name":"n","description":"d","tags":[],
+            "settings":{"status":1},"returnRuleId":true}"#;
+        let made = sent(create, false).unwrap();
+        assert_eq!(made.get("ruleId"), Some(&"r1".into()));
+        assert_eq!(made.get("targets"), Some(&parsed("{}")));
+        assert_eq!(made.get("returnRuleId"), None);
+        // Anything else is no expectation.
+        for body in ["null", "[]", "\"x\"", r#"{"params":{"name":"n"}}"#] {
+            assert_eq!(sent(body, false), None, "{body}");
+        }
+        // Expected disabled, the settings must say status 0.
+        assert_eq!(sent(UPDATE_PARAMS, true), None);
+        let off = UPDATE_PARAMS.replace(r#""status":1"#, r#""status":0"#);
+        assert!(sent(&off, true).is_some());
+    }
+
+    #[test]
+    fn an_uninterpretable_expectation_is_drifted_never_in_sync() {
+        let held = parsed(
+            r#"{"id":"r1","owner":"o","companyId":"c","subtype":0,"type":1,"name":"n",
+            "description":"d","tags":[],"settings":{"status":1,"enableAutomaticActions":true},
+            "targets":{}}"#,
+        );
+        let present = audit_request(UPDATE_PARAMS, Expect::Present, false);
+        assert_eq!(audit_held(&present, Some(&held)).state, AuditState::InSync);
+        let broken = audit_request("null", Expect::Present, false);
+        let audited = audit_held(&broken, Some(&held));
+        assert_eq!(audited.state, AuditState::Drifted);
+        assert!(audited.differences.is_empty());
+        // Absent: missing, except under a disablement; expected gone and
+        // absent is in sync, expected gone and held is lingering.
+        assert_eq!(audit_held(&present, None).state, AuditState::Missing);
+        let disabled = audit_request(UPDATE_PARAMS, Expect::Present, true);
+        assert_eq!(audit_held(&disabled, None).state, AuditState::InSync);
+        let gone = audit_request("null", Expect::Absent, false);
+        assert_eq!(audit_held(&gone, None).state, AuditState::InSync);
+        assert_eq!(audit_held(&gone, Some(&held)).state, AuditState::Lingering);
+    }
+
+    #[test]
+    fn the_list_is_asked_for_detection_rules_by_page() {
+        let params = list_params(3);
+        assert_eq!(params.get("type"), Some(&Json::Int(1)));
+        assert_eq!(params.get("page"), Some(&Json::Int(3)));
+        assert_eq!(params.get("perPage"), Some(&Json::Int(100)));
+    }
 
     /// A key long enough to be masked where an answer echoes it.
     const KEY: &str = "key-0123456789abcdef";

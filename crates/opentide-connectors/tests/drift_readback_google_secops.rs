@@ -154,6 +154,7 @@ fn request(body: &str, expect: Expect, disabled: bool) -> AuditRequest {
         expect,
         disabled,
         body: fixture(body),
+        compiled: None,
     }
 }
 

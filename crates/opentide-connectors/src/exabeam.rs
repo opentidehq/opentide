@@ -25,7 +25,8 @@
 //! and a disable is that same `PUT` with `enabled: false`.
 //!
 //! [`unchanged`] says whether a rule read from the tenant already holds what a
-//! `PUT` would write; the deploy does not call it (it sends no read).
+//! `PUT` would write; the deploy does not call it (it sends no read). Drift's
+//! read-back ([`audit_held`]) does: its verdict is [`unchanged`].
 //!
 //! The bodies are `opentide-compile`'s (`exabeam::compile_rule`).
 
@@ -750,6 +751,14 @@ impl<'a> Session<'a> {
         .await
     }
 
+    /// `GET /correlation-rules/v2/rules/{id}`: the rule as Exabeam holds it,
+    /// whatever the status (`get_rule`). Drift's one read; it writes nothing.
+    pub async fn get_rule(&self, rule_id: &str) -> Result<Reply, Failure> {
+        let path = format!("{RULES_PATH}/{}", seg(&self.cx.tenant.label, rule_id)?);
+        self.request(&crate::transport::Method::GET, &path, &[], None, None)
+            .await
+    }
+
     /// `DELETE /correlation-rules/v2/rules/{id}`; a `404` is an [`ApiError`]
     /// whose [`ApiError::not_found`] holds.
     pub async fn delete_rule(&self, rule_id: &str) -> Result<(), Failure> {
@@ -949,9 +958,23 @@ pub fn schedule_retained(stored: &Object, has_schedule: bool) -> bool {
 
 /// The members Exabeam writes itself that a rule's read carries and the body
 /// never does, and so are not compared: the rule's `id` (the create's
-/// answer) and `autoDisabled` (the update's answer, judged apart). Any other
-/// member the body omits is compared, because its read form is not known.
-const SERVER_MEMBERS: [&str; 2] = ["id", "autoDisabled"];
+/// answer), `autoDisabled` (judged apart), and the other members of the
+/// documented `RuleDetail` that no request sets (`correlation-get-rule-by-id`:
+/// `type`, `author`, `lastModifier`, `createdAt`, `updatedAt`,
+/// `lastTriggeredAt`, `timesTriggered`, `timesSuppressed`). Any other member
+/// the body omits is compared, because its read form is not known.
+const SERVER_MEMBERS: [&str; 10] = [
+    "id",
+    "autoDisabled",
+    "type",
+    "author",
+    "lastModifier",
+    "createdAt",
+    "updatedAt",
+    "lastTriggeredAt",
+    "timesTriggered",
+    "timesSuppressed",
+];
 
 /// Whether a `PUT` of `expected` would change nothing on the rule `held`,
 /// the answer of `GET /correlation-rules/v2/rules/{id}`.
@@ -1309,6 +1332,164 @@ async fn recreate(
         return Ok(());
     }
     create(session, rule, outcome).await
+}
+
+// ---------------------------------------------------------------------------
+// Drift: the read-back.
+// ---------------------------------------------------------------------------
+
+/// What Exabeam does to a rule between the write and the read, as
+/// [`crate::drift::diff`] explains it (`opentide drift`): the members it
+/// writes itself (`SERVER_MEMBERS`) are never a difference, a held member
+/// the body omits is one unless it is empty or `false`, and a rule's email
+/// recipients are never printed. The verdict is [`unchanged`], not this.
+pub const DRIFT: crate::drift::Profile = crate::drift::Profile {
+    owned: None,
+    server: &SERVER_MEMBERS,
+    report_added: true,
+    default: crate::drift::no_default,
+    omitted: crate::drift::no_default,
+    required: &BOOLEAN_MEMBERS,
+    false_is_empty: true,
+    null_is_absent: false,
+    empties_equal: false,
+    durations: &[],
+    seconds: crate::drift::no_seconds,
+    sets: &[],
+    trim_end: false,
+    secrets: &["sequencesConfig.outcomes.email"],
+};
+
+/// The flags a compiled body sends. A sent `false` the tenant lacks is a
+/// difference for [`unchanged`] (it never accepts it for a member the tenant
+/// does not hold), so the explanation lists it too.
+const BOOLEAN_MEMBERS: [&str; 12] = [
+    "enabled",
+    "testMode",
+    "triggerOnAnyMatch",
+    "groupByOption",
+    "sendAlertTriage",
+    "createCase",
+    "sendEmail",
+    "attachCsv",
+    "lastDayOfMonth",
+    "suppressOption",
+    "granularSuppressOption",
+    "delay",
+];
+
+/// What a failed call is, by its class and status alone.
+fn audit_error(failure: Failure) -> crate::connector::AuditError {
+    use crate::connector::{AuditError, AuditFailure};
+    match failure {
+        Failure::NoAnswer(error) => AuditError::of(&error),
+        Failure::Tenant(error) if error.code == UNAUTHORIZED => {
+            AuditError::new(AuditFailure::Authentication)
+        }
+        Failure::Tenant(_) => AuditError::new(AuditFailure::Setup),
+        Failure::Api(error) => AuditError::answered(error.status),
+    }
+}
+
+/// Whether a `404` to a read of `rule_id` is Exabeam's answer for that rule:
+/// an `HttpErrorResponse` (`errors`, a list with an entry) that names the
+/// rule, its id appearing in the body. Any other `404` (no body, a page,
+/// another shape, an error that names nothing) is the route's, and every rule
+/// of the tenant would read alike: a gateway's `404` must never be a rule
+/// that is gone, which is in sync under a DISABLEMENT.
+fn is_rule_not_found(reply: &Reply, rule_id: &str) -> bool {
+    let listed = reply
+        .answer
+        .json()
+        .and_then(|body| {
+            body.get("errors")
+                .and_then(Json::as_array)
+                .map(|errors| !errors.is_empty())
+        })
+        .unwrap_or(false);
+    listed
+        && !rule_id.is_empty()
+        && reply
+            .answer
+            .text()
+            .to_lowercase()
+            .contains(&rule_id.to_lowercase())
+}
+
+impl crate::connector::Auditor for Exabeam {
+    /// `GET /correlation-rules/v2/rules/{id}` by the id deployment state
+    /// keeps, paced with every other Exabeam request, and the verdict of
+    /// [`unchanged`]. A `404` Exabeam answers for the rule is a missing rule
+    /// (in sync under a DISABLEMENT, which creates nothing); a `401`, a
+    /// `403`, a `409` or any other `404` stops the tenant; an answer that is
+    /// not a rule object is unreadable, never in sync.
+    fn audit<'a>(
+        &'a self,
+        cx: TenantContext<'a>,
+        request: &'a crate::connector::AuditRequest,
+    ) -> BoxFuture<'a, Result<crate::connector::Audit, crate::connector::AuditError>> {
+        Box::pin(async move {
+            use crate::connector::{AuditError, AuditFailure};
+            let session = self.session(cx).map_err(|error| AuditError::of(&error))?;
+            let reply = session
+                .get_rule(&request.rule_id)
+                .await
+                .map_err(audit_error)?;
+            let status = reply.answer.status;
+            let held = match status {
+                404 if is_rule_not_found(&reply, &request.rule_id) => None,
+                404 => return Err(AuditError::with_status(AuditFailure::Route, 404)),
+                200..=299 => match reply.answer.json() {
+                    Some(rule @ Json::Object(_)) => Some(rule),
+                    _ => return Err(AuditError::with_status(AuditFailure::Unreadable, status)),
+                },
+                status => return Err(AuditError::answered(status)),
+            };
+            Ok(audit_held(request, held.as_ref()))
+        })
+    }
+}
+
+/// The verdict on the rule the tenant holds (`held`, `None` when it has
+/// none): [`unchanged`] decides, [`DRIFT`] explains. A rule expected
+/// disabled that the tenant does not hold is in sync: Exabeam's disable
+/// creates nothing for a rule it does not find (`recreate`).
+pub fn audit_held(
+    request: &crate::connector::AuditRequest,
+    held: Option<&Json>,
+) -> crate::connector::Audit {
+    use crate::connector::{Audit, AuditState, Expect};
+    if held.is_none() && request.expect == Expect::Present && request.disabled {
+        return Audit {
+            state: AuditState::InSync,
+            differences: Vec::new(),
+        };
+    }
+    Audit::of(
+        request.expect,
+        held,
+        |held| {
+            !unchanged(
+                held,
+                &crate::drift::resolve_placeholders(&request.body, held),
+            )
+        },
+        |held| {
+            let body = crate::drift::resolve_placeholders(&request.body, held);
+            let mut found = crate::drift::diff(&body, held, &DRIFT);
+            if held.get("autoDisabled") == Some(&Json::Bool(true))
+                && body.get("enabled") != Some(&Json::Bool(false))
+            {
+                found.push(crate::drift::Difference {
+                    path: "autoDisabled".to_owned(),
+                    kind: crate::drift::Kind::Added,
+                    expected: None,
+                    observed: Some(Json::Bool(true)),
+                });
+            }
+            found
+        },
+    )
 }
 
 // ---------------------------------------------------------------------------
@@ -1802,6 +1983,10 @@ impl Platform for Exabeam {
     }
 
     fn query_runner(&self) -> Option<&dyn QueryRunner> {
+        Some(self)
+    }
+
+    fn auditor(&self) -> Option<&dyn crate::connector::Auditor> {
         Some(self)
     }
 }

@@ -1,0 +1,42 @@
+{
+  "jsonrpc": "2.0",
+  "method": "updateCustomRule",
+  "params": {
+    "description": "Word starts a shell",
+    "name": "Office spawns shell",
+    "ruleId": "id",
+    "settings": {
+      "automaticActions": [
+        {
+          "enabled": false,
+          "type": 1
+        },
+        {
+          "enabled": true,
+          "settings": {
+            "includeChildren": true,
+            "includeParent": false
+          },
+          "type": 2
+        }
+      ],
+      "criteriaList": [
+        {
+          "field": "Process.Name",
+          "relation": "is",
+          "value": "cmd.exe"
+        }
+      ],
+      "filters": [],
+      "severity": 2,
+      "status": 1,
+      "target": "process"
+    },
+    "tags": [
+      "opentide",
+      "opentide:6b0e1f0a-3c52-4a52-9d44-0f6c1e1a7b11"
+    ],
+    "targets": {},
+    "type": 1
+  }
+}
