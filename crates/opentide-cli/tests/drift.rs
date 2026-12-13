@@ -563,9 +563,10 @@ fn a_kind_that_is_not_registered_is_a_usage_error_naming_the_registered_ones() {
         assert_eq!(failure.code, "usage_invalid_choice");
         assert_eq!(failure.argument.as_deref(), Some("--kind"));
         assert!(
-            failure
-                .message
-                .starts_with("--kind must be one of the registered kinds (rule), not "),
+            failure.message.starts_with(
+                "--kind must be one of the registered kinds (rule, sysdig_falco_definition, \
+                     sysdig_policy_membership, sysdig_policy_name), not "
+            ),
             "{}",
             failure.message
         );

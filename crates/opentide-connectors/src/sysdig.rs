@@ -61,6 +61,7 @@ use crate::reply::{Lenient, Member, Obj};
 use crate::retry::{Ended, RetryPolicy, Step};
 
 mod definitions;
+pub mod kinds;
 mod preflight;
 
 pub use definitions::{
@@ -69,7 +70,8 @@ pub use definitions::{
     FAILED as FALCO_FAILED, IN_USE as FALCO_IN_USE, MANAGED as FALCO_MANAGED,
     NAME_TAKEN as FALCO_NAME_TAKEN, OVERWRITTEN as FALCO_OVERWRITTEN, RECREATED as FALCO_RECREATED,
     RETIRABLE as FALCO_RETIRABLE, RETIRE_SKIPPED as FALCO_RETIRE_SKIPPED, Retire,
-    UNVERIFIED as FALCO_UNVERIFIED,
+    UNVERIFIED as FALCO_UNVERIFIED, held_content as falco_held_content,
+    unchanged as falco_unchanged,
 };
 pub use opentide_workspace::sysdig_falco::identifiers;
 
@@ -354,6 +356,9 @@ pub struct PolicyIndex {
     /// The policy ids already warned `sysdig_policy_disabled` in this run:
     /// each once a tenant run, not once a rule.
     disabled: Mutex<std::collections::BTreeSet<String>>,
+    /// The policies a read-back read by id (`GET /api/v2/policies/{id}`),
+    /// once a tenant run: `None` for one the tenant answered `404` for.
+    read: Mutex<std::collections::BTreeMap<String, Option<Object>>>,
 }
 
 impl PolicyIndex {
@@ -2907,7 +2912,7 @@ fn renamed(tenant: &crate::Tenant, kind: &str, index: &PolicyIndex) -> Vec<Deplo
                 .iter()
                 .find(|policy| policy.get("id").map(Json::to_text).as_deref() == Some(id))?;
             let name = held.get("name").map(Json::to_text).unwrap_or_default();
-            let first = name != *label
+            let first = policy_renamed(&name, label)
                 && index
                     .renamed
                     .lock()
@@ -2925,6 +2930,14 @@ fn renamed(tenant: &crate::Tenant, kind: &str, index: &PolicyIndex) -> Vec<Deplo
             })
         })
         .collect()
+}
+
+/// Whether the tenant's name for a policy is not the `name` label of its
+/// tenant setup (`sysdig_policy_renamed`): the check the deploy warns by and
+/// `opentide drift` calls for `sysdig_policy_name`.
+#[must_use]
+pub fn policy_renamed(held: &str, label: &str) -> bool {
+    held != label
 }
 
 /// A rule's name and whether it is a tuning, from its compiled body or the
@@ -3100,26 +3113,37 @@ impl Client<'_> {
     /// route's, [`AuditFailure::Route`]); a refusal (`401`, `403`), any other
     /// status and a body that is no rule object are failures of the read.
     async fn read_rule(&self, rule_id: &str) -> Result<Option<Json>, crate::connector::AuditError> {
+        use crate::connector::AuditError;
+        let path = self.rule_path(rule_id).map_err(AuditError::from)?;
+        self.read_object(&path, rule_id, &format!("read rule {rule_id}"))
+            .await
+    }
+
+    /// The object at *path*, whose id is *id*, for a read-back: `Ok(None)`
+    /// when Sysdig answers `404` and the answer names the id (a `404` that
+    /// does not is the route's, [`AuditFailure::Route`]); a refusal (`401`,
+    /// `403`), any other status and a body that is no object are failures of
+    /// the read.
+    async fn read_object(
+        &self,
+        path: &str,
+        id: &str,
+        action: &str,
+    ) -> Result<Option<Json>, crate::connector::AuditError> {
         use crate::connector::{AuditError, AuditFailure};
-        let action = format!("read rule {rule_id}");
         let answer = self
-            .send(
-                &crate::transport::Method::GET,
-                &self.rule_path(rule_id).map_err(AuditError::from)?,
-                None,
-                &action,
-            )
+            .send(&crate::transport::Method::GET, path, None, action)
             .await
             .map_err(audit_error)?;
         match answer.status {
             200..=299 => match answer.json() {
-                Some(rule @ Json::Object(_)) => Ok(Some(rule)),
+                Some(object @ Json::Object(_)) => Ok(Some(object)),
                 _ => Err(AuditError::with_status(
                     AuditFailure::Unreadable,
                     answer.status,
                 )),
             },
-            404 if names_id(&api_error(&answer), rule_id) => Ok(None),
+            404 if names_id(&api_error(&answer), id) => Ok(None),
             404 => Err(AuditError::with_status(AuditFailure::Route, 404)),
             other => Err(AuditError::answered(other)),
         }
@@ -3238,6 +3262,10 @@ impl Platform for Sysdig {
     }
 
     fn auditor(&self) -> Option<&dyn crate::connector::Auditor> {
+        Some(self)
+    }
+
+    fn kind_auditor(&self) -> Option<&dyn crate::connector::KindAuditor> {
         Some(self)
     }
 }

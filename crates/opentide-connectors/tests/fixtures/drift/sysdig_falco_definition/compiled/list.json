@@ -1,0 +1,9 @@
+{
+  "kind": "list",
+  "name": "ci_runners",
+  "append": false,
+  "items": [
+    "gitlab-runner",
+    "buildkite-agent"
+  ]
+}

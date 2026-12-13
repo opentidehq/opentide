@@ -373,3 +373,15 @@ fn the_drift_command_begins_each_run_and_the_caching_auditors_forget() {
         assert!(source(file).contains("fn begin_run(&self)"), "{file}");
     }
 }
+
+/// The objects of Sysdig that are not rules are read back by one module that
+/// holds nothing but reads: no write verb or helper appears anywhere in it.
+#[test]
+fn the_sysdig_kinds_module_reads_and_writes_nothing() {
+    let text = source("sysdig/kinds.rs");
+    assert!(text.contains(".read_object("), "it does not read");
+    assert!(text.contains("impl KindAuditor for Sysdig"), "no read-back");
+    for write in WRITES {
+        assert!(!text.contains(write), "sysdig/kinds.rs mentions `{write}`");
+    }
+}

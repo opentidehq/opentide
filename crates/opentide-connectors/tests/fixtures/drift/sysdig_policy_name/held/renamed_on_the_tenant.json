@@ -1,0 +1,7 @@
+{
+  "id": 101,
+  "name": "runtime detections",
+  "type": "falco",
+  "enabled": true,
+  "version": 4
+}

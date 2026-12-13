@@ -1,0 +1,13 @@
+{
+  "uuid": "00000000-0000-4000-8047-000000000031",
+  "rule": "Netcat Spawned",
+  "desired": [
+    101,
+    102
+  ],
+  "recorded": [
+    101,
+    102
+  ],
+  "disabled": false
+}

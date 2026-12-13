@@ -448,3 +448,240 @@ fn google_secops_drift_is_the_deploys_check_and_explains_it() {
         assert_case("google_secops", &case, &audited, deploy_writes);
     }
 }
+
+/// One case of a Sysdig kind other than `rule`: the request's input (the
+/// kind's `compiled.json`, or the variant the case names, with the case's
+/// `input` members laid over it), what the tenant holds and what is expected.
+struct KindCase {
+    name: String,
+    input: Json,
+    held: Json,
+    expected: Json,
+}
+
+fn kind_cases(kind: &str) -> Vec<KindCase> {
+    let dir = root().join(kind);
+    let compiled = read(&dir.join("compiled.json"));
+    let meta = read(&dir.join("cases.json"));
+    let mut names: Vec<String> = std::fs::read_dir(dir.join("held"))
+        .unwrap()
+        .map(|entry| {
+            let name = entry.unwrap().file_name().into_string().unwrap();
+            name.strip_suffix(".json").unwrap().to_owned()
+        })
+        .collect();
+    names.sort();
+    names
+        .into_iter()
+        .map(|name| {
+            let options = meta.get(&name);
+            let mut input = match options.and_then(|options| options.get("compiled")) {
+                Some(Json::Str(variant)) => read(&dir.join(format!("compiled/{variant}.json"))),
+                _ => compiled.clone(),
+            };
+            if let (Json::Object(input), Some(Json::Object(over))) =
+                (&mut input, options.and_then(|options| options.get("input")))
+            {
+                for (key, value) in over {
+                    input.insert(key.clone(), value.clone());
+                }
+            }
+            KindCase {
+                held: read(&dir.join(format!("held/{name}.json"))),
+                expected: read(&dir.join(format!("expected/{name}.json"))),
+                input,
+                name: format!("{kind}/{name}"),
+            }
+        })
+        .collect()
+}
+
+/// One finding as the fixtures hold it: its state, differences and notes.
+fn kind_finding(finding: &opentide_connectors::connector::KindFinding) -> Json {
+    let mut object = opentide_compile::json::Object::new();
+    object.insert("key".into(), finding.key.clone());
+    object.insert("state".into(), Json::Str(finding.audit.state.name().into()));
+    object.insert(
+        "differences".into(),
+        Json::Array(finding.audit.differences.iter().map(four).collect()),
+    );
+    object.insert(
+        "notes".into(),
+        Json::Array(
+            finding
+                .notes
+                .iter()
+                .map(|note| Json::Str((*note).into()))
+                .collect(),
+        ),
+    );
+    Json::Object(object)
+}
+
+/// The case's expectation is *actual*.
+fn expect(case: &KindCase, actual: Json) {
+    assert_eq!(actual, case.expected, "{}", case.name);
+}
+
+/// The agreement of every kind: drifted exactly when differences are listed.
+fn agree(name: &str, finding: &opentide_connectors::connector::KindFinding) {
+    assert_eq!(
+        finding.audit.state == AuditState::Drifted,
+        !finding.audit.differences.is_empty(),
+        "{name}: {finding:?}"
+    );
+}
+
+#[test]
+fn sysdig_falco_definition_drift_is_the_deploys_check_and_explains_it() {
+    let all = kind_cases("sysdig_falco_definition");
+    assert!(all.len() >= 10, "{} cases", all.len());
+    for case in all {
+        let request = sysdig::kinds::falco_request(
+            opentide_workspace::sysdig_falco::Kind::parse(
+                case.input.get("kind").and_then(Json::as_str).unwrap(),
+            )
+            .unwrap(),
+            case.input.get("name").and_then(Json::as_str).unwrap(),
+            case.input.get("append") == Some(&Json::Bool(true)),
+            Some("7302".into()),
+            falco_wanted(&case.input).as_ref(),
+        );
+        let wanted = falco_wanted(&request.input);
+        let held = (!case.held.is_null()).then_some(&case.held);
+        let audit = sysdig::kinds::falco_audit_held(wanted.as_ref(), held);
+        // The answer of every case reads as an entry, except the one that says so.
+        let audit = audit.unwrap_or_else(|| panic!("{}: unreadable", case.name));
+        let finding = opentide_connectors::connector::KindFinding {
+            key: Json::Null,
+            remote_id: None,
+            audit,
+            notes: Vec::new(),
+        };
+        agree(&case.name, &finding);
+        // The deploy's own check, called directly beside it.
+        if let (Some(wanted), Some(held)) = (&wanted, held) {
+            let writes = !sysdig::falco_unchanged(wanted, held).unwrap();
+            assert_eq!(
+                finding.audit.state == AuditState::Drifted,
+                writes,
+                "{}",
+                case.name
+            );
+        }
+        let mut found = opentide_compile::json::Object::new();
+        found.insert("state".into(), Json::Str(finding.audit.state.name().into()));
+        found.insert(
+            "differences".into(),
+            Json::Array(finding.audit.differences.iter().map(four).collect()),
+        );
+        expect(&case, Json::Object(found));
+    }
+}
+
+/// What a falco request's input expects: `None` for an entry expected absent.
+fn falco_wanted(input: &Json) -> Option<opentide_connectors::sysdig::Content> {
+    use opentide_connectors::sysdig::Content;
+    if let Some(Json::Str(condition)) = input.get("condition") {
+        return Some(Content::Condition(condition.clone()));
+    }
+    let items = input.get("items")?.as_array()?;
+    Some(Content::Items(
+        items
+            .iter()
+            .map(|item| item.as_str().unwrap().to_owned())
+            .collect(),
+    ))
+}
+
+#[test]
+fn sysdig_policy_membership_drift_is_what_reconcile_would_change() {
+    use opentide_connectors::sysdig::kinds::{Membership, membership_findings};
+    let all = kind_cases("sysdig_policy_membership");
+    assert!(all.len() >= 10, "{} cases", all.len());
+    for case in all {
+        let ids = |key: &str| -> Vec<i64> {
+            case.input
+                .get(key)
+                .and_then(Json::as_array)
+                .unwrap()
+                .iter()
+                .map(|id| id.as_i64().unwrap())
+                .collect()
+        };
+        let (desired, recorded) = (ids("desired"), ids("recorded"));
+        let listing: Vec<opentide_compile::json::Object> = case
+            .held
+            .get("policies")
+            .and_then(Json::as_array)
+            .unwrap()
+            .iter()
+            .map(|policy| policy.as_object().unwrap().clone())
+            .collect();
+        // A policy of the listing answers its own read; any other answers `404`.
+        let read = desired
+            .iter()
+            .chain(&recorded)
+            .map(|id| {
+                let policy = listing
+                    .iter()
+                    .find(|policy| policy.get("id").and_then(Json::as_i64) == Some(*id));
+                (*id, policy.cloned())
+            })
+            .collect();
+        let facts = Membership {
+            uuid: case.input.get("uuid").and_then(Json::as_str).unwrap(),
+            rule: case.input.get("rule").and_then(Json::as_str).unwrap(),
+            desired: &desired,
+            recorded: &recorded,
+            disabled: case.input.get("disabled") == Some(&Json::Bool(true)),
+        };
+        let found = membership_findings(&facts, &read, &listing).unwrap();
+        for finding in &found {
+            agree(&case.name, finding);
+        }
+        let found: Vec<Json> = found.iter().map(kind_finding).collect();
+        expect(&case, Json::Array(found));
+    }
+}
+
+#[test]
+fn sysdig_policy_name_drift_is_the_deploys_renamed_check() {
+    use opentide_connectors::sysdig::kinds::policy_name_audit;
+    let all = kind_cases("sysdig_policy_name");
+    assert!(all.len() >= 8, "{} cases", all.len());
+    for case in all {
+        let label = case.input.get("label").and_then(Json::as_str).unwrap();
+        let held = case.held.as_object();
+        let audited = policy_name_audit(label, held);
+        let mut found = opentide_compile::json::Object::new();
+        match audited {
+            None => {
+                found.insert("state".into(), Json::Str("unreadable".into()));
+                found.insert("differences".into(), Json::Array(Vec::new()));
+            }
+            Some(audit) => {
+                // The deploy's check, called directly beside it.
+                if let Some(held) = held {
+                    let renamed = opentide_connectors::sysdig::policy_renamed(
+                        held.get("name").and_then(Json::as_str).unwrap(),
+                        label,
+                    );
+                    assert_eq!(audit.state == AuditState::Drifted, renamed, "{}", case.name);
+                }
+                assert_eq!(
+                    audit.state == AuditState::Drifted,
+                    !audit.differences.is_empty(),
+                    "{}",
+                    case.name
+                );
+                found.insert("state".into(), Json::Str(audit.state.name().into()));
+                found.insert(
+                    "differences".into(),
+                    Json::Array(audit.differences.iter().map(four).collect()),
+                );
+            }
+        }
+        expect(&case, Json::Object(found));
+    }
+}

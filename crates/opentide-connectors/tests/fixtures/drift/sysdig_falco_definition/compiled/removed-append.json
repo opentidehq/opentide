@@ -1,0 +1,5 @@
+{
+  "kind": "macro",
+  "name": "spawned_hook",
+  "append": true
+}

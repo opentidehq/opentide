@@ -1,0 +1,11 @@
+{
+  "id": 7302,
+  "name": "spawned_hook",
+  "append": false,
+  "origin": "Secure UI",
+  "version": 3,
+  "filename": "falco_rules_local.yaml",
+  "condition": {
+    "condition": "spawned_process and container"
+  }
+}

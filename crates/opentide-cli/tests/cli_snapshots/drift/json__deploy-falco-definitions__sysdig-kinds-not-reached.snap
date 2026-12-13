@@ -1,0 +1,137 @@
+---
+source: crates/opentide-cli/tests/common/snapshot.rs
+description: drift/json/deploy-falco-definitions/sysdig-kinds-not-reached
+---
+args: opentide --json drift --platform sysdig
+exit: 1
+
+━━━ stdout · json, 1 lines
+{
+  "command": "drift",
+  "duration_ms": 0,
+  "error": "5 objects could not be read back; 0 others in sync",
+  "exit_code": 1,
+  "failure": {
+    "argument": null,
+    "code": "drift_incomplete",
+    "crash_log": null,
+    "message": "5 objects could not be read back; 0 others in sync",
+    "suggestion": null
+  },
+  "findings": [
+    {
+      "differences": [],
+      "expect": "enabled",
+      "inflight": null,
+      "kind": "rule",
+      "name": "Tune the terminal shell rule",
+      "notes": [],
+      "platform": "sysdig",
+      "reason": "credentials not set",
+      "remote_id": null,
+      "state": "not_reached",
+      "status": "PRODUCTION",
+      "tenant": "eu3",
+      "uuid": "00000000-0000-4000-8099-000000000310"
+    },
+    {
+      "differences": [],
+      "inflight": null,
+      "key": {
+        "append": false,
+        "kind": "list",
+        "name": "ci_runners"
+      },
+      "kind": "sysdig_falco_definition",
+      "notes": [],
+      "platform": "sysdig",
+      "reason": "credentials not set",
+      "remote_id": null,
+      "state": "not_reached",
+      "tenant": "eu3"
+    },
+    {
+      "differences": [],
+      "inflight": null,
+      "key": {
+        "append": true,
+        "kind": "macro",
+        "name": "user_expected_terminal_shell_in_container_conditions"
+      },
+      "kind": "sysdig_falco_definition",
+      "notes": [],
+      "platform": "sysdig",
+      "reason": "credentials not set",
+      "remote_id": null,
+      "state": "not_reached",
+      "tenant": "eu3"
+    },
+    {
+      "differences": [],
+      "inflight": null,
+      "key": {
+        "append": true,
+        "kind": "macro",
+        "name": "user_known_write_below_etc_activities"
+      },
+      "kind": "sysdig_falco_definition",
+      "notes": [],
+      "platform": "sysdig",
+      "reason": "credentials not set",
+      "remote_id": null,
+      "state": "not_reached",
+      "tenant": "eu3"
+    },
+    {
+      "differences": [],
+      "inflight": null,
+      "key": {
+        "append": false,
+        "kind": "list",
+        "name": "ci_runners"
+      },
+      "kind": "sysdig_falco_definition",
+      "notes": [],
+      "platform": "sysdig",
+      "reason": "credentials not set",
+      "remote_id": null,
+      "state": "not_reached",
+      "tenant": "us2"
+    }
+  ],
+  "message": "5 objects could not be read back; 0 others in sync",
+  "next_actions": [],
+  "ok": false,
+  "platforms": [
+    {
+      "kinds": [
+        "rule",
+        "sysdig_falco_definition",
+        "sysdig_policy_membership",
+        "sysdig_policy_name"
+      ],
+      "platform": "sysdig",
+      "supported": true,
+      "tenants": [
+        "eu3",
+        "us2"
+      ]
+    }
+  ],
+  "schema_version": 1,
+  "status": "failed",
+  "summary": {
+    "drifted": 0,
+    "in_sync": 0,
+    "inflight": 0,
+    "lingering": 0,
+    "missing": 0,
+    "not_deployed": 0,
+    "not_reached": 5,
+    "objects": 5,
+    "unreadable": 0,
+    "unsupported": 0
+  }
+}
+
+━━━ stderr · empty

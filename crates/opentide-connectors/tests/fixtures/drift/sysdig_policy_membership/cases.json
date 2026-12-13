@@ -1,0 +1,62 @@
+{
+  "in_sync_in_every_desired_policy": {},
+  "first_deploy_not_yet_recorded": {
+    "input": {
+      "recorded": []
+    }
+  },
+  "desired_policy_lost_the_rule": {},
+  "rule_in_no_policy": {},
+  "recorded_no_longer_desired_left": {
+    "input": {
+      "desired": [
+        101
+      ]
+    }
+  },
+  "recorded_no_longer_desired_still_holds": {
+    "input": {
+      "desired": [
+        101
+      ]
+    }
+  },
+  "disabled_rule_left_every_policy": {
+    "input": {
+      "disabled": true
+    }
+  },
+  "disabled_rule_still_in_a_recorded_policy": {
+    "input": {
+      "disabled": true
+    }
+  },
+  "disabled_rule_still_in_a_desired_policy": {
+    "input": {
+      "disabled": true,
+      "desired": [
+        101
+      ],
+      "recorded": []
+    }
+  },
+  "joined_by_hand_is_a_note": {},
+  "joined_by_hand_by_a_disabled_rule": {
+    "input": {
+      "disabled": true
+    }
+  },
+  "desired_policy_deleted": {},
+  "recorded_policy_deleted_counts_as_left": {
+    "input": {
+      "desired": [
+        101
+      ],
+      "recorded": [
+        101,
+        102
+      ]
+    }
+  },
+  "extra_members_on_the_policy": {}
+}
