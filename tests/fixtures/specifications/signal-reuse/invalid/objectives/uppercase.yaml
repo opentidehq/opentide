@@ -1,0 +1,19 @@
+name: Uppercase
+
+metadata:
+  uuid: 00000000-0000-4000-8002-000000000208
+  schema: objective::1.1
+  version: 1
+  created: "2026-12-13"
+  modified: "2026-12-13"
+  tlp: green
+
+objective:
+  priority: High
+  type: Threat
+  description: "Only bindings; an upper-case UUID resolves"
+  composition:
+    strategy: synergetic
+    description: Compose the uppercase signals
+  signals:
+    - reuse: 00000000-0000-4000-8099-00000000020A   # resolves without regard to case

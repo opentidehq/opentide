@@ -1,0 +1,18 @@
+name: Objective Without Signals
+
+metadata:
+  uuid: 00000000-0000-4000-8002-000000000099
+  schema: objective::1.0
+  version: 1
+  created: "2026-01-01"
+  modified: "2026-01-02"
+  tlp: clear
+
+objective:
+  priority: High
+  type: Threat
+  description: Invalid — signals list is empty
+  composition:
+    strategy: synergetic
+    description: Missing signals
+  signals: []

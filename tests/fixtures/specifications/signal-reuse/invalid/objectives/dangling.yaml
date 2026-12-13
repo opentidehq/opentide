@@ -1,0 +1,34 @@
+name: Dangling
+
+metadata:
+  uuid: 00000000-0000-4000-8002-000000000203
+  schema: objective::1.1
+  version: 1
+  created: "2026-12-13"
+  modified: "2026-12-13"
+  tlp: green
+
+objective:
+  priority: High
+  type: Threat
+  description: "Bindings that do not resolve, a repeated binding in another case, and a dangling parent"
+  composition:
+    strategy: synergetic
+    description: Compose the dangling signals
+  signals:
+    - reuse: 00000000-0000-4000-8099-000000000299   # invalid_ref: no definition
+    - reuse: 00000000-0000-4000-8002-000000000201   # invalid_ref: an objective, not a signal
+    - reuse: 00000000-0000-4000-8099-00000000020a
+    - reuse: 00000000-0000-4000-8099-00000000020A   # duplicate_signal: case is ignored
+    - name: Gamma
+      uuid: 00000000-0000-4000-8099-000000000203
+      description: "Its parent is not in the library"
+      severity: Medium
+      methodology: analytics
+      entities:
+        - Host::Hostname
+      data:
+        availability: Complete
+        requirements: Security event logs
+      parent: 00000000-0000-4000-8099-000000000298
+    - reuse: 00000000-0000-4000-8099-000000000209   # invalid_ref: the first occurrence is a threat

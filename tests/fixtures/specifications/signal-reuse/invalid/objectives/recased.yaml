@@ -1,0 +1,29 @@
+name: Recased
+
+metadata:
+  uuid: 00000000-0000-4000-8002-000000000209
+  schema: objective::1.1
+  version: 1
+  created: "2026-12-13"
+  modified: "2026-12-13"
+  tlp: green
+
+objective:
+  priority: High
+  type: Threat
+  description: "Defines Owner's Alpha UUID in upper case, and binds it: duplicate_id on the definition, self_signal on the binding"
+  composition:
+    strategy: synergetic
+    description: Compose the recased signals
+  signals:
+    - name: Alpha again
+      uuid: 00000000-0000-4000-8099-00000000020A
+      description: "Same UUID as Owner's Alpha, another case"
+      severity: Medium
+      methodology: analytics
+      entities:
+        - Host::Hostname
+      data:
+        availability: Complete
+        requirements: Security event logs
+    - reuse: 00000000-0000-4000-8099-00000000020a   # self_signal: this objective defines it, whoever owns it

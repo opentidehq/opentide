@@ -1,0 +1,25 @@
+name: Rule Whose UUID Is A Signal
+
+metadata:
+  uuid: 00000000-0000-4000-8099-00000000020a
+  schema: rule::1.0
+  version: 1
+  created: "2026-12-13"
+  modified: "2026-12-13"
+  tlp: clear
+
+description: "metadata.uuid repeats Owner's Alpha signal: duplicate_id at metadata.uuid, since rules come after objectives in index order"
+status: STAGING
+severity: High
+detection_model: 00000000-0000-4000-8002-000000000201
+
+configurations:
+  sentinel:
+    enabled: true
+    name: Rule Whose UUID Is A Signal
+    query: SecurityEvent | take 1
+    scheduling:
+      frequency: PT1H
+      lookback: PT2H
+    alert:
+      title: Rule Whose UUID Is A Signal

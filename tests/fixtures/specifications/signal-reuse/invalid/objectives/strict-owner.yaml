@@ -1,0 +1,28 @@
+name: Strict Owner
+
+metadata:
+  uuid: 00000000-0000-4000-8002-000000000206
+  schema: objective::1.1
+  version: 1
+  created: "2026-12-13"
+  modified: "2026-12-13"
+  tlp: amber+strict
+
+objective:
+  priority: High
+  type: Threat
+  description: "Owns a TLP:AMBER+STRICT signal"
+  composition:
+    strategy: synergetic
+    description: Compose the strict owner signals
+  signals:
+    - name: Epsilon
+      uuid: 00000000-0000-4000-8099-000000000206
+      description: "Restricted signal"
+      severity: Medium
+      methodology: analytics
+      entities:
+        - Host::Hostname
+      data:
+        availability: Complete
+        requirements: Security event logs

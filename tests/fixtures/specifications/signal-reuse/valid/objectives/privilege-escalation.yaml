@@ -1,0 +1,31 @@
+name: Privilege Escalation
+
+metadata:
+  uuid: 00000000-0000-4000-8002-000000000103
+  schema: objective::1.1
+  version: 1
+  created: "2026-12-13"
+  modified: "2026-12-13"
+  tlp: amber
+
+objective:
+  priority: High
+  type: Threat
+  description: "Binds Lateral Movement's signal while Lateral Movement binds this one: mutual bindings are valid"
+  composition:
+    strategy: synergetic
+    description: Compose the privilege escalation signals
+  threats:
+    - 00000000-0000-4000-8001-000000000103
+  signals:
+    - name: Token manipulation
+      uuid: 00000000-0000-4000-8099-000000000103
+      description: "An access token duplicated into another process"
+      severity: High
+      methodology: analytics
+      entities:
+        - Host::Hostname
+      data:
+        availability: Complete
+        requirements: Security event logs
+    - reuse: 00000000-0000-4000-8099-000000000102   # owned by Lateral Movement
