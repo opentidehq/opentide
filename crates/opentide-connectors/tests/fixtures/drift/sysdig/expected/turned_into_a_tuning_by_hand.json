@@ -1,0 +1,12 @@
+{
+  "in_sync": false,
+  "state": "drifted",
+  "differences": [
+    {
+      "path": "details.append",
+      "kind": "changed",
+      "expected": false,
+      "observed": true
+    }
+  ]
+}

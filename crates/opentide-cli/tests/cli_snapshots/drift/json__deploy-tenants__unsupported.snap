@@ -2,7 +2,7 @@
 source: crates/opentide-cli/tests/common/snapshot.rs
 description: drift/json/deploy-tenants/unsupported
 ---
-args: opentide --json drift --platform sysdig
+args: opentide --json drift --platform sentinel_one
 exit: 0
 
 ━━━ stdout · json, 1 lines
@@ -17,45 +17,45 @@ exit: 0
       "expect": "enabled",
       "inflight": null,
       "kind": "rule",
-      "name": "Sysdig create rule",
+      "name": "SentinelOne create rule",
       "notes": [],
-      "platform": "sysdig",
+      "platform": "sentinel_one",
       "reason": null,
       "remote_id": null,
       "state": "unsupported",
       "status": "STAGING",
       "tenant": "lab",
-      "uuid": "00000000-0000-4000-8047-000000000031"
+      "uuid": "00000000-0000-4000-8047-000000000011"
+    },
+    {
+      "differences": [],
+      "expect": "absent",
+      "inflight": null,
+      "kind": "rule",
+      "name": "SentinelOne retire rule",
+      "notes": [],
+      "platform": "sentinel_one",
+      "reason": null,
+      "remote_id": null,
+      "state": "unsupported",
+      "status": "REMOVED",
+      "tenant": "lab",
+      "uuid": "00000000-0000-4000-8047-000000000012"
     },
     {
       "differences": [],
       "expect": "enabled",
       "inflight": null,
       "kind": "rule",
-      "name": "Sysdig rule the tenant lost",
+      "name": "SentinelOne update rule",
       "notes": [],
-      "platform": "sysdig",
+      "platform": "sentinel_one",
       "reason": null,
       "remote_id": null,
       "state": "unsupported",
       "status": "STAGING",
       "tenant": "lab",
-      "uuid": "00000000-0000-4000-8047-000000000032"
-    },
-    {
-      "differences": [],
-      "expect": "disabled",
-      "inflight": null,
-      "kind": "rule",
-      "name": "Sysdig rule to disable the tenant lost",
-      "notes": [],
-      "platform": "sysdig",
-      "reason": null,
-      "remote_id": null,
-      "state": "unsupported",
-      "status": "DISABLED",
-      "tenant": "lab",
-      "uuid": "00000000-0000-4000-8047-000000000033"
+      "uuid": "00000000-0000-4000-8047-000000000014"
     }
   ],
   "message": "No object could be compared: no tenant with a read-back is configured",
@@ -66,7 +66,7 @@ exit: 0
       "kinds": [
         "rule"
       ],
-      "platform": "sysdig",
+      "platform": "sentinel_one",
       "supported": false,
       "tenants": [
         "lab"

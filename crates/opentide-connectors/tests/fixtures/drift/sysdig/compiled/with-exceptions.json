@@ -1,0 +1,34 @@
+{
+  "name": "Netcat Spawned",
+  "description": "A process named nc was spawned.",
+  "tags": [
+    "opentide",
+    "mitre_execution"
+  ],
+  "details": {
+    "ruleType": "FALCO",
+    "append": false,
+    "source": "syscall",
+    "condition": {
+      "condition": "spawned_process and proc.name = nc",
+      "components": []
+    },
+    "output": "Netcat spawned (user=%user.name command=%proc.cmdline)",
+    "priority": "WARNING",
+    "exceptions": [
+      {
+        "name": "known_hosts",
+        "fields": [
+          "fd.sip",
+          "proc.name"
+        ],
+        "values": [
+          [
+            "10.0.0.1",
+            "nc"
+          ]
+        ]
+      }
+    ]
+  }
+}

@@ -1653,6 +1653,21 @@ pub trait Auditor: Send + Sync {
         request: &'a AuditRequest,
     ) -> BoxFuture<'a, Result<Audit, AuditError>>;
 
+    /// [`Auditor::audit`] with what deployment state records beside the
+    /// rule's id, for a platform whose verdict needs it (Sysdig: the
+    /// policies deploy recorded for the rule, which a disabled rule must
+    /// leave). `None` when the state holds no readable record. A platform
+    /// that records nothing else reads as `audit` does.
+    fn audit_recorded<'a>(
+        &'a self,
+        cx: TenantContext<'a>,
+        request: &'a AuditRequest,
+        recorded: Option<&'a opentide_workspace::state::sysdig::Recorded>,
+    ) -> BoxFuture<'a, Result<Audit, AuditError>> {
+        let _ = recorded;
+        self.audit(cx, request)
+    }
+
     /// Whether the auditor reads [`AuditRequest::compiled`], the body the
     /// platform's deploy hands its deployer, beside the dry run's `body`.
     /// `false` unless the dry run's body is not enough to read the rule back

@@ -632,7 +632,8 @@ fn audit_tenant(
             body: rule.body.clone(),
             compiled: rule.compiled.clone(),
         };
-        let audited = read_one(auditor, context, &request, &cancel, cx);
+        let recorded = recorded_of(root, platform, tenant, rule);
+        let audited = read_one(auditor, context, &request, recorded.as_ref(), &cancel, cx);
         findings.push(match audited {
             Ok(Audit { state, differences }) => Finding {
                 expected: (*rule).clone(),
@@ -710,17 +711,36 @@ fn identifiers(tenant: &opentide_connectors::Tenant) -> Vec<String> {
     found
 }
 
+/// What deployment state records beside the rule's id on the tenant, for the
+/// platform whose verdict needs it (Sysdig: the policies deploy recorded for
+/// the rule); `None` for the others, and when the shard holds no readable
+/// binding. Read only.
+fn recorded_of(
+    root: &Path,
+    platform: &str,
+    tenant: &str,
+    rule: &Expected,
+) -> Option<opentide_workspace::state::sysdig::Recorded> {
+    if platform != opentide_workspace::state::sysdig::PLATFORM {
+        return None;
+    }
+    opentide_workspace::state::shard::Shard::load(&OsFs, root, &rule.uuid)
+        .ok()?
+        .sysdig_recorded(tenant)
+}
+
 /// One read, on the shared runtime, Ctrl-C watched.
 fn read_one(
     auditor: &dyn Auditor,
     context: TenantContext<'_>,
     request: &AuditRequest,
+    recorded: Option<&opentide_workspace::state::sysdig::Recorded>,
     cancel: &CancellationToken,
     cx: &Context<'_>,
 ) -> Result<Audit, AuditError> {
     let ran = opentide_connectors::runtime::sync_call(|| {
         opentide_connectors::runtime::block_on(watched(
-            async { Ok(auditor.audit(context, request).await) },
+            async { Ok(auditor.audit_recorded(context, request, recorded).await) },
             cancel,
             cx.interrupted,
         ))

@@ -1,0 +1,17 @@
+{
+  "in_sync": false,
+  "state": "drifted",
+  "differences": [
+    {
+      "path": "tags",
+      "kind": "changed",
+      "expected": [
+        "opentide",
+        "mitre_execution"
+      ],
+      "observed": [
+        "opentide"
+      ]
+    }
+  ]
+}

@@ -1,0 +1,14 @@
+{
+  "rule": null,
+  "policies": [
+    {
+      "id": 101,
+      "name": "Runtime",
+      "type": "falco",
+      "ruleNames": []
+    }
+  ],
+  "recorded": [
+    101
+  ]
+}

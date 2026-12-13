@@ -494,6 +494,10 @@ pub struct Client<'a> {
     /// ([`crate::http::HttpClient::send_or_unsent`]). A create that may have
     /// is [`CREATE_UNCONFIRMED`], not the tenant's failure.
     unanswered: Arc<std::sync::atomic::AtomicBool>,
+    /// Whether a `401` or `403` is returned as the answer it is, not as the
+    /// tenant's refusal: the read-back reports its status
+    /// ([`Client::auditing`]).
+    raw_refusals: bool,
 }
 
 impl std::fmt::Debug for Client<'_> {
@@ -516,7 +520,16 @@ impl<'a> Client<'a> {
             policies,
             landed: Arc::default(),
             unanswered: Arc::default(),
+            raw_refusals: false,
         }
+    }
+
+    /// The same client for a read-back, which keeps a `401` or `403` as an
+    /// answer, to report its status.
+    #[must_use]
+    fn auditing(mut self) -> Self {
+        self.raw_refusals = true;
+        self
     }
 
     /// Notes a write of the rule that landed.
@@ -617,7 +630,7 @@ impl<'a> Client<'a> {
 
     /// A 401 or 403 refuses the tenant; any other answer is the caller's.
     fn judged(&self, answer: Answer) -> Result<Answer, ConnectorError> {
-        if matches!(answer.status, 401 | 403) {
+        if matches!(answer.status, 401 | 403) && !self.raw_refusals {
             return Err(ConnectorError::Refused {
                 platform: PLATFORM.to_owned(),
                 tenant: self.tenant().to_owned(),
@@ -1092,6 +1105,15 @@ fn dropped(sent: &Json, answer: &Json) -> Option<String> {
     })
 }
 
+/// Whether the rule *held* is the rule *sent*, as far as a deploy compares
+/// them (`changed`): a deploy sends no `PUT` for such a rule
+/// (sysdig-1.1, Unchanged rules), and `opentide drift` calls this same
+/// function for its verdict.
+#[must_use]
+pub fn unchanged(sent: &Json, held: &Json) -> bool {
+    changed(sent, held).is_empty()
+}
+
 /// The fields where the rule *held* differs from the rule *sent*, after
 /// sysdig-1.1's normalisation (Write safety), which the write check and the
 /// unchanged rule share: `name`, `description`, `details.condition.condition`
@@ -1541,7 +1563,7 @@ async fn run(
     check_policies(client, rule, &wanted, outcome).await?;
     // An unchanged rule is sent no `PUT` (sysdig-1.1, Unchanged rules); its
     // policies are still reconciled.
-    if !changed(&body, &remote).is_empty() {
+    if !unchanged(&body, &remote) {
         client.update_rule(rule_id, &body).await?;
     }
     let recorded = rule
@@ -2285,6 +2307,10 @@ fn with_rule_names(policy: &Object, names: Vec<Json>, joined: Option<&str>) -> O
 /// The platform: a deployer. No live validator and no query runner.
 pub struct Sysdig {
     clock: Arc<dyn Clock>,
+    /// The policies each tenant lists, read once for the run's read-backs
+    /// ([`PolicyIndex`]), by tenant name: a drift run asks for them once a
+    /// tenant, never once a rule. A deploy has its own ([`tenant_state`]).
+    audited: Mutex<std::collections::BTreeMap<String, Arc<PolicyIndex>>>,
 }
 
 impl std::fmt::Debug for Sysdig {
@@ -2307,7 +2333,16 @@ impl Sysdig {
 
     /// The platform, waiting out rate limits on *clock* (a test's).
     pub fn with_clock(clock: Arc<dyn Clock>) -> Self {
-        Self { clock }
+        Self {
+            clock,
+            audited: Mutex::default(),
+        }
+    }
+
+    /// The policy listing the read-backs of *tenant* share.
+    fn audit_index(&self, tenant: &str) -> Arc<PolicyIndex> {
+        let mut held = self.audited.lock().unwrap_or_else(PoisonError::into_inner);
+        Arc::clone(held.entry(tenant.to_owned()).or_default())
     }
 }
 
@@ -2907,6 +2942,288 @@ fn identity(rule: Option<&Json>) -> (String, bool) {
     (name, tuning)
 }
 
+/// What `opentide drift` makes of a rule's read-back. The verdict is
+/// `changed`, the check the deploy skips an unchanged `PUT` by; this profile
+/// only prints the values of the fields it names ([`differences`]), so that
+/// the differences can never disagree with the verdict. A Falco rule holds no
+/// secret and Sysdig writes no member the check reads, so nothing is ignored,
+/// defaulted, redacted or compared as a set here.
+pub const DRIFT: crate::drift::Profile = crate::drift::Profile {
+    owned: None,
+    server: &[],
+    report_added: false,
+    default: crate::drift::no_default,
+    omitted: crate::drift::no_default,
+    required: &[],
+    null_is_absent: true,
+    empties_equal: false,
+    false_is_empty: true,
+    durations: &[],
+    seconds: crate::drift::no_seconds,
+    sets: &[],
+    trim_end: true,
+    secrets: &[],
+};
+
+/// The value at the dotted *field* of *value*.
+fn value_at<'a>(value: &'a Json, field: &str) -> Option<&'a Json> {
+    field
+        .split('.')
+        .try_fold(value, |value, key| value.get(key))
+        .filter(|value| !value.is_null())
+}
+
+/// The fields of *held* that `changed` names against *sent*, each as a
+/// [`Difference`](crate::drift::Difference): the walk of the deploy's own
+/// check, so these are non-empty exactly when it rejects the rule.
+#[must_use]
+pub fn differences(sent: &Json, held: &Json) -> Vec<crate::drift::Difference> {
+    use crate::drift::path::Segment;
+    use crate::drift::{Difference, Kind, path, shown};
+    changed(sent, held)
+        .into_iter()
+        .map(|field| {
+            let at: Vec<Segment> = field
+                .split('.')
+                .map(|key| Segment::Key(key.to_owned()))
+                .collect();
+            let (expected, observed) = (value_at(sent, field), value_at(held, field));
+            let kind = match (expected, observed) {
+                (Some(_), None) => Kind::Missing,
+                (None, Some(_)) => Kind::Added,
+                _ => Kind::Changed,
+            };
+            Difference {
+                path: path::join(&at),
+                kind,
+                expected: expected.map(|value| shown(&DRIFT, &at, value)),
+                observed: observed.map(|value| shown(&DRIFT, &at, value)),
+            }
+        })
+        .collect()
+}
+
+/// Whether *body*, the compiled rule, is a tuning (`details.append`): its
+/// disable deletes it (sysdig-1.1, Disable), so it is expected absent.
+fn is_tuning(body: &Json) -> bool {
+    body.get("details")
+        .and_then(|details| details.get("append"))
+        .and_then(Json::as_bool)
+        == Some(true)
+}
+
+/// The verdict on the rule the tenant answered (`held`, `None` when it has
+/// none), against *request*'s compiled body: the deploy's own unchanged check
+/// (`changed`) decides, and a rule to disable must also be held by none of
+/// the policies deployment state records for it (*holding*: those that do),
+/// since a disable leaves them all (sysdig-1.1, Reconcile). A tuning's
+/// disable deletes it, so it is expected absent; any other rule that is gone
+/// is in sync when disabled, as the disable creates nothing for a rule it
+/// does not find.
+#[must_use]
+pub fn audit_held(
+    request: &crate::connector::AuditRequest,
+    held: Option<&Json>,
+    holding: &[i64],
+) -> crate::connector::Audit {
+    use crate::connector::{Audit, Expect};
+    let body = held.map_or_else(
+        || request.body.clone(),
+        |held| crate::drift::resolve_placeholders(&request.body, held),
+    );
+    let tuning = is_tuning(&body);
+    let expect = if request.disabled && tuning {
+        Expect::Absent
+    } else {
+        request.expect
+    };
+    let holding: &[i64] = if request.disabled && !tuning {
+        holding
+    } else {
+        &[]
+    };
+    // A disable creates nothing for a rule it does not find (`recreate`): a
+    // rule to disable that is gone is as the deploy would leave it.
+    if request.disabled && held.is_none() {
+        return Audit {
+            state: crate::connector::AuditState::InSync,
+            differences: Vec::new(),
+        };
+    }
+    Audit::of(
+        expect,
+        held,
+        |held| !unchanged(&body, held) || !holding.is_empty(),
+        |held| {
+            let mut found = differences(&body, held);
+            if !holding.is_empty() {
+                found.push(crate::drift::Difference {
+                    path: "policies".to_owned(),
+                    kind: crate::drift::Kind::Added,
+                    expected: None,
+                    observed: Some(Json::Array(
+                        holding.iter().map(|id| Json::Int(*id)).collect(),
+                    )),
+                });
+            }
+            found
+        },
+    )
+}
+
+/// Whether *text* names the id *id*: it holds it as a whole number, not as
+/// part of a longer one.
+fn names_id(text: &str, id: &str) -> bool {
+    let bytes = text.as_bytes();
+    text.match_indices(id).any(|(at, _)| {
+        let before = at.checked_sub(1).and_then(|at| bytes.get(at));
+        let after = bytes.get(at + id.len());
+        !before.is_some_and(u8::is_ascii_digit) && !after.is_some_and(u8::is_ascii_digit)
+    })
+}
+
+/// What a failed call is, by its class and status alone.
+fn audit_error(failure: Failure) -> crate::connector::AuditError {
+    use crate::connector::{AuditError, AuditFailure};
+    match failure {
+        Failure::Tenant(error) => AuditError::of(&error),
+        Failure::Rule(error) => error.status.map_or(
+            AuditError::new(AuditFailure::Unreadable),
+            AuditError::answered,
+        ),
+    }
+}
+
+impl Client<'_> {
+    /// The rule *rule_id* for a read-back: `Ok(None)` when Sysdig answers
+    /// `404` and the answer names the id (a `404` that does not is the
+    /// route's, [`AuditFailure::Route`]); a refusal (`401`, `403`), any other
+    /// status and a body that is no rule object are failures of the read.
+    async fn read_rule(&self, rule_id: &str) -> Result<Option<Json>, crate::connector::AuditError> {
+        use crate::connector::{AuditError, AuditFailure};
+        let action = format!("read rule {rule_id}");
+        let answer = self
+            .send(
+                &crate::transport::Method::GET,
+                &self.rule_path(rule_id).map_err(AuditError::from)?,
+                None,
+                &action,
+            )
+            .await
+            .map_err(audit_error)?;
+        match answer.status {
+            200..=299 => match answer.json() {
+                Some(rule @ Json::Object(_)) => Ok(Some(rule)),
+                _ => Err(AuditError::with_status(
+                    AuditFailure::Unreadable,
+                    answer.status,
+                )),
+            },
+            404 if names_id(&api_error(&answer), rule_id) => Ok(None),
+            404 => Err(AuditError::with_status(AuditFailure::Route, 404)),
+            other => Err(AuditError::answered(other)),
+        }
+    }
+
+    /// Which of the *recorded* policies the tenant's one listing shows
+    /// holding the rule *name*. A policy the listing lacks was deleted and
+    /// holds nothing; one listed without `ruleNames` cannot be read.
+    async fn holding(
+        &self,
+        recorded: &[i64],
+        name: &str,
+    ) -> Result<Vec<i64>, crate::connector::AuditError> {
+        use crate::connector::{AuditError, AuditFailure};
+        if recorded.is_empty() {
+            return Ok(Vec::new());
+        }
+        let listed = self.listed_policies().await.map_err(audit_error)?;
+        held_by_recorded(&listed, recorded, name)
+            .ok_or_else(|| AuditError::new(AuditFailure::Unreadable))
+    }
+}
+
+/// Which of the *recorded* policies *listed* holds the rule *name*. A policy
+/// the listing lacks was deleted and holds nothing; `None` when one is listed
+/// without `ruleNames`, which cannot be read.
+#[must_use]
+pub fn held_by_recorded(listed: &[Object], recorded: &[i64], name: &str) -> Option<Vec<i64>> {
+    let mut holding = Vec::new();
+    for id in recorded {
+        let Some(policy) = listed
+            .iter()
+            .find(|policy| policy.get("id").and_then(Json::as_i64) == Some(*id))
+        else {
+            continue;
+        };
+        let Some(Json::Array(names)) = policy.get("ruleNames") else {
+            return None;
+        };
+        if names.iter().any(|held| held.as_str() == Some(name)) {
+            holding.push(*id);
+        }
+    }
+    Some(holding)
+}
+
+impl crate::connector::Auditor for Sysdig {
+    /// Forgets the policy listings an earlier run read, so a second run
+    /// never answers with the first one's.
+    fn begin_run(&self) {
+        self.audited
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clear();
+    }
+
+    /// A read-back without deployment state's record of the rule
+    /// (`audit_recorded` with none).
+    fn audit<'a>(
+        &'a self,
+        cx: TenantContext<'a>,
+        request: &'a crate::connector::AuditRequest,
+    ) -> BoxFuture<'a, Result<crate::connector::Audit, crate::connector::AuditError>> {
+        self.audit_recorded(cx, request, None)
+    }
+
+    /// `GET /api/secure/rules/{id}`, the read a deploy makes before it
+    /// updates, and the verdict of the deploy's own check (`changed`).
+    /// A rule to disable is also read against the tenant's one policy listing
+    /// (`GET /api/v2/policies`): it must be held by none of the policies
+    /// *recorded* for it. Without a record a rule to disable cannot be judged
+    /// and is unreadable, never in sync. Nothing is written.
+    fn audit_recorded<'a>(
+        &'a self,
+        cx: TenantContext<'a>,
+        request: &'a crate::connector::AuditRequest,
+        recorded: Option<&'a Recorded>,
+    ) -> BoxFuture<'a, Result<crate::connector::Audit, crate::connector::AuditError>> {
+        use crate::connector::{AuditError, AuditFailure};
+        Box::pin(async move {
+            resolve(cx).map_err(AuditError::from)?;
+            let index = self.audit_index(&cx.tenant.label.tenant);
+            let client = Client::new(cx, &index)
+                .with_clock(Arc::clone(&self.clock))
+                .auditing();
+            let held = client.read_rule(&request.rule_id).await?;
+            let tuning = is_tuning(&request.body);
+            let holding = match (&held, request.disabled && !tuning) {
+                (Some(held), true) => {
+                    let Some(recorded) = recorded else {
+                        return Err(AuditError::new(AuditFailure::Unreadable));
+                    };
+                    let Some(name) = held.get("name").and_then(Json::as_str) else {
+                        return Err(AuditError::new(AuditFailure::Unreadable));
+                    };
+                    client.holding(&recorded.policies, name).await?
+                }
+                _ => Vec::new(),
+            };
+            Ok(audit_held(request, held.as_ref(), &holding))
+        })
+    }
+}
+
 impl Platform for Sysdig {
     fn id(&self) -> &'static str {
         PLATFORM
@@ -2917,6 +3234,10 @@ impl Platform for Sysdig {
     }
 
     fn prober(&self) -> Option<&dyn Prober> {
+        Some(self)
+    }
+
+    fn auditor(&self) -> Option<&dyn crate::connector::Auditor> {
         Some(self)
     }
 }
