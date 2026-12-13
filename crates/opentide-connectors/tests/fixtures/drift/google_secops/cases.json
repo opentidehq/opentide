@@ -1,0 +1,51 @@
+{
+  "false_left_out_of_the_deployment": {
+    "compiled": "preview"
+  },
+  "scope_held_by_project_number": {
+    "scope": "projects/p/locations/eu/instances/i/dataAccessScopes/analysts"
+  },
+  "schedule_as_google_stores_it": {
+    "compiled": "schedule"
+  },
+  "frequency_without_schedule_left_out": {
+    "compiled": "frequency"
+  },
+  "disablement_held_disabled": {
+    "compiled": "disable",
+    "disabled": true
+  },
+  "disablement_of_an_archived_rule": {
+    "compiled": "disable",
+    "disabled": true
+  },
+  "alerting_turned_on_by_hand": {
+    "compiled": "preview"
+  },
+  "scope_removed_on_the_tenant": {
+    "scope": "projects/p/locations/eu/instances/i/dataAccessScopes/analysts"
+  },
+  "frequency_changed_by_hand": {
+    "compiled": "frequency"
+  },
+  "frequency_missing_on_the_tenant": {
+    "compiled": "frequency"
+  },
+  "schedule_member_added_on_the_tenant": {
+    "compiled": "frequency"
+  },
+  "schedule_adjustment_changed_by_hand": {
+    "compiled": "schedule"
+  },
+  "disablement_enabled_by_hand": {
+    "compiled": "disable",
+    "disabled": true
+  },
+  "disablement_alerting_by_hand": {
+    "compiled": "disable",
+    "disabled": true
+  },
+  "schedule_adjustment_not_a_duration": {
+    "compiled": "schedule"
+  }
+}
