@@ -769,6 +769,224 @@ pub fn rule_id(text: &str) -> Result<i64, SentinelOneError> {
         .map_err(|_| SentinelOneError::BadId(text.to_owned()))
 }
 
+/// The members of a STAR rule's `data` that a deploy writes
+/// (`opentide-compile`'s `sentinel_one::body`). The update `PUT` replaces
+/// `data` whole, so each is compared both ways by [`unchanged`].
+const WRITABLE: [&str; 13] = [
+    "name",
+    "description",
+    "severity",
+    "status",
+    "queryType",
+    "queryLang",
+    "s1ql",
+    "expirationMode",
+    "expiration",
+    "networkQuarantine",
+    "treatAsThreat",
+    "coolOffSetting",
+    "correlationParams",
+];
+
+/// The members of a rule on a read that SentinelOne writes itself, which
+/// [`unchanged`] does not compare: the id, the timestamps, the creator, the
+/// alert counters, and the names and scope kind derived from the scope ids
+/// (the ids themselves are checked against the sent `filter`). Any other member
+/// the read holds with a value is not known, and is a difference.
+const SELF_WRITTEN: [&str; 11] = [
+    "id",
+    "createdAt",
+    "updatedAt",
+    "creator",
+    "creatorId",
+    "lastAlertTime",
+    "generatedAlerts",
+    "scope",
+    "accountName",
+    "siteName",
+    "groupName",
+];
+
+/// The scope ids of a read rule, each paired with the `filter` list that
+/// names it (`accountIds`, `siteIds`, `groupIds`).
+const SCOPES: [(&str, &str); 3] = [
+    ("accountIds", "accountId"),
+    ("siteIds", "siteId"),
+    ("groupIds", "groupId"),
+];
+
+/// Whether writing `sent` (the `{data, filter}` envelope [`SentinelOne::create_update_rule`]
+/// puts) over the rule `held` (one item of the `data` array that
+/// `GET /web/api/v2.1/cloud-detection/rules?ids=<id>` answers) would leave the
+/// tenant's rule as it is. `false` whenever that is not certain: a false
+/// `true` would hide drift.
+///
+/// The update `PUT` replaces `data` whole, so:
+/// - each member of [`WRITABLE`] must hold the same value on both sides, and a
+///   member only one side holds (with a value other than `null`) is a
+///   difference, whichever side it is;
+/// - a member of `held` that is neither writable nor in [`SELF_WRITTEN`] and
+///   has a value is a difference (a member the model does not know, or
+///   `coolOffSettings` where the connector writes `coolOffSetting`: the
+///   console may ignore what is sent under the other name);
+/// - the scope: `sent.filter` must name exactly one id in exactly one of
+///   `accountIds`, `siteIds`, `groupIds`, and `held` must carry that id as
+///   `accountId`, `siteId` or `groupId` and no other of the three. A
+///   `filter` member other than those three that has a value is a difference.
+///
+/// A `null` member is a missing one, at every depth. Text, booleans and
+/// strings are compared exactly (no trimming, no case folding, timestamps
+/// as text); a whole number by value, never through `f64` (a [`Json::Float`]
+/// equals a whole number only when it is integral and below 2^53); arrays in
+/// order; objects without regard to member order. A `held` or `sent` that is
+/// not an object, or whose `data` or `filter` is not, is changed.
+///
+/// Source: SentinelOne's Management Console API reference, "Cloud Detection"
+/// (STAR custom rules): `GET /cloud-detection/rules` (the rule item: `id`,
+/// `name`, `description`, `severity`, `status`, `queryType`, `queryLang`,
+/// `s1ql`, `expirationMode`, `expiration`, `networkQuarantine`,
+/// `treatAsThreat`, `coolOffSettings`, `correlationParams`, `accountId`,
+/// `siteId`, `groupId`, `scope`, `createdAt`, `updatedAt`, `creator`,
+/// `creatorId`, `lastAlertTime`, `generatedAlerts`) and `PUT
+/// /cloud-detection/rules/{id}`. That reference is served from the console
+/// (`<console>/api-doc/`) behind a sign-in, so these names are from it as
+/// recalled, not re-fetched here, and no repository cassette records the read.
+/// Where the read's form is uncertain this errs towards `false`.
+pub fn unchanged(held: &Json, sent: &Json) -> bool {
+    let (Some(held), Some(sent)) = (held.as_object(), sent.as_object()) else {
+        return false;
+    };
+    let (Some(data), Some(filter)) = (
+        sent.get("data").and_then(Json::as_object),
+        sent.get("filter").and_then(Json::as_object),
+    ) else {
+        return false;
+    };
+    for (key, value) in held {
+        let known = WRITABLE.contains(&key.as_str())
+            || SELF_WRITTEN.contains(&key.as_str())
+            || SCOPES.iter().any(|(_, member)| key == member);
+        if !known && !value.is_null() {
+            return false;
+        }
+    }
+    WRITABLE
+        .iter()
+        .all(|key| same(held.get(*key), data.get(*key)))
+        && same_scope(held, filter)
+}
+
+/// Whether two members agree, a missing one and a `null` being the same.
+fn same(held: Option<&Json>, sent: Option<&Json>) -> bool {
+    match (
+        held.filter(|value| !value.is_null()),
+        sent.filter(|value| !value.is_null()),
+    ) {
+        (None, None) => true,
+        (Some(held), Some(sent)) => same_value(held, sent),
+        _ => false,
+    }
+}
+
+/// [`same`] for two present values: numbers by value, objects by member.
+fn same_value(held: &Json, sent: &Json) -> bool {
+    match (held, sent) {
+        (Json::Object(held), Json::Object(sent)) => {
+            let present =
+                |object: &Object| object.iter().filter(|(_, value)| !value.is_null()).count();
+            present(held) == present(sent)
+                && sent
+                    .iter()
+                    .all(|(key, value)| same(held.get(key.as_str()), Some(value)))
+        }
+        (Json::Array(held), Json::Array(sent)) => {
+            held.len() == sent.len() && held.iter().zip(sent).all(|(a, b)| same_value(a, b))
+        }
+        (Json::Str(held), Json::Str(sent)) => held == sent,
+        (Json::Bool(held), Json::Bool(sent)) => held == sent,
+        (Json::Null, Json::Null) => true,
+        (held, sent) => match (whole(held), whole(sent)) {
+            (Some(held), Some(sent)) => held == sent,
+            _ => false,
+        },
+    }
+}
+
+/// A number's value when it is a whole number held exactly: an integer
+/// variant, or a float that is integral and below 2^53.
+fn whole(value: &Json) -> Option<i128> {
+    match value {
+        Json::Int(number) => Some(i128::from(*number)),
+        Json::UInt(number) => Some(i128::from(*number)),
+        Json::Float(number)
+            if number.is_finite()
+                && number.fract() == 0.0
+                && number.abs() < 9_007_199_254_740_992.0 =>
+        {
+            #[expect(
+                clippy::cast_possible_truncation,
+                reason = "the float is integral and below 2^53, so the cast is exact"
+            )]
+            Some(*number as i128)
+        }
+        _ => None,
+    }
+}
+
+/// An id as text: a string, or a whole number, never through `f64`.
+fn id_text(value: &Json) -> Option<String> {
+    match value {
+        Json::Str(text) => Some(text.clone()),
+        Json::Int(number) => Some(number.to_string()),
+        Json::UInt(number) => Some(number.to_string()),
+        _ => None,
+    }
+}
+
+/// Whether `held` sits in the one scope `filter` names.
+fn same_scope(held: &Object, filter: &Object) -> bool {
+    let named = |key: &str| filter.get(key).filter(|value| !value.is_null());
+    if filter
+        .iter()
+        .any(|(key, value)| !value.is_null() && !SCOPES.iter().any(|(list, _)| key == list))
+    {
+        return false;
+    }
+    let mut named_scopes = SCOPES.iter().filter(|(list, _)| named(list).is_some());
+    let (Some((list, member)), None) = (named_scopes.next(), named_scopes.next()) else {
+        return false;
+    };
+    let wanted = match named(list).and_then(Json::as_array).map(Vec::as_slice) {
+        Some([only]) => id_text(only),
+        _ => None,
+    };
+    let Some(wanted) = wanted else {
+        return false;
+    };
+    SCOPES.iter().all(|(_, held_member)| {
+        let value = held.get(*held_member).filter(|value| !value.is_null());
+        if held_member == member {
+            value.and_then(id_text).as_deref() == Some(wanted.as_str())
+        } else {
+            // The parent a site or group sits under is its own, not a move.
+            // Only a narrower scope than the one written is a move.
+            value.is_none() || narrower_ok(held_member, member)
+        }
+    })
+}
+
+/// Whether the held rule may carry `held_member` when the written scope is
+/// `written`: an account holds no site or group, a site no group; a site's
+/// rule carries its account, a group's its site and account.
+fn narrower_ok(held_member: &str, written: &str) -> bool {
+    let depth = |member: &str| match member {
+        "accountId" => 0,
+        "siteId" => 1,
+        _ => 2,
+    };
+    depth(held_member) < depth(written)
+}
+
 impl Prober for SentinelOne {
     /// Resolves the console's `url`, `api_token` and `account_id` as a deploy
     /// does, then reads one STAR rule (`GET <url>/web/api/v2.1/cloud-detection/rules?limit=1`).
@@ -897,6 +1115,346 @@ impl Platform for SentinelOne {
 mod tests {
     use super::*;
     use crate::answer::{TEST_BEARER, answer_to_bearer};
+
+    fn json(text: &str) -> Json {
+        Json::parse(text).unwrap()
+    }
+
+    /// What a deploy of a correlation rule to a site sends.
+    const SENT: &str = r#"{"data":{"expirationMode":"Temporary","name":"N","description":"D",
+        "queryType":"correlation","severity":"High","status":"Active","networkQuarantine":false,
+        "treatAsThreat":"Malicious","queryLang":"2.0","expiration":"2027-01-01T00:00:00.000000Z",
+        "coolOffSetting":{"renotifyMinutes":30},
+        "correlationParams":{"entity":"host","matchInOrder":true,"timeWindow":{"windowMinutes":60},
+        "subQueries":[{"matchesRequired":1,"subQuery":"a"},{"matchesRequired":2,"subQuery":"b"}]}},
+        "filter":{"siteIds":["77"]}}"#;
+
+    /// The same rule as the tenant holds it, with what SentinelOne adds.
+    const HELD: &str = r#"{"id":"1900000000000000001","createdAt":"2026-01-01T00:00:00Z",
+        "updatedAt":"2026-01-02T00:00:00Z","creator":"x","creatorId":"5","lastAlertTime":null,
+        "generatedAlerts":3,"scope":"site","accountId":"1","accountName":"A","siteId":"77",
+        "siteName":"S","groupId":null,"expirationMode":"Temporary","name":"N","description":"D",
+        "queryType":"correlation","severity":"High","status":"Active","networkQuarantine":false,
+        "treatAsThreat":"Malicious","queryLang":"2.0","expiration":"2027-01-01T00:00:00.000000Z",
+        "s1ql":null,"coolOffSetting":{"renotifyMinutes":30},
+        "correlationParams":{"entity":"host","matchInOrder":true,"timeWindow":{"windowMinutes":60},
+        "subQueries":[{"matchesRequired":1,"subQuery":"a"},{"matchesRequired":2,"subQuery":"b"}]}}"#;
+
+    fn held_with(edit: impl FnOnce(&mut Object)) -> Json {
+        let mut held = json(HELD);
+        edit(held.as_object_mut().unwrap());
+        held
+    }
+
+    fn sent_with(edit: impl FnOnce(&mut Object)) -> Json {
+        let mut sent = json(SENT);
+        edit(sent.get_mut("data").unwrap().as_object_mut().unwrap());
+        sent
+    }
+
+    #[test]
+    fn a_rule_as_sent_is_unchanged() {
+        assert!(unchanged(&json(HELD), &json(SENT)));
+    }
+
+    /// Each writable member, flipped on the tenant's side and removed from it,
+    /// and removed from the sent side where the tenant holds it.
+    #[test]
+    fn every_writable_member_counts_flipped_or_removed() {
+        let flipped = [
+            ("name", json(r#""other""#)),
+            ("description", json(r#""other""#)),
+            ("severity", json(r#""Low""#)),
+            ("status", json(r#""Disabled""#)),
+            ("queryType", json(r#""events""#)),
+            ("queryLang", json(r#""1.0""#)),
+            ("expirationMode", json(r#""Permanent""#)),
+            ("expiration", json(r#""2027-01-01T00:00:00Z""#)),
+            ("networkQuarantine", json("true")),
+            ("treatAsThreat", json(r#""Suspicious""#)),
+            ("coolOffSetting", json(r#"{"renotifyMinutes":31}"#)),
+            ("correlationParams", json(r#"{"entity":"user"}"#)),
+        ];
+        for (key, value) in flipped {
+            assert!(
+                !unchanged(
+                    &held_with(|h| _ = h.put(key.into(), value.clone())),
+                    &json(SENT)
+                ),
+                "{key} flipped"
+            );
+            assert!(
+                !unchanged(&held_with(|h| _ = h.take(key)), &json(SENT)),
+                "{key} removed from the tenant's rule"
+            );
+            assert!(
+                !unchanged(&json(HELD), &sent_with(|d| _ = d.take(key))),
+                "{key} removed from the sent body"
+            );
+        }
+        // `s1ql` is on neither side of the correlation rule: held or sent, it differs.
+        assert!(!unchanged(
+            &held_with(|h| _ = h.put("s1ql".into(), json(r#""q""#))),
+            &json(SENT)
+        ));
+        assert!(!unchanged(
+            &json(HELD),
+            &sent_with(|d| _ = d.put("s1ql".into(), json(r#""q""#)))
+        ));
+        assert!(unchanged(&held_with(|h| _ = h.take("s1ql")), &json(SENT)));
+    }
+
+    #[test]
+    fn nested_members_and_their_order_count() {
+        let sub = |edit: &str| {
+            held_with(|h| {
+                let text = HELD.replace(r#""subQuery":"b""#, edit);
+                *h = json(&text).as_object().unwrap().clone();
+            })
+        };
+        assert!(!unchanged(&sub(r#""subQuery":"c""#), &json(SENT)));
+        let swapped = HELD.replace(
+            r#"{"matchesRequired":1,"subQuery":"a"},{"matchesRequired":2,"subQuery":"b"}"#,
+            r#"{"matchesRequired":2,"subQuery":"b"},{"matchesRequired":1,"subQuery":"a"}"#,
+        );
+        assert!(!unchanged(&json(&swapped), &json(SENT)));
+        // Member order is not a difference; a member the tenant adds in an object is.
+        let reordered = r#"{"renotifyMinutes":30}"#;
+        assert!(unchanged(
+            &held_with(|h| _ = h.put("coolOffSetting".into(), json(reordered))),
+            &json(SENT)
+        ));
+        assert!(!unchanged(
+            &held_with(|h| _ = h.put(
+                "coolOffSetting".into(),
+                json(r#"{"renotifyMinutes":30,"x":1}"#)
+            )),
+            &json(SENT)
+        ));
+        let nulled = r#"{"renotifyMinutes":30,"x":null}"#;
+        assert!(unchanged(
+            &held_with(|h| _ = h.put("coolOffSetting".into(), json(nulled))),
+            &json(SENT)
+        ));
+    }
+
+    #[test]
+    fn a_writable_member_the_body_omits_is_a_difference() {
+        let sent = sent_with(|d| {
+            _ = d.take("coolOffSetting");
+            _ = d.take("expiration");
+        });
+        assert!(!unchanged(&json(HELD), &sent));
+        let held = held_with(|h| {
+            _ = h.take("coolOffSetting");
+            _ = h.take("expiration");
+        });
+        assert!(unchanged(&held, &sent));
+        // `null` is as missing as a missing member.
+        let nulls = held_with(|h| {
+            _ = h.put("coolOffSetting".into(), Json::Null);
+            _ = h.put("expiration".into(), Json::Null);
+        });
+        assert!(unchanged(&nulls, &sent));
+    }
+
+    #[test]
+    fn numbers_compare_by_value_never_through_f64() {
+        let cool = |held: &str, sent: &str| {
+            unchanged(
+                &held_with(|h| _ = h.put("coolOffSetting".into(), json(held))),
+                &sent_with(|d| _ = d.put("coolOffSetting".into(), json(sent))),
+            )
+        };
+        assert!(cool(
+            r#"{"renotifyMinutes":30.0}"#,
+            r#"{"renotifyMinutes":30}"#
+        ));
+        assert!(cool(
+            r#"{"renotifyMinutes":3e1}"#,
+            r#"{"renotifyMinutes":30}"#
+        ));
+        assert!(!cool(
+            r#"{"renotifyMinutes":30.5}"#,
+            r#"{"renotifyMinutes":30}"#
+        ));
+        // 2^53 + 1 is not 2^53 as an f64, and not as an integer.
+        assert!(!cool(
+            r#"{"n":9007199254740993}"#,
+            r#"{"n":9007199254740992}"#
+        ));
+        assert!(!cool(
+            r#"{"n":9007199254740992.0}"#,
+            r#"{"n":9007199254740993}"#
+        ));
+        assert!(cool(
+            r#"{"n":1900000000000000001}"#,
+            r#"{"n":1900000000000000001}"#
+        ));
+        assert!(!cool(
+            r#"{"n":1900000000000000001}"#,
+            r#"{"n":1900000000000000002}"#
+        ));
+        assert!(!cool(
+            r#"{"n":1900000000000000000}"#,
+            r#"{"n":1900000000000000000.0}"#
+        ));
+        // Above i64::MAX.
+        assert!(cool(
+            r#"{"n":18446744073709551615}"#,
+            r#"{"n":18446744073709551615}"#
+        ));
+        assert!(!cool(
+            r#"{"n":18446744073709551615}"#,
+            r#"{"n":18446744073709551614}"#
+        ));
+        // A string is not the number it spells; a bool is not 1.
+        assert!(!cool(r#"{"n":"30"}"#, r#"{"n":30}"#));
+        assert!(!cool(r#"{"n":true}"#, r#"{"n":1}"#));
+        // A scope id is text or a whole number, compared exactly.
+        let sent = json(r#"{"data":{},"filter":{"siteIds":[1900000000000000001]}}"#);
+        let held = |id: &str| json(&format!(r#"{{"siteId":{id}}}"#));
+        assert!(unchanged(&held("1900000000000000001"), &sent));
+        assert!(unchanged(&held(r#""1900000000000000001""#), &sent));
+        assert!(!unchanged(&held("1900000000000000002"), &sent));
+        assert!(!unchanged(&held("1.9e18"), &sent));
+    }
+
+    #[test]
+    fn what_sentinelone_writes_itself_is_not_compared() {
+        for (key, value) in [
+            ("id", r#""2""#),
+            ("createdAt", r#""2020""#),
+            ("updatedAt", r#""2021""#),
+            ("creator", r#""someone""#),
+            ("creatorId", r#""9""#),
+            ("lastAlertTime", r#""2022""#),
+            ("generatedAlerts", "99"),
+            ("scope", r#""group""#),
+            ("accountName", r#""Z""#),
+            ("siteName", r#""Z""#),
+            ("groupName", r#""Z""#),
+            ("accountId", r#""999""#),
+        ] {
+            let held = held_with(|h| _ = h.put(key.into(), json(value)));
+            assert!(unchanged(&held, &json(SENT)), "{key}");
+        }
+    }
+
+    #[test]
+    fn a_member_the_model_does_not_know_is_a_difference_unless_null() {
+        // The console's plural spelling of the cool-off is not what is written.
+        let plural =
+            held_with(|h| _ = h.put("coolOffSettings".into(), json(r#"{"renotifyMinutes":30}"#)));
+        assert!(!unchanged(&plural, &json(SENT)));
+        let extra = held_with(|h| _ = h.put("somethingNew".into(), json("1")));
+        assert!(!unchanged(&extra, &json(SENT)));
+        let null = held_with(|h| _ = h.put("somethingNew".into(), Json::Null));
+        assert!(unchanged(&null, &json(SENT)));
+    }
+
+    #[test]
+    fn the_scope_is_the_filters() {
+        let with_filter = |filter: &str| {
+            let mut sent = json(SENT);
+            sent.as_object_mut()
+                .unwrap()
+                .put("filter".into(), json(filter));
+            sent
+        };
+        // A site-scoped rule written to its site: its account is its parent.
+        assert!(unchanged(
+            &json(HELD),
+            &with_filter(r#"{"siteIds":["77"]}"#)
+        ));
+        assert!(unchanged(
+            &json(HELD),
+            &with_filter(r#"{"siteIds":[77],"accountIds":null}"#)
+        ));
+        assert!(!unchanged(
+            &json(HELD),
+            &with_filter(r#"{"siteIds":["78"]}"#)
+        ));
+        // A site's rule is not an account's rule, though the account matches.
+        assert!(!unchanged(
+            &json(HELD),
+            &with_filter(r#"{"accountIds":["1"]}"#)
+        ));
+        let account = held_with(|h| _ = h.put("siteId".into(), Json::Null));
+        assert!(unchanged(&account, &with_filter(r#"{"accountIds":["1"]}"#)));
+        assert!(!unchanged(
+            &account,
+            &with_filter(r#"{"accountIds":["2"]}"#)
+        ));
+        assert!(!unchanged(&account, &with_filter(r#"{"siteIds":["77"]}"#)));
+        let group = held_with(|h| _ = h.put("groupId".into(), json(r#""5""#)));
+        assert!(!unchanged(&group, &with_filter(r#"{"siteIds":["77"]}"#)));
+        assert!(unchanged(&group, &with_filter(r#"{"groupIds":["5"]}"#)));
+        assert!(!unchanged(&group, &with_filter(r#"{"groupIds":["6"]}"#)));
+        // The held rule carries no id of the named scope.
+        assert!(!unchanged(
+            &held_with(|h| _ = h.take("siteId")),
+            &json(SENT)
+        ));
+        // No scope, two scopes, two ids, no id, a filter member that is not a scope.
+        assert!(!unchanged(&json(HELD), &with_filter("{}")));
+        assert!(!unchanged(
+            &json(HELD),
+            &with_filter(r#"{"siteIds":["77"],"accountIds":["1"]}"#)
+        ));
+        assert!(!unchanged(
+            &json(HELD),
+            &with_filter(r#"{"siteIds":["77","78"]}"#)
+        ));
+        assert!(!unchanged(&json(HELD), &with_filter(r#"{"siteIds":[]}"#)));
+        assert!(!unchanged(
+            &json(HELD),
+            &with_filter(r#"{"siteIds":[true]}"#)
+        ));
+        assert!(!unchanged(&json(HELD), &with_filter(r#"{"siteIds":"77"}"#)));
+        assert!(!unchanged(
+            &json(HELD),
+            &with_filter(r#"{"siteIds":["77"],"tagFilterIds":["1"]}"#)
+        ));
+        assert!(unchanged(
+            &json(HELD),
+            &with_filter(r#"{"siteIds":["77"],"tagFilterIds":null}"#)
+        ));
+    }
+
+    #[test]
+    fn anything_that_is_not_the_expected_shape_is_changed() {
+        let sent = json(SENT);
+        let held = json(HELD);
+        for other in [
+            json("null"),
+            json("[]"),
+            json(r#""x""#),
+            json("1"),
+            json("{}"),
+        ] {
+            assert!(!unchanged(&other, &sent), "held {other:?}");
+            assert!(!unchanged(&held, &other), "sent {other:?}");
+            assert!(!unchanged(&other, &other), "both {other:?}");
+        }
+        for (data, filter) in [
+            (r#"[]"#, r#"{"siteIds":["77"]}"#),
+            (r#"{}"#, r#"[]"#),
+            (r#"null"#, r#"{"siteIds":["77"]}"#),
+        ] {
+            let envelope = json(&format!(r#"{{"data":{data},"filter":{filter}}}"#));
+            assert!(!unchanged(&held, &envelope), "{data} {filter}");
+        }
+        // No `filter` at all, and no `data` at all.
+        assert!(!unchanged(&held, &sent_without("filter")));
+        assert!(!unchanged(&held, &sent_without("data")));
+    }
+
+    fn sent_without(key: &str) -> Json {
+        let mut sent = json(SENT);
+        sent.as_object_mut().unwrap().take(key);
+        sent
+    }
 
     #[test]
     fn a_validate_400_gives_the_detail_and_never_the_bearer() {
