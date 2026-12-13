@@ -24,7 +24,8 @@ use std::path::{Path, PathBuf};
 use opentide_compile::Json;
 use opentide_connectors::connector::{Audit, AuditRequest, AuditState, Expect};
 use opentide_connectors::drift::resolve_placeholders;
-use opentide_connectors::{carbon_black, datadog, elastic, sentinel};
+use opentide_connectors::splunk::{self, SavedSearch};
+use opentide_connectors::{carbon_black, crowdstrike, datadog, elastic, sentinel};
 
 fn root() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/drift")
@@ -191,6 +192,33 @@ fn datadog_drift_is_the_deploys_check_and_explains_it() {
                 held.as_object().unwrap(),
             )
             .is_empty()
+        },
+    );
+}
+
+#[test]
+fn crowdstrike_drift_is_the_deploys_check_and_explains_it() {
+    check(
+        "crowdstrike",
+        |request, held| crowdstrike::audit_held(request, Some(held)),
+        |request, held| {
+            let sent = crowdstrike::sent_by_update(request, held).unwrap();
+            !crowdstrike::unchanged(held, &sent)
+        },
+    );
+}
+
+#[test]
+fn splunk_drift_is_the_deploys_check_and_explains_it() {
+    check(
+        "splunk",
+        |request, held| splunk::audit_held(request, Some(held)),
+        |request, held| {
+            let (_, settings) = splunk::expected_settings(&request.body).unwrap();
+            let Json::Object(resolved) = resolve_placeholders(&Json::Object(settings), held) else {
+                unreachable!("an object resolves to an object")
+            };
+            !SavedSearch::from_json(held).unwrap().unchanged(&resolved)
         },
     );
 }

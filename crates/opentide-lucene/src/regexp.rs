@@ -2002,12 +2002,14 @@ fn merge_runs(ts: &[Edge], Ghost(n): Ghost<int>) -> (r: Vec<Edge>)
 
 /// A hash table, read as the map it is. Trusted (docs/internal/proofs.md):
 /// `std::collections::HashMap` finds what was stored under an equal key,
-/// and `len` is its number of keys.
+/// and `len` is its number of keys. Hashed with foldhash, not SipHash: the
+/// keys are state numbers and sets of them, and the product and subset
+/// constructions look one up for every transition they build (#3565).
 #[verifier::external_body]
 #[verifier::reject_recursive_types(K)]
 #[verifier::reject_recursive_types(V)]
 struct Table<K, V> {
-    map: std::collections::HashMap<K, V>,
+    map: foldhash::HashMap<K, V>,
 }
 
 /// What a [`Table`] holds.
@@ -2028,7 +2030,7 @@ impl<K: std::hash::Hash + Eq, V: Copy> Table<K, V> {
         ensures
             r@ == Map::<K, V>::empty(),
     {
-        Table { map: std::collections::HashMap::new() }
+        Table { map: foldhash::HashMap::default() }
     }
 
     /// The value stored under `k`, if any.
@@ -3873,6 +3875,12 @@ fn intersection(a1: &Automaton, a2: &Automaton, work: &mut u64) -> Built {
             forall|k: (usize, usize)| #[trigger] ids@.contains_key(k) ==> ids@[k] < c.accept.len(),
         decreases (MAX_STATES + 2 - c.accept.len()) + queue@.len(),
     {
+        // The product can stay under `MAX_STATES` and still cost many times
+        // the budget in transitions: stop as soon as the work is over it,
+        // not after the whole product (#3565).
+        if over_budget(*work) {
+            return Err(Build::Unknown);
+        }
         c.set_accept(s, a1.accept[s1] && a2.accept[s2]);
         let t1 = &a1.trans[s1];
         let t2 = &a2.trans[s2];
@@ -3970,6 +3978,16 @@ fn intersection(a1: &Automaton, a2: &Automaton, work: &mut u64) -> Built {
             }
             k += 1;
         }
+    }
+    // `finish` counts every transition again: when that puts the work over
+    // the budget, `guard` gives no verdict anyway, so stop here, before
+    // sorting them and removing dead states (#3565). The caller reads "over
+    // budget" from the work, not the error: put it just past the budget.
+    if over_budget(work.saturating_add(c.transitions())) {
+        if *work <= WORK_BUDGET {
+            *work = WORK_BUDGET + 1;
+        }
+        return Err(Build::Unknown);
     }
     Ok(remove_dead_states(c.finish(work), work))
 }
