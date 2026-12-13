@@ -1943,7 +1943,7 @@ fn a_correlation_sub_query_is_written_to_its_own_index_and_the_severity_to_the_s
         "{:?}",
         write_back.not_expressible
     );
-    let after = &write_back.files[0].after;
+    let after = &write_back.files()[0].after;
     assert!(
         after.contains("          - query: B = 2\n            matches_required: 2\n"),
         "{after}"
@@ -1994,7 +1994,7 @@ fn a_carbon_black_report_s_query_and_severity_are_written_back() {
         "{:?}",
         write_back.not_expressible
     );
-    let after = &write_back.files[0].after;
+    let after = &write_back.files()[0].after;
     assert!(after.contains("process_name:powershell.exe"), "{after}");
     assert!(
         after.contains("response:\n  alert_severity: Low\n"),
@@ -2020,7 +2020,7 @@ fn a_sysdig_priority_is_written_and_the_condition_never_is() {
         write_back.not_expressible[0].field.as_deref(),
         Some("details.condition.condition")
     );
-    let after = &write_back.files[0].after;
+    let after = &write_back.files()[0].after;
     assert!(
         after.contains("response:\n  alert_severity: High\n"),
         "{after}"
@@ -2045,7 +2045,7 @@ fn a_defender_severity_name_is_written_and_a_level_two_names_share_is_still_one_
         write_back.not_expressible
     );
     assert!(
-        write_back.files[0]
+        write_back.files()[0]
             .after
             .contains("response:\n  alert_severity: Low\n")
     );
@@ -2140,11 +2140,12 @@ fn an_empty_or_null_block_field_is_unset_and_the_shared_level_is_written_instead
             write_back.not_expressible
         );
         assert_eq!(
-            write_back.files[0].paths[0], "response.alert_severity",
+            write_back.files()[0].paths[0],
+            "response.alert_severity",
             "{unset}"
         );
         assert!(
-            write_back.files[0]
+            write_back.files()[0]
                 .after
                 .contains(&format!("severity: {unset}\n")),
             "{unset}"
@@ -2172,7 +2173,7 @@ fn a_defender_query_with_exclusions_is_compiled_from_parts() {
     );
     let write_back = plan(&ws, &[finding], &options());
     assert_eq!(codes(&write_back), ["compiled_from_parts"]);
-    assert!(write_back.files.is_empty());
+    assert!(write_back.files().is_empty());
 }
 
 #[test]
@@ -2199,14 +2200,14 @@ fn a_defender_severity_the_block_sets_is_written_there_by_name() {
         "{:?}",
         write_back.not_expressible
     );
-    let after = &write_back.files[0].after;
+    let after = &write_back.files()[0].after;
     assert!(after.contains("      severity: Informational\n"), "{after}");
     assert!(
         after.contains("response:\n  alert_severity: High\n"),
         "the shared level stays: {after}"
     );
     assert_eq!(
-        write_back.files[0].paths[0],
+        write_back.files()[0].paths[0],
         "configurations.microsoft_defender.alert.severity"
     );
 }
