@@ -416,7 +416,7 @@ fn harfanglab_deletes_a_yara_file_with_the_documented_requests() {
             ),
         )],
     );
-    let (proxy, env, _ca) = replay("harfanglab/deploy", &[9], "HARFANGLAB_API_TOKEN");
+    let (proxy, env, _ca) = replay("harfanglab/deploy", &[11], "HARFANGLAB_API_TOKEN");
     let (sent, _) = deploy(
         ws.path(),
         "harfanglab",
@@ -492,7 +492,7 @@ fn harfanglab_deploys_sigma_and_yara_to_one_tenant() {
     rt.block_on(async {
         for (verb, at, status) in [
             ("PUT", format!("{endpoint}/SigmaRule/{SIGMA}/"), 200),
-            ("POST", format!("{endpoint}/YaraFile/"), 201),
+            ("PUT", format!("{endpoint}/YaraFile/{YARA}/"), 200),
             ("DELETE", format!("{endpoint}/SigmaRule/{GONE_SIGMA}/"), 204),
             ("DELETE", format!("{endpoint}/YaraFile/{GONE_YARA}/"), 204),
         ] {

@@ -94,6 +94,16 @@ class Handler(BaseHTTPRequestHandler):
                 200, {"id": rule_id, "name": rule.get("name"), "enabled": rule.get("enabled")}
             )
             return
+        if path.startswith(YARA) and path != YARA:
+            if self._refused(rule):
+                return
+            rule_id = path[len(YARA) :].strip("/")
+            if rule_id not in YARA_FILES:
+                self._answer(404, {"detail": "Not found."})
+                return
+            YARA_FILES[rule_id] = {"id": rule_id, **rule}
+            self._answer(200, {"id": rule_id, "name": rule.get("name")})
+            return
         self._answer(404, {"detail": "Not found."})
 
     def do_POST(self) -> None:
@@ -114,7 +124,7 @@ class Handler(BaseHTTPRequestHandler):
             self._answer(201, {"id": rule_id, "name": rule.get("name")})
             return
         if path == YARA:
-            rule_id = f"yara-{len(YARA_FILES) + 1}"
+            rule_id = str(rule.get("id") or f"yara-{len(YARA_FILES) + 1}")
             YARA_FILES[rule_id] = rule
             self._answer(201, {"id": rule_id, "name": rule.get("name")})
             return

@@ -6,7 +6,7 @@
     "tests/cassettes/harfanglab/client.py",
     "deploy"
   ],
-  "digest": "sha256:c48617697279e02fa814585b0c802f9797becff23c1cb7e872297b88072ee166",
+  "digest": "sha256:28f65db548082f9016f28794bba8f4858f92ef9c7f3c2e5b3072afb9e17db82b",
   "interactions": [
     {
       "request": {
@@ -254,6 +254,37 @@
     },
     {
       "request": {
+        "method": "PUT",
+        "url": "https://hl-tenant.invalid/api/data/threat_intelligence/YaraFile/00000000-0000-4000-8003-000000000007/",
+        "headers": [
+          [
+            "authorization",
+            "Token REDACTED"
+          ],
+          [
+            "content-type",
+            "application/json"
+          ]
+        ],
+        "body": "{\"id\": \"00000000-0000-4000-8003-000000000007\", \"name\": \"HarfangLab YARA Loader\", \"content\": \"import \\\"pe\\\"\\n\\nrule harfanglab_yara_loader {\\n    meta:\\n        id = \\\"00000000-0000-4000-8003-000000000008\\\"\\n    strings:\\n        $a = \\\"loader\\\"\\n    condition:\\n        $a\\n}\", \"source_id\": \"src-0001\", \"global_state\": \"alert\", \"hl_status\": \"stable\", \"rule_confidence_override\": \"moderate\", \"rule_level_override\": \"critical\", \"overwrite\": true}"
+      },
+      "response": {
+        "status": 404,
+        "headers": [
+          [
+            "server",
+            "hl-stand-in"
+          ],
+          [
+            "content-type",
+            "application/json"
+          ]
+        ],
+        "body": "{\"detail\": \"Not found.\"}"
+      }
+    },
+    {
+      "request": {
         "method": "POST",
         "url": "https://hl-tenant.invalid/api/data/threat_intelligence/YaraFile/",
         "headers": [
@@ -266,7 +297,7 @@
             "application/json"
           ]
         ],
-        "body": "{\"name\": \"HarfangLab YARA Loader\", \"content\": \"import \\\"pe\\\"\\n\\nrule harfanglab_yara_loader {\\n    meta:\\n        id = \\\"00000000-0000-4000-8003-000000000008\\\"\\n    strings:\\n        $a = \\\"loader\\\"\\n    condition:\\n        $a\\n}\", \"source_id\": \"src-0001\", \"global_state\": \"alert\", \"hl_status\": \"stable\", \"rule_confidence_override\": \"moderate\", \"rule_level_override\": \"critical\", \"overwrite\": true}"
+        "body": "{\"id\": \"00000000-0000-4000-8003-000000000007\", \"name\": \"HarfangLab YARA Loader\", \"content\": \"import \\\"pe\\\"\\n\\nrule harfanglab_yara_loader {\\n    meta:\\n        id = \\\"00000000-0000-4000-8003-000000000008\\\"\\n    strings:\\n        $a = \\\"loader\\\"\\n    condition:\\n        $a\\n}\", \"source_id\": \"src-0001\", \"global_state\": \"alert\", \"hl_status\": \"stable\", \"rule_confidence_override\": \"moderate\", \"rule_level_override\": \"critical\", \"overwrite\": true}"
       },
       "response": {
         "status": 201,
@@ -280,7 +311,38 @@
             "application/json"
           ]
         ],
-        "body": "{\"id\": \"yara-1\", \"name\": \"HarfangLab YARA Loader\"}"
+        "body": "{\"id\": \"00000000-0000-4000-8003-000000000007\", \"name\": \"HarfangLab YARA Loader\"}"
+      }
+    },
+    {
+      "request": {
+        "method": "PUT",
+        "url": "https://hl-tenant.invalid/api/data/threat_intelligence/YaraFile/00000000-0000-4000-8003-000000000007/",
+        "headers": [
+          [
+            "authorization",
+            "Token REDACTED"
+          ],
+          [
+            "content-type",
+            "application/json"
+          ]
+        ],
+        "body": "{\"id\": \"00000000-0000-4000-8003-000000000007\", \"name\": \"HarfangLab YARA Loader\", \"content\": \"import \\\"pe\\\"\\n\\nrule harfanglab_yara_loader {\\n    meta:\\n        id = \\\"00000000-0000-4000-8003-000000000008\\\"\\n    strings:\\n        $a = \\\"loader\\\"\\n    condition:\\n        $a\\n}\", \"source_id\": \"src-0001\", \"global_state\": \"alert\", \"hl_status\": \"stable\", \"rule_confidence_override\": \"moderate\", \"rule_level_override\": \"critical\", \"overwrite\": true}"
+      },
+      "response": {
+        "status": 200,
+        "headers": [
+          [
+            "server",
+            "hl-stand-in"
+          ],
+          [
+            "content-type",
+            "application/json"
+          ]
+        ],
+        "body": "{\"id\": \"00000000-0000-4000-8003-000000000007\", \"name\": \"HarfangLab YARA Loader\"}"
       }
     },
     {
@@ -312,8 +374,8 @@
     },
     {
       "request": {
-        "method": "POST",
-        "url": "https://hl-tenant.invalid/api/data/threat_intelligence/YaraFile/",
+        "method": "PUT",
+        "url": "https://hl-tenant.invalid/api/data/threat_intelligence/YaraFile/00000000-0000-4000-8003-000000000007/",
         "headers": [
           [
             "authorization",
@@ -324,7 +386,7 @@
             "application/json"
           ]
         ],
-        "body": "{\"name\": \"Rejected YARA\", \"content\": \"import \\\"pe\\\"\\n\\nrule harfanglab_yara_loader {\\n    meta:\\n        id = \\\"00000000-0000-4000-8003-000000000008\\\"\\n    strings:\\n        $a = \\\"loader\\\"\\n    condition:\\n        $a\\n}\", \"source_id\": \"src-0001\", \"global_state\": \"alert\", \"hl_status\": \"stable\", \"rule_confidence_override\": \"moderate\", \"rule_level_override\": \"critical\", \"overwrite\": true}"
+        "body": "{\"id\": \"00000000-0000-4000-8003-000000000007\", \"name\": \"Rejected YARA\", \"content\": \"import \\\"pe\\\"\\n\\nrule harfanglab_yara_loader {\\n    meta:\\n        id = \\\"00000000-0000-4000-8003-000000000008\\\"\\n    strings:\\n        $a = \\\"loader\\\"\\n    condition:\\n        $a\\n}\", \"source_id\": \"src-0001\", \"global_state\": \"alert\", \"hl_status\": \"stable\", \"rule_confidence_override\": \"moderate\", \"rule_level_override\": \"critical\", \"overwrite\": true}"
       },
       "response": {
         "status": 400,

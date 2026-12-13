@@ -2,11 +2,11 @@
 //! sends, and the telemetry searches `opentide query` runs.
 //!
 //! Every request carries the `Token` header. A Sigma rule is put by the
-//! rule's UUID and created with `POST` when the tenant answers 404; a YARA
-//! file is posted, and the tenant creates or overwrites it; a delete goes to
-//! the endpoint of the rule's kind ([`Client`]). Each rule's kind picks its
-//! endpoint: every tenant takes Sigma rules and YARA files
-//! (platform-harfanglab 1.6). A query reads one telemetry source filtered by
+//! rule's UUID and created with `POST` when the tenant answers 404, and so
+//! is a YARA file, whose created body carries the UUID as its `id`; a delete
+//! goes to the endpoint of the rule's kind, by the same UUID ([`Client`]).
+//! Each rule's kind picks its endpoint: every tenant takes Sigma rules and
+//! YARA files (platform-harfanglab 1.6). A query reads one telemetry source filtered by
 //! `field=value` words ([`parse_telemetry_query`]). HarfangLab has no live
 //! validation (`supported: false`) and no query language for a rule:
 //! `opentide query` runs a telemetry search, never a rule's query (no
@@ -192,7 +192,20 @@ impl<'a> Client<'a> {
     /// Puts the Sigma rule *rule_id* (the rule's UUID) from its compiled
     /// *body*, and creates it with `POST` when the tenant answers 404.
     pub async fn put_sigma_rule(&self, rule_id: &str, body: &[u8]) -> Result<(), ConnectorError> {
-        let endpoint = self.endpoint(Kind::Sigma)?;
+        self.put_rule(Kind::Sigma, rule_id, body).await
+    }
+
+    /// Puts the YARA file *rule_id* (the rule's UUID, also the `id` of *body*)
+    /// from its compiled *body*, and creates it with `POST` when the tenant
+    /// answers 404: the file is then held under the id a delete addresses.
+    pub async fn put_yara_rule(&self, rule_id: &str, body: &[u8]) -> Result<(), ConnectorError> {
+        self.put_rule(Kind::Yara, rule_id, body).await
+    }
+
+    /// Puts the rule *rule_id* of *kind* at its own address, and creates it
+    /// with `POST` to the kind's endpoint when the tenant answers 404.
+    async fn put_rule(&self, kind: Kind, rule_id: &str, body: &[u8]) -> Result<(), ConnectorError> {
+        let endpoint = self.endpoint(kind)?;
         let put = self
             .send(
                 self.request(
@@ -219,23 +232,14 @@ impl<'a> Client<'a> {
         } else {
             put
         };
-        Err(self.http_error(&answer, "Could not create or update the Sigma rule"))
-    }
-
-    /// Posts a YARA file from its compiled *body*, which the tenant creates
-    /// or overwrites.
-    pub async fn post_yara_rule(&self, body: &[u8]) -> Result<(), ConnectorError> {
-        let endpoint = self.endpoint(Kind::Yara)?;
-        let answer = self
-            .send(
-                self.request(crate::transport::Method::POST, &endpoint)?
-                    .body(body.to_vec()),
-            )
-            .await?;
-        if matches!(answer.status, 200 | 201) {
-            return Ok(());
-        }
-        Err(self.http_error(&answer, "Could not create or update the YARA file"))
+        Err(self.http_error(
+            &answer,
+            if kind == Kind::Sigma {
+                "Could not create or update the Sigma rule"
+            } else {
+                "Could not create or update the YARA file"
+            },
+        ))
     }
 
     /// Deletes the rule *rule_id* of *kind*: 200 or 204 is deleted.
@@ -477,7 +481,7 @@ impl Deployer for HarfangLab {
         crate::connector::opening(async move { resolve(cx) })
     }
 
-    /// Puts a Sigma rule (creating it on a 404) or posts a YARA file, by
+    /// Puts a Sigma rule or a YARA file by its UUID (creating it on a 404), by
     /// the kind *request*'s body names; a delete removes it from that kind's
     /// endpoint. *request*'s `rule_id` is the rule's UUID, its body
     /// `{"kind": "Sigma" | "YARA", "rule": <the compiled rule>}`
@@ -494,7 +498,7 @@ impl Deployer for HarfangLab {
             match (request.operation, kind) {
                 (Operation::Delete, kind) => client.delete_rule(kind, &request.rule_id).await?,
                 (_, Kind::Sigma) => client.put_sigma_rule(&request.rule_id, &rule).await?,
-                (_, Kind::Yara) => client.post_yara_rule(&rule).await?,
+                (_, Kind::Yara) => client.put_yara_rule(&request.rule_id, &rule).await?,
             }
             Ok(DeployOutcome {
                 id_change: None,

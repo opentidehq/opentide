@@ -340,7 +340,7 @@ fn indented(lines: &mut Vec<String>, text: &str) {
     }
 }
 
-/// The YARA file body (`YaraRule`, `overwrite` true).
+/// The YARA file body (`YaraRule`, its `id` the rule's uuid, `overwrite` true).
 fn yara(rule: &Rule, block: &HarfangLabConfig, yara: &HarfangLabYara, tenant: &Tenant) -> Json {
     let settings = common(block, rule);
     // The signature form: the author's YARA text, verbatim (harfanglab-1.0
@@ -352,6 +352,9 @@ fn yara(rule: &Rule, block: &HarfangLabConfig, yara: &HarfangLabYara, tenant: &T
         None => assembled(rule, block, yara),
     };
     let mut body = Object::new();
+    // The file's id on the tenant is the rule's uuid, as a Sigma rule's is: the update and the
+    // delete address it by that id, so a create must give it (RFC 0024 §11.2, #3574).
+    body.insert("id".into(), rule.uuid.clone().into());
     body.insert("name".into(), rule.name.clone().into());
     body.insert("content".into(), content.into());
     body.insert(
@@ -519,7 +522,7 @@ pub fn request_body(kind: Kind, rule: Option<&Json>) -> Json {
 }
 
 /// The writes a deploy sends for `rule` to `tenant`: the Sigma rule
-/// (`PUT .../SigmaRule/<uuid>/`) or the YARA file (`POST .../YaraFile/`), by
+/// (`PUT .../SigmaRule/<uuid>/`) or the YARA file (`PUT .../YaraFile/<uuid>/`), by
 /// the block's own kind, a delete for a DELETION status, or none when the
 /// block has neither kind.
 pub fn compile(cx: &Context<'_>, rule: &Rule, tenant: &Tenant) -> Result<Vec<Write>, CompileError> {
@@ -552,9 +555,11 @@ pub fn compile(cx: &Context<'_>, rule: &Rule, tenant: &Tenant) -> Result<Vec<Wri
             format!("{endpoint}{}/", rule.uuid),
             sigma(cx, rule, &block, sigma_block, tenant)?,
         ),
-        (None, Some(yara_block)) => {
-            Write::new("POST", endpoint, yara(rule, &block, yara_block, tenant))
-        }
+        (None, Some(yara_block)) => Write::new(
+            "PUT",
+            format!("{endpoint}{}/", rule.uuid),
+            yara(rule, &block, yara_block, tenant),
+        ),
         (None, None) => return Ok(Vec::new()),
     }])
 }
@@ -701,6 +706,11 @@ mod tests {
             Some("import \"pe\"\nrule a {\n  condition: pe.is_dll()\n}\n")
         );
         assert_eq!(body.get("name").and_then(Json::as_str), Some("Loader"));
+        // The file's id is the rule's uuid, the address an update and a delete use (#3574).
+        assert_eq!(
+            body.get("id").and_then(Json::as_str),
+            Some("00000000-0000-4000-8005-000000000699")
+        );
         assert_eq!(body.get("overwrite"), Some(&Json::Bool(true)));
     }
 

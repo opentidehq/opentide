@@ -234,13 +234,15 @@ async fn a_live_check_runs_on_a_platform_that_has_one_only() {
 
 /// One HarfangLab tenant takes a Sigma rule and a YARA file through the
 /// SDK: each request names its kind, and the compiled rule reaches that
-/// kind's endpoint byte for byte.
+/// kind's endpoint byte for byte (a YARA file put by its uuid first, #3574).
 #[tokio::test(flavor = "multi_thread")]
 async fn a_deploy_sends_the_compiled_body() {
     let server = MockServer::start().await;
     let rule = "11111111-1111-4111-8111-111111111111";
     let sigma = r#"{"name": "Example", "content": "title: Example"}"#;
-    let yara = r#"{"name": "Loader", "content": "rule loader { condition: true }"}"#;
+    let yara = format!(
+        r#"{{"id": "{rule}", "name": "Loader", "content": "rule loader {{ condition: true }}"}}"#
+    );
     Mock::given(method("PUT"))
         .and(path(format!(
             "/api/data/threat_intelligence/SigmaRule/{rule}/"
@@ -256,9 +258,18 @@ async fn a_deploy_sends_the_compiled_body() {
         .expect(1)
         .mount(&server)
         .await;
+    Mock::given(method("PUT"))
+        .and(path(format!(
+            "/api/data/threat_intelligence/YaraFile/{rule}/"
+        )))
+        .and(body_string(yara.clone()))
+        .respond_with(ResponseTemplate::new(404))
+        .expect(1)
+        .mount(&server)
+        .await;
     Mock::given(method("POST"))
         .and(path("/api/data/threat_intelligence/YaraFile/"))
-        .and(body_string(yara))
+        .and(body_string(yara.clone()))
         .respond_with(ResponseTemplate::new(201))
         .expect(1)
         .mount(&server)
@@ -274,7 +285,7 @@ async fn a_deploy_sends_the_compiled_body() {
     let connection = Connection::open(&harfanglab(&server.uri()), &options()).unwrap();
     for (kind, operation, body) in [
         ("Sigma", Operation::Create, Some(sigma)),
-        ("YARA", Operation::Create, Some(yara)),
+        ("YARA", Operation::Create, Some(yara.as_str())),
         ("YARA", Operation::Delete, None),
     ] {
         let envelope = match body {
