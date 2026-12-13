@@ -214,12 +214,12 @@ fn every_microsoft_defender_fixture_extracts_to_its_expected_file() {
 
 #[test]
 fn every_splunk_fixture_extracts_to_its_expected_file() {
-    assert_eq!(run_directory("splunk", PlatformId::Splunk), 20);
+    assert_eq!(run_directory("splunk", PlatformId::Splunk), 22);
 }
 
 #[test]
 fn every_elastic_fixture_extracts_to_its_expected_file() {
-    assert_eq!(run_directory("elastic", PlatformId::Elastic), 19);
+    assert_eq!(run_directory("elastic", PlatformId::Elastic), 21);
 }
 
 /// The directories are exactly the four platforms this issue fills.
@@ -292,5 +292,5 @@ fn the_unsupported_fixtures_say_why() {
             }
         }
     }
-    assert_eq!(unsupported, 10);
+    assert_eq!(unsupported, 11);
 }

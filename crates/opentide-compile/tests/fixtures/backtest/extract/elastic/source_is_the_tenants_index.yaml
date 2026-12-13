@@ -4,4 +4,4 @@ block:
   type: query
   query: "event.code: 4625"
 setup:
-  index: logs-tenant-*
+  index: [logs-tenant-*]

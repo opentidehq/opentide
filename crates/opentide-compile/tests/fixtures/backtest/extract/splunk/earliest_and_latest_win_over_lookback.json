@@ -17,7 +17,7 @@
     "delay_seconds": 600,
     "every_seconds": 3600,
     "kind": "interval",
-    "lookback_seconds": 4200
+    "lookback_seconds": 3600
   },
   "source_note": null,
   "unverified": []

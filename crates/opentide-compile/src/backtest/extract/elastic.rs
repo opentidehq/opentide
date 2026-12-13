@@ -73,7 +73,12 @@ pub(super) fn extract(block: &Json, tenant_setup: &Json) -> Result<Extracted, Un
     };
     let schedule = Schedule::interval(interval, window, Duration::ZERO, clock);
 
-    let model = alert_model(block, kind, scheduling, &mut unverified)?;
+    // A tenant whose `setup.suppression` is `false` deploys no
+    // `alert_suppression` (`elastic::Setup::from_tenant`).
+    let suppression_on = !matches!(tenant_setup.get("suppression"), Some(Json::Bool(false)));
+    let model = alert_model(block, kind, scheduling, suppression_on, &mut unverified)?;
+    // Only a `building_block` rule is `not_counted`. The building-block alerts of
+    // an EQL sequence are a per-alert exclusion the simulator makes.
     let building_block = block
         .get("building_block")
         .and_then(Json::as_bool)
@@ -132,6 +137,7 @@ fn alert_model(
     block: &Json,
     kind: &str,
     scheduling: Option<&Json>,
+    suppression_on: bool,
     unverified: &mut Vec<String>,
 ) -> Result<AlertModel, Unsupported> {
     let mut model = AlertModel::new(Unit::PerResult);
@@ -160,7 +166,9 @@ fn alert_model(
         };
     }
 
-    suppression(block, kind, &mut model, unverified)?;
+    if suppression_on {
+        suppression(block, kind, &mut model, unverified)?;
+    }
     Ok(model)
 }
 
@@ -247,8 +255,15 @@ fn suppression(
     else {
         return Ok(());
     };
-    let group_by = names(suppression.get("group_by"), "suppression.group_by")?;
-    if group_by.is_empty() {
+    // A threshold rule suppresses per group of its own `threshold.field` and
+    // takes only a `duration`: deploy sends no `group_by` for it.
+    let threshold = kind == "threshold";
+    let group_by = if threshold {
+        model.group_by.clone()
+    } else {
+        names(suppression.get("group_by"), "suppression.group_by")?
+    };
+    if group_by.is_empty() && !threshold {
         return Ok(());
     }
     let duration = match suppression
@@ -264,9 +279,8 @@ fn suppression(
             false,
         )?),
     };
-    // One alert a group within a run, whether or not it lasts across runs. A
-    // threshold rule already alerts per group of its own fields.
-    if kind != "threshold" {
+    // One alert a group within a run, whether or not it lasts across runs.
+    if !threshold {
         model.unit = Unit::PerGroup;
         model.group_by.clone_from(&group_by);
     }
@@ -349,13 +363,10 @@ fn source_note(block: &Json, kind: &str, tenant_setup: &Json) -> Option<String> 
     {
         return Some(format!("the rule reads the data view {view}"));
     }
-    let setup = tenant_setup
-        .get("index")
-        .filter(|index| index.is_filled())?;
-    Some(format!(
-        "the rule reads the tenant's index {}",
-        setup.to_text()
-    ))
+    // As deploy reads it: a list of strings.
+    let indices = tenant_setup.get("index")?.as_array()?;
+    let names: Vec<&str> = indices.iter().filter_map(Json::as_str).collect();
+    (!names.is_empty()).then(|| format!("the rule reads the tenant's index {}", names.join(", ")))
 }
 
 #[cfg(test)]
@@ -779,23 +790,110 @@ mod tests {
         }
     }
 
-    /// A threshold rule is per group of its own fields; suppression adds the
-    /// duration, and `missing_fields_strategy` is not sent for it.
+    /// A threshold rule is per group of its own `threshold.field` and takes
+    /// only a `duration` (deploy sends no `group_by` for it): the suppression
+    /// is per those groups.
     #[test]
-    fn a_threshold_suppression_keeps_the_rules_own_groups() {
+    fn a_threshold_suppression_is_its_duration_over_the_rules_own_groups() {
         let got = run(&with(
             "threshold",
-            r#""threshold":{"field":["host.name"],"value":3},"suppression":{"group_by":["host.name"],"duration":"30m","missing_fields_strategy":"doNotSuppress"}"#,
+            r#""threshold":{"field":["host.name"],"value":3},"suppression":{"duration":"30m"}"#,
         ))
         .unwrap();
         assert_eq!(got.model.unit, Unit::PerGroup);
         assert_eq!(got.model.group_by, ["host.name".to_owned()]);
-        assert_eq!(got.model.suppression.unwrap().duration, 30 * MINUTE);
-        assert!(
-            !got.unverified
-                .iter()
-                .any(|note| note.starts_with("suppression.missing_fields_strategy"))
+        assert_eq!(
+            got.model.suppression,
+            Some(Suppression {
+                duration: 30 * MINUTE,
+                group_by: vec!["host.name".into()]
+            })
         );
+        // No field: the whole run.
+        let got = run(&with(
+            "threshold",
+            r#""threshold":{"value":3},"suppression":{"duration":"30m"}"#,
+        ))
+        .unwrap();
+        assert_eq!(got.model.unit, Unit::PerRun);
+        assert_eq!(
+            got.model.suppression.unwrap().group_by,
+            Vec::<String>::new()
+        );
+        // No duration: nothing to suppress across runs.
+        let got = run(&with(
+            "threshold",
+            r#""threshold":{"field":["h"],"value":3},"suppression":{}"#,
+        ))
+        .unwrap();
+        assert_eq!(got.model.suppression, None);
+        // A `group_by` is not read for a threshold rule, and its strategy is not said.
+        let got = run(&with(
+            "threshold",
+            r#""threshold":{"field":["h"],"value":3},"suppression":{"group_by":["other"],"duration":"5m","missing_fields_strategy":"doNotSuppress"}"#,
+        ))
+        .unwrap();
+        assert_eq!(got.model.group_by, ["h".to_owned()]);
+        assert_eq!(got.model.suppression.unwrap().group_by, ["h".to_owned()]);
+        assert!(!got.unverified.iter().any(|n| n.starts_with("suppression.")));
+    }
+
+    /// Every other rule type groups by `suppression.group_by`.
+    #[test]
+    fn the_other_rule_types_group_by_the_suppression_group_by() {
+        for rule in ["query", "eql", "new_terms", "threat_match"] {
+            let got = run(&with(
+                rule,
+                r#""suppression":{"group_by":["host.name"],"duration":"1h"}"#,
+            ))
+            .unwrap();
+            assert_eq!(got.model.group_by, ["host.name".to_owned()], "{rule}");
+            assert_eq!(
+                got.model.suppression.unwrap().group_by,
+                ["host.name".to_owned()],
+                "{rule}"
+            );
+        }
+    }
+
+    /// A tenant with `setup.suppression: false` deploys no `alert_suppression`.
+    #[test]
+    fn a_tenant_that_turns_suppression_off_models_none() {
+        let block = with(
+            "query",
+            r#""suppression":{"group_by":["host.name"],"duration":"1h","missing_fields_strategy":"doNotSuppress"}"#,
+        );
+        let with_setup = |setup: &str| {
+            extract(&Json::parse(&block).unwrap(), &Json::parse(setup).unwrap()).unwrap()
+        };
+        let off = with_setup(r#"{"suppression":false}"#);
+        assert_eq!(off.model.suppression, None);
+        assert_eq!(off.model.unit, Unit::PerResult);
+        assert!(off.model.group_by.is_empty());
+        assert_eq!(off.unverified, Vec::<String>::new());
+        // Anything but `false` leaves it on, as deploy reads it.
+        for setup in [
+            r#"{"suppression":true}"#,
+            "{}",
+            r#"{"suppression":"false"}"#,
+            r#"{"suppression":null}"#,
+        ] {
+            let on = with_setup(setup);
+            assert_eq!(on.model.suppression.unwrap().duration, HOUR, "{setup}");
+            assert_eq!(on.model.unit, Unit::PerGroup, "{setup}");
+        }
+        // Off for a threshold rule too.
+        let threshold = with(
+            "threshold",
+            r#""threshold":{"field":["h"],"value":3},"suppression":{"duration":"5m"}"#,
+        );
+        let got = extract(
+            &Json::parse(&threshold).unwrap(),
+            &Json::parse(r#"{"suppression":false}"#).unwrap(),
+        )
+        .unwrap();
+        assert_eq!(got.model.suppression, None);
+        assert_eq!(got.model.unit, Unit::PerGroup);
     }
 
     #[test]
@@ -914,22 +1012,24 @@ mod tests {
             Some("the rule reads the data view dv-1")
         );
         assert_eq!(
-            note(&query("query"), r#"{"index":"logs-tenant-*"}"#).as_deref(),
-            Some("the rule reads the tenant's index logs-tenant-*")
+            note(&query("query"), r#"{"index":["logs-tenant-*","b-*"]}"#).as_deref(),
+            Some("the rule reads the tenant's index logs-tenant-*, b-*")
         );
+        // Deploy reads a list: a string is not an index.
+        assert_eq!(note(&query("query"), r#"{"index":"logs-tenant-*"}"#), None);
         assert_eq!(note(&query("query"), "{}"), None);
-        assert_eq!(note(&query("query"), r#"{"index":""}"#), None);
+        assert_eq!(note(&query("query"), r#"{"index":[]}"#), None);
         assert_eq!(note(&with("query", r#""index":[]"#), "{}"), None);
         // ES|QL names its source in the query.
         assert_eq!(
-            note(&with("esql", r#""index":["logs-*"]"#), r#"{"index":"x"}"#),
+            note(&with("esql", r#""index":["logs-*"]"#), r#"{"index":["x"]}"#),
             None
         );
         // The block's index wins over the data view and the tenant's.
         assert_eq!(
             note(
                 &with("query", r#""index":["a"],"data_view_id":"dv""#),
-                r#"{"index":"t"}"#
+                r#"{"index":["t"]}"#
             )
             .as_deref(),
             Some("the rule reads a")
@@ -945,7 +1045,7 @@ mod tests {
                 r#""index":["日本語-*"],"threshold":{"field":["ホスト.名"],"value":2},"suppression":{"group_by":["ホスト.名"],"duration":"5m"}"#,
             ))
             .unwrap(),
-            &Json::parse(r#"{"index":"é"}"#).unwrap(),
+            &Json::parse(r#"{"index":["é"]}"#).unwrap(),
         )
         .unwrap();
         assert_eq!(got.model.group_by, ["ホスト.名".to_owned()]);

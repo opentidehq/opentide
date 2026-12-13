@@ -26,7 +26,7 @@ use super::{Extracted, Unsupported};
 use crate::Json;
 use crate::backtest::alert_model::{AlertModel, Comparator, Suppression, Trigger, Unit};
 use crate::backtest::schedule::{Clock, Schedule};
-use crate::splunk::splunk_timerange;
+use crate::splunk::{skew_and_offset, splunk_timerange};
 
 /// What the block says, at the paths `platform::splunk::1.0` puts it at; the
 /// one place those paths are read.
@@ -153,42 +153,12 @@ struct Tenant {
     offset: i64,
 }
 
-/// `allow_skew` and `schedule_offset` of the tenant's `setup`, read as
-/// deploy reads them (`splunk::settings`): a number or a percentage, and an
-/// integer, either as text too.
+/// `allow_skew` and `schedule_offset` of the tenant's `setup`, read by the
+/// function deploy reads them with.
 fn tenant(setup: &Json) -> Result<Tenant, Unsupported> {
-    let get = |key: &str| setup.get(key).filter(|value| value.is_filled());
-    let skew = match get("allow_skew") {
-        Some(value) => {
-            let text = value.to_text();
-            text.replace('%', "e-2")
-                .trim()
-                .parse::<f64>()
-                .map_err(|_| {
-                    Unsupported::Kind(format!(
-                        "allow_skew must be a number or a percentage, got {text:?}"
-                    ))
-                })?
-        }
-        None => 0.0,
-    };
-    let offset = match setup
-        .get("schedule_offset")
-        .filter(|value| !value.is_null())
-    {
-        None => 0,
-        Some(Json::Int(offset)) => *offset,
-        Some(value) => value.to_text().trim().parse().map_err(|_| {
-            Unsupported::Kind(format!(
-                "schedule_offset must be an integer, got {:?}",
-                value.to_text()
-            ))
-        })?,
-    };
-    Ok(Tenant {
-        skew: (skew != 0.0).then_some(skew),
-        offset,
-    })
+    let (skew, offset) =
+        skew_and_offset(setup).map_err(|error| Unsupported::Kind(error.to_string()))?;
+    Ok(Tenant { skew, offset })
 }
 
 /// A scheduled search: its cron or frequency, and what each run reads.
@@ -251,8 +221,8 @@ fn frequency_span(frequency: &str) -> Result<Duration, Unsupported> {
         .ok_or_else(bad)
 }
 
-/// What each run reads: how far back from its end (the lookback), and how
-/// long before the run the read ends (the delay).
+/// What each run reads: the span it covers (`earliest` less `latest`, the
+/// lookback), and how long before the run the read ends (`latest`, the delay).
 ///
 /// `earliest` wins over `lookback`, as in deploy. A `lookback` is stretched by
 /// the tenant's skew and moved by its offset, which is what deploy writes.
@@ -287,7 +257,19 @@ fn span(
             fields.latest.unwrap_or_default()
         )));
     }
-    Ok((lookback.span, delay.span))
+    // A run reads `[t - delay - lookback, t - delay)`: `earliest` is `delay +
+    // lookback` back and `latest` is `delay` back.
+    let read = lookback
+        .span
+        .checked_sub(delay.span)
+        .filter(|read| !read.is_zero());
+    let Some(read) = read else {
+        return Err(Unsupported::Kind(format!(
+            "scheduling.timerange.earliest {earliest:?} is not before scheduling.timerange.latest {:?}, so a run reads nothing",
+            fields.latest.unwrap_or("now")
+        )));
+    };
+    Ok((read, delay.span))
 }
 
 /// A relative time modifier, read.
@@ -724,7 +706,7 @@ mod tests {
         );
         assert_eq!(
             got,
-            Schedule::interval(HOUR, 70 * MINUTE, 10 * MINUTE, Clock::Event)
+            Schedule::interval(HOUR, 60 * MINUTE, 10 * MINUTE, Clock::Event)
         );
         let got = schedule(
             r#"{"schedule":{"frequency":"1h"},"timerange":{"earliest":"-1d","latest":"now"}}"#,
@@ -845,14 +827,34 @@ mod tests {
         );
     }
 
-    /// An earliest later than the latest is not for extraction to judge: the
-    /// span is as written, and nothing panics.
+    /// `earliest` at or after `latest` reads nothing: unsupported, naming the fields.
     #[test]
-    fn an_earliest_after_the_latest_is_returned_as_written() {
+    fn an_empty_or_inverted_span_is_unsupported() {
+        for (earliest, latest) in [
+            ("-5m", "-1h"),
+            ("-1h", "-1h"),
+            ("now", "now"),
+            ("-0m", "now"),
+        ] {
+            let got = run(&block(
+                &format!(
+                    r#"{{"schedule":{{"frequency":"1h"}},"timerange":{{"earliest":"{earliest}","latest":"{latest}"}}}}"#
+                ),
+                r"{}",
+            ));
+            assert_eq!(
+                kind(got),
+                format!(
+                    "scheduling.timerange.earliest {earliest:?} is not before scheduling.timerange.latest {latest:?}, so a run reads nothing"
+                ),
+                "{earliest}..{latest}"
+            );
+        }
+        // One minute apart is a span.
         let got = schedule(
-            r#"{"schedule":{"frequency":"1h"},"timerange":{"earliest":"-5m","latest":"-1h"}}"#,
+            r#"{"schedule":{"frequency":"1h"},"timerange":{"earliest":"-61m","latest":"-60m"}}"#,
         );
-        assert_eq!(got.lookback(), 5 * MINUTE);
+        assert_eq!(got.lookback(), MINUTE);
         assert_eq!(got.delay(), HOUR);
     }
 
@@ -941,13 +943,14 @@ mod tests {
         assert_eq!(
             lookback_with(r#"{"allow_skew":"lots"}"#, "1h"),
             Err(Unsupported::Kind(
-                "allow_skew must be a number or a percentage, got \"lots\"".into()
+                "Splunk cannot compile this rule: allow_skew must be a number or a percentage, got \"lots\"".into()
             ))
         );
         assert_eq!(
             lookback_with(r#"{"schedule_offset":"soon"}"#, "1h"),
             Err(Unsupported::Kind(
-                "schedule_offset must be an integer, got \"soon\"".into()
+                "Splunk cannot compile this rule: schedule_offset must be an integer, got \"soon\""
+                    .into()
             ))
         );
         // An offset that takes the earliest time past the run.
