@@ -17,12 +17,9 @@
 //! bytes: a create's correlation rule, an update's (or a disable's) one-rule
 //! list with the id.
 //!
-//! An update (or a disable) reads the bound rule first
-//! (`GET <rules>?ids=<id>`, [`Session::read_detection_rule`]) and sends
-//! nothing when the tenant already holds what the body would write
-//! ([`unchanged`]): the outcome carries the shared `rule_unchanged` event.
-//! A rule the read does not find is sent as before; any other failed read
-//! fails the rule and writes nothing.
+//! [`unchanged`] says whether a rule the tenant answers a read with already
+//! holds what an update would write (a pure function; the deploy does not
+//! read before it writes).
 
 use std::sync::Arc;
 use std::time::Duration;
@@ -308,19 +305,6 @@ fn messages_of(status: &Status) -> Vec<String> {
         .collect()
 }
 
-/// The rule a read answered: `resources[0]`, when it is an object.
-fn held_rule(answer: &Answer) -> Option<Json> {
-    let Json::Object(mut body) = answer.json()? else {
-        return None;
-    };
-    match body.swap_remove("resources")? {
-        Json::Array(mut rules) if matches!(rules.first(), Some(Json::Object(_))) => {
-            Some(rules.swap_remove(0))
-        }
-        _ => None,
-    }
-}
-
 /// Members whose empty value, `""` or `null`, is the same as the tenant
 /// holding none: an update sends them empty to clear them (`PATCH` keeps a
 /// field it omits, [`opentide_compile::crowdstrike::update_rule`]).
@@ -331,58 +315,77 @@ const CLEARED: [&str; 4] = [
     "operation.stop_on",
 ];
 
-/// Whether the write *sent* (a `PATCH` of one rule) would change nothing on
-/// a tenant whose read endpoint answers *held* for the rule.
+/// The members Falcon writes itself, at the rule's top level: a rule the
+/// tenant holds with them is no different for it. Every other member the
+/// tenant holds that the update does not send is a difference.
+const WRITTEN_BY_FALCON: [&str; 7] = [
+    "id",
+    "rule_id",
+    "created_on",
+    "last_updated_on",
+    "version",
+    "user_id",
+    "user_uuid",
+];
+
+/// Whether the rule the tenant answers a read with (*held*, one item of
+/// `resources`) already holds what the update *expected* would write.
 ///
-/// A `PATCH` merges, so only the members *sent* are compared; every other
-/// member the tenant holds (its ids, `created_on`, `last_updated_on`,
-/// `version`, its creator) is its own, and is no difference. The rule's `id`
-/// is the key, not a field. A member sent as `""` or `null` that the tenant
-/// holds empty or not at all (a [`CLEARED`] one) is unchanged. Numbers are
-/// compared by value (`70` is `70.0`), `@every` and `lookback` durations by
-/// their length (`1h` is `60m` is `1h0m`), `start_on` and `stop_on` by the
-/// instant they name. The `comment` is the update's note, not the rule's
-/// state: it is compared only when the tenant reports one. A *held* that is
-/// not an object, or a *sent* that is not, is never unchanged.
+/// Every member *expected* sends must be what the tenant holds, and the
+/// tenant must hold no other member than [`WRITTEN_BY_FALCON`]'s, so a form
+/// the read gives that is not known (a member this function does not name)
+/// is a difference, never a pass. The rule's `id` is the key, not a field. A
+/// [`CLEARED`] member sent as `""` or `null` is held empty or not at all.
+/// Numbers are compared by value (`70` is `70.0`), `@every` and `lookback`
+/// durations by their length (`1h` is `60m` is `1h0m`), `start_on` and
+/// `stop_on` by the instant they name; text that does not read as one is the
+/// same only as itself. The `comment` is compared like any member: a tenant
+/// that does not report it holds a rule that differs. A *held* or an
+/// *expected* that is not an object is never unchanged.
 #[must_use]
-pub fn unchanged(held: &Json, sent: &Json) -> bool {
-    match (held, sent) {
-        (Json::Object(held), Json::Object(sent)) => sent
-            .iter()
-            .filter(|(key, _)| key.as_str() != "id")
-            .all(|(key, value)| holds(key, value, held.get(key))),
+pub fn unchanged(held: &Json, expected: &Json) -> bool {
+    match (held, expected) {
+        (Json::Object(held), Json::Object(expected)) => {
+            expected
+                .iter()
+                .filter(|(key, _)| key.as_str() != "id")
+                .all(|(key, value)| holds(key, value, held.get(key)))
+                && held.keys().all(|key| {
+                    expected.contains_key(key) || WRITTEN_BY_FALCON.contains(&key.as_str())
+                })
+        }
         _ => false,
     }
 }
 
-/// Whether the tenant's *held* value (`None`: no such member) is what *sent*
-/// writes at *path*.
-fn holds(path: &str, sent: &Json, held: Option<&Json>) -> bool {
-    if CLEARED.contains(&path) && is_empty(sent) {
+/// Whether the tenant's *held* value (`None`: no such member) is what
+/// *expected* writes at *path*.
+fn holds(path: &str, expected: &Json, held: Option<&Json>) -> bool {
+    if CLEARED.contains(&path) && is_empty(expected) {
         return held.is_none_or(is_empty);
-    }
-    if path == "comment" && held.is_none() {
-        return true;
     }
     let Some(held) = held else {
         return false;
     };
-    match (sent, held) {
-        (Json::Object(sent), Json::Object(held)) => sent
-            .iter()
-            .all(|(key, value)| holds(&format!("{path}.{key}"), value, held.get(key))),
-        (Json::Str(sent), Json::Str(held)) => match path {
+    match (expected, held) {
+        (Json::Object(expected), Json::Object(held)) => {
+            expected
+                .iter()
+                .all(|(key, value)| holds(&format!("{path}.{key}"), value, held.get(key)))
+                && held.keys().all(|key| expected.contains_key(key))
+        }
+        (Json::Str(expected), Json::Str(held)) => match path {
             "operation.schedule.definition" => same_duration(
-                sent.strip_prefix("@every ").unwrap_or(sent),
+                expected.strip_prefix("@every ").unwrap_or(expected),
                 held.strip_prefix("@every ").unwrap_or(held),
             ),
-            "search.lookback" => same_duration(sent, held),
-            "operation.start_on" | "operation.stop_on" => same_instant(sent, held),
-            _ => sent == held,
+            "search.lookback" => same_duration(expected, held),
+            "operation.start_on" | "operation.stop_on" => same_instant(expected, held),
+            _ => expected == held,
         },
-        _ => match (number(sent), number(held)) {
-            (Some(sent), Some(held)) => sent == held,
-            _ => sent == held,
+        _ => match (number(expected), number(held)) {
+            (Some(expected), Some(held)) => expected == held,
+            _ => expected == held,
         },
     }
 }
@@ -588,52 +591,6 @@ impl<'a> Session<'a> {
             ),
             Some(answer.text()),
         ))
-    }
-
-    /// Reads the rule *rule_id* (`GET ?ids=`, 200): the rule as the tenant
-    /// holds it, or `None` for one it does not hold (a `404`, or a `200`
-    /// that lists no rule). Any other answer is a refusal and nothing is
-    /// written after it.
-    pub async fn read_detection_rule(&self, rule_id: &str) -> Result<Option<Json>, ConnectorError> {
-        let url = format!(
-            "{}{RULES}?{}",
-            self.base,
-            url::form_urlencoded::Serializer::new(String::new())
-                .extend_pairs([("ids", rule_id)])
-                .finish()
-        );
-        let answer = self
-            .call(crate::transport::Method::GET, &url, None, self.cx.cancel)
-            .await?;
-        match answer.status {
-            200 => Ok(held_rule(&answer)),
-            404 => Ok(None),
-            status => Err(refused(
-                self.cx,
-                format!(
-                    "Was not able to read rule with id {rule_id} against tenant {} - Error Code {status}",
-                    self.cx.tenant.label.tenant
-                ),
-                Some(answer.text()),
-            )),
-        }
-    }
-
-    /// Whether the update *body* (the one-rule list, as sent) would change
-    /// nothing: the tenant holds the rule and [`unchanged`] accepts it. A
-    /// body that is not a list of one rule is not read against, and a rule the
-    /// tenant does not hold is sent as it was before the read.
-    async fn holds_update(&self, rule_id: &str, body: &[u8]) -> Result<bool, ConnectorError> {
-        let Ok(Json::Array(rules)) = serde_json::from_slice::<Json>(body) else {
-            return Ok(false);
-        };
-        let [sent] = rules.as_slice() else {
-            return Ok(false);
-        };
-        Ok(self
-            .read_detection_rule(rule_id)
-            .await?
-            .is_some_and(|held| unchanged(&held, sent)))
     }
 
     /// Deletes the rule *rule_id* (`delete_detection_rule`: `DELETE ?ids=`,
@@ -977,25 +934,6 @@ impl Deployer for Crowdstrike {
             let remote_id = match request.operation {
                 Operation::Create => Some(session.create_detection_rule(&request.body).await?),
                 Operation::Update | Operation::Disable => {
-                    // The body checked is the body sent: its bytes, once.
-                    if session
-                        .holds_update(&request.rule_id, &request.body)
-                        .await?
-                    {
-                        return Ok(DeployOutcome {
-                            id_change: None,
-                            sysdig: None,
-                            events: vec![
-                                crate::connector::DeployEvent::new(
-                                    crate::connector::RULE_UNCHANGED,
-                                )
-                                .with_field("rule_id", request.rule_id.clone()),
-                            ],
-                            remote_id: Some(request.rule_id.clone()),
-                            operation: request.operation,
-                            warnings: Vec::new(),
-                        });
-                    }
                     session
                         .update_detection_rule(&request.rule_id, &request.body)
                         .await?;
@@ -1270,11 +1208,11 @@ mod tests {
             r#"{"id":"cs-1","rule_id":"r-1","name":"N","description":"D","customer_id":"abc",
             "severity":70,"status":"active","tactic":"TA0002","technique":"T1059",
             "search":{"outcome":"detection","filter":"a=b","lookback":"1h0m",
-            "trigger_mode":"summary","extra":"x"},
+            "trigger_mode":"summary"},
             "operation":{"schedule":{"definition":"@every 1h0m"},"start_on":"2025-04-15T19:00:00Z",
-            "stop_on":"2026-01-01T10:00:00Z","expires_on":"2030-01-01T00:00:00Z"},
+            "stop_on":"2026-01-01T10:00:00Z"},
             "comment":"c","created_on":"2025-01-01T00:00:00Z","last_updated_on":"2025-02-01T00:00:00Z",
-            "version":4,"user_id":"u","state":"enabled"}"#,
+            "version":4,"user_id":"u","user_uuid":"uu"}"#,
         )
     }
 
@@ -1317,26 +1255,51 @@ mod tests {
     }
 
     #[test]
-    fn a_rule_held_as_sent_is_unchanged_whatever_else_the_tenant_writes() {
+    fn a_rule_held_as_expected_is_unchanged_whatever_falcon_writes_itself() {
         assert!(unchanged(&held(), &sent()));
         // The id of the update is its key, not a field.
         assert!(unchanged(
             &held(),
             &with(&sent(), "id", Some("other".into()))
         ));
-        // A change in a member the update does not send is no difference: a
-        // PATCH leaves it as it is.
+        // The members Falcon writes itself take any value.
         for path in [
-            "version",
+            "id",
+            "rule_id",
+            "created_on",
             "last_updated_on",
+            "version",
             "user_id",
-            "state",
-            "search.extra",
-            "operation.expires_on",
+            "user_uuid",
         ] {
             assert!(
                 unchanged(&with(&held(), path, Some("changed".into())), &sent()),
                 "{path}"
+            );
+            assert!(
+                unchanged(&with(&held(), path, None), &sent()),
+                "{path} absent"
+            );
+        }
+    }
+
+    #[test]
+    fn a_member_the_tenant_holds_that_is_not_expected_nor_falcons_is_a_difference() {
+        for path in [
+            "state",
+            "mitre_attack",
+            "search.extra",
+            "operation.expires_on",
+            "operation.schedule.extra",
+        ] {
+            assert!(
+                !unchanged(&with(&held(), path, Some("x".into())), &sent()),
+                "{path}"
+            );
+            // Even held empty: its form is not known.
+            assert!(
+                !unchanged(&with(&held(), path, Some("".into())), &sent()),
+                "{path} empty"
             );
         }
     }
@@ -1553,8 +1516,8 @@ mod tests {
     }
 
     #[test]
-    fn the_comment_is_compared_only_when_the_tenant_reports_one() {
-        assert!(unchanged(&with(&held(), "comment", None), &sent()));
+    fn the_comment_is_compared_like_any_member() {
+        assert!(!unchanged(&with(&held(), "comment", None), &sent()));
         assert!(!unchanged(
             &with(&held(), "comment", Some("other".into())),
             &sent()
@@ -1567,26 +1530,11 @@ mod tests {
         assert!(!unchanged(&Json::Array(vec![held()]), &sent()));
         assert!(!unchanged(&held(), &Json::Null));
         assert!(!unchanged(&held(), &Json::Array(vec![sent()])));
-        // An update that sends nothing but its id writes nothing.
-        assert!(unchanged(&held(), &parse(r#"{"id":"cs-1"}"#)));
-    }
-
-    #[test]
-    fn the_rule_a_read_answers_is_its_first_resource() {
-        let rule = |text: &str| held_rule(&answered(text));
-        assert_eq!(
-            rule(r#"{"resources":[{"id":"a","name":"N"},{"id":"b"}],"errors":[]}"#),
-            Some(parse(r#"{"id":"a","name":"N"}"#))
-        );
-        for none in [
-            r#"{"resources":[],"errors":[]}"#,
-            r#"{"resources":["a"]}"#,
-            r#"{"resources":{"id":"a"}}"#,
-            r#"{"errors":[]}"#,
-            r#"[{"id":"a"}]"#,
-            "not json",
-        ] {
-            assert_eq!(rule(none), None, "{none}");
-        }
+        // An update that sends nothing but its id holds only what Falcon writes.
+        assert!(!unchanged(&held(), &parse(r#"{"id":"cs-1"}"#)));
+        assert!(unchanged(
+            &parse(r#"{"id":"cs-1","version":2}"#),
+            &parse(r#"{"id":"cs-1"}"#)
+        ));
     }
 }
