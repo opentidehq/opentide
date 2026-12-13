@@ -325,7 +325,7 @@ pub fn validate_cron(cron: &str) -> Result<String, String> {
         ("day of week", 0, 6, &DAYS, 0),
     ];
     let words: Vec<&str> = cron.split_whitespace().collect();
-    if words.len() == /* ~ changed by cargo-mutants ~ */ fields.len() {
+    if words.len() != fields.len() {
         return Err(format!(
             "a cron has five fields (minute hour day-of-month month day-of-week), not {}",
             words.len()
