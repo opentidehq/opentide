@@ -28,6 +28,7 @@ use crate::tree::{Node, Value};
 /// which a test holds to this list).
 pub const REGISTERED: &[&str] = &[
     "objective::1.0",
+    "objective::1.1",
     "rule::1.0",
     "rule::1.1",
     "threat::1.0",

@@ -10,7 +10,7 @@ opentide organises detection content into three object families under `objects/`
 | Object | Answers | Directory | Schema | Acronym |
 |--------|---------|-----------|--------|---------|
 | **Threat** | What do we defend against? | `objects/threats/` | `threat::1.0` | TVM — Threat Vector Model |
-| **Objective** | What are we trying to detect? | `objects/objectives/` | `objective::1.0` | DOM — Detection Objective Model |
+| **Objective** | What are we trying to detect? | `objects/objectives/` | `objective::1.0`, `objective::1.1` | DOM — Detection Objective Model |
 | **Rule** | How do we detect it, on which platform? | `objects/rules/` | `rule::1.0` | MDR — Managed Detection Rule |
 
 Every object is a YAML file with a top-level `name` and a shared `metadata` block. The normative field lists live in the [specifications](/docs/specifications/); this page is the working author's tour.
@@ -101,6 +101,47 @@ objective:
         availability: Complete
         requirements: Security event logs
 ```
+
+#### Reusing a signal: `objective::1.1`
+
+`objective::1.1` is `objective::1.0` plus one shape of signal entry. Each entry of `objective.signals` is either a **definition** (the signal above, unchanged) or a **binding**, which reuses a signal that another objective defines:
+
+```yaml
+name: Lateral Movement Objective
+metadata:
+  uuid: 00000000-0000-4000-8002-000000000002
+  schema: objective::1.1
+  version: 1
+  created: 2026-01-01
+  modified: 2026-01-02
+  tlp: amber
+objective:
+  priority: High
+  type: Threat
+  description: Detect lateral movement that reuses credential-access evidence
+  composition:
+    strategy: Combined
+    description: Compose movement signals with the shared logon signal
+  signals:
+    - reuse: 00000000-0000-4000-8099-000000000001   # defined on the objective above
+    - name: Remote service logon
+      uuid: 00000000-0000-4000-8099-000000000002
+      description: A new service logon on a second host
+      severity: High
+      methodology: Statistical
+      entities: [Host::Hostname]
+      data:
+        availability: Complete
+        requirements: Security event logs
+```
+
+- A binding is `reuse` alone: the UUID of a signal definition (a UUID v4). It has no name, description, severity or data of its own; they are the definition's.
+- An entry is one or the other. `reuse` together with any definition field (`name`, `uuid`, `description`, `severity`, `methodology`, `entities`, `data`, `effort`, `detectors`, `examples`, `parent`) is [`signal_entry_mixed`](../../cli/diagnostics.md). A `reuse` that is not a UUID v4 is [`invalid_uuid`](../../cli/diagnostics.md).
+- A binding is valid only on `objective::1.1`. On an `objective::1.0` document it is [`binding_requires_1_1`](../../cli/diagnostics.md); set `metadata.schema` to `objective::1.1`, or write the signal out as a definition.
+- Definitions and bindings may interleave, and the list order is the composition order. A list of bindings alone is valid.
+- Moving a definition-only objective to `objective::1.1` changes `metadata.schema` and nothing else. `objective::1.0` is not deprecated.
+
+This release checks the shape of a binding. Whether the UUID names a definition elsewhere in the workspace is not checked yet, and the pages, the index and coverage read an objective's definitions only.
 
 ### 3. Rule — how we detect it
 

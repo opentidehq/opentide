@@ -43,7 +43,7 @@ use serde_json::{Map, Value, json};
 use crate::configuration::models::VisibilityConfig;
 use crate::configuration::types::StatusStrategy;
 use crate::keys;
-use crate::objects::objective::ObjectiveV1_0;
+use crate::objects::objective::{ObjectiveV1_0, ObjectiveV1_1};
 use crate::objects::platform::schema::root_extras as platform_root_extras;
 use crate::objects::platform::{PLATFORM_CONFIG_MODELS, Registered};
 use crate::objects::rule::{RuleV1_0, RuleV1_1};
@@ -83,6 +83,7 @@ pub fn revision_model_schema(identifier: &str) -> Option<Schema> {
         "rule::1.1" => model_schema::<RuleV1_1>(),
         "threat::1.0" => model_schema::<ThreatVectorV1_0>(),
         "objective::1.0" => model_schema::<ObjectiveV1_0>(),
+        "objective::1.1" => model_schema::<ObjectiveV1_1>(),
         _ => return None,
     })
 }
@@ -388,12 +389,13 @@ fn set_vocab(schema: &mut Value, properties: &str, parts: &[&str], contract: &st
             if !schema.pointer(&items).is_some_and(Value::is_object) {
                 continue;
             }
-            let item = deref_pointer(schema, &items);
-            if let Some(Value::Object(node)) = schema.pointer_mut(&item) {
-                node.entry("properties")
-                    .or_insert_with(|| Value::Object(Map::new()));
+            for item in item_models(schema, &items) {
+                if let Some(Value::Object(node)) = schema.pointer_mut(&item) {
+                    node.entry("properties")
+                        .or_insert_with(|| Value::Object(Map::new()));
+                }
+                set_vocab(schema, &format!("{item}/properties"), &parts[1..], contract);
             }
-            set_vocab(schema, &format!("{item}/properties"), &parts[1..], contract);
             continue;
         }
         let nested = format!("{branch}/properties");
@@ -401,6 +403,30 @@ fn set_vocab(schema: &mut Value, properties: &str, parts: &[&str], contract: &st
             set_vocab(schema, &nested, &parts[1..], contract);
         }
     }
+}
+
+/// The pointers of the models a list's items may be: the item schema with
+/// its `$ref` followed, or, when that is an `anyOf` / `oneOf` (a list of
+/// definitions and bindings), each alternative that has properties. An
+/// alternative with none (a bare type) takes no pin.
+fn item_models(schema: &Value, items: &str) -> Vec<String> {
+    let item = deref_pointer(schema, items);
+    let alternatives = ["anyOf", "oneOf"].into_iter().find_map(|key| {
+        schema
+            .pointer(&format!("{item}/{key}"))
+            .and_then(Value::as_array)
+            .filter(|list| !list.is_empty())
+            .map(|list| (key, list.len()))
+    });
+    let Some((key, count)) = alternatives else {
+        return vec![item];
+    };
+    (0..count)
+        .map(|index| format!("{item}/{key}/{index}"))
+        .filter(|pointer| schema.pointer(pointer).is_some_and(Value::is_object))
+        .map(|pointer| deref_pointer(schema, &pointer))
+        .filter(|pointer| schema.pointer(&format!("{pointer}/properties")).is_some())
+        .collect()
 }
 
 /// Whether a `type` keyword (a name or a list of names) includes `name`.

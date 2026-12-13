@@ -43,11 +43,22 @@ use regex::Regex;
 use serde_json::Value;
 
 /// The spec pages whose tables describe the models, under `specs/`.
-pub const SPEC_FILES: [&str; 3] = ["platforms/*.md", "objects/*-1.0.md", "metadata.md"];
+pub const SPEC_FILES: [&str; 4] = [
+    "platforms/*.md",
+    "objects/*-1.0.md",
+    "objects/objective-1.1.md",
+    "metadata.md",
+];
 
 /// The object revisions whose models (and every model they reach) are
 /// checked.
-pub const REVISIONS: [&str; 4] = ["rule::1.0", "rule::1.1", "threat::1.0", "objective::1.0"];
+pub const REVISIONS: [&str; 5] = [
+    "rule::1.0",
+    "rule::1.1",
+    "threat::1.0",
+    "objective::1.0",
+    "objective::1.1",
+];
 
 /// The fewest rows that must match a model field.
 pub const MIN_CHECKED: usize = 100;

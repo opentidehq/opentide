@@ -53,6 +53,14 @@ fn default_help(code: &str) -> Option<&'static str> {
         "schema_validation" => {
             "the template in .opentide/templates/ shows the field and its values"
         }
+        "binding_requires_1_1" => {
+            "set metadata.schema to objective::1.1, which takes bindings, or write the signal out \
+             as a definition"
+        }
+        "signal_entry_mixed" => {
+            "a binding is `reuse` alone: remove the other keys to reuse the signal, or remove \
+             `reuse` to define one here"
+        }
         _ => return None,
     })
 }
@@ -1100,6 +1108,14 @@ mod tests {
         assert!(default_help("invalid_uuid").is_some_and(|help| help.contains("uuidgen")));
         assert!(default_help("yaml_parse").is_some_and(|help| help.contains("indentation")));
         assert_eq!(default_help("invalid_ref"), None);
+        assert!(
+            default_help("binding_requires_1_1")
+                .is_some_and(|help| help.contains("metadata.schema to objective::1.1"))
+        );
+        assert!(
+            default_help("signal_entry_mixed")
+                .is_some_and(|help| help.starts_with("a binding is `reuse` alone"))
+        );
     }
 
     /// #1614: each reference field names the listing of what it may point at.

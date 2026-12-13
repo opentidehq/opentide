@@ -143,8 +143,11 @@ fn models_shared() -> Vec<Model> {
         objective::DetectionExample,
         objective::DetectionSignal,
         objective::ObjectiveComposition,
+        objective::SignalBinding,
         objective::ObjectiveBody,
+        objective::ObjectiveBodyV1_1,
         objective::ObjectiveV1_0,
+        objective::ObjectiveV1_1,
     ]
 }
 

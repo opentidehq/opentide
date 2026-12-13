@@ -98,7 +98,7 @@ Use this resource to decide whether `validate_query` is applicable before callin
 ## Schema and template resources
 
 The registry keys generated schemas by **schema id** (`rule::1.0`, `threat::1.0`,
-`objective::1.0`, `visibility::1.0`). The resource accepts any of these forms and
+`objective::1.0`, `objective::1.1`, `visibility::1.0`). The resource accepts any of these forms and
 resolves them to the highest matching version:
 
 | Requested | Resolves to |

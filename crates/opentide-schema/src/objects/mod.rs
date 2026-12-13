@@ -1,6 +1,6 @@
 //! The Tide object models (UC-1.3, #809): metadata, references, the rule's
 //! response, the threat vector (`threat::1.0`), the detection objective
-//! (`objective::1.0`) and the detection rule (`rule::1.0`, `rule::1.1`),
+//! (`objective::1.0`, `objective::1.1`) and the detection rule (`rule::1.0`, `rule::1.1`),
 //! with their validators.
 //!
 //! Each model follows ADR 0001: its field names, serialised names, order,
@@ -28,7 +28,8 @@ pub use any::Any;
 pub use metadata::{ObjectMetadata, ObjectReferences, Organisation, RuleMetadata, Version};
 pub use objective::{
     DetectionExample, DetectionSignal, ExternalDetector, Objective, ObjectiveBody,
-    ObjectiveComposition, ObjectiveV1_0, SignalData,
+    ObjectiveBodyV1_1, ObjectiveComposition, ObjectiveV1_0, ObjectiveV1_1, SignalBinding,
+    SignalData, SignalEntry,
 };
 pub use response::{ResponseProcedure, ResponseSearch, RuleResponse};
 pub use role::FieldRole;

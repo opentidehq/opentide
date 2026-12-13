@@ -161,10 +161,11 @@ const SCHEMAS: &[&str] = &[
     "rule::1.1",
     "threat::1.0",
     "objective::1.0",
+    "objective::1.1",
     "rule::7.0",
     "rule::0.9",
     "threat::2.0",
-    "objective::1.1",
+    "objective::7.0",
     "Rule::1.1",
     "rule",
     "rule::",
@@ -788,6 +789,7 @@ mod tests {
             (ObjectKind::RuleV1_1, "rule"),
             (ObjectKind::ThreatV1_0, "threat"),
             (ObjectKind::ObjectiveV1_0, "objective"),
+            (ObjectKind::ObjectiveV1_1, "objective"),
         ] {
             let text = valid_rule(kind, 8);
             let document = node::load(&text).expect("a generated object is YAML");

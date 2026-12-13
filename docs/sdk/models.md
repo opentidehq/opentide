@@ -23,6 +23,7 @@ issubclass(ValidationError, ValueError)    # True
 | `DetectionRule` | `rule::1.0` | `opentide.models.rule` | [rule-1.0](/docs/specifications/specs/objects/rule-1.0/) |
 | `DetectionRule_v1_1` | `rule::1.1` | `opentide.models.rule` | [rule-1.1](/docs/specifications/specs/objects/rule-1.1/) |
 | `DetectionObjective` | `objective::1.0` | `opentide.models.objective` | [objective-1.0](/docs/specifications/specs/objects/objective-1.0/) |
+| `DetectionObjective_v1_1` | `objective::1.1` | `opentide.models.objective` | [objective-1.1](/docs/specifications/specs/objects/objective-1.1/) |
 | `ThreatVector` | `threat::1.0` | `opentide.models.threat` | [threat-1.0](/docs/specifications/specs/objects/threat-1.0/) |
 
 ```python
@@ -109,6 +110,16 @@ obj                             # a DetectionObjective, read as the rule above
 obj.objective.threats           # ["…8001…"]  (threat UUIDs)
 [s.name for s in obj.objective.signals]
 ```
+
+`DetectionObjective_v1_1` (`objective::1.1`) has the same fields, with `objective` an `ObjectiveBody_v1_1`. Each entry of its `signals` is a `DetectionSignal` (a definition) or a `SignalBinding`, whose one attribute `reuse` is the UUID of a signal another objective defines:
+
+```python
+from opentide.models.objective import DetectionObjective_v1_1, SignalBinding
+objective = DetectionObjective_v1_1.model_validate(document)   # metadata.schema: objective::1.1
+[s.reuse for s in objective.objective.signals if isinstance(s, SignalBinding)]
+```
+
+`DetectionObjective_v1_1.model_validate` refuses an entry that holds `reuse` and a definition field, and a `reuse` that is not a UUID v4, as `opentide validate` does (`signal_entry_mixed`, `invalid_uuid`). `DetectionObjective` (`objective::1.0`) has no bindings.
 
 ## ThreatVector — key fields
 

@@ -35,7 +35,7 @@ The schema identifier maps predictably to files and specs:
 
 The router `opentide.schema.json` is the entry point for a JSON Schema tool (an editor's YAML extension, a CI linter) that you map `objects/**/*.yaml` to: the router applies the revision schema named in each object's `metadata.schema`. `opentide setup vscode` no longer maps it, because the opentide VS Code extension checks objects with the language server. The router:
 
-- `metadata.schema` completes to the registered object identifiers (`objective::1.0`, `rule::1.0`, `rule::1.1`, `threat::1.0`). An unknown identifier is reported on that field with the valid values.
+- `metadata.schema` completes to the registered object identifiers (`objective::1.0`, `objective::1.1`, `rule::1.0`, `rule::1.1`, `threat::1.0`). An unknown identifier is reported on that field with the valid values.
 - Each identifier has one `if`/`then` branch, combined with `allOf`. Only the branch whose identifier matches applies, so a `rule::1.1` object is checked against `rule.1.1.schema.json` and nothing else.
 - Branches reference the revision schemas by relative file name, so they resolve to the files next to the router in `.opentide/schemas/`.
 
@@ -52,6 +52,8 @@ Schema revisions are additive. When a new revision such as `rule::1.1` ships, bo
 This means a schema upgrade never forces a big-bang migration — you move objects over at your own pace.
 
 `rule::1.1` is that kind of revision. It adds optional `metadata.reviewed` and changes nothing else. `rule::1.0` stays valid and rejects the field. `opentide generate schemas` writes both `rule.1.0.schema.json` and `rule.1.1.schema.json`. `opentide generate templates` writes both templates and leaves `reviewed` commented out, so a new file does not invent a review date. List stale rules with [`opentide rules unreviewed`](../../cli/rules.md).
+
+`objective::1.1` is another. It adds one shape of `objective.signals` entry, a binding (`reuse: <signal uuid>`) that reuses a signal another objective defines, and changes nothing else: a definition-only `objective::1.0` is a valid `objective::1.1` once `metadata.schema` says so, and `objective::1.0` stays valid and rejects `reuse`. `opentide generate schemas` writes both `objective.1.0.schema.json` and `objective.1.1.schema.json`, so an editor offers `reuse` on `objective::1.1` documents only.
 
 ## What to do when
 

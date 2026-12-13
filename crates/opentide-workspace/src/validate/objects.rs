@@ -316,7 +316,9 @@ fn vocabulary_fields(schema: &Json) -> BTreeSet<String> {
 /// vocabulary pins applied: what the vocabulary walk reads
 /// (`index["metaschemas"]`, `build_schema_source_for_identifier`).
 pub fn revision_schema(identifier: &str) -> Option<&'static Json> {
-    use opentide_schema::objects::{ObjectiveV1_0, RuleV1_0, RuleV1_1, ThreatVectorV1_0};
+    use opentide_schema::objects::{
+        ObjectiveV1_0, ObjectiveV1_1, RuleV1_0, RuleV1_1, ThreatVectorV1_0,
+    };
     static SCHEMAS: OnceLock<Vec<(&str, Json)>> = OnceLock::new();
     let schemas = SCHEMAS.get_or_init(|| {
         [
@@ -329,6 +331,10 @@ pub fn revision_schema(identifier: &str) -> Option<&'static Json> {
             (
                 "objective::1.0",
                 schemars::schema_for!(ObjectiveV1_0).to_value(),
+            ),
+            (
+                "objective::1.1",
+                schemars::schema_for!(ObjectiveV1_1).to_value(),
             ),
         ]
         .into_iter()
@@ -494,8 +500,13 @@ fn schema_checks(subject: &Subject<'_>, graph: &Graph<'_>, root: Node<'_>, found
     let mut schema = None;
     match dispatch::read(subject.document, subject.family) {
         Ok(read) => {
+            let mut bindings = Vec::new();
             if let Selection::Registered(revision) = &read.selection {
                 schema = revision_schema(revision.identifier);
+                if revision.identifier == "objective::1.0" {
+                    bindings = bindings_on_1_0(root);
+                    found.issues.extend(binding_requires_1_1(subject, &bindings));
+                }
             }
             if let Err(errors) = read.result {
                 for error in errors {
@@ -505,7 +516,7 @@ fn schema_checks(subject: &Subject<'_>, graph: &Graph<'_>, root: Node<'_>, found
                         shape_rejections
                             .insert((without_indexes(&error.field_path()), input.clone()));
                     }
-                    if is_superseded_extra_key(&error) {
+                    if is_superseded_extra_key(&error) || is_under_binding(&error, &bindings) {
                         continue;
                     }
                     found.issues.push(schema_issue(&error, subject, graph));
@@ -697,6 +708,54 @@ fn leaf(path: &[String]) -> Option<&str> {
         .rev()
         .find(|part| !part.chars().all(|c| c.is_ascii_digit()))
         .map(String::as_str)
+}
+
+/// The positions of the `objective.signals` entries of an `objective::1.0` document that carry
+/// a `reuse` key: a binding, which only `objective::1.1` takes.
+fn bindings_on_1_0(root: Node<'_>) -> Vec<usize> {
+    root.get("objective")
+        .and_then(|objective| objective.get("signals"))
+        .and_then(Node::items)
+        .into_iter()
+        .flat_map(|items| items.iter().enumerate())
+        .filter(|(_, entry)| entry.get("reuse").is_some())
+        .map(|(index, _)| index)
+        .collect()
+}
+
+/// `binding_requires_1_1`: one error on each binding of an `objective::1.0`, at its `reuse`.
+fn binding_requires_1_1(subject: &Subject<'_>, bindings: &[usize]) -> Vec<Diagnostic> {
+    bindings
+        .iter()
+        .map(|index| {
+            new_issue(
+                subject,
+                "binding_requires_1_1",
+                "`reuse` binds a signal another objective defines, which only `objective::1.1` \
+                 allows; this objective is `objective::1.0`"
+                    .to_owned(),
+            )
+            .at([
+                "objective".to_owned(),
+                "signals".to_owned(),
+                index.to_string(),
+                "reuse".to_owned(),
+            ])
+        })
+        .collect()
+}
+
+/// Whether a schema error is about a binding's entry (or inside it) of an `objective::1.0`:
+/// `binding_requires_1_1` says it, and the entry's missing fields and unknown `reuse` are what
+/// the old model makes of it.
+fn is_under_binding(error: &SchemaError, bindings: &[usize]) -> bool {
+    let path = error.field_path();
+    path.len() >= 3
+        && path[0] == "objective"
+        && path[1] == "signals"
+        && path[2]
+            .parse::<usize>()
+            .is_ok_and(|index| bindings.contains(&index))
 }
 
 /// A schema error for a legacy vendor-id key, which `external_id_in_rule`
