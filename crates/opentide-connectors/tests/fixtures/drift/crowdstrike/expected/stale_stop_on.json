@@ -1,0 +1,11 @@
+{
+  "differences": [
+    {
+      "expected": null,
+      "kind": "added",
+      "observed": "2026-01-01T00:00:00Z",
+      "path": "operation.stop_on"
+    }
+  ],
+  "in_sync": false
+}

@@ -2,7 +2,7 @@
 source: crates/opentide-cli/tests/common/snapshot.rs
 description: drift/json/deploy-tenants/unsupported
 ---
-args: opentide --json drift --platform crowdstrike
+args: opentide --json drift --platform harfanglab
 exit: 0
 
 ━━━ stdout · json, 1 lines
@@ -17,45 +17,30 @@ exit: 0
       "expect": "enabled",
       "inflight": null,
       "kind": "rule",
-      "name": "CrowdStrike create rule",
+      "name": "HarfangLab Sigma rule",
       "notes": [],
-      "platform": "crowdstrike",
+      "platform": "harfanglab",
       "reason": null,
       "remote_id": null,
       "state": "unsupported",
       "status": "STAGING",
       "tenant": "lab",
-      "uuid": "00000000-0000-4000-8047-000000000021"
+      "uuid": "00000000-0000-4000-8047-000000000051"
     },
     {
       "differences": [],
       "expect": "enabled",
       "inflight": null,
       "kind": "rule",
-      "name": "CrowdStrike update rule",
+      "name": "HarfangLab YARA rule",
       "notes": [],
-      "platform": "crowdstrike",
+      "platform": "harfanglab",
       "reason": null,
       "remote_id": null,
       "state": "unsupported",
-      "status": "PRODUCTION",
+      "status": "STAGING",
       "tenant": "lab",
-      "uuid": "00000000-0000-4000-8047-000000000022"
-    },
-    {
-      "differences": [],
-      "expect": "absent",
-      "inflight": null,
-      "kind": "rule",
-      "name": "CrowdStrike retire rule",
-      "notes": [],
-      "platform": "crowdstrike",
-      "reason": null,
-      "remote_id": null,
-      "state": "unsupported",
-      "status": "REMOVED",
-      "tenant": "lab",
-      "uuid": "00000000-0000-4000-8047-000000000023"
+      "uuid": "00000000-0000-4000-8047-000000000052"
     }
   ],
   "message": "No object could be compared: no tenant with a read-back is configured",
@@ -66,7 +51,7 @@ exit: 0
       "kinds": [
         "rule"
       ],
-      "platform": "crowdstrike",
+      "platform": "harfanglab",
       "supported": false,
       "tenants": [
         "lab"
@@ -83,9 +68,9 @@ exit: 0
     "missing": 0,
     "not_deployed": 0,
     "not_reached": 0,
-    "objects": 3,
+    "objects": 2,
     "unreadable": 0,
-    "unsupported": 3
+    "unsupported": 2
   }
 }
 

@@ -64,7 +64,10 @@ A drifted rule lists each field that differs: its path (keys joined by `.`, an i
 | `sentinel` | ✅ The analytics rule's ARM resource | `holds`: a `PUT` replaces the rule, so every member held must be one ARM writes itself, empty, or a default |
 | `elastic` | ✅ `GET /api/detection_engine/rules?rule_id=` | `unchanged`: `holds` of the rule a replace would write, with the fields a replace keeps from the tenant (`actions`, `exceptions_list`) copied in |
 | `datadog` | ✅ `GET /api/v2/security_monitoring/rules/{id}` | `unchanged_check`: only the fields opentide owns; a rule whose status is `DISABLED` compares `isEnabled` alone; an anomaly rule's `evaluationWindow` and a third-party rule's `queries` and `cases` are Datadog's |
-| The other eleven | `unsupported` | |
+| `crowdstrike` | ✅ `GET /correlation-rules/entities/rules/v1?ids=`, not yet qualified | `unchanged`: the rule an update would send (`tactic` and `technique` as `""` when the block sets none), with the members Falcon writes itself ignored and every other member the tenant holds a difference. A rule the answer omits is `missing`, even when expected disabled. A removed `start`/`end` the tenant still holds is `drifted` until [#3580](https://github.com/opentidehq/opentide/issues/3580) is fixed |
+| The other ten | `unsupported` | |
+
+Not yet qualified: the platform's `drift` capability in the specifications is still `no`, the read-back has parity fixtures but no recorded tenant answer, and a member name or answer form is unverified.
 
 ## Exit codes
 
