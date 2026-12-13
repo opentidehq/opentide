@@ -94,6 +94,16 @@ toggle::pair! {
 }
 
 toggle::pair! {
+    /// `--backtest` / `--no-backtest`.
+    Backtest {
+        on: ("backtest", "backtest", "Add one backtest step per platform that can backtest: opentide backtest --changed on pull requests, its report the run's summary (a merge request note on GitLab); the default for a new pipeline; omit to keep what the existing pipeline has"),
+        off: ("no_backtest", "no-backtest", "Turn --backtest off, including one the existing pipeline records"),
+        // Hidden with the command: #3667 reveals both together.
+        hidden: true,
+    }
+}
+
+toggle::pair! {
     /// `--prune` / `--no-prune`.
     Prune {
         on: ("prune", "prune", "The production job's RELEASE deploy retires the rules whose file the push deleted (deploy --prune); the default, unless the existing pipeline records --no-prune"),
@@ -655,11 +665,12 @@ pub struct MigrateVocabScopeArgs {
 pub struct DriftScope {
     #[arg(
         long = "platform",
-        help = "Only this platform: sentinel, microsoft_defender, splunk, sentinel_one, crowdstrike, harfanglab, carbon_black_cloud, elastic, sysdig, bitdefender, graylog, exabeam, google_secops, datadog",
+        help = "Only this platform (repeatable): sentinel, microsoft_defender, splunk, sentinel_one, crowdstrike, harfanglab, carbon_black_cloud, elastic, sysdig, bitdefender, graylog, exabeam, google_secops, datadog",
+        action = clap::ArgAction::Append,
         value_name = "PLATFORM",
         value_parser = PlatformName
     )]
-    pub platform: Option<PlatformValue>,
+    pub platforms: Vec<PlatformValue>,
     #[arg(
         long = "tenant",
         help = "Only this tenant, by name (repeatable)",
@@ -873,6 +884,8 @@ pub struct SetupPipelineFields {
     pub prune: Toggle<Prune>,
     #[command(flatten)]
     pub drift: Toggle<Drift>,
+    #[command(flatten)]
+    pub backtest: Toggle<Backtest>,
     #[arg(
         long = "default-branch",
         help = "Branch that deploys and receives inflight shards (default: origin/HEAD, then the checked-out branch, then init.defaultBranch, then main; GitLab uses $CI_DEFAULT_BRANCH)"

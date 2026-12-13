@@ -1,0 +1,116 @@
+{
+  "behaviour": "Sentinel AlertPerResult: at most 150 alerts a run, the 150th a summary of the rest",
+  "source": "RFC 0023 Appendix A.1; specs/backtest.md Platforms, Sentinel. Microsoft Learn, 'Scheduled analytics rules in Microsoft Sentinel' (event grouping). The cap of 150 and the summary are UNVERIFIED (spec).",
+  "verified": false,
+  "window": {
+    "from": "2026-12-01T00:00:00Z",
+    "to": "2026-12-03T00:00:00Z"
+  },
+  "model": {
+    "unit": "per_result",
+    "trigger": {
+      "comparator": "gt",
+      "threshold": 0
+    },
+    "cap": {
+      "n": 150,
+      "past": "summary"
+    }
+  },
+  "read": {
+    "lookback": "1h",
+    "delay": "5m"
+  },
+  "cases": [
+    {
+      "name": "148_results",
+      "runs": [
+        "2026-12-01T10:05:00Z"
+      ],
+      "observations": [
+        {
+          "at": "2026-12-01T09:30:00Z",
+          "count": 148
+        }
+      ],
+      "expected": {
+        "daily": [
+          148,
+          0
+        ]
+      }
+    },
+    {
+      "name": "149_results",
+      "runs": [
+        "2026-12-01T10:05:00Z"
+      ],
+      "observations": [
+        {
+          "at": "2026-12-01T09:30:00Z",
+          "count": 149
+        }
+      ],
+      "expected": {
+        "daily": [
+          149,
+          0
+        ]
+      }
+    },
+    {
+      "name": "150_results",
+      "runs": [
+        "2026-12-01T10:05:00Z"
+      ],
+      "observations": [
+        {
+          "at": "2026-12-01T09:30:00Z",
+          "count": 150
+        }
+      ],
+      "expected": {
+        "daily": [
+          150,
+          0
+        ]
+      }
+    },
+    {
+      "name": "151_results",
+      "runs": [
+        "2026-12-01T10:05:00Z"
+      ],
+      "observations": [
+        {
+          "at": "2026-12-01T09:30:00Z",
+          "count": 151
+        }
+      ],
+      "expected": {
+        "daily": [
+          150,
+          0
+        ]
+      }
+    },
+    {
+      "name": "1000_results",
+      "runs": [
+        "2026-12-01T10:05:00Z"
+      ],
+      "observations": [
+        {
+          "at": "2026-12-01T09:30:00Z",
+          "count": 1000
+        }
+      ],
+      "expected": {
+        "daily": [
+          150,
+          0
+        ]
+      }
+    }
+  ]
+}

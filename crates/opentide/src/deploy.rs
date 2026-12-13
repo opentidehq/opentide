@@ -212,6 +212,7 @@ impl Workspace {
             uuids: options.uuids.clone(),
             files: options.files.clone(),
             platform: options.platform.clone(),
+            platforms: Vec::new(),
             wide: false,
             keep_deprecated: options.keep_deprecated,
             removed_plan: None,

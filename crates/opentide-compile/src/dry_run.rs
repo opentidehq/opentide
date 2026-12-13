@@ -36,6 +36,10 @@ pub struct Request {
     pub files: Vec<String>,
     /// `--platform`: only this platform's blocks are planned.
     pub platform: Option<String>,
+    /// More platforms to plan beside `platform`: the run plans the union of
+    /// both, every platform when both are empty (`opentide drift --platform
+    /// a --platform b`).
+    pub platforms: Vec<String>,
     /// `--wide`: blocks whose status no `--strategy` run deploys are planned
     /// too. Blocks of platforms that are not enabled, and the blocks
     /// `keep_deprecated` leaves out, are still skipped.
@@ -51,6 +55,21 @@ pub struct Request {
     /// built-in platform is when the configuration enables them, each change
     /// a create or an update from deployment state.
     pub plugins: Vec<String>,
+}
+
+impl Request {
+    /// The platforms the run is narrowed to, each once; empty for every
+    /// platform.
+    #[must_use]
+    pub fn narrowed_to(&self) -> Vec<&str> {
+        let mut named: Vec<&str> = Vec::new();
+        for platform in self.platform.iter().chain(&self.platforms) {
+            if !named.contains(&platform.as_str()) {
+                named.push(platform);
+            }
+        }
+        named
+    }
 }
 
 /// The rule files the run changed, when it reads neither `--all` nor a
@@ -603,12 +622,11 @@ fn narrowed_deployment(
     request: &Request,
 ) -> Result<IndexMap<String, Vec<String>>, Empty> {
     let mut deployment = selection.platforms.clone();
-    if let Some(platform) = &request.platform {
-        match deployment.shift_remove(platform) {
-            Some(uuids) => {
-                deployment = IndexMap::from([(platform.clone(), uuids)]);
-            }
-            None => return Err(Empty::Platform(platform.clone())),
+    let named = request.narrowed_to();
+    if !named.is_empty() {
+        deployment.retain(|platform, _| named.contains(&platform.as_str()));
+        if deployment.is_empty() {
+            return Err(Empty::Platform(named.join(", ")));
         }
     }
     if deployment.is_empty() {
@@ -673,12 +691,13 @@ fn select_rules(
     if let Some(warning) = no_commits {
         selection.warnings.insert(0, warning);
     }
-    if let Some(platform) = &request.platform {
+    let named = request.narrowed_to();
+    if !named.is_empty() {
         // `--platform`: another platform's blocks are not this run's to
         // count as left out (#1662, D11).
         selection
             .skipped
-            .retain(|entry| &entry.platform == platform);
+            .retain(|entry| named.contains(&entry.platform.as_str()));
     }
     Ok(selection)
 }

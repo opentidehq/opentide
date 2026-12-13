@@ -1,0 +1,264 @@
+# What makes a result `over` ("Statuses and levels": daily_mean, daily_peak or max_increase), `grandfathered` (Adopting the gate), `incomplete` and `no_data` ("The window", "Completeness").
+
+[budgets.gate]
+daily_mean = 5
+daily_peak = 25
+breach = "error"
+unmeasured = "error"
+estimated_breach = "warning"
+grandfather = true
+
+[budgets.gate_increase]
+daily_mean = 8
+daily_peak = 25
+max_increase = 2
+breach = "error"
+unmeasured = "error"
+estimated_breach = "warning"
+grandfather = true
+
+[budgets.no_grandfather]
+daily_mean = 5
+daily_peak = 25
+breach = "error"
+unmeasured = "error"
+estimated_breach = "warning"
+grandfather = false
+
+[budgets.unmeasured_warning]
+daily_mean = 5
+daily_peak = 25
+breach = "error"
+unmeasured = "warning"
+estimated_breach = "warning"
+grandfather = true
+
+[[case]]
+name = "exactly at both limits is within"
+budget = "gate"
+[case.result]
+fidelity = "replayed"
+daily_mean = 5
+daily_peak = 25
+[case.expect]
+status = "within"
+level = "off"
+
+[[case]]
+name = "over on the mean only"
+budget = "gate"
+[case.result]
+fidelity = "replayed"
+daily_mean = 5.1
+daily_peak = 25
+[case.expect]
+status = "over"
+level = "error"
+
+[[case]]
+name = "over on the peak only"
+budget = "gate"
+[case.result]
+fidelity = "replayed"
+daily_mean = 1
+daily_peak = 26
+[case.expect]
+status = "over"
+level = "error"
+
+[[case]]
+name = "estimated and over: estimated_breach"
+budget = "gate"
+[case.result]
+fidelity = "estimated"
+daily_mean = 41.2
+daily_peak = 97
+[case.expect]
+status = "over"
+level = "warning"
+
+[[case]]
+name = "native and over: breach"
+budget = "gate"
+[case.result]
+fidelity = "native"
+daily_mean = 41.2
+daily_peak = 97
+[case.expect]
+status = "over"
+level = "error"
+
+[[case]]
+name = "max_increase breached"
+budget = "gate_increase"
+[case.result]
+fidelity = "replayed"
+daily_mean = 8
+daily_peak = 20
+base = { daily_mean = 5, daily_peak = 20 }
+[case.expect]
+status = "over"
+level = "error"
+
+[[case]]
+name = "increase of exactly max_increase is within"
+budget = "gate_increase"
+[case.result]
+fidelity = "replayed"
+daily_mean = 8
+daily_peak = 20
+base = { daily_mean = 6, daily_peak = 20 }
+[case.expect]
+status = "within"
+level = "off"
+
+[[case]]
+name = "max_increase is not checked without a base"
+budget = "gate_increase"
+[case.result]
+fidelity = "replayed"
+daily_mean = 8
+daily_peak = 20
+[case.expect]
+status = "within"
+level = "off"
+
+[[case]]
+name = "grandfathered: no worse than a base that was already over"
+budget = "gate"
+[case.result]
+fidelity = "replayed"
+daily_mean = 41.2
+daily_peak = 97
+base = { daily_mean = 41.2, daily_peak = 97 }
+[case.expect]
+status = "grandfathered"
+level = "warning"
+
+[[case]]
+name = "worse peak than the base: over"
+budget = "gate"
+[case.result]
+fidelity = "replayed"
+daily_mean = 41.2
+daily_peak = 97
+base = { daily_mean = 45, daily_peak = 90 }
+[case.expect]
+status = "over"
+level = "error"
+
+[[case]]
+name = "worse mean than the base: over"
+budget = "gate"
+[case.result]
+fidelity = "replayed"
+daily_mean = 41.2
+daily_peak = 97
+base = { daily_mean = 40, daily_peak = 100 }
+[case.expect]
+status = "over"
+level = "error"
+
+[[case]]
+name = "base within budget: over"
+budget = "gate"
+[case.result]
+fidelity = "replayed"
+daily_mean = 41.2
+daily_peak = 97
+base = { daily_mean = 3.2, daily_peak = 9 }
+[case.expect]
+status = "over"
+level = "error"
+
+[[case]]
+name = "new rule (no base): over"
+budget = "gate"
+[case.result]
+fidelity = "replayed"
+daily_mean = 41.2
+daily_peak = 97
+[case.expect]
+status = "over"
+level = "error"
+
+[[case]]
+name = "grandfather = false: over"
+budget = "no_grandfather"
+[case.result]
+fidelity = "replayed"
+daily_mean = 41.2
+daily_peak = 97
+base = { daily_mean = 45, daily_peak = 100 }
+[case.expect]
+status = "over"
+level = "error"
+
+[[case]]
+name = "lower bound within budget is incomplete, at unmeasured"
+budget = "gate"
+[case.result]
+fidelity = "replayed"
+daily_mean = 1
+daily_peak = 5
+lower_bound = ["truncated"]
+[case.expect]
+status = "incomplete"
+level = "error"
+
+[[case]]
+name = "incomplete follows unmeasured, not breach"
+budget = "unmeasured_warning"
+[case.result]
+fidelity = "replayed"
+daily_mean = 1
+daily_peak = 5
+lower_bound = ["timed_out", "quota_exhausted"]
+[case.expect]
+status = "incomplete"
+level = "warning"
+
+[[case]]
+name = "effective window of 2 days is incomplete"
+budget = "gate"
+[case.result]
+fidelity = "replayed"
+daily_mean = 1
+daily_peak = 5
+effective_days = 2
+[case.expect]
+status = "incomplete"
+level = "error"
+
+[[case]]
+name = "effective window of 3 days is enough"
+budget = "gate"
+[case.result]
+fidelity = "replayed"
+daily_mean = 1
+daily_peak = 5
+effective_days = 3
+[case.expect]
+status = "within"
+level = "off"
+
+[[case]]
+name = "over on a 2-day window is still over (over comes first)"
+budget = "gate"
+[case.result]
+fidelity = "replayed"
+daily_mean = 41.2
+daily_peak = 97
+effective_days = 2
+[case.expect]
+status = "over"
+level = "error"
+
+[[case]]
+name = "unreachable follows unmeasured"
+budget = "unmeasured_warning"
+[case.result]
+unreachable = true
+[case.expect]
+status = "unreachable"
+level = "warning"

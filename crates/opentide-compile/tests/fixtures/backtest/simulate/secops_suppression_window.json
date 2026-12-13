@@ -1,0 +1,66 @@
+{
+  "behaviour": "SecOps options.suppression_window: after a detection for a match group, none for that group for the window",
+  "source": "RFC 0023 Appendix A.5; Google Security Operations docs, YARA-L 2.0 'options' section (suppression_window).",
+  "verified": true,
+  "window": {
+    "from": "2026-12-01T00:00:00Z",
+    "to": "2026-12-03T00:00:00Z"
+  },
+  "model": {
+    "unit": "per_event",
+    "suppression": {
+      "duration": "1h",
+      "group_by": [
+        "host"
+      ]
+    }
+  },
+  "read": {
+    "lookback": "0s",
+    "delay": "0s"
+  },
+  "cases": [
+    {
+      "name": "window_is_per_group_and_ends_at_its_end",
+      "runs": [],
+      "observations": [
+        {
+          "at": "2026-12-01T10:00:00Z",
+          "group": [
+            "a"
+          ]
+        },
+        {
+          "at": "2026-12-01T10:10:00Z",
+          "group": [
+            "b"
+          ]
+        },
+        {
+          "at": "2026-12-01T10:59:59Z",
+          "group": [
+            "a"
+          ]
+        },
+        {
+          "at": "2026-12-01T11:00:00Z",
+          "group": [
+            "a"
+          ]
+        },
+        {
+          "at": "2026-12-01T11:30:00Z",
+          "group": [
+            "a"
+          ]
+        }
+      ],
+      "expected": {
+        "daily": [
+          3,
+          0
+        ]
+      }
+    }
+  ]
+}

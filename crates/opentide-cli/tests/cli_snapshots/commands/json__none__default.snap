@@ -13248,10 +13248,10 @@ exit: 0
           "flags": [
             "--platform"
           ],
-          "help": "Only this platform: sentinel, microsoft_defender, splunk, sentinel_one, crowdstrike, harfanglab, carbon_black_cloud, elastic, sysdig, bitdefender, graylog, exabeam, google_secops, datadog",
+          "help": "Only this platform (repeatable): sentinel, microsoft_defender, splunk, sentinel_one, crowdstrike, harfanglab, carbon_black_cloud, elastic, sysdig, bitdefender, graylog, exabeam, google_secops, datadog",
           "is_flag": false,
-          "multiple": false,
-          "name": "platform",
+          "multiple": true,
+          "name": "platforms",
           "required": false,
           "secondary_flags": [],
           "type": "choice"
@@ -13385,10 +13385,10 @@ exit: 0
           "flags": [
             "--platform"
           ],
-          "help": "Only this platform: sentinel, microsoft_defender, splunk, sentinel_one, crowdstrike, harfanglab, carbon_black_cloud, elastic, sysdig, bitdefender, graylog, exabeam, google_secops, datadog",
+          "help": "Only this platform (repeatable): sentinel, microsoft_defender, splunk, sentinel_one, crowdstrike, harfanglab, carbon_black_cloud, elastic, sysdig, bitdefender, graylog, exabeam, google_secops, datadog",
           "is_flag": false,
-          "multiple": false,
-          "name": "platform",
+          "multiple": true,
+          "name": "platforms",
           "required": false,
           "secondary_flags": [],
           "type": "choice"
