@@ -32,7 +32,8 @@ const WRITES: [&str; 18] = [
 ];
 
 /// What a read-back must call: the read of the rule.
-const READS: [(&str, &str); 11] = [
+const READS: [(&str, &str); 12] = [
+    ("bitdefender", "list_rules("),
     ("sentinel", ".read(cx"),
     ("elastic", ".get_rule("),
     ("datadog", ".get_rule("),
@@ -77,6 +78,7 @@ fn each_read_back_calls_only_the_platforms_read() {
         let auditor = format!(
             "impl crate::connector::Auditor for {} {{",
             match platform {
+                "bitdefender" => "Bitdefender",
                 "sentinel" => "Sentinel",
                 "elastic" => "Elastic",
                 "carbon_black" => "CarbonBlack",
@@ -113,7 +115,20 @@ fn each_read_back_calls_only_the_platforms_read() {
 /// CrowdStrike's `sent_by_update` is not listed: it builds the update's body
 /// with `opentide_compile::crowdstrike::update_rule`, a pure function that
 /// sends nothing, whose name is a write helper's by this list.
-const HELPERS: [(&str, &[&str]); 11] = [
+const HELPERS: [(&str, &[&str]); 12] = [
+    (
+        "bitdefender.rs",
+        &[
+            "pub fn list_params(",
+            "pub fn list_page(",
+            "fn audit_error(",
+            "pub async fn list_rules(",
+            "pub fn held_rule(",
+            "pub fn sent_by_update(",
+            "pub fn differences(",
+            "pub fn unchanged(",
+        ],
+    ),
     (
         "carbon_black.rs",
         &[
@@ -244,6 +259,33 @@ fn the_helpers_a_read_back_calls_write_nothing() {
     }
 }
 
+/// GravityZone's JSON-RPC is all `POST`, so the verb says nothing: what a
+/// read-back sends is the method it names. Bitdefender's names `LIST` alone.
+#[test]
+fn bitdefenders_read_back_names_only_the_list_method() {
+    let text = source("bitdefender.rs");
+    let reading = [
+        item(&text, "pub async fn list_rules("),
+        item(&text, "impl crate::connector::Auditor for Bitdefender {"),
+    ];
+    for part in reading {
+        for method in [
+            "CREATE",
+            "UPDATE",
+            "DELETE",
+            "createCustomRule",
+            "updateCustomRule",
+        ] {
+            assert!(
+                !part.contains(method),
+                "the read-back names `{method}`:\n{part}"
+            );
+        }
+    }
+    let squeezed: String = reading[0].split_whitespace().collect();
+    assert!(squeezed.contains(".call(LIST,"), "{squeezed}");
+}
+
 #[test]
 fn the_check_is_not_vacuous() {
     // The deploy of each platform, beside its read-back, does write.
@@ -256,6 +298,7 @@ fn the_check_is_not_vacuous() {
         ("exabeam", "update_rule"),
         ("google_secops", "update_text"),
         ("crowdstrike", "update_detection_rule"),
+        ("bitdefender", "deploy_rule_with"),
         ("splunk", "update_saved_search"),
         ("graylog", "client.update("),
     ] {
@@ -297,5 +340,19 @@ fn the_drift_command_reaches_no_writer() {
             !markdown.contains(writer),
             "the Markdown report reaches `{writer}`"
         );
+    }
+}
+
+/// A connector that keeps what it read must forget it when a run begins, or a
+/// second run would answer with the first's listing.
+#[test]
+fn the_drift_command_begins_each_run_and_the_caching_auditors_forget() {
+    let command = std::fs::read_to_string(
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../opentide-cli/src/commands/drift.rs"),
+    )
+    .unwrap();
+    assert!(command.contains("auditor.begin_run()"));
+    for file in ["bitdefender.rs", "carbon_black.rs"] {
+        assert!(source(file).contains("fn begin_run(&self)"), "{file}");
     }
 }

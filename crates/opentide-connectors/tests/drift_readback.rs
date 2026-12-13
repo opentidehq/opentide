@@ -1481,6 +1481,37 @@ async fn a_run_reads_the_watchlist_once_and_each_report_once_and_writes_nothing(
     );
 }
 
+/// A run forgets what an earlier run read: with `begin_run` between two runs
+/// the tenant is read twice, without it once.
+#[tokio::test]
+async fn a_second_run_reads_the_tenant_afresh_after_begin_run() {
+    use opentide_connectors::connector::Auditor as _;
+    let stand = Stand::carbon_black().await;
+    cbc_watchlist(&stand, &["report-1"]).await;
+    cbc_report(&stand, "report-1", 200, held("as_deployed")).await;
+    let platform = carbon_black::CarbonBlack::default();
+    let watchlists = |received: Vec<String>| {
+        received
+            .iter()
+            .filter(|line| line.ends_with("/watchlists"))
+            .count()
+    };
+    platform.begin_run();
+    for _ in 0..3 {
+        stand
+            .audit(&platform, &cbc_request(None, Expect::Present, false))
+            .await
+            .unwrap();
+    }
+    assert_eq!(watchlists(stand.received().await), 1, "one run, one read");
+    platform.begin_run();
+    stand
+        .audit(&platform, &cbc_request(None, Expect::Present, false))
+        .await
+        .unwrap();
+    assert_eq!(watchlists(stand.received().await), 2, "two runs, two reads");
+}
+
 /// A second tenant is read for itself, never from the first's cache.
 #[tokio::test]
 async fn a_tenant_is_never_served_from_another_tenants_reads() {

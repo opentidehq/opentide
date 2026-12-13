@@ -1,0 +1,11 @@
+{
+  "differences": [
+    {
+      "expected": 0,
+      "kind": "changed",
+      "observed": 1,
+      "path": "settings.status"
+    }
+  ],
+  "in_sync": false
+}

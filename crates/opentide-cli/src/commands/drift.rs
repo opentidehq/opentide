@@ -497,6 +497,20 @@ fn audit_all(
             .or_default()
             .push(rule);
     }
+    // Each auditor forgets what an earlier run read before this run reads any
+    // tenant.
+    let platforms: std::collections::BTreeSet<&str> = by_tenant
+        .keys()
+        .map(|(platform, _)| platform.as_str())
+        .collect();
+    for platform in platforms {
+        if let Some(auditor) = registry
+            .get(platform)
+            .and_then(|connector| connector.auditor())
+        {
+            auditor.begin_run();
+        }
+    }
     let mut findings = Vec::new();
     for ((platform, tenant), rules) in by_tenant {
         let auditor = registry

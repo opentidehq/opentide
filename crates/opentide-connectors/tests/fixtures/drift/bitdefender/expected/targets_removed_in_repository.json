@@ -1,0 +1,18 @@
+{
+  "differences": [
+    {
+      "expected": {},
+      "kind": "changed",
+      "observed": {
+        "endpointTags": [
+          {
+            "companyId": "61827b8036492c2fc0718722",
+            "tagId": "5b680f6fb1a43d860a7b23c8"
+          }
+        ]
+      },
+      "path": "targets"
+    }
+  ],
+  "in_sync": false
+}

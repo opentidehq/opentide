@@ -30,8 +30,8 @@ use opentide_connectors::google_secops::audit as google_secops;
 use opentide_connectors::google_secops::deploy::holds as google_secops_holds;
 use opentide_connectors::splunk::{self, SavedSearch};
 use opentide_connectors::{
-    carbon_black, crowdstrike, datadog, elastic, exabeam, graylog, harfanglab, microsoft_defender,
-    sentinel,
+    bitdefender, carbon_black, crowdstrike, datadog, elastic, exabeam, graylog, harfanglab,
+    microsoft_defender, sentinel,
 };
 
 fn root() -> PathBuf {
@@ -213,6 +213,18 @@ fn datadog_drift_is_the_deploys_check_and_explains_it() {
                 held.as_object().unwrap(),
             )
             .is_empty()
+        },
+    );
+}
+
+#[test]
+fn bitdefender_drift_is_the_deploys_check_and_explains_it() {
+    check(
+        "bitdefender",
+        |request, held| bitdefender::audit_held(request, Some(held)),
+        |request, held| {
+            let sent = bitdefender::sent_by_update(request, held).unwrap();
+            !bitdefender::unchanged(held, &sent)
         },
     );
 }

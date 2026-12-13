@@ -1,0 +1,17 @@
+{
+  "differences": [
+    {
+      "expected": [
+        "opentide",
+        "opentide:6b0e1f0a-3c52-4a52-9d44-0f6c1e1a7b11"
+      ],
+      "kind": "changed",
+      "observed": [
+        "opentide:6b0e1f0a-3c52-4a52-9d44-0f6c1e1a7b11",
+        "opentide"
+      ],
+      "path": "tags"
+    }
+  ],
+  "in_sync": false
+}

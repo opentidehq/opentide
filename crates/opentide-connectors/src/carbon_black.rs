@@ -1691,6 +1691,14 @@ impl CarbonBlack {
 }
 
 impl crate::connector::Auditor for CarbonBlack {
+    /// Forgets every tenant's reads: a run never answers with an older run's.
+    fn begin_run(&self) {
+        self.reads
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .clear();
+    }
+
     /// The lookup a deploy makes before it writes (the watchlist, its
     /// `report_ids`, then `reports/<id>`), and the verdict of the deploy's own
     /// decision (`next_report`, which calls [`unchanged`]): the rule is in

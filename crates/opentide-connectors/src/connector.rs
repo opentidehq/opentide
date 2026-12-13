@@ -1640,6 +1640,12 @@ impl From<ConnectorError> for AuditError {
 /// deploy makes before it writes. A platform whose API cannot read a rule
 /// back has no `Auditor` ([`Platform::auditor`]), never a faked pass.
 pub trait Auditor: Send + Sync {
+    /// Called once for each auditor before a run reads any tenant. An auditor
+    /// that keeps what it read of a tenant for the run (a listing every rule
+    /// is looked up in) forgets it here, so that a connector used for a second
+    /// run never answers with the first run's reads.
+    fn begin_run(&self) {}
+
     /// Reads *request*'s rule on the tenant and compares it.
     fn audit<'a>(
         &'a self,

@@ -414,7 +414,7 @@ fn bitdefender_has_no_prober_because_its_client_speaks_no_read() {
     // deleteCustomRule only; a probe would have to invent a request, or pass
     // without one. doctor reports the platform as not checked instead.
     assert!(
-        opentide_connectors::bitdefender::Bitdefender
+        opentide_connectors::bitdefender::Bitdefender::default()
             .prober()
             .is_none()
     );

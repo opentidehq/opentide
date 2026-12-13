@@ -1,0 +1,19 @@
+{
+  "create_form_body": {
+    "compiled": "create-form"
+  },
+  "disabled_rule_found_active": {
+    "compiled": "disable",
+    "disabled": true
+  },
+  "disabled_rule_in_sync": {
+    "compiled": "disable",
+    "disabled": true
+  },
+  "targets_read_as_companies": {
+    "compiled": "companies"
+  },
+  "targets_removed_in_repository": {
+    "compiled": "no-targets"
+  }
+}

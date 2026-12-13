@@ -227,7 +227,7 @@ pub fn builtin_with(environment: &Environment) -> Registry {
         Box::new(carbon_black::CarbonBlack::default()),
         Box::new(elastic::Elastic),
         Box::new(sysdig::Sysdig::default()),
-        Box::new(bitdefender::Bitdefender),
+        Box::new(bitdefender::Bitdefender::default()),
         Box::new(graylog::Graylog::new()),
         Box::new(exabeam::Exabeam::new()),
         // Application Default Credentials are the environment's ambient

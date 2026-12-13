@@ -1123,7 +1123,7 @@ fn an_unset_api_key_variable_is_refused_before_any_call() {
 fn the_platform_deploys_from_create_params() {
     use opentide_connectors::Platform as _;
     use opentide_connectors::connector::{DeployRequest, Operation};
-    let platform = bitdefender::Bitdefender;
+    let platform = bitdefender::Bitdefender::default();
     assert_eq!(platform.id(), "bitdefender");
     let deployer = platform.deployer().unwrap();
     assert!(platform.live_validator().is_none() && platform.query_runner().is_none());
@@ -1186,7 +1186,7 @@ fn the_platform_keeps_the_warnings_before_a_refusal_and_scopes_a_refused_key() {
     let refusal = DeployFailure::new("deployment_state_ignored", "deployment state is ignored");
     let request =
         DeployRequest::new(GONE, Operation::Update, body.clone()).refusing_recreate(refusal);
-    let error = block_on(bitdefender::Bitdefender.deploy(cx, &request))
+    let error = block_on(bitdefender::Bitdefender::default().deploy(cx, &request))
         .unwrap()
         .unwrap_err();
     assert_eq!(run.methods(), ["updateCustomRule"]);
@@ -1216,7 +1216,7 @@ fn the_platform_keeps_the_warnings_before_a_refusal_and_scopes_a_refused_key() {
         cancel: &cancel,
     };
     let request = DeployRequest::new("", Operation::Create, body);
-    let error = block_on(bitdefender::Bitdefender.deploy(cx, &request))
+    let error = block_on(bitdefender::Bitdefender::default().deploy(cx, &request))
         .unwrap()
         .unwrap_err();
     assert_eq!(error.scope, DeployScope::Tenant);
