@@ -1,0 +1,19 @@
+{
+  "data": {
+    "description": "PowerShell started with an encoded command.",
+    "expirationMode": "Permanent",
+    "name": "Encoded PowerShell",
+    "networkQuarantine": false,
+    "queryLang": "2.0",
+    "queryType": "events",
+    "s1ql": "event.type = \"Process Creation\" AND tgt.process.cmdline contains \"-enc\"",
+    "severity": "High",
+    "status": "Active",
+    "treatAsThreat": "Suspicious"
+  },
+  "filter": {
+    "siteIds": [
+      "1900000000000000077"
+    ]
+  }
+}

@@ -1422,16 +1422,6 @@ args = ["drift", "--kind", "rule", "--allow-drift"]
 fixtures = ["drift-unbound"]
 env = { DATADOG_EU_API_KEY = "golden-stand-in-credential", DATADOG_EU_APP_KEY = "golden-stand-in-credential", DATADOG_US_API_KEY = "golden-stand-in-credential", DATADOG_US_APP_KEY = "golden-stand-in-credential" }
 
-# Nothing could be compared: every rule is on a platform with no read-back
-# (SentinelOne). This case needs a platform with no auditor: it moves to
-# another when SentinelOne gains one, and is retired when none is left.
-# `skipped`, exit 0: a run that compared nothing is never a pass.
-[[case]]
-command = "drift"
-variant = "unsupported"
-args = ["drift", "--platform", "sentinel_one"]
-fixtures = ["deploy-tenants"]
-
 # Sysdig's other kinds (#3627, drift 1.4): the Falco entries of the file, the
 # memberships of each rule and the policy names, beside its rules. Credentials
 # unset: no tenant is opened, so every entry is `not_reached`, and the rule to

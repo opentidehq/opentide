@@ -31,7 +31,7 @@ use opentide_connectors::google_secops::deploy::holds as google_secops_holds;
 use opentide_connectors::splunk::{self, SavedSearch};
 use opentide_connectors::{
     bitdefender, carbon_black, crowdstrike, datadog, elastic, exabeam, graylog, harfanglab,
-    microsoft_defender, sentinel, sysdig,
+    microsoft_defender, sentinel, sentinel_one, sysdig,
 };
 
 fn root() -> PathBuf {
@@ -258,6 +258,18 @@ fn crowdstrike_drift_is_the_deploys_check_and_explains_it() {
         |request, held| {
             let sent = crowdstrike::sent_by_update(request, held).unwrap();
             !crowdstrike::unchanged(held, &sent)
+        },
+    );
+}
+
+#[test]
+fn sentinel_one_drift_is_the_deploys_check_and_explains_it() {
+    check(
+        "sentinel_one",
+        |request, held| sentinel_one::audit_held(request, Some(held)),
+        |request, held| {
+            let sent = sentinel_one::sent_by_update(request).unwrap();
+            !sentinel_one::unchanged(held, sent)
         },
     );
 }

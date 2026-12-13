@@ -1,0 +1,22 @@
+{
+  "cool_off_added_by_hand": {
+    "compiled": "no-cool-off"
+  },
+  "correlation_in_sync": {
+    "compiled": "correlation"
+  },
+  "correlation_subquery_added": {
+    "compiled": "correlation"
+  },
+  "correlation_subquery_edited": {
+    "compiled": "correlation"
+  },
+  "disabled_rule_found_active": {
+    "compiled": "disable",
+    "disabled": true
+  },
+  "disabled_rule_in_sync": {
+    "compiled": "disable",
+    "disabled": true
+  }
+}

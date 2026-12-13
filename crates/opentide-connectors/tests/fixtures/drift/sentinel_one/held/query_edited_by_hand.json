@@ -1,0 +1,31 @@
+{
+  "accountId": "1900000000000000010",
+  "accountName": "Account",
+  "coolOffSetting": {
+    "renotifyMinutes": 30
+  },
+  "correlationParams": null,
+  "createdAt": "2026-11-02T09:14:07.123456Z",
+  "creator": "opentide",
+  "creatorId": "1900000000000000555",
+  "description": "PowerShell started with an encoded command.",
+  "expiration": null,
+  "expirationMode": "Permanent",
+  "generatedAlerts": 0,
+  "groupId": null,
+  "groupName": null,
+  "id": "1900000000000000001",
+  "lastAlertTime": null,
+  "name": "Encoded PowerShell",
+  "networkQuarantine": false,
+  "queryLang": "2.0",
+  "queryType": "events",
+  "s1ql": "event.type = \"Process Creation\"",
+  "scope": "site",
+  "severity": "High",
+  "siteId": "1900000000000000077",
+  "siteName": "Site",
+  "status": "Active",
+  "treatAsThreat": "Suspicious",
+  "updatedAt": "2026-11-02T09:14:07.123456Z"
+}

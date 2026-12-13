@@ -32,8 +32,9 @@ const WRITES: [&str; 18] = [
 ];
 
 /// What a read-back must call: the read of the rule.
-const READS: [(&str, &str); 13] = [
+const READS: [(&str, &str); 14] = [
     ("bitdefender", "list_rules("),
+    ("sentinel_one", ".get_rule("),
     ("sentinel", ".read(cx"),
     ("elastic", ".get_rule("),
     ("datadog", ".get_rule("),
@@ -88,6 +89,7 @@ fn each_read_back_calls_only_the_platforms_read() {
                 "exabeam" => "Exabeam",
                 "google_secops" => "GoogleSecops",
                 "crowdstrike" => "Crowdstrike",
+                "sentinel_one" => "SentinelOne",
                 "splunk" => "Splunk",
                 "sysdig" => "Sysdig",
                 "graylog" => "Graylog",
@@ -117,7 +119,19 @@ fn each_read_back_calls_only_the_platforms_read() {
 /// CrowdStrike's `sent_by_update` is not listed: it builds the update's body
 /// with `opentide_compile::crowdstrike::update_rule`, a pure function that
 /// sends nothing, whose name is a write helper's by this list.
-const HELPERS: [(&str, &[&str]); 13] = [
+const HELPERS: [(&str, &[&str]); 14] = [
+    (
+        "sentinel_one.rs",
+        &[
+            "pub fn held_rule(",
+            "pub fn sent_by_update(",
+            "pub fn differences(",
+            "fn explain(",
+            "fn names_id(",
+            "fn wanted_scope(",
+            "pub fn unchanged(",
+        ],
+    ),
     (
         "bitdefender.rs",
         &[
@@ -314,6 +328,7 @@ fn the_check_is_not_vacuous() {
         ("exabeam", "update_rule"),
         ("google_secops", "update_text"),
         ("crowdstrike", "update_detection_rule"),
+        ("sentinel_one", "create_update_rule"),
         ("bitdefender", "deploy_rule_with"),
         ("splunk", "update_saved_search"),
         ("sysdig", "update_rule"),

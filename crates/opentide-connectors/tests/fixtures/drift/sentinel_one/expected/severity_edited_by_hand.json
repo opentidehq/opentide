@@ -1,0 +1,11 @@
+{
+  "differences": [
+    {
+      "expected": "High",
+      "kind": "changed",
+      "observed": "Critical",
+      "path": "severity"
+    }
+  ],
+  "in_sync": false
+}
