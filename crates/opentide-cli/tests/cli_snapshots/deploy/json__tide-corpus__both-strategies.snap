@@ -390,6 +390,7 @@ exit: 0
                     "urls": []
                   },
                   "eventGroupingKind": "alertPerEvent",
+                  "recommendedActions": "",
                   "severity": "high",
                   "tactics": [
                     {

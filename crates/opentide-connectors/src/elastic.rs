@@ -86,6 +86,41 @@ const KIBANA_WRITES: [&str; 10] = [
     "execution_summary",
 ];
 
+/// The body a replace sends for a rule the tenant holds (`remote`, as its
+/// lookup answered), from the body the block compiles to (`compiled`) and
+/// the rule's `elastic` block (`block`, `null` when the request had none):
+/// `compiled` completed from the tenant. A field the block cannot set keeps
+/// the tenant's value ([`PRESERVED_FIELDS`]), and so does one the block can
+/// set when the block has no table for it (`actions`, `exceptions`), which a
+/// person manages in Kibana. Where the block has the table (`block.actions`,
+/// `block.exceptions`), it is the whole truth: a field it no longer sends is
+/// not copied back: the update is a `PUT`, which replaces the rule, so the
+/// body's omission clears it, and [`holds`] reports the tenant's non-empty
+/// value as a difference. The deploy sends this body and skips the write when
+/// [`holds`] accepts it, and so does drift.
+pub fn update_body(remote: &Json, compiled: &Json, block: &Json) -> Json {
+    let mut body = compiled.as_object().cloned().unwrap_or_default();
+    let actions = block.get("actions").and_then(Json::as_object).is_some();
+    let exceptions = block.get("exceptions").and_then(Json::as_object).is_some();
+    for key in PRESERVED_FIELDS {
+        if body.contains_key(key) {
+            continue;
+        }
+        let Some(value) = remote.get(key) else {
+            continue;
+        };
+        let managed = match key {
+            "actions" | "response_actions" | "timeline_id" | "timeline_title" => actions,
+            "exceptions_list" => exceptions,
+            _ => false,
+        };
+        if !managed {
+            body.insert(key.into(), value.clone());
+        }
+    }
+    Json::Object(body)
+}
+
 /// The value Kibana gives `key` when a rule leaves it out, where it is not
 /// empty ([`holds`]).
 fn kibana_default(key: &str) -> Option<Json> {
@@ -1300,14 +1335,7 @@ impl Elastic {
                 error: "refusing to modify prebuilt rule".into(),
             }));
         }
-        for key in PRESERVED_FIELDS {
-            if !compiled.contains_key(key)
-                && let Some(value) = remote.get(key)
-            {
-                compiled.insert(key.into(), value.clone());
-            }
-        }
-        let compiled = Json::Object(compiled);
+        let compiled = update_body(&remote, &Json::Object(compiled), &rule.block);
         // The tenant holds the rule as a replace would write it: nothing to
         // send (#1711).
         if holds(&remote, &compiled) {
@@ -3595,6 +3623,84 @@ mod tests {
     /// The JSON text `text` as a rule body.
     fn rule_json(text: &str) -> Json {
         Json::parse(text).unwrap()
+    }
+
+    /// The body a replace sends for `block`, `payload` and the tenant's rule
+    /// `remote`, as `update_body` completes it.
+    fn completed(payload: &str, remote: &str, block: &str) -> Json {
+        update_body(&rule_json(remote), &rule_json(payload), &rule_json(block))
+    }
+
+    /// A field the block's `actions` or `exceptions` table no longer sends is
+    /// left out of the body, not copied back from the tenant (RFC 0024
+    /// section 11.2): the `PUT` replaces the rule, and `holds` reports the
+    /// tenant's value as a difference. A field the block has no table for,
+    /// or cannot set, keeps the tenant's value, and a rule the tenant holds
+    /// as compiled is still skipped.
+    #[test]
+    fn a_field_a_block_table_no_longer_sends_is_dropped_not_kept() {
+        let remote = r#"{"actions": [{"id": "c1"}], "response_actions": [{"action_type_id": ".endpoint"}],
+            "timeline_id": "t1", "timeline_title": "T", "exceptions_list": [{"id": "e1"}],
+            "throttle": "rule", "output_index": ".alerts"}"#;
+        // Both tables are in the block and send nothing of these.
+        let both = r#"{"actions": {"notify": null}, "exceptions": {"endpoint": false}}"#;
+        let body = completed(r#"{"rule_id": "r"}"#, remote, both);
+        assert_eq!(
+            body,
+            rule_json(r#"{"rule_id": "r", "throttle": "rule", "output_index": ".alerts"}"#)
+        );
+        assert!(!holds(&rule_json(remote), &body));
+        // Each managed key, held non-empty and omitted, is a difference.
+        for key in [
+            "actions",
+            "response_actions",
+            "timeline_id",
+            "timeline_title",
+            "exceptions_list",
+        ] {
+            let held = rule_json(remote)
+                .as_object()
+                .unwrap()
+                .get(key)
+                .unwrap()
+                .clone();
+            let mut held_rule = Object::new();
+            held_rule.insert("rule_id".into(), "r".into());
+            held_rule.insert(key.into(), held);
+            let body = completed(
+                r#"{"rule_id": "r"}"#,
+                &Json::Object(held_rule.clone()).to_text(),
+                both,
+            );
+            assert_eq!(body, rule_json(r#"{"rule_id": "r"}"#), "{key}");
+            assert!(!holds(&Json::Object(held_rule), &body), "{key}");
+        }
+        // No table in the block: the tenant's own stay.
+        let body = completed(r#"{"rule_id": "r"}"#, remote, r#"{"actions": null}"#);
+        let mut kept = rule_json(remote).as_object().cloned().unwrap();
+        kept.insert("rule_id".into(), "r".into());
+        assert_eq!(body, Json::Object(kept));
+        // One the block still sends is kept; `respond` removed is dropped.
+        let body = completed(
+            r#"{"rule_id": "r", "actions": [{"id": "c2"}]}"#,
+            r#"{"actions": [{"id": "c1"}], "response_actions": [{"a": 1}]}"#,
+            r#"{"actions": {"notify": [{"id": "c2"}]}}"#,
+        );
+        assert_eq!(
+            body,
+            rule_json(r#"{"rule_id": "r", "actions": [{"id": "c2"}]}"#)
+        );
+        // A field the tenant holds empty is no difference, so an unchanged
+        // read-back still skips.
+        let held = r#"{"id": "k", "rule_id": "r", "actions": [], "exceptions_list": [],
+            "timeline_id": "", "revision": 3, "max_signals": 100, "interval": "5m"}"#;
+        let body = completed(
+            r#"{"rule_id": "r"}"#,
+            held,
+            r#"{"actions": {}, "exceptions": {}}"#,
+        );
+        assert_eq!(body, rule_json(r#"{"rule_id": "r"}"#));
+        assert!(holds(&rule_json(held), &body));
     }
 
     /// A rule Kibana holds as a replace would leave it is not written again

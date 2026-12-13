@@ -322,6 +322,38 @@ impl SavedSearch {
         })
     }
 
+    /// Whether the tenant answers the saved search as disabled (`disabled`
+    /// `1` or `true`); one that answers no `disabled` is not.
+    #[must_use]
+    pub fn disabled(&self) -> bool {
+        self.content
+            .iter()
+            .find(|(name, _)| name == "disabled")
+            .is_some_and(|(_, held)| flag(held) == Some(true))
+    }
+
+    /// The settings a deploy of *settings* writes to this saved search: a
+    /// request that says nothing of `disabled` wants the saved search enabled
+    /// (only a DISABLEMENT status sends `disabled=true`), so one the tenant
+    /// answers as disabled, by hand, gets an explicit `disabled=false`, not
+    /// left to omission. Otherwise *settings* as they are. Pure: the deploy
+    /// and the drift check both read it.
+    #[must_use]
+    pub fn wanted(&self, settings: &Object) -> Object {
+        let mut wanted = settings.clone();
+        if !settings.contains_key("disabled") && self.disabled() {
+            wanted.insert("disabled".into(), Json::Str("false".into()));
+        }
+        wanted
+    }
+
+    /// Whether a deploy of *settings* changes nothing: the tenant holds
+    /// [`SavedSearch::wanted`] of them ([`SavedSearch::holds`]).
+    #[must_use]
+    pub fn unchanged(&self, settings: &Object) -> bool {
+        self.holds(&self.wanted(settings))
+    }
+
     /// Whether the saved search already has every one of *settings*, as
     /// an update would write them (#1711): an update only writes the
     /// settings it sends, so the others are not compared. Splunk answers a
@@ -1001,13 +1033,6 @@ impl Splunk {
         settings: &Object,
         deletion: bool,
     ) -> Result<Option<bool>, ConnectorError> {
-        let mut first = settings.clone();
-        let mut second = Object::new();
-        for key in SECOND_STAGE {
-            if let Some(value) = first.shift_remove(key) {
-                second.insert(key.into(), value);
-            }
-        }
         let query = settings
             .get("search")
             .map(Json::to_text)
@@ -1021,8 +1046,16 @@ impl Splunk {
             self.delete_saved_search(cx, name).await?;
             return Ok(None);
         }
-        if saved.holds(settings) {
+        // The body checked is the body sent: `wanted` (RFC 0024 §11.2).
+        if saved.unchanged(settings) {
             return Ok(Some(false));
+        }
+        let mut first = saved.wanted(settings);
+        let mut second = Object::new();
+        for key in SECOND_STAGE {
+            if let Some(value) = first.shift_remove(key) {
+                second.insert(key.into(), value);
+            }
         }
         self.update_saved_search(cx, &saved, &first).await?;
         if !second.is_empty() {
@@ -1507,6 +1540,65 @@ mod tests {
         let mut listed = sent;
         listed.insert("alert.severity".into(), Json::Array(vec![Json::Int(5)]));
         assert!(!saved.holds(&listed));
+    }
+
+    /// The tenant answers a saved search as disabled when its `disabled` is
+    /// a true Splunk boolean; no answer, `0` and `false` are not.
+    #[test]
+    fn a_saved_search_is_disabled_when_the_tenant_answers_it_true() {
+        let with = |held: &[(&str, &str)]| SavedSearch {
+            path: "saved/searches/r".into(),
+            search: None,
+            content: held
+                .iter()
+                .map(|(key, value)| ((*key).to_owned(), (*value).to_owned()))
+                .collect(),
+        };
+        assert!(with(&[("disabled", "1")]).disabled());
+        assert!(with(&[("disabled", "True")]).disabled());
+        assert!(!with(&[("disabled", "0")]).disabled());
+        assert!(!with(&[("disabled", "false")]).disabled());
+        assert!(!with(&[("disabled", "")]).disabled());
+        assert!(!with(&[("is_scheduled", "1")]).disabled());
+        assert!(!with(&[]).disabled());
+    }
+
+    /// `unchanged` and `wanted` read `disabled` even when the request sends
+    /// none: held `1` or `0` or unanswered, against sent nothing or `true`.
+    #[test]
+    fn a_deploy_is_unchanged_when_the_disabled_the_tenant_holds_is_the_one_wanted() {
+        let with = |disabled: Option<&str>| SavedSearch {
+            path: "saved/searches/r".into(),
+            search: None,
+            content: disabled
+                .map(|value| ("disabled".to_owned(), value.to_owned()))
+                .into_iter()
+                .chain([("cron_schedule".to_owned(), "7 * * * *".to_owned())])
+                .collect(),
+        };
+        let none: Object = [("cron_schedule".to_owned(), Json::Str("7 * * * *".into()))]
+            .into_iter()
+            .collect();
+        let mut disabling = none.clone();
+        disabling.insert("disabled".into(), Json::Str("true".into()));
+
+        // Nothing sent: only a tenant that holds it disabled differs.
+        assert!(!with(Some("1")).unchanged(&none));
+        assert!(with(Some("0")).unchanged(&none));
+        assert!(with(None).unchanged(&none));
+        // `true` sent: only a tenant that holds it disabled is the same.
+        assert!(with(Some("1")).unchanged(&disabling));
+        assert!(!with(Some("0")).unchanged(&disabling));
+        assert!(!with(None).unchanged(&disabling));
+
+        // The body written is the one checked.
+        let mut enabling = none.clone();
+        enabling.insert("disabled".into(), Json::Str("false".into()));
+        assert_eq!(with(Some("1")).wanted(&none), enabling);
+        assert_eq!(with(Some("0")).wanted(&none), none);
+        assert_eq!(with(None).wanted(&none), none);
+        assert_eq!(with(Some("1")).wanted(&disabling), disabling);
+        assert_eq!(with(Some("0")).wanted(&disabling), disabling);
     }
 
     /// A JSON null is sent as the text `null` (`form`), so it is never held,
