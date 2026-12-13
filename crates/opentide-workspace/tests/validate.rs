@@ -1053,6 +1053,124 @@ mod validate {
         assert!(with_code(&found, "config_parse").is_empty());
     }
 
+    fn backtest_run(fs: &Arc<MemoryFs>, today: jiff::civil::Date, check: Check) -> Validation {
+        run(
+            fs,
+            &Options {
+                check: Some(check),
+                today: Some(today),
+                ..Options::default()
+            },
+        )
+    }
+
+    const BACKTEST_FILE: &str = "/ws/.opentide/configurations/backtest.toml";
+    const BACKTEST_SHOWN: &str = ".opentide/configurations/backtest.toml";
+
+    /// backtest.toml (#3634): its file-local findings are configuration
+    /// findings on that file, at the key, with the code and severity the spec
+    /// names, against an injected today.
+    #[test]
+    fn backtest_toml_is_checked_by_the_configuration_check() {
+        let fs = workspace();
+        fs.write("/ws/objects/rules/a.yaml", rule(U1, "A"));
+        let today = jiff::civil::date(2026, 12, 13);
+        fs.write(BACKTEST_FILE, "[budget]\nbreach = \"error\"\n");
+        let clean = backtest_run(&fs, today, Check::Configuration);
+        assert_eq!(clean.checks, [(Check::Configuration, "passed")]);
+        assert!(all(&clean).iter().all(|d| !d.code.starts_with("backtest_")));
+
+        fs.write(
+            BACKTEST_FILE,
+            "[budget]\nbreach = \"error\"\nalerts_per_day = 5\n",
+        );
+        let unknown = backtest_run(&fs, today, Check::Configuration);
+        let found = with_code(&unknown, "backtest_unknown_key");
+        assert_eq!(found.len(), 1, "{:?}", unknown.report);
+        assert_eq!(found[0].severity, Severity::Error);
+        assert_eq!(found[0].object_type, "configuration");
+        assert_eq!(found[0].path.as_deref(), Some(BACKTEST_SHOWN));
+        assert_eq!(found[0].field_path, ["budget", "alerts_per_day"]);
+        assert_eq!((found[0].line, found[0].column), (Some(3), Some(1)), "{:?}", found[0]);
+        assert_eq!(unknown.checks, [(Check::Configuration, "failed")]);
+    }
+
+    #[test]
+    fn an_expired_exception_warns_and_a_far_one_fails_against_the_injected_today() {
+        let fs = workspace();
+        fs.write("/ws/objects/rules/a.yaml", rule(U1, "A"));
+        let exception = |expires: &str| {
+            format!(
+                "[[exceptions]]\nname = \"DET-1\"\nrule = \"{U1}\"\nbreach = \"off\"\n\
+                 reason = \"r\"\nowner = \"o\"\nexpires = {expires}\n"
+            )
+        };
+        fs.write(BACKTEST_FILE, exception("2026-12-12"));
+        let expired = backtest_run(&fs, jiff::civil::date(2026, 12, 13), Check::Configuration);
+        let warning = expired
+            .report
+            .warnings
+            .iter()
+            .filter(|d| d.code == "backtest_exception_expired")
+            .collect::<Vec<_>>();
+        assert_eq!(warning.len(), 1, "{:?}", expired.report);
+        assert_eq!(warning[0].severity, Severity::Warning);
+        assert_eq!(warning[0].path.as_deref(), Some(BACKTEST_SHOWN));
+        assert_eq!(warning[0].line, Some(7), "{:?}", warning[0]);
+        assert_eq!(expired.checks, [(Check::Configuration, "passed")]);
+        // The day it expires it still applies.
+        let on_the_day = backtest_run(&fs, jiff::civil::date(2026, 12, 12), Check::Configuration);
+        assert!(with_code(&on_the_day, "backtest_exception_expired").is_empty());
+
+        fs.write(BACKTEST_FILE, exception("2028-01-01"));
+        let far = backtest_run(&fs, jiff::civil::date(2026, 12, 13), Check::Configuration);
+        let found = with_code(&far, "backtest_exception_too_long");
+        assert_eq!(found.len(), 1, "{:?}", far.report);
+        assert_eq!(found[0].severity, Severity::Error);
+        assert_eq!(far.checks, [(Check::Configuration, "failed")]);
+    }
+
+    /// A `backtest.toml` that is not TOML is the check's finding
+    /// (`backtest_invalid_value`), never a configuration every command stops
+    /// on: the workspace still opens, as with `sharing.toml`.
+    #[test]
+    fn a_backtest_toml_that_is_not_toml_stops_no_other_check() {
+        let fs = workspace();
+        fs.write("/ws/objects/rules/a.yaml", rule(U1, "A"));
+        fs.write(BACKTEST_FILE, "[budget\nbreach = ");
+        let today = jiff::civil::date(2026, 12, 13);
+        let found = backtest_run(&fs, today, Check::Configuration);
+        let invalid = with_code(&found, "backtest_invalid_value");
+        assert_eq!(invalid.len(), 1, "{:?}", found.report);
+        assert_eq!(invalid[0].path.as_deref(), Some(BACKTEST_SHOWN));
+        assert!(with_code(&found, "config_parse").is_empty());
+        assert_eq!(found.checks, [(Check::Configuration, "failed")]);
+        let other = backtest_run(&fs, today, Check::IdUniqueness);
+        assert_eq!(other.checks, [(Check::IdUniqueness, "passed")]);
+        // A file that is not UTF-8 is read lossily, as `sharing.toml` is.
+        fs.write(BACKTEST_FILE, vec![0xff_u8, 0xfe, b'\n']);
+        let bytes = backtest_run(&fs, today, Check::Configuration);
+        assert_eq!(with_code(&bytes, "backtest_invalid_value").len(), 1);
+    }
+
+    #[test]
+    fn the_backtest_check_is_the_configuration_checks_and_a_narrowed_run_skips_it() {
+        let fs = workspace();
+        fs.write("/ws/objects/rules/a.yaml", rule(U1, "A"));
+        fs.write(BACKTEST_FILE, "[budget]\nalerts_per_day = 5\n");
+        let today = jiff::civil::date(2026, 12, 13);
+        let other = backtest_run(&fs, today, Check::SharingConfig);
+        assert!(with_code(&other, "backtest_unknown_key").is_empty());
+        let default = run(
+            &fs,
+            &Options {
+                today: Some(today),
+                ..Options::default()
+            },
+        );
+        assert_eq!(with_code(&default, "backtest_unknown_key").len(), 1);
+    }
+
     #[test]
     fn sharing_toml_is_checked_only_when_asked() {
         let fs = workspace();

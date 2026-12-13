@@ -829,3 +829,40 @@ fn two_harfanglab_rules_of_one_yara_name_on_a_tenant_fail_the_plan() {
         "{diagnostics}"
     );
 }
+
+/// `specs/backtest.md`, Layers and trust: `opentide deploy` never reads
+/// `backtest.toml`. The budget is a review gate, not a deploy gate, so a
+/// dry run over a workspace gives the same plan with the file absent, with a
+/// sound one that sets every limit to zero, and with one that is not even
+/// TOML.
+#[test]
+fn a_dry_run_never_reads_backtest_toml() {
+    const UUID: &str = "00000000-0000-4000-8000-00000000000a";
+    let plan = |backtest: Option<&str>| {
+        let rule_text = rule(UUID, "microsoft_defender", "STAGING", &defender(""));
+        let mut files = vec![
+            (
+                ".opentide/configurations/platforms/microsoft_defender.toml",
+                DEFENDER,
+            ),
+            ("objects/rules/a.yaml", rule_text.as_str()),
+        ];
+        if let Some(text) = backtest {
+            files.push((".opentide/configurations/backtest.toml", text));
+        }
+        let outcome = run(&workspace(&files), all(&["preview"]), &["DEFENDER_CLIENT"]);
+        (
+            outcome.exit_code,
+            text(&outcome, "message"),
+            text(&outcome, "tenants"),
+            text(&outcome, "warnings"),
+            text(&outcome, "payloads"),
+        )
+    };
+    let without = plan(None);
+    assert_eq!(without.0, 0);
+    assert!(without.4.contains(UUID), "{}", without.4);
+    let zero = "[budget]\nbreach = \"error\"\ndaily_mean = 0\ndaily_peak = 0\n";
+    assert_eq!(plan(Some(zero)), without);
+    assert_eq!(plan(Some("[budget\nbreach = ")), without);
+}

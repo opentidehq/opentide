@@ -15,6 +15,7 @@
 //!   [`checks::buffer_issues`]), and of a resolved workspace
 //!   ([`checks::workspace_issues`]);
 //! - [`sharing`]: `sharing.toml`, merged block by block;
+//! - [`backtest`]: `backtest.toml`, its arrays merged by name, whole;
 //! - [`lint`]: `lint.toml`, its `[lint]` tables checked in a fixed order.
 //!
 //! `$NAME` placeholders stay strings: resolving them is the connectors' work
@@ -45,6 +46,11 @@ use serde::Serialize;
 /// The codes configuration findings carry, `sharing.toml`'s included.
 pub mod codes {
     pub use crate::error::codes::{CONFIG_PARSE, MISSING_FIELD, SCHEMA_VALIDATION, UNKNOWN_KEY};
+    pub use opentide_core::codes::{
+        BACKTEST_DUPLICATE_NAME, BACKTEST_EMPTY_CONDITIONS, BACKTEST_EXCEPTION_EXPIRED,
+        BACKTEST_EXCEPTION_INCOMPLETE, BACKTEST_EXCEPTION_TOO_LONG, BACKTEST_INVALID_VALUE,
+        BACKTEST_MISSING_KEY, BACKTEST_UNKNOWN_KEY,
+    };
     /// `promotion.promotion_target` names no `[[statuses]]` entry.
     pub const PROMOTION_TARGET_UNKNOWN: &str = "promotion_target_unknown";
     /// A log source or detector names an asset `[[assets]]` does not declare.

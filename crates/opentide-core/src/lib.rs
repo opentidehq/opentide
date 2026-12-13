@@ -3899,6 +3899,24 @@ pub mod codes {
         SYSDIG_FALCO_FILE_MOVED = "sysdig_falco_file_moved"
             => "The workspace still has `platforms/sysdig-falco.toml`, which opentide no longer reads: its `[[macros]]` and `[[lists]]` belong in `platforms/sysdig.toml`, and deploy sends nothing for Sysdig while the file stands.";
 
+        // --- backtest.toml, decided from the file alone.
+        BACKTEST_UNKNOWN_KEY = "backtest_unknown_key"
+            => "`backtest.toml` has a table or key the budget file does not have.";
+        BACKTEST_INVALID_VALUE = "backtest_invalid_value"
+            => "`backtest.toml` is not valid TOML, or a value is of the wrong type or out of range: a level, a duration, a number, a date, a rule UUID, an empty or blank name, reason or owner.";
+        BACKTEST_MISSING_KEY = "backtest_missing_key"
+            => "A `[[overrides]]` entry of `backtest.toml` has no `name` or `conditions`, or a `[[exceptions]]` entry has no `name` or `rule`.";
+        BACKTEST_EMPTY_CONDITIONS = "backtest_empty_conditions"
+            => "A `[[overrides]]` entry of `backtest.toml` has empty `conditions` (or an empty list in it), or sets no budget key.";
+        BACKTEST_DUPLICATE_NAME = "backtest_duplicate_name"
+            => "Two `[[overrides]]` entries, or two `[[exceptions]]` entries, of one `backtest.toml` have the same `name`.";
+        BACKTEST_EXCEPTION_INCOMPLETE = "backtest_exception_incomplete"
+            => "A `[[exceptions]]` entry of `backtest.toml` has no `reason`, `owner` or `expires`, or sets no budget key.";
+        BACKTEST_EXCEPTION_TOO_LONG = "backtest_exception_too_long"
+            => "A `[[exceptions]]` entry's `expires` of `backtest.toml` is more than `max_exception_days` after today (UTC).";
+        BACKTEST_EXCEPTION_EXPIRED = "backtest_exception_expired"
+            => "A `[[exceptions]]` entry's `expires` of `backtest.toml` is before today (UTC): the exception no longer applies.";
+
         // --- A query, whatever its language.
         // A query on its own at the `rule` position names no platform (#1993).
         QUERY_POSITION_NEEDS_PLATFORM = "query_position_needs_platform"

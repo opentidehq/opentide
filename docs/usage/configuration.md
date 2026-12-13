@@ -27,6 +27,7 @@ You only ever edit **layer 3** — your workspace. You override just the keys yo
 ├── visibility.toml         # what is exposed/deployed
 ├── documentation.toml      # `opentide generate docs` settings
 ├── lint.toml               # `opentide lint` checks and required metadata
+├── backtest.toml           # the alert budget: limits, overrides, exceptions
 ├── organisation.toml       # the organisation `opentide new` writes (from `setup --org`)
 └── platforms/
     ├── sentinel.toml
@@ -476,6 +477,77 @@ kql_unknown_table = "error"
 A `codes` table under any check sets one finding code's severity (or `off`), so one inherited warning can be tamed without silencing its neighbours: see [Severity per code](../cli/lint.md#severity-per-code). A `[filenames.<kind>]` table sets `style` and `pattern` for one kind of object; a key it leaves unset comes from `[filenames]`. See [A convention per object kind](../cli/lint.md#a-convention-per-object-kind).
 
 The editor (`opentide lsp start`) reports what `opentide validate` reports; the file-name and metadata recommendations are `opentide lint`'s alone.
+
+## Backtest budget
+
+`backtest.toml` is the SOC's alert budget: how many alerts a day a rule may raise, over which window, and which rules and tenants get their own limits. `opentide validate` checks the file; the `opentide backtest` command that measures a changed rule against it is not released yet, so a budget you write now is checked, not yet enforced. The bundled default measures and reports, and fails nothing. Turning the gate on is one key:
+
+```toml
+# .opentide/configurations/backtest.toml
+[budget]
+breach = "error"
+```
+
+The whole file, every key at its default where the comment says so:
+
+```toml
+[backtest]
+window = "14d"                 # default; whole UTC days, "1d" to "90d"
+max_queries_per_rule = 200     # default; at least 1
+timeout = "30m"                # default; a positive whole number and m, h or d
+max_exception_days = 90        # default; 1 to 365: the furthest an exception may expire
+
+[budget]                       # every rule on every tenant, unless an override says otherwise
+daily_mean = 5                 # default; mean alerts a day, a number from 0
+daily_peak = 25                # default; alerts on the busiest UTC day, a whole number from 0
+max_increase = 2               # not set by default; alerts a day a change may add over the base
+breach = "error"               # default "warning"; "error" | "warning" | "info" | "off"
+# unmeasured = "error"         # default: as breach; incomplete or unreachable results
+estimated_breach = "warning"   # default: as breach; an over-budget estimate, never above breach
+grandfather = true             # default; a rule already over budget may change if it gets no worse
+
+[[overrides]]                  # applied top to bottom; each sets only the keys it names
+name = "precise-high"
+conditions = { severity = ["High", "Critical"] }
+daily_mean = 2
+daily_peak = 10
+
+[[exceptions]]                 # a reviewed budget for one rule, with an end
+name = "DET-1432"
+rule = "9f3c2a1e-0d4b-4c6e-8a2f-1b7d5e3c9a40"
+tenants = ["sentinel-prod"]    # optional; every tenant when absent
+daily_mean = 60
+daily_peak = 150
+reason = "Noisy by design during the Entra ID migration; automated triage closes 95%."
+owner = "soc-detection"
+expires = 2027-01-15           # the last day it applies
+```
+
+| Table | Keys |
+|-------|------|
+| `[backtest]` | `window`, `max_queries_per_rule`, `timeout`, `max_exception_days` |
+| `[budget]` | `daily_mean`, `daily_peak`, `max_increase`, `breach`, `unmeasured`, `estimated_breach`, `grandfather` |
+| `[[overrides]]` | `name`, `conditions` (`platforms`, `tenants`, `severity`, `status`, `flags`), and at least one budget key |
+| `[[exceptions]]` | `name`, `rule`, `tenants`, `reason`, `owner`, `expires`, and at least one budget key |
+
+A level is `"error"`, `"warning"`, `"info"` or `"off"` (lower case). A condition matches when every key it sets matches, and a key matches when any of its values does; an empty `conditions` is an error, not a match-all, because `[budget]` is the match-all. `severity` takes `Informational`, `Low`, `Medium`, `High` or `Critical`, exactly.
+
+**Layers.** `backtest.toml` follows the [layering above](#how-configuration-is-layered), with one difference from the other files: `[backtest]` and `[budget]` merge key by key, and `[[overrides]]` and `[[exceptions]]` merge by `name`, *whole*. An entry whose name an earlier layer (the bundled file, or a parent instance's) already has replaces that entry in its place, so a layer never inherits half of a budget or a stale `reason`; a new name goes after the earlier layers' entries. An inherited entry cannot be removed, only replaced. Unlike [`sharing.toml`](../cli/share.md), the keys of a replaced entry are not merged. `opentide deploy` never reads the file: the budget is a review gate, not a deploy gate.
+
+**What `validate` checks.** Each of these needs only the file, and appears in `opentide validate`'s `configuration` check and in the editor:
+
+| Code | When |
+|------|------|
+| `backtest_unknown_key` | A table or key the file does not have |
+| `backtest_invalid_value` | Not valid TOML, or a value of the wrong type or out of range |
+| `backtest_missing_key` | An override without `name` or `conditions`; an exception without `name` or `rule` |
+| `backtest_empty_conditions` | An override with empty `conditions`, or an empty list in them, or no budget key |
+| `backtest_duplicate_name` | Two overrides, or two exceptions, with one `name` in one file |
+| `backtest_exception_incomplete` | An exception without `reason`, `owner` or `expires`, or without a budget key |
+| `backtest_exception_too_long` | `expires` more than `max_exception_days` after today (UTC) |
+| `backtest_exception_expired` (warning) | `expires` is before today (UTC): the exception no longer applies |
+
+`expires` is the last day an exception applies: one that expires today is not expired, and one that expires exactly `max_exception_days` from today is allowed. The dates are checked against the current date, never a commit date, so a file does not turn red on a day nobody changed it; an expired exception only warns. `opentide explain <code>` describes each one.
 
 ## Organisation
 

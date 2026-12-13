@@ -17,6 +17,7 @@ use schemars::transform::Transform;
 use schemars::{JsonSchema, Schema};
 use serde_json::{Map, Value, json};
 
+use crate::configuration::backtest::BacktestConfiguration;
 use crate::configuration::checks::{FILE_MODELS, GENERIC_PLATFORM_FILE};
 use crate::configuration::models::{
     BitdefenderConfiguration, CarbonBlackCloudConfiguration, CrowdstrikeConfiguration,
@@ -81,6 +82,7 @@ fn raw(file_key: &str) -> Option<Schema> {
         "visibility.toml" => model_schema::<VisibilityConfig>(),
         "documentation.toml" => model_schema::<DocumentationConfiguration>(),
         "sharing.toml" => model_schema::<SharingConfiguration>(),
+        "backtest.toml" => model_schema::<BacktestConfiguration>(),
         "platforms/sentinel.toml" => model_schema::<SentinelConfiguration>(),
         "platforms/splunk.toml" => model_schema::<SplunkConfiguration>(),
         "platforms/carbon_black_cloud.toml" => model_schema::<CarbonBlackCloudConfiguration>(),
@@ -122,10 +124,18 @@ fn router_entry(file_key: &str) -> Value {
         configuration_schema_name(file_key).into(),
     );
     let sharing = file_key == "sharing.toml";
+    // `backtest.toml`'s `[[overrides]]` and `[[exceptions]]` merge by `name`
+    // too, but whole: an entry of an earlier layer is replaced, not merged
+    // key by key (`specs/backtest.md`, Layers and trust).
+    let by_name = sharing || file_key == "backtest.toml";
     entry.insert(
         "merge".to_owned(),
-        if sharing { "by-name" } else { "deep" }.into(),
+        if by_name { "by-name" } else { "deep" }.into(),
     );
+    if file_key == "backtest.toml" {
+        entry.insert("by_name".to_owned(), json!(["overrides", "exceptions"]));
+        entry.insert("by_name_replaces".to_owned(), "whole".into());
+    }
     if file_key == "visibility.toml" {
         entry.insert("schema_id".to_owned(), VISIBILITY_SCHEMA_ID.into());
     }
