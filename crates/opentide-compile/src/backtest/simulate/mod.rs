@@ -594,20 +594,9 @@ mod walk_tests {
 
     #[test]
     fn a_model_that_needs_a_later_stage_says_so() {
-        use crate::backtest::alert_model::{Correlation, Dedup};
-        let signal = AlertModel {
-            dedup: Dedup::OpenSignal {
-                keep_alive: Duration::from_hours(1),
-                max_duration: Duration::from_hours(24),
-            },
-            ..per_result()
-        };
+        use crate::backtest::alert_model::Correlation;
         let rows = rows_at("2026-12-01T09:55:00Z", 1);
         let runs = [run("2026-12-01T10:00:00Z")];
-        assert_eq!(
-            simulate(&signal, &runs, &rows, &two_days()),
-            Err(SimError::NotModelled(NotModelled::new("simulate::signal")))
-        );
         let correlated = AlertModel {
             correlation: Some(Correlation {
                 labels: vec!["a".into()],
@@ -1038,18 +1027,93 @@ mod state_tests {
         assert_eq!(keys, [vec!["x".to_owned()], vec!["a".to_owned()]]);
     }
 
-    #[test]
-    fn a_model_that_needs_a_later_stage_says_so_with_no_runs() {
-        let signal = AlertModel {
+    fn signals(keep_alive_min: u64, max_hours: u64) -> AlertModel {
+        AlertModel {
+            group_by: vec!["host".into()],
             dedup: Dedup::OpenSignal {
-                keep_alive: Duration::from_hours(1),
+                keep_alive: Duration::from_mins(keep_alive_min),
+                max_duration: Duration::from_hours(max_hours),
+            },
+            ..AlertModel::new(Unit::PerEvent)
+        }
+    }
+
+    fn on(host: &str, at: &str) -> Observation {
+        Observation::new(ts(at)).with_group([host])
+    }
+
+    #[test]
+    fn an_open_signal_counts_signals_and_not_matches_through_the_walk() {
+        let rows = [
+            on("a", "2026-12-01T10:00:00Z"),
+            on("b", "2026-12-01T10:10:00Z"),
+            on("a", "2026-12-01T10:30:00Z"),
+            on("a", "2026-12-01T11:20:00Z"), // 50 minutes after 10:30: absorbed
+            on("a", "2026-12-01T12:30:00Z"), // 70 minutes after 11:20: a new one
+        ];
+        let simulated = simulate(&signals(60, 24), &[], &rows, &two_days()).unwrap();
+        let got: Vec<_> = simulated
+            .alerts
+            .iter()
+            .map(|alert| (alert.at, alert.key.clone()))
+            .collect();
+        assert_eq!(
+            got,
+            [
+                (ts("2026-12-01T10:00:00Z"), vec!["a".to_owned()]),
+                (ts("2026-12-01T10:10:00Z"), vec!["b".to_owned()]),
+                (ts("2026-12-01T12:30:00Z"), vec!["a".to_owned()]),
+            ]
+        );
+        assert_eq!(simulated.daily.as_slice(), [3, 0]);
+        // Without the signal each match is an alert.
+        let plain = AlertModel {
+            dedup: Dedup::None,
+            ..signals(60, 24)
+        };
+        assert_eq!(daily(&plain, &[], &rows), [5, 0]);
+    }
+
+    #[test]
+    fn a_signal_is_counted_on_the_day_it_opened_whatever_it_absorbs_after_midnight() {
+        let rows = [
+            on("a", "2026-12-01T23:30:00Z"),
+            on("a", "2026-12-02T00:10:00Z"), // absorbed: no alert on day two
+            on("a", "2026-12-02T01:30:00Z"), // 80 minutes later: day two's
+        ];
+        assert_eq!(daily(&signals(60, 24), &[], &rows), [1, 1]);
+    }
+
+    #[test]
+    fn an_open_signal_with_nothing_to_absorb_raises_nothing() {
+        assert_eq!(daily(&signals(60, 24), &[], &[]), [0, 0]);
+        let runs = [run("2026-12-01T10:00:00Z")];
+        assert_eq!(daily(&signals(60, 24), &runs, &[]), [0, 0]);
+    }
+
+    #[test]
+    fn a_signal_absorbs_the_alerts_of_successive_runs_of_a_scheduled_rule() {
+        // A scheduled rule alerting per group in every run, over a rolling
+        // read: one signal while it keeps matching.
+        let model = AlertModel {
+            dedup: Dedup::OpenSignal {
+                keep_alive: Duration::from_mins(30),
                 max_duration: Duration::from_hours(24),
             },
-            ..AlertModel::new(Unit::PerResult)
+            group_by: vec!["host".into()],
+            ..AlertModel::new(Unit::PerGroup)
         };
-        assert_eq!(
-            simulate(&signal, &[], &[], &two_days()),
-            Err(SimError::NotModelled(NotModelled::new("simulate::signal")))
-        );
+        let rows = [
+            on("a", "2026-12-01T09:55:00Z"),
+            on("a", "2026-12-01T10:05:00Z"),
+            on("a", "2026-12-01T10:15:00Z"),
+        ];
+        let runs = [
+            run("2026-12-01T10:00:00Z"),
+            run("2026-12-01T10:10:00Z"),
+            run("2026-12-01T10:20:00Z"),
+            run("2026-12-01T12:00:00Z"),
+        ];
+        assert_eq!(daily(&model, &runs, &rows), [1, 0]);
     }
 }
