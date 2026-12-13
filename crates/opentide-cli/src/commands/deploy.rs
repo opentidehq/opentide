@@ -610,6 +610,7 @@ fn with_definitions(
         platform: args.platform.as_deref(),
         retire: args.retire_definitions,
         selecting: !args.uuids.is_empty() || !args.files.is_empty(),
+        keys: &[],
         rules: &rules,
     });
     if let Some(issue) = run.issues.first() {
