@@ -2170,3 +2170,39 @@ fn a_defender_query_with_exclusions_is_compiled_from_parts() {
     assert_eq!(codes(&write_back), ["compiled_from_parts"]);
     assert!(write_back.files.is_empty());
 }
+
+#[test]
+fn a_defender_severity_the_block_sets_is_written_there_by_name() {
+    let (ws, _) = workspace_with(
+        &[(
+            "/ws/objects/rules/rule-0002-defender-kql.yaml",
+            "      title: Defender KQL Rule\n",
+            "      title: Defender KQL Rule\n      severity: Low\n",
+        )],
+        &[],
+    );
+    let held = r#"{"detectionAction":{"alertTemplate":{"severity":"informational"}}}"#;
+    let finding = rule(
+        "microsoft_defender",
+        DEFENDER_UUID,
+        State::Drifted,
+        json(held),
+        &["detectionAction.alertTemplate.severity"],
+    );
+    let write_back = plan(&ws, &[finding], &options());
+    assert!(
+        write_back.not_expressible.is_empty(),
+        "{:?}",
+        write_back.not_expressible
+    );
+    let after = &write_back.files[0].after;
+    assert!(after.contains("      severity: Informational\n"), "{after}");
+    assert!(
+        after.contains("response:\n  alert_severity: High\n"),
+        "the shared level stays: {after}"
+    );
+    assert_eq!(
+        write_back.files[0].paths[0],
+        "configurations.microsoft_defender.alert.severity"
+    );
+}

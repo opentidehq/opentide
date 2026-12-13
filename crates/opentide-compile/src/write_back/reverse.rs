@@ -214,7 +214,6 @@ const DEFENDER: &[Field] = &[
     Field {
         shared: Some(SHARED_SEVERITY),
         shape: Shape::Table(DEFENDER_SEVERITY),
-        shared_shape: Some(Shape::Table(DEFENDER_SEVERITY)),
         ..text_field(
             "severity",
             "microsoft_defender::severity",
