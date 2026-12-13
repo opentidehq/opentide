@@ -14,6 +14,9 @@
 //!
 //! The rule bodies are `opentide-compile`'s (`harfanglab::compile`), as
 //! bytes. HarfangLab keeps no deployment state: a rule is known by its UUID.
+//!
+//! [`unchanged`] says whether the rule a tenant holds (a `GET` at [`rule_path`]) is the one a deploy
+//! would write: the function a drift check calls. The deploy itself reads nothing.
 
 use opentide_compile::Json;
 use opentide_compile::json::Object;
@@ -96,6 +99,76 @@ pub fn rule_path(kind: Kind, rule_id: &str) -> Result<String, opentide_compile::
         if kind == Kind::Sigma { SIGMA } else { YARA },
         opentide_compile::path::seg(rule_id)?
     ))
+}
+
+/// The members a deploy's body can carry that HarfangLab keeps on the rule: a body that leaves one
+/// out (`source_id`, when the tenant sets none) is a `PUT` that does not set it, so a value the
+/// tenant holds there is a difference. Every other member the tenant answers (`id`, dates,
+/// counters) is its own and never compared; `overwrite` is the write's flag, which no read returns.
+const WRITTEN: [&str; 10] = [
+    "name",
+    "content",
+    "source_id",
+    "enabled",
+    "global_state",
+    "hl_status",
+    "block_on_agent",
+    "quarantine_on_agent",
+    "rule_confidence_override",
+    "rule_level_override",
+];
+
+/// Whether the rule the tenant holds (*held*, the answer of the `GET` at [`rule_path`]) is the one
+/// a deploy would write (*expected*, the compiled body of a Sigma rule or a YARA file, never the
+/// request's `{"kind", "rule"}` envelope), so that a drift check says the rule is in sync. Pure:
+/// nothing is sent.
+///
+/// HarfangLab's `PUT` sets the members the body sends, so:
+///
+/// 1. every member of *expected*, but `overwrite` and `id`, is on *held* with the same value (a
+///    string exactly, a number by its value, `73` and `73.0` alike); a member *held* answers in a
+///    different form is a difference, and a `null` expected is the same as a member *held* lacks
+///    or holds `null`;
+/// 2. no member of `WRITTEN` that *expected* leaves out is held with a value.
+///
+/// `id` is the address the read was made at, and `overwrite` the write's flag: neither is compared.
+/// Anything that cannot be read as an object, on either side, is a difference.
+pub fn unchanged(held: &Json, expected: &Json) -> bool {
+    let (Some(held), Some(expected)) = (held.as_object(), expected.as_object()) else {
+        return false;
+    };
+    let same_members = expected
+        .iter()
+        .filter(|(key, _)| !matches!(key.as_str(), "overwrite" | "id"))
+        .all(|(key, value)| match held.get(key) {
+            Some(held) => same(value, held),
+            None => value.is_null(),
+        });
+    same_members
+        && WRITTEN
+            .iter()
+            .filter(|key| !expected.contains_key(**key))
+            .all(|key| held.get(*key).is_none_or(Json::is_null))
+}
+
+/// Whether the value expected is the one held: the same scalar (a number by its value), the same
+/// string exactly, or `null` against `null`.
+fn same(expected: &Json, held: &Json) -> bool {
+    match (number(expected), number(held)) {
+        (Some(expected), Some(held)) => expected == held,
+        _ => expected == held,
+    }
+}
+
+/// A number as text, `73.0` as `73`, so `73` and `73.0` are one value; `None` for any other value.
+fn number(value: &Json) -> Option<String> {
+    match value {
+        Json::Int(_) | Json::UInt(_) | Json::Float(_) => {
+            let text = value.to_compact();
+            Some(text.strip_suffix(".0").map_or(text.clone(), str::to_owned))
+        }
+        _ => None,
+    }
 }
 
 fn refused(cx: TenantContext<'_>, message: String, detail: Option<String>) -> ConnectorError {
@@ -673,6 +746,157 @@ mod tests {
             assert_eq!(search(body), Some((Vec::new(), None)), "{body}");
         }
         assert_eq!(search("<html>"), None);
+    }
+
+    fn json(text: &str) -> Json {
+        Json::parse(text).unwrap()
+    }
+
+    /// The Sigma rule a deploy sends, and the rule as the tenant answers a read of it: the same
+    /// members, and those the tenant writes itself.
+    const SENT: &str = r#"{"name":"R","content":"title: R\n","source_id":"src-1","enabled":true,
+        "global_state":"block","hl_status":"testing","block_on_agent":true,
+        "quarantine_on_agent":false,"rule_confidence_override":"strong",
+        "rule_level_override":"high","overwrite":true}"#;
+    const HELD: &str = r#"{"id":"u-1","name":"R","content":"title: R\n","source_id":"src-1",
+        "enabled":true,"global_state":"block","hl_status":"testing","block_on_agent":true,
+        "quarantine_on_agent":false,"rule_confidence_override":"strong",
+        "rule_level_override":"high","creation_date":"2026-12-01T00:00:00Z",
+        "last_update":"2026-12-02T00:00:00Z","hits":4,"rule_level":"high"}"#;
+
+    /// `SENT` with `key` set to `value` (`None` removes it).
+    fn sent_with(key: &str, value: Option<Json>) -> Json {
+        let Json::Object(mut sent) = json(SENT) else {
+            unreachable!()
+        };
+        match value {
+            Some(value) => sent.insert(key.to_owned(), value),
+            None => sent.shift_remove(key),
+        };
+        Json::Object(sent)
+    }
+
+    fn held_with(key: &str, value: Option<Json>) -> Json {
+        let Json::Object(mut held) = json(HELD) else {
+            unreachable!()
+        };
+        match value {
+            Some(value) => held.insert(key.to_owned(), value),
+            None => held.shift_remove(key),
+        };
+        Json::Object(held)
+    }
+
+    /// The rule the tenant holds as the body has it is unchanged, whatever the tenant adds: its
+    /// ids, dates and counters, and `overwrite`, which the write sends and no read returns.
+    #[test]
+    fn a_rule_held_as_sent_is_unchanged() {
+        assert!(unchanged(&json(HELD), &json(SENT)));
+        assert!(unchanged(&json(SENT), &json(SENT)));
+        // A YARA file's `id` is the address the read was made at.
+        assert!(unchanged(
+            &json(HELD),
+            &sent_with("id", Some("another".into()))
+        ));
+        assert!(unchanged(&json(HELD), &sent_with("overwrite", None)));
+    }
+
+    /// Each member sent that the tenant holds otherwise is a difference.
+    #[test]
+    fn each_member_sent_that_differs_is_a_change() {
+        for (key, value) in [
+            ("name", "R2"),
+            ("content", "title: R\n "),
+            ("source_id", "src-2"),
+            ("global_state", "alert"),
+            ("hl_status", "stable"),
+            ("rule_confidence_override", "weak"),
+            ("rule_level_override", "low"),
+        ] {
+            assert!(
+                !unchanged(&json(HELD), &sent_with(key, Some(value.into()))),
+                "{key}"
+            );
+        }
+        for key in ["enabled", "block_on_agent", "quarantine_on_agent"] {
+            let flipped = !matches!(json(SENT).get(key), Some(Json::Bool(true)));
+            assert!(
+                !unchanged(&json(HELD), &sent_with(key, Some(Json::Bool(flipped)))),
+                "{key}"
+            );
+            // The member is held as another kind of value.
+            assert!(
+                !unchanged(&held_with(key, Some("true".into())), &json(SENT)),
+                "{key}"
+            );
+        }
+    }
+
+    /// A member sent that the tenant does not answer is a difference, unless it is `null`.
+    #[test]
+    fn a_member_the_tenant_lacks_is_a_change_unless_sent_null() {
+        for key in [
+            "name",
+            "content",
+            "source_id",
+            "enabled",
+            "global_state",
+            "hl_status",
+            "block_on_agent",
+            "quarantine_on_agent",
+            "rule_confidence_override",
+            "rule_level_override",
+        ] {
+            assert!(!unchanged(&held_with(key, None), &json(SENT)), "{key}");
+        }
+        // A YARA file of a tenant with no `source_id` sends `null`.
+        let sent = sent_with("source_id", Some(Json::Null));
+        assert!(unchanged(&held_with("source_id", None), &sent));
+        assert!(unchanged(&held_with("source_id", Some(Json::Null)), &sent));
+        assert!(!unchanged(&json(HELD), &sent));
+    }
+
+    /// A member a deploy can write but this body leaves out (a body with no `source_id`, as a
+    /// Sigma rule of a tenant that sets none) is a difference while the tenant holds a value.
+    #[test]
+    fn a_written_member_the_body_leaves_out_is_a_change_while_held() {
+        let sent = sent_with("source_id", None);
+        assert!(!unchanged(&json(HELD), &sent));
+        assert!(unchanged(&held_with("source_id", None), &sent));
+        assert!(unchanged(&held_with("source_id", Some(Json::Null)), &sent));
+        // Every member the body can leave out is looked at, not only the first.
+        for key in ["quarantine_on_agent", "rule_level_override", "name"] {
+            let sent = sent_with(key, None);
+            assert!(!unchanged(&json(HELD), &sent), "{key}");
+            assert!(unchanged(&held_with(key, None), &sent), "{key}");
+        }
+    }
+
+    /// A number by its value, a string and a list exactly.
+    #[test]
+    fn numbers_compare_by_value_and_everything_else_exactly() {
+        assert!(unchanged(
+            &json(r#"{"a":73.0,"b":5,"c":"1"}"#),
+            &json(r#"{"a":73,"b":5.0,"c":"1"}"#)
+        ));
+        assert!(!unchanged(&json(r#"{"a":73}"#), &json(r#"{"a":74}"#)));
+        assert!(!unchanged(&json(r#"{"a":1}"#), &json(r#"{"a":"1"}"#)));
+        assert!(!unchanged(&json(r#"{"a":1}"#), &json(r#"{"a":true}"#)));
+        assert!(!unchanged(&json(r#"{"a":[1,2]}"#), &json(r#"{"a":[2,1]}"#)));
+        assert!(unchanged(&json(r#"{"a":[1,2]}"#), &json(r#"{"a":[1,2]}"#)));
+        assert!(!unchanged(&json(r#"{"a":"x"}"#), &json(r#"{"a":"X"}"#)));
+    }
+
+    /// What cannot be read as an object is a difference, on either side.
+    #[test]
+    fn what_cannot_be_read_is_a_change() {
+        for held in ["null", "[]", "\"x\"", "1"] {
+            assert!(!unchanged(&json(held), &json(SENT)), "{held}");
+        }
+        for sent in ["null", "[]", "\"x\""] {
+            assert!(!unchanged(&json(HELD), &json(sent)), "{sent}");
+        }
+        assert!(unchanged(&json("{}"), &json("{}")));
     }
 
     fn pairs(words: &[(&str, &str)]) -> Vec<(String, String)> {
