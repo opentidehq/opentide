@@ -501,8 +501,10 @@ pub fn run_case(case: &Case) -> String {
         let mismatches = proxy.verify();
         assert!(
             mismatches.is_empty(),
-            "{}: not the cassette's requests: {mismatches:#?}",
-            case.id
+            "{}: not the cassette's requests: {mismatches:#?}\nthe requests the proxy received, in \
+             order:\n{}",
+            case.id,
+            sent_requests(&proxy.requests())
         );
     }
     streams(&mut text, case.view, &stdout, &stderr);
@@ -515,6 +517,21 @@ pub fn run_case(case: &Case) -> String {
         &literals,
     );
     text
+}
+
+/// The requests a replay proxy received, one per line: its position, method
+/// and URL without its query. Never a header or a body (a token or a secret
+/// travels there), so the text of a failure can be shown whole.
+fn sent_requests(requests: &[opentide_cassette::cassette::Request]) -> String {
+    requests
+        .iter()
+        .enumerate()
+        .map(|(index, request)| {
+            let url = request.url.split(['?', '#']).next().unwrap_or_default();
+            format!("  {index}: {} {url}", request.method)
+        })
+        .collect::<Vec<_>>()
+        .join("\n")
 }
 
 /// Every path the run touched under the case's roots, in path order (the
@@ -1400,6 +1417,45 @@ pub fn package_uuids() -> &'static std::collections::BTreeSet<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// What a failure shows of the requests a proxy received: their order,
+    /// method and URL without its query, and nothing of a header or a body.
+    #[test]
+    fn the_requests_a_failure_shows_hold_no_header_body_or_query() {
+        let request = |method: &str, url: &str| opentide_cassette::cassette::Request {
+            method: method.to_owned(),
+            url: url.to_owned(),
+            headers: vec![("authorization".to_owned(), "Bearer tok-SECRET".to_owned())],
+            body: opentide_cassette::cassette::Body::Text("client_secret=SECRET-BODY".to_owned()),
+        };
+        let shown = sent_requests(&[
+            request(
+                "POST",
+                "https://login.microsoftonline.com/t/oauth2/v2.0/token",
+            ),
+            request(
+                "GET",
+                "https://graph.microsoft.com/beta/rules/d1?api-key=QUERY-KEY#frag",
+            ),
+            request("POST", "https://graph.microsoft.com/beta/rules"),
+        ]);
+        assert_eq!(
+            shown,
+            "  0: POST https://login.microsoftonline.com/t/oauth2/v2.0/token\n  \
+               1: GET https://graph.microsoft.com/beta/rules/d1\n  \
+               2: POST https://graph.microsoft.com/beta/rules"
+        );
+        for secret in [
+            "tok-SECRET",
+            "SECRET-BODY",
+            "QUERY-KEY",
+            "authorization",
+            "frag",
+        ] {
+            assert!(!shown.contains(secret), "{secret}");
+        }
+        assert_eq!(sent_requests(&[]), "");
+    }
 
     /// A backtest's default window starts 14 days before its end, which is
     /// the last midnight an hour before now: at any time of any day, both its
