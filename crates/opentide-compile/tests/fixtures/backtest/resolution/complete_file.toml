@@ -1,0 +1,152 @@
+# The complete file of "The complete file" (../valid/complete.toml), resolved for the rule x tenant pairs of the catalogue.
+# The first case is the `--plan` listing of "Which budget applies". Where a key comes from the bundled/[budget] defaults, its source is `[budget]`.
+# unmeasured is not set in the file: it follows breach (`as breach`). estimated_breach is `warning` in [budget]; on the informational rule it is capped at breach (off): `as breach`.
+
+today = 2026-12-13
+config_file = "../valid/complete.toml"
+
+[[case]]
+name = "the complete file, as --plan lists it"
+rule = "5b8e1c70-3a64-4f0e-9d21-6c4a7e8b2f13"
+platform = "splunk"
+tenant = "splunk-soc-emea"
+[case.expect]
+daily_mean = 10
+daily_peak = 40
+max_increase = 2
+breach = "error"
+unmeasured = "error"
+estimated_breach = "warning"
+grandfather = true
+level_if_over = "error"
+notes = []
+[case.expect.from]
+daily_mean = "override emea-splunk"
+daily_peak = "override emea-splunk"
+max_increase = "[budget]"
+breach = "[budget]"
+unmeasured = "as breach"
+estimated_breach = "[budget]"
+grandfather = "[budget]"
+
+[[case]]
+name = "high splunk on us"
+rule = "5b8e1c70-3a64-4f0e-9d21-6c4a7e8b2f13"
+platform = "splunk"
+tenant = "splunk-soc-us"
+fidelity = "estimated"
+[case.expect]
+daily_mean = 2
+daily_peak = 10
+max_increase = 2
+breach = "error"
+unmeasured = "error"
+estimated_breach = "warning"
+grandfather = true
+level_if_over = "warning"
+notes = []
+[case.expect.from]
+daily_mean = "override precise-high"
+daily_peak = "override precise-high"
+max_increase = "[budget]"
+breach = "[budget]"
+unmeasured = "as breach"
+estimated_breach = "[budget]"
+grandfather = "[budget]"
+
+[[case]]
+name = "exception DET-1432"
+rule = "9f3c2a1e-0d4b-4c6e-8a2f-1b7d5e3c9a40"
+platform = "sentinel"
+tenant = "sentinel-prod"
+[case.expect]
+daily_mean = 60
+daily_peak = 150
+max_increase = 2
+breach = "error"
+unmeasured = "error"
+estimated_breach = "warning"
+grandfather = true
+level_if_over = "error"
+notes = []
+[case.expect.from]
+daily_mean = "exception DET-1432"
+daily_peak = "exception DET-1432"
+max_increase = "[budget]"
+breach = "[budget]"
+unmeasured = "as breach"
+estimated_breach = "[budget]"
+grandfather = "[budget]"
+
+[[case]]
+name = "high on the dev tenant: the exception names sentinel-prod only"
+rule = "9f3c2a1e-0d4b-4c6e-8a2f-1b7d5e3c9a40"
+platform = "sentinel"
+tenant = "sentinel-dev"
+[case.expect]
+daily_mean = 2
+daily_peak = 10
+max_increase = 2
+breach = "error"
+unmeasured = "error"
+estimated_breach = "warning"
+grandfather = true
+level_if_over = "error"
+notes = []
+[case.expect.from]
+daily_mean = "override precise-high"
+daily_peak = "override precise-high"
+max_increase = "[budget]"
+breach = "[budget]"
+unmeasured = "as breach"
+estimated_breach = "[budget]"
+grandfather = "[budget]"
+
+[[case]]
+name = "informational: unmeasured follows breach, estimated_breach capped"
+rule = "c1d2e3f4-0a5b-4c7d-8e9f-a0b1c2d3e4f5"
+platform = "elastic"
+tenant = "elastic-prod"
+fidelity = "estimated"
+[case.expect]
+daily_mean = 5
+daily_peak = 25
+max_increase = 2
+breach = "off"
+unmeasured = "off"
+estimated_breach = "off"
+grandfather = true
+level_if_over = "off"
+notes = []
+[case.expect.from]
+daily_mean = "[budget]"
+daily_peak = "[budget]"
+max_increase = "[budget]"
+breach = "override informational"
+unmeasured = "as breach"
+estimated_breach = "as breach"
+grandfather = "[budget]"
+
+[[case]]
+name = "nothing matches"
+rule = "7a6b5c4d-3e2f-4a1b-9c8d-0e1f2a3b4c5d"
+platform = "sentinel"
+tenant = "sentinel-dev"
+[case.expect]
+daily_mean = 5
+daily_peak = 25
+max_increase = 2
+breach = "error"
+unmeasured = "error"
+estimated_breach = "warning"
+grandfather = true
+level_if_over = "error"
+notes = []
+[case.expect.from]
+daily_mean = "[budget]"
+daily_peak = "[budget]"
+max_increase = "[budget]"
+breach = "[budget]"
+unmeasured = "as breach"
+estimated_breach = "[budget]"
+grandfather = "[budget]"

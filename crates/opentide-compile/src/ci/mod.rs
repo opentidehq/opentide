@@ -2601,4 +2601,36 @@ mod tests {
         // #1946: the scan never slices inside a character.
         assert_eq!(references("é$AB 😀$C_1$é $😀"), ["AB", "C_1"]);
     }
+
+    /// The `--drift` note about a pipeline schedule is GitLab's alone: a
+    /// GitHub or Azure pipeline carries its schedule in its own file.
+    #[test]
+    fn the_gitlab_schedule_note_is_only_in_a_gitlab_header() {
+        for provider in [Provider::GitHub, Provider::GitLab, Provider::Azure] {
+            let mut drifting = options(provider);
+            drifting.drift = true;
+            let text = render(&drifting).unwrap();
+            let note = text
+                .lines()
+                .any(|line| line.starts_with("# --drift: create a pipeline schedule"));
+            assert_eq!(note, provider == Provider::GitLab, "{provider:?}: {text}");
+        }
+        let plain = render(&options(Provider::GitLab)).unwrap();
+        assert!(!plain.contains("# --drift: create a pipeline schedule"));
+    }
+
+    /// The `--backtest` note about the merge-request token is GitLab's alone.
+    #[test]
+    fn the_gitlab_backtest_note_is_only_in_a_gitlab_header() {
+        for provider in [Provider::GitHub, Provider::GitLab, Provider::Azure] {
+            let mut testing = options(provider);
+            testing.backtest = true;
+            testing.backtest_platforms = vec!["sentinel".into()];
+            let text = render(&testing).unwrap();
+            let note = text
+                .lines()
+                .any(|line| line.starts_with("# --backtest: the report of each backtest job"));
+            assert_eq!(note, provider == Provider::GitLab, "{provider:?}: {text}");
+        }
+    }
 }

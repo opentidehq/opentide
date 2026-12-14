@@ -1,0 +1,11 @@
+# expect: backtest_exception_expired
+# Pinned today is 2026-12-13: this exception expired yesterday.
+[[exceptions]]
+name = "DET-5001"
+rule = "9f3c2a1e-0d4b-4c6e-8a2f-1b7d5e3c9a40"
+tenants = ["sentinel-prod"]
+daily_mean = 60
+daily_peak = 150
+reason = "Entra ID migration."
+owner = "soc-detection"
+expires = 2026-12-12

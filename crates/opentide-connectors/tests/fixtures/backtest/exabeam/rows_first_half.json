@@ -1,0 +1,13 @@
+{
+  "synthetic": "synthetic: shaped from Exabeam's documentation, not recorded from a tenant (issue 18 records them)",
+  "status": 200,
+  "body": {
+    "totalRows": 1,
+    "rows": [
+      {
+        "approxLogTime": "2026-12-01T10:00:03Z",
+        "user": "alice"
+      }
+    ]
+  }
+}

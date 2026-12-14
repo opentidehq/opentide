@@ -1,0 +1,6 @@
+# expect: backtest_empty_conditions
+[[overrides]]
+name = "empty-list"
+conditions = { severity = [] }
+daily_mean = 2
+daily_peak = 10

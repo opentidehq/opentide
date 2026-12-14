@@ -3919,6 +3919,16 @@ pub mod codes {
         BACKTEST_EXCEPTION_EXPIRED = "backtest_exception_expired"
             => "A `[[exceptions]]` entry's `expires` of `backtest.toml` is before today (UTC): the exception no longer applies.";
 
+        // --- backtest.toml, decided against the workspace's catalogue and tenants.
+        BACKTEST_UNKNOWN_SELECTOR = "backtest_unknown_selector"
+            => "A `[[overrides]]` entry's `conditions` in `backtest.toml` names a platform, tenant, status or severity that does not exist (severities are `Informational`, `Low`, `Medium`, `High` and `Critical`, exact case).";
+        BACKTEST_PEAK_BELOW_MEAN = "backtest_peak_below_mean"
+            => "A budget of `backtest.toml`, resolved for some rule and tenant of the catalogue, has a `daily_peak` below its `daily_mean`: an override or an exception raised one without the other.";
+        BACKTEST_EXCEPTION_OVERLAP = "backtest_exception_overlap"
+            => "Two `[[exceptions]]` entries of `backtest.toml` for one rule both list a tenant, or both list none, so which budget applies is not decided.";
+        BACKTEST_EXCEPTION_STALE = "backtest_exception_stale"
+            => "A `[[exceptions]]` entry of `backtest.toml` names a rule the catalogue does not have, or a tenant the rule does not deploy to: it applies to nothing, so a change that deletes the rule or the tenant is never blocked by it.";
+
         // --- A query, whatever its language.
         // A query on its own at the `rule` position names no platform (#1993).
         QUERY_POSITION_NEEDS_PLATFORM = "query_position_needs_platform"
