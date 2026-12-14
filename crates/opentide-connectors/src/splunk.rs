@@ -616,6 +616,8 @@ pub struct Splunk {
     /// The user each tenant's token authenticates as (`None`: the lookup
     /// failed, and only `nobody`'s copies are opentide's).
     user: Mutex<BTreeMap<TenantLabel, Option<String>>>,
+    /// The read-only backtester (`Platform::backtester`).
+    backtest: crate::backtest::splunk::SplunkBacktest,
 }
 
 impl Splunk {
@@ -625,7 +627,7 @@ impl Splunk {
     }
 
     /// `https://<url>:<port>`.
-    fn authority(cx: TenantContext<'_>) -> Result<String, ConnectorError> {
+    pub(crate) fn authority(cx: TenantContext<'_>) -> Result<String, ConnectorError> {
         let host = cx.tenant.secret("url")?.expose().trim().to_owned();
         let port = match cx.tenant.setup.get("port") {
             Some(_) => cx.tenant.secret("port")?.expose().trim().to_owned(),
@@ -675,7 +677,7 @@ impl Splunk {
     }
 
     /// The app's namespace (`/servicesNS/nobody/<app>/`).
-    fn namespace(cx: TenantContext<'_>) -> Result<String, ConnectorError> {
+    pub(crate) fn namespace(cx: TenantContext<'_>) -> Result<String, ConnectorError> {
         Ok(format!(
             "/servicesNS/nobody/{}/",
             seg(&cx.tenant.label, &Self::app(cx)?)?
@@ -1610,6 +1612,10 @@ impl Platform for Splunk {
 
     fn auditor(&self) -> Option<&dyn crate::connector::Auditor> {
         Some(self)
+    }
+
+    fn backtester(&self) -> Option<&dyn crate::backtest::Backtester> {
+        Some(&self.backtest)
     }
 }
 

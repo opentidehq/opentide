@@ -123,7 +123,7 @@ const GROUPS: &[(&str, &[&str], usize)] = &[
             "drift.fix",
             "backtest",
         ],
-        112,
+        113,
     ),
     // Offline, and against tenants served from cassettes.
     // The commands that read a tenant: `query`, `validate query --live` and
