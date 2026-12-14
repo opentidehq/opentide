@@ -134,6 +134,12 @@ pub struct Phase {
     /// a day; they sum to `population`. Empty when no runs are enumerated (a
     /// streaming or native plan).
     pub population_by_day: Vec<u32>,
+    /// For a folded plan, every run of the window at this anchor: the executor
+    /// simulates them over the rows of the folded queries, while
+    /// [`Phase::runs`] holds only the runs sent one by one (the self-check's).
+    /// Empty for every other plan. A run is 36 bytes, so a 90-day rule every
+    /// minute holds about 5 MB.
+    pub folded_runs: Vec<Run>,
 }
 
 /// Something a reader of `--plan` should know that is not a note of the result.
@@ -251,6 +257,23 @@ pub fn plan(input: &PlanInput<'_>) -> Result<Plan, NotModelled> {
         input,
         &Env {
             runs: &runs,
+            time_relative: &time_relative,
+            rebase: &rebase,
+            source_filter: &source_filter,
+        },
+    )
+}
+
+/// [`plan`] with `runs` enumerating the schedule's runs where [`plan`] calls
+/// [`Schedule::runs`]: for a host or a test that has the runs another way.
+pub fn plan_with_runs(
+    input: &PlanInput<'_>,
+    runs: &dyn Fn(&Window, Duration) -> Result<Runs, NotModelled>,
+) -> Result<Plan, NotModelled> {
+    plan_with(
+        input,
+        &Env {
+            runs,
             time_relative: &time_relative,
             rebase: &rebase,
             source_filter: &source_filter,
@@ -614,6 +637,7 @@ fn folded_parts(
         runs: phase_runs,
         population: context.runs,
         population_by_day: by_day(&runs, &context.effective),
+        folded_runs: runs,
     }];
     Ok(Some(parts))
 }
@@ -681,6 +705,7 @@ fn run_by_run_parts(
             runs: Vec::new(),
             population: u32::try_from(runs.len()).unwrap_or(u32::MAX),
             population_by_day: by_day(runs, &context.effective),
+            folded_runs: Vec::new(),
         })
         .collect();
     let mut time_relative_unrebased = false;
@@ -727,6 +752,7 @@ fn estimate_parts(context: &Context<'_>, warnings: &mut Vec<Warning>) -> Parts {
         runs: Vec::new(),
         population: context.runs,
         population_by_day: Vec::new(),
+        folded_runs: Vec::new(),
     }];
     if context.time_relative {
         // One search over history has no single "now" to rebase on.
@@ -781,6 +807,7 @@ fn native_parts(context: &Context<'_>, warnings: &mut Vec<Warning>) -> Parts {
             runs: Vec::new(),
             population: context.runs,
             population_by_day: Vec::new(),
+            folded_runs: Vec::new(),
         }],
         ..Parts::default()
     };
@@ -897,6 +924,7 @@ mod tests {
             native_chunk: None,
             concurrency: 5,
             per_minute: None,
+            request_timeout: Duration::from_secs(60),
         }
     }
 
@@ -1603,7 +1631,8 @@ mod tests {
                 anchor: Duration::ZERO,
                 runs: vec![],
                 population: 0,
-                population_by_day: vec![]
+                population_by_day: vec![],
+                folded_runs: vec![]
             }]
         );
     }

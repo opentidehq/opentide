@@ -1,0 +1,27 @@
+{
+  "synthetic": true,
+  "answer": {
+    "links": {},
+    "origin": "https://splunk.invalid:8089/servicesNS/nobody/search/search/jobs",
+    "updated": "2026-12-01T10:00:05.000+00:00",
+    "entry": [
+      {
+        "name": "search index=win",
+        "content": {
+          "sid": "1796119200.42",
+          "isDone": false,
+          "isFailed": false,
+          "isFinalized": false,
+          "dispatchState": "USER_CANCEL",
+          "resultCount": 0,
+          "messages": [
+            {
+              "type": "INFO",
+              "text": "Your timerange was substituted based on your search string"
+            }
+          ]
+        }
+      }
+    ]
+  }
+}
