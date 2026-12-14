@@ -13,7 +13,7 @@ opentide backtest --all --plan --platform sentinel
 opentide backtest --uuid 9f3c2a1e-0d4b-4c6e-8a2f-1b7d5e3c9a40 --tenant sentinel-prod --plan
 ```
 
-A backtest replays a rule over a past window of whole UTC days on the tenants its release would deploy it to, and counts the **alerts** it would have raised, not the rows its query returns. It never writes to a tenant.
+The idea, the budget and how to adopt the gate are in [Alert budgets and backtesting](../usage/concepts/alert-budgets.md). A backtest replays a rule over a past window of whole UTC days on the tenants its release would deploy it to, and counts the **alerts** it would have raised, not the rows its query returns. It never writes to a tenant.
 
 | Option | Purpose |
 |--------|---------|
@@ -59,6 +59,25 @@ With `--changed`, a deleted rule file is retired: its blocks come from the base,
 - `unsupported` with the reason for a platform or rule type with no backtest, `retired` for a retired rule, and a list of the rules that reach no tenant (with why) and of the inert ones.
 
 The runs, the plan and fidelity it expects, the queries it would send and the budget that applies with each key's source join this report with the command.
+
+## Platforms
+
+The fidelity each platform targets, and what it reads today. Every platform's `backtest` capability is `no` until the command is released, and the table changes in one place when it is: the capability column. The methods, limits and least privilege are on [Alert budgets and backtesting](../usage/concepts/alert-budgets.md#platforms).
+
+| `--platform` | Targets | Backtester | `backtest` capability |
+|--------------|---------|------------|-----------------------|
+| `sentinel` | `replayed` | written | `no` |
+| `microsoft_defender` | `replayed`, `estimated` past retention | written | `no` |
+| `splunk` | `replayed`, `estimated` for `Real Time` | written | `no` |
+| `elastic` | `native` | written | `no` |
+| `google_secops` | `native` | written | `no` |
+| `datadog` | `estimated`, `native` with `native_jobs` | written, without the historical job | `no` |
+| `crowdstrike` | `replayed` | written | `no` |
+| `graylog` | `replayed` | written | `no` |
+| `exabeam` | `replayed` | not written yet | `no` |
+| `sentinel_one` | `estimated` | written | `no` |
+| `carbon_black_cloud` | `estimated` | not written yet | `no` |
+| `harfanglab`, `sysdig`, `bitdefender` | `unsupported` | none: no queryable history | `unsupported` |
 
 ## Exit codes
 

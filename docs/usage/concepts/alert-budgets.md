@@ -1,0 +1,293 @@
+---
+title: Alert budgets and backtesting
+description: Why a rule that passes validate can still flood a SOC, how opentide counts the alerts a rule would raise, how an alert budget and its exceptions work, how to adopt the gate on a catalogue that already has noisy rules, and when to trust the number.
+---
+
+# Alert budgets and backtesting
+
+A rule can be valid, correct and still unusable: it fires four hundred times a day. `opentide validate` checks that a rule is well formed and that its query parses. It cannot tell you how many alerts the rule will put in front of an analyst. **A backtest** replays the rule over a past window and counts them. **An alert budget** is the limit a rule has to stay within, and the gate that fails a pull request when it does not.
+
+<Callout type="warning">
+**Preview.** The `opentide backtest` command is hidden and every platform's `backtest` capability is `no` until the command ships ([`opentide backtest`](../../cli/backtest.md)). The budget file (`backtest.toml`) is real today: `opentide validate` checks it. The flags, the output and the per-platform numbers on this page follow the specification and the backtesters that are written; anything that may still change when the command's flags and output are final is marked *(may change)*. Do not build a pipeline on this page before the command is released.
+</Callout>
+
+## Alerts, not rows
+
+A query that returns 40,000 rows does not raise 40,000 alerts. The platform runs the rule on a schedule, compares the result count with a threshold, groups, caps, deduplicates across runs and suppresses repeats, and only then raises alerts. A rule that reads the same hour twice can raise the same alert twice (Sentinel does), or not (Elastic deduplicates by document).
+
+So a backtest does not count rows. It reproduces the platform's **schedule** (how often the rule runs and what each run reads) and its **alert model** (what a run's results turn into), and counts what that raises. What counts as an alert differs by platform, because the SOC's queue differs:
+
+| Platform | A budget counts | Reported beside, not counted |
+|----------|-----------------|------------------------------|
+| `sentinel` | Alerts, one per run or per result | Incidents |
+| `microsoft_defender` | Alerts | |
+| `splunk` | Notable events (findings), one per run or per result | Throttled results |
+| `elastic` | Alerts | `building_block` rules |
+| `google_secops` | Detections, when the block's `alerting` is on | Detections with alerting off |
+| `datadog` | Signals | Notifications |
+| `crowdstrike` | Detections and incidents | |
+| `graylog` | Events of a definition with `alert: true` | Events of `alert: false` definitions |
+| `exabeam` | Triggers whose outcome is `alert` or `case` | `outcome = none`; anything under `test_mode` |
+| `sentinel_one` | Alerts | |
+| `carbon_black_cloud` | Alerts | Raw watchlist hits |
+
+Every severity counts. A team that does not triage informational alerts gives them their own override with `breach = "off"` ([below](#budgets-overrides-and-exceptions)).
+
+## How a rule is measured
+
+- **Where.** On the tenants the rule's release would deploy it to, with the block exactly as deploy would send it after the tenant's [modifiers](./platforms.md). The budget protects the production queue, and a rule in `DEVELOPMENT` is on its way there. `--as-deployed` asks the other question: where and as the rule's current status deploys it.
+- **Over what.** A window of whole UTC days, 14 by default. It ends at the last UTC midnight at least an hour ago, so the last day's late data has landed. Because the window is whole days, two runs on one day read the same data, and a re-run of a reviewed pull request gives the same answer.
+- **Never a write.** A backtest uses only search, preview and test endpoints. It creates no rule, alert, event or notification on a tenant. The one exception is Datadog's historical job, which a tenant must opt into ([Safety](#what-a-backtest-never-does)).
+- **Counts, never rows.** A report says how many alerts a rule raised each day, never which events raised them.
+
+The planner picks the most faithful way the platform and the rule allow:
+
+1. **Native.** The vendor's own engine replays the rule and opentide reads back the alerts: Elastic's rule preview, Google SecOps's test rule, Datadog's historical job.
+2. **Replay, folded.** For a query that only filters and projects, one query over the whole window returns every matching row's time, and opentide assigns the rows to runs. One query instead of thousands.
+3. **Replay, run by run.** A query that aggregates is sent once per run, each with its own window and its own idea of "now".
+4. **Estimate.** For a rule with no runs (SentinelOne, Carbon Black): one search over the window, then the platform's grouping and cool-off applied afterwards.
+
+Past `max_queries_per_rule` runs (200 by default) the planner samples runs and extrapolates each day, with a 90% interval. The budget is then checked against the upper end of the interval.
+
+## Fidelity: how much to trust a count
+
+Every result says how it was obtained.
+
+| Fidelity | In plain words |
+|----------|----------------|
+| `native` | The platform's own engine replayed the rule. The alert model is the vendor's. |
+| `replayed` | opentide ran every run of the rule and applied the platform's alert model itself. |
+| `estimated` | Anything less: a sample of runs, a rule with no runs approximated by a search, a span past the platform's retention, or time functions that could not be rebased. The result's notes say which. |
+
+All three are checked against the budget. An over-budget `estimated` result has its own level, `estimated_breach`, so a team can fail the build on replays and only warn on estimates, and gate the estimates too once calibration supports it.
+
+A result can also be a **lower bound**: a row cap was hit, a call timed out, the platform answered partially, or a query quota ran out. More data can only add alerts. A lower bound already over budget is `over`. One that looks within budget is `incomplete`: it is never reported as passing.
+
+## What a result says
+
+Each rule on each tenant gets one status, the first that applies. Each status has a level: `off`, `info`, `warning` or `error`, ordered like `validate`'s severities. `error` fails the check; `warning` and `info` are reported; `off` is listed only in `--format json`.
+
+| Status | Meaning | Level |
+|--------|---------|-------|
+| `skipped` | Nothing to measure: the rule is byte-identical on the base and the head (`unchanged`), or the change retires it (`retired`). No query is sent. | `off` |
+| `unreachable` | The tenant could not be queried: a credential is unset or refused, the network, the platform. | `unmeasured` |
+| `unsupported` | The platform, or this type of rule, has no backtest. See [what cannot be backtested](#what-cannot-be-backtested). | `info` |
+| `would_deactivate` | The platform would have disabled the rule: a volume guardrail was crossed. It cannot be excepted. | `breach`, at least `warning` |
+| `excepted` | Over budget, but a reviewed exception applies and covers it. | `info` |
+| `grandfathered` | Over budget, but already over on the base branch and no worse. | as `over`, at most `warning` |
+| `over` | A limit is breached: `daily_mean`, `daily_peak` or `max_increase`. | `breach` (`estimated_breach` for an estimate) |
+| `incomplete` | A lower bound within budget, or fewer than 3 days of data. | `unmeasured` |
+| `no_data` | The rule's source had no events in the window, so zero proves nothing. | `warning` |
+| `within` | Within budget. | `off` |
+
+Two statuses are worth reading twice. `no_data` exists because "zero alerts" means quiet only when the source had data: every result also counts the source's events over the window, before the detection logic. And `unsupported` and `no_data` never fail a build, because there is nothing to count; the report says so rather than passing silently.
+
+Notes say what else a reader should know and never make a count a lower bound: `clipped` (the data starts after the window does, so the rate is over fewer days), `sampled`, `streaming`, `retention_limit`, `time_relative_query`, `state_reset` (a chunked native backtest lost suppression state at a boundary, so the count may be a little high), `exception_pending`, `exception_expired` and `config_changed`.
+
+## Budgets, overrides and exceptions
+
+The policy lives in one file, `.opentide/configurations/backtest.toml`. Every key has a default, so the file states only what differs. [Configuration](../configuration.md#backtest-budget) lists every key and the validation codes; this page is about how they work together.
+
+The bundled default measures and reports and fails nothing: with it, no result is at level `error`. Turning the whole gate on is one key:
+
+```toml
+[budget]
+breach = "error"
+```
+
+With it, every rule on every tenant gets the bundled budget, a mean of 5 alerts a day and no more than 25 on any one day, and a result that could not be measured reliably fails too.
+
+Two limits, because they catch different things: `daily_mean` is the load on the queue, and `daily_peak` catches the rule that is quiet for twelve days and floods on the thirteenth, which a mean hides. A result is over a limit only when it is *strictly* greater: a mean of exactly 5 is within.
+
+### Which budget applies
+
+Each rule on each tenant gets one budget, resolved top to bottom, the way `.gitattributes` and `.editorconfig` are read:
+
+1. Start from `[budget]`.
+2. Apply every `[[overrides]]` entry whose `conditions` match, **in file order**. Each sets only the keys it names; when two matching entries set the same key, the later wins.
+3. Apply the rule's exception for that tenant, if it has one that has not expired.
+4. Resolve `unmeasured` and `estimated_breach`, when no step set them, to the resulting `breach`.
+
+```toml
+[budget]
+breach = "error"
+
+[[overrides]]
+name = "precise-high"
+conditions = { severity = ["High", "Critical"] }
+daily_mean = 2
+daily_peak = 10
+
+[[overrides]]
+name = "emea-splunk"            # after precise-high: this tenant's limits win for every severity
+conditions = { platforms = ["splunk"], tenants = ["splunk-soc-emea"] }
+daily_mean = 10
+daily_peak = 40
+
+[[overrides]]
+name = "informational"          # last: not triaged, so never gated, whatever matched above
+conditions = { severity = ["Informational"] }
+breach = "off"
+```
+
+A High-severity Splunk rule on `splunk-soc-emea` gets a mean of 10 and a peak of 40, because `emea-splunk` comes after `precise-high`. Put `precise-high` last to make severity win instead. Put broad overrides first and specific ones last, and put the override that switches a class of rules off last, so that no later entry can turn it back on.
+
+Every result records where each key came from (`[budget]`, `override <name>`, `exception <name>`, or `as breach`), so a reader never has to work out which entry won. `opentide backtest --plan` prints it without a tenant *(may change)*:
+
+```text illustrative
+Rare parent of rundll32 on splunk-soc-emea
+  daily_mean        10       override emea-splunk  (precise-high set 2, overridden)
+  daily_peak        40       override emea-splunk
+  max_increase      2        [budget]
+  breach            error    [budget]
+  unmeasured        error    as breach
+  estimated_breach  warning  [budget]
+```
+
+An override's `conditions` can match on `platforms`, `tenants`, `severity` (exact case), `status` and `flags`. There is no condition for one rule: a budget for one rule is an exception, because it needs a reason, an owner and an end.
+
+### Exceptions
+
+Some rules are noisy by design: a rule that feeds an automated triage, a migration that raises a one-off flood. An exception is a budget for one rule, on some tenants or all, with a reason, an owner and an expiry:
+
+```toml
+[[exceptions]]
+name = "DET-1432"
+rule = "9f3c2a1e-0d4b-4c6e-8a2f-1b7d5e3c9a40"
+tenants = ["sentinel-prod"]
+daily_mean = 60
+daily_peak = 150
+reason = "Noisy by design during the Entra ID migration; automated triage closes 95%."
+owner = "soc-detection"
+expires = 2027-01-15
+```
+
+Three properties keep exceptions honest.
+
+- **It lands first, in its own pull request.** In CI, budgets and exceptions are read from the trusted configuration, the default branch's copy, before any credential is used. A pull request cannot raise its own budget: a rule over budget whose exception the same pull request adds stays `over`, with the note `exception_pending`. The report prints the exception to merge first, filled in from the measurement with 20% headroom, rounded up, with the name, the reason and the owner left as `TODO`. Merge it through a pull request that `CODEOWNERS` routes to the budget's owners, then re-run the rule's check.
+- **It ends.** `expires` is at most `max_exception_days` (90 by default) from the day `validate` checks it. An expired exception simply stops applying, the rule goes back to the budget it would have without it, and `validate` warns. Trunk never turns red on a date: only the next pull request that changes the rule, and only if the rule is still over budget, fails.
+- **It has limits.** `would_deactivate` cannot be excepted. Two exceptions for one rule that both list a tenant (or both list none) are an error.
+
+A `CODEOWNERS` rule is what turns "someone can add an exception" into "the people who own the SOC's queue review it":
+
+```text illustrative
+# .github/CODEOWNERS
+/.opentide/configurations/backtest.toml  @example-org/soc-detection
+```
+
+### Grandfathering and unchanged rules
+
+A catalogue that turns the gate on already has noisy rules. Two things keep that from blocking every unrelated edit.
+
+- **Unchanged rules are skipped.** When the block and the query a tenant would receive are byte-identical on the base and the head, that tenant's result is `skipped` (`unchanged`): no query is sent and nothing is gated. Editing a rule's description, tags or references costs nothing.
+- **Grandfathering.** With `grandfather = true` (the default), a changed rule whose base version is already over its budget on a tenant is held to "no worse": it passes when its mean and its peak are each no higher than the base's, over the same window. The result is `grandfathered`, never above `warning`. A base that could not be measured, is a lower bound, or covers under 3 days grandfathers nothing. A team that wants every rule it touches brought under budget sets `grandfather = false`, globally or in an override.
+
+`max_increase` is a third limit for changes: how many alerts a day a change may *add* to the base's mean. It is not checked for a new rule or a base with no counts.
+
+## Adopting the gate
+
+Turning on `breach = "error"` on a catalogue you have never measured is how a gate gets switched off again a week later. Adopt it in this order. Each step is a pull request or a command a person reads; none of them blocks anyone until the last.
+
+1. **Start with the bundled default.** It measures and reports and fails nothing. Run `opentide setup ci`, which adds one backtest step per enabled platform on pull requests ([CI/CD](../workflows/ci-cd.md#backtest-on-pull-requests)), and give each tenant a read-only credential for backtests ([Configuration](../configuration.md#a-read-only-credential-for-backtests)). The first runs are comments on pull requests, not red builds.
+2. **Read a week of reports.** Look at three things: which rules are `over` and by how much, how many results are `unreachable` or `incomplete` (a credential nobody set, a retention that is shorter than a rule's lookback), and the fidelity of the platforms you care about. An `unreachable` tenant fails once the gate is on, so fix the credentials now.
+3. **Measure the debt.** `opentide backtest --all` measures every rule against its budget with no base, so nothing is grandfathered: every rule over budget is `over`. That is the list a team burns down. Run it where a person reads it, and write it down.
+
+   ```bash
+   opentide backtest --all --plan
+   opentide backtest --all --platform sentinel --format markdown --output backtest-debt.md
+   ```
+
+4. **Set the budget to what your SOC can triage.** Start from the bundled 5 a day and 25 on the peak, give the severities and tenants that differ their own overrides, and put `breach = "off"` on the classes you do not triage. A budget set to today's noise is a budget nobody believes.
+5. **Turn the gate on, one platform at a time.** Use an override rather than the global key, so that a platform whose calibration is not good enough yet stays at `warning`:
+
+   ```toml
+   [[overrides]]
+   name = "gate-sentinel"
+   conditions = { platforms = ["sentinel"] }
+   breach = "error"
+   ```
+
+   Make `estimated` platforms follow later, with `estimated_breach`, when calibration supports it ([below](#when-to-trust-the-number)).
+6. **Burn down the grandfathered rules.** A rule that is over budget and untouched costs nothing. A rule that is over budget and touched is held to no worse. The debt shrinks as rules are tuned, and each tuned rule can be re-checked with `opentide backtest --uuid <uuid> --tenant <tenant> --samples 5`, which lists the noisiest grouping keys *(may change)*. Where a rule really is noisy by design, give it an exception with an owner and an end instead of raising the budget for everyone.
+
+Because the budget is a review gate and not a deploy gate, `opentide deploy` never reads `backtest.toml`. An emergency detection can still be deployed; what it cannot do is merge through a gated pull request while over budget without an exception someone owns.
+
+## When to trust the number
+
+A backtest is a measurement with a method, and it can be wrong. Trust it as far as its fidelity and its notes allow, and do not treat any platform's number as exact until it has been calibrated.
+
+**What a backtest cannot know.**
+
+- **The past is not the future.** It counts what the rule would have done over the window. A new attack, a new log source or a migration moves the rate. The budget is a guardrail against a rule that is already noisy, not a forecast.
+- **Late data.** The window ends at a UTC midnight at least an hour ago, so most late data has landed, and some has not. Platforms that ingest slowly read low.
+- **Lookups and watchlists as they are now.** A rule that reads a lookup, a watchlist, a threat-intelligence table or a function that changes over time is replayed against what they hold today, not what they held on each day of the window.
+- **State the platform keeps and the API does not show.** Suppression windows, open signals and cool-offs are reproduced from documentation where no vendor engine can replay them. Where a vendor leaves an order open, the specification fixes one, and where no vendor source confirms a behaviour, `--plan` lists it as unverified and the model leaves it off. A guardrail that is unverified never produces `would_deactivate`.
+- **Retention.** A rule whose lookback is longer than the platform keeps data cannot be replayed whole. The result is `estimated`, with the note `retention_limit`.
+- **A replay run by run is as faithful as the platform's alert model is known.** Where a platform's own engine can replay the rule, that is preferred, and its limits (preview calls that lose suppression state at a boundary, a cap on test detections) are reported, not hidden.
+
+**Calibration.** For a rule that is deployed and unchanged over a window, the platform's own alert store holds the true count. `opentide backtest --calibrate` is the report that compares the two per platform and fidelity: the ratio of the backtest to the real count, the median and the 90th-percentile error, and the rules furthest off. It is not available yet *(may change)*. Until it is, and until a platform has been calibrated on a real tenant, treat an `estimated` result as a warning, not a verdict (`estimated_breach = "warning"`), and keep your gate on `replayed` and `native` results.
+
+Nothing on this page promises an accuracy. The calibration bar is per platform, and a platform's number is as good as its last calibration shows.
+
+## What a backtest never does
+
+- It creates, changes or removes no rule, alert, detection, event, job or notification on a tenant. The only exception is Datadog's historical job, on a tenant whose `[tenants.backtest]` sets `native_jobs = true`: the job is a write, it notifies no one, and it needs a credential that may write.
+- It does not use the endpoints that raise real alerts: Graylog's event-definition execute, Elastic's rule run and gap fill, Google SecOps's retrohunt, a Microsoft Defender detection rule save, a SIEM job outside the opt-in. A test in the repository fails if a backtest module names one.
+- It shares the tenant's query capacity with the SOC's own hunting, so it folds queries where it can, stops at a cost bound, keeps concurrency below the vendor's limits, and meters Microsoft Defender's query time so that it stops before Defender blocks the tenant's own hunting.
+- It never prints rows, never prints a secret, and never prints what a platform answered: a result that could not be measured names the class of the failure and the variables to set.
+- It never uses a deploy credential unless you give it one. Give each tenant a [read-only credential for backtests](../configuration.md#a-read-only-credential-for-backtests).
+
+## Platforms
+
+Fidelity, method, the main limit and the least privilege a backtest needs, for each built-in platform. The research and its sources are in [RFC 0023, Appendix A](https://github.com/opentidehq/specifications/blob/main/rfcs/0023-backtesting-and-alert-budgets.md); the behaviour is the specification's ([`specs/backtest.md`](https://github.com/opentidehq/specifications/blob/main/specs/backtest.md)). A row marked *(not yet recorded)* is a request shape written from the vendor's documentation and not yet recorded from a tenant; it is confirmed before the platform's capability leaves `no`.
+
+| Platform | Fidelity | Method | Main limit | Least privilege |
+|----------|----------|--------|------------|-----------------|
+| `sentinel` | `replayed` | Log Analytics query, folded or run by run | 5 concurrent queries, 200 requests per 30 s, 500,000 records and 10 minutes per query | Read access to the workspace's data (not yet recorded) |
+| `microsoft_defender` | `replayed`; `estimated` when the read span is longer than retention | Graph `runHuntingQuery` (advanced hunting) | 30 days of retention (a 24H rule's 30-day lookback is estimated), 100,000 rows, a per-tenant query-time quota that is metered | `ThreatHunting.Read.All`, and nothing on detection rules or alerts |
+| `splunk` | `replayed`; `estimated` for `Real Time` rules | Search jobs with `earliest_time`, `latest_time` and `now` per run, or folded | Search concurrency per role | A role that may run searches over the rule's indexes, with no write capability (not yet recorded) |
+| `elastic` | `native` | Rule preview (`POST /api/detection_engine/rules/preview`), alerts read from the preview index | 60 s per preview call, so a long window is chunked and `state_reset` marks the boundaries | Native: the Kibana read feature for Security, `read` on the rule's indices, and `create_index`, `write` and `read` on `.preview.alerts-security.alerts-<space>`. A read-only credential falls back to a replay: `read` and `view_index_metadata` on the rule's indices |
+| `google_secops` | `native` | The test rule (`legacy:legacyRunTestRule`), which persists nothing | 14 days and 10,000 detections a call (`truncated` past it), 3 calls a minute | The Chronicle `legacy` test-run permission on the instance (name not yet recorded) and UDM search for the data-presence count |
+| `datadog` | `estimated`; `native` with `native_jobs` | Logs Aggregate per query and window, then the signal model; scheduled rules per run; or a historical job | Logs Aggregate returns counts, not events, so a row has a resolution of one minute; the historical jobs API is beta and its backtester is not written yet | `logs_read_data`, and `logs_read_config` for the retention; no Cloud SIEM scope. `native_jobs` needs a key that may write rules |
+| `crowdstrike` | `replayed` | Next-Gen SIEM query jobs | A 168-hour lookback bound (not yet recorded) and 30 concurrent searches shared with production | The Next-Gen SIEM read scope that `opentide query` uses (whether a job start needs more is not yet recorded) |
+| `graylog` | `replayed` | `POST /api/search/messages` and `/api/search/aggregate` | Cluster load | A token that may search the streams; no write permission on definitions, notifications or streams |
+| `exabeam` | `replayed` | `POST /search/v2/events` with `groupBy`, windowed client-side | 100 requests a minute, 31 days | The backtester is not written yet |
+| `sentinel_one` | `estimated` | Deep Visibility PowerQuery over the window, then correlation and cool-off client-side | 14 days of Deep Visibility by default, up to 365 | A token that may run Deep Visibility queries on the tenant's account and site, as `opentide query` needs; nothing over rules, threats or agents |
+| `carbon_black_cloud` | `estimated` | Process search, distinct `process_guid` per report, over the watchlist's rolling hour | 30 days of events, 1,000 POSTs per 5 minutes | The backtester is not written yet |
+
+How the alert model reaches each platform's count, in one line each:
+
+- **Sentinel** applies the trigger per run, `AlertPerResult` capped at 150 (30 for near-real-time rules), suppression for the whole rule, and no deduplication across runs: overlapping lookbacks raise duplicates, as Microsoft documents.
+- **Microsoft Defender** counts one alert per result, or one per run for `single_alert`. A cap of 150 per run and entity deduplication are unverified and left off.
+- **Splunk** applies the trigger, one notable per run (`trigger.type = once`) or per result, and throttling per group, statefully. A relative time modifier is reproduced exactly because each run sets `now`.
+- **Elastic** is Elastic's own: the per-run cap, thresholds, new terms, sequences, suppression and document deduplication.
+- **Google SecOps** counts detections only when the block's `alerting` is on in the measured strategy.
+- **Datadog** counts matches per window and group, then keeps an open signal for `keep_alive` (1 hour by default), up to `max_duration` (1 day). `new_value` and `sequence` rules are estimated. `signal.downgrade_non_production` changes a signal's severity, not its count.
+- **SentinelOne** estimates a rule that has no runs: single events one alert each, correlation per entity within its window and in order, and the cool-off applied afterwards. A correlation whose sub-queries need different match counts is `unsupported`, because the model holds one count.
+- **Carbon Black** groups alerts by `threat_id` over distinct `process_guid`; the grouping is unverified for watchlist alerts.
+
+### What cannot be backtested
+
+A platform or a rule type with no backtest is `unsupported` with a reason, never a count. A rule that is `unsupported` is not within budget; it is outside it, and the report says so.
+
+| What | Why |
+|------|-----|
+| `harfanglab` | Sigma and YARA rules run on the agent; there is no queryable history of what they match. |
+| `sysdig` | Falco runs on system calls that are not stored. |
+| `bitdefender` | Raw events need a paid retention add-on, and YARA rules scan files. |
+| Splunk finding-based (risk) detections | They are built on other rules' alerts. |
+| Datadog rules with a `from: signals` query, and `third_party` rules | They are built on other rules' or products' findings. |
+| Datadog `anomaly` and `impossible_travel`; Elastic `machine_learning` | They depend on a learned baseline. They are `native` only where the vendor's engine replays them (Datadog's historical job, Elastic's rule preview) and `unsupported` otherwise. |
+| A Datadog scheduled rule in a time zone other than UTC | Its runs follow the zone's daylight saving time, which is not read yet. |
+| Plugin platforms | Until the plugin API gains a backtest hook. |
+
+A Splunk rule is recognised as risk-based from its search, because the block has no field that says so; a search that cannot be read that way is also `unsupported`, as `splunk_risk_unresolved`, so that a risk rule is never replayed into a wrong count. A budget on the sum of many rules' alerts, incident counts and forecasts of log growth are not in the first release: each is `unsupported` or absent, not approximated.
+
+## See also
+
+- [`opentide backtest`](../../cli/backtest.md): the command, its flags and its output *(may change)*.
+- [Configuration: backtest budget](../configuration.md#backtest-budget): every key of `backtest.toml` and its validation codes.
+- [CI/CD: backtest on pull requests](../workflows/ci-cd.md#backtest-on-pull-requests): the generated step.
+- [Statuses, strategies and tenants](./statuses-and-strategies.md): why a rule is measured where its release deploys it.
+- [Platforms](./platforms.md): which platforms can deploy, validate and query.
+- [RFC 0023](https://github.com/opentidehq/specifications/blob/main/rfcs/0023-backtesting-and-alert-budgets.md) and [`specs/backtest.md`](https://github.com/opentidehq/specifications/blob/main/specs/backtest.md): the rationale, the research and the normative text.
