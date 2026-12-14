@@ -1,0 +1,13 @@
+# Source: https://learn.microsoft.com/en-us/azure/sentinel/scheduled-rules-overview
+# Source: RFC 0023 Appendix A.1 (opentidehq/specifications, rfcs/0023-backtesting-and-alert-budgets.md)
+# Behaviour: a scheduled rule runs every scheduling.frequency over scheduling.lookback, 5 minutes late, on the event clock; SingleAlert is one alert per run
+block:
+  query: SecurityEvent | where EventID == 4625
+  scheduling:
+    frequency: PT1H
+    lookback: PT2H
+  grouping:
+    event: SingleAlert
+  trigger:
+    operator: GreaterThan
+    threshold: 0

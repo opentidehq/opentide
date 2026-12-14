@@ -1,0 +1,14 @@
+# Source: https://help.splunk.com/en/splunk-enterprise/administer/admin-manual/10.6/configuration-file-reference/10.6.1-configuration-file-reference/savedsearches.conf
+# Behaviour: counttype number of hosts counts distinct hosts, not a run's results: unsupported
+block:
+  query: index=main sourcetype=WinEventLog EventCode=4625
+  scheduling:
+    schedule:
+      frequency: 1h
+    timerange:
+      lookback: 1h
+  trigger:
+    condition: number of hosts
+    comparator: greater than
+    threshold: 4
+    type: once

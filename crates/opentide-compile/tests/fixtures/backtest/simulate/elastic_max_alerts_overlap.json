@@ -1,0 +1,79 @@
+{
+  "behaviour": "Elastic scheduling.max_alerts: a document dropped by the cap raised no alert, so a later overlapping run still alerts it",
+  "source": "RFC 0023 Appendix A.4 (max_signals, document dedup); Elastic Security docs, 'Common rule settings' (https://www.elastic.co/docs/solutions/security/detect-and-alert/common-rule-settings: 'Max alerts per run', and no duplicate alerts for the look-back overlap).",
+  "verified": true,
+  "window": {
+    "from": "2026-12-01T00:00:00Z",
+    "to": "2026-12-03T00:00:00Z"
+  },
+  "model": {
+    "unit": "per_result",
+    "dedup": "by_document",
+    "cap": {
+      "n": 2,
+      "past": "drop"
+    }
+  },
+  "read": {
+    "lookback": "10m",
+    "delay": "0s"
+  },
+  "cases": [
+    {
+      "name": "the_third_document_alerts_in_the_next_run",
+      "runs": {
+        "first": "2026-12-01T10:05:00Z",
+        "every": "1m",
+        "count": 2
+      },
+      "observations": [
+        {
+          "at": "2026-12-01T09:58:00Z",
+          "id": "d1"
+        },
+        {
+          "at": "2026-12-01T09:59:00Z",
+          "id": "d2"
+        },
+        {
+          "at": "2026-12-01T10:00:00Z",
+          "id": "d3"
+        }
+      ],
+      "expected": {
+        "daily": [
+          3,
+          0
+        ]
+      }
+    },
+    {
+      "name": "one_run_drops_the_third",
+      "runs": {
+        "first": "2026-12-01T10:05:00Z",
+        "every": "1m",
+        "count": 1
+      },
+      "observations": [
+        {
+          "at": "2026-12-01T09:58:00Z",
+          "id": "d1"
+        },
+        {
+          "at": "2026-12-01T09:59:00Z",
+          "id": "d2"
+        },
+        {
+          "at": "2026-12-01T10:00:00Z",
+          "id": "d3"
+        }
+      ],
+      "expected": {
+        "daily": [
+          2,
+          0
+        ]
+      }
+    }
+  ]
+}

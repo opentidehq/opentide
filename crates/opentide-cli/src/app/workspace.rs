@@ -13,7 +13,11 @@ use std::io::Write;
 /// share.
 fn compare_args(scope: &DriftScope, allow_drift: bool) -> crate::commands::drift::Args {
     crate::commands::drift::Args {
-        platform: scope.platform.as_ref().map(|platform| platform.0.clone()),
+        platforms: scope
+            .platforms
+            .iter()
+            .map(|platform| platform.0.clone())
+            .collect(),
         tenants: scope.tenants.clone(),
         strategies: scope.strategies.clone(),
         kinds: scope.kinds.clone(),
@@ -30,7 +34,7 @@ fn compare_args(scope: &DriftScope, allow_drift: bool) -> crate::commands::drift
 fn misplaced_option(parent: &DriftArgs) -> Option<&'static str> {
     let scope = &parent.scope;
     [
-        (scope.platform.is_some(), "--platform"),
+        (!scope.platforms.is_empty(), "--platform"),
         (!scope.tenants.is_empty(), "--tenant"),
         (!scope.strategies.is_empty(), "--strategy"),
         (!scope.kinds.is_empty(), "--kind"),
@@ -227,5 +231,59 @@ impl Run<'_> {
             let report = crate::commands::tui::unavailable();
             self.emit_report(&report, out, err)
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use clap::Parser as _;
+
+    use super::compare_args;
+    use crate::tree::{Cli, DriftCommand, RootCommand};
+
+    fn drift(words: &[&str]) -> crate::tree::DriftArgs {
+        let words = std::iter::once("opentide").chain(words.iter().copied());
+        match Cli::try_parse_from(words).map(|cli| cli.command) {
+            Ok(Some(RootCommand::Drift(drift))) => drift,
+            other => panic!("not a drift command: {other:?}"),
+        }
+    }
+
+    #[test]
+    fn drift_takes_each_platform_given() {
+        let args = drift(&["drift", "--platform", "sentinel", "--platform", "datadog"]);
+        let compare = compare_args(&args.scope, false);
+        assert_eq!(compare.platforms, ["sentinel", "datadog"]);
+        assert!(
+            compare_args(&drift(&["drift"]).scope, false)
+                .platforms
+                .is_empty()
+        );
+    }
+
+    #[test]
+    fn drift_fix_takes_each_platform_given() {
+        let args = drift(&[
+            "drift",
+            "fix",
+            "--platform",
+            "sysdig",
+            "--platform",
+            "datadog",
+            "--tenant",
+            "a",
+        ]);
+        let Some(DriftCommand::Fix(fix)) = args.command else {
+            panic!("not drift fix")
+        };
+        let compare = compare_args(&fix.scope, false);
+        assert_eq!(compare.platforms, ["sysdig", "datadog"]);
+        assert_eq!(compare.tenants, ["a"]);
+    }
+
+    #[test]
+    fn a_platform_before_fix_is_still_refused() {
+        let args = drift(&["drift", "--platform", "sysdig", "fix"]);
+        assert_eq!(super::misplaced_option(&args), Some("--platform"));
     }
 }

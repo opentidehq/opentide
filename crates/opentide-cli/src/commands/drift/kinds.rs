@@ -108,7 +108,7 @@ fn tenants_in_scope<'a>(
 )]
 pub fn items(
     selected: &[String],
-    only_platform: Option<&str>,
+    only_platforms: &[String],
     tenants: &[String],
     strategies: &[StatusStrategy],
     workspace: &Workspace,
@@ -116,7 +116,7 @@ pub fn items(
     root: &Path,
     rules: &[Expected],
 ) -> Vec<Item> {
-    if only_platform.is_some_and(|only| only != PLATFORM)
+    if (!only_platforms.is_empty() && !only_platforms.iter().any(|only| only == PLATFORM))
         || !plan::enabled_with(&owned.config, &[])
             .iter()
             .any(|name| name == PLATFORM)
