@@ -1199,7 +1199,7 @@ pub fn resolve_streams(
     aliases: &[String],
 ) -> Result<Vec<String>, ConnectorError> {
     let names: Vec<String> = if aliases.is_empty() {
-        cx.tenant.list("streams").to_vec()
+        cx.tenant.strings("streams")
     } else {
         aliases.to_vec()
     };

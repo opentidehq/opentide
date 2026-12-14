@@ -1233,7 +1233,7 @@ impl<'a> Job<'a> {
     /// `backtester` cannot.
     fn needs_scope(&self, backtester: &dyn Backtester) -> bool {
         matches!(self, Self::Source(request)
-            if request.origin == SourceOrigin::Scope && !backtester.counts_scope_source())
+            if request.origin != SourceOrigin::Query && !backtester.counts_scope_source())
     }
 
     /// Whether it is a search, which `queries_sent` counts.

@@ -55,6 +55,7 @@ pub(super) fn extract(block: &Json, tenant_setup: &Json) -> Result<Extracted, Un
         not_counted: None,
         append_search: None,
         scope: Vec::new(),
+        reads_tenant_default: false,
     })
 }
 

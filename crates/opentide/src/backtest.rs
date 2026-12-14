@@ -575,6 +575,11 @@ pub(crate) async fn measure(
     })
     .map_err(|error| plan_error(error, platform))?;
 
+    // Told what the table makes of this run, right after the connection
+    // (`Backtester::configure`): Datadog allows its historical job for this
+    // tenant only when `native_jobs` and a credential that may write say so,
+    // and withdraws an earlier permission otherwise.
+    backtester.configure(&backtest_tenant, &held);
     let cx = opentide_connectors::connector::TenantContext {
         tenant: &backtest_tenant,
         http: &http,
