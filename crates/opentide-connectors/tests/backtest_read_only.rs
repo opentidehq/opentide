@@ -40,11 +40,12 @@ use std::path::Path;
 const ALLOWED_WRITES: &[(&str, &str)] = &[];
 
 /// The shared files of `src/backtest/`: checked against every list.
-const SHARED: [&str; 6] = [
+const SHARED: [&str; 7] = [
     "mod.rs",
     "plan/mod.rs",
     "plan/chunk.rs",
     "plan/phase.rs",
+    "plan/sample.rs",
     "exec.rs",
     "cache.rs",
 ];

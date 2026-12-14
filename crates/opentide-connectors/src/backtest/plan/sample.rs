@@ -1,33 +1,22 @@
 //! Sampling runs under the cost bound, and the estimator that extrapolates a
 //! sample (`specs/backtest.md`, Execution plans, Cost bound).
 //!
-//! # The estimator
+//! # The design
 //!
 //! The runs of a window (the population, `N` of them) are split into strata by
 //! day of week and hour of day. The sample takes `n_h` of the `N_h` runs of
 //! stratum `h`, at random but seeded by the rule's UUID and the window
 //! ([`seed`]), so two backtests of one rule over one window pick the same runs.
+//! At least two runs go to each stratum when the budget allows it. When it does
+//! not, strata merge along the hour axis first (2, 3, 4, 6, 8, 12 then 24 hours
+//! wide), and then across days of the week into one.
 //!
-//! The total over the window is estimated as `sum_h N_h * mean_h`, with
-//! variance `sum_h N_h^2 * (1 - n_h / N_h) * s_h^2 / n_h` (the finite-population
-//! correction; `s_h^2` is the sample variance of stratum `h`, 0 for a stratum
-//! with one sampled run). The 90% interval is the estimate `+- 1.645` standard
-//! deviations, its lower end never below what the sample itself counted.
-//!
-//! **Assumptions.** The estimator is the normal approximation for a sum, so it
-//! is not exact for a heavy-tailed rule (a few runs with a burst of alerts that
-//! the sample misses make the interval too narrow); the gate checks the upper
-//! bound, which is conservative only where runs within a stratum resemble each
-//! other. When the sample is too small for every (day, hour) stratum to hold two
-//! runs, strata merge along the hour axis first (2, 3, 4, 6, 8, 12 then 24
-//! hours wide), and then across days of the week into one. A sample of one run
-//! in a stratum cannot estimate its variance, so the interval of a single-run
-//! sample is the point estimate.
+//! Extrapolating the sample is the executor's: it reads each sampled run's
+//! alerts and the day's population ([`super::Phase::population`]) and gives each
+//! day's estimate with its 90% interval
+//! (`opentide_compile::backtest::sample::extrapolate`).
 
 use jiff::Timestamp;
-
-/// The z-score of a two-sided 90% interval.
-const Z90: f64 = 1.645;
 
 /// The hour widths strata merge through, finest first.
 const WIDTHS: [u8; 8] = [1, 2, 3, 4, 6, 8, 12, 24];
@@ -47,17 +36,6 @@ pub struct Stratum {
     pub sampled: usize,
 }
 
-/// The 90% interval of an extrapolated count.
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub struct Interval {
-    /// The point estimate.
-    pub estimate: f64,
-    /// The lower end, never below what the sample counted.
-    pub low: f64,
-    /// The upper end, which the budget is checked on.
-    pub high: f64,
-}
-
 /// The runs (or chunks) a cost-bounded plan replays, out of `population` of
 /// them. Not [`opentide_compile::backtest::Sample`], which is a grouping key of
 /// `--samples`.
@@ -68,60 +46,11 @@ pub struct Sample {
     /// The strata, in order of day then hour.
     pub strata: Vec<Stratum>,
     /// The units taken, as indexes into the population in order (phase by
-    /// phase, run by run); ascending. [`Sample::extrapolate`] takes one count
+    /// phase, run by run); ascending. The executor reads one count
     /// per entry, in this order.
     pub picked: Vec<usize>,
     /// The stratum (an index of [`Sample::strata`]) of each entry of `picked`.
     pub stratum_of: Vec<usize>,
-}
-
-impl Sample {
-    /// The estimate and 90% interval of the total over the whole population,
-    /// given `counts[i]` for the unit `picked[i]`: the stratified estimator of
-    /// the module docs. `None` when `counts` is not one per picked unit.
-    pub fn extrapolate(&self, counts: &[u64]) -> Option<Interval> {
-        if counts.len() != self.picked.len() {
-            return None;
-        }
-        let mut estimate = 0.0;
-        let mut variance = 0.0;
-        for (index, stratum) in self.strata.iter().enumerate() {
-            let values: Vec<f64> = counts
-                .iter()
-                .zip(&self.stratum_of)
-                .filter(|(_, of)| **of == index)
-                .map(|(count, _)| count_as_f64(*count))
-                .collect();
-            if values.is_empty() {
-                continue;
-            }
-            let n = len_as_f64(values.len());
-            let population = len_as_f64(stratum.population);
-            let mean = values.iter().sum::<f64>() / n;
-            estimate += population * mean;
-            if values.len() > 1 {
-                let spread = values.iter().map(|v| (v - mean).powi(2)).sum::<f64>() / (n - 1.0);
-                variance += population.powi(2) * (1.0 - n / population) * spread / n;
-            }
-        }
-        let sampled: f64 = counts.iter().map(|count| count_as_f64(*count)).sum();
-        let half = Z90 * variance.max(0.0).sqrt();
-        Some(Interval {
-            estimate,
-            low: (estimate - half).max(sampled),
-            high: estimate + half,
-        })
-    }
-}
-
-#[expect(clippy::cast_precision_loss, reason = "counts are far below 2^52")]
-fn count_as_f64(count: u64) -> f64 {
-    count as f64
-}
-
-#[expect(clippy::cast_precision_loss, reason = "lengths are far below 2^52")]
-fn len_as_f64(len: usize) -> f64 {
-    len as f64
 }
 
 /// A seed from the rule's UUID and the window, so that two backtests of one rule
@@ -310,125 +239,6 @@ mod tests {
         (0..n)
             .map(|i| start + Duration::from_hours(u64::try_from(i).unwrap()))
             .collect()
-    }
-
-    #[test]
-    fn the_estimator_matches_a_worked_example() {
-        // Two strata of 10 runs each, 2 sampled in each.
-        let sample = Sample {
-            population: 20,
-            strata: vec![
-                Stratum {
-                    day: Some(0),
-                    hour: 0,
-                    width: 1,
-                    population: 10,
-                    sampled: 2,
-                },
-                Stratum {
-                    day: Some(0),
-                    hour: 1,
-                    width: 1,
-                    population: 10,
-                    sampled: 2,
-                },
-            ],
-            picked: vec![0, 1, 2, 3],
-            stratum_of: vec![0, 0, 1, 1],
-        };
-        // Stratum 0: counts 2, 4: mean 3, s^2 = 2; stratum 1: 10, 12: mean 11, s^2 = 2.
-        // estimate = 10*3 + 10*11 = 140
-        // variance = 2 * (100 * (1 - 2/10) * 2 / 2) = 160; sd = 12.6491...
-        // half = 1.645 * 12.6491 = 20.8082...
-        let interval = sample.extrapolate(&[2, 4, 10, 12]).unwrap();
-        assert!((interval.estimate - 140.0).abs() < 1e-9, "{interval:?}");
-        assert!((interval.low - 119.191_8).abs() < 1e-3, "{interval:?}");
-        assert!((interval.high - 160.808_2).abs() < 1e-3, "{interval:?}");
-    }
-
-    #[test]
-    fn the_lower_end_is_floored_at_what_the_sample_counted() {
-        let sample = Sample {
-            population: 10,
-            strata: vec![Stratum {
-                day: None,
-                hour: 0,
-                width: 24,
-                population: 10,
-                sampled: 2,
-            }],
-            picked: vec![0, 1],
-            stratum_of: vec![0, 0],
-        };
-        // Counts 0 and 1000: the estimate is 5000, the half-width is far above
-        // it, and the sample itself counted 1000.
-        let interval = sample.extrapolate(&[0, 1000]).unwrap();
-        assert!((interval.estimate - 5000.0).abs() < 1e-9);
-        assert!((interval.low - 1000.0).abs() < 1e-9, "{interval:?}");
-        assert!(interval.high > 5000.0);
-    }
-
-    #[test]
-    fn a_census_has_no_variance() {
-        let sample = Sample {
-            population: 2,
-            strata: vec![Stratum {
-                day: None,
-                hour: 0,
-                width: 24,
-                population: 2,
-                sampled: 2,
-            }],
-            picked: vec![0, 1],
-            stratum_of: vec![0, 0],
-        };
-        let interval = sample.extrapolate(&[3, 9]).unwrap();
-        assert_eq!(
-            (interval.estimate, interval.low, interval.high),
-            (12.0, 12.0, 12.0)
-        );
-    }
-
-    #[test]
-    fn a_stratum_of_one_sampled_run_adds_no_variance() {
-        let sample = Sample {
-            population: 5,
-            strata: vec![Stratum {
-                day: None,
-                hour: 0,
-                width: 24,
-                population: 5,
-                sampled: 1,
-            }],
-            picked: vec![3],
-            stratum_of: vec![0],
-        };
-        let interval = sample.extrapolate(&[7]).unwrap();
-        assert_eq!(
-            (interval.estimate, interval.low, interval.high),
-            (35.0, 35.0, 35.0)
-        );
-    }
-
-    #[test]
-    fn counts_that_are_not_one_per_picked_unit_are_refused() {
-        let sample = draw(&hourly(48), 10, 1);
-        assert_eq!(sample.picked.len(), 10);
-        assert!(sample.extrapolate(&[1; 9]).is_none());
-        assert!(sample.extrapolate(&[1; 11]).is_none());
-        assert!(sample.extrapolate(&[1; 10]).is_some());
-    }
-
-    #[test]
-    fn a_constant_rule_is_estimated_exactly_with_no_width() {
-        let sample = draw(&hourly(24 * 14), 60, 9);
-        let counts = vec![3_u64; sample.picked.len()];
-        let interval = sample.extrapolate(&counts).unwrap();
-        assert!(
-            (interval.estimate - 3.0 * 336.0).abs() < 1e-6,
-            "{interval:?}"
-        );
-        assert!((interval.high - interval.estimate).abs() < 1e-6);
     }
 
     #[test]

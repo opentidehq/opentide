@@ -29,10 +29,11 @@ use crate::connector::TimeWindow;
 
 mod chunk;
 mod phase;
-use opentide_compile::backtest::sample;
-pub use opentide_compile::backtest::sample::{Interval, Sample, Stratum};
+mod sample;
 
-use chunk::{DAY_NANOS, back, instant, nanos, since, tile};
+pub use sample::{Sample, Stratum};
+
+use chunk::{DAY_NANOS, MAX_CHUNKS, back, instant, nanos, since, tile};
 
 /// An effective window shorter than this many whole days is `incomplete`
 /// (`specs/backtest.md`, The window). A constant, not a key.
@@ -40,6 +41,9 @@ pub const MIN_EFFECTIVE_DAYS: u32 = 3;
 
 /// How many runs a folded plan re-sends one by one to check the fold.
 pub const SELF_CHECK_RUNS: usize = 3;
+
+/// The most anchors `--phases` replays at; more is cut to this, with a warning.
+pub const MAX_PHASES: u32 = 60;
 
 /// One query text of a rule, and the sub-query it is: a rule with one query has
 /// one, with no label; an Exabeam sequence, a SentinelOne correlation or a
@@ -147,6 +151,20 @@ pub enum Warning {
     /// The platform has a native plan that this credential cannot run: it falls
     /// back to a replay or an estimate.
     NativeNotAllowed,
+    /// `--phases` asked for more than [`MAX_PHASES`] anchors; that many are used.
+    PhasesLimited,
+    /// `max_queries_per_rule` is below the queries one run of the rule takes (a
+    /// query per sub-query), so the plan sends none: the result is
+    /// `incomplete`.
+    CostBoundTooLow,
+    /// The platform's limits cut the span into more than a million chunks, so
+    /// the plan sends none: the result is `incomplete`.
+    SpanTooFine,
+    /// A streaming rule's text reads the clock. It is searched over historical
+    /// chunks as written, so it matches what the clock functions allow *now*,
+    /// not then: the count is likely too low, and the note
+    /// `time_relative_query` says so.
+    StreamingReadsTheClock,
 }
 
 /// The plan for one rule on one tenant: what `--plan` prints and the executor
@@ -257,6 +275,10 @@ struct Context<'a> {
     columns: Vec<String>,
     /// How many runs the effective window holds at the first anchor.
     runs: u32,
+    /// `--phases`, bounded.
+    phases: u32,
+    /// A query reads the clock.
+    time_relative: bool,
 }
 
 /// A partly built plan: what each kind fills in.
@@ -280,7 +302,7 @@ fn plan_with(input: &PlanInput<'_>, env: &Env<'_>) -> Result<Plan, NotModelled> 
 fn build(input: &PlanInput<'_>, env: &Env<'_>, per_run_only: bool) -> Result<Plan, NotModelled> {
     let extracted = input.extracted;
     let schedule = &extracted.schedule;
-    let lead = schedule.delay() + schedule.lookback();
+    let lead = schedule.delay().saturating_add(schedule.lookback());
     let retention = input.retention.or(extracted.retention);
     let mut notes = Vec::new();
     let mut warnings = Vec::new();
@@ -298,9 +320,10 @@ fn build(input: &PlanInput<'_>, env: &Env<'_>, per_run_only: bool) -> Result<Pla
             });
         }
         let oldest = back(input.now, kept);
-        if lead > kept {
-            // One run reads more than the platform keeps: approximated by what
-            // it keeps, over the whole window.
+        if lead >= kept {
+            // One run reads as much as the platform keeps or more, so no run
+            // has its whole read span: approximated by what is kept, over the
+            // whole window.
             notes.push(Note::RetentionLimit);
             required_from_floor = Some(oldest);
         } else {
@@ -311,7 +334,6 @@ fn build(input: &PlanInput<'_>, env: &Env<'_>, per_run_only: bool) -> Result<Pla
             }
         }
     }
-    let incomplete = effective.whole_days() < MIN_EFFECTIVE_DAYS;
 
     let mut start = back(effective.from, lead);
     if let Some(floor) = required_from_floor {
@@ -320,6 +342,13 @@ fn build(input: &PlanInput<'_>, env: &Env<'_>, per_run_only: bool) -> Result<Pla
     let mut required = TimeWindow {
         start,
         end: effective.to,
+    };
+
+    let phases = if input.phases > MAX_PHASES {
+        warnings.push(Warning::PhasesLimited);
+        MAX_PHASES
+    } else {
+        input.phases
     };
 
     let native = input.native_allowed
@@ -364,9 +393,12 @@ fn build(input: &PlanInput<'_>, env: &Env<'_>, per_run_only: bool) -> Result<Pla
         labels: input.queries.len().max(1),
         columns: extracted.model.columns(),
         runs: 0,
+        phases,
+        time_relative: time_relative_any,
     };
 
-    let runs = if schedule.is_streaming() {
+    // A native plan needs the window and its chunks, not the runs.
+    let runs = if schedule.is_streaming() || kind == PlanKind::Native {
         0
     } else {
         (env.runs)(&effective, Duration::ZERO)?.len()
@@ -377,8 +409,8 @@ fn build(input: &PlanInput<'_>, env: &Env<'_>, per_run_only: bool) -> Result<Pla
         ..context
     };
     let mut parts = match kind {
-        PlanKind::Native => native_parts(&context),
-        PlanKind::Estimate => estimate_parts(&context),
+        PlanKind::Native => native_parts(&context, &mut warnings),
+        PlanKind::Estimate => estimate_parts(&context, &mut warnings),
         PlanKind::Folded => match folded_parts(&context, bin)? {
             Some(parts) => parts,
             // More chunks than the cost bound allows: replay a sample of runs.
@@ -389,7 +421,7 @@ fn build(input: &PlanInput<'_>, env: &Env<'_>, per_run_only: bool) -> Result<Pla
         },
         PlanKind::RunByRun => run_by_run_parts(&context, &mut warnings)?,
     };
-    if input.phases > 1 && parts.phases.len() <= 1 && kind != PlanKind::RunByRun {
+    if phases > 1 && parts.phases.len() <= 1 && kind != PlanKind::RunByRun {
         warnings.push(Warning::PhasesIgnored);
     }
     notes.append(&mut parts.notes);
@@ -412,6 +444,10 @@ fn build(input: &PlanInput<'_>, env: &Env<'_>, per_run_only: bool) -> Result<Pla
     };
     notes.sort_unstable();
     notes.dedup();
+    let incomplete = effective.whole_days() < MIN_EFFECTIVE_DAYS
+        || warnings
+            .iter()
+            .any(|warning| matches!(warning, Warning::CostBoundTooLow | Warning::SpanTooFine));
 
     let fallback = if kind == PlanKind::Folded {
         Some(Box::new(build(input, env, true)?))
@@ -455,7 +491,7 @@ fn bin_width(extracted: &Extracted, limits: Limits, folded: bool) -> Option<Dura
     let counts_only = extracted.model.columns().is_empty() && extracted.model.dedup == Dedup::None;
     let aligned = width > 0
         && DAY_NANOS % width == 0
-        && nanos(*lookback + *delay) % width == 0
+        && nanos(lookback.saturating_add(*delay)) % width == 0
         && nanos(limits.max_span) >= width;
     (folded && counts_only && aligned).then_some(*every)
 }
@@ -491,12 +527,20 @@ fn folded_parts(
     bin: Option<Duration>,
 ) -> Result<Option<Parts>, NotModelled> {
     let input = context.input;
-    let chunks = tile(
+    let Some(chunks) = tile(
         context.required.start,
         context.required.end,
         chunk_len(input.limits, bin),
-    );
-    if chunks.len() * context.labels > context.cap {
+        false,
+        context.cap / context.labels,
+    ) else {
+        // More chunks than the cost bound allows.
+        return Ok(None);
+    };
+    // Folding replaces a query per run with a query per chunk: it is only
+    // cheaper when the runs outnumber the chunks (a daily rule with a day of
+    // lookback has about as many of each, and goes run by run).
+    if usize::try_from(context.runs).unwrap_or(usize::MAX) <= chunks.len() {
         return Ok(None);
     }
     let mut parts = Parts::default();
@@ -562,14 +606,14 @@ fn run_by_run_parts(
     let schedule = &input.extracted.schedule;
     let aggregating = input.shape != QueryShape::RowWise;
     let anchors = match (schedule.every(), aggregating) {
-        (Some(every), true) if input.phases > 1 => phase::anchors(every, input.phases),
+        (Some(every), true) if context.phases > 1 => phase::anchors(every, context.phases),
         _ => vec![Duration::ZERO],
     };
-    if input.phases > 1 && anchors.len() == 1 {
+    if context.phases > 1 && anchors.len() == 1 {
         warnings.push(Warning::PhasesIgnored);
     }
     if aggregating
-        && input.phases <= 1
+        && context.phases <= 1
         && schedule
             .every()
             .is_some_and(|every| every > Duration::from_hours(1))
@@ -582,12 +626,16 @@ fn run_by_run_parts(
         all.push((context.env.runs)(&context.effective, *anchor)?.collect());
     }
     let total: usize = all.iter().map(Vec::len).sum();
-    let budget = (context.cap / context.labels).max(1);
+    // A query per sub-query for each run: the bound never goes over, and when
+    // not even one run fits, nothing is sent.
+    let budget = context.cap / context.labels;
 
     let mut parts = Parts::default();
     // The population, phase by phase, run by run.
     let mut chosen: Vec<(usize, usize)> = Vec::new();
-    if total <= budget {
+    if budget == 0 {
+        warnings.push(Warning::CostBoundTooLow);
+    } else if total <= budget {
         for (phase, runs) in all.iter().enumerate() {
             chosen.extend((0..runs.len()).map(|run| (phase, run)));
         }
@@ -649,13 +697,8 @@ fn run_by_run_parts(
     Ok(parts)
 }
 
-fn estimate_parts(context: &Context<'_>) -> Parts {
+fn estimate_parts(context: &Context<'_>, warnings: &mut Vec<Warning>) -> Parts {
     let input = context.input;
-    let chunks = tile(
-        context.required.start,
-        context.required.end,
-        input.limits.max_span,
-    );
     let mut parts = Parts::default();
     parts.notes.push(Note::Streaming);
     parts.phases = vec![Phase {
@@ -663,7 +706,26 @@ fn estimate_parts(context: &Context<'_>) -> Parts {
         runs: Vec::new(),
         population: context.runs,
     }];
-    let budget = (context.cap / context.labels).max(1);
+    if context.time_relative {
+        // One search over history has no single "now" to rebase on.
+        parts.notes.push(Note::TimeRelativeQuery);
+        warnings.push(Warning::StreamingReadsTheClock);
+    }
+    let Some(chunks) = tile(
+        context.required.start,
+        context.required.end,
+        input.limits.max_span,
+        false,
+        MAX_CHUNKS,
+    ) else {
+        warnings.push(Warning::SpanTooFine);
+        return parts;
+    };
+    let budget = context.cap / context.labels;
+    if budget == 0 {
+        warnings.push(Warning::CostBoundTooLow);
+        return parts;
+    }
     let taken = if chunks.len() > budget {
         let times: Vec<Timestamp> = chunks.iter().map(|chunk| chunk.start).collect();
         let drawn = sample::draw(&times, budget, context.seed);
@@ -688,11 +750,9 @@ fn estimate_parts(context: &Context<'_>) -> Parts {
     parts
 }
 
-fn native_parts(context: &Context<'_>) -> Parts {
+fn native_parts(context: &Context<'_>, warnings: &mut Vec<Warning>) -> Parts {
     let input = context.input;
     let len = input.limits.native_chunk.unwrap_or(Duration::ZERO);
-    let chunks = tile(context.effective.from, context.effective.to, len);
-    let of = u32::try_from(chunks.len()).unwrap_or(u32::MAX);
     let mut parts = Parts {
         phases: vec![Phase {
             anchor: Duration::ZERO,
@@ -701,9 +761,27 @@ fn native_parts(context: &Context<'_>) -> Parts {
         }],
         ..Parts::default()
     };
-    let indexes: Vec<usize> = if chunks.len() > context.cap.max(1) {
+    // The native windows are the platform's: cut at UTC midnights, and from
+    // each one at `native_chunk`, so that a call covers the same window on
+    // every day.
+    let Some(chunks) = tile(
+        context.effective.from,
+        context.effective.to,
+        len,
+        true,
+        MAX_CHUNKS,
+    ) else {
+        warnings.push(Warning::SpanTooFine);
+        return parts;
+    };
+    if context.cap == 0 {
+        warnings.push(Warning::CostBoundTooLow);
+        return parts;
+    }
+    let of = u32::try_from(chunks.len()).unwrap_or(u32::MAX);
+    let indexes: Vec<usize> = if chunks.len() > context.cap {
         let times: Vec<Timestamp> = chunks.iter().map(|chunk| chunk.start).collect();
-        let drawn = sample::draw(&times, context.cap.max(1), context.seed);
+        let drawn = sample::draw(&times, context.cap, context.seed);
         let picked = drawn.picked.clone();
         parts.sample = Some(drawn);
         parts.notes.push(Note::Sampled);
@@ -844,6 +922,7 @@ mod tests {
         time_relative: fn(&str) -> bool,
         rebase: fn(&str, Timestamp) -> Result<Rebase, NotRebasable>,
         source: fn(&str) -> Option<SourceFilter>,
+        no_runs: bool,
     }
 
     impl Case {
@@ -867,6 +946,7 @@ mod tests {
                 time_relative: |_| false,
                 rebase: |_, _| Err(NotRebasable::Unsupported),
                 source: |_| None,
+                no_runs: false,
             }
         }
 
@@ -907,6 +987,9 @@ mod tests {
                 native_allowed: self.native_allowed,
             };
             let runs = |window: &Window, anchor: Duration| {
+                if self.no_runs {
+                    return Err(NotModelled::new("schedule::runs"));
+                }
                 interval_runs(&self.extracted.schedule, window, anchor)
             };
             let time_relative = |_: LanguageId, text: &str| (self.time_relative)(text);
@@ -1084,34 +1167,75 @@ mod tests {
 
     #[test]
     fn a_platform_span_shorter_than_a_bin_reads_rows() {
+        let counting = interval(5 * MIN, 5 * MIN, Duration::ZERO);
+        let mut limits = limits();
+        limits.max_span = 4 * MIN;
+        assert_eq!(bin_width(&counting, limits, true), None);
+        limits.max_span = 5 * MIN;
+        assert_eq!(bin_width(&counting, limits, true), Some(5 * MIN));
+        // And a replay that is not folded counts nothing.
+        assert_eq!(bin_width(&counting, limits, false), None);
+        // A platform span of 10 minutes is cut into whole bins.
         let mut case = folded_case();
-        case.limits.max_span = 4 * MIN;
+        case.limits.max_span = 10 * MIN;
         case.cap = 10_000;
         let case = case.days(1);
         let plan = case.plan();
-        assert!(matches!(plan.queries[0].request, PlannedRequest::Rows(_)));
-        let mut case = folded_case();
-        case.limits.max_span = 5 * MIN;
-        case.cap = 10_000;
-        let case = case.days(1);
-        assert!(matches!(
-            case.plan().queries[0].request,
-            PlannedRequest::Bins(_)
-        ));
+        assert_eq!(plan.kind, PlanKind::Folded);
+        assert!(matches!(plan.queries[0].request, PlannedRequest::Bins(_)));
+        assert_eq!(since(plan.chunks[1].end, plan.chunks[1].start), 10 * MIN);
     }
 
     #[test]
-    fn a_cron_rule_that_is_row_wise_is_folded_as_rows() {
-        let schedule = Schedule::Cron {
-            expression: "0 9 * * *".into(),
-            zone: "UTC".into(),
-            lookback: DAY,
-            delay: Duration::ZERO,
-            clock: Clock::Event,
-        };
-        let plan = Case::new(extracted(schedule), QueryShape::RowWise).plan();
+    fn a_row_wise_rule_is_folded_only_when_its_runs_outnumber_the_chunks() {
+        // A day of period and no lookback: 14 runs and 14 chunks. One query each
+        // either way, so the runs are replayed as they are.
+        let case = Case::new(
+            interval(DAY, Duration::ZERO, Duration::ZERO),
+            QueryShape::RowWise,
+        );
+        let plan = case.plan();
+        assert_eq!(plan.runs, 14);
+        assert_eq!(plan.kind, PlanKind::RunByRun);
+        assert_eq!(plan.queries.len(), 14);
+        assert_eq!(plan.fallback, None);
+        assert_eq!(plan.fidelity, Fidelity::Replayed);
+        // Twice a day: 28 runs against 14 chunks.
+        let case = Case::new(
+            interval(12 * HOUR, Duration::ZERO, Duration::ZERO),
+            QueryShape::RowWise,
+        );
+        let plan = case.plan();
+        assert_eq!(plan.runs, 28);
         assert_eq!(plan.kind, PlanKind::Folded);
-        assert!(matches!(plan.queries[0].request, PlannedRequest::Rows(_)));
+        // A day of lookback adds a chunk (15): 14 runs no longer cover it.
+        let case = Case::new(interval(DAY, DAY, Duration::ZERO), QueryShape::RowWise);
+        assert_eq!(case.plan().kind, PlanKind::RunByRun);
+    }
+
+    #[test]
+    fn a_rule_that_reads_back_further_than_its_period_is_folded_into_whole_bins() {
+        // Lookback 6 hours on a 1-hour period: 336 runs read overlapping spans.
+        let case = Case::new(
+            interval(HOUR, 6 * HOUR, Duration::ZERO),
+            QueryShape::RowWise,
+        );
+        let plan = case.plan();
+        assert_eq!(plan.kind, PlanKind::Folded);
+        assert_eq!(plan.required.start, ts("2026-11-19T18:00:00Z"));
+        assert_tiles_required(&plan);
+        let PlannedRequest::Bins(first) = &plan.queries[0].request else {
+            panic!("bins");
+        };
+        assert_eq!(first.bin, HOUR);
+        assert_eq!(first.span.start, plan.required.start);
+        // The self-check reads each run's whole span, six hours long.
+        let sent: Vec<&PlannedQuery> = plan.queries.iter().filter(|q| q.run.is_some()).collect();
+        assert_eq!(sent.len(), 3);
+        for query in sent {
+            let span = rows(query).span;
+            assert_eq!(since(span.end, span.start), 6 * HOUR);
+        }
     }
 
     #[test]
@@ -1209,14 +1333,15 @@ mod tests {
     #[test]
     fn a_window_with_fewer_than_three_runs_checks_the_runs_it_has() {
         let case = Case::new(
-            interval(12 * HOUR, 12 * HOUR, Duration::ZERO),
+            interval(12 * HOUR, Duration::ZERO, Duration::ZERO),
             QueryShape::RowWise,
         );
         let plan = case.days(1).plan();
+        assert_eq!(plan.kind, PlanKind::Folded);
         assert_eq!(plan.runs, 2);
         assert_eq!(plan.self_check, [(0, 0), (0, 1)]);
         let case = Case::new(
-            interval(8 * HOUR, 8 * HOUR, Duration::ZERO),
+            interval(8 * HOUR, Duration::ZERO, Duration::ZERO),
             QueryShape::RowWise,
         );
         assert_eq!(case.days(1).plan().self_check.len(), 3);
@@ -1334,36 +1459,6 @@ mod tests {
     fn a_query_that_is_not_classified_is_replayed_run_by_run() {
         let case = Case::new(interval(HOUR, HOUR, Duration::ZERO), QueryShape::Unknown);
         assert_eq!(case.plan().kind, PlanKind::RunByRun);
-    }
-
-    #[test]
-    fn the_bound_holds_for_every_window_and_cap() {
-        for days in [1, 14, 90] {
-            for cap in [1_u32, 2, 3, 7, 200, 1_000] {
-                for labels in [1_usize, 3] {
-                    let names = ["a", "b", "c"];
-                    let case = per_run_case(5 * MIN).labeled(&names[..labels]);
-                    let mut case = case.days(days);
-                    case.cap = cap;
-                    let plan = case.plan();
-                    let allowed = (cap as usize).max(labels);
-                    assert!(
-                        not_sources(&plan).len() <= allowed,
-                        "{days} days, cap {cap}, {labels} labels: {}",
-                        plan.queries.len()
-                    );
-                    let mut folded = folded_case().labeled(&names[..labels]).days(days);
-                    folded.cap = cap;
-                    let plan = folded.plan();
-                    let allowed = (cap as usize).max(labels) + SELF_CHECK_RUNS * labels;
-                    assert!(
-                        not_sources(&plan).len() <= allowed,
-                        "folded {days} days, cap {cap}, {labels} labels: {}",
-                        plan.queries.len()
-                    );
-                }
-            }
-        }
     }
 
     #[test]
@@ -1532,7 +1627,8 @@ mod tests {
         assert_eq!(plan.kind, PlanKind::Native);
         assert_eq!(plan.fidelity, Fidelity::Native);
         assert_eq!(plan.notes, []);
-        assert_eq!(plan.runs, 14 * 288);
+        // The vendor replays the schedule: no runs are enumerated.
+        assert_eq!(plan.runs, 0);
         assert_eq!(plan.chunks.len(), 14);
         assert_eq!(plan.queries.len(), 14);
         for (index, query) in plan.queries.iter().enumerate() {
@@ -1733,10 +1829,22 @@ mod tests {
                 Warning::EveryOverAnHour
             ]
         );
-        // One that reads exactly what is kept is held.
+        // One that reads exactly what is kept has no run with its whole span:
+        // the same approximation, not an empty window.
         case.retention = Some(30 * DAY);
         let plan = case.plan();
+        assert_eq!(plan.notes, [Note::RetentionLimit]);
+        assert_eq!(plan.effective, case.window);
+        assert_eq!(plan.runs, 14);
+        // One day more than a run reads: the window really is clipped, to the
+        // last day.
+        case.retention = Some(31 * DAY);
+        let plan = case.plan();
         assert_eq!(plan.notes, [Note::Clipped]);
+        assert_eq!(plan.effective.from, ts("2026-12-03T01:00:00Z"));
+        assert_eq!(plan.effective.to, case.window.to);
+        assert_eq!(plan.runs, 0);
+        assert!(plan.incomplete);
     }
 
     // ---- time-relative text -----------------------------------------------
@@ -1936,19 +2044,6 @@ mod tests {
         );
     }
 
-    #[test]
-    fn the_sample_of_a_plan_extrapolates_a_constant_rule_exactly() {
-        let mut case = per_run_case(5 * MIN);
-        case.cap = 100;
-        let plan = case.plan();
-        let sample = plan.sample.unwrap();
-        let counts = vec![2_u64; sample.picked.len()];
-        let interval = sample.extrapolate(&counts).unwrap();
-        assert!((interval.estimate - 2.0 * 4032.0).abs() < 1e-6);
-        assert!((interval.high - interval.estimate).abs() < 1e-6);
-        assert!((interval.low - interval.estimate).abs() < 1e-6);
-    }
-
     // ---- the real runs, until issue 04 fills them -----------------------------
 
     #[test]
@@ -2020,7 +2115,7 @@ mod tests {
         assert!(plan.phases.iter().all(|phase| phase.population == 56));
         let plan = Case::new(streaming(), QueryShape::RowWise).plan();
         assert_eq!(plan.phases[0].population, 0);
-        assert_eq!(native_case().plan().phases[0].population, 4032);
+        assert_eq!(native_case().plan().phases[0].population, 0);
     }
 
     #[test]
@@ -2062,6 +2157,212 @@ mod tests {
         let mut case = folded_case();
         case.cap = 14;
         assert_eq!(case.plan().fallback, None);
+    }
+
+    // ---- review: native, streaming, limits ----------------------------------
+
+    #[test]
+    fn a_native_plan_does_not_enumerate_the_runs() {
+        let mut case = native_case();
+        case.no_runs = true;
+        let plan = case.plan();
+        assert_eq!(plan.kind, PlanKind::Native);
+        assert_eq!(plan.queries.len(), 14);
+        // Every other kind needs them, and says so when they are not modelled.
+        let mut case = per_run_case(HOUR);
+        case.no_runs = true;
+        assert_eq!(case.try_plan(), Err(NotModelled::new("schedule::runs")));
+    }
+
+    #[test]
+    fn native_windows_are_cut_at_midnights_and_then_every_native_chunk() {
+        let mut case = native_case().days(2);
+        case.limits.native_chunk = Some(5 * HOUR);
+        let plan = case.plan();
+        // Per day: 00-05, 05-10, 10-15, 15-20, 20-24.
+        assert_eq!(plan.chunks.len(), 10);
+        assert_eq!(plan.chunks[4].start, case.window.from + 20 * HOUR);
+        assert_eq!(plan.chunks[4].end, case.window.from + DAY);
+        assert_eq!(plan.chunks[5].start, case.window.from + DAY);
+        assert_tiles_window(&plan);
+        let mut whole = native_case();
+        whole.limits.native_chunk = Some(3 * DAY);
+        assert_eq!(whole.plan().chunks.len(), 5); // 3-day windows rounded to 3 days: 4 x 3 + 2
+    }
+
+    fn assert_tiles_window(plan: &Plan) {
+        assert_eq!(plan.chunks.first().unwrap().start, plan.effective.from);
+        assert_eq!(plan.chunks.last().unwrap().end, plan.effective.to);
+        for pair in plan.chunks.windows(2) {
+            assert_eq!(pair[0].end, pair[1].start);
+        }
+    }
+
+    #[test]
+    fn a_streaming_rule_that_reads_the_clock_is_noted_and_warned() {
+        let mut case = Case::new(streaming(), QueryShape::RowWise);
+        case.queries[0].text = "T | where t > ago(1h)".into();
+        case.time_relative = |text| text.contains("ago(");
+        case.rebase = |_, _| panic!("a streaming search has no run to rebase on");
+        let plan = case.plan();
+        assert_eq!(plan.kind, PlanKind::Estimate);
+        assert_eq!(plan.notes, [Note::Streaming, Note::TimeRelativeQuery]);
+        assert_eq!(plan.fidelity, Fidelity::Estimated);
+        assert_eq!(plan.warnings, [Warning::StreamingReadsTheClock]);
+        assert_eq!(rows(&plan.queries[0]).text, "T | where t > ago(1h)");
+        // One that does not is not warned.
+        let quiet = Case::new(streaming(), QueryShape::RowWise).plan();
+        assert_eq!(quiet.warnings, []);
+        assert_eq!(quiet.notes, [Note::Streaming]);
+    }
+
+    #[test]
+    fn a_query_of_unknown_shape_that_reads_the_clock_is_replayed_per_run_as_written() {
+        let mut case = Case::new(interval(HOUR, HOUR, Duration::ZERO), QueryShape::Unknown);
+        case.queries[0].text = "T | where t > ago(1h)".into();
+        case.time_relative = |text| text.contains("ago(");
+        case.rebase = |_, _| Err(NotRebasable::Unsupported);
+        case.cap = 1_000;
+        let plan = case.plan();
+        assert_eq!(plan.kind, PlanKind::RunByRun);
+        assert_eq!(plan.notes, [Note::TimeRelativeQuery]);
+        assert_eq!(plan.fidelity, Fidelity::Estimated);
+        assert!(
+            plan.queries
+                .iter()
+                .all(|query| rows(query).text == "T | where t > ago(1h)")
+        );
+    }
+
+    #[test]
+    fn more_phases_than_the_limit_are_cut_to_it() {
+        let mut case = per_run_case(6 * HOUR).days(1);
+        case.phases = MAX_PHASES;
+        let plan = case.plan();
+        assert_eq!(plan.phases.len(), 60);
+        assert_eq!(plan.warnings, []);
+        case.phases = MAX_PHASES + 1;
+        let plan = case.plan();
+        assert_eq!(plan.phases.len(), 60);
+        assert_eq!(plan.warnings, [Warning::PhasesLimited]);
+        case.phases = u32::MAX;
+        assert_eq!(case.plan().phases.len(), 60);
+    }
+
+    #[test]
+    fn a_cost_bound_below_one_run_sends_nothing_and_is_incomplete() {
+        // Three sub-queries need 3 queries a run: a cap of 2 fits none.
+        let mut case = per_run_case(HOUR).labeled(&["a", "b", "c"]);
+        case.cap = 2;
+        let plan = case.plan();
+        assert_eq!(plan.queries, []);
+        assert_eq!(plan.warnings, [Warning::CostBoundTooLow]);
+        assert!(plan.incomplete);
+        assert_eq!(plan.phases[0].runs, []);
+        assert_eq!(plan.phases[0].population, 336);
+        // A cap of 3 fits one run of them.
+        case.cap = 3;
+        let plan = case.plan();
+        assert_eq!(plan.queries.len(), 3);
+        assert_eq!(plan.warnings, []);
+        assert!(!plan.incomplete);
+        // And a cap of 0 fits nothing for a native or streaming plan too.
+        let mut native = native_case();
+        native.cap = 0;
+        let plan = native.plan();
+        assert_eq!(plan.queries, []);
+        assert_eq!(plan.warnings, [Warning::CostBoundTooLow]);
+        let mut streaming = Case::new(streaming(), QueryShape::RowWise);
+        streaming.cap = 0;
+        assert_eq!(streaming.plan().warnings, [Warning::CostBoundTooLow]);
+    }
+
+    #[test]
+    fn a_platform_that_cuts_the_span_to_nothing_sends_nothing_and_is_incomplete() {
+        let mut case = Case::new(streaming(), QueryShape::RowWise);
+        case.limits.max_span = Duration::from_nanos(1);
+        let plan = case.plan();
+        assert_eq!(plan.queries, []);
+        assert_eq!(plan.warnings, [Warning::SpanTooFine]);
+        assert!(plan.incomplete);
+        let mut native = native_case();
+        native.limits.native_chunk = Some(Duration::from_nanos(1));
+        let plan = native.plan();
+        assert_eq!(plan.queries, []);
+        assert_eq!(plan.warnings, [Warning::SpanTooFine]);
+    }
+
+    #[test]
+    fn extreme_durations_do_not_overflow() {
+        let huge = Duration::from_secs(u64::MAX / 4);
+        let case = Case::new(interval(HOUR, huge, huge), QueryShape::Aggregating);
+        let plan = case.plan();
+        assert_eq!(plan.kind, PlanKind::RunByRun);
+        let case = Case::new(interval(HOUR, huge, huge), QueryShape::RowWise);
+        let _ = case.plan();
+        let mut with_retention = Case::new(interval(HOUR, huge, huge), QueryShape::RowWise);
+        with_retention.retention = Some(huge);
+        let _ = with_retention.plan();
+    }
+
+    mod property {
+        use proptest::prelude::*;
+
+        use super::*;
+
+        proptest! {
+            #![proptest_config(ProptestConfig::with_cases(48))]
+
+            /// A plan never sends more than `max_queries_per_rule` (plus a folded
+            /// plan's self-check), whatever the window, the cap and the number of
+            /// sub-queries, and the folded or per-run choice does not change that.
+            #[test]
+            fn the_bound_holds(
+                days in prop_oneof![Just(1_u32), Just(14), Just(90)],
+                cap in 0_u32..400,
+                labels in 1_usize..4,
+                every in prop_oneof![Just(5_u64), Just(60), Just(360)],
+                folded in any::<bool>(),
+            ) {
+                let names = ["a", "b", "c"];
+                let shape = if folded { QueryShape::RowWise } else { QueryShape::Aggregating };
+                let mut case = Case::new(
+                    interval(Duration::from_mins(every), Duration::from_mins(every), Duration::ZERO),
+                    shape,
+                )
+                .labeled(&names[..labels])
+                .days(days);
+                case.cap = cap;
+                let plan = case.plan();
+                let allowed = cap as usize
+                    + if plan.kind == PlanKind::Folded { SELF_CHECK_RUNS * labels } else { 0 };
+                prop_assert!(
+                    not_sources(&plan).len() <= allowed,
+                    "{:?}: {} queries of {allowed}", plan.kind, plan.queries.len()
+                );
+                if let Some(fallback) = &plan.fallback {
+                    prop_assert!(not_sources(fallback).len() <= cap as usize);
+                }
+            }
+
+            /// The chunks of a folded plan tile its span exactly.
+            #[test]
+            fn a_folded_plans_chunks_tile_its_span(
+                days in 1_u32..60,
+                max_span_hours in 1_u64..200,
+            ) {
+                let mut case = folded_case().days(days);
+                case.cap = 100_000;
+                case.limits.max_span = Duration::from_hours(max_span_hours);
+                let plan = case.plan();
+                prop_assert_eq!(plan.kind, PlanKind::Folded);
+                prop_assert_eq!(plan.chunks.first().unwrap().start, plan.required.start);
+                prop_assert_eq!(plan.chunks.last().unwrap().end, plan.required.end);
+                for pair in plan.chunks.windows(2) {
+                    prop_assert_eq!(pair[0].end, pair[1].start);
+                }
+            }
+        }
     }
 
     /// A planned query carries what the executor sends, the sub-query it is and

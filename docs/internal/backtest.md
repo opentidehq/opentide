@@ -293,19 +293,25 @@ stratified by day of week and hour of day, seeded by the rule's UUID and the win
 rule over one window pick the same runs. The plan's query count is at most the cap, plus the self-check's
 `3n` for a folded plan and the source counts.
 
-**The estimator** (`plan::Sample::extrapolate`). With `N_h` runs in stratum `h` and `n_h` sampled, the total
-is `sum N_h * mean_h` with variance `sum N_h^2 * (1 - n_h / N_h) * s_h^2 / n_h`; the 90% interval is the
-estimate `+- 1.645` standard deviations, its lower end floored at what the sample counted. When the budget is
-below two runs per stratum, strata merge along the hour axis (2, 3, 4, 6, 8, 12, 24 hours), then across days.
-A stratum with one sampled run has no variance estimate. The interval is a normal approximation, **not exact
-for a heavy-tailed rule**: a burst the sample missed makes it too narrow. The gate checks the upper bound.
-`daily_mean`'s interval is the total's divided by the window's days; the executor (08) owns the daily
-series and `daily_peak`.
+**The sample.** Strata are day of week by hour of day, two runs to a stratum at least; when the budget is
+below that, hours merge (2, 3, 4, 6, 8, 12, 24 wide), then days. Runs are drawn without replacement from a
+seeded generator. `Plan.sample` lists the units taken; `Phase.population` is each anchor's run count before
+sampling. Extrapolating (each UTC day's estimate and its 90% interval, whose upper bound the gate checks)
+is the executor's (`opentide_compile::backtest::sample`).
+
+**Bounds.** `max_queries_per_rule` is never exceeded (a folded plan adds its self-check): a cap below one
+run's queries sends nothing (`CostBoundTooLow`, `incomplete`); a span that a platform's limits cut into
+over a million chunks sends nothing (`SpanTooFine`); `--phases` is cut to 60 (`PhasesLimited`). A folded
+plan is chosen only when the runs outnumber its chunks: a daily or cron rule with a short lookback has
+about as many of each and goes run by run, which also cannot hit `max_rows`. Native windows are cut at UTC
+midnights and then every `native_chunk` from each (an Elastic call's own sizing is inside `native()`), and a
+native plan enumerates no runs. A streaming rule that reads the clock is searched as written over history,
+with `time_relative_query` and a warning: there is no single "now" to rebase on.
 
 **Retention.** `retention_needed = now - (from - delay - lookback)`. When the backend keeps less, the effective
 window starts at the first run whose read span is kept (`clipped`, `incomplete` under 3 whole days, which is
 `MIN_EFFECTIVE_DAYS`); a single run that reads more than is kept is approximated over the whole window
-(`retention_limit`, `estimated`).
+(`retention_limit`, `estimated`; also when a run reads exactly what is kept, since no run then has its whole span).
 
 **Time-relative text.** A text that reads the clock is rebased per run (`Rebase::Rewritten`), left to the
 platform (`Rebase::JobParameter`), or replayed as written with `time_relative_query` and `estimated`.

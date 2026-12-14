@@ -39,51 +39,84 @@ pub(super) fn since(later: Timestamp, earlier: Timestamp) -> Duration {
     Duration::new(seconds, sub)
 }
 
+/// The most chunks any span is cut into: past it the plan sends none and says
+/// so, rather than allocate for a span that a platform's limits cut too fine.
+pub(super) const MAX_CHUNKS: usize = 1_000_000;
+
 /// `[start, end)` cut into chunks of at most `len`, in order, with no gap and no
 /// overlap: the first starts at `start`, each starts where the one before ends,
-/// the last ends at `end`.
+/// the last ends at `end`. `None` when that takes more than `max` chunks, which
+/// is decided before anything is allocated.
 ///
 /// A `len` of a day or more is rounded down to whole days and the cuts fall on
 /// UTC midnights (the first chunk is short when `start` is not one), so the
-/// cache and `daily` align. A shorter `len` cuts every `len` from `start`. A
-/// zero `len` is one chunk. An empty or reversed span has no chunks.
+/// cache and `daily` align. A shorter `len` cuts every `len` from `start`, or,
+/// with `midnights`, from each UTC midnight (so that no chunk crosses one and a
+/// platform's call windows are the same on every day). A zero `len` is one
+/// chunk. An empty or reversed span has no chunks.
 ///
-/// The property is held by `tests::the_chunks_tile_the_span`; Verus rule 1
-/// would apply, but the loop's bound arithmetic on timestamps is not worth a
-/// proof here.
-pub(super) fn tile(start: Timestamp, end: Timestamp, len: Duration) -> Vec<TimeWindow> {
+/// The tiling is held by the property tests; Verus rule 1 would apply, but the
+/// loop's bound arithmetic on timestamps is not worth a proof here.
+pub(super) fn tile(
+    start: Timestamp,
+    end: Timestamp,
+    len: Duration,
+    midnights: bool,
+    max: usize,
+) -> Option<Vec<TimeWindow>> {
     let (from, to) = (start.as_nanosecond(), end.as_nanosecond());
     if from >= to {
-        return Vec::new();
+        return Some(Vec::new());
     }
     let mut step = nanos(len);
     if step <= 0 {
         step = to - from;
     }
-    let aligned = step >= DAY_NANOS;
-    if aligned {
+    let by_days = step >= DAY_NANOS;
+    if by_days {
         step -= step % DAY_NANOS;
+    }
+    let limit = i128::try_from(max).unwrap_or(i128::MAX);
+    if (to - from + step - 1) / step > limit {
+        return None;
     }
     let mut chunks = Vec::new();
     let mut at = from;
     while at < to {
-        let mut next = at.saturating_add(step);
-        if aligned && at.rem_euclid(DAY_NANOS) != 0 {
-            next = (at.div_euclid(DAY_NANOS) + 1) * DAY_NANOS;
-        }
+        let next = if by_days {
+            if at.rem_euclid(DAY_NANOS) == 0 {
+                at.saturating_add(step)
+            } else {
+                (at.div_euclid(DAY_NANOS) + 1) * DAY_NANOS
+            }
+        } else if midnights {
+            let day = at.div_euclid(DAY_NANOS) * DAY_NANOS;
+            let k = (at - day).div_euclid(step);
+            (day + (k + 1) * step).min(day + DAY_NANOS)
+        } else {
+            at.saturating_add(step)
+        };
         let next = next.min(to);
+        if chunks.len() >= max {
+            return None;
+        }
         chunks.push(TimeWindow {
             start: instant(at),
             end: instant(next),
         });
         at = next;
     }
-    chunks
+    Some(chunks)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// `tile` with no midnights and no bound.
+    fn tile(start: Timestamp, end: Timestamp, len: Duration) -> Vec<TimeWindow> {
+        super::tile(start, end, len, false, usize::MAX).unwrap()
+    }
 
     fn ts(text: &str) -> Timestamp {
         text.parse().unwrap()
@@ -243,5 +276,131 @@ mod tests {
         assert_eq!(since(b, a), Duration::from_secs(2));
         assert_eq!(since(a, b), Duration::ZERO);
         assert_eq!(since(a, a), Duration::ZERO);
+    }
+
+    #[test]
+    fn with_midnights_a_sub_day_length_is_cut_from_each_midnight() {
+        let chunks = super::tile(
+            ts("2026-12-01T22:00:00Z"),
+            ts("2026-12-02T02:00:00Z"),
+            Duration::from_hours(5),
+            true,
+            usize::MAX,
+        )
+        .unwrap();
+        // 5-hour cuts from each midnight: 00, 05, 10, 15, 20, then midnight.
+        assert_eq!(
+            bounds(&chunks),
+            [
+                ("2026-12-01T22:00:00Z".into(), "2026-12-02T00:00:00Z".into()),
+                ("2026-12-02T00:00:00Z".into(), "2026-12-02T02:00:00Z".into()),
+            ]
+        );
+        let chunks = super::tile(
+            ts("2026-12-01T00:00:00Z"),
+            ts("2026-12-02T00:00:00Z"),
+            Duration::from_hours(5),
+            true,
+            usize::MAX,
+        )
+        .unwrap();
+        assert_eq!(chunks.len(), 5);
+        assert_eq!(chunks[4].start, ts("2026-12-01T20:00:00Z"));
+        assert_eq!(chunks[4].end, ts("2026-12-02T00:00:00Z"));
+    }
+
+    #[test]
+    fn with_midnights_no_chunk_crosses_one_for_any_start() {
+        for start in [
+            "2026-12-01T00:00:00Z",
+            "2026-12-01T03:17:00Z",
+            "2026-12-01T23:59:59Z",
+        ] {
+            let chunks = super::tile(
+                ts(start),
+                ts("2026-12-04T00:00:00Z"),
+                Duration::from_hours(7),
+                true,
+                usize::MAX,
+            )
+            .unwrap();
+            assert_tiles(
+                &chunks,
+                ts(start),
+                ts("2026-12-04T00:00:00Z"),
+                Duration::from_hours(7),
+            );
+            for chunk in &chunks {
+                let last = instant(chunk.end.as_nanosecond() - 1);
+                assert_eq!(
+                    chunk.start.as_second().div_euclid(86_400),
+                    last.as_second().div_euclid(86_400),
+                    "{chunk:?} crosses a midnight"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn a_span_that_takes_more_than_the_maximum_is_refused_at_the_boundary() {
+        let (a, b) = (ts("2026-12-01T00:00:00Z"), ts("2026-12-01T05:00:00Z"));
+        assert_eq!(
+            super::tile(a, b, Duration::from_hours(1), false, 5)
+                .unwrap()
+                .len(),
+            5
+        );
+        assert_eq!(super::tile(a, b, Duration::from_hours(1), false, 4), None);
+        // One more second needs a sixth chunk.
+        let c = ts("2026-12-01T05:00:01Z");
+        assert_eq!(super::tile(a, c, Duration::from_hours(1), false, 5), None);
+        assert_eq!(
+            super::tile(a, c, Duration::from_hours(1), false, 6)
+                .unwrap()
+                .len(),
+            6
+        );
+        // A length of a nanosecond over a day is refused without allocating.
+        assert_eq!(
+            super::tile(
+                a,
+                ts("2026-12-02T00:00:00Z"),
+                Duration::from_nanos(1),
+                true,
+                MAX_CHUNKS
+            ),
+            None
+        );
+    }
+
+    mod property {
+        use proptest::prelude::*;
+
+        use super::*;
+
+        proptest! {
+            /// The chunks tile the span exactly, whatever the start, the length
+            /// and the mode, and none is longer than allowed.
+            #[test]
+            fn the_chunks_tile_any_span(
+                start in 0_i64..4_000_000_000,
+                span in 1_i64..40_000_000,
+                len in 60_u64..400_000,
+                midnights in any::<bool>(),
+            ) {
+                let (a, b) = (Timestamp::from_second(start).unwrap(), Timestamp::from_second(start + span).unwrap());
+                let step = if len >= 86_400 { Duration::from_secs(len - len % 86_400) } else { Duration::from_secs(len) };
+                let chunks = super::super::tile(a, b, Duration::from_secs(len), midnights, usize::MAX).unwrap();
+                prop_assert_eq!(chunks.first().unwrap().start, a);
+                prop_assert_eq!(chunks.last().unwrap().end, b);
+                for pair in chunks.windows(2) {
+                    prop_assert_eq!(pair[0].end, pair[1].start);
+                }
+                for chunk in &chunks {
+                    prop_assert!(chunk.start < chunk.end);
+                    prop_assert!(since(chunk.end, chunk.start) <= step);
+                }
+            }
+        }
     }
 }
