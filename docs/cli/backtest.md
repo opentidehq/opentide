@@ -5,7 +5,7 @@ description: Replay a rule over a past window on the tenants it deploys to, coun
 
 # opentide backtest
 
-`opentide backtest` is not available yet: the command is hidden and every platform's `backtest` capability is `no` until it ships. Today it selects the rules, finds where each would be measured and prints that with `--plan`; a run that would measure refuses with exit `2` (`operation_unsupported`). The budget file and the platforms are added with the command.
+`opentide backtest` is not available yet: the command is hidden and every platform's `backtest` capability is `no` until it ships. The budget file and the platforms are added with the command.
 
 ```bash
 opentide backtest --changed --plan
@@ -50,6 +50,23 @@ A tenant is reached as a deploy reaches it: a rule's `tenants` list names it, or
 
 With `--changed`, a deleted rule file is retired: its blocks come from the base, and it is reported on the tenants they reach.
 
+## Measuring a rule
+
+Without `--plan`, a run measures each rule on each tenant it reaches: it builds the tenant's connection, plans the replay (the platform's own engine, one folded query, one query per run, or an estimate for a streaming rule), sends the queries, applies the platform's alert model and grades the count against the rule's budget. Nothing is written to a tenant.
+
+- **A failing tenant stops no other**, and each rule is graded on its own. The tenants run side by side; the rules of one tenant run a few at a time, within the platform's own limits. `[backtest] timeout` bounds the whole run: what has not finished is `incomplete` with the lower bound `timed_out`. Ctrl-C stops the searches in flight and ends the run with exit `130`, as every command, with no report: the exit codes above are the gate's, and an interrupted run is not a pass.
+- **A tenant that cannot be queried is `unreachable`** at the budget's `unmeasured` level: a credential variable that is unset (the result names the variables to set), credentials the tenant refuses, a network failure, or a query the tenant refuses to run (`query_rejected`). It is never `unsupported`, which passes at `info`.
+- **Unchanged and retired rules send nothing.** With `--changed`, when the block and query text the deploy would send a tenant are byte-identical on the base and the head (a changed description, tag or reference), the tenant's result is `skipped` with the reason `unchanged`; one blank in the query is a change. `--no-base` turns the check off.
+- **The base is measured on demand**, over the same window, only when the head is over its budget (so that a rule already over budget on the base, and no worse, is `grandfathered`) or the budget sets `max_increase`. `--no-base` skips it: nothing is grandfathered and `max_increase` is not checked.
+- **A change to `.opentide/configurations/`** is noted on every result as `config_changed`: budgets, exceptions and platform settings are read from the base's copy in CI, so the change's own effect is not measured until it merges (with `--changed`, the whole folder is read from the base commit through git, so a change cannot edit its own budget or tenants; a symlink there is a changed entry, never followed, and a link or submodule committed in the base's folder is refused with exit 2). With no base to read (a branch's first push, a root commit) the working tree's configuration applies and the report says so; a base without a configuration folder defines no tenants, so nothing is measured, and the report says so. When the change adds an exception that would cover an over-budget result, the result is still `over` and carries `exception_pending`.
+- **A renamed rule is one rule.** A deleted and an added file with the same `metadata.uuid` are paired as a modification of the old file: a pure rename is `unchanged`, a rename with edits is measured against the old file's text on the base.
+- **The data retention** is read once per tenant, never once per rule, and only when a rule has to be measured: a run whose measurements are all cached sends nothing. A tenant that refuses it leaves the retention unknown for the run; the rule is still measured.
+- **`--samples`** is accepted; the grouping keys it adds to the table and the JSON are added with the platforms that report them.
+
+## The cache
+
+A measurement is kept in `.opentide/cache/backtest/`, one file per compiled rule, alert model, tenant (its platform, name and non-secret settings with each `$NAME` read from the environment: pointing a name, or the variable it reads, at another workspace is a miss; a secret (a key the platform's models list as a credential) is never hashed, so tenants that differ only in a credential share entries) and window, so a re-run of the same rule on the same UTC day sends no query. The folder holds a `.gitignore` of `*`, and `opentide setup` adds `.opentide/cache/` to the repository's own. A file that cannot be read is a miss, and a cache that cannot be written loses the cache, never the run. Delete the folder to measure again.
+
 ## `--plan`
 
 `--plan` runs the selection and the routing and extracts each block's schedule and alert model, with no tenant, no credential and no network. For each rule on each tenant it reports:
@@ -65,7 +82,7 @@ The runs, the plan and fidelity it expects, the queries it would send and the bu
 | Code | When |
 |------|------|
 | `0` | No result at level `error` |
-| `1` | A result at level `error` |
+| `1` | A result at level `error`: `backtest_over_budget` for an `over` or `would_deactivate` result, `backtest_unmeasured` when only an `incomplete` or `unreachable` one is |
 | `2` | A usage error, a `backtest.toml` that fails validation, a checkout `--changed` cannot read, or a report that cannot be written. Never a pass |
 
 A tenant whose credential variables are unset, or whose credentials are refused, is `unreachable` at the `unmeasured` level, never exit `2`: with the bundled configuration nothing fails, and `breach = "error"` turns the whole gate on.

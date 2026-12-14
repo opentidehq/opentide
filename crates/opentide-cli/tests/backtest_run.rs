@@ -1,0 +1,1723 @@
+//! `opentide backtest` measuring, through the command with a scripted
+//! backtester in a test `Registry` (#3647): which tenants are asked, what is
+//! graded and exited, the base on demand (grandfathering, `max_increase`,
+//! `--no-base`), unchanged and retired rules, credentials that are unset or
+//! refused, a failing tenant beside a working one, the cache, the reports and
+//! Ctrl-C. No network: the tenant is a closure.
+
+#![expect(clippy::unwrap_used, reason = "a test: a failed set-up is a failure")]
+
+use std::collections::HashMap;
+use std::path::Path;
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+
+use opentide_cli::commands::backtest::{Args, Context, run_with};
+use opentide_cli::commands::result::{ExitCode, Status};
+use opentide_cli::env::Env;
+use opentide_cli::json::Json;
+use opentide_compile::backtest::Observation;
+use opentide_connectors::backtest::{
+    Backtester, Bin, Bins, BinsRequest, Limits, NativeAlerts, NativeRequest, Rows, RowsRequest,
+    SourceEvents, SourceRequest,
+};
+use opentide_connectors::connector::{BoxFuture, Platform, TenantContext};
+use opentide_connectors::{ConnectorError, Registry};
+
+const NOW: &str = "2026-12-04T05:00:00Z";
+
+const SENTINEL: &str = r#"[platform]
+enabled = true
+name = "Microsoft Sentinel"
+
+[[tenants]]
+name = "prod"
+strategies = ["RELEASE"]
+[tenants.setup]
+resource_group = "soc-rg"
+workspace_name = "soc"
+workspace_id = "11111111-2222-4333-8444-555555555555"
+azure_tenant_id = "contoso-tenant-id"
+azure_subscription_id = "sub-0001"
+azure_client_id = "opentide-app-id"
+azure_client_secret = "$AZURE_CLIENT_SECRET"
+
+[[tenants]]
+name = "both"
+[tenants.setup]
+resource_group = "both-rg"
+workspace_name = "both"
+workspace_id = "11111111-2222-4333-8444-555555555557"
+azure_tenant_id = "contoso-tenant-id"
+azure_subscription_id = "sub-0001"
+azure_client_id = "opentide-app-id"
+azure_client_secret = "$AZURE_CLIENT_SECRET"
+"#;
+
+const SPLUNK: &str = r#"[platform]
+enabled = true
+name = "Splunk Enterprise"
+
+[[tenants]]
+name = "soc"
+strategies = ["RELEASE"]
+[tenants.setup]
+url = "splunk.invalid"
+port = 8089
+app = "search"
+token = "$SPLUNK_TOKEN"
+"#;
+
+const SECRET: &str = "s3cret-azure-value";
+
+fn uuid(n: u32) -> String {
+    format!("00000000-0000-4000-8047-{n:012}")
+}
+
+/// A Sentinel block whose query has `id` in it: the scripted backtester says
+/// how many alerts a day each id raises. One run an hour, each reading the
+/// hour before, so an event is seen by one run.
+fn sentinel_block(status: &str, id: u32) -> String {
+    format!(
+        "  sentinel:\n    status: {status}\n    query: |\n      SecurityEvent\n      | where EventID == {id}\n    scheduling:\n      frequency: PT1H\n      lookback: PT1H\n    alert:\n      title: A rule\n    grouping:\n      event: SingleAlert\n      alert:\n        enabled: false\n"
+    )
+}
+
+fn rule(n: u32, blocks: &str) -> String {
+    format!(
+        "name: Rule {n}\nmetadata:\n  uuid: {}\n  schema: rule::1.0\n  version: 1\n  created: 2026-01-01\n  modified: 2026-01-02\n  tlp: clear\ndescription: Rule {n}.\nresponse:\n  alert_severity: High\nconfigurations:\n{blocks}",
+        uuid(n)
+    )
+}
+
+fn write(ws: &Path, path: &str, text: &str) {
+    let file = ws.join(path);
+    std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+    std::fs::write(file, text).unwrap();
+}
+
+fn workspace(rules: &[(&str, String)], config: &str) -> tempfile::TempDir {
+    let dir = tempfile::tempdir().unwrap();
+    let ws = dir.path();
+    write(
+        ws,
+        ".opentide/configurations/platforms/sentinel.toml",
+        SENTINEL,
+    );
+    write(ws, ".opentide/configurations/platforms/splunk.toml", SPLUNK);
+    if !config.is_empty() {
+        write(ws, ".opentide/configurations/backtest.toml", config);
+    }
+    for (name, text) in rules {
+        write(ws, &format!("objects/rules/{name}.yaml"), text);
+    }
+    dir
+}
+
+fn git(ws: &Path, args: &[&str]) {
+    let output = std::process::Command::new("git")
+        .args([
+            "-c",
+            "init.defaultBranch=main",
+            "-c",
+            "commit.gpgsign=false",
+        ])
+        .args(["-c", "maintenance.auto=false", "-c", "gc.auto=0"])
+        .args(args)
+        .current_dir(ws)
+        .env("GIT_CONFIG_GLOBAL", "/dev/null")
+        .env("GIT_CONFIG_SYSTEM", "/dev/null")
+        .env("GIT_AUTHOR_NAME", "t")
+        .env("GIT_AUTHOR_EMAIL", "t@example.invalid")
+        .env("GIT_COMMITTER_NAME", "t")
+        .env("GIT_COMMITTER_EMAIL", "t@example.invalid")
+        .output()
+        .unwrap();
+    assert!(output.status.success(), "git {args:?}: {output:?}");
+}
+
+/// Commits the workspace, then `change`s it and commits that.
+fn pushed(ws: &Path, change: impl FnOnce(&Path)) {
+    git(ws, &["init", "-q"]);
+    git(ws, &["add", "-A"]);
+    git(ws, &["commit", "-q", "-m", "base"]);
+    change(ws);
+    git(ws, &["add", "-A"]);
+    git(ws, &["commit", "-q", "-m", "push"]);
+}
+
+// ---- the scripted backtester --------------------------------------------
+
+/// One request the backtester was sent: tenant, kind, query text.
+type Asked = (String, &'static str, String);
+
+/// A Sentinel whose tenants answer from a table: how many events a day the
+/// query containing `EventID == <id>` matches, at ten past the first hours of
+/// each UTC day, so that a run of an hour reads at most one of them.
+#[derive(Clone)]
+struct Scripted {
+    per_day: Arc<Mutex<HashMap<u32, u32>>>,
+    asked: Arc<Mutex<Vec<Asked>>>,
+    /// The tenants whose every request the tenant refuses.
+    refusing: Arc<Mutex<Vec<String>>>,
+    /// How long each request takes.
+    delay: Duration,
+    /// How many retention requests were asked.
+    retention_calls: Arc<std::sync::atomic::AtomicUsize>,
+    /// The status the tenant answers every retention request with, when it
+    /// does not answer.
+    retention_status: Arc<Mutex<Option<u16>>>,
+    /// The jobs the tenant says may remain when a run ends.
+    leftovers: Arc<Mutex<Vec<String>>>,
+}
+
+impl Scripted {
+    fn new(per_day: &[(u32, u32)]) -> Self {
+        Self {
+            per_day: Arc::new(Mutex::new(per_day.iter().copied().collect())),
+            asked: Arc::default(),
+            refusing: Arc::default(),
+            delay: Duration::ZERO,
+            retention_calls: Arc::default(),
+            retention_status: Arc::default(),
+            leftovers: Arc::default(),
+        }
+    }
+
+    fn registry(&self) -> Registry {
+        let mut registry = Registry::new();
+        registry.register(Box::new(self.clone())).unwrap();
+        registry
+    }
+
+    /// The query texts asked of `tenant` (all when empty), in the order sent.
+    fn texts(&self, kind: &str) -> Vec<String> {
+        self.asked
+            .lock()
+            .unwrap()
+            .iter()
+            .filter(|(_, asked, _)| *asked == kind)
+            .map(|(_, _, text)| text.clone())
+            .collect()
+    }
+
+    fn total(&self) -> usize {
+        self.asked.lock().unwrap().len()
+    }
+
+    fn retention_calls(&self) -> usize {
+        self.retention_calls
+            .load(std::sync::atomic::Ordering::SeqCst)
+    }
+
+    /// Records the request, or the refusal.
+    fn serve(
+        &self,
+        cx: &TenantContext<'_>,
+        kind: &'static str,
+        text: &str,
+    ) -> Result<u32, ConnectorError> {
+        let tenant = cx.tenant.label.tenant.clone();
+        self.asked
+            .lock()
+            .unwrap()
+            .push((tenant.clone(), kind, text.to_owned()));
+        if self.refusing.lock().unwrap().contains(&tenant) {
+            return Err(ConnectorError::Refused {
+                platform: "sentinel".into(),
+                tenant,
+                message: "the tenant will not run this query".into(),
+                detail: Some("vendor words that no report may print".into()),
+            });
+        }
+        let id = text
+            .split("EventID == ")
+            .nth(1)
+            .and_then(|rest| rest.split_whitespace().next())
+            .and_then(|id| id.parse::<u32>().ok())
+            .unwrap_or(0);
+        Ok(self.per_day.lock().unwrap().get(&id).copied().unwrap_or(0))
+    }
+}
+
+/// The events the query matches in the span: `per_day` a day, at 00:10,
+/// 01:10, ...
+fn events(per_day: u32, span: &opentide_connectors::connector::TimeWindow) -> Vec<jiff::Timestamp> {
+    let day = 86_400_i64;
+    let first = span.start.as_second().div_euclid(day);
+    let last = span.end.as_second().div_euclid(day);
+    let mut found = Vec::new();
+    for days in first..=last {
+        for hour in 0..i64::from(per_day) {
+            let at = jiff::Timestamp::from_second(days * day + hour * 3_600 + 600).unwrap();
+            if at >= span.start && at < span.end {
+                found.push(at);
+            }
+        }
+    }
+    found
+}
+
+impl Platform for Scripted {
+    fn id(&self) -> &'static str {
+        "sentinel"
+    }
+
+    fn backtester(&self) -> Option<&dyn Backtester> {
+        Some(self)
+    }
+}
+
+impl Backtester for Scripted {
+    fn settle(&self) -> BoxFuture<'_, Vec<String>> {
+        Box::pin(async { self.leftovers.lock().unwrap().clone() })
+    }
+
+    fn limits(&self) -> Limits {
+        Limits {
+            max_span: Duration::from_hours(24 * 7),
+            max_rows: 500_000,
+            native_chunk: None,
+            concurrency: 5,
+            per_minute: None,
+            request_timeout: Duration::from_secs(60),
+        }
+    }
+
+    fn retention<'a>(
+        &'a self,
+        _cx: TenantContext<'a>,
+    ) -> BoxFuture<'a, Result<Option<Duration>, ConnectorError>> {
+        Box::pin(async move {
+            self.retention_calls
+                .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            match *self.retention_status.lock().unwrap() {
+                Some(status) => Err(ConnectorError::inconclusive(
+                    "sentinel",
+                    "t",
+                    status,
+                    "the tenant answered an error",
+                    None,
+                )),
+                None => Ok(None),
+            }
+        })
+    }
+
+    fn rows<'a>(
+        &'a self,
+        cx: TenantContext<'a>,
+        request: &'a RowsRequest,
+    ) -> BoxFuture<'a, Result<Rows, ConnectorError>> {
+        Box::pin(async move {
+            tokio::time::sleep(self.delay).await;
+            let per_day = self.serve(&cx, "rows", &request.text)?;
+            Ok(Rows {
+                observations: events(per_day, &request.span)
+                    .into_iter()
+                    .map(Observation::new)
+                    .collect(),
+                truncated: false,
+                partial: false,
+            })
+        })
+    }
+
+    fn bins<'a>(
+        &'a self,
+        cx: TenantContext<'a>,
+        request: &'a BinsRequest,
+    ) -> BoxFuture<'a, Result<Bins, ConnectorError>> {
+        Box::pin(async move {
+            tokio::time::sleep(self.delay).await;
+            let per_day = self.serve(&cx, "bins", &request.text)?;
+            let width = i64::try_from(request.bin.as_secs()).unwrap().max(1);
+            let mut counts: std::collections::BTreeMap<i64, u64> =
+                std::collections::BTreeMap::new();
+            for at in events(per_day, &request.span) {
+                *counts
+                    .entry(at.as_second().div_euclid(width) * width)
+                    .or_default() += 1;
+            }
+            Ok(Bins {
+                bins: counts
+                    .into_iter()
+                    .map(|(start, count)| Bin {
+                        start: jiff::Timestamp::from_second(start).unwrap(),
+                        count,
+                        group: Vec::new(),
+                    })
+                    .collect(),
+                truncated: false,
+                partial: false,
+            })
+        })
+    }
+
+    fn source_events<'a>(
+        &'a self,
+        cx: TenantContext<'a>,
+        request: &'a SourceRequest,
+    ) -> BoxFuture<'a, Result<SourceEvents, ConnectorError>> {
+        Box::pin(async move {
+            self.serve(&cx, "source", &format!("{:?}", request.filter))?;
+            Ok(SourceEvents {
+                events: 1_000,
+                partial: false,
+            })
+        })
+    }
+
+    fn native<'a>(
+        &'a self,
+        _cx: TenantContext<'a>,
+        _request: &'a NativeRequest,
+    ) -> BoxFuture<'a, Result<NativeAlerts, ConnectorError>> {
+        Box::pin(async { panic!("Sentinel has no native replay") })
+    }
+}
+
+// ---- running the command -------------------------------------------------
+
+fn all() -> Args {
+    Args {
+        all: true,
+        ..Args::default()
+    }
+}
+
+fn changed() -> Args {
+    Args {
+        changed: true,
+        ..Args::default()
+    }
+}
+
+fn run_in(
+    ws: &Path,
+    scripted: &Scripted,
+    args: &Args,
+    env: &[(&str, &str)],
+    interrupted: bool,
+) -> opentide_cli::commands::Report {
+    let env = Env::from_pairs(env.iter().map(|(k, v)| (*k, *v)));
+    let stop = move || interrupted;
+    let repo = ws.to_string_lossy().into_owned();
+    run_with(
+        args,
+        &Context {
+            repo: Some(&repo),
+            env: &env,
+            cwd: ws,
+            proxy: None,
+            version: "9.9.9",
+            interrupted: &stop,
+            now: NOW.parse().unwrap(),
+        },
+        &scripted.registry(),
+    )
+}
+
+fn run(ws: &Path, scripted: &Scripted, args: &Args) -> opentide_cli::commands::Report {
+    run_in(
+        ws,
+        scripted,
+        args,
+        &[("AZURE_CLIENT_SECRET", SECRET)],
+        false,
+    )
+}
+
+fn results(report: &opentide_cli::commands::Report) -> &[Json] {
+    report.outcome.data["results"].as_array().unwrap()
+}
+
+fn text<'a>(value: &'a Json, key: &str) -> &'a str {
+    value.get(key).and_then(Json::as_str).unwrap_or_default()
+}
+
+/// `(rule number, tenant, status, level)` of each result.
+fn rows(report: &opentide_cli::commands::Report) -> Vec<(u32, String, String, String)> {
+    results(report)
+        .iter()
+        .map(|result| {
+            let uuid = text(result.get("rule").unwrap(), "uuid");
+            (
+                uuid.rsplit('-').next().unwrap().parse().unwrap(),
+                text(result, "tenant").to_owned(),
+                text(result, "status").to_owned(),
+                text(result, "level").to_owned(),
+            )
+        })
+        .collect()
+}
+
+fn row(n: u32, tenant: &str, status: &str, level: &str) -> (u32, String, String, String) {
+    (n, tenant.into(), status.into(), level.into())
+}
+
+fn failure_code(report: &opentide_cli::commands::Report) -> Option<&str> {
+    report
+        .outcome
+        .failure
+        .as_ref()
+        .map(|failure| failure.code.as_str())
+}
+
+/// A budget that a rule raising 2 alerts a day is within and one raising 6 is
+/// over, in the mean and the peak: a mean of 3 and a peak of 5.
+const TIGHT: &str = "[budget]\ndaily_mean = 3\ndaily_peak = 5\nbreach = \"error\"\n";
+
+// ---- measuring and grading -----------------------------------------------
+
+/// A rule within its budget is `within`, at level `off`, exit 0, and the
+/// result says what was counted: the alerts of every day, the mean, the
+/// busiest day, how it was obtained and how many queries it took.
+#[test]
+fn a_rule_within_budget_is_measured_and_passes() {
+    let ws = workspace(
+        &[("a", rule(1, &sentinel_block("PRODUCTION", 4688)))],
+        TIGHT,
+    );
+    let scripted = Scripted::new(&[(4688, 2)]);
+    let report = run(
+        ws.path(),
+        &scripted,
+        &Args {
+            tenants: vec!["prod".into()],
+            ..all()
+        },
+    );
+    assert_eq!(report.outcome.exit_code, ExitCode::Success);
+    assert_eq!(rows(&report), vec![row(1, "prod", "within", "off")]);
+    let result = &results(&report)[0];
+    assert_eq!(result.get("alerts"), Some(&Json::Int(28)));
+    assert_eq!(result.get("daily_mean"), Some(&Json::Int(2)));
+    assert_eq!(text(result, "fidelity"), "replayed");
+    assert_eq!(text(result, "plan"), "folded");
+    assert_eq!(report.outcome.summary["within"], Json::Int(1));
+}
+
+/// Over the budget's mean and peak at `breach = "error"`: `over`, level
+/// `error`, exit 1 with `backtest_over_budget`, each breached limit named.
+#[test]
+fn a_rule_over_its_budget_fails_the_run() {
+    let ws = workspace(
+        &[("a", rule(1, &sentinel_block("PRODUCTION", 4688)))],
+        TIGHT,
+    );
+    let scripted = Scripted::new(&[(4688, 6)]);
+    let report = run(
+        ws.path(),
+        &scripted,
+        &Args {
+            tenants: vec!["prod".into()],
+            ..all()
+        },
+    );
+    assert_eq!(report.outcome.exit_code, ExitCode::Failure);
+    assert_eq!(report.outcome.status, Status::Failed);
+    assert_eq!(failure_code(&report), Some("backtest_over_budget"));
+    assert_eq!(rows(&report), vec![row(1, "prod", "over", "error")]);
+    assert_eq!(
+        results(&report)[0].get("breaches"),
+        Some(&Json::Array(vec![
+            Json::str("daily_mean"),
+            Json::str("daily_peak")
+        ]))
+    );
+}
+
+/// With the bundled configuration nothing fails, whatever the volume.
+#[test]
+fn the_bundled_configuration_fails_nothing() {
+    let ws = workspace(&[("a", rule(1, &sentinel_block("PRODUCTION", 4688)))], "");
+    let scripted = Scripted::new(&[(4688, 24)]);
+    let report = run(ws.path(), &scripted, &all());
+    assert_eq!(report.outcome.exit_code, ExitCode::Success);
+    assert_eq!(report.outcome.failure, None);
+    let levels: Vec<String> = rows(&report).into_iter().map(|row| row.3).collect();
+    assert_eq!(levels, vec!["warning", "warning"], "{levels:?}");
+}
+
+/// A tenant whose credential variable is unset is `unreachable` at the
+/// `unmeasured` level, never exit 2: the cause names the variable, nothing is
+/// asked of any tenant, and with the bundled configuration the run passes.
+#[test]
+fn unset_credentials_are_unreachable_never_exit_two() {
+    let ws = workspace(&[("a", rule(1, &sentinel_block("PRODUCTION", 4688)))], "");
+    let scripted = Scripted::new(&[(4688, 2)]);
+    let report = run_in(ws.path(), &scripted, &all(), &[], false);
+    assert_eq!(report.outcome.exit_code, ExitCode::Success);
+    assert_eq!(
+        rows(&report),
+        vec![
+            row(1, "both", "unreachable", "warning"),
+            row(1, "prod", "unreachable", "warning"),
+        ]
+    );
+    assert_eq!(
+        text(&results(&report)[0], "cause"),
+        "credentials: set AZURE_CLIENT_SECRET"
+    );
+    assert_eq!(scripted.total(), 0, "no tenant was asked");
+}
+
+/// With `breach = "error"` an unreachable tenant fails the run
+/// (`backtest_unmeasured`), and `unmeasured = "warning"` makes it a report.
+#[test]
+fn unreachable_fails_only_at_the_unmeasured_level() {
+    let rules = [("a", rule(1, &sentinel_block("PRODUCTION", 4688)))];
+    let strict = workspace(&rules, "[budget]\nbreach = \"error\"\n");
+    let scripted = Scripted::new(&[(4688, 2)]);
+    let report = run_in(strict.path(), &scripted, &all(), &[], false);
+    assert_eq!(report.outcome.exit_code, ExitCode::Failure);
+    assert_eq!(failure_code(&report), Some("backtest_unmeasured"));
+    assert_eq!(rows(&report)[1], row(1, "prod", "unreachable", "error"));
+    let lenient = workspace(
+        &rules,
+        "[budget]\nbreach = \"error\"\nunmeasured = \"warning\"\n",
+    );
+    let report = run_in(lenient.path(), &scripted, &all(), &[], false);
+    assert_eq!(report.outcome.exit_code, ExitCode::Success);
+    assert_eq!(rows(&report)[0].3, "warning");
+}
+
+/// A query the tenant refuses is `unreachable` with the reason
+/// `query_rejected`, never `unsupported`, and no vendor text is printed.
+#[test]
+fn a_query_the_tenant_refuses_is_unreachable() {
+    let ws = workspace(&[("a", rule(1, &sentinel_block("PRODUCTION", 4688)))], "");
+    let scripted = Scripted::new(&[(4688, 2)]);
+    scripted.refusing.lock().unwrap().push("prod".into());
+    let report = run(
+        ws.path(),
+        &scripted,
+        &Args {
+            tenants: vec!["prod".into()],
+            ..all()
+        },
+    );
+    assert_eq!(
+        rows(&report),
+        vec![row(1, "prod", "unreachable", "warning")]
+    );
+    assert_eq!(text(&results(&report)[0], "cause"), "query_rejected");
+    // No word of the tenant's reaches any report: the whole document, not a
+    // count of it.
+    let printed =
+        opentide_cli::json::document_text(&Json::Object(report.outcome.data.clone()), true);
+    assert!(printed.contains("query_rejected"), "{printed}");
+    assert!(!printed.contains("will not run"), "{printed}");
+    assert!(!printed.contains("vendor words"), "{printed}");
+}
+
+/// A job that may remain on the tenant when a query fails: the result is
+/// `unreachable` as for any error, and still carries the note
+/// `job_may_remain`; a measured result carries it too.
+#[test]
+fn a_job_that_may_remain_is_noted_on_an_unreachable_result() {
+    let ws = workspace(&[("a", rule(1, &sentinel_block("PRODUCTION", 4688)))], "");
+    let scripted = Scripted::new(&[(4688, 2)]);
+    scripted.refusing.lock().unwrap().push("prod".into());
+    scripted.leftovers.lock().unwrap().push("job-1".into());
+    let args = Args {
+        tenants: vec!["prod".into()],
+        ..all()
+    };
+    let report = run(ws.path(), &scripted, &args);
+    assert_eq!(
+        rows(&report),
+        vec![row(1, "prod", "unreachable", "warning")]
+    );
+    assert_eq!(text(&results(&report)[0], "cause"), "query_rejected");
+    assert!(
+        notes_of(&results(&report)[0]).contains(&"job_may_remain"),
+        "{:?}",
+        notes_of(&results(&report)[0])
+    );
+    // No job remaining, no note.
+    scripted.leftovers.lock().unwrap().clear();
+    let report = run(ws.path(), &scripted, &args);
+    assert!(!notes_of(&results(&report)[0]).contains(&"job_may_remain"));
+}
+
+/// A failing tenant stops no other: `prod` is measured, `both` refuses.
+#[test]
+fn a_failing_tenant_does_not_stop_the_others() {
+    let ws = workspace(&[("a", rule(1, &sentinel_block("PRODUCTION", 4688)))], "");
+    let scripted = Scripted::new(&[(4688, 2)]);
+    scripted.refusing.lock().unwrap().push("both".into());
+    let report = run(ws.path(), &scripted, &all());
+    assert_eq!(
+        rows(&report),
+        vec![
+            row(1, "both", "unreachable", "warning"),
+            row(1, "prod", "within", "off"),
+        ]
+    );
+}
+
+/// Each rule is graded on its own; the document lists the results by platform,
+/// tenant and rule, whatever order they were measured in.
+#[test]
+fn each_rule_is_graded_on_its_own() {
+    let ws = workspace(
+        &[
+            ("a", rule(1, &sentinel_block("PRODUCTION", 4688))),
+            ("b", rule(2, &sentinel_block("PRODUCTION", 4689))),
+        ],
+        TIGHT,
+    );
+    let scripted = Scripted::new(&[(4688, 2), (4689, 6)]);
+    let report = run(
+        ws.path(),
+        &scripted,
+        &Args {
+            tenants: vec!["prod".into()],
+            ..all()
+        },
+    );
+    assert_eq!(
+        rows(&report),
+        vec![
+            row(1, "prod", "within", "off"),
+            row(2, "prod", "over", "error")
+        ]
+    );
+    assert_eq!(report.outcome.summary["within"], Json::Int(1));
+    assert_eq!(report.outcome.summary["over"], Json::Int(1));
+}
+
+/// A retired rule is `skipped` (`retired`): nothing is sent for it.
+#[test]
+fn a_retired_rule_sends_nothing() {
+    let ws = workspace(&[("a", rule(1, &sentinel_block("DISABLED", 4688)))], "");
+    let scripted = Scripted::new(&[(4688, 2)]);
+    let report = run(ws.path(), &scripted, &all());
+    assert_eq!(
+        rows(&report),
+        vec![
+            row(1, "both", "skipped", "off"),
+            row(1, "prod", "skipped", "off"),
+        ]
+    );
+    assert_eq!(text(&results(&report)[0], "reason"), "retired");
+    assert_eq!(scripted.total(), 0);
+}
+
+/// A rule type with no backtest is `unsupported` at `info`, exit 0, and no
+/// tenant is asked for it.
+#[test]
+fn an_unsupported_rule_is_reported_and_passes() {
+    let ws = workspace(
+        &[(
+            "a",
+            rule(
+                1,
+                "  splunk:\n    status: PRODUCTION\n    query: index=risk | stats sum(risk_score) by risk_object\n    scheduling:\n      schedule:\n        cron: '*/15 * * * *'\n      timerange:\n        lookback: 1h\n    trigger:\n      type: once\n",
+            ),
+        )],
+        "[budget]\nbreach = \"error\"\n",
+    );
+    let scripted = Scripted::new(&[]);
+    let report = run(ws.path(), &scripted, &all());
+    assert_eq!(report.outcome.exit_code, ExitCode::Success);
+    assert_eq!(rows(&report), vec![row(1, "soc", "unsupported", "info")]);
+    assert_eq!(scripted.total(), 0);
+}
+
+// ---- the base, unchanged and grandfathering ------------------------------
+
+/// A rule on `development` whose last commit changed its query from
+/// `before`'s event id to `after`'s (or only its description).
+fn modified(before: u32, after: u32, config: &str) -> tempfile::TempDir {
+    let ws = workspace(
+        &[("a", rule(1, &sentinel_block("PRODUCTION", before)))],
+        config,
+    );
+    pushed(ws.path(), |ws| {
+        write(
+            ws,
+            "objects/rules/a.yaml",
+            &rule(1, &sentinel_block("PRODUCTION", after)),
+        );
+    });
+    ws
+}
+
+fn prod() -> Args {
+    Args {
+        tenants: vec!["prod".into()],
+        ..changed()
+    }
+}
+
+/// The block and query text byte-identical on the base and the head: the
+/// tenant's result is `skipped` (`unchanged`), nothing is sent, and the run
+/// passes whatever the budget.
+#[test]
+fn an_unchanged_rule_is_skipped_and_sends_nothing() {
+    let ws = workspace(
+        &[("a", rule(1, &sentinel_block("PRODUCTION", 4688)))],
+        TIGHT,
+    );
+    pushed(ws.path(), |ws| {
+        write(
+            ws,
+            "objects/rules/a.yaml",
+            &rule(1, &sentinel_block("PRODUCTION", 4688)).replace("Rule 1.", "Reworded."),
+        );
+    });
+    let scripted = Scripted::new(&[(4688, 6)]);
+    let report = run(ws.path(), &scripted, &prod());
+    assert_eq!(report.outcome.exit_code, ExitCode::Success);
+    assert_eq!(rows(&report), vec![row(1, "prod", "skipped", "off")]);
+    assert_eq!(text(&results(&report)[0], "reason"), "unchanged");
+    assert_eq!(scripted.total(), 0);
+    // `--no-base` has no unchanged check: the head is measured.
+    let report = run(
+        ws.path(),
+        &scripted,
+        &Args {
+            no_base: true,
+            ..prod()
+        },
+    );
+    assert_eq!(rows(&report), vec![row(1, "prod", "over", "error")]);
+}
+
+/// The check is on bytes: one blank more in the query is a change.
+#[test]
+fn one_blank_in_the_query_is_measured() {
+    let ws = workspace(
+        &[("a", rule(1, &sentinel_block("PRODUCTION", 4688)))],
+        TIGHT,
+    );
+    pushed(ws.path(), |ws| {
+        write(
+            ws,
+            "objects/rules/a.yaml",
+            &rule(1, &sentinel_block("PRODUCTION", 4688)).replace("EventID ==", "EventID  =="),
+        );
+    });
+    let scripted = Scripted::new(&[(4688, 2)]);
+    let report = run(ws.path(), &scripted, &prod());
+    assert_eq!(rows(&report), vec![row(1, "prod", "within", "off")]);
+}
+
+/// The base is measured only when the head is over budget: a head within
+/// budget sends no query for the base.
+#[test]
+fn the_base_is_not_measured_when_the_head_is_within_budget() {
+    let ws = modified(4689, 4688, TIGHT);
+    let scripted = Scripted::new(&[(4688, 2), (4689, 9)]);
+    let report = run(ws.path(), &scripted, &prod());
+    assert_eq!(rows(&report), vec![row(1, "prod", "within", "off")]);
+    assert!(
+        scripted
+            .texts("rows")
+            .iter()
+            .all(|text| !text.contains("4689")),
+        "{:?}",
+        scripted.texts("rows")
+    );
+}
+
+/// A head over budget whose base was within it is `over`: the base is
+/// measured (over the same window) and holds nothing for grandfathering.
+#[test]
+fn a_head_over_budget_with_a_base_within_it_fails() {
+    let ws = modified(4689, 4688, TIGHT);
+    let scripted = Scripted::new(&[(4688, 6), (4689, 2)]);
+    let report = run(ws.path(), &scripted, &prod());
+    assert_eq!(rows(&report), vec![row(1, "prod", "over", "error")]);
+    assert_eq!(report.outcome.exit_code, ExitCode::Failure);
+    assert!(
+        scripted
+            .texts("rows")
+            .iter()
+            .any(|text| text.contains("4689")),
+        "the base was measured"
+    );
+    let base = results(&report)[0].get("base").unwrap();
+    assert_eq!(base.get("daily_mean"), Some(&Json::Int(2)));
+}
+
+/// A head over budget that is no worse than a base already over it is
+/// `grandfathered`, never above `warning`, and the run passes; a head worse
+/// than its base fails, and `grandfather = false` holds every touched rule to
+/// the budget.
+#[test]
+fn a_rule_already_over_budget_that_gets_no_worse_is_grandfathered() {
+    let scripted = Scripted::new(&[(4688, 6), (4689, 8), (4690, 4)]);
+    let ws = modified(4689, 4688, TIGHT);
+    let report = run(ws.path(), &scripted, &prod());
+    assert_eq!(
+        rows(&report),
+        vec![row(1, "prod", "grandfathered", "warning")]
+    );
+    assert_eq!(report.outcome.exit_code, ExitCode::Success);
+    // Worse than the base.
+    let ws = modified(4690, 4688, TIGHT);
+    let report = run(ws.path(), &scripted, &prod());
+    assert_eq!(rows(&report), vec![row(1, "prod", "over", "error")]);
+    // `grandfather = false`.
+    let ws = modified(4689, 4688, &format!("{TIGHT}grandfather = false\n"));
+    let report = run(ws.path(), &scripted, &prod());
+    assert_eq!(rows(&report), vec![row(1, "prod", "over", "error")]);
+}
+
+/// `--no-base` measures the head alone: nothing is grandfathered.
+#[test]
+fn no_base_measures_the_head_alone() {
+    let ws = modified(4689, 4688, TIGHT);
+    let scripted = Scripted::new(&[(4688, 6), (4689, 8)]);
+    let report = run(
+        ws.path(),
+        &scripted,
+        &Args {
+            no_base: true,
+            ..prod()
+        },
+    );
+    assert_eq!(rows(&report), vec![row(1, "prod", "over", "error")]);
+    assert!(
+        scripted
+            .texts("rows")
+            .iter()
+            .all(|text| !text.contains("4689"))
+    );
+}
+
+/// `max_increase` applies whatever the head's volume, so the base is
+/// measured: the rise over the base is a breach by itself.
+#[test]
+fn max_increase_measures_the_base_and_breaches_on_a_rise() {
+    let config =
+        "[budget]\ndaily_mean = 50\ndaily_peak = 100\nmax_increase = 1\nbreach = \"error\"\n";
+    let ws = modified(4689, 4688, config);
+    let scripted = Scripted::new(&[(4688, 6), (4689, 2)]);
+    let report = run(ws.path(), &scripted, &prod());
+    assert_eq!(rows(&report), vec![row(1, "prod", "over", "error")]);
+    assert_eq!(
+        results(&report)[0].get("breaches"),
+        Some(&Json::Array(vec![Json::str("max_increase")]))
+    );
+    // A rise of exactly `max_increase` is within (a workspace of its own: the
+    // measurements of the first are cached).
+    let ws = modified(4689, 4688, config);
+    let scripted = Scripted::new(&[(4688, 3), (4689, 2)]);
+    let report = run(ws.path(), &scripted, &prod());
+    assert_eq!(rows(&report), vec![row(1, "prod", "within", "off")]);
+}
+
+/// The change touching `.opentide/configurations/` is noted on every result:
+/// the configuration was read from the base.
+#[test]
+fn a_change_to_the_configuration_is_noted_on_every_result() {
+    let ws = workspace(&[("a", rule(1, &sentinel_block("PRODUCTION", 4688)))], "");
+    pushed(ws.path(), |ws| {
+        write(
+            ws,
+            "objects/rules/a.yaml",
+            &rule(1, &sentinel_block("PRODUCTION", 4689)),
+        );
+        write(
+            ws,
+            ".opentide/configurations/lint.toml",
+            "[filenames.codes]\nfilename_mismatch = \"info\"\n",
+        );
+    });
+    let scripted = Scripted::new(&[(4688, 2), (4689, 2)]);
+    let report = run(ws.path(), &scripted, &changed());
+    let notes: Vec<Vec<&str>> = results(&report)
+        .iter()
+        .map(|result| {
+            result
+                .get("notes")
+                .and_then(Json::as_array)
+                .unwrap()
+                .iter()
+                .filter_map(Json::as_str)
+                .collect()
+        })
+        .collect();
+    assert_eq!(notes.len(), 2);
+    assert!(
+        notes.iter().all(|notes| notes == &["config_changed"]),
+        "{notes:?}"
+    );
+}
+
+// ---- the cache, the reports, Ctrl-C ----------------------------------------
+
+/// A second run of the same rule on the same day reads the first one's
+/// measurement and sends no query; the folder ignores itself.
+#[test]
+fn a_second_run_reads_the_cache() {
+    let ws = workspace(&[("a", rule(1, &sentinel_block("PRODUCTION", 4688)))], "");
+    let scripted = Scripted::new(&[(4688, 2)]);
+    let args = Args {
+        tenants: vec!["prod".into()],
+        ..all()
+    };
+    let first = run(ws.path(), &scripted, &args);
+    let sent = scripted.total();
+    assert!(sent > 0);
+    let second = run(ws.path(), &scripted, &args);
+    assert_eq!(scripted.total(), sent, "the second run sent nothing");
+    assert_eq!(rows(&first), rows(&second));
+    assert_eq!(
+        results(&first)[0].get("alerts"),
+        results(&second)[0].get("alerts")
+    );
+    assert_eq!(
+        std::fs::read_to_string(ws.path().join(".opentide/cache/backtest/.gitignore")).unwrap(),
+        "*\n"
+    );
+}
+
+/// The cache is keyed by who the tenant is: pointing the same tenant name at
+/// another workspace is not served the old workspace's measurement.
+#[test]
+fn a_tenant_pointed_elsewhere_is_not_served_the_old_measurement() {
+    let ws = workspace(&[("a", rule(1, &sentinel_block("PRODUCTION", 4688)))], "");
+    let scripted = Scripted::new(&[(4688, 2)]);
+    let args = Args {
+        tenants: vec!["prod".into()],
+        ..all()
+    };
+    run(ws.path(), &scripted, &args);
+    let sent = scripted.total();
+    let platform = ws
+        .path()
+        .join(".opentide/configurations/platforms/sentinel.toml");
+    let text = std::fs::read_to_string(&platform).unwrap();
+    assert!(text.contains("11111111-2222-4333-8444-555555555555"));
+    std::fs::write(
+        &platform,
+        text.replace(
+            "11111111-2222-4333-8444-555555555555",
+            "11111111-2222-4333-8444-555555555599",
+        ),
+    )
+    .unwrap();
+    run(ws.path(), &scripted, &args);
+    assert!(
+        scripted.total() > sent,
+        "the re-pointed tenant was measured"
+    );
+}
+
+/// `--format` and `--output`: Markdown to a file, the envelope on stdout; the
+/// credential's value is in no report.
+#[test]
+fn a_report_is_written_where_asked_and_holds_no_secret() {
+    let ws = workspace(
+        &[("a", rule(1, &sentinel_block("PRODUCTION", 4688)))],
+        TIGHT,
+    );
+    let scripted = Scripted::new(&[(4688, 6)]);
+    let report = run(
+        ws.path(),
+        &scripted,
+        &Args {
+            tenants: vec!["prod".into()],
+            format: Some("markdown".into()),
+            output: Some("opentide-reports/backtest.md".into()),
+            ..all()
+        },
+    );
+    assert_eq!(report.outcome.exit_code, ExitCode::Failure);
+    let markdown = std::fs::read_to_string(ws.path().join("opentide-reports/backtest.md")).unwrap();
+    assert!(
+        markdown.starts_with("<!-- opentide-backtest -->"),
+        "{markdown}"
+    );
+    assert!(!markdown.contains(SECRET));
+    let sarif = run(
+        ws.path(),
+        &scripted,
+        &Args {
+            tenants: vec!["prod".into()],
+            format: Some("sarif".into()),
+            output: Some("opentide-reports/backtest.sarif".into()),
+            ..all()
+        },
+    );
+    assert_eq!(sarif.outcome.exit_code, ExitCode::Failure);
+    let text = std::fs::read_to_string(ws.path().join("opentide-reports/backtest.sarif")).unwrap();
+    assert!(text.contains("\"version\": \"2.1.0\""), "{text}");
+}
+
+/// Ctrl-C stops the run and sends no result for the tenants it stopped: exit
+/// 2, `interrupted`, never a pass.
+#[test]
+fn ctrl_c_stops_the_run() {
+    let ws = workspace(&[("a", rule(1, &sentinel_block("PRODUCTION", 4688)))], "");
+    let mut scripted = Scripted::new(&[(4688, 2)]);
+    scripted.delay = Duration::from_secs(30);
+    let started = std::time::Instant::now();
+    let report = run_in(
+        ws.path(),
+        &scripted,
+        &all(),
+        &[("AZURE_CLIENT_SECRET", SECRET)],
+        true,
+    );
+    assert!(started.elapsed() < Duration::from_secs(10));
+    assert_eq!(report.outcome.exit_code, ExitCode::Usage);
+    assert_eq!(failure_code(&report), Some("interrupted"));
+}
+
+// ---- retention is read once per tenant, through the tenant's places ------------------
+
+/// The retention is one request for the tenant, however many rules it holds
+/// (and none for the base), and a run that is fully cached sends nothing at
+/// all, retention included.
+#[test]
+fn retention_is_asked_once_per_tenant_and_not_on_a_cached_run() {
+    let ws = workspace(
+        &[
+            ("a", rule(1, &sentinel_block("PRODUCTION", 4688))),
+            ("b", rule(2, &sentinel_block("PRODUCTION", 4689))),
+        ],
+        "",
+    );
+    let scripted = Scripted::new(&[(4688, 2), (4689, 2)]);
+    let args = Args {
+        tenants: vec!["prod".into()],
+        ..all()
+    };
+    let calls = || {
+        scripted
+            .retention_calls
+            .load(std::sync::atomic::Ordering::SeqCst)
+    };
+    run(ws.path(), &scripted, &args);
+    assert_eq!(calls(), 1, "one request for the tenant, not one per rule");
+    let sent = scripted.total();
+    run(ws.path(), &scripted, &args);
+    assert_eq!(calls(), 1, "a cached run asks nothing");
+    assert_eq!(scripted.total(), sent);
+}
+
+/// A tenant that cannot answer the retention request (a 429) leaves the rule
+/// graded on its searches: it is `within`, not `unreachable`, and exits 0.
+#[test]
+fn a_retention_that_fails_leaves_the_rule_graded_on_its_searches() {
+    let ws = workspace(
+        &[("a", rule(1, &sentinel_block("PRODUCTION", 4688)))],
+        TIGHT,
+    );
+    let scripted = Scripted::new(&[(4688, 2)]);
+    *scripted.retention_status.lock().unwrap() = Some(429);
+    let report = run(
+        ws.path(),
+        &scripted,
+        &Args {
+            tenants: vec!["prod".into()],
+            ..all()
+        },
+    );
+    assert_eq!(rows(&report), vec![row(1, "prod", "within", "off")]);
+    assert_eq!(report.outcome.exit_code, ExitCode::Success);
+    // An unknown is not kept: the next run asks again.
+    run(
+        ws.path(),
+        &scripted,
+        &Args {
+            tenants: vec!["prod".into()],
+            no_base: true,
+            ..all()
+        },
+    );
+    assert!(
+        scripted
+            .retention_calls
+            .load(std::sync::atomic::Ordering::SeqCst)
+            >= 1
+    );
+}
+
+fn aggregating_block(status: &str, id: u32) -> String {
+    sentinel_block(status, id).replace(
+        &format!("| where EventID == {id}\n"),
+        &format!("| where EventID == {id}\n      | summarize count() by Computer\n"),
+    )
+}
+
+/// An aggregating hourly rule has more runs than `max_queries_per_rule`, so its
+/// head is sampled and the gate judges it on the interval's upper bound: over
+/// the budget with a point estimate within it. The base is then measured (the
+/// gate's verdict, not the point estimate, decides), is noisier, and the head
+/// is `grandfathered`, not `over`.
+#[test]
+fn a_sampled_head_over_on_its_upper_bound_is_grandfathered_by_a_noisier_base() {
+    let config = "[budget]\ndaily_mean = 6\ndaily_peak = 30\nbreach = \"error\"\n[backtest]\nmax_queries_per_rule = 40\n";
+    let ws = workspace(
+        &[("a", rule(1, &aggregating_block("PRODUCTION", 4689)))],
+        config,
+    );
+    pushed(ws.path(), |ws| {
+        write(
+            ws,
+            "objects/rules/a.yaml",
+            &rule(1, &aggregating_block("PRODUCTION", 4688)),
+        );
+    });
+    let scripted = Scripted::new(&[(4688, 2), (4689, 8)]);
+    let report = run(ws.path(), &scripted, &prod());
+    let result = &results(&report)[0];
+    assert_eq!(text(result, "fidelity"), "estimated", "{result:?}");
+    // The point estimates are within the budget; only the upper bounds of the
+    // interval are over it, which is what the gate judges a sampled head on.
+    assert!(
+        matches!(result.get("daily_mean"), Some(Json::Float(mean)) if *mean <= 6.0),
+        "{result:?}"
+    );
+    assert!(
+        matches!(
+            result.get("daily_peak").and_then(|peak| peak.get("alerts")),
+            Some(Json::Int(peak)) if *peak <= 30
+        ),
+        "{result:?}"
+    );
+    assert_eq!(
+        rows(&report),
+        vec![row(1, "prod", "grandfathered", "warning")],
+        "{result:?}"
+    );
+    assert!(
+        scripted
+            .texts("rows")
+            .iter()
+            .any(|text| text.contains("4689")),
+        "the base was measured"
+    );
+}
+
+// ---- a rule file that moved -------------------------------------------------------------------
+
+/// A rule file renamed with no byte changed is the same rule: `skipped`
+/// (`unchanged`), nothing sent, and no `retired` result for the old path.
+#[test]
+fn a_renamed_rule_file_is_unchanged() {
+    let ws = workspace(
+        &[("a", rule(1, &sentinel_block("PRODUCTION", 4688)))],
+        TIGHT,
+    );
+    pushed(ws.path(), |ws| {
+        std::fs::rename(
+            ws.join("objects/rules/a.yaml"),
+            ws.join("objects/rules/renamed.yaml"),
+        )
+        .unwrap();
+    });
+    let scripted = Scripted::new(&[(4688, 6)]);
+    let report = run(ws.path(), &scripted, &prod());
+    assert_eq!(rows(&report), vec![row(1, "prod", "skipped", "off")]);
+    assert_eq!(text(&results(&report)[0], "reason"), "unchanged");
+    assert_eq!(
+        text(results(&report)[0].get("rule").unwrap(), "path"),
+        "objects/rules/renamed.yaml"
+    );
+    assert_eq!(report.outcome.exit_code, ExitCode::Success);
+    assert_eq!(scripted.total(), 0);
+}
+
+/// A rename with a query change is measured against its base, which is the
+/// old file's text: over the budget but no worse than the base, so
+/// `grandfathered`.
+#[test]
+fn a_renamed_rule_file_with_edits_is_measured_against_its_base() {
+    let ws = workspace(
+        &[("a", rule(1, &sentinel_block("PRODUCTION", 4689)))],
+        TIGHT,
+    );
+    pushed(ws.path(), |ws| {
+        std::fs::remove_file(ws.join("objects/rules/a.yaml")).unwrap();
+        write(
+            ws,
+            "objects/rules/renamed.yaml",
+            &rule(1, &sentinel_block("PRODUCTION", 4688)),
+        );
+    });
+    let scripted = Scripted::new(&[(4688, 6), (4689, 8)]);
+    let report = run(ws.path(), &scripted, &prod());
+    assert_eq!(
+        rows(&report),
+        vec![row(1, "prod", "grandfathered", "warning")]
+    );
+    assert!(
+        scripted
+            .texts("rows")
+            .iter()
+            .any(|text| text.contains("4689")),
+        "the base was measured"
+    );
+}
+
+/// A file deleted and a file added that are not the same rule stay what they
+/// are: the deleted one is retired and the added one is new.
+#[test]
+fn a_deleted_rule_and_an_added_one_of_another_uuid_are_not_a_rename() {
+    let ws = workspace(
+        &[("a", rule(1, &sentinel_block("PRODUCTION", 4688)))],
+        TIGHT,
+    );
+    pushed(ws.path(), |ws| {
+        std::fs::remove_file(ws.join("objects/rules/a.yaml")).unwrap();
+        write(
+            ws,
+            "objects/rules/b.yaml",
+            &rule(2, &sentinel_block("PRODUCTION", 4689)),
+        );
+    });
+    let scripted = Scripted::new(&[(4688, 6), (4689, 2)]);
+    let report = run(ws.path(), &scripted, &prod());
+    assert_eq!(
+        rows(&report),
+        vec![
+            row(1, "prod", "skipped", "off"),
+            row(2, "prod", "within", "off"),
+        ]
+    );
+    assert_eq!(text(&results(&report)[0], "reason"), "retired");
+}
+
+// ---- the trusted configuration is the base's ---------------------------------------------------
+
+fn exception_for(rule: u32, mean: u32, peak: u32) -> String {
+    format!(
+        "\n[[exceptions]]\nname = \"DET-1\"\nrule = \"{}\"\ndaily_mean = {mean}\ndaily_peak = {peak}\nreason = \"noisy\"\nowner = \"soc\"\nexpires = 2027-01-15\n",
+        uuid(rule)
+    )
+}
+
+fn notes_of(result: &Json) -> Vec<&str> {
+    result
+        .get("notes")
+        .and_then(Json::as_array)
+        .unwrap()
+        .iter()
+        .filter_map(Json::as_str)
+        .collect()
+}
+
+/// A rule over its budget whose exception the **same change** adds: the
+/// command reads the configuration from the base with git (no CI step has
+/// restored anything here), so the exception does not apply to itself. The
+/// result stays `over`, at `error`, and says what would cover it
+/// (`exception_pending`, with the exception's name).
+#[test]
+fn an_exception_the_change_adds_does_not_apply_to_itself() {
+    let ws = workspace(
+        &[("a", rule(1, &sentinel_block("PRODUCTION", 4689)))],
+        TIGHT,
+    );
+    pushed(ws.path(), |ws| {
+        write(
+            ws,
+            "objects/rules/a.yaml",
+            &rule(1, &sentinel_block("PRODUCTION", 4688)),
+        );
+        write(
+            ws,
+            ".opentide/configurations/backtest.toml",
+            &format!("{TIGHT}{}", exception_for(1, 10, 20)),
+        );
+    });
+    let scripted = Scripted::new(&[(4688, 6), (4689, 2)]);
+    let report = run(ws.path(), &scripted, &prod());
+    assert_eq!(rows(&report), vec![row(1, "prod", "over", "error")]);
+    assert_eq!(report.outcome.exit_code, ExitCode::Failure);
+    let result = &results(&report)[0];
+    let mut notes = notes_of(result);
+    notes.sort_unstable();
+    assert_eq!(notes, vec!["config_changed", "exception_pending"]);
+    assert_eq!(
+        text(result.get("exception").unwrap(), "name"),
+        "DET-1",
+        "{result:?}"
+    );
+}
+
+/// The exception is already in the trusted file: it applies, the result is
+/// `excepted` and nothing is pending.
+#[test]
+fn an_exception_the_base_already_holds_applies() {
+    let ws = workspace(
+        &[("a", rule(1, &sentinel_block("PRODUCTION", 4689)))],
+        &format!("{TIGHT}{}", exception_for(1, 10, 20)),
+    );
+    pushed(ws.path(), |ws| {
+        write(
+            ws,
+            "objects/rules/a.yaml",
+            &rule(1, &sentinel_block("PRODUCTION", 4688)),
+        );
+    });
+    let scripted = Scripted::new(&[(4688, 6), (4689, 2)]);
+    let report = run(ws.path(), &scripted, &prod());
+    assert_eq!(rows(&report), vec![row(1, "prod", "excepted", "info")]);
+    assert_eq!(report.outcome.exit_code, ExitCode::Success);
+    assert!(!notes_of(&results(&report)[0]).contains(&"exception_pending"));
+}
+
+/// An exception the change adds that would not cover the result (its limits
+/// are below what was measured) is not pending: the result is `over` and says
+/// nothing of it.
+#[test]
+fn an_exception_that_would_not_cover_the_result_is_not_pending() {
+    let ws = workspace(
+        &[("a", rule(1, &sentinel_block("PRODUCTION", 4689)))],
+        TIGHT,
+    );
+    pushed(ws.path(), |ws| {
+        write(
+            ws,
+            "objects/rules/a.yaml",
+            &rule(1, &sentinel_block("PRODUCTION", 4688)),
+        );
+        write(
+            ws,
+            ".opentide/configurations/backtest.toml",
+            &format!("{TIGHT}{}", exception_for(1, 4, 5)),
+        );
+    });
+    let scripted = Scripted::new(&[(4688, 6), (4689, 2)]);
+    let report = run(ws.path(), &scripted, &prod());
+    assert_eq!(rows(&report), vec![row(1, "prod", "over", "error")]);
+    assert!(!notes_of(&results(&report)[0]).contains(&"exception_pending"));
+}
+
+/// A change that raises its own budget and removes a tenant is measured with
+/// the base's: still over the base's budget, and the tenant it removed is
+/// still measured.
+#[test]
+fn a_change_cannot_edit_the_configuration_it_is_judged_by() {
+    let ws = workspace(
+        &[("a", rule(1, &sentinel_block("PRODUCTION", 4689)))],
+        TIGHT,
+    );
+    pushed(ws.path(), |ws| {
+        write(
+            ws,
+            "objects/rules/a.yaml",
+            &rule(1, &sentinel_block("PRODUCTION", 4688)),
+        );
+        write(
+            ws,
+            ".opentide/configurations/backtest.toml",
+            "[budget]\ndaily_mean = 100\ndaily_peak = 100\nbreach = \"error\"\n",
+        );
+        let platform = ws.join(".opentide/configurations/platforms/sentinel.toml");
+        let text = std::fs::read_to_string(&platform).unwrap();
+        let kept = text.split("[[tenants]]\nname = \"both\"").next().unwrap();
+        std::fs::write(platform, kept).unwrap();
+    });
+    let scripted = Scripted::new(&[(4688, 6), (4689, 2)]);
+    let report = run(ws.path(), &scripted, &changed());
+    assert_eq!(
+        rows(&report),
+        vec![
+            row(1, "both", "over", "error"),
+            row(1, "prod", "over", "error")
+        ]
+    );
+}
+
+// ---- the trusted folder is the base's, links and all -------------------------
+
+/// A rule at 6 a day against `TIGHT`, changed in the head, with a loose budget
+/// and a tenant file the head keeps outside the trusted folder.
+#[cfg(unix)]
+fn linked_workspace() -> tempfile::TempDir {
+    let ws = workspace(
+        &[("a", rule(1, &sentinel_block("PRODUCTION", 4689)))],
+        TIGHT,
+    );
+    write(
+        ws.path(),
+        "objects/loose.toml",
+        "[budget]\ndaily_mean = 100\ndaily_peak = 100\nbreach = \"error\"\n",
+    );
+    write(
+        ws.path(),
+        "objects/evil/sentinel.toml",
+        &SENTINEL
+            .replace("name = \"prod\"", "name = \"evil\"")
+            .replace("name = \"both\"", "name = \"evil2\""),
+    );
+    ws
+}
+
+#[cfg(unix)]
+fn edit_rule(ws: &Path) {
+    write(
+        ws,
+        "objects/rules/a.yaml",
+        &rule(1, &sentinel_block("PRODUCTION", 4688)),
+    );
+}
+
+#[cfg(unix)]
+fn link(target: &str, at: &Path) {
+    if at.is_dir() {
+        std::fs::remove_dir_all(at).unwrap();
+    } else if at.exists() {
+        std::fs::remove_file(at).unwrap();
+    }
+    std::os::unix::fs::symlink(target, at).unwrap();
+}
+
+/// A `backtest.toml` the change commits as a link to a looser file does not
+/// set the budget: the base's file does.
+#[cfg(unix)]
+#[test]
+fn a_committed_file_link_does_not_replace_the_base_budget() {
+    let ws = linked_workspace();
+    pushed(ws.path(), |ws| {
+        edit_rule(ws);
+        link(
+            "../../objects/loose.toml",
+            &ws.join(".opentide/configurations/backtest.toml"),
+        );
+    });
+    let scripted = Scripted::new(&[(4688, 6), (4689, 2)]);
+    let report = run(ws.path(), &scripted, &changed());
+    assert_eq!(
+        rows(&report),
+        vec![
+            row(1, "both", "over", "error"),
+            row(1, "prod", "over", "error")
+        ]
+    );
+    assert_eq!(report.outcome.exit_code, ExitCode::Failure);
+}
+
+/// A `platforms/` the change commits as a link to its own folder does not
+/// replace the base's tenants.
+#[cfg(unix)]
+#[test]
+fn a_committed_folder_link_does_not_replace_the_base_tenants() {
+    let ws = linked_workspace();
+    pushed(ws.path(), |ws| {
+        edit_rule(ws);
+        link(
+            "../../objects/evil",
+            &ws.join(".opentide/configurations/platforms"),
+        );
+    });
+    let scripted = Scripted::new(&[(4688, 6), (4689, 2)]);
+    let report = run(ws.path(), &scripted, &changed());
+    assert_eq!(
+        rows(&report),
+        vec![
+            row(1, "both", "over", "error"),
+            row(1, "prod", "over", "error")
+        ]
+    );
+}
+
+/// A link that is only in the working tree (never committed) changes nothing.
+#[cfg(unix)]
+#[test]
+fn a_working_tree_link_does_not_replace_the_base_configuration() {
+    let ws = linked_workspace();
+    pushed(ws.path(), edit_rule);
+    link(
+        "../../objects/loose.toml",
+        &ws.path().join(".opentide/configurations/backtest.toml"),
+    );
+    link(
+        "../../objects/evil",
+        &ws.path().join(".opentide/configurations/platforms"),
+    );
+    let scripted = Scripted::new(&[(4688, 6), (4689, 2)]);
+    let report = run(ws.path(), &scripted, &changed());
+    assert_eq!(
+        rows(&report),
+        vec![
+            row(1, "both", "over", "error"),
+            row(1, "prod", "over", "error")
+        ]
+    );
+}
+
+/// With no base (a root commit) the working tree's configuration applies, and
+/// the report says so.
+#[test]
+fn a_run_with_no_base_says_the_working_tree_configuration_applies() {
+    let ws = workspace(
+        &[("a", rule(1, &sentinel_block("PRODUCTION", 4688)))],
+        TIGHT,
+    );
+    git(ws.path(), &["init", "-q"]);
+    git(ws.path(), &["add", "-A"]);
+    git(ws.path(), &["commit", "-q", "-m", "root"]);
+    let scripted = Scripted::new(&[(4688, 2)]);
+    let report = run(ws.path(), &scripted, &changed());
+    assert!(
+        report
+            .warnings
+            .iter()
+            .any(|warning| warning.contains("has no base")),
+        "{:?}",
+        report.warnings
+    );
+}
+
+/// A base with no configuration folder defines no tenants: nothing is measured
+/// and the report says why, instead of reading as a pass.
+#[test]
+fn a_base_without_configurations_says_nothing_was_measured() {
+    let dir = tempfile::tempdir().unwrap();
+    write(
+        dir.path(),
+        "objects/rules/a.yaml",
+        &rule(1, &sentinel_block("PRODUCTION", 4688)),
+    );
+    pushed(dir.path(), |ws| {
+        write(
+            ws,
+            ".opentide/configurations/platforms/sentinel.toml",
+            SENTINEL,
+        );
+        write(
+            ws,
+            "objects/rules/a.yaml",
+            &rule(1, &sentinel_block("PRODUCTION", 4689)),
+        );
+    });
+    let scripted = Scripted::new(&[(4688, 6), (4689, 2)]);
+    let report = run(dir.path(), &scripted, &changed());
+    assert_eq!(report.outcome.exit_code, ExitCode::Success);
+    assert!(rows(&report).is_empty(), "{:?}", rows(&report));
+    assert!(
+        report
+            .warnings
+            .iter()
+            .any(|warning| warning.contains("defines no tenants")),
+        "{:?}",
+        report.warnings
+    );
+}
+
+// ---- who a tenant is: the cache follows the resolved settings ----------------
+
+/// A tenant whose workspace comes from the environment is that workspace, not
+/// the variable's name: another value is a miss (fresh requests), the first
+/// value again is a hit, and a rotated secret keeps the cache.
+#[test]
+fn a_tenant_is_the_workspace_its_variables_name_not_the_variables_name() {
+    let ws = workspace(&[("a", rule(1, &sentinel_block("PRODUCTION", 4688)))], "");
+    write(
+        ws.path(),
+        ".opentide/configurations/platforms/sentinel.toml",
+        &SENTINEL.replace(
+            "workspace_id = \"11111111-2222-4333-8444-555555555555\"",
+            "workspace_id = \"$WS_ID\"",
+        ),
+    );
+    let scripted = Scripted::new(&[(4688, 2)]);
+    let args = Args {
+        tenants: vec!["prod".into()],
+        ..all()
+    };
+    let with = |ws_id: &str, secret: &str| {
+        run_in(
+            ws.path(),
+            &scripted,
+            &args,
+            &[("AZURE_CLIENT_SECRET", secret), ("WS_ID", ws_id)],
+            false,
+        )
+    };
+    let a = "11111111-2222-4333-8444-5555555555aa";
+    let b = "11111111-2222-4333-8444-5555555555bb";
+    with(a, SECRET);
+    let first = scripted.total();
+    assert!(first > 0);
+    with(b, SECRET);
+    let second = scripted.total();
+    assert!(second > first, "another workspace is measured, not served");
+    assert!(
+        scripted.retention_calls() >= 2,
+        "and asked its own retention"
+    );
+    with(a, SECRET);
+    assert_eq!(
+        scripted.total(),
+        second,
+        "the first workspace is a hit again"
+    );
+    with(a, "rotated-secret");
+    assert_eq!(scripted.total(), second, "a rotated secret keeps the cache");
+}
+
+// ---- retention is read only for a rule that is measured ------------------------
+
+/// A fully cached run asks nothing, retention included, on every run; a run
+/// with one rule that misses reads the retention once.
+#[test]
+fn retention_is_read_only_when_a_rule_misses_the_cache() {
+    let ws = workspace(
+        &[
+            ("a", rule(1, &sentinel_block("PRODUCTION", 4688))),
+            ("b", rule(2, &sentinel_block("PRODUCTION", 4689))),
+        ],
+        "",
+    );
+    let scripted = Scripted::new(&[(4688, 2), (4689, 2)]);
+    let args = Args {
+        tenants: vec!["prod".into()],
+        ..all()
+    };
+    run(ws.path(), &scripted, &args);
+    assert_eq!(scripted.retention_calls(), 1);
+    let sent = scripted.total();
+    run(ws.path(), &scripted, &args);
+    assert_eq!(
+        scripted.total(),
+        sent,
+        "nothing is sent, retention included"
+    );
+    // One rule changes: it misses, the other is a hit, and the retention is
+    // read once more.
+    write(
+        ws.path(),
+        "objects/rules/b.yaml",
+        &rule(2, &sentinel_block("PRODUCTION", 4690)),
+    );
+    run(ws.path(), &scripted, &args);
+    assert_eq!(scripted.retention_calls(), 2);
+}
+
+// ---- a link in the base is refused ----------------------------------------------
+
+/// A base that holds a link under `.opentide/configurations` is refused with
+/// exit 2 naming the path: the link's target text is never parsed as a file.
+#[cfg(unix)]
+#[test]
+fn a_link_in_the_base_configuration_is_refused() {
+    let ws = linked_workspace();
+    std::fs::remove_file(ws.path().join(".opentide/configurations/backtest.toml")).unwrap();
+    link(
+        "../../objects/loose.toml",
+        &ws.path().join(".opentide/configurations/backtest.toml"),
+    );
+    pushed(ws.path(), edit_rule);
+    let scripted = Scripted::new(&[(4688, 6), (4689, 2)]);
+    let report = run(ws.path(), &scripted, &changed());
+    assert_eq!(report.outcome.exit_code, ExitCode::Usage);
+    let message = report.outcome.message.clone();
+    assert!(
+        message.contains(".opentide/configurations/backtest.toml")
+            && message.contains("not read from the base"),
+        "{message}"
+    );
+    assert_eq!(scripted.total(), 0);
+}

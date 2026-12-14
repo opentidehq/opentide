@@ -1913,7 +1913,9 @@ mod tests {
         }
         let gitignore = std::fs::read_to_string(cwd.join(".gitignore")).unwrap();
         assert!(
-            gitignore.starts_with("node_modules\r\n.opentide/exports/*.export.json\r\n"),
+            gitignore.starts_with(
+                "node_modules\r\n.opentide/cache/\r\n.opentide/exports/*.export.json\r\n"
+            ),
             "{gitignore:?}"
         );
         assert!(gitignore.ends_with(".env\r\n"), "{gitignore:?}");

@@ -569,7 +569,8 @@ fn changed_scope(
                 searched.display()
             ),
             opentide_compile::git::GitError::Failed(message)
-            | opentide_compile::git::GitError::PushBase(message) => message,
+            | opentide_compile::git::GitError::PushBase(message)
+            | opentide_compile::git::GitError::Refused(message) => message,
         },
     })?;
     let (top, nested) = opentide_compile::git::split_rule_paths(&changed, folder);

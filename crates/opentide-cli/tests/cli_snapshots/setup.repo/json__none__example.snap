@@ -23,6 +23,7 @@ exit: 0
     "build/",
     "*.egg-info/",
     ".pytest_cache/",
+    ".opentide/cache/",
     ".opentide/exports/*.export.json",
     ".opentide/states/sharing.jsonl",
     "opentide-reports/"
@@ -63,6 +64,7 @@ dist/
 build/
 *.egg-info/
 .pytest_cache/
+.opentide/cache/
 .opentide/exports/*.export.json
 .opentide/states/sharing.jsonl
 opentide-reports/
