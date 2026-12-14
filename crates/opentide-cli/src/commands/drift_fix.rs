@@ -7,8 +7,8 @@
 //! [`super::drift::compare`], and what is written, is written here.
 //!
 //! - **Direction.** Per finding: `--to` when given (it wins over any policy),
-//!   else the drift policy ([`Policy`], the seam the policy matcher of
-//!   `.opentide/configurations/drift.toml` plugs into), else none. A finding
+//!   else the drift policy (`.opentide/configurations/drift.toml`, read by
+//!   [`drift::compare`], through the seam [`Policy`]), else none. A finding
 //!   whose differences resolve to both directions is a `conflict`; `--only`
 //!   leaves the other direction out (`excluded`).
 //! - **Toward the tenant** is `opentide deploy`, narrowed to exactly the
@@ -56,43 +56,9 @@ pub const DRIFT_FIX_INVALID: &str = "drift_fix_invalid";
 pub const PLANNED: &str = "planned";
 
 /// How a finding is resolved (specifications `specs/drift.md`,
-/// "Directions").
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub enum Direction {
-    /// The repository is the truth: a narrowed deploy realigns the tenant.
-    Tenant,
-    /// The tenant is the truth: the workspace is edited to hold it.
-    Repository,
-}
-
-impl Direction {
-    /// The word `--to`, `--only` and the policy spell it with.
-    #[must_use]
-    pub const fn name(self) -> &'static str {
-        match self {
-            Self::Tenant => "tenant",
-            Self::Repository => "repository",
-        }
-    }
-
-    /// The direction *text* names.
-    #[must_use]
-    pub fn parse(text: &str) -> Option<Self> {
-        match text {
-            "tenant" => Some(Self::Tenant),
-            "repository" => Some(Self::Repository),
-            _ => None,
-        }
-    }
-
-    /// Whether objects of *kind* can be resolved this way: opentide never
-    /// renames a Sysdig policy on a tenant, so `sysdig_policy_name` is
-    /// `repository` only.
-    #[must_use]
-    pub fn supports(self, kind: &str) -> bool {
-        !(self == Self::Tenant && kind == sysdig_kinds::POLICY_NAME)
-    }
-}
+/// "Directions"): the one type of the drift policy, which `--to`, `--only`
+/// and the report spell with `tenant` and `repository`.
+pub use opentide_connectors::drift::policy::Direction;
 
 /// `--to`: the direction of every finding of the run, or none.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -362,12 +328,27 @@ impl Context<'_> {
 }
 
 /// Runs `opentide drift fix` with the platforms of the workspace (the
-/// built-in ones, then the plugins), no drift policy and no write-back
-/// engine yet.
+/// built-in ones, then the plugins), the drift policy of `drift.toml` and no
+/// write-back engine yet.
 pub fn run(args: &Args, cx: &Context<'_>) -> Report {
     let registry =
         crate::plugins::registry(&opentide_connectors::Environment::from_pairs(cx.env.iter()));
-    run_with(args, cx, &registry, &NoPolicy, &NoWriteBack)
+    run_with(args, cx, &registry, None, &NoWriteBack)
+}
+
+/// The policy [`drift::compare`] loaded from `drift.toml`, as the seam.
+struct Loaded<'a>(&'a opentide_connectors::drift::policy::Policy);
+
+impl Policy for Loaded<'_> {
+    fn direction(
+        &self,
+        kind: &str,
+        platform: &str,
+        tenant: &str,
+        path: Option<&str>,
+    ) -> Option<Direction> {
+        self.0.direction_of(kind, platform, tenant, path)
+    }
 }
 
 /// Runs `opentide drift fix`: each object read back through its platform in
@@ -377,14 +358,33 @@ pub fn run_with(
     args: &Args,
     cx: &Context<'_>,
     registry: &Registry,
-    policy: &dyn Policy,
+    policy: Option<&dyn Policy>,
     writer: &dyn WriteBack,
 ) -> Report {
-    let drift::Comparison { findings, warnings } =
-        match drift::compare(&args.compare, &cx.drift(), registry) {
-            Ok(comparison) => comparison,
-            Err(report) => return rename(*report),
-        };
+    // `--only` picks a direction among those a run resolves to: with `--to
+    // report` none is resolved, so it names nothing.
+    if args.to == Some(To::Report) && args.only.is_some() {
+        return Report::usage(
+            COMMAND,
+            "--only cannot be used with --to report: a run that fixes nothing has no \
+             direction to keep",
+            code::USAGE_ERROR,
+            "--only",
+            args.only.map(Direction::as_str),
+            &["tenant", "repository"],
+        );
+    }
+    let drift::Comparison {
+        findings,
+        warnings,
+        policy: loaded,
+    } = match drift::compare(&args.compare, &cx.drift(), registry) {
+        Ok(comparison) => comparison,
+        Err(report) => return rename(*report),
+    };
+    // A policy the caller gives (a test's) stands in for the file's.
+    let from_file = Loaded(&loaded);
+    let policy: &dyn Policy = policy.unwrap_or(&from_file);
     let mut fixes = resolve(&findings, args, policy, writer);
     if args.yes
         && !writer.available()
@@ -423,7 +423,7 @@ fn difference_direction(
         Some(To::Direction(direction)) => Some(direction),
         None => policy.direction(expected.kind, &expected.platform, &expected.tenant, path),
     };
-    direction.filter(|direction| direction.supports(expected.kind))
+    direction.filter(|direction| direction.supported_by(expected.kind))
 }
 
 /// How a finding's differences resolve.
@@ -448,7 +448,7 @@ fn verdict(args: &Args, policy: &dyn Policy, finding: &Finding) -> Verdict {
         return Verdict::Reported;
     }
     if let Some(To::Direction(direction)) = args.to
-        && !direction.supports(finding.expected.kind)
+        && !direction.supported_by(finding.expected.kind)
     {
         return Verdict::Unsupported;
     }
@@ -905,7 +905,7 @@ fn fix_json(finding: &Finding, fix: &Fix) -> Json {
     row.insert(
         "direction".into(),
         fix.direction
-            .map_or(Json::Null, |direction| Json::str(direction.name())),
+            .map_or(Json::Null, |direction| Json::str(direction.as_str())),
     );
     row.insert("action".into(), Json::str(fix.action.name()));
     row.insert("result".into(), Json::str(fix.result.name()));
@@ -946,7 +946,7 @@ fn report(
     fixes: &[Fix],
 ) -> Report {
     let mut data = drift::document_with(findings, &args.compare.kinds, &|finding, difference| {
-        difference_direction(args, policy, finding, Some(&difference.path)).map(Direction::name)
+        difference_direction(args, policy, finding, Some(&difference.path)).map(Direction::as_str)
     });
     data.insert(
         "fixes".into(),
@@ -1035,7 +1035,7 @@ fn text_body(findings: &[Finding], fixes: &[Fix]) -> Vec<Block> {
                 "{:<15} {:<10} {:<10} {}/{}  {}",
                 fix.result.name(),
                 fix.action.name(),
-                fix.direction.map_or("-", Direction::name),
+                fix.direction.map_or("-", Direction::as_str),
                 finding.expected.platform,
                 finding.expected.tenant,
                 label(finding)
@@ -1078,7 +1078,7 @@ fn markdown(args: &Args, cx: &Context<'_>, findings: &[Finding], fixes: &[Fix]) 
                 drift::markdown::code_span(&label(finding)),
                 finding.expected.platform,
                 finding.expected.tenant,
-                fix.direction.map_or("none", Direction::name),
+                fix.direction.map_or("none", Direction::as_str),
                 fix.action.name(),
                 fix.result.name()
             ));
@@ -1282,9 +1282,9 @@ mod tests {
         assert_eq!(shape(&fix), (None, Action::Report, Resolved::NoDirection));
         let fix = one(name, &to(Direction::Repository));
         assert_eq!(fix.result, Resolved::Planned);
-        assert!(Direction::Repository.supports(sysdig_kinds::POLICY_NAME));
-        assert!(!Direction::Tenant.supports(sysdig_kinds::POLICY_NAME));
-        assert!(Direction::Tenant.supports(drift::RULE));
+        assert!(Direction::Repository.supported_by(sysdig_kinds::POLICY_NAME));
+        assert!(!Direction::Tenant.supported_by(sysdig_kinds::POLICY_NAME));
+        assert!(Direction::Tenant.supported_by(drift::RULE));
     }
 
     #[test]
@@ -1439,8 +1439,8 @@ mod tests {
         assert_eq!(To::parse("report"), Some(To::Report));
         assert_eq!(To::parse("tenant"), Some(To::Direction(Direction::Tenant)));
         assert_eq!(To::parse("x"), None);
-        assert_eq!(Direction::Tenant.name(), "tenant");
-        assert_eq!(Direction::Repository.name(), "repository");
+        assert_eq!(Direction::Tenant.as_str(), "tenant");
+        assert_eq!(Direction::Repository.as_str(), "repository");
         let actions = [
             (Action::Deploy, "deploy"),
             (Action::WriteBack, "write_back"),

@@ -352,6 +352,7 @@ pub fn validate_once(args: &Args, cx: &Context<'_>) -> Result<Run, String> {
             .map(|cve| cve as &dyn opentide_workspace::validate::CveCheck),
         platform_configurations: crate::plugins::configurations(),
         compile_check: Some(&Compilers),
+        drift_policy: Some(&opentide_connectors::drift::policy::Check),
         // The command line's run never stops.
         memo: None,
         stop: None,
@@ -451,6 +452,7 @@ fn open_and_validate(
             .map(|cve| cve as &dyn opentide_workspace::validate::CveCheck),
         platform_configurations: crate::plugins::configurations(),
         compile_check: Some(&Compilers),
+        drift_policy: Some(&opentide_connectors::drift::policy::Check),
         // The command line's run never stops.
         memo: None,
         stop: None,

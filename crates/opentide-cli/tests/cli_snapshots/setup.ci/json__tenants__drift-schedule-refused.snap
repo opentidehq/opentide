@@ -1,0 +1,29 @@
+---
+source: crates/opentide-cli/tests/common/snapshot.rs
+description: setup.ci/json/tenants/drift-schedule-refused
+---
+args: opentide --json setup ci github --drift --drift-schedule '61 3 * * *' --yes
+exit: 2
+
+━━━ stdout · json, 1 lines
+{
+  "command": "setup ci",
+  "duration_ms": 0,
+  "error": "--drift-schedule: \"61 3 * * *\" is not a schedule: the minute field has `61`, outside 0 to 59",
+  "exit_code": 2,
+  "failure": {
+    "argument": "--drift-schedule",
+    "code": "usage_invalid_value",
+    "crash_log": null,
+    "message": "--drift-schedule: \"61 3 * * *\" is not a schedule: the minute field has `61`, outside 0 to 59",
+    "suggestion": null
+  },
+  "message": "--drift-schedule: \"61 3 * * *\" is not a schedule: the minute field has `61`, outside 0 to 59",
+  "next_actions": [],
+  "ok": false,
+  "schema_version": 1,
+  "status": "failed",
+  "summary": {}
+}
+
+━━━ stderr · empty

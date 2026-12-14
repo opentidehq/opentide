@@ -196,6 +196,17 @@ fn fix(
     policy: &dyn Policy,
     writer: &dyn WriteBack,
 ) -> opentide_cli::commands::Report {
+    fix_with(ws, args, registry, Some(policy), writer)
+}
+
+/// [`fix`] with the policy of the workspace's `drift.toml` (`None`).
+fn fix_with(
+    ws: &Path,
+    args: &Args,
+    registry: &Registry,
+    policy: Option<&dyn Policy>,
+    writer: &dyn WriteBack,
+) -> opentide_cli::commands::Report {
     let env = env();
     let never = || false;
     let repo = ws.to_string_lossy().into_owned();
@@ -735,4 +746,194 @@ fn the_markdown_report_says_what_was_written() {
         "the footer is last: {text}"
     );
     let _ = DriftArgs::default();
+}
+
+// ---- the policy of the workspace's drift.toml
+
+/// Writes the workspace's `drift.toml`.
+fn policy_file(ws: &Path, text: &str) {
+    let folder = ws.join(".opentide/configurations");
+    std::fs::create_dir_all(&folder).unwrap();
+    std::fs::write(folder.join("drift.toml"), text).unwrap();
+}
+
+#[test]
+fn drift_fix_resolves_each_finding_as_the_workspaces_policy_says() {
+    let ws = workspace();
+    policy_file(
+        ws.path(),
+        "[[policy]]\nkind = \"rule\"\nplatform = \"datadog\"\ntenant = \"eu\"\n\
+         direction = \"tenant\"\n[[policy]]\nkind = \"rule\"\nplatform = \"datadog\"\n\
+         tenant = \"us\"\ndirection = \"repository\"\n",
+    );
+    let (platform, sent) = Scripted::new();
+    let report = fix_with(
+        ws.path(),
+        &args(None),
+        &registry(platform),
+        None,
+        &NoWriteBack,
+    );
+    // eu toward the tenant, us toward the repository: no `--to`.
+    assert_eq!(
+        fixes(&report),
+        vec![
+            row("eu", DISABLED, "tenant", "deploy", "planned"),
+            // A lingering object is only reported toward the repository.
+            row("us", REMOVED, "repository", "report", "reported"),
+        ]
+    );
+    assert!(sent.lock().unwrap().is_empty());
+    // And the file is absent: every finding has no direction, as it was.
+    let bare = workspace();
+    let (platform, _) = Scripted::new();
+    let report = fix_with(
+        bare.path(),
+        &args(None),
+        &registry(platform),
+        None,
+        &NoWriteBack,
+    );
+    assert!(
+        fixes(&report)
+            .iter()
+            .all(|fix| fix[2] == "-" && fix[4] == "no_direction")
+    );
+}
+
+#[test]
+fn a_field_rule_of_the_policy_gives_a_difference_its_own_direction() {
+    let ws = workspace();
+    policy_file(
+        ws.path(),
+        "default = \"tenant\"\n[[policy]]\nkind = \"rule\"\nfields = [\"message\"]\n\
+         direction = \"repository\"\n",
+    );
+    let (platform, _) = Scripted::new();
+    let mut only_eu = args(None);
+    only_eu.compare.tenants = vec!["eu".into()];
+    let report = fix_with(ws.path(), &only_eu, &registry(platform), None, &NoWriteBack);
+    let differences = at(&report.outcome.data["findings"], "0/differences");
+    assert_eq!(at(differences, "0/direction"), &Json::str("tenant"));
+    assert_eq!(at(differences, "1/direction"), &Json::str("repository"));
+    // Both directions on one object: nothing is fixed.
+    assert_eq!(
+        fixes(&report),
+        vec![row("eu", DISABLED, "-", "report", "conflict")]
+    );
+}
+
+#[test]
+fn to_still_wins_over_the_workspaces_policy() {
+    let ws = workspace();
+    policy_file(ws.path(), "default = \"repository\"\n");
+    let (platform, _) = Scripted::new();
+    let report = fix_with(
+        ws.path(),
+        &args(to_tenant()),
+        &registry(platform),
+        None,
+        &NoWriteBack,
+    );
+    assert!(fixes(&report).iter().all(|fix| fix[2] == "tenant"));
+}
+
+#[test]
+fn the_default_of_the_policy_reaches_every_finding_no_rule_matches() {
+    let ws = workspace();
+    policy_file(ws.path(), "default = \"tenant\"\n");
+    let (platform, _) = Scripted::new();
+    let report = fix_with(
+        ws.path(),
+        &args(None),
+        &registry(platform),
+        None,
+        &NoWriteBack,
+    );
+    // Rules take the default.
+    assert!(fixes(&report).iter().all(|fix| fix[2] == "tenant"));
+}
+
+#[test]
+fn drift_reports_each_difference_under_the_policy() {
+    use opentide_cli::commands::drift;
+    let ws = workspace();
+    policy_file(
+        ws.path(),
+        "[[policy]]\nkind = \"rule\"\nfields = [\"message\"]\ndirection = \"repository\"\n\
+         [[policy]]\nkind = \"rule\"\nfields = [\"isEnabled\"]\ndirection = \"tenant\"\n",
+    );
+    let env = env();
+    let never = || false;
+    let repo = ws.path().to_string_lossy().into_owned();
+    let (platform, _) = Scripted::new();
+    let compare = drift::Args {
+        tenants: vec!["eu".into()],
+        ..drift::Args::default()
+    };
+    let report = drift::run_with(
+        &compare,
+        &drift::Context {
+            repo: Some(&repo),
+            env: &env,
+            cwd: ws.path(),
+            proxy: None,
+            version: "9.9.9",
+            interrupted: &never,
+        },
+        &registry(platform),
+    );
+    let differences = at(&report.outcome.data["findings"], "0/differences");
+    assert_eq!(at(differences, "0/direction"), &Json::str("tenant"));
+    assert_eq!(at(differences, "1/direction"), &Json::str("repository"));
+}
+
+#[test]
+fn only_with_to_report_is_a_usage_error() {
+    let ws = workspace();
+    let (platform, sent) = Scripted::new();
+    let mut with_only = args(Some(To::Report));
+    with_only.only = Some(Direction::Tenant);
+    let report = fix(
+        ws.path(),
+        &with_only,
+        &registry(platform),
+        &NoPolicy,
+        &NoWriteBack,
+    );
+    assert_eq!(code(&report), Some("usage_error"));
+    assert_eq!(report.outcome.exit_code, ExitCode::Usage);
+    assert!(sent.lock().unwrap().is_empty());
+    // `--only` with a direction is fine.
+    let (platform, _) = Scripted::new();
+    let mut fine = args(to_tenant());
+    fine.only = Some(Direction::Tenant);
+    let report = fix(
+        ws.path(),
+        &fine,
+        &registry(platform),
+        &NoPolicy,
+        &NoWriteBack,
+    );
+    assert_eq!(code(&report), None);
+}
+
+#[test]
+fn an_invalid_policy_stops_a_run_with_to_as_well() {
+    let ws = workspace();
+    policy_file(ws.path(), "mode = 1\n");
+    for to in [to_tenant(), to_repository(), Some(To::Report), None] {
+        let (platform, sent) = Scripted::new();
+        let report = fix_with(
+            ws.path(),
+            &args(to),
+            &registry(platform),
+            None,
+            &NoWriteBack,
+        );
+        assert_eq!(code(&report), Some("drift_policy_invalid"), "{to:?}");
+        assert_eq!(report.outcome.exit_code, ExitCode::Usage, "{to:?}");
+        // Nothing was read or sent for it.
+        assert!(sent.lock().unwrap().is_empty(), "{to:?}");
+    }
 }
