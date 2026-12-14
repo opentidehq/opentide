@@ -533,11 +533,18 @@ impl Client {
         body: Option<&Json>,
         xsrf: bool,
     ) -> Result<Answer, ConnectorError> {
-        self.call_for(cx, method, url, body, xsrf, None).await
+        self.call_for(cx, method, url, body, xsrf, None, !xsrf)
+            .await
     }
 
     /// [`Client::call`], with the request's own *timeout* when it has one (a
-    /// rule preview outlives the tenant's, `backtest::elastic`).
+    /// rule preview outlives the tenant's, `backtest::elastic`), and with
+    /// *retries* naming whether the transport may send a read again on a 408,
+    /// 429 or gateway answer (a backtest leaves that to its pacer).
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "`call` plus the two options only a backtest sets"
+    )]
     pub(crate) async fn call_for(
         &self,
         cx: TenantContext<'_>,
@@ -546,6 +553,7 @@ impl Client {
         body: Option<&Json>,
         xsrf: bool,
         timeout: Option<std::time::Duration>,
+        retries: bool,
     ) -> Result<Answer, ConnectorError> {
         let mut builder = cx
             .http
@@ -564,7 +572,10 @@ impl Client {
             // (`HttpClient::writes_taken`), so sending one twice is safe: a
             // 408, a 429 or a gateway's 502, 503 or 504 is sent again
             // (`crate::retry`, #3425).
-            builder = builder.read_only().idempotent();
+            builder = builder.read_only();
+            if retries {
+                builder = builder.idempotent();
+            }
         }
         if let Some(timeout) = timeout {
             builder = builder.timeout(timeout);
@@ -678,6 +689,7 @@ impl Client {
             Some(&Json::Object(body)),
             true,
             timeout,
+            false,
         )
         .await
     }

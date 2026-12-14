@@ -1,0 +1,7 @@
+{
+  "synthetic": "a proxy in front of Kibana cutting a long preview; synthetic: shaped from Kibana's documented rule preview and Elasticsearch search answers, not recorded from a tenant; Elastic's `backtest` capability stays `no` until issue 18 replaces it with a recording.",
+  "status": 504,
+  "body": {
+    "message": "vendor-words-must-not-reach-a-result: upstream request timeout"
+  }
+}

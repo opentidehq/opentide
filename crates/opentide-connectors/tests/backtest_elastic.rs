@@ -86,21 +86,44 @@ impl Stand {
     }
 
     async fn with_index(index: &str) -> Self {
+        Self::build(index, 30, true).await
+    }
+
+    /// A tenant whose client gives up after `seconds`.
+    async fn timed(seconds: u64) -> Self {
+        Self::build("index = [\"logs-*\"]\n", seconds, true).await
+    }
+
+    /// A tenant whose `api_key` variable is unset, in a command that sends
+    /// nothing (a placeholder).
+    async fn unset() -> Self {
+        Self::build("index = [\"logs-*\"]\n", 30, false).await
+    }
+
+    async fn build(index: &str, seconds: u64, key_set: bool) -> Self {
         let server = MockServer::start().await;
         let setup = format!(
             "ssl = true\nurl = \"{0}\"\nelasticsearch_url = \"{0}\"\n\
              api_key = \"$ELASTIC_API_KEY\"\n{index}",
             server.uri()
         );
-        let env = Environment::default().with("ELASTIC_API_KEY", "elastic-key");
+        let mut env = Environment::default();
+        if key_set {
+            env = env.with("ELASTIC_API_KEY", "elastic-key");
+        }
         let setup: opentide_core::json::Object = toml::from_str(&setup).unwrap();
+        let mode = if key_set {
+            Resolve::Required
+        } else {
+            Resolve::Counting
+        };
         let tenant = Tenant::from_setup(
             "elastic",
             "elastic-soc",
             &setup,
             &env,
-            Resolve::Required,
-            &elastic::http_settings(Duration::from_secs(30)),
+            mode,
+            &elastic::http_settings(Duration::from_secs(seconds)),
         )
         .unwrap();
         let http = HttpClient::new(&tenant.label, &tenant.http, &env, None).unwrap();
@@ -201,8 +224,8 @@ async fn the_preview_is_sent_with_the_compiled_rule_the_end_and_the_run_count() 
         .and(header("authorization", "ApiKey elastic-key"))
         .and(body_partial_json(json!({
             "name": "cmd", "interval": "5m", "max_signals": 100,
-            // 30 minutes at a 5-minute interval: 6 runs, ending at the window's end.
-            "invocationCount": 6, "timeframeEnd": "2026-12-01T10:30:00.000Z",
+            // 30 minutes at a 5-minute interval: 6 runs, the last at 10:25.
+            "invocationCount": 6, "timeframeEnd": "2026-12-01T10:25:00.000Z",
         })))
         .respond_with(answer("preview_ok"))
         .expect(1)
@@ -213,19 +236,25 @@ async fn the_preview_is_sent_with_the_compiled_rule_the_end_and_the_run_count() 
 }
 
 #[tokio::test]
-async fn the_alerts_are_read_by_preview_id_without_building_blocks() {
+async fn the_alerts_are_read_by_preview_id_within_the_calls_runs() {
     let stand = Stand::new().await;
     preview_with(&stand, "preview_ok", "alerts_three").await;
     stand.native(&native_request(rule(), 0)).await.unwrap();
     let body = stand.body_of(ALERTS).await;
+    // Building blocks are read (they count toward the per-run cap), not
+    // filtered out.
     assert_eq!(
         body["query"]["bool"]["filter"],
-        json!([{"term": {"kibana.alert.rule.uuid": "prev-0001"}}])
+        json!([
+            {"term": {"kibana.alert.rule.uuid": "prev-0001"}},
+            {"range": {"@timestamp": {
+                "gte": "2026-12-01T10:00:00.000Z",
+                "lt": "2026-12-01T10:30:00.000Z",
+                "format": "strict_date_optional_time",
+            }}},
+        ])
     );
-    assert_eq!(
-        body["query"]["bool"]["must_not"],
-        json!([{"exists": {"field": "kibana.alert.building_block_type"}}])
-    );
+    assert!(body["query"]["bool"].get("must_not").is_none());
     assert_eq!(body["size"], 1001);
     assert_eq!(
         stand.received().await,
@@ -233,9 +262,22 @@ async fn the_alerts_are_read_by_preview_id_without_building_blocks() {
     );
 }
 
+/// The `invocationCount` of each preview call, in order.
+async fn run_counts(stand: &Stand) -> Vec<i64> {
+    let mut counts = Vec::new();
+    for request in stand.server.received_requests().await.unwrap() {
+        if request.url.path() == PREVIEW {
+            let body: Value = serde_json::from_slice(&request.body).unwrap();
+            counts.push(body["invocationCount"].as_i64().unwrap());
+        }
+    }
+    counts
+}
+
 #[tokio::test]
 async fn the_run_count_follows_the_interval_and_is_at_least_one() {
-    // 30 minutes: every interval, the run count it implies.
+    // 30 minutes: every interval, the run count it implies, in calls of at
+    // most 6 runs first (the rest follow in one call at this speed).
     for (interval, runs) in [
         ("5m", 6),
         ("1m", 30),
@@ -256,12 +298,74 @@ async fn the_run_count_follows_the_interval_and_is_at_least_one() {
             rule["interval"] = json!(interval);
         }
         stand.native(&native_request(rule, 0)).await.unwrap();
-        assert_eq!(
-            stand.body_of(PREVIEW).await["invocationCount"],
-            runs,
-            "interval {interval:?}"
-        );
+        let counts = run_counts(&stand).await;
+        assert_eq!(counts.iter().sum::<i64>(), runs, "interval {interval:?}");
+        assert_eq!(counts[0], runs.min(6), "interval {interval:?}");
     }
+}
+
+#[tokio::test]
+async fn a_long_window_is_split_into_calls_and_each_boundary_resets_state() {
+    let stand = Stand::new().await;
+    preview_with(&stand, "preview_ok", "alerts_three").await;
+    let mut rule = rule();
+    rule["interval"] = json!("1m");
+    // Runs 0..=5, then 6..=29: the second call's grid ends at run 29.
+    let got = stand
+        .native(&native_request(rule.clone(), 0))
+        .await
+        .unwrap();
+    assert_eq!(run_counts(&stand).await, [6, 24]);
+    let ends: Vec<Value> = stand
+        .server
+        .received_requests()
+        .await
+        .unwrap()
+        .iter()
+        .filter(|request| request.url.path() == PREVIEW)
+        .map(|request| {
+            serde_json::from_slice::<Value>(&request.body).unwrap()["timeframeEnd"].clone()
+        })
+        .collect();
+    assert_eq!(
+        ends,
+        [
+            json!("2026-12-01T10:05:00.000Z"),
+            json!("2026-12-01T10:29:00.000Z")
+        ]
+    );
+    assert_eq!(got.state_resets, [at("2026-12-01T10:06:00Z")]);
+    // A later chunk adds its own start before the internal boundary.
+    let stand = Stand::new().await;
+    preview_with(&stand, "preview_ok", "alerts_three").await;
+    let got = stand.native(&native_request(rule, 1)).await.unwrap();
+    assert_eq!(
+        got.state_resets,
+        [at("2026-12-01T10:00:00Z"), at("2026-12-01T10:06:00Z")]
+    );
+    // The alerts are the window's, each in the call whose runs they are: the
+    // clamp to each call's span keeps one of the 3 per call at most here.
+    assert_eq!(got.alerts.len(), 3);
+}
+
+#[tokio::test]
+async fn an_abort_in_the_second_call_keeps_the_first_calls_counts() {
+    let stand = Stand::new().await;
+    Mock::given(method("POST"))
+        .and(path(PREVIEW))
+        .respond_with(answer("preview_ok"))
+        .up_to_n_times(1)
+        .mount(&stand.server)
+        .await;
+    stand.post(PREVIEW, "preview_aborted").await;
+    stand.post(ALERTS, "alerts_three").await;
+    let mut rule = rule();
+    rule["interval"] = json!("1m");
+    let got = stand.native(&native_request(rule, 0)).await.unwrap();
+    assert!(got.aborted);
+    // 10:05 is in the first call's runs; 10:10 and 10:25 in the second's.
+    assert_eq!(got.alerts.len(), 3);
+    assert_eq!(run_counts(&stand).await, [6, 24]);
 }
 
 #[tokio::test]
@@ -287,7 +391,7 @@ async fn the_alerts_of_a_preview_are_counted_at_their_timestamp() {
         [
             at("2026-12-01T10:05:00Z"),
             at("2026-12-01T10:10:00Z"),
-            at("2026-12-02T01:15:00.250Z"),
+            at("2026-12-01T10:25:00.250Z"),
         ]
     );
     assert!(got.alerts.iter().all(|alert| alert.key.is_empty()));
@@ -650,6 +754,9 @@ async fn a_backtest_sends_only_the_preview_and_searches() {
         .post("/logs-*,winlogbeat-*/_count", "count_lucene")
         .await;
     stand.post("/_query", "esql_rows").await;
+    stand
+        .post("/logs-*,winlogbeat-*/_eql/search", "eql_events")
+        .await;
     stand.native(&native_request(rule(), 0)).await.unwrap();
     let backtester = elastic::Elastic;
     let backtester = backtester.backtester().unwrap();
@@ -666,6 +773,13 @@ async fn a_backtest_sends_only_the_preview_and_searches() {
         .await
         .unwrap();
     backtester
+        .rows(
+            stand.cx(),
+            &rows_request(LanguageId::Eql, "process where true", &[]),
+        )
+        .await
+        .unwrap();
+    backtester
         .source_events(
             stand.cx(),
             &SourceRequest {
@@ -677,10 +791,16 @@ async fn a_backtest_sends_only_the_preview_and_searches() {
         .await
         .unwrap();
     let received = stand.received().await;
-    assert_eq!(received.len(), 5, "{received:?}");
+    assert_eq!(received.len(), 6, "{received:?}");
     for request in &received {
         for forbidden in [
             "_bulk",
+            "_doc",
+            "_reindex",
+            "_ml/",
+            "saved_objects",
+            "/api/detection_engine/signals",
+            "/api/cases",
             "fill_gaps",
             "/api/actions",
             "/api/alerting",
@@ -700,7 +820,7 @@ async fn a_backtest_sends_only_the_preview_and_searches() {
     let writes: Vec<_> = received
         .iter()
         .filter(|request| {
-            !["_search", "_count", "_query"]
+            !["search", "_count", "_query"]
                 .iter()
                 .any(|read| request.ends_with(read))
         })
@@ -1295,9 +1415,422 @@ async fn the_limits_and_retention_are_elastics() {
     assert_eq!(limits.max_span, Duration::from_hours(24));
     assert_eq!(limits.max_rows, MAX_ROWS);
     assert_eq!(limits.max_rows, 10_000);
-    assert_eq!(limits.native_chunk, Some(Duration::from_secs(60)));
+    assert_eq!(limits.native_chunk, Some(Duration::from_hours(24)));
     assert_eq!(limits.concurrency, 2);
     assert_eq!(limits.per_minute, None);
     let stand = Stand::new().await;
     assert_eq!(backtester.retention(stand.cx()).await.unwrap(), None);
+}
+
+// ---- native: a preview's logs, all of them ----
+
+#[tokio::test]
+async fn a_warning_that_the_source_is_missing_is_not_a_complete_zero() {
+    let stand = Stand::new().await;
+    preview_with(
+        &stand,
+        "preview_warning_missing_index",
+        "alerts_missing_index",
+    )
+    .await;
+    let error = stand.native(&native_request(rule(), 0)).await.unwrap_err();
+    let ConnectorError::Inconclusive { status, .. } = &error else {
+        panic!("{error:?}");
+    };
+    assert_eq!(*status, 200);
+    assert_eq!(
+        error.to_string(),
+        "Elastic's rule preview on elastic-soc reported warnings, so its count may be incomplete"
+    );
+    assert!(!error.to_string().contains("winlogbeat"));
+    // The alerts were not read as a count.
+    assert_eq!(stand.received().await, [format!("POST {PREVIEW}")]);
+}
+
+#[tokio::test]
+async fn a_warning_in_any_log_not_only_the_first_is_read() {
+    let stand = Stand::new().await;
+    preview_with(&stand, "preview_warning_partial", "alerts_three").await;
+    let error = stand.native(&native_request(rule(), 0)).await.unwrap_err();
+    assert!(
+        matches!(error, ConnectorError::Inconclusive { .. }),
+        "{error:?}"
+    );
+}
+
+#[tokio::test]
+async fn the_maximum_alert_warning_is_truncated_and_keeps_the_alerts() {
+    let stand = Stand::new().await;
+    preview_with(&stand, "preview_warning_max_alerts", "alerts_three").await;
+    let got = stand.native(&native_request(rule(), 0)).await.unwrap();
+    assert!(got.truncated);
+    assert_eq!(got.alerts.len(), 3);
+}
+
+#[tokio::test]
+async fn blank_warnings_are_nothing_and_a_warning_that_is_not_text_is_one() {
+    let stand = Stand::new().await;
+    preview_with(&stand, "preview_warning_blank", "alerts_three").await;
+    let got = stand.native(&native_request(rule(), 0)).await.unwrap();
+    assert!(!got.truncated);
+    assert_eq!(got.alerts.len(), 3);
+
+    let stand = Stand::new().await;
+    stand
+        .post_body(
+            PREVIEW,
+            json!({"previewId": "p", "logs": [{"warnings": [7]}], "isAborted": false}),
+        )
+        .await;
+    let error = stand.native(&native_request(rule(), 0)).await.unwrap_err();
+    assert!(
+        matches!(error, ConnectorError::Inconclusive { .. }),
+        "{error:?}"
+    );
+}
+
+#[tokio::test]
+async fn an_error_in_an_earlier_log_is_not_lost_to_a_later_log_without_errors() {
+    let stand = Stand::new().await;
+    preview_with(&stand, "preview_errors_first_log", "alerts_three").await;
+    let error = stand.native(&native_request(rule(), 0)).await.unwrap_err();
+    assert!(matches!(error, ConnectorError::Refused { .. }), "{error:?}");
+    assert_eq!(stand.received().await, [format!("POST {PREVIEW}")]);
+}
+
+#[tokio::test]
+async fn a_log_error_that_is_not_text_is_a_rule_error() {
+    let stand = Stand::new().await;
+    preview_with(&stand, "preview_error_not_text", "alerts_three").await;
+    let error = stand.native(&native_request(rule(), 0)).await.unwrap_err();
+    assert!(matches!(error, ConnectorError::Refused { .. }), "{error:?}");
+}
+
+#[tokio::test]
+async fn a_rule_error_that_names_the_preview_index_is_not_a_privilege_error() {
+    let stand = Stand::new().await;
+    preview_with(&stand, "preview_error_names_alias_only", "alerts_three").await;
+    let error = stand.native(&native_request(rule(), 0)).await.unwrap_err();
+    assert!(matches!(error, ConnectorError::Refused { .. }), "{error:?}");
+}
+
+#[tokio::test]
+async fn an_unauthorized_error_that_does_not_name_the_index_is_a_rule_error() {
+    let stand = Stand::new().await;
+    preview_with(&stand, "preview_error_unauthorized_unnamed", "alerts_three").await;
+    let error = stand.native(&native_request(rule(), 0)).await.unwrap_err();
+    assert!(matches!(error, ConnectorError::Refused { .. }), "{error:?}");
+}
+
+#[tokio::test]
+async fn a_privilege_error_in_a_later_log_wins_over_a_rule_error_in_an_earlier_one() {
+    let stand = Stand::new().await;
+    stand
+        .post_body(
+            PREVIEW,
+            json!({"previewId": "p", "isAborted": false, "logs": [
+                {"errors": ["Error: boom"]},
+                {"errors": ["security_exception: unauthorized on .preview.alerts-security.alerts-default"]},
+            ]}),
+        )
+        .await;
+    let error = stand.native(&native_request(rule(), 0)).await.unwrap_err();
+    assert!(
+        matches!(error, ConnectorError::Authentication { .. }),
+        "{error:?}"
+    );
+}
+
+// ---- native: refusals of its own ----
+
+#[tokio::test]
+async fn a_machine_learning_rule_is_refused_and_sends_nothing() {
+    let stand = Stand::new().await;
+    preview_with(&stand, "preview_ok", "alerts_three").await;
+    let mut rule = rule();
+    rule["type"] = json!("machine_learning");
+    let error = stand.native(&native_request(rule, 0)).await.unwrap_err();
+    assert_eq!(
+        error.to_string(),
+        "a machine_learning rule is not previewed: its backtest is unsupported (elastic 'elastic-soc')"
+    );
+    assert_eq!(stand.received().await, Vec::<String>::new());
+}
+
+#[tokio::test]
+async fn an_eql_sequences_building_blocks_count_toward_the_cap_and_not_as_alerts() {
+    // Three documents in one run, two of them building blocks.
+    for (cap, truncated) in [(3, true), (4, false)] {
+        let stand = Stand::new().await;
+        preview_with(&stand, "preview_ok", "alerts_sequence_building_blocks").await;
+        let mut rule = rule();
+        rule["max_signals"] = json!(cap);
+        let got = stand.native(&native_request(rule, 0)).await.unwrap();
+        assert_eq!(got.alerts.len(), 1, "cap {cap}");
+        assert_eq!(got.truncated, truncated, "cap {cap}");
+    }
+}
+
+// ---- native: chunk edges ----
+
+fn chunk(start: &str, end: &str, index: u32) -> NativeRequest {
+    NativeRequest {
+        compiled: compiled(rule()),
+        window: window(start, end),
+        invocation: Invocation {
+            chunk: index,
+            of: 2,
+        },
+    }
+}
+
+#[tokio::test]
+async fn an_alert_on_the_boundary_of_two_adjacent_chunks_counts_once_and_none_is_lost() {
+    // 7-minute chunks at a 5-minute interval: [10:00, 10:07) has runs at 10:00
+    // and 10:05, [10:07, 10:14) at 10:07 and 10:12. The tenant answers both
+    // with the alerts at 10:06:59.999 and at 10:07:00.000.
+    let first = Stand::new().await;
+    preview_with(&first, "preview_ok", "alerts_chunk_edge").await;
+    let a = first
+        .native(&chunk("2026-12-01T10:00:00Z", "2026-12-01T10:07:00Z", 0))
+        .await
+        .unwrap();
+    let second = Stand::new().await;
+    preview_with(&second, "preview_ok", "alerts_chunk_edge").await;
+    let b = second
+        .native(&chunk("2026-12-01T10:07:00Z", "2026-12-01T10:14:00Z", 1))
+        .await
+        .unwrap();
+    assert_eq!(
+        a.alerts.iter().map(|alert| alert.at).collect::<Vec<_>>(),
+        [at("2026-12-01T10:06:59.999Z")]
+    );
+    assert_eq!(
+        b.alerts.iter().map(|alert| alert.at).collect::<Vec<_>>(),
+        [at("2026-12-01T10:07:00Z")]
+    );
+    // Each asked for its own half-open range, and ended its grid on its last run.
+    let range = |body: &Value| body["query"]["bool"]["filter"][1]["range"]["@timestamp"].clone();
+    assert_eq!(
+        range(&first.body_of(ALERTS).await)["gte"],
+        "2026-12-01T10:00:00.000Z"
+    );
+    assert_eq!(
+        range(&first.body_of(ALERTS).await)["lt"],
+        "2026-12-01T10:07:00.000Z"
+    );
+    assert_eq!(
+        range(&second.body_of(ALERTS).await)["gte"],
+        "2026-12-01T10:07:00.000Z"
+    );
+    assert_eq!(
+        range(&second.body_of(ALERTS).await)["lt"],
+        "2026-12-01T10:14:00.000Z"
+    );
+    assert_eq!(
+        first.body_of(PREVIEW).await["timeframeEnd"],
+        "2026-12-01T10:05:00.000Z"
+    );
+    assert_eq!(
+        second.body_of(PREVIEW).await["timeframeEnd"],
+        "2026-12-01T10:12:00.000Z"
+    );
+    assert_eq!(first.body_of(PREVIEW).await["invocationCount"], 2);
+    assert_eq!(b.state_resets, [at("2026-12-01T10:07:00Z")]);
+}
+
+// ---- native: credentials, timeouts, gateways ----
+
+#[tokio::test]
+async fn a_401_is_authentication_through_each_method() {
+    let backtester = elastic::Elastic;
+    let backtester = backtester.backtester().unwrap();
+    let stand = Stand::new().await;
+    stand.post(PREVIEW, "preview_unauthorized").await;
+    stand.post(LOGS_SEARCH, "preview_unauthorized").await;
+    stand
+        .post("/logs-*,winlogbeat-*/_count", "preview_unauthorized")
+        .await;
+    let errors = [
+        stand.native(&native_request(rule(), 0)).await.unwrap_err(),
+        backtester
+            .rows(stand.cx(), &rows_request(LanguageId::Lucene, "a:b", &[]))
+            .await
+            .unwrap_err(),
+        backtester
+            .source_events(stand.cx(), &source_request(LanguageId::Lucene, &[], "a:b"))
+            .await
+            .unwrap_err(),
+    ];
+    let words = [
+        "Elastic refused the credential for the rule preview on elastic-soc (HTTP 401)",
+        "Elastic refused the credential for the Lucene replay on elastic-soc (HTTP 401)",
+        "Elastic refused the credential for the source count on elastic-soc (HTTP 401)",
+    ];
+    for (error, words) in errors.iter().zip(words) {
+        assert!(
+            matches!(error, ConnectorError::Authentication { .. }),
+            "{error:?}"
+        );
+        assert_eq!(error.to_string(), words);
+        assert_no_vendor_words(error);
+    }
+}
+
+#[tokio::test]
+async fn an_unset_credential_is_the_tenants_missing_credential_through_each_method() {
+    let backtester = elastic::Elastic;
+    let backtester = backtester.backtester().unwrap();
+    let stand = Stand::unset().await;
+    let errors = [
+        stand.native(&native_request(rule(), 0)).await.unwrap_err(),
+        backtester
+            .rows(stand.cx(), &rows_request(LanguageId::Lucene, "a:b", &[]))
+            .await
+            .unwrap_err(),
+        backtester
+            .source_events(stand.cx(), &source_request(LanguageId::Lucene, &[], "a:b"))
+            .await
+            .unwrap_err(),
+    ];
+    for error in &errors {
+        assert!(
+            matches!(error, ConnectorError::MissingCredential { .. }),
+            "{error:?}"
+        );
+        assert!(error.to_string().contains("ELASTIC_API_KEY"), "{error}");
+    }
+    // Nothing was sent.
+    assert_eq!(stand.received().await, Vec::<String>::new());
+}
+
+#[tokio::test]
+async fn a_gateway_that_cuts_a_long_preview_is_inconclusive_not_a_dead_tenant() {
+    let stand = Stand::new().await;
+    stand.post(PREVIEW, "preview_gateway_timeout").await;
+    let error = stand.native(&native_request(rule(), 0)).await.unwrap_err();
+    let ConnectorError::Inconclusive { status, .. } = &error else {
+        panic!("{error:?}");
+    };
+    assert_eq!(*status, 504);
+    assert_eq!(
+        error.to_string(),
+        "Elastic answered the rule preview on elastic-soc with HTTP 504"
+    );
+    assert_no_vendor_words(&error);
+    // The preview writes: it is sent once.
+    assert_eq!(stand.received().await, [format!("POST {PREVIEW}")]);
+}
+
+#[test]
+fn a_backtest_tenant_waits_longer_than_kibana_runs_a_preview() {
+    // The transport gives every call the tenant's read timeout, so the
+    // settings a backtest connects with must exceed the preview's 60 s.
+    let settings = opentide_connectors::backtest::elastic::http_settings();
+    assert_eq!(settings.timeout, Duration::from_secs(75));
+    assert!(settings.timeout > PREVIEW_TIMEOUT);
+    assert_eq!(
+        settings.timeout,
+        opentide_connectors::backtest::elastic::PREVIEW_WAIT
+    );
+}
+
+#[tokio::test]
+async fn a_preview_that_outlives_the_clients_timeout_is_a_typed_timeout_sent_once() {
+    let stand = Stand::timed(1).await;
+    let (_, body) = fixture("preview_ok");
+    Mock::given(method("POST"))
+        .and(path(PREVIEW))
+        .respond_with(
+            ResponseTemplate::new(200)
+                .set_body_json(body)
+                .set_delay(Duration::from_secs(3)),
+        )
+        .mount(&stand.server)
+        .await;
+    let error = stand.native(&native_request(rule(), 0)).await.unwrap_err();
+    assert!(matches!(error, ConnectorError::Timeout { .. }), "{error:?}");
+    assert_eq!(stand.received().await, [format!("POST {PREVIEW}")]);
+}
+
+#[tokio::test]
+async fn a_read_that_outlives_the_clients_timeout_is_a_typed_timeout_sent_once() {
+    let stand = Stand::timed(1).await;
+    let (_, body) = fixture("lucene_rows");
+    Mock::given(method("POST"))
+        .and(path("/logs-*/_search"))
+        .respond_with(
+            ResponseTemplate::new(200)
+                .set_body_json(body)
+                .set_delay(Duration::from_secs(3)),
+        )
+        .mount(&stand.server)
+        .await;
+    let error = rows(&stand, &rows_request(LanguageId::Lucene, "a:b", &[]))
+        .await
+        .unwrap_err();
+    assert!(matches!(error, ConnectorError::Timeout { .. }), "{error:?}");
+    // The transport did not send the read again: its pacer owns that.
+    assert_eq!(stand.received().await.len(), 1);
+}
+
+#[tokio::test]
+async fn a_replay_read_that_is_rate_limited_is_sent_once() {
+    let stand = Stand::new().await;
+    stand.post(LOGS_SEARCH, "preview_rate_limited").await;
+    rows(&stand, &rows_request(LanguageId::Lucene, "a:b", &[]))
+        .await
+        .unwrap_err();
+    assert_eq!(stand.received().await, [format!("POST {LOGS_SEARCH}")]);
+}
+
+// ---- the replay: partial answers ----
+
+#[tokio::test]
+async fn partial_esql_and_eql_answers_are_partial() {
+    let stand = Stand::new().await;
+    stand.post("/_query", "esql_rows_partial").await;
+    let got = rows(&stand, &rows_request(LanguageId::Esql, "FROM logs-*", &[]))
+        .await
+        .unwrap();
+    assert!(got.partial);
+
+    let stand = Stand::new().await;
+    stand.post("/_query", "esql_bins_partial").await;
+    let span = window("2026-12-01T10:00:00Z", "2026-12-01T11:00:00Z");
+    let got = bins(
+        &stand,
+        &bins_request(LanguageId::Esql, &[], span, Duration::from_secs(300)),
+    )
+    .await
+    .unwrap();
+    assert!(got.partial);
+
+    let stand = Stand::new().await;
+    stand.post("/_query", "count_esql_partial").await;
+    let got = source_events(
+        &stand,
+        &source_request(LanguageId::Esql, &[], "FROM logs-*"),
+    )
+    .await
+    .unwrap();
+    assert_eq!(
+        got,
+        SourceEvents {
+            events: 552,
+            partial: true
+        }
+    );
+
+    for name in ["eql_events_partial", "eql_events_running"] {
+        let stand = Stand::new().await;
+        stand.post("/logs-*,winlogbeat-*/_eql/search", name).await;
+        let got = rows(
+            &stand,
+            &rows_request(LanguageId::Eql, "process where true", &[]),
+        )
+        .await
+        .unwrap();
+        assert!(got.partial, "{name}");
+    }
 }

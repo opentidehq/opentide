@@ -6,52 +6,75 @@
 //!
 //! # The native path
 //!
-//! [`Backtester::native`] is one chunk: `POST /api/detection_engine/rules/preview`
-//! with the compiled rule, `timeframeEnd` (the chunk's end) and `invocationCount`
-//! (the runs the chunk's window holds at the rule's `interval`), then the
-//! alerts of that preview read from `.preview.alerts-security.alerts-<space>`
-//! by `kibana.alert.rule.uuid = previewId`. The count of an alert is its
-//! `@timestamp`.
+//! [`Backtester::native`] gets a window of up to a UTC day
+//! ([`Limits::native_chunk`]) and splits it into preview calls itself.
+//! One call is `POST /api/detection_engine/rules/preview` with the compiled
+//! rule, `timeframeEnd` and `invocationCount`, then the alerts of that preview
+//! read from `.preview.alerts-security.alerts-<space>` by
+//! `kibana.alert.rule.uuid = previewId`. An alert counts at its `@timestamp`.
 //!
-//! - **`building_block` is not counted** (spec, "What counts as an alert"): a
-//!   rule with a `building_block_type` is not previewed at all, and the
-//!   building-block alerts of an EQL sequence are left out of the read.
-//! - **Aborted** (`isAborted`) is a lower bound, and the chunks already
-//!   counted are kept: the call returns what the preview raised.
-//! - **Truncated**: an invocation whose alerts reach the rule's own per-run
-//!   cap (`max_signals`, `scheduling.max_alerts`, default 100), or a preview
-//!   that raised more than [`MAX_PREVIEW_ALERTS`] alerts, which is all this
-//!   reads.
-//! - **Chunks.** One preview call has [`PREVIEW_TIMEOUT`] for all its
-//!   invocations ([`invocations_per_call`] sizes a call from the one before
-//!   it), and Kibana carries no suppression state from one call to the next:
-//!   each call after the first reports its start in `state_resets`.
+//! - **The grid.** The window holds a run at every `interval` from its start
+//!   (`n = ceil(length / interval)` runs). Kibana's preview runs at
+//!   `timeframeEnd - j * interval` for `j < invocationCount`, the last at
+//!   `timeframeEnd` (RFC 0023 Appendix A.4; not recorded from a tenant), so a
+//!   call that replays runs `m ..= m + k - 1` sends `timeframeEnd = start +
+//!   (m + k - 1) * interval`, and its alerts are read in
+//!   `[start + m * interval, start + (m + k) * interval)` clamped to the
+//!   window. Adjacent calls, and adjacent chunks, tile: an alert at a boundary
+//!   counts once, in the call whose run it is.
+//! - **Calls.** One call has [`PREVIEW_TIMEOUT`] for all its runs. The first
+//!   call replays [`FIRST_CALL_INVOCATIONS`] runs and the rest are sized from
+//!   how long it took ([`invocations_per_call`]). Kibana carries no
+//!   suppression state from one call to the next: each call after the first,
+//!   and each chunk after the first, reports its start in `state_resets`.
+//! - **A gateway that cuts a long call** (502 or 504 in front of Kibana) is
+//!   [`ConnectorError::Inconclusive`], not `unreachable`: the tenant answered.
+//!   The planner reads it as "the call was too long" and shrinks
+//!   [`invocations_per_call`], it does not give up on the tenant.
+//! - **Building blocks are not counted** (spec, "What counts as an alert"): a
+//!   rule with a `building_block_type` is not previewed, and an EQL sequence's
+//!   building-block alerts are read but not counted, except toward the rule's
+//!   per-run cap, as Kibana's `max_signals` counts them.
+//! - **Machine learning** rules are refused (`Unsupported` by the extractor,
+//!   spec A.13): the preview would not say whether the job is running.
+//! - **Lower bounds.** `isAborted` is `aborted` and stops the calls, keeping
+//!   what was counted. A run at the rule's `max_signals`, Kibana's own
+//!   "maximum alert limit" warning, or more than [`MAX_PREVIEW_ALERTS`] preview
+//!   documents is `truncated`: the count is a lower bound, never complete. Any
+//!   other warning in a preview's log (an index pattern that matches nothing,
+//!   a shard failure) is [`ConnectorError::Inconclusive`] in fixed words, so a
+//!   count of 0 over a source that does not exist is not a complete 0.
+//!   `NativeAlerts` has no `partial` flag; see the PR for #3650.
 //! - **Deduplication.** An alert read twice (one `_id`) is one; an alert with
 //!   no `_id` is itself. Kibana writes an ES|QL alert's `_id` from the source
 //!   document's, so an ES|QL query that does not keep `_id` raises an alert per
-//!   run for the same document, and the preview reproduces it: nothing here
-//!   removes it.
+//!   run for the same document, and the preview reproduces it.
 //!
 //! The preview is the one `POST` that writes, into the preview index; the
 //! credential needs the `.preview.alerts-security.alerts-<space>` index
 //! privilege, which a read-only credential lacks: its `403`, or the log error
 //! Kibana returns for the privilege, is [`ConnectorError::Authentication`], so
 //! the executor falls back to the replay below with fidelity `replayed`.
+//! Kibana's log has no error code, so the log error is told by its text: it
+//! must say `security_exception` or `unauthorized` and name the preview index.
 //!
 //! # The replay
 //!
 //! [`Backtester::rows`], [`Backtester::bins`] and [`Backtester::source_events`]
 //! read Elasticsearch (`_search`, `_eql/search`, `_query`, `_count`) over the
 //! tenant's `index` list: Lucene and ES|QL (and EQL events for rows). Kibana
-//! KQL runs only inside Kibana, so it is not replayed.
+//! KQL runs only inside Kibana, so it is not replayed. A search that answers
+//! `is_partial`, `is_running`, `timed_out` or with a failed shard is `partial`.
+//! The transport does not retry these reads: the executor's pacer owns the
+//! retries of a 429 or a 5xx, so `Limits` bounds the real load.
 //!
 //! # Read-only
 //!
-//! `FORBIDDEN` lists what this file must never name. The rule's own endpoint
-//! (`/api/detection_engine/rules`) is the prefix of the preview's, so a rule
-//! create, replace or delete is denied by the connector's helpers that send
-//! them, not by a path; the denylist is by endpoint and never by verb, because
-//! every query is a `POST`.
+//! `FORBIDDEN` lists what this file must never name: the write endpoints, the
+//! verbs that are never a read (`PUT`, `DELETE`, `PATCH`), and the helpers
+//! that send a rule's create, replace and delete (the rules endpoint is the
+//! prefix of the preview's path, so its path cannot be named). Every query is
+//! a `POST`, so `POST` is not on it.
 //!
 //! A failure's text is the error class and the HTTP status, fixed: the
 //! tenant's own words never reach a result (drift's rule).
@@ -91,14 +114,30 @@ pub(crate) const FORBIDDEN: &[&str] = &[
     "delete_rule",
     "rule_query",
     ".rules()",
-    // Rule import and bulk create.
-    "_bulk_create",
+    // A read is a `POST` or a `GET`; these verbs are never one.
+    "Method::PUT",
+    "Method::DELETE",
+    "Method::PATCH",
+    // Rule import and bulk create; any bulk write to Elasticsearch.
+    "_bulk",
     "rules/_import",
+    // Alert status, tags and assignees; exceptions and lists; cases; saved
+    // objects.
+    "/api/detection_engine/signals",
+    "/api/exception_lists",
+    "/api/lists",
+    "/api/cases",
+    "saved_objects",
     // The actions and alerting APIs: connectors, running or enabling a rule.
     "/api/actions",
     "/api/alerting",
     "_run_soon",
+    // Machine learning: starting a datafeed or opening a job.
+    "_ml/",
     // Elasticsearch writes.
+    "/_doc",
+    "/_create",
+    "_reindex",
     "_update_by_query",
     "_delete_by_query",
 ];
@@ -109,11 +148,29 @@ pub const PREVIEW_TIMEOUT: Duration = Duration::from_secs(60);
 
 /// How long the client waits for a preview call: Kibana's own timeout, which it
 /// answers `isAborted` after, and a margin for the answer to arrive.
-const PREVIEW_WAIT: Duration = Duration::from_secs(75);
+pub const PREVIEW_WAIT: Duration = Duration::from_secs(75);
+
+/// The client settings a backtest tenant is connected with: a read timeout of
+/// [`PREVIEW_WAIT`]. The transport applies the tenant's read timeout to every
+/// call (a request's own timeout cannot lengthen it), so a tenant connected
+/// with Elastic's usual 30 seconds would give up on a preview Kibana is still
+/// running. The caller of `backtest_connection` passes these.
+#[must_use]
+pub fn http_settings() -> crate::HttpSettings {
+    crate::elastic::http_settings(PREVIEW_WAIT)
+}
 
 /// The most rows one replay query holds: Elasticsearch's `max_result_window`,
 /// the largest `size` one search takes.
 pub const MAX_ROWS: u64 = 10_000;
+
+/// The runs of a window's first preview call: few enough to finish well inside
+/// [`PREVIEW_TIMEOUT`], and the sample the next calls are sized from.
+pub const FIRST_CALL_INVOCATIONS: u32 = 6;
+
+/// The window one `native` request holds: a UTC day, so daily counts stay
+/// whole. The backtester splits it into preview calls itself.
+pub const NATIVE_CHUNK: Duration = Duration::from_hours(24);
 
 /// Kibana's default `max_signals` (`scheduling.max_alerts`), the per-run cap of
 /// a rule that names none.
@@ -131,7 +188,7 @@ impl Backtester for Elastic {
         Limits {
             max_span: Duration::from_hours(24),
             max_rows: MAX_ROWS,
-            native_chunk: Some(PREVIEW_TIMEOUT),
+            native_chunk: Some(NATIVE_CHUNK),
             // Below the cluster's search thread pool, which production shares.
             concurrency: 2,
             per_minute: None,
@@ -201,17 +258,27 @@ pub fn calls_needed(total: u32, per_call: u32) -> u32 {
     total.div_ceil(per_call.max(1))
 }
 
-/// The runs a window holds at the rule's `interval`: at least one.
-fn invocation_count(compiled: &Json, window: &TimeWindow) -> i64 {
-    let interval = compiled
+/// A rule's `interval` in seconds: Kibana's 5 minutes when it names none or
+/// names one that is not a duration.
+fn interval_seconds(compiled: &Json) -> u64 {
+    compiled
         .get("interval")
         .and_then(Json::as_str)
         .and_then(|text| opentide_compile::duration::elastic_seconds(text, false).ok())
         .and_then(|seconds| u64::try_from(seconds).ok())
         .filter(|seconds| *seconds > 0)
-        .unwrap_or(DEFAULT_INTERVAL_SECONDS);
+        .unwrap_or(DEFAULT_INTERVAL_SECONDS)
+}
+
+/// The runs a window holds at the rule's `interval`: at least one.
+fn runs_in(compiled: &Json, window: &TimeWindow) -> u64 {
     let length = u64::try_from(window.seconds()).unwrap_or(1);
-    i64::try_from(length.div_ceil(interval).max(1)).unwrap_or(i64::MAX)
+    length.div_ceil(interval_seconds(compiled)).max(1)
+}
+
+/// Whether the rule is a machine learning rule.
+fn is_machine_learning(compiled: &Json) -> bool {
+    compiled.get("type").and_then(Json::as_str) == Some("machine_learning")
 }
 
 /// Whether the rule is a building block, which an alert budget does not count.
@@ -317,63 +384,102 @@ fn parse_time(value: Option<&Value>) -> Option<Timestamp> {
 
 // ---- native ----
 
+/// `start` plus `seconds`.
+fn after(start: Timestamp, seconds: u64, tenant: &str) -> Result<Timestamp, ConnectorError> {
+    i64::try_from(seconds)
+        .ok()
+        .and_then(|seconds| {
+            start
+                .checked_add(jiff::SignedDuration::from_secs(seconds))
+                .ok()
+        })
+        .ok_or_else(|| unsupported(tenant, "the window is beyond the dates Elastic reads"))
+}
+
 async fn native(
     cx: TenantContext<'_>,
     request: &NativeRequest,
 ) -> Result<NativeAlerts, ConnectorError> {
+    let tenant = cx.tenant.label.tenant.as_str();
+    if is_machine_learning(&request.compiled) {
+        return Err(unsupported(
+            tenant,
+            "a machine_learning rule is not previewed: its backtest is unsupported",
+        ));
+    }
     if is_building_block(&request.compiled) {
         return Ok(NativeAlerts::default());
     }
-    let tenant = cx.tenant.label.tenant.as_str();
     let client = client(cx)?;
-    let count = invocation_count(&request.compiled, &request.window);
-    let answer = client
-        .preview_rule(
+    let window = request.window;
+    let interval = interval_seconds(&request.compiled);
+    let total = runs_in(&request.compiled, &window);
+    let cap = max_signals(&request.compiled);
+    let mut out = NativeAlerts {
+        state_resets: state_resets(request.invocation, &window),
+        ..NativeAlerts::default()
+    };
+    let mut done = 0_u64;
+    let mut size = u64::from(FIRST_CALL_INVOCATIONS);
+    while done < total {
+        let take = size.min(total - done).max(1);
+        // The call's runs are `done ..= done + take - 1` of the window's grid.
+        let last_run = after(window.start, interval * (done + take - 1), tenant)?;
+        let from = after(window.start, interval * done, tenant)?;
+        let to = after(window.start, interval * (done + take), tenant)?.min(window.end);
+        let answer = client
+            .preview_rule(
+                cx,
+                &request.compiled,
+                i64::try_from(take).unwrap_or(i64::MAX),
+                &utc_ms(last_run),
+                Some(PREVIEW_WAIT),
+            )
+            .await?;
+        let elapsed = answer.elapsed;
+        let preview = read(&answer, tenant, "rule preview")?;
+        let found = scan_logs(&preview);
+        if let Some(error) = found.error(tenant) {
+            return Err(error);
+        }
+        let Some(id) = preview
+            .get("previewId")
+            .and_then(Value::as_str)
+            .filter(|id| !id.is_empty())
+        else {
+            return Err(unreadable(tenant, "rule preview"));
+        };
+        let read = read_alerts(
+            &client,
             cx,
-            &request.compiled,
-            count,
-            &utc_ms(request.window.end),
-            Some(PREVIEW_WAIT),
+            id,
+            cap,
+            &TimeWindow {
+                start: from,
+                end: to,
+            },
         )
         .await?;
-    let preview = read(&answer, tenant, "rule preview")?;
-    if let Some(error) = preview_error(&preview) {
-        return Err(match error {
-            PreviewError::Privilege => ConnectorError::authentication(
-                PLATFORM,
-                tenant,
-                format!(
-                    "Elastic's rule preview on {tenant} needs the preview index privilege, \
-                     which the credential lacks"
-                ),
-            ),
-            PreviewError::Rule => ConnectorError::refused(
-                PLATFORM,
-                tenant,
-                format!("Elastic reported an error running the rule preview on {tenant}"),
-                None,
-            ),
-        });
+        if done > 0 {
+            out.state_resets.push(from);
+        }
+        out.alerts.extend(read.alerts);
+        out.truncated |= read.truncated || found.max_alerts;
+        if preview.get("isAborted").and_then(Value::as_bool) == Some(true) {
+            out.aborted = true;
+            break;
+        }
+        done += take;
+        size = u64::from(invocations_per_call(
+            u32::try_from(take).unwrap_or(u32::MAX),
+            elapsed,
+        ));
     }
-    let aborted = preview.get("isAborted").and_then(Value::as_bool) == Some(true);
-    let Some(id) = preview
-        .get("previewId")
-        .and_then(Value::as_str)
-        .filter(|id| !id.is_empty())
-    else {
-        return Err(unreadable(tenant, "rule preview"));
-    };
-    let read = read_alerts(&client, cx, id, max_signals(&request.compiled)).await?;
-    Ok(NativeAlerts {
-        alerts: read.alerts,
-        aborted,
-        truncated: read.truncated,
-        state_resets: state_resets(request.invocation, &request.window),
-    })
+    Ok(out)
 }
 
-/// Where a call began without the suppression state of the one before: its
-/// start, for every call but the first.
+/// Where a chunk began without the suppression state of the one before: its
+/// start, for every chunk but the first.
 fn state_resets(invocation: Invocation, window: &TimeWindow) -> Vec<Timestamp> {
     if invocation.chunk == 0 {
         Vec::new()
@@ -382,25 +488,104 @@ fn state_resets(invocation: Invocation, window: &TimeWindow) -> Vec<Timestamp> {
     }
 }
 
-/// Why a preview's own log says it failed.
-enum PreviewError {
-    /// The credential cannot write the preview index.
-    Privilege,
-    /// Anything else: the rule, a missing ML job.
-    Rule,
+/// What a preview's `logs` say, all of them.
+#[derive(Debug, Default, PartialEq, Eq)]
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "four independent findings of one scan, read together"
+)]
+struct Logs {
+    /// An error says the credential cannot write the preview index.
+    privilege: bool,
+    /// Any other error.
+    rule: bool,
+    /// Kibana's "maximum alert limit" warning.
+    max_alerts: bool,
+    /// Any other warning: an index pattern that matches nothing, a shard
+    /// failure, a job that is not started.
+    other_warning: bool,
 }
 
-/// The first error in the `logs` of a preview, classed; the text is dropped.
-fn preview_error(preview: &Value) -> Option<PreviewError> {
-    let logs = preview.get("logs")?.as_array()?;
-    let mut found = None;
+impl Logs {
+    /// The failure the logs are, in fixed words: errors first, then a warning
+    /// that makes the count a lower bound this type cannot say.
+    fn error(&self, tenant: &str) -> Option<ConnectorError> {
+        if self.privilege {
+            return Some(ConnectorError::authentication(
+                PLATFORM,
+                tenant,
+                format!(
+                    "Elastic's rule preview on {tenant} needs the preview index privilege, \
+                     which the credential lacks"
+                ),
+            ));
+        }
+        if self.rule {
+            return Some(ConnectorError::refused(
+                PLATFORM,
+                tenant,
+                format!("Elastic reported an error running the rule preview on {tenant}"),
+                None,
+            ));
+        }
+        self.other_warning.then(|| {
+            ConnectorError::inconclusive(
+                PLATFORM,
+                tenant,
+                200,
+                format!(
+                    "Elastic's rule preview on {tenant} reported warnings, so its count may be \
+                     incomplete"
+                ),
+                None,
+            )
+        })
+    }
+}
+
+/// Whether a log error says the credential cannot write the preview index.
+/// Kibana's log carries no error code, so this reads the text: it must say it
+/// is a security failure and name the preview index. A rule error that only
+/// mentions the index is a rule error.
+fn is_privilege_error(text: &str) -> bool {
+    let text = text.to_lowercase();
+    (text.contains("security_exception") || text.contains("unauthorized"))
+        && (text.contains(".preview.alerts") || text.contains("preview-index"))
+}
+
+/// Whether a warning is Kibana's "reached the maximum alert limit".
+fn is_max_alerts_warning(text: &str) -> bool {
+    let text = text.to_lowercase();
+    text.contains("maximum alert limit") || text.contains("max_signals")
+}
+
+/// Every error and warning of every log of a preview, classed; the text is
+/// dropped.
+fn scan_logs(preview: &Value) -> Logs {
+    let mut found = Logs::default();
+    let logs = preview
+        .get("logs")
+        .and_then(Value::as_array)
+        .map_or(&[][..], Vec::as_slice);
     for log in logs {
-        for error in log.get("errors").and_then(Value::as_array)? {
-            let text = error.as_str().unwrap_or_default();
-            if text.contains("preview-index") || text.contains("preview.alerts") {
-                return Some(PreviewError::Privilege);
+        let list = |key: &str| {
+            log.get(key)
+                .and_then(Value::as_array)
+                .map_or(&[][..], Vec::as_slice)
+        };
+        for error in list("errors") {
+            if is_privilege_error(error.as_str().unwrap_or_default()) {
+                found.privilege = true;
+            } else {
+                found.rule = true;
             }
-            found = Some(PreviewError::Rule);
+        }
+        for warning in list("warnings") {
+            match warning.as_str() {
+                Some(text) if text.trim().is_empty() => {}
+                Some(text) if is_max_alerts_warning(text) => found.max_alerts = true,
+                _ => found.other_warning = true,
+            }
         }
     }
     found
@@ -412,12 +597,14 @@ struct Read {
     truncated: bool,
 }
 
-/// The alerts of preview `id`, from the preview index.
+/// The alerts of preview `id` raised in `span` (`[start, end)`), from the
+/// preview index.
 async fn read_alerts(
     client: &Client,
     cx: TenantContext<'_>,
     id: &str,
     per_run_cap: u64,
+    span: &TimeWindow,
 ) -> Result<Read, ConnectorError> {
     let tenant = cx.tenant.label.tenant.as_str();
     let index = format!(".preview.alerts-security.alerts-{}", client.space);
@@ -429,12 +616,14 @@ async fn read_alerts(
         "_source": [
             "@timestamp",
             "kibana.alert.rule.execution.uuid",
+            "kibana.alert.building_block_type",
         ],
-        "query": {"bool": {
-            "filter": [{"term": {"kibana.alert.rule.uuid": id}}],
-            // The building-block alerts of an EQL sequence are not counted.
-            "must_not": [{"exists": {"field": "kibana.alert.building_block_type"}}],
-        }},
+        // Building-block alerts are read: they count toward the rule's per-run
+        // cap, and are left out of the count in `count`.
+        "query": {"bool": {"filter": [
+            {"term": {"kibana.alert.rule.uuid": id}},
+            span_filter(span),
+        ]}},
         "sort": [{"@timestamp": "asc"}, {"kibana.alert.uuid": "asc"}],
     }));
     let answer = client
@@ -445,6 +634,7 @@ async fn read_alerts(
             Some(&body),
             false,
             None,
+            false,
         )
         .await?;
     // A preview that raised nothing, on a Kibana that never raised an alert,
@@ -460,7 +650,7 @@ async fn read_alerts(
         .pointer("/hits/hits")
         .and_then(Value::as_array)
         .ok_or_else(|| unreadable(tenant, "preview alerts"))?;
-    count(hits, wanted, per_run_cap, tenant)
+    count(hits, wanted, per_run_cap, span, tenant)
 }
 
 /// Whether a `404` is the missing preview index (a `index_not_found_exception`).
@@ -475,18 +665,25 @@ fn is_missing_index(answer: &Answer) -> bool {
         .unwrap_or(false)
 }
 
-/// The alerts of `hits`: one per `_id` (an alert with none is its own), at most
-/// `wanted - 1`; truncated when there were more, or when a run reached the cap.
+/// The alerts of `hits`: one per `_id` (an alert with none is its own), a
+/// building block counted toward its run's cap and not as an alert, within
+/// `span` (`[start, end)`), at most
+/// `wanted - 1` hits; truncated when there were more, or when a run reached
+/// the cap. An alert with no `kibana.alert.rule.execution.uuid` falls in one
+/// run with every other such alert: a false `truncated` at the cap, never a
+/// missed one.
 fn count(
     hits: &[Value],
     wanted: usize,
     per_run_cap: u64,
+    span: &TimeWindow,
     tenant: &str,
 ) -> Result<Read, ConnectorError> {
+    let cap = wanted - 1;
     let mut seen: HashSet<&str> = HashSet::new();
     let mut alerts = Vec::new();
     let mut per_run: Vec<(String, u64)> = Vec::new();
-    for hit in hits {
+    for hit in hits.iter().take(cap) {
         if let Some(id) = hit.get("_id").and_then(Value::as_str)
             && !seen.insert(id)
         {
@@ -496,20 +693,24 @@ fn count(
         let Some(at) = parse_time(field(source, "@timestamp")) else {
             return Err(unreadable(tenant, "preview alerts"));
         };
+        // The query asks for `[start, end)` already; an alert outside it is
+        // another call's, never this one's.
+        if at < span.start || at >= span.end {
+            continue;
+        }
         let execution = text(field(source, "kibana.alert.rule.execution.uuid"));
         match per_run.iter_mut().find(|(run, _)| *run == execution) {
             Some((_, alerts)) => *alerts += 1,
             None => per_run.push((execution, 1)),
         }
-        alerts.push(Alert::new(at));
+        if text(field(source, "kibana.alert.building_block_type")).is_empty() {
+            alerts.push(Alert::new(at));
+        }
     }
-    let cap = wanted - 1;
-    let beyond = alerts.len() > cap;
-    alerts.truncate(cap);
     let at_run_cap = per_run.iter().any(|(_, alerts)| *alerts >= per_run_cap);
     Ok(Read {
         alerts,
-        truncated: beyond || at_run_cap,
+        truncated: hits.len() > cap || at_run_cap,
     })
 }
 
@@ -553,6 +754,7 @@ async fn search(
             Some(&json(body)),
             false,
             None,
+            false,
         )
         .await
 }
@@ -572,6 +774,7 @@ async fn esql(
             Some(&json(json!({"query": query, "filter": span_filter(span)}))),
             false,
             None,
+            false,
         )
         .await
 }
@@ -652,7 +855,9 @@ async fn rows(cx: TenantContext<'_>, request: &RowsRequest) -> Result<Rows, Conn
 
 /// Whether a search answered with part of its shards or timed out.
 fn request_partial(value: &Value) -> bool {
-    value.get("timed_out").and_then(Value::as_bool) == Some(true)
+    ["timed_out", "is_partial", "is_running"]
+        .iter()
+        .any(|key| value.get(key).and_then(Value::as_bool) == Some(true))
         || value
             .pointer("/_shards/failed")
             .and_then(Value::as_u64)
@@ -743,7 +948,7 @@ fn esql_rows(
     Ok(Rows {
         observations,
         truncated: values.len() > limit,
-        partial: false,
+        partial: request_partial(value),
     })
 }
 
@@ -904,7 +1109,7 @@ fn esql_bins(value: &Value, request: &BinsRequest, tenant: &str) -> Result<Bins,
     Ok(Bins {
         bins,
         truncated: values.len() > cap,
-        partial: false,
+        partial: request_partial(value),
     })
 }
 
@@ -930,7 +1135,7 @@ async fn source_events(
                 .ok_or_else(|| unreadable(tenant, "ES|QL source count"))?;
             Ok(SourceEvents {
                 events,
-                partial: false,
+                partial: request_partial(&value),
             })
         }
         LanguageId::Lucene => {
@@ -1025,5 +1230,56 @@ mod tests {
         assert_eq!(max_signals(&compiled(json!(-3))), 100);
         assert_eq!(max_signals(&compiled(json!("many"))), 100);
         assert_eq!(max_signals(&Json::Null), 100);
+    }
+
+    #[test]
+    fn a_privilege_error_needs_a_security_word_and_the_preview_index() {
+        let index = ".preview.alerts-security.alerts-default";
+        assert!(is_privilege_error(&format!(
+            "security_exception on {index}"
+        )));
+        assert!(is_privilege_error(&format!(
+            "action is UNAUTHORIZED for {index}"
+        )));
+        assert!(is_privilege_error(
+            "unauthorized: missing the preview-index privilege"
+        ));
+        assert!(!is_privilege_error(&format!("the query reads {index}")));
+        assert!(!is_privilege_error("security_exception on logs-*"));
+        assert!(!is_privilege_error(""));
+    }
+
+    #[test]
+    fn the_maximum_alert_warning_is_told_by_its_words() {
+        assert!(is_max_alerts_warning(
+            "This rule reached the MAXIMUM ALERT LIMIT for the rule execution"
+        ));
+        assert!(is_max_alerts_warning("max_signals was reached"));
+        assert!(!is_max_alerts_warning("no matching indices"));
+    }
+
+    #[test]
+    fn every_log_is_scanned_and_a_log_without_the_keys_is_nothing() {
+        let preview = json!({"logs": [
+            {"errors": ["boom"]},
+            {"startedAt": "x"},
+            {"warnings": ["gone"], "errors": []},
+            "not an object",
+        ]});
+        assert_eq!(
+            scan_logs(&preview),
+            Logs {
+                rule: true,
+                other_warning: true,
+                ..Logs::default()
+            }
+        );
+        assert_eq!(scan_logs(&json!({})), Logs::default());
+        assert_eq!(scan_logs(&json!({"logs": "x"})), Logs::default());
+    }
+
+    #[test]
+    fn the_previews_wait_is_longer_than_its_budget() {
+        assert!(PREVIEW_WAIT > PREVIEW_TIMEOUT);
     }
 }

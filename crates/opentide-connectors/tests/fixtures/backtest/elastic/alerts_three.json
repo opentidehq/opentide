@@ -31,7 +31,7 @@
         {
           "_index": ".internal.preview.alerts-security.alerts-default-000001",
           "_source": {
-            "@timestamp": "2026-12-02T01:15:00.250Z",
+            "@timestamp": "2026-12-01T10:25:00.250Z",
             "kibana.alert.rule.execution.uuid": "run-3"
           },
           "sort": [
