@@ -124,10 +124,10 @@ pub const MAX_SPAN: Duration = Duration::from_hours(31 * 24);
 pub const DEFAULT_CHUNK: Duration = Duration::from_hours(24);
 /// A part this short is not split again: a full page there is `truncated`.
 pub const MIN_SPLIT: Duration = Duration::from_secs(1);
-/// The longest a search may wait for its answer: `Limits::request_timeout`,
-/// which the executor builds the tenant's transport from
-/// (`exec::http_settings`), because a per-request timeout cannot lengthen the
-/// client's read timeout. The search asks for the same.
+/// The longest a search may wait for its answer: `Limits::request_timeout`.
+/// The client waits it, not the request: [`crate::backtest_connection`] builds
+/// the client's read timeout from the limits (`exec::read_timeout`), and a
+/// per-request timeout cannot lengthen the client's read timeout.
 pub const REQUEST_TIMEOUT: Duration = Duration::from_secs(150);
 /// The most searches in flight at once: below the pacer's own limit.
 pub const CONCURRENCY: u32 = 2;
@@ -157,7 +157,6 @@ const CLAUSES: [&str; 7] = [
 #[derive(Debug)]
 pub struct ExabeamBacktest {
     pacer: Arc<Pacer>,
-    timeout: Duration,
 }
 
 impl Default for ExabeamBacktest {
@@ -192,22 +191,7 @@ struct Gathered<T> {
 impl ExabeamBacktest {
     /// A backtester paced by `pacer` (the process's: [`shared_pacer`]).
     pub fn new(pacer: Arc<Pacer>) -> Self {
-        Self {
-            pacer,
-            timeout: REQUEST_TIMEOUT,
-        }
-    }
-
-    /// The same with another request timeout (tests).
-    #[must_use]
-    pub fn timeout(mut self, timeout: Duration) -> Self {
-        self.timeout = timeout;
-        self
-    }
-
-    /// The request timeout in use.
-    pub fn request_timeout(&self) -> Duration {
-        self.timeout
+        Self { pacer }
     }
 
     /// One search, sent once.
@@ -217,7 +201,7 @@ impl ExabeamBacktest {
         tenant: &str,
         body: &Json,
     ) -> Result<Sent, ConnectorError> {
-        let reply = match session.search(body, Some(self.timeout)).await {
+        let reply = match session.search(body, None).await {
             Ok(reply) => reply,
             Err(Failure::Tenant(error)) => return Err(tenant_failure(error.code, tenant, session)),
             Err(Failure::Api(error)) => return Err(status_failure(error.status, tenant)),
@@ -828,14 +812,6 @@ mod tests {
             start: at(from),
             end: at(to),
         }
-    }
-
-    #[test]
-    fn the_default_request_timeout_is_the_constant() {
-        assert_eq!(
-            ExabeamBacktest::default().request_timeout(),
-            REQUEST_TIMEOUT
-        );
     }
 
     #[test]
