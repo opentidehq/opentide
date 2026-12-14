@@ -504,9 +504,15 @@ fn exec_error(error: opentide_connectors::backtest::exec::ExecError, platform: &
     match error {
         ExecError::Connector(error) | ExecError::Rejected(error) => Error::from(error),
         ExecError::Cancelled => Error::from(opentide_connectors::ConnectorError::Cancelled),
-        // The failure itself; the job's name is on standard error (backtest 1.4),
-        // and this error has no result to carry the note.
-        ExecError::JobMayRemain(inner) => exec_error(*inner, platform),
+        // The failure itself, with the job's name (backtest 1.4: on the
+        // error, never in a report; the command also writes it to standard
+        // error).
+        ExecError::JobMayRemain { error, jobs } => {
+            Error::Backtest(Box::new(crate::error::BacktestFailed {
+                cause: exec_error(*error, platform),
+                jobs,
+            }))
+        }
         other @ (ExecError::NotModelled(_) | ExecError::Simulator(_)) => Error::Connector {
             code: NOT_MODELLED,
             platform: platform.to_owned(),
@@ -759,5 +765,34 @@ mod tests {
     fn a_platform_that_is_not_one_cannot_be_graded() {
         let error = graded(&rule(""), "nowhere", "t", measurement(&[1]), &options()).unwrap_err();
         assert_eq!(error.code(), "usage_invalid_value");
+    }
+
+    #[test]
+    fn a_job_that_may_remain_is_named_on_the_error_and_the_code_is_the_failures() {
+        use opentide_connectors::ConnectorError;
+        use opentide_connectors::backtest::exec::ExecError;
+        let failure = ExecError::Connector(ConnectorError::authentication(
+            "datadog",
+            "prod",
+            "the tenant refused the credential",
+        ));
+        let plain = exec_error(failure, "datadog");
+        assert!(!matches!(plain, Error::Backtest(_)), "{plain:?}");
+        let wrapped = ExecError::JobMayRemain {
+            error: Box::new(ExecError::Connector(ConnectorError::authentication(
+                "datadog",
+                "prod",
+                "the tenant refused the credential",
+            ))),
+            jobs: vec!["opentide backtest: Rule [run-1]".to_owned()],
+        };
+        let error = exec_error(wrapped, "datadog");
+        let Error::Backtest(failed) = &error else {
+            panic!("{error:?}");
+        };
+        assert_eq!(failed.jobs, ["opentide backtest: Rule [run-1]"]);
+        assert_eq!(error.code(), plain.code());
+        assert_eq!(error.to_string(), plain.to_string());
+        assert!(!error.to_string().contains("run-1"));
     }
 }

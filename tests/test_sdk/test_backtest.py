@@ -728,3 +728,36 @@ def test_a_rule_from_a_file_names_its_path_in_the_document(tmp_path: Path) -> No
         from_text = run(connect(url).backtest(RULE, window="3d", now=NOW))
     assert from_file.document["rule"]["path"] == str(file)
     assert from_text.document["rule"]["path"] == ""
+
+
+class _LeftAJob:
+    """A native connection whose backtest failed and left a job on the tenant."""
+
+    async def backtest(self, *_args: object, **_kwargs: object) -> str:
+        from opentide._native.sdk import SdkError
+
+        raise SdkError(
+            "tenant_unreachable",
+            "datadog: tenant prod is unreachable",
+            None,
+            None,
+            None,
+            [],
+            None,
+            [],
+            ["opentide backtest: Rule [run-1] (job j-1)"],
+        )
+
+
+def test_a_failed_backtest_that_left_a_job_names_it_on_the_error() -> None:
+    """Backtest 1.4: the job's name is on the error, never in a report."""
+    connection = Connection(_LeftAJob())  # ty: ignore[invalid-argument-type]  # a stand-in for the native connection
+    with pytest.raises(OpentideError) as raised:
+        run(connection.backtest(RULE))
+    error = raised.value
+    assert error.code == "tenant_unreachable"
+    assert error.jobs == ["opentide backtest: Rule [run-1] (job j-1)"]
+    assert error.job_may_remain is True
+    assert "run-1" not in str(error)
+    plain = OpentideError("tenant_unreachable", "down")
+    assert (plain.jobs, plain.job_may_remain) == ([], False)

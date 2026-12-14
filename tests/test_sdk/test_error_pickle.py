@@ -41,6 +41,7 @@ def _failed() -> OpentideError:
             events=[DeployEvent("google_secops_rule_created", {"rule_id": "ru_1"})],
         ),
         more_failures=[further],
+        jobs=["opentide backtest: Rule [run-1] (job j-1)"],
     )
 
 
@@ -58,6 +59,7 @@ def _fields(error: OpentideError) -> tuple[object, ...]:
         list(error.fields),
         error.partial,
         [_fields(further) for further in error.more_failures],
+        error.jobs,
     )
 
 

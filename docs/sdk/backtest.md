@@ -64,6 +64,8 @@ The SDK never reads `backtest.toml`: budgets, overrides and exceptions are the c
 
 `result.status` is one of `within`, `over`, `incomplete`, `no_data`, `would_deactivate`, `unreachable`, `unsupported`, `excepted`, `grandfathered` or `skipped`, the first that applies; `result.level` is what that status is under the budget (`off`, `info`, `warning`, `error`). A count that may be too low says so: `lower_bound` lists `truncated`, `aborted`, `partial`, `timed_out` or `quota_exhausted`, and the result is `incomplete` within budget, `over` when it is already over (more data can only add alerts). `notes` say what else a reader should know (`clipped`, `sampled`, `streaming`, `self_check_mismatch`). `result.document` is the command's `data.results[]` entry, whole.
 
+A Datadog run that fails after it created a historical job on the tenant can leave that job running. The error then names it: `OpentideError.jobs` lists the job names and `job_may_remain` is true (Rust: `Error::Backtest`, whose `jobs` are the names and whose `cause` is the failure; its code and message are the failure's own). Delete the job on the tenant, or it runs on. The names are never in a result's document (backtest 1.4): a run that finishes with a job that may remain reports the note `job_may_remain` in the result, and the command also writes the name to standard error.
+
 A tenant that answers part of the way is a result, never an exception. Errors are `OpentideError` with the facade's codes: `authentication_failed`, `tenant_unreachable`, `tenant_refused` (a query the tenant rejected), `interrupted`, `operation_unsupported`, `usage_invalid_value`.
 
 ## In Rust
