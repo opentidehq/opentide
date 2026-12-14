@@ -15,16 +15,19 @@
 //! # Time
 //!
 //! The language has no function of the clock. Its one reader of it is date math in a range
-//! (`@timestamp:[now-1h TO now]`, which Elasticsearch's `query_string` takes), which this file does
-//! not rewrite: a query with a range bound that starts with `now` is time-relative and
+//! (`@timestamp:[now-1h TO now]`, quoted or not) or after a comparison (`t:>now-1h`), which
+//! Elasticsearch's `query_string` takes and this file does not rewrite: a query with a bound that
+//! starts with `now` is time-relative and
 //! [`NotRebasable::Unsupported`], so that it is never folded and is replayed as written. Every other
 //! query that parses reads no clock, and [`rebase`](super::rebase) gives it back as it is.
 //!
 //! # Source filter
 //!
-//! The query as a whole, which is a filter and so names its own events: the sources are none (a
-//! Graylog stream or a Carbon Black watchlist is the block's setting, not the text's), and the count
-//! query is the query itself, which the platform's count endpoint answers.
+//! None. The query is the rule's detection logic, and the spec counts "the table, index, data view,
+//! repository or stream, before the detection logic": counting the query would report a rule that is
+//! correctly quiet as `no_data`. A Graylog stream or a Carbon Black watchlist is the block's
+//! setting, not the text's: the Graylog backtester counts its streams, and Carbon Black's reports
+//! that it cannot say.
 
 use jiff::Timestamp;
 use opentide_lucene::{SyntaxKind as K, SyntaxNode};
@@ -47,13 +50,25 @@ fn tree(text: &str) -> Option<SyntaxNode> {
     root.children().next().is_some().then_some(root)
 }
 
-/// Whether the tree reads the clock: a range bound of date math (`now`, `now-1h`, `now/d`).
+/// Whether the tree reads the clock: date math (`now`, `now-1h`, `now/d`) as a bound of a range,
+/// quoted or not, or after a comparison (`t:>now-1h`, `t:<=now`). A bare `now` (`a:now`, `a:"now"`)
+/// is a word to search for, not the clock.
 fn has_date_math(root: &SyntaxNode) -> bool {
-    root.descendants()
-        .filter(|node| node.kind() == K::RangeQuery)
-        .flat_map(|range| range.children_with_tokens())
-        .filter_map(|element| element.into_token())
-        .any(|token| token.kind() == K::RangeTerm && token.text().starts_with("now"))
+    root.descendants().any(|node| match node.kind() {
+        K::RangeQuery => node
+            .children_with_tokens()
+            .filter_map(|element| element.into_token())
+            .any(|token| {
+                matches!(token.kind(), K::RangeTerm | K::Phrase)
+                    && token.text().trim_matches('"').starts_with("now")
+            }),
+        K::TermQuery | K::PhraseQuery => {
+            let text = node.text().to_string();
+            let bound = text.trim_start_matches(['>', '<', '=']);
+            bound.len() < text.len() && bound.trim_matches('"').starts_with("now")
+        }
+        _ => false,
+    })
 }
 
 /// Whether `text` reads the clock: date math in a range. Text that does not parse, and text with
@@ -76,10 +91,12 @@ pub(super) fn rebase(text: &str, now: Timestamp) -> Result<Rebase, NotRebasable>
     })
 }
 
-/// The query itself, counted: it names no source of its own.
+/// No source filter: the query is the rule's detection logic, so counting it would report a rule that
+/// is correctly quiet as `no_data`. The stream (Graylog) or watchlist (Carbon Black) is the block's
+/// setting, which each backtester counts on its own, or says it cannot.
 pub(super) fn source_filter(text: &str) -> Option<SourceFilter> {
-    tree(text)?;
-    Some(SourceFilter::new(Vec::<String>::new(), text.trim()))
+    let _ = text;
+    None
 }
 
 #[cfg(test)]
@@ -153,6 +170,12 @@ mod tests {
             "@timestamp:[2026-01-01 TO now]",
             "@timestamp:{now/d TO *}",
             "a:b AND t:[now-7d TO now]",
+            "t:[now-1h TO \"now\"]",
+            "t:[\"now-1h\" TO *]",
+            "t:>now-1h",
+            "t:>=now-1d AND u:b",
+            "t:<now",
+            "t:<=now",
         ] {
             assert!(time_relative(text), "`{text}`");
             assert_eq!(
@@ -166,10 +189,29 @@ mod tests {
     }
 
     #[test]
-    fn the_source_filter_is_the_query_and_names_no_source() {
-        let filter = source_filter("  source:fw AND NOT user:root \n").unwrap();
-        assert!(filter.sources.is_empty());
-        assert_eq!(filter.count_query, "source:fw AND NOT user:root");
-        assert_eq!(source_filter("*").unwrap().count_query, "*");
+    fn a_word_that_is_now_or_a_comparison_with_no_now_is_not_the_clock() {
+        for text in [
+            "a:now",
+            "a:\"now\"",
+            "a:>5",
+            "a:>=2026-01-01",
+            "now",
+            "a:<b",
+        ] {
+            assert!(!time_relative(text), "`{text}`");
+        }
+    }
+
+    #[test]
+    fn the_query_is_detection_logic_so_it_is_no_source_filter() {
+        for text in [
+            "source:fw AND NOT user:root",
+            "*",
+            "a:b",
+            "t:[now-1h TO now]",
+            "",
+        ] {
+            assert_eq!(source_filter(text), None, "`{text}`");
+        }
     }
 }

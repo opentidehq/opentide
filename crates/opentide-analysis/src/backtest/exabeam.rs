@@ -24,10 +24,19 @@
 //!
 //! # Source filter
 //!
-//! The filter of the first statement: its implicit filter and the filters of its `WHERE` clauses,
-//! all of which are applied before the statement's aggregation, joined with `AND`. The sources are
-//! the tables its `FROM` clauses name, none when it has none. A statement with no filter, and a
-//! query that starts with a `FOREACH`, have none.
+//! The source only, never the detection logic: the spec counts "the table, index, data view,
+//! repository or stream, before the detection logic", and a count with the rule's own filter would
+//! report a rule that is correctly quiet as `no_data`. In the language the source is `product` and
+//! `vendor` (the Common Information Model's fields for what produced the event); the other fields
+//! (`activity_type`, `outcome`, `src_ip`, ...) are the rule's. The filter is the `product` terms
+//! (else the `vendor` terms) of the first statement, joined by `AND` with the other of the two when
+//! it has both. Only a term that is a top-level conjunct counts (not one under `OR`, `NOT` or a
+//! group, nor a comparison or range), and a value that is all wildcard is none. `None` when the
+//! statement has no such term or two of the primary field.
+//!
+//! `|` between statements is a pipeline, not a union: each statement works on the output of the one
+//! before, so the events all come from the first statement and its source is the query's. A
+//! `FOREACH` inside a statement reads the same events.
 
 use jiff::Timestamp;
 use opentide_exabeam::{SyntaxKind as K, SyntaxNode};
@@ -72,17 +81,76 @@ fn is_query(node: &SyntaxNode) -> bool {
     }
 }
 
+/// What a node of the tree says of the shape of the query it is in.
+#[derive(Debug, Clone, Copy)]
+enum Part {
+    /// Nothing: a node a filter or a column is made of.
+    Neutral,
+    /// That class, wherever the node is.
+    Shape(QueryShape),
+    /// A `SELECT`: aggregating when `DISTINCT`, nothing else.
+    Select,
+    /// A column function: the class `COLUMN_FUNCTIONS` gives its name.
+    Column,
+}
+
+/// Every node kind of the tree (`opentide_exabeam::debug_node_kinds`) with what it says. A test
+/// lists the tree's kinds against this table, so a kind added to the grammar fails it until it is
+/// classified here; a kind the table does not list is [`Unknown`], never row-wise.
+const NODES: &[(K, Part)] = &[
+    (K::SourceFile, Part::Neutral),
+    (K::Statement, Part::Shape(RowWise)),
+    (K::ForeachStatement, Part::Shape(Aggregating)),
+    (K::SelectClause, Part::Select),
+    (K::Column, Part::Neutral),
+    (K::Aggregate, Part::Column),
+    (K::FromClause, Part::Neutral),
+    (K::WhereClause, Part::Neutral),
+    (K::AsClause, Part::Neutral),
+    (K::GroupByClause, Part::Shape(Aggregating)),
+    // Changes the order and not which rows there are.
+    (K::OrderByClause, Part::Neutral),
+    // Cuts the rows to the first ones, so a run sees other rows than the span does.
+    (K::LimitClause, Part::Shape(Aggregating)),
+    (K::Alias, Part::Neutral),
+    (K::TableName, Part::Neutral),
+    // A filter, however it is written, selects rows one by one.
+    (K::Filter, Part::Shape(RowWise)),
+    (K::OrExpression, Part::Neutral),
+    (K::AndExpression, Part::Neutral),
+    (K::NotExpression, Part::Neutral),
+    (K::Group, Part::Neutral),
+    (K::FieldTerm, Part::Neutral),
+    // `user IN "Table"."Column"`: the rows of the table live in the tenant.
+    (K::ContextTerm, Part::Shape(Unknown)),
+    (K::ContextTable, Part::Neutral),
+    (K::Call, Part::Neutral),
+    (K::FreeText, Part::Neutral),
+    (K::List, Part::Neutral),
+    (K::Range, Part::Neutral),
+    (K::FieldName, Part::Neutral),
+];
+
+/// What the table says of the kind `kind`; `None` for a kind it does not list.
+fn listed(kind: K) -> Option<Part> {
+    NODES
+        .iter()
+        .find(|(listed, _)| *listed == kind)
+        .map(|(_, part)| *part)
+}
+
 /// The class of one node of the tree, `None` for the ones that say nothing of it.
 fn part(node: &SyntaxNode) -> Option<QueryShape> {
-    match node.kind() {
-        K::Statement | K::Filter => Some(RowWise),
-        K::ForeachStatement | K::GroupByClause | K::LimitClause => Some(Aggregating),
-        K::ContextTerm => Some(Unknown),
-        K::SelectClause if is_distinct(node) => Some(Aggregating),
-        K::Aggregate => Some(node.first_token().map_or(Unknown, |name| {
+    let Some(part) = listed(node.kind()) else {
+        return Some(Unknown);
+    };
+    match part {
+        Part::Neutral => None,
+        Part::Shape(shape) => Some(shape),
+        Part::Select => is_distinct(node).then_some(Aggregating),
+        Part::Column => Some(node.first_token().map_or(Unknown, |name| {
             COLUMN_FUNCTIONS.shape(&name.text().to_ascii_uppercase())
         })),
-        _ => None,
     }
 }
 
@@ -110,43 +178,97 @@ pub(super) fn rebase(text: &str, now: Timestamp) -> Result<Rebase, NotRebasable>
     })
 }
 
-/// The filter of the first statement, and the tables it reads.
+/// The fields that name what produced an event, in the order the source is taken from them.
+const SOURCE_FIELDS: [&str; 2] = ["product", "vendor"];
+
+/// The `product` and `vendor` terms of the first statement, and a query that counts their events.
 pub(super) fn source_filter(text: &str) -> Option<SourceFilter> {
     let root = tree(text)?;
     let first = root.first_child()?;
-    let mut filters: Vec<String> = Vec::new();
-    let mut tables: Vec<String> = Vec::new();
-    let parts: Vec<SyntaxNode> = match first.kind() {
+    let filters: Vec<SyntaxNode> = match first.kind() {
         K::Filter => vec![first],
-        K::Statement => first.children().collect(),
+        K::Statement => first
+            .children()
+            .flat_map(|part| match part.kind() {
+                K::Filter => vec![part],
+                K::WhereClause => part.children().filter(|c| c.kind() == K::Filter).collect(),
+                _ => Vec::new(),
+            })
+            .collect(),
         _ => return None,
     };
-    for part in parts {
-        match part.kind() {
-            K::Filter => filters.push(part.text().to_string()),
-            K::WhereClause => filters.extend(
-                part.children()
-                    .filter(|child| child.kind() == K::Filter)
-                    .map(|child| child.text().to_string()),
-            ),
-            K::FromClause => tables.extend(
-                part.children()
-                    .filter(|child| child.kind() == K::TableName)
-                    .map(|child| child.text().to_string()),
-            ),
-            _ => {}
-        }
+    let mut terms: Vec<(&'static str, String, Vec<String>)> = Vec::new();
+    for filter in &filters {
+        let Some(expression) = filter.first_child() else {
+            continue;
+        };
+        let conjuncts: Vec<SyntaxNode> = match expression.kind() {
+            K::FieldTerm => vec![expression],
+            K::AndExpression => expression.children().collect(),
+            _ => Vec::new(),
+        };
+        terms.extend(conjuncts.iter().filter_map(source_term));
     }
-    let query = match filters.as_slice() {
-        [] => return None,
-        [only] => only.trim().to_owned(),
-        several => several
-            .iter()
-            .map(|filter| format!("({})", filter.trim()))
-            .collect::<Vec<_>>()
-            .join(" AND "),
+    let field = SOURCE_FIELDS
+        .iter()
+        .find(|field| terms.iter().any(|(name, _, _)| name == *field))?;
+    let mut primary = terms.iter().filter(|(name, _, _)| name == field);
+    let (_, _, values) = primary.next()?;
+    if primary.next().is_some() {
+        return None;
+    }
+    let query = terms
+        .iter()
+        .map(|(_, text, _)| text.as_str())
+        .collect::<Vec<_>>()
+        .join(" AND ");
+    Some(SourceFilter::new(values.clone(), query))
+}
+
+/// `product:"Okta"`, `vendor=(a, b)`: the source term `node` is, with its field, its text and the
+/// values it tests, when it is one.
+fn source_term(node: &SyntaxNode) -> Option<(&'static str, String, Vec<String>)> {
+    if node.kind() != K::FieldTerm {
+        return None;
+    }
+    let parts: Vec<_> = node
+        .children_with_tokens()
+        .filter(|element| element.kind() != K::Whitespace)
+        .collect();
+    let [field, operator, value] = parts.as_slice() else {
+        return None;
     };
-    Some(SourceFilter::new(tables, query))
+    let name = field
+        .as_node()
+        .filter(|n| n.kind() == K::FieldName)?
+        .text()
+        .to_string();
+    let field = SOURCE_FIELDS.iter().find(|field| **field == name)?;
+    if !matches!(operator.kind(), K::Colon | K::Eq | K::EqEq) {
+        return None;
+    }
+    let words: Vec<String> = if let Some(token) = value.as_token() {
+        if !matches!(token.kind(), K::Word | K::String) {
+            return None;
+        }
+        vec![token.text().to_owned()]
+    } else {
+        let list = value.as_node().filter(|node| node.kind() == K::List)?;
+        list.children_with_tokens()
+            .filter_map(|element| element.into_token())
+            .filter(|token| matches!(token.kind(), K::Word | K::String))
+            .map(|token| token.text().to_owned())
+            .collect()
+    };
+    let values: Vec<String> = words
+        .iter()
+        .map(|word| word.trim_matches('"').to_owned())
+        .collect();
+    let useful = !values.is_empty()
+        && values
+            .iter()
+            .all(|value| !value.is_empty() && !value.chars().all(|c| c == '*'));
+    useful.then(|| (*field, node.text().to_string(), values))
 }
 
 #[cfg(test)]
@@ -164,12 +286,46 @@ mod tests {
 
     #[test]
     fn every_aggregation_of_the_language_is_classified() {
-        for name in ["COUNT", "MIN", "MAX", "SUM", "AVG"] {
+        for name in opentide_exabeam::check::AGGREGATES {
             assert_eq!(COLUMN_FUNCTIONS.shape(name), Aggregating, "{name}");
         }
         assert_eq!(COLUMN_FUNCTIONS.shape("RGX_EXTRACT"), RowWise);
         assert_eq!(COLUMN_FUNCTIONS.shape("MEDIAN"), Unknown);
-        assert_eq!(COLUMN_FUNCTIONS.names().count(), 6);
+        assert_eq!(
+            COLUMN_FUNCTIONS.names().count(),
+            opentide_exabeam::check::AGGREGATES.len() + 1,
+            "COLUMN_FUNCTIONS lists a name that is neither an aggregation nor RGX_EXTRACT"
+        );
+    }
+
+    #[test]
+    fn every_node_kind_of_the_tree_is_classified_and_the_table_lists_only_those() {
+        let kinds = opentide_exabeam::debug_node_kinds();
+        assert_eq!(kinds.len(), 27, "the grammar has gained or lost node kinds");
+        for kind in &kinds {
+            assert!(
+                NODES
+                    .iter()
+                    .any(|(listed, _)| format!("{listed:?}") == *kind),
+                "`{kind}` has no class in NODES"
+            );
+        }
+        for (listed, _) in NODES {
+            assert!(
+                kinds.contains(&format!("{listed:?}")),
+                "NODES lists `{listed:?}`, which the tree does not have"
+            );
+        }
+        assert_eq!(NODES.len(), kinds.len());
+    }
+
+    #[test]
+    fn a_node_kind_the_table_does_not_list_is_not_told() {
+        // `Error` is a kind of the tree that a clean parse never has: it is not in the table.
+        assert!(listed(K::Error).is_none());
+        assert!(listed(K::Filter).is_some());
+        let tree = opentide_exabeam::syntax_tree("a:1").unwrap();
+        assert_eq!(part(&tree.first_child().unwrap()), Some(RowWise));
     }
 
     #[test]
@@ -258,46 +414,113 @@ mod tests {
         }
     }
 
+    fn sources(text: &str) -> Option<(Vec<String>, String)> {
+        source_filter(text).map(|filter| (filter.sources, filter.count_query))
+    }
+
+    fn found(sources: &[&str], count: &str) -> Option<(Vec<String>, String)> {
+        Some((
+            sources.iter().map(|s| (*s).to_owned()).collect(),
+            count.to_owned(),
+        ))
+    }
+
     #[test]
-    fn the_source_filter_is_the_filter_of_the_first_statement() {
-        let filter = source_filter("subject:\"network\" AND NOT dest_ip:[10.0.0.0/8]").unwrap();
-        assert!(filter.sources.is_empty());
+    fn the_source_is_the_product_of_the_first_statement_and_never_the_detection_logic() {
         assert_eq!(
-            filter.count_query,
-            "subject:\"network\" AND NOT dest_ip:[10.0.0.0/8]"
+            sources("product:\"Okta\" AND activity_type:\"app-login\" AND outcome:\"failure\""),
+            found(&["Okta"], "product:\"Okta\"")
         );
-        let filter = source_filter(
-            "SELECT DISTINCT src_host, SUM(bytes_out) AS sent\nWHERE subject:\"network\" AND a:1\nGROUP-BY src_host",
-        )
-        .unwrap();
-        assert_eq!(filter.count_query, "subject:\"network\" AND a:1");
+        assert_eq!(
+            sources("vendor=Microsoft src_ip:[10.0.0.0/8]"),
+            found(&["Microsoft"], "vendor=Microsoft")
+        );
+        assert_eq!(
+            sources(
+                "SELECT COUNT(*) AS n WHERE product:\"Okta\" AND outcome:\"failure\" GROUP-BY user"
+            ),
+            found(&["Okta"], "product:\"Okta\"")
+        );
     }
 
     #[test]
-    fn the_filters_of_a_statement_are_all_applied_before_its_aggregation() {
-        let filter = source_filter("a:1 WHERE b:2 GROUP-BY c").unwrap();
-        assert_eq!(filter.count_query, "(a:1) AND (b:2)");
-        let filter = source_filter("WHERE a:1 OR b:2 WHERE c:3").unwrap();
-        assert_eq!(filter.count_query, "(a:1 OR b:2) AND (c:3)");
+    fn a_detection_predicate_is_not_in_the_count() {
+        let filter = source_filter("product:Okta AND outcome:failure AND user:admin").unwrap();
+        assert_eq!(filter.count_query, "product:Okta");
+        assert!(!filter.count_query.contains("outcome"));
+        assert_eq!(source_filter("outcome:failure AND user:admin"), None);
     }
 
     #[test]
-    fn the_sources_are_the_tables_the_statement_reads() {
-        let filter = source_filter("FROM events WHERE a:1").unwrap();
-        assert_eq!(filter.sources, ["events"]);
-        assert_eq!(filter.count_query, "a:1");
+    fn the_vendor_narrows_a_product_and_is_the_source_without_one() {
+        assert_eq!(
+            sources("vendor:Okta product:\"Identity\""),
+            found(&["Identity"], "vendor:Okta AND product:\"Identity\"")
+        );
+        assert_eq!(sources("vendor:Okta"), found(&["Okta"], "vendor:Okta"));
     }
 
     #[test]
-    fn only_the_first_statement_is_the_source() {
-        let filter = source_filter("a:1 | b:2").unwrap();
-        assert_eq!(filter.count_query, "a:1");
+    fn a_list_of_products_is_each_one_a_source() {
+        assert_eq!(
+            sources("product:(Okta, \"Azure AD\") AND a:1"),
+            found(&["Okta", "Azure AD"], "product:(Okta, \"Azure AD\")")
+        );
     }
 
     #[test]
-    fn a_query_with_no_filter_or_that_starts_with_foreach_names_no_source() {
+    fn the_filters_of_the_statement_and_its_where_clauses_are_all_read() {
+        assert_eq!(
+            sources("a:1 WHERE product:Okta"),
+            found(&["Okta"], "product:Okta")
+        );
+        assert_eq!(
+            sources("product:Okta WHERE vendor:Okta"),
+            found(&["Okta"], "product:Okta AND vendor:Okta")
+        );
+    }
+
+    #[test]
+    fn a_term_that_is_not_a_plain_top_level_conjunct_is_no_source() {
+        for text in [
+            "product:Okta OR product:Azure",
+            "NOT product:Okta",
+            "(product:Okta)",
+            "product:*",
+            "product:\"*\"",
+            "product:>5",
+            "product:[a TO b]",
+            "product!=Okta",
+            "product_name:Okta",
+            "Okta",
+        ] {
+            assert_eq!(source_filter(text), None, "`{text}`");
+        }
+    }
+
+    #[test]
+    fn two_terms_of_the_primary_field_cannot_be_summed_by_one_count() {
+        assert_eq!(sources("product:Okta AND product:Azure"), None);
+        assert_eq!(sources("vendor:a vendor:b"), None);
+        assert_eq!(
+            sources("product:Okta vendor:a vendor:b"),
+            found(&["Okta"], "product:Okta AND vendor:a AND vendor:b")
+        );
+    }
+
+    #[test]
+    fn the_pipe_is_a_pipeline_so_the_first_statement_is_the_source() {
+        assert_eq!(
+            sources("product:Okta | product:Azure"),
+            found(&["Okta"], "product:Okta")
+        );
+        assert_eq!(sources("outcome:1 | product:Okta"), None);
+    }
+
+    #[test]
+    fn a_query_that_starts_with_foreach_or_has_no_filter_names_no_source() {
         assert_eq!(source_filter("SELECT a"), None);
         assert_eq!(source_filter("SELECT COUNT(*) GROUP-BY a"), None);
-        assert_eq!(source_filter("FOREACH user [ b:2 ] LIMIT 3"), None);
+        assert_eq!(source_filter("FOREACH user [ product:Okta ] LIMIT 3"), None);
     }
 }

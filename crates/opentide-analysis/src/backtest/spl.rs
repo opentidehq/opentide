@@ -351,19 +351,59 @@ pub(super) fn rebase(text: &str, now: Timestamp) -> Result<Rebase, NotRebasable>
 /// taken from them: the one the query narrows by most.
 const SOURCE_FIELDS: [&str; 3] = ["index", "sourcetype", "source"];
 
+/// The commands that read events of a source of their own, whose events a count of the first
+/// search would miss.
+const OTHER_SOURCE_COMMANDS: &[&str] = &[
+    "append",
+    "appendcols",
+    "appendpipe",
+    "datamodel",
+    "from",
+    "inputcsv",
+    "inputlookup",
+    "join",
+    "loadjob",
+    "map",
+    "multisearch",
+    "savedsearch",
+    "tstats",
+    "union",
+];
+
+/// Whether the query may read events of a source other than its first search: a subsearch, a
+/// command that reads another source, or a macro, which hides what it reads.
+fn reads_another_source(root: &SyntaxNode) -> bool {
+    root.descendants().any(|node| match node.kind() {
+        K::SUBSEARCH | K::MACRO_CALL => true,
+        _ => {
+            is_stage(&node)
+                && node.kind() != K::BARE_SEARCH
+                && command_name(&node)
+                    .is_some_and(|name| OTHER_SOURCE_COMMANDS.contains(&name.as_str()))
+        }
+    })
+}
+
 /// The sources the first search of `text` names, and a query that counts their events.
 ///
-/// The `index=`, `sourcetype=` and `source=` terms of the search the query starts with (a bare
-/// search or a `search` command; a `tstats`, a `from` or a macro first names no source here), as
-/// the search ANDs them: `(index=a OR index=b)` is two sources and counts both. The sources are the
+/// The source only, never the detection logic: the spec counts "the table, index, data view,
+/// repository or stream, before the detection logic". The terms are the `index=` (or `index IN`),
+/// `sourcetype=` and `source=` terms of the search the query starts with (a bare search or a
+/// `search` command; a `tstats`, a `from` or a macro first names no source here), as the search ANDs
+/// them: `(index=a OR index=b)` is two sources and counts both. The sources are the
 /// values of the first of those fields the search has, and the other fields only narrow the count.
 /// A term that is negated, that tests anything but equality or whose value is all wildcard
 /// (`index=*`) is no source, and neither is anything else the search holds (`host=x`, time
-/// modifiers, words). `None` when the search has no such term, names two of the same field (one
-/// count cannot sum two conjunctions), or ORs at its top level (`OR` binds tighter than the implicit
+/// modifiers, words). `None` when the query may read another source (a subsearch, `join`, `append`,
+/// `union`, `multisearch`, a macro, ...: the spec sums every source, and one count of the first would
+/// report `no_data` for a rule whose other source has events), when the search has no such term, names
+/// two of the same field (one count cannot sum two conjunctions), or ORs at its top level (`OR` binds tighter than the implicit
 /// `AND`, and the query cannot say which terms it joins).
 pub(super) fn source_filter(text: &str) -> Option<SourceFilter> {
     let root = tree(text)?;
+    if reads_another_source(&root) {
+        return None;
+    }
     let stage = root.first_child()?.first_child()?;
     let search = match stage.kind() {
         K::BARE_SEARCH => stage,
@@ -385,6 +425,7 @@ pub(super) fn source_filter(text: &str) -> Option<SourceFilter> {
                 continue;
             }
             K::FIELD_VALUE if !negated => pieces.extend(piece(&item)),
+            K::IN_CLAUSE if !negated => pieces.extend(in_piece(&item)),
             K::SEARCH_GROUP if !negated => pieces.extend(group_piece(&item)),
             _ => {}
         }
@@ -419,6 +460,28 @@ fn piece(node: &SyntaxNode) -> Option<Piece> {
         field,
         text: node.text().to_string(),
         values: vec![value],
+    })
+}
+
+/// `index IN (a, b)`: the source terms `node` is, with each value a source.
+fn in_piece(node: &SyntaxNode) -> Option<Piece> {
+    let name = node.first_child()?.text().to_string();
+    let field = SOURCE_FIELDS.iter().find(|field| **field == name)?;
+    let list = node
+        .children()
+        .find(|child| child.kind() == K::VALUE_LIST)?;
+    let values: Vec<String> = list
+        .children()
+        .map(|item| item.text().to_string().trim_matches('"').to_owned())
+        .collect();
+    let useful = !values.is_empty()
+        && values
+            .iter()
+            .all(|value| !value.is_empty() && !value.chars().all(|c| c == '*'));
+    useful.then(|| Piece {
+        field,
+        text: node.text().to_string(),
+        values,
     })
 }
 
@@ -1005,5 +1068,62 @@ mod tests {
         assert_eq!(sources(""), None);
         assert_eq!(sources("index=main | stats count by ("), None);
         assert_eq!(sources("index=main | ["), None);
+    }
+
+    #[test]
+    fn index_in_a_list_is_each_value_a_source() {
+        assert_eq!(
+            sources("index IN (a, b) host=x"),
+            found(&["a", "b"], "index IN (a, b) | stats count")
+        );
+        assert_eq!(
+            sources("index IN (\"my idx\", b)"),
+            found(&["my idx", "b"], "index IN (\"my idx\", b) | stats count")
+        );
+        assert_eq!(
+            sources("sourcetype IN (s, t) index=a"),
+            found(&["a"], "sourcetype IN (s, t) index=a | stats count")
+        );
+        assert_eq!(sources("index IN (*)"), None);
+        assert_eq!(sources("index IN (a, *)"), None);
+        assert_eq!(sources("host IN (a, b)"), None);
+        assert_eq!(
+            sources("NOT index IN (a, b) sourcetype=x"),
+            found(&["x"], "sourcetype=x | stats count")
+        );
+        assert_eq!(sources("index IN (a) index=b"), None);
+    }
+
+    #[test]
+    fn a_query_that_may_read_another_source_names_none() {
+        for text in [
+            "index=a | join x [search index=b]",
+            "index=a | append [search index=b]",
+            "index=a | appendcols [search index=b]",
+            "index=a | appendpipe [stats count]",
+            "index=a | union [search index=b]",
+            "index=a | multisearch [search index=b]",
+            "index=a | map search=\"search index=b\"",
+            "index=a | inputlookup l.csv",
+            "index=a | tstats count where index=b",
+            "index=a | where x IN [search index=b | fields x]",
+            "index=a | `macro(1)`",
+            "`macro` index=a",
+        ] {
+            assert_eq!(sources(text), None, "`{text}`");
+        }
+        // A command that reads no other source still names the first.
+        assert_eq!(
+            sources("index=a | stats count by x"),
+            found(&["a"], "index=a | stats count")
+        );
+    }
+
+    #[test]
+    fn a_detection_predicate_is_not_in_the_count() {
+        let filter =
+            source_filter("index=wineventlog EventCode=1102 NOT user=admin | stats count by host")
+                .unwrap();
+        assert_eq!(filter.count_query, "index=wineventlog | stats count");
     }
 }

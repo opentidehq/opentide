@@ -534,17 +534,26 @@ fn stands_alone(call: &SyntaxNode) -> bool {
 
 /// The tables `text` reads, and a query that counts their events.
 ///
-/// The tables are those of `opentide_kql::shape::Shape.tables`, in order and once each: the first
-/// table of the pipeline and the ones a `join`, `lookup`, `union` or `toscalar` reads. A name a `let`
-/// binds is not one (the table it reads is). A query that reads one table is counted by that table
-/// and the `where` clauses that follow it directly, the rule's source filter alone; one that reads
-/// several is counted by their `union`, with no `where`, which belongs to the first table only. A
-/// `where` that reads the clock, another table or a function that is not per row is left out, and so
-/// is everything after it. `None` when the query reads no table (`print`, `datatable`), or a name
-/// that cannot be written back as a table (a quote or a backslash in it), or when the text does not
-/// parse.
+/// The source only, never the detection logic: the spec counts "the table, index, data view,
+/// repository or stream, before the detection logic", and a count with the rule's own `where` would
+/// report a rule that is correctly quiet as `no_data`. The tables are those of
+/// `opentide_kql::shape::Shape.tables`, in order and once each: the first table of the pipeline and
+/// the ones a `join`, `lookup`, `union` or `toscalar` reads. A name a `let` binds is not one (the
+/// table it reads is). One query counts them all, so that its result is their sum: `['T'] | count`,
+/// or `union ['A'], ['B'] | count`. Names are always bracket-quoted, which is valid for any table
+/// and for one named like a keyword.
+///
+/// `None` when the query reads no table (`print`, `datatable`); when a name holds a wildcard (`*`,
+/// `Sign*`, as in `search *` or `union Sign*`), which a quoted name would read as a table literally so
+/// called and count as empty (including a wildcard leg that the shape does not list); when it also
+/// reads a table of another database, a stored function or `table(...)`, whose sources a count of
+/// the listed ones would miss; when a name cannot be written back (a quote, a backslash or a newline
+/// in it); and when the text does not parse.
 pub(super) fn source_filter(text: &str) -> Option<SourceFilter> {
     let root = tree(text)?;
+    if reads_unlisted_source(&root) {
+        return None;
+    }
     let shape = opentide_kql::shape::shape(text)?;
     let mut names: Vec<&str> = Vec::new();
     for (name, _) in &shape.tables {
@@ -559,77 +568,35 @@ pub(super) fn source_filter(text: &str) -> Option<SourceFilter> {
     if quoted.is_empty() {
         return None;
     }
-    let mut stages: Vec<String> = Vec::new();
-    if let [only] = quoted.as_slice() {
-        stages.push(only.clone());
-        if let [(_, span)] = shape.tables.as_slice() {
-            stages.extend(leading_filters(&root, span.start));
-        }
+    let tables = if let [only] = quoted.as_slice() {
+        only.clone()
     } else {
-        stages.push(format!("union {}", quoted.join(", ")));
-    }
-    stages.push("count".to_owned());
-    Some(SourceFilter::new(names, stages.join("\n| ")))
+        format!("union {}", quoted.join(", "))
+    };
+    Some(SourceFilter::new(names, format!("{tables}\n| count")))
 }
 
-/// `name` as a query writes a table: bare when it is an identifier, else quoted.
+/// Whether the query reads a source that `Shape.tables` does not list, so that a count of the listed
+/// ones would be narrower than the query: a wildcard leg of a `union` or a `search` (`Sign*`), a
+/// table of another database or cluster (`database("d").T`), a stored function, and `table("T")`.
+fn reads_unlisted_source(root: &SyntaxNode) -> bool {
+    let bound = let_names(root);
+    root.descendants().any(|node| match node.kind() {
+        K::TABLE_PATTERN | K::QUALIFIED_TABLE => true,
+        K::FUNCTION_CALL => {
+            hidden_body(&node, &bound) || function_name(&node).as_deref() == Some("table")
+        }
+        _ => false,
+    })
+}
+
+/// `name` as a query writes a table: in brackets and quotes, which is valid for any name. `None`
+/// for a name that is a wildcard, or that cannot be written back.
 fn table_name(name: &str) -> Option<String> {
-    let identifier = name
-        .chars()
-        .next()
-        .is_some_and(|c| c.is_ascii_alphabetic() || c == '_')
-        && name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_');
-    if identifier {
-        Some(name.to_owned())
-    } else if name.is_empty() || name.contains(['\'', '\\', '\n']) {
+    if name.is_empty() || name.contains(['*', '?', '\'', '\\', '\n', '\r']) {
         None
     } else {
         Some(format!("['{name}']"))
-    }
-}
-
-/// The `where` clauses that follow the source of the query directly, when that source is the table
-/// named at byte `start`: they filter the rows of the table and nothing computed.
-fn leading_filters(root: &SyntaxNode, start: usize) -> Vec<String> {
-    let bound = let_names(root);
-    let Some(expression) = root
-        .children()
-        .find(|node| node.kind() == K::QUERY)
-        .and_then(|query| query.first_child())
-    else {
-        return Vec::new();
-    };
-    let mut stages = expression.children();
-    let at_table = stages
-        .next()
-        .and_then(|source| source.first_child())
-        .is_some_and(|primary| {
-            primary.kind() == K::TABLE_REF && usize::from(primary.text_range().start()) == start
-        });
-    if !at_table {
-        return Vec::new();
-    }
-    let mut filters = Vec::new();
-    for stage in stages {
-        let text = stage.text().to_string();
-        if !matches!(stage.kind(), K::WHERE_OPERATOR | K::FILTER_OPERATOR)
-            || text.contains("//")
-            || stage.descendants().any(|node| per_row_only(&node, &bound))
-        {
-            break;
-        }
-        filters.push(text.trim().to_owned());
-    }
-    filters
-}
-
-/// Whether `node` reads what a count of the source alone cannot: the clock, a stored function, a
-/// function of more than the row, or another query.
-fn per_row_only(node: &SyntaxNode, bound: &[String]) -> bool {
-    match node.kind() {
-        K::FUNCTION_CALL => clock_call(node).is_some() || call_shape(node, bound) != RowWise,
-        K::SUBQUERY | K::TOSCALAR_EXPR | K::MATERIALIZE_EXPRESSION | K::TABULAR_EXPRESSION => true,
-        _ => false,
     }
 }
 
@@ -1471,92 +1438,56 @@ mod tests {
     }
 
     #[test]
-    fn the_source_is_the_table_and_the_where_clauses_that_follow_it() {
-        assert_eq!(sources("T"), found(&["T"], "T\n| count"));
+    fn the_source_is_the_table_and_never_the_detection_logic() {
+        assert_eq!(sources("T"), found(&["T"], "['T']\n| count"));
         assert_eq!(
-            sources("SecurityEvent | where EventID == 4625 | summarize count() by Account"),
-            found(
-                &["SecurityEvent"],
-                "SecurityEvent\n| where EventID == 4625\n| count"
-            )
+            sources("SecurityEvent | where EventID == 1102 | summarize count() by Account"),
+            found(&["SecurityEvent"], "['SecurityEvent']\n| count")
         );
         assert_eq!(
-            sources(
-                "T | where a == 1 | where b == 2 | filter c == 3 | extend d = 1 | where d == 1"
-            ),
-            found(
-                &["T"],
-                "T\n| where a == 1\n| where b == 2\n| filter c == 3\n| count"
-            )
+            sources("let n = 5; T | where a == n | project a"),
+            found(&["T"], "['T']\n| count")
         );
         assert_eq!(
-            sources("T | project a | where a == 1"),
-            found(&["T"], "T\n| count")
+            sources("T | where a == 1 | where t > ago(1h) | where b == 2"),
+            found(&["T"], "['T']\n| count")
         );
+        let filter = source_filter("T | where EventID == 1102").unwrap();
+        assert!(!filter.count_query.contains("where"));
     }
 
     #[test]
-    fn a_where_that_needs_more_than_the_rows_of_the_table_ends_the_filter() {
-        for (text, count) in [
-            (
-                "T | where a == 1 | where t > ago(1h) | where b == 2",
-                "T\n| where a == 1\n| count",
-            ),
-            ("T | where t > now() | where b == 2", "T\n| count"),
-            (
-                "T | where a in (T | project a) | where b == 2",
-                "T\n| count",
-            ),
-            (
-                "T | where a == toscalar(T | count) | where b == 2",
-                "T\n| count",
-            ),
-            ("T | where a == rand() | where b == 2", "T\n| count"),
-            ("T | where a == stored_fn() | where b == 2", "T\n| count"),
-            ("T | where a == // inside\n 1 | where b == 2", "T\n| count"),
-            (
-                "T | where a == 1 // between\n | where b == 2",
-                "T\n| where a == 1\n| where b == 2\n| count",
-            ),
-        ] {
-            let filter = source_filter(text).unwrap_or_else(|| panic!("`{text}`"));
-            assert_eq!(filter.count_query, count, "`{text}`");
-            assert_eq!(filter.sources[0], "T", "`{text}`");
-        }
-    }
-
-    #[test]
-    fn a_where_that_reads_another_table_makes_it_a_source_and_drops_every_where() {
-        assert_eq!(
-            sources("T | where a in (U | project a) | where b == 2"),
-            found(&["T", "U"], "union T, U\n| count")
-        );
-    }
-
-    #[test]
-    fn a_query_with_several_tables_is_counted_by_their_union_with_no_where() {
+    fn every_table_the_query_reads_is_counted_once_by_their_union() {
         assert_eq!(
             sources("SecurityEvent | where a == 1 | join (Other | where z) on k | where q"),
             found(
                 &["SecurityEvent", "Other"],
-                "union SecurityEvent, Other\n| count"
+                "union ['SecurityEvent'], ['Other']\n| count"
             )
         );
         assert_eq!(
             sources("union A, B | where x"),
-            found(&["A", "B"], "union A, B\n| count")
+            found(&["A", "B"], "union ['A'], ['B']\n| count")
         );
         assert_eq!(
             sources("A | lookup B on k"),
-            found(&["A", "B"], "union A, B\n| count")
+            found(&["A", "B"], "union ['A'], ['B']\n| count")
+        );
+        assert_eq!(
+            sources("T | where a in (U | project a)"),
+            found(&["T", "U"], "union ['T'], ['U']\n| count")
+        );
+        assert_eq!(
+            sources("T | where a == toscalar(U | count)"),
+            found(&["T", "U"], "union ['T'], ['U']\n| count")
         );
     }
 
     #[test]
-    fn a_table_read_twice_is_one_source_and_loses_its_where() {
+    fn a_table_read_twice_is_one_source() {
         assert_eq!(
             sources("T | where a == 1 | join (T | where b == 2) on k"),
-            found(&["T"], "T\n| count")
+            found(&["T"], "['T']\n| count")
         );
     }
 
@@ -1564,33 +1495,52 @@ mod tests {
     fn a_table_inside_a_let_is_the_source_and_the_name_it_binds_is_not() {
         assert_eq!(
             sources("let t = Foo | where x == 1; t | take 1"),
-            found(&["Foo"], "Foo\n| count")
-        );
-        assert_eq!(
-            sources("let n = 5; T | where a == n"),
-            found(&["T"], "T\n| where a == n\n| count")
+            found(&["Foo"], "['Foo']\n| count")
         );
     }
 
     #[test]
-    fn a_quoted_table_name_is_quoted_again_when_it_is_not_an_identifier() {
+    fn every_name_is_bracket_quoted_so_that_a_keyword_or_an_odd_name_reads_as_a_table() {
         assert_eq!(
             sources("['my-table'] | where a == 1"),
-            found(&["my-table"], "['my-table']\n| where a == 1\n| count")
+            found(&["my-table"], "['my-table']\n| count")
         );
         assert_eq!(
             sources("['Plain'] | where a"),
-            found(&["Plain"], "Plain\n| where a\n| count")
+            found(&["Plain"], "['Plain']\n| count")
         );
-        assert_eq!(sources("['_x1'] | take 1"), found(&["_x1"], "_x1\n| count"));
+        assert_eq!(
+            sources("['print'] | take 1"),
+            found(&["print"], "['print']\n| count")
+        );
         assert_eq!(
             sources("['9lives']"),
             found(&["9lives"], "['9lives']\n| count")
         );
-        assert_eq!(table_name("it's"), None);
-        assert_eq!(table_name("back\\slash"), None);
-        assert_eq!(table_name(""), None);
         assert_eq!(table_name("a b"), Some("['a b']".to_owned()));
+    }
+
+    #[test]
+    fn a_wildcard_table_or_a_name_that_cannot_be_written_back_names_no_source() {
+        for text in [
+            "* | take 1",
+            "union Sign*, Other",
+            "union withsource=T Sign*",
+            "search in (T*) \"x\"",
+            "Sign* | where a",
+            "T | union Sign*",
+            "union Sign*, Other | where a",
+            "database(\"d\").T | take 1",
+            "T | join (database(\"d\").U) on k",
+            "stored_fn() | where a",
+            "T | join stored_fn() on k",
+            "T | join (table(\"U\")) on k",
+        ] {
+            assert_eq!(sources(text), None, "`{text}`");
+        }
+        for name in ["*", "Sign*", "a?b", "it's", "back\\slash", "a\nb", ""] {
+            assert_eq!(table_name(name), None, "{name:?}");
+        }
     }
 
     #[test]

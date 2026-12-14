@@ -257,9 +257,10 @@ mod tests {
             })
         );
         assert_eq!(
-            source_filter(LanguageId::Exabeam, "a:1"),
-            Some(SourceFilter::new(Vec::<String>::new(), "a:1"))
+            source_filter(LanguageId::Exabeam, "product:Okta a:1"),
+            Some(SourceFilter::new(["Okta"], "product:Okta"))
         );
+        assert_eq!(source_filter(LanguageId::Exabeam, "a:1"), None);
     }
 
     #[test]
@@ -277,10 +278,8 @@ mod tests {
                 substitutions: 0
             })
         );
-        assert_eq!(
-            source_filter(LanguageId::Lucene, "a:b"),
-            Some(SourceFilter::new(Vec::<String>::new(), "a:b"))
-        );
+        // The query is the detection logic: there is no source to count from the text.
+        assert_eq!(source_filter(LanguageId::Lucene, "a:b"), None);
     }
 
     #[test]

@@ -270,24 +270,42 @@ a lookup file, a context table) is `Unknown`, and `Unsupported` to rebase where 
 |---|---|---|---|---|
 | CQL | filters, `case`/`match`, `:=`, calls of per-event functions | an aggregating function, `[count()]`, `join`, `selfJoinFilter`, `sample`, `defineTable`, `remoteTable`, `head`/`tail`/`sort`/`top` | `now()` becomes epoch milliseconds; `start()`/`end()` are time-relative and `Unsupported` | every function of `data/catalogs/cql/functions.toml` is in `FUNCTIONS` |
 | Exabeam | a filter, `FROM`, `WHERE`, `SELECT` of fields and `RGX_EXTRACT`, `ORDER-BY` | `GROUP-BY`, `COUNT`/`MIN`/`MAX`/`SUM`/`AVG`, `SELECT DISTINCT`, `LIMIT`, `FOREACH` | none: absolute ranges only, so the text is its own rebase | the five aggregates and `RGX_EXTRACT` are in `COLUMN_FUNCTIONS` |
-| Lucene (Graylog, Carbon Black) | every query that parses (one grammar serves both dialects) | none: a Graylog aggregation is the block's `series`/`group_by`, which the alert model reads | no function; date math in a range bound (`[now-1h TO now]`) is time-relative and `Unsupported` | the corpus (`tests/backtest_classify.rs`) |
+| Lucene (Graylog, Carbon Black) | every query that parses (one grammar serves both dialects) | none: a Graylog aggregation is the block's `series`/`group_by`, which the alert model reads | no function; date math in a range bound, quoted or not, or after a comparison (`[now-1h TO now]`, `t:>now-1h`) is time-relative and `Unsupported` | the corpus (`tests/backtest_classify.rs`) |
 
 SentinelOne's PowerQuery and Datadog's search syntax need no classification: their plan is always `Estimate`
 (streaming), and neither is a language of this crate. This issue adds none.
 
-**The source filter** is the part of a query that names where events come from. The result is the scaffold's
-`SourceFilter { sources, count_query }` (not the `{ text, kind }` the issue sketched: `opentide-connectors`'s
-`SourceRequest` already holds this type, and the spec counts several sources and sums them). `count_query` counts
-**every** listed source in one query, so that its result is their sum; where one query cannot, the answer is `None`,
-never a partial filter. `None` also for a filter that names no useful source.
+**The source filter** is the source only, never the detection logic. The spec counts the source's events "with the
+rule's source filter alone (the table, index, data view, repository or stream, before the detection logic)", so a
+`no_data` result means "the source had no events", not "the rule's filter matched nothing": a rule for a rare event
+(`EventID == 1102`) that is correctly quiet must not read `no_data`. Issue #3643 also asked for the `where` clauses
+before the first aggregation; the spec wins, and a test per language holds a detection predicate out of the count.
+A later change to what is counted is a change to these functions only.
+
+The result is the scaffold's `SourceFilter { sources, count_query }` (not the `{ text, kind }` the issue sketched:
+`opentide-connectors`'s `SourceRequest` already holds this type, and the spec counts several sources and sums them).
+`count_query` counts **every** listed source in one query, so that its result is their sum. The answer is `None`
+whenever one query cannot, whenever the query may read a source the filter does not name, and for a filter that
+names no useful source: never a partial filter.
 
 | Language | Sources | `count_query` | `None` when |
 |---|---|---|---|
-| KQL | `Shape.tables`, once each (a `let`-bound name is not one) | `T \| where .. \| count` for one table and the `where`s that follow it directly (up to one that reads the clock, another table or a non-per-row function); `union A, B \| count` for several, without `where` | no table (`print`, `datatable`), a name that cannot be written back, no parse |
-| SPL | the `index=` values of the first search, else `sourcetype=`, else `source=` (an `(index=a OR index=b)` group is two) | those terms, with the narrowing ones, `\| stats count` | `index=*`, a negated or non-equality term, two of the primary field, a top-level `OR`, a first stage that is not a search |
-| CQL | the leading `#repo=` / `#type=` tags, as one entry | `<tags> \| count()` | the query starts with a free-text term, a field or another tag, `#repo=*`, a repeated tag |
-| Exabeam | the `FROM` tables, none when absent | the filters of the first statement (implicit and `WHERE`), joined with `AND` | no filter, or a `FOREACH` first |
-| Lucene | none: a stream or watchlist is the block's setting | the query itself | no parse |
+| KQL | `Shape.tables`, once each (a `let`-bound name is not one) | `['T'] \| count`, or `union ['A'], ['B'] \| count`; names are always bracket-quoted | no table (`print`, `datatable`); a wildcard (`*`, `Sign*`, a `union` or `search` leg), a table of another database, a stored function or `table()` (a quoted wildcard would count 0, and the others are sources the shape does not list); no parse |
+| SPL | the `index=` (or `index IN (...)`) values of the first search, else `sourcetype=`, else `source=`; `(index=a OR index=b)` is two | those terms with the narrowing ones, `\| stats count` | `index=*`; a negated or non-equality term; two of the primary field; a top-level `OR`; a first stage that is not a search; a subsearch, `join`, `append`, `appendcols`, `union`, `multisearch`, `tstats`, `from`, a lookup or a macro anywhere (another source) |
+| CQL | the leading `#repo=` / `#type=` tags, as one entry | `<tags> \| count()` | the query starts with a free-text term, a field or another tag; `#repo=*`; a repeated tag; `join`, `selfJoin`, `selfJoinFilter`, `correlate`, `defineTable`, `readFile`, a saved query, a parameter or an unknown function anywhere |
+| Exabeam | the `product` values of the first statement (else `vendor`) | the `product` and `vendor` terms, joined with `AND` | no top-level conjunct on either field; two of the primary field; a comparison, range or negated term |
+| Lucene (Graylog, Carbon Black) | none | none: the query is the detection logic | always. The Graylog backtester counts its streams; Carbon Black's reports that it cannot say |
+
+**Exabeam's `|`.** Between statements it is a pipeline, not a union: each statement works on the output of the one
+before, so the events all come from the first statement and its source is the query's. `product` and `vendor` are the
+Common Information Model's fields for what produced the event; the others (`activity_type`, `outcome`, ...) are the
+rule's.
+
+**CQL and lookup files.** A call that is given a named argument `file` (`match(file=...)`, `wildcard(file=...)`) is
+`Unknown`, like `lookup` and `hashMatch`: it is per event, but the file is the tenant's, and one that changes between
+runs changes the result. The grammar's node kinds are held by a table too (`NODES` in `cql.rs` and `exabeam.rs`,
+checked against `debug_productions` and `debug_node_kinds`), so a node kind added to either grammar fails a test until
+it is classified, and one the table lacks is `Unknown`, never row-wise.
 
 **Lucene and date math.** The issue said Lucene is never time-relative. That was wrong about date math in a range
 (`[now-1h TO now]`, which `query_string` takes): such a query is time-relative and `Unsupported` to rebase, so it is

@@ -29,7 +29,9 @@
 //! The repository and type tags the query starts with (`#repo=base_sensor #type=json`): the
 //! leading terms of its first step, as long as each is a `#repo=` or `#type=` tag with a value that
 //! is not all wildcard. A query that starts with a free-text term, a field or any other tag names no
-//! source, and one that repeats a tag (`#repo=a #repo=b`, a conjunction no event satisfies) is `None`.
+//! source, one that repeats a tag (`#repo=a #repo=b`, a conjunction no event satisfies) is `None`, and
+//! so is one that may read another source (`join`, `selfJoin`, `correlate`, `defineTable`, a saved query,
+//! a parameter): the spec counts every source and sums them.
 
 use jiff::Timestamp;
 use opentide_cql::{SyntaxKind as K, SyntaxNode};
@@ -273,14 +275,98 @@ fn tree(text: &str) -> Option<SyntaxNode> {
         .then_some(root)
 }
 
+/// What a node of the tree says of the shape of the query it is in.
+#[derive(Debug, Clone, Copy)]
+enum Part {
+    /// Nothing: a node a filter, an argument or a value is made of.
+    Neutral,
+    /// That class, wherever the node is.
+    Shape(QueryShape),
+    /// A call: the class of its function.
+    Call,
+}
+
+/// Every node kind of the tree (`opentide_cql::debug_productions`) with what it says. A test lists
+/// the tree's kinds against this table, so a kind added to the grammar fails it until it is
+/// classified here; a kind the table does not list is [`Unknown`], never row-wise.
+const NODES: &[(K, Part)] = &[
+    (K::LINE_COMMENT, Part::Neutral),
+    (K::BLOCK_COMMENT, Part::Neutral),
+    (K::SOURCE_FILE, Part::Neutral),
+    // A pipeline is a query: what it holds says what it is.
+    (K::PIPELINE, Part::Shape(RowWise)),
+    (K::AND_FILTER, Part::Neutral),
+    (K::OR_FILTER, Part::Neutral),
+    (K::NOT_FILTER, Part::Neutral),
+    (K::PARENTHESIZED_FILTER, Part::Neutral),
+    (K::FIELD_FILTER, Part::Neutral),
+    (K::FREE_TEXT, Part::Neutral),
+    (K::FIELD_NAME, Part::Neutral),
+    (K::UNQUOTED_PATTERN, Part::Neutral),
+    (K::TAG, Part::Neutral),
+    (K::STRING, Part::Neutral),
+    (K::NUMBER, Part::Neutral),
+    (K::BOOLEAN, Part::Neutral),
+    (K::AND, Part::Neutral),
+    (K::OR, Part::Neutral),
+    (K::NOT, Part::Neutral),
+    // `!f()`: the call it holds says what it is.
+    (K::NEGATED_FUNCTION_CALL, Part::Neutral),
+    (K::ASSIGNMENT, Part::Neutral),
+    (K::FIELD_SHORTHAND, Part::Neutral),
+    // `[count(), sum(x)]`: the statistics shorthand aggregates.
+    (K::STATS_SHORTHAND, Part::Shape(Aggregating)),
+    // `a <=> b`: a link constraint of a join, whose rows the tree does not show.
+    (K::LINK_CONSTRAINT, Part::Shape(Unknown)),
+    // The branches of a `case` or a `match` are pipelines, which are read on their own.
+    (K::CASE_STATEMENT, Part::Neutral),
+    (K::CASE_BRANCH, Part::Neutral),
+    (K::MATCH_STATEMENT, Part::Neutral),
+    (K::MATCH_BRANCH, Part::Neutral),
+    // A saved query's body is stored in the tenant.
+    (K::SAVED_QUERY, Part::Shape(Unknown)),
+    (K::SAVED_QUERY_NAME, Part::Neutral),
+    (K::SAVED_QUERY_ARGUMENT, Part::Neutral),
+    (K::ARGUMENT_NAME, Part::Neutral),
+    // `?name`: the text it stands for is the tenant's.
+    (K::QUERY_PARAMETER, Part::Shape(Unknown)),
+    (K::PARAMETER_DEFAULT, Part::Neutral),
+    (K::PARAMETER_NAME, Part::Neutral),
+    (K::REGEX, Part::Neutral),
+    (K::REGEX_PATTERN, Part::Neutral),
+    (K::REGEX_FLAGS, Part::Neutral),
+    (K::FUNCTION_CALL, Part::Call),
+    (K::FUNCTION_NAME, Part::Neutral),
+    (K::ARGUMENT_LIST, Part::Neutral),
+    (K::ARGUMENT, Part::Neutral),
+    (K::NAMED_ARGUMENT, Part::Neutral),
+    (K::ATTRIBUTED_EXPRESSION, Part::Neutral),
+    (K::EXPRESSION_ATTRIBUTE, Part::Neutral),
+    (K::IDENTIFIER, Part::Neutral),
+    (K::BINARY_EXPRESSION, Part::Neutral),
+    (K::UNARY_EXPRESSION, Part::Neutral),
+    (K::PARENTHESIZED_EXPRESSION, Part::Neutral),
+    // `{ ... }` holds a pipeline, which is read on its own.
+    (K::SUBQUERY, Part::Neutral),
+    (K::NAMED_SUBQUERY, Part::Neutral),
+    (K::ARRAY, Part::Neutral),
+];
+
+/// What the table says of the kind `kind`; `None` for a kind it does not list.
+fn listed(kind: K) -> Option<Part> {
+    NODES
+        .iter()
+        .find(|(listed, _)| *listed == kind)
+        .map(|(_, part)| *part)
+}
+
 /// The class of one node of the tree, `None` for the ones that say nothing of it.
 fn part(node: &SyntaxNode) -> Option<QueryShape> {
-    match node.kind() {
-        K::PIPELINE => Some(RowWise),
-        K::FUNCTION_CALL => Some(call_shape(node)),
-        K::STATS_SHORTHAND => Some(Aggregating),
-        K::SAVED_QUERY | K::QUERY_PARAMETER | K::LINK_CONSTRAINT => Some(Unknown),
-        _ => None,
+    match listed(node.kind()) {
+        None => Some(Unknown),
+        Some(Part::Neutral) => None,
+        Some(Part::Shape(shape)) => Some(shape),
+        Some(Part::Call) => Some(call_shape(node)),
     }
 }
 
@@ -289,15 +375,29 @@ fn function_name(call: &SyntaxNode) -> Option<String> {
     call.first_token().map(|t| t.text().to_owned())
 }
 
-/// The class of a call: the table's, [`Unknown`] for a function the catalog does not have.
+/// The class of a call: the table's, [`Unknown`] for a function the catalog does not have, and
+/// [`Unknown`] for a call that is given a lookup file (`match(file="x.csv", ...)`, `wildcard(file=...)`):
+/// the rows of the file are the tenant's, and a file that changes between runs changes the result.
 fn call_shape(call: &SyntaxNode) -> QueryShape {
     let Some(name) = function_name(call) else {
         return Unknown;
     };
     match opentide_cql::catalog::Catalog::cached().function(&name) {
+        Some(_) if reads_file(call) => Unknown,
         Some(function) => FUNCTIONS.shape(&function.name.to_ascii_lowercase()),
         None => Unknown,
     }
+}
+
+/// Whether `call` is given a named argument `file`.
+fn reads_file(call: &SyntaxNode) -> bool {
+    call.descendants()
+        .filter(|node| node.kind() == K::NAMED_ARGUMENT)
+        .filter(|named| named.parent().and_then(|list| list.parent()).as_ref() == Some(call))
+        .filter_map(|named| named.first_child())
+        .any(|name| {
+            name.kind() == K::ARGUMENT_NAME && name.text().to_string().eq_ignore_ascii_case("file")
+        })
 }
 
 /// The catalog's lower-case name of the function `call` calls; `None` for one it does not have.
@@ -372,9 +472,39 @@ pub(super) fn rebase(text: &str, now: Timestamp) -> Result<Rebase, NotRebasable>
     })
 }
 
+/// The functions that read events of a source of their own: a join, a correlation, a table.
+const OTHER_SOURCE_FUNCTIONS: &[&str] = &[
+    "correlate",
+    "definetable",
+    "join",
+    "readfile",
+    "remotetable",
+    "selfjoin",
+    "selfjoinfilter",
+];
+
+/// Whether the query may read events of a source other than its first: a call that joins or reads
+/// a table, a saved query or a parameter, which hide what they read.
+fn reads_another_source(root: &SyntaxNode) -> bool {
+    root.descendants().any(|node| match node.kind() {
+        K::SAVED_QUERY | K::QUERY_PARAMETER => true,
+        K::FUNCTION_CALL => {
+            catalog_name(&node).is_none_or(|name| OTHER_SOURCE_FUNCTIONS.contains(&name.as_str()))
+        }
+        _ => false,
+    })
+}
+
 /// The `#repo` and `#type` tags `text` starts with, and a query that counts their events.
+///
+/// `None` when the query may read another source (see [`reads_another_source`]): the spec counts
+/// every source and sums them, and one count of the first would report `no_data` for a rule whose
+/// other source has events.
 pub(super) fn source_filter(text: &str) -> Option<SourceFilter> {
     let root = tree(text)?;
+    if reads_another_source(&root) {
+        return None;
+    }
     let first = root.first_child()?.first_child()?;
     let terms: Vec<SyntaxNode> = match first.kind() {
         K::FIELD_FILTER => vec![first],
@@ -771,5 +901,80 @@ mod tests {
     fn a_tag_after_a_term_that_is_no_source_is_not_one() {
         let filter = source_filter("#repo=x foo #type=json").unwrap();
         assert_eq!(filter.sources, ["#repo=x"]);
+    }
+
+    #[test]
+    fn every_node_kind_of_the_tree_is_classified_and_the_table_lists_only_those() {
+        let kinds = opentide_cql::debug_productions();
+        assert_eq!(kinds.len(), 52, "the grammar has gained or lost node kinds");
+        let name = |kind: K| format!("{kind:?}").to_ascii_lowercase();
+        for kind in &kinds {
+            assert!(
+                NODES.iter().any(|(listed, _)| name(*listed) == *kind),
+                "`{kind}` has no class in NODES"
+            );
+        }
+        for (listed, _) in NODES {
+            assert!(
+                kinds.contains(&name(*listed)),
+                "NODES lists `{listed:?}`, which the tree does not have"
+            );
+        }
+        assert_eq!(NODES.len(), kinds.len());
+    }
+
+    #[test]
+    fn a_node_kind_the_table_does_not_list_is_not_told() {
+        // `ERROR` is a kind of the tree that a clean parse never has: it is not in the table.
+        assert!(listed(K::ERROR).is_none());
+        assert!(listed(K::PIPELINE).is_some());
+    }
+
+    #[test]
+    fn a_call_given_a_lookup_file_is_not_told_like_lookup() {
+        for text in [
+            "match(file=\"x.csv\", field=a)",
+            "a=1 | MATCH(FILE=\"x.csv\", field=a)",
+            "wildcard(file=\"x.csv\", field=a)",
+            "a=1 | cidr(a, file=\"x.csv\")",
+        ] {
+            assert_eq!(classify(text), Unknown, "`{text}`");
+        }
+        // The same functions with no file are per event, and a `file` deeper in is not the call's.
+        assert_eq!(classify("match(field=a, value=\"x\")"), RowWise);
+        assert_eq!(
+            classify("a=1 | eval(b = format(\"%s\", field=[a]))"),
+            RowWise
+        );
+    }
+
+    #[test]
+    fn a_query_that_may_read_another_source_names_none() {
+        for text in [
+            "#repo=a | join({#repo=b}, field=x)",
+            "#repo=a | selfJoin(x, where=[{a=1}, {b=2}])",
+            "#repo=a | selfJoinFilter(field=x, where=[{a=1}, {b=2}])",
+            "#repo=a | defineTable({#repo=b}, name=t)",
+            "#repo=a | $\"saved\"()",
+            "#repo=a b=?p",
+            "#repo=a | unknownFunction()",
+            "#repo=a | correlate(x={#repo=b}, y={#repo=c})",
+        ] {
+            assert_eq!(source_filter(text), None, "`{text}`");
+        }
+        // A query that aggregates over one source still names it.
+        assert_eq!(
+            source_filter("#repo=a | groupBy([x])").unwrap().sources,
+            ["#repo=a"]
+        );
+    }
+
+    #[test]
+    fn a_detection_predicate_is_not_in_the_count() {
+        let filter = source_filter(
+            "#repo=base_sensor #event_simpleName=ProcessRollup2 CommandLine=/mimikatz/",
+        )
+        .unwrap();
+        assert_eq!(filter.count_query, "#repo=base_sensor | count()");
     }
 }

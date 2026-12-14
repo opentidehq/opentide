@@ -70,7 +70,9 @@ fn rules_below(dir: &str, extension: &str) -> Vec<(String, String)> {
     rules
 }
 
-/// How many of the rules have a source filter, and how many read the clock.
+/// How many of the rules have a source filter, and how many read the clock: a clock reader is
+/// `now()`, `start()` or `end()`, or what the tree does not show and so may hide one (a saved query,
+/// a parameter, a function the catalog lacks).
 fn sources_and_clocks(language: LanguageId, rules: &[(String, String)]) -> (usize, usize) {
     let filters = rules
         .iter()
@@ -129,15 +131,30 @@ fn the_spl_rules_of_the_corpus_are_classified_with_these_shares() {
 fn the_cql_rules_of_the_corpus_are_classified_with_these_shares() {
     let rules = rules_below("cql", ".cql");
     assert_eq!(rules.len(), 45, "the corpus has gained or lost rules");
-    assert_eq!(shares(LanguageId::Cql, &rules), (5, 38, 2));
+    assert_eq!(shares(LanguageId::Cql, &rules), (4, 38, 3));
+    // The four that fold: a wrongly row-wise rule here is a reviewed diff.
+    assert_eq!(
+        named(LanguageId::Cql, &rules, QueryShape::RowWise),
+        [
+            "log-sources/fluentbit.cql",
+            "parsers-only/cisco-asa.cql",
+            "parsers-only/fortinet-fortigate.cql",
+            "parsers-only/squid-proxy.cql"
+        ]
+    );
     assert_eq!(
         named(LanguageId::Cql, &rules, QueryShape::Unknown),
         [
+            "log-sources/1-password-audit.cql",
             "parsers-only/deciso-opnsense.cql",
             "queries-only/httprequestdetect.cql"
         ]
     );
-    assert_eq!(sources_and_clocks(LanguageId::Cql, &rules), (5, 26));
+    // None starts with a `#repo=` or `#type=` tag, which is what names a source in CQL. 26 read the
+    // clock: `end()` (16) and `start()` (4), the search's own span, `now()` (8), and saved queries
+    // (`$name()`, 9), which may hide one.
+    assert_eq!(all_sources(LanguageId::Cql, &rules), []);
+    assert_eq!(sources_and_clocks(LanguageId::Cql, &rules), (0, 26));
 }
 
 #[test]
@@ -152,7 +169,15 @@ fn the_exabeam_rules_of_the_corpus_are_classified_with_these_shares() {
             "privileged-login-outside-jump-hosts.rule.exabeam"
         ]
     );
-    assert_eq!(sources_and_clocks(LanguageId::Exabeam, &rules), (16, 0));
+    // One rule names its source (`vendor`); the others filter on the event, which is detection.
+    assert_eq!(
+        all_sources(LanguageId::Exabeam, &rules),
+        [(
+            "windows-log-cleared.rule.exabeam".to_owned(),
+            vec!["Microsoft".to_owned()]
+        )]
+    );
+    assert_eq!(sources_and_clocks(LanguageId::Exabeam, &rules), (1, 0));
 }
 
 #[test]
@@ -160,7 +185,7 @@ fn the_lucene_rules_of_the_corpus_are_classified_with_these_shares() {
     let rules = rules("lucene", ".lucene");
     assert_eq!(rules.len(), 10, "the corpus has gained or lost rules");
     assert_eq!(shares(LanguageId::Lucene, &rules), (10, 0, 0));
-    assert_eq!(sources_and_clocks(LanguageId::Lucene, &rules), (10, 0));
+    assert_eq!(sources_and_clocks(LanguageId::Lucene, &rules), (0, 0));
 }
 
 #[test]
@@ -168,7 +193,17 @@ fn the_carbon_black_rules_of_the_corpus_are_classified_with_these_shares() {
     let rules = rules("lucene-carbon-black", ".lucene");
     assert_eq!(rules.len(), 40, "the corpus has gained or lost rules");
     assert_eq!(shares(LanguageId::Lucene, &rules), (40, 0, 0));
-    assert_eq!(sources_and_clocks(LanguageId::Lucene, &rules), (40, 0));
+    assert_eq!(sources_and_clocks(LanguageId::Lucene, &rules), (0, 0));
+}
+
+/// Every `source_filter` of the corpus, per language, as its sources.
+fn all_sources(language: LanguageId, rules: &[(String, String)]) -> Vec<(String, Vec<String>)> {
+    rules
+        .iter()
+        .filter_map(|(name, text)| {
+            source_filter(language, text).map(|filter| (name.clone(), filter.sources))
+        })
+        .collect()
 }
 
 proptest! {
@@ -183,6 +218,34 @@ proptest! {
         }
         for language in [LanguageId::Kql, LanguageId::Spl, LanguageId::Cql, LanguageId::Exabeam, LanguageId::Lucene] {
             let _ = source_filter(language, &text);
+        }
+    }
+
+    #[test]
+    fn no_pipeline_of_kql_or_spl_source_words_panics_and_a_source_filter_is_never_a_filter_on_detection(
+        words in proptest::collection::vec(
+            prop::sample::select(vec![
+                "T", "U", "|", "where", "let", "x", "=", "5", ";", "union", "join", "(", ")", "on", "k",
+                "['q']", "Sign*", "*", "database(\"d\").T", "table(\"U\")", "lookup", "ago(1h)",
+                "index=main", "index=*", "index", "IN", "sourcetype=s", "source=\"/x\"", "OR", "NOT",
+                "[", "]", "search", "append", "`m`", "host=h", "stats", "count",
+            ]),
+            0..30,
+        )
+    ) {
+        let text = words.join(" ");
+        for language in [LanguageId::Kql, LanguageId::Spl] {
+            if let Some(filter) = source_filter(language, &text) {
+                prop_assert!(!filter.sources.is_empty(), "{:?} `{}`", language, text);
+                prop_assert!(!filter.count_query.contains("ago("), "{:?} `{}`", language, text);
+                prop_assert!(!filter.count_query.contains("host=h"), "{:?} `{}`", language, text);
+                // What it counts, it classifies as a query that parses.
+                prop_assert!(
+                    rebase(language, &text, "2026-12-04T01:00:00Z".parse().unwrap())
+                        != Err(NotRebasable::Malformed),
+                    "{:?} `{}`", language, text
+                );
+            }
         }
     }
 
