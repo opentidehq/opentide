@@ -668,6 +668,43 @@ def test_a_budget_the_command_would_refuse_is_a_usage_error_and_nothing_is_sent(
         assert Console.asked == []
 
 
+def test_a_number_past_the_machines_width_is_a_usage_error_never_an_overflow_error() -> None:
+    for options in (
+        {"max_queries_per_rule": 2**70},
+        {"max_queries_per_rule": 2**33},
+        {"phases": 2**64},
+        {"phases": 2**2000},
+    ):
+        with pytest.raises(OpentideError) as raised:
+            plan(RULE, "sentinel_one", now=NOW, **options)
+        assert raised.value.code == "usage_invalid_value", options
+        # A positive count is not "from 0 up": the message names its range.
+        assert "from 1 to 4294967295" in str(raised.value), options
+    with console(THREE_DAYS) as url:
+        connection = connect(url)
+        for options in (
+            {"budget_daily_mean": 1.0, "budget_daily_peak": 2**70},
+            {"budget_daily_mean": 2**2000, "budget_daily_peak": 1},
+            {"timeout": 2**2000},
+            {"max_queries_per_rule": 2**70},
+        ):
+            with pytest.raises(OpentideError) as raised:
+                run(connection.backtest(RULE, window="3d", now=NOW, **options))
+            assert raised.value.code == "usage_invalid_value", options
+        assert Console.asked == []
+
+
+def test_each_half_of_a_budget_pair_names_the_one_that_is_missing() -> None:
+    with console(THREE_DAYS) as url:
+        connection = connect(url)
+        with pytest.raises(OpentideError) as raised:
+            run(connection.backtest(RULE, now=NOW, budget_daily_mean=1.0))
+        assert "budget_daily_mean: needs budget_daily_peak" in str(raised.value)
+        with pytest.raises(OpentideError) as raised:
+            run(connection.backtest(RULE, now=NOW, budget_daily_peak=1))
+        assert "budget_daily_peak: needs budget_daily_mean" in str(raised.value)
+
+
 def test_a_window_between_two_days_that_is_too_long_says_it_without_the_commands_flags() -> None:
     with pytest.raises(OpentideError) as raised:
         plan(RULE, "sentinel_one", from_date="2026-01-01", to_date="2026-04-02", now=NOW)

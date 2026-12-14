@@ -384,6 +384,12 @@ impl BacktestPlan {
 /// The plan for `rule` on `platform`, offline: no tenant, no credential, no
 /// network.
 ///
+/// It has no tenant, so it applies no workspace `[[modifiers]]`: for a
+/// workspace that has some, the queries can differ from the ones
+/// [`Connection::backtest`](crate::connectors::Connection::backtest) sends. A
+/// budget in [`BacktestOptions`] is the caller's: the document's `budget.from`
+/// still names `[budget]`.
+///
 /// # Errors
 ///
 /// [`Error::Connector`]: `operation_unsupported` for a platform or a rule
