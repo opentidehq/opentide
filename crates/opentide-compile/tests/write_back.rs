@@ -435,6 +435,32 @@ fn two_findings_that_write_one_field_differently_write_neither_in_any_order() {
 }
 
 #[test]
+fn a_finding_in_two_contested_groups_has_one_entry_naming_both() {
+    let (ws, _) = workspace();
+    let both = |query: &str, severity: &str| {
+        sentinel(
+            &format!(r#"{{"properties":{{"query":"{query} | take 1","severity":"{severity}"}}}}"#),
+            &["properties.query", "properties.severity"],
+        )
+    };
+    let write_back = plan(
+        &ws,
+        &[both("A", "High"), both("B", "Low"), both("A", "High")],
+        &options(),
+    );
+    let mut per_finding = [0usize; 3];
+    for entry in &write_back.not_expressible {
+        per_finding[entry.finding] += 1;
+    }
+    assert_eq!(per_finding, [1, 1, 1], "{:?}", write_back.not_expressible);
+    let reason = &write_back.not_expressible[0].reason;
+    assert!(
+        reason.matches("different values").count() >= 2,
+        "names every contested field: {reason}"
+    );
+}
+
+#[test]
 fn a_bad_date_writes_nothing() {
     let (ws, _) = workspace();
     let mut bad = options();
@@ -1591,10 +1617,12 @@ fn a_write_that_fails_puts_back_the_files_written_before_it() {
         "{error:?}"
     );
     let message = error.to_string();
-    assert!(
-        message.contains("disk full") && message.contains("put back"),
-        "{message}"
-    );
+    assert!(message.contains("put back"), "{message}");
+    // The workspace's own path and the OS's text are not in it: the file is
+    // named by its place in the workspace, the failure by its kind.
+    assert!(!message.contains("/ws/"), "{message}");
+    assert!(!message.contains("disk full"), "{message}");
+    assert!(message.contains("other error"), "{message}");
     for file in write_back.files() {
         assert_eq!(
             String::from_utf8(fs.read(&file.path).unwrap()).unwrap(),
@@ -1643,7 +1671,11 @@ fn a_failed_restore_does_not_stop_the_others_and_is_named() {
     let opentide_compile::write_back::ApplyError::Io { not_restored, .. } = &error else {
         panic!("{error:?}");
     };
-    assert_eq!(not_restored, &[write_back.files()[0].path.clone()]);
+    let first = write_back.files()[0].path.clone();
+    assert_eq!(
+        not_restored,
+        &[first.strip_prefix("/ws").unwrap().to_path_buf()]
+    );
     assert!(
         error.to_string().contains("could not be put back"),
         "{error}"

@@ -1870,6 +1870,14 @@ mod tests {
     /// parts, outside its tests.
     fn words(source: &str) -> Vec<String> {
         let code = source.split("#[cfg(test)]").next().unwrap();
+        // Comments (which quote codes in prose) and escaped quotes are not
+        // literals' edges.
+        let code: String = code
+            .lines()
+            .map(|line| line.split("//").next().unwrap_or_default())
+            .collect::<Vec<_>>()
+            .join("\n")
+            .replace("\\\"", "");
         code.split('"')
             .skip(1)
             .step_by(2)
@@ -1901,15 +1909,12 @@ mod tests {
             "sysdig_policy_membership",
             "sysdig_policy_name",
             "policy_id",
-            "no_field_identified",
-            "not_deployed",
         ];
         let listed: Vec<&str> = REASON_CODES.iter().map(|(code, _)| *code).collect();
         let engine: Vec<&str> = opentide_compile::write_back::CODES
             .iter()
             .map(|(code, _)| *code)
             .collect();
-        // `no_field_identified` and `not_deployed` are the engine's too.
         for source in [
             include_str!("drift_fix.rs"),
             include_str!("drift_fix_repository.rs"),

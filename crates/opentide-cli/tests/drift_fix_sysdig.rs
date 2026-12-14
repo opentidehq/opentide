@@ -189,6 +189,20 @@ fn fixes_text(document: &Json) -> String {
     Json::Array(fix_rows(document).into_iter().cloned().collect()).to_pretty(2)
 }
 
+/// The Falco list *name*'s row.
+fn list_row<'a>(rows: &[&'a Json], name: &str) -> &'a Json {
+    rows.iter()
+        .find(|row| {
+            text(row, "kind") == "sysdig_falco_definition"
+                && row
+                    .get("key")
+                    .and_then(|key| key.get("name"))
+                    .and_then(Json::as_str)
+                    == Some(name)
+        })
+        .unwrap_or_else(|| panic!("no list {name} in {rows:?}"))
+}
+
 const FIX: [&str; 5] = ["--json", "drift", "fix", "--platform", "sysdig"];
 
 fn run_fix(ws: &Path, extra: &[&str]) -> (i32, Json, String) {
@@ -348,17 +362,17 @@ fn a_rule_deploy_that_would_send_an_unresolved_entry_does_not_start_even_under_o
     );
 }
 
-#[test]
-fn a_deploy_sends_the_entry_as_the_write_back_left_it() {
+/// The rule is deployed (id 4242) and held otherwise, the policy answers, and
+/// the tenant takes the rule's and the list's writes; the drift policy sends
+/// lists to the repository and the rule to the tenant.
+fn deployed_rule(ws: &Path, rt: &tokio::runtime::Runtime, server: &MockServer) {
     use wiremock::matchers::{method, path};
-    let (rt, server) = tenant_holding(&["gitlab-runner", "buildkite-agent"], "Managed detections");
-    let ws = drift_workspace(&server.uri());
     // The rule is deployed (id 4242) and held otherwise; the list drifted. The
     // list goes to the repository, the rule to the tenant: the rule's deploy
     // sends the list it names, which must be the list as just written back.
-    std::fs::create_dir_all(ws.path().join(".opentide/states/deployment")).unwrap();
+    std::fs::create_dir_all(ws.join(".opentide/states/deployment")).unwrap();
     std::fs::write(
-        ws.path().join(format!(".opentide/states/deployment/{TUNE}.json")),
+        ws.join(format!(".opentide/states/deployment/{TUNE}.json")),
         serde_json::to_string_pretty(&json!({
             "object_uuid": TUNE,
             "platforms": {"sysdig": {"eu3": {"id": "4242", "name": "Netcat Spawned", "policies": [7]}}},
@@ -368,7 +382,7 @@ fn a_deploy_sends_the_entry_as_the_write_back_left_it() {
     )
     .unwrap();
     std::fs::write(
-        ws.path().join(".opentide/configurations/drift.toml"),
+        ws.join(".opentide/configurations/drift.toml"),
         "[[policy]]\nkind = \"sysdig_falco_definition\"\ndirection = \"repository\"\n\n\
          [[policy]]\nkind = \"rule\"\ndirection = \"tenant\"\n",
     )
@@ -413,6 +427,13 @@ fn a_deploy_sends_the_entry_as_the_write_back_left_it() {
             .mount(&server)
             .await;
     });
+}
+
+#[test]
+fn a_deploy_sends_the_entry_as_the_write_back_left_it() {
+    let (rt, server) = tenant_holding(&["gitlab-runner", "buildkite-agent"], "Managed detections");
+    let ws = drift_workspace(&server.uri());
+    deployed_rule(ws.path(), &rt, &server);
     let (code, document, err) = run_fix(ws.path(), &["--yes"]);
     let toml = std::fs::read_to_string(
         ws.path()
@@ -444,4 +465,46 @@ fn a_deploy_sends_the_entry_as_the_write_back_left_it() {
         "a list was sent over what the tenant holds: {requests:?}"
     );
     assert!(code == 0 || code == 1, "{code}");
+}
+
+#[test]
+fn a_dry_run_plans_the_deploys_on_the_workspace_the_write_back_leaves() {
+    // The list drifted to name `aux_list`, which the file holds and the tenant
+    // does not: once the write-back is made the rule's deploy would send it,
+    // so the deploy does not start. On the workspace as it is on disk the
+    // rule names nothing else, and a dry run reading it would call the deploy
+    // planned, where `--yes` does not start it.
+    let (rt, server) = tenant_holding(&["gitlab-runner", "aux_list"], "Managed detections");
+    let ws = drift_workspace(&server.uri());
+    let file = ws
+        .path()
+        .join(".opentide/configurations/platforms/sysdig.toml");
+    let mut toml = std::fs::read_to_string(&file).unwrap();
+    toml.push_str("\n[[lists]]\nname = \"aux_list\"\ntenants = [\"eu3\"]\nitems = [\"x\"]\n");
+    std::fs::write(&file, toml).unwrap();
+    deployed_rule(ws.path(), &rt, &server);
+    let (_, dry, err) = run_fix(ws.path(), &[]);
+    let dry_rows = fix_rows(&dry);
+    let dry_rule = row_of(&dry_rows, "rule");
+    let dry_list = list_row(&dry_rows, "ci_runners");
+    assert_eq!(text(dry_list, "result"), "planned", "{dry_list:?}\n{err}");
+    assert_eq!(text(dry_rule, "result"), "not_attempted", "{dry:?}\n{err}");
+    let (_, yes, err) = run_fix(ws.path(), &["--yes"]);
+    let yes_rows = fix_rows(&yes);
+    let yes_rule = row_of(&yes_rows, "rule");
+    assert_eq!(text(yes_rule, "result"), "not_attempted", "{yes:?}\n{err}");
+    assert_eq!(
+        text(dry_rule, "reason_code"),
+        text(yes_rule, "reason_code"),
+        "the dry run's rows are the run's"
+    );
+    assert_eq!(text(list_row(&yes_rows, "ci_runners"), "result"), "applied");
+    // The rule was never sent.
+    let requests = sent(&rt, &server);
+    assert!(
+        !requests
+            .iter()
+            .any(|line| line.starts_with("POST ") || line.starts_with("PUT /api/secure/rules")),
+        "{requests:?}"
+    );
 }

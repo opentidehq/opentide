@@ -645,6 +645,7 @@ fn dedupe(out: &mut WriteBack) {
             }
         }
     }
+    let mut refused: BTreeMap<usize, Vec<(String, &str, &str)>> = BTreeMap::new();
     for (file, path, mut findings) in contested {
         // Whatever merged into the held edit before the disagreement was seen
         // is contested too.
@@ -673,9 +674,22 @@ fn dedupe(out: &mut WriteBack) {
             )
         };
         for finding in findings {
-            out.not_expressible
-                .push(not_expressible(finding, Some(&path), code, why.to_owned()));
+            refused
+                .entry(finding)
+                .or_default()
+                .push((path.clone(), code, why));
         }
+    }
+    // One entry per finding, whose reason names every contested field.
+    for (finding, groups) in refused {
+        let (first, code, _) = &groups[0];
+        let reason = groups
+            .iter()
+            .map(|(path, _, why)| format!("`{path}`: {why}"))
+            .collect::<Vec<_>>()
+            .join("; ");
+        out.not_expressible
+            .push(not_expressible(finding, Some(first), code, reason));
     }
     out.intents = kept;
 }
@@ -1119,16 +1133,14 @@ impl Planner<'_> {
         // A held entry keyed by an id (Carbon Black's IOCs) is the rule's own
         // only when the key is the rule's uuid.
         let own = finding.uuid.as_deref().unwrap_or_default();
-        if let Some(other) = field
+        if field
             .keys_of(path)
             .into_iter()
-            .find(|key| !key.eq_ignore_ascii_case(own))
+            .any(|key| !key.eq_ignore_ascii_case(own))
         {
             return Err((
                 "not_own_entry",
-                format!(
-                    "`{path}` is the entry `{other}`, which is not this rule's: the rule's own is `{own}`"
-                ),
+                format!("`{path}` is an entry that is not this rule's"),
             ));
         }
         if let Some((code, at, reason)) = field.coupled {
@@ -1505,7 +1517,6 @@ mod tests {
         "policy_id",
         "risk_score",
         "sentinel_one",
-        "severity_x",
         "single_event",
         "sub_queries",
         "sub_query",
@@ -1514,34 +1525,132 @@ mod tests {
         "sysdig_policy_name",
     ];
 
+    /// The string literals of Rust source, comments and char literals left
+    /// out: `"..."` with its escapes, and raw strings (`r"..."`, `r#"..."#`).
+    fn literals(source: &str) -> Vec<String> {
+        let chars: Vec<char> = source.chars().collect();
+        let mut out = Vec::new();
+        let mut at = 0;
+        while at < chars.len() {
+            let here = chars[at];
+            let next = chars.get(at + 1).copied();
+            if here == '/' && next == Some('/') {
+                while at < chars.len() && chars[at] != '\n' {
+                    at += 1;
+                }
+            } else if here == '/' && next == Some('*') {
+                let mut depth = 0;
+                while at < chars.len() {
+                    if chars[at] == '/' && chars.get(at + 1) == Some(&'*') {
+                        depth += 1;
+                        at += 2;
+                    } else if chars[at] == '*' && chars.get(at + 1) == Some(&'/') {
+                        depth -= 1;
+                        at += 2;
+                        if depth == 0 {
+                            break;
+                        }
+                    } else {
+                        at += 1;
+                    }
+                }
+            } else if here == '\'' {
+                // A char literal ('"', '\'', 'a') or a lifetime.
+                if next == Some('\\') {
+                    at += 2;
+                    while at < chars.len() && chars[at] != '\'' {
+                        at += 1;
+                    }
+                    at += 1;
+                } else if chars.get(at + 2) == Some(&'\'') {
+                    at += 3;
+                } else {
+                    at += 1;
+                }
+            } else if here == 'r' && matches!(next, Some('"' | '#')) {
+                let mut hashes = 0;
+                let mut end = at + 1;
+                while chars.get(end) == Some(&'#') {
+                    hashes += 1;
+                    end += 1;
+                }
+                if chars.get(end) != Some(&'"') {
+                    at += 1;
+                    continue;
+                }
+                let close: String = std::iter::once('"')
+                    .chain(std::iter::repeat_n('#', hashes))
+                    .collect();
+                let body: String = chars[end + 1..].iter().collect();
+                let text = body
+                    .split_once(&close)
+                    .map_or(body.as_str(), |(text, _)| text);
+                at = end + 1 + text.chars().count() + close.len();
+                out.push(text.to_owned());
+            } else if here == '"' {
+                let mut text = String::new();
+                at += 1;
+                while at < chars.len() && chars[at] != '"' {
+                    if chars[at] == '\\' {
+                        at += 1;
+                    }
+                    if let Some(c) = chars.get(at) {
+                        text.push(*c);
+                    }
+                    at += 1;
+                }
+                at += 1;
+                out.push(text);
+            } else {
+                at += 1;
+            }
+        }
+        out
+    }
+
+    #[test]
+    fn the_literal_reader_handles_escapes_raw_strings_chars_and_comments() {
+        let source = "let a = \"x_y\"; // \"in_comment\"\nlet b = r#\"raw_one\"#; let c = '\"'; let d = \"e\\\"s_c\"; /* \"block_c\" */ let f = r\"plain_r\";";
+        assert_eq!(literals(source), ["x_y", "raw_one", "e\"s_c", "plain_r"]);
+    }
+
     #[test]
     fn every_code_a_source_of_the_engine_names_is_listed() {
-        let sources = [
-            include_str!("mod.rs"),
-            include_str!("reverse.rs"),
-            include_str!("check.rs"),
-            include_str!("sysdig.rs"),
-            include_str!("gate.rs"),
-        ];
+        // Every source file of the engine, not a chosen few.
+        let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src/write_back");
+        let mut sources: Vec<String> = Vec::new();
+        for entry in std::fs::read_dir(&dir).unwrap() {
+            let path = entry.unwrap().path();
+            if path.extension().is_some_and(|ext| ext == "rs") {
+                let text = std::fs::read_to_string(&path).unwrap();
+                // The code, not the tests below it.
+                sources.push(text.split("#[cfg(test)]").next().unwrap().to_owned());
+            }
+        }
+        assert!(sources.len() >= 5, "{} sources", sources.len());
         let listed: BTreeSet<&str> = CODES.iter().map(|(code, _)| *code).collect();
         assert_eq!(listed.len(), CODES.len(), "a code is listed twice");
+        // A word that is not a code must not be one: the list is for the rest.
+        for word in NOT_CODES {
+            assert!(
+                !listed.contains(word),
+                "`{word}` is a code, not a known word"
+            );
+        }
         let mut seen: BTreeSet<String> = BTreeSet::new();
-        for source in sources {
-            // The literals of the code, outside the lists above.
-            let code = source.split("#[cfg(test)]").next().unwrap();
-            for literal in code.split('"').skip(1).step_by(2) {
+        let mut uses: BTreeMap<String, usize> = BTreeMap::new();
+        for source in &sources {
+            for literal in literals(source) {
                 let word = !literal.is_empty()
                     && literal.bytes().all(|b| b.is_ascii_lowercase() || b == b'_')
                     && (literal.contains('_')
-                        || ["lingering", "missing", "unplanned", "unsettled"].contains(&literal));
+                        || ["lingering", "missing", "unplanned", "unsettled"]
+                            .contains(&literal.as_str()));
                 if word && !literal.starts_with('_') {
-                    seen.insert(literal.to_owned());
+                    *uses.entry(literal.clone()).or_default() += 1;
+                    seen.insert(literal);
                 }
             }
-        }
-        // The module's own list is not a use.
-        for (code, _) in CODES {
-            seen.insert((*code).to_owned());
         }
         for word in &seen {
             assert!(
@@ -1549,21 +1658,19 @@ mod tests {
                 "`{word}` is in the engine's sources and is neither a listed code nor a known word"
             );
         }
-        // And each listed code is used: a code nothing gives is stale.
+        // Each known word is still used, and each listed code is given by a
+        // source besides the list itself.
+        for word in NOT_CODES {
+            assert!(
+                seen.contains(*word),
+                "`{word}` is not in any source any more"
+            );
+        }
         for (code, _) in CODES {
-            let quoted = format!("\"{code}\"");
-            let uses: usize = sources
-                .iter()
-                .map(|source| {
-                    source
-                        .split("#[cfg(test)]")
-                        .next()
-                        .unwrap()
-                        .matches(&quoted)
-                        .count()
-                })
-                .sum();
-            assert!(uses >= 2, "`{code}` is listed and no source gives it");
+            assert!(
+                uses.get(*code).copied().unwrap_or(0) >= 2,
+                "`{code}` is listed and no source gives it"
+            );
         }
     }
 }

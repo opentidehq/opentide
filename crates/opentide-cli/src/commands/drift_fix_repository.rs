@@ -32,7 +32,7 @@ use crate::queries::EngineQueries;
 
 /// The Falco entries each deploy of a Sysdig rule (or its memberships) sends
 /// with it, by the finding's index: the entries the deploy's own plan sends
-/// ([`super::deploy_definitions::entries_sent_with_rule`]). `None` for a rule
+/// (`deploy_definitions::entries_sent_with_rule`). `None` for a rule
 /// whose file does not read: every entry of the tenant is taken as sent.
 #[derive(Default)]
 pub struct Sent(std::collections::BTreeMap<usize, Option<std::collections::BTreeSet<String>>>);
@@ -466,9 +466,8 @@ fn still_written(files: Vec<WrittenFile>, not_restored: &[PathBuf]) -> Vec<Writt
         .into_iter()
         .filter(|file| {
             not_restored.iter().any(|path| {
-                path.to_string_lossy()
-                    .replace('\\', "/")
-                    .ends_with(&format!("/{}", file.path))
+                let path = path.to_string_lossy().replace('\\', "/");
+                path == file.path || path.ends_with(&format!("/{}", file.path))
             })
         })
         .collect()

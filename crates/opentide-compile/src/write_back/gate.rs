@@ -293,7 +293,8 @@ pub enum ApplyError {
     /// A file of the plan lies outside the workspace's root (or names a `..`):
     /// nothing was written.
     OutsideRoot(PathBuf),
-    /// A file is no longer what the plan read: nothing was written.
+    /// A file (by its path in the workspace) is no longer what the plan read:
+    /// nothing was written.
     Changed(PathBuf),
     /// A write failed. The files written before it were put back, except the
     /// ones in `not_restored`, which hold the new text.
@@ -377,10 +378,15 @@ pub fn apply(
     {
         return Err(ApplyError::OutsideRoot(file.path.clone()));
     }
+    let relative = |path: &Path| {
+        path.strip_prefix(&write_back.root)
+            .unwrap_or(path)
+            .to_path_buf()
+    };
     for file in &write_back.files {
         match fs.read(&file.path) {
             Ok(bytes) if bytes == file.before.as_bytes() => {}
-            _ => return Err(ApplyError::Changed(file.path.clone())),
+            _ => return Err(ApplyError::Changed(relative(&file.path))),
         }
     }
     let mut written: Vec<&FileEdit> = Vec::new();
@@ -396,11 +402,15 @@ pub fn apply(
                         fs.replace(&done.path, done.after.as_bytes(), done.before.as_bytes())
                             .is_err()
                     })
-                    .map(|done| done.path.clone())
+                    .map(|done| relative(&done.path))
                     .collect();
                 return Err(ApplyError::Io {
-                    path: file.path.clone(),
-                    error: error.to_string(),
+                    path: relative(&file.path),
+                    // The kind only: the OS's text names paths.
+                    error: match &error {
+                        opentide_workspace::WriteError::Io(io) => io.kind().to_string(),
+                        opentide_workspace::WriteError::Changed => "changed".to_owned(),
+                    },
                     not_restored,
                 });
             }

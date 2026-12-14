@@ -699,6 +699,8 @@ fn a_write_back_the_gate_refuses_is_drift_fix_invalid_and_no_deploy_starts() {
         // A query the engine's parser refuses: the text round-trips, and
         // `opentide validate` fails on it.
         platform.query = Some("source:cloudtrail @a:(( OR");
+        // A second drifted object resolves to the tenant: its deploy is held.
+        platform.c_drifts = true;
         let mut run = args(None);
         run.compare.tenants = vec!["eu".into()];
         run.yes = yes;
@@ -730,10 +732,12 @@ fn a_write_back_the_gate_refuses_is_drift_fix_invalid_and_no_deploy_starts() {
             message.contains("Datadog disabled on one tenant"),
             "{message}"
         );
-        for deploy in rows
+        let deploys: Vec<&Json> = rows
             .iter()
             .filter(|row| at(row, "action") != &Json::str("write_back"))
-        {
+            .collect();
+        assert!(!deploys.is_empty(), "a deploy is held back: {rows:?}");
+        for deploy in deploys {
             assert_eq!(
                 at(deploy, "result"),
                 &Json::str("not_attempted"),
@@ -1580,4 +1584,101 @@ fn a_failed_write_wins_over_not_expressible_and_a_partly_expressible_finding_lis
     assert_eq!(fixes[0].result, Resolved::Failed);
     assert_eq!(fixes[0].reason_code.as_deref(), Some("write_failed"));
     assert!(fixes[0].files.is_empty());
+}
+
+/// The disk, except that the second write fails and so does every put back:
+/// the file written first keeps the new text.
+struct SecondWriteFails(std::sync::atomic::AtomicUsize);
+
+impl opentide_workspace::FileSystem for SecondWriteFails {
+    fn read(&self, path: &Path) -> std::io::Result<Vec<u8>> {
+        opentide_workspace::OsFs.read(path)
+    }
+    fn kind(&self, path: &Path) -> std::io::Result<opentide_workspace::fs::EntryKind> {
+        opentide_workspace::OsFs.kind(path)
+    }
+    fn read_dir(&self, path: &Path) -> std::io::Result<Vec<opentide_workspace::fs::DirEntry>> {
+        opentide_workspace::OsFs.read_dir(path)
+    }
+    fn resolve(&self, path: &Path) -> std::path::PathBuf {
+        opentide_workspace::OsFs.resolve(path)
+    }
+}
+
+impl opentide_workspace::WriteFs for SecondWriteFails {
+    fn replace(
+        &self,
+        path: &Path,
+        before: &[u8],
+        after: &[u8],
+    ) -> Result<(), opentide_workspace::WriteError> {
+        if self.0.fetch_add(1, std::sync::atomic::Ordering::SeqCst) == 0 {
+            return opentide_workspace::OsFs.replace(path, before, after);
+        }
+        Err(opentide_workspace::WriteError::Io(std::io::Error::other(
+            format!("no space left on {}", path.display()),
+        )))
+    }
+    fn rename_file(&self, from: &Path, to: &Path) -> std::io::Result<()> {
+        opentide_workspace::OsFs.rename_file(from, to)
+    }
+    fn same_file(&self, a: &Path, b: &Path) -> bool {
+        opentide_workspace::OsFs.same_file(a, b)
+    }
+    fn write_durable(&self, path: &Path, bytes: &[u8]) -> std::io::Result<()> {
+        opentide_workspace::OsFs.write_durable(path, bytes)
+    }
+    fn remove_durable(&self, path: &Path) -> std::io::Result<()> {
+        opentide_workspace::OsFs.remove_durable(path)
+    }
+}
+
+#[test]
+fn a_file_that_cannot_be_put_back_stays_in_the_row_and_the_reason_names_no_path() {
+    let ws = single_tenant_workspace();
+    let removed = ws.path().join("objects/rules/datadog-c-removed.yaml");
+    let text = std::fs::read_to_string(&removed).unwrap();
+    std::fs::write(
+        &removed,
+        text.replace("    status: ", "    message: A fixed message\n    status: "),
+    )
+    .unwrap();
+    let query = |text: &str| {
+        Some(Json::object([(
+            "queries",
+            Json::Array(vec![Json::object([("query", Json::str(text))])]),
+        )]))
+    };
+    let findings = vec![
+        eu_finding(
+            DISABLED,
+            "drifted",
+            vec![diff("queries[0].query")],
+            query("source:cloudtrail @evt.name:One"),
+        ),
+        eu_finding(
+            REMOVED,
+            "drifted",
+            vec![diff("queries[0].query")],
+            query("source:cloudtrail @evt.name:Two"),
+        ),
+    ];
+    let disk = SecondWriteFails(std::sync::atomic::AtomicUsize::new(0));
+    let (fixes, _) = staged_run(ws.path(), &findings, true, &QueryHome, &disk);
+    for fix in &fixes {
+        assert_eq!(fix.result, Resolved::Failed, "{fix:?}");
+        assert_eq!(fix.reason_code.as_deref(), Some("write_failed"));
+        let reason = fix.reason.as_deref().unwrap();
+        // The workspace's own path and the OS's text are not repeated.
+        let root = ws.path().to_string_lossy();
+        assert!(!reason.contains(root.as_ref()), "{reason}");
+        assert!(!reason.contains("no space left"), "{reason}");
+    }
+    // The first file was written and could not be put back: it holds the new
+    // text, and its row says so. The second never changed.
+    assert_eq!(fixes[0].files.len(), 1, "{:?}", fixes[0]);
+    assert_eq!(fixes[0].files[0].path, DISABLED_FILE);
+    assert!(fixes[1].files.is_empty(), "{:?}", fixes[1]);
+    let first = std::fs::read_to_string(ws.path().join(DISABLED_FILE)).unwrap();
+    assert!(first.contains("evt.name:One"), "{first}");
 }
