@@ -1,0 +1,14 @@
+# Source: https://help.splunk.com/en/splunk-enterprise/administer/admin-manual/10.6/configuration-file-reference/10.6.1-configuration-file-reference/savedsearches.conf
+# Behaviour: comparator rises by compares with the previous run's results, which a replay does not carry: unsupported
+block:
+  query: index=main sourcetype=WinEventLog EventCode=4625
+  scheduling:
+    schedule:
+      frequency: 1h
+    timerange:
+      lookback: 1h
+  trigger:
+    condition: number of events
+    comparator: rises by
+    threshold: 4
+    type: once

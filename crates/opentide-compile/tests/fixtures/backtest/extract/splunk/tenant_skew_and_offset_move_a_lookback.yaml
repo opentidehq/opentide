@@ -1,0 +1,16 @@
+# Source: https://help.splunk.com/en/splunk-enterprise/administer/admin-manual/10.6/configuration-file-reference/10.6.1-configuration-file-reference/savedsearches.conf
+# Source: RFC 0023 Appendix A.3 (opentidehq/specifications, rfcs/0023-backtesting-and-alert-budgets.md)
+# Source: crates/opentide-compile/src/splunk.rs splunk_timerange (what deploy writes for dispatch.earliest_time)
+# Behaviour: the tenant's allow_skew stretches a lookback and schedule_offset moves it: 60 min * 1.1 + 5 = 71
+block:
+  query: index=main sourcetype=WinEventLog EventCode=4625
+  scheduling:
+    schedule:
+      frequency: 1h
+    timerange:
+      lookback: 1h
+  trigger:
+    type: once
+setup:
+  allow_skew: 10%
+  schedule_offset: 5

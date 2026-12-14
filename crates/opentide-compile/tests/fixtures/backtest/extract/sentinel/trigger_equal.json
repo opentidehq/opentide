@@ -1,0 +1,29 @@
+{
+  "append_search": null,
+  "model": {
+    "cap": null,
+    "correlation": null,
+    "dedup": "None",
+    "group_by": [],
+    "guardrail": null,
+    "suppression": null,
+    "trigger": {
+      "comparator": "eq",
+      "threshold": 3
+    },
+    "unit": "per_run"
+  },
+  "not_counted": null,
+  "retention_seconds": null,
+  "schedule": {
+    "clock": "event",
+    "delay_seconds": 300,
+    "every_seconds": 3600,
+    "kind": "interval",
+    "lookback_seconds": 3600
+  },
+  "source_note": "the query reads SecurityEvent",
+  "unverified": [
+    "Sentinel's built-in delay of 5 minutes between a run and the data it reads is modelled as stated, not observed"
+  ]
+}

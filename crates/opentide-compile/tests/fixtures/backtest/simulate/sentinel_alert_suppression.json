@@ -1,0 +1,268 @@
+{
+  "behaviour": "Sentinel alert.suppression: after an alert the rule stops for the duration, so a run raises all its alerts and the next hour's runs raise none",
+  "source": "RFC 0023 Appendix A.1: 'alert.suppression stops the whole rule for its duration after an alert'; Microsoft Learn, 'Scheduled analytics rules in Microsoft Sentinel' (alert suppression: stop running the query after an alert is generated).",
+  "verified": true,
+  "window": {
+    "from": "2026-12-01T00:00:00Z",
+    "to": "2026-12-03T00:00:00Z"
+  },
+  "model": {
+    "unit": "per_result",
+    "trigger": {
+      "comparator": "gt",
+      "threshold": 0
+    },
+    "suppression": {
+      "duration": "1h",
+      "group_by": []
+    }
+  },
+  "read": {
+    "lookback": "5m",
+    "delay": "0s"
+  },
+  "cases": [
+    {
+      "name": "one_row_a_run_alerts_every_hour_and_at_the_exact_end",
+      "runs": {
+        "first": "2026-12-01T10:05:00Z",
+        "every": "5m",
+        "count": 30
+      },
+      "observations": [
+        {
+          "at": "2026-12-01T10:03:00Z"
+        },
+        {
+          "at": "2026-12-01T10:08:00Z"
+        },
+        {
+          "at": "2026-12-01T10:13:00Z"
+        },
+        {
+          "at": "2026-12-01T10:18:00Z"
+        },
+        {
+          "at": "2026-12-01T10:23:00Z"
+        },
+        {
+          "at": "2026-12-01T10:28:00Z"
+        },
+        {
+          "at": "2026-12-01T10:33:00Z"
+        },
+        {
+          "at": "2026-12-01T10:38:00Z"
+        },
+        {
+          "at": "2026-12-01T10:43:00Z"
+        },
+        {
+          "at": "2026-12-01T10:48:00Z"
+        },
+        {
+          "at": "2026-12-01T10:53:00Z"
+        },
+        {
+          "at": "2026-12-01T10:58:00Z"
+        },
+        {
+          "at": "2026-12-01T11:03:00Z"
+        },
+        {
+          "at": "2026-12-01T11:08:00Z"
+        },
+        {
+          "at": "2026-12-01T11:13:00Z"
+        },
+        {
+          "at": "2026-12-01T11:18:00Z"
+        },
+        {
+          "at": "2026-12-01T11:23:00Z"
+        },
+        {
+          "at": "2026-12-01T11:28:00Z"
+        },
+        {
+          "at": "2026-12-01T11:33:00Z"
+        },
+        {
+          "at": "2026-12-01T11:38:00Z"
+        },
+        {
+          "at": "2026-12-01T11:43:00Z"
+        },
+        {
+          "at": "2026-12-01T11:48:00Z"
+        },
+        {
+          "at": "2026-12-01T11:53:00Z"
+        },
+        {
+          "at": "2026-12-01T11:58:00Z"
+        },
+        {
+          "at": "2026-12-01T12:03:00Z"
+        },
+        {
+          "at": "2026-12-01T12:08:00Z"
+        },
+        {
+          "at": "2026-12-01T12:13:00Z"
+        },
+        {
+          "at": "2026-12-01T12:18:00Z"
+        },
+        {
+          "at": "2026-12-01T12:23:00Z"
+        },
+        {
+          "at": "2026-12-01T12:28:00Z"
+        }
+      ],
+      "expected": {
+        "daily": [
+          3,
+          0
+        ]
+      }
+    },
+    {
+      "name": "two_rows_a_run_both_alert",
+      "runs": {
+        "first": "2026-12-01T10:05:00Z",
+        "every": "5m",
+        "count": 30
+      },
+      "observations": [
+        {
+          "at": "2026-12-01T10:03:00Z",
+          "count": 2
+        },
+        {
+          "at": "2026-12-01T10:08:00Z",
+          "count": 2
+        },
+        {
+          "at": "2026-12-01T10:13:00Z",
+          "count": 2
+        },
+        {
+          "at": "2026-12-01T10:18:00Z",
+          "count": 2
+        },
+        {
+          "at": "2026-12-01T10:23:00Z",
+          "count": 2
+        },
+        {
+          "at": "2026-12-01T10:28:00Z",
+          "count": 2
+        },
+        {
+          "at": "2026-12-01T10:33:00Z",
+          "count": 2
+        },
+        {
+          "at": "2026-12-01T10:38:00Z",
+          "count": 2
+        },
+        {
+          "at": "2026-12-01T10:43:00Z",
+          "count": 2
+        },
+        {
+          "at": "2026-12-01T10:48:00Z",
+          "count": 2
+        },
+        {
+          "at": "2026-12-01T10:53:00Z",
+          "count": 2
+        },
+        {
+          "at": "2026-12-01T10:58:00Z",
+          "count": 2
+        },
+        {
+          "at": "2026-12-01T11:03:00Z",
+          "count": 2
+        },
+        {
+          "at": "2026-12-01T11:08:00Z",
+          "count": 2
+        },
+        {
+          "at": "2026-12-01T11:13:00Z",
+          "count": 2
+        },
+        {
+          "at": "2026-12-01T11:18:00Z",
+          "count": 2
+        },
+        {
+          "at": "2026-12-01T11:23:00Z",
+          "count": 2
+        },
+        {
+          "at": "2026-12-01T11:28:00Z",
+          "count": 2
+        },
+        {
+          "at": "2026-12-01T11:33:00Z",
+          "count": 2
+        },
+        {
+          "at": "2026-12-01T11:38:00Z",
+          "count": 2
+        },
+        {
+          "at": "2026-12-01T11:43:00Z",
+          "count": 2
+        },
+        {
+          "at": "2026-12-01T11:48:00Z",
+          "count": 2
+        },
+        {
+          "at": "2026-12-01T11:53:00Z",
+          "count": 2
+        },
+        {
+          "at": "2026-12-01T11:58:00Z",
+          "count": 2
+        },
+        {
+          "at": "2026-12-01T12:03:00Z",
+          "count": 2
+        },
+        {
+          "at": "2026-12-01T12:08:00Z",
+          "count": 2
+        },
+        {
+          "at": "2026-12-01T12:13:00Z",
+          "count": 2
+        },
+        {
+          "at": "2026-12-01T12:18:00Z",
+          "count": 2
+        },
+        {
+          "at": "2026-12-01T12:23:00Z",
+          "count": 2
+        },
+        {
+          "at": "2026-12-01T12:28:00Z",
+          "count": 2
+        }
+      ],
+      "expected": {
+        "daily": [
+          6,
+          0
+        ]
+      }
+    }
+  ]
+}

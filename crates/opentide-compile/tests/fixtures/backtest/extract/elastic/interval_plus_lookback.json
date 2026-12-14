@@ -1,0 +1,27 @@
+{
+  "append_search": null,
+  "model": {
+    "cap": {
+      "n": 100,
+      "past": "drop"
+    },
+    "correlation": null,
+    "dedup": "ByDocument",
+    "group_by": [],
+    "guardrail": null,
+    "suppression": null,
+    "trigger": null,
+    "unit": "per_result"
+  },
+  "not_counted": null,
+  "retention_seconds": null,
+  "schedule": {
+    "clock": "event",
+    "delay_seconds": 0,
+    "every_seconds": 3600,
+    "kind": "interval",
+    "lookback_seconds": 4200
+  },
+  "source_note": null,
+  "unverified": []
+}
