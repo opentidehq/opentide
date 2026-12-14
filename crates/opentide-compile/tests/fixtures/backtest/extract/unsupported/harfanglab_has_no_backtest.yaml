@@ -1,0 +1,6 @@
+# Source: https://github.com/opentidehq/specifications/blob/main/specs/backtest.md
+# Source: RFC 0023 Appendix A.12
+# Behaviour: HarfangLab rules run on the agent: no queryable history of what they match
+platform: harfanglab
+block:
+  rule_type: sigma

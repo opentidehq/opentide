@@ -1,0 +1,8 @@
+{
+  "synthetic": true,
+  "answer": {
+    "schema": [{"name": "opentide_at", "type": "DateTime"}],
+    "results": [{"opentide_at": "2026-12-01T10:00:00Z"}],
+    "stats": {"executionTime": 4.0}
+  }
+}

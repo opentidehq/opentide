@@ -167,6 +167,16 @@ pub fn tree_has_error(source: &str) -> bool {
     !parse_memo(source).parse.errors.is_empty()
 }
 
+/// The tree of `source` when it parses without an error, `None` otherwise: a broken tree's parts
+/// are not certain. For `opentide-analysis`'s backtest classification, which reads the tree and
+/// never the text. Not part of the API.
+#[doc(hidden)]
+#[must_use]
+pub fn syntax_tree(source: &str) -> Option<SyntaxNode> {
+    let parsed = parse_memo(source);
+    parsed.parse.errors.is_empty().then(|| parsed.root.clone())
+}
+
 /// The kind of a punctuation character's token.
 fn punctuation(ch: char) -> K {
     match ch {

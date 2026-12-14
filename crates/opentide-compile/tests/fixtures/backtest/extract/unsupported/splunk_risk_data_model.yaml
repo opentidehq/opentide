@@ -1,0 +1,9 @@
+# Source: https://help.splunk.com/en/splunk-enterprise-security-8/administer/8.3/detections/create-event-based-detections-in-splunk-enterprise-security
+# Source: https://github.com/opentidehq/specifications/blob/main/specs/backtest.md
+# Behaviour: a Splunk detection over the Risk data model is finding-based: unsupported
+platform: splunk
+block:
+  query: |
+    | from datamodel:"Risk.All_Risk"
+    | stats sum(risk_score) as risk by risk_object
+    | where risk > 100
