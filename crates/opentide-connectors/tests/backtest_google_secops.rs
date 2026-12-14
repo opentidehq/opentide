@@ -396,8 +396,7 @@ async fn the_limits_are_the_vendors_and_the_data_window_is_14_days() {
 }
 
 #[tokio::test]
-async fn the_requests_timeout_is_longer_than_the_servers_wait() {
-    assert!(REQUEST_TIMEOUT > SERVER_WAIT);
+async fn the_servers_wait_is_ten_minutes() {
     assert_eq!(SERVER_WAIT, Duration::from_secs(600));
 }
 
@@ -1128,57 +1127,73 @@ async fn a_429_that_is_not_retried_is_inconclusive_with_its_status() {
 // ---- time ----
 
 #[tokio::test]
-async fn the_tenants_timeout_bounds_the_wait_for_the_answer_not_the_requests_own() {
-    // The tenant gives up after a second (and its connect timeout, a second
-    // more): a request's own `.timeout()` of ten seconds does not lengthen the
-    // wait for the answer's head, so an answer later than both is a cut call,
-    // `Inconclusive(408)`, never a count, sent once.
+async fn the_limits_carry_the_request_timeout_the_transport_is_built_from() {
+    let stand = Stand::new().await;
+    let limits = stand.backtester().limits();
+    assert_eq!(limits.request_timeout, REQUEST_TIMEOUT);
+    assert!(limits.request_timeout > SERVER_WAIT);
+    // A connection built with the executor's settings waits that long for an
+    // answer, whatever its base timeout was.
+    let base = HttpSettings::default();
+    assert_eq!(
+        opentide_connectors::backtest::exec::http_settings(&limits, &base).timeout,
+        REQUEST_TIMEOUT
+    );
+}
+
+async fn slow_answer(stand: &Stand, delay: Duration) {
+    Mock::given(method("POST"))
+        .and(path(RUN))
+        .respond_with(
+            ResponseTemplate::new(200)
+                .set_body_json(fixture("test_rule_two").1)
+                .set_delay(delay),
+        )
+        .mount(&stand.server)
+        .await;
+}
+
+#[tokio::test]
+async fn a_tenant_connected_with_the_limits_timeout_waits_for_a_slow_run() {
+    // The tenant's own timeout is a second (and its connect timeout a second
+    // more), so an answer after 2.8 s is cut; settings raised to the limits'
+    // timeout (4 s here) wait for it.
+    let mut limits = Stand::new().await.backtester().limits();
+    limits.request_timeout = Duration::from_secs(4);
+    let base = HttpSettings {
+        timeout: Duration::from_secs(1),
+        ..HttpSettings::default()
+    };
+    let raised = opentide_connectors::backtest::exec::http_settings(&limits, &base);
+    assert_eq!(raised.timeout, Duration::from_secs(4));
+    let stand = Stand::with(Opts {
+        settings: raised,
+        ..Opts::default()
+    })
+    .await;
+    slow_answer(&stand, Duration::from_millis(2800)).await;
+    let out = stand
+        .native(window("2026-12-01T00:00:00Z", "2026-12-03T00:00:00Z"))
+        .await
+        .unwrap();
+    assert_eq!(out.alerts.len(), 2);
+}
+
+#[tokio::test]
+async fn a_run_that_outlives_the_tenants_timeout_is_cut_and_sent_once() {
+    // Without the raised settings the same slow answer is a cut call:
+    // `Inconclusive(408)`, never a count, and not sent again.
     let stand = Stand::with(Opts {
         settings: HttpSettings {
             timeout: Duration::from_secs(1),
             ..HttpSettings::default()
         },
         pace: Pace::new(1000, 1000, Duration::from_secs(60))
-            .retrying(RetryPolicy::rate_limited(3, Duration::from_millis(5)))
-            .timeout(Duration::from_secs(10)),
+            .retrying(RetryPolicy::rate_limited(3, Duration::from_millis(5))),
         ..Opts::default()
     })
     .await;
-    Mock::given(method("POST"))
-        .and(path(RUN))
-        .respond_with(
-            ResponseTemplate::new(200)
-                .set_body_json(fixture("test_rule_two").1)
-                .set_delay(Duration::from_millis(2800)),
-        )
-        .mount(&stand.server)
-        .await;
-    let error = stand
-        .native(window("2026-12-01T00:00:00Z", "2026-12-03T00:00:00Z"))
-        .await
-        .unwrap_err();
-    expect_inconclusive(&error, 408);
-    assert_eq!(stand.runs().await.len(), 1);
-}
-
-#[tokio::test]
-async fn a_call_that_outlives_the_request_timeout_is_cut_and_sent_once() {
-    let stand = Stand::with(Opts {
-        pace: Pace::new(1000, 1000, Duration::from_secs(60))
-            .retrying(RetryPolicy::rate_limited(3, Duration::from_millis(5)))
-            .timeout(Duration::from_millis(400)),
-        ..Opts::default()
-    })
-    .await;
-    Mock::given(method("POST"))
-        .and(path(RUN))
-        .respond_with(
-            ResponseTemplate::new(200)
-                .set_body_json(fixture("test_rule_two").1)
-                .set_delay(Duration::from_secs(3)),
-        )
-        .mount(&stand.server)
-        .await;
+    slow_answer(&stand, Duration::from_millis(2800)).await;
     let error = stand
         .native(window("2026-12-01T00:00:00Z", "2026-12-03T00:00:00Z"))
         .await

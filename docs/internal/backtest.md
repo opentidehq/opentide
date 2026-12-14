@@ -219,13 +219,12 @@ one call, 14 days and a second is two. Every boundary inside the request is a `s
 request after the first. The test rule has 3 calls a minute: a `Pace` held by the connector (one run at a time,
 `Pacer` of 3 a minute, shared by the process, queued and not refused).
 
-**Request timeout.** The transport waits for an answer's head for the tenant's `HttpSettings.timeout` plus its
-connect timeout; a request's own `.timeout()` (`REQUEST_TIMEOUT`, 12 minutes, on top of the 10-minute `SERVER_WAIT`,
-**unverified**: the API states no bound) only raises the total deadline of a body that is arriving, it does not
-lengthen the wait for the head. A test run longer than the tenant's timeout is therefore cut, and the tenant ends
-`incomplete` unless the backtest connection's timeout is at least `SERVER_WAIT`; the executor's
-`Limits.request_timeout` (#3698) is the remedy and replaces the constant when it lands. A client timeout, a `504` and
-a stream that stops before `progressPercent` reaches 100 are a cut call: `ConnectorError::Inconclusive`, and the
+**Request timeout.** `Limits.request_timeout` is `REQUEST_TIMEOUT` (12 minutes: the 10-minute `SERVER_WAIT`,
+**unverified**, the API states no bound, and a margin). The transport waits for an answer's head for the tenant's
+`HttpSettings.timeout` plus its connect timeout and a request's own `.timeout()` cannot lengthen that, so the backtest
+connection is built with `exec::http_settings`, which raises the tenant's timeout to the limit; this file sets no
+per-request timeout. A tenant connected without it cuts a longer run and ends `incomplete`. A client timeout, a `504`
+and a stream that stops before `progressPercent` reaches 100 are a cut call: `ConnectorError::Inconclusive`, and the
 executor must end the tenant `incomplete`, never `within`.
 
 **Retries are ours.** No request is `.idempotent()`; a `429`, `502`, `503` or `408` is resent by the file's own loop

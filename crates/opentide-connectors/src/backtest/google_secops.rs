@@ -59,13 +59,14 @@
 //!
 //! # Time, pace and retries
 //!
-//! **The tenant's `HttpSettings.timeout` bounds the wait for the answer**: the
-//! client waits that long, plus the connect timeout, for the answer's head, and
-//! a request's own `.timeout()` ([`REQUEST_TIMEOUT`], on top of
-//! [`SERVER_WAIT`]) only raises the total deadline of a body that is arriving.
-//! A test run longer than that is cut and the tenant ends `incomplete`, never a
-//! count: the remedy is the executor's `Limits.request_timeout` (#3698) and a
-//! backtest connection whose timeout is [`SERVER_WAIT`] or more. A timeout, a
+//! The tenant's transport must not cut a request sooner than
+//! [`Limits::request_timeout`] ([`REQUEST_TIMEOUT`]: [`SERVER_WAIT`] and a
+//! margin): a backtest connection is built with
+//! [`exec::http_settings`](super::exec::http_settings), because a request's own
+//! timeout cannot lengthen the client's read timeout (the connect timeout plus
+//! `HttpSettings.timeout` bound the wait for the answer's head). A tenant
+//! connected without it cuts a test run longer than its own timeout, and ends
+//! `incomplete`, never a count. A timeout, a
 //! `504` and a stream that stops early cut the call:
 //! [`ConnectorError::Inconclusive`], and the executor ends the tenant
 //! `incomplete`, never `within`. Nothing here is idempotent for the
@@ -185,11 +186,9 @@ pub const SERVER_WAIT: Duration = Duration::from_mins(10);
 /// What the client waits beyond [`SERVER_WAIT`] for the answer to arrive.
 pub const REQUEST_MARGIN: Duration = Duration::from_mins(2);
 
-/// The request's own timeout: [`SERVER_WAIT`] and a margin. It raises the
-/// total deadline of an answer that is arriving; **it does not lengthen the
-/// wait for the answer's head, which is the tenant's `HttpSettings.timeout`
-/// (plus its connect timeout)**. The executor's `Limits.request_timeout`
-/// (#3698) is what sets the tenant's, and replaces this constant when it lands.
+/// The longest one request may wait for its answer: [`SERVER_WAIT`] and a
+/// margin. It is [`Limits::request_timeout`], which the executor builds the
+/// tenant's transport from (`backtest::exec::http_settings`).
 pub const REQUEST_TIMEOUT: Duration = SERVER_WAIT.saturating_add(REQUEST_MARGIN);
 
 const _: () = assert!(REQUEST_TIMEOUT.as_secs() > SERVER_WAIT.as_secs());
@@ -211,7 +210,6 @@ pub struct Pace {
     search: Pacer,
     slot: Semaphore,
     retry: RetryPolicy,
-    timeout: Duration,
 }
 
 impl Default for Pace {
@@ -249,7 +247,6 @@ impl Pace {
             search,
             slot: Semaphore::new(1),
             retry: RetryPolicy::rate_limited(RESENDS, RESEND_WAIT),
-            timeout: REQUEST_TIMEOUT,
         }
     }
 
@@ -270,14 +267,6 @@ impl Pace {
         self.retry = retry;
         self
     }
-
-    /// The same pace giving up on a call after `timeout`: by default
-    /// [`REQUEST_TIMEOUT`].
-    #[must_use]
-    pub fn timeout(mut self, timeout: Duration) -> Self {
-        self.timeout = timeout;
-        self
-    }
 }
 
 /// Google SecOps's backtester is [`GoogleSecops`]'s.
@@ -291,6 +280,7 @@ impl Backtester for GoogleSecops {
             // One test run at a time: 3 a minute is the limit.
             concurrency: 1,
             per_minute: Some(u32::try_from(CALLS_PER_MINUTE).unwrap_or(u32::MAX)),
+            request_timeout: REQUEST_TIMEOUT,
         }
     }
 
@@ -717,7 +707,6 @@ impl GoogleSecops {
                         .request(crate::transport::Method::POST, &url)
                         .header("Content-Type", "application/json")
                         .body(body.clone())
-                        .timeout(self.pace.timeout)
                 },
             )
             .await?;
@@ -857,9 +846,7 @@ impl GoogleSecops {
         );
         let answer = self
             .send(cx, &self.pace.search, None, authorizer, "search", || {
-                cx.http
-                    .request(crate::transport::Method::GET, &url)
-                    .timeout(self.pace.timeout)
+                cx.http.request(crate::transport::Method::GET, &url)
             })
             .await?;
         if answer.status != 200 {
@@ -1032,8 +1019,7 @@ mod tests {
     #[test]
     fn the_default_pace_waits_longer_than_the_server_and_sends_three_runs_a_minute() {
         let pace = Pace::default();
-        assert_eq!(pace.timeout, REQUEST_TIMEOUT);
-        assert!(pace.timeout > SERVER_WAIT);
+        assert!(REQUEST_TIMEOUT > SERVER_WAIT);
         assert_eq!(pace.runs().limit(), 3);
         assert_eq!(pace.runs().window(), Duration::from_secs(60));
         assert_eq!(pace.searches().limit(), SEARCHES_PER_MINUTE);
