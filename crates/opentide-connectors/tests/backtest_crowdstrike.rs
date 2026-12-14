@@ -299,6 +299,7 @@ fn through_connection(settings: &HttpSettings) -> (Tenant, HttpClient) {
 
 fn rows_request(from: &str, to: &str) -> RowsRequest {
     RowsRequest {
+        scope: Vec::new(),
         text: "#event_simpleName=ProcessRollup2".into(),
         language: LanguageId::Cql,
         span: span(from, to),
@@ -310,6 +311,7 @@ fn rows_request(from: &str, to: &str) -> RowsRequest {
 
 fn bins_request(from: &str, to: &str) -> BinsRequest {
     BinsRequest {
+        scope: Vec::new(),
         text: "#event_simpleName=ProcessRollup2".into(),
         language: LanguageId::Cql,
         span: span(from, to),
@@ -1749,6 +1751,7 @@ async fn a_cancelled_run_does_not_wait_for_a_slot_and_starts_nothing() {
 
 fn source_request(count_query: &str) -> SourceRequest {
     SourceRequest {
+        scope: Vec::new(),
         language: LanguageId::Cql,
         filter: SourceFilter::new(["search-all"], count_query),
         span: span("2026-12-01T10:00:00Z", "2026-12-01T11:00:00Z"),

@@ -281,6 +281,7 @@ impl Stand {
 
 fn rows_request(from: &str, to: &str) -> RowsRequest {
     RowsRequest {
+        scope: Vec::new(),
         text: "DeviceLogonEvents | where ActionType == 'LogonFailed'".into(),
         language: LanguageId::Kql,
         span: span(from, to),
@@ -292,6 +293,7 @@ fn rows_request(from: &str, to: &str) -> RowsRequest {
 
 fn bins_request(from: &str, to: &str) -> BinsRequest {
     BinsRequest {
+        scope: Vec::new(),
         text: "DeviceLogonEvents | where ActionType == 'LogonFailed'".into(),
         language: LanguageId::Kql,
         span: span(from, to),
@@ -1685,6 +1687,7 @@ async fn a_401_after_the_new_token_is_an_authentication_error() {
 
 fn source_request(count_query: &str) -> SourceRequest {
     SourceRequest {
+        scope: Vec::new(),
         language: LanguageId::Kql,
         filter: SourceFilter::new(["DeviceLogonEvents"], count_query),
         span: span("2026-12-01T00:00:00Z", "2026-12-02T00:00:00Z"),

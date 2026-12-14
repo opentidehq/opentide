@@ -358,6 +358,17 @@ impl RequestBuilder {
         })
     }
 
+    /// Marks the request not idempotent whatever its method: not even a `GET` is
+    /// sent again by the transport after a transient answer, because the caller's
+    /// own loop, on its pacer, owns the resends (a backtest).
+    #[must_use]
+    pub fn not_idempotent(self) -> Self {
+        self.with(|request| {
+            request.idempotent = Some(false);
+            Ok(())
+        })
+    }
+
     /// Sets this request's own timeout, in place of the tenant's read timeout.
     #[must_use]
     pub fn timeout(self, timeout: Duration) -> Self {

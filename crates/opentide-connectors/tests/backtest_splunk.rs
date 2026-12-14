@@ -218,6 +218,7 @@ fn pairs(list: &[(&str, &str)]) -> Vec<(String, String)> {
 
 fn rows_request(from: &str, to: &str) -> RowsRequest {
     RowsRequest {
+        scope: Vec::new(),
         text: "index=win EventCode=4625".into(),
         language: LanguageId::Spl,
         span: span(from, to),
@@ -229,6 +230,7 @@ fn rows_request(from: &str, to: &str) -> RowsRequest {
 
 fn bins_request(from: &str, to: &str) -> BinsRequest {
     BinsRequest {
+        scope: Vec::new(),
         text: "index=win EventCode=4625".into(),
         language: LanguageId::Spl,
         span: span(from, to),
@@ -1382,6 +1384,7 @@ async fn a_column_the_search_cannot_name_is_refused_and_nothing_is_sent() {
 
 fn source_request(language: LanguageId, query: &str) -> SourceRequest {
     SourceRequest {
+        scope: Vec::new(),
         language,
         filter: SourceFilter::new(["win"], query),
         span: span("2026-12-01T10:00:00Z", "2026-12-01T11:00:00Z"),
