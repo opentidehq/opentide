@@ -8848,12 +8848,12 @@ Reinstall opentide with the command it prints, in a clean environment (`uv tool 
 
 Which platforms the workspace enables.
 
-Reported by `opentide doctor`. Warns when none is: rules validate but nothing deploys.
+Reported by `opentide doctor`, each platform with its `backtest` capability: `pending: <fidelity>` while a backtester is built but not shipped, `unsupported` where no backtest exists. Warns when none is enabled: rules validate but nothing deploys.
 
 ### Example
 
 ```text illustrative
-✓ Enabled: sentinel · platforms_enabled
+✓ Enabled: sentinel (backtest pending: replayed) · platforms_enabled
 ```
 
 ### How to fix
