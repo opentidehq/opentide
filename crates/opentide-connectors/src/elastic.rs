@@ -573,9 +573,13 @@ impl Client {
             // 408, a 429 or a gateway's 502, 503 or 504 is sent again
             // (`crate::retry`, #3425).
             builder = builder.read_only();
-            if retries {
-                builder = builder.idempotent();
-            }
+            builder = if retries {
+                builder.idempotent()
+            } else {
+                // Not even a `GET` is sent again by the transport: the caller
+                // owns the resends.
+                builder.not_idempotent()
+            };
         }
         if let Some(timeout) = timeout {
             builder = builder.timeout(timeout);
@@ -707,6 +711,31 @@ impl Client {
         );
         self.call(cx, crate::transport::Method::GET, &url, None, false)
             .await
+    }
+
+    /// [`Client::data_view`] for a backtest: sent once. The transport does not
+    /// resend it on a 408, 429 or gateway answer, which the executor's pacer
+    /// would not count; the answer is the caller's to read.
+    pub(crate) async fn data_view_once(
+        &self,
+        cx: TenantContext<'_>,
+        id: &str,
+    ) -> Result<Answer, ConnectorError> {
+        let url = format!(
+            "{}/api/data_views/data_view/{}",
+            self.kibana_base,
+            seg(&cx.tenant.label, id)?
+        );
+        self.call_for(
+            cx,
+            crate::transport::Method::GET,
+            &url,
+            None,
+            false,
+            None,
+            false,
+        )
+        .await
     }
 
     pub(crate) fn es(&self, endpoint: &str) -> String {

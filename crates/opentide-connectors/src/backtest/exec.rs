@@ -199,13 +199,16 @@ pub fn execute_with<'a>(
             simulator,
             Timestamp::now(),
             &sent,
+            None,
         )
         .await
     })
 }
 
 /// What [`execute`] runs, with `now` given: the effective window starts where
-/// the data does (`now` less the tenant's retention).
+/// the data does (`now` less the tenant's retention). `scope` is the sources
+/// the platform already resolved for this execution (the self-check's fallback
+/// reuses its parent's), so that the read is made once.
 #[expect(
     clippy::too_many_lines,
     reason = "one execution, in the order the spec's sections give"
@@ -218,6 +221,7 @@ pub(crate) async fn run(
     simulator: &Simulator<'_>,
     now: Timestamp,
     sent: &AtomicU32,
+    scope: Option<&[String]>,
 ) -> Result<Measurement, ExecError> {
     let limits = backtester.limits();
     let key = cache_key(plan, &input, &cx.tenant.label, &limits);
@@ -245,15 +249,24 @@ pub(crate) async fn run(
     // A replay first resolves the sources the block names (a data view's
     // indices): one request before every search, through the same places, and
     // a rule the platform cannot replay is `unsupported` with nothing searched.
-    let mut resolved: Option<Vec<String>> = None;
-    if plan.kind != PlanKind::Native && !input.extracted.scope.is_empty() {
+    let mut resolved: Option<Vec<String>> = scope.map(<[String]>::to_vec);
+    if resolved.is_none() && plan.kind != PlanKind::Native && !input.extracted.scope.is_empty() {
         let job = Job::Scope(&input.extracted.scope);
         match ctx.dispatch(0, &job, false).await {
-            Ok(Answer::Scope(Ok(scope))) => resolved = Some(scope),
+            Ok(Answer::Scope(Ok(found))) => resolved = Some(found),
             Ok(Answer::Scope(Err(why))) => return Err(ExecError::Unsupported(why)),
-            // Halted (cancelled, out of time) or lost: the gate says why, and
-            // no search is sent.
-            _ => {}
+            // Halted (cancelled, out of time, quota, the tenant down): the gate
+            // says why, and each search finds it halted and is not sent.
+            Err(Lost::NotSent) => {}
+            // No answer in time: no search can go without its sources, so the
+            // execution ends as a search that ran out of time does.
+            Err(Lost::QueryTimeout) => gate.halt(0, Halt::TimedOut),
+            // An answer that cannot be read, or a refused one: the sources are
+            // not known, so the rule is not replayed, and no search is sent.
+            Err(Lost::Unreadable | Lost::Dropped) => {
+                return Err(ExecError::Unsupported(UnsupportedScope::DataViewUnreadable));
+            }
+            Ok(_) => {}
         }
     }
     let patched: Vec<PlannedRequest> = match &resolved {
@@ -404,7 +417,18 @@ pub(crate) async fn run(
             cache: &NoCache,
             ..input
         };
-        match Box::pin(run(backtester, cx, fallback, rest, simulator, now, sent)).await {
+        match Box::pin(run(
+            backtester,
+            cx,
+            fallback,
+            rest,
+            simulator,
+            now,
+            sent,
+            resolved.as_deref(),
+        ))
+        .await
+        {
             Ok(mut again) if !cut_short(&again) => {
                 let mut notes: BTreeSet<Note> = again.notes.iter().copied().collect();
                 notes.extend(plan.notes.iter().copied());

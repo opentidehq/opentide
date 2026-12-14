@@ -943,10 +943,15 @@ tenant's default otherwise. Every other platform names its sources in the query 
   with the `GET` `validate --live` sends and replays over its `title` (the index pattern) only when the view defines no
   `runtimeFieldMap`, **unverified for exotic views** (an alias, a cross-cluster pattern). Any other outcome is
   `ExecError::Unsupported(UnsupportedScope)` with a fixed word (`data_view_runtime_fields`, `data_view_unreadable`),
-  decided before a search is sent and whatever the `GET` answers (403, 404, 429, a timeout, an unreadable body): the
-  result is `unsupported`, never `unreachable`, because a read-only credential, which the spec recommends, may be refused
-  the view. An unset credential, an unreachable tenant and a cancelled run are the tenant's. The resolution is memoised
-  for one execution (one `GET`, not one per chunk); a later execution of another rule on the same view reads it again.
+  decided before a search is sent, for a view that defines runtime fields, that Kibana refuses to this credential (403) or
+  does not have (404), or that does not read as a view: the result is `unsupported`, never `unreachable`, because a
+  read-only credential, which the spec recommends, may be refused the view. The read is **sent once** (`data_view_once`: the
+  transport does not resend it, because a resend would not pass the executor's pacer) and its other outcomes are mapped as a
+  search's are: a `401` is the credential (`unreachable`, `credentials`); a `429` is the quota and a gateway answer or no
+  answer in time a timeout, each an `incomplete` result with nothing searched; any other server error is a view that could
+  not be read (`unsupported`). An unset credential, an unreachable tenant and a cancelled run are the tenant's. The
+  resolution is read once per execution and its self-check fallback reuses it (one `GET`, not one per chunk or per
+  fallback); a later execution of another rule on the same view reads it again.
   The one place that reads the marker is `resolve_scope`, beside a guard in `indices()` that refuses an unresolved marker.
 - **Graylog.** The block's `streams`, as deploy sends them; the tenant's `streams` when it names none. Aliases are resolved
   through the tenant's `stream_ids` table **only**, as deploy does: a raw 24-hex id is refused (`graylog_alias_unknown`).

@@ -2698,6 +2698,16 @@ fn run_scoped(
     plan: &Plan,
     scope: &[&str],
 ) -> Result<Measurement, ExecError> {
+    run_scoped_with(fake, rig, plan, scope, &per_row)
+}
+
+fn run_scoped_with(
+    fake: &Fake,
+    rig: &Rig,
+    plan: &Plan,
+    scope: &[&str],
+    simulator: &Simulator<'_>,
+) -> Result<Measurement, ExecError> {
     let mut extracted = extracted();
     extracted.scope = scope.iter().map(|name| (*name).to_owned()).collect();
     let window = window();
@@ -2712,7 +2722,7 @@ fn run_scoped(
         .start_paused(true)
         .build()
         .unwrap()
-        .block_on(execute_with(fake, rig.cx(), plan, input, &per_row))
+        .block_on(execute_with(fake, rig.cx(), plan, input, simulator))
 }
 
 fn folded_rows_plan() -> Plan {
@@ -2848,4 +2858,123 @@ fn a_tenants_error_resolving_the_scope_is_the_tenants_and_sends_no_search() {
         "{error:?}"
     );
     assert_eq!(*fake.asked.lock().unwrap(), ["scope"]);
+}
+
+/// A scope read that did not answer is mapped as a search that did not, and no
+/// search goes without its sources.
+#[test]
+fn a_scope_read_that_did_not_answer_sends_no_search() {
+    for (status, bound) in [
+        (429, LowerBound::QuotaExhausted),
+        (503, LowerBound::TimedOut),
+        (504, LowerBound::TimedOut),
+    ] {
+        let mut fake = fake_of(THREE_DAYS);
+        fake.scope = Box::new(move |_| Err(inconclusive(status)));
+        let rig = Rig::new("scope-lost");
+        let measured = run_all_scoped(&fake, &rig, &[VIEW]).unwrap();
+        assert!(
+            measured.lower_bound.contains(&bound),
+            "{status}: {measured:?}"
+        );
+        assert_eq!(measured.queries_sent, 0, "{status}");
+        assert_eq!(*fake.asked.lock().unwrap(), ["scope"], "{status}");
+    }
+    // An answer that cannot be read: the sources are not known.
+    let mut fake = fake_of(THREE_DAYS);
+    fake.scope = Box::new(|_| Err(inconclusive(500)));
+    let rig = Rig::new("scope-unreadable");
+    let error = run_all_scoped(&fake, &rig, &[VIEW]).unwrap_err();
+    assert!(
+        matches!(
+            &error,
+            ExecError::Unsupported(UnsupportedScope::DataViewUnreadable)
+        ),
+        "{error:?}"
+    );
+    assert_eq!(*fake.asked.lock().unwrap(), ["scope"]);
+}
+
+#[test]
+fn the_scope_read_is_not_a_search_and_is_not_counted() {
+    let mut fake = fake_of(THREE_DAYS);
+    fake.scope = Box::new(|_| Ok(Ok(vec!["logs-*".to_owned()])));
+    let rig = Rig::new("scope-not-counted");
+    let measured = run_all_scoped(&fake, &rig, &[VIEW]).unwrap();
+    // The folded plan's two searches (rows, source count): not the scope read.
+    assert_eq!(measured.queries_sent, 2);
+    assert_eq!(fake.asked.lock().unwrap().len(), 3);
+}
+
+#[test]
+fn a_resolved_scope_reaches_a_bins_request_too() {
+    let seen = std::sync::Arc::new(std::sync::Mutex::new(Vec::<Vec<String>>::new()));
+    let mut fake = Fake::new(limits(5, None, 500_000));
+    fake.scope = Box::new(|_| Ok(Ok(vec!["logs-*".to_owned()])));
+    let recorded = seen.clone();
+    fake.bins = Box::new(move |_, request| {
+        recorded.lock().unwrap().push(request.scope.clone());
+        Ok(Bins::default())
+    });
+    let rig = Rig::new("scope-bins");
+    let bins = plan(
+        PlanKind::Estimate,
+        Fidelity::Estimated,
+        vec![PlannedQuery {
+            request: PlannedRequest::Bins(BinsRequest {
+                scope: Vec::new(),
+                text: "a:b".into(),
+                language: LanguageId::Lucene,
+                span: TimeWindow {
+                    start: window().from,
+                    end: window().to,
+                },
+                columns: Vec::new(),
+                chunk_hint: None,
+                bin: Duration::from_mins(5),
+                clock: Clock::Event,
+            }),
+            label: None,
+            run: None,
+        }],
+    );
+    run_scoped(&fake, &rig, &bins, &[VIEW]).unwrap();
+    assert_eq!(*seen.lock().unwrap(), [vec!["logs-*".to_owned()]]);
+}
+
+/// The self-check's fallback is the same execution: the sources are read once
+/// and each of its searches carries them.
+#[test]
+fn the_fallback_reuses_the_resolved_scope_and_reads_it_once() {
+    let seen = std::sync::Arc::new(std::sync::Mutex::new(Vec::<Vec<String>>::new()));
+    let mut fake = disagreeing_fake();
+    fake.scope = Box::new(|_| Ok(Ok(vec!["logs-*".to_owned()])));
+    let inner = std::mem::replace(&mut fake.rows, Box::new(|_, _| unreachable!()));
+    let recorded = seen.clone();
+    fake.rows = Box::new(move |n, request| {
+        recorded.lock().unwrap().push(request.scope.clone());
+        inner(n, request)
+    });
+    let rig = Rig::new("scope-fallback");
+    let measured = run_scoped_with(
+        &fake,
+        &rig,
+        &with_fallback(two_run_fallback()),
+        &[VIEW],
+        &at_run_time,
+    )
+    .unwrap();
+    assert_eq!(measured.plan, Some(PlanKind::RunByRun), "the fallback ran");
+    assert_eq!(
+        fake.asked
+            .lock()
+            .unwrap()
+            .iter()
+            .filter(|kind| **kind == "scope")
+            .count(),
+        1
+    );
+    let seen = seen.lock().unwrap();
+    assert_eq!(seen.len(), 6, "{seen:?}");
+    assert!(seen.iter().all(|scope| *scope == ["logs-*"]), "{seen:?}");
 }
