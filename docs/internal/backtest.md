@@ -476,21 +476,29 @@ Splunk search of `index=risky`, and a rule that only raises risk (`actions.risk`
 
 **A Splunk risk detection is recognised on the SPL syntax tree** (`opentide_spl::syntax_tree`; the block has no
 field that says it is finding-based, so the search is what is read, #3716). A literal `risk` as the value of
-`index` (`index=risk`, `index = "risk"`, `index IN (main, risk)`, `| metadata index=risk`), a glob that starts
-with `risk` (`index=risk*`), and the data model `Risk` (`| tstats ... from datamodel=Risk.All_Risk`,
-`| from datamodel:Risk.All_Risk`, `| from datamodel Risk.All_Risk`, `| datamodel Risk ...`) are
-`SPLUNK_RISK`. A string or a comment that says `index=risk` is not a read, and `risky`, `risk_notes`, `risk-archive`
-and the globs `ma*` and `ris*` beside no risk events are decided not to be. A glob, quoted or not, that starts
-with `risk` reads the index (`index="risk*"`, `index IN ("risk*")`). A glob that can match `risk` without starting
-with it (`*`, `r*`, `ris*`, `?isk`, `*k`) is `splunk_risk_unresolved` only when the search also names a risk-event
-field (`risk_object`, `risk_score`, `risk_message`, `risk_object_type`) or `sourcetype=stash`; a plain `index=*` rule
-is replayed, a known hole. Where the tree cannot resolve what is read, the safe side is `splunk_risk_unresolved`: a macro whose
-name has `risk` in it, an `index` or `datamodel` that is not a literal (a `$token$`, a macro such as
-``| tstats ... from datamodel=`my_dm` ``, an `eval`), a
-subsearch that returns the field `index`, and a search that does not parse, which is read as text (so a string or
-a comment can match there). Holes that remain, replayed and counted: a macro with no `risk` in its name that
-expands to the risk index, a subsearch that returns an index by another name (`rename`, `return`), and an index
-reached through a lookup, and an `index=*` rule with no risk-event field.
+`index` (`index=risk`, `index = "risk"`, `index IN (main, risk)`, `| metadata index=risk`) and the data model
+`Risk` (`| tstats ... from datamodel=Risk.All_Risk`, `| from datamodel:Risk.All_Risk`,
+`| from datamodel = Risk.All_Risk`, `| datamodel Risk ...`) are `SPLUNK_RISK`. So is any glob, quoted or not, that
+matches `risk` and has at least one literal character in it: `risk*`, `ri*k`, `ri?k`, `?isk`, `*isk`, `ri*`, `r*`.
+The price is an over-refusal on purpose: `index=r*` meant for `router` is refused, because the other side of the
+choice is replaying a risk read. `risky`, `riskless`, `risk-archive`, `risk?` and `ma*` are other indexes and are
+replayed. A string or a comment that says `index=risk` is not a read.
+
+Where the tree cannot resolve what is read, the safe side is `splunk_risk_unresolved`: a macro whose name has `risk`
+in it, an `index` or `datamodel` that is not a literal (a `$token$`, a macro such as
+``| tstats ... from datamodel=`my_dm` `` or the quoted ``datamodel="`m`"``, an `eval`), a subsearch that returns the
+field `index`, and a search that does not parse, which is read as text (so a string or a comment can match there).
+A glob with no literal character (`*`, `????`) matches every index, so it is `splunk_risk_unresolved` only when the
+search also reads risk events: a field whose last dotted segment is `risk_object`, `risk_score`, `risk_message` or
+`risk_object_type`, or whose name ends in `risk_score` (`All_Risk.risk_score`, `calculated_risk_score`), or a
+`sourcetype` given as a glob with a literal character or in an `IN` list that matches `stash` (`stash*`,
+`IN (stash)`). A plain `index=*` rule is replayed: a known hole.
+
+Holes that remain, replayed and counted: a macro with no `risk` in its name that expands to the risk index, a
+subsearch that returns an index by another name (`rename`, `return`), an index reached through a lookup, an
+`index=*` rule with no risk-event field, and a search that names the risk index only inside a string handed to
+`map` (``| map search="search index=risk"``): the Splunk backtester's writing guard refuses `map` at replay, so
+that search is never run.
 
 **The learned methods.** A Datadog `anomaly` or `impossible_travel` rule, and an Elastic `machine_learning` rule, are
 `native` only where the vendor's engine replays them (Datadog's historical job, 11j; Elastic's rule preview, 11b

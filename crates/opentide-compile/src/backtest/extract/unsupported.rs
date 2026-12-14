@@ -121,8 +121,11 @@ enum Read {
     Risk,
 }
 
-/// The risk-event fields a search over risk events names (with `sourcetype`
-/// `stash`); with one of them, a wildcard `index` may be the risk index.
+/// The risk-event fields a search over risk events names, by the last segment
+/// of a dotted name (`All_Risk.risk_score`) or, for the score, any name that
+/// ends in `risk_score` (`calculated_risk_score`); with one of them, or a
+/// `sourcetype` that matches `stash`, a bare wildcard `index` may be the risk
+/// index.
 const RISK_EVENT_FIELDS: [&str; 4] = [
     "risk_object",
     "risk_score",
@@ -163,19 +166,59 @@ fn risk_in_tree(root: &SyntaxNode) -> Option<&'static str> {
     }
 }
 
-/// Whether the search names a risk-event field or `sourcetype=stash`.
+/// Whether `name` is a risk-event field: its last dotted segment is one of
+/// [`RISK_EVENT_FIELDS`], or it ends in `risk_score`.
+fn is_risk_event_field(name: &str) -> bool {
+    let name = unquoted(name).to_ascii_lowercase();
+    let last = name.rsplit('.').next().unwrap_or_default();
+    RISK_EVENT_FIELDS.contains(&last) || name.ends_with("risk_score")
+}
+
+/// Whether `value`, a name or glob of `sourcetype`, matches `stash` (a glob
+/// needs a literal character: `sourcetype=*` matches everything).
+fn matches_stash(value: &str) -> bool {
+    let value = unquoted(value);
+    if value.contains(['*', '?']) {
+        value.chars().any(|ch| ch != '*' && ch != '?') && glob_matches(value, "stash")
+    } else {
+        value.eq_ignore_ascii_case("stash")
+    }
+}
+
+/// Whether the search names a risk-event field or reads `sourcetype=stash`
+/// (a glob or an `IN` list that matches it too).
 fn mentions_risk_events(root: &SyntaxNode) -> bool {
     root.descendants().any(|node| match node.kind() {
         K::IDENTIFIER | K::SEARCH_WORD | K::FIELD_REF => {
-            let text = unquoted(&node.text().to_string()).to_ascii_lowercase();
-            RISK_EVENT_FIELDS.contains(&text.as_str())
+            is_risk_event_field(&node.text().to_string())
         }
-        K::FIELD_VALUE => {
-            let named = |kind: K| first_child(&node, kind).map(|n| n.text().to_string());
-            named(K::FIELD_REF)
-                .is_some_and(|field| unquoted(&field).eq_ignore_ascii_case("sourcetype"))
-                && named(K::FIELD_VALUE_RHS)
-                    .is_some_and(|value| unquoted(&value).eq_ignore_ascii_case("stash"))
+        K::FIELD_VALUE | K::IN_CLAUSE => {
+            let Some(field) = first_child(&node, K::FIELD_REF) else {
+                return false;
+            };
+            if !unquoted(&field.text().to_string()).eq_ignore_ascii_case("sourcetype") {
+                return false;
+            }
+            node.children()
+                .filter(|child| matches!(child.kind(), K::FIELD_VALUE_RHS | K::VALUE_LIST))
+                .any(|rhs| {
+                    let items: Vec<SyntaxNode> = if rhs.kind() == K::VALUE_LIST {
+                        rhs.children().collect()
+                    } else {
+                        rhs.children()
+                            .flat_map(|item| {
+                                if item.kind() == K::VALUE_LIST {
+                                    item.children().collect()
+                                } else {
+                                    vec![item]
+                                }
+                            })
+                            .collect()
+                    };
+                    items
+                        .iter()
+                        .any(|item| matches_stash(&item.text().to_string()))
+                })
         }
         _ => false,
     })
@@ -228,16 +271,24 @@ fn glob_matches(pattern: &str, text: &str) -> bool {
 }
 
 /// A name or glob, quoted or not, as the value of `index`: the risk index, a
-/// glob that starts with `risk`, a glob that can match it, or neither.
+/// glob that matches `risk` and has a literal character in it (`risk*`,
+/// `ri*k`, `?isk`, `r*`), a glob with none (`*`, `??`), or neither. A glob
+/// that matches `risk` is the risk index however else it matches: the price
+/// is that `index=r*` meant for `router` is refused, which is the safe side of
+/// replaying a risk read. A bare `*` is the narrow net's: it matches every
+/// index.
 fn named_index(text: &str) -> Option<Read> {
     let text = unquoted(text);
     if !text.contains(['*', '?']) {
         return is_risk(text).then_some(Read::Risk);
     }
-    if text.to_ascii_lowercase().starts_with("risk") {
+    if !glob_matches(text, "risk") {
+        return None;
+    }
+    if text.chars().any(|ch| ch != '*' && ch != '?') {
         Some(Read::Risk)
     } else {
-        glob_matches(text, "risk").then_some(Read::Wildcard)
+        Some(Read::Wildcard)
     }
 }
 
@@ -335,9 +386,19 @@ fn catalog_command(node: &SyntaxNode) -> Option<Read> {
         .to_string()
         .to_ascii_lowercase();
     let arguments = first_child(node, K::ARGUMENT_LIST)?;
+    // `datamodel = Risk` with blanks around `=` is an option of the command:
+    // its name and value, as `datamodel=Risk`.
     let words: Vec<String> = arguments
         .children()
-        .map(|argument| argument.text().to_string())
+        .map(|argument| {
+            let parts: Vec<SyntaxNode> = argument.children().collect();
+            match (argument.kind(), parts.first(), parts.last()) {
+                (K::COMMAND_OPTION, Some(name), Some(value)) if parts.len() >= 2 => {
+                    format!("{}={}", name.text(), value.text())
+                }
+                _ => argument.text().to_string(),
+            }
+        })
         .collect();
     let model = match name.as_str() {
         "datamodel" | "pivot" => words.first().map(String::as_str),
@@ -369,7 +430,7 @@ fn catalog_command(node: &SyntaxNode) -> Option<Read> {
     model.and_then(|model| {
         // The data model's name is a literal here: a macro or a token stands
         // for one the tree cannot read.
-        if model.starts_with('`') || model.starts_with('$') {
+        if unquoted(model).starts_with('`') || model.starts_with('$') {
             Some(Read::Unresolved)
         } else {
             is_risk_model(model).then_some(Read::Risk)
@@ -395,7 +456,7 @@ fn tstats_datamodel(node: &SyntaxNode) -> Option<Read> {
             return match child.kind() {
                 K::IDENTIFIER | K::STR => {
                     let text = child.text().to_string();
-                    if text.contains('$') {
+                    if text.contains('$') || unquoted(&text).starts_with('`') {
                         Some(Read::Unresolved)
                     } else {
                         is_risk_model(&text).then_some(Read::Risk)
@@ -583,11 +644,21 @@ mod tests {
             ("risk", Some(Read::Risk)),
             ("\"RISK\"", Some(Read::Risk)),
             ("risk*", Some(Read::Risk)),
-            ("\"risk?\"", Some(Read::Risk)),
+            ("ris*", Some(Read::Risk)),
+            ("?isk", Some(Read::Risk)),
+            ("ri*k", Some(Read::Risk)),
+            ("ri?k", Some(Read::Risk)),
+            ("*isk", Some(Read::Risk)),
+            ("r*", Some(Read::Risk)),
+            ("\"r*\"", Some(Read::Risk)),
             ("*", Some(Read::Wildcard)),
-            ("ris*", Some(Read::Wildcard)),
-            ("?isk", Some(Read::Wildcard)),
+            ("????", Some(Read::Wildcard)),
+            ("*?*", Some(Read::Wildcard)),
+            ("risk?", None),
+            ("??", None),
+            ("r??", None),
             ("risky", None),
+            ("riskless", None),
             ("ma*", None),
             ("é*", None),
             ("", None),
