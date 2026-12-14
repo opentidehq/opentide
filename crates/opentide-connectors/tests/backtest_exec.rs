@@ -3455,3 +3455,55 @@ fn a_cached_measurement_with_enough_samples_answers_a_smaller_request() {
     let none = run_samples(&fake, &rig, &folded, &cache, 0);
     assert_eq!(none.samples, []);
 }
+
+#[test]
+fn a_complete_list_answers_a_larger_request_and_a_cut_one_does_not() {
+    let fake = fake_of(GROUPED);
+    let cache = MemoryCache::new();
+    let rig = Rig::new("samples-complete");
+    let folded = folded_one(14);
+    // Asked for 10, the rows hold 4 keys: the list is complete.
+    let first = run_samples(&fake, &rig, &folded, &cache, 10);
+    assert_eq!(first.samples.len(), 4);
+    let larger = run_samples(&fake, &rig, &folded, &cache, 20);
+    assert_eq!(fake.total(), 1);
+    assert_eq!(larger.queries_sent, 0);
+    assert_eq!(larger.samples.len(), 4);
+    // Asked for 2 of 4, the list was cut: it does not answer 3.
+    let cut = MemoryCache::new();
+    run_samples(&fake, &rig, &folded, &cut, 2);
+    assert_eq!(fake.total(), 2);
+    run_samples(&fake, &rig, &folded, &cut, 3);
+    assert_eq!(fake.total(), 3);
+}
+
+#[test]
+fn a_measurement_knows_whether_the_alert_model_groups() {
+    let fake = fake_of(GROUPED);
+    let rig = Rig::new("samples-grouped");
+    assert!(!run_samples(&fake, &rig, &folded_one(14), &NoCache, 1).grouped);
+    let mut grouped = extracted();
+    grouped.model.group_by = vec!["Account".into()];
+    let window = window();
+    let input = ExecInput {
+        extracted: &grouped,
+        window: &window,
+        budget: None,
+        cache: &NoCache,
+        samples: 1,
+    };
+    let measured = tokio::runtime::Builder::new_current_thread()
+        .enable_time()
+        .start_paused(true)
+        .build()
+        .unwrap()
+        .block_on(execute_with(
+            &fake,
+            rig.cx(),
+            &folded_one(14),
+            input,
+            &keyed,
+        ))
+        .unwrap();
+    assert!(measured.grouped);
+}

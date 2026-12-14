@@ -199,11 +199,14 @@ pub struct ExecInput<'a> {
 }
 
 /// A kept measurement as a request for `asked` keys has it: `None`, a miss,
-/// when it was taken for fewer keys than that (it would answer with a list
-/// that reads as "no values"); else with at most `asked` of them, and none
-/// when none were asked.
+/// when it was taken for fewer keys than that and held as many as it was
+/// taken for (it would answer with a list that reads as "no values", or a cut
+/// one); else with at most `asked` of them, and none when none were asked.
 fn fit(mut kept: Measurement, asked: u32) -> Option<Measurement> {
-    if kept.samples_asked < asked {
+    // A list shorter than what was asked for is complete: it answers any
+    // number. One as long as that may have been cut, and answers no more.
+    let complete = kept.samples.len() < usize::try_from(kept.samples_asked).unwrap_or(usize::MAX);
+    if kept.samples_asked < asked && !complete {
         return None;
     }
     kept.samples
@@ -673,6 +676,7 @@ pub(crate) async fn run(
     }
 
     measured.samples_asked = input.samples;
+    measured.grouped = !input.extracted.model.columns().is_empty();
     measured.source_events = source;
     measured.lower_bound = tally.lower.iter().copied().collect();
     measured.notes = tally.notes.iter().copied().collect();

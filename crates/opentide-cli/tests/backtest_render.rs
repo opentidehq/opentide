@@ -18,6 +18,7 @@ use jiff::civil::date;
 use opentide_cli::commands::backtest::render::{
     Format, Report, emit, sparkline::sparkline, summary,
 };
+use opentide_cli::commands::backtest::samples_missing;
 use opentide_compile::backtest::{
     BacktestResult, Base, Breach, Daily, ExceptionRef, Fidelity, Level, LowerBound, Measurement,
     Note, Peak, PlanKind, Range, ResolvedBudget, RuleRef, Sample, SampleInterval, ScheduleSummary,
@@ -59,6 +60,7 @@ fn measurement(daily: &[u32]) -> Measurement {
         phase_peak: None,
         samples: Vec::new(),
         samples_asked: 0,
+        grouped: false,
     }
 }
 
@@ -80,6 +82,7 @@ fn unmeasured() -> Measurement {
         phase_peak: None,
         samples: Vec::new(),
         samples_asked: 0,
+        grouped: false,
     }
 }
 
@@ -1431,4 +1434,77 @@ fn a_sarif_fingerprint_follows_rule_tenant_and_status_not_the_limit_and_has_a_re
         document["runs"][0]["results"][0]["locations"][0]["physicalLocation"]["region"],
         serde_json::json!({"startLine": 1})
     );
+}
+
+// ---- --samples: the warnings of a result with no keys ----
+
+fn measured_with(plan: PlanKind, grouped: bool, sampled: bool) -> BacktestResult {
+    let mut result = over();
+    result.measurement.plan = Some(plan);
+    result.measurement.grouped = grouped;
+    if sampled {
+        result.measurement.interval = Some(SampleInterval {
+            daily_mean: Range {
+                low: 1.0,
+                high: 2.0,
+            },
+            daily_peak: Range {
+                low: 1.0,
+                high: 2.0,
+            },
+        });
+    }
+    result
+}
+
+#[test]
+fn samples_missing_says_nothing_when_none_were_asked() {
+    let ungrouped = measured_with(PlanKind::Folded, false, false);
+    assert_eq!(samples_missing(0, &[ungrouped]), Vec::<String>::new());
+}
+
+#[test]
+fn samples_missing_says_why_a_measured_result_has_no_keys() {
+    let prefix = "--samples: no grouping keys for Rare parent of rundll32 on sentinel-prod: ";
+    let why = |result| samples_missing(5, &[result]);
+    assert_eq!(
+        why(measured_with(PlanKind::Native, true, false)),
+        [format!(
+            "{prefix}the platform's own backtest returns no grouping keys"
+        )]
+    );
+    assert_eq!(
+        why(measured_with(PlanKind::Folded, true, true)),
+        [format!(
+            "{prefix}the result is extrapolated from a sample of runs"
+        )]
+    );
+    assert_eq!(
+        why(measured_with(PlanKind::Folded, false, false)),
+        [format!(
+            "{prefix}the rule's alerts are not grouped by a column"
+        )]
+    );
+}
+
+#[test]
+fn a_grouped_rule_that_raised_no_alert_is_not_told_it_is_ungrouped() {
+    assert_eq!(
+        samples_missing(5, &[measured_with(PlanKind::Folded, true, false)]),
+        Vec::<String>::new()
+    );
+}
+
+#[test]
+fn a_result_with_keys_or_nothing_measured_has_no_warning() {
+    let mut with_keys = measured_with(PlanKind::Folded, true, false);
+    with_keys.samples = vec![Sample {
+        key: vec!["a".into()],
+        alerts: 1,
+    }];
+    assert_eq!(samples_missing(5, &[with_keys]), Vec::<String>::new());
+    // Skipped, unsupported or unreachable: nothing was measured.
+    let mut skipped = over();
+    skipped.measurement = unmeasured();
+    assert_eq!(samples_missing(5, &[skipped]), Vec::<String>::new());
 }

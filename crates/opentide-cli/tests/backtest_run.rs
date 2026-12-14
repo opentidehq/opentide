@@ -2180,3 +2180,137 @@ fn an_ungrouped_rule_has_no_samples_and_the_report_says_why() {
         ]
     );
 }
+
+fn datadog_workspace() -> tempfile::TempDir {
+    let ws = workspace(&[], "[budget]\nbreach = \"error\"\n");
+    write(
+        ws.path(),
+        ".opentide/configurations/platforms/datadog.toml",
+        DATADOG,
+    );
+    write(
+        ws.path(),
+        "objects/rules/a.yaml",
+        &datadog_rule("FREQ=DAILY"),
+    );
+    ws
+}
+
+/// A grouped rule that raised no alert has no value to list: no `samples` and
+/// no claim that the rule is ungrouped.
+#[test]
+fn a_grouped_rule_with_no_alert_has_no_samples_and_no_warning() {
+    let ws = datadog_workspace();
+    let scripted = Scripted::new(&[]).on("datadog");
+    let report = run_in(
+        ws.path(),
+        &scripted,
+        &sampled_args("2"),
+        &DATADOG_ENV,
+        false,
+    );
+    assert_eq!(results(&report)[0].get("alerts"), Some(&Json::Int(0)));
+    assert!(results(&report)[0].get("samples").is_none());
+    assert_eq!(report.warnings, Vec::<String>::new());
+}
+
+/// A rule that is not measured (here, a rule type with no backtest) has no
+/// keys to give and the report does not say it should have.
+#[test]
+fn an_unsupported_rule_with_samples_has_no_warning() {
+    let ws = workspace(
+        &[(
+            "a",
+            rule(
+                1,
+                "  splunk:\n    status: PRODUCTION\n    query: index=risk | stats sum(risk_score) by risk_object\n    scheduling:\n      schedule:\n        cron: '*/15 * * * *'\n      timerange:\n        lookback: 1h\n    trigger:\n      type: once\n",
+            ),
+        )],
+        "[budget]\nbreach = \"error\"\n",
+    );
+    let scripted = Scripted::new(&[]);
+    let report = run(ws.path(), &scripted, &sampled_args("3"));
+    assert_eq!(rows(&report), vec![row(1, "soc", "unsupported", "info")]);
+    assert_eq!(report.warnings, Vec::<String>::new());
+}
+
+/// A run that did not ask for samples has no warning about them.
+#[test]
+fn a_plain_run_has_no_samples_warning() {
+    let ws = workspace(
+        &[("a", rule(1, &sentinel_block("PRODUCTION", 4688)))],
+        TIGHT,
+    );
+    let scripted = Scripted::new(&[(4688, 2)]);
+    let report = run(ws.path(), &scripted, &all());
+    assert_eq!(report.warnings, Vec::<String>::new());
+}
+
+/// The most `--samples` takes is the MCP tool's cap; one more, or none, is a
+/// usage error (exit 2) before anything is read.
+#[test]
+fn samples_above_the_cap_or_below_one_is_a_usage_error() {
+    let ws = datadog_workspace();
+    let scripted = Scripted::new(&[(0, 24)]).on("datadog");
+    for bad in ["21", "0", "-1", "many"] {
+        let report = run_in(
+            ws.path(),
+            &scripted,
+            &sampled_args(bad),
+            &DATADOG_ENV,
+            false,
+        );
+        assert_eq!(report.outcome.exit_code, ExitCode::Usage, "{bad}");
+        assert_eq!(failure_code(&report), Some("usage_invalid_value"), "{bad}");
+    }
+    let report = run_in(
+        ws.path(),
+        &scripted,
+        &sampled_args("21"),
+        &DATADOG_ENV,
+        false,
+    );
+    assert_eq!(
+        report.outcome.failure.as_ref().unwrap().message,
+        "--samples must be at most 20, not 21"
+    );
+    assert_eq!(scripted.total(), 0);
+    let ok = run_in(
+        ws.path(),
+        &scripted,
+        &sampled_args("20"),
+        &DATADOG_ENV,
+        false,
+    );
+    assert_eq!(ok.outcome.exit_code, ExitCode::Success);
+}
+
+/// Markdown and SARIF never carry the keys, so a run for them does not tally
+/// them: what it caches holds none, and a later run for the table asks again.
+#[test]
+fn a_markdown_run_does_not_tally_samples() {
+    let ws = datadog_workspace();
+    let scripted = Scripted::new(&[(0, 24)]).on("datadog");
+    let markdown = run_in(
+        ws.path(),
+        &scripted,
+        &Args {
+            format: Some("markdown".into()),
+            ..sampled_args("2")
+        },
+        &DATADOG_ENV,
+        false,
+    );
+    assert_eq!(markdown.warnings, Vec::<String>::new());
+    assert!(results(&markdown)[0].get("samples").is_none());
+    let sent = scripted.total();
+    let table = run_in(
+        ws.path(),
+        &scripted,
+        &sampled_args("2"),
+        &DATADOG_ENV,
+        false,
+    );
+    assert!(scripted.total() > sent, "the cached run had no keys");
+    assert!(results(&table)[0].get("samples").is_some());
+}

@@ -59,8 +59,27 @@ impl Cache for DirCache {
         if !ignore.exists() {
             let _ = opentide_workspace::fs::write_atomically(&ignore, b"*\n");
         }
-        let _ = opentide_workspace::fs::write_atomically(&file, &text);
+        let _ = write_private(&self.dir, &file, &text);
     }
+}
+
+/// `bytes` in `file` through a temporary file in `dir`, which only the owner
+/// can read (a measurement keeps the grouping values `--samples` asked for):
+/// a temporary file is created 0600 on Unix, and the rename keeps that.
+fn write_private(
+    dir: &std::path::Path,
+    file: &std::path::Path,
+    bytes: &[u8],
+) -> std::io::Result<()> {
+    use std::io::Write as _;
+    let mut temporary = tempfile::Builder::new()
+        .prefix(".backtest.")
+        .suffix(".tmp")
+        .tempfile_in(dir)?;
+    temporary.write_all(bytes)?;
+    temporary.as_file().sync_all()?;
+    temporary.persist(file).map_err(|error| error.error)?;
+    Ok(())
 }
 
 #[cfg(test)]
@@ -74,6 +93,38 @@ mod tests {
             alerts,
             ..Measurement::empty(window)
         }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_cache_file_is_readable_by_its_owner_only() {
+        use std::os::unix::fs::PermissionsExt as _;
+        let dir = tempfile::tempdir().unwrap();
+        let cache = DirCache {
+            dir: dir.path().join("cache"),
+        };
+        let mut kept = measurement(3);
+        kept.samples = vec![opentide_compile::backtest::Sample {
+            key: vec!["host-1".into()],
+            alerts: 3,
+        }];
+        cache.put(key('d'), &kept);
+        let file = dir
+            .path()
+            .join("cache")
+            .join(format!("{}.json", "d".repeat(64)));
+        assert_eq!(
+            std::fs::metadata(&file).unwrap().permissions().mode() & 0o777,
+            0o600
+        );
+        assert_eq!(cache.get(&key('d')).unwrap().samples, kept.samples);
+        // A second write replaces the file and keeps it private.
+        cache.put(key('d'), &measurement(4));
+        assert_eq!(
+            std::fs::metadata(&file).unwrap().permissions().mode() & 0o777,
+            0o600
+        );
+        assert_eq!(cache.get(&key('d')).unwrap().alerts, 4);
     }
 
     fn key(digit: char) -> CacheKey {

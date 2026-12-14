@@ -237,9 +237,16 @@ pub struct Measurement {
     pub samples: Vec<Sample>,
     /// How many keys the run that took this measurement asked for: `0` when
     /// it asked for none. A cached measurement answers a request for at most
-    /// this many; a request for more is a miss, never an empty list.
+    /// this many, or for any number when it held fewer keys than that (the
+    /// list was complete); a request for more is otherwise a miss, never an
+    /// empty list.
     #[serde(default)]
     pub samples_asked: u32,
+    /// Whether the alert model groups its alerts by a column: without one a
+    /// measurement has no keys to give, and a grouped one that raised no alert
+    /// has an empty list for it.
+    #[serde(default)]
+    pub grouped: bool,
 }
 
 impl Measurement {
@@ -261,6 +268,7 @@ impl Measurement {
             phase_peak: None,
             samples: Vec::new(),
             samples_asked: 0,
+            grouped: false,
         }
     }
 
