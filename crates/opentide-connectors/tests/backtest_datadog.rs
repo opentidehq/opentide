@@ -1268,7 +1268,7 @@ async fn a_rate_limit_that_persists_is_inconclusive_429_after_three_resends() {
     let stand = Stand::new().await;
     Mock::given(method("POST"))
         .and(path(AGGREGATE))
-        .respond_with(ResponseTemplate::new(429).insert_header("X-RateLimit-Reset", "600"))
+        .respond_with(answer("error_rate_limited").insert_header("X-RateLimit-Reset", "600"))
         .mount(&stand.server)
         .await;
     let error = stand
