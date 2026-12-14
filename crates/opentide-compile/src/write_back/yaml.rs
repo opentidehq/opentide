@@ -501,9 +501,6 @@ impl Cx<'_> {
         let mut cursor = header_end;
         while cursor < len {
             let line_start = cursor + 1;
-            if line_start > len {
-                break;
-            }
             let line_end = self.line_end(line_start);
             let line = part(self.source, line_start, line_end);
             cursor = line_end;
@@ -1475,5 +1472,25 @@ configurations:
                 "{source:?}"
             );
         }
+    }
+
+    #[test]
+    fn an_indentation_indicator_counts_from_the_keys_column() {
+        // The key is at column 2 and the indicator says 3: the content sits at
+        // column 5, whatever the product of the two would be.
+        let before = "a:\n  b: |3\n       old\n  c: 1\n";
+        let after = "a:\n  b: |\n     new\n  c: 1\n";
+        assert_eq!(edit(before, &[text("a.b", "new\n")]), after);
+    }
+
+    #[test]
+    fn an_empty_block_takes_its_content_two_columns_in_from_the_key() {
+        // No content line gives an indent: it is the key's column plus two.
+        let before = "a:\n  b:\n    c: |\n    d: 1\n";
+        let after = "a:\n  b:\n    c: |\n      new\n    d: 1\n";
+        assert_eq!(edit(before, &[text("a.b.c", "new\n")]), after);
+        let before = "a:\n  b:\n    c: |\n    d: 1\n";
+        let after = "a:\n  b:\n    c: |-\n      new\n    d: 1\n";
+        assert_eq!(edit(before, &[text("a.b.c", "new")]), after);
     }
 }
