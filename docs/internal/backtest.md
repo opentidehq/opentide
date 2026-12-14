@@ -447,3 +447,33 @@ calls the same function, so the two cannot drift:
 
 **Fixtures.** Same layout and rules as 04a, run by `tests/backtest_extract_b.rs`; every `# Source:` host is the vendor's
 and every fixture that does not extract has its exact reason pinned in `the_unsupported_fixtures_say_exactly_why`.
+
+## 11f. The Graylog backtester
+
+Issue [#3654](https://github.com/opentidehq/opentide/issues/3654) fills `crates/opentide-connectors/src/backtest/graylog.rs`;
+its stand-in tests are `tests/backtest_graylog.rs`, its fixtures `tests/fixtures/backtest/graylog/` (all `synthetic`, so
+the capability stays `no` until issue 18).
+
+- **Rows** are `POST /api/search/messages`, oldest first, `Caps::page` (1,000) at a time with `from`/`size`. OpenSearch
+  answers at most `result_window` (10,000) rows of one query, so a window whose pages fill it is split at its middle and
+  each half read, down to a millisecond (kept, `truncated`). More than `MAX_ROWS` (500,000) is `truncated`.
+- **Bins and source counts** are `POST /api/search/aggregate` with a `count` metric and the rule's `group_by` as
+  groupings (limit 10,000; a grouping that reaches it is `truncated`). One request goes per bin of the rule's `every`,
+  at most `MAX_BINS` (1,500) a call, so `Limits.max_span` is one day: the cost of a call is `span / bin` requests, which
+  the planner's `max_queries_per_rule` does not see. The count is read from the `count()` schema column by name.
+- **Half-open windows.** Graylog's absolute range includes `to`, so a request's `to` is `end` less 1 ms and rows are
+  clamped to `[start, end)` besides.
+- **No query edits.** Graylog's time range is the request's, so a Lucene query is sent as written and is not rebased;
+  there is no syntax-tree edit to make. A query Graylog cannot parse is its `400`, `Refused`.
+- **Streams** are the tenant's `streams` aliases through `resolve_streams` (a source count: its own `sources`). A rule's
+  own `streams` is not on `RowsRequest`/`BinsRequest`, so it is read over the tenant's (as Elastic's `index`); a shared
+  type change for 07 if it matters. `stream_categories` are not read.
+- **Failures.** 401/403 `Authentication`; 408/429/502/503 resent through the pacer after `Retry-After`, then
+  `Inconclusive`; 504 or no answer in `REQUEST_TIMEOUT` (90 s, over Graylog's 60 s) is never resent: `truncated` when
+  rows were read, else `Inconclusive` (never `unreachable`). An answer with a non-empty `errors` is `partial`. Unset
+  credentials are `MissingCredential`. Texts are fixed: the vendor's words never reach a result.
+- **Pacing.** A process-wide `Pacer` (120 a minute per tenant) takes every send, a retry included; the transport never
+  resends these `POST`s (they are `read_only`, never `idempotent`).
+- **Read-only list** is by endpoint: event definitions (`events/definitions`, `/execute`), notifications, streams,
+  views, and the verbs `PUT`, `DELETE`, `PATCH`.
+- **Least privilege:** a token that may search the streams; no write permission on definitions, notifications or streams.

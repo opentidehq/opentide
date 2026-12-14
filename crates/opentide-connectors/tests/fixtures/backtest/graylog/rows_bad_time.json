@@ -1,0 +1,31 @@
+{
+  "synthetic": "synthetic: shaped from Graylog's documented search APIs, not recorded from a tenant; Graylog's `backtest` capability stays `no` until issue 18 replaces it with a recording.",
+  "status": 200,
+  "body": {
+    "schema": [
+      {
+        "column_type": "field",
+        "field": "timestamp",
+        "type": "date"
+      },
+      {
+        "column_type": "field",
+        "field": "source",
+        "type": "string"
+      },
+      {
+        "column_type": "field",
+        "field": "user",
+        "type": "string"
+      }
+    ],
+    "datarows": [
+      [
+        "yesterday",
+        "host-a",
+        "alice"
+      ]
+    ],
+    "metadata": {}
+  }
+}
