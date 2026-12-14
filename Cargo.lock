@@ -3678,6 +3678,7 @@ dependencies = [
  "gix-worktree",
  "indexmap",
  "jiff",
+ "jiff-tzdb",
  "minijinja",
  "opentide-core",
  "opentide-kql",

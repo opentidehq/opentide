@@ -57,12 +57,6 @@ pub const DATADOG_ANOMALY: &str = "a Datadog anomaly rule depends on a learned b
 pub const DATADOG_IMPOSSIBLE_TRAVEL: &str = "a Datadog impossible_travel rule depends on a learned baseline, which only the vendor's \
      engine replays (RFC 0023 A.13)";
 
-/// A Datadog scheduled rule in a zone other than UTC: its runs follow the
-/// zone's daylight saving time, which the workspace has no time-zone database to
-/// read (opentide#3710, zone-aware schedules, lifts it).
-pub const DATADOG_SCHEDULE_ZONE: &str = "a Datadog scheduled rule in a time zone other than UTC is not backtested: its runs follow \
-     the zone's daylight saving time";
-
 /// A SentinelOne correlation whose sub-queries need different match counts.
 pub const SENTINEL_ONE_MATCH_COUNTS: &str = "a SentinelOne correlation whose sub-queries need different matches_required is not \
      backtested: the alert model holds one count";

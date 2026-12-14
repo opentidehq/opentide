@@ -10,7 +10,8 @@
 //! which is what the estimate over the logs aggregate does. A `sequence` has a
 //! window for each step, and the longest is read. A `new_value` rule has no
 //! window: each event is tested against what was learned. A scheduled rule
-//! (`schedule.rrule`, in UTC) runs at its recurrences, each over
+//! (`schedule.rrule`, in `schedule.timezone`, daylight saving time included) runs
+//! at its recurrences, each over
 //! `detection.window`, which must not be `0` (a run would read no events).
 //!
 //! **Where a case's condition is evaluated.** A [`Trigger`] here means the
@@ -42,7 +43,6 @@ use opentide_schema::objects::platform::datadog::{
 };
 use opentide_schema::objects::platform::graylog::cron::timezone_ok;
 
-use super::unsupported::DATADOG_SCHEDULE_ZONE;
 use super::{Extracted, Unsupported};
 use crate::Json;
 use crate::backtest::alert_model::{AlertModel, Comparator, Correlation, Dedup, Trigger, Unit};
@@ -139,7 +139,7 @@ fn schedule_of(
                 "a scheduled rule with detection.window 0 reads no events".to_owned(),
             ));
         }
-        return recurrence(schedule, window);
+        return recurrence(schedule, window, unverified);
     }
     Ok(match window {
         None => {
@@ -322,8 +322,12 @@ fn sequence(
     Ok(longest)
 }
 
-/// A scheduled rule's recurrence, from `schedule.start`, in UTC.
-fn recurrence(schedule: &Json, lookback: Duration) -> Result<Schedule, Unsupported> {
+/// A scheduled rule's recurrence, from `schedule.start`, in `schedule.timezone`.
+fn recurrence(
+    schedule: &Json,
+    lookback: Duration,
+    unverified: &mut Vec<String>,
+) -> Result<Schedule, Unsupported> {
     let text = |key: &str| {
         schedule
             .get(key)
@@ -347,22 +351,28 @@ fn recurrence(schedule: &Json, lookback: Duration) -> Result<Schedule, Unsupport
             "schedule.timezone {zone:?} is not a time zone"
         )));
     }
-    // The zone's daylight saving time is not read: only UTC is backtested.
-    if !matches!(zone, "UTC" | "Etc/UTC") {
-        return Err(Unsupported::Kind(DATADOG_SCHEDULE_ZONE.to_owned()));
-    }
+    // `start` is a time on the zone's clock, which the schedule keeps as written:
+    // a start in a skipped hour keeps its time of day for every later run.
     let start = start_text
         .map(|start| {
-            let local: DateTime = start.parse().map_err(|_| {
+            start.parse::<DateTime>().map_err(|_| {
                 Unsupported::Kind(format!(
                     "schedule.start {start:?} is not YYYY-MM-DDThh:mm:ss"
                 ))
-            })?;
-            jiff::tz::TimeZone::UTC
-                .to_timestamp(local)
-                .map_err(|_| Unsupported::Kind(format!("schedule.start {start:?} is out of range")))
+            })
         })
         .transpose()?;
+    if !matches!(zone, "UTC" | "Etc/UTC") {
+        unverified.push(format!(
+            "the schedule is read on the clock of {zone}, daylight saving time included: a rule \
+             that fires every hour, minute or second (with no BYHOUR) runs at every real instant of a \
+             matching \
+             local time (a repeated one twice, a skipped one never), and a fixed local hour runs \
+             once: later by the length of the gap when the clock skips it, at its first occurrence \
+             when it repeats it; schedule.start is a time on that clock; Datadog states none of \
+             this (unverified)"
+        ));
+    }
     Ok(Schedule::Recurrence {
         rrule: rrule.to_owned(),
         zone: zone.to_owned(),
@@ -476,7 +486,6 @@ fn sources(queries: &[Json]) -> String {
 mod tests {
     use super::*;
     use crate::backtest::alert_model::Unit;
-    use crate::backtest::extract::unsupported::DATADOG_SCHEDULE_ZONE;
 
     fn yaml(text: &str) -> Json {
         let loaded = opentide_schema::node::load_bytes(text.as_bytes()).unwrap();
@@ -885,7 +894,7 @@ mod tests {
                 Schedule::Recurrence { start, .. } => start.map(|start| start.to_string()),
                 other => panic!("{other:?}"),
             },
-            Some("2026-12-01T08:30:00Z".to_owned())
+            Some("2026-12-01T08:30:00".to_owned())
         );
         // Nothing is said of the zone or the start.
         assert!(
@@ -896,7 +905,7 @@ mod tests {
     }
 
     #[test]
-    fn a_schedule_is_utc_or_unsupported_and_its_rrule_and_zone_are_checked() {
+    fn a_schedule_is_read_in_its_zone_and_its_rrule_and_zone_are_checked() {
         let scheduled = |rrule: &str, zone: &str| {
             rule(
                 "a > 1",
@@ -906,13 +915,40 @@ mod tests {
         for zone in ["UTC", "Etc/UTC"] {
             assert!(run(&scheduled("FREQ=DAILY", zone)).is_ok(), "{zone}");
         }
+        // A zone other than UTC is read: its daylight saving time is the run's,
+        // and the plan says what the vendor does not state (#3710).
         for zone in ["Europe/Brussels", "America/New_York", "Asia/Tokyo"] {
+            let extracted = run(&scheduled("FREQ=DAILY", zone)).unwrap();
+            assert!(matches!(
+                &extracted.schedule,
+                Schedule::Recurrence { zone: held, .. } if held == zone
+            ));
+            let note = format!(
+                "the schedule is read on the clock of {zone}, daylight saving time \
+                 included: a rule that fires every hour, minute or second (with no BYHOUR) runs at \
+                 every real instant of a matching local time (a repeated one twice, a skipped one \
+                 never), and a fixed local hour runs once: later by the length of the gap \
+                 when the clock skips it, at its first occurrence when it repeats it; \
+                 schedule.start is a time on that clock; Datadog states none of this \
+                 (unverified)"
+            );
             assert_eq!(
-                kind(run(&scheduled("FREQ=DAILY", zone))),
-                DATADOG_SCHEDULE_ZONE,
+                extracted
+                    .unverified
+                    .iter()
+                    .filter(|held| **held == note)
+                    .count(),
+                1,
                 "{zone}"
             );
         }
+        // UTC has no clock change to be unsure of
+        let utc = run(&scheduled("FREQ=DAILY", "UTC")).unwrap();
+        assert!(
+            utc.unverified
+                .iter()
+                .all(|note| !note.contains("daylight saving"))
+        );
         // A zone that does not exist, and a name that only looks like UTC, are
         // not zones: they are refused as such, before the UTC test.
         for zone in ["Mars/Phobos", "utc", "UTC ", "Ｕ東京"] {
