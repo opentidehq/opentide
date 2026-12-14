@@ -3724,6 +3724,7 @@ dependencies = [
  "opentide-spl",
  "opentide-workspace",
  "percent-encoding",
+ "proptest",
  "regex",
  "reqwest",
  "ring",
