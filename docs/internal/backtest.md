@@ -196,7 +196,9 @@ the first replays 6 runs, the next are sized from how long it took (`invocations
 boundary is a `state_reset`. A backtest tenant must be connected with `backtest::elastic::http_settings()`
 (75 s), because the transport gives every call the tenant's read timeout. A 502 or 504 from a proxy in front of
 Kibana is `Inconclusive` (the tenant answered): the planner should shrink the call, not call the tenant
-`unreachable`.
+`unreachable`. Sentinel maps its cut query to `truncated` because its chunk still holds a partial table; a cut
+Elastic preview returns no counts at all, so "cannot say" (`Inconclusive`) is the honest answer, and the executor
+(#3698) must end such a tenant as `incomplete`, never `within`.
 
 **Counting.** A preview's alerts are read from the preview index, at most 1,000 documents per call, so a noisy
 rule is `truncated`, a lower bound with the later days empty. A per-UTC-day `date_histogram` on `@timestamp`
