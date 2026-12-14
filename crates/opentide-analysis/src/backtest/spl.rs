@@ -1,5 +1,5 @@
 //! SPL: the shape of a query, whether its time functions need rebasing, and how to rebase them
-//! (issue 06a; the source filter is 06b's).
+//! (issue 06a), and its source filter (06b).
 //!
 //! Everything is read off the typed syntax tree of the query (`opentide_spl::syntax_tree`, which is
 //! `None` for text that does not parse), never the text: a `now()` in a string or a comment is no
@@ -347,10 +347,132 @@ pub(super) fn rebase(text: &str, now: Timestamp) -> Result<Rebase, NotRebasable>
     }
 }
 
-/// The sources `text` reads. Issue 06b fills it.
+/// The fields of a first search that name where events come from, in the order the source is
+/// taken from them: the one the query narrows by most.
+const SOURCE_FIELDS: [&str; 3] = ["index", "sourcetype", "source"];
+
+/// The sources the first search of `text` names, and a query that counts their events.
+///
+/// The `index=`, `sourcetype=` and `source=` terms of the search the query starts with (a bare
+/// search or a `search` command; a `tstats`, a `from` or a macro first names no source here), as
+/// the search ANDs them: `(index=a OR index=b)` is two sources and counts both. The sources are the
+/// values of the first of those fields the search has, and the other fields only narrow the count.
+/// A term that is negated, that tests anything but equality or whose value is all wildcard
+/// (`index=*`) is no source, and neither is anything else the search holds (`host=x`, time
+/// modifiers, words). `None` when the search has no such term, names two of the same field (one
+/// count cannot sum two conjunctions), or ORs at its top level (`OR` binds tighter than the implicit
+/// `AND`, and the query cannot say which terms it joins).
 pub(super) fn source_filter(text: &str) -> Option<SourceFilter> {
-    let _ = text;
-    None
+    let root = tree(text)?;
+    let stage = root.first_child()?.first_child()?;
+    let search = match stage.kind() {
+        K::BARE_SEARCH => stage,
+        K::SEARCH_COMMAND => stage
+            .children()
+            .find(|child| child.kind() == K::SEARCH_EXPRESSION)?,
+        _ => return None,
+    };
+    let mut pieces: Vec<Piece> = Vec::new();
+    let mut negated = false;
+    for item in search.children() {
+        match item.kind() {
+            K::SEARCH_BOOLEAN => {
+                let word = item.text().to_string();
+                if word.eq_ignore_ascii_case("or") {
+                    return None;
+                }
+                negated = word.eq_ignore_ascii_case("not");
+                continue;
+            }
+            K::FIELD_VALUE if !negated => pieces.extend(piece(&item)),
+            K::SEARCH_GROUP if !negated => pieces.extend(group_piece(&item)),
+            _ => {}
+        }
+        negated = false;
+    }
+    let field = SOURCE_FIELDS
+        .iter()
+        .find(|field| pieces.iter().any(|piece| piece.field == **field))?;
+    let mut primary = pieces.iter().filter(|piece| piece.field == *field);
+    let first = primary.next()?;
+    if primary.next().is_some() {
+        return None;
+    }
+    let terms: Vec<&str> = pieces.iter().map(|piece| piece.text.as_str()).collect();
+    Some(SourceFilter::new(
+        first.values.clone(),
+        format!("{} | stats count", terms.join(" ")),
+    ))
+}
+
+/// A term of a search that names a source: its field, its text and the values it tests.
+struct Piece {
+    field: &'static str,
+    text: String,
+    values: Vec<String>,
+}
+
+/// `index=main`, `sourcetype="a b"`: the source term `node` is, when it is one.
+fn piece(node: &SyntaxNode) -> Option<Piece> {
+    let (field, value) = source_term(node)?;
+    Some(Piece {
+        field,
+        text: node.text().to_string(),
+        values: vec![value],
+    })
+}
+
+/// `(index=a OR index=b)`: a group of source terms of one field joined by `OR`, and nothing else.
+fn group_piece(group: &SyntaxNode) -> Option<Piece> {
+    let expression = group
+        .children()
+        .find(|child| child.kind() == K::SEARCH_EXPRESSION)?;
+    let mut field = None;
+    let mut values = Vec::new();
+    let mut expect_term = true;
+    for item in expression.children() {
+        if expect_term {
+            let (name, value) = source_term(&item)?;
+            if *field.get_or_insert(name) != name {
+                return None;
+            }
+            values.push(value);
+        } else if item.kind() != K::SEARCH_BOOLEAN
+            || !item.text().to_string().eq_ignore_ascii_case("or")
+        {
+            return None;
+        }
+        expect_term = !expect_term;
+    }
+    if expect_term {
+        return None;
+    }
+    Some(Piece {
+        field: field?,
+        text: group.text().to_string(),
+        values,
+    })
+}
+
+/// The source field `node` tests for equality, and the value, when it is a useful one.
+fn source_term(node: &SyntaxNode) -> Option<(&'static str, String)> {
+    if node.kind() != K::FIELD_VALUE {
+        return None;
+    }
+    let name = node.first_child()?.text().to_string();
+    let field = SOURCE_FIELDS.iter().find(|field| **field == name)?;
+    let equals = node
+        .children_with_tokens()
+        .filter_map(|element| element.into_token())
+        .any(|token| token.kind() == K::EQ);
+    let value = node
+        .children()
+        .find(|child| child.kind() == K::FIELD_VALUE_RHS)?
+        .text()
+        .to_string();
+    let value = value.trim_matches('"');
+    (equals && !value.is_empty() && !value.chars().all(|c| c == '*'))
+        .then(|| (*field, value.to_owned()))
 }
 
 #[cfg(test)]
@@ -738,8 +860,150 @@ mod tests {
         assert_eq!(rebased(query), Ok(Rebase::JobParameter));
     }
 
+    fn sources(text: &str) -> Option<(Vec<String>, String)> {
+        source_filter(text).map(|filter| (filter.sources, filter.count_query))
+    }
+
+    fn found(sources: &[&str], count: &str) -> Option<(Vec<String>, String)> {
+        Some((
+            sources.iter().map(|s| (*s).to_owned()).collect(),
+            count.to_owned(),
+        ))
+    }
+
     #[test]
-    fn the_source_filter_is_not_this_files() {
-        assert_eq!(source_filter("index=main"), None);
+    fn the_source_is_the_index_of_the_first_search() {
+        assert_eq!(
+            sources("index=main sourcetype=foo bar | stats count"),
+            found(&["main"], "index=main sourcetype=foo | stats count")
+        );
+        assert_eq!(
+            sources("index=main | where a=1"),
+            found(&["main"], "index=main | stats count")
+        );
+        assert_eq!(
+            sources("search index=main host=x"),
+            found(&["main"], "index=main | stats count")
+        );
+    }
+
+    #[test]
+    fn a_quoted_value_is_unquoted_in_the_sources_and_kept_in_the_query() {
+        assert_eq!(
+            sources("index=\"my idx\" source=\"/var/log/x\""),
+            found(
+                &["my idx"],
+                "index=\"my idx\" source=\"/var/log/x\" | stats count"
+            )
+        );
+    }
+
+    #[test]
+    fn a_group_of_indexes_is_each_one_a_source() {
+        assert_eq!(
+            sources("(index=a OR index=b) host=x | where a=1"),
+            found(&["a", "b"], "(index=a OR index=b) | stats count")
+        );
+        assert_eq!(
+            sources("(index=a OR index=b OR index=c) sourcetype=s"),
+            found(
+                &["a", "b", "c"],
+                "(index=a OR index=b OR index=c) sourcetype=s | stats count"
+            )
+        );
+    }
+
+    #[test]
+    fn without_an_index_the_sourcetype_and_then_the_source_are_the_source() {
+        assert_eq!(
+            sources("sourcetype=syslog host=x"),
+            found(&["syslog"], "sourcetype=syslog | stats count")
+        );
+        assert_eq!(
+            sources("source=\"/var/log/x\""),
+            found(&["/var/log/x"], "source=\"/var/log/x\" | stats count")
+        );
+        assert_eq!(
+            sources("source=/a sourcetype=s"),
+            found(&["s"], "source=/a sourcetype=s | stats count")
+        );
+    }
+
+    #[test]
+    fn a_wildcard_only_value_is_no_source() {
+        assert_eq!(sources("index=* | head 1"), None);
+        assert_eq!(sources("index=\"*\""), None);
+        assert_eq!(sources("index=** host=x"), None);
+        assert_eq!(
+            sources("index=* sourcetype=x"),
+            found(&["x"], "sourcetype=x | stats count")
+        );
+        assert_eq!(
+            sources("index=web* sourcetype=x"),
+            found(&["web*"], "index=web* sourcetype=x | stats count")
+        );
+    }
+
+    #[test]
+    fn a_term_that_is_negated_or_is_not_an_equality_is_no_source() {
+        assert_eq!(sources("NOT index=a"), None);
+        assert_eq!(sources("index!=a"), None);
+        assert_eq!(
+            sources("index=a NOT index=b"),
+            found(&["a"], "index=a | stats count")
+        );
+        assert_eq!(
+            sources("NOT index=b index=a"),
+            found(&["a"], "index=a | stats count")
+        );
+        assert_eq!(
+            sources("NOT host=x index=a"),
+            found(&["a"], "index=a | stats count")
+        );
+    }
+
+    #[test]
+    fn two_terms_of_one_field_cannot_be_summed_by_one_count() {
+        assert_eq!(sources("index=a index=b"), None);
+        assert_eq!(sources("(index=a OR index=b) index=c"), None);
+        assert_eq!(sources("index=a OR index=b"), None);
+        assert_eq!(
+            sources("index=a sourcetype=x sourcetype=y"),
+            found(&["a"], "index=a sourcetype=x sourcetype=y | stats count")
+        );
+        assert_eq!(sources("sourcetype=x sourcetype=y"), None);
+    }
+
+    #[test]
+    fn a_group_that_is_not_only_one_field_ored_is_no_source() {
+        assert_eq!(sources("(index=a OR sourcetype=b) host=x"), None);
+        assert_eq!(
+            sources("(index=a AND host=x) sourcetype=s"),
+            found(&["s"], "sourcetype=s | stats count")
+        );
+        assert_eq!(
+            sources("(index=a OR host=x) sourcetype=s"),
+            found(&["s"], "sourcetype=s | stats count")
+        );
+        assert_eq!(
+            sources("(index=a OR index=b host=x) sourcetype=s"),
+            found(&["s"], "sourcetype=s | stats count")
+        );
+    }
+
+    #[test]
+    fn a_query_that_does_not_start_with_a_search_names_no_source() {
+        assert_eq!(sources("| tstats count where index=main"), None);
+        assert_eq!(sources("| makeresults | search index=main"), None);
+        assert_eq!(sources("host=x | search index=main"), None);
+        assert_eq!(sources("`macro` | stats count"), None);
+        assert_eq!(sources("earliest=-1h latest=now"), None);
+    }
+
+    #[test]
+    fn text_that_does_not_parse_or_holds_no_query_has_no_source() {
+        assert_eq!(sources(""), None);
+        assert_eq!(sources("index=main | stats count by ("), None);
+        assert_eq!(sources("index=main | ["), None);
     }
 }
