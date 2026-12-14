@@ -12,7 +12,7 @@
 use std::path::{Path, PathBuf};
 
 /// Headers that carry no credential.
-const BENIGN: [&str; 8] = [
+const BENIGN: [&str; 9] = [
     "accept",
     "content-type",
     "user-agent",
@@ -21,6 +21,8 @@ const BENIGN: [&str; 8] = [
     "elastic-api-version",
     "kbn-xsrf",
     "metadata-flavor",
+    // Google SecOps' quota project: an identifier, not a credential.
+    "x-goog-user-project",
 ];
 
 /// The sources that send a credential header, one per platform, and the
