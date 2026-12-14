@@ -289,9 +289,13 @@ never a partial filter. `None` also for a filter that names no useful source.
 | Exabeam | the `FROM` tables, none when absent | the filters of the first statement (implicit and `WHERE`), joined with `AND` | no filter, or a `FOREACH` first |
 | Lucene | none: a stream or watchlist is the block's setting | the query itself | no parse |
 
-Not done here: **YARA-L**'s events-block source filter, which the issue lists. SecOps is `native` fidelity, and what
-its count query is (UDM search is not YARA-L) is a decision for the orchestrator; `LanguageId::Yaral` still answers
-`None`.
+**Lucene and date math.** The issue said Lucene is never time-relative. That was wrong about date math in a range
+(`[now-1h TO now]`, which `query_string` takes): such a query is time-relative and `Unsupported` to rebase, so it is
+never folded. The orchestrator approved this on #3705, because it errs on the safe side.
+
+**YARA-L: done in 11h.** The issue lists the events block's source filter, but `LanguageId::Yaral` answers `None`
+here. The SecOps backtester (11h, #3656) builds its own data-presence count from the events block, since that count
+is a SecOps API shape and not query text.
 
 ## 7. Verus
 
