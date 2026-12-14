@@ -31,8 +31,10 @@
 //!   be read leaves no overlap and, where there is a boundary, makes the count
 //!   `truncated`, a lower bound (`NativeAlerts` has no `partial`). A detection
 //!   seen twice (one `id`) is one.
-//! - **Truncated.** `tooManyDetections`, or more than [`MAX_DETECTIONS`]
-//!   detections in one call, is `truncated`: a lower bound, never complete.
+//! - **Truncated.** `tooManyDetections`, or [`MAX_DETECTIONS`] detections or
+//!   more in one call, is `truncated`: a lower bound, never complete. The API
+//!   coerces `maxResults` to its cap, so a call that returns exactly the cap may
+//!   have been cut with no flag (a probe for 18).
 //! - **The answer is read whole.** The streamed answer is a JSON array of
 //!   messages; the transport bounds its body at 64 MiB and rejects a larger
 //!   one, so memory is bounded, but it is not parsed incrementally. A call
@@ -943,7 +945,9 @@ fn read_call(body: &[u8], tenant: &str) -> Result<Call, ConnectorError> {
             call.detections.push((id, at));
         }
     }
-    if call.detections.len() > MAX_DETECTIONS {
+    // The API coerces `maxResults` to its cap, so a call that returns that many
+    // may have been cut with no flag: a lower bound, never complete.
+    if call.detections.len() >= MAX_DETECTIONS {
         call.detections.truncate(MAX_DETECTIONS);
         call.truncated = true;
     }
@@ -1215,6 +1219,26 @@ mod tests {
         );
         assert_eq!(time(serde_json::json!({"detectionTime": 5})), None);
         assert_eq!(time(serde_json::json!({})), None);
+    }
+
+    #[test]
+    fn the_production_connector_uses_the_process_wide_pace() {
+        use crate::Environment;
+        // Two connectors, as an MCP server and a command line run make, share
+        // the one pace and so the vendor's 3 calls a minute; a private pace
+        // there would give each its own.
+        let first = GoogleSecops::new(Environment::default());
+        let second = GoogleSecops::new(Environment::default());
+        assert!(Arc::ptr_eq(&first.pace, &second.pace));
+        assert!(Arc::ptr_eq(&first.pace, &Pace::shared()));
+        // A connector given its own pace is not on the shared one.
+        let own = GoogleSecops::new(Environment::default()).paced(Pace::default());
+        assert!(!Arc::ptr_eq(&own.pace, &Pace::shared()));
+        // A call counted on one is counted on the other.
+        let key = key_of("tenant-shared-pace-test");
+        let held: Vec<_> = (0..3).map(|_| first.pace.runs().reserve(key)).collect();
+        assert_eq!(held, vec![None, None, None]);
+        assert!(second.pace.runs().reserve(key).is_some());
     }
 
     #[test]

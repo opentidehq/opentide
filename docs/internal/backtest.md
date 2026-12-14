@@ -250,9 +250,9 @@ a match whose events fall on both sides of the boundary is seen whole by the cal
 counted once. A `match` window that cannot be read leaves no overlap and, where there is a boundary, sets `truncated`
 (the lower bound; `NativeAlerts` has no `partial`). Detections outside a call's own window are dropped, and that is
 right once the overlap is in; it assumes `detectionTime` is the time of the detection, not of its generation
-(**unverified**, for 18's probe). Exactly 10,000 detections with no `tooManyDetections` is counted complete: the
-request cannot tell it from the cap (a probe for 18).
-`tooManyDetections`, or more than 10,000 detections in one call, is `truncated`. The answer is read whole: the transport
+(**unverified**, for 18's probe). `tooManyDetections`, or 10,000 detections or more in
+one call, is `truncated`: the API coerces `maxResults` to its cap, so a call that returns exactly the cap may have
+been cut with no flag (a probe for 18). The answer is read whole: the transport
 bounds a body at 64 MiB and the file does not parse it incrementally. Late data (RFC question 15, whether the test
 rule applies the late-arriving-data re-runs) is open: detections are counted once each and the plan prints
 `unverified`. `alerting` off is the extraction's (`not_counted`), not this file's. The 10,000 a day a rule version may

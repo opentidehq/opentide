@@ -549,36 +549,33 @@ async fn a_detection_seen_twice_is_one_and_one_with_no_id_is_itself() {
 // ---- the cap ----
 
 #[tokio::test]
-async fn the_10_000th_detection_is_complete_and_the_10_001st_truncates() {
+async fn the_api_cap_of_detections_is_a_lower_bound_and_one_below_it_is_complete() {
     let first = "2026-12-01T00:00:00Z";
-    let stand = Stand::new().await;
-    stand
-        .run_answers(
-            200,
-            serde_json::json!([{"detections": detections(10_000, first), "progressPercent": 100}]),
-        )
-        .await;
-    let out = stand
-        .native(window("2026-12-01T00:00:00Z", "2026-12-02T00:00:00Z"))
-        .await
-        .unwrap();
-    assert_eq!(out.alerts.len(), 10_000);
-    assert!(!out.truncated);
-
-    let stand = Stand::new().await;
-    stand
-        .run_answers(
-            200,
-            serde_json::json!([{"detections": detections(10_001, first), "progressPercent": 100}]),
-        )
-        .await;
-    let out = stand
-        .native(window("2026-12-01T00:00:00Z", "2026-12-02T00:00:00Z"))
-        .await
-        .unwrap();
-    assert_eq!(out.alerts.len(), 10_000);
-    assert_eq!(out.alerts[9_999], alert("2026-12-01T02:46:39Z"));
-    assert!(out.truncated);
+    // 9,999: complete. 10,000: the API coerces `maxResults` to its cap, so a
+    // call that returns exactly that many may have been cut with no flag:
+    // truncated. 10,001: truncated, and 10,000 kept.
+    for (n, kept, truncated) in [
+        (9_999, 9_999, false),
+        (10_000, 10_000, true),
+        (10_001, 10_000, true),
+    ] {
+        let stand = Stand::new().await;
+        stand
+            .run_answers(
+                200,
+                serde_json::json!([{"detections": detections(n, first), "progressPercent": 100}]),
+            )
+            .await;
+        let out = stand
+            .native(window("2026-12-01T00:00:00Z", "2026-12-02T00:00:00Z"))
+            .await
+            .unwrap();
+        assert_eq!(out.alerts.len(), kept, "{n}");
+        assert_eq!(out.truncated, truncated, "{n}");
+        if n == 10_001 {
+            assert_eq!(out.alerts[9_999], alert("2026-12-01T02:46:39Z"));
+        }
+    }
 }
 
 #[tokio::test]
