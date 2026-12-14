@@ -59,6 +59,9 @@ fn extracted() -> Extracted {
         model: AlertModel::default(),
         retention: None,
         source_note: None,
+        unverified: Vec::new(),
+        not_counted: None,
+        append_search: None,
     }
 }
 
