@@ -213,6 +213,23 @@ pub struct NativeAlerts {
 /// (see the module docs). Every method sends to the tenant `cx` names and
 /// returns what the platform answered; none counts alerts, which is the
 /// simulator's work (and, for [`native`](Backtester::native), the vendor's).
+///
+/// # The contract with the executor
+///
+/// - **No retries below the executor.** It paces each request once
+///   ([`Limits::per_minute`]) and bounds the requests in flight
+///   ([`Limits::concurrency`]); an attempt the transport sends again would
+///   escape both, so a backtester sends each request once (a retry policy of
+///   none) and reports the failure.
+/// - **Failures are the connector's classes.** A credential the tenant does
+///   not accept is [`ConnectorError::Authentication`] (the tenant is
+///   `unreachable`); [`ConnectorError::Refused`] is a query the tenant will not
+///   run. A request that timed out ([`ConnectorError::Timeout`],
+///   [`ConnectorError::QueryTimedOut`], [`ConnectorError::Gateway`], a 408)
+///   or an answer that cannot be read ([`ConnectorError::Answer`]) is that
+///   query's alone; a 429 that persists is the quota.
+/// - **A request may wait [`Limits::request_timeout`].** The transport is
+///   built with [`exec::http_settings`].
 pub trait Backtester: Send + Sync {
     /// The bounds the planner keeps the backtest within.
     fn limits(&self) -> Limits;

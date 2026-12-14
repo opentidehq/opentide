@@ -145,6 +145,7 @@ fn plan(kind: PlanKind, fidelity: Fidelity, queries: Vec<PlannedQuery>) -> Plan 
             anchor: Duration::ZERO,
             runs: Vec::new(),
             population: 0,
+            population_by_day: Vec::new(),
         }],
         queries,
         required: TimeWindow {
@@ -777,17 +778,23 @@ fn no_more_requests_are_in_flight_than_the_platforms_concurrency_and_that_many_a
 }
 
 #[test]
-fn a_per_minute_pace_holds_the_next_request_back_for_the_window() {
+fn a_per_minute_pace_holds_the_next_request_back_for_the_window_and_no_longer() {
+    // The retention request takes one of the two places of the minute, so the
+    // first query takes the other, and the second waits for the window.
     let mut fake = Fake::new(limits(5, Some(2), 500_000));
     fake.rows = Box::new(|_, _| Ok(ok_rows(&[])));
     let rig = Rig::new("pace");
     run_all(&fake, &rig, &many(3), None, &NoCache).unwrap();
     let began = fake.began.lock().unwrap().clone();
     assert_eq!(began.len(), 3);
-    assert!(began[1] - began[0] < Duration::from_secs(1));
+    let (first, second) = (began[1] - began[0], began[2] - began[0]);
     assert!(
-        began[2] - began[0] >= Duration::from_secs(60),
-        "the third waits for the first to leave the minute"
+        first >= Duration::from_secs(60) && first < Duration::from_secs(61),
+        "the second waits for the first to leave the minute, and no longer: {first:?}"
+    );
+    assert!(
+        second < Duration::from_secs(61),
+        "the third goes with it: {second:?}"
     );
 }
 
@@ -1392,13 +1399,42 @@ fn a_fallback_is_not_run_when_the_self_check_agrees() {
 }
 
 #[test]
-fn a_fallback_that_the_tenant_fails_is_the_tenants_failure() {
+fn a_fallback_that_fails_leaves_the_folded_count_as_a_lower_bound() {
     let rig = Rig::new("fallback-fails");
     let mut fake = Fake::new(limits(1, None, 500_000));
     fake.rows = Box::new(|n, _| match n {
         0 => Ok(ok_rows(&[])),
         1..=3 => Ok(ok_rows(&["2026-11-20T10:00:00Z"])),
         _ => Err(unreachable()),
+    });
+    let measured = run_with(
+        &fake,
+        &rig,
+        &with_fallback(two_run_fallback()),
+        None,
+        &NoCache,
+        &per_row,
+    )
+    .unwrap();
+    assert_eq!(measured.plan, Some(PlanKind::Folded));
+    assert_eq!(measured.lower_bound, [LowerBound::Partial]);
+    assert_eq!(measured.notes, [Note::SelfCheckMismatch]);
+    assert_eq!(measured.fidelity, Some(Fidelity::Estimated));
+    assert_eq!(fake.total(), 5, "no request follows the failed one");
+}
+
+#[test]
+fn a_fallback_cancelled_is_the_runs_cancellation() {
+    let rig = Rig::new("fallback-cancelled");
+    let mut fake = Fake::new(limits(1, None, 500_000));
+    let cancel = rig.cancel.clone();
+    fake.rows = Box::new(move |n, _| match n {
+        0 => Ok(ok_rows(&[])),
+        1..=3 => Ok(ok_rows(&["2026-11-20T10:00:00Z"])),
+        _ => {
+            cancel.cancel();
+            Ok(ok_rows(&[]))
+        }
     });
     let error = run_with(
         &fake,
@@ -1409,8 +1445,29 @@ fn a_fallback_that_the_tenant_fails_is_the_tenants_failure() {
         &per_row,
     )
     .unwrap_err();
-    assert!(matches!(error, ExecError::Connector(_)));
-    assert_eq!(fake.total(), 5, "no request follows the failed one");
+    assert!(matches!(error, ExecError::Cancelled));
+}
+
+#[test]
+fn a_fallback_that_runs_out_of_budget_keeps_the_folded_count() {
+    let rig = Rig::new("fallback-budget");
+    let mut fake = disagreeing_fake();
+    fake.delay = Duration::from_secs(10);
+    // The folded query and its three checks take 40 s; the fallback has 5.
+    let measured = run_with(
+        &fake,
+        &rig,
+        &with_fallback(two_run_fallback()),
+        Some(Duration::from_secs(45)),
+        &NoCache,
+        &at_run_time,
+    )
+    .unwrap();
+    assert_eq!(measured.plan, Some(PlanKind::Folded));
+    assert_eq!(measured.notes, [Note::SelfCheckMismatch]);
+    assert_eq!(measured.fidelity, Some(Fidelity::Estimated));
+    assert_eq!(measured.lower_bound, [LowerBound::TimedOut]);
+    assert_eq!(measured.queries_sent, 5, "the fallback's first was cut off");
 }
 
 // ---- the real simulator -------------------------------------------------
@@ -1549,4 +1606,700 @@ mod transport {
             Duration::from_secs(60)
         );
     }
+}
+
+// ---- the review's cases --------------------------------------------------
+
+fn gateway(status: u16) -> ConnectorError {
+    ConnectorError::Gateway {
+        platform: "sentinel".into(),
+        tenant: "t".into(),
+        message: "gateway".into(),
+        status,
+    }
+}
+
+fn answer_unreadable() -> ConnectorError {
+    ConnectorError::Answer {
+        platform: "sentinel".into(),
+        tenant: "t".into(),
+        address: "https://x".into(),
+        reason: "not JSON".into(),
+    }
+}
+
+#[test]
+fn a_folded_query_that_was_lost_is_not_a_self_check_mismatch_and_sends_no_fallback() {
+    type Loss = fn() -> ConnectorError;
+    let losses: [(&str, Loss); 4] = [
+        ("504", || gateway(504)),
+        ("408", || {
+            ConnectorError::inconclusive("sentinel", "t", 408, "timeout", None)
+        }),
+        ("timeout", || ConnectorError::Timeout {
+            platform: "sentinel".into(),
+            tenant: "t".into(),
+            address: "https://x".into(),
+            seconds: 30,
+        }),
+        ("query timed out", || ConnectorError::QueryTimedOut {
+            platform: "sentinel".into(),
+            tenant: "t".into(),
+            message: "slow".into(),
+            detail: None,
+            timeout: Duration::from_secs(30),
+        }),
+    ];
+    for (name, loss) in losses {
+        let mut fake = Fake::new(limits(1, None, 500_000));
+        fake.rows = Box::new(move |n, _| {
+            if n == 0 {
+                Err(loss())
+            } else {
+                Ok(ok_rows(&["2026-11-20T10:00:00Z"]))
+            }
+        });
+        let rig = Rig::new(&format!("lost-folded-{name}"));
+        let measured = run_all(
+            &fake,
+            &rig,
+            &with_fallback(two_run_fallback()),
+            None,
+            &NoCache,
+        )
+        .unwrap();
+        assert_eq!(measured.lower_bound, [LowerBound::TimedOut], "{name}");
+        assert_eq!(measured.notes, [], "{name}");
+        assert_eq!(measured.plan, Some(PlanKind::Folded), "{name}");
+        assert_eq!(
+            fake.total(),
+            4,
+            "{name}: the folded query and its checks only"
+        );
+    }
+}
+
+#[test]
+fn an_unreadable_answer_is_partial_and_not_an_unreachable_tenant() {
+    let mut fake = Fake::new(limits(1, None, 500_000));
+    fake.rows = Box::new(|n, _| {
+        if n == 0 {
+            Err(answer_unreadable())
+        } else {
+            Ok(ok_rows(&["2026-11-28T10:00:00Z"]))
+        }
+    });
+    let rig = Rig::new("unreadable");
+    let measured = run_all(&fake, &rig, &two_chunks(), None, &NoCache).unwrap();
+    assert_eq!(measured.alerts, 1);
+    assert_eq!(measured.lower_bound, [LowerBound::Partial]);
+    assert_eq!(fake.total(), 2);
+}
+
+#[test]
+fn a_refused_credential_is_the_tenants_failure_with_the_credentials_reason() {
+    let mut fake = Fake::new(limits(1, None, 500_000));
+    fake.rows = Box::new(|_, _| Err(ConnectorError::authentication("sentinel", "t", "401")));
+    let rig = Rig::new("refused-credential");
+    let error = run_all(&fake, &rig, &two_chunks(), None, &NoCache).unwrap_err();
+    assert!(matches!(error, ExecError::Connector(_)));
+    assert_eq!(error.reason(), "credentials");
+    assert_eq!(fake.total(), 1);
+}
+
+#[test]
+fn a_refused_source_count_drops_source_events_and_keeps_the_replay() {
+    let mut fake = fake_of(THREE_DAYS);
+    fake.source = Box::new(|_, _| {
+        Err(ConnectorError::refused(
+            "sentinel",
+            "t",
+            "no such table",
+            None,
+        ))
+    });
+    let rig = Rig::new("refused-source");
+    let mut folded = folded_one(14);
+    folded.queries.push(source_query());
+    let measured = run_all(&fake, &rig, &folded, None, &NoCache).unwrap();
+    assert_eq!(measured.alerts, 3);
+    assert_eq!(measured.source_events, None);
+    assert_eq!(measured.lower_bound, []);
+}
+
+#[test]
+fn a_refused_self_check_run_is_skipped_and_the_others_still_check() {
+    let mut fake = Fake::new(limits(1, None, 500_000));
+    fake.rows = Box::new(|n, request| match n {
+        0 => Ok(ok_rows(THREE_DAYS)),
+        1 => Err(ConnectorError::refused("sentinel", "t", "bad query", None)),
+        // The other checks read their own days of the folded rows.
+        _ => Ok(Rows {
+            observations: THREE_DAYS
+                .iter()
+                .map(|at| row_at(at))
+                .filter(|row| request.span.start <= row.at && row.at < request.span.end)
+                .collect(),
+            ..Rows::default()
+        }),
+    });
+    let rig = Rig::new("refused-check");
+    let measured = run_all(&fake, &rig, &checked_plan(), None, &NoCache).unwrap();
+    assert_eq!(measured.alerts, 3);
+    assert_eq!(measured.fidelity, Some(Fidelity::Replayed));
+    assert_eq!(measured.notes, []);
+    assert_eq!(fake.total(), 4);
+}
+
+#[test]
+fn a_refused_self_check_run_does_not_hide_a_mismatch_in_another() {
+    let mut fake = Fake::new(limits(1, None, 500_000));
+    fake.rows = Box::new(|n, _| match n {
+        0 => Ok(ok_rows(THREE_DAYS)),
+        1 => Err(ConnectorError::refused("sentinel", "t", "bad query", None)),
+        _ => Ok(Rows::default()),
+    });
+    let rig = Rig::new("refused-check-mismatch");
+    let measured = run_all(&fake, &rig, &checked_plan(), None, &NoCache).unwrap();
+    assert_eq!(measured.notes, [Note::SelfCheckMismatch]);
+}
+
+#[test]
+fn the_error_class_does_not_depend_on_which_failure_arrives_first() {
+    // Both are in flight together; the earlier query's failure is reported.
+    for (first_is_down, expect_down) in [(true, true), (false, false)] {
+        let mut fake = Fake::new(limits(5, None, 500_000));
+        fake.rows = Box::new(move |n, _| {
+            let down = Err(unreachable());
+            let refused = Err(ConnectorError::refused("sentinel", "t", "bad", None));
+            match (n, first_is_down) {
+                (0, true) | (1, false) => down,
+                _ => refused,
+            }
+        });
+        let rig = Rig::new(&format!("race-{first_is_down}"));
+        let error = run_all(&fake, &rig, &two_chunks(), None, &NoCache).unwrap_err();
+        assert_eq!(matches!(error, ExecError::Connector(_)), expect_down);
+        assert_eq!(matches!(error, ExecError::Rejected(_)), !expect_down);
+    }
+}
+
+// ---- native chunks -------------------------------------------------------
+
+fn two_native_chunks() -> Plan {
+    let queries = [
+        ("2026-11-20T00:00:00Z", "2026-11-27T00:00:00Z"),
+        ("2026-11-27T00:00:00Z", "2026-12-04T00:00:00Z"),
+    ]
+    .iter()
+    .enumerate()
+    .map(|(chunk, (from, to))| PlannedQuery {
+        request: PlannedRequest::Native(NativeRequest {
+            compiled: Json::Str("rule".into()),
+            window: TimeWindow {
+                start: ts(from),
+                end: ts(to),
+            },
+            invocation: Invocation {
+                chunk: u32::try_from(chunk).unwrap(),
+                of: 2,
+            },
+        }),
+        label: None,
+        run: None,
+    })
+    .collect();
+    plan(PlanKind::Native, Fidelity::Native, queries)
+}
+
+#[test]
+fn a_native_chunks_alerts_outside_its_own_window_are_not_counted_twice() {
+    // Both chunks return the alert at the boundary; it belongs to the second.
+    let fake = native_fake(|_| NativeAlerts {
+        alerts: vec![Alert::new(ts("2026-11-27T00:00:00Z"))],
+        ..NativeAlerts::default()
+    });
+    let rig = Rig::new("native-boundary");
+    let measured = run_all(&fake, &rig, &two_native_chunks(), None, &NoCache).unwrap();
+    assert_eq!(measured.alerts, 1);
+    assert_eq!(measured.daily.as_slice()[7], 1);
+}
+
+#[test]
+fn a_native_chunk_keeps_its_last_instant_before_the_end_and_drops_the_end() {
+    let fake = native_fake(|n| NativeAlerts {
+        alerts: if n == 0 {
+            vec![
+                Alert::new(ts("2026-11-26T23:59:59Z")),
+                Alert::new(ts("2026-11-19T23:59:59Z")),
+            ]
+        } else {
+            Vec::new()
+        },
+        ..NativeAlerts::default()
+    });
+    let rig = Rig::new("native-edges");
+    let measured = run_all(&fake, &rig, &two_native_chunks(), None, &NoCache).unwrap();
+    assert_eq!(measured.alerts, 1);
+    assert_eq!(measured.daily.as_slice()[6], 1);
+}
+
+#[test]
+fn an_aborted_native_result_is_not_cached_and_a_truncated_one_is() {
+    let cache = MemoryCache::new();
+    let aborted = native_fake(|_| NativeAlerts {
+        aborted: true,
+        ..NativeAlerts::default()
+    });
+    run_all(
+        &aborted,
+        &Rig::new("cache-aborted"),
+        &native_plan(1),
+        None,
+        &cache,
+    )
+    .unwrap();
+    assert!(cache.is_empty());
+    let truncated = native_fake(|_| NativeAlerts {
+        truncated: true,
+        ..NativeAlerts::default()
+    });
+    run_all(
+        &truncated,
+        &Rig::new("cache-trunc-native"),
+        &native_plan(1),
+        None,
+        &cache,
+    )
+    .unwrap();
+    assert_eq!(cache.len(), 1);
+}
+
+// ---- --phases ------------------------------------------------------------
+
+fn phase_of(runs: Vec<Run>) -> Phase {
+    Phase {
+        anchor: Duration::ZERO,
+        population: u32::try_from(runs.len()).unwrap(),
+        runs,
+        population_by_day: Vec::new(),
+    }
+}
+
+/// Three runs that all read the third day: its one row counts three times.
+fn crowded_runs() -> Vec<Run> {
+    let from = ts("2026-11-23T00:00:00Z");
+    let run = Run {
+        t: from.checked_add(Duration::from_hours(12)).unwrap(),
+        read_from: from,
+        read_to: from.checked_add(Duration::from_hours(24)).unwrap(),
+    };
+    vec![run, run, run]
+}
+
+fn two_phases() -> Plan {
+    let mut folded = folded_one(0);
+    folded.phases = vec![phase_of(daily_runs(14)), phase_of(crowded_runs())];
+    folded
+}
+
+#[test]
+fn the_busiest_day_of_any_phase_is_kept_beside_the_phase_with_the_highest_mean() {
+    // Phase 0: 3 alerts over 14 days, busiest day 2. Phase 1: 3 alerts, all
+    // on one day, busiest day 3. The means are equal: the first stands.
+    let fake = fake_of(THREE_DAYS);
+    let flagged = |model: &AlertModel, runs: &[Run], rows: &[Observation], window: &Window| {
+        let mut simulated = per_row(model, runs, rows, window)?;
+        simulated.would_deactivate = runs.len() == 3;
+        Ok(simulated)
+    };
+    let measured = run_with(
+        &fake,
+        &Rig::new("phases-peak"),
+        &two_phases(),
+        None,
+        &NoCache,
+        &flagged,
+    )
+    .unwrap();
+    assert_eq!(measured.alerts, 3);
+    assert_eq!(measured.daily_peak_of_this_anchor().unwrap().alerts, 2);
+    let peak = measured.peak().unwrap();
+    assert_eq!(peak.alerts, 3);
+    assert_eq!(peak.date.to_string(), "2026-11-23");
+    assert!(
+        measured.would_deactivate,
+        "a guardrail crossed at any anchor"
+    );
+}
+
+#[test]
+fn the_phase_with_the_highest_mean_gives_the_daily_counts_whatever_its_position() {
+    let fake = fake_of(THREE_DAYS);
+    let mut plan = two_phases();
+    // Two copies of the daily runs read every row twice: the highest mean.
+    let mut doubled = daily_runs(14);
+    doubled.extend(daily_runs(14));
+    plan.phases.push(phase_of(doubled));
+    let measured = run_all(&fake, &Rig::new("phases-mean"), &plan, None, &NoCache).unwrap();
+    assert_eq!(measured.alerts, 6);
+    assert_eq!(measured.daily.as_slice()[1], 4);
+    // Its own busiest day is the busiest of all: nothing more to keep.
+    assert_eq!(measured.phase_peak, None);
+    assert_eq!(measured.peak().unwrap().alerts, 4);
+}
+
+#[test]
+fn one_phase_has_no_phase_peak() {
+    let fake = fake_of(THREE_DAYS);
+    let mut plan = folded_one(0);
+    plan.phases = vec![phase_of(daily_runs(14))];
+    let measured = run_all(&fake, &Rig::new("one-phase"), &plan, None, &NoCache).unwrap();
+    assert_eq!(measured.phase_peak, None);
+}
+
+// ---- sampling: uneven days, zeros, the run count -------------------------
+
+#[test]
+fn a_sampled_day_takes_the_runs_the_plan_says_it_had() {
+    let mut plan = sampled_plan();
+    // Weekday-like: no runs on days 2 and 3, five on the others.
+    let by_day: Vec<u32> = (0..14)
+        .map(|day| if day == 2 || day == 3 { 0 } else { 5 })
+        .collect();
+    plan.phases[0].population = by_day.iter().sum();
+    plan.phases[0].population_by_day = by_day.clone();
+    let measured = run_with(
+        &sampled_fake(),
+        &Rig::new("uneven"),
+        &plan,
+        None,
+        &NoCache,
+        &at_run_time,
+    )
+    .unwrap();
+    let strata: Vec<Stratum> = (0..14u32)
+        .map(|day| Stratum {
+            population: by_day[day as usize],
+            sampled: vec![day % 3],
+        })
+        .collect();
+    let expected = extrapolate(&strata);
+    assert_eq!(measured.daily, expected.daily);
+    assert_eq!(
+        measured.daily.as_slice()[2],
+        0,
+        "a day with no runs has no alerts"
+    );
+    assert_eq!(measured.daily.as_slice()[1], 5);
+    assert_eq!(measured.interval, Some(expected.interval));
+    assert_eq!(
+        measured.schedule_summary.unwrap().runs,
+        60,
+        "the runs, not the sample"
+    );
+}
+
+#[test]
+fn a_sample_with_no_alerts_still_has_an_upper_bound() {
+    let mut fake = Fake::new(limits(5, None, 500_000));
+    fake.rows = Box::new(|_, _| Ok(Rows::default()));
+    let measured = run_with(
+        &fake,
+        &Rig::new("zeros"),
+        &sampled_plan(),
+        None,
+        &NoCache,
+        &at_run_time,
+    )
+    .unwrap();
+    assert_eq!(measured.alerts, 0);
+    let interval = measured.interval.unwrap();
+    assert_eq!(interval.daily_mean.low, 0.0);
+    // One run sampled of 4 a day, all 0: the rule of three, 12 a day.
+    assert_eq!(interval.daily_peak.high, 12.0);
+    assert_eq!(interval.daily_mean.high, 12.0 * 14f64.sqrt() / 14.0);
+}
+
+#[test]
+fn a_sampled_guardrail_is_crossed_when_the_busiest_days_upper_bound_is() {
+    use opentide_compile::backtest::Guardrail;
+    let mut extracted = extracted();
+    extracted.model.guardrail = Some(Guardrail {
+        outcomes: 20,
+        per: Duration::from_hours(24),
+        verified: true,
+    });
+    let window = window();
+    let run = |outcomes: u32, verified: bool| {
+        let mut model = extracted.clone();
+        model.model.guardrail = Some(Guardrail {
+            outcomes,
+            per: Duration::from_hours(24),
+            verified,
+        });
+        let input = ExecInput {
+            extracted: &model,
+            window: &window,
+            budget: None,
+            cache: &NoCache,
+        };
+        tokio::runtime::Builder::new_current_thread()
+            .enable_time()
+            .start_paused(true)
+            .build()
+            .unwrap()
+            .block_on(execute_with(
+                &sampled_fake(),
+                Rig::new(&format!("guardrail-{outcomes}-{verified}")).cx(),
+                &sampled_plan(),
+                input,
+                &at_run_time,
+            ))
+            .unwrap()
+            .would_deactivate
+    };
+    // The busiest day's point estimate is 8; its upper bound is well above.
+    assert!(run(10, true));
+    assert!(!run(10, false), "an unverified guardrail decides nothing");
+    assert!(!run(1_000, true));
+}
+
+// ---- the cache key holds everything that changes an answer ---------------
+
+/// Runs `plan` on `rig` against `extracted` and `max_rows` into `cache`, and
+/// says whether it asked the backtester (a miss).
+fn misses(
+    cache: &MemoryCache,
+    rig: &Rig,
+    plan: &Plan,
+    extracted: &Extracted,
+    max_rows: u64,
+) -> bool {
+    let mut fake = Fake::new(limits(5, None, max_rows));
+    fake.rows = Box::new(|_, _| Ok(ok_rows(THREE_DAYS)));
+    let window = window();
+    let input = ExecInput {
+        extracted,
+        window: &window,
+        budget: None,
+        cache,
+    };
+    tokio::runtime::Builder::new_current_thread()
+        .enable_time()
+        .start_paused(true)
+        .build()
+        .unwrap()
+        .block_on(execute_with(&fake, rig.cx(), plan, input, &per_row))
+        .unwrap();
+    fake.total() > 0
+}
+
+#[test]
+fn a_change_to_any_part_of_what_is_asked_or_assumed_is_another_key() {
+    let base_plan = folded_one(14);
+    let base_extracted = extracted();
+    let cache = MemoryCache::new();
+    let rig = Rig::new("key-parts");
+    assert!(misses(&cache, &rig, &base_plan, &base_extracted, 500_000));
+    assert!(
+        !misses(&cache, &rig, &base_plan, &base_extracted, 500_000),
+        "the same inputs hit"
+    );
+
+    let mut span = folded_one(14);
+    if let PlannedRequest::Rows(rows) = &mut span.queries[0].request {
+        rows.span.end = ts("2026-12-03T00:00:00Z");
+    }
+    let mut columns = folded_one(14);
+    if let PlannedRequest::Rows(rows) = &mut columns.queries[0].request {
+        rows.columns = vec!["Account".into()];
+    }
+    let mut language = folded_one(14);
+    if let PlannedRequest::Rows(rows) = &mut language.queries[0].request {
+        rows.language = LanguageId::Spl;
+    }
+    let mut clock = folded_one(14);
+    if let PlannedRequest::Rows(rows) = &mut clock.queries[0].request {
+        rows.clock = Clock::Ingest;
+    }
+    let mut kind = folded_one(14);
+    kind.kind = PlanKind::RunByRun;
+    let mut runs = folded_one(14);
+    runs.phases[0].runs.pop();
+    let mut anchor = folded_one(14);
+    anchor.phases[0].anchor = Duration::from_mins(7);
+    let mut population = folded_one(14);
+    population.phases[0].population = 99;
+    let mut fallback = folded_one(14);
+    fallback.fallback = Some(Box::new(two_run_fallback()));
+    let mut notes = folded_one(14);
+    notes.notes = vec![Note::TimeRelativeQuery];
+    let mut label = folded_one(14);
+    label.queries[0].label = Some("step-1".into());
+    for (name, changed) in [
+        ("span", span),
+        ("columns", columns),
+        ("language", language),
+        ("clock", clock),
+        ("plan kind", kind),
+        ("runs", runs),
+        ("anchor", anchor),
+        ("population", population),
+        ("fallback", fallback),
+        ("notes", notes),
+        ("label", label),
+    ] {
+        let cache = MemoryCache::new();
+        let rig = Rig::new(&format!("key-{name}"));
+        assert!(misses(&cache, &rig, &base_plan, &base_extracted, 500_000));
+        assert!(
+            misses(&cache, &rig, &changed, &base_extracted, 500_000),
+            "a changed {name} is another key"
+        );
+    }
+}
+
+#[test]
+fn a_change_to_the_schedule_alone_is_another_key() {
+    let plan = folded_one(14);
+    for (name, schedule) in [
+        (
+            "delay",
+            Schedule::Streaming {
+                delay: Duration::from_mins(5),
+                clock: Clock::Event,
+            },
+        ),
+        (
+            "clock",
+            Schedule::Streaming {
+                delay: Duration::ZERO,
+                clock: Clock::Ingest,
+            },
+        ),
+        (
+            "interval",
+            Schedule::interval(
+                Duration::from_hours(1),
+                Duration::from_hours(1),
+                Duration::ZERO,
+                Clock::Event,
+            ),
+        ),
+    ] {
+        let cache = MemoryCache::new();
+        let rig = Rig::new(&format!("key-schedule-{name}"));
+        assert!(misses(&cache, &rig, &plan, &extracted(), 500_000));
+        let mut changed = extracted();
+        changed.schedule = schedule;
+        assert!(
+            misses(&cache, &rig, &plan, &changed, 500_000),
+            "a changed {name} is another key"
+        );
+    }
+    let mut retention = extracted();
+    retention.retention = Some(Duration::from_hours(240));
+    let cache = MemoryCache::new();
+    let rig = Rig::new("key-retention");
+    assert!(misses(&cache, &rig, &plan, &extracted(), 500_000));
+    assert!(misses(&cache, &rig, &plan, &retention, 500_000));
+}
+
+#[test]
+fn another_row_cap_or_another_platform_is_another_key() {
+    let plan = folded_one(14);
+    let cache = MemoryCache::new();
+    let rig = Rig::new("key-cap");
+    assert!(misses(&cache, &rig, &plan, &extracted(), 500_000));
+    assert!(
+        misses(&cache, &rig, &plan, &extracted(), 100_000),
+        "max_rows decides truncation"
+    );
+
+    // One tenant name on two platforms.
+    let cache = MemoryCache::new();
+    assert!(misses(
+        &cache,
+        &Rig::on("sentinel", "prod-key"),
+        &plan,
+        &extracted(),
+        500_000
+    ));
+    assert!(misses(
+        &cache,
+        &Rig::on("splunk", "prod-key"),
+        &plan,
+        &extracted(),
+        500_000
+    ));
+    assert!(!misses(
+        &cache,
+        &Rig::on("splunk", "prod-key"),
+        &plan,
+        &extracted(),
+        500_000
+    ));
+}
+
+// ---- a sample's effective window ------------------------------------------
+
+#[test]
+fn a_sampled_window_starts_at_the_first_run_of_the_population_that_has_data() {
+    let now = Timestamp::now();
+    let long = Window::ending_before(now, 14);
+    let mut fake = Fake::new(limits(5, None, 500_000));
+    fake.retention = Some(Duration::from_hours(24 * 5));
+    fake.rows = Box::new(|_, _| Ok(Rows::default()));
+    let mut sampled = plan(
+        PlanKind::RunByRun,
+        Fidelity::Replayed,
+        vec![rows_query(
+            "2026-11-20T00:00:00Z",
+            "2026-11-21T00:00:00Z",
+            Some((0, 0)),
+        )],
+    );
+    // One run sampled out of four a day, from the middle of the window to
+    // its end (inside the data).
+    let t = long.to.checked_sub(Duration::from_hours(30)).unwrap();
+    sampled.phases[0].runs = vec![Run {
+        t,
+        read_from: t.checked_sub(Duration::from_hours(1)).unwrap(),
+        read_to: t,
+    }];
+    sampled.phases[0].population = 56;
+    sampled.phases[0].population_by_day = vec![4; 14];
+    sampled.notes = vec![Note::Sampled];
+    let extracted = extracted();
+    let input = ExecInput {
+        extracted: &extracted,
+        window: &long,
+        budget: None,
+        cache: &NoCache,
+    };
+    let measured = tokio::runtime::Builder::new_current_thread()
+        .enable_time()
+        .start_paused(true)
+        .build()
+        .unwrap()
+        .block_on(execute_with(
+            &fake,
+            Rig::new("sampled-clipped").cx(),
+            &sampled,
+            input,
+            &per_row,
+        ))
+        .unwrap();
+    // The data begins about five days before now, though the one run sampled
+    // is a day and a half before the window's end.
+    assert!(measured.window.from > long.from);
+    assert!(measured.window.from < t);
+    assert_eq!(measured.notes, [Note::Clipped, Note::Sampled]);
+    assert_eq!(measured.daily.len(), measured.window.days() as usize);
+    // Four runs a day, for the days of the effective window.
+    assert_eq!(
+        u64::from(measured.schedule_summary.unwrap().runs),
+        4 * u64::from(measured.window.days())
+    );
 }

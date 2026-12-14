@@ -219,6 +219,12 @@ pub struct Measurement {
     /// Whether the platform would have disabled the rule (a verified
     /// guardrail was crossed). Not printed: it decides the status.
     pub would_deactivate: bool,
+    /// The busiest day over every anchor of a `--phases N` replay, when it is
+    /// not the busiest day of [`Measurement::daily`] (which is the anchor with
+    /// the highest mean): the spec gates on the highest `daily_peak` over the
+    /// anchors. `None` for a single anchor.
+    #[serde(default)]
+    pub phase_peak: Option<Peak>,
 }
 
 impl Measurement {
@@ -237,6 +243,7 @@ impl Measurement {
             window,
             schedule_summary: None,
             would_deactivate: false,
+            phase_peak: None,
         }
     }
 
@@ -256,8 +263,17 @@ impl Measurement {
 
     /// The busiest UTC day, the earliest when several tie; `None` when no day
     /// was measured. Derived from [`Measurement::daily`] and the window's first
-    /// day, so it cannot disagree with them.
+    /// day, so it cannot disagree with them, unless a `--phases N` replay found
+    /// a busier day at another anchor ([`Measurement::phase_peak`]).
     pub fn peak(&self) -> Option<Peak> {
+        if let Some(peak) = self.phase_peak {
+            return Some(peak);
+        }
+        self.daily_peak_of_this_anchor()
+    }
+
+    /// The busiest day of [`Measurement::daily`] alone.
+    pub fn daily_peak_of_this_anchor(&self) -> Option<Peak> {
         let (index, alerts) = self
             .daily
             .as_slice()

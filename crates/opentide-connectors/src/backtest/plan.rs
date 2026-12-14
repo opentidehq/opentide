@@ -95,6 +95,11 @@ pub struct Phase {
     /// than `runs.len()` when they were sampled, and then the executor
     /// extrapolates (`0` for a phase that states none: not sampled).
     pub population: u32,
+    /// The runs of each UTC day of the window before sampling, one entry per
+    /// day from the window's first, in order; `population` is their sum. Empty
+    /// where the planner does not give them: the executor then spreads
+    /// `population` evenly over the days, an approximation that errs high.
+    pub population_by_day: Vec<u32>,
 }
 
 /// The plan for one rule on one tenant: what `--plan` prints and the executor

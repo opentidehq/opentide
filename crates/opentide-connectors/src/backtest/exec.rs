@@ -25,7 +25,9 @@
 //! `truncated` (the answer holds the platform's row cap, or says it was cut),
 //! `partial`, `aborted`, `timed_out` (the `budget` ran out, or one query
 //! outlived the platform's timeout: what finished is kept, and nothing more is
-//! sent) and `quota_exhausted` (the tenant answered 429 after the retries).
+//! sent) and `quota_exhausted` (the tenant answered 429 after the retries: a backstop after
+//! the fact, not the spec's proactive per-tenant metering of Defender's query
+//! time, which is #3708).
 //!
 //! # A tenant that fails
 //!
@@ -47,19 +49,19 @@ use opentide_compile::backtest::sample::{Stratum, extrapolate};
 use opentide_compile::backtest::simulate::simulate;
 use opentide_compile::backtest::{
     AlertModel, Daily, Extracted, Fidelity, LowerBound, Measurement, NotModelled, Note,
-    Observation, PlanKind, Run, SimError, Simulated, Window,
+    Observation, Peak, PlanKind, Range, Run, SampleInterval, SimError, Simulated, Window,
 };
 use tokio::sync::Semaphore;
 use tokio::time::Instant;
 
 use super::cache::{Cache, CacheKey, NoCache};
-use super::plan::{Plan, PlannedRequest};
+use super::plan::{Phase, Plan, PlannedQuery, PlannedRequest};
 use super::{
     Backtester, Bins, BinsRequest, Limits, NativeAlerts, NativeRequest, Rows, RowsRequest,
     SourceEvents, SourceRequest,
 };
 use crate::TenantLabel;
-use crate::connector::{BoxFuture, TenantContext};
+use crate::connector::{BoxFuture, TenantContext, TimeWindow};
 use crate::deadline::deadline_after;
 use crate::error::ConnectorError;
 use crate::pace::Pacer;
@@ -195,12 +197,8 @@ pub(crate) async fn run(
     simulator: &Simulator<'_>,
     now: Timestamp,
 ) -> Result<Measurement, ExecError> {
-    let key = CacheKey::of(
-        &compiled_text(plan),
-        &input.extracted.model,
-        &cx.tenant.label.tenant,
-        input.window,
-    );
+    let limits = backtester.limits();
+    let key = cache_key(plan, &input, &cx.tenant.label, &limits);
     if let Some(mut kept) = input.cache.get(&key) {
         // Nothing was sent for it now.
         kept.queries_sent = 0;
@@ -208,7 +206,6 @@ pub(crate) async fn run(
     }
 
     let started = Instant::now();
-    let limits = backtester.limits();
     let gate = Gate::default();
     let limiter = limiter_of(&cx.tenant.label, limits);
     let ctx = Ctx {
@@ -219,27 +216,31 @@ pub(crate) async fn run(
         deadline: input.budget.map(deadline_after),
     };
 
-    // How long the tenant keeps its data: the block's own word, or the
-    // tenant's, the shorter. Not a search: no query is counted for it.
-    let retention = match backtester.retention(cx).await {
-        Ok(found) => shorter(input.extracted.retention, found),
-        Err(error) => return Err(exec_error(error)),
-    };
-    let data_from = retention.and_then(|kept| now.checked_sub(kept).ok());
-
-    let jobs: Vec<Job<'_>> = plan
-        .queries
+    // Request 0 asks how long the tenant keeps its data (the block's own
+    // word, or the tenant's, the shorter); it goes through the same places,
+    // pace, deadline and cancellation as a search, and is not counted as one.
+    let mut jobs: Vec<Job<'_>> = vec![Job::Retention];
+    jobs.extend(plan.queries.iter().map(|query| Job::of(&query.request)));
+    let futures: Vec<BoxFuture<'_, Result<Answer, Lost>>> = jobs
         .iter()
-        .map(|query| Job::of(&query.request))
+        .enumerate()
+        .map(|(index, job)| {
+            let auxiliary = index > 0 && is_auxiliary(plan, &plan.queries[index - 1]);
+            ctx.dispatch(index, job, auxiliary)
+        })
         .collect();
-    let futures: Vec<BoxFuture<'_, Result<Answer, Lost>>> =
-        jobs.iter().map(|job| ctx.dispatch(job)).collect();
-    let answers = crate::runtime::all(futures).await;
+    let mut answers = crate::runtime::all(futures).await.into_iter();
     if let Some(error) = gate.error() {
         return Err(error);
     }
+    let retention = match answers.next() {
+        Some(Ok(Answer::Retention(found))) => shorter(input.extracted.retention, found),
+        _ => input.extracted.retention,
+    };
+    let data_from = retention.and_then(|kept| now.checked_sub(kept).ok());
 
     let mut tally = Tally::default();
+    let mut room = MAX_EXPANDED_ROWS;
     let (mut sets, mut natives, mut source) = (Vec::new(), Vec::new(), None::<u64>);
     for (query, answer) in plan.queries.iter().zip(answers) {
         let answer = match answer {
@@ -248,25 +249,42 @@ pub(crate) async fn run(
                 tally.lower.insert(LowerBound::TimedOut);
                 continue;
             }
-            Err(Lost::NotSent) => continue,
+            // One answer that could not be read: what the rest says is a
+            // lower bound.
+            Err(Lost::Unreadable) => {
+                tally.lower.insert(LowerBound::Partial);
+                continue;
+            }
+            Err(Lost::NotSent | Lost::Dropped) => continue,
         };
-        match answer {
-            Answer::Rows(rows) => {
+        match (answer, &query.request) {
+            (Answer::Rows(rows), PlannedRequest::Rows(request)) => {
                 let held = rows.observations.len() as u64 >= limits.max_rows;
                 tally.cut(held || rows.truncated, rows.partial);
-                sets.push((query.run, rows.observations));
+                sets.push(RowSet {
+                    run: query.run,
+                    span: request.span,
+                    rows: rows.observations,
+                });
             }
-            Answer::Bins(bins) => {
+            (Answer::Bins(bins), PlannedRequest::Bins(request)) => {
                 let held = bins.bins.len() as u64 >= limits.max_rows;
                 tally.cut(held || bins.truncated, bins.partial);
-                let (observations, over) = expand(&bins);
+                let (rows, over) = expand(&bins, &mut room);
                 tally.cut(over, false);
-                sets.push((query.run, observations));
+                sets.push(RowSet {
+                    run: query.run,
+                    span: request.span,
+                    rows,
+                });
             }
-            Answer::Source(counted) => {
+            (Answer::Source(counted), _) => {
                 source = Some(source.unwrap_or(0).saturating_add(counted.events));
             }
-            Answer::Native(alerts) => natives.push(alerts),
+            (Answer::Native(alerts), PlannedRequest::Native(request)) => {
+                natives.push((request.window, alerts));
+            }
+            _ => {}
         }
     }
     if gate.timed_out() {
@@ -277,20 +295,34 @@ pub(crate) async fn run(
     }
     tally.notes.extend(plan.notes.iter().copied());
 
-    let model = &input.extracted.model;
-    let mut measured = if plan.kind == PlanKind::Native {
-        native(&natives, input.window, data_from, &mut tally)
-    } else {
-        replay(
-            plan,
-            model,
-            sets,
-            input.window,
-            data_from,
-            simulator,
-            &mut tally,
-        )?
+    // A folded plan whose query did not answer has nothing to check.
+    let wanted = plan
+        .queries
+        .iter()
+        .filter(|query| {
+            query.run.is_none()
+                && matches!(
+                    query.request,
+                    PlannedRequest::Rows(_) | PlannedRequest::Bins(_)
+                )
+        })
+        .count();
+    let folded_ok = sets.iter().filter(|set| set.run.is_none()).count() == wanted;
+
+    let lead = input.extracted.schedule.lookback() + input.extracted.schedule.delay();
+    let env = Env {
+        model: &input.extracted.model,
+        window: input.window,
+        data_from,
+        lead,
+        simulator,
     };
+    let mut measured = if plan.kind == PlanKind::Native {
+        native(&natives, &env, &mut tally)
+    } else {
+        replay(plan, sets, folded_ok, &env, &mut tally)?
+    };
+    let mut extra_sent = 0;
     if tally.mismatch
         && !gate.halted()
         && let Some(fallback) = &plan.fallback
@@ -304,17 +336,31 @@ pub(crate) async fn run(
             cache: &NoCache,
             ..input
         };
-        let mut again = Box::pin(run(backtester, cx, fallback, rest, simulator, now)).await?;
-        let mut notes: BTreeSet<Note> = again.notes.iter().copied().collect();
-        notes.extend(plan.notes.iter().copied());
-        notes.insert(Note::SelfCheckMismatch);
-        again.notes = notes.into_iter().collect();
-        again.queries_sent = again.queries_sent.saturating_add(gate.sent());
-        again.source_events = source.or(again.source_events);
-        if settled(&again) {
-            input.cache.put(key, &again);
+        match Box::pin(run(backtester, cx, fallback, rest, simulator, now)).await {
+            Ok(mut again) if !cut_short(&again) => {
+                let mut notes: BTreeSet<Note> = again.notes.iter().copied().collect();
+                notes.extend(plan.notes.iter().copied());
+                notes.insert(Note::SelfCheckMismatch);
+                again.notes = notes.into_iter().collect();
+                again.queries_sent = again.queries_sent.saturating_add(gate.sent());
+                again.source_events = source.or(again.source_events);
+                if settled(&again) {
+                    input.cache.put(key, &again);
+                }
+                return Ok(again);
+            }
+            // The fallback ran out of time or quota: the folded count stands,
+            // as a lower bound, with what the fallback found.
+            Ok(again) => {
+                tally.lower.extend(again.lower_bound.iter().copied());
+                extra_sent = again.queries_sent;
+            }
+            Err(ExecError::Cancelled) => return Err(ExecError::Cancelled),
+            // The fallback failed: the folded count stands, as a lower bound.
+            Err(_) => {
+                tally.lower.insert(LowerBound::Partial);
+            }
         }
-        return Ok(again);
     }
     if plan.kind == PlanKind::Estimate {
         tally.notes.insert(Note::Streaming);
@@ -326,7 +372,7 @@ pub(crate) async fn run(
     measured.source_events = source;
     measured.lower_bound = tally.lower.iter().copied().collect();
     measured.notes = tally.notes.iter().copied().collect();
-    measured.queries_sent = gate.sent();
+    measured.queries_sent = gate.sent().saturating_add(extra_sent);
     measured.fidelity = Some(
         tally
             .fidelity
@@ -346,15 +392,62 @@ pub(crate) async fn run(
     Ok(measured)
 }
 
+/// What a query sent beside the main ones may lose without the measurement
+/// failing: the source count, and a run sent to check a folded replay.
+fn is_auxiliary(plan: &Plan, query: &PlannedQuery) -> bool {
+    matches!(query.request, PlannedRequest::Source(_))
+        || (plan.kind == PlanKind::Folded && query.run.is_some())
+}
+
+/// Whether a result was cut short by time or quota.
+fn cut_short(measured: &Measurement) -> bool {
+    measured
+        .lower_bound
+        .iter()
+        .any(|reason| matches!(reason, LowerBound::TimedOut | LowerBound::QuotaExhausted))
+}
+
 /// Whether a result is what the next run would see too: a result cut short
-/// (out of time, out of quota, a partial answer) is not.
+/// (out of time, out of quota, a partial answer, a preview that stopped
+/// early) is not.
 fn settled(measured: &Measurement) -> bool {
     !measured.lower_bound.iter().any(|reason| {
         matches!(
             reason,
-            LowerBound::TimedOut | LowerBound::QuotaExhausted | LowerBound::Partial
+            LowerBound::TimedOut
+                | LowerBound::QuotaExhausted
+                | LowerBound::Partial
+                | LowerBound::Aborted
         )
     })
+}
+
+/// The version of what a cached measurement means: raise it when the executor
+/// or the simulator changes what a key stands for.
+const CACHE_SCHEMA: u32 = 1;
+
+/// The key of the measurement of `plan`: everything that changes the answer,
+/// not only the text sent: every request (spans, columns, bins, language, the
+/// clock), the plan kind, phases and fallback, the schedule and retention, the
+/// platform and tenant, the row cap, and the version of this build.
+fn cache_key(plan: &Plan, input: &ExecInput<'_>, label: &TenantLabel, limits: &Limits) -> CacheKey {
+    use opentide_compile::Json;
+    let compiled = Json::Array(vec![
+        Json::Str(format!(
+            "opentide-backtest/{CACHE_SCHEMA}/{}",
+            env!("CARGO_PKG_VERSION")
+        )),
+        Json::Str(format!("{plan:?}")),
+        Json::Str(format!("{:?}", input.extracted.schedule)),
+        Json::Str(format!("{:?}", input.extracted.retention)),
+        Json::Str(limits.max_rows.to_string()),
+    ]);
+    CacheKey::of(
+        &compiled,
+        &input.extracted.model,
+        &format!("{}/{}", label.platform, label.tenant),
+        input.window,
+    )
 }
 
 /// What is kept of the answers while the measurement is built.
@@ -364,8 +457,9 @@ struct Tally {
     notes: BTreeSet<Note>,
     /// Set when the fidelity is below the plan's (a failed self-check).
     fidelity: Option<Fidelity>,
-    /// The runs of the phase the measurement is of.
-    runs: usize,
+    /// The runs of the phase the measurement is of (the whole population,
+    /// for a sampled one).
+    runs: u64,
     /// Whether the self-check disagreed.
     mismatch: bool,
 }
@@ -381,6 +475,17 @@ impl Tally {
     }
 }
 
+/// What a replay reads of the run besides the rows.
+struct Env<'a> {
+    model: &'a AlertModel,
+    window: &'a Window,
+    /// Where the tenant's data begins, where known.
+    data_from: Option<Timestamp>,
+    /// How far before a run's time its read span begins (lookback and delay).
+    lead: Duration,
+    simulator: &'a Simulator<'a>,
+}
+
 /// The shorter of two retentions, where known.
 fn shorter(a: Option<Duration>, b: Option<Duration>) -> Option<Duration> {
     match (a, b) {
@@ -389,37 +494,24 @@ fn shorter(a: Option<Duration>, b: Option<Duration>) -> Option<Duration> {
     }
 }
 
-/// The text the cache key is made of: every query as sent, with its label,
-/// or the compiled rule of a native plan.
-fn compiled_text(plan: &Plan) -> opentide_compile::Json {
-    use opentide_compile::Json;
-    let texts = plan.queries.iter().map(|query| {
-        let (kind, text) = match &query.request {
-            PlannedRequest::Rows(request) => ("rows", Json::Str(request.text.clone())),
-            PlannedRequest::Bins(request) => ("bins", Json::Str(request.text.clone())),
-            PlannedRequest::Source(request) => {
-                ("source", Json::Str(request.filter.count_query.clone()))
-            }
-            PlannedRequest::Native(request) => ("native", request.compiled.clone()),
-        };
-        Json::Array(vec![
-            Json::Str(kind.into()),
-            Json::Str(query.label.clone().unwrap_or_default()),
-            text,
-        ])
-    });
-    Json::Array(texts.collect())
+/// The rows one query answered, the span it read, and the run
+/// `(phase, run)` it was sent for; `None` for a query over the whole span.
+struct RowSet {
+    run: Option<(usize, usize)>,
+    span: TimeWindow,
+    rows: Vec<Observation>,
 }
 
 /// The bins of a count query as the rows the simulator reads, and whether
-/// the expansion was cut at [`MAX_EXPANDED_ROWS`].
-fn expand(bins: &Bins) -> (Vec<Observation>, bool) {
+/// the expansion was cut: `room` is what is left of [`MAX_EXPANDED_ROWS`]
+/// for the whole execution.
+fn expand(bins: &Bins, room: &mut u64) -> (Vec<Observation>, bool) {
     let mut observations = Vec::new();
     let mut cut = false;
     for bin in &bins.bins {
-        let room = MAX_EXPANDED_ROWS - observations.len() as u64;
-        let take = bin.count.min(room);
+        let take = bin.count.min(*room);
         cut |= take < bin.count;
+        *room -= take;
         for _ in 0..take {
             observations.push(Observation::new(bin.start).with_group(bin.group.clone()));
         }
@@ -427,24 +519,35 @@ fn expand(bins: &Bins) -> (Vec<Observation>, bool) {
     (observations, cut)
 }
 
-/// Observations of several answers as one set: a row two queries both read
-/// (their spans overlap) is counted as many times as the query that saw it
-/// most often did, never summed. Ordered by time.
-fn merge(sets: &[&[Observation]]) -> Vec<Observation> {
+/// The rows of several answers as one set, ordered by time. A row that the
+/// spans of two answers both cover (a lookback longer than the interval) is
+/// read by each: it counts as often as the answer that saw it most. A row
+/// only one span covers is summed, so identical rows that two chunks each
+/// returned once are two.
+fn merge(sets: &[&RowSet]) -> Vec<Observation> {
     type Row = (Timestamp, Vec<String>, Option<String>, Option<String>);
-    let mut most: BTreeMap<Row, usize> = BTreeMap::new();
-    for set in sets {
+    let covers = |span: &TimeWindow, at: Timestamp| span.start <= at && at < span.end;
+    let mut accepted: BTreeMap<Row, usize> = BTreeMap::new();
+    for (position, set) in sets.iter().enumerate() {
         let mut here: BTreeMap<Row, usize> = BTreeMap::new();
-        for row in *set {
+        for row in &set.rows {
             let key = (row.at, row.group.clone(), row.id.clone(), row.label.clone());
             *here.entry(key).or_default() += 1;
         }
         for (key, count) in here {
-            let seen = most.entry(key).or_default();
-            *seen = (*seen).max(count);
+            let read_before = sets[..position]
+                .iter()
+                .any(|earlier| covers(&earlier.span, key.0));
+            let seen = accepted.entry(key).or_default();
+            if read_before {
+                *seen = (*seen).max(count);
+            } else {
+                *seen += count;
+            }
         }
     }
-    most.into_iter()
+    accepted
+        .into_iter()
         .flat_map(|((at, group, id, label), count)| {
             std::iter::repeat_n(
                 Observation {
@@ -459,18 +562,14 @@ fn merge(sets: &[&[Observation]]) -> Vec<Observation> {
         .collect()
 }
 
-/// A native plan: the vendor's alerts of every chunk, bucketed by UTC day.
-fn native(
-    answers: &[NativeAlerts],
-    window: &Window,
-    data_from: Option<Timestamp>,
-    tally: &mut Tally,
-) -> Measurement {
-    let effective = effective_start(window, data_from);
+/// A native plan: the vendor's alerts of every chunk, each kept to the window
+/// the chunk was asked for, bucketed by UTC day.
+fn native(answers: &[(TimeWindow, NativeAlerts)], env: &Env<'_>, tally: &mut Tally) -> Measurement {
+    let effective = effective_start(env.window, env.data_from);
     let mut daily = vec![0u32; effective.days() as usize];
     let first_day = effective.from.as_second().div_euclid(86_400);
     let mut alerts = 0u64;
-    for answer in answers {
+    for (asked, answer) in answers {
         tally.cut(answer.truncated, false);
         if answer.aborted {
             tally.lower.insert(LowerBound::Aborted);
@@ -479,7 +578,7 @@ fn native(
             tally.notes.insert(Note::StateReset);
         }
         for alert in &answer.alerts {
-            if !effective.contains(alert.at) {
+            if !effective.contains(alert.at) || alert.at < asked.start || alert.at >= asked.end {
                 continue;
             }
             let day = alert.at.as_second().div_euclid(86_400) - first_day;
@@ -500,30 +599,43 @@ fn effective_start(window: &Window, data_from: Option<Timestamp>) -> Window {
     data_from.map_or(*window, |from| window.effective(from))
 }
 
-/// A replay: the simulator over the rows, a phase at a time; the highest
-/// `daily_mean` of the phases is the measurement (`--phases`).
+/// One anchor's measurement.
+struct Candidate {
+    measured: Measurement,
+    sampled: bool,
+    runs: u64,
+}
+
+/// Whether the extrapolated busiest day crosses a verified guardrail of a
+/// day: its upper bound does.
+fn guardrail_crossed(model: &AlertModel, interval: &SampleInterval) -> bool {
+    model.guardrail.is_some_and(|guardrail| {
+        guardrail.verified
+            && guardrail.per == Duration::from_hours(24)
+            && interval.daily_peak.high > f64::from(guardrail.outcomes)
+    })
+}
+
+/// A replay: the simulator over the rows, an anchor at a time. The anchor
+/// with the highest `daily_mean` is the measurement; the busiest day over
+/// every anchor, and a guardrail crossed at any, are kept too (`--phases`).
 fn replay(
     plan: &Plan,
-    model: &AlertModel,
     sets: Vec<RowSet>,
-    window: &Window,
-    data_from: Option<Timestamp>,
-    simulator: &Simulator<'_>,
+    folded_ok: bool,
+    env: &Env<'_>,
     tally: &mut Tally,
 ) -> Result<Measurement, ExecError> {
-    let whole = |sets: &[&RowSet]| {
-        let slices: Vec<&[Observation]> = sets.iter().map(|(_, rows)| rows.as_slice()).collect();
-        merge(&slices)
-    };
     // Folded and estimated plans read the span once; the rows of a per-run
     // plan belong to the phase of the run they were sent for.
-    let spanning: Vec<_> = sets.iter().filter(|(run, _)| run.is_none()).collect();
-    let spanning_rows = whole(&spanning);
+    let spanning: Vec<&RowSet> = sets.iter().filter(|set| set.run.is_none()).collect();
+    let spanning_rows = merge(&spanning);
 
-    let empty: Vec<super::plan::Phase> = vec![super::plan::Phase {
+    let empty = vec![Phase {
         anchor: Duration::ZERO,
         runs: Vec::new(),
         population: 0,
+        population_by_day: Vec::new(),
     }];
     let phases = if plan.phases.is_empty() {
         &empty
@@ -531,79 +643,70 @@ fn replay(
         &plan.phases
     };
 
-    let mut best: Option<(Measurement, bool, usize)> = None;
+    let mut candidates: Vec<Candidate> = Vec::new();
     for (index, phase) in phases.iter().enumerate() {
-        let rows = if plan.kind == PlanKind::RunByRun {
-            let ours: Vec<_> = sets
-                .iter()
-                .filter(|(run, _)| run.is_some_and(|(p, _)| p == index))
-                .collect();
-            whole(&ours)
-        } else {
-            spanning_rows.clone()
-        };
-        let runs: Vec<Run> = phase
-            .runs
-            .iter()
-            .copied()
-            .filter(|run| data_from.is_none_or(|from| run.read_from >= from))
-            .collect();
-        let effective = match runs.first() {
-            // Every run has its data: the whole window.
-            Some(_) if runs.len() == phase.runs.len() => *window,
-            // The first runs read before the data begins: it starts at the
-            // first run that has all of its own.
-            Some(first) => window.effective(first.t),
-            // No runs (streaming): from where the data begins.
-            None if phase.runs.is_empty() => effective_start(window, data_from),
-            // Runs, and none has its whole span in the data: nothing to measure.
-            None => window.effective(window.to),
-        };
-        let simulated = simulator(model, &runs, &rows, &effective)?;
-        let mut measured = Measurement::empty(effective);
-        measured.alerts = simulated.daily.total();
-        measured.daily = simulated.daily.clone();
-        measured.would_deactivate = simulated.would_deactivate;
-        // Runs that were sampled stand for those that were not.
-        let sampled = phase.population as usize > phase.runs.len();
-        if sampled {
-            let strata = strata(
-                &runs,
-                &simulated.alerts,
-                &effective,
-                window,
-                phase.population,
-            );
-            let extrapolated = extrapolate(&strata);
-            measured.alerts = extrapolated.daily.total();
-            measured.daily = extrapolated.daily;
-            measured.interval = Some(extrapolated.interval);
-        }
-        let better = best
-            .as_ref()
-            .is_none_or(|(kept, _, _)| measured.daily_mean() > kept.daily_mean());
-        if better {
-            best = Some((measured, sampled, runs.len()));
+        candidates.push(phase_candidate(
+            plan,
+            index,
+            phase,
+            &sets,
+            &spanning_rows,
+            env,
+        )?);
+    }
+
+    let mut best = 0;
+    for (index, candidate) in candidates.iter().enumerate() {
+        if candidate.measured.daily_mean() > candidates[best].measured.daily_mean() {
+            best = index;
         }
     }
-    let (measured, sampled, runs) = best.ok_or(NotModelled::new("backtest::exec::phases"))?;
-    tally.runs = runs;
+    let deactivate = candidates.iter().any(|c| c.measured.would_deactivate);
+    let peak = candidates
+        .iter()
+        .filter_map(|c| c.measured.daily_peak_of_this_anchor())
+        .fold(None::<Peak>, |kept, peak| match kept {
+            Some(kept) if kept.alerts >= peak.alerts => Some(kept),
+            _ => Some(peak),
+        });
+    let widest = candidates
+        .iter()
+        .filter_map(|c| c.measured.interval.map(|interval| interval.daily_peak))
+        .fold(None::<Range>, |kept, range| {
+            Some(kept.map_or(range, |kept| Range {
+                low: kept.low.max(range.low),
+                high: kept.high.max(range.high),
+            }))
+        });
+    let chosen = candidates.swap_remove(best);
+    let (mut measured, sampled) = (chosen.measured, chosen.sampled);
+    tally.runs = chosen.runs;
+    measured.would_deactivate = deactivate;
+    if let (Some(interval), Some(widest)) = (measured.interval.as_mut(), widest) {
+        interval.daily_peak = widest;
+    }
+    if phases.len() > 1 && peak != measured.daily_peak_of_this_anchor() {
+        measured.phase_peak = peak;
+    }
     if sampled {
         tally.notes.insert(Note::Sampled);
         tally.fidelity = Some(Fidelity::Estimated);
     }
 
     if plan.kind == PlanKind::Folded {
-        let checks: Vec<_> = sets.iter().filter(|(run, _)| run.is_some()).collect();
-        if self_check(
-            plan,
-            model,
-            &spanning_rows,
-            &checks,
-            window,
-            simulator,
-            tally,
-        )? {
+        let checks: Vec<&RowSet> = sets.iter().filter(|set| set.run.is_some()).collect();
+        let cut = tally.lower.iter().any(|reason| {
+            matches!(
+                reason,
+                LowerBound::Truncated
+                    | LowerBound::Partial
+                    | LowerBound::TimedOut
+                    | LowerBound::QuotaExhausted
+            )
+        });
+        // Rows cut short, or a folded query that was lost, differ for a
+        // reason already reported: nothing to check.
+        if folded_ok && !cut && self_check(plan, env, &spanning_rows, &checks)? {
             tally.notes.insert(Note::SelfCheckMismatch);
             tally.fidelity = Some(Fidelity::Estimated);
             tally.mismatch = true;
@@ -612,29 +715,108 @@ fn replay(
     Ok(measured)
 }
 
-/// The days of the sample of `runs` as strata: each day's share of
-/// `population` (the runs of `window`, spread over its days, rounded up), and the alerts each sampled run raised. An
-/// alert is its run's when it falls at or after the run's time and before the
-/// next sampled run's.
+/// One anchor's measurement: the simulator over its runs and rows, and the
+/// extrapolation when its runs were sampled.
+fn phase_candidate(
+    plan: &Plan,
+    index: usize,
+    phase: &Phase,
+    sets: &[RowSet],
+    spanning_rows: &[Observation],
+    env: &Env<'_>,
+) -> Result<Candidate, ExecError> {
+    let rows = if plan.kind == PlanKind::RunByRun {
+        let ours: Vec<&RowSet> = sets
+            .iter()
+            .filter(|set| set.run.is_some_and(|(p, _)| p == index))
+            .collect();
+        merge(&ours)
+    } else {
+        spanning_rows.to_vec()
+    };
+    let runs: Vec<Run> = phase
+        .runs
+        .iter()
+        .copied()
+        .filter(|run| env.data_from.is_none_or(|from| run.read_from >= from))
+        .collect();
+    // Runs that were sampled stand for those that were not.
+    let sampled = phase.population as usize > phase.runs.len();
+    let effective = if sampled {
+        // The first run of the population with all its data, not the
+        // first one sampled.
+        let first = env
+            .data_from
+            .and_then(|from| from.checked_add(env.lead).ok());
+        first.map_or(*env.window, |first| env.window.effective(first))
+    } else {
+        match runs.first() {
+            // Every run has its data: the whole window.
+            Some(_) if runs.len() == phase.runs.len() => *env.window,
+            // The first runs read before the data begins: it starts at
+            // the first run that has all of its own.
+            Some(first) => env.window.effective(first.t),
+            // No runs (streaming): from where the data begins.
+            None if phase.runs.is_empty() => effective_start(env.window, env.data_from),
+            // Runs, and none has its whole span in the data: nothing to
+            // measure.
+            None => env.window.effective(env.window.to),
+        }
+    };
+    let simulated = (env.simulator)(env.model, &runs, &rows, &effective)?;
+    let mut measured = Measurement::empty(effective);
+    measured.alerts = simulated.daily.total();
+    measured.daily = simulated.daily.clone();
+    measured.would_deactivate = simulated.would_deactivate;
+    let mut total = runs.len() as u64;
+    if sampled {
+        let strata = strata(&runs, &simulated.alerts, &effective, env.window, phase);
+        total = strata
+            .iter()
+            .map(|stratum| u64::from(stratum.population))
+            .sum();
+        let extrapolated = extrapolate(&strata);
+        measured.alerts = extrapolated.daily.total();
+        measured.daily = extrapolated.daily;
+        measured.would_deactivate |= guardrail_crossed(env.model, &extrapolated.interval);
+        measured.interval = Some(extrapolated.interval);
+    }
+    Ok(Candidate {
+        measured,
+        sampled,
+        runs: total,
+    })
+}
+
+/// The days of the sample of `runs` as strata: each day's runs before
+/// sampling (`phase.population_by_day` from the window's first day, or, where
+/// the plan does not give them, the population spread evenly over the days and
+/// rounded up: an approximation that errs high), and the alerts each sampled
+/// run raised. An alert is its run's when it falls at or after the run's time
+/// and before the next sampled run's.
 fn strata(
     runs: &[Run],
     alerts: &[opentide_compile::backtest::Alert],
     effective: &Window,
     window: &Window,
-    population: u32,
+    phase: &Phase,
 ) -> Vec<Stratum> {
     let days = effective.days() as usize;
     let first_day = effective.from.as_second().div_euclid(86_400);
-    let day_of =
-        |at: Timestamp| usize::try_from(at.as_second().div_euclid(86_400) - first_day).ok();
-
-    // The runs of each day are `population` over the days of the window, up
-    // to a whole run: an approximation, rounded up so that the estimate and
-    // its upper bound err high (until the plan states each day's runs).
-    let each = u64::from(population).div_ceil(u64::from(window.days().max(1)));
+    let window_day = window.from.as_second().div_euclid(86_400);
+    let offset = usize::try_from(first_day - window_day).unwrap_or(0);
+    let each = u64::from(phase.population).div_ceil(u64::from(window.days().max(1)));
     let mut strata: Vec<Stratum> = (0..days)
-        .map(|_| Stratum {
-            population: u32::try_from(each).unwrap_or(u32::MAX),
+        .map(|day| Stratum {
+            population: if phase.population_by_day.is_empty() {
+                u32::try_from(each).unwrap_or(u32::MAX)
+            } else {
+                phase
+                    .population_by_day
+                    .get(offset + day)
+                    .copied()
+                    .unwrap_or(0)
+            },
             sampled: Vec::new(),
         })
         .collect();
@@ -647,7 +829,8 @@ fn strata(
         }
     }
     for (run, count) in runs.iter().zip(counts) {
-        if let Some(stratum) = day_of(run.t).and_then(|day| strata.get_mut(day)) {
+        let day = usize::try_from(run.t.as_second().div_euclid(86_400) - first_day).ok();
+        if let Some(stratum) = day.and_then(|day| strata.get_mut(day)) {
             stratum.sampled.push(count);
         }
     }
@@ -659,43 +842,34 @@ fn strata(
 /// folded query and over the rows of the run's own, must count the same days.
 fn self_check(
     plan: &Plan,
-    model: &AlertModel,
+    env: &Env<'_>,
     folded: &[Observation],
     checks: &[&RowSet],
-    window: &Window,
-    simulator: &Simulator<'_>,
-    tally: &Tally,
 ) -> Result<bool, ExecError> {
-    // Rows that were cut short differ for a reason already reported.
-    if tally.lower.contains(&LowerBound::Truncated) || tally.lower.contains(&LowerBound::Partial) {
-        return Ok(false);
-    }
     let mut mismatch = false;
-    for (run, rows) in checks.iter().take(SELF_CHECK_RUNS).map(|check| &**check) {
-        let Some(run) = run
+    for check in checks.iter().take(SELF_CHECK_RUNS) {
+        let Some(run) = check
+            .run
             .and_then(|(p, r)| plan.phases.get(p).and_then(|phase| phase.runs.get(r)))
             .copied()
         else {
             continue;
         };
-        let one = simulator(model, &[run], rows, window)?;
+        let one = (env.simulator)(env.model, &[run], &check.rows, env.window)?;
         let in_span: Vec<Observation> = folded
             .iter()
             .filter(|row| run.read_from <= row.at && row.at < run.read_to)
             .cloned()
             .collect();
-        let folded = simulator(model, &[run], &in_span, window)?;
+        let folded = (env.simulator)(env.model, &[run], &in_span, env.window)?;
         mismatch |= one.daily != folded.daily;
     }
     Ok(mismatch)
 }
 
-/// The rows one query answered, and the run `(phase, run)` it was sent for;
-/// `None` for a query over the whole span.
-type RowSet = (Option<(usize, usize)>, Vec<Observation>);
-
 /// What one request answers.
 enum Answer {
+    Retention(Option<Duration>),
     Rows(Rows),
     Bins(Bins),
     Source(SourceEvents),
@@ -704,6 +878,7 @@ enum Answer {
 
 /// A request to send.
 enum Job<'a> {
+    Retention,
     Rows(&'a RowsRequest),
     Bins(&'a BinsRequest),
     Source(&'a SourceRequest),
@@ -720,12 +895,20 @@ impl<'a> Job<'a> {
         }
     }
 
+    /// Whether it is a search, which `queries_sent` counts.
+    fn counts(&self) -> bool {
+        !matches!(self, Self::Retention)
+    }
+
     fn send(
         &self,
         backtester: &'a dyn Backtester,
         cx: TenantContext<'a>,
     ) -> BoxFuture<'a, Result<Answer, ConnectorError>> {
         match *self {
+            Self::Retention => {
+                Box::pin(async move { backtester.retention(cx).await.map(Answer::Retention) })
+            }
             Self::Rows(request) => {
                 Box::pin(async move { backtester.rows(cx, request).await.map(Answer::Rows) })
             }
@@ -752,6 +935,11 @@ enum Lost {
     NotSent,
     /// The query outlived the tenant's timeout: the others may still answer.
     QueryTimeout,
+    /// The answer could not be read: the others may still answer.
+    Unreadable,
+    /// An auxiliary query (the source count, a self-check run) was refused:
+    /// the measurement goes on without it.
+    Dropped,
 }
 
 /// Why an execution stopped sending.
@@ -771,71 +959,61 @@ enum Halt {
 /// What stops every request still to be sent, and how many were sent.
 #[derive(Default)]
 struct Gate {
-    halt: Mutex<Vec<Halt>>,
+    /// Each halt, with the position in the plan of the request that caused it
+    /// (0 is the retention request, then the plan's queries in order).
+    halt: Mutex<Vec<(usize, Halt)>>,
     sent: AtomicU32,
 }
 
 impl Gate {
-    fn halt(&self, why: Halt) {
+    fn halts(&self) -> std::sync::MutexGuard<'_, Vec<(usize, Halt)>> {
         self.halt
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .push(why);
+    }
+
+    fn halt(&self, index: usize, why: Halt) {
+        self.halts().push((index, why));
     }
 
     fn halted(&self) -> bool {
-        !self
-            .halt
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .is_empty()
-    }
-
-    fn any(&self, test: impl Fn(&Halt) -> bool) -> bool {
-        self.halt
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .iter()
-            .any(test)
+        !self.halts().is_empty()
     }
 
     fn timed_out(&self) -> bool {
-        self.any(|halt| matches!(halt, Halt::TimedOut))
+        self.halts()
+            .iter()
+            .any(|(_, halt)| matches!(halt, Halt::TimedOut))
     }
 
     fn quota(&self) -> bool {
-        self.any(|halt| matches!(halt, Halt::Quota))
+        self.halts()
+            .iter()
+            .any(|(_, halt)| matches!(halt, Halt::Quota))
     }
 
     fn sent(&self) -> u32 {
         self.sent.load(Ordering::SeqCst)
     }
 
-    /// The failure that ends the execution, the first one: the tenant's, a
-    /// rejection or a cancellation.
+    /// The failure that ends the execution: the tenant's, a rejection or a
+    /// cancellation. Of several, the one of the earliest request in the plan,
+    /// so the class does not depend on which answer arrived first.
     fn error(&self) -> Option<ExecError> {
-        let mut halts = self
-            .halt
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let mut halts = self.halts();
         let at = halts
             .iter()
-            .position(|halt| matches!(halt, Halt::Down(_) | Halt::Rejected(_) | Halt::Cancelled))?;
-        Some(match halts.swap_remove(at) {
+            .enumerate()
+            .filter(|(_, (_, halt))| {
+                matches!(halt, Halt::Down(_) | Halt::Rejected(_) | Halt::Cancelled)
+            })
+            .min_by_key(|(_, (index, _))| *index)
+            .map(|(at, _)| at)?;
+        Some(match halts.swap_remove(at).1 {
             Halt::Down(error) => ExecError::Connector(error),
             Halt::Rejected(error) => ExecError::Rejected(error),
             _ => ExecError::Cancelled,
         })
-    }
-}
-
-/// The failure of a request that a call to the backtester gave, as an
-/// execution's error.
-fn exec_error(error: ConnectorError) -> ExecError {
-    match error {
-        ConnectorError::Cancelled => ExecError::Cancelled,
-        ConnectorError::Refused { .. } => ExecError::Rejected(error),
-        other => ExecError::Connector(other),
     }
 }
 
@@ -857,9 +1035,19 @@ async fn until(deadline: Option<Instant>) {
 }
 
 impl<'a> Ctx<'a> {
-    /// Sends `job` when the tenant's concurrency and pace allow, unless the
-    /// execution has halted by then.
-    fn dispatch(&'a self, job: &'a Job<'a>) -> BoxFuture<'a, Result<Answer, Lost>> {
+    /// Sends `job`, the request at position `index`, when the tenant's
+    /// concurrency and pace allow, unless the execution has halted by then.
+    /// `auxiliary` marks a request whose refusal does not end the execution.
+    ///
+    /// Every request of a plan is one future polled together by
+    /// [`crate::runtime::all`], which polls each pending one on every wake:
+    /// quadratic in the plan's queries, which `max_queries_per_rule` bounds.
+    fn dispatch(
+        &'a self,
+        index: usize,
+        job: &'a Job<'a>,
+        auxiliary: bool,
+    ) -> BoxFuture<'a, Result<Answer, Lost>> {
         Box::pin(async move {
             let cancel = self.cx.cancel;
             if self.gate.halted() {
@@ -869,11 +1057,11 @@ impl<'a> Ctx<'a> {
             let permit = tokio::select! {
                 biased;
                 () = cancel.cancelled() => {
-                    self.gate.halt(Halt::Cancelled);
+                    self.gate.halt(index, Halt::Cancelled);
                     return Err(Lost::NotSent);
                 }
                 () = until(self.deadline) => {
-                    self.gate.halt(Halt::TimedOut);
+                    self.gate.halt(index, Halt::TimedOut);
                     return Err(Lost::NotSent);
                 }
                 permit = self.limiter.permits.acquire() => permit,
@@ -888,12 +1076,12 @@ impl<'a> Ctx<'a> {
                 tokio::select! {
                     biased;
                     () = until(self.deadline) => {
-                        self.gate.halt(Halt::TimedOut);
+                        self.gate.halt(index, Halt::TimedOut);
                         return Err(Lost::NotSent);
                     }
                     waited = pacer.wait(0, cancel) => {
                         if waited.is_err() {
-                            self.gate.halt(Halt::Cancelled);
+                            self.gate.halt(index, Halt::Cancelled);
                             return Err(Lost::NotSent);
                         }
                     }
@@ -902,33 +1090,41 @@ impl<'a> Ctx<'a> {
                     return Err(Lost::NotSent);
                 }
             }
-            self.gate.sent.fetch_add(1, Ordering::SeqCst);
+            if job.counts() {
+                self.gate.sent.fetch_add(1, Ordering::SeqCst);
+            }
             let answered = tokio::select! {
                 biased;
                 () = cancel.cancelled() => Err(ConnectorError::Cancelled),
                 () = until(self.deadline) => {
-                    self.gate.halt(Halt::TimedOut);
+                    self.gate.halt(index, Halt::TimedOut);
                     return Err(Lost::NotSent);
                 }
                 answered = job.send(self.backtester, self.cx) => answered,
             };
             match answered {
                 Ok(answer) => Ok(answer),
-                Err(error) => Err(self.lose(error)),
+                Err(error) => Err(self.lose(index, error, auxiliary)),
             }
         })
     }
 
     /// Records what a failed request means for the rest.
-    fn lose(&self, error: ConnectorError) -> Lost {
+    fn lose(&self, index: usize, error: ConnectorError, auxiliary: bool) -> Lost {
         match error {
-            ConnectorError::Cancelled => self.gate.halt(Halt::Cancelled),
-            ConnectorError::Refused { .. } => self.gate.halt(Halt::Rejected(error)),
-            ConnectorError::Inconclusive { status: 429, .. } => self.gate.halt(Halt::Quota),
-            ConnectorError::Timeout { .. }
+            ConnectorError::Cancelled => self.gate.halt(index, Halt::Cancelled),
+            ConnectorError::Refused { .. } if auxiliary => return Lost::Dropped,
+            ConnectorError::Refused { .. } => self.gate.halt(index, Halt::Rejected(error)),
+            ConnectorError::Inconclusive { status: 429, .. } => {
+                self.gate.halt(index, Halt::Quota);
+            }
+            // A request that timed out is that query's, not the tenant's.
+            ConnectorError::Inconclusive { status: 408, .. }
+            | ConnectorError::Timeout { .. }
             | ConnectorError::QueryTimedOut { .. }
             | ConnectorError::Gateway { .. } => return Lost::QueryTimeout,
-            other => self.gate.halt(Halt::Down(other)),
+            ConnectorError::Answer { .. } => return Lost::Unreadable,
+            other => self.gate.halt(index, Halt::Down(other)),
         }
         Lost::NotSent
     }
@@ -984,12 +1180,31 @@ mod tests {
         Observation::new(at(text))
     }
 
-    /// A row both queries read counts once; two equal rows one query returned
-    /// count twice.
+    fn set(from: &str, to: &str, rows: &[Observation]) -> RowSet {
+        RowSet {
+            run: None,
+            span: TimeWindow {
+                start: at(from),
+                end: at(to),
+            },
+            rows: rows.to_vec(),
+        }
+    }
+
+    /// A row both queries' spans cover is read by each, and counts once; two
+    /// equal rows one query returned count twice.
     #[test]
     fn overlapping_queries_do_not_count_a_row_twice() {
-        let a = [row("2026-12-01T10:00:00Z"), row("2026-12-01T11:00:00Z")];
-        let b = [row("2026-12-01T11:00:00Z"), row("2026-12-01T12:00:00Z")];
+        let a = set(
+            "2026-12-01T09:00:00Z",
+            "2026-12-01T12:00:00Z",
+            &[row("2026-12-01T10:00:00Z"), row("2026-12-01T11:00:00Z")],
+        );
+        let b = set(
+            "2026-12-01T11:00:00Z",
+            "2026-12-01T13:00:00Z",
+            &[row("2026-12-01T11:00:00Z"), row("2026-12-01T12:00:00Z")],
+        );
         let merged = merge(&[&a, &b]);
         assert_eq!(
             merged
@@ -1002,8 +1217,47 @@ mod tests {
                 "2026-12-01T12:00:00Z"
             ]
         );
-        let twice = [row("2026-12-01T10:00:00Z"), row("2026-12-01T10:00:00Z")];
-        assert_eq!(merge(&[&twice, &a[..1]]).len(), 2);
+        let twice = set(
+            "2026-12-01T09:00:00Z",
+            "2026-12-01T12:00:00Z",
+            &[row("2026-12-01T10:00:00Z"), row("2026-12-01T10:00:00Z")],
+        );
+        let once = set(
+            "2026-12-01T09:00:00Z",
+            "2026-12-01T12:00:00Z",
+            &[row("2026-12-01T10:00:00Z")],
+        );
+        assert_eq!(merge(&[&twice, &once]).len(), 2);
+    }
+
+    /// Chunks whose spans do not meet sum: identical rows (the same second,
+    /// no id) that each returned once are two, and a row no earlier span
+    /// covers is never taken for a re-read.
+    #[test]
+    fn rows_of_disjoint_chunks_are_summed() {
+        let a = set(
+            "2026-12-01T00:00:00Z",
+            "2026-12-02T00:00:00Z",
+            &[row("2026-12-01T10:00:00Z"), row("2026-12-01T10:00:00Z")],
+        );
+        let b = set(
+            "2026-12-02T00:00:00Z",
+            "2026-12-03T00:00:00Z",
+            &[row("2026-12-02T10:00:00Z"), row("2026-12-02T10:00:00Z")],
+        );
+        assert_eq!(merge(&[&a, &b]).len(), 4);
+        // One more at the same second, asked of a chunk that does not cover it.
+        let stray = set(
+            "2026-12-02T00:00:00Z",
+            "2026-12-03T00:00:00Z",
+            &[row("2026-12-05T10:00:00Z")],
+        );
+        let later = set(
+            "2026-12-02T00:00:00Z",
+            "2026-12-03T00:00:00Z",
+            &[row("2026-12-05T10:00:00Z")],
+        );
+        assert_eq!(merge(&[&stray, &later]).len(), 2);
     }
 
     #[test]
@@ -1023,8 +1277,10 @@ mod tests {
             ],
             ..Bins::default()
         };
-        let (rows, cut) = expand(&bins);
+        let mut room = MAX_EXPANDED_ROWS;
+        let (rows, cut) = expand(&bins, &mut room);
         assert_eq!(rows.len(), 3);
+        assert_eq!(room, MAX_EXPANDED_ROWS - 3);
         assert_eq!(rows[2].group, ["h"]);
         assert!(!cut);
         let huge = Bins {
@@ -1035,7 +1291,7 @@ mod tests {
             }],
             ..Bins::default()
         };
-        let (rows, cut) = expand(&huge);
+        let (rows, cut) = expand(&huge, &mut MAX_EXPANDED_ROWS.clone());
         assert_eq!((rows.len() as u64, cut), (MAX_EXPANDED_ROWS, false));
         let over = Bins {
             bins: vec![
@@ -1048,7 +1304,7 @@ mod tests {
             ],
             ..Bins::default()
         };
-        let (rows, cut) = expand(&over);
+        let (rows, cut) = expand(&over, &mut MAX_EXPANDED_ROWS.clone());
         assert_eq!(rows.len() as u64, MAX_EXPANDED_ROWS);
         assert!(cut);
     }

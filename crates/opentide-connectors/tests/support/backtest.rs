@@ -177,9 +177,14 @@ pub struct Rig {
 
 impl Rig {
     pub fn new(name: &str) -> Self {
+        Self::on("sentinel", name)
+    }
+
+    /// A tenant of `platform` named `name`.
+    pub fn on(platform: &str, name: &str) -> Self {
         let env = Environment::from_pairs(Vec::<(String, String)>::new());
         let tenant = Tenant::from_setup(
-            "sentinel",
+            platform,
             name,
             &opentide_core::json::Object::new(),
             &env,
