@@ -194,7 +194,7 @@ hands one `native()` request. Elastic sets it to one UTC day so daily counts sta
 60 seconds of wall-clock per call (`PREVIEW_TIMEOUT`), so `native()` splits its window into preview calls itself:
 the first replays 6 runs, the next are sized from how long it took (`invocations_per_call`), and every internal
 boundary is a `state_reset`. A backtest tenant's client waits `Limits.request_timeout`
-(`PREVIEW_WAIT`, 75 s), which `backtest_connection` applies, because the transport gives every call the tenant's read timeout. A 502 or 504 from a proxy in front of
+(`PREVIEW_WAIT`, 75 s), which `backtest_connection` applies to the tenant's read timeout (its connect timeout stays the tenant's own). A 502 or 504 from a proxy in front of
 Kibana is `Inconclusive` (the tenant answered): the planner should shrink the call, not call the tenant
 `unreachable`. Sentinel maps its cut query to `truncated` because its chunk still holds a partial table; a cut
 Elastic preview returns no counts at all, so "cannot say" (`Inconclusive`) is the honest answer, and the executor
@@ -216,8 +216,8 @@ read-only, and `tests/backtest_datadog.rs` checks every request it sent at runti
 **The least privilege a Datadog backtest needs** (for 09 and 18 to collect): an application key with
 `logs_read_data` (Logs Aggregate) and, for the retention, `logs_read_config`; without the second the retention is
 unknown (`None`): the documented 12 to 15 months is a floor of what Datadog keeps, not what the tenant's index says, so it is never reported as the retention. No Cloud
-SIEM scope: a backtest reads no rule and no signal. A backtest tenant is connected with
-`backtest::datadog::http_settings()` (90 s), because the transport gives every call the tenant's read timeout.
+SIEM scope: a backtest reads no rule and no signal. A backtest tenant's client waits `Limits.request_timeout`
+(`AGGREGATE_WAIT`, 90 s), which `backtest_connection` applies to its read timeout; no request sets a timeout of its own.
 
 **Datadog's counts (11i).** Everything is Logs Aggregate: `bins` is a `timeseries` `count` at the rule's window,
 one facet per model column; `rows` is the same at one minute, one observation per (minute, group) that matched
@@ -436,8 +436,10 @@ to the platform's, `Measurement.phase_peak` to the result's, and `compile::backt
   again, so a backtester that resends must do so under its own pace, which holds the resend to the vendor's
   rate (Sentinel and Elastic resend after a 429, 502, 503, 408 or 401 under their own `Pace`; the executor's pacer
   does not resend). `backtest_connection` builds the tenant's client with `exec::http_settings(&limits, &settings)`
-  from the platform's own `limits()`, so its read timeout is at least `Limits.request_timeout`; a request's own
-  timeout cannot lengthen the client's. A caller does not call `http_settings` itself.
+  from the platform's own `limits()`, so its read timeout (`HttpSettings.read_timeout`, `None` for every other caller)
+  is at least `Limits.request_timeout`; the tenant's `timeout`, its connect timeout, is untouched, so an unreachable
+  tenant fails as fast as in a deploy. A request's own timeout cannot lengthen the client's, so no backtester sets one.
+  A caller does not call `http_settings` itself.
 - **Failure classes.** `Refused` on a main query is `ExecError::Rejected`; every `ExecError` is reported `unreachable` (level
   `unmeasured`) with `reason()` as its reason, `Rejected` included, never `unsupported`, which would pass at `info`; a
   credential the tenant does not accept must be `ConnectorError::Authentication` (`unreachable`, `credentials`),
@@ -731,7 +733,7 @@ the capability stays `no` until issue 18).
   own `streams` is not on `RowsRequest`/`BinsRequest`, so it is read over the tenant's (as Elastic's `index`); a shared
   type change for 07 if it matters. `stream_categories` are not read.
 - **Failures.** 401/403 `Authentication`; 408/429/502/503 resent through the pacer after `Retry-After`, then
-  `Inconclusive`; 504 or no answer in the client's wait (a request's own timeout cannot lengthen the tenant's 30 s connect + read: connect a backtest tenant with `graylog::http_settings()`, 90 s; `Limits.request_timeout` replaces this once #3698 lands) is never resent: `truncated` when
+  `Inconclusive`; 504 or no answer in the client's wait (`Limits.request_timeout`, 90 s, which `backtest_connection` applies to the tenant's read timeout; no request sets a timeout of its own) is never resent: `truncated` when
   rows were read, else `Inconclusive` (never `unreachable`). An answer with a non-empty `errors` is `partial`. Unset
   credentials are `MissingCredential`. Texts are fixed: the vendor's words never reach a result.
 - **Pacing.** A process-wide `Pacer` (120 a minute per tenant) takes every send, a retry included; the transport never

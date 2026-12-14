@@ -130,7 +130,6 @@ use crate::answer::Answer;
 use crate::connector::{BoxFuture, TenantContext, TimeWindow};
 use crate::datadog::{DEFAULT_RATE_LIMIT_WAIT, MAX_RATE_LIMITED, PLATFORM, base_url};
 use crate::error::ConnectorError;
-use crate::http::HttpSettings;
 use crate::pace::{Clock as WaitClock, Pacer};
 use crate::retry::{Attempt, RetryPolicy};
 use crate::transport::{Method, Request};
@@ -201,19 +200,6 @@ pub const PACE_WINDOW: Duration = Duration::from_hours(1);
 /// The name of the one compute a request asks for: Datadog names the computes
 /// of an answer `c0`, `c1`, ... in the order they were asked.
 const COUNT: &str = "c0";
-
-/// The client settings a backtest tenant is connected with: a read timeout of
-/// [`AGGREGATE_WAIT`]. The transport applies the tenant's read timeout to the
-/// head of every answer (a request's own timeout cannot shorten it), so a tenant
-/// connected with Datadog's usual 30 seconds would give up on a query the server
-/// is still running.
-#[must_use]
-pub fn http_settings() -> HttpSettings {
-    HttpSettings {
-        timeout: AGGREGATE_WAIT,
-        ..crate::datadog::http_defaults()
-    }
-}
 
 /// How fast a backtest may query: queries in flight, and requests per window.
 #[derive(Debug)]

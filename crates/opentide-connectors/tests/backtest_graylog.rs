@@ -299,12 +299,11 @@ fn the_request_outlasts_the_servers_wait() {
 }
 
 #[test]
-fn a_backtest_tenant_is_connected_with_a_read_timeout_past_the_servers_wait() {
-    // A request's own timeout cannot lengthen the client's: the tenant's does.
-    let settings = opentide_connectors::backtest::graylog::http_settings();
-    assert_eq!(settings.timeout, REQUEST_TIMEOUT);
-    assert!(settings.timeout > SERVER_WAIT);
-    assert_eq!(http_defaults().timeout, Duration::from_secs(30));
+fn a_backtest_tenant_keeps_its_connect_timeout_and_reads_past_the_servers_wait() {
+    let settings = http_settings(&backtester(Caps::default()).limits(), &http_defaults());
+    assert_eq!(settings.timeout, Duration::from_secs(30));
+    assert_eq!(settings.read_timeout, Some(REQUEST_TIMEOUT));
+    assert!(REQUEST_TIMEOUT > SERVER_WAIT);
 }
 
 #[tokio::test]
@@ -993,8 +992,8 @@ fn the_backtesters_request_timeout_is_the_servers_wait_and_a_margin() {
     let limits = backtester(Caps::default()).limits();
     assert_eq!(limits.request_timeout, Duration::from_secs(90));
     assert_eq!(
-        http_settings(&limits, &short_timeout()).timeout,
-        Duration::from_secs(90)
+        http_settings(&limits, &short_timeout()).read_timeout,
+        Some(Duration::from_secs(90)),
     );
 }
 

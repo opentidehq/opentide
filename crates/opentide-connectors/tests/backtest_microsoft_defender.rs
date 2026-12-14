@@ -1524,8 +1524,8 @@ fn the_backtesters_request_timeout_is_the_servers_limit_and_a_margin() {
     let limits = DefenderBacktest::default().limits();
     assert_eq!(limits.request_timeout, Duration::from_secs(630));
     assert_eq!(
-        http_settings(&limits, &HttpSettings::default()).timeout,
-        Duration::from_secs(630)
+        http_settings(&limits, &HttpSettings::default()).read_timeout,
+        Some(Duration::from_secs(630)),
     );
 }
 

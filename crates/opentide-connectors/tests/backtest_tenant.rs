@@ -674,8 +674,10 @@ fn a_backtest_connection_waits_as_long_as_the_platforms_backtester_lets_a_reques
     )
     .unwrap();
     // Sentinel's server wait (600 s) and its margin (30 s).
-    assert_eq!(tenant.http.timeout, Duration::from_secs(630));
-    assert!(settings().timeout < tenant.http.timeout);
+    assert_eq!(tenant.http.read_timeout, Some(Duration::from_secs(630)));
+    // and the connect timeout is the tenant's own, never the request's
+    assert_eq!(tenant.http.timeout, settings().timeout);
+    assert!(settings().timeout < Duration::from_secs(630));
 }
 
 #[test]
@@ -696,4 +698,21 @@ fn a_backtest_connection_keeps_a_longer_timeout_than_the_backtesters() {
     )
     .unwrap();
     assert_eq!(tenant.http.timeout, Duration::from_secs(3_600));
+    assert_eq!(tenant.http.read_timeout, Some(Duration::from_secs(3_600)));
+}
+
+#[test]
+fn a_deploy_connection_has_no_read_timeout_of_its_own() {
+    // only a backtest raises the read side: every other caller reads for
+    // `timeout`, exactly as before
+    let (tenant, _http) = deploy_connection(
+        "sentinel",
+        "prod",
+        &sentinel_setup(),
+        &full_env(),
+        Mode::Required,
+        None,
+    )
+    .unwrap();
+    assert_eq!(tenant.http.read_timeout, None);
 }

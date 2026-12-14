@@ -882,8 +882,8 @@ fn the_backtesters_request_timeout_is_a_page_of_work_and_a_margin() {
     let limits = SplunkBacktest::new().limits();
     assert_eq!(limits.request_timeout, splunk::REQUEST_TIMEOUT);
     assert_eq!(
-        http_settings(&limits, &HttpSettings::default()).timeout,
-        Duration::from_mins(5)
+        http_settings(&limits, &HttpSettings::default()).read_timeout,
+        Some(Duration::from_mins(5)),
     );
 }
 

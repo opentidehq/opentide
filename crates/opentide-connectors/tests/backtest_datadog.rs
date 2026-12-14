@@ -18,7 +18,6 @@ use opentide_analysis::backtest::SourceFilter;
 use opentide_compile::backtest::{Clock, Observation};
 use opentide_connectors::backtest::datadog::{
     AGGREGATE_WAIT, DatadogBacktest, GROUP_LIMIT, MAX_ROWS, MAX_SPAN, MULTI_GROUP_LIMIT, Pace,
-    http_settings,
 };
 use opentide_connectors::backtest::exec;
 use opentide_connectors::backtest::{
@@ -1685,7 +1684,6 @@ fn the_platform_hands_out_this_backtester_with_the_vendors_limits() {
 
 #[test]
 fn a_backtest_tenant_waits_longer_than_the_servers_own_limit() {
-    assert_eq!(http_settings().timeout, AGGREGATE_WAIT);
     assert_eq!(AGGREGATE_WAIT, Duration::from_secs(90));
     // Longer than the 30 seconds a deploy waits.
     assert!(AGGREGATE_WAIT > datadog::REQUEST_TIMEOUT);
@@ -1742,8 +1740,8 @@ fn the_backtesters_request_timeout_is_the_aggregate_wait() {
     let limits = DatadogBacktest::new(Arc::new(Recorded::default())).limits();
     assert_eq!(limits.request_timeout, AGGREGATE_WAIT);
     assert_eq!(
-        exec::http_settings(&limits, &datadog::http_defaults()).timeout,
-        Duration::from_secs(90)
+        exec::http_settings(&limits, &datadog::http_defaults()).read_timeout,
+        Some(Duration::from_secs(90)),
     );
 }
 

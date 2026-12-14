@@ -1585,7 +1585,9 @@ mod transport {
         let mut platform = limits(1, None, 10);
         platform.request_timeout = Duration::from_secs(5);
         let settings = http_settings(&platform, &short());
-        assert_eq!(settings.timeout, Duration::from_secs(5));
+        // the read side is raised; the connect timeout is the tenant's own
+        assert_eq!(settings.read_timeout, Some(Duration::from_secs(5)));
+        assert_eq!(settings.timeout, short().timeout);
         let slow = Duration::from_millis(900);
         assert_eq!(
             get_after(&settings, slow, Duration::from_secs(5)),
@@ -1601,10 +1603,9 @@ mod transport {
             timeout: Duration::from_secs(60),
             ..HttpSettings::default()
         };
-        assert_eq!(
-            http_settings(&platform, &long).timeout,
-            Duration::from_secs(60)
-        );
+        let settings = http_settings(&platform, &long);
+        assert_eq!(settings.read_timeout, Some(Duration::from_secs(60)));
+        assert_eq!(settings.timeout, Duration::from_secs(60));
     }
 }
 

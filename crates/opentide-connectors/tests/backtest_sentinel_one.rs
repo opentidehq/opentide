@@ -1190,8 +1190,8 @@ fn the_request_timeout_is_a_constant_and_below_the_job_wait() {
     let limits = SentinelOneBacktest::new().limits();
     assert_eq!(limits.request_timeout, sentinel_one::REQUEST_TIMEOUT);
     assert_eq!(
-        http_settings(&limits, &HttpSettings::default()).timeout,
-        Duration::from_secs(150)
+        http_settings(&limits, &HttpSettings::default()).read_timeout,
+        Some(Duration::from_secs(150)),
     );
 }
 

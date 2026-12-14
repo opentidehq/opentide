@@ -34,8 +34,18 @@ pub const DEFAULT_TIMEOUT: Duration = Duration::from_secs(120);
 pub struct HttpSettings {
     /// TLS verification and CA bundle.
     pub tls: TlsSettings,
-    /// The connect timeout and the read timeout.
+    /// The connect timeout and, unless [`read_timeout`](Self::read_timeout)
+    /// says otherwise, the read timeout.
     pub timeout: Duration,
+    /// The read timeout when it is not `timeout`: how long a tenant has to
+    /// send the head of its answer once connected, and each read of its body.
+    /// `None` (every deploy, query and drift run) is `timeout`. A backtest
+    /// raises it to its platform's [`Limits::request_timeout`] and keeps the
+    /// tenant's own connect timeout, so an unreachable tenant still fails as
+    /// fast as it does anywhere else.
+    ///
+    /// [`Limits::request_timeout`]: crate::backtest::Limits::request_timeout
+    pub read_timeout: Option<Duration>,
     /// When a request is sent again.
     pub retry: RetryPolicy,
     /// Requests in flight to this tenant at once.
@@ -47,6 +57,7 @@ impl Default for HttpSettings {
         Self {
             tls: TlsSettings::default(),
             timeout: DEFAULT_TIMEOUT,
+            read_timeout: None,
             retry: RetryPolicy::none(),
             max_in_flight: 4,
         }
@@ -187,7 +198,11 @@ impl HttpClient {
                 platform,
                 tenant,
                 address,
-                seconds: self.settings.timeout.as_secs(),
+                seconds: self
+                    .settings
+                    .read_timeout
+                    .unwrap_or(self.settings.timeout)
+                    .as_secs(),
             },
             TransportFailure::Deadline { after } => ConnectorError::Timeout {
                 platform,

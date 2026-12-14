@@ -148,16 +148,6 @@ pub const REQUEST_TIMEOUT: Duration = Duration::from_secs(90);
 /// time order after they are read.
 pub const TIEBREAK_SORT: &str = "gl2_message_id";
 
-/// The client settings a backtest tenant is connected with: a read timeout of
-/// [`REQUEST_TIMEOUT`], and the connectors' retries.
-#[must_use]
-pub fn http_settings() -> crate::HttpSettings {
-    crate::HttpSettings {
-        timeout: REQUEST_TIMEOUT,
-        ..crate::graylog::http_defaults()
-    }
-}
-
 /// The most rows one answer holds before it is `truncated`.
 pub const MAX_ROWS: u64 = 500_000;
 

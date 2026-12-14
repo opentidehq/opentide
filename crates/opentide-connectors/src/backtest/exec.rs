@@ -147,12 +147,20 @@ pub struct ExecInput<'a> {
 /// `base` with the read timeout at least `limits.request_timeout`: the
 /// settings a tenant's backtest transport is built with
 /// ([`backtest_connection`](crate::backtest_connection)). The transport
-/// applies the settings' timeout as the client's read timeout, which a
-/// request's own timeout cannot lengthen, so a request that the platform
-/// allows to wait long (Sentinel's ten minutes) would otherwise be cut.
+/// applies the settings' read timeout as the client's, which a request's own
+/// timeout cannot lengthen, so a request that the platform allows to wait long
+/// (Sentinel's ten minutes) would otherwise be cut. The tenant's `timeout`, its
+/// connect timeout, is left as it is.
 pub fn http_settings(limits: &Limits, base: &crate::HttpSettings) -> crate::HttpSettings {
     let mut settings = base.clone();
-    settings.timeout = settings.timeout.max(limits.request_timeout);
+    // Only the read side: the connect timeout is the tenant's own, so an
+    // unreachable tenant fails as fast as it does for a deploy.
+    settings.read_timeout = Some(
+        settings
+            .read_timeout
+            .unwrap_or(settings.timeout)
+            .max(limits.request_timeout),
+    );
     settings
 }
 
