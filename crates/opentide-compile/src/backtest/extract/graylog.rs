@@ -5,7 +5,7 @@
 //! `schedule.window` (the interval when unset), or at each fire time of
 //! `schedule.cron` in `schedule.timezone` (UTC when unset), which needs a
 //! `window`. Equal values tumble; a longer window hops, and Graylog raises an
-//! event per message per hop, which is [`Dedup::None`] over overlapping
+//! event per message per hop, which is `Dedup::None` over overlapping
 //! lookbacks (the hops are `window / every`); a window shorter than the
 //! interval leaves a gap, and is not an error here.
 //!
