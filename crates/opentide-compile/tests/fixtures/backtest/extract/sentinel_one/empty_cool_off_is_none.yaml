@@ -1,0 +1,7 @@
+# Source: https://www.sentinelone.com/platform/singularity-complete/
+# Source: RFC 0023 Appendix A.7
+# Behaviour: cool_off "" is unset, as deploy reads it
+block:
+  condition:
+    type: Single Event
+    cool_off: ""

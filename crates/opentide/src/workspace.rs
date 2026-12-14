@@ -216,6 +216,7 @@ impl Workspace {
             drift_policy: drift_policy(),
             memo: None,
             stop: None,
+            today: None,
         })
     }
 

@@ -1,0 +1,16 @@
+{
+  "synthetic": true,
+  "answer": {
+    "schema": [
+      {"name": "opentide_bin", "type": "DateTime"},
+      {"name": "Account", "type": "String"},
+      {"name": "opentide_count", "type": "Long"}
+    ],
+    "results": [
+      {"opentide_bin": "2026-12-01T10:00:00Z", "Account": "alice", "opentide_count": 7},
+      {"opentide_bin": "2026-12-01T10:00:00Z", "Account": "bob", "opentide_count": 2},
+      {"opentide_bin": "2026-12-01T10:05:00Z", "Account": "alice", "opentide_count": 11},
+      {"opentide_bin": "2026-12-01T10:10:00Z", "Account": "bob", "opentide_count": 1}
+    ]
+  }
+}

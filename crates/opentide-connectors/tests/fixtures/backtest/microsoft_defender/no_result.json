@@ -1,0 +1,4 @@
+{
+  "synthetic": true,
+  "answer": {"@odata.context": "https://graph.microsoft.com/beta/$metadata#microsoft.graph.security.huntingQueryResults"}
+}

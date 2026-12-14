@@ -1,0 +1,3 @@
+{
+  "unsupported": "a Datadog rule with a from: signals query is built on other rules' signals, which a backtest does not replay (specs/backtest.md, Scope)"
+}

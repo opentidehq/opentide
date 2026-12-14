@@ -133,6 +133,7 @@ impl GateOptions<'_> {
             drift_policy: self.drift_policy,
             memo: None,
             stop: None,
+            today: None,
         };
         ws.validate(&options)
     }

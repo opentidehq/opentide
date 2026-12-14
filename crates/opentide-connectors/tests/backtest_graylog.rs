@@ -1,0 +1,1461 @@
+//! Graylog's backtester against a stand-in tenant (wiremock): the rows of
+//! `/api/search/messages`, the counts of `/api/search/aggregate`, paging,
+//! truncation, partial answers, timeouts, refused credentials and rate limits
+//! (`specs/backtest.md`, Platforms; issue 11f of epic #3632).
+//!
+//! The answers are `tests/fixtures/backtest/graylog/*.json`: `{synthetic,
+//! status, headers?, body}`. Every one is `synthetic` (shaped from the
+//! vendor's documentation, not recorded from a tenant), so Graylog's
+//! `backtest` capability stays `no` until issue 18 records them.
+
+#![expect(clippy::unwrap_used, reason = "a test: a failed set-up is a failure")]
+
+use std::path::Path;
+use std::time::{Duration, Instant};
+
+use opentide_analysis::backtest::SourceFilter;
+use opentide_compile::backtest::{Clock, Observation};
+use opentide_connectors::backtest::graylog::{
+    Caps, GraylogBacktest, MAX_BINS, MAX_ROWS, REQUEST_TIMEOUT, SERVER_WAIT,
+};
+use opentide_connectors::backtest::{
+    Backtester, Bin, BinsRequest, Invocation, NativeRequest, RowsRequest, SourceEvents,
+    SourceRequest,
+};
+use opentide_connectors::connector::{TenantContext, TimeWindow};
+use opentide_connectors::credentials::Mode as Resolve;
+use opentide_connectors::error::ConnectorError;
+use opentide_connectors::graylog::{Graylog, http_defaults};
+use opentide_connectors::pace::Pacer;
+use opentide_connectors::{Environment, HttpClient, Platform, Tenant};
+use opentide_core::LanguageId;
+use serde_json::{Value, json};
+use tokio_util::sync::CancellationToken;
+use wiremock::matchers::{body_partial_json, method, path};
+use wiremock::{Mock, MockServer, Request, ResponseTemplate};
+
+const MESSAGES: &str = "/api/search/messages";
+const AGGREGATE: &str = "/api/search/aggregate";
+const STREAM_ID: &str = "65f0c0ffee0123456789abce";
+const OTHER_STREAM_ID: &str = "65f0c0ffee0123456789abcd";
+/// Text only the tenant's answers carry: it must never reach a result.
+const VENDOR_WORDS: &str = "vendor-words-must-not-reach-a-result";
+const TOKEN: &str = "graylog-token-value";
+
+fn fixture(name: &str) -> ResponseTemplate {
+    let file = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("tests/fixtures/backtest/graylog")
+        .join(format!("{name}.json"));
+    let value: Value = serde_json::from_str(&std::fs::read_to_string(file).unwrap()).unwrap();
+    assert!(
+        value["synthetic"]
+            .as_str()
+            .is_some_and(|why| !why.is_empty()),
+        "{name} is not marked synthetic"
+    );
+    let mut template =
+        ResponseTemplate::new(u16::try_from(value["status"].as_u64().unwrap()).unwrap())
+            .set_body_json(value["body"].clone());
+    if let Some(headers) = value["headers"].as_object() {
+        for (name, value) in headers {
+            template = template.insert_header(name.as_str(), value.as_str().unwrap());
+        }
+    }
+    template
+}
+
+fn at(text: &str) -> jiff::Timestamp {
+    text.parse().unwrap()
+}
+
+fn window(start: &str, end: &str) -> TimeWindow {
+    TimeWindow {
+        start: at(start),
+        end: at(end),
+    }
+}
+
+fn span() -> TimeWindow {
+    window("2026-12-01T10:00:00Z", "2026-12-01T10:10:00Z")
+}
+
+struct Stand {
+    server: MockServer,
+    tenant: Tenant,
+    http: HttpClient,
+    cancel: CancellationToken,
+}
+
+impl Stand {
+    async fn new() -> Self {
+        Self::build(true).await
+    }
+
+    /// A tenant whose `token` variable is unset, in a command that sends
+    /// nothing (a placeholder).
+    async fn unset() -> Self {
+        Self::build(false).await
+    }
+
+    async fn build(token_set: bool) -> Self {
+        Self::with_streams(token_set, "streams = [\"sysmon\"]\n").await
+    }
+
+    /// A tenant that sets no default streams.
+    async fn without_streams() -> Self {
+        Self::with_streams(true, "").await
+    }
+
+    async fn with_streams(token_set: bool, streams: &str) -> Self {
+        let server = MockServer::start().await;
+        let setup = format!(
+            "ssl = true\nurl = \"{}\"\ntoken = \"${{GL_TOKEN}}\"\n{streams}\n\
+             [stream_ids]\nsysmon = \"{STREAM_ID}\"\nwinlogs = \"{OTHER_STREAM_ID}\"\n",
+            server.uri()
+        );
+        let mut env = Environment::default();
+        if token_set {
+            env = env.with("GL_TOKEN", TOKEN);
+        }
+        let setup: opentide_core::json::Object = toml::from_str(&setup).unwrap();
+        let mode = if token_set {
+            Resolve::Required
+        } else {
+            Resolve::Counting
+        };
+        let tenant = Tenant::from_setup(
+            "graylog",
+            "graylog-prod",
+            &setup,
+            &env,
+            mode,
+            &http_defaults(),
+        )
+        .unwrap();
+        let http = HttpClient::new(&tenant.label, &tenant.http, &env, None).unwrap();
+        Self {
+            server,
+            tenant,
+            http,
+            cancel: CancellationToken::new(),
+        }
+    }
+
+    fn cx(&self) -> TenantContext<'_> {
+        TenantContext {
+            tenant: &self.tenant,
+            http: &self.http,
+            cancel: &self.cancel,
+        }
+    }
+
+    async fn serve(&self, at: &str, name: &str) {
+        Mock::given(method("POST"))
+            .and(path(at))
+            .respond_with(fixture(name))
+            .mount(&self.server)
+            .await;
+    }
+
+    /// The first page of a message search is `name`; any later page is empty.
+    async fn serve_rows(&self, name: &str) {
+        self.serve_when(MESSAGES, json!({"from": 0}), name).await;
+        self.serve(MESSAGES, "rows_empty").await;
+    }
+
+    /// `name` for a request whose body holds `partial`.
+    async fn serve_when(&self, at: &str, partial: Value, name: &str) {
+        Mock::given(method("POST"))
+            .and(path(at))
+            .and(body_partial_json(partial))
+            .respond_with(fixture(name))
+            .mount(&self.server)
+            .await;
+    }
+
+    /// Every request the tenant took, `METHOD path`.
+    async fn received(&self) -> Vec<String> {
+        self.requests()
+            .await
+            .iter()
+            .map(|request| format!("{} {}", request.method, request.url.path()))
+            .collect()
+    }
+
+    async fn requests(&self) -> Vec<Request> {
+        self.server.received_requests().await.unwrap()
+    }
+
+    async fn bodies(&self) -> Vec<Value> {
+        self.requests()
+            .await
+            .iter()
+            .map(|request| serde_json::from_slice(&request.body).unwrap())
+            .collect()
+    }
+}
+
+/// A backtester whose pacer never waits, within `caps`.
+fn backtester(caps: Caps) -> GraylogBacktest {
+    GraylogBacktest::on(Pacer::new(100_000, Duration::from_secs(1)), caps)
+}
+
+fn rows_request(text: &str, columns: &[&str], span: TimeWindow) -> RowsRequest {
+    RowsRequest {
+        text: text.to_owned(),
+        language: LanguageId::Lucene,
+        span,
+        columns: columns.iter().map(|column| (*column).to_owned()).collect(),
+        chunk_hint: None,
+        clock: Clock::Event,
+    }
+}
+
+fn bins_request(columns: &[&str], span: TimeWindow, bin_minutes: u64) -> BinsRequest {
+    BinsRequest {
+        text: "action:deny".to_owned(),
+        language: LanguageId::Lucene,
+        span,
+        columns: columns.iter().map(|column| (*column).to_owned()).collect(),
+        chunk_hint: None,
+        bin: Duration::from_mins(bin_minutes),
+        clock: Clock::Event,
+    }
+}
+
+fn source_request(sources: &[&str], span: TimeWindow) -> SourceRequest {
+    SourceRequest {
+        language: LanguageId::Lucene,
+        filter: SourceFilter::new(sources.iter().copied(), "source:fw*"),
+        span,
+    }
+}
+
+fn caps_of(page: usize, result_window: usize) -> Caps {
+    Caps {
+        page,
+        result_window,
+        ..Caps::default()
+    }
+}
+
+fn error_text(error: &ConnectorError) -> String {
+    format!("{error} | {error:?}")
+}
+
+// ---- the platform ----
+
+#[test]
+fn graylog_hands_out_its_backtester_with_its_limits() {
+    let limits = Graylog.backtester().unwrap().limits();
+    assert_eq!(limits.max_span, Duration::from_hours(24));
+    assert_eq!(limits.max_rows, 500_000);
+    assert_eq!(limits.max_rows, MAX_ROWS);
+    assert_eq!(limits.native_chunk, None);
+    assert_eq!(limits.concurrency, 2);
+    assert_eq!(limits.per_minute, Some(120));
+    assert!(Graylog.alert_store().is_none());
+}
+
+#[test]
+fn the_request_outlasts_the_servers_wait() {
+    assert_eq!(SERVER_WAIT, Duration::from_secs(60));
+    assert_eq!(REQUEST_TIMEOUT, Duration::from_secs(90));
+    assert_eq!(MAX_BINS, 1_500);
+}
+
+#[test]
+fn a_backtest_tenant_is_connected_with_a_read_timeout_past_the_servers_wait() {
+    // A request's own timeout cannot lengthen the client's: the tenant's does.
+    let settings = opentide_connectors::backtest::graylog::http_settings();
+    assert_eq!(settings.timeout, REQUEST_TIMEOUT);
+    assert!(settings.timeout > SERVER_WAIT);
+    assert_eq!(http_defaults().timeout, Duration::from_secs(30));
+}
+
+#[tokio::test]
+async fn retention_is_not_known_and_there_is_no_native_plan() {
+    let stand = Stand::new().await;
+    let backtest = backtester(Caps::default());
+    assert_eq!(backtest.retention(stand.cx()).await.unwrap(), None);
+    let request = NativeRequest {
+        compiled: opentide_compile::Json::Null,
+        window: span(),
+        invocation: Invocation { chunk: 0, of: 1 },
+    };
+    let error = backtest.native(stand.cx(), &request).await.unwrap_err();
+    assert_eq!(
+        error.to_string(),
+        "Graylog has no native backtest: its definitions are replayed from the search API \
+         (graylog 'graylog-prod')"
+    );
+    assert!(matches!(error, ConnectorError::Refused { .. }));
+    assert!(stand.received().await.is_empty());
+}
+
+// ---- rows ----
+
+#[tokio::test]
+async fn rows_are_asked_for_in_the_shape_the_api_takes() {
+    let stand = Stand::new().await;
+    stand.serve(MESSAGES, "rows_empty").await;
+    let request = rows_request("action:deny AND NOT user:root", &["source", "user"], span());
+    backtester(Caps::default())
+        .rows(stand.cx(), &request)
+        .await
+        .unwrap();
+    assert_eq!(
+        stand.bodies().await,
+        [json!({
+            "query": "action:deny AND NOT user:root",
+            "streams": [STREAM_ID],
+            "timerange": {
+                "type": "absolute",
+                "from": "2026-12-01T10:00:00.000Z",
+                "to": "2026-12-01T10:09:59.999Z",
+            },
+            "fields": ["timestamp", "source", "user"],
+            "sort": "gl2_message_id",
+            "sort_order": "asc",
+            "from": 0,
+            "size": 1000,
+        })]
+    );
+    let requests = stand.requests().await;
+    assert_eq!(
+        requests[0].headers.get("x-requested-by").unwrap(),
+        "opentide"
+    );
+    assert!(
+        requests[0]
+            .headers
+            .get("authorization")
+            .unwrap()
+            .to_str()
+            .unwrap()
+            .starts_with("Basic ")
+    );
+}
+
+#[tokio::test]
+async fn a_column_named_twice_or_as_the_timestamp_is_asked_for_once() {
+    let stand = Stand::new().await;
+    stand.serve(MESSAGES, "rows_empty").await;
+    let request = rows_request("x", &["timestamp", "user", "user"], span());
+    backtester(Caps::default())
+        .rows(stand.cx(), &request)
+        .await
+        .unwrap();
+    assert_eq!(
+        stand.bodies().await[0]["fields"],
+        json!(["timestamp", "user"])
+    );
+}
+
+#[tokio::test]
+async fn the_rows_are_the_messages_with_their_group_values() {
+    let stand = Stand::new().await;
+    stand.serve_rows("rows_two").await;
+    let request = rows_request("x", &["source"], span());
+    let rows = backtester(Caps::default())
+        .rows(stand.cx(), &request)
+        .await
+        .unwrap();
+    assert_eq!(
+        rows.observations,
+        [
+            Observation::new(at("2026-12-01T10:01:00Z")).with_group(["host-a"]),
+            Observation::new(at("2026-12-01T10:02:30.500Z")).with_group(["host-b"]),
+        ]
+    );
+    assert!(!rows.truncated && !rows.partial);
+}
+
+#[tokio::test]
+async fn a_tenant_with_no_rows_has_none_and_is_not_truncated() {
+    let stand = Stand::new().await;
+    stand.serve(MESSAGES, "rows_empty").await;
+    let rows = backtester(Caps::default())
+        .rows(stand.cx(), &rows_request("x", &[], span()))
+        .await
+        .unwrap();
+    assert_eq!(rows, opentide_connectors::backtest::Rows::default());
+    assert_eq!(stand.received().await, ["POST /api/search/messages"]);
+}
+
+#[tokio::test]
+async fn a_message_on_the_end_of_the_window_is_the_next_windows() {
+    let stand = Stand::new().await;
+    // Graylog includes `to`, and even if it did not, the window is half open.
+    stand.serve_rows("rows_at_edges").await;
+    let rows = backtester(Caps::default())
+        .rows(stand.cx(), &rows_request("x", &["source"], span()))
+        .await
+        .unwrap();
+    assert_eq!(
+        rows.observations,
+        [
+            Observation::new(at("2026-12-01T10:00:00Z")).with_group(["a"]),
+            Observation::new(at("2026-12-01T10:09:59.999Z")).with_group(["b"]),
+        ]
+    );
+}
+
+#[tokio::test]
+async fn adjacent_windows_count_a_message_on_their_boundary_once() {
+    let stand = Stand::new().await;
+    // The stand-in answers both windows with the same three messages, as a
+    // server that includes both ends of a range would.
+    stand.serve_rows("rows_at_edges").await;
+    let backtest = backtester(Caps::default());
+    let first = backtest
+        .rows(
+            stand.cx(),
+            &rows_request(
+                "x",
+                &["source"],
+                window("2026-12-01T10:00:00Z", "2026-12-01T10:10:00Z"),
+            ),
+        )
+        .await
+        .unwrap();
+    let second = backtest
+        .rows(
+            stand.cx(),
+            &rows_request(
+                "x",
+                &["source"],
+                window("2026-12-01T10:10:00Z", "2026-12-01T10:20:00Z"),
+            ),
+        )
+        .await
+        .unwrap();
+    // [10:00, 10:10) keeps 10:00:00 and 10:09:59.999; [10:10, 10:20) keeps
+    // the one at 10:10:00 alone.
+    assert_eq!(first.observations.len(), 2);
+    assert_eq!(
+        second.observations,
+        [Observation::new(at("2026-12-01T10:10:00Z")).with_group(["c"])]
+    );
+    let bodies = stand.bodies().await;
+    assert_eq!(bodies[0]["timerange"]["to"], "2026-12-01T10:09:59.999Z");
+    // The second window's first page follows the first's two.
+    assert_eq!(bodies[2]["timerange"]["from"], "2026-12-01T10:10:00.000Z");
+}
+
+#[tokio::test]
+async fn a_page_of_exactly_the_page_size_is_followed_by_one_more_request() {
+    let stand = Stand::new().await;
+    stand
+        .serve_when(MESSAGES, json!({"from": 0, "size": 2}), "rows_two")
+        .await;
+    stand
+        .serve_when(MESSAGES, json!({"from": 2, "size": 2}), "rows_empty")
+        .await;
+    let rows = backtester(caps_of(2, 100))
+        .rows(stand.cx(), &rows_request("x", &["source"], span()))
+        .await
+        .unwrap();
+    assert_eq!(rows.observations.len(), 2);
+    assert!(!rows.truncated);
+    assert_eq!(stand.received().await.len(), 2);
+}
+
+#[tokio::test]
+async fn a_short_page_is_not_the_last_only_an_empty_one_is() {
+    let stand = Stand::new().await;
+    stand.serve_rows("rows_two").await;
+    let rows = backtester(caps_of(3, 100))
+        .rows(stand.cx(), &rows_request("x", &["source"], span()))
+        .await
+        .unwrap();
+    assert_eq!(rows.observations.len(), 2);
+    let bodies = stand.bodies().await;
+    assert_eq!(bodies.len(), 2);
+    assert_eq!(
+        (bodies[1]["from"].clone(), bodies[1]["size"].clone()),
+        (json!(2), json!(3))
+    );
+}
+
+#[tokio::test]
+async fn a_server_that_caps_its_pages_below_the_size_asked_loses_no_rows() {
+    let stand = Stand::new().await;
+    // 4 asked, 2 then 1 given: the server's own cap on `size`.
+    stand
+        .serve_when(MESSAGES, json!({"from": 0, "size": 4}), "rows_two")
+        .await;
+    stand
+        .serve_when(MESSAGES, json!({"from": 2, "size": 4}), "rows_one_early")
+        .await;
+    stand.serve(MESSAGES, "rows_empty").await;
+    let rows = backtester(caps_of(4, 100))
+        .rows(stand.cx(), &rows_request("x", &["source"], span()))
+        .await
+        .unwrap();
+    assert_eq!(
+        rows.observations,
+        [
+            Observation::new(at("2026-12-01T10:01:00Z")).with_group(["host-a"]),
+            Observation::new(at("2026-12-01T10:02:30.500Z")).with_group(["host-b"]),
+            Observation::new(at("2026-12-01T10:03:00Z")).with_group(["host-c"]),
+        ]
+    );
+    assert!(!rows.truncated);
+    assert_eq!(stand.received().await.len(), 3);
+}
+
+#[tokio::test]
+async fn two_messages_of_one_millisecond_split_by_a_page_are_each_read_once() {
+    let stand = Stand::new().await;
+    stand
+        .serve_when(
+            MESSAGES,
+            json!({"from": 0, "size": 1}),
+            "rows_same_ms_first",
+        )
+        .await;
+    stand
+        .serve_when(
+            MESSAGES,
+            json!({"from": 1, "size": 1}),
+            "rows_same_ms_second",
+        )
+        .await;
+    stand.serve(MESSAGES, "rows_empty").await;
+    let rows = backtester(caps_of(1, 100))
+        .rows(stand.cx(), &rows_request("x", &["source"], span()))
+        .await
+        .unwrap();
+    assert_eq!(
+        rows.observations,
+        [
+            Observation::new(at("2026-12-01T10:05:00Z")).with_group(["host-x"]),
+            Observation::new(at("2026-12-01T10:05:00Z")).with_group(["host-y"]),
+        ]
+    );
+    // The sort is the message id, a total order: the offsets cannot skip or
+    // repeat a message that shares its timestamp.
+    assert!(
+        stand
+            .bodies()
+            .await
+            .iter()
+            .all(|body| body["sort"] == "gl2_message_id")
+    );
+}
+
+#[tokio::test]
+async fn a_message_without_a_group_by_field_is_in_no_group() {
+    let stand = Stand::new().await;
+    // `rows_two`'s second message has no `user` (`-`): Graylog's own
+    // aggregation leaves it out of every group.
+    stand.serve_rows("rows_two").await;
+    let rows = backtester(Caps::default())
+        .rows(stand.cx(), &rows_request("x", &["source", "user"], span()))
+        .await
+        .unwrap();
+    assert_eq!(
+        rows.observations,
+        [Observation::new(at("2026-12-01T10:01:00Z")).with_group(["host-a", "alice"])]
+    );
+    assert!(!rows.truncated);
+}
+
+#[tokio::test]
+async fn a_window_that_fills_the_result_window_is_split_and_each_half_read() {
+    let stand = Stand::new().await;
+    // The whole span: two full pages of 2 fill a result window of 4.
+    stand
+        .serve_when(
+            MESSAGES,
+            json!({"timerange": {"from": "2026-12-01T10:00:00.000Z", "to": "2026-12-01T10:09:59.999Z"}}),
+            "rows_two",
+        )
+        .await;
+    stand
+        .serve_when(
+            MESSAGES,
+            json!({"timerange": {"from": "2026-12-01T10:00:00.000Z", "to": "2026-12-01T10:04:59.999Z"}, "from": 0}),
+            "rows_one_early",
+        )
+        .await;
+    stand
+        .serve_when(
+            MESSAGES,
+            json!({"timerange": {"from": "2026-12-01T10:05:00.000Z", "to": "2026-12-01T10:09:59.999Z"}, "from": 0}),
+            "rows_one_late",
+        )
+        .await;
+    stand.serve(MESSAGES, "rows_empty").await;
+    let rows = backtester(caps_of(2, 4))
+        .rows(stand.cx(), &rows_request("x", &["source"], span()))
+        .await
+        .unwrap();
+    // The first window's rows are dropped for its halves': in time order.
+    assert_eq!(
+        rows.observations,
+        [
+            Observation::new(at("2026-12-01T10:03:00Z")).with_group(["host-c"]),
+            Observation::new(at("2026-12-01T10:07:00Z")).with_group(["host-d"]),
+        ]
+    );
+    assert!(!rows.truncated);
+}
+
+#[tokio::test]
+async fn a_window_of_a_millisecond_that_overflows_keeps_what_it_has_and_is_truncated() {
+    let stand = Stand::new().await;
+    stand.serve_rows("rows_two").await;
+    let one_ms = window("2026-12-01T10:01:00Z", "2026-12-01T10:01:00.001Z");
+    let rows = backtester(caps_of(2, 2))
+        .rows(stand.cx(), &rows_request("x", &["source"], one_ms))
+        .await
+        .unwrap();
+    // `rows_two` answers with messages outside that millisecond: clamped.
+    assert_eq!(
+        rows.observations,
+        [Observation::new(at("2026-12-01T10:01:00Z")).with_group(["host-a"])]
+    );
+    assert!(rows.truncated);
+    assert_eq!(stand.received().await.len(), 1);
+}
+
+#[tokio::test]
+async fn more_rows_than_the_cap_are_cut_and_truncated() {
+    let stand = Stand::new().await;
+    stand.serve_rows("rows_two").await;
+    let caps = Caps {
+        max_rows: 1,
+        ..Caps::default()
+    };
+    let rows = backtester(caps)
+        .rows(stand.cx(), &rows_request("x", &["source"], span()))
+        .await
+        .unwrap();
+    assert_eq!(
+        rows.observations,
+        [Observation::new(at("2026-12-01T10:01:00Z")).with_group(["host-a"])]
+    );
+    assert!(rows.truncated);
+}
+
+#[tokio::test]
+async fn exactly_the_cap_is_not_truncated() {
+    let stand = Stand::new().await;
+    stand.serve_rows("rows_two").await;
+    let caps = Caps {
+        max_rows: 2,
+        ..Caps::default()
+    };
+    let rows = backtester(caps)
+        .rows(stand.cx(), &rows_request("x", &["source"], span()))
+        .await
+        .unwrap();
+    assert_eq!(rows.observations.len(), 2);
+    assert!(!rows.truncated);
+}
+
+#[tokio::test]
+async fn an_answer_with_errors_is_partial() {
+    let stand = Stand::new().await;
+    stand.serve_rows("rows_partial").await;
+    let rows = backtester(Caps::default())
+        .rows(stand.cx(), &rows_request("x", &["source"], span()))
+        .await
+        .unwrap();
+    assert_eq!(rows.observations.len(), 1);
+    assert!(rows.partial);
+    assert!(!rows.truncated);
+}
+
+#[tokio::test]
+async fn a_field_graylog_did_not_return_is_refused_not_read_as_empty() {
+    let stand = Stand::new().await;
+    stand.serve_rows("rows_missing_column").await;
+    let error = backtester(Caps::default())
+        .rows(stand.cx(), &rows_request("x", &["user"], span()))
+        .await
+        .unwrap_err();
+    assert_eq!(
+        error.to_string(),
+        "Graylog did not return the field \"user\" (graylog 'graylog-prod')"
+    );
+}
+
+#[tokio::test]
+async fn a_row_without_a_time_is_refused_not_dropped() {
+    let stand = Stand::new().await;
+    stand.serve_rows("rows_bad_time").await;
+    let error = backtester(Caps::default())
+        .rows(stand.cx(), &rows_request("x", &["user"], span()))
+        .await
+        .unwrap_err();
+    assert_eq!(
+        error.to_string(),
+        "Graylog answered the message search on graylog-prod with a body that cannot be read"
+    );
+}
+
+#[tokio::test]
+async fn a_query_in_another_language_or_on_the_ingest_clock_is_refused_unsent() {
+    let stand = Stand::new().await;
+    let backtest = backtester(Caps::default());
+    let mut request = rows_request("x", &[], span());
+    request.language = LanguageId::Kql;
+    let error = backtest.rows(stand.cx(), &request).await.unwrap_err();
+    assert_eq!(
+        error.to_string(),
+        "Graylog's backtest replays Lucene queries only (graylog 'graylog-prod')"
+    );
+    let mut request = rows_request("x", &[], span());
+    request.clock = Clock::Ingest;
+    let error = backtest.rows(stand.cx(), &request).await.unwrap_err();
+    assert_eq!(
+        error.to_string(),
+        "Graylog's backtest reads on the message's timestamp only (graylog 'graylog-prod')"
+    );
+    assert!(stand.received().await.is_empty());
+}
+
+// ---- failures ----
+
+#[tokio::test]
+async fn an_unset_credential_is_a_missing_credential_and_nothing_is_sent() {
+    let stand = Stand::unset().await;
+    let backtest = backtester(Caps::default());
+    let error = backtest
+        .rows(stand.cx(), &rows_request("x", &[], span()))
+        .await
+        .unwrap_err();
+    assert!(
+        matches!(
+            &error,
+            ConnectorError::MissingCredential { key, variable, .. }
+                if key == "token" && variable == "GL_TOKEN"
+        ),
+        "{error:?}"
+    );
+    let error = backtest
+        .bins(stand.cx(), &bins_request(&[], span(), 5))
+        .await
+        .unwrap_err();
+    assert!(matches!(error, ConnectorError::MissingCredential { .. }));
+    let error = backtest
+        .source_events(stand.cx(), &source_request(&[], span()))
+        .await
+        .unwrap_err();
+    assert!(matches!(error, ConnectorError::MissingCredential { .. }));
+    assert!(stand.received().await.is_empty());
+}
+
+#[tokio::test]
+async fn a_refused_token_is_an_authentication_error_in_fixed_words() {
+    for (name, status) in [("unauthorized", 401), ("forbidden", 403)] {
+        let stand = Stand::new().await;
+        stand.serve(MESSAGES, name).await;
+        let error = backtester(Caps::default())
+            .rows(stand.cx(), &rows_request("x", &[], span()))
+            .await
+            .unwrap_err();
+        assert!(
+            matches!(error, ConnectorError::Authentication { .. }),
+            "{status}: {error:?}"
+        );
+        assert_eq!(
+            error.to_string(),
+            format!(
+                "Graylog refused the credential for the message search on graylog-prod \
+                 (HTTP {status})"
+            )
+        );
+        let text = error_text(&error);
+        assert!(
+            !text.contains(VENDOR_WORDS) && !text.contains(TOKEN),
+            "{text}"
+        );
+        // Never sent again.
+        assert_eq!(stand.received().await.len(), 1, "{status}");
+    }
+}
+
+#[tokio::test]
+async fn a_rate_limit_is_sent_again_after_its_wait_and_then_read() {
+    let stand = Stand::new().await;
+    Mock::given(method("POST"))
+        .and(path(MESSAGES))
+        .respond_with(fixture("rate_limited"))
+        .up_to_n_times(1)
+        .mount(&stand.server)
+        .await;
+    stand.serve_rows("rows_two").await;
+    let rows = backtester(Caps::default())
+        .rows(stand.cx(), &rows_request("x", &["source"], span()))
+        .await
+        .unwrap();
+    assert_eq!(rows.observations.len(), 2);
+    assert_eq!(stand.received().await.len(), 3);
+}
+
+#[tokio::test]
+async fn a_rate_limit_that_stays_is_inconclusive_after_the_retry_policy_and_in_fixed_words() {
+    let stand = Stand::new().await;
+    stand.serve(MESSAGES, "rate_limited").await;
+    let error = backtester(Caps::default())
+        .rows(stand.cx(), &rows_request("x", &[], span()))
+        .await
+        .unwrap_err();
+    assert!(
+        matches!(&error, ConnectorError::Inconclusive { status: 429, .. }),
+        "{error:?}"
+    );
+    assert_eq!(
+        error.to_string(),
+        "Graylog answered the message search on graylog-prod with HTTP 429"
+    );
+    assert!(!error_text(&error).contains(VENDOR_WORDS));
+    // The first send and the policy's three resends, no more.
+    assert_eq!(stand.received().await.len(), 4);
+}
+
+#[tokio::test]
+async fn a_bad_gateway_is_sent_again_like_a_rate_limit_and_a_gateway_timeout_is_not() {
+    let stand = Stand::new().await;
+    Mock::given(method("POST"))
+        .and(path(MESSAGES))
+        .respond_with(fixture("bad_gateway"))
+        .up_to_n_times(1)
+        .mount(&stand.server)
+        .await;
+    stand.serve_rows("rows_two").await;
+    let rows = backtester(Caps::default())
+        .rows(stand.cx(), &rows_request("x", &["source"], span()))
+        .await
+        .unwrap();
+    assert_eq!(rows.observations.len(), 2);
+    assert_eq!(stand.received().await.len(), 3);
+}
+
+#[tokio::test]
+async fn a_gateway_timeout_with_nothing_read_is_inconclusive_never_unreachable_and_sent_once() {
+    let stand = Stand::new().await;
+    stand.serve(MESSAGES, "gateway_timeout").await;
+    let error = backtester(Caps::default())
+        .rows(stand.cx(), &rows_request("x", &[], span()))
+        .await
+        .unwrap_err();
+    assert!(
+        matches!(&error, ConnectorError::Inconclusive { status: 504, .. }),
+        "{error:?}"
+    );
+    assert_eq!(
+        error.to_string(),
+        "Graylog did not answer the message search on graylog-prod in time"
+    );
+    assert!(!error_text(&error).contains(VENDOR_WORDS));
+    assert_eq!(stand.received().await.len(), 1);
+}
+
+#[tokio::test]
+async fn a_gateway_timeout_after_a_read_keeps_the_table_and_is_truncated() {
+    let stand = Stand::new().await;
+    stand
+        .serve_when(
+            MESSAGES,
+            json!({"timerange": {"from": "2026-12-01T10:00:00.000Z", "to": "2026-12-01T10:09:59.999Z"}, "from": 0}),
+            "rows_two",
+        )
+        .await;
+    stand
+        .serve_when(
+            MESSAGES,
+            json!({"timerange": {"from": "2026-12-01T10:00:00.000Z", "to": "2026-12-01T10:09:59.999Z"}, "from": 2}),
+            "rows_two",
+        )
+        .await;
+    // The left half reads, the right half times out.
+    stand
+        .serve_when(
+            MESSAGES,
+            json!({"timerange": {"to": "2026-12-01T10:04:59.999Z"}, "from": 0}),
+            "rows_one_early",
+        )
+        .await;
+    stand
+        .serve_when(
+            MESSAGES,
+            json!({"timerange": {"from": "2026-12-01T10:05:00.000Z", "to": "2026-12-01T10:09:59.999Z"}, "from": 0}),
+            "gateway_timeout",
+        )
+        .await;
+    stand.serve(MESSAGES, "rows_empty").await;
+    let rows = backtester(caps_of(2, 4))
+        .rows(stand.cx(), &rows_request("x", &["source"], span()))
+        .await
+        .unwrap();
+    assert_eq!(
+        rows.observations,
+        [Observation::new(at("2026-12-01T10:03:00Z")).with_group(["host-c"])]
+    );
+    assert!(rows.truncated);
+}
+
+#[tokio::test]
+async fn no_answer_in_time_is_a_cut_search_not_an_unreachable_tenant() {
+    let stand = Stand::new().await;
+    Mock::given(method("POST"))
+        .and(path(MESSAGES))
+        .respond_with(fixture("rows_two").set_delay(Duration::from_secs(3)))
+        .mount(&stand.server)
+        .await;
+    let caps = Caps {
+        timeout: Duration::from_millis(300),
+        ..Caps::default()
+    };
+    let error = backtester(caps)
+        .rows(stand.cx(), &rows_request("x", &[], span()))
+        .await
+        .unwrap_err();
+    assert!(
+        matches!(&error, ConnectorError::Inconclusive { status: 504, .. }),
+        "{error:?}"
+    );
+    // And it was not sent again.
+    assert_eq!(stand.received().await.len(), 1);
+}
+
+#[tokio::test]
+async fn a_server_error_and_a_bad_request_are_told_by_status_in_fixed_words() {
+    let stand = Stand::new().await;
+    stand.serve(MESSAGES, "server_error").await;
+    let error = backtester(Caps::default())
+        .rows(stand.cx(), &rows_request("x", &[], span()))
+        .await
+        .unwrap_err();
+    assert!(
+        matches!(&error, ConnectorError::Inconclusive { status: 500, .. }),
+        "{error:?}"
+    );
+    assert!(!error_text(&error).contains(VENDOR_WORDS));
+    let stand = Stand::new().await;
+    stand.serve(MESSAGES, "bad_request").await;
+    let error = backtester(Caps::default())
+        .rows(stand.cx(), &rows_request("x", &[], span()))
+        .await
+        .unwrap_err();
+    assert!(matches!(error, ConnectorError::Refused { .. }), "{error:?}");
+    assert_eq!(
+        error.to_string(),
+        "Graylog refused the message search on graylog-prod (HTTP 400)"
+    );
+    assert!(!error_text(&error).contains(VENDOR_WORDS));
+}
+
+#[tokio::test]
+async fn requests_are_paced_and_so_is_each_retry() {
+    let stand = Stand::new().await;
+    Mock::given(method("POST"))
+        .and(path(MESSAGES))
+        .respond_with(fixture("rate_limited"))
+        .up_to_n_times(1)
+        .mount(&stand.server)
+        .await;
+    stand.serve(MESSAGES, "rows_empty").await;
+    // One request in each 400 ms: the resend after the 429 waits for its place.
+    let backtest = GraylogBacktest::on(Pacer::new(1, Duration::from_millis(400)), Caps::default());
+    let started = Instant::now();
+    backtest
+        .rows(stand.cx(), &rows_request("x", &[], span()))
+        .await
+        .unwrap();
+    assert!(
+        started.elapsed() >= Duration::from_millis(350),
+        "{:?}",
+        started.elapsed()
+    );
+    assert_eq!(stand.received().await.len(), 2);
+}
+
+#[tokio::test]
+async fn a_cancelled_run_stops_waiting_for_its_place() {
+    let stand = Stand::new().await;
+    stand.serve(MESSAGES, "rows_empty").await;
+    let backtest = GraylogBacktest::on(Pacer::new(1, Duration::from_hours(1)), Caps::default());
+    backtest
+        .rows(stand.cx(), &rows_request("x", &[], span()))
+        .await
+        .unwrap();
+    stand.cancel.cancel();
+    let error = backtest
+        .rows(stand.cx(), &rows_request("x", &[], span()))
+        .await
+        .unwrap_err();
+    assert!(matches!(error, ConnectorError::Cancelled), "{error:?}");
+    assert_eq!(stand.received().await.len(), 1);
+}
+
+// ---- bins ----
+
+#[tokio::test]
+async fn bins_are_counted_per_bin_window_and_group() {
+    let stand = Stand::new().await;
+    stand.serve(AGGREGATE, "agg_grouped").await;
+    let bins = backtester(Caps::default())
+        .bins(
+            stand.cx(),
+            &bins_request(
+                &["src_ip"],
+                window("2026-12-01T10:00:00Z", "2026-12-01T10:10:00Z"),
+                5,
+            ),
+        )
+        .await
+        .unwrap();
+    let bin = |start: &str, count: u64, ip: &str| Bin {
+        start: at(start),
+        count,
+        group: vec![ip.to_owned()],
+    };
+    assert_eq!(
+        bins.bins,
+        [
+            bin("2026-12-01T10:00:00Z", 3, "10.0.0.1"),
+            bin("2026-12-01T10:00:00Z", 12, "10.0.0.2"),
+            bin("2026-12-01T10:05:00Z", 3, "10.0.0.1"),
+            bin("2026-12-01T10:05:00Z", 12, "10.0.0.2"),
+        ]
+    );
+    assert!(!bins.truncated && !bins.partial);
+    assert_eq!(
+        stand.bodies().await,
+        [
+            json!({
+                "query": "action:deny",
+                "streams": [STREAM_ID],
+                "timerange": {"type": "absolute", "from": "2026-12-01T10:00:00.000Z",
+                              "to": "2026-12-01T10:04:59.999Z"},
+                "group_by": [{"field": "src_ip", "limit": 10000}],
+                "metrics": [{"function": "count"}],
+            }),
+            json!({
+                "query": "action:deny",
+                "streams": [STREAM_ID],
+                "timerange": {"type": "absolute", "from": "2026-12-01T10:05:00.000Z",
+                              "to": "2026-12-01T10:09:59.999Z"},
+                "group_by": [{"field": "src_ip", "limit": 10000}],
+                "metrics": [{"function": "count"}],
+            }),
+        ]
+    );
+}
+
+#[tokio::test]
+async fn the_last_bin_is_cut_at_the_span() {
+    let stand = Stand::new().await;
+    stand.serve(AGGREGATE, "agg_one_group").await;
+    let bins = backtester(Caps::default())
+        .bins(
+            stand.cx(),
+            &bins_request(
+                &["src_ip"],
+                window("2026-12-01T10:00:00Z", "2026-12-01T10:07:00Z"),
+                5,
+            ),
+        )
+        .await
+        .unwrap();
+    assert_eq!(bins.bins.len(), 2);
+    assert_eq!(bins.bins[1].start, at("2026-12-01T10:05:00Z"));
+    let bodies = stand.bodies().await;
+    assert_eq!(bodies[1]["timerange"]["to"], "2026-12-01T10:06:59.999Z");
+}
+
+#[tokio::test]
+async fn an_aggregation_of_zero_buckets_is_no_bin_and_not_truncated() {
+    let stand = Stand::new().await;
+    stand.serve(AGGREGATE, "agg_empty").await;
+    let bins = backtester(Caps::default())
+        .bins(stand.cx(), &bins_request(&["src_ip"], span(), 10))
+        .await
+        .unwrap();
+    assert_eq!(bins, opentide_connectors::backtest::Bins::default());
+}
+
+#[tokio::test]
+async fn a_count_of_the_whole_query_is_a_bin_even_at_zero() {
+    let stand = Stand::new().await;
+    stand.serve(AGGREGATE, "count_zero").await;
+    let bins = backtester(Caps::default())
+        .bins(stand.cx(), &bins_request(&[], span(), 10))
+        .await
+        .unwrap();
+    assert_eq!(
+        bins.bins,
+        [Bin {
+            start: at("2026-12-01T10:00:00Z"),
+            count: 0,
+            group: Vec::new(),
+        }]
+    );
+    assert_eq!(stand.bodies().await[0]["group_by"], json!([]));
+}
+
+#[tokio::test]
+async fn a_grouping_at_its_limit_is_truncated_and_one_below_is_not() {
+    let stand = Stand::new().await;
+    stand.serve(AGGREGATE, "agg_grouped").await;
+    let at_limit = Caps {
+        group_limit: 2,
+        ..Caps::default()
+    };
+    let bins = backtester(at_limit)
+        .bins(stand.cx(), &bins_request(&["src_ip"], span(), 10))
+        .await
+        .unwrap();
+    assert!(bins.truncated);
+    let below = Caps {
+        group_limit: 3,
+        ..Caps::default()
+    };
+    let bins = backtester(below)
+        .bins(stand.cx(), &bins_request(&["src_ip"], span(), 10))
+        .await
+        .unwrap();
+    assert!(!bins.truncated);
+    // A count of the whole query has no grouping to cut.
+    let stand = Stand::new().await;
+    stand.serve(AGGREGATE, "count_two_rows").await;
+    let bins = backtester(at_limit)
+        .bins(stand.cx(), &bins_request(&[], span(), 10))
+        .await
+        .unwrap();
+    assert!(!bins.truncated);
+}
+
+#[tokio::test]
+async fn more_bins_than_the_cap_are_cut_after_the_last_sent_and_truncated() {
+    let stand = Stand::new().await;
+    stand.serve(AGGREGATE, "agg_one_group").await;
+    let caps = Caps {
+        max_bins: 2,
+        ..Caps::default()
+    };
+    let bins = backtester(caps)
+        .bins(
+            stand.cx(),
+            &bins_request(
+                &["src_ip"],
+                window("2026-12-01T10:00:00Z", "2026-12-01T10:15:00Z"),
+                5,
+            ),
+        )
+        .await
+        .unwrap();
+    assert_eq!(bins.bins.len(), 2);
+    assert!(bins.truncated);
+    assert_eq!(stand.received().await.len(), 2);
+    // Exactly the cap is complete.
+    let stand = Stand::new().await;
+    stand.serve(AGGREGATE, "agg_one_group").await;
+    let bins = backtester(caps)
+        .bins(
+            stand.cx(),
+            &bins_request(
+                &["src_ip"],
+                window("2026-12-01T10:00:00Z", "2026-12-01T10:10:00Z"),
+                5,
+            ),
+        )
+        .await
+        .unwrap();
+    assert!(!bins.truncated);
+}
+
+#[tokio::test]
+async fn more_bins_than_max_rows_are_cut_and_truncated() {
+    // Each bin answers 2 groups; 3 bins of 5 minutes are 6 in all.
+    let three_bins = window("2026-12-01T10:00:00Z", "2026-12-01T10:15:00Z");
+    for (cap, count, truncated) in [(7, 6, false), (6, 6, false), (5, 5, true), (3, 3, true)] {
+        let stand = Stand::new().await;
+        stand.serve(AGGREGATE, "agg_grouped").await;
+        let caps = Caps {
+            max_rows: cap,
+            ..Caps::default()
+        };
+        let bins = backtester(caps)
+            .bins(stand.cx(), &bins_request(&["src_ip"], three_bins, 5))
+            .await
+            .unwrap();
+        assert_eq!(
+            (bins.bins.len(), bins.truncated),
+            (count, truncated),
+            "cap {cap}"
+        );
+    }
+}
+
+#[tokio::test]
+async fn a_partial_aggregation_is_partial() {
+    let stand = Stand::new().await;
+    stand.serve(AGGREGATE, "agg_partial").await;
+    let bins = backtester(Caps::default())
+        .bins(stand.cx(), &bins_request(&["src_ip"], span(), 10))
+        .await
+        .unwrap();
+    assert_eq!(bins.bins.len(), 1);
+    assert!(bins.partial);
+}
+
+#[tokio::test]
+async fn only_the_count_column_by_name_is_a_count() {
+    let unreadable =
+        "Graylog answered the aggregation on graylog-prod with a body that cannot be read";
+    for name in ["agg_no_count_column", "agg_bad_count"] {
+        let stand = Stand::new().await;
+        stand.serve(AGGREGATE, name).await;
+        let error = backtester(Caps::default())
+            .bins(stand.cx(), &bins_request(&["src_ip"], span(), 10))
+            .await
+            .unwrap_err();
+        assert_eq!(error.to_string(), unreadable, "{name}");
+    }
+    // A group column the answer does not hold.
+    let stand = Stand::new().await;
+    stand.serve(AGGREGATE, "agg_no_group_column").await;
+    let error = backtester(Caps::default())
+        .bins(stand.cx(), &bins_request(&["src_ip"], span(), 10))
+        .await
+        .unwrap_err();
+    assert_eq!(error.to_string(), unreadable);
+}
+
+#[tokio::test]
+async fn a_bin_cut_short_first_is_inconclusive_and_later_keeps_the_bins_read() {
+    let stand = Stand::new().await;
+    stand.serve(AGGREGATE, "gateway_timeout").await;
+    let error = backtester(Caps::default())
+        .bins(stand.cx(), &bins_request(&["src_ip"], span(), 5))
+        .await
+        .unwrap_err();
+    assert!(
+        matches!(&error, ConnectorError::Inconclusive { status: 504, .. }),
+        "{error:?}"
+    );
+    assert_eq!(
+        error.to_string(),
+        "Graylog did not answer the aggregation on graylog-prod in time"
+    );
+    assert_eq!(stand.received().await.len(), 1);
+
+    let stand = Stand::new().await;
+    stand
+        .serve_when(
+            AGGREGATE,
+            json!({"timerange": {"from": "2026-12-01T10:00:00.000Z"}}),
+            "agg_one_group",
+        )
+        .await;
+    stand
+        .serve_when(
+            AGGREGATE,
+            json!({"timerange": {"from": "2026-12-01T10:05:00.000Z"}}),
+            "gateway_timeout",
+        )
+        .await;
+    let bins = backtester(Caps::default())
+        .bins(stand.cx(), &bins_request(&["src_ip"], span(), 5))
+        .await
+        .unwrap();
+    assert_eq!(bins.bins.len(), 1);
+    assert!(bins.truncated);
+    assert_eq!(stand.received().await.len(), 2);
+}
+
+#[tokio::test]
+async fn a_bin_shorter_than_a_second_is_refused_unsent() {
+    let stand = Stand::new().await;
+    let mut request = bins_request(&[], span(), 1);
+    request.bin = Duration::from_millis(500);
+    let error = backtester(Caps::default())
+        .bins(stand.cx(), &request)
+        .await
+        .unwrap_err();
+    assert_eq!(
+        error.to_string(),
+        "a bin must be at least a second (graylog 'graylog-prod')"
+    );
+    assert!(stand.received().await.is_empty());
+}
+
+// ---- source events ----
+
+#[tokio::test]
+async fn source_events_are_counted_on_the_rules_streams() {
+    let stand = Stand::new().await;
+    stand.serve(AGGREGATE, "count_events").await;
+    let events = backtester(Caps::default())
+        .source_events(stand.cx(), &source_request(&["winlogs", "sysmon"], span()))
+        .await
+        .unwrap();
+    assert_eq!(
+        events,
+        SourceEvents {
+            events: 1_840_233,
+            partial: false,
+        }
+    );
+    assert_eq!(
+        stand.bodies().await,
+        [json!({
+            "query": "*",
+            "streams": [OTHER_STREAM_ID, STREAM_ID],
+            "timerange": {"type": "absolute", "from": "2026-12-01T10:00:00.000Z",
+                          "to": "2026-12-01T10:09:59.999Z"},
+            "group_by": [],
+            "metrics": [{"function": "count"}],
+        })]
+    );
+}
+
+#[tokio::test]
+async fn a_source_count_without_sources_is_on_the_tenants_streams() {
+    let stand = Stand::new().await;
+    stand.serve(AGGREGATE, "count_events").await;
+    backtester(Caps::default())
+        .source_events(stand.cx(), &source_request(&[], span()))
+        .await
+        .unwrap();
+    assert_eq!(stand.bodies().await[0]["streams"], json!([STREAM_ID]));
+}
+
+#[tokio::test]
+async fn a_source_count_sums_its_rows_and_says_when_it_is_partial() {
+    let stand = Stand::new().await;
+    stand.serve(AGGREGATE, "count_two_rows").await;
+    let events = backtester(Caps::default())
+        .source_events(stand.cx(), &source_request(&[], span()))
+        .await
+        .unwrap();
+    assert_eq!(events.events, 12);
+    assert!(!events.partial);
+    let stand = Stand::new().await;
+    stand.serve(AGGREGATE, "count_partial").await;
+    let events = backtester(Caps::default())
+        .source_events(stand.cx(), &source_request(&[], span()))
+        .await
+        .unwrap();
+    assert_eq!(
+        events,
+        SourceEvents {
+            events: 9,
+            partial: true,
+        }
+    );
+}
+
+#[tokio::test]
+async fn a_stream_alias_the_tenant_does_not_define_is_refused_unsent() {
+    let stand = Stand::new().await;
+    let error = backtester(Caps::default())
+        .source_events(stand.cx(), &source_request(&["nope"], span()))
+        .await
+        .unwrap_err();
+    assert!(matches!(error, ConnectorError::Refused { .. }), "{error:?}");
+    assert!(
+        error
+            .to_string()
+            .starts_with("graylog_alias_unknown: stream alias(es) nope"),
+        "{error}"
+    );
+    assert!(stand.received().await.is_empty());
+}
+
+#[tokio::test]
+async fn a_source_count_filters_by_stream_alone_never_by_the_rules_query() {
+    let stand = Stand::new().await;
+    stand.serve(AGGREGATE, "count_events").await;
+    let mut request = source_request(&[], span());
+    request.filter = SourceFilter::new(["sysmon"], "user:root AND action:deny");
+    backtester(Caps::default())
+        .source_events(stand.cx(), &request)
+        .await
+        .unwrap();
+    assert_eq!(stand.bodies().await[0]["query"], "*");
+}
+
+#[tokio::test]
+async fn a_rule_with_no_stream_and_a_tenant_with_none_cannot_be_counted_and_is_not_zero() {
+    let stand = Stand::without_streams().await;
+    let error = backtester(Caps::default())
+        .source_events(stand.cx(), &source_request(&[], span()))
+        .await
+        .unwrap_err();
+    assert!(matches!(error, ConnectorError::Refused { .. }), "{error:?}");
+    assert_eq!(
+        error.to_string(),
+        "the rule names no stream and the tenant has none, so its source cannot be counted \
+         (graylog 'graylog-prod')"
+    );
+    assert!(stand.received().await.is_empty());
+}
+
+#[tokio::test]
+async fn a_source_count_that_is_cut_has_no_count() {
+    let stand = Stand::new().await;
+    stand.serve(AGGREGATE, "gateway_timeout").await;
+    let error = backtester(Caps::default())
+        .source_events(stand.cx(), &source_request(&[], span()))
+        .await
+        .unwrap_err();
+    assert!(
+        matches!(&error, ConnectorError::Inconclusive { status: 504, .. }),
+        "{error:?}"
+    );
+    assert_eq!(
+        error.to_string(),
+        "Graylog did not answer the source count on graylog-prod in time"
+    );
+}
+
+#[tokio::test]
+async fn an_empty_span_counts_nothing_and_sends_nothing() {
+    let stand = Stand::new().await;
+    let start = "2026-12-01T10:00:00Z";
+    let events = backtester(Caps::default())
+        .source_events(stand.cx(), &source_request(&[], window(start, start)))
+        .await
+        .unwrap();
+    assert_eq!(events, SourceEvents::default());
+    assert!(stand.received().await.is_empty());
+}
+
+// ---- read-only ----
+
+#[tokio::test]
+async fn a_whole_backtest_sends_only_the_two_search_posts() {
+    let stand = Stand::new().await;
+    stand.serve_rows("rows_two").await;
+    stand.serve(AGGREGATE, "agg_grouped").await;
+    let backtest = backtester(Caps::default());
+    backtest
+        .rows(stand.cx(), &rows_request("x", &["source"], span()))
+        .await
+        .unwrap();
+    backtest
+        .bins(stand.cx(), &bins_request(&["src_ip"], span(), 5))
+        .await
+        .unwrap();
+    backtest
+        .source_events(stand.cx(), &source_request(&["sysmon"], span()))
+        .await
+        .unwrap();
+    let mut received = stand.received().await;
+    received.sort();
+    received.dedup();
+    assert_eq!(
+        received,
+        ["POST /api/search/aggregate", "POST /api/search/messages"]
+    );
+    assert_eq!(stand.received().await.len(), 5);
+    assert_eq!(stand.http.writes_taken(), 0);
+}
