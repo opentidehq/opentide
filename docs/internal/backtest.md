@@ -232,6 +232,25 @@ the aggregate's `to` is taken as inclusive (a request asks `end` less a millisec
 `from`, a facet's limit is 1,000 (100 with several), and Logs Aggregate allows a few hundred requests an hour
 (the pace is 250). The capability stays `no`.
 
+**Datadog's historical job (11j)** is `backtest/datadog_jobs.rs`, called from `native()` of 11i's backtester (no second
+`Backtester`); `datadog.rs`'s list stays strict, and `tests/backtest_read_only.rs`'s `ALLOWED_WRITES` allows the one
+job endpoint in `datadog_jobs.rs` and nowhere else (`datadog_jobs.rs` has its own list, which also forbids converting a
+job result into a signal, which notifies). **The opt-in fails closed:** `native()` refuses, sending nothing, unless the
+caller registered the tenant with `Datadog::allow_jobs(tenant, &tenant::Backtest)`, which records it only when
+`Backtest::native(NativeWrite::Job)` is `Allowed` (`native_jobs = true` and the setup credential, not a read-only
+one); the command (#3667) registers right after `backtest_connection`. A chunk (`Limits.native_chunk`, 7 days) is one
+job: create (a `jobDefinition` of the compiled rule with every case's notifications emptied; `fromRule` needs a
+deployed rule), poll `jobStatus` (5 s doubling to 1 min, 20 min at most), read `.../histsignals` (paged, clamped to
+the half-open window, at most 50 pages: past that `truncated`), then cancel (only a job not seen to finish) and delete,
+each once, on a token of its own so a cancelled run still cleans up. A create is never sent again after a timeout or a
+gateway error (a job nobody can name may exist: it is named `opentide backtest: <rule>`); only a `429` is resent, on
+the pacer. One job at a time. Failures are the connector's classes with fixed words, and a `failure.reason` is read by
+its code (`rule_configuration` is `Refused`, anything else `Inconclusive`). **Unverified until 18 probes a tenant (RFC
+question 12):** the `jobStatus` values (`DONE`, `STOPPED` are guesses), the unit of `from` and `to` (milliseconds), the
+maximum range and concurrency, that a job with no notifications notifies no one, the index (`cloud_siem`), and whether a
+job object expires (the file deletes it). **Least privilege:** the Cloud SIEM rules-write scope (create, cancel), rules
+read (the job) and signals read, and the right to delete a job.
+
 ### The capability column
 
 `Platform` in `crates/opentide-schema/src/platforms.rs` gains `backtest: BacktestSupport`:

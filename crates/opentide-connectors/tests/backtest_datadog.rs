@@ -1630,7 +1630,7 @@ async fn a_refused_retention_read_is_an_error_when_the_key_is_unauthorized_and_a
 // --- the platform --------------------------------------------------------
 
 #[tokio::test]
-async fn datadog_has_no_native_backtest_here() {
+async fn the_native_plan_is_refused_for_a_tenant_that_did_not_opt_in() {
     let stand = Stand::new().await;
     let request = NativeRequest {
         compiled: serde_json::from_value(json!({})).unwrap(),
@@ -1652,7 +1652,7 @@ fn the_platform_hands_out_this_backtester_with_the_vendors_limits() {
     let limits = platform.backtester().unwrap().limits();
     assert_eq!(limits.max_span, Duration::from_hours(7 * 24));
     assert_eq!(limits.max_rows, 500_000);
-    assert_eq!(limits.native_chunk, None);
+    assert_eq!(limits.native_chunk, Some(Duration::from_hours(7 * 24)));
     assert_eq!(limits.concurrency, 2);
     assert_eq!(limits.per_minute, Some(4));
     assert_eq!(limits.request_timeout, Duration::from_secs(90));

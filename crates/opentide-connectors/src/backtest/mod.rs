@@ -49,6 +49,7 @@ pub mod slots;
 pub mod carbon_black;
 pub mod crowdstrike;
 pub mod datadog;
+pub mod datadog_jobs;
 pub mod elastic;
 pub mod exabeam;
 pub mod google_secops;
