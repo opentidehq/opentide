@@ -114,9 +114,9 @@ fn default_language(platform: PlatformId) -> LanguageId {
         PlatformId::Exabeam => LanguageId::Exabeam,
         PlatformId::GoogleSecops => LanguageId::Yaral,
         PlatformId::Datadog => LanguageId::Datadog,
-        PlatformId::Harfanglab
-        | PlatformId::Sysdig
-        | PlatformId::Bitdefender => LanguageId::TideYaml,
+        PlatformId::Harfanglab | PlatformId::Sysdig | PlatformId::Bitdefender => {
+            LanguageId::TideYaml
+        }
     }
 }
 
