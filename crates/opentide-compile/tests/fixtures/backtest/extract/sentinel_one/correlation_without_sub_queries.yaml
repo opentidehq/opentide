@@ -1,0 +1,11 @@
+# Source: https://www.sentinelone.com/platform/singularity-complete/
+# Source: RFC 0023 Appendix A.7
+# Behaviour: a Correlation with no sub-query has nothing to match
+block:
+  condition:
+    type: Correlation
+    correlation:
+      entity: host
+      match_in_order: true
+      time_window: 1h
+      sub_queries: []

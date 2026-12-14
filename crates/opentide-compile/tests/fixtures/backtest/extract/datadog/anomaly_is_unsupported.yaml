@@ -1,0 +1,14 @@
+# Source: https://docs.datadoghq.com/security/cloud_siem/historical_jobs/
+# Source: RFC 0023 Appendix A.6
+# Behaviour: an anomaly rule depends on a learned baseline: unsupported unless the vendor's job replays it
+block:
+  queries:
+    - query: "@evt.name:authentication @evt.outcome:error"
+      group_by: ["@usr.name"]
+  detection:
+    method: anomaly
+    window: 30m
+    learning: 7d
+    bucket: 1h
+  cases:
+    - condition: "0.99"

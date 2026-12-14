@@ -127,9 +127,17 @@ impl DefenderError {
 
 /// The Microsoft Defender connector. A tenant's token serves every call
 /// until it is due for renewal.
-#[derive(Debug, Default)]
+#[derive(Debug)]
 pub struct MicrosoftDefender {
     tokens: Arc<TokenCache>,
+    /// The read-only backtester (`Platform::backtester`), on the same tokens.
+    backtest: crate::backtest::microsoft_defender::DefenderBacktest,
+}
+
+impl Default for MicrosoftDefender {
+    fn default() -> Self {
+        Self::with_tokens(Arc::default())
+    }
 }
 
 /// A sign-in Entra ID refused as [`DefenderError::Authentication`]; any
@@ -156,7 +164,12 @@ impl MicrosoftDefender {
 
     /// A connector whose tokens are kept in *tokens*.
     pub fn with_tokens(tokens: Arc<TokenCache>) -> Self {
-        Self { tokens }
+        Self {
+            backtest: crate::backtest::microsoft_defender::DefenderBacktest::new(Arc::clone(
+                &tokens,
+            )),
+            tokens,
+        }
     }
 
     /// The tenant's bearer token, signing in when none is kept.
@@ -1390,6 +1403,10 @@ impl Platform for MicrosoftDefender {
 
     fn auditor(&self) -> Option<&dyn crate::connector::Auditor> {
         Some(self)
+    }
+
+    fn backtester(&self) -> Option<&dyn crate::backtest::Backtester> {
+        Some(&self.backtest)
     }
 }
 

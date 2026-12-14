@@ -8,7 +8,7 @@
 //! `max_signals`). Documents are deduplicated across overlapping runs; an
 //! ES|QL result without `_id` is not. `suppression` groups, and with a
 //! duration suppresses across runs. A `building_block` rule is not counted. A
-//! `machine_learning` rule depends on a job's state and is not replayed here.
+//! `machine_learning` rule is `unsupported` ([`super::unsupported`]).
 //!
 //! The backtest itself is Kibana's rule preview, which replays the schedule and
 //! the alert model with its own state: what this module reduces them to is
@@ -40,15 +40,6 @@ pub(super) fn extract(block: &Json, tenant_setup: &Json) -> Result<Extracted, Un
         .get("type")
         .and_then(Json::as_str)
         .ok_or_else(|| Unsupported::Kind("type is required".to_owned()))?;
-    // #3650 may make this native, if rule preview replays ML jobs (spec,
-    // Platforms: "native where the vendor's engine replays them").
-    if kind == "machine_learning" {
-        return Err(Unsupported::Kind(
-            "an Elastic machine_learning rule depends on an anomaly job's state, which only the \
-             vendor's engine replays (RFC 0023 A.13)"
-                .to_owned(),
-        ));
-    }
     let mut unverified = Vec::new();
 
     let scheduling = block.get("scheduling");
@@ -963,20 +954,6 @@ mod tests {
             );
         }
         assert_eq!(run(&query("query")).unwrap().not_counted, None);
-    }
-
-    #[test]
-    fn a_machine_learning_rule_is_unsupported() {
-        assert_eq!(
-            run(
-                r#"{"type":"machine_learning","machine_learning":{"job_id":"j","anomaly_threshold":50}}"#
-            ),
-            Err(Unsupported::Kind(
-                "an Elastic machine_learning rule depends on an anomaly job's state, which only \
-                 the vendor's engine replays (RFC 0023 A.13)"
-                    .to_owned()
-            ))
-        );
     }
 
     #[test]

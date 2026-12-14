@@ -1,0 +1,30 @@
+{
+  "append_search": null,
+  "model": {
+    "cap": null,
+    "correlation": null,
+    "dedup": "None",
+    "group_by": [],
+    "guardrail": null,
+    "suppression": {
+      "duration": {
+        "nanos": 0,
+        "secs": 1800
+      },
+      "group_by": []
+    },
+    "trigger": null,
+    "unit": "per_event"
+  },
+  "not_counted": null,
+  "retention_seconds": null,
+  "schedule": {
+    "clock": "event",
+    "delay_seconds": 0,
+    "kind": "streaming"
+  },
+  "source_note": null,
+  "unverified": [
+    "cool_off is modelled for the whole rule: its scope is not documented (deploy sends it as it is written, opentide#3599)"
+  ]
+}

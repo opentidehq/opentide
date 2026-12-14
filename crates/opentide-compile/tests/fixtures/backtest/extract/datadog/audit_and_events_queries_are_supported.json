@@ -1,0 +1,43 @@
+{
+  "append_search": null,
+  "model": {
+    "cap": null,
+    "correlation": null,
+    "dedup": {
+      "OpenSignal": {
+        "keep_alive": {
+          "nanos": 0,
+          "secs": 3600
+        },
+        "max_duration": {
+          "nanos": 0,
+          "secs": 86400
+        }
+      }
+    },
+    "group_by": [
+      "@usr.id"
+    ],
+    "guardrail": null,
+    "suppression": null,
+    "trigger": {
+      "comparator": "gt",
+      "threshold": 3
+    },
+    "unit": "per_group"
+  },
+  "not_counted": null,
+  "retention_seconds": null,
+  "schedule": {
+    "clock": "event",
+    "delay_seconds": 0,
+    "every_seconds": 300,
+    "kind": "interval",
+    "lookback_seconds": 300
+  },
+  "source_note": "the queries read: trail from audit, change from events",
+  "unverified": [
+    "a real-time rule slides its 300-second window continuously; the model reads consecutive windows of that length",
+    "signal.group_by is not set: Datadog's default is no signal grouping, but the model keeps a signal open for each of the queries' groups [\"@usr.id\"], which can only count more signals"
+  ]
+}
