@@ -80,9 +80,9 @@ pub struct Limits {
     pub per_minute: Option<u32>,
     /// The longest one request to the vendor may wait for its answer (a
     /// Sentinel query waits on the server up to ten minutes). The tenant's
-    /// transport must not cut a request sooner: build its settings with
-    /// [`exec::http_settings`], because a request's own timeout cannot
-    /// lengthen the client's read timeout.
+    /// transport must not cut a request sooner: build its client with
+    /// [`exec::read_timeout`] ([`crate::backtest_connection`] does), because a
+    /// request's own timeout cannot lengthen the client's read timeout.
     pub request_timeout: Duration,
 }
 
@@ -237,7 +237,7 @@ pub struct NativeAlerts {
 ///   or an answer that cannot be read ([`ConnectorError::Answer`]) is that
 ///   query's alone; a 429 that persists is the quota.
 /// - **A request may wait [`Limits::request_timeout`].** The transport is
-///   built with [`exec::http_settings`].
+///   built with [`exec::read_timeout`].
 pub trait Backtester: Send + Sync {
     /// The bounds the planner keeps the backtest within.
     fn limits(&self) -> Limits;

@@ -62,9 +62,9 @@
 //! The tenant's transport must not cut a request sooner than
 //! [`Limits::request_timeout`] ([`REQUEST_TIMEOUT`]: [`SERVER_WAIT`] and a
 //! margin): a backtest connection is built with
-//! [`exec::http_settings`](super::exec::http_settings), because a request's own
+//! [`exec::read_timeout`](super::exec::read_timeout), because a request's own
 //! timeout cannot lengthen the client's read timeout (the connect timeout plus
-//! `HttpSettings.timeout` bound the wait for the answer's head). A tenant
+//! the read timeout bound the wait for the answer's head). A tenant
 //! connected without it cuts a test run longer than its own timeout, and ends
 //! `incomplete`, never a count. A timeout, a
 //! `504` and a stream that stops early cut the call:
@@ -188,7 +188,7 @@ pub const REQUEST_MARGIN: Duration = Duration::from_mins(2);
 
 /// The longest one request may wait for its answer: [`SERVER_WAIT`] and a
 /// margin. It is [`Limits::request_timeout`], which the executor builds the
-/// tenant's transport from (`backtest::exec::http_settings`).
+/// tenant's transport from (`backtest::exec::read_timeout`).
 pub const REQUEST_TIMEOUT: Duration = SERVER_WAIT.saturating_add(REQUEST_MARGIN);
 
 const _: () = assert!(REQUEST_TIMEOUT.as_secs() > SERVER_WAIT.as_secs());
