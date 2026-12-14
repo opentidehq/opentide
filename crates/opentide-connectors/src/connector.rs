@@ -1462,6 +1462,14 @@ impl AuditState {
 /// itself where a [`crate::drift::Difference`] carries it shortened and
 /// redacted.
 ///
+/// The form, per object, is the one each difference's `path` resolves in,
+/// with two exceptions the write-back knows: a Sysdig membership's
+/// `ruleNames` (the body is `{"holds": bool}`, which says whether the policy
+/// holds the rule) and a Sysdig rule's `policies` (the policies that hold the
+/// rule by hand, which the rule's body does not carry). A Carbon Black report
+/// is its IOCs keyed by id; a Falco entry is `{"condition"}` or `{"items"}`; a
+/// policy's name is the policy as the tenant answered it.
+///
 /// It can hold a secret, so it is never printed or serialised: [`Debug`]
 /// prints a placeholder, and there is no `Display` and no `Serialize`. The
 /// body is reached only through [`Held::json`].
@@ -1520,6 +1528,24 @@ impl Audit {
         would_write: impl FnOnce(&opentide_compile::Json) -> bool,
         explain: impl FnOnce(&opentide_compile::Json) -> Vec<crate::drift::Difference>,
     ) -> Self {
+        let audit = Self::of_without_held(expect, held, would_write, explain);
+        let body = held
+            .filter(|_| audit.state == AuditState::Drifted)
+            .map(|held| Held::new(held.clone()));
+        Self {
+            held: body,
+            ..audit
+        }
+    }
+
+    /// [`Audit::of`] with no body held, for an audit whose differences name
+    /// another form ([`Audit::with_held`] gives it).
+    pub fn of_without_held(
+        expect: Expect,
+        held: Option<&opentide_compile::Json>,
+        would_write: impl FnOnce(&opentide_compile::Json) -> bool,
+        explain: impl FnOnce(&opentide_compile::Json) -> Vec<crate::drift::Difference>,
+    ) -> Self {
         let (state, differences) = match (expect, held) {
             (Expect::Absent, None) => (AuditState::InSync, Vec::new()),
             (Expect::Absent, Some(_)) => (AuditState::Lingering, Vec::new()),
@@ -1529,13 +1555,10 @@ impl Audit {
             }
             (Expect::Present, Some(_)) => (AuditState::InSync, Vec::new()),
         };
-        let held = held
-            .filter(|_| state == AuditState::Drifted)
-            .map(|held| Held::new(held.clone()));
         Self {
             state,
             differences,
-            held,
+            held: None,
         }
     }
 

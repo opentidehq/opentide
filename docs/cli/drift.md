@@ -25,7 +25,7 @@ A value a dry run cannot know without a tenant (`<send-time:…>`, `<tenant-read
 |--------|---------|
 | `--platform` | Only this platform. Repeatable: several platforms are compared together, and one given twice counts once. Omitted: every enabled platform |
 | `--tenant` | Only this tenant. Repeatable |
-| `--strategy` | Only the tenants that accept this strategy, `PREVIEW` or `RELEASE`, as `deploy` filters them (`all` is both). Repeatable. Omitted: both. The nightly job passes `RELEASE`, so a staging tenant holding a pull request's preview is never read as drift |
+| `--strategy` | Only the tenants that accept this strategy, `PREVIEW` or `RELEASE`, as `deploy` filters them (`all` is both). Repeatable. Omitted: both. The nightly job passes `RELEASE` unless `setup ci --drift-strategy` says otherwise, so a staging tenant holding a pull request's preview is not read as drift by default |
 | `--kind` | Only this object kind. Repeatable. `rule`, and Sysdig's `sysdig_falco_definition`, `sysdig_policy_membership` and `sysdig_policy_name`, are registered; any other value is a usage error (exit `2`) that lists the registered ones |
 | `--format` | `text` (the default), `markdown` or `json`. `markdown` and `json` print the report as the whole of stdout, or write it to `--output` |
 | `--output` | Write the `markdown` or `json` report to this file; stdout keeps the command's own result |

@@ -112,7 +112,7 @@ pub fn falco_audit_held(wanted: Option<&Content>, held: Option<&Json>) -> Option
         return Some(Audit::of(Expect::Absent, held, |_| false, |_| Vec::new()));
     };
     let mut readable = true;
-    let audit = Audit::of(
+    let audit = Audit::of_without_held(
         Expect::Present,
         held,
         |held| match super::falco_unchanged(wanted, held) {

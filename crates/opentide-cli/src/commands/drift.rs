@@ -685,6 +685,9 @@ fn settle_added(findings: &mut Vec<Finding>, shards: &inflight::Inflight) {
             "in_sync" => {
                 finding.state = "inflight";
                 finding.inflight = Some(shard.change.clone());
+                // Held is for `drifted` alone: nothing is written back from an
+                // inflight finding.
+                finding.held = None;
                 true
             }
             "drifted" => {
@@ -1132,6 +1135,9 @@ fn reconcile(
         "in_sync" => {
             finding.state = "inflight";
             finding.inflight = Some(change.clone());
+            // Held is for `drifted` alone: what the tenant holds is the pull
+            // request's version, not drift to write back.
+            finding.held = None;
         }
         "drifted" => {
             finding.inflight = Some(inflight::Change {
