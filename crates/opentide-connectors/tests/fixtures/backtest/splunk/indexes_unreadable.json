@@ -1,0 +1,22 @@
+{
+  "synthetic": true,
+  "answer": {
+    "preview": false,
+    "init_offset": 0,
+    "messages": [],
+    "fields": [
+      {
+        "name": "title"
+      }
+    ],
+    "results": [
+      {
+        "title": "web",
+        "frozenTimePeriodInSecs": "a month",
+        "disabled": "0",
+        "isInternal": "0"
+      }
+    ],
+    "highlighted": {}
+  }
+}

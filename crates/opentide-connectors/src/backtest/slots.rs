@@ -2,13 +2,16 @@
 //! window, shared by the backtesters that send one query per request
 //! (Sentinel's, Microsoft Defender's).
 
+use std::collections::HashMap;
 use std::collections::hash_map::DefaultHasher;
 use std::hash::{Hash as _, Hasher as _};
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use tokio::sync::Semaphore;
 
 use crate::pace::Pacer;
+use crate::tenant::TenantLabel;
 
 /// How fast a backtest may query: queries in flight, and requests per window.
 #[derive(Debug)]
@@ -37,6 +40,25 @@ impl Pace {
     }
 }
 
+/// The paces of a platform's tenants, one each, shared by every backtest of the
+/// process: a vendor's limit is the tenant's, not an instance's. A platform
+/// keeps one in a `static` (`LazyLock`).
+#[derive(Debug, Default)]
+pub struct SharedPaces(Mutex<HashMap<TenantLabel, Arc<Pace>>>);
+
+impl SharedPaces {
+    /// The pace of `tenant`, made by `make` the first time it is asked for.
+    pub fn of(&self, tenant: &TenantLabel, make: impl FnOnce() -> Pace) -> Arc<Pace> {
+        Arc::clone(
+            self.0
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .entry(tenant.clone())
+                .or_insert_with(|| Arc::new(make())),
+        )
+    }
+}
+
 /// The pacer's key for a tenant: a digest, so the pacer holds no name.
 pub fn key_of(tenant: &str) -> u64 {
     let mut hasher = DefaultHasher::new();
@@ -47,6 +69,21 @@ pub fn key_of(tenant: &str) -> u64 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_tenant_has_one_pace_and_two_tenants_have_two() {
+        let paces = SharedPaces::default();
+        let a = TenantLabel::new("p", "a");
+        let b = TenantLabel::new("p", "b");
+        let first = paces.of(&a, || Pace::new(3, Duration::from_secs(1), 2));
+        // the second asker gets the first's, whatever it would make
+        let again = paces.of(&a, || Pace::new(9, Duration::from_secs(1), 9));
+        assert!(Arc::ptr_eq(&first, &again));
+        assert_eq!(again.pacer().limit(), 3);
+        let other = paces.of(&b, || Pace::new(9, Duration::from_secs(1), 9));
+        assert!(!Arc::ptr_eq(&first, &other));
+        assert_eq!(other.pacer().limit(), 9);
+    }
 
     #[test]
     fn the_pacer_key_is_a_stable_digest_of_the_tenant() {

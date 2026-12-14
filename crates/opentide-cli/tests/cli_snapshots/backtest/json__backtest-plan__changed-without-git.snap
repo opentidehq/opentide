@@ -1,0 +1,29 @@
+---
+source: crates/opentide-cli/tests/common/snapshot.rs
+description: backtest/json/backtest-plan/changed-without-git
+---
+args: opentide --json backtest --changed --plan
+exit: 2
+
+━━━ stdout · json, 1 lines
+{
+  "command": "backtest",
+  "duration_ms": 0,
+  "error": "--changed needs a git checkout; no .git was found from <WS>",
+  "exit_code": 2,
+  "failure": {
+    "argument": "--changed",
+    "code": "usage_error",
+    "crash_log": null,
+    "message": "--changed needs a git checkout; no .git was found from <WS>",
+    "suggestion": null
+  },
+  "message": "--changed needs a git checkout; no .git was found from <WS>",
+  "next_actions": [],
+  "ok": false,
+  "schema_version": 1,
+  "status": "failed",
+  "summary": {}
+}
+
+━━━ stderr · empty

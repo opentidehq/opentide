@@ -1,0 +1,27 @@
+{
+  "synthetic": true,
+  "answer": {
+    "preview": false,
+    "init_offset": 0,
+    "messages": [],
+    "fields": [
+      {
+        "name": "index"
+      },
+      {
+        "name": "opentide_count"
+      }
+    ],
+    "results": [
+      {
+        "index": "win",
+        "opentide_count": "1200000"
+      },
+      {
+        "index": "linux",
+        "opentide_count": "640233"
+      }
+    ],
+    "highlighted": {}
+  }
+}

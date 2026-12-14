@@ -328,6 +328,23 @@ kind = "copy"
 source = "tests/golden/fixtures/drift-inflight"
 about = "a Datadog workspace whose `eu` tenant accepts PREVIEW alone and `us` both, two rules in DEVELOPMENT with no vendor id, each with an inflight shard (one written in 2999, one in 2001), and a third rule only a shard holds: nothing is read, so a drift run shows which shard it applies and which it calls stale (drift 1.4, Inflight)"
 
+[fixtures.backtest-plan]
+kind = "copy"
+source = "tests/golden/fixtures/backtest-plan"
+about = "two platforms (`sentinel`: `prod` takes RELEASE and `lab` takes PREVIEW; `splunk`: `soc` takes RELEASE) and five rules: a Sentinel rule in DEVELOPMENT (measured on `prod`, as released), a Splunk rule in PRODUCTION, a Sentinel rule that lists a tenant that does not exist (unrouted), a Splunk rule in DISABLED (retired) and one in DESIGN (inert); no backtest.toml, so the bundled defaults (#3647)"
+
+[fixtures.backtest-plan-push]
+kind = "copy"
+source = "tests/golden/fixtures/backtest-plan"
+about = "`backtest-plan` as a git checkout whose last commit, a push, changed the description of one Sentinel rule: the one rule `backtest --changed` looks at (#3647)"
+pushed = [{ path = "objects/rules/sentinel-development.yaml", find = "description: Sentinel rule in development.", replace = "description: Sentinel rule in development, reworded." }]
+
+[fixtures.backtest-plan-bad-config]
+kind = "copy"
+source = "tests/golden/fixtures/backtest-plan"
+about = "`backtest-plan` whose backtest.toml sets a key the file does not have (`[budget] alerts_per_day`): the run stops with exit 2 before anything is read from a tenant (#3647)"
+edits = [{ path = ".opentide/configurations/backtest.toml", find = "", replace = "[budget]\nalerts_per_day = 5\n" }]
+
 [fixtures.deploy-bodies-bad-config]
 kind = "copy"
 source = "tests/golden/fixtures/deploy-bodies"
@@ -1526,6 +1543,17 @@ args = ["drift", "fix", "--to", "tenant"]
 fixtures = ["drift-unbound"]
 env = { DATADOG_EU_API_KEY = "golden-stand-in-credential", DATADOG_EU_APP_KEY = "golden-stand-in-credential", DATADOG_US_API_KEY = "golden-stand-in-credential", DATADOG_US_APP_KEY = "golden-stand-in-credential" }
 
+# `--to repository` on the same rules: a write-back needs a rule the tenant
+# was asked for, so each is `reported` (`not_deployed`) with its `reason_code`,
+# the direction `repository` and the action `report`; no write-back is planned,
+# so the workspace is not even opened for one.
+[[case]]
+command = "drift fix"
+variant = "to-repository-reported"
+args = ["drift", "fix", "--to", "repository"]
+fixtures = ["drift-unbound"]
+env = { DATADOG_EU_API_KEY = "golden-stand-in-credential", DATADOG_EU_APP_KEY = "golden-stand-in-credential", DATADOG_US_API_KEY = "golden-stand-in-credential", DATADOG_US_APP_KEY = "golden-stand-in-credential" }
+
 # No `--to` and no policy: no finding has a direction, so every one is
 # `no_direction` and nothing is fixed.
 [[case]]
@@ -1594,6 +1622,109 @@ command = "drift fix"
 variant = "unknown-kind"
 args = ["drift", "fix", "--kind", "macro"]
 fixtures = ["deploy-bodies"]
+
+# ---- backtest ----
+
+# #3647: `backtest` (epic #3632), hidden until #3667. No network: every case
+# stops before a tenant (`--plan` reads nothing from one, a usage error or an
+# invalid backtest.toml stops the run, a run that would measure is refused), so
+# what is held is the `--json` contract and the exit code of each outcome. What
+# a run does with a tenant is crates/opentide-cli/tests/backtest.rs's, over a
+# stand-in backtester.
+
+# The plan of the whole catalogue: the Sentinel rule in DEVELOPMENT is measured
+# on `prod` alone (`lab` takes PREVIEW, and a rule is measured as released), the
+# Splunk rule in PRODUCTION on `soc`, the rule for a tenant that does not exist
+# says why it reaches none, the one in DISABLED is retired and the one in DESIGN
+# is inert.
+[[case]]
+command = "backtest"
+variant = "plan-all"
+args = ["backtest", "--all", "--plan"]
+fixtures = ["backtest-plan"]
+
+# `--as-deployed` asks where each rule's own status deploys it: the DEVELOPMENT
+# rule is now on `lab`, the tenant that takes PREVIEW.
+[[case]]
+command = "backtest"
+variant = "plan-as-deployed"
+args = ["backtest", "--all", "--plan", "--as-deployed", "--platform", "sentinel"]
+fixtures = ["backtest-plan"]
+
+# `--tenant` narrows and never adds: `lab` is not a tenant the released rule
+# reaches, so the rule that `prod` reaches has no entry.
+[[case]]
+command = "backtest"
+variant = "plan-tenant"
+args = ["backtest", "--all", "--plan", "--platform", "sentinel", "--tenant", "lab"]
+fixtures = ["backtest-plan"]
+
+# A `--tenant` no platform configures is a usage error naming the option, not an
+# empty plan.
+[[case]]
+command = "backtest"
+variant = "unknown-tenant"
+args = ["backtest", "--all", "--plan", "--tenant", "typo"]
+fixtures = ["backtest-plan"]
+
+# `--changed` reads the last commit of a push: one rule.
+[[case]]
+command = "backtest"
+variant = "plan-changed"
+args = ["backtest", "--changed", "--plan"]
+fixtures = ["backtest-plan-push"]
+
+# `--changed` outside a git checkout is a usage error naming the checkout.
+[[case]]
+command = "backtest"
+variant = "changed-without-git"
+args = ["backtest", "--changed", "--plan"]
+fixtures = ["backtest-plan"]
+
+[[case]]
+command = "backtest"
+variant = "changed-with-file"
+args = ["backtest", "--changed", "--file", "objects/rules/sentinel-development.yaml"]
+fixtures = ["backtest-plan"]
+
+[[case]]
+command = "backtest"
+variant = "no-selector"
+args = ["backtest", "--plan"]
+fixtures = ["backtest-plan"]
+
+[[case]]
+command = "backtest"
+variant = "bad-format"
+args = ["backtest", "--all", "--plan", "--format", "yaml"]
+fixtures = ["backtest-plan"]
+
+[[case]]
+command = "backtest"
+variant = "window-zero"
+args = ["backtest", "--all", "--plan", "--window", "0d"]
+fixtures = ["backtest-plan"]
+
+[[case]]
+command = "backtest"
+variant = "unknown-rule"
+args = ["backtest", "--uuid", "00000000-0000-4000-8047-0000000000ff", "--plan"]
+fixtures = ["backtest-plan"]
+
+# A backtest.toml that fails validation stops the run: exit 2, the failure
+# naming the key, never a pass.
+[[case]]
+command = "backtest"
+variant = "invalid-config"
+args = ["backtest", "--all", "--plan"]
+fixtures = ["backtest-plan-bad-config"]
+
+# Until the executor is in, a run that would measure refuses, exit 2.
+[[case]]
+command = "backtest"
+variant = "measure-not-available"
+args = ["backtest", "--all"]
+fixtures = ["backtest-plan"]
 
 # ---- sync ----
 
