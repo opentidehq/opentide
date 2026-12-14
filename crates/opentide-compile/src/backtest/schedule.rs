@@ -2991,6 +2991,13 @@ mod tests {
              runs across Australia/Lord_Howe's clock change on 2027-10-03 02:00, when the clock \
              goes forward; use INTERVAL=1 or a cron schedule)"
         );
+    }
+
+    #[test]
+    fn an_interval_over_one_without_byhour_is_refused_the_same_and_runs_when_nothing_changed() {
+        let refusal = |rule: &str, zone: &str, start: &str, from: &str, to: &str| {
+            not_modelled(&zoned_rule(rule, zone, start), &win(from, to))
+        };
         // with no BYHOUR it is refused just the same: the Paris fold, from a start
         // before it
         assert_eq!(
