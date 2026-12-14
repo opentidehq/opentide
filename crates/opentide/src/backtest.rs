@@ -38,7 +38,9 @@ use opentide_compile::backtest::{
 };
 use opentide_compile::modifiers::Modifiers;
 use opentide_compile::{Json, Rule as CompileRule};
-use opentide_connectors::backtest::rule::{PlanRuleError, RuleInput, RulePlan, plan_rule};
+use opentide_connectors::backtest::rule::{
+    PlanRuleError, RuleInput, RulePlan, backtester_of, plan_rule,
+};
 use opentide_schema::platforms::PlatformId;
 
 pub use crate::connectors::Timestamp;
@@ -258,6 +260,15 @@ impl BacktestOptions {
         self
     }
 
+    /// The compiled rule as JSON, or `null` when none was given.
+    fn compiled_json(&self) -> Result<Json, Error> {
+        match &self.compiled {
+            Some(text) => serde_json::from_str::<Json>(text)
+                .map_err(|error| usage(format!("the compiled rule is not JSON: {error}"))),
+            None => Ok(Json::Null),
+        }
+    }
+
     /// The bounds the command refuses, refused before anything is sent.
     pub(crate) fn validate(&self) -> Result<(), Error> {
         if self.max_queries_per_rule < 1 {
@@ -381,6 +392,14 @@ impl BacktestPlan {
     }
 }
 
+/// The built-in platforms' connectors, built once for the process: an offline
+/// plan reads their backtester's limits and nothing else.
+fn builtin_registry() -> &'static opentide_connectors::Registry {
+    static REGISTRY: std::sync::OnceLock<opentide_connectors::Registry> =
+        std::sync::OnceLock::new();
+    REGISTRY.get_or_init(opentide_connectors::builtin)
+}
+
 /// The plan for `rule` on `platform`, offline: no tenant, no credential, no
 /// network.
 ///
@@ -401,19 +420,31 @@ pub fn plan(rule: &Rule, platform: &str, options: &BacktestOptions) -> Result<Ba
     options.validate()?;
     let now = options.clock();
     let window = options.resolved(now)?;
+    let compiled = options.compiled_json()?;
+    let registry = builtin_registry();
+    let backtester =
+        backtester_of(registry, platform).map_err(|error| plan_error(error, platform))?;
     let planned = plan_rule(&RuleInput {
         rule: &rule.0,
+        backtester,
+        rule_uuid: &rule.0.uuid,
         platform,
         tenant: "",
         setup: &Json::Null,
         modifiers: &Modifiers::default(),
-        compiled: &Json::Null,
+        compiled: &compiled,
         window: &window,
         now,
         max_queries_per_rule: options.max_queries_per_rule,
         phases: options.phases,
         retention: None,
-        native_allowed: false,
+        // No tenant is asked: the credential a deploy uses is assumed, which
+        // may run the vendor's own replay where the rule is given compiled.
+        native_allowed: options.compiled.is_some()
+            && opentide_connectors::backtest::rule::native_allowed(
+                platform,
+                &opentide_connectors::tenant::Backtest::SETUP,
+            ),
     })
     .map_err(|error| plan_error(error, platform))?;
     Ok(BacktestPlan::of(&planned))
@@ -548,11 +579,7 @@ pub(crate) async fn measure(
     options.validate()?;
     let now = options.clock();
     let window = options.resolved(now)?;
-    let compiled = match &options.compiled {
-        Some(text) => serde_json::from_str::<Json>(text)
-            .map_err(|error| usage(format!("the compiled rule is not JSON: {error}")))?,
-        None => Json::Null,
-    };
+    let compiled = options.compiled_json()?;
     // The connection first: its credential decides whether the platform's
     // own engine may replay the rule (a read-only one never writes into
     // Elastic's preview), and a table that cannot be read fails here, before
@@ -560,6 +587,8 @@ pub(crate) async fn measure(
     let (backtest_tenant, http, held) = connection.backtest_tenant()?;
     let planned = plan_rule(&RuleInput {
         rule: &rule.0,
+        backtester,
+        rule_uuid: &rule.0.uuid,
         platform,
         tenant,
         setup: connection.setup_json(),
@@ -836,5 +865,28 @@ mod tests {
         assert_eq!(error.code(), plain.code());
         assert_eq!(error.to_string(), plain.to_string());
         assert!(!error.to_string().contains("run-1"));
+    }
+
+    /// A rule that holds no search (a Google SecOps detection) has nothing to
+    /// plan without the platform's own engine: unsupported, never an empty
+    /// estimate that grades `within`.
+    #[test]
+    fn a_detection_rule_is_planned_only_with_the_compiled_rule() {
+        let file = concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../tests/fixtures/google_secops/rule-google-secops-process-1.0.yaml"
+        );
+        let rule = Rule::from_yaml(&std::fs::read_to_string(file).unwrap()).unwrap();
+        let bare = plan(&rule, "google_secops", &options()).unwrap_err();
+        assert_eq!(bare.code(), "operation_unsupported", "{bare:?}");
+        assert!(bare.to_string().contains("compiled rule"), "{bare}");
+        let native = plan(
+            &rule,
+            "google_secops",
+            &options().compiled("{\"rule\": \"r\"}"),
+        )
+        .unwrap();
+        assert_eq!(native.kind(), "native");
+        assert_eq!(native.queries(), 1, "one call of the test rule");
     }
 }

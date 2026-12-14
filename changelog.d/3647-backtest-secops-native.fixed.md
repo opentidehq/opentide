@@ -1,0 +1,1 @@
+- **`opentide backtest` measures a Google SecOps (YARA-L) rule** ([#3647](https://github.com/opentidehq/opentide/issues/3647)). A YARA-L rule holds no search, and the command reported it `unsupported`. It now plans it natively, as the SDKs do, and measures it through the tenant's test rule (`legacyRunTestRule`) alone: never a UDM search or a retrohunt.

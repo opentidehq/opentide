@@ -168,6 +168,16 @@ impl Error {
     /// of its own (a retired proxy setting).
     pub const CONFIGURATION_INVALID: &'static str = "configuration_invalid";
 
+    /// The names of the jobs a failed backtest left on the tenant, which may
+    /// remain there ([`Error::Backtest`]); empty for any other error.
+    #[must_use]
+    pub fn jobs(&self) -> &[String] {
+        match self {
+            Self::Backtest(failed) => &failed.jobs,
+            _ => &[],
+        }
+    }
+
     /// The stable code of this error (the table on [`Error`]).
     pub fn code(&self) -> &'static str {
         match self {
@@ -240,6 +250,17 @@ mod tests {
                 "language server: broken pipe",
             ),
             (
+                Error::Backtest(Box::new(BacktestFailed::new(
+                    Error::Usage {
+                        code: "usage_invalid_value",
+                        message: "the window is empty".into(),
+                    },
+                    vec!["opentide backtest: Rule [run-1]".into()],
+                ))),
+                "usage_invalid_value",
+                "the window is empty",
+            ),
+            (
                 Error::Connector {
                     code: "tenant_refused",
                     platform: "splunk".into(),
@@ -255,6 +276,23 @@ mod tests {
             assert_eq!(error.code(), code);
             assert_eq!(error.to_string(), message);
         }
+    }
+
+    #[test]
+    fn a_backtest_failure_names_the_jobs_that_may_remain_and_no_other_error_does() {
+        let failed = Error::Backtest(Box::new(BacktestFailed::new(
+            Error::Usage {
+                code: "usage_invalid_value",
+                message: "x".into(),
+            },
+            vec!["job-a".into(), "job-b".into()],
+        )));
+        assert_eq!(failed.jobs(), ["job-a", "job-b"]);
+        let plain = Error::Usage {
+            code: "usage_invalid_value",
+            message: "x".into(),
+        };
+        assert!(plain.jobs().is_empty());
     }
 
     #[cfg(feature = "workspace")]
