@@ -245,6 +245,7 @@ impl Stand {
 
 fn rows_request(span: TimeWindow, hint: Option<Duration>) -> RowsRequest {
     RowsRequest {
+        scope: Vec::new(),
         text: FILTER.to_owned(),
         language: LanguageId::Exabeam,
         span,
@@ -256,6 +257,7 @@ fn rows_request(span: TimeWindow, hint: Option<Duration>) -> RowsRequest {
 
 fn bins_request(span: TimeWindow) -> BinsRequest {
     BinsRequest {
+        scope: Vec::new(),
         text: FILTER.to_owned(),
         language: LanguageId::Exabeam,
         span,
@@ -268,6 +270,7 @@ fn bins_request(span: TimeWindow) -> BinsRequest {
 
 fn source_request(span: TimeWindow) -> SourceRequest {
     SourceRequest {
+        scope: Vec::new(),
         language: LanguageId::Exabeam,
         filter: SourceFilter::new(["a", "b"], "serviceName = \"a\" OR serviceName = \"b\""),
         span,
