@@ -460,7 +460,21 @@ mod tests {
                 "ALERT_RULES_API_VERSION",
             ]
         );
-        assert_eq!(by_platform["splunk"], ["saved/searches"]);
+        assert_eq!(
+            by_platform["splunk"],
+            [
+                "saved/searches",
+                "alerts/fired_alerts",
+                "notable_update",
+                "services/receivers",
+                "data/inputs",
+                "configs/conf-",
+                "storage/collections",
+                "/control",
+                "authorization/",
+                "authentication/",
+            ]
+        );
         assert_eq!(by_platform["carbon_black_cloud"], ["watchlistmgr"]);
         assert_eq!(
             by_platform["crowdstrike"],
