@@ -1,0 +1,9 @@
+# Source: https://www.elastic.co/docs/solutions/security/detect-and-alert/common-rule-settings
+# Source: RFC 0023 Appendix A.4 (opentidehq/specifications, rfcs/0023-backtesting-and-alert-budgets.md)
+# Behaviour: the window is scheduling.interval plus scheduling.lookback, which deploy sends as from: now-<window>
+block:
+  type: query
+  query: "event.code: 4625"
+  scheduling:
+    interval: 1h
+    lookback: 10m

@@ -1,0 +1,7 @@
+# Source: https://learn.microsoft.com/en-us/defender-xdr/custom-detection-rules
+# Source: RFC 0023 Appendix A.2 (opentidehq/specifications, rfcs/0023-backtesting-and-alert-budgets.md)
+# Behaviour: NRT runs continuously: streaming, on the ingestion clock
+block:
+  query: DeviceProcessEvents | where FileName =~ 'powershell.exe'
+  schedule:
+    frequency: NRT

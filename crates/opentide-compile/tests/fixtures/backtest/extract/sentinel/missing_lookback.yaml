@@ -1,0 +1,8 @@
+# Source: https://learn.microsoft.com/en-us/azure/sentinel/create-analytics-rules
+# Behaviour: a scheduled rule without a lookback cannot be deployed: unsupported, naming the field
+block:
+  query: SecurityEvent
+  scheduling:
+    frequency: PT1H
+  grouping:
+    event: SingleAlert

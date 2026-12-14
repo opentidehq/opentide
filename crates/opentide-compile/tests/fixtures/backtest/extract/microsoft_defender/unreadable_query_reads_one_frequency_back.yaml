@@ -1,0 +1,7 @@
+# Source: https://learn.microsoft.com/en-us/defender-xdr/custom-detection-rules
+# Source: RFC 0023 Appendix A.2 (opentidehq/specifications, rfcs/0023-backtesting-and-alert-budgets.md)
+# Behaviour: a query that does not parse cannot be placed on Defender XDR tables: one frequency back, and the plan says so
+block:
+  query: DeviceEvents |||| where (
+  schedule:
+    frequency: 1H

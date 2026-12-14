@@ -1,0 +1,10 @@
+# expect: drift_policy_invalid
+[[policy]]
+kind = "rule"
+platform = "splunk"
+direction = "tenant"
+
+[[policy]]
+kind = "rule"
+platform = "splunk"
+direction = "repository"

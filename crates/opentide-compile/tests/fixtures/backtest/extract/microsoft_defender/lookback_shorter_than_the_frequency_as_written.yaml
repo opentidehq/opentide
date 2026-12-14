@@ -1,0 +1,7 @@
+# Source: https://learn.microsoft.com/en-us/defender-xdr/custom-detection-rules
+# Behaviour: validate judges it; extraction returns the schedule as written
+block:
+  query: DeviceProcessEvents | where FileName =~ 'powershell.exe'
+  schedule:
+    frequency: 12H
+    lookback: 1H

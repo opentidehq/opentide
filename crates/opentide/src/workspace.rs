@@ -213,6 +213,7 @@ impl Workspace {
             cve_check: None,
             platform_configurations: platforms,
             compile_check: compile_check(),
+            drift_policy: drift_policy(),
             memo: None,
             stop: None,
         })
@@ -528,6 +529,19 @@ fn compile_check() -> Option<&'static dyn opentide_workspace::validate::CompileC
 /// `validate`'s compile check: none without the `compile` feature.
 #[cfg(not(feature = "compile"))]
 fn compile_check() -> Option<&'static dyn opentide_workspace::validate::CompileCheck> {
+    None
+}
+
+/// `validate`'s drift policy check, with the `connectors` feature (its path
+/// patterns are the connectors'); without it `drift.toml` is not checked.
+#[cfg(feature = "connectors")]
+fn drift_policy() -> Option<&'static dyn opentide_workspace::validate::DriftPolicyCheck> {
+    Some(&opentide_connectors::drift::policy::Check)
+}
+
+/// `validate`'s drift policy check: none without the `connectors` feature.
+#[cfg(not(feature = "connectors"))]
+fn drift_policy() -> Option<&'static dyn opentide_workspace::validate::DriftPolicyCheck> {
     None
 }
 

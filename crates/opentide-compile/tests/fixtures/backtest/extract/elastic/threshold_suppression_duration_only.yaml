@@ -1,0 +1,11 @@
+# Source: https://www.elastic.co/docs/solutions/security/detect-and-alert/suppress-detection-alerts
+# Source: crates/opentide-compile/src/elastic.rs insert_suppression (a threshold rule sends a duration and no group_by)
+# Behaviour: a threshold rule's suppression is a duration over the rule's own threshold.field groups
+block:
+  type: threshold
+  query: "event.code: 4625"
+  threshold:
+    field: [host.name]
+    value: 5
+  suppression:
+    duration: 30m
