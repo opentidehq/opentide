@@ -627,6 +627,12 @@ fn patterns() -> &'static (Regex, Regex) {
     })
 }
 
+/// Whether `text` is a recurrence time the model takes: UTC, `H:MMZ` or
+/// `HH:MMZ` (`8:00Z`, `08:00Z`, `23:59Z`).
+pub fn recurrence_time_ok(text: &str) -> bool {
+    patterns().0.is_match(text)
+}
+
 verus! {
 
 /// Whether `b` is a unit letter of an Exabeam duration: `m`, `h`, `d` or

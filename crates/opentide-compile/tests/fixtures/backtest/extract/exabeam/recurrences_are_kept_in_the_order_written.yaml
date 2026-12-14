@@ -1,0 +1,15 @@
+# Source: https://docs.exabeam.com/en/threat-detection-management/all/threat-detection-management-guide/correlation-rules/create-correlation-rules/correlation-rule-evaluation-delay.html
+# Source: https://developers.exabeam.com/exabeam/reference/search-2
+# Spec: specs/backtest.md, Schedules and runs; RFC 0023 Appendix A
+# Behaviour: Several recurrences are several expressions, in the order written; a run is kept when any matches.
+block:
+  schedule:
+    - every: day
+      from: "22:00Z"
+      to: "23:00Z"
+    - every: week
+      from: "08:00Z"
+      to: "09:00Z"
+      days: [monday]
+  sequences:
+    - query: 'event_type = "login-failure"'
