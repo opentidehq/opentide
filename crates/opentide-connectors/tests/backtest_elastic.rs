@@ -18,8 +18,10 @@ use opentide_compile::backtest::{Clock, Observation};
 use opentide_connectors::backtest::elastic::{
     MAX_ROWS, PREVIEW_TIMEOUT, calls_needed, invocations_per_call,
 };
+use opentide_connectors::backtest::exec::ExecError;
 use opentide_connectors::backtest::{
     Bin, BinsRequest, Invocation, NativeRequest, RowsRequest, SourceEvents, SourceRequest,
+    UnsupportedScope,
 };
 use opentide_connectors::connector::{TenantContext, TimeWindow};
 use opentide_connectors::credentials::Mode as Resolve;
@@ -757,10 +759,17 @@ async fn a_backtest_sends_only_the_preview_and_searches() {
     stand
         .post("/logs-*,winlogbeat-*/_eql/search", "eql_events")
         .await;
+    get_view(&stand, "data_view_ok").await;
     stand.native(&native_request(rule(), 0)).await.unwrap();
     let backtester = elastic::Elastic;
     let backtester = backtester.backtester().unwrap();
     let span = window("2026-12-01T10:00:00Z", "2026-12-01T11:00:00Z");
+    // The one other read: a data view, by its id (`validate --live` sends it).
+    backtester
+        .scope(stand.cx(), &["#data_view:dv-1".to_owned()])
+        .await
+        .unwrap()
+        .unwrap();
     backtester
         .rows(stand.cx(), &rows_request(LanguageId::Lucene, "a:b", &[]))
         .await
@@ -793,7 +802,7 @@ async fn a_backtest_sends_only_the_preview_and_searches() {
         .await
         .unwrap();
     let received = stand.received().await;
-    assert_eq!(received.len(), 6, "{received:?}");
+    assert_eq!(received.len(), 7, "{received:?}");
     for request in &received {
         for forbidden in [
             "_bulk",
@@ -818,7 +827,8 @@ async fn a_backtest_sends_only_the_preview_and_searches() {
             "{request}"
         );
     }
-    // The only `POST` that is not a search or a count is the preview.
+    // The only request that is not a search or a count is the preview, and the
+    // read of the data view: a `GET`.
     let writes: Vec<_> = received
         .iter()
         .filter(|request| {
@@ -826,6 +836,7 @@ async fn a_backtest_sends_only_the_preview_and_searches() {
                 .iter()
                 .any(|read| request.ends_with(read))
         })
+        .filter(|request| **request != format!("GET {VIEW_GET}"))
         .collect();
     assert_eq!(writes, [&format!("POST {PREVIEW}")]);
 }
@@ -2063,7 +2074,7 @@ fn span_of_an_hour() -> TimeWindow {
 }
 
 #[tokio::test]
-async fn a_rule_on_a_data_view_is_not_replayed_but_a_replay_is_refused_unsent() {
+async fn a_request_that_still_carries_the_data_view_marker_is_refused_unsent_as_a_guard() {
     let stand = Stand::new().await;
     let words = "the rule reads a data view, whose indices are Kibana's and cannot be read, so it \
                  cannot be replayed (elastic 'elastic-soc')";
@@ -2103,4 +2114,271 @@ async fn a_rule_on_a_data_view_is_previewed_natively() {
     view["data_view_id"] = json!("dv-1");
     let got = stand.native(&native_request(view, 0)).await.unwrap();
     assert_eq!(got.alerts.len(), 3);
+}
+
+// ---- a data view: `Backtester::scope` ----
+
+const VIEW_GET: &str = "/api/data_views/data_view/dv-1";
+
+async fn resolved(
+    stand: &Stand,
+    scope: &[&str],
+) -> Result<Result<Vec<String>, UnsupportedScope>, ConnectorError> {
+    let scope: Vec<String> = scope.iter().map(|entry| (*entry).to_owned()).collect();
+    elastic::Elastic
+        .backtester()
+        .unwrap()
+        .scope(stand.cx(), &scope)
+        .await
+}
+
+async fn get_view(stand: &Stand, name: &str) {
+    Mock::given(method("GET"))
+        .and(path(VIEW_GET))
+        .respond_with(answer(name))
+        .mount(&stand.server)
+        .await;
+}
+
+#[tokio::test]
+async fn a_view_without_runtime_fields_is_replayed_over_its_title() {
+    for name in ["data_view_ok", "data_view_no_runtime_map"] {
+        let stand = Stand::new().await;
+        get_view(&stand, name).await;
+        let got = resolved(&stand, &["#data_view:dv-1"])
+            .await
+            .unwrap()
+            .unwrap();
+        let want: &[&str] = if name == "data_view_ok" {
+            &["sysmon-*", "audit-*"]
+        } else {
+            &["sysmon-*"]
+        };
+        assert_eq!(got, want, "{name}");
+        // The one request: the read of the view, by its id, a `GET`.
+        assert_eq!(
+            stand.received().await,
+            [format!("GET {VIEW_GET}")],
+            "{name}"
+        );
+    }
+}
+
+#[tokio::test]
+async fn the_title_is_what_the_replay_searches() {
+    let stand = Stand::new().await;
+    get_view(&stand, "data_view_ok").await;
+    stand.post("/sysmon-*,audit-*/_search", "lucene_rows").await;
+    let patterns = resolved(&stand, &["#data_view:dv-1"])
+        .await
+        .unwrap()
+        .unwrap();
+    let mut request = rows_request(LanguageId::Lucene, "a:b", &["host.name"]);
+    request.scope = patterns;
+    assert_eq!(rows(&stand, &request).await.unwrap().observations.len(), 2);
+    assert_eq!(
+        stand.received().await,
+        [
+            format!("GET {VIEW_GET}"),
+            "POST /sysmon-*,audit-*/_search".to_owned()
+        ]
+    );
+}
+
+#[tokio::test]
+async fn a_view_with_runtime_fields_is_unsupported_and_nothing_is_searched() {
+    let stand = Stand::new().await;
+    get_view(&stand, "data_view_runtime_fields").await;
+    assert_eq!(
+        resolved(&stand, &["#data_view:dv-1"]).await.unwrap(),
+        Err(UnsupportedScope::DataViewRuntimeFields)
+    );
+    assert_eq!(stand.received().await, [format!("GET {VIEW_GET}")]);
+}
+
+#[tokio::test]
+async fn a_view_that_cannot_be_read_is_unsupported_whatever_the_get_answers() {
+    for name in [
+        "data_view_forbidden",
+        "data_view_not_found",
+        "data_view_server_error",
+        "data_view_rate_limited",
+        "data_view_no_title",
+        "data_view_not_a_view",
+    ] {
+        let stand = Stand::new().await;
+        get_view(&stand, name).await;
+        assert_eq!(
+            resolved(&stand, &["#data_view:dv-1"]).await.unwrap(),
+            Err(UnsupportedScope::DataViewUnreadable),
+            "{name}"
+        );
+    }
+}
+
+#[tokio::test]
+async fn a_view_that_is_not_answered_in_time_is_unsupported_not_unreachable() {
+    let stand = Stand::timed(1).await;
+    Mock::given(method("GET"))
+        .and(path(VIEW_GET))
+        .respond_with(answer("data_view_ok").set_delay(Duration::from_secs(4)))
+        .mount(&stand.server)
+        .await;
+    assert_eq!(
+        resolved(&stand, &["#data_view:dv-1"]).await.unwrap(),
+        Err(UnsupportedScope::DataViewUnreadable)
+    );
+}
+
+#[tokio::test]
+async fn an_unset_credential_is_the_tenants_error_not_an_unsupported_view() {
+    let stand = Stand::unset().await;
+    let error = resolved(&stand, &["#data_view:dv-1"]).await.unwrap_err();
+    assert!(
+        matches!(error, ConnectorError::MissingCredential { .. }),
+        "{error:?}"
+    );
+    assert!(stand.received().await.is_empty());
+}
+
+#[tokio::test]
+async fn patterns_the_block_names_are_resolved_to_themselves_and_send_nothing() {
+    let stand = Stand::new().await;
+    assert_eq!(
+        resolved(&stand, &["sysmon-*", "audit-*"])
+            .await
+            .unwrap()
+            .unwrap(),
+        ["sysmon-*", "audit-*"]
+    );
+    assert_eq!(
+        resolved(&stand, &[]).await.unwrap().unwrap(),
+        Vec::<String>::new()
+    );
+    assert!(stand.received().await.is_empty());
+}
+
+#[tokio::test]
+async fn the_views_answer_never_reaches_a_result() {
+    // The vendor's words of a refused read are not in any result.
+    let stand = Stand::new().await;
+    get_view(&stand, "data_view_forbidden").await;
+    let unsupported = resolved(&stand, &["#data_view:dv-1"])
+        .await
+        .unwrap()
+        .unwrap_err();
+    assert!(!format!("{unsupported:?} {unsupported}").contains(VENDOR_WORDS));
+}
+
+// ---- through the executor: the status of a data-view rule on a replay plan ----
+
+fn replay_plan() -> opentide_connectors::backtest::plan::Plan {
+    use opentide_compile::backtest::{Fidelity, PlanKind, Window};
+    use opentide_connectors::backtest::plan::{Phase, Plan, PlannedQuery, PlannedRequest};
+    let effective = Window::ending_before(at("2026-12-04T01:00:00Z"), 14);
+    let mut request = rows_request(LanguageId::Lucene, "a:b", &[]);
+    request.scope = vec!["#data_view:dv-1".to_owned()];
+    Plan {
+        kind: PlanKind::Folded,
+        fidelity: Fidelity::Replayed,
+        phases: vec![Phase {
+            anchor: Duration::ZERO,
+            runs: Vec::new(),
+            population: 0,
+            population_by_day: Vec::new(),
+            folded_runs: Vec::new(),
+        }],
+        queries: vec![PlannedQuery {
+            request: PlannedRequest::Rows(request),
+            label: None,
+            run: None,
+        }],
+        required: TimeWindow {
+            start: effective.from,
+            end: effective.to,
+        },
+        notes: Vec::new(),
+        fallback: None,
+        runs: 0,
+        effective,
+        retention_needed: Duration::ZERO,
+        chunks: Vec::new(),
+        sample: None,
+        self_check: Vec::new(),
+        incomplete: false,
+        warnings: Vec::new(),
+    }
+}
+
+async fn run_replay(stand: &Stand) -> Result<opentide_compile::backtest::Measurement, ExecError> {
+    use opentide_compile::backtest::{AlertModel, Extracted, Schedule, Window};
+    use opentide_connectors::backtest::cache::NoCache;
+    use opentide_connectors::backtest::exec::{ExecInput, execute};
+    let extracted = Extracted {
+        schedule: Schedule::Streaming {
+            delay: Duration::ZERO,
+            clock: Clock::Event,
+        },
+        model: AlertModel::default(),
+        retention: None,
+        source_note: None,
+        unverified: Vec::new(),
+        not_counted: None,
+        append_search: None,
+        scope: vec!["#data_view:dv-1".to_owned()],
+    };
+    let window = Window::ending_before(at("2026-12-04T01:00:00Z"), 14);
+    let plan = replay_plan();
+    let input = ExecInput {
+        extracted: &extracted,
+        window: &window,
+        budget: None,
+        cache: &NoCache,
+    };
+    execute(&elastic::Elastic, stand.cx(), &plan, input).await
+}
+
+/// A data-view rule that cannot be replayed is `unsupported` whatever the read
+/// of the view answers, and nothing is searched: under a read-only credential
+/// (which Kibana may refuse the view) it must never be `unreachable`.
+#[tokio::test]
+async fn a_data_view_rule_on_a_replay_plan_is_unsupported_through_the_executor() {
+    for (name, why) in [
+        ("data_view_forbidden", UnsupportedScope::DataViewUnreadable),
+        ("data_view_not_found", UnsupportedScope::DataViewUnreadable),
+        (
+            "data_view_runtime_fields",
+            UnsupportedScope::DataViewRuntimeFields,
+        ),
+    ] {
+        let stand = Stand::new().await;
+        get_view(&stand, name).await;
+        let error = run_replay(&stand).await.unwrap_err();
+        assert!(
+            matches!(&error, ExecError::Unsupported(found) if *found == why),
+            "{name}: {error:?}"
+        );
+        assert_eq!(error.reason(), why.as_str(), "{name}");
+        assert!(!error.to_string().contains(VENDOR_WORDS));
+        assert_eq!(
+            stand.received().await,
+            [format!("GET {VIEW_GET}")],
+            "{name}"
+        );
+    }
+}
+
+#[tokio::test]
+async fn a_data_view_without_runtime_fields_is_searched_over_its_title_through_the_executor() {
+    let stand = Stand::new().await;
+    get_view(&stand, "data_view_ok").await;
+    stand.post("/sysmon-*,audit-*/_search", "lucene_rows").await;
+    run_replay(&stand).await.unwrap();
+    assert_eq!(
+        stand.received().await,
+        [
+            format!("GET {VIEW_GET}"),
+            "POST /sysmon-*,audit-*/_search".to_owned()
+        ]
+    );
 }

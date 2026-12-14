@@ -62,9 +62,11 @@
 //!
 //! [`Backtester::rows`], [`Backtester::bins`] and [`Backtester::source_events`]
 //! read Elasticsearch (`_search`, `_eql/search`, `_query`, `_count`) over the
-//! rule's `index` patterns (`scope`), else the tenant's `index` list (a rule on
-//! a data view is refused as unsupported: its indices are Kibana's, so the
-//! replay cannot tell what it reads; the native preview runs it as deployed): Lucene and ES|QL (and EQL events for rows). Kibana
+//! rule's `index` patterns (`scope`), else the tenant's `index` list: Lucene
+//! and ES|QL (and EQL events for rows). A rule on a data view is resolved
+//! before any search ([`Backtester::scope`]): over the view's `title` when it
+//! defines no runtime fields, else `unsupported` (see `resolve_scope`); the
+//! native preview runs it as deployed. Kibana
 //! KQL runs only inside Kibana, so it is not replayed. A search that answers
 //! `is_partial`, `is_running`, `timed_out` or with a failed shard is `partial`.
 //! The transport does not retry these reads: the executor's pacer owns the
@@ -92,7 +94,7 @@ use serde_json::{Value, json};
 
 use super::{
     Backtester, Bin, Bins, BinsRequest, Invocation, Limits, NativeAlerts, NativeRequest, Rows,
-    RowsRequest, SourceEvents, SourceOrigin, SourceRequest,
+    RowsRequest, SourceEvents, SourceOrigin, SourceRequest, UnsupportedScope,
 };
 use opentide_compile::backtest::extract::DATA_VIEW_SCOPE_PREFIX;
 
@@ -234,6 +236,82 @@ impl Backtester for Elastic {
     ) -> BoxFuture<'a, Result<NativeAlerts, ConnectorError>> {
         Box::pin(native(cx, request))
     }
+
+    fn scope<'a>(
+        &'a self,
+        cx: TenantContext<'a>,
+        scope: &'a [String],
+    ) -> BoxFuture<'a, Result<Result<Vec<String>, UnsupportedScope>, ConnectorError>> {
+        Box::pin(resolve_scope(cx, scope))
+    }
+}
+
+/// The index patterns a replay reads for `scope`: the patterns the block names
+/// as they are, and for a rule on a data view (the marker,
+/// [`DATA_VIEW_SCOPE_PREFIX`]) the view's `title`, which is its index pattern,
+/// read with the same `GET` `validate --live` sends. **Unverified for exotic
+/// views**: that the title is the whole of what a view reads (a view of an
+/// alias, a cross-cluster pattern, one whose indices Kibana filters).
+///
+/// A view with runtime fields cannot be replayed by a plain search, and a view
+/// that cannot be read (any status, no answer in time, a body that is not a
+/// view) is not known: both are [`UnsupportedScope`], never an error of the
+/// tenant, so that a read-only credential, which Kibana may refuse the view,
+/// does not fail the gate. Only a credential that is not set, a tenant that
+/// cannot be reached and a cancelled run are the tenant's.
+async fn resolve_scope(
+    cx: TenantContext<'_>,
+    scope: &[String],
+) -> Result<Result<Vec<String>, UnsupportedScope>, ConnectorError> {
+    let Some(view) = scope
+        .iter()
+        .find_map(|entry| entry.strip_prefix(DATA_VIEW_SCOPE_PREFIX))
+    else {
+        return Ok(Ok(scope.to_vec()));
+    };
+    let client = client(cx)?;
+    let answer = match client.data_view(cx, view).await {
+        Ok(answer) => answer,
+        Err(
+            error @ (ConnectorError::Cancelled
+            | ConnectorError::MissingCredential { .. }
+            | ConnectorError::Setup { .. }
+            | ConnectorError::Unreachable { .. }
+            | ConnectorError::NetworkUnavailable { .. }),
+        ) => return Err(error),
+        Err(_) => return Ok(Err(UnsupportedScope::DataViewUnreadable)),
+    };
+    if answer.status != 200 {
+        return Ok(Err(UnsupportedScope::DataViewUnreadable));
+    }
+    let Ok(body) = serde_json::from_slice::<Value>(&answer.body) else {
+        return Ok(Err(UnsupportedScope::DataViewUnreadable));
+    };
+    // Kibana answers `{"data_view": {...}}`; accept the view itself too.
+    let data = body
+        .get("data_view")
+        .filter(|data| data.is_object())
+        .unwrap_or(&body);
+    let runtime_fields = data
+        .get("runtimeFieldMap")
+        .and_then(Value::as_object)
+        .is_some_and(|fields| !fields.is_empty());
+    if runtime_fields {
+        return Ok(Err(UnsupportedScope::DataViewRuntimeFields));
+    }
+    let patterns: Vec<String> = data
+        .get("title")
+        .and_then(Value::as_str)
+        .unwrap_or_default()
+        .split(',')
+        .map(str::trim)
+        .filter(|pattern| !pattern.is_empty())
+        .map(str::to_owned)
+        .collect();
+    if patterns.is_empty() {
+        return Ok(Err(UnsupportedScope::DataViewUnreadable));
+    }
+    Ok(Ok(patterns))
 }
 
 // ---- chunks ----
@@ -727,9 +805,9 @@ fn indices(
         .iter()
         .any(|entry| entry.starts_with(DATA_VIEW_SCOPE_PREFIX))
     {
-        // Deploy sends a data view's id, and its indices are Kibana's: opentide
-        // cannot read them, so a replay cannot tell what the rule reads. The
-        // native preview runs the rule as deployed and has no such limit.
+        // A guard, not the path: the executor resolves the marker first
+        // (`resolve_scope`), so a request that still carries it was sent
+        // without that step, and fails closed.
         return Err(unsupported(
             tenant,
             "the rule reads a data view, whose indices are Kibana's and cannot be read, so it \

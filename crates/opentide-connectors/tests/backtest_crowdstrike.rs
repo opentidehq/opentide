@@ -21,6 +21,7 @@ use opentide_compile::backtest::{Clock, Observation};
 use opentide_connectors::backtest::crowdstrike::{
     self, CrowdstrikeBacktest, Endpoints, Pace, bins_text, rows_text,
 };
+use opentide_connectors::backtest::exec::read_timeout;
 use opentide_connectors::backtest::{
     Backtester, Bin, Bins, BinsRequest, Invocation, NativeRequest, Rows, RowsRequest, SourceEvents,
     SourceRequest,
@@ -31,7 +32,7 @@ use opentide_connectors::crowdstrike::Crowdstrike;
 use opentide_connectors::retry::RetryPolicy;
 use opentide_connectors::token::TokenCache;
 use opentide_connectors::{
-    ConnectorError, Environment, HttpClient, HttpSettings, Platform, Tenant,
+    ConnectorError, Environment, HttpClient, HttpSettings, Platform, Tenant, backtest_connection,
 };
 use opentide_core::LanguageId;
 use tokio_util::sync::CancellationToken;
@@ -123,6 +124,17 @@ impl Stand {
     }
 
     async fn with_settings(settings: HttpSettings) -> Self {
+        Self::connect(settings, false).await
+    }
+
+    /// A tenant connected as the executor connects one: `backtest_connection`
+    /// on the settings [`http_settings`] makes of `base` and the backtester's
+    /// own limits, so a request may wait [`Limits::request_timeout`].
+    async fn through_backtest_connection(base: HttpSettings) -> Self {
+        Self::connect(base, true).await
+    }
+
+    async fn connect(settings: HttpSettings, through: bool) -> Self {
         let server = MockServer::start().await;
         Mock::given(method("POST"))
             .and(path(TOKEN))
@@ -131,7 +143,11 @@ impl Stand {
             ))
             .mount(&server)
             .await;
-        let (tenant, http) = tenant(&settings, true);
+        let (tenant, http) = if through {
+            through_connection(&settings)
+        } else {
+            tenant(&settings, true)
+        };
         Self {
             server,
             tenant,
@@ -265,6 +281,19 @@ fn tenant(settings: &HttpSettings, set: bool) -> (Tenant, HttpClient) {
     let mode = if set { Mode::Required } else { Mode::Counting };
     let tenant = Tenant::from_setup("crowdstrike", "soc", &setup, &env, mode, settings).unwrap();
     let http = HttpClient::new(&tenant.label, &tenant.http, &env, None).unwrap();
+    (tenant, http)
+}
+
+/// The tenant of the stand-in as the executor connects it.
+fn through_connection(settings: &HttpSettings) -> (Tenant, HttpClient) {
+    let setup: opentide_core::json::Object = toml::from_str(
+        "ssl = true\napi = \"EU-1\"\nclient_id = \"opentide-client\"\n\
+         client_secret = \"$CROWDSTRIKE_CLIENT_SECRET\"\ncustomer_id = \"0123456789ABCDEF-12\"\n",
+    )
+    .unwrap();
+    let env = Environment::default().with("CROWDSTRIKE_CLIENT_SECRET", SECRET);
+    let (tenant, http, _) =
+        backtest_connection("crowdstrike", "soc", &setup, None, &env, settings, None).unwrap();
     (tenant, http)
 }
 
@@ -446,7 +475,6 @@ async fn a_rule_text_that_does_not_parse_is_refused_and_nothing_is_sent() {
     let stand = Stand::new().await;
     stand.job("rows").await;
     let request = RowsRequest {
-        scope: Vec::new(),
         text: "x=1 | groupBy(".into(),
         ..rows_request("2026-12-01T10:00:00Z", "2026-12-01T11:00:00Z")
     };
@@ -466,7 +494,6 @@ async fn a_rule_text_that_does_not_parse_is_refused_and_nothing_is_sent() {
 async fn another_clock_or_language_is_refused_and_nothing_is_sent() {
     let stand = Stand::new().await;
     let request = RowsRequest {
-        scope: Vec::new(),
         clock: Clock::Ingest,
         ..rows_request("2026-12-01T10:00:00Z", "2026-12-01T11:00:00Z")
     };
@@ -480,7 +507,6 @@ async fn another_clock_or_language_is_refused_and_nothing_is_sent() {
         "the backtest of soc reads CQL on the event clock only"
     );
     let request = BinsRequest {
-        scope: Vec::new(),
         language: LanguageId::Kql,
         ..bins_request("2026-12-01T10:00:00Z", "2026-12-01T11:00:00Z")
     };
@@ -636,7 +662,6 @@ fn events_at(count: usize, at: i64) -> serde_json::Value {
 
 fn no_columns() -> RowsRequest {
     RowsRequest {
-        scope: Vec::new(),
         columns: Vec::new(),
         ..rows_request("2026-12-01T10:00:00Z", "2026-12-01T11:00:00Z")
     }
@@ -947,21 +972,26 @@ async fn a_job_that_outlives_its_time_is_stopped_and_truncated_with_what_it_had(
     assert_eq!(stand.stops().await, 1);
 }
 
-#[tokio::test]
-async fn an_answer_inside_the_clients_read_limit_but_slower_than_the_timeout_is_waited_for() {
-    // the tenant's timeout is 1 s and the client's read limit is connect + 1 s = 2 s;
-    // the poll answers after 1.5 s. A slower answer is cut until the executor
-    // applies Limits.request_timeout to the client (#3698).
-    let stand = Stand::with_settings(HttpSettings {
-        timeout: Duration::from_secs(1),
+/// A tenant whose own timeout is 300 ms (so its client reads for at most
+/// 600 ms: the connect limit and the timeout).
+fn short_timeout() -> HttpSettings {
+    HttpSettings {
+        timeout: Duration::from_millis(300),
+        retry: RetryPolicy::none(),
         ..HttpSettings::default()
-    })
-    .await;
+    }
+}
+
+#[tokio::test]
+async fn an_answer_slower_than_the_tenants_timeout_is_waited_for_through_the_executors_connection()
+{
+    // the poll answers after a second, past the 600 ms the client reads
+    let stand = Stand::through_backtest_connection(short_timeout()).await;
     stand
         .polled_with(
             ResponseTemplate::new(200)
                 .set_body_json(fixture("rows"))
-                .set_delay(Duration::from_millis(1500)),
+                .set_delay(Duration::from_secs(1)),
         )
         .await;
     let rows = stand
@@ -977,13 +1007,27 @@ async fn an_answer_inside_the_clients_read_limit_but_slower_than_the_timeout_is_
     assert!(!rows.partial);
 }
 
+#[test]
+fn the_backtesters_request_timeout_is_the_job_wait_and_a_margin() {
+    let limits = CrowdstrikeBacktest::default().limits();
+    assert_eq!(limits.request_timeout, Duration::from_secs(630));
+    assert_eq!(
+        read_timeout(&limits, &HttpSettings::default()),
+        Duration::from_secs(630),
+    );
+}
+
 #[tokio::test]
 async fn a_poll_that_times_out_is_truncated_stopped_and_not_sent_again() {
     let retry = RetryPolicy {
         max_retries: 2,
         base_delay: Duration::from_millis(1),
     };
-    let stand = Stand::with_retry(retry).await;
+    let stand = Stand::with_settings(HttpSettings {
+        retry,
+        ..short_timeout()
+    })
+    .await;
     stand
         .polled_with(
             ResponseTemplate::new(200)
@@ -991,8 +1035,8 @@ async fn a_poll_that_times_out_is_truncated_stopped_and_not_sent_again() {
                 .set_delay(Duration::from_secs(2)),
         )
         .await;
-    let backtester = stand.backtester().timeout(Duration::from_millis(300));
-    let rows = backtester
+    let rows = stand
+        .backtester()
         .rows(
             stand.cx(),
             &rows_request("2026-12-01T10:00:00Z", "2026-12-01T11:00:00Z"),
@@ -1010,7 +1054,11 @@ async fn a_start_that_times_out_is_truncated_and_never_sent_again() {
         max_retries: 2,
         base_delay: Duration::from_millis(1),
     };
-    let stand = Stand::with_retry(retry).await;
+    let stand = Stand::with_settings(HttpSettings {
+        retry,
+        ..short_timeout()
+    })
+    .await;
     Mock::given(method("POST"))
         .and(path(JOBS))
         .respond_with(
@@ -1020,8 +1068,8 @@ async fn a_start_that_times_out_is_truncated_and_never_sent_again() {
         )
         .mount(&stand.server)
         .await;
-    let backtester = stand.backtester().timeout(Duration::from_millis(300));
-    let rows = backtester
+    let rows = stand
+        .backtester()
         .rows(
             stand.cx(),
             &rows_request("2026-12-01T10:00:00Z", "2026-12-01T11:00:00Z"),
@@ -1835,8 +1883,6 @@ async fn a_source_count_without_a_query_or_in_another_language_or_unparsed_is_re
     for request in [
         source_request("  "),
         SourceRequest {
-            origin: opentide_connectors::backtest::SourceOrigin::Query,
-            scope: Vec::new(),
             language: LanguageId::Kql,
             ..source_request("x=1 | count()")
         },
@@ -2014,7 +2060,6 @@ async fn every_request_is_the_sign_in_or_a_job_call_and_nothing_else() {
 #[test]
 fn the_texts_of_a_row_and_a_count_query_are_exact() {
     let rows = RowsRequest {
-        scope: Vec::new(),
         text: "  #event_simpleName=ProcessRollup2 | user=\"é\"  \n".into(),
         columns: vec!["a".into(), "aid.id".into()],
         ..rows_request("2026-12-01T10:00:00Z", "2026-12-01T11:00:00Z")
@@ -2024,7 +2069,6 @@ fn the_texts_of_a_row_and_a_count_query_are_exact() {
         "#event_simpleName=ProcessRollup2 | user=\"é\"\n| select([@timestamp, a, aid.id])\n| head(limit=100)"
     );
     let bins = BinsRequest {
-        scope: Vec::new(),
         text: "x=1 |".into(),
         columns: Vec::new(),
         bin: Duration::from_millis(1500),

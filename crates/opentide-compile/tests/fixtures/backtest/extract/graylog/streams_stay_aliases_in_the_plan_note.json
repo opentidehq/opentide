@@ -24,6 +24,6 @@
     "lookback_seconds": 300,
     "mask": null
   },
-  "source_note": "the definition searches stream aliases firewall, dns (resolved per tenant) and stream categories network",
+  "source_note": "the definition searches stream aliases firewall, dns (resolved per tenant)",
   "unverified": []
 }

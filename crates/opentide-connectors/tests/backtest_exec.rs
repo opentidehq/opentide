@@ -24,7 +24,7 @@ use opentide_connectors::backtest::exec::{ExecError, ExecInput, Simulator, execu
 use opentide_connectors::backtest::plan::{Phase, Plan, PlannedQuery, PlannedRequest};
 use opentide_connectors::backtest::{
     Bin, Bins, BinsRequest, Invocation, Limits, NativeAlerts, NativeRequest, Rows, RowsRequest,
-    SourceEvents, SourceRequest,
+    SourceEvents, SourceRequest, UnsupportedScope,
 };
 use opentide_connectors::connector::TimeWindow;
 use opentide_connectors::error::ConnectorError;
@@ -1536,7 +1536,7 @@ fn execute_runs_the_real_simulator() {
 // ---- the transport's timeout -------------------------------------------
 
 mod transport {
-    use opentide_connectors::backtest::exec::http_settings;
+    use opentide_connectors::backtest::exec::read_timeout;
     use opentide_connectors::runtime::block_on;
     use opentide_connectors::transport::Method;
     use opentide_connectors::{Environment, HttpClient, HttpSettings, TenantLabel};
@@ -1547,9 +1547,14 @@ mod transport {
     use super::{Duration, limits};
 
     /// The status of a `GET` the server answers after `delay`, from a client
-    /// built on `settings`, the request asking to wait `wait`: `None` when the
-    /// client gave up.
-    fn get_after(settings: &HttpSettings, delay: Duration, wait: Duration) -> Option<u16> {
+    /// built on `settings` (reading for `read` when it is given), the request
+    /// asking to wait `wait`: `None` when the client gave up.
+    fn get_after(
+        settings: &HttpSettings,
+        read: Option<Duration>,
+        delay: Duration,
+        wait: Duration,
+    ) -> Option<u16> {
         let runtime = tokio::runtime::Runtime::new().unwrap();
         let server = runtime.block_on(async {
             let server = MockServer::start().await;
@@ -1559,12 +1564,12 @@ mod transport {
                 .await;
             server
         });
-        let client = HttpClient::new(
-            &TenantLabel::new("sentinel", "slow"),
-            settings,
-            &Environment::default(),
-            None,
-        )
+        let label = TenantLabel::new("sentinel", "slow");
+        let env = Environment::default();
+        let client = match read {
+            Some(read) => HttpClient::with_read_timeout(&label, settings, read, &env, None),
+            None => HttpClient::new(&label, settings, &env, None),
+        }
         .unwrap();
         let request = client
             .request(Method::GET, &server.uri())
@@ -1591,18 +1596,22 @@ mod transport {
     #[test]
     fn a_request_that_waits_longer_than_the_tenants_timeout_is_cut_without_the_helper() {
         let slow = Duration::from_millis(900);
-        assert_eq!(get_after(&short(), slow, Duration::from_secs(5)), None);
+        assert_eq!(
+            get_after(&short(), None, slow, Duration::from_secs(5)),
+            None
+        );
     }
 
     #[test]
     fn a_request_within_request_timeout_is_not_cut_with_it() {
         let mut platform = limits(1, None, 10);
         platform.request_timeout = Duration::from_secs(5);
-        let settings = http_settings(&platform, &short());
-        assert_eq!(settings.timeout, Duration::from_secs(5));
+        // the read side is raised; the connect timeout stays the tenant's own
+        let read = read_timeout(&platform, &short());
+        assert_eq!(read, Duration::from_secs(5));
         let slow = Duration::from_millis(900);
         assert_eq!(
-            get_after(&settings, slow, Duration::from_secs(5)),
+            get_after(&short(), Some(read), slow, Duration::from_secs(5)),
             Some(200)
         );
     }
@@ -1615,10 +1624,7 @@ mod transport {
             timeout: Duration::from_secs(60),
             ..HttpSettings::default()
         };
-        assert_eq!(
-            http_settings(&platform, &long).timeout,
-            Duration::from_secs(60)
-        );
+        assert_eq!(read_timeout(&platform, &long), Duration::from_secs(60));
     }
 }
 
@@ -2822,4 +2828,167 @@ fn a_fallback_that_failed_still_counts_the_queries_it_sent() {
         "the folded query, its checks, and the fallback's first"
     );
     assert_eq!(u32::try_from(fake.total()).unwrap(), measured.queries_sent);
+}
+
+// ---- the sources the rule names: `Backtester::scope` -------------------
+
+const VIEW: &str = "#data_view:dv-1";
+
+/// `plan` run with a rule whose block names `scope`.
+fn run_scoped(
+    fake: &Fake,
+    rig: &Rig,
+    plan: &Plan,
+    scope: &[&str],
+) -> Result<Measurement, ExecError> {
+    let mut extracted = extracted();
+    extracted.scope = scope.iter().map(|name| (*name).to_owned()).collect();
+    let window = window();
+    let input = ExecInput {
+        extracted: &extracted,
+        window: &window,
+        budget: None,
+        cache: &NoCache,
+    };
+    tokio::runtime::Builder::new_current_thread()
+        .enable_time()
+        .start_paused(true)
+        .build()
+        .unwrap()
+        .block_on(execute_with(fake, rig.cx(), plan, input, &per_row))
+}
+
+fn folded_rows_plan() -> Plan {
+    plan(
+        PlanKind::Folded,
+        Fidelity::Replayed,
+        vec![
+            rows_query("2026-11-20T00:00:00Z", "2026-12-04T00:00:00Z", None),
+            source_query(),
+        ],
+    )
+}
+
+#[test]
+fn a_scope_the_platform_cannot_replay_sends_no_search_and_is_unsupported() {
+    for why in [
+        UnsupportedScope::DataViewRuntimeFields,
+        UnsupportedScope::DataViewUnreadable,
+    ] {
+        let mut fake = fake_of(THREE_DAYS);
+        fake.scope = Box::new(move |_| Ok(Err(why)));
+        let rig = Rig::new("scope-unsupported");
+        let error = run_all_scoped(&fake, &rig, &[VIEW]).unwrap_err();
+        // Neither `unreachable`'s `Rejected` nor the tenant's error: the status
+        // is `unsupported`, with the reason's fixed word.
+        assert!(
+            matches!(&error, ExecError::Unsupported(found) if *found == why),
+            "{error:?}"
+        );
+        assert_eq!(error.reason(), why.as_str());
+        assert_eq!(error.to_string(), why.text());
+        // Only the scope was asked: no retention, no search.
+        assert_eq!(*fake.asked.lock().unwrap(), ["scope"]);
+        assert_eq!(fake.total(), 0);
+    }
+}
+
+fn run_all_scoped(fake: &Fake, rig: &Rig, scope: &[&str]) -> Result<Measurement, ExecError> {
+    run_scoped(fake, rig, &folded_rows_plan(), scope)
+}
+
+#[test]
+fn the_fixed_words_of_an_unsupported_scope_are_these() {
+    assert_eq!(
+        UnsupportedScope::DataViewUnreadable.as_str(),
+        "data_view_unreadable"
+    );
+    assert_eq!(
+        UnsupportedScope::DataViewRuntimeFields.as_str(),
+        "data_view_runtime_fields"
+    );
+    assert_ne!(
+        UnsupportedScope::DataViewUnreadable.text(),
+        UnsupportedScope::DataViewRuntimeFields.text()
+    );
+}
+
+#[test]
+fn the_searches_carry_the_scope_the_platform_resolved() {
+    let seen = std::sync::Arc::new(std::sync::Mutex::new(Vec::<Vec<String>>::new()));
+    let mut fake = Fake::new(limits(5, None, 500_000));
+    fake.scope = Box::new(|scope| {
+        assert_eq!(scope, [VIEW]);
+        Ok(Ok(vec!["logs-*".to_owned(), "b-*".to_owned()]))
+    });
+    let rows_seen = seen.clone();
+    fake.rows = Box::new(move |_, request| {
+        rows_seen.lock().unwrap().push(request.scope.clone());
+        Ok(ok_rows(THREE_DAYS))
+    });
+    let source_seen = seen.clone();
+    fake.source = Box::new(move |_, request| {
+        source_seen.lock().unwrap().push(request.scope.clone());
+        Ok(SourceEvents {
+            events: 5,
+            partial: false,
+        })
+    });
+    let rig = Rig::new("scope-resolved");
+    let measured = run_all_scoped(&fake, &rig, &[VIEW]).unwrap();
+    assert_eq!(measured.alerts, 3);
+    // Asked once, before the searches, and every request carries the result.
+    assert_eq!(fake.asked.lock().unwrap().first().copied(), Some("scope"));
+    assert_eq!(
+        fake.asked
+            .lock()
+            .unwrap()
+            .iter()
+            .filter(|kind| **kind == "scope")
+            .count(),
+        1
+    );
+    let want = vec!["logs-*".to_owned(), "b-*".to_owned()];
+    assert_eq!(*seen.lock().unwrap(), [want.clone(), want]);
+}
+
+#[test]
+fn a_rule_that_names_no_scope_resolves_nothing() {
+    let fake = fake_of(THREE_DAYS);
+    let rig = Rig::new("scope-none");
+    run_all_scoped(&fake, &rig, &[]).unwrap();
+    assert!(!fake.asked.lock().unwrap().contains(&"scope"));
+}
+
+#[test]
+fn a_native_plan_never_resolves_a_scope() {
+    // The preview runs the rule as deployed, data view and all.
+    let fake = native_fake(|_| NativeAlerts::default());
+    let rig = Rig::new("scope-native");
+    run_scoped(&fake, &rig, &native_plan(1), &[VIEW]).unwrap();
+    assert!(!fake.asked.lock().unwrap().contains(&"scope"));
+    assert_eq!(fake.calls().3, 1);
+}
+
+#[test]
+fn a_tenants_error_resolving_the_scope_is_the_tenants_and_sends_no_search() {
+    let mut fake = fake_of(THREE_DAYS);
+    fake.scope = Box::new(|_| {
+        Err(ConnectorError::MissingCredential {
+            platform: "elastic".into(),
+            tenant: "scope-credential".into(),
+            key: "api_key".into(),
+            variable: "ELASTIC_API_KEY".into(),
+        })
+    });
+    let rig = Rig::new("scope-credential");
+    let error = run_all_scoped(&fake, &rig, &[VIEW]).unwrap_err();
+    assert!(
+        matches!(
+            &error,
+            ExecError::Connector(ConnectorError::MissingCredential { .. })
+        ),
+        "{error:?}"
+    );
+    assert_eq!(*fake.asked.lock().unwrap(), ["scope"]);
 }

@@ -456,7 +456,7 @@ fn build(input: &PlanInput<'_>, env: &Env<'_>, per_run_only: bool) -> Result<Pla
         warnings.push(Warning::PhasesIgnored);
     }
     notes.append(&mut parts.notes);
-    sources(&context, &mut parts.queries);
+    sources(&context, &mut parts.queries, kind == PlanKind::Native);
 
     let degraded = notes.iter().any(|note| {
         matches!(
@@ -870,13 +870,17 @@ fn native_parts(context: &Context<'_>, warnings: &mut Vec<Warning>) -> Parts {
 /// `index`, which extraction refuses as unsupported); the query then adds only
 /// its own source filter. A rule that names none gets no count, so its presence
 /// reads `unknown`, never 0. Sub-queries that ask the same count are asked once.
-fn sources(context: &Context<'_>, queries: &mut Vec<PlannedQuery>) {
+fn sources(context: &Context<'_>, queries: &mut Vec<PlannedQuery>, native: bool) {
     let input = context.input;
     let scope = &input.extracted.scope;
-    // A data view's indices are Kibana's: nothing can be counted for it.
-    if scope
-        .iter()
-        .any(|entry| entry.starts_with(DATA_VIEW_SCOPE_PREFIX))
+    // A data view's indices are Kibana's. A replay has the executor resolve the
+    // marker to the view's indices before anything is sent, so its count is
+    // asked like any other; a native plan resolves nothing, and has nothing to
+    // count it with.
+    if native
+        && scope
+            .iter()
+            .any(|entry| entry.starts_with(DATA_VIEW_SCOPE_PREFIX))
     {
         return;
     }
@@ -2213,14 +2217,25 @@ mod tests {
     }
 
     #[test]
-    fn a_rule_on_a_data_view_asks_for_no_count() {
-        let mut case = per_run_case(HOUR).days(1);
-        case.source = |_| Some(SourceFilter::new(["x"], "x | count"));
-        case.extracted.scope = vec!["#data_view:dv-1".to_owned()];
-        assert_eq!(source_requests(&case.plan()), []);
+    fn a_native_plan_on_a_data_view_asks_for_no_count_and_a_replay_asks_it_resolved_by_the_executor()
+     {
+        let mut native = native_case();
+        native.source = |_| Some(SourceFilter::new(["x"], "x | count"));
+        native.extracted.scope = vec!["#data_view:dv-1".to_owned()];
+        assert_eq!(source_requests(&native.plan()), []);
         // A pattern with a `#` elsewhere is not the marker.
-        case.extracted.scope = vec!["a#data_view:b".to_owned()];
-        assert_eq!(source_requests(&case.plan()).len(), 1);
+        native.extracted.scope = vec!["a#data_view:b".to_owned()];
+        assert_eq!(source_requests(&native.plan()).len(), 1);
+        // A replay carries the marker: the executor resolves it to the view's
+        // indices on every request, the count's included.
+        let mut replay = per_run_case(HOUR).days(1);
+        replay.source = |_| Some(SourceFilter::new(["x"], "x | count"));
+        replay.extracted.scope = vec!["#data_view:dv-1".to_owned()];
+        let plan = replay.plan();
+        let sources = source_requests(&plan);
+        assert_eq!(sources.len(), 1);
+        assert_eq!(sources[0].0.origin, SourceOrigin::Scope);
+        assert_eq!(sources[0].0.scope, ["#data_view:dv-1"]);
     }
 
     #[test]

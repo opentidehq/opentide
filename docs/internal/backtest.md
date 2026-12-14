@@ -194,7 +194,7 @@ hands one `native()` request. Elastic sets it to one UTC day so daily counts sta
 60 seconds of wall-clock per call (`PREVIEW_TIMEOUT`), so `native()` splits its window into preview calls itself:
 the first replays 6 runs, the next are sized from how long it took (`invocations_per_call`), and every internal
 boundary is a `state_reset`. A backtest tenant's client waits `Limits.request_timeout`
-(`PREVIEW_WAIT`, 75 s), which `backtest_connection` applies, because the transport gives every call the tenant's read timeout. A 502 or 504 from a proxy in front of
+(`PREVIEW_WAIT`, 75 s), which `backtest_connection` applies to the tenant's read timeout (its connect timeout stays the tenant's own). A 502 or 504 from a proxy in front of
 Kibana is `Inconclusive` (the tenant answered): the planner should shrink the call, not call the tenant
 `unreachable`. Sentinel maps its cut query to `truncated` because its chunk still holds a partial table; a cut
 Elastic preview returns no counts at all, so "cannot say" (`Inconclusive`) is the honest answer, and the executor
@@ -232,8 +232,8 @@ capability stays `no` until 18 records them.
   advanced operators (06b `Unknown`), the planner replays run by run, which at 10,800 runs exceeds
   `max_queries_per_rule` and samples: the plan table says so.
 - *Retention* is the default search span, 31 days, with no request (`MAX_SPAN`), so the planner clips the window.
-- *Timeouts.* `Limits.request_timeout` is `REQUEST_TIMEOUT` (150 s), which the executor builds the tenant's
-  transport from (`exec::http_settings`); the search asks for the same. A chunk that times out or answers `408`, `502`,
+- *Timeouts.* `Limits.request_timeout` is `REQUEST_TIMEOUT` (150 s), which the client waits (`backtest_connection`
+  builds its read timeout, `exec::read_timeout`); the search sets no timeout of its own. A chunk that times out or answers `408`, `502`,
   `503` or `504` is never sent again: the table so far is `truncated`, or, when no chunk answered,
   `Inconclusive` (the planner shrinks the chunk), never `unreachable`. A `429` or `5xx` at the sign-in is
   `Inconclusive` with its status; a `401` or `403` there is `Authentication`.
@@ -271,7 +271,7 @@ request after the first. The test rule has 3 calls a minute: a `Pace` held by th
 **Request timeout.** `Limits.request_timeout` is `REQUEST_TIMEOUT` (12 minutes: the 10-minute `SERVER_WAIT`,
 **unverified**, the API states no bound, and a margin). The transport waits for an answer's head for the tenant's
 `HttpSettings.timeout` plus its connect timeout and a request's own `.timeout()` cannot lengthen that, so the backtest
-connection is built with `exec::http_settings`, which raises the tenant's timeout to the limit; this file sets no
+connection is built with `exec::read_timeout`, which raises the client's read timeout to the limit; this file sets no
 per-request timeout. A tenant connected without it cuts a longer run and ends `incomplete`. A client timeout, a `504`
 and a stream that stops before `progressPercent` reaches 100 are a cut call: `ConnectorError::Inconclusive`, and the
 executor must end the tenant `incomplete`, never `within`.
@@ -339,8 +339,8 @@ read-only, and `tests/backtest_datadog.rs` checks every request it sent at runti
 **The least privilege a Datadog backtest needs** (for 09 and 18 to collect): an application key with
 `logs_read_data` (Logs Aggregate) and, for the retention, `logs_read_config`; without the second the retention is
 unknown (`None`): the documented 12 to 15 months is a floor of what Datadog keeps, not what the tenant's index says, so it is never reported as the retention. No Cloud
-SIEM scope: a backtest reads no rule and no signal. A backtest tenant is connected with
-`backtest::datadog::http_settings()` (90 s), because the transport gives every call the tenant's read timeout.
+SIEM scope: a backtest reads no rule and no signal. A backtest tenant's client waits `Limits.request_timeout`
+(`AGGREGATE_WAIT`, 90 s), which `backtest_connection` applies to its read timeout; no request sets a timeout of its own.
 
 **Datadog's counts (11i).** Everything is Logs Aggregate: `bins` is a `timeseries` `count` at the rule's window,
 one facet per model column; `rows` is the same at one minute, one observation per (minute, group) that matched
@@ -558,9 +558,11 @@ to the platform's, `Measurement.phase_peak` to the result's, and `compile::backt
 - **Retries and pace.** The executor paces once per request and does not count an attempt a backtester sends
   again, so a backtester that resends must do so under its own pace, which holds the resend to the vendor's
   rate (Sentinel and Elastic resend after a 429, 502, 503, 408 or 401 under their own `Pace`; the executor's pacer
-  does not resend). `backtest_connection` builds the tenant's client with `exec::http_settings(&limits, &settings)`
-  from the platform's own `limits()`, so its read timeout is at least `Limits.request_timeout`; a request's own
-  timeout cannot lengthen the client's. A caller does not call `http_settings` itself.
+  does not resend). `backtest_connection` builds the tenant's client with `HttpClient::with_read_timeout` and
+  `exec::read_timeout(&limits, &settings)` from the platform's own `limits()`, so its read timeout (the client's own;
+  `HttpSettings` is untouched) is at least `Limits.request_timeout`; the tenant's `timeout`, its connect timeout, is untouched, so an unreachable
+  tenant fails as fast as in a deploy. A request's own timeout cannot lengthen the client's, so no backtester sets one.
+  A caller does not build the client itself.
 - **Failure classes.** `Refused` on a main query is `ExecError::Rejected`; every `ExecError` is reported `unreachable` (level
   `unmeasured`) with `reason()` as its reason, `Rejected` included, never `unsupported`, which would pass at `info`; a
   credential the tenant does not accept must be `ConnectorError::Authentication` (`unreachable`, `credentials`),
@@ -671,8 +673,11 @@ run-by-run and a sampled rule.
 deploy, and the query adds only its source filter. A rule that names none gets no count: its presence reads
 `unknown` (`None`), never 0. A backtester that reads no scope keeps `Backtester::counts_scope_source` at
 `false`, and the executor does not send it a `Scope` request. Elastic counts a scope for Kibana KQL and EQL
-rules too (the span alone filters it); ES|QL names its index in its `FROM`. A rule on a data view (the
-`#data_view:` scope marker) asks for no count: the view's indices are Kibana's.
+rules too (the span alone filters it); ES|QL names its index in its `FROM`. A replay of a rule on a data view (the
+`#data_view:` scope marker) asks for its count like any other: the executor resolves the marker to the view's
+indices on every request. A native plan resolves nothing, so it asks for none. A rule that names no scope but reads
+the tenant's default (a Graylog rule with no `streams`, an Elastic KQL, EQL or Lucene rule with no `index`) gets no
+count: its presence reads `unknown` (follow-up).
 
 **Time-relative text.** A text that reads the clock is rebased per run (`Rebase::Rewritten`), left to the
 platform (`Rebase::JobParameter`), or replayed as written with `time_relative_query` and `estimated`.
@@ -926,7 +931,7 @@ the capability stays `no` until issue 18).
 - **Streams** are the request's `scope` (the aliases the block names; #3719) through `resolve_streams`, else the tenant's
   default, as deploy falls back; a source count with no `scope` uses its filter's `sources`. `stream_categories` are not read.
 - **Failures.** 401/403 `Authentication`; 408/429/502/503 resent through the pacer after `Retry-After`, then
-  `Inconclusive`; 504 or no answer in the client's wait (a request's own timeout cannot lengthen the tenant's 30 s connect + read: connect a backtest tenant with `graylog::http_settings()`, 90 s; `Limits.request_timeout` replaces this once #3698 lands) is never resent: `truncated` when
+  `Inconclusive`; 504 or no answer in the client's wait (`Limits.request_timeout`, 90 s, which `backtest_connection` applies to the tenant's read timeout; no request sets a timeout of its own) is never resent: `truncated` when
   rows were read, else `Inconclusive` (never `unreachable`). An answer with a non-empty `errors` is `partial`. Unset
   credentials are `MissingCredential`. Texts are fixed: the vendor's words never reach a result.
 - **Pacing.** A process-wide `Pacer` (120 a minute per tenant) takes every send, a retry included; the transport never
@@ -935,17 +940,38 @@ the capability stays `no` until issue 18).
   views, and the verbs `PUT`, `DELETE`, `PATCH`.
 - **Least privilege:** a token that may search the streams; no write permission on definitions, notifications or streams.
 
-### The rule's own sources: `scope` (#3719)
+## 11g. The rule's own sources: `scope` (#3719)
 
-A rule can name where it reads in its block (Elastic's `index`, Graylog's `streams`), not in its query. `Extracted.scope`
-holds what the block names as deploy sends it, empty when it names none; the planner copies it to `RowsRequest`,
-`BinsRequest` and `SourceRequest`; the Elastic and Graylog backtesters read it when it is not empty and the tenant's
-default otherwise. Every other platform names its sources in the query text and ignores it. Elastic: ES|QL has none (its
-`FROM`); a rule on a `data_view_id` has the marker `#data_view:<id>` (`DATA_VIEW_SCOPE_PREFIX`; deploy sends the id and
-prefers it to `index`, and the view's indices are Kibana's). The native preview ignores the marker and runs the rule as
-deployed; the replay refuses it as unsupported, in fixed words. Tests:
-`crates/opentide-compile/tests/backtest_scope.rs` (extraction agrees with the compiler's body and `stream_aliases`), the
-planner's scope test, and a block-named index or stream is the one queried (`backtest_elastic.rs`, `backtest_graylog.rs`).
+A rule can name where it reads in its block (Elastic's `index` or `data_view_id`, Graylog's `streams`), not in its query.
+`Extracted.scope` holds what the block names as deploy sends it, empty when it names none; the planner copies it to
+`RowsRequest`, `BinsRequest` and `SourceRequest`; the Elastic and Graylog backtesters read it when it is not empty and the
+tenant's default otherwise. Every other platform names its sources in the query text and ignores it.
+
+- **Elastic.** ES|QL has none (its `FROM`). Deploy sends the data view and leaves `index` out when a block has both, so
+  the view wins: its scope is the marker `#data_view:<id>` (`DATA_VIEW_SCOPE_PREFIX`; `#` is not valid in an index name).
+  The native preview ignores the marker and runs the rule as deployed. A replay resolves it before any search:
+  `Backtester::scope` (a defaulted trait method; the executor calls it once per execution that is not native, through the
+  same pace, deadline and cancellation as a search, and sends the requests with what it returns). Elastic reads the view
+  with the `GET` `validate --live` sends and replays over its `title` (the index pattern) only when the view defines no
+  `runtimeFieldMap`, **unverified for exotic views** (an alias, a cross-cluster pattern). Any other outcome is
+  `ExecError::Unsupported(UnsupportedScope)` with a fixed word (`data_view_runtime_fields`, `data_view_unreadable`),
+  decided before a search is sent and whatever the `GET` answers (403, 404, 429, a timeout, an unreadable body): the
+  result is `unsupported`, never `unreachable`, because a read-only credential, which the spec recommends, may be refused
+  the view. An unset credential, an unreachable tenant and a cancelled run are the tenant's. The resolution is memoised
+  for one execution (one `GET`, not one per chunk); a later execution of another rule on the same view reads it again.
+  The one place that reads the marker is `resolve_scope`, beside a guard in `indices()` that refuses an unresolved marker.
+- **Graylog.** The block's `streams`, as deploy sends them; the tenant's `streams` when it names none. Aliases are resolved
+  through the tenant's `stream_ids` table **only**, as deploy does: a raw 24-hex id is refused (`graylog_alias_unknown`).
+  A rule with `stream_categories` is `Unsupported` at extraction: the deployed definition searches every stream of each
+  category, and the search API is not recorded to take them, so the replay would read the listed streams or, with none,
+  every stream.
+- **Data presence is not wired here.** No production plan sends a `SourceRequest` for Elastic or Graylog yet (#3763), so the
+  scope precedence in `source_events` is reached from tests only. When #3763 wires it, a native data-view plan's count
+  carries the marker and is dropped as auxiliary, which is safe and wants a test there.
+- **Tests.** `crates/opentide-compile/tests/backtest_scope.rs` (extraction agrees with the compiler's body and
+  `stream_aliases`), the extraction unit tests and fixtures, the planner's scope test, the executor tests of `scope`
+  (`backtest_exec.rs`), and `backtest_elastic.rs`/`backtest_graylog.rs` (a block-named index or stream is the one queried; each
+  data-view outcome, through the executor).
 
 ## 04d. Enumerating a schedule's runs
 

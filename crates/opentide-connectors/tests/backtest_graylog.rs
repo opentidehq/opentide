@@ -15,6 +15,7 @@ use std::time::{Duration, Instant};
 
 use opentide_analysis::backtest::SourceFilter;
 use opentide_compile::backtest::{Clock, Observation};
+use opentide_connectors::backtest::exec::read_timeout;
 use opentide_connectors::backtest::graylog::{
     Caps, GraylogBacktest, MAX_BINS, MAX_ROWS, REQUEST_TIMEOUT, SERVER_WAIT,
 };
@@ -27,7 +28,9 @@ use opentide_connectors::credentials::Mode as Resolve;
 use opentide_connectors::error::ConnectorError;
 use opentide_connectors::graylog::{Graylog, http_defaults};
 use opentide_connectors::pace::Pacer;
-use opentide_connectors::{Environment, HttpClient, Platform, Tenant};
+use opentide_connectors::{
+    Environment, HttpClient, HttpSettings, Platform, Tenant, backtest_connection,
+};
 use opentide_core::LanguageId;
 use serde_json::{Value, json};
 use tokio_util::sync::CancellationToken;
@@ -107,6 +110,27 @@ impl Stand {
     }
 
     async fn with_streams(token_set: bool, streams: &str) -> Self {
+        Self::connect(token_set, streams, &http_defaults(), false).await
+    }
+
+    /// A tenant on `settings`, plainly connected (a test's own timeout).
+    async fn with_settings(settings: &HttpSettings) -> Self {
+        Self::connect(true, "streams = [\"sysmon\"]\n", settings, false).await
+    }
+
+    /// A tenant connected as the executor connects one: `backtest_connection`
+    /// on the settings [`http_settings`] makes of `base` and the backtester's
+    /// own limits, so a request may wait [`Limits::request_timeout`].
+    async fn through_backtest_connection(base: &HttpSettings) -> Self {
+        Self::connect(true, "streams = [\"sysmon\"]\n", base, true).await
+    }
+
+    async fn connect(
+        token_set: bool,
+        streams: &str,
+        settings: &HttpSettings,
+        through: bool,
+    ) -> Self {
         let server = MockServer::start().await;
         let setup = format!(
             "ssl = true\nurl = \"{}\"\ntoken = \"${{GL_TOKEN}}\"\n{streams}\n\
@@ -123,16 +147,25 @@ impl Stand {
         } else {
             Resolve::Counting
         };
-        let tenant = Tenant::from_setup(
-            "graylog",
-            "graylog-prod",
-            &setup,
-            &env,
-            mode,
-            &http_defaults(),
-        )
-        .unwrap();
-        let http = HttpClient::new(&tenant.label, &tenant.http, &env, None).unwrap();
+        let (tenant, http) = if through {
+            let (tenant, http, _) = backtest_connection(
+                "graylog",
+                "graylog-prod",
+                &setup,
+                None,
+                &env,
+                settings,
+                None,
+            )
+            .unwrap();
+            (tenant, http)
+        } else {
+            let tenant =
+                Tenant::from_setup("graylog", "graylog-prod", &setup, &env, mode, settings)
+                    .unwrap();
+            let http = HttpClient::new(&tenant.label, &tenant.http, &env, None).unwrap();
+            (tenant, http)
+        };
         Self {
             server,
             tenant,
@@ -269,12 +302,11 @@ fn the_request_outlasts_the_servers_wait() {
 }
 
 #[test]
-fn a_backtest_tenant_is_connected_with_a_read_timeout_past_the_servers_wait() {
-    // A request's own timeout cannot lengthen the client's: the tenant's does.
-    let settings = opentide_connectors::backtest::graylog::http_settings();
-    assert_eq!(settings.timeout, REQUEST_TIMEOUT);
-    assert!(settings.timeout > SERVER_WAIT);
+fn a_backtest_tenant_keeps_its_connect_timeout_and_reads_past_the_servers_wait() {
+    let limits = backtester(Caps::default()).limits();
     assert_eq!(http_defaults().timeout, Duration::from_secs(30));
+    assert_eq!(read_timeout(&limits, &http_defaults()), REQUEST_TIMEOUT);
+    assert!(REQUEST_TIMEOUT > SERVER_WAIT);
 }
 
 #[tokio::test]
@@ -904,19 +936,28 @@ async fn a_gateway_timeout_after_a_read_keeps_the_table_and_is_truncated() {
     assert!(rows.truncated);
 }
 
-#[tokio::test]
-async fn no_answer_in_time_is_a_cut_search_not_an_unreachable_tenant() {
-    let stand = Stand::new().await;
+/// A tenant whose own timeout is 300 ms (so its client reads for at most
+/// 600 ms: the connect limit and the timeout).
+fn short_timeout() -> HttpSettings {
+    HttpSettings {
+        timeout: Duration::from_millis(300),
+        ..http_defaults()
+    }
+}
+
+async fn slow(stand: &Stand, seconds: u64) {
     Mock::given(method("POST"))
         .and(path(MESSAGES))
-        .respond_with(fixture("rows_two").set_delay(Duration::from_secs(3)))
+        .respond_with(fixture("rows_two").set_delay(Duration::from_secs(seconds)))
         .mount(&stand.server)
         .await;
-    let caps = Caps {
-        timeout: Duration::from_millis(300),
-        ..Caps::default()
-    };
-    let error = backtester(caps)
+}
+
+#[tokio::test]
+async fn no_answer_in_time_is_a_cut_search_not_an_unreachable_tenant() {
+    let stand = Stand::with_settings(&short_timeout()).await;
+    slow(&stand, 3).await;
+    let error = backtester(Caps::default())
         .rows(stand.cx(), &rows_request("x", &[], span()))
         .await
         .unwrap_err();
@@ -926,6 +967,37 @@ async fn no_answer_in_time_is_a_cut_search_not_an_unreachable_tenant() {
     );
     // And it was not sent again.
     assert_eq!(stand.received().await.len(), 1);
+}
+
+#[tokio::test]
+async fn an_answer_slower_than_the_tenants_timeout_is_waited_for_through_the_executors_connection()
+{
+    // 300 ms of timeout reads for 600 ms; the answer takes a second
+    let stand = Stand::through_backtest_connection(&short_timeout()).await;
+    // the first page answers after a second, the next is empty
+    Mock::given(method("POST"))
+        .and(path(MESSAGES))
+        .respond_with(fixture("rows_two").set_delay(Duration::from_secs(1)))
+        .up_to_n_times(1)
+        .mount(&stand.server)
+        .await;
+    stand.serve(MESSAGES, "rows_empty").await;
+    let rows = backtester(Caps::default())
+        .rows(stand.cx(), &rows_request("x", &[], span()))
+        .await
+        .unwrap();
+    assert_eq!(rows.observations.len(), 2);
+    assert!(!rows.truncated);
+}
+
+#[test]
+fn the_backtesters_request_timeout_is_the_servers_wait_and_a_margin() {
+    let limits = backtester(Caps::default()).limits();
+    assert_eq!(limits.request_timeout, Duration::from_secs(90));
+    assert_eq!(
+        read_timeout(&limits, &short_timeout()),
+        Duration::from_secs(90),
+    );
 }
 
 #[tokio::test]
@@ -1540,6 +1612,35 @@ async fn an_alias_the_block_names_that_the_tenant_does_not_define_is_refused_uns
     bins.scope = scoped(&["nope"]);
     assert!(matches!(
         backtest.bins(stand.cx(), &bins).await.unwrap_err(),
+        ConnectorError::Refused { .. }
+    ));
+    assert!(stand.received().await.is_empty());
+}
+
+#[tokio::test]
+async fn a_raw_stream_id_is_refused_as_deploy_refuses_it() {
+    let stand = Stand::new().await;
+    let backtest = backtester(Caps::default());
+    // 24 hex digits: the query runner takes it as an id, deploy refuses it.
+    let raw = "65f0c0ffee0123456789ffff";
+    let mut rows = rows_request("x", &[], span());
+    rows.scope = scoped(&[raw]);
+    let error = backtest.rows(stand.cx(), &rows).await.unwrap_err();
+    assert_eq!(
+        error.to_string(),
+        format!(
+            "graylog_alias_unknown: stream alias(es) {raw} are not in tenant graylog-prod's \
+             stream_ids table"
+        )
+    );
+    // The id of a table entry named by its id is not its alias either.
+    let mut source = source_request(&[], span());
+    source.scope = scoped(&[STREAM_ID]);
+    assert!(matches!(
+        backtest
+            .source_events(stand.cx(), &source)
+            .await
+            .unwrap_err(),
         ConnectorError::Refused { .. }
     ));
     assert!(stand.received().await.is_empty());

@@ -15,6 +15,7 @@ use jiff::Timestamp;
 use opentide_analysis::backtest::SourceFilter;
 use opentide_compile::Json;
 use opentide_compile::backtest::Observation;
+use opentide_connectors::backtest::exec::read_timeout;
 use opentide_connectors::backtest::sentinel::{
     self, Clock, Endpoints, Pace, SentinelBacktest, bins_text, rows_text,
 };
@@ -26,7 +27,7 @@ use opentide_connectors::credentials::Mode;
 use opentide_connectors::retry::RetryPolicy;
 use opentide_connectors::token::TokenCache;
 use opentide_connectors::{
-    ConnectorError, Environment, HttpClient, HttpSettings, Platform, Tenant,
+    ConnectorError, Environment, HttpClient, HttpSettings, Platform, Tenant, backtest_connection,
 };
 use opentide_core::LanguageId;
 use tokio_util::sync::CancellationToken;
@@ -82,6 +83,17 @@ impl Stand {
     }
 
     async fn with_settings(settings: HttpSettings) -> Self {
+        Self::connect(settings, false).await
+    }
+
+    /// A tenant connected as the executor connects one: `backtest_connection`
+    /// on the settings [`http_settings`] makes of `base` and the backtester's
+    /// own limits, so a request may wait [`Limits::request_timeout`].
+    async fn through_backtest_connection(base: HttpSettings) -> Self {
+        Self::connect(base, true).await
+    }
+
+    async fn connect(settings: HttpSettings, through: bool) -> Self {
         let server = MockServer::start().await;
         Mock::given(method("POST"))
             .and(path(format!("/{TENANT_ID}/oauth2/v2.0/token")))
@@ -98,9 +110,18 @@ impl Stand {
         ))
         .unwrap();
         let env = Environment::default().with("AZURE_CLIENT_SECRET", SECRET);
-        let tenant =
-            Tenant::from_setup("sentinel", "soc", &setup, &env, Mode::Required, &settings).unwrap();
-        let http = HttpClient::new(&tenant.label, &tenant.http, &env, None).unwrap();
+        let (tenant, http) = if through {
+            let (tenant, http, _) =
+                backtest_connection("sentinel", "soc", &setup, None, &env, &settings, None)
+                    .unwrap();
+            (tenant, http)
+        } else {
+            let tenant =
+                Tenant::from_setup("sentinel", "soc", &setup, &env, Mode::Required, &settings)
+                    .unwrap();
+            let http = HttpClient::new(&tenant.label, &tenant.http, &env, None).unwrap();
+            (tenant, http)
+        };
         Self {
             server,
             tenant,
@@ -286,7 +307,6 @@ async fn an_nrt_rule_is_read_on_the_ingest_time() {
     let stand = Stand::new().await;
     stand.answer("rows").await;
     let request = RowsRequest {
-        scope: Vec::new(),
         clock: Clock::Ingest,
         ..rows_request("2026-12-01T10:00:00Z", "2026-12-01T10:01:00Z")
     };
@@ -313,7 +333,6 @@ async fn an_nrt_rule_that_projects_is_filtered_before_the_projection() {
     let stand = Stand::new().await;
     stand.answer("rows").await;
     let request = RowsRequest {
-        scope: Vec::new(),
         text: "SecurityEvent | project Account, Computer".into(),
         clock: Clock::Ingest,
         ..rows_request("2026-12-01T10:00:00Z", "2026-12-01T10:01:00Z")
@@ -339,7 +358,6 @@ async fn an_nrt_rule_that_drops_the_clock_column_is_an_error_not_a_zero() {
         )
         .await;
     let request = RowsRequest {
-        scope: Vec::new(),
         clock: Clock::Ingest,
         ..rows_request("2026-12-01T10:00:00Z", "2026-12-01T10:01:00Z")
     };
@@ -356,7 +374,6 @@ async fn an_nrt_count_is_binned_on_the_ingest_time() {
     let stand = Stand::new().await;
     stand.answer("bins").await;
     let request = BinsRequest {
-        scope: Vec::new(),
         clock: Clock::Ingest,
         ..bins_request("2026-12-01T10:00:00Z", "2026-12-01T10:15:00Z")
     };
@@ -381,7 +398,6 @@ async fn an_nrt_rule_whose_query_does_not_parse_is_refused_and_nothing_is_sent()
     stand.answer("rows").await;
     for text in ["SecurityEvent | where (", "", "let x = 1;"] {
         let request = RowsRequest {
-            scope: Vec::new(),
             text: text.into(),
             clock: Clock::Ingest,
             ..rows_request("2026-12-01T10:00:00Z", "2026-12-01T10:01:00Z")
@@ -397,7 +413,6 @@ async fn an_nrt_rule_whose_query_does_not_parse_is_refused_and_nothing_is_sent()
             "{text:?}"
         );
         let bins = BinsRequest {
-            scope: Vec::new(),
             text: text.into(),
             clock: Clock::Ingest,
             ..bins_request("2026-12-01T10:00:00Z", "2026-12-01T10:15:00Z")
@@ -492,7 +507,6 @@ fn records(count: usize) -> serde_json::Value {
 
 fn no_columns() -> RowsRequest {
     RowsRequest {
-        scope: Vec::new(),
         columns: Vec::new(),
         ..rows_request("2026-12-01T10:00:00Z", "2026-12-01T11:00:00Z")
     }
@@ -533,7 +547,6 @@ async fn a_partial_result_keeps_its_rows_and_says_partial() {
     stand.answer("partial").await;
     let request = rows_request("2026-12-01T10:00:00Z", "2026-12-01T11:00:00Z");
     let request = RowsRequest {
-        scope: Vec::new(),
         columns: vec!["Account".into()],
         ..request
     };
@@ -554,7 +567,6 @@ async fn a_partial_result_that_ran_out_of_time_is_also_truncated() {
     let stand = Stand::new().await;
     stand.answer("timeout").await;
     let request = RowsRequest {
-        scope: Vec::new(),
         columns: vec!["Account".into()],
         ..rows_request("2026-12-01T10:00:00Z", "2026-12-01T11:00:00Z")
     };
@@ -580,7 +592,6 @@ async fn a_partial_chunk_makes_the_whole_answer_partial() {
     let stand = Stand::new().await;
     stand.answer("partial").await;
     let mut request = RowsRequest {
-        scope: Vec::new(),
         columns: vec!["Account".into()],
         ..rows_request("2026-12-01T10:00:00Z", "2026-12-02T10:00:00Z")
     };
@@ -595,7 +606,6 @@ async fn a_row_with_no_readable_time_is_refused_not_dropped() {
     let stand = Stand::new().await;
     stand.answer("no_time").await;
     let request = RowsRequest {
-        scope: Vec::new(),
         columns: vec!["Account".into()],
         ..rows_request("2026-12-01T10:00:00Z", "2026-12-01T11:00:00Z")
     };
@@ -907,11 +917,15 @@ async fn queries_in_flight_are_bounded_by_the_slots() {
 
 // --- the server's limits, the timeout, the 401 ---------------------------
 
-#[tokio::test]
-async fn a_query_longer_than_the_tenants_timeout_is_waited_for() {
-    // the tenant's read timeout is 1 s; the server answers after 1.5 s
-    let stand = Stand::with_settings(HttpSettings {
-        timeout: Duration::from_secs(1),
+/// A tenant whose own timeout is 300 ms (so its client reads for at most
+/// 600 ms: the connect limit and the timeout), and a workspace that answers
+/// `rows` after one second.
+async fn a_slow_answer(
+    connect: fn(HttpSettings) -> std::pin::Pin<Box<dyn std::future::Future<Output = Stand>>>,
+) -> Stand {
+    let stand = connect(HttpSettings {
+        timeout: Duration::from_millis(300),
+        retry: RetryPolicy::none(),
         ..HttpSettings::default()
     })
     .await;
@@ -920,10 +934,17 @@ async fn a_query_longer_than_the_tenants_timeout_is_waited_for() {
         .respond_with(
             ResponseTemplate::new(200)
                 .set_body_json(fixture("rows"))
-                .set_delay(Duration::from_millis(1500)),
+                .set_delay(Duration::from_secs(1)),
         )
         .mount(&stand.server)
         .await;
+    stand
+}
+
+#[tokio::test]
+async fn a_query_longer_than_the_tenants_timeout_is_waited_for_through_the_executors_connection() {
+    let stand =
+        a_slow_answer(|settings| Box::pin(Stand::through_backtest_connection(settings))).await;
     let request = rows_request("2026-12-01T10:00:00Z", "2026-12-01T11:00:00Z");
     let rows = stand.backtester().rows(stand.cx(), &request).await.unwrap();
     assert_eq!(rows.observations.len(), 3);
@@ -932,12 +953,37 @@ async fn a_query_longer_than_the_tenants_timeout_is_waited_for() {
 }
 
 #[tokio::test]
+async fn the_same_answer_on_a_connection_that_was_not_raised_is_cut_and_truncated() {
+    let stand = a_slow_answer(|settings| Box::pin(Stand::with_settings(settings))).await;
+    let request = rows_request("2026-12-01T10:00:00Z", "2026-12-01T11:00:00Z");
+    let rows = stand.backtester().rows(stand.cx(), &request).await.unwrap();
+    assert!(rows.observations.is_empty());
+    assert!(rows.truncated);
+    assert_eq!(stand.queries().await.len(), 1);
+}
+
+#[test]
+fn the_backtesters_request_timeout_is_the_servers_wait_and_a_margin() {
+    let limits = SentinelBacktest::default().limits();
+    assert_eq!(limits.request_timeout, Duration::from_secs(630));
+    assert_eq!(
+        read_timeout(&limits, &HttpSettings::default()),
+        Duration::from_secs(630),
+    );
+}
+
+#[tokio::test]
 async fn a_request_that_times_out_is_truncated_and_not_sent_again() {
     let retry = RetryPolicy {
         max_retries: 2,
         base_delay: Duration::from_millis(1),
     };
-    let stand = Stand::with_retry(retry).await;
+    let stand = Stand::with_settings(HttpSettings {
+        retry,
+        timeout: Duration::from_millis(300),
+        ..HttpSettings::default()
+    })
+    .await;
     Mock::given(method("POST"))
         .and(path(QUERY_PATH))
         .respond_with(
@@ -948,8 +994,7 @@ async fn a_request_that_times_out_is_truncated_and_not_sent_again() {
         .mount(&stand.server)
         .await;
     let request = rows_request("2026-12-01T10:00:00Z", "2026-12-01T11:00:00Z");
-    let backtester = stand.backtester().timeout(Duration::from_millis(300));
-    let rows = backtester.rows(stand.cx(), &request).await.unwrap();
+    let rows = stand.backtester().rows(stand.cx(), &request).await.unwrap();
     assert_eq!(
         rows,
         opentide_connectors::backtest::Rows {
@@ -1022,7 +1067,6 @@ async fn a_response_too_large_is_truncated_by_its_code() {
     let stand = Stand::new().await;
     stand.answer("response_size").await;
     let request = RowsRequest {
-        scope: Vec::new(),
         columns: vec!["Account".into()],
         ..rows_request("2026-12-01T10:00:00Z", "2026-12-01T11:00:00Z")
     };
@@ -1037,7 +1081,6 @@ async fn the_words_of_a_partial_message_do_not_truncate_it() {
     let stand = Stand::new().await;
     stand.answer("partial_with_limit_words").await;
     let request = RowsRequest {
-        scope: Vec::new(),
         columns: vec!["Account".into()],
         ..rows_request("2026-12-01T10:00:00Z", "2026-12-01T11:00:00Z")
     };
@@ -1508,7 +1551,6 @@ async fn every_request_is_a_query_or_the_sign_in_and_nothing_else() {
 #[test]
 fn the_texts_of_a_row_and_a_count_query_are_exact() {
     let rows = RowsRequest {
-        scope: Vec::new(),
         text: "  T | where x == 1 ;; \n".into(),
         columns: vec!["a".into(), "Tàble".into(), "it's".into(), "by".into()],
         ..rows_request("2026-12-01T10:00:00Z", "2026-12-01T11:00:00Z")
@@ -1521,7 +1563,6 @@ fn the_texts_of_a_row_and_a_count_query_are_exact() {
          | project opentide_at, ['a'], ['Tàble'], ['it\\'s'], ['by']"
     );
     let bins = BinsRequest {
-        scope: Vec::new(),
         text: "T".into(),
         columns: Vec::new(),
         bin: Duration::from_millis(1500),

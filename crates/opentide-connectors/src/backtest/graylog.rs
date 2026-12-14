@@ -23,10 +23,11 @@
 //!   Whether the text is valid is Graylog's answer (a `400` is
 //!   [`ConnectorError::Refused`]).
 //! - **Streams** are the request's `scope`, the aliases the rule's block
-//!   names, resolved to ids as deploy resolves them ([`resolve_streams`]), and
+//!   names, resolved to ids as deploy resolves them ([`stream_ids`]), and
 //!   the tenant's `streams` when the block names none (as deploy does). A
 //!   source count with no `scope` uses its `SourceFilter::sources`, then the
-//!   tenant's. `stream_categories` are not read.
+//!   tenant's. A rule with `stream_categories` is unsupported at extraction: the
+//!   search API is not recorded to take them.
 //! - **A window is half-open, `[start, end)`.** Graylog's absolute range
 //!   includes its `to`, so the request's `to` is `end` less a millisecond (the
 //!   resolution of a Graylog timestamp), and the rows read are clamped to the
@@ -50,7 +51,7 @@
 //! # Completeness
 //!
 //! - A `504`, or no answer within the client's wait (see [`REQUEST_TIMEOUT`]:
-//!   the tenant's timeout, which [`http_settings`] sets past
+//!   the client's read timeout, which [`Limits::request_timeout`] sets past
 //!   [`SERVER_WAIT`], what Graylog gives a search), is **not** `unreachable`
 //!   and is never sent again: what was read before is `truncated` (a partial
 //!   table), and with nothing read it is [`ConnectorError::Inconclusive`].
@@ -98,7 +99,7 @@ use super::{
 use crate::answer::{Answer, Credentials};
 use crate::connector::{BoxFuture, TenantContext, TimeWindow, utc_z};
 use crate::error::{ConnectorError, is_inconclusive};
-use crate::graylog::{MESSAGES_PATH, PLATFORM, REQUESTED_BY, resolve_streams};
+use crate::graylog::{MESSAGES_PATH, PLATFORM, REQUESTED_BY};
 use crate::pace::Pacer;
 use crate::retry::Attempt;
 
@@ -131,14 +132,15 @@ pub(crate) const FORBIDDEN: &[&str] = &[
 /// `search` timeout.
 pub const SERVER_WAIT: Duration = Duration::from_secs(60);
 
-/// How long a backtest wants to wait for an answer: [`SERVER_WAIT`] and a margin
-/// for the answer to arrive. **A request's own timeout cannot lengthen the
-/// client's**: the transport waits at most the tenant's connect and read
-/// timeouts together (60 s at Graylog's usual 30 s), so a tenant meant to
-/// outlast a slow search is connected with [`http_settings`], whose read
-/// timeout is this. Until then a search that takes between 60 s and
-/// [`SERVER_WAIT`] is cut by the client, which is the same cut as Graylog's
-/// own `504`: `truncated` or `Inconclusive`, never `unreachable`.
+/// How long the client waits for an answer: [`SERVER_WAIT`] and a margin for
+/// the answer to arrive. It is [`Limits::request_timeout`], which the executor
+/// builds the tenant's transport with
+/// ([`backtest_connection`](crate::backtest_connection)); no request sets a
+/// timeout of its own, which could not lengthen the transport's per-read limit
+/// (the tenant's connect and read timeouts together, 60 s at Graylog's usual
+/// 30 s). A tenant connected otherwise cuts a search that takes longer, which is
+/// the same cut as Graylog's own `504`: `truncated` or `Inconclusive`, never
+/// `unreachable`.
 pub const REQUEST_TIMEOUT: Duration = Duration::from_secs(90);
 
 /// The sort of a message read: Graylog's unique message id, so that
@@ -146,16 +148,6 @@ pub const REQUEST_TIMEOUT: Duration = Duration::from_secs(90);
 /// are never skipped or repeated across a page boundary. The rows are put in
 /// time order after they are read.
 pub const TIEBREAK_SORT: &str = "gl2_message_id";
-
-/// The client settings a backtest tenant is connected with: a read timeout of
-/// [`REQUEST_TIMEOUT`], and the connectors' retries.
-#[must_use]
-pub fn http_settings() -> crate::HttpSettings {
-    crate::HttpSettings {
-        timeout: REQUEST_TIMEOUT,
-        ..crate::graylog::http_defaults()
-    }
-}
 
 /// The most rows one answer holds before it is `truncated`.
 pub const MAX_ROWS: u64 = 500_000;
@@ -204,8 +196,6 @@ pub struct Caps {
     pub group_limit: usize,
     /// Aggregate requests one `bins` call sends.
     pub max_bins: usize,
-    /// How long the client waits for an answer.
-    pub timeout: Duration,
 }
 
 impl Default for Caps {
@@ -216,7 +206,6 @@ impl Default for Caps {
             max_rows: usize::try_from(MAX_ROWS).unwrap_or(usize::MAX),
             group_limit: GROUP_LIMIT,
             max_bins: MAX_BINS,
-            timeout: REQUEST_TIMEOUT,
         }
     }
 }
@@ -397,6 +386,42 @@ enum Reply {
     Body { body: Value, partial: bool },
 }
 
+/// The ids of the stream aliases a rule reads: `aliases`, else the tenant's
+/// `streams`, each through the tenant's `stream_ids` table, **and only through
+/// it**: deploy refuses an alias the table lacks, a 24-hex id included, so the
+/// replay of a rule deploy refuses is refused too (the query runner's
+/// `resolve_streams` accepts a raw id for `--index`).
+fn stream_ids(cx: TenantContext<'_>, aliases: &[String]) -> Result<Vec<String>, ConnectorError> {
+    let names: Vec<String> = if aliases.is_empty() {
+        cx.tenant.list("streams").to_vec()
+    } else {
+        aliases.to_vec()
+    };
+    let table = cx.tenant.table("stream_ids");
+    let mut ids = Vec::new();
+    let mut unknown = Vec::new();
+    for name in &names {
+        match table.iter().find(|(alias, _)| alias == name) {
+            Some((_, id)) => ids.push(id.clone()),
+            None => unknown.push(name.as_str()),
+        }
+    }
+    if unknown.is_empty() {
+        return Ok(ids);
+    }
+    let tenant = &cx.tenant.label.tenant;
+    Err(ConnectorError::refused(
+        PLATFORM,
+        tenant,
+        format!(
+            "graylog_alias_unknown: stream alias(es) {} are not in tenant {tenant}'s stream_ids \
+             table",
+            unknown.join(", ")
+        ),
+        None,
+    ))
+}
+
 /// `to` of an absolute range that includes it: `end` less a millisecond.
 fn last_instant(window: TimeWindow) -> Option<Timestamp> {
     window
@@ -502,7 +527,6 @@ impl GraylogBacktest {
             // it is never `.idempotent()`: the transport sends it once.
             .read_only()
             .body(bytes.to_vec())
-            .timeout(self.caps.timeout)
             .build()
             .map_err(|error| ConnectorError::Setup {
                 platform: PLATFORM.into(),
@@ -625,7 +649,7 @@ impl GraylogBacktest {
                 "Graylog's backtest reads on the message's timestamp only",
             ));
         }
-        let streams = resolve_streams(cx, &request.scope)?;
+        let streams = stream_ids(cx, &request.scope)?;
         let mut fields = vec!["timestamp".to_owned()];
         for column in &request.columns {
             if !fields.contains(column) {
@@ -795,7 +819,7 @@ impl GraylogBacktest {
             .ok()
             .filter(|width| width.as_secs() > 0)
             .ok_or_else(|| unsupported(&tenant, "a bin must be at least a second"))?;
-        let streams = resolve_streams(cx, &request.scope)?;
+        let streams = stream_ids(cx, &request.scope)?;
         let mut out = Bins::default();
         let mut sent = 0_usize;
         let mut start = request.span.start;
@@ -849,13 +873,13 @@ impl GraylogBacktest {
         let tenant = cx.tenant.label.tenant.clone();
         Self::only_lucene(&tenant, request.language)?;
         // The rule's own streams, else those its source filter names, else
-        // the tenant's (`resolve_streams` falls back on an empty list).
+        // the tenant's (`stream_ids` falls back on an empty list).
         let named = if request.scope.is_empty() {
             &request.filter.sources
         } else {
             &request.scope
         };
-        let streams = resolve_streams(cx, named)?;
+        let streams = stream_ids(cx, named)?;
         // Data presence counts the rule's source only, never its detection
         // logic (spec, "Data presence"): the messages of its streams, with no
         // query filter. With no stream there is no source to count, and the
@@ -975,7 +999,6 @@ mod tests {
     #[test]
     fn the_request_waits_longer_than_the_server_does() {
         assert!(REQUEST_TIMEOUT > SERVER_WAIT);
-        assert_eq!(Caps::default().timeout, REQUEST_TIMEOUT);
     }
 
     #[test]

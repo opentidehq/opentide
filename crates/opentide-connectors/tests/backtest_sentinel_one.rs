@@ -18,6 +18,7 @@ use jiff::Timestamp;
 use opentide_analysis::backtest::SourceFilter;
 use opentide_compile::Json;
 use opentide_compile::backtest::Clock;
+use opentide_connectors::backtest::exec::read_timeout;
 use opentide_connectors::backtest::sentinel_one::{self, Pace, SentinelOneBacktest, shared_pace};
 use opentide_connectors::backtest::slots::key_of;
 use opentide_connectors::backtest::{
@@ -30,6 +31,7 @@ use opentide_connectors::pace::{Clock as PaceClock, Pacer};
 use opentide_connectors::retry::RetryPolicy;
 use opentide_connectors::{
     ConnectorError, Environment, HttpClient, HttpSettings, Platform, Tenant, TenantLabel,
+    backtest_connection,
 };
 use opentide_core::LanguageId;
 use tokio_util::sync::CancellationToken;
@@ -125,7 +127,18 @@ impl Stand {
         Self::build("soc", retry, Duration::from_secs(120)).await
     }
 
+    /// A tenant connected as the executor connects one: `backtest_connection`
+    /// on the settings [`http_settings`] makes of `base` and the backtester's
+    /// own limits, so a request may wait [`Limits::request_timeout`].
+    async fn through_backtest_connection(timeout: Duration) -> Self {
+        Self::connect("soc", RetryPolicy::none(), timeout, true).await
+    }
+
     async fn build(name: &str, retry: RetryPolicy, timeout: Duration) -> Self {
+        Self::connect(name, retry, timeout, false).await
+    }
+
+    async fn connect(name: &str, retry: RetryPolicy, timeout: Duration, through: bool) -> Self {
         let server = MockServer::start().await;
         let setup: opentide_core::json::Object = toml::from_str(&format!(
             "url = \"{}\"\napi_token = \"$S1_API_TOKEN\"\naccount_id = 4242\nsite_id = 77\n",
@@ -138,16 +151,24 @@ impl Stand {
             timeout,
             ..HttpSettings::default()
         };
-        let tenant = Tenant::from_setup(
-            "sentinel_one",
-            name,
-            &setup,
-            &env,
-            Mode::Required,
-            &settings,
-        )
-        .unwrap();
-        let http = HttpClient::new(&tenant.label, &tenant.http, &env, None).unwrap();
+        let (tenant, http) = if through {
+            let (tenant, http, _) =
+                backtest_connection("sentinel_one", name, &setup, None, &env, &settings, None)
+                    .unwrap();
+            (tenant, http)
+        } else {
+            let tenant = Tenant::from_setup(
+                "sentinel_one",
+                name,
+                &setup,
+                &env,
+                Mode::Required,
+                &settings,
+            )
+            .unwrap();
+            let http = HttpClient::new(&tenant.label, &tenant.http, &env, None).unwrap();
+            (tenant, http)
+        };
         Self {
             server,
             tenant,
@@ -342,7 +363,6 @@ async fn a_name_that_is_not_plain_leaves_the_text_as_it_is() {
     let stand = Stand::new().await;
     stand.start("rows").await;
     let request = RowsRequest {
-        scope: Vec::new(),
         columns: vec!["endpoint.name".into(), "src process".into()],
         ..one_hour()
     };
@@ -403,7 +423,6 @@ async fn a_query_that_matches_nothing_is_empty_not_truncated() {
 async fn an_empty_text_and_another_clock_are_refused_and_nothing_is_sent() {
     let stand = Stand::new().await;
     let blank = RowsRequest {
-        scope: Vec::new(),
         text: "  \n ".into(),
         ..one_hour()
     };
@@ -417,7 +436,6 @@ async fn an_empty_text_and_another_clock_are_refused_and_nothing_is_sent() {
         "the backtest has no PowerQuery to send on soc"
     );
     let ingest = RowsRequest {
-        scope: Vec::new(),
         clock: Clock::Ingest,
         ..one_hour()
     };
@@ -633,7 +651,6 @@ async fn a_row_at_the_end_of_the_window_is_not_in_it_and_one_at_its_start_is() {
     let stand = Stand::new().await;
     stand.start("boundary").await;
     let request = RowsRequest {
-        scope: Vec::new(),
         columns: vec!["endpoint.name".into()],
         ..one_hour()
     };
@@ -657,7 +674,6 @@ async fn a_row_on_the_edge_between_two_chunks_is_counted_once() {
     stand.start_once("at_next_chunk").await;
     stand.start_once("at_next_chunk").await;
     let request = RowsRequest {
-        scope: Vec::new(),
         columns: vec!["endpoint.name".into()],
         chunk_hint: Some(Duration::from_hours(1)),
         span: span("2026-12-01T10:00:00Z", "2026-12-01T12:00:00Z"),
@@ -674,7 +690,6 @@ async fn a_long_span_is_cut_at_multiples_of_the_chunk_one_job_each() {
     let stand = Stand::new().await;
     stand.start("empty").await;
     let request = RowsRequest {
-        scope: Vec::new(),
         chunk_hint: Some(Duration::from_hours(24)),
         ..rows_request("2026-12-01T10:00:00Z", "2026-12-03T10:00:00Z")
     };
@@ -714,7 +729,6 @@ async fn a_span_of_exactly_one_chunk_is_one_job() {
     let stand = Stand::new().await;
     stand.start("empty").await;
     let request = RowsRequest {
-        scope: Vec::new(),
         chunk_hint: Some(Duration::from_hours(24)),
         ..rows_request("2026-12-01T00:00:00Z", "2026-12-02T00:00:00Z")
     };
@@ -803,7 +817,6 @@ async fn a_chunk_asks_for_the_rows_the_cap_leaves_and_one_more() {
     }});
     stand.start_with(200, &second).await;
     let request = RowsRequest {
-        scope: Vec::new(),
         chunk_hint: Some(Duration::from_hours(1)),
         span: span("2026-12-01T10:00:00Z", "2026-12-01T12:00:00Z"),
         ..no_columns()
@@ -819,7 +832,6 @@ async fn a_chunk_asks_for_the_rows_the_cap_leaves_and_one_more() {
 
 fn no_columns() -> RowsRequest {
     RowsRequest {
-        scope: Vec::new(),
         columns: Vec::new(),
         ..one_hour()
     }
@@ -844,7 +856,6 @@ async fn the_cap_held_across_chunks_asks_for_one_and_one_row_more_is_truncated()
     }});
     stand.start_with(200, &second).await;
     let request = RowsRequest {
-        scope: Vec::new(),
         chunk_hint: Some(Duration::from_hours(1)),
         span: span("2026-12-01T10:00:00Z", "2026-12-01T12:00:00Z"),
         ..no_columns()
@@ -876,7 +887,6 @@ async fn a_row_clamped_out_at_the_windows_end_still_shows_the_overflow() {
     }});
     stand.start_with(200, &at_end).await;
     let request = RowsRequest {
-        scope: Vec::new(),
         chunk_hint: Some(Duration::from_hours(1)),
         span: span("2026-12-01T10:00:00Z", "2026-12-01T12:00:00Z"),
         ..no_columns()
@@ -891,7 +901,6 @@ async fn the_consoles_own_count_finds_a_cap_the_rows_do_not_show() {
     let stand = Stand::new().await;
     stand.start("match_count").await;
     let request = RowsRequest {
-        scope: Vec::new(),
         columns: vec!["endpoint.name".into()],
         ..one_hour()
     };
@@ -1117,7 +1126,6 @@ async fn a_504_on_one_chunk_keeps_the_rows_of_the_others() {
         .await;
     stand.start("rows").await;
     let request = RowsRequest {
-        scope: Vec::new(),
         chunk_hint: Some(Duration::from_hours(24)),
         ..rows_request("2026-12-01T10:00:00Z", "2026-12-02T10:00:00Z")
     };
@@ -1129,24 +1137,48 @@ async fn a_504_on_one_chunk_keeps_the_rows_of_the_others() {
     assert_eq!(stand.starts().await.len(), 2);
 }
 
-#[tokio::test]
-async fn a_request_that_times_out_is_truncated_and_not_sent_again() {
-    let retry = RetryPolicy {
-        max_retries: 2,
-        base_delay: Duration::from_millis(1),
+/// A tenant whose own timeout is 300 ms (so its client reads for at most
+/// 600 ms: the connect limit and the timeout), and a console that answers the
+/// start after one second.
+async fn a_slow_start(through: bool) -> Stand {
+    let stand = if through {
+        Stand::through_backtest_connection(Duration::from_millis(300)).await
+    } else {
+        Stand::build("soc", RetryPolicy::none(), Duration::from_millis(300)).await
     };
-    let stand = Stand::with_retry(retry).await;
     Mock::given(method("POST"))
         .and(path(QUERY_PATH))
         .respond_with(
             ResponseTemplate::new(200)
                 .set_body_json(fixture("rows"))
-                .set_delay(Duration::from_secs(2)),
+                .set_delay(Duration::from_secs(1)),
         )
         .mount(&stand.server)
         .await;
-    let backtester = stand.backtester().timeout(Duration::from_millis(300));
-    let rows = backtester.rows(stand.cx(), &one_hour()).await.unwrap();
+    stand
+}
+
+#[tokio::test]
+async fn a_start_slower_than_the_tenants_timeout_is_waited_for_through_the_executors_connection() {
+    let stand = a_slow_start(true).await;
+    let rows = stand
+        .backtester()
+        .rows(stand.cx(), &one_hour())
+        .await
+        .unwrap();
+    assert_eq!(rows.observations.len(), 3);
+    assert!(!rows.truncated);
+}
+
+#[tokio::test]
+async fn a_request_that_times_out_is_truncated_and_not_sent_again() {
+    // the same answer on a connection that was not raised is cut at 600 ms
+    let stand = a_slow_start(false).await;
+    let rows = stand
+        .backtester()
+        .rows(stand.cx(), &one_hour())
+        .await
+        .unwrap();
     assert_eq!(rows, only_truncated());
     assert_eq!(stand.starts().await.len(), 1);
 }
@@ -1155,6 +1187,12 @@ async fn a_request_that_times_out_is_truncated_and_not_sent_again() {
 fn the_request_timeout_is_a_constant_and_below_the_job_wait() {
     assert_eq!(sentinel_one::REQUEST_TIMEOUT, Duration::from_secs(150));
     assert_eq!(sentinel_one::MAX_JOB, Duration::from_secs(600));
+    let limits = SentinelOneBacktest::new().limits();
+    assert_eq!(limits.request_timeout, sentinel_one::REQUEST_TIMEOUT);
+    assert_eq!(
+        read_timeout(&limits, &HttpSettings::default()),
+        Duration::from_secs(150),
+    );
 }
 
 // --- a rate limit ---------------------------------------------------------------------
@@ -1235,7 +1273,6 @@ async fn requests_beyond_the_window_wait_for_it() {
         5,
     ));
     let request = RowsRequest {
-        scope: Vec::new(),
         chunk_hint: Some(Duration::from_hours(24)),
         ..rows_request("2026-12-01T10:00:00Z", "2026-12-05T10:00:00Z")
     };
@@ -1252,7 +1289,6 @@ async fn requests_within_the_window_do_not_wait() {
     let stand = Stand::new().await;
     stand.start("empty").await;
     let request = RowsRequest {
-        scope: Vec::new(),
         chunk_hint: Some(Duration::from_hours(24)),
         ..rows_request("2026-12-01T10:00:00Z", "2026-12-05T00:00:00Z")
     };
