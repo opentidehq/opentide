@@ -172,8 +172,39 @@ It is a test by **endpoint, not by verb**, unlike `tests/drift_read_only.rs`: ev
 a `POST`, so a list of verbs would forbid the backtest itself. The scaffold seeds each file with the endpoints
 the spec names (and the obvious rule writes of Sentinel, Splunk and Carbon Black): Graylog `events/definitions`, Elastic `_bulk_action`, Google SecOps `retrohunts`, Microsoft
 Defender `detectionRules`, Datadog `siem-historical-detections`. Elastic's rule preview is a `POST` that writes
-into the preview index (`elastic.rs` calls it "the one write"): it is not on the list, and 11b says so in its
-own file.
+into the preview index: it is not on the list.
+
+**Elastic's list (11b)** is wider, because the file can reach `Client::call_for` and `es()`: `_bulk_action`,
+`fill_gaps`, the helpers that send a rule's create, replace and delete (`create_rule`, `update_rule`,
+`delete_rule`, `rule_query`, `.rules()`: the rules endpoint is the prefix of the preview's path, so it cannot be
+named by path), the verbs that are never a read (`Method::PUT`, `Method::DELETE`, `Method::PATCH`), `_bulk`,
+`rules/_import`, `/api/detection_engine/signals`, `/api/exception_lists`, `/api/lists`, `/api/cases`,
+`saved_objects`, `/api/actions`, `/api/alerting`, `_run_soon`, `_ml/`, `/_doc`, `/_create`, `_reindex`,
+`_update_by_query`, `_delete_by_query`. `POST` is not on it: every query is one. `tests/backtest_elastic.rs`
+also checks every request a backtest sent at runtime.
+
+**The least privilege an Elastic backtest needs** (for 09 and 18 to collect): native: the Kibana read feature
+for Security (detection rules), `read` on the rule's indices, and `create_index`, `write` and `read` on
+`.preview.alerts-security.alerts-<space>`, which a read-only credential lacks (its `403`, or the preview log's
+security error, is `Authentication`, and the executor falls back to a replay). Replay: `read` and
+`view_index_metadata` on the rule's indices, nothing else.
+
+**`Limits.native_chunk` is a data window.** It keeps the scaffold's meaning: the longest window the planner
+hands one `native()` request. Elastic sets it to one UTC day so daily counts stay whole. Kibana's preview has
+60 seconds of wall-clock per call (`PREVIEW_TIMEOUT`), so `native()` splits its window into preview calls itself:
+the first replays 6 runs, the next are sized from how long it took (`invocations_per_call`), and every internal
+boundary is a `state_reset`. A backtest tenant must be connected with `backtest::elastic::http_settings()`
+(75 s), because the transport gives every call the tenant's read timeout. A 502 or 504 from a proxy in front of
+Kibana is `Inconclusive` (the tenant answered): the planner should shrink the call, not call the tenant
+`unreachable`. Sentinel maps its cut query to `truncated` because its chunk still holds a partial table; a cut
+Elastic preview returns no counts at all, so "cannot say" (`Inconclusive`) is the honest answer, and the executor
+(#3698) must end such a tenant as `incomplete`, never `within`.
+
+**Counting.** A preview's alerts are read from the preview index, at most 1,000 documents per call, so a noisy
+rule is `truncated`, a lower bound with the later days empty. A per-UTC-day `date_histogram` on `@timestamp`
+would count without a document cap; it is a follow-up (see the PR for #3650). A preview's `logs[].warnings`
+other than the maximum-alert warning make the count unknown, so `native()` returns `Inconclusive` rather than a
+complete 0; `NativeAlerts` has no `partial` flag.
 
 ### The capability column
 
