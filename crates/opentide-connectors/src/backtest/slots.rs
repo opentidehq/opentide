@@ -23,6 +23,11 @@ impl Pace {
         Self::on(Pacer::new(requests, window), slots)
     }
 
+    /// The pacer that counts the requests.
+    pub fn pacer(&self) -> &Pacer {
+        &self.pacer
+    }
+
     /// `slots` at once and the requests of `pacer`.
     pub fn on(pacer: Pacer, slots: usize) -> Self {
         Self {
@@ -33,7 +38,7 @@ impl Pace {
 }
 
 /// The pacer's key for a tenant: a digest, so the pacer holds no name.
-pub(crate) fn key_of(tenant: &str) -> u64 {
+pub fn key_of(tenant: &str) -> u64 {
     let mut hasher = DefaultHasher::new();
     tenant.hash(&mut hasher);
     hasher.finish()

@@ -157,9 +157,12 @@ pub const MAX_ROWS: u64 = 100_000;
 const MAX_LEN: usize = 100_000;
 /// The longest a query runs on the server: advanced hunting's 10 minutes.
 pub const QUERY_TIMEOUT: Duration = Duration::from_secs(600);
-/// How much longer than the server's limit a request is held before it is
-/// given up: the client's own timeout must be the longer, or the tenant's 120 s
-/// read timeout cuts a query the server would still answer.
+/// How much longer than the server's limit a request is asked to be held
+/// before it is given up. **A request's own timeout does not lengthen the
+/// transport's read timeout** (the tenant's connect plus `settings.timeout`, 240 s
+/// by default, `transport.rs`): a query that runs longer is cut there as
+/// `truncated` unless the backtest's transport is built with a `settings.timeout`
+/// of at least [`QUERY_TIMEOUT`] (the executor's `Limits.request_timeout`).
 pub const REQUEST_MARGIN: Duration = Duration::from_secs(30);
 /// The longest span one query covers: the 30 days advanced hunting keeps.
 pub const MAX_SPAN: Duration = Duration::from_hours(24 * MAX_LOOKBACK_DAYS as u64);
@@ -217,6 +220,20 @@ impl Default for Endpoints {
 /// [`CONCURRENCY`] at once).
 pub fn pace() -> Pace {
     Pace::new(PACED_REQUESTS, PACE_WINDOW, CONCURRENCY as usize)
+}
+
+/// The pace of one tenant, shared by every backtest of the process: Microsoft's
+/// call limit is the tenant's, not an instance's, so two backtests of one
+/// tenant (rules run side by side) share its slots and its calls a minute.
+pub fn shared_pace(tenant: &TenantLabel) -> Arc<Pace> {
+    static PACES: LazyLock<Mutex<HashMap<TenantLabel, Arc<Pace>>>> = LazyLock::new(Mutex::default);
+    Arc::clone(
+        PACES
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .entry(tenant.clone())
+            .or_insert_with(|| Arc::new(pace())),
+    )
 }
 
 /// The query time a backtest has spent on each tenant: a rolling window, shared
@@ -314,7 +331,9 @@ impl Meter {
 pub struct DefenderBacktest {
     tokens: Arc<crate::token::TokenCache>,
     endpoints: Endpoints,
-    pace: Pace,
+    /// A pace of this backtester's own (a test's); `None` is the tenant's
+    /// process-wide one ([`shared_pace`]).
+    pace: Option<Arc<Pace>>,
     meter: Arc<Meter>,
     timeout: Duration,
     /// The moment retention is counted from; `None` is the system's now.
@@ -334,7 +353,7 @@ impl DefenderBacktest {
         Self {
             tokens,
             endpoints: Endpoints::default(),
-            pace: pace(),
+            pace: None,
             meter: Meter::shared(),
             timeout: QUERY_TIMEOUT + REQUEST_MARGIN,
             now: None,
@@ -347,6 +366,11 @@ impl DefenderBacktest {
     pub fn counting_from(mut self, now: Timestamp) -> Self {
         self.now = Some(now);
         self
+    }
+
+    /// The pace of `tenant`: this backtester's own, else the process's.
+    fn pace_of(&self, tenant: &TenantLabel) -> Arc<Pace> {
+        self.pace.clone().unwrap_or_else(|| shared_pace(tenant))
     }
 
     fn now(&self) -> Timestamp {
@@ -363,7 +387,7 @@ impl DefenderBacktest {
     /// The same backtester on `pace`.
     #[must_use]
     pub fn paced(mut self, pace: Pace) -> Self {
-        self.pace = pace;
+        self.pace = Some(Arc::new(pace));
         self
     }
 
@@ -430,6 +454,11 @@ impl DefenderBacktest {
 
     /// The first table of the answer to each chunk of `span`, joined: the
     /// query of a chunk is `build(chunk)`. Stops once [`MAX_ROWS`] are held.
+    ///
+    /// When the meter is spent on a later chunk the call returns the quota
+    /// error (`Inconclusive`, 429): the rows read from the earlier chunks of
+    /// that call are dropped, and the executor reports the result as a
+    /// `quota_exhausted` lower bound, which already says the count is too low.
     async fn table(
         &self,
         cx: TenantContext<'_>,
@@ -491,6 +520,7 @@ impl DefenderBacktest {
         })?;
         let refreshed = AtomicBool::new(false);
         let last = AtomicU16::new(0);
+        let pace = self.pace_of(&cx.tenant.label);
         // The connector's own retry would send a 504 again (a ten-minute
         // query, again) and would not pass the pacer: the loop is ours, and
         // each send takes a slot and a place in the window.
@@ -498,9 +528,9 @@ impl DefenderBacktest {
             .tenant
             .http
             .retry
-            .wait_out(self.pace.pacer.clock(), cx.cancel, || async {
+            .wait_out(pace.pacer.clock(), cx.cancel, || async {
                 loop {
-                    match self.send_once(cx, &bytes).await? {
+                    match self.send_once(cx, &pace, &bytes).await? {
                         Sent::Done(fetched) => return Ok(Attempt::Done(fetched)),
                         Sent::Limited(status, retry_after) => {
                             last.store(status, Ordering::Relaxed);
@@ -565,13 +595,18 @@ impl DefenderBacktest {
 
     /// One send of the query: a slot and a place in the window, the quota, the
     /// token, the request, and what the status makes of it.
-    async fn send_once(&self, cx: TenantContext<'_>, bytes: &[u8]) -> Result<Sent, ConnectorError> {
+    async fn send_once(
+        &self,
+        cx: TenantContext<'_>,
+        pace: &Pace,
+        bytes: &[u8],
+    ) -> Result<Sent, ConnectorError> {
         let tenant = cx.tenant.label.tenant.clone();
         let _slot = tokio::select! {
-            slot = self.pace.slots.acquire() => slot.map_err(|_| ConnectorError::Cancelled)?,
+            slot = pace.slots.acquire() => slot.map_err(|_| ConnectorError::Cancelled)?,
             () = cx.cancel.cancelled() => return Err(ConnectorError::Cancelled),
         };
-        self.pace.pacer.wait(key_of(&tenant), cx.cancel).await?;
+        pace.pacer.wait(key_of(&tenant), cx.cancel).await?;
         // After the waits: the quota may have been spent while this one stood
         // in line.
         if self.meter.exhausted(&cx.tenant.label) {

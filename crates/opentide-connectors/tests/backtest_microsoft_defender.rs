@@ -18,8 +18,9 @@ use opentide_analysis::backtest::SourceFilter;
 use opentide_compile::Json;
 use opentide_compile::backtest::Clock;
 use opentide_connectors::backtest::microsoft_defender::{
-    self, DefenderBacktest, Endpoints, Meter, Pace, bins_text, rows_text,
+    self, DefenderBacktest, Endpoints, Meter, Pace, bins_text, rows_text, shared_pace,
 };
+use opentide_connectors::backtest::slots::key_of;
 use opentide_connectors::backtest::{
     Backtester, Bin, Bins, BinsRequest, Invocation, NativeRequest, Rows, RowsRequest, SourceEvents,
     SourceRequest,
@@ -182,6 +183,21 @@ impl Stand {
     /// A backtester on this tenant, on a meter and a pace of its own (not the
     /// process's, so tests never spend one another's quota).
     fn backtester(&self) -> DefenderBacktest {
+        DefenderBacktest::new(Arc::new(TokenCache::new()))
+            .paced(microsoft_defender::pace())
+            .at(Endpoints {
+                login: self.server.uri(),
+                hunting: format!("{}{HUNT_PATH}", self.server.uri()),
+            })
+            .metered(Arc::new(Meter::new(
+                microsoft_defender::QUERY_TIME_BUDGET,
+                microsoft_defender::METER_WINDOW,
+            )))
+            .counting_from(at(NOW))
+    }
+
+    /// A backtester with no pace of its own: it takes the tenant's shared one.
+    fn backtester_on_shared_pace(&self) -> DefenderBacktest {
         DefenderBacktest::new(Arc::new(TokenCache::new()))
             .at(Endpoints {
                 login: self.server.uri(),
@@ -1854,4 +1870,49 @@ fn the_texts_of_a_row_and_a_count_query_are_exact() {
         ..rows
     };
     assert_eq!(rows_text(&broken, Clock::Ingest, part), None);
+}
+
+// --- the pace is the tenant's, not an instance's ----------------------------------------
+
+/// How many calls the pace of `tenant` still lets through now: each is counted.
+fn calls_left(tenant: &opentide_connectors::TenantLabel) -> usize {
+    let pace = shared_pace(tenant);
+    let key = key_of(&tenant.tenant);
+    (0..=microsoft_defender::PACED_REQUESTS)
+        .take_while(|_| pace.pacer().reserve(key).is_none())
+        .count()
+}
+
+#[test]
+fn a_tenant_has_one_pace_for_the_whole_process() {
+    let a = opentide_connectors::TenantLabel::new("microsoft_defender", "pace-a");
+    let b = opentide_connectors::TenantLabel::new("microsoft_defender", "pace-b");
+    assert!(Arc::ptr_eq(&shared_pace(&a), &shared_pace(&a)));
+    assert!(!Arc::ptr_eq(&shared_pace(&a), &shared_pace(&b)));
+    assert_eq!(
+        shared_pace(&a).pacer().limit(),
+        microsoft_defender::PACED_REQUESTS
+    );
+}
+
+#[tokio::test]
+async fn two_backtesters_of_one_tenant_spend_one_call_budget() {
+    let stand = Stand::named("shared-pace-tenant").await;
+    stand.answer("empty").await;
+    // two instances, each its own meter, none given a pace of its own
+    let one = stand.backtester_on_shared_pace();
+    let two = stand.backtester_on_shared_pace();
+    one.rows(stand.cx(), &one_hour()).await.unwrap();
+    two.rows(stand.cx(), &one_hour()).await.unwrap();
+    // 30 a minute, two spent by two instances: 28 are left, not 29 or 30
+    assert_eq!(
+        calls_left(&stand.tenant.label),
+        microsoft_defender::PACED_REQUESTS - 2
+    );
+}
+
+#[tokio::test]
+async fn another_tenant_is_not_charged_for_it() {
+    let other = opentide_connectors::TenantLabel::new("microsoft_defender", "untouched-tenant");
+    assert_eq!(calls_left(&other), microsoft_defender::PACED_REQUESTS);
 }
