@@ -82,6 +82,20 @@ pub struct Selected {
     pub rules: Vec<Candidate>,
     /// Lines for the report's warnings.
     pub warnings: Vec<String>,
+    /// The change touches `.opentide/configurations/` (`--changed` only): every
+    /// result carries the note `config_changed`, because the configuration was
+    /// read from the base.
+    pub config_changed: bool,
+    /// What the head's `backtest.toml` holds, when the change touches it and
+    /// does not delete it: where a run reads the exceptions the change adds.
+    pub head_config: Option<String>,
+}
+
+/// Whether `path` (relative to the git top level) is in a workspace's
+/// `.opentide/configurations/` folder.
+fn in_configurations(path: &str) -> bool {
+    const FOLDER: &str = ".opentide/configurations/";
+    path.starts_with(FOLDER) || path.contains(&format!("/{FOLDER}"))
 }
 
 /// The rule `text` holds, as the file at `path`; `None` when it is not a rule
@@ -196,13 +210,25 @@ fn changed(workspace: &Workspace, cx: &Context<'_>) -> Result<Selected, Box<Repo
             .is_empty()
     };
     let (changed, note) = git::changed_rules(&root, cx.cwd, &lookup, source, &|path| {
-        is_rule(path) || path_is_nested(path, &folder)
+        is_rule(path) || path_is_nested(path, &folder) || in_configurations(path)
     })
     .map_err(|error| refused_by_git(&error))?;
-    let mut selected = Selected::default();
+    let mut selected = Selected {
+        config_changed: changed.iter().any(|file| in_configurations(&file.path)),
+        head_config: changed
+            .iter()
+            .find(|file| {
+                in_configurations(&file.path)
+                    && Path::new(&file.path)
+                        .file_name()
+                        .is_some_and(|name| name == "backtest.toml")
+            })
+            .and_then(|file| file.head.clone()),
+        ..Selected::default()
+    };
     let nested: Vec<&str> = changed
         .iter()
-        .filter(|rule| !is_rule(&rule.path))
+        .filter(|rule| !is_rule(&rule.path) && !in_configurations(&rule.path))
         .map(|rule| rule.path.as_str())
         .collect();
     if !nested.is_empty() {

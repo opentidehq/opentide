@@ -161,3 +161,52 @@ fn read(
         .insert("diagnostics".to_owned(), Json::Array(diagnostics));
     Err(Box::new(report))
 }
+
+/// The name of the exception a resolved budget took a key from.
+fn exception_name(budget: &opentide_compile::backtest::ResolvedBudget) -> Option<&str> {
+    budget.from.values().find_map(|source| match source {
+        opentide_compile::backtest::Source::Exception(name) => Some(name.as_str()),
+        _ => None,
+    })
+}
+
+/// The exception `config` applies to `facts`' rule and tenant, as a result
+/// names it, or `None` when none applies.
+pub fn exception_of(
+    config: &BacktestConfig,
+    facts: &opentide_compile::backtest::RuleFacts,
+    now: jiff::Timestamp,
+) -> Option<opentide_compile::backtest::ExceptionRef> {
+    let today = jiff::tz::Offset::UTC.to_datetime(now).date();
+    let budget = opentide_compile::backtest::budget::resolve(config, facts, today).ok()?;
+    let name = exception_name(&budget)?;
+    let exception = config.exceptions.iter().find(|found| found.name == name)?;
+    Some(opentide_compile::backtest::ExceptionRef {
+        name: exception.name.clone(),
+        owner: exception.owner.clone(),
+        expires: exception.expires,
+    })
+}
+
+/// The exception the **head's** `backtest.toml` (`head_text`, which the
+/// change edits) applies to the rule and the trusted configuration does not:
+/// what a result notes as `exception_pending` when it is over budget. The head's
+/// file is read for that note alone, layered over the bundled default: a head
+/// file that fails validation is `validate`'s to report, so it adds nothing.
+pub fn adds_exception(
+    head_text: &str,
+    trusted: &BacktestConfig,
+    facts: &opentide_compile::backtest::RuleFacts,
+    now: jiff::Timestamp,
+) -> Option<opentide_compile::backtest::ExceptionRef> {
+    let today = jiff::tz::Offset::UTC.to_datetime(now).date();
+    let bundled = toml::parse(bundled::text(FILE)?).ok()?;
+    let head = toml::parse(head_text.trim_start_matches('\u{feff}')).ok()?;
+    let nodes = [bundled.node(), head.node()];
+    let config = backtest::read_layers(&nodes, today).config?;
+    let found = exception_of(&config, facts, now)?;
+    match exception_of(trusted, facts, now) {
+        Some(known) if known.name == found.name => None,
+        _ => Some(found),
+    }
+}

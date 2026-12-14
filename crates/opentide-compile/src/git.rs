@@ -1492,6 +1492,11 @@ pub struct ChangedRule {
     /// a file the diff added, or when the diff has no base (a root commit, a
     /// push that created its branch).
     pub base: Option<String>,
+    /// What the head holds (read as UTF-8, invalid bytes replaced): `None` for
+    /// a file the diff deleted. A checkout whose files were restored from the
+    /// base (`opentide setup ci` restores the trusted configuration) has the
+    /// head's content only here.
+    pub head: Option<String>,
 }
 
 /// The files [`changed_paths_noted`]'s diff changed, each with its state and
@@ -1539,22 +1544,32 @@ fn changed_rules_between(
     use gix_diff::tree::recorder::Change;
     let mut rules = Vec::new();
     for change in tree_changes(repo, base, head)? {
-        let (state, entry_mode, path, previous) = match change {
+        let (state, entry_mode, path, previous, current) = match change {
             Change::Addition {
-                entry_mode, path, ..
-            } => (ChangeState::Added, entry_mode, path, None),
+                entry_mode,
+                path,
+                oid,
+                ..
+            } => (ChangeState::Added, entry_mode, path, None, Some(oid)),
             Change::Modification {
                 entry_mode,
                 path,
                 previous_oid,
+                oid,
                 ..
-            } => (ChangeState::Modified, entry_mode, path, Some(previous_oid)),
+            } => (
+                ChangeState::Modified,
+                entry_mode,
+                path,
+                Some(previous_oid),
+                Some(oid),
+            ),
             Change::Deletion {
                 entry_mode,
                 path,
                 oid,
                 ..
-            } => (ChangeState::Deleted, entry_mode, path, Some(oid)),
+            } => (ChangeState::Deleted, entry_mode, path, Some(oid), None),
         };
         let path = String::from_utf8_lossy(&path).into_owned();
         if entry_mode.is_tree() || !keep(&path) {
@@ -1564,7 +1579,16 @@ fn changed_rules_between(
             Some(oid) => Some(blob_text(repo, &oid)?),
             None => None,
         };
-        rules.push(ChangedRule { path, state, base });
+        let head = match current {
+            Some(oid) => Some(blob_text(repo, &oid)?),
+            None => None,
+        };
+        rules.push(ChangedRule {
+            path,
+            state,
+            base,
+            head,
+        });
     }
     rules.sort_by(|a, b| a.path.cmp(&b.path));
     rules.dedup_by(|a, b| a.path == b.path);
