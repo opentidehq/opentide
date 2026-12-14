@@ -2000,7 +2000,8 @@ mod tests {
 
     // Europe/Paris, 2027: the clock goes from 02:00 CET (UTC+1) to 03:00 CEST
     // (UTC+2) on Sunday March 28, and back from 03:00 CEST to 02:00 CET on
-    // Sunday October 31. Every expected instant below is from Python's zoneinfo.
+    // Sunday October 31. Every expected instant below was worked out apart from this code, from the zone's
+    // IANA rules (an independent calendar tool), not read back from it.
 
     #[test]
     fn a_daily_nine_oclock_in_paris_moves_an_hour_across_both_changes_in_utc() {
