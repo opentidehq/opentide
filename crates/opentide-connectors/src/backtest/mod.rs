@@ -34,7 +34,7 @@ use std::time::Duration;
 use jiff::Timestamp;
 use opentide_analysis::backtest::SourceFilter;
 use opentide_compile::Json;
-use opentide_compile::backtest::{Alert, Observation};
+use opentide_compile::backtest::{Alert, Clock, Observation};
 use opentide_core::LanguageId;
 
 use crate::connector::{BoxFuture, TenantContext, TimeWindow};
@@ -89,6 +89,9 @@ pub struct RowsRequest {
     pub columns: Vec<String>,
     /// A chunk length the planner suggests when the span is long.
     pub chunk_hint: Option<Duration>,
+    /// The clock `span` is on, from the rule's alert model: event time or
+    /// ingestion time.
+    pub clock: Clock,
 }
 
 /// What a row query answers.
@@ -118,6 +121,8 @@ pub struct BinsRequest {
     pub chunk_hint: Option<Duration>,
     /// The width of a bin, the rule's `every`.
     pub bin: Duration,
+    /// The clock `span` is on, from the rule's alert model.
+    pub clock: Clock,
 }
 
 /// One bin of a count query.

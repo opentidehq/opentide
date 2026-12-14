@@ -102,7 +102,7 @@ replacement of one function body inside one file.
 | `budget::resolve` | `(&BacktestConfig, &RuleFacts, today: Date) -> Result<ResolvedBudget, NotModelled>` | `budget.rs` | 02 |
 | `gate::grade` | `(&Measurement, &ResolvedBudget, Option<&Measurement>, &GateContext) -> Result<Graded, NotModelled>` | `gate.rs` | 03 |
 | `analysis::backtest::classify` and the rest | `(LanguageId, &str) -> QueryShape`, `time_relative`, `rebase`, `source_filter`, each dispatching to a language's file | `backtest/{kql,spl,cql,exabeam,lucene}.rs` | 06a, 06b |
-| `plan::plan` | `(&PlanInput) -> Result<Plan, NotModelled>`; a `PlannedQuery` holds its `PlannedRequest` (rows, bins, source or native, with text and language), its label and its `(phase, run)` | `plan.rs` | 07 |
+| `plan::plan` | `(&PlanInput) -> Result<Plan, NotModelled>`; a `PlannedQuery` holds its `PlannedRequest` (rows, bins, source or native, with text and language), its label and its `(phase, run)` | `plan/mod.rs` | 07 |
 | `exec::execute` | `(&dyn Backtester, TenantContext, &Plan, ExecInput) -> BoxFuture<Result<Measurement, ExecError>>`; `ExecInput` holds the window, the time budget left of `timeout`, and the cache | `exec.rs` | 08 |
 | `CacheKey::of` | `(&Json, &AlertModel, &str, &Window) -> Result<CacheKey, NotModelled>` | `cache.rs` | 08 |
 
@@ -222,3 +222,53 @@ follow-up issue under #2587, linked from #3632. `Window::effective` (a clamp) an
 to go with it. The other proved module the scaffold touches is `platforms.rs`: its new `backtest` column and
 the `Fidelity` and `BacktestSupport` enums sit inside the `verus!` block, so `cargo xtask verify` still
 proves the registry's table lemmas with them.
+
+## 8. The planner (issue 07)
+
+`plan::plan(&PlanInput) -> Result<Plan, NotModelled>` is pure and deterministic: the same input gives the
+same plan. It errs only while `Schedule::runs` is not filled. Unsupported rules never reach it (`extract`
+refuses them first). The input carries what the issue's signature spread over arguments, plus the rule's UUID
+(the seed), `now` (what retention is counted from) and the shape of the rule's queries (`shape_of`).
+
+**Selection**, in order: native (the platform has a `native_chunk`, the credential may run it, a compiled
+rule is given); estimate (a streaming schedule); folded (the shape is row-wise and no query reads the clock);
+run by run (everything else, including an unclassified query and a row-wise query whose time functions the
+planner would have to rebase). A folded plan whose chunks exceed the cost bound falls back to a sampled
+run-by-run plan.
+
+**Folded** cuts `[first read, to)` into chunks of the platform's `max_span`, on UTC midnights where the length
+is a day or more, so that the chunks tile the span exactly. It counts per `every`-sized bin when the model
+needs no columns, dedups nothing, the period divides a day and a run's read span is whole bins (the span then
+starts on the grid of run times); otherwise it reads rows. Three runs (one in each third of the window,
+seeded) are also sent one by one: the self-check.
+
+**Cost bound.** `max_queries_per_rule` counts queries, so a rule with `n` sub-queries replays `cap / n` runs.
+A run-by-run plan with that many runs or fewer sends them all; one more is sampled. The sample is
+stratified by day of week and hour of day, seeded by the rule's UUID and the window, so two backtests of one
+rule over one window pick the same runs. The plan's query count is at most the cap, plus the self-check's
+`3n` for a folded plan and the source counts.
+
+**The estimator** (`plan::Sample::extrapolate`). With `N_h` runs in stratum `h` and `n_h` sampled, the total
+is `sum N_h * mean_h` with variance `sum N_h^2 * (1 - n_h / N_h) * s_h^2 / n_h`; the 90% interval is the
+estimate `+- 1.645` standard deviations, its lower end floored at what the sample counted. When the budget is
+below two runs per stratum, strata merge along the hour axis (2, 3, 4, 6, 8, 12, 24 hours), then across days.
+A stratum with one sampled run has no variance estimate. The interval is a normal approximation, **not exact
+for a heavy-tailed rule**: a burst the sample missed makes it too narrow. The gate checks the upper bound.
+`daily_mean`'s interval is the total's divided by the window's days; the executor (08) owns the daily
+series and `daily_peak`.
+
+**Retention.** `retention_needed = now - (from - delay - lookback)`. When the backend keeps less, the effective
+window starts at the first run whose read span is kept (`clipped`, `incomplete` under 3 whole days, which is
+`MIN_EFFECTIVE_DAYS`); a single run that reads more than is kept is approximated over the whole window
+(`retention_limit`, `estimated`).
+
+**Time-relative text.** A text that reads the clock is rebased per run (`Rebase::Rewritten`), left to the
+platform (`Rebase::JobParameter`), or replayed as written with `time_relative_query` and `estimated`.
+
+`Extracted::append_search` is appended to every replayed text as a further pipeline stage (`| <text>`); the
+caller classifies the text with it appended. Sources are counted over the effective window, one query per
+sub-query whose source filter is known.
+
+**Verus.** The chunk tiling is rule 1; it is held by the property test `chunk::tests::the_chunks_tile_the_span`
+and the planner's tiling test, not proved: the loop's bounds are timestamp arithmetic in 128-bit nanoseconds,
+and a proof is a follow-up if the maintainers want one.
