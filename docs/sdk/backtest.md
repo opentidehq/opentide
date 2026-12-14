@@ -68,6 +68,10 @@ A Datadog run that fails after it created a historical job on the tenant can lea
 
 A tenant that answers part of the way is a result, never an exception. Errors are `OpentideError` with the facade's codes: `authentication_failed`, `tenant_unreachable`, `tenant_refused` (a query the tenant rejected), `interrupted`, `operation_unsupported`, `usage_invalid_value`.
 
+## In Node.js
+
+`plan(rule, platform, options)` is synchronous and `await connection.backtest(rule, options)` resolves to the result's document, in the command's keys and order. The options are camelCase (`fromDate`, `maxQueriesPerRule`, `budgetDailyMean`), and an `AbortSignal` stops one backtest. See [the TypeScript SDK](./typescript.md#backtest-a-rule).
+
 ## In Rust
 
 With the `connectors` feature:

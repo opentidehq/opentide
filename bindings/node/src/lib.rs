@@ -27,8 +27,14 @@ use serde::Serialize;
 use opentide::lint::{LintCheck, LintFinding, LintReport, LintStatus, LintSummary, NextAction};
 use opentide::validate::{Check, QueriesMode, Report, Summary};
 
+mod backtest;
 mod tenants;
 
+pub use backtest::{
+    BacktestBase, BacktestBudgetUsed, BacktestException, BacktestInterval, BacktestOptions,
+    BacktestPeak, BacktestPlan, BacktestRange, BacktestResult, BacktestRule, BacktestSample,
+    BacktestSchedule, BacktestWindow, PlanOptions, PlannedQuery, PlannedSpan, plan,
+};
 pub use tenants::{
     Canceller, Capabilities, ConnectOptions, Connection, DeployOutcome, LiveCheck, QueryColumn,
     QueryOptions, QueryResult, TenantConfig, capabilities, platforms,
@@ -567,6 +573,8 @@ struct Failure {
 struct After {
     partial: Option<tenants::DeployOutcome>,
     more: Vec<Failure>,
+    /// The jobs a failed backtest left on the tenant that may remain.
+    jobs: Vec<String>,
 }
 
 impl Failure {
@@ -637,8 +645,22 @@ impl From<opentide::Error> for Failure {
                     failure.after = Some(Box::new(After {
                         partial: failed.partial.map(|done| (*done).into()),
                         more,
+                        jobs: Vec::new(),
                     }));
                 }
+            }
+            // A backtest that left a job: the failure's own code, message and
+            // detail, and the jobs (never in a result's document).
+            opentide::Error::Backtest(failed) => {
+                let failed = *failed;
+                if let opentide::Error::Connector { detail, .. } = failed.cause {
+                    failure.detail = detail;
+                }
+                failure.after = Some(Box::new(After {
+                    partial: None,
+                    more: Vec::new(),
+                    jobs: failed.jobs,
+                }));
             }
             _ => {}
         }
@@ -655,7 +677,10 @@ impl From<opentide::Error> for Failure {
 /// `moreFailures`: the rule's further failures, in order, each an object with
 /// the same `code`, `message`, `detail`, `scope`, `status` and `fields`. Any
 /// other failure's `scope`, `status` and `partial` are `null` and its
-/// `fields` and `moreFailures` empty.
+/// `fields` and `moreFailures` empty. A failed backtest that created a job on
+/// the tenant which may remain names it: `jobs` lists the names (delete them
+/// on the tenant, or they run on) and `jobMayRemain` is true; any other
+/// error's `jobs` is empty and `jobMayRemain` false.
 fn throw(env: Env, failure: Failure) -> napi::Error {
     let built = env
         .create_error(napi::Error::new(
@@ -677,6 +702,13 @@ fn throw(env: Env, failure: Failure) -> napi::Error {
                 more.insert(item)?;
             }
             object.set_named_property("moreFailures", more)?;
+            let mut jobs = env.create_array(0)?;
+            let named = after.map_or(&[][..], |after| after.jobs.as_slice());
+            for job in named {
+                jobs.insert(job.as_str())?;
+            }
+            object.set_named_property("jobs", jobs)?;
+            object.set_named_property("jobMayRemain", !named.is_empty())?;
             Ok(napi::Error::from(object.to_unknown()))
         });
     built.unwrap_or_else(|error| error)
@@ -786,6 +818,48 @@ fn deploy_plan_options(options: DeployPlanOptions) -> Result<opentide::DeployPla
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_failed_backtest_that_left_a_job_names_it_and_keeps_the_causes_code_and_words() {
+        let cause = opentide::Error::Connector {
+            code: "tenant_unreachable",
+            platform: "datadog".to_owned(),
+            tenant: "prod".to_owned(),
+            message: "datadog: tenant prod is unreachable".to_owned(),
+            detail: Some("the vendor's words".to_owned()),
+        };
+        let jobs = vec!["opentide backtest: Rule [run-1] (job j-1)".to_owned()];
+        let failed = opentide::Error::Backtest(Box::new(opentide::BacktestFailed::new(
+            cause.clone(),
+            jobs.clone(),
+        )));
+        let failure = Failure::from(failed);
+        assert_eq!(failure.code, "tenant_unreachable");
+        assert_eq!(failure.message, "datadog: tenant prod is unreachable");
+        assert_eq!(failure.detail.as_deref(), Some("the vendor's words"));
+        let after = failure.after.as_deref().expect("the jobs are kept");
+        assert_eq!(after.jobs, jobs);
+        assert!(after.partial.is_none() && after.more.is_empty());
+        assert_eq!((failure.scope, failure.status), (None, None));
+        // The job's name is on the error's list, never in its message.
+        assert!(!failure.message.contains("run-1"));
+        // A cause that is no connector failure has no detail; the jobs stay.
+        let usage = opentide::Error::Usage {
+            code: "usage_invalid_value",
+            message: "bad".to_owned(),
+        };
+        let failure = Failure::from(opentide::Error::Backtest(Box::new(
+            opentide::BacktestFailed::new(usage, vec!["j".to_owned()]),
+        )));
+        assert_eq!(failure.code, "usage_invalid_value");
+        assert_eq!(failure.detail, None);
+        assert_eq!(
+            failure.after.as_deref().map(|after| after.jobs.len()),
+            Some(1)
+        );
+        // Any other failure names no job.
+        assert!(Failure::from(cause).after.is_none());
+    }
 
     #[test]
     fn a_failed_deploy_keeps_what_it_did_before_failing() {

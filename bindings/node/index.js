@@ -841,6 +841,7 @@ module.exports.TenantConfig = nativeBinding.TenantConfig
 module.exports.Workspace = nativeBinding.Workspace
 module.exports.capabilities = nativeBinding.capabilities
 module.exports.main = nativeBinding.main
+module.exports.plan = nativeBinding.plan
 module.exports.platforms = nativeBinding.platforms
 module.exports.runJson = nativeBinding.runJson
 module.exports.VERSION = nativeBinding.VERSION
