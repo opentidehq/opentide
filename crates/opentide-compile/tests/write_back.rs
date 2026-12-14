@@ -2340,4 +2340,35 @@ fn a_modifier_that_cannot_apply_refuses_the_carbon_black_severity() {
     let write_back = plan(&ws, &[severity], &options());
     assert!(write_back.files().is_empty(), "{:?}", write_back.files());
     assert_eq!(codes(&write_back), ["config_unreadable"]);
+    // The refusal is the sent block's own, which names the configuration's
+    // fault: the later check of the platform's tenants refuses with the
+    // same code and says something else.
+    let reason = &write_back.not_expressible[0].reason;
+    assert!(
+        reason.contains("the configuration does not load"),
+        "{reason}"
+    );
+    assert!(!reason.contains("tenants of"), "{reason}");
+    // A modifier the configuration accepts but the rule cannot take: a
+    // `prefix` on a `report` the rule holds as a list.
+    let applied = format!(
+        "{config}\n[[modifiers]]\nconditions = {{ tenants = [\"prod\"] }}\n[modifiers.prefix]\nreport = \"x\"\n"
+    );
+    let edit = (
+        "/ws/objects/rules/rule-0005-carbon-black-lucene.yaml",
+        "    status: STAGING\n",
+        "    status: STAGING\n    report: [a]\n",
+    );
+    let (ws, _) = workspace_with(&[edit], &[(&path, &applied)]);
+    let severity = rule(
+        "carbon_black_cloud",
+        CBC_UUID,
+        State::Drifted,
+        json(r#"{"severity":3}"#),
+        &["severity"],
+    );
+    let write_back = plan(&ws, &[severity], &options());
+    assert_eq!(codes(&write_back), ["config_unreadable"]);
+    let reason = &write_back.not_expressible[0].reason;
+    assert!(reason.contains("is not text"), "{reason}");
 }

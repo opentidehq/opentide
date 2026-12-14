@@ -388,6 +388,11 @@ that every difference it names finds its row.
 | `sysdig_policy_membership` | policy ids | `{holds}` per policy | the block's `policies`, when the block sets them and the platform has one tenant |
 | `sysdig_policy_name` | name | `{name}` | the `name` label of the policy's `[[tenants.setup.policies]]` table, when it has one |
 
+Names are matched as the platform's own comparison matches them: Sysdig's priority names are trimmed and
+case-folded (its connector and `canon` do), while Defender's severity (`high`, as Graph answers it) and
+Exabeam's (`high`) are exact, since their connectors compare the strings as they are: a held `High` or
+`" high "` is `outside_schema`, and writing it would not compile back to what the tenant holds anyway.
+
 Reverse fixtures are `crates/opentide-compile/tests/fixtures/drift/<platform>/reverse/<case>.json`,
 `{field, held, text}` (optionally `index`: the indexes the held path has, `variant`: the rule it is written
 into), or `{field, held, refused}` with the code the held value is met with; laid out for the
