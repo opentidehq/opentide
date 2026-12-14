@@ -1,0 +1,7 @@
+{
+  "synthetic": "synthetic: shaped from Datadog's documented Logs Aggregate and index-configuration answers, not recorded from a tenant; Datadog's `backtest` capability stays `no` until issue 18 replaces it with a recording.",
+  "status": 200,
+  "body": {
+    "indexes": []
+  }
+}

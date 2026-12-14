@@ -266,6 +266,10 @@ fn no_backtester_file_names_a_write_endpoint() {
 /// The check is not vacuous on the tree: it reads files, and the endpoints the
 /// spec names are on their platforms' lists.
 #[test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "one pin per platform: the table grows with each platform's list"
+)]
 fn the_tree_is_scanned_and_the_specs_endpoints_are_forbidden() {
     let files = tree();
     let paths: Vec<&str> = files.iter().map(|(path, _)| path.as_str()).collect();
@@ -320,7 +324,34 @@ fn the_tree_is_scanned_and_the_specs_endpoints_are_forbidden() {
             "Method::PATCH",
         ]
     );
-    assert_eq!(forbidden("google_secops.rs"), ["retrohunts"]);
+    assert_eq!(
+        forbidden("google_secops.rs"),
+        [
+            "retrohunts",
+            "legacyCreateRetrohunt",
+            "legacyUpdateAlert",
+            "/cases",
+            "/rules",
+            "legacyCreateOrUpdateRule",
+            "create_request",
+            "update_text_request",
+            "update_scope_request",
+            "deployment_request",
+            "archived_request",
+            "delete_request",
+            ".create(",
+            ".update_text(",
+            ".update_scope(",
+            ".update_deployment(",
+            ".set_archived(",
+            ".delete(",
+            "referenceLists",
+            "dataTables",
+            "Method::PUT",
+            "Method::DELETE",
+            "Method::PATCH",
+        ]
+    );
     // every write endpoint of Graph's security namespace, not only the rules'
     let defender = forbidden("microsoft_defender.rs");
     for string in [
@@ -334,7 +365,20 @@ fn the_tree_is_scanned_and_the_specs_endpoints_are_forbidden() {
     ] {
         assert!(defender.contains(&string.to_owned()), "{string}");
     }
-    assert_eq!(forbidden("datadog.rs"), ["siem-historical-detections"]);
+    assert_eq!(
+        forbidden("datadog.rs"),
+        [
+            "security_monitoring",
+            "deploy_rule",
+            "RuleDeploy",
+            "RULES_PATH",
+            "VALIDATION_PATH",
+            "siem-historical-detections",
+            "Method::PUT",
+            "Method::DELETE",
+            "Method::PATCH",
+        ]
+    );
     assert_eq!(
         forbidden("crowdstrike.rs"),
         [

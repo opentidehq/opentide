@@ -1,0 +1,51 @@
+{
+  "synthetic": "synthetic: shaped from Datadog's documented Logs Aggregate and index-configuration answers, not recorded from a tenant; Datadog's `backtest` capability stays `no` until issue 18 replaces it with a recording.",
+  "status": 200,
+  "body": {
+    "data": {
+      "buckets": [
+        {
+          "by": {
+            "@usr.name": "alice",
+            "host": "web-1"
+          },
+          "computes": {
+            "c0": [
+              {
+                "time": "2026-12-01T10:00:00.000Z",
+                "value": 3
+              },
+              {
+                "time": "2026-12-01T10:01:00.000Z",
+                "value": 0
+              },
+              {
+                "time": "2026-12-01T10:02:00.000Z",
+                "value": 1
+              }
+            ]
+          }
+        },
+        {
+          "by": {
+            "@usr.name": "bob",
+            "host": null
+          },
+          "computes": {
+            "c0": [
+              {
+                "time": "2026-12-01T10:01:00.000Z",
+                "value": 2
+              }
+            ]
+          }
+        }
+      ]
+    },
+    "meta": {
+      "status": "done",
+      "request_id": "synthetic",
+      "elapsed": 12
+    }
+  }
+}

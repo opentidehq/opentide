@@ -101,7 +101,7 @@ replacement of one function body inside one file.
 | `correlate::correlate` | `(&AlertModel, &[Observation]) -> Result<Vec<Observation>, SimError>` | `simulate/correlate.rs` | 05b |
 | `budget::resolve` | `(&BacktestConfig, &RuleFacts, today: Date) -> Result<ResolvedBudget, NotModelled>` | `budget.rs` | 02 |
 | `gate::grade` | `(&Measurement, &ResolvedBudget, Option<&Measurement>, &GateContext) -> Result<Graded, NotModelled>` | `gate.rs` | 03 |
-| `analysis::backtest::classify` and the rest | `(LanguageId, &str) -> QueryShape`, `time_relative`, `rebase` (`-> Result<Rebase, NotRebasable>`, below), `source_filter`, each dispatching to a language's file | `backtest/{kql,spl,cql,exabeam,lucene}.rs` | 06a, 06b |
+| `analysis::backtest::classify` and the rest | `(LanguageId, &str) -> QueryShape`, `time_relative`, `rebase` (`-> Result<Rebase, NotRebasable>`, below), `source_filter`, each dispatching to a language's file | `backtest/{kql,spl,cql,exabeam,lucene}.rs` (and `datadog.rs`, its `source_filter` alone) | 06a, 06b, 11i |
 | `plan::plan` | `(&PlanInput) -> Result<Plan, NotModelled>`; a `PlannedQuery` holds its `PlannedRequest` (rows, bins, source or native, with text and language), its label and its `(phase, run)` | `plan/mod.rs` | 07 |
 | `exec::execute` | `(&dyn Backtester, TenantContext, &Plan, ExecInput) -> BoxFuture<Result<Measurement, ExecError>>`; `ExecInput` holds the window, the time budget left of `timeout`, and the cache | `exec.rs` | 08 |
 | `CacheKey::of` | `(&Json, &AlertModel, &str, &Window) -> CacheKey` (infallible: a SHA-256 of the four, each length-prefixed); `exec` puts everything else that changes an answer in the first (below) | `cache.rs` | 08 |
@@ -205,6 +205,106 @@ rule is `truncated`, a lower bound with the later days empty. A per-UTC-day `dat
 would count without a document cap; it is a follow-up (see the PR for #3650). A preview's `logs[].warnings`
 other than the maximum-alert warning make the count unknown, so `native()` returns `Inconclusive` rather than a
 complete 0; `NativeAlerts` has no `partial` flag.
+
+### Google SecOps (11h)
+
+Native, through the test rule (`v1alpha legacy:legacyRunTestRule`), which persists nothing. A retrohunt persists
+detections and raises SOAR alerts, so it is never used. The request and answer shapes (`detectionTime`,
+`timeWindow`, `progressPercent`, `tooManyDetections`, `warnings`, `error.code`) are **synthetic**, read from the API
+reference and not recorded; the capability stays `no` until 18's probe.
+
+**`Limits.native_chunk` is the test window, 14 days.** One `native()` request covers up to 14 days (the planner
+aligns it to UTC days) and `native()` cuts longer ones into calls of at most 14 days itself: a window of 14 days is
+one call, 14 days and a second is two. Every boundary inside the request is a `state_reset`, as the start of any
+request after the first. The test rule has 3 calls a minute: a `Pace` held by the connector (one run at a time,
+`Pacer` of 3 a minute, shared by the process, queued and not refused).
+
+**Request timeout.** `Limits.request_timeout` is `REQUEST_TIMEOUT` (12 minutes: the 10-minute `SERVER_WAIT`,
+**unverified**, the API states no bound, and a margin). The transport waits for an answer's head for the tenant's
+`HttpSettings.timeout` plus its connect timeout and a request's own `.timeout()` cannot lengthen that, so the backtest
+connection is built with `exec::http_settings`, which raises the tenant's timeout to the limit; this file sets no
+per-request timeout. A tenant connected without it cuts a longer run and ends `incomplete`. A client timeout, a `504`
+and a stream that stops before `progressPercent` reaches 100 are a cut call: `ConnectorError::Inconclusive`, and the
+executor must end the tenant `incomplete`, never `within`.
+
+**Retries are ours.** No request is `.idempotent()`; a `429`, `502`, `503` or `408` is resent by the file's own loop
+(`Pace::retrying`, 3 resends, `Retry-After` honoured, at most two minutes), and every send takes its place in the
+window again. A `504` is never sent again: a long run would run again. A `401` or `403` is `Authentication`, sent
+once.
+
+**Every message is read.** The answer is a streamed array of messages. An `error` in any message is the call's,
+classed by its `code` (the gRPC status, or the `status` name when there is no number), never by its message words:
+`UNAUTHENTICATED` and `PERMISSION_DENIED` are `Authentication` (the executor ends the tenant `unreachable`);
+`RESOURCE_EXHAUSTED`, `ABORTED`, `DEADLINE_EXCEEDED`, `INTERNAL` and `UNAVAILABLE` are `Inconclusive`; anything else is
+a rule the test rule refused (`Refused`). A non-blank `warnings` entry (the rule matched nothing because its data is
+missing) is `Inconclusive` in fixed words, never a complete 0; `NativeAlerts` has no `partial` flag. A detection with
+no readable time is an error, never dropped.
+
+**Counting.** A detection counts at its `detectionTime`, else the end of its `timeWindow`, only inside its own call's
+`[start, end)`, so adjacent calls tile (a detection at a boundary counts once). One `id` seen twice is one.
+**A match across a boundary.** A rule's `match` window (`opentide_analysis::backtest::yaral::lookback`, read off the
+syntax tree) is how far a match reaches back, so a call that continues another also asks for that much before its own
+window (its own part is that much shorter, so no call is over 14 days) and keeps only the detections in its own part:
+a match whose events fall on both sides of the boundary is seen whole by the call that keeps its detection, and
+counted once. A `match` window that cannot be read leaves no overlap and, where there is a boundary, sets `truncated`
+(the lower bound; `NativeAlerts` has no `partial`). Detections outside a call's own window are dropped, and that is
+right once the overlap is in; it assumes `detectionTime` is the time of the detection, not of its generation
+(**unverified**, for 18's probe). `tooManyDetections`, or 10,000 detections or more in
+one call, is `truncated`: the API coerces `maxResults` to its cap, so a call that returns exactly the cap may have
+been cut with no flag (a probe for 18). The answer is read whole: the transport
+bounds a body at 64 MiB and the file does not parse it incrementally. Late data (RFC question 15, whether the test
+rule applies the late-arriving-data re-runs) is open: detections are counted once each and the plan prints
+`unverified`. `alerting` off is the extraction's (`not_counted`), not this file's. The 10,000 a day a rule version may
+raise is the simulator's `would_deactivate`.
+
+**Data presence.** The YARA-L arm of `opentide_analysis::backtest::source_filter` (`backtest/yaral.rs`, on
+`opentide_yaral::inspect`, a documented accessor of the crate) reads the rule's own `events` block: the
+`metadata.event_type` and `metadata.log_type` literals each event variable is bound to (an `or` on one field is a
+list, two lines on one field are read as alternatives, a superset, and `nocase` is kept). `sources` is one UDM filter
+per variable and `count_query` is the only one or their union. `source_events` runs `udmSearch` on each source and
+**sums** them; a filter of one source runs its `count_query`. The API returns at most 10,000 events, so a search that
+returns that many, or says `moreDataAvailable` or `stats.tooManyResults`, is `partial` (a lower bound that is not 0).
+An `events` member that is neither a list nor an object holding one (`search.rs` accepts the nested form) is
+unreadable, never 0. When a source cannot be determined (a variable with no such literal, a binding to a name, a
+regular expression, a list or a negation, an `or` across fields, a rule that does not parse) there is no filter, and a
+`SourceRequest` with none is `Inconclusive`: cannot say, never 0.
+
+**Pace.** One `Pace` per process (`Pace::shared`), keyed by tenant, so two connectors in a process (an MCP server and a
+command line run) share the vendor's 3 calls a minute; a connector can be given its own with `paced`.
+
+**Read-only.** `FORBIDDEN` names the retrohunt, rule write, deployment, alert and case endpoints and the connector's
+helpers that send them, the reference lists and data tables, and the verbs that are never a read. `tests/backtest_google_secops.rs`
+also checks every request a backtest sent at runtime: only the test rule, `udmSearch` and the token.
+
+**The least privilege a SecOps backtest needs** (for 09 and 18 to collect): the Chronicle API `legacy` test-run
+permission on the instance (`chronicle.legacy.legacyRunTestRule`, **unverified** name) and, for the data-presence
+count, `chronicle.instances.udmSearch`: no rule, retrohunt or case write.
+
+**Datadog's list (11i)** names the Cloud SIEM API as a whole (`security_monitoring`: rule create, update and
+delete, validation, signal state and assignees), the connector's helpers that send a rule (`deploy_rule`,
+`RuleDeploy`, `RULES_PATH`, `VALIDATION_PATH`), the historical job (`siem-historical-detections`, 11j's file
+only) and the verbs that are never a read (`Method::PUT`, `Method::DELETE`, `Method::PATCH`). The file's own
+requests are `POST /api/v2/logs/analytics/aggregate` and `GET /api/v1/logs/config/indexes`, both marked
+read-only, and `tests/backtest_datadog.rs` checks every request it sent at runtime.
+
+**The least privilege a Datadog backtest needs** (for 09 and 18 to collect): an application key with
+`logs_read_data` (Logs Aggregate) and, for the retention, `logs_read_config`; without the second the retention is
+unknown (`None`): the documented 12 to 15 months is a floor of what Datadog keeps, not what the tenant's index says, so it is never reported as the retention. No Cloud
+SIEM scope: a backtest reads no rule and no signal. A backtest tenant is connected with
+`backtest::datadog::http_settings()` (90 s), because the transport gives every call the tenant's read timeout.
+
+**Datadog's counts (11i).** Everything is Logs Aggregate: `bins` is a `timeseries` `count` at the rule's window,
+one facet per model column; `rows` is the same at one minute, one observation per (minute, group) that matched
+(Datadog's aggregate carries counts, not events); `source_events` is a `total` over the rule's `index:` and
+`source:` clauses alone, cut out of the Datadog search syntax tree by `opentide_analysis::backtest::source_filter` (the
+planner's count query; `source_events` sends it as given). The count is read from the compute `c0`, by name. A `meta.status` that is not
+`done`, or any `meta.warnings`, is `partial`; `timeout` is also `truncated`. A cut chunk (`408`, `502`, `503`,
+`504`, no answer in 90 s) is never sent again and is `truncated`; with no chunk answered it is `Inconclusive`.
+Only a `429` is sent again, on the pacer, after its `Retry-After` or `X-RateLimit-Reset`. A condition on `sum`,
+`max` or `count_distinct` is the extractor's (04c), not this file's. **Unverified until issue 18 records them:**
+the aggregate's `to` is taken as inclusive (a request asks `end` less a millisecond), buckets are anchored at
+`from`, a facet's limit is 1,000 (100 with several), and Logs Aggregate allows a few hundred requests an hour
+(the pace is 250). The capability stays `no`.
 
 ### The capability column
 
@@ -507,6 +607,14 @@ with `time_relative_query` and a warning: there is no single "now" to rebase on.
 window starts at the first run whose read span is kept (`clipped`, `incomplete` under 3 whole days, which is
 `MIN_EFFECTIVE_DAYS`); a single run that reads more than is kept is approximated over the whole window
 (`retention_limit`, `estimated`; also when a run reads exactly what is kept, since no run then has its whole span).
+
+**What the executor reads.** `Phase.runs` is what is sent one by one: every run for a run-by-run plan, the
+sample past the cost bound, the self-check's three for a folded plan. A folded plan carries every run of the
+phase in `Phase.folded_runs`, which the executor simulates over the folded rows, and extrapolates only when a
+plan replays some of the runs (`Phase.population` above `runs.len()`, never for a folded plan).
+`population_by_day` is the phase's runs by UTC day of the effective window; it is empty for a native or
+streaming plan. `tests/backtest_plan_exec.rs` runs `plan_with_runs` into `execute` for a folded, a
+run-by-run and a sampled rule.
 
 **Time-relative text.** A text that reads the clock is rebased per run (`Rebase::Rewritten`), left to the
 platform (`Rebase::JobParameter`), or replayed as written with `time_relative_query` and `estimated`.
