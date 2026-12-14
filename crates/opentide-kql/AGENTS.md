@@ -27,7 +27,7 @@ Domain modules:
 - `src/rows_model.rs`: the hand-written catalog files' rows.
 - `src/literal.rs`: `kql_string`, the one KQL string literal writer (the tenant `let` compile and the exclusions both call it), on KQL's escape table (`kql_escapes`, `opentide_core::escape`), proved with the agreement of `kql_read` and the table's decoder (#2920).
 - `src/syntax_util.rs`: helpers on the tree; `src/inspect.rs`: the tokens and the tree as plain
-  data for the tests and the corpus gate (hidden, not an API).
+  data for the tests and the corpus gate (hidden, not an API); `inspect::syntax_tree` is the tree of a query that parses clean, which `opentide-analysis`'s `backtest` reads (#3642).
 
 ## Invariants
 

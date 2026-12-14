@@ -526,7 +526,10 @@
       "$ref": "#/$defs/CommandError"
     },
     "lsp start": null,
-    "serve": null
+    "serve": null,
+    "backtest": {
+      "$ref": "#/$defs/BacktestReport"
+    }
   },
   "$defs": {
     "AttackSkeleton": {
@@ -631,6 +634,681 @@
         "subtechniques"
       ],
       "title": "AttackTechnique",
+      "type": "object"
+    },
+    "BacktestBase": {
+      "additionalProperties": false,
+      "description": "The base version's mean and busiest day, when it was measured.",
+      "properties": {
+        "daily_mean": {
+          "type": "number",
+          "title": "Daily Mean"
+        },
+        "daily_peak": {
+          "$ref": "#/$defs/BacktestPeak",
+          "title": "Daily Peak"
+        }
+      },
+      "required": [
+        "daily_mean",
+        "daily_peak"
+      ],
+      "title": "BacktestBase",
+      "type": "object"
+    },
+    "BacktestBudget": {
+      "additionalProperties": false,
+      "description": "The budget a result was held to, and where each key came from.",
+      "properties": {
+        "daily_mean": {
+          "type": "number",
+          "title": "Daily Mean"
+        },
+        "daily_peak": {
+          "type": "integer",
+          "title": "Daily Peak"
+        },
+        "max_increase": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Max Increase"
+        },
+        "breach": {
+          "enum": [
+            "off",
+            "info",
+            "warning",
+            "error"
+          ],
+          "type": "string",
+          "title": "Breach"
+        },
+        "unmeasured": {
+          "enum": [
+            "off",
+            "info",
+            "warning",
+            "error"
+          ],
+          "type": "string",
+          "title": "Unmeasured"
+        },
+        "estimated_breach": {
+          "enum": [
+            "off",
+            "info",
+            "warning",
+            "error"
+          ],
+          "type": "string",
+          "title": "Estimated Breach"
+        },
+        "grandfather": {
+          "type": "boolean",
+          "title": "Grandfather"
+        },
+        "from": {
+          "additionalProperties": false,
+          "description": "Per key: `[budget]`, `override <name>`, `exception <name>` or `as breach`",
+          "properties": {
+            "daily_mean": {
+              "type": "string"
+            },
+            "daily_peak": {
+              "type": "string"
+            },
+            "max_increase": {
+              "type": "string"
+            },
+            "breach": {
+              "type": "string"
+            },
+            "unmeasured": {
+              "type": "string"
+            },
+            "estimated_breach": {
+              "type": "string"
+            },
+            "grandfather": {
+              "type": "string"
+            }
+          },
+          "title": "From",
+          "type": "object"
+        }
+      },
+      "required": [
+        "daily_mean",
+        "daily_peak",
+        "max_increase",
+        "breach",
+        "unmeasured",
+        "estimated_breach",
+        "grandfather",
+        "from"
+      ],
+      "title": "BacktestBudget",
+      "type": "object"
+    },
+    "BacktestException": {
+      "additionalProperties": false,
+      "description": "The exception that applies to a result or is noted on it.",
+      "properties": {
+        "name": {
+          "type": "string",
+          "title": "Name"
+        },
+        "owner": {
+          "type": "string",
+          "title": "Owner"
+        },
+        "expires": {
+          "type": "string",
+          "description": "The last day it applies",
+          "title": "Expires"
+        }
+      },
+      "required": [
+        "name",
+        "owner",
+        "expires"
+      ],
+      "title": "BacktestException",
+      "type": "object"
+    },
+    "BacktestInterval": {
+      "additionalProperties": false,
+      "description": "The 90% intervals of a sampled result.",
+      "properties": {
+        "daily_mean": {
+          "$ref": "#/$defs/BacktestRange",
+          "title": "Daily Mean"
+        },
+        "daily_peak": {
+          "$ref": "#/$defs/BacktestRange",
+          "title": "Daily Peak"
+        }
+      },
+      "required": [
+        "daily_mean",
+        "daily_peak"
+      ],
+      "title": "BacktestInterval",
+      "type": "object"
+    },
+    "BacktestPeak": {
+      "additionalProperties": false,
+      "description": "The busiest whole UTC day.",
+      "properties": {
+        "date": {
+          "type": "string",
+          "title": "Date"
+        },
+        "alerts": {
+          "type": "integer",
+          "title": "Alerts"
+        }
+      },
+      "required": [
+        "date",
+        "alerts"
+      ],
+      "title": "BacktestPeak",
+      "type": "object"
+    },
+    "BacktestRange": {
+      "additionalProperties": false,
+      "description": "A closed interval of a sampled estimate.",
+      "properties": {
+        "low": {
+          "type": "number",
+          "title": "Low"
+        },
+        "high": {
+          "type": "number",
+          "title": "High"
+        }
+      },
+      "required": [
+        "low",
+        "high"
+      ],
+      "title": "BacktestRange",
+      "type": "object"
+    },
+    "BacktestReport": {
+      "additionalProperties": true,
+      "description": "The window, every result and the count of each status.",
+      "properties": {
+        "window": {
+          "$ref": "#/$defs/BacktestWindow",
+          "title": "Window"
+        },
+        "results": {
+          "items": {
+            "$ref": "#/$defs/BacktestResult"
+          },
+          "type": "array",
+          "title": "Results"
+        },
+        "summary": {
+          "$ref": "#/$defs/BacktestSummary",
+          "title": "Summary"
+        }
+      },
+      "required": [
+        "window",
+        "results",
+        "summary"
+      ],
+      "title": "BacktestReport",
+      "type": "object"
+    },
+    "BacktestResult": {
+      "additionalProperties": true,
+      "description": "One rule on one tenant: what was measured, the budget it was held to, and its status and level.",
+      "properties": {
+        "rule": {
+          "$ref": "#/$defs/BacktestRule",
+          "title": "Rule"
+        },
+        "platform": {
+          "type": "string",
+          "title": "Platform"
+        },
+        "tenant": {
+          "type": "string",
+          "title": "Tenant"
+        },
+        "status": {
+          "enum": [
+            "skipped",
+            "unreachable",
+            "unsupported",
+            "would_deactivate",
+            "excepted",
+            "grandfathered",
+            "over",
+            "incomplete",
+            "no_data",
+            "within"
+          ],
+          "type": "string",
+          "title": "Status"
+        },
+        "level": {
+          "enum": [
+            "off",
+            "info",
+            "warning",
+            "error"
+          ],
+          "type": "string",
+          "title": "Level"
+        },
+        "reason": {
+          "anyOf": [
+            {
+              "enum": [
+                "unchanged",
+                "retired"
+              ],
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Reason"
+        },
+        "fidelity": {
+          "anyOf": [
+            {
+              "enum": [
+                "native",
+                "replayed",
+                "estimated"
+              ],
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Fidelity"
+        },
+        "plan": {
+          "anyOf": [
+            {
+              "enum": [
+                "native",
+                "folded",
+                "per_run",
+                "estimate"
+              ],
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Plan"
+        },
+        "window": {
+          "$ref": "#/$defs/BacktestWindow",
+          "title": "Window"
+        },
+        "schedule": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/BacktestSchedule"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Schedule"
+        },
+        "alerts": {
+          "type": "integer",
+          "title": "Alerts"
+        },
+        "daily_mean": {
+          "type": "number",
+          "title": "Daily Mean"
+        },
+        "daily_peak": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/BacktestPeak"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Daily Peak"
+        },
+        "daily": {
+          "items": {
+            "type": "integer"
+          },
+          "type": "array",
+          "title": "Daily"
+        },
+        "interval": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/BacktestInterval"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Interval"
+        },
+        "source_events": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Source Events"
+        },
+        "lower_bound": {
+          "items": {
+            "enum": [
+              "truncated",
+              "aborted",
+              "partial",
+              "timed_out",
+              "quota_exhausted"
+            ],
+            "type": "string"
+          },
+          "type": "array",
+          "title": "Lower Bound"
+        },
+        "notes": {
+          "items": {
+            "enum": [
+              "clipped",
+              "sampled",
+              "streaming",
+              "retention_limit",
+              "self_check_mismatch",
+              "time_relative_query",
+              "state_reset",
+              "exception_pending",
+              "exception_expired",
+              "config_changed"
+            ],
+            "type": "string"
+          },
+          "type": "array",
+          "title": "Notes"
+        },
+        "queries_sent": {
+          "type": "integer",
+          "title": "Queries Sent"
+        },
+        "base": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/BacktestBase"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Base"
+        },
+        "budget": {
+          "$ref": "#/$defs/BacktestBudget",
+          "title": "Budget"
+        },
+        "breaches": {
+          "items": {
+            "enum": [
+              "daily_mean",
+              "daily_peak",
+              "max_increase"
+            ],
+            "type": "string"
+          },
+          "type": "array",
+          "title": "Breaches"
+        },
+        "exception": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/BacktestException"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Exception"
+        },
+        "samples": {
+          "items": {
+            "$ref": "#/$defs/BacktestSample"
+          },
+          "type": "array",
+          "description": "Present with `--samples N`",
+          "title": "Samples"
+        },
+        "cause": {
+          "type": "string",
+          "description": "Why a tenant was `unreachable`, and the variables to set",
+          "title": "Cause"
+        }
+      },
+      "required": [
+        "rule",
+        "platform",
+        "tenant",
+        "status",
+        "level",
+        "reason",
+        "fidelity",
+        "plan",
+        "window",
+        "schedule",
+        "alerts",
+        "daily_mean",
+        "daily_peak",
+        "daily",
+        "interval",
+        "source_events",
+        "lower_bound",
+        "notes",
+        "queries_sent",
+        "base",
+        "budget",
+        "breaches",
+        "exception"
+      ],
+      "title": "BacktestResult",
+      "type": "object"
+    },
+    "BacktestRule": {
+      "additionalProperties": false,
+      "description": "The rule a result is about.",
+      "properties": {
+        "uuid": {
+          "type": "string",
+          "title": "Uuid"
+        },
+        "name": {
+          "type": "string",
+          "title": "Name"
+        },
+        "path": {
+          "type": "string",
+          "description": "The rule's file, relative to the repository",
+          "title": "Path"
+        }
+      },
+      "required": [
+        "uuid",
+        "name",
+        "path"
+      ],
+      "title": "BacktestRule",
+      "type": "object"
+    },
+    "BacktestSample": {
+      "additionalProperties": false,
+      "description": "One grouping key of `--samples N` and the alerts it raised. In the JSON and the table only.",
+      "properties": {
+        "key": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array",
+          "title": "Key"
+        },
+        "alerts": {
+          "type": "integer",
+          "title": "Alerts"
+        }
+      },
+      "required": [
+        "key",
+        "alerts"
+      ],
+      "title": "BacktestSample",
+      "type": "object"
+    },
+    "BacktestSchedule": {
+      "additionalProperties": false,
+      "description": "How often the rule runs, durations written as in `backtest.toml` (`5m`, `2h`, `1d`).",
+      "properties": {
+        "every": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Every"
+        },
+        "lookback": {
+          "type": "string",
+          "title": "Lookback"
+        },
+        "delay": {
+          "type": "string",
+          "title": "Delay"
+        },
+        "runs": {
+          "type": "integer",
+          "title": "Runs"
+        }
+      },
+      "required": [
+        "every",
+        "lookback",
+        "delay",
+        "runs"
+      ],
+      "title": "BacktestSchedule",
+      "type": "object"
+    },
+    "BacktestSummary": {
+      "additionalProperties": false,
+      "description": "How many results have each status, every status listed.",
+      "properties": {
+        "within": {
+          "type": "integer",
+          "title": "Within"
+        },
+        "over": {
+          "type": "integer",
+          "title": "Over"
+        },
+        "grandfathered": {
+          "type": "integer",
+          "title": "Grandfathered"
+        },
+        "excepted": {
+          "type": "integer",
+          "title": "Excepted"
+        },
+        "incomplete": {
+          "type": "integer",
+          "title": "Incomplete"
+        },
+        "no_data": {
+          "type": "integer",
+          "title": "No Data"
+        },
+        "unsupported": {
+          "type": "integer",
+          "title": "Unsupported"
+        },
+        "unreachable": {
+          "type": "integer",
+          "title": "Unreachable"
+        },
+        "would_deactivate": {
+          "type": "integer",
+          "title": "Would Deactivate"
+        },
+        "skipped": {
+          "type": "integer",
+          "title": "Skipped"
+        }
+      },
+      "required": [
+        "within",
+        "over",
+        "grandfathered",
+        "excepted",
+        "incomplete",
+        "no_data",
+        "unsupported",
+        "unreachable",
+        "would_deactivate",
+        "skipped"
+      ],
+      "title": "BacktestSummary",
+      "type": "object"
+    },
+    "BacktestWindow": {
+      "additionalProperties": false,
+      "description": "A UTC interval of whole days, `[from, to)`: RFC 3339 instants and the days between them.",
+      "properties": {
+        "from": {
+          "type": "string",
+          "title": "From"
+        },
+        "to": {
+          "type": "string",
+          "title": "To"
+        },
+        "days": {
+          "type": "integer",
+          "title": "Days"
+        }
+      },
+      "required": [
+        "from",
+        "to",
+        "days"
+      ],
+      "title": "BacktestWindow",
       "type": "object"
     },
     "CatalogDeployment": {

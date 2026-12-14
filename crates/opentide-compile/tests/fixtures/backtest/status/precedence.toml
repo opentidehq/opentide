@@ -1,0 +1,204 @@
+# "Statuses and levels": each result has exactly one status, the first that applies from the top:
+# skipped, unreachable, unsupported, would_deactivate, excepted, grandfathered, over, incomplete, no_data, within.
+# A result with no `fidelity` is unsupported ("Fidelity"). `budget` is the resolved budget; `budget_without_exception`
+# is the budget the rule would have had without its exception (needed only for `excepted`).
+# Result keys: reason, unreachable, unsupported, would_deactivate, fidelity, daily_mean, daily_peak, effective_days (default 14),
+# lower_bound (default []), source_events (default 1000), exception, base = { daily_mean, daily_peak }.
+
+[budgets.gate]
+daily_mean = 5
+daily_peak = 25
+breach = "error"
+unmeasured = "error"
+estimated_breach = "warning"
+grandfather = true
+
+[budgets.exception]
+daily_mean = 60
+daily_peak = 150
+breach = "error"
+unmeasured = "error"
+estimated_breach = "warning"
+grandfather = true
+
+[[case]]
+name = "skipped beats everything"
+budget = "gate"
+[case.result]
+reason = "unchanged"
+unreachable = true
+unsupported = true
+would_deactivate = true
+fidelity = "replayed"
+daily_mean = 99
+daily_peak = 99
+[case.expect]
+status = "skipped"
+level = "off"
+
+[[case]]
+name = "retired is skipped too"
+budget = "gate"
+[case.result]
+reason = "retired"
+[case.expect]
+status = "skipped"
+level = "off"
+
+[[case]]
+name = "unreachable beats unsupported, would_deactivate and over; level is unmeasured"
+budget = "gate"
+[case.result]
+unreachable = true
+unsupported = true
+would_deactivate = true
+fidelity = "replayed"
+daily_mean = 99
+daily_peak = 99
+[case.expect]
+status = "unreachable"
+level = "error"
+
+[[case]]
+name = "unsupported flag beats would_deactivate"
+budget = "gate"
+[case.result]
+unsupported = true
+would_deactivate = true
+fidelity = "replayed"
+[case.expect]
+status = "unsupported"
+level = "info"
+
+[[case]]
+name = "no fidelity is unsupported"
+budget = "gate"
+[case.result]
+daily_mean = 99
+daily_peak = 99
+[case.expect]
+status = "unsupported"
+level = "info"
+
+[[case]]
+name = "would_deactivate beats over and cannot be excepted"
+budget = "exception"
+budget_without_exception = "gate"
+[case.result]
+would_deactivate = true
+fidelity = "replayed"
+daily_mean = 41.2
+daily_peak = 97
+exception = "DET-1432"
+[case.expect]
+status = "would_deactivate"
+level = "error"
+
+[[case]]
+name = "excepted: over without the exception, within with it"
+budget = "exception"
+budget_without_exception = "gate"
+[case.result]
+fidelity = "replayed"
+daily_mean = 41.2
+daily_peak = 97
+exception = "DET-1432"
+[case.expect]
+status = "excepted"
+level = "info"
+
+[[case]]
+name = "an exception that is not needed leaves the result within"
+budget = "exception"
+budget_without_exception = "gate"
+[case.result]
+fidelity = "replayed"
+daily_mean = 3
+daily_peak = 9
+exception = "DET-1432"
+[case.expect]
+status = "within"
+level = "off"
+
+[[case]]
+name = "still over with the exception"
+budget = "exception"
+budget_without_exception = "gate"
+[case.result]
+fidelity = "replayed"
+daily_mean = 61
+daily_peak = 97
+exception = "DET-1432"
+[case.expect]
+status = "over"
+level = "error"
+
+[[case]]
+name = "excepted beats grandfathered"
+budget = "exception"
+budget_without_exception = "gate"
+[case.result]
+fidelity = "replayed"
+daily_mean = 41.2
+daily_peak = 97
+exception = "DET-1432"
+base = { daily_mean = 45, daily_peak = 100 }
+[case.expect]
+status = "excepted"
+level = "info"
+
+[[case]]
+name = "grandfathered beats over"
+budget = "gate"
+[case.result]
+fidelity = "replayed"
+daily_mean = 41.2
+daily_peak = 97
+base = { daily_mean = 45, daily_peak = 100 }
+[case.expect]
+status = "grandfathered"
+level = "warning"
+
+[[case]]
+name = "over beats incomplete (a lower bound already over budget is over)"
+budget = "gate"
+[case.result]
+fidelity = "replayed"
+daily_mean = 10
+daily_peak = 20
+lower_bound = ["truncated"]
+[case.expect]
+status = "over"
+level = "error"
+
+[[case]]
+name = "incomplete beats no_data"
+budget = "gate"
+[case.result]
+fidelity = "replayed"
+lower_bound = ["partial"]
+source_events = 0
+[case.expect]
+status = "incomplete"
+level = "error"
+
+[[case]]
+name = "no_data beats within"
+budget = "gate"
+[case.result]
+fidelity = "replayed"
+source_events = 0
+[case.expect]
+status = "no_data"
+level = "warning"
+
+[[case]]
+name = "within"
+budget = "gate"
+[case.result]
+fidelity = "native"
+daily_mean = 3.4
+daily_peak = 11
+[case.expect]
+status = "within"
+level = "off"

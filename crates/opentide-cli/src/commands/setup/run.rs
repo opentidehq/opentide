@@ -1226,6 +1226,9 @@ pub struct GroupArgs {
     pub prune: Option<bool>,
     /// `--drift/--no-drift`; `None` keeps the existing pipeline's.
     pub drift: Option<bool>,
+    /// `--backtest/--no-backtest`; `None` is on for a new pipeline, else what
+    /// the existing one records.
+    pub backtest: Option<bool>,
     /// `--promotion/--no-promotion`.
     pub promotion: Option<bool>,
     /// `--promotion-target`.
@@ -1668,6 +1671,7 @@ fn base_ci_args(args: &GroupArgs, provider: Provider) -> CiArgs {
         app_token: args.app_token,
         prune: args.prune,
         drift: args.drift,
+        backtest: args.backtest,
         stdout: false,
         default_branch: args.default_branch.clone(),
         plan: args.plan,

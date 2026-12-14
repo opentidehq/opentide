@@ -1,0 +1,8 @@
+{
+  "field": "query",
+  "held": "activity_type:\"app-login\" AND outcome:\"fail\"",
+  "text": "activity_type:\"app-login\" AND outcome:\"fail\"",
+  "index": [
+    0
+  ]
+}

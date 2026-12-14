@@ -1,0 +1,62 @@
+{
+  "behaviour": "Sentinel has no cross-run dedup: a row in the overlap of lookbacks raises an alert in every run that reads it",
+  "source": "RFC 0023 Appendix A.1: 'overlapping lookbacks raise duplicates, as Microsoft documents' (Microsoft Learn, 'Scheduled analytics rules in Microsoft Sentinel', query scheduling and alert threshold).",
+  "verified": true,
+  "window": {
+    "from": "2026-12-01T00:00:00Z",
+    "to": "2026-12-03T00:00:00Z"
+  },
+  "model": {
+    "unit": "per_result",
+    "trigger": {
+      "comparator": "gt",
+      "threshold": 0
+    }
+  },
+  "read": {
+    "lookback": "1h",
+    "delay": "5m"
+  },
+  "cases": [
+    {
+      "name": "one_row_read_by_twelve_runs",
+      "runs": {
+        "first": "2026-12-01T10:05:00Z",
+        "every": "5m",
+        "count": 24
+      },
+      "observations": [
+        {
+          "at": "2026-12-01T10:00:00Z",
+          "count": 1
+        }
+      ],
+      "expected": {
+        "daily": [
+          12,
+          0
+        ]
+      }
+    },
+    {
+      "name": "row_at_the_end_of_a_read_is_left_to_the_next_run",
+      "runs": {
+        "first": "2026-12-01T10:05:00Z",
+        "every": "5m",
+        "count": 1
+      },
+      "observations": [
+        {
+          "at": "2026-12-01T10:00:00Z",
+          "count": 1
+        }
+      ],
+      "expected": {
+        "daily": [
+          0,
+          0
+        ]
+      }
+    }
+  ]
+}

@@ -1,0 +1,12 @@
+# Source: https://help.splunk.com/en/splunk-enterprise/administer/admin-manual/10.6/configuration-file-reference/10.6.1-configuration-file-reference/savedsearches.conf
+# Behaviour: an earliest at or after latest reads nothing: unsupported, naming both fields
+block:
+  query: index=main
+  scheduling:
+    schedule:
+      frequency: 1h
+    timerange:
+      earliest: -5m
+      latest: -1h
+  trigger:
+    type: once

@@ -1,0 +1,68 @@
+{
+  "behaviour": "Defender alert.grouping = single_alert: one alert per run, never merged across runs",
+  "source": "RFC 0023 Appendix A.2; Microsoft Learn, 'Create and manage custom detection rules' (alert grouping: single alert 'does not merge alerts across runs', beta).",
+  "verified": true,
+  "window": {
+    "from": "2026-12-01T00:00:00Z",
+    "to": "2026-12-03T00:00:00Z"
+  },
+  "model": {
+    "unit": "per_run"
+  },
+  "read": {
+    "lookback": "1h",
+    "delay": "0s"
+  },
+  "cases": [
+    {
+      "name": "three_rows_one_run",
+      "runs": [
+        "2026-12-01T10:00:00Z"
+      ],
+      "observations": [
+        {
+          "at": "2026-12-01T09:30:00Z",
+          "count": 3
+        }
+      ],
+      "expected": {
+        "daily": [
+          1,
+          0
+        ]
+      }
+    },
+    {
+      "name": "two_runs_read_the_same_row",
+      "runs": [
+        "2026-12-01T10:00:00Z",
+        "2026-12-01T10:30:00Z"
+      ],
+      "observations": [
+        {
+          "at": "2026-12-01T09:45:00Z",
+          "count": 1
+        }
+      ],
+      "expected": {
+        "daily": [
+          2,
+          0
+        ]
+      }
+    },
+    {
+      "name": "no_rows_no_alert",
+      "runs": [
+        "2026-12-01T10:00:00Z"
+      ],
+      "observations": [],
+      "expected": {
+        "daily": [
+          0,
+          0
+        ]
+      }
+    }
+  ]
+}

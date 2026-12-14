@@ -45,6 +45,10 @@ use serde::Serialize;
 /// The codes configuration findings carry, `sharing.toml`'s included.
 pub mod codes {
     pub use crate::error::codes::{CONFIG_PARSE, MISSING_FIELD, SCHEMA_VALIDATION, UNKNOWN_KEY};
+    /// A key `[tenants.backtest]` does not take (`native_jobs` off Datadog, a setting).
+    pub const BACKTEST_UNKNOWN_KEY: &str = "backtest_unknown_key";
+    /// A `[tenants.backtest]` value of the wrong type, or a literal secret.
+    pub const BACKTEST_INVALID_VALUE: &str = "backtest_invalid_value";
     /// `promotion.promotion_target` names no `[[statuses]]` entry.
     pub const PROMOTION_TARGET_UNKNOWN: &str = "promotion_target_unknown";
     /// A log source or detector names an asset `[[assets]]` does not declare.

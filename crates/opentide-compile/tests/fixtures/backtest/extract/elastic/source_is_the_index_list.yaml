@@ -1,0 +1,6 @@
+# Source: https://www.elastic.co/docs/solutions/security/detect-and-alert/common-rule-settings
+# Behaviour: the rule's index patterns are its source, named in the plan
+block:
+  type: query
+  query: "event.code: 4625"
+  index: [logs-*, winlogbeat-*]
