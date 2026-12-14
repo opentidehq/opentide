@@ -879,7 +879,8 @@ def test_a_datadog_tenant_with_native_jobs_runs_its_job_and_a_failed_one_names_i
     assert error.code == "tenant_refused"
     assert error.job_may_remain is True
     assert len(error.jobs) == 1
-    assert re.fullmatch(r"opentide backtest: Datadog jobs \[[0-9a-f]+\] \(job job-1\)", error.jobs[0])
+    job = r"opentide backtest: Datadog jobs \[[0-9a-f]+\] \(job job-1\)"
+    assert re.fullmatch(job, error.jobs[0])
     seen = DatadogRefusingToDelete.seen
     assert seen.count(f"POST {JOBS}") == 1
     assert seen.count(f"PATCH {JOBS}/job-1/cancel") == 1
