@@ -39,6 +39,48 @@ impl DirCache {
     }
 }
 
+impl DirCache {
+    /// The file that keeps what the tenant `identity` said about its
+    /// retention on `day`.
+    fn retention_file(&self, identity: &str, day: jiff::civil::Date) -> PathBuf {
+        let digest = opentide_core::text::sha256_hex(format!("{identity}|{day}").as_bytes());
+        self.dir.join(format!("retention-{digest}.json"))
+    }
+
+    /// What the tenant said about how long it keeps its data on `day`, if a
+    /// run kept it: `Some(None)` is a tenant that cannot say.
+    pub fn retention(
+        &self,
+        identity: &str,
+        day: jiff::civil::Date,
+    ) -> Option<Option<std::time::Duration>> {
+        let bytes = std::fs::read(self.retention_file(identity, day)).ok()?;
+        let kept: Option<u64> = serde_json::from_slice(&bytes).ok()?;
+        Some(kept.map(std::time::Duration::from_secs))
+    }
+
+    /// Keeps what the tenant said, for the rest of the UTC day.
+    pub fn keep_retention(
+        &self,
+        identity: &str,
+        day: jiff::civil::Date,
+        retention: Option<std::time::Duration>,
+    ) {
+        let Ok(text) = serde_json::to_vec(&retention.map(|kept| kept.as_secs())) else {
+            return;
+        };
+        if std::fs::create_dir_all(&self.dir).is_err() {
+            return;
+        }
+        let ignore = self.dir.join(".gitignore");
+        if !ignore.exists() {
+            let _ = opentide_workspace::fs::write_atomically(&ignore, b"*\n");
+        }
+        let _ =
+            opentide_workspace::fs::write_atomically(&self.retention_file(identity, day), &text);
+    }
+}
+
 impl Cache for DirCache {
     fn get(&self, key: &CacheKey) -> Option<Measurement> {
         let bytes = std::fs::read(self.file(key)?).ok()?;

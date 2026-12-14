@@ -191,9 +191,70 @@ pub fn execute_with<'a>(
             simulator,
             Timestamp::now(),
             &sent,
+            None,
         )
         .await
     })
+}
+
+/// [`execute`] for a tenant whose retention is already read
+/// ([`read_retention`]): the execution does not ask again, so a rule measured
+/// beside others, or a base beside its head, costs the tenant one retention
+/// request in all. `retention` is what [`read_retention`] answered: `None`
+/// when the tenant cannot say.
+pub fn execute_known<'a>(
+    backtester: &'a dyn Backtester,
+    cx: TenantContext<'a>,
+    plan: &'a Plan,
+    input: ExecInput<'a>,
+    retention: Option<Duration>,
+) -> BoxFuture<'a, Result<Measurement, ExecError>> {
+    Box::pin(async move {
+        let sent = AtomicU32::new(0);
+        run(
+            backtester,
+            cx,
+            plan,
+            input,
+            &simulate,
+            Timestamp::now(),
+            &sent,
+            Some(retention),
+        )
+        .await
+    })
+}
+
+/// How long the tenant keeps its data, asked through the same places as a
+/// search: the tenant's concurrency limit and pace (shared with every rule of
+/// the process), `budget` and the cancellation. An answer the tenant could not
+/// give, a 429 included, is `Err(())`: the caller treats the retention as
+/// unknown and does not keep it, and the rule is measured all the same (the
+/// executor treats its own retention request the same way). `Ok(None)` is a
+/// tenant that cannot say.
+///
+/// # Errors
+///
+/// `()` when the request was not sent (out of time, cancelled) or failed.
+pub async fn read_retention(
+    backtester: &dyn Backtester,
+    cx: TenantContext<'_>,
+    budget: Option<Duration>,
+) -> Result<Option<Duration>, ()> {
+    let sent = AtomicU32::new(0);
+    let gate = Gate::new(&sent);
+    let limiter = limiter_of(&cx.tenant.label, backtester.limits());
+    let ctx = Ctx {
+        backtester,
+        cx,
+        gate: &gate,
+        limiter: &limiter,
+        deadline: budget.map(deadline_after),
+    };
+    match ctx.dispatch(0, &Job::Retention, true).await {
+        Ok(Answer::Retention(found)) => Ok(found),
+        _ => Err(()),
+    }
 }
 
 /// What [`execute`] runs, with `now` given: the effective window starts where
@@ -210,6 +271,7 @@ pub(crate) async fn run(
     simulator: &Simulator<'_>,
     now: Timestamp,
     sent: &AtomicU32,
+    known: Option<Option<Duration>>,
 ) -> Result<Measurement, ExecError> {
     let limits = backtester.limits();
     let key = cache_key(plan, &input, &cx.tenant.label, &limits);
@@ -233,12 +295,18 @@ pub(crate) async fn run(
     // Request 0 asks how long the tenant keeps its data (the block's own
     // word, or the tenant's, the shorter); it goes through the same places,
     // pace, deadline and cancellation as a search, and is not counted as one.
+    // A retention the caller already read is request 0 answered, not sent.
     let mut jobs: Vec<Job<'_>> = vec![Job::Retention];
     jobs.extend(plan.queries.iter().map(|query| Job::of(&query.request)));
     let futures: Vec<BoxFuture<'_, Result<Answer, Lost>>> = jobs
         .iter()
         .enumerate()
         .map(|(index, job)| {
+            if index == 0
+                && let Some(known) = known
+            {
+                return Box::pin(async move { Ok(Answer::Retention(known)) }) as _;
+            }
             let auxiliary = index == 0 || is_auxiliary(plan, &plan.queries[index - 1]);
             ctx.dispatch(index, job, auxiliary)
         })
@@ -369,7 +437,11 @@ pub(crate) async fn run(
             cache: &NoCache,
             ..input
         };
-        match Box::pin(run(backtester, cx, fallback, rest, simulator, now, sent)).await {
+        match Box::pin(run(
+            backtester, cx, fallback, rest, simulator, now, sent, known,
+        ))
+        .await
+        {
             Ok(mut again) if !cut_short(&again) => {
                 let mut notes: BTreeSet<Note> = again.notes.iter().copied().collect();
                 notes.extend(plan.notes.iter().copied());

@@ -20,7 +20,9 @@ use opentide_compile::backtest::{
     Observation, PlanKind, Run, Schedule, SimError, Simulated, Window,
 };
 use opentide_connectors::backtest::cache::{Cache, MemoryCache, NoCache};
-use opentide_connectors::backtest::exec::{ExecError, ExecInput, Simulator, execute_with};
+use opentide_connectors::backtest::exec::{
+    ExecError, ExecInput, Simulator, execute_known, execute_with, read_retention,
+};
 use opentide_connectors::backtest::plan::{Phase, Plan, PlannedQuery, PlannedRequest};
 use opentide_connectors::backtest::{
     Bin, Bins, BinsRequest, Invocation, Limits, NativeAlerts, NativeRequest, Rows, RowsRequest,
@@ -2681,4 +2683,122 @@ fn a_fallback_that_failed_still_counts_the_queries_it_sent() {
         "the folded query, its checks, and the fallback's first"
     );
     assert_eq!(u32::try_from(fake.total()).unwrap(), measured.queries_sent);
+}
+
+// ---- retention is read once, through the tenant's places ----------------------
+
+fn on_paused_clock<T>(work: impl std::future::Future<Output = T>) -> T {
+    tokio::runtime::Builder::new_current_thread()
+        .enable_time()
+        .start_paused(true)
+        .build()
+        .unwrap()
+        .block_on(work)
+}
+
+/// `read_retention` sends one request and answers what the tenant said, and a
+/// tenant that cannot say is `Ok(None)`.
+#[test]
+fn retention_is_read_with_one_request() {
+    let mut fake = fake_of(THREE_DAYS);
+    fake.retention = Some(Duration::from_hours(24 * 5));
+    let rig = Rig::new("read-retention");
+    let read = on_paused_clock(read_retention(&fake, rig.cx(), None));
+    assert_eq!(read, Ok(Some(Duration::from_hours(24 * 5))));
+    assert_eq!(fake.retention_calls.load(Ordering::SeqCst), 1);
+    let silent = fake_of(THREE_DAYS);
+    let rig = Rig::new("read-retention-none");
+    assert_eq!(
+        on_paused_clock(read_retention(&silent, rig.cx(), None)),
+        Ok(None)
+    );
+}
+
+/// A refused, lost or rate-limited request is `Err`: the retention is unknown
+/// and the caller measures the rule all the same.
+#[test]
+fn a_retention_that_fails_is_unknown() {
+    for (name, error) in [
+        (
+            "refused",
+            (|| ConnectorError::refused("sentinel", "t", "no", None)) as fn() -> ConnectorError,
+        ),
+        ("429", || inconclusive(429)),
+        ("500", || inconclusive(500)),
+    ] {
+        let backtester = RetentionFails {
+            inner: fake_of(THREE_DAYS),
+            error,
+        };
+        let rig = Rig::new(&format!("read-retention-{name}"));
+        assert_eq!(
+            on_paused_clock(read_retention(&backtester, rig.cx(), None)),
+            Err(()),
+            "{name}"
+        );
+    }
+}
+
+/// A request that cannot go before the budget runs out is `Err`, not a hang.
+#[test]
+fn a_retention_read_after_the_deadline_is_not_sent() {
+    let fake = fake_of(THREE_DAYS);
+    let rig = Rig::new("read-retention-late");
+    let read = on_paused_clock(read_retention(&fake, rig.cx(), Some(Duration::ZERO)));
+    assert_eq!(read, Err(()));
+    assert_eq!(fake.retention_calls.load(Ordering::SeqCst), 0);
+}
+
+/// With the retention given, the execution asks the tenant no retention
+/// request of its own, and clips the window where the data begins as it does
+/// with one it asked for.
+#[test]
+fn an_execution_given_the_retention_does_not_ask_again() {
+    let extracted = extracted();
+    let window = window();
+    let input = || ExecInput {
+        extracted: &extracted,
+        window: &window,
+        budget: None,
+        cache: &NoCache,
+    };
+    let asked = fake_of(THREE_DAYS);
+    let rig = Rig::new("known-asked");
+    let measured = on_paused_clock(execute_with(
+        &asked,
+        rig.cx(),
+        &folded_one(14),
+        input(),
+        &per_row,
+    ))
+    .unwrap();
+    assert_eq!(asked.retention_calls.load(Ordering::SeqCst), 1);
+
+    let mut known = fake_of(THREE_DAYS);
+    known.retention = Some(Duration::from_hours(24 * 5));
+    let rig = Rig::new("known-given");
+    let given = on_paused_clock(execute_known(
+        &known,
+        rig.cx(),
+        &folded_one(14),
+        input(),
+        None,
+    ))
+    .unwrap();
+    assert_eq!(known.retention_calls.load(Ordering::SeqCst), 0, "not asked");
+    // Unknown, so not clipped, as with a tenant that cannot say.
+    assert_eq!(given.window, measured.window);
+    assert_eq!(given.queries_sent, measured.queries_sent);
+    // A known retention clips the window like one the tenant answered.
+    let rig = Rig::new("known-clip");
+    let clipped = on_paused_clock(execute_known(
+        &known,
+        rig.cx(),
+        &folded_one(14),
+        input(),
+        Some(Duration::from_hours(24 * 5)),
+    ))
+    .unwrap();
+    assert_eq!(known.retention_calls.load(Ordering::SeqCst), 0);
+    assert_ne!(clipped.window, window, "clipped to where the data begins");
 }

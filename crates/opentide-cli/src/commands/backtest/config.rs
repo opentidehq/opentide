@@ -188,25 +188,29 @@ pub fn exception_of(
     })
 }
 
-/// The exception the **head's** `backtest.toml` (`head_text`, which the
-/// change edits) applies to the rule and the trusted configuration does not:
-/// what a result notes as `exception_pending` when it is over budget. The head's
-/// file is read for that note alone, layered over the bundled default: a head
-/// file that fails validation is `validate`'s to report, so it adds nothing.
+/// The exception the **head's** `backtest.toml` (`head_text`, which the change
+/// edits) applies to the rule, with the budget the head resolves with it:
+/// the caller grades the result under that budget, and when the exception
+/// would cover it the result is `over` still and notes `exception_pending`.
+/// The head's file is read for that note alone, layered over the bundled
+/// default: a head file that fails validation is `validate`'s to report, so it
+/// adds nothing. `None` when the head applies no exception.
 pub fn adds_exception(
     head_text: &str,
     trusted: &BacktestConfig,
     facts: &opentide_compile::backtest::RuleFacts,
     now: jiff::Timestamp,
-) -> Option<opentide_compile::backtest::ExceptionRef> {
+) -> Option<(
+    opentide_compile::backtest::ExceptionRef,
+    opentide_compile::backtest::ResolvedBudget,
+)> {
+    let _ = trusted;
     let today = jiff::tz::Offset::UTC.to_datetime(now).date();
     let bundled = toml::parse(bundled::text(FILE)?).ok()?;
     let head = toml::parse(head_text.trim_start_matches('\u{feff}')).ok()?;
     let nodes = [bundled.node(), head.node()];
     let config = backtest::read_layers(&nodes, today).config?;
     let found = exception_of(&config, facts, now)?;
-    match exception_of(trusted, facts, now) {
-        Some(known) if known.name == found.name => None,
-        _ => Some(found),
-    }
+    let budget = opentide_compile::backtest::budget::resolve(&config, facts, today);
+    Some((found, budget))
 }

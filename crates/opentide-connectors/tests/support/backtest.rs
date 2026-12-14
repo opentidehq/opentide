@@ -36,6 +36,8 @@ pub struct Fake {
     pub asked: Mutex<Vec<&'static str>>,
     /// When each began, on tokio's clock.
     pub began: Mutex<Vec<tokio::time::Instant>>,
+    /// How many retention requests were asked.
+    pub retention_calls: AtomicUsize,
     rows_calls: AtomicUsize,
     bins_calls: AtomicUsize,
     source_calls: AtomicUsize,
@@ -64,6 +66,7 @@ impl Fake {
             native: nothing("native"),
             asked: Mutex::new(Vec::new()),
             began: Mutex::new(Vec::new()),
+            retention_calls: AtomicUsize::new(0),
             rows_calls: AtomicUsize::new(0),
             bins_calls: AtomicUsize::new(0),
             source_calls: AtomicUsize::new(0),
@@ -118,7 +121,10 @@ impl Backtester for Fake {
         &'a self,
         _cx: TenantContext<'a>,
     ) -> BoxFuture<'a, Result<Option<Duration>, ConnectorError>> {
-        Box::pin(async move { Ok(self.retention) })
+        Box::pin(async move {
+            self.retention_calls.fetch_add(1, Ordering::SeqCst);
+            Ok(self.retention)
+        })
     }
 
     fn rows<'a>(

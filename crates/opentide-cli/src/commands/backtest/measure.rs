@@ -29,12 +29,12 @@ use opentide_compile::rule_query::rule_queries;
 use opentide_compile::strategy::StatusStrategy;
 use opentide_compile::{Json, Owned, Rule, modifiers, preview};
 use opentide_connectors::backtest::Backtester;
-use opentide_connectors::backtest::cache::Cache;
-use opentide_connectors::backtest::exec::{ExecError, ExecInput, execute};
+use opentide_connectors::backtest::cache::{Cache, CacheKey};
+use opentide_connectors::backtest::exec::{ExecError, ExecInput, execute_known, read_retention};
 use opentide_connectors::backtest::plan::{LabeledText, PlanInput, plan, shape_of};
 use opentide_connectors::connector::TenantContext;
 use opentide_connectors::tenant::{Native, NativeWrite};
-use opentide_connectors::{ConnectorError, Environment, HttpClient, Registry, Tenant};
+use opentide_connectors::{Environment, HttpClient, Registry, Tenant};
 use opentide_core::LanguageId;
 use opentide_schema::configuration::backtest::BacktestConfig;
 use opentide_schema::platforms::{PlatformId, PlatformKey};
@@ -67,8 +67,8 @@ pub struct Shared<'a> {
     pub registry: &'a Registry,
     /// The environment the credentials are read from.
     pub environment: &'a Environment,
-    /// Where measurements are kept.
-    pub cache: &'a dyn Cache,
+    /// Where measurements and each tenant's retention are kept.
+    pub cache: &'a super::cache::DirCache,
     /// The rules the run looks at.
     pub selected: &'a Selected,
     /// `--proxy`.
@@ -88,6 +88,38 @@ struct Connection {
     native_jobs: bool,
     /// Whether the credential may run a native plan that writes.
     credential_read_only: bool,
+    /// What identifies the tenant's endpoint, never a secret: a digest of its
+    /// name and non-secret `setup` as the file writes it. A measurement is kept
+    /// under it, so a tenant re-pointed under the same name is not served the
+    /// old one.
+    identity: String,
+    /// How long the tenant keeps its data, read once for every rule and base
+    /// of the tenant.
+    retention: tokio::sync::OnceCell<Option<Duration>>,
+}
+
+/// A cache whose keys are salted with the tenant's identity.
+struct Scoped<'a> {
+    inner: &'a dyn Cache,
+    identity: &'a str,
+}
+
+impl Scoped<'_> {
+    fn key(&self, key: &CacheKey) -> CacheKey {
+        CacheKey(opentide_core::text::sha256_hex(
+            format!("{}|{}", self.identity, key.0).as_bytes(),
+        ))
+    }
+}
+
+impl Cache for Scoped<'_> {
+    fn get(&self, key: &CacheKey) -> Option<Measurement> {
+        self.inner.get(&self.key(key))
+    }
+
+    fn put(&self, key: CacheKey, measurement: &Measurement) {
+        self.inner.put(self.key(&key), measurement);
+    }
 }
 
 /// Why nothing was measured, as a result says it.
@@ -247,6 +279,10 @@ fn connect(shared: &Shared<'_>, platform: PlatformId, name: &str) -> Result<Conn
             http,
             native_jobs: backtest.native_jobs,
             credential_read_only: backtest.native(NativeWrite::Preview) != Native::Allowed,
+            identity: opentide_core::text::sha256_hex(
+                format!("{platform}|{name}|{}", table.setup.to_text()).as_bytes(),
+            ),
+            retention: tokio::sync::OnceCell::new(),
         }),
         Err(error) => Err(unreachable_cause(
             &ExecError::Connector(error),
@@ -296,14 +332,14 @@ async fn one(
     connection: &Result<Connection, String>,
 ) -> BacktestResult {
     let candidate = &shared.selected.rules[entry.candidate];
-    let window = shared.window;
     let mut context = GateContext {
         config_changed: shared.selected.config_changed,
         ..GateContext::default()
     };
-    let mut measurement = Measurement::empty(*window);
+    let mut measurement = Measurement::empty(*shared.window);
     let mut base_measurement: Option<Measurement> = None;
     let mut cause: Option<String> = None;
+    let mut measured = false;
     match &entry.disposition {
         Disposition::Retired => context.skip = Some(SkipReason::Retired),
         Disposition::Invalid(reason) => {
@@ -319,12 +355,10 @@ async fn one(
                 if is_unchanged(shared, entry, candidate) {
                     context.skip = Some(SkipReason::Unchanged);
                 } else {
-                    match measure_head(shared, entry, candidate, extracted, budget, connection)
-                        .await
-                    {
-                        Ok(measured) => {
-                            measurement = measured.measurement;
-                            base_measurement = measured.base;
+                    match measure_head(shared, entry, candidate, extracted, connection).await {
+                        Ok(head) => {
+                            measurement = head;
+                            measured = true;
                         }
                         Err(Failed::Unreachable(text)) => {
                             context.unreachable = true;
@@ -347,13 +381,33 @@ async fn one(
     context.exception = facts
         .as_ref()
         .and_then(|facts| super::config::exception_of(shared.config, facts, shared.now));
-    let mut graded = grade(&measurement, budget, base_measurement.as_ref(), &context);
+    let mut graded = grade(&measurement, budget, None, &context);
+    // The base is measured on demand, by the gate's own verdict on the head
+    // (a sampled result is judged on its upper bound, which a point estimate
+    // is not): when the head is `over` (for grandfathering) or `max_increase`
+    // applies.
+    if measured && wants_base(shared, candidate, budget, graded.status) {
+        base_measurement = measure_base(shared, entry, candidate, connection).await;
+        if base_measurement.is_some() {
+            graded = grade(&measurement, budget, base_measurement.as_ref(), &context);
+        }
+    }
+    // An exception the change adds that would cover this result: the result
+    // stays `over` and says so.
     if graded.status == Status::Over
-        && let Some(added) = pending(shared, facts.as_ref())
+        && let Some((added, covering)) = pending(shared, facts.as_ref())
     {
-        context.exception_pending = true;
-        context.exception = Some(added);
-        graded = grade(&measurement, budget, base_measurement.as_ref(), &context);
+        let covered = GateContext {
+            exception: Some(added.clone()),
+            ..context.clone()
+        };
+        if grade(&measurement, &covering, base_measurement.as_ref(), &covered).status
+            == Status::Excepted
+        {
+            context.exception_pending = true;
+            context.exception = Some(added);
+            graded = grade(&measurement, budget, base_measurement.as_ref(), &context);
+        }
     }
     for note in &graded.notes {
         if !measurement.notes.contains(note) {
@@ -385,6 +439,21 @@ async fn one(
     }
 }
 
+/// Whether the base is worth measuring: a modified rule, not `--no-base`,
+/// whose head the gate found `over` (so that it can be grandfathered) or
+/// whose budget sets `max_increase`.
+fn wants_base(
+    shared: &Shared<'_>,
+    candidate: &Candidate,
+    budget: &ResolvedBudget,
+    head: Status,
+) -> bool {
+    !shared.args.no_base
+        && candidate.change == Change::Modified
+        && candidate.base.is_some()
+        && (budget.max_increase.is_some() || head == Status::Over)
+}
+
 /// Whether the change leaves what the deploy sends this tenant alone.
 fn is_unchanged(shared: &Shared<'_>, entry: &Entry, candidate: &Candidate) -> bool {
     if shared.args.no_base || candidate.change != Change::Modified {
@@ -403,29 +472,24 @@ fn is_unchanged(shared: &Shared<'_>, entry: &Entry, candidate: &Candidate) -> bo
     )
 }
 
-/// The exception the change adds that would cover this result: the head's
-/// `backtest.toml` applies one to the rule, the trusted one does not.
-fn pending(shared: &Shared<'_>, facts: Option<&RuleFacts>) -> Option<ExceptionRef> {
+/// The exception the change adds, with the budget the head's `backtest.toml`
+/// resolves with it, for the caller to see whether it would cover the result.
+fn pending(
+    shared: &Shared<'_>,
+    facts: Option<&RuleFacts>,
+) -> Option<(ExceptionRef, ResolvedBudget)> {
     let text = shared.selected.head_config.as_deref()?;
     super::config::adds_exception(text, shared.config, facts?, shared.now)
 }
 
-/// What a head measured, and its base when one was needed.
-struct Measured {
-    measurement: Measurement,
-    base: Option<Measurement>,
-}
-
-/// The head, and then the base when the head is over budget (for
-/// grandfathering) or `max_increase` applies.
+/// The head measured on the tenant.
 async fn measure_head(
     shared: &Shared<'_>,
     entry: &Entry,
     candidate: &Candidate,
     extracted: &Extracted,
-    budget: &ResolvedBudget,
     connection: &Result<Connection, String>,
-) -> Result<Measured, Failed> {
+) -> Result<Measurement, Failed> {
     let connection = connection
         .as_ref()
         .map_err(|cause| Failed::Unreachable(cause.clone()))?;
@@ -438,52 +502,38 @@ async fn measure_head(
         .get(entry.platform.as_str())
         .and_then(|platform| platform.backtester())
         .ok_or_else(|| Failed::Unsupported(format!("{} has no backtest yet", entry.platform)))?;
-    let measurement = measure_rule(shared, entry, head, extracted, backtester, connection).await?;
-    let wanted = !shared.args.no_base
-        && candidate.change == Change::Modified
-        && (budget.max_increase.is_some() || over_budget(&measurement, budget));
-    let Some(base_rule) = candidate.base.as_ref().filter(|_| wanted) else {
-        return Ok(Measured {
-            measurement,
-            base: None,
-        });
-    };
+    measure_rule(shared, entry, head, extracted, backtester, connection).await
+}
+
+/// The base measured over the same window, when it can be: a base that cannot
+/// be measured is no base (nothing is grandfathered and `max_increase` is not
+/// checked).
+async fn measure_base(
+    shared: &Shared<'_>,
+    entry: &Entry,
+    candidate: &Candidate,
+    connection: &Result<Connection, String>,
+) -> Option<Measurement> {
+    let connection = connection.as_ref().ok()?;
+    let base_rule = candidate.base.as_ref()?;
+    let backtester = shared
+        .registry
+        .get(entry.platform.as_str())
+        .and_then(|platform| platform.backtester())?;
     // The base's own schedule and alert model, from the block the deploy sent.
     let key = PlatformKey::from(entry.platform);
     let setup = connection_setup(shared, entry);
-    let base_block = base::sent_block(
+    let block = base::sent_block(
         modifiers::of_platform(&shared.owned.config, &key),
         &key,
         base_rule,
         &entry.tenant,
-    );
-    let base_extracted = base_block.and_then(|block| {
-        opentide_compile::backtest::extract::extract(entry.platform, &block, &setup).ok()
-    });
-    let base = match base_extracted {
-        // A base that cannot be measured is no base: nothing is grandfathered
-        // and `max_increase` is not checked.
-        Some(base_extracted) => measure_rule(
-            shared,
-            entry,
-            base_rule,
-            &base_extracted,
-            backtester,
-            connection,
-        )
+    )?;
+    let extracted =
+        opentide_compile::backtest::extract::extract(entry.platform, &block, &setup).ok()?;
+    measure_rule(shared, entry, base_rule, &extracted, backtester, connection)
         .await
-        .ok(),
-        None => None,
-    };
-    Ok(Measured { measurement, base })
-}
-
-/// Whether the head alone is over the budget's limits.
-fn over_budget(measurement: &Measurement, budget: &ResolvedBudget) -> bool {
-    measurement.daily_mean() > budget.daily_mean
-        || measurement
-            .peak()
-            .is_some_and(|peak| u64::from(peak.alerts) > budget.daily_peak)
+        .ok()
 }
 
 /// The tenant's `setup`, for an extraction.
@@ -519,11 +569,17 @@ fn prepare(shared: &Shared<'_>, entry: &Entry, rule: &Rule) -> Result<Prepared, 
             error.reason
         ))
     })?;
-    // As released: a rule in a PREVIEW status is compiled as a RELEASE one.
+    // As released: a version in a PREVIEW status is compiled as a RELEASE one.
+    // The strategy is the version's own: a promotion's base is still PREVIEW
+    // where its head is RELEASE.
+    let own = sent
+        .block(entry.platform.as_str())
+        .and_then(opentide_compile::deploy::status)
+        .and_then(|status| shared.owned.statuses.strategy(&status).ok());
     let released = match released_status(shared.owned) {
         Some(status)
             if entry.reached_as == StatusStrategy::Release
-                && entry.strategy != StatusStrategy::Release =>
+                && own.is_some_and(|own| own != StatusStrategy::Release) =>
         {
             modifiers::with_status(&sent, &key, status)
         }
@@ -588,7 +644,7 @@ async fn measure_rule(
         http: &connection.http,
         cancel,
     };
-    let retention = backtester.retention(cx).await.map_err(failed_connector)?;
+    let retention = retention_of(shared, backtester, cx, connection).await;
     let shape = shape_of(
         language,
         &texts
@@ -615,7 +671,11 @@ async fn measure_rule(
     let budget = shared
         .deadline
         .map(|deadline| deadline.saturating_duration_since(Instant::now()));
-    execute(
+    let scoped = Scoped {
+        inner: shared.cache,
+        identity: &connection.identity,
+    };
+    execute_known(
         backtester,
         cx,
         &planned,
@@ -623,16 +683,44 @@ async fn measure_rule(
             extracted,
             window: shared.window,
             budget,
-            cache: shared.cache,
+            cache: &scoped,
         },
+        retention,
     )
     .await
     .map_err(Failed::from)
 }
 
-/// A connector error before any query: the tenant is unreachable.
-fn failed_connector(error: ConnectorError) -> Failed {
-    Failed::from(ExecError::Connector(error))
+/// How long the tenant keeps its data, asked once for the tenant (the answer
+/// is kept for the UTC day, so a fully cached run sends nothing), through the
+/// tenant's concurrency limit and pace, `[backtest] timeout` and Ctrl-C like
+/// any search. A retention the tenant could not give is unknown (`None`), not
+/// a failure: the rule is measured all the same, and an unknown is not kept.
+async fn retention_of(
+    shared: &Shared<'_>,
+    backtester: &dyn Backtester,
+    cx: TenantContext<'_>,
+    connection: &Connection,
+) -> Option<Duration> {
+    *connection
+        .retention
+        .get_or_init(|| async {
+            let day = jiff::tz::Offset::UTC.to_datetime(shared.now).date();
+            if let Some(kept) = shared.cache.retention(&connection.identity, day) {
+                return kept;
+            }
+            let budget = shared
+                .deadline
+                .map(|deadline| deadline.saturating_duration_since(Instant::now()));
+            match read_retention(backtester, cx, budget).await {
+                Ok(read) => {
+                    shared.cache.keep_retention(&connection.identity, day, read);
+                    read
+                }
+                Err(()) => None,
+            }
+        })
+        .await
 }
 
 /// The first status a RELEASE run deploys.

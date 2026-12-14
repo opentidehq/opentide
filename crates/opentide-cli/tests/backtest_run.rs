@@ -162,6 +162,11 @@ struct Scripted {
     refusing: Arc<Mutex<Vec<String>>>,
     /// How long each request takes.
     delay: Duration,
+    /// How many retention requests were asked.
+    retention_calls: Arc<std::sync::atomic::AtomicUsize>,
+    /// The status the tenant answers every retention request with, when it
+    /// does not answer.
+    retention_status: Arc<Mutex<Option<u16>>>,
 }
 
 impl Scripted {
@@ -171,6 +176,8 @@ impl Scripted {
             asked: Arc::default(),
             refusing: Arc::default(),
             delay: Duration::ZERO,
+            retention_calls: Arc::default(),
+            retention_status: Arc::default(),
         }
     }
 
@@ -269,7 +276,20 @@ impl Backtester for Scripted {
         &'a self,
         _cx: TenantContext<'a>,
     ) -> BoxFuture<'a, Result<Option<Duration>, ConnectorError>> {
-        Box::pin(async { Ok(None) })
+        Box::pin(async move {
+            self.retention_calls
+                .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            match *self.retention_status.lock().unwrap() {
+                Some(status) => Err(ConnectorError::inconclusive(
+                    "sentinel",
+                    "t",
+                    status,
+                    "the tenant answered an error",
+                    None,
+                )),
+                None => Ok(None),
+            }
+        })
     }
 
     fn rows<'a>(
@@ -973,4 +993,131 @@ fn ctrl_c_stops_the_run() {
     assert!(started.elapsed() < Duration::from_secs(10));
     assert_eq!(report.outcome.exit_code, ExitCode::Usage);
     assert_eq!(failure_code(&report), Some("interrupted"));
+}
+
+// ---- retention is read once per tenant, through the tenant's places ------------------
+
+/// The retention is one request for the tenant, however many rules it holds
+/// (and none for the base), and a run that is fully cached sends nothing at
+/// all, retention included.
+#[test]
+fn retention_is_asked_once_per_tenant_and_not_on_a_cached_run() {
+    let ws = workspace(
+        &[
+            ("a", rule(1, &sentinel_block("PRODUCTION", 4688))),
+            ("b", rule(2, &sentinel_block("PRODUCTION", 4689))),
+        ],
+        "",
+    );
+    let scripted = Scripted::new(&[(4688, 2), (4689, 2)]);
+    let args = Args {
+        tenants: vec!["prod".into()],
+        ..all()
+    };
+    let calls = || {
+        scripted
+            .retention_calls
+            .load(std::sync::atomic::Ordering::SeqCst)
+    };
+    run(ws.path(), &scripted, &args);
+    assert_eq!(calls(), 1, "one request for the tenant, not one per rule");
+    let sent = scripted.total();
+    run(ws.path(), &scripted, &args);
+    assert_eq!(calls(), 1, "a cached run asks nothing");
+    assert_eq!(scripted.total(), sent);
+}
+
+/// A tenant that cannot answer the retention request (a 429) leaves the rule
+/// graded on its searches: it is `within`, not `unreachable`, and exits 0.
+#[test]
+fn a_retention_that_fails_leaves_the_rule_graded_on_its_searches() {
+    let ws = workspace(
+        &[("a", rule(1, &sentinel_block("PRODUCTION", 4688)))],
+        TIGHT,
+    );
+    let scripted = Scripted::new(&[(4688, 2)]);
+    *scripted.retention_status.lock().unwrap() = Some(429);
+    let report = run(
+        ws.path(),
+        &scripted,
+        &Args {
+            tenants: vec!["prod".into()],
+            ..all()
+        },
+    );
+    assert_eq!(rows(&report), vec![row(1, "prod", "within", "off")]);
+    assert_eq!(report.outcome.exit_code, ExitCode::Success);
+    // An unknown is not kept: the next run asks again.
+    run(
+        ws.path(),
+        &scripted,
+        &Args {
+            tenants: vec!["prod".into()],
+            no_base: true,
+            ..all()
+        },
+    );
+    assert!(
+        scripted
+            .retention_calls
+            .load(std::sync::atomic::Ordering::SeqCst)
+            >= 1
+    );
+}
+
+fn aggregating_block(status: &str, id: u32) -> String {
+    sentinel_block(status, id).replace(
+        &format!("| where EventID == {id}\n"),
+        &format!("| where EventID == {id}\n      | summarize count() by Computer\n"),
+    )
+}
+
+/// An aggregating hourly rule has more runs than `max_queries_per_rule`, so its
+/// head is sampled and the gate judges it on the interval's upper bound: over
+/// the budget with a point estimate within it. The base is then measured (the
+/// gate's verdict, not the point estimate, decides), is noisier, and the head
+/// is `grandfathered`, not `over`.
+#[test]
+fn a_sampled_head_over_on_its_upper_bound_is_grandfathered_by_a_noisier_base() {
+    let config = "[budget]\ndaily_mean = 6\ndaily_peak = 30\nbreach = \"error\"\n[backtest]\nmax_queries_per_rule = 40\n";
+    let ws = workspace(
+        &[("a", rule(1, &aggregating_block("PRODUCTION", 4689)))],
+        config,
+    );
+    pushed(ws.path(), |ws| {
+        write(
+            ws,
+            "objects/rules/a.yaml",
+            &rule(1, &aggregating_block("PRODUCTION", 4688)),
+        );
+    });
+    let scripted = Scripted::new(&[(4688, 2), (4689, 8)]);
+    let report = run(ws.path(), &scripted, &prod());
+    let result = &results(&report)[0];
+    assert_eq!(text(result, "fidelity"), "estimated", "{result:?}");
+    // The point estimates are within the budget; only the upper bounds of the
+    // interval are over it, which is what the gate judges a sampled head on.
+    assert!(
+        matches!(result.get("daily_mean"), Some(Json::Float(mean)) if *mean <= 6.0),
+        "{result:?}"
+    );
+    assert!(
+        matches!(
+            result.get("daily_peak").and_then(|peak| peak.get("alerts")),
+            Some(Json::Int(peak)) if *peak <= 30
+        ),
+        "{result:?}"
+    );
+    assert_eq!(
+        rows(&report),
+        vec![row(1, "prod", "grandfathered", "warning")],
+        "{result:?}"
+    );
+    assert!(
+        scripted
+            .texts("rows")
+            .iter()
+            .any(|text| text.contains("4689")),
+        "the base was measured"
+    );
 }
