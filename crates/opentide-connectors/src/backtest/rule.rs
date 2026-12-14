@@ -23,8 +23,7 @@ use jiff::Timestamp;
 use opentide_compile::backtest::extract::{self, Extracted, Unsupported};
 use opentide_compile::backtest::{NotModelled, Window};
 use opentide_compile::modifiers::{self, Modifiers};
-use opentide_compile::rule_query::{RuleQueryError, rule_queries};
-use opentide_compile::{CompileError, Json, Rule};
+use opentide_compile::{CompileError, Json, Rule, RuleQueryError, rule_queries};
 use opentide_core::LanguageId;
 use opentide_schema::platforms::{PlatformId, PlatformKey};
 
