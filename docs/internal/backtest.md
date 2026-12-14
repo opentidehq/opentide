@@ -728,8 +728,10 @@ deploy, and the query adds only its source filter. A rule that names none gets n
 rules too (the span alone filters it); ES|QL names its index in its `FROM`. A replay of a rule on a data view (the
 `#data_view:` scope marker) asks for its count like any other: the executor resolves the marker to the view's
 indices on every request. A native plan resolves nothing, so it asks for none. A rule that names no scope but reads
-the tenant's default (a Graylog rule with no `streams`, an Elastic KQL, EQL or Lucene rule with no `index`) gets no
-count: its presence reads `unknown` (follow-up).
+the tenant's default (`Extracted::reads_tenant_default`: a Graylog rule with no `streams`, an Elastic KQL, EQL or
+Lucene rule with no `index`) asks for a count of that default (`SourceOrigin::TenantDefault`), served by the
+backtesters that count a scope; a tenant that sets no default leaves it unanswered (`None`), and an ES|QL rule,
+which names its source in its `FROM`, never asks. A query that names a source keeps its own `Query` count.
 
 **Time-relative text.** A text that reads the clock is rebased per run (`Rebase::Rewritten`), left to the
 platform (`Rebase::JobParameter`), or replayed as written with `time_relative_query` and `estimated`.

@@ -66,6 +66,7 @@ fn extracted() -> Extracted {
         not_counted: None,
         append_search: None,
         scope: Vec::new(),
+        reads_tenant_default: false,
     }
 }
 
@@ -2458,6 +2459,69 @@ fn a_search_that_times_out_is_still_a_lower_bound_beside_a_presence_count() {
     assert_eq!(measured.lower_bound, [LowerBound::TimedOut]);
     // The presence count that answered is still read.
     assert_eq!(measured.source_events, Some(5));
+}
+
+/// A count of the tenant's default sources, as the planner asks it for a rule
+/// that names none.
+fn default_source_query() -> PlannedQuery {
+    let mut query = scope_source_query();
+    let PlannedRequest::Source(request) = &mut query.request else {
+        unreachable!("a source query");
+    };
+    request.origin = opentide_connectors::backtest::SourceOrigin::TenantDefault;
+    request.scope = Vec::new();
+    query
+}
+
+fn with_default_source() -> Plan {
+    let mut folded = folded_one(14);
+    folded.queries.push(default_source_query());
+    folded
+}
+
+#[test]
+fn a_default_count_of_zero_is_zero_and_of_some_is_their_sum_for_a_backtester_that_reads_it() {
+    for (answer, expected) in [((0, false), 0), ((9, false), 9)] {
+        let mut fake = fake_of(THREE_DAYS);
+        fake.counts_scope = true;
+        fake.source = Box::new(move |_, request| {
+            assert_eq!(
+                request.origin,
+                opentide_connectors::backtest::SourceOrigin::TenantDefault
+            );
+            Ok(SourceEvents {
+                events: answer.0,
+                partial: answer.1,
+            })
+        });
+        let measured = run_all(
+            &fake,
+            &Rig::new("default-count"),
+            &with_default_source(),
+            None,
+            &NoCache,
+        )
+        .unwrap();
+        assert_eq!(measured.source_events, Some(expected));
+        assert_eq!(fake.calls().2, 1);
+    }
+}
+
+#[test]
+fn a_default_count_is_not_sent_to_a_backtester_that_reads_no_default_and_stays_unknown() {
+    let fake = source_fake(&[(0, false)]);
+    assert!(!fake.counts_scope);
+    let measured = run_all(
+        &fake,
+        &Rig::new("default-unserved"),
+        &with_default_source(),
+        None,
+        &NoCache,
+    )
+    .unwrap();
+    assert_eq!(measured.source_events, None);
+    assert_eq!(fake.calls().2, 0);
+    assert_eq!(measured.alerts, 3);
 }
 
 #[test]

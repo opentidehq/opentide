@@ -2127,6 +2127,7 @@ fn extracted() -> Extracted {
         not_counted: None,
         append_search: None,
         scope: Vec::new(),
+        reads_tenant_default: false,
     }
 }
 
