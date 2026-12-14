@@ -111,6 +111,14 @@ pub struct BacktestFailed {
     pub jobs: Vec<String>,
 }
 
+impl BacktestFailed {
+    /// *cause*, with the *jobs* that may remain on the tenant.
+    #[must_use]
+    pub fn new(cause: Error, jobs: Vec<String>) -> Self {
+        Self { cause, jobs }
+    }
+}
+
 /// A failed deploy ([`Error::Deploy`]).
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[non_exhaustive]

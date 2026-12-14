@@ -2,3 +2,5 @@
   - `plan(rule, platform, options)` is offline and synchronous: how the rule would be measured (`native`, `folded`, `per_run` or `estimate`), over which window, with what it would send
   - `await connection.backtest(rule, options)` resolves to the result (`status`, `level`, the alerts per day, why a count may be too low); `signal` and `connection.canceller()` stop it, and a job it created on the tenant is cancelled and deleted
   - `BacktestResult`, `BacktestPlan` and the options are typed; a rule is YAML text or an object
+  - A backtest that fails and leaves a job on the tenant (Datadog's historical job) rejects with the failure's own code, and `error.jobs` names the job with `error.jobMayRemain` true
+  - The facade's `BacktestFailed::new(cause, jobs)` builds the error `Error::Backtest` carries

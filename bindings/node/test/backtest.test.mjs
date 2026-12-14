@@ -347,6 +347,9 @@ test('a tenant that refuses the credential rejects with authentication_failed', 
   await withConsole([], { status: 401 }, async (stand) => {
     const error = await rejects(connect(stand.url).backtest(RULE, { window: '3d', now: NOW }), 'authentication_failed')
     assert.equal(error.detail, null)
+    // No job was created, so none may remain.
+    assert.deepEqual(error.jobs, [])
+    assert.equal(error.jobMayRemain, false)
     assert.equal(error.message, 'SentinelOne refused the API token on soc (HTTP 401)')
     assert.ok(!JSON.stringify(error, Object.getOwnPropertyNames(error)).includes(TOKEN))
   })
