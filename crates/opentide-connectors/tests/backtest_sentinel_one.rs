@@ -271,6 +271,16 @@ fn only_truncated() -> Rows {
     }
 }
 
+/// An answer of `count` finished rows of one time each, that says `total`
+/// matches when it is given.
+fn records_with_total(count: usize, total: Option<u64>) -> serde_json::Value {
+    let mut answer = records(count);
+    if let Some(total) = total {
+        answer["data"]["matchCount"] = total.into();
+    }
+    answer
+}
+
 /// An answer of `count` finished rows of one time each.
 fn records(count: usize) -> serde_json::Value {
     let rows: Vec<serde_json::Value> = (0..count)
@@ -706,27 +716,52 @@ async fn a_span_of_exactly_one_chunk_is_one_job() {
 
 // --- the cap ------------------------------------------------------------------------
 
-#[tokio::test]
-async fn exactly_the_cap_is_complete_and_one_more_is_truncated() {
+/// The rows `answer` gives a one-hour window, and whether they are truncated.
+async fn read_one_hour(answer: &serde_json::Value) -> (usize, bool) {
     let stand = Stand::new().await;
-    stand.start_with(200, &records(20_000)).await;
+    stand.start_with(200, answer).await;
     let rows = stand
         .backtester()
         .rows(stand.cx(), &one_hour())
         .await
         .unwrap();
-    assert_eq!(rows.observations.len(), 20_000);
-    assert!(!rows.truncated);
+    (rows.observations.len(), rows.truncated)
+}
 
-    let over = Stand::new().await;
-    over.start_with(200, &records(20_001)).await;
-    let rows = over
-        .backtester()
-        .rows(over.cx(), &one_hour())
-        .await
-        .unwrap();
-    assert_eq!(rows.observations.len(), 20_000);
-    assert!(rows.truncated);
+#[tokio::test]
+async fn an_answer_that_holds_the_consoles_cap_with_no_count_is_truncated() {
+    // the console stops at 20,000: with nothing to compare, that is a cap
+    assert_eq!(read_one_hour(&records(20_000)).await, (20_000, true));
+}
+
+#[tokio::test]
+async fn with_the_consoles_count_equal_to_the_rows_the_cap_is_complete() {
+    assert_eq!(
+        read_one_hour(&records_with_total(20_000, Some(20_000))).await,
+        (20_000, false)
+    );
+}
+
+#[tokio::test]
+async fn with_the_consoles_count_above_the_rows_it_is_truncated_at_any_size() {
+    assert_eq!(
+        read_one_hour(&records_with_total(20_000, Some(20_001))).await,
+        (20_000, true)
+    );
+    assert_eq!(
+        read_one_hour(&records_with_total(3, Some(4))).await,
+        (3, true)
+    );
+    // a count below the rows is no cap
+    assert_eq!(
+        read_one_hour(&records_with_total(3, Some(2))).await,
+        (3, false)
+    );
+}
+
+#[tokio::test]
+async fn a_stand_in_that_answers_past_the_cap_is_clamped_and_truncated() {
+    assert_eq!(read_one_hour(&records(20_001)).await, (20_000, true));
 }
 
 #[tokio::test]
@@ -745,18 +780,31 @@ async fn one_below_the_cap_is_complete() {
 #[tokio::test]
 async fn a_chunk_asks_for_the_rows_the_cap_leaves_and_one_more() {
     let stand = Stand::new().await;
-    stand.start_with(200, &records(19_999)).await;
+    // chunk 1 holds 19,999 rows; chunk 2, which may hold the 1 the cap leaves,
+    // answers one row of its window
+    Mock::given(method("POST"))
+        .and(path(QUERY_PATH))
+        .respond_with(ResponseTemplate::new(200).set_body_json(records(19_999)))
+        .up_to_n_times(1)
+        .mount(&stand.server)
+        .await;
+    let second = serde_json::json!({"data": {
+        "status": "FINISHED", "queryId": "q-1",
+        "columns": [{"name": "event.time"}],
+        "data": [[T0 + HOUR_MS]],
+    }});
+    stand.start_with(200, &second).await;
     let request = RowsRequest {
         chunk_hint: Some(Duration::from_hours(1)),
         span: span("2026-12-01T10:00:00Z", "2026-12-01T12:00:00Z"),
         ..no_columns()
     };
-    // both chunks answer 19,999 rows at T0, which only the first window holds
     let rows = stand.backtester().rows(stand.cx(), &request).await.unwrap();
     let limits: Vec<i64> = stand.starts().await.iter().map(limit_of).collect();
     // the second asks for the 1 the cap leaves, and one more
     assert_eq!(limits, [20_001, 2]);
-    assert_eq!(rows.observations.len(), 19_999);
+    // exactly the cap across two chunks is complete
+    assert_eq!(rows.observations.len(), 20_000);
     assert!(!rows.truncated);
 }
 
@@ -773,7 +821,9 @@ async fn the_cap_held_across_chunks_asks_for_one_and_one_row_more_is_truncated()
     // chunk 1 holds 20,000 rows of the window; chunk 2's answer has one row in its window
     Mock::given(method("POST"))
         .and(path(QUERY_PATH))
-        .respond_with(ResponseTemplate::new(200).set_body_json(records(20_000)))
+        .respond_with(
+            ResponseTemplate::new(200).set_body_json(records_with_total(20_000, Some(20_000))),
+        )
         .up_to_n_times(1)
         .mount(&stand.server)
         .await;
@@ -791,6 +841,35 @@ async fn the_cap_held_across_chunks_asks_for_one_and_one_row_more_is_truncated()
     let rows = stand.backtester().rows(stand.cx(), &request).await.unwrap();
     let limits: Vec<i64> = stand.starts().await.iter().map(limit_of).collect();
     assert_eq!(limits, [20_001, 1]);
+    assert_eq!(rows.observations.len(), 20_000);
+    assert!(rows.truncated);
+}
+
+#[tokio::test]
+async fn a_row_clamped_out_at_the_windows_end_still_shows_the_overflow() {
+    let stand = Stand::new().await;
+    Mock::given(method("POST"))
+        .and(path(QUERY_PATH))
+        .respond_with(
+            ResponseTemplate::new(200).set_body_json(records_with_total(20_000, Some(20_000))),
+        )
+        .up_to_n_times(1)
+        .mount(&stand.server)
+        .await;
+    // chunk 2 asks for 1 and gets one row at its own end (the dates are
+    // inclusive): dropped from the window, but it is the one more
+    let at_end = serde_json::json!({"data": {
+        "status": "FINISHED", "queryId": "q-1",
+        "columns": [{"name": "event.time"}],
+        "data": [[T0 + 2 * HOUR_MS]],
+    }});
+    stand.start_with(200, &at_end).await;
+    let request = RowsRequest {
+        chunk_hint: Some(Duration::from_hours(1)),
+        span: span("2026-12-01T10:00:00Z", "2026-12-01T12:00:00Z"),
+        ..no_columns()
+    };
+    let rows = stand.backtester().rows(stand.cx(), &request).await.unwrap();
     assert_eq!(rows.observations.len(), 20_000);
     assert!(rows.truncated);
 }
@@ -1353,6 +1432,30 @@ async fn several_sources_are_summed_and_the_other_column_is_not() {
         .await
         .unwrap();
     assert_eq!(events.events, 2);
+}
+
+#[tokio::test]
+async fn a_match_count_on_a_count_answer_does_not_make_it_partial() {
+    let stand = Stand::new().await;
+    stand
+        .start_with(
+            200,
+            &serde_json::json!({"data": {"status": "FINISHED", "queryId": "q-1",
+                "columns": [{"name": "opentide_count"}], "data": [[7]], "matchCount": 1_000}}),
+        )
+        .await;
+    let events = stand
+        .backtester()
+        .source_events(stand.cx(), &source_request("x"))
+        .await
+        .unwrap();
+    assert_eq!(
+        events,
+        SourceEvents {
+            events: 7,
+            partial: false
+        }
+    );
 }
 
 #[tokio::test]

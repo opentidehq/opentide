@@ -40,17 +40,34 @@
 //!
 //! # Completeness
 //!
-//! A cap is exact: a job asks for the rows left to [`MAX_ROWS`] and one more,
-//! and exactly the cap is complete while the cap and one more is `truncated`.
-//! The cap is also found by the vendor's own count when the answer states one
-//! (`data.matchCount`, **unverified**): more matches than rows read is
-//! `truncated`, whatever the cap. A job `TIMED_OUT` or that outlives
+//! A cap is exact where this side imposes it: a job asks for the rows left to
+//! [`MAX_ROWS`] and one more, and more rows than are left, counted before the
+//! clamp to the window, is `truncated`. [`MAX_ROWS`] is also the console's own
+//! cap, which a request cannot exceed, so it is found by the vendor's count: when
+//! the answer states one (`data.matchCount`, **unverified**) more matches than
+//! rows read is `truncated` and equal is complete, even at [`MAX_ROWS`]; with
+//! none, a chunk that holds [`MAX_ROWS`] rows is `truncated`. A count answer
+//! (`source_events`) is not judged by `matchCount`. A job `TIMED_OUT` or that outlives
 //! [`MAX_JOB`], a request that outlives [`REQUEST_TIMEOUT`] and a `504` are
 //! `truncated` and **never sent again**. A job `CANCELLED` is `partial`. A job
 //! `FAILED` is a query the tenant will not run ([`ConnectorError::Refused`]). The
 //! kind of an answer is read from its status and its `data.status`, never from
 //! the words of a message. A row with no readable time is refused, never
 //! dropped.
+//!
+//! The rule's own `| limit N` is the rule's semantics and caps what it matches,
+//! so the result reflects it. The `time_relative_query` note (a text that reads
+//! the clock) cannot be derived here: there is no PowerQuery analysis to say it,
+//! and the result is an estimate whatever the text says.
+//!
+//! # Orphaned jobs
+//!
+//! A job the run stops waiting for (it outlived [`MAX_JOB`], or its start was cut
+//! by a timeout or a `504`, so its id is not known) is **abandoned**, not
+//! stopped: no call that cancels a query is used (none is known to be a read
+//! with no effect on the tenant's policy), so it runs on to the console's own
+//! end and may hold one of the tenant's query slots. It is why a cut start is
+//! never sent again.
 //!
 //! # Retention
 //!
@@ -250,7 +267,9 @@ impl SentinelOneBacktest {
             // The rows the cap leaves, and one more to tell the cap from less.
             let left = MAX_LEN - out.observations.len();
             let done = self.job(cx, &query, part, left + 1).await?;
-            out.truncated |= done.truncated;
+            // The cap is judged on the rows the answer held, before the clamp:
+            // a row at the window's end is dropped below but fills the limit.
+            out.truncated |= done.truncated || done.rows.len() > left || done.capped();
             out.partial |= done.partial;
             let time = done.column(EVENT_TIME);
             let group: Vec<Option<usize>> =
@@ -532,6 +551,8 @@ struct Done {
     rows: Vec<Vec<Json>>,
     truncated: bool,
     partial: bool,
+    /// The matches the console says there are, when it does.
+    total: Option<u64>,
 }
 
 impl Done {
@@ -543,15 +564,28 @@ impl Done {
         }
     }
 
-    /// The end of a finished job: the vendor's own count, when it has one,
-    /// finds a cap this side did not know.
+    /// The end of a finished job. Whether its rows hit a cap is the caller's to
+    /// judge ([`Done::capped`]): only an answer of rows can be capped.
     fn of(data: Data) -> Self {
-        let held = u64::try_from(data.rows.len()).unwrap_or(u64::MAX);
         Self {
-            truncated: data.total.is_some_and(|total| total > held),
             columns: data.columns,
             rows: data.rows,
+            truncated: false,
             partial: false,
+            total: data.total,
+        }
+    }
+
+    /// Whether the rows of a finished job are the console's cap, not all the
+    /// matches. When the answer states the matches (`data.matchCount`,
+    /// **unverified**), more than the rows read is a cap, and equal to them is
+    /// not, even at [`MAX_ROWS`]; with no count to compare, a job that holds
+    /// [`MAX_ROWS`] rows may have stopped there, so it is a cap.
+    fn capped(&self) -> bool {
+        let held = u64::try_from(self.rows.len()).unwrap_or(u64::MAX);
+        match self.total {
+            Some(total) => total > held,
+            None => held >= MAX_ROWS,
         }
     }
 
@@ -632,6 +666,13 @@ fn plain(name: &str) -> bool {
 
 /// The rule's `text` with the stage that names the event's time and the alert
 /// model's columns, when every name is plain; else the text as it is.
+///
+/// The text is edited as text because the workspace has no PowerQuery parser to
+/// ask (06b: the plan is always an estimate); the one edit is a stage appended
+/// after everything the rule says. So a rule that ends in its own `| columns` or
+/// `| group` hides `event.time` and every row is refused (never counted wrong),
+/// and a `| limit N` of the rule's own is the rule's semantics: it caps its
+/// matches, and the result reflects it.
 fn staged(text: &str, columns: &[String]) -> String {
     if !columns.iter().all(|column| plain(column)) {
         return text.to_owned();
@@ -781,7 +822,7 @@ impl Backtester for SentinelOneBacktest {
             for part in chunks(request.span, MAX_SPAN) {
                 let done = self.job(cx, text, part, MAX_LEN + 1).await?;
                 // A job cut or cancelled, or a cap, counts what it read.
-                partial |= done.partial || done.truncated || done.rows.len() > MAX_LEN;
+                partial |= done.partial || done.truncated;
                 if done.truncated && done.rows.is_empty() {
                     continue;
                 }
