@@ -545,6 +545,10 @@ exit: 0
       "meaning": "At least one `opentide doctor` check failed."
     },
     {
+      "code": "drift_policy_invalid",
+      "meaning": "The drift policy, `.opentide/configurations/drift.toml`, does not read, or is ambiguous."
+    },
+    {
       "code": "duplicate_id",
       "meaning": "Two object files carry the same UUID."
     },
@@ -2473,13 +2477,13 @@ exit: 0
   "duration_ms": 0,
   "exit_code": 0,
   "failure": null,
-  "message": "615 diagnostic codes",
+  "message": "616 diagnostic codes",
   "next_actions": [],
   "ok": true,
   "schema_version": 1,
   "status": "completed",
   "summary": {
-    "codes": 615
+    "codes": 616
   }
 }
 

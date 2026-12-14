@@ -415,8 +415,12 @@ struct Settings {
     enterprise_security: bool,
 }
 
-fn settings(tenant: &Tenant) -> Result<Settings, CompileError> {
-    let skew = match deploy::setup(tenant, "allow_skew").filter(|value| value.is_filled()) {
+/// The tenant's `allow_skew` (0.1 for 10 %; `None` when unset or 0) and
+/// `schedule_offset` (minutes), read from its `setup`: what deploy writes into
+/// `dispatch.earliest_time`, and what a backtest's schedule extraction reads.
+pub(crate) fn skew_and_offset(setup: &Json) -> Result<(Option<f64>, i64), CompileError> {
+    let value = |key: &str| setup.get(key).filter(|value| !value.is_null());
+    let skew = match value("allow_skew").filter(|value| value.is_filled()) {
         Some(value) => Json::to_text(value)
             .replace('%', "e-2")
             .trim()
@@ -431,7 +435,7 @@ fn settings(tenant: &Tenant) -> Result<Settings, CompileError> {
     };
     // No skew and a skew of 0 are the same: the minutes as they are.
     let skew = (skew != 0.0).then_some(skew);
-    let offset = match deploy::setup(tenant, "schedule_offset") {
+    let offset = match value("schedule_offset") {
         None => 0,
         Some(Json::Int(offset)) => *offset,
         Some(value) => signed(&Json::to_text(value)).ok_or_else(|| {
@@ -441,6 +445,11 @@ fn settings(tenant: &Tenant) -> Result<Settings, CompileError> {
             ))
         })?,
     };
+    Ok((skew, offset))
+}
+
+fn settings(tenant: &Tenant) -> Result<Settings, CompileError> {
+    let (skew, offset) = skew_and_offset(&tenant.setup)?;
     Ok(Settings {
         actions: deploy::texts(deploy::setup(tenant, "actions_enabled")),
         default_actions: deploy::texts(deploy::setup(tenant, "default_actions")),

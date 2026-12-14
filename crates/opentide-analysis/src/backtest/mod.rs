@@ -20,6 +20,7 @@
 
 use opentide_core::LanguageId;
 
+mod classify;
 pub mod cql;
 pub mod exabeam;
 pub mod kql;
@@ -35,6 +36,12 @@ pub enum QueryShape {
     /// Filters and projections only: no aggregation, join, `take`, `top` or
     /// `sample`. Its result over the whole span is the union of what each run
     /// sees, so one query over the span replaces one per run.
+    ///
+    /// **Planner contract:** this says nothing about the clock. A row-wise query for which
+    /// [`time_relative`] is `true` must not be folded: its `ago(1h)` or `earliest=` is part of
+    /// what it selects, so one query over the whole span would not return what each run sees. The
+    /// planner sends it run by run, rebased ([`rebase`]), or as written with the note
+    /// `time_relative_query`.
     RowWise,
     /// An aggregation, join, `take`, `top` or `sample`: it is sent once per
     /// run.
@@ -43,15 +50,54 @@ pub enum QueryShape {
     Unknown,
 }
 
-/// Why a query's time functions cannot be moved to a run's own "now".
+/// How a query's time functions were moved to a run's own "now".
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Rebase {
+    /// The text was rewritten: send `text`. `substitutions` is how many time functions were
+    /// replaced (0 when the query reads no clock, and `text` is the query as it was).
+    Rewritten {
+        /// The query with its time functions moved to the run's instant.
+        text: String,
+        /// The number of time functions replaced.
+        substitutions: usize,
+    },
+    /// The text needs no rewrite: the platform takes the instant as a parameter of the job
+    /// (Splunk's `now`, `earliest_time` and `latest_time`). Send the query as it is and the
+    /// instant as the job's parameter (issue 11c).
+    JobParameter,
+}
+
+/// Why a query's time functions cannot be moved to a run's own "now". In every case the executor
+/// replays the query as written, `estimated`, with the note `time_relative_query`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
 pub enum NotRebasable {
-    /// The language has no rebasing, or it is not filled in yet.
+    /// The language has no rebasing, it is not filled in yet, or the text hides what it reads
+    /// (a Splunk macro). The caller replays as written.
     #[error("rebasing the time functions of this language is not supported")]
     Unsupported,
+    /// The query binds a name the clock functions go by (`let ago = ...`, a parameter `now`):
+    /// a call of it may be the query's own function, not the clock. The caller replays as written.
+    #[error("a name the query binds shadows a function that reads the clock")]
+    Shadowed,
+    /// The text does not parse, or a clock call has arguments the language does not give it
+    /// (`ago()`, `ago(1h, 2h)`). The caller replays as written, and the text is `validate`'s to
+    /// report.
+    #[error("the query is malformed where it reads the clock")]
+    Malformed,
+    /// The query generates rows by the real clock (`makeresults`, `gentimes`, `reltime`, `time()`),
+    /// which a run's instant does not move. The caller replays as written.
+    #[error("the query generates events by the real clock")]
+    Generator,
 }
 
 /// How `text`, a query in `language`, relates to the rows each run sees.
+///
+/// Text that does not parse, text with no query in it (the empty text) and a query that uses
+/// what the tree does not show (a macro, a stored function) is never [`QueryShape::RowWise`].
+///
+/// **A [`QueryShape::RowWise`] query for which [`time_relative`] is `true` must not be folded**
+/// into one query over the span: its time functions are part of what it selects. Read both
+/// before choosing a plan.
 pub fn classify(language: LanguageId, text: &str) -> QueryShape {
     match language {
         LanguageId::Kql => kql::classify(text),
@@ -77,12 +123,13 @@ pub fn time_relative(language: LanguageId, text: &str) -> bool {
 }
 
 /// `text` with its time functions moved to `now`, so that a run at `now` reads
-/// what the rule read when it ran there.
+/// what the rule read when it ran there, or [`Rebase::JobParameter`] where the platform takes the
+/// instant itself.
 pub fn rebase(
     language: LanguageId,
     text: &str,
     now: jiff::Timestamp,
-) -> Result<String, NotRebasable> {
+) -> Result<Rebase, NotRebasable> {
     match language {
         LanguageId::Kql => kql::rebase(text, now),
         LanguageId::Spl => spl::rebase(text, now),
@@ -117,13 +164,8 @@ mod tests {
         NOW.parse().unwrap()
     }
 
-    const WITH_FILES: [LanguageId; 5] = [
-        LanguageId::Kql,
-        LanguageId::Spl,
-        LanguageId::Cql,
-        LanguageId::Exabeam,
-        LanguageId::Lucene,
-    ];
+    /// The languages with a file whose body 06b has not filled yet.
+    const WITH_FILES: [LanguageId; 3] = [LanguageId::Cql, LanguageId::Exabeam, LanguageId::Lucene];
 
     const WITHOUT_FILES: [LanguageId; 6] = [
         LanguageId::Esql,
@@ -175,6 +217,72 @@ mod tests {
                 "{language:?}"
             );
         }
+    }
+
+    #[test]
+    fn kql_is_dispatched_to_its_file() {
+        assert_eq!(
+            classify(LanguageId::Kql, "T | where a == 1"),
+            QueryShape::RowWise
+        );
+        assert_eq!(
+            classify(LanguageId::Kql, "T | summarize count()"),
+            QueryShape::Aggregating
+        );
+        assert!(time_relative(LanguageId::Kql, "T | where t > ago(1h)"));
+        assert_eq!(
+            rebase(LanguageId::Kql, "T | where t > ago(1h)", now()),
+            Ok(Rebase::Rewritten {
+                text: "T | where t > datetime(2026-12-04T01:00:00Z) - 1h".to_owned(),
+                substitutions: 1
+            })
+        );
+    }
+
+    #[test]
+    fn spl_is_dispatched_to_its_file() {
+        assert_eq!(
+            classify(LanguageId::Spl, "index=main | where a=1"),
+            QueryShape::RowWise
+        );
+        assert_eq!(
+            classify(LanguageId::Spl, "index=main | stats count"),
+            QueryShape::Aggregating
+        );
+        assert!(time_relative(LanguageId::Spl, "index=main earliest=-1h"));
+        assert_eq!(
+            rebase(LanguageId::Spl, "index=main earliest=-1h", now()),
+            Ok(Rebase::JobParameter)
+        );
+    }
+
+    #[test]
+    fn a_query_is_read_by_the_language_it_is_told_to_be_in() {
+        // `take 10` is a KQL operator; to SPL it is no command of the catalog, to Falco no query.
+        assert_eq!(
+            classify(LanguageId::Kql, "T | take 10"),
+            QueryShape::Aggregating
+        );
+        assert_eq!(
+            classify(LanguageId::Falco, "T | take 10"),
+            QueryShape::Unknown
+        );
+    }
+
+    #[test]
+    fn each_reason_says_what_blocks_the_rebase() {
+        assert_eq!(
+            NotRebasable::Shadowed.to_string(),
+            "a name the query binds shadows a function that reads the clock"
+        );
+        assert_eq!(
+            NotRebasable::Malformed.to_string(),
+            "the query is malformed where it reads the clock"
+        );
+        assert_eq!(
+            NotRebasable::Generator.to_string(),
+            "the query generates events by the real clock"
+        );
     }
 
     #[test]

@@ -29,6 +29,7 @@ use opentide_connectors::connector::{
 };
 use opentide_connectors::credentials::Mode as Resolve;
 use opentide_connectors::drift::Difference;
+use opentide_connectors::drift::policy::{Direction, Policy};
 use opentide_connectors::{Environment, Registry};
 use opentide_schema::platforms::PlatformKey;
 use opentide_schema::vocab::Vocabularies;
@@ -66,21 +67,19 @@ pub const FORMATS: [&str; 3] = ["text", "markdown", "json"];
 /// others (`sysdig_falco_definition`, `sysdig_policy_membership`,
 /// `sysdig_policy_name`) join it with their reads, unchanged checks and parity
 /// fixtures.
-pub const KINDS: [&str; 4] = [
-    RULE,
-    opentide_connectors::sysdig::kinds::FALCO_DEFINITION,
-    opentide_connectors::sysdig::kinds::POLICY_MEMBERSHIP,
-    opentide_connectors::sysdig::kinds::POLICY_NAME,
-];
+///
+/// The one list, the drift policy's too: `drift.toml` names a kind of it.
+pub const KINDS: [&str; 4] = opentide_connectors::drift::policy::KINDS;
 
 /// The kind of a deployed rule.
-pub const RULE: &str = "rule";
+pub const RULE: &str = opentide_connectors::drift::policy::RULE;
 
 /// The command's arguments.
 #[derive(Clone, Debug, Default)]
 pub struct Args {
-    /// `--platform`: only this platform.
-    pub platform: Option<String>,
+    /// `--platform`: only these platforms (the union); every platform when
+    /// empty. A platform given twice counts once.
+    pub platforms: Vec<String>,
     /// `--tenant`: only these tenants (by name).
     pub tenants: Vec<String>,
     /// `--strategy`: only the tenants that accept these strategies
@@ -98,8 +97,9 @@ pub struct Args {
     /// read a tenant still exits 1).
     pub allow_drift: bool,
     /// `inflight_max_age`: days after which an inflight shard is stale
-    /// ([`inflight::STALE_INFLIGHT`]); [`inflight::DEFAULT_MAX_AGE`] when
-    /// `None`. The drift policy's key, once the policy loads.
+    /// ([`inflight::STALE_INFLIGHT`]); `None` takes the drift policy's
+    /// (`drift.toml`'s `inflight_max_age`, [`inflight::DEFAULT_MAX_AGE`] unless
+    /// it sets one).
     pub inflight_max_age: Option<u32>,
 }
 
@@ -420,12 +420,103 @@ fn usage_error(args: &Args) -> Option<Report> {
     None
 }
 
+/// What *workspace* owns (its vocabularies and configuration), or the report of
+/// why it cannot be read.
+fn owned_of(workspace: &Workspace) -> Result<Owned, Box<Report>> {
+    Owned::new(
+        &Vocabularies::bundled(),
+        &workspace.configuration().resolved,
+    )
+    .map_err(|error| {
+        Box::new(Report::failed(
+            COMMAND,
+            ExitCode::Usage,
+            Failure::new(error.code(), error.to_string()),
+        ))
+    })
+}
+
+/// The drift policy of *workspace*: its `drift.toml`, layered with the parent
+/// instance's. One that does not read, or is ambiguous, stops the run before
+/// anything is compared (`drift_policy_invalid`, exit 2).
+fn load_policy(workspace: &Workspace) -> Result<Policy, Box<Report>> {
+    Policy::load(
+        workspace.fs().as_ref(),
+        &workspace.configuration().folders,
+        &crate::plugins::plugin_ids(),
+    )
+    .map_err(|invalid| Box::new(policy_invalid(workspace.root(), &invalid)))
+}
+
+/// The days after which an inflight shard is stale: the run's own, else the
+/// policy's `inflight_max_age`, narrowed to the `u32` the shard check counts
+/// in. A number of days beyond it is as good as it, so the narrowing
+/// saturates and nothing overflows.
+fn max_age(args: &Args, policy: &Policy) -> u32 {
+    args.inflight_max_age
+        .unwrap_or_else(|| u32::try_from(policy.inflight_max_age()).unwrap_or(u32::MAX))
+}
+
+/// The report of a drift policy that is invalid, exit 2: the failure names each
+/// fault at its file, line and column, and `diagnostics` holds them as
+/// `opentide validate` reports them. *root* is the workspace's.
+pub fn policy_invalid(
+    root: &Path,
+    invalid: &opentide_connectors::drift::policy::Invalid,
+) -> Report {
+    use opentide_connectors::drift::policy::{CODE, FILE};
+    use opentide_workspace::validate::line_and_column;
+    let mut messages = Vec::new();
+    let mut diagnostics = Vec::new();
+    for issue in &invalid.issues {
+        let file = issue.file.clone().unwrap_or_else(|| root.join(FILE));
+        let text = std::fs::read_to_string(&file).unwrap_or_default();
+        let span = issue.span.clone().unwrap_or(0..0);
+        let (line, column) = line_and_column(&text, span.start);
+        let (end_line, end_column) = line_and_column(&text, span.end);
+        let shown = file
+            .strip_prefix(root)
+            .map_or_else(|_| file.clone(), Path::to_path_buf)
+            .to_string_lossy()
+            .replace('\\', "/");
+        messages.push(format!("{shown}:{line}:{column}: {}", issue.message));
+        diagnostics.push(Json::object([
+            ("code", Json::str(CODE)),
+            ("severity", Json::str("error")),
+            (
+                "message",
+                Json::str(format!("drift.toml: {}", issue.message)),
+            ),
+            ("path", Json::str(&shown)),
+            ("file_path", Json::str(file.to_string_lossy().as_ref())),
+            ("line", Json::from(line)),
+            ("column", Json::from(column)),
+            ("end_line", Json::from(end_line)),
+            ("end_column", Json::from(end_column)),
+            (
+                "explain",
+                Json::str("opentide explain drift_policy_invalid"),
+            ),
+        ]));
+    }
+    let mut report = Report::failed(
+        COMMAND,
+        ExitCode::Usage,
+        Failure::new(CODE, messages.join("; ")),
+    );
+    report
+        .outcome
+        .data
+        .insert("diagnostics".to_owned(), Json::Array(diagnostics));
+    report
+}
+
 /// Runs `opentide drift`, each rule read back through its platform in
 /// `registry` (the built-in platforms, or a test's scripted ones).
 pub fn run_with(args: &Args, cx: &Context<'_>, registry: &Registry) -> Report {
     match compare(args, cx, registry) {
         Ok(comparison) => {
-            let mut report = report(args, cx, &comparison.findings);
+            let mut report = report(args, cx, &comparison.findings, &comparison.policy);
             report.warnings.extend(comparison.warnings);
             report
         }
@@ -452,6 +543,9 @@ pub struct Comparison {
     pub findings: Vec<Finding>,
     /// Warnings for the report.
     pub warnings: Vec<String>,
+    /// The drift policy (`drift.toml`) the run was held to: the direction of
+    /// each finding's differences.
+    pub policy: Policy,
 }
 
 /// The comparison `opentide drift` makes, without its report: every expected
@@ -476,23 +570,13 @@ pub fn compare(
         Ok(workspace) => workspace,
         Err(refused) => return Err(Box::new(not_a_comparison(*refused))),
     };
-    let owned = match Owned::new(
-        &Vocabularies::bundled(),
-        &workspace.configuration().resolved,
-    ) {
-        Ok(owned) => owned,
-        Err(error) => {
-            return Err(Box::new(Report::failed(
-                COMMAND,
-                ExitCode::Usage,
-                Failure::new(error.code(), error.to_string()),
-            )));
-        }
-    };
+    let policy = load_policy(&workspace)?;
+    let owned = owned_of(&workspace)?;
+    let platforms = distinct(&args.platforms);
     let request = Request {
         strategies: run_strategies(args),
         all: true,
-        platform: args.platform.clone(),
+        platforms: platforms.clone(),
         keep_deprecated: Some(true),
         cwd: cx.cwd.to_path_buf(),
         plugins: crate::plugins::plugin_ids(),
@@ -507,7 +591,7 @@ pub fn compare(
     if outcome.usage.is_some() || outcome.exit_code != 0 {
         return Err(Box::new(plan_failure(&outcome)));
     }
-    let wanted = |rule: &Expected| args.tenants.is_empty() || args.tenants.contains(&rule.tenant);
+    let wanted = |rule: &Expected| in_scope(args, &platforms, rule);
     let expected: Vec<Expected> = expectations(&outcome.payload)
         .into_iter()
         .filter(wanted)
@@ -522,7 +606,7 @@ pub fn compare(
         scope: &changed,
         is_set: &is_set,
         now: jiff::Timestamp::now(),
-        max_age: args.inflight_max_age.unwrap_or(inflight::DEFAULT_MAX_AGE),
+        max_age: max_age(args, &policy),
     };
     let shards = read_shards(args, &plan, &expected, registry);
     // `--kind` narrows what is read; a rule's memberships are planned from
@@ -533,7 +617,12 @@ pub fn compare(
         Vec::new()
     };
     // A rule only a shard holds is expected where the shard applies.
-    rules.extend(shards.added());
+    rules.extend(
+        shards
+            .added()
+            .into_iter()
+            .filter(|rule| on_platforms(&platforms, rule)),
+    );
     let mut findings = audit_all(&rules, &owned, &root, cx, registry, &shards);
     settle_added(&mut findings, &shards);
     // A stale shard is said beside the finding of its rule, whatever the
@@ -546,7 +635,7 @@ pub fn compare(
     let strategies = status_strategies(&request.strategies);
     let others = kinds::items(
         &args.kinds,
-        args.platform.as_deref(),
+        &platforms,
         &args.tenants,
         &strategies,
         &workspace,
@@ -570,6 +659,7 @@ pub fn compare(
     Ok(Comparison {
         findings,
         warnings: shards.warnings,
+        policy,
     })
 }
 
@@ -637,6 +727,28 @@ fn read_shards(
 /// Whether the run compares *kind*: `--kind` names it, or names none.
 fn compares(selected: &[String], kind: &str) -> bool {
     selected.is_empty() || selected.iter().any(|name| name == kind)
+}
+
+/// Whether *rule* is on a platform the run was asked for (all, when none).
+fn on_platforms(platforms: &[String], rule: &Expected) -> bool {
+    platforms.is_empty() || platforms.contains(&rule.platform)
+}
+
+/// Whether *rule* is on a tenant and a platform the run was asked for.
+fn in_scope(args: &Args, platforms: &[String], rule: &Expected) -> bool {
+    (args.tenants.is_empty() || args.tenants.contains(&rule.tenant))
+        && on_platforms(platforms, rule)
+}
+
+/// `platforms` without a repeat, in the order first given.
+fn distinct(platforms: &[String]) -> Vec<String> {
+    let mut seen: Vec<String> = Vec::new();
+    for platform in platforms {
+        if !seen.contains(platform) {
+            seen.push(platform.clone());
+        }
+    }
+    seen
 }
 
 /// The kinds a platform registers: every platform's `rule`, and Sysdig's
@@ -1302,8 +1414,20 @@ fn outcome(
 }
 
 /// The run's report, from its findings.
-fn report(args: &Args, cx: &Context<'_>, findings: &[Finding]) -> Report {
-    let data = document(findings, &args.kinds);
+fn report(args: &Args, cx: &Context<'_>, findings: &[Finding], policy: &Policy) -> Report {
+    // Each difference carries the direction the drift policy gives it
+    // (`null`: report).
+    let data = document_with(findings, &args.kinds, &|finding, difference| {
+        let expected = &finding.expected;
+        policy
+            .direction_of(
+                expected.kind,
+                &expected.platform,
+                &expected.tenant,
+                Some(&difference.path),
+            )
+            .map(Direction::as_str)
+    });
     let drift = findings.iter().filter(|finding| finding.is_drift()).count();
     let unchecked = findings
         .iter()
@@ -1391,5 +1515,45 @@ fn text_body(findings: &[Finding]) -> Vec<Block> {
         Vec::new()
     } else {
         vec![Block::Lines(lines)]
+    }
+}
+
+#[cfg(test)]
+mod policy_tests {
+    use super::*;
+
+    fn policy(text: &str) -> Policy {
+        Policy::parse(text, &[]).unwrap()
+    }
+
+    /// The days of a stale shard come from `drift.toml`, 14 without it, and
+    /// the run's own wins; a key beyond `u32` saturates instead of wrapping.
+    #[test]
+    fn the_days_of_a_stale_shard_come_from_the_policy() {
+        let args = Args::default();
+        assert_eq!(
+            max_age(&args, &Policy::default()),
+            inflight::DEFAULT_MAX_AGE
+        );
+        assert_eq!(max_age(&args, &policy("inflight_max_age = 7")), 7);
+        assert_eq!(max_age(&args, &policy("inflight_max_age = 1")), 1);
+        let own = Args {
+            inflight_max_age: Some(3),
+            ..Args::default()
+        };
+        assert_eq!(max_age(&own, &policy("inflight_max_age = 7")), 3);
+        let big = |days: &str| max_age(&args, &policy(&format!("inflight_max_age = {days}")));
+        assert_eq!(big("4294967295"), u32::MAX);
+        // One more than `u32` is not 0, and `i64::MAX` is no overflow.
+        assert_eq!(big("4294967296"), u32::MAX);
+        assert_eq!(big("9223372036854775807"), u32::MAX);
+    }
+
+    #[test]
+    fn the_default_days_are_the_policys_default() {
+        assert_eq!(
+            u64::from(inflight::DEFAULT_MAX_AGE),
+            opentide_connectors::drift::policy::DEFAULT_INFLIGHT_MAX_AGE
+        );
     }
 }
