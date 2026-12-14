@@ -1506,6 +1506,7 @@ async fn a_cancelled_run_does_not_wait_for_a_slot_and_starts_nothing() {
 
 fn source_request(count_query: &str) -> SourceRequest {
     SourceRequest {
+        origin: opentide_connectors::backtest::SourceOrigin::Query,
         scope: Vec::new(),
         language: LanguageId::Lucene,
         filter: SourceFilter::new(["opentide"], count_query),

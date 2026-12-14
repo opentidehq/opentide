@@ -38,7 +38,7 @@ pub struct Simulated {
 }
 
 /// Why the simulator gave no answer.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum SimError {
     /// The part that would answer is not filled in yet.
     #[error(transparent)]

@@ -1687,6 +1687,7 @@ async fn a_401_after_the_new_token_is_an_authentication_error() {
 
 fn source_request(count_query: &str) -> SourceRequest {
     SourceRequest {
+        origin: opentide_connectors::backtest::SourceOrigin::Query,
         scope: Vec::new(),
         language: LanguageId::Kql,
         filter: SourceFilter::new(["DeviceLogonEvents"], count_query),

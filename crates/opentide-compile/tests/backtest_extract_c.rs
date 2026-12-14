@@ -390,7 +390,6 @@ fn the_reasons_are_listed_in_the_internal_docs() {
         unsupported::DATADOG_THIRD_PARTY.to_owned(),
         unsupported::DATADOG_ANOMALY.to_owned(),
         unsupported::DATADOG_IMPOSSIBLE_TRAVEL.to_owned(),
-        unsupported::DATADOG_SCHEDULE_ZONE.to_owned(),
         unsupported::SENTINEL_ONE_MATCH_COUNTS.to_owned(),
     ] {
         assert!(docs.contains(&reason), "{reason}");
@@ -423,7 +422,6 @@ fn the_unsupported_fixtures_say_exactly_why() {
         ("datadog/from_signals_is_unsupported", unsupported::DATADOG_SIGNALS.to_owned()),
         ("datadog/impossible_travel_is_unsupported", unsupported::DATADOG_IMPOSSIBLE_TRAVEL.to_owned()),
         ("datadog/scheduled_new_value_has_no_window", "a scheduled new_value rule has no detection.window to read".to_owned()),
-        ("datadog/scheduled_rrule_in_another_zone", unsupported::DATADOG_SCHEDULE_ZONE.to_owned()),
         ("datadog/scheduled_rrule_that_is_not_one", "schedule.rrule is not valid: a recurrence rule has a FREQ: SECONDLY, MINUTELY, HOURLY, DAILY, WEEKLY, MONTHLY, YEARLY".to_owned()),
         ("datadog/scheduled_window_zero_reads_nothing", "a scheduled rule with detection.window 0 reads no events".to_owned()),
         ("datadog/scheduled_zone_that_is_not_one", "schedule.timezone \"Mars/Phobos\" is not a time zone".to_owned()),
