@@ -152,6 +152,8 @@ struct Scripted {
     asked: Arc<Mutex<Vec<StoreAsked>>>,
     /// Whether the platform has an alert store.
     has_store: bool,
+    /// The platform's id (`sentinel`, or a platform that keeps deployment state).
+    platform: &'static str,
 }
 
 impl Scripted {
@@ -162,7 +164,32 @@ impl Scripted {
             real: Arc::default(),
             asked: Arc::default(),
             has_store,
+            platform: "sentinel",
         }
+    }
+
+    /// The same, standing in for CrowdStrike, which keeps vendor ids in
+    /// deployment state.
+    fn crowdstrike(per_day: &[(u32, u32)]) -> Self {
+        Self {
+            platform: "crowdstrike",
+            ..Self::new(per_day, true)
+        }
+    }
+
+    /// The store's answer for the vendor id `id`.
+    fn real_id(&self, id: &str, count: u64) {
+        self.real.lock().unwrap().insert(id.to_owned(), Ok(count));
+    }
+
+    /// The rule ids the store was asked for, in order.
+    fn asked_ids(&self) -> Vec<String> {
+        self.asked
+            .lock()
+            .unwrap()
+            .iter()
+            .map(|(id, _)| id.clone())
+            .collect()
     }
 
     fn real(&self, n: u32, count: Result<u64, ()>) {
@@ -182,13 +209,12 @@ impl Scripted {
     fn serve(&self, text: &str) -> u32 {
         self.searches
             .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
-        let id = text
-            .split("EventID == ")
-            .nth(1)
-            .and_then(|rest| rest.split_whitespace().next())
-            .and_then(|id| id.parse::<u32>().ok())
-            .unwrap_or(0);
-        self.per_day.lock().unwrap().get(&id).copied().unwrap_or(0)
+        // The scripted event id the query names, in whatever syntax.
+        let table = self.per_day.lock().unwrap();
+        table
+            .iter()
+            .find(|(id, _)| text.contains(&id.to_string()))
+            .map_or(0, |(_, per_day)| *per_day)
     }
 }
 
@@ -210,7 +236,7 @@ fn events(per_day: u32, span: &TimeWindow) -> Vec<jiff::Timestamp> {
 
 impl Platform for Scripted {
     fn id(&self) -> &'static str {
-        "sentinel"
+        self.platform
     }
 
     fn backtester(&self) -> Option<&dyn Backtester> {
@@ -340,7 +366,16 @@ impl Backtester for Scripted {
 // ---- running the command ----------------------------------------------------
 
 fn run_in(ws: &Path, scripted: &Scripted, args: &Args) -> opentide_cli::commands::Report {
-    let env = Env::from_pairs([("AZURE_CLIENT_SECRET", SECRET)]);
+    run_env(ws, scripted, args, &[("AZURE_CLIENT_SECRET", SECRET)])
+}
+
+fn run_env(
+    ws: &Path,
+    scripted: &Scripted,
+    args: &Args,
+    pairs: &[(&str, &str)],
+) -> opentide_cli::commands::Report {
+    let env = Env::from_pairs(pairs.iter().map(|(k, v)| (*k, *v)));
     let stop = || false;
     let repo = ws.to_string_lossy().into_owned();
     run_with(
@@ -975,4 +1010,144 @@ fn the_report_validates_against_the_published_output_schema() {
     let mut broken = document(&calibrated);
     broken.as_object_mut().unwrap().remove("calibration");
     assert!(!validator.is_valid(&broken));
+}
+
+// ---- a platform that keeps deployment state ----------------------------------------
+
+const CROWDSTRIKE: &str = r#"[platform]
+enabled = true
+name = "Crowdstrike Falcon Correlation Rules"
+
+[[tenants]]
+name = "prod"
+strategies = ["RELEASE"]
+[tenants.setup]
+ssl = true
+api = "EU-1"
+customer_id = "00000000000000000000000000000c1d"
+client_id = "golden-client-id"
+client_secret = "$CROWDSTRIKE_CLIENT_SECRET"
+"#;
+
+/// A rule whose `metadata.uuid` has upper-case hex letters, as a person may
+/// write it; deploy names its shard by the lower-case spelling.
+const UPPER: &str = "0000000A-BCDE-4F00-8047-00000000ABCD";
+
+fn crowdstrike_rule(uuid: &str, id: u32) -> String {
+    format!(
+        "name: CrowdStrike rule\nmetadata:\n  uuid: {uuid}\n  schema: rule::1.0\n  version: 1\n  created: 2026-01-01\n  modified: 2026-01-02\n  tlp: clear\ndescription: A rule.\nresponse:\n  alert_severity: High\nconfigurations:\n  crowdstrike:\n    status: PRODUCTION\n    query: \"#event_simpleName=ProcessRollup2 | event_id={id}\"\n    details:\n      trigger: verbose\n      outcome: detection\n    schedule:\n      frequency: 1h\n      lookback: 1h\n"
+    )
+}
+
+/// The shard deployment state keeps for the rule: the tenant's vendor id.
+fn shard(uuid: &str, id: &str) -> String {
+    format!(
+        "{{\n  \"object_uuid\": \"{}\",\n  \"platforms\": {{\n    \"crowdstrike\": {{\n      \"prod\": \"{id}\"\n    }}\n  }},\n  \"schema\": \"deployment.state::1.0\"\n}}\n",
+        uuid.to_lowercase()
+    )
+}
+
+fn shard_path(uuid: &str) -> String {
+    format!(".opentide/states/deployment/{}.json", uuid.to_lowercase())
+}
+
+/// A CrowdStrike workspace with the rule and, when given, its shard, as of
+/// 2026-11-01.
+fn state_repo(uuid: &str, first_shard: Option<&str>) -> tempfile::TempDir {
+    let dir = tempfile::tempdir().unwrap();
+    let ws = dir.path();
+    write(
+        ws,
+        ".opentide/configurations/platforms/crowdstrike.toml",
+        CROWDSTRIKE,
+    );
+    write(ws, "objects/rules/a.yaml", &crowdstrike_rule(uuid, 4688));
+    if let Some(id) = first_shard {
+        write(ws, &shard_path(uuid), &shard(uuid, id));
+    }
+    git(ws, &["init", "-q"], None);
+    commit(ws, "2026-11-01T00:00:00Z");
+    dir
+}
+
+fn run_state(ws: &Path, scripted: &Scripted) -> opentide_cli::commands::Report {
+    run_env(
+        ws,
+        scripted,
+        &calibrate(),
+        &[("CROWDSTRIKE_CLIENT_SECRET", SECRET)],
+    )
+}
+
+/// A rule with an upper-case hex UUID, whose committed shard maps the tenant
+/// to a vendor id: the store is asked for that id (never the UUID), in either
+/// spelling of the UUID, and the rule is compared.
+#[test]
+fn a_state_backed_rule_is_asked_for_its_vendor_id() {
+    for spelled in [UPPER.to_owned(), UPPER.to_lowercase()] {
+        let ws = state_repo(&spelled, Some("cs-rule-7"));
+        let scripted = Scripted::crowdstrike(&[(4688, 2)]);
+        scripted.real_id("cs-rule-7", 28);
+        let report = run_state(ws.path(), &scripted);
+        assert_eq!(report.outcome.exit_code, ExitCode::Success, "{spelled}");
+        assert_eq!(left_out(&report), vec![], "{spelled}");
+        let rows = list(&report, "rules");
+        assert_eq!(rows.len(), 1, "{spelled}");
+        assert_eq!(text(&rows[0], "status"), "calibrated", "{spelled}");
+        assert_eq!(rows[0].get("backtest").unwrap(), &Json::Int(28));
+        assert_eq!(rows[0].get("real").unwrap(), &Json::Int(28));
+        assert_eq!(scripted.asked_ids(), ["cs-rule-7"], "{spelled}");
+    }
+}
+
+/// The id is the one the shard held when the window started: a binding that
+/// was re-created after the window (a new vendor id) is read under the old one.
+#[test]
+fn a_binding_recreated_after_the_window_is_read_under_the_old_id() {
+    let ws = state_repo(UPPER, Some("cs-rule-7"));
+    write(ws.path(), &shard_path(UPPER), &shard(UPPER, "cs-rule-9"));
+    commit(ws.path(), "2026-12-04T03:00:00Z");
+    let scripted = Scripted::crowdstrike(&[(4688, 2)]);
+    scripted.real_id("cs-rule-7", 28);
+    scripted.real_id("cs-rule-9", 0);
+    let report = run_state(ws.path(), &scripted);
+    assert_eq!(scripted.asked_ids(), ["cs-rule-7"]);
+    let rows = list(&report, "rules");
+    assert_eq!(text(&rows[0], "status"), "calibrated");
+    assert_eq!(rows[0].get("real").unwrap(), &Json::Int(28));
+}
+
+/// A shard created after the window ends, one changed inside it, and none at
+/// all: the rule is left out (`not_deployed`, `changed`, `not_deployed`) and
+/// nothing is sent for it.
+#[test]
+fn a_rule_whose_state_does_not_cover_the_window_is_left_out() {
+    // Created after the window.
+    let ws = state_repo(UPPER, None);
+    write(ws.path(), &shard_path(UPPER), &shard(UPPER, "cs-rule-7"));
+    commit(ws.path(), "2026-12-04T03:00:00Z");
+    let scripted = Scripted::crowdstrike(&[(4688, 2)]);
+    let report = run_state(ws.path(), &scripted);
+    assert_eq!(left_out_by(&report), vec!["not_deployed".to_owned()]);
+    assert_eq!(scripted.searches(), 0);
+    assert!(scripted.asked_ids().is_empty());
+    // Changed during the window.
+    let ws = state_repo(UPPER, Some("cs-rule-7"));
+    write(ws.path(), &shard_path(UPPER), &shard(UPPER, "cs-rule-9"));
+    commit(ws.path(), "2026-11-25T00:00:00Z");
+    let report = run_state(ws.path(), &scripted);
+    assert_eq!(left_out_by(&report), vec!["changed".to_owned()]);
+    // No shard at all.
+    let ws = state_repo(UPPER, None);
+    let report = run_state(ws.path(), &scripted);
+    assert_eq!(left_out_by(&report), vec!["not_deployed".to_owned()]);
+    assert_eq!(scripted.searches(), 0);
+}
+
+/// The reasons the rules were left out, in order.
+fn left_out_by(report: &opentide_cli::commands::Report) -> Vec<String> {
+    list(report, "excluded")
+        .iter()
+        .map(|row| text(row, "reason").to_owned())
+        .collect()
 }
