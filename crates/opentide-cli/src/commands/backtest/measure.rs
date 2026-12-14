@@ -498,7 +498,7 @@ fn pending(
     facts: Option<&RuleFacts>,
 ) -> Option<(ExceptionRef, ResolvedBudget)> {
     let text = shared.selected.head_config.as_deref()?;
-    super::config::adds_exception(text, shared.config, facts?, shared.now)
+    super::config::adds_exception(text, facts?, shared.now)
 }
 
 /// The head measured on the tenant.
@@ -699,7 +699,7 @@ async fn measure_rule(
 }
 
 /// How long the tenant keeps its data, asked once for the tenant (the answer
-/// is kept for the UTC day, so a fully cached run sends nothing), through the
+/// is kept for a week, so a fully cached run sends nothing), through the
 /// tenant's concurrency limit and pace, `[backtest] timeout` and Ctrl-C like
 /// any search. A retention the tenant could not give is unknown (`None`), not
 /// a failure: the rule is measured all the same, and an unknown is not kept.

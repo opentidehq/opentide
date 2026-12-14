@@ -266,13 +266,7 @@ fn changed(workspace: &Workspace, cx: &Context<'_>) -> Result<Selected, Box<Repo
             base,
         });
     }
-    if selected.config_changed && selected.trusted.is_some() {
-        selected.warnings.push(
-            "the change touches .opentide/configurations/, which is read from the base: its \
-             budgets, exceptions, tenants and modifiers apply once it merges"
-                .to_owned(),
-        );
-    }
+    trust_warnings(&mut selected);
     pair_renames(&mut selected.rules);
     selected.rules.sort_by(|a, b| a.path.cmp(&b.path));
     tracing::info!(rules = selected.rules.len(), "backtest_scope_changed");
@@ -299,6 +293,32 @@ fn changed(workspace: &Workspace, cx: &Context<'_>) -> Result<Selected, Box<Repo
             }),
     );
     Ok(selected)
+}
+
+/// What a run says about the configuration it reads: from the base, from the
+/// working tree for lack of a base, or from a base that defines nothing.
+fn trust_warnings(selected: &mut Selected) {
+    match &selected.trusted {
+        None => selected.warnings.push(
+            "the diff has no base to read the configuration from (a new branch or a root \
+             commit): the working tree's .opentide/configurations/ applies, including the \
+             change's own budgets and tenants"
+                .to_owned(),
+        ),
+        Some(files) if files.is_empty() => selected.warnings.push(
+            "the base has no .opentide/configurations/, so it defines no tenants: nothing was \
+             measured"
+                .to_owned(),
+        ),
+        Some(_) => {}
+    }
+    if selected.config_changed && selected.trusted.is_some() {
+        selected.warnings.push(
+            "the change touches .opentide/configurations/, which is read from the base: its \
+             budgets, exceptions, tenants and modifiers apply once it merges"
+                .to_owned(),
+        );
+    }
 }
 
 /// The head's text of `backtest.toml` when the change touches it.

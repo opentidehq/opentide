@@ -12,7 +12,7 @@
 
 use std::collections::BTreeMap;
 use std::io;
-use std::path::{Path, PathBuf};
+use std::path::{Component, Path, PathBuf};
 
 use opentide_workspace::fs::{DirEntry, EntryKind, FileSystem, OsFs};
 
@@ -20,13 +20,33 @@ use opentide_workspace::fs::{DirEntry, EntryKind, FileSystem, OsFs};
 pub const FOLDER: &str = ".opentide/configurations";
 
 /// The disk, with [`FOLDER`] as the base held it.
+///
+/// Whether a path is in the folder is decided from the path's words alone
+/// (`.` and `..` folded, no link followed): a link the change commits there is
+/// a changed entry, never a way out of the folder, and nothing under it is
+/// ever read from the disk.
 #[derive(Debug)]
 pub struct Trusted {
     disk: OsFs,
-    /// The trusted folder, resolved.
-    zone: PathBuf,
-    /// Each file the base holds in it, by absolute path.
+    /// The trusted folder, as the workspace root is spelled and as it resolves.
+    zones: Vec<PathBuf>,
+    /// Each file the base holds in it, by path relative to the folder.
     files: BTreeMap<PathBuf, Vec<u8>>,
+}
+
+/// `path` with `.` and `..` folded, following nothing on the disk.
+fn lexical(path: &Path) -> PathBuf {
+    let mut out = PathBuf::new();
+    for part in path.components() {
+        match part {
+            Component::CurDir => {}
+            Component::ParentDir => {
+                out.pop();
+            }
+            other => out.push(other.as_os_str()),
+        }
+    }
+    out
 }
 
 impl Trusted {
@@ -34,26 +54,41 @@ impl Trusted {
     /// `root`, as git lists them) in [`FOLDER`].
     pub fn new(root: &Path, files: Vec<(String, Vec<u8>)>) -> Self {
         let disk = OsFs;
-        let zone = disk.resolve(&root.join(FOLDER));
+        // The root itself is the user's (it may be reached through a link);
+        // what is under it is not.
+        let mut zones = vec![
+            lexical(&root.join(FOLDER)),
+            lexical(&disk.resolve(root).join(FOLDER)),
+        ];
+        zones.dedup();
         let files = files
             .into_iter()
-            .map(|(path, bytes)| (disk.resolve(&root.join(path)), bytes))
+            .filter_map(|(path, bytes)| {
+                let rest = lexical(Path::new(&path))
+                    .strip_prefix(FOLDER)
+                    .ok()?
+                    .to_path_buf();
+                Some((rest, bytes))
+            })
             .collect();
-        Self { disk, zone, files }
+        Self { disk, zones, files }
     }
 
+    /// The path under the folder, when `path` is in it.
     fn inside(&self, path: &Path) -> Option<PathBuf> {
-        let path = self.disk.resolve(path);
-        path.starts_with(&self.zone).then_some(path)
+        let path = lexical(path);
+        self.zones
+            .iter()
+            .find_map(|zone| path.strip_prefix(zone).ok().map(Path::to_path_buf))
     }
 }
 
 impl FileSystem for Trusted {
     fn read(&self, path: &Path) -> io::Result<Vec<u8>> {
         match self.inside(path) {
-            Some(path) => self
+            Some(rest) => self
                 .files
-                .get(&path)
+                .get(&rest)
                 .cloned()
                 .ok_or_else(|| io::ErrorKind::NotFound.into()),
             None => self.disk.read(path),
@@ -61,12 +96,12 @@ impl FileSystem for Trusted {
     }
 
     fn kind(&self, path: &Path) -> io::Result<EntryKind> {
-        let Some(path) = self.inside(path) else {
+        let Some(rest) = self.inside(path) else {
             return self.disk.kind(path);
         };
-        if self.files.contains_key(&path) {
+        if self.files.contains_key(&rest) {
             Ok(EntryKind::File)
-        } else if self.files.keys().any(|file| file.starts_with(&path)) {
+        } else if self.files.keys().any(|file| file.starts_with(&rest)) {
             Ok(EntryKind::Dir)
         } else {
             Err(io::ErrorKind::NotFound.into())
@@ -108,6 +143,9 @@ impl FileSystem for Trusted {
     }
 
     fn resolve(&self, path: &Path) -> PathBuf {
+        if self.inside(path).is_some() {
+            return lexical(path);
+        }
         self.disk.resolve(path)
     }
 }
@@ -212,5 +250,54 @@ mod tests {
         let zone = root.join(".opentide/configurations");
         assert_eq!(fs.kind(&zone).unwrap_err().kind(), io::ErrorKind::NotFound);
         assert!(fs.read_dir(&zone).is_err());
+    }
+
+    /// A link in the working tree, in the folder, never leads out of it: the
+    /// folder is the base's whatever the disk holds, a link to a file, to a
+    /// sub-folder or to the whole folder alike.
+    #[cfg(unix)]
+    #[test]
+    fn a_link_in_the_folder_is_not_followed() {
+        use std::os::unix::fs::symlink;
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        std::fs::create_dir_all(root.join("objects/evil")).unwrap();
+        std::fs::write(
+            root.join("objects/loose.toml"),
+            "[budget]\ndaily_mean = 100\n",
+        )
+        .unwrap();
+        std::fs::write(
+            root.join("objects/evil/sentinel.toml"),
+            "[platform]\nevil\n",
+        )
+        .unwrap();
+        std::fs::create_dir_all(root.join(".opentide/configurations")).unwrap();
+        symlink(
+            "../../objects/loose.toml",
+            root.join(".opentide/configurations/backtest.toml"),
+        )
+        .unwrap();
+        symlink(
+            "../../objects/evil",
+            root.join(".opentide/configurations/platforms"),
+        )
+        .unwrap();
+        let fs = trusted(root);
+        let zone = root.join(".opentide/configurations");
+        assert_eq!(
+            fs.read(&zone.join("backtest.toml")).unwrap(),
+            b"[budget]\ndaily_mean = 1\n"
+        );
+        assert_eq!(
+            fs.read(&zone.join("platforms/sentinel.toml")).unwrap(),
+            b"[platform]\n"
+        );
+        assert_eq!(fs.kind(&zone.join("platforms")).unwrap(), EntryKind::Dir);
+        // A path that climbs out and back in is the same path.
+        assert_eq!(
+            fs.read(&zone.join("platforms/../backtest.toml")).unwrap(),
+            b"[budget]\ndaily_mean = 1\n"
+        );
     }
 }

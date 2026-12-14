@@ -3,10 +3,10 @@
 //! trust). A file that fails validation at `error` stops the run with exit 2
 //! before any query, never a pass.
 //!
-//! In CI the budgets and exceptions are the trusted copy's: `opentide setup
-//! ci` has already restored the base branch's `.opentide/configurations/`
-//! into the working tree before the step runs, so reading the working tree
-//! reads it.
+//! With `--changed` the budgets and exceptions are the base's: the command
+//! reads the base commit's `.opentide/configurations/` through git (see
+//! `trusted`) and this module reads the workspace it hands over, so the change
+//! being judged never sets its own budget.
 
 use opentide_schema::configuration::backtest::{self, BacktestConfig};
 use opentide_schema::configuration::{Severity, bundled, toml};
@@ -197,14 +197,12 @@ pub fn exception_of(
 /// adds nothing. `None` when the head applies no exception.
 pub fn adds_exception(
     head_text: &str,
-    trusted: &BacktestConfig,
     facts: &opentide_compile::backtest::RuleFacts,
     now: jiff::Timestamp,
 ) -> Option<(
     opentide_compile::backtest::ExceptionRef,
     opentide_compile::backtest::ResolvedBudget,
 )> {
-    let _ = trusted;
     let today = jiff::tz::Offset::UTC.to_datetime(now).date();
     let bundled = toml::parse(bundled::text(FILE)?).ok()?;
     let head = toml::parse(head_text.trim_start_matches('\u{feff}')).ok()?;

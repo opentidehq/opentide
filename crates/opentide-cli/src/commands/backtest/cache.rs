@@ -47,19 +47,25 @@ impl DirCache {
         self.dir.join(format!("retention-{digest}.json"))
     }
 
-    /// What the tenant said about how long it keeps its data on `day`, if a
-    /// run kept it: `Some(None)` is a tenant that cannot say.
+    /// What the tenant said about how long it keeps its data, if a run kept
+    /// it on `day` or in the six days before: a retention changes rarely, and
+    /// reading the last one keeps a run whose measurements are all cached (a
+    /// fixed `--from`/`--to` window, on a later day) from sending any request.
+    /// `Some(None)` is a tenant that cannot say.
     pub fn retention(
         &self,
         identity: &str,
         day: jiff::civil::Date,
     ) -> Option<Option<std::time::Duration>> {
-        let bytes = std::fs::read(self.retention_file(identity, day)).ok()?;
-        let kept: Option<u64> = serde_json::from_slice(&bytes).ok()?;
-        Some(kept.map(std::time::Duration::from_secs))
+        (0..7).find_map(|back| {
+            let day = day.checked_sub(jiff::Span::new().days(back)).ok()?;
+            let bytes = std::fs::read(self.retention_file(identity, day)).ok()?;
+            let kept: Option<u64> = serde_json::from_slice(&bytes).ok()?;
+            Some(kept.map(std::time::Duration::from_secs))
+        })
     }
 
-    /// Keeps what the tenant said, for the rest of the UTC day.
+    /// Keeps what the tenant said on `day`, for a week.
     pub fn keep_retention(
         &self,
         identity: &str,
@@ -178,5 +184,27 @@ mod tests {
             assert_eq!(cache.get(&key), None, "{bad}");
         }
         assert!(!dir.path().join(DIRECTORY).exists());
+    }
+
+    /// A retention kept on a day is read for the six days after it, and not on
+    /// the seventh; the nearest day wins.
+    #[test]
+    fn a_retention_is_read_for_a_week() {
+        use std::time::Duration;
+        let dir = tempfile::tempdir().unwrap();
+        let cache = DirCache::of(dir.path());
+        let day = jiff::civil::date(2026, 12, 1);
+        cache.keep_retention("t", day, Some(Duration::from_secs(60)));
+        assert_eq!(
+            cache.retention("t", jiff::civil::date(2026, 12, 7)),
+            Some(Some(Duration::from_secs(60)))
+        );
+        assert_eq!(cache.retention("t", jiff::civil::date(2026, 12, 8)), None);
+        cache.keep_retention("t", jiff::civil::date(2026, 12, 5), None);
+        assert_eq!(
+            cache.retention("t", jiff::civil::date(2026, 12, 7)),
+            Some(None)
+        );
+        assert_eq!(cache.retention("other", day), None);
     }
 }

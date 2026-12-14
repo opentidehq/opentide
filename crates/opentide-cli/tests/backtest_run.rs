@@ -1386,3 +1386,178 @@ fn a_change_cannot_edit_the_configuration_it_is_judged_by() {
         ]
     );
 }
+
+// ---- the trusted folder is the base's, links and all -------------------------
+
+/// A rule at 6 a day against `TIGHT`, changed in the head, with a loose budget
+/// and a tenant file the head keeps outside the trusted folder.
+fn linked_workspace() -> tempfile::TempDir {
+    let ws = workspace(
+        &[("a", rule(1, &sentinel_block("PRODUCTION", 4689)))],
+        TIGHT,
+    );
+    write(
+        ws.path(),
+        "objects/loose.toml",
+        "[budget]\ndaily_mean = 100\ndaily_peak = 100\nbreach = \"error\"\n",
+    );
+    write(
+        ws.path(),
+        "objects/evil/sentinel.toml",
+        &SENTINEL
+            .replace("name = \"prod\"", "name = \"evil\"")
+            .replace("name = \"both\"", "name = \"evil2\""),
+    );
+    ws
+}
+
+fn edit_rule(ws: &Path) {
+    write(
+        ws,
+        "objects/rules/a.yaml",
+        &rule(1, &sentinel_block("PRODUCTION", 4688)),
+    );
+}
+
+#[cfg(unix)]
+fn link(target: &str, at: &Path) {
+    if at.is_dir() {
+        std::fs::remove_dir_all(at).unwrap();
+    } else if at.exists() {
+        std::fs::remove_file(at).unwrap();
+    }
+    std::os::unix::fs::symlink(target, at).unwrap();
+}
+
+/// A `backtest.toml` the change commits as a link to a looser file does not
+/// set the budget: the base's file does.
+#[cfg(unix)]
+#[test]
+fn a_committed_file_link_does_not_replace_the_base_budget() {
+    let ws = linked_workspace();
+    pushed(ws.path(), |ws| {
+        edit_rule(ws);
+        link(
+            "../../objects/loose.toml",
+            &ws.join(".opentide/configurations/backtest.toml"),
+        );
+    });
+    let scripted = Scripted::new(&[(4688, 6), (4689, 2)]);
+    let report = run(ws.path(), &scripted, &changed());
+    assert_eq!(
+        rows(&report),
+        vec![
+            row(1, "both", "over", "error"),
+            row(1, "prod", "over", "error")
+        ]
+    );
+    assert_eq!(report.outcome.exit_code, ExitCode::Failure);
+}
+
+/// A `platforms/` the change commits as a link to its own folder does not
+/// replace the base's tenants.
+#[cfg(unix)]
+#[test]
+fn a_committed_folder_link_does_not_replace_the_base_tenants() {
+    let ws = linked_workspace();
+    pushed(ws.path(), |ws| {
+        edit_rule(ws);
+        link(
+            "../../objects/evil",
+            &ws.join(".opentide/configurations/platforms"),
+        );
+    });
+    let scripted = Scripted::new(&[(4688, 6), (4689, 2)]);
+    let report = run(ws.path(), &scripted, &changed());
+    assert_eq!(
+        rows(&report),
+        vec![
+            row(1, "both", "over", "error"),
+            row(1, "prod", "over", "error")
+        ]
+    );
+}
+
+/// A link that is only in the working tree (never committed) changes nothing.
+#[cfg(unix)]
+#[test]
+fn a_working_tree_link_does_not_replace_the_base_configuration() {
+    let ws = linked_workspace();
+    pushed(ws.path(), edit_rule);
+    link(
+        "../../objects/loose.toml",
+        &ws.path().join(".opentide/configurations/backtest.toml"),
+    );
+    link(
+        "../../objects/evil",
+        &ws.path().join(".opentide/configurations/platforms"),
+    );
+    let scripted = Scripted::new(&[(4688, 6), (4689, 2)]);
+    let report = run(ws.path(), &scripted, &changed());
+    assert_eq!(
+        rows(&report),
+        vec![
+            row(1, "both", "over", "error"),
+            row(1, "prod", "over", "error")
+        ]
+    );
+}
+
+/// With no base (a root commit) the working tree's configuration applies, and
+/// the report says so.
+#[test]
+fn a_run_with_no_base_says_the_working_tree_configuration_applies() {
+    let ws = workspace(
+        &[("a", rule(1, &sentinel_block("PRODUCTION", 4688)))],
+        TIGHT,
+    );
+    git(ws.path(), &["init", "-q"]);
+    git(ws.path(), &["add", "-A"]);
+    git(ws.path(), &["commit", "-q", "-m", "root"]);
+    let scripted = Scripted::new(&[(4688, 2)]);
+    let report = run(ws.path(), &scripted, &changed());
+    assert!(
+        report
+            .warnings
+            .iter()
+            .any(|warning| warning.contains("has no base")),
+        "{:?}",
+        report.warnings
+    );
+}
+
+/// A base with no configuration folder defines no tenants: nothing is measured
+/// and the report says why, instead of reading as a pass.
+#[test]
+fn a_base_without_configurations_says_nothing_was_measured() {
+    let dir = tempfile::tempdir().unwrap();
+    write(
+        dir.path(),
+        "objects/rules/a.yaml",
+        &rule(1, &sentinel_block("PRODUCTION", 4688)),
+    );
+    pushed(dir.path(), |ws| {
+        write(
+            ws,
+            ".opentide/configurations/platforms/sentinel.toml",
+            SENTINEL,
+        );
+        write(
+            ws,
+            "objects/rules/a.yaml",
+            &rule(1, &sentinel_block("PRODUCTION", 4689)),
+        );
+    });
+    let scripted = Scripted::new(&[(4688, 6), (4689, 2)]);
+    let report = run(dir.path(), &scripted, &changed());
+    assert_eq!(report.outcome.exit_code, ExitCode::Success);
+    assert!(rows(&report).is_empty(), "{:?}", rows(&report));
+    assert!(
+        report
+            .warnings
+            .iter()
+            .any(|warning| warning.contains("defines no tenants")),
+        "{:?}",
+        report.warnings
+    );
+}
