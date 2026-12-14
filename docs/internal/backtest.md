@@ -354,7 +354,7 @@ and #3650). `Extracted` has no field for that and gets none: `extract` answers `
   streaming. Under a threshold window of `0` the model requires `keep_alive` and `max_duration` to be `0`, and an
   unset one is `0`. A scheduled rule is `Schedule::Recurrence` over `detection.window`, which must not be `0` (a
   run would read `[t, t)`: unsupported); its `rrule` is checked by the model's `rrule_problem`, its zone by
-  `timezone_ok`, and a zone other than `UTC` or `Etc/UTC` is unsupported until a follow-up reads a time-zone
+  `timezone_ok`, and a zone other than `UTC` or `Etc/UTC` is unsupported until [#3710](https://github.com/opentidehq/opentide/issues/3710) reads a time-zone
   database (the workspace's `jiff` has none). `start` is read as UTC and an error is a reason, not a dropped
   start. Retention is `None`: A.6 gives 12 to 15 months, and 11i owns it with the historical job.
 - **Datadog, where a condition is evaluated.** A `Trigger` means the simulator applies the condition to each

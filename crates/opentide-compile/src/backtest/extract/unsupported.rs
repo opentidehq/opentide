@@ -50,7 +50,7 @@ pub const DATADOG_IMPOSSIBLE_TRAVEL: &str = "a Datadog impossible_travel rule de
 
 /// A Datadog scheduled rule in a zone other than UTC: its runs follow the
 /// zone's daylight saving time, which the workspace has no time-zone database to
-/// read (a follow-up to the backtest epic lifts it).
+/// read (opentide#3710, zone-aware schedules, lifts it).
 pub const DATADOG_SCHEDULE_ZONE: &str = "a Datadog scheduled rule in a time zone other than UTC is not backtested: its runs follow \
      the zone's daylight saving time";
 
