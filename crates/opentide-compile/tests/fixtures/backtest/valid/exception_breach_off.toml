@@ -1,0 +1,8 @@
+# An exception that only lifts the gate: breach = "off" is a budget key, so it is complete.
+[[exceptions]]
+name = "DET-2001"
+rule = "5b8e1c70-3a64-4f0e-9d21-6c4a7e8b2f13"
+breach = "off"
+reason = "Measured, not gated, while the rule is rewritten."
+owner = "soc-detection"
+expires = 2027-02-01

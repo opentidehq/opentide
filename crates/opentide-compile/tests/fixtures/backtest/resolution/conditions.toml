@@ -1,0 +1,116 @@
+# Conditions (Keys): every key a condition sets must match, a key matches when any of its values does;
+# `tenants` matches on any platform; `flags` matches when the block has any one of them.
+
+
+[config.budget]
+breach = "error"
+
+[[config.overrides]]
+name = "dev-tenant"
+conditions = { tenants = ["sentinel-dev"] }
+daily_mean = 3
+daily_peak = 9
+
+[[config.overrides]]
+name = "dev-or-test"
+conditions = { status = ["DEVELOPMENT", "TESTING"] }
+daily_mean = 1
+daily_peak = 3
+
+[[config.overrides]]
+name = "noisy-and-dev"
+conditions = { flags = ["noisy", "experimental"], status = ["DEVELOPMENT"] }
+daily_mean = 20
+daily_peak = 80
+
+[[case]]
+name = "all three match, the last wins"
+rule = "7a6b5c4d-3e2f-4a1b-9c8d-0e1f2a3b4c5d"
+platform = "sentinel"
+tenant = "sentinel-dev"
+[case.expect]
+daily_mean = 20
+daily_peak = 80
+breach = "error"
+unmeasured = "error"
+estimated_breach = "error"
+grandfather = true
+level_if_over = "error"
+notes = []
+[case.expect.from]
+daily_mean = "override noisy-and-dev"
+daily_peak = "override noisy-and-dev"
+max_increase = "[budget]"
+breach = "[budget]"
+unmeasured = "as breach"
+estimated_breach = "as breach"
+grandfather = "[budget]"
+
+[[case]]
+name = "tenant condition only"
+rule = "9f3c2a1e-0d4b-4c6e-8a2f-1b7d5e3c9a40"
+platform = "sentinel"
+tenant = "sentinel-dev"
+[case.expect]
+daily_mean = 3
+daily_peak = 9
+breach = "error"
+unmeasured = "error"
+estimated_breach = "error"
+grandfather = true
+level_if_over = "error"
+notes = []
+[case.expect.from]
+daily_mean = "override dev-tenant"
+daily_peak = "override dev-tenant"
+max_increase = "[budget]"
+breach = "[budget]"
+unmeasured = "as breach"
+estimated_breach = "as breach"
+grandfather = "[budget]"
+
+[[case]]
+name = "same rule, another tenant: nothing matches"
+rule = "9f3c2a1e-0d4b-4c6e-8a2f-1b7d5e3c9a40"
+platform = "sentinel"
+tenant = "sentinel-prod"
+[case.expect]
+daily_mean = 5
+daily_peak = 25
+breach = "error"
+unmeasured = "error"
+estimated_breach = "error"
+grandfather = true
+level_if_over = "error"
+notes = []
+[case.expect.from]
+daily_mean = "[budget]"
+daily_peak = "[budget]"
+max_increase = "[budget]"
+breach = "[budget]"
+unmeasured = "as breach"
+estimated_breach = "as breach"
+grandfather = "[budget]"
+
+[[case]]
+name = "flag matches but status does not: no match"
+rule = "c1d2e3f4-0a5b-4c7d-8e9f-a0b1c2d3e4f5"
+platform = "elastic"
+tenant = "elastic-prod"
+[case.expect]
+daily_mean = 5
+daily_peak = 25
+breach = "error"
+unmeasured = "error"
+estimated_breach = "error"
+grandfather = true
+level_if_over = "error"
+notes = []
+[case.expect.from]
+daily_mean = "[budget]"
+daily_peak = "[budget]"
+max_increase = "[budget]"
+breach = "[budget]"
+unmeasured = "as breach"
+estimated_breach = "as breach"
+grandfather = "[budget]"

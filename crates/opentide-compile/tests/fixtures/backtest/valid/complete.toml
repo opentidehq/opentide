@@ -1,0 +1,43 @@
+[backtest]
+window = "14d"                 # default; whole UTC days
+max_queries_per_rule = 200     # default; per tenant, then runs are sampled (see Execution plans)
+timeout = "30m"                # default; for the whole command; what has not finished is incomplete
+max_exception_days = 90        # default; the furthest an exception's expiry may be
+
+[budget]                       # every rule on every tenant, unless an override says otherwise
+daily_mean = 5                 # default; mean alerts a day over the window
+daily_peak = 25                # default; alerts on the busiest UTC day
+max_increase = 2               # not set by default; alerts a day a change may add over the base
+breach = "error"               # default "warning"; "error" | "warning" | "info" | "off"
+# unmeasured = "error"         # default: as breach; incomplete or unreachable results
+estimated_breach = "warning"   # default: as breach; an over-budget estimate, never above breach
+grandfather = true             # default; a rule already over budget may change if it gets no worse
+
+# Overrides apply top to bottom; each sets only the keys it names. Broad first, specific last.
+
+[[overrides]]
+name = "precise-high"
+conditions = { severity = ["High", "Critical"] }
+daily_mean = 2
+daily_peak = 10
+
+[[overrides]]
+name = "emea-splunk"           # after precise-high: this tenant's limits win for every severity
+conditions = { platforms = ["splunk"], tenants = ["splunk-soc-emea"] }
+daily_mean = 10
+daily_peak = 40
+
+[[overrides]]
+name = "informational"         # last: not triaged, so never gated, whatever matched above
+conditions = { severity = ["Informational"] }
+breach = "off"                 # unmeasured follows it; estimated_breach is capped by it
+
+[[exceptions]]
+name = "DET-1432"
+rule = "9f3c2a1e-0d4b-4c6e-8a2f-1b7d5e3c9a40"
+tenants = ["sentinel-prod"]    # optional; every tenant when absent
+daily_mean = 60                # the budget while the exception lasts
+daily_peak = 150
+reason = "Noisy by design during the Entra ID migration; automated triage closes 95%."
+owner = "soc-detection"
+expires = 2027-01-15

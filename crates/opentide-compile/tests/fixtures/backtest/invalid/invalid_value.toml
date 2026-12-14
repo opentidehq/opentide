@@ -1,0 +1,3 @@
+# expect: backtest_invalid_value
+[budget]
+breach = "fail"

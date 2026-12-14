@@ -1,0 +1,10 @@
+# expect: backtest_peak_below_mean
+# The bundled daily_peak = 25 stays under this exception's mean.
+[[exceptions]]
+name = "DET-4001"
+rule = "9f3c2a1e-0d4b-4c6e-8a2f-1b7d5e3c9a40"
+tenants = ["sentinel-prod"]
+daily_mean = 60
+reason = "Noisy by design."
+owner = "soc-detection"
+expires = 2027-01-15
