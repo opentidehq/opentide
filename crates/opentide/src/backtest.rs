@@ -498,6 +498,16 @@ fn exec_error(error: opentide_connectors::backtest::exec::ExecError, platform: &
     match error {
         ExecError::Connector(error) | ExecError::Rejected(error) => Error::from(error),
         ExecError::Cancelled => Error::from(opentide_connectors::ConnectorError::Cancelled),
+        // A rule the platform cannot replay (a data view it cannot read): the
+        // same `operation_unsupported` a rule type with no backtest is, in the
+        // reason's fixed words.
+        ExecError::Unsupported(why) => Error::Connector {
+            code: crate::connectors::OPERATION_UNSUPPORTED,
+            platform: platform.to_owned(),
+            tenant: String::new(),
+            message: why.to_string(),
+            detail: None,
+        },
         other @ (ExecError::NotModelled(_) | ExecError::Simulator(_)) => Error::Connector {
             code: NOT_MODELLED,
             platform: platform.to_owned(),
@@ -586,6 +596,22 @@ mod tests {
 
     fn options() -> BacktestOptions {
         BacktestOptions::default().now(now())
+    }
+
+    /// A rule the platform cannot replay is `operation_unsupported`, as a rule
+    /// type with no backtest is, in the reason's fixed words.
+    #[test]
+    fn an_unsupported_scope_is_operation_unsupported_in_fixed_words() {
+        use opentide_connectors::backtest::UnsupportedScope;
+        use opentide_connectors::backtest::exec::ExecError;
+        for why in [
+            UnsupportedScope::DataViewUnreadable,
+            UnsupportedScope::DataViewRuntimeFields,
+        ] {
+            let error = exec_error(ExecError::Unsupported(why), "elastic");
+            assert_eq!(error.code(), "operation_unsupported", "{why:?}");
+            assert_eq!(error.to_string(), why.text(), "{why:?}");
+        }
     }
 
     #[test]
