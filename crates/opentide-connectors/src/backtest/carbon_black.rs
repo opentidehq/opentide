@@ -156,7 +156,8 @@ pub const PACE_WINDOW: Duration = Duration::from_secs(300);
 /// is `truncated`.
 pub const MAX_JOB: Duration = Duration::from_secs(600);
 /// How long one request may wait: [`Limits::request_timeout`], which the
-/// executor applies to the tenant's client (`exec::http_settings`). Every call
+/// executor applies to the tenant's client as the read timeout
+/// `backtest_connection` applies. Every call
 /// here answers at once (a start, a poll, a page), so it is short. The backtester
 /// sets no timeout on a request of its own: it cannot lengthen the client's
 /// per-read limit.
