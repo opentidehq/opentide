@@ -1,0 +1,9 @@
+{
+  "synthetic": true,
+  "answer": {
+    "error": {
+      "code": "TooManyRequests",
+      "message": "Too many requests. Retry after the time the Retry-After header says."
+    }
+  }
+}
