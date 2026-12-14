@@ -242,6 +242,7 @@ pub fn audit_held(
         Expect::Present if request.disabled && held.is_none() => Ok(Audit {
             state: AuditState::InSync,
             differences: Vec::new(),
+            held: None,
         }),
         Expect::Present => {
             let expected = expected_of(&request.body, scope, request.disabled)
