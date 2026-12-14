@@ -453,6 +453,10 @@ mod tests {
     }
 
     #[test]
+    #[expect(
+        clippy::too_many_lines,
+        reason = "one pin per platform: the table grows with each platform's list"
+    )]
     fn the_denylists_are_the_platform_files_own() {
         let by_platform: std::collections::BTreeMap<_, _> = DENYLISTS.into_iter().collect();
         assert_eq!(by_platform.len(), 11);
@@ -472,7 +476,34 @@ mod tests {
                 "Method::PATCH",
             ]
         );
-        assert_eq!(by_platform["google_secops"], ["retrohunts"]);
+        assert_eq!(
+            by_platform["google_secops"],
+            [
+                "retrohunts",
+                "legacyCreateRetrohunt",
+                "legacyUpdateAlert",
+                "/cases",
+                "/rules",
+                "legacyCreateOrUpdateRule",
+                "create_request",
+                "update_text_request",
+                "update_scope_request",
+                "deployment_request",
+                "archived_request",
+                "delete_request",
+                ".create(",
+                ".update_text(",
+                ".update_scope(",
+                ".update_deployment(",
+                ".set_archived(",
+                ".delete(",
+                "referenceLists",
+                "dataTables",
+                "Method::PUT",
+                "Method::DELETE",
+                "Method::PATCH",
+            ]
+        );
         assert_eq!(
             by_platform["sentinel"],
             [
