@@ -13,15 +13,21 @@ stayed "not yet qualified".
 | `rows.json` | three rows of a row query, the second with multi-byte text and a `null` |
 | `bins.json` | four bins of two groups |
 | `source_count.json` | the count of one source |
-| `sources_counted.json` | one count per source, the source's name beside it |
+| `sources_counted.json` | one count per source, the source's name beside it (`opentide_count`) |
+| `source_count_grouped.json` | a count per `EventID`: an integer group column beside `count_` |
 | `oldest.json` | the oldest record of the workspace |
 | `empty.json` | a table with no rows |
 | `partial.json` | a `LogsQueryPartialResult`: two rows kept and an `error` |
-| `timeout.json` | a partial result whose `error` says the query's time ran out |
+| `timeout.json` | a partial result whose `details[].code` is a timeout (`QueryExecutionTimeoutError`) |
+| `response_size.json` | a partial result whose `details[].code` is `ResponseSizeError` |
+| `partial_with_limit_words.json` | a partial result whose *messages* say timeout and exceeded but whose codes do not: partial, not truncated |
+| `oldest_partial.json` | an `oldest` answer that is partial (a timeout code): retention cannot be said |
 | `no_time.json` | a row whose time cannot be read |
 
-Not fixtures, built in the tests: the answers of 499,999 and 500,000 records,
-and the failures (`401`, `403`, `429`, `503`).
+Not fixtures, built in the tests: the answers of 499,999, 500,000 and 2 x 300,000
+records, and the failures (`401`, `403`, `429`, `503`, `504`, a request that
+times out). The error codes of a partial answer (`QueryExecutionTimeoutError`,
+`ResponseSizeError`) are the documented shapes, not recorded: **unverified**.
 
 Not covered: a `respond-async` poll. The backtester waits on the server
 (`Prefer: wait=600`) and never polls, so no such answer exists.

@@ -14,31 +14,60 @@
 //!
 //! ```text
 //! <rule text>
-//! | extend opentide_at = TimeGenerated        // NRT rules: ingestion_time()
+//! | extend opentide_at = TimeGenerated
 //! | where opentide_at >= datetime(<from>) and opentide_at < datetime(<to>)
-//! | project opentide_at, <the alert model's columns>
+//! | project opentide_at, ['<column>'], ...      // the alert model's columns
 //! ```
 //!
 //! and, for bins, `| summarize opentide_count = count() by opentide_bin =
-//! bin(opentide_at, <every>), <columns>` in place of the `project`. A span
-//! longer than the request's `chunk_hint` (else [`MAX_SPAN`]) is sent as
-//! several queries cut at multiples of the chunk (a multiple of `every` for
-//! bins, so no bin is split), and their answers are joined.
+//! bin(opentide_at, <every>), ['<column>'], ...` in place of the `project`.
+//! Names are always bracket-quoted. A span longer than the request's
+//! `chunk_hint` (else [`MAX_SPAN`]) is sent as several queries cut at
+//! multiples of the chunk (a multiple of `every` for bins, so no bin is
+//! split), and their answers are joined.
+//!
+//! **Ingest clock** (Sentinel NRT rules, `ingestion_time()`). The column and
+//! the filter go right after the rule's source, before its operators, because
+//! `ingestion_time()` is the record's own and an operator that rebuilds the
+//! row (`project`, `summarize`) does not keep it: after one, every row would
+//! be dropped with no error. A rule that then drops `opentide_at` itself is
+//! refused by the tenant (a `400`), which is an error, not a silent zero.
+//!
+//! # Lower bounds the notes carry
+//!
+//! The API's own time filter is on `TimeGenerated`, so an ingest-time span is
+//! sent [`INGEST_LAG`] (a day) earlier; an NRT event ingested more than that
+//! after its own time is not seen, and the count of such a rule is a lower
+//! bound by that much (`specs/backtest.md`, the built-in 5 minute delay and
+//! NRT's 2 minutes are **(unverified)**, issue 04a). The planner puts that in
+//! the result's notes.
 //!
 //! # Completeness
 //!
 //! An answer of [`MAX_ROWS`] records is `truncated` (the API's cap: a query
-//! that reaches it cannot be told from one that was cut), and so is a partial
-//! answer whose `error` says the query's time ran out. Any `error` beside the
-//! tables is `partial` (`LogsQueryPartialResult`). Rows read before the cut are
-//! kept.
+//! that reaches it cannot be told from one that was cut). So is a query the
+//! server's own limit cut: a `504`, the request's own timeout, or a partial
+//! answer whose `error.code` or one of its `error.details[].code` names a
+//! timeout or a response too large (the codes are **unverified** against a
+//! recorded answer). Any `error` beside the tables is `partial`
+//! (`LogsQueryPartialResult`). Rows read before the cut are kept, and the
+//! chunks after are still read. [`Backtester::retention`] of a partial or cut
+//! answer is `None`, never a shorter age that would clip the span.
+//!
+//! A request waits on the server up to [`MAX_WAIT`] (`Prefer: wait`) and is
+//! given up after [`REQUEST_MARGIN`] more, so the tenant's shorter read
+//! timeout never cuts a long query.
 //!
 //! # Pace
 //!
 //! [`Pace`]: five queries at a time and 200 requests in 30 seconds, per
-//! tenant, below the vendor's limits and shared with production. A `429` or a
-//! gateway error is sent again by the connector's retry (`Retry-After`
-//! honoured); one that is still failing is [`ConnectorError::Inconclusive`].
+//! tenant, below the vendor's limits and shared with production. Every send
+//! takes a slot (waiting on it ends with the run's cancellation) and a place
+//! in the window: a resend after a `429`, a `502`, a `503`, a `408` (the
+//! connector's retry policy for the tenant, `Retry-After` honoured) and the
+//! one after a `401` and a new token included. A `504` is not sent again: a
+//! ten-minute query would run again. One still failing is
+//! [`ConnectorError::Inconclusive`].
 //!
 //! # What a failure says
 //!
@@ -59,6 +88,7 @@
 use std::collections::hash_map::DefaultHasher;
 use std::hash::{Hash as _, Hasher as _};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, AtomicU16, Ordering};
 use std::time::Duration;
 
 use jiff::Timestamp;
@@ -72,10 +102,12 @@ use super::{
     Backtester, Bin, Bins, BinsRequest, Limits, NativeAlerts, NativeRequest, Rows, RowsRequest,
     SourceEvents, SourceRequest,
 };
+use crate::answer::Answer;
 use crate::connector::{BoxFuture, TenantContext, TimeWindow};
 use crate::entra;
 use crate::error::ConnectorError;
 use crate::pace::Pacer;
+use crate::retry::Attempt;
 use crate::segment::seg;
 use crate::sentinel::{CREDENTIALS, LOGS_ENDPOINT, LOGS_SCOPE, PLATFORM, serialize_iso};
 use crate::token::TokenCache;
@@ -114,9 +146,22 @@ pub const PACED_REQUESTS: usize = 200;
 /// The window the vendor's 200 requests are counted in.
 pub const PACE_WINDOW: Duration = Duration::from_secs(30);
 /// How far before a span an event's own time may lie for it to have been
-/// ingested inside it: the table's time filter is on `TimeGenerated`, so an
-/// ingest-time span reads that much earlier.
-pub const INGEST_LAG: Duration = Duration::from_hours(1);
+/// ingested inside it: the API's time filter is on `TimeGenerated`, so an
+/// ingest-time span reads that much earlier. An event ingested later than
+/// this after its own time is missing: a lower bound the planner notes (see
+/// the module docs).
+pub const INGEST_LAG: Duration = Duration::from_hours(24);
+/// How much longer than the server's wait a request is held before it is
+/// given up (`Prefer: wait` is the server's bound, the request's own timeout
+/// is the client's, and must be the longer or the tenant's 120 s read timeout
+/// cuts a long query).
+pub const REQUEST_MARGIN: Duration = Duration::from_secs(30);
+/// How far back the oldest record is looked for: the longest interactive
+/// retention of a workspace (two years).
+pub const RETENTION_LOOKBACK: Duration = Duration::from_hours(24 * 730);
+/// The columns a count query may name its count: ours, then KQL's own
+/// (`summarize count()` and `| count`).
+const COUNT_COLUMNS: [&str; 3] = [COUNT, "count_", "Count"];
 
 /// The column the row's time is read into.
 const AT: &str = "opentide_at";
@@ -176,11 +221,23 @@ impl Pace {
 }
 
 /// The Sentinel backtester: sends to the tenant's Log Analytics workspace.
-#[derive(Debug, Default)]
+#[derive(Debug)]
 pub struct SentinelBacktest {
     tokens: Arc<TokenCache>,
     endpoints: Endpoints,
     pace: Pace,
+    timeout: Duration,
+}
+
+impl Default for SentinelBacktest {
+    fn default() -> Self {
+        Self {
+            tokens: Arc::default(),
+            endpoints: Endpoints::default(),
+            pace: Pace::default(),
+            timeout: MAX_WAIT + REQUEST_MARGIN,
+        }
+    }
 }
 
 impl SentinelBacktest {
@@ -204,6 +261,14 @@ impl SentinelBacktest {
     #[must_use]
     pub fn paced(mut self, pace: Pace) -> Self {
         self.pace = pace;
+        self
+    }
+
+    /// The same backtester giving up on a request after `timeout`: by default
+    /// the server's wait ([`MAX_WAIT`]) and [`REQUEST_MARGIN`].
+    #[must_use]
+    pub fn timeout(mut self, timeout: Duration) -> Self {
+        self.timeout = timeout;
         self
     }
 
@@ -283,36 +348,46 @@ impl SentinelBacktest {
             self.endpoints.logs.trim_end_matches('/'),
             seg(&cx.tenant.label, &workspace)?
         );
-        let wait = MAX_WAIT.as_secs();
-        let _slot = self
-            .pace
-            .slots
-            .acquire()
-            .await
-            .map_err(|_| ConnectorError::Cancelled)?;
-        self.pace.pacer.wait(key_of(&tenant), cx.cancel).await?;
-        let answer = self
-            .tokens
-            .send(
-                cx,
-                LOGS_SCOPE,
-                || entra::sign_in_at(cx, &self.endpoints.login, CREDENTIALS, LOGS_SCOPE),
-                |token| {
-                    cx.http
-                        .request(crate::transport::Method::POST, &url)
-                        .header("Accept", "application/json")
-                        .secret_header("Authorization", format!("Bearer {}", token.expose()))
-                        .header("Content-Type", "application/json")
-                        .header("Prefer", format!("wait={wait}"))
-                        .body(bytes.clone())
-                        // A query only reads: a 408, a 429 or a gateway's
-                        // 502, 503 or 504 is sent again, `Retry-After`
-                        // honoured (`crate::retry`).
-                        .idempotent()
-                },
-                cx.cancel,
-            )
+        let refreshed = AtomicBool::new(false);
+        let last = AtomicU16::new(0);
+        // The connector's own retry would send a 504 again (a ten-minute
+        // query, again) and would not pass the pacer: the loop is ours, and
+        // each send takes a slot and a place in the window.
+        let fetched = cx
+            .tenant
+            .http
+            .retry
+            .wait_out(self.pace.pacer.clock(), cx.cancel, || async {
+                loop {
+                    match self.send_once(cx, &url, &bytes).await? {
+                        Sent::Done(fetched) => return Ok(Attempt::Done(fetched)),
+                        Sent::Limited(status, retry_after) => {
+                            last.store(status, Ordering::Relaxed);
+                            return Ok(Attempt::RateLimited(retry_after));
+                        }
+                        // One new token and one resend, through the pacer.
+                        Sent::Unauthorized if !refreshed.swap(true, Ordering::Relaxed) => {
+                            self.tokens.forget(&cx.tenant.label, LOGS_SCOPE);
+                        }
+                        Sent::Unauthorized => {
+                            return Err(ConnectorError::Authentication {
+                                platform: PLATFORM.into(),
+                                tenant: tenant.clone(),
+                                message: format!(
+                                    "Log Analytics refused the token for {tenant} with HTTP 401"
+                                ),
+                                detail: None,
+                            });
+                        }
+                    }
+                }
+            })
             .await?;
+        let answer = match fetched {
+            Some(Fetched::Answer(answer)) => answer,
+            Some(Fetched::Cut) => return Ok(Reply::cut_short()),
+            None => return Err(failure(last.load(Ordering::Relaxed), &tenant)),
+        };
         if answer.status != 200 {
             return Err(failure(answer.status, &tenant));
         }
@@ -325,6 +400,88 @@ impl SentinelBacktest {
             ));
         };
         Ok(reply)
+    }
+
+    /// One send of the query: a slot and a place in the window, the token, the
+    /// request, and what the status makes of it.
+    async fn send_once(
+        &self,
+        cx: TenantContext<'_>,
+        url: &str,
+        bytes: &[u8],
+    ) -> Result<Sent, ConnectorError> {
+        let tenant = cx.tenant.label.tenant.clone();
+        let wait = MAX_WAIT.as_secs();
+        let _slot = tokio::select! {
+            slot = self.pace.slots.acquire() => slot.map_err(|_| ConnectorError::Cancelled)?,
+            () = cx.cancel.cancelled() => return Err(ConnectorError::Cancelled),
+        };
+        self.pace.pacer.wait(key_of(&tenant), cx.cancel).await?;
+        let token = self
+            .tokens
+            .token(&cx.tenant.label, LOGS_SCOPE, || {
+                entra::sign_in_at(cx, &self.endpoints.login, CREDENTIALS, LOGS_SCOPE)
+            })
+            .await
+            // Entra's own words (its error and description) never reach a
+            // result: the class, with fixed text.
+            .map_err(|error| match error {
+                ConnectorError::Authentication { .. } => ConnectorError::authentication(
+                    PLATFORM,
+                    &tenant,
+                    format!("Entra ID refused the backtest's credentials for {tenant}"),
+                ),
+                other => other,
+            })?;
+        let request = cx
+            .http
+            .request(crate::transport::Method::POST, url)
+            .header("Accept", "application/json")
+            .secret_header("Authorization", format!("Bearer {}", token.expose()))
+            .header("Content-Type", "application/json")
+            .header("Prefer", format!("wait={wait}"))
+            .body(bytes.to_vec())
+            .timeout(self.timeout)
+            .build()
+            .map_err(|error| ConnectorError::Setup {
+                platform: PLATFORM.into(),
+                tenant: tenant.clone(),
+                message: error.describe(),
+            })?;
+        let credentials = crate::answer::Credentials::of(&request);
+        let started = std::time::Instant::now();
+        let response = match cx.http.send(request, cx.cancel).await {
+            Ok(response) => response,
+            Err(ConnectorError::Timeout { .. }) => return Ok(Sent::Done(Fetched::Cut)),
+            Err(error) => return Err(error),
+        };
+        let header = |name: &str| {
+            response
+                .headers()
+                .get(name)
+                .and_then(|value| value.to_str().ok())
+                .map(str::to_owned)
+        };
+        let (retry_after, content_type) = (header("retry-after"), header("content-type"));
+        let status = response.status().as_u16();
+        let body = match cx.http.bytes(response, cx.cancel).await {
+            Ok(body) => body,
+            Err(ConnectorError::Timeout { .. }) => return Ok(Sent::Done(Fetched::Cut)),
+            Err(error) => return Err(error),
+        };
+        Ok(match status {
+            401 => Sent::Unauthorized,
+            // The server's own limit: the rows so far are all there will be.
+            504 => Sent::Done(Fetched::Cut),
+            408 | 429 | 502 | 503 => Sent::Limited(status, retry_after),
+            _ => Sent::Done(Fetched::Answer(Answer::new(
+                status,
+                content_type,
+                body,
+                started.elapsed(),
+                &credentials,
+            ))),
+        })
     }
 
     /// The first table of the answer to each chunk of `span`, joined: the
@@ -345,7 +502,7 @@ impl SentinelBacktest {
             let cut = reply.cut();
             let mut table = reply.into_table();
             joined.partial |= cut.partial;
-            joined.truncated |= cut.timed_out;
+            joined.truncated |= cut.truncated;
             if joined.columns.is_empty() {
                 joined.columns = std::mem::take(&mut table.columns);
             }
@@ -365,6 +522,23 @@ fn key_of(tenant: &str) -> u64 {
     let mut hasher = DefaultHasher::new();
     tenant.hash(&mut hasher);
     hasher.finish()
+}
+
+/// What one query came to: an answer, or the server's own limit (a `504`, or
+/// the request's timeout), which cuts the chunk short.
+enum Fetched {
+    Answer(Answer),
+    Cut,
+}
+
+/// What one send of a query came to.
+enum Sent {
+    /// An answer, or the server's limit.
+    Done(Fetched),
+    /// Refused for a rate or a gateway: the status and its `Retry-After`.
+    Limited(u16, Option<String>),
+    /// The token was refused.
+    Unauthorized,
 }
 
 /// What a query that did not answer `200` says: the class and the status,
@@ -388,21 +562,12 @@ fn failure(status: u16, tenant: &str) -> ConnectorError {
     }
 }
 
-/// A name as KQL reads it: bare when it is one word of ASCII letters, digits
-/// and underscores that does not start with a digit, else `['...']` with `\`
-/// and `'` escaped (a column or table named in any script).
+/// A name as KQL reads it: always `['...']` with `\` and `'` escaped, so that
+/// a keyword (`by`, `on`, `type`) or a name in any script is as safe as any
+/// other. The column in the answer is named by the plain name.
 pub fn ident(name: &str) -> String {
-    let mut chars = name.chars();
-    let bare = chars
-        .next()
-        .is_some_and(|first| first.is_ascii_alphabetic() || first == '_')
-        && chars.all(|next| next.is_ascii_alphanumeric() || next == '_');
-    if bare {
-        name.to_owned()
-    } else {
-        let escaped = name.replace('\\', "\\\\").replace('\'', "\\'");
-        format!("['{escaped}']")
-    }
+    let escaped = name.replace('\\', "\\\\").replace('\'', "\\'");
+    format!("['{escaped}']")
 }
 
 /// A duration as a KQL timespan: whole seconds as `<n>s`, else milliseconds.
@@ -428,16 +593,78 @@ fn clock_expr(clock: Clock) -> &'static str {
     }
 }
 
+/// Where the source of the last statement of `text` ends: the byte of its
+/// first top-level `|`, or its length when it has none. Strings (`'`, `"`,
+/// `@'`), `//` comments and brackets are skipped, and a `;` starts a new
+/// statement.
+fn source_end(text: &str) -> usize {
+    let mut quote: Option<(char, bool)> = None;
+    let mut depth = 0_u32;
+    let mut first: Option<usize> = None;
+    let mut chars = text.char_indices().peekable();
+    let mut previous = ' ';
+    while let Some((at, c)) = chars.next() {
+        if let Some((mark, verbatim)) = quote {
+            if !verbatim && c == '\\' {
+                chars.next();
+            } else if c == mark {
+                if verbatim && chars.peek().is_some_and(|(_, next)| *next == mark) {
+                    chars.next();
+                } else {
+                    quote = None;
+                }
+            }
+        } else {
+            match c {
+                '\'' | '"' => quote = Some((c, previous == '@')),
+                '/' if chars.peek().is_some_and(|(_, next)| *next == '/') => {
+                    for (_, rest) in chars.by_ref() {
+                        if rest == '\n' {
+                            break;
+                        }
+                    }
+                }
+                '(' | '[' | '{' => depth += 1,
+                ')' | ']' | '}' => depth = depth.saturating_sub(1),
+                ';' if depth == 0 => first = None,
+                '|' if depth == 0 && first.is_none() => first = Some(at),
+                _ => {}
+            }
+        }
+        previous = c;
+    }
+    first.unwrap_or(text.len())
+}
+
 /// `text` read on `clock` over `span`: every record whose time is in
 /// `[span.start, span.end)`, as `opentide_at`.
+///
+/// On the event clock the column is added after the rule's own operators. On
+/// the ingest clock it is added right after the rule's source, before any of
+/// them: `ingestion_time()` is the record's, which an operator that rebuilds
+/// the row (`project`, `summarize`) does not keep, so after one it would drop
+/// every row with no error. A rule that then projects `opentide_at` away is
+/// refused by the tenant, loudly.
 fn read(text: &str, clock: Clock, span: TimeWindow) -> String {
-    format!(
-        "{}\n| extend {AT} = {}\n| where {AT} >= datetime({}) and {AT} < datetime({})",
-        open(text),
+    let text = open(text);
+    let filter = format!(
+        "| extend {AT} = {}\n| where {AT} >= datetime({}) and {AT} < datetime({})",
         clock_expr(clock),
         serialize_iso(span.start),
         serialize_iso(span.end),
-    )
+    );
+    match clock {
+        Clock::Event => format!("{text}\n{filter}"),
+        Clock::Ingest => {
+            let (head, tail) = text.split_at(source_end(text));
+            let head = head.trim_end();
+            if tail.is_empty() {
+                format!("{head}\n{filter}")
+            } else {
+                format!("{head}\n{filter}\n{tail}")
+            }
+        }
+    }
 }
 
 /// The row query for `request`'s text on `clock` over `span`.
@@ -527,12 +754,44 @@ struct Reply {
     error: Option<Json>,
     #[serde(default)]
     tables: Vec<Json>,
+    /// The server's own limit cut the query (a `504`, or the request's
+    /// timeout): no table at all, and the count is a lower bound.
+    #[serde(skip)]
+    gateway_cut: bool,
 }
 
 /// Whether and why an answer is cut short.
 struct Cut {
+    /// The answer carries an `error` beside its tables.
     partial: bool,
-    timed_out: bool,
+    /// The rows are a lower bound by a limit: the query's time ran out, or the
+    /// response was too large (`error.code` or one of `error.details[].code`).
+    truncated: bool,
+}
+
+/// The codes of a partial answer's `error`: its own, those of `details` and of
+/// `innererror`, lower-cased.
+fn error_codes(error: &Json) -> Vec<String> {
+    let mut codes = Vec::new();
+    let mut take = |value: Option<&Json>| {
+        if let Some(code) = value.and_then(Json::as_str) {
+            codes.push(code.to_lowercase());
+        }
+    };
+    take(error.get("code"));
+    take(error.get("innererror").and_then(|inner| inner.get("code")));
+    if let Some(Json::Array(details)) = error.get("details") {
+        for detail in details {
+            take(detail.get("code"));
+        }
+    }
+    codes
+}
+
+/// Whether a code of a partial answer says a limit cut the rows (the query's
+/// time, or the response's size).
+fn limits_rows(code: &str) -> bool {
+    code.contains("timeout") || code.contains("responsesize")
 }
 
 /// The first table's columns and rows.
@@ -545,17 +804,20 @@ struct Table {
 }
 
 impl Reply {
+    /// The answer of a query the server's limit cut before it answered.
+    fn cut_short() -> Self {
+        Self {
+            gateway_cut: true,
+            ..Self::default()
+        }
+    }
+
     fn cut(&self) -> Cut {
-        let text = self
-            .error
-            .as_ref()
-            .filter(|error| !error.is_null())
-            .map(|error| Json::to_text(error).to_lowercase());
+        let error = self.error.as_ref().filter(|error| !error.is_null());
         Cut {
-            partial: text.is_some(),
-            timed_out: text.is_some_and(|text| {
-                text.contains("timeout") || text.contains("timed out") || text.contains("exceeded")
-            }),
+            partial: error.is_some(),
+            truncated: self.gateway_cut
+                || error.is_some_and(|error| error_codes(error).iter().any(|c| limits_rows(c))),
         }
     }
 
@@ -676,6 +938,17 @@ impl Table {
     }
 }
 
+/// The span the oldest record is looked for in: [`RETENTION_LOOKBACK`] up to
+/// `now`.
+pub fn retention_span(now: Timestamp) -> TimeWindow {
+    TimeWindow {
+        start: now
+            .checked_sub(jiff::SignedDuration::try_from(RETENTION_LOOKBACK).unwrap_or_default())
+            .unwrap_or(now),
+        end: now,
+    }
+}
+
 /// The age of the oldest record, `now - oldest`, never negative.
 pub fn age(oldest: Timestamp, now: Timestamp) -> Duration {
     Duration::try_from(now.duration_since(oldest)).unwrap_or_default()
@@ -685,18 +958,24 @@ pub fn age(oldest: Timestamp, now: Timestamp) -> Duration {
 const OLDEST: &str =
     "union withsource=opentide_table *\n| summarize opentide_oldest = min(TimeGenerated)";
 
-/// The sum of every whole number in the rows of a count: a count query answers
-/// one number, or one per source beside its name.
-fn events_of(table: &Table) -> u64 {
-    table
-        .rows
+/// The events of a count answer: the sum of its count column, one number or
+/// one per source. The column is [`COUNT`], else KQL's own (`count_`,
+/// `Count`), else the only column there is; a group column of integers is
+/// never added in. An answer with no such column, or a cell that is not a
+/// count, is refused.
+fn events_of(table: &Table, tenant: &str) -> Result<u64, ConnectorError> {
+    let column = COUNT_COLUMNS
         .iter()
-        .flat_map(|row| row.iter())
-        .filter_map(|cell| match cell {
-            Json::Int(_) | Json::UInt(_) => cell.as_u64(),
-            _ => None,
-        })
-        .fold(0_u64, u64::saturating_add)
+        .find_map(|name| table.column(name))
+        .or_else(|| (table.columns.len() == 1).then_some(0))
+        .ok_or_else(|| unreadable(tenant))?;
+    table.rows.iter().try_fold(0_u64, |sum, row| {
+        let count = row
+            .get(column)
+            .and_then(Json::as_u64)
+            .ok_or_else(|| unreadable(tenant))?;
+        Ok(sum.saturating_add(count))
+    })
 }
 
 impl Backtester for SentinelBacktest {
@@ -715,7 +994,15 @@ impl Backtester for SentinelBacktest {
         cx: TenantContext<'a>,
     ) -> BoxFuture<'a, Result<Option<Duration>, ConnectorError>> {
         Box::pin(async move {
-            let reply = self.query(cx, OLDEST, None).await?;
+            let now = Timestamp::now();
+            let reply = self.query(cx, OLDEST, Some(retention_span(now))).await?;
+            // A partial or cut answer holds the oldest record of the tables
+            // that finished: a shorter retention, and a silent clip. It is
+            // "cannot say" instead.
+            let cut = reply.cut();
+            if cut.partial || cut.truncated {
+                return Ok(None);
+            }
             let table = reply.into_table();
             let tenant = &cx.tenant.label.tenant;
             let Some(row) = table.rows.first() else {
@@ -727,7 +1014,7 @@ impl Backtester for SentinelBacktest {
             match cell {
                 None | Some(Json::Null) => Ok(None),
                 Some(_) => cell_time(cell)
-                    .map(|oldest| Some(age(oldest, Timestamp::now())))
+                    .map(|oldest| Some(age(oldest, now)))
                     .ok_or_else(|| unreadable(tenant)),
             }
         })
@@ -766,12 +1053,16 @@ impl Backtester for SentinelBacktest {
             }
             let text = open(&request.filter.count_query);
             let reply = self.query(cx, text, Some(request.span)).await?;
+            if reply.gateway_cut {
+                return Ok(SourceEvents {
+                    events: 0,
+                    partial: true,
+                });
+            }
             let partial = reply.cut().partial;
             let table = reply.into_table();
-            Ok(SourceEvents {
-                events: events_of(&table),
-                partial,
-            })
+            let events = events_of(&table, &tenant)?;
+            Ok(SourceEvents { events, partial })
         })
     }
 
@@ -808,11 +1099,11 @@ mod tests {
     }
 
     #[test]
-    fn a_name_is_bare_only_when_it_is_one_ascii_word() {
-        assert_eq!(ident("Account"), "Account");
-        assert_eq!(ident("_x9"), "_x9");
-        assert_eq!(ident("9lives"), "['9lives']");
-        assert_eq!(ident("two words"), "['two words']");
+    fn a_name_is_always_bracket_quoted() {
+        assert_eq!(ident("Account"), "['Account']");
+        assert_eq!(ident("by"), "['by']");
+        assert_eq!(ident("type"), "['type']");
+        assert_eq!(ident("on"), "['on']");
         assert_eq!(ident(""), "['']");
         assert_eq!(ident("Événements"), "['Événements']");
         assert_eq!(ident("it's"), "['it\\'s']");
@@ -910,12 +1201,12 @@ mod tests {
     }
 
     #[test]
-    fn an_ingest_clock_reads_an_hour_earlier_and_an_event_clock_the_span() {
+    fn an_ingest_clock_reads_a_day_earlier_and_an_event_clock_the_span() {
         let span = window("2026-12-01T10:00:00Z", "2026-12-01T10:01:00Z");
         assert_eq!(api_span(Clock::Event, span), span);
         assert_eq!(
             api_span(Clock::Ingest, span),
-            window("2026-12-01T09:00:00Z", "2026-12-01T10:01:00Z")
+            window("2026-11-30T10:00:00Z", "2026-12-01T10:01:00Z")
         );
     }
 
@@ -925,25 +1216,73 @@ mod tests {
         assert_ne!(key_of("soc"), key_of("soc-2"));
     }
 
-    fn table(rows: Vec<Vec<Json>>) -> Table {
+    fn counted(columns: &[&str], rows: Vec<Vec<Json>>) -> Table {
         Table {
-            columns: vec!["a".into(), "b".into()],
+            columns: columns.iter().map(|name| (*name).to_owned()).collect(),
             rows,
             ..Table::default()
         }
     }
 
     #[test]
-    fn a_count_sums_every_whole_number_and_no_string_or_float() {
-        let rows = vec![
-            vec![Json::Str("7".into()), Json::Int(2)],
-            vec![Json::Float(9.5), Json::UInt(u64::MAX)],
-            vec![Json::Null, Json::Int(-4)],
-        ];
-        // negative numbers are not counts; the sum saturates
-        assert_eq!(events_of(&table(rows)), u64::MAX);
-        assert_eq!(events_of(&table(vec![vec![Json::Int(2), Json::Int(3)]])), 5);
-        assert_eq!(events_of(&table(Vec::new())), 0);
+    fn a_count_is_the_count_column_by_name_never_an_integer_group_column() {
+        // `EventID` is an integer too: only `count_` is summed
+        let t = counted(
+            &["EventID", "count_"],
+            vec![
+                vec![Json::Int(4625), Json::Int(7)],
+                vec![Json::Int(4624), Json::Int(3)],
+            ],
+        );
+        assert_eq!(events_of(&t, "soc").unwrap(), 10);
+        // our alias wins over KQL's
+        let both = counted(
+            &["count_", "opentide_count"],
+            vec![vec![Json::Int(100), Json::Int(2)]],
+        );
+        assert_eq!(events_of(&both, "soc").unwrap(), 2);
+        let capital = counted(&["Count"], vec![vec![Json::Int(5)]]);
+        assert_eq!(events_of(&capital, "soc").unwrap(), 5);
+    }
+
+    #[test]
+    fn the_only_column_is_the_count_whatever_it_is_called() {
+        let t = counted(&["Events"], vec![vec![Json::Int(2)], vec![Json::UInt(3)]]);
+        assert_eq!(events_of(&t, "soc").unwrap(), 5);
+        assert_eq!(
+            events_of(&counted(&["Events"], Vec::new()), "soc").unwrap(),
+            0
+        );
+    }
+
+    #[test]
+    fn a_count_that_cannot_be_read_is_refused_not_guessed() {
+        // two columns, none of them a count column
+        let two = counted(&["a", "b"], vec![vec![Json::Int(1), Json::Int(2)]]);
+        assert!(events_of(&two, "soc").is_err());
+        // no column at all
+        assert!(events_of(&counted(&[], Vec::new()), "soc").is_err());
+        // a count that is a string, a float, negative or missing
+        for cell in [
+            Json::Str("7".into()),
+            Json::Float(9.5),
+            Json::Int(-4),
+            Json::Null,
+        ] {
+            let t = counted(&["count_"], vec![vec![cell.clone()]]);
+            assert!(events_of(&t, "soc").is_err(), "{cell:?}");
+        }
+        let short = counted(&["a", "count_"], vec![vec![Json::Int(1)]]);
+        assert!(events_of(&short, "soc").is_err());
+    }
+
+    #[test]
+    fn a_count_saturates_instead_of_wrapping() {
+        let t = counted(
+            &["count_"],
+            vec![vec![Json::UInt(u64::MAX)], vec![Json::Int(1)]],
+        );
+        assert_eq!(events_of(&t, "soc").unwrap(), u64::MAX);
     }
 
     #[test]
@@ -970,28 +1309,38 @@ mod tests {
         Reply {
             error: error.map(|text| serde_json::from_str(text).unwrap()),
             tables: Vec::new(),
+            gateway_cut: false,
         }
     }
 
     #[test]
-    fn an_error_beside_the_tables_is_partial_and_a_timeout_is_also_truncated() {
+    fn an_error_beside_the_tables_is_partial_and_only_a_limit_code_truncates() {
         let none = reply(None).cut();
-        assert!(!none.partial && !none.timed_out);
+        assert!(!none.partial && !none.truncated);
         let null = reply(Some("null")).cut();
-        assert!(!null.partial && !null.timed_out);
+        assert!(!null.partial && !null.truncated);
+        // the words of the message mean nothing: only the codes do
         let part = reply(Some(
-            r#"{"code":"PartialError","message":"A table failed."}"#,
+            r#"{"code":"PartialError","message":"timeout exceeded timed out","details":[{"code":"EngineError"}]}"#,
         ))
         .cut();
-        assert!(part.partial && !part.timed_out);
+        assert!(part.partial && !part.truncated);
         for text in [
-            r#"{"message":"the query hit its Timeout"}"#,
-            r#"{"message":"request timed out"}"#,
-            r#"{"message":"limits exceeded"}"#,
+            r#"{"code":"QueryExecutionTimeoutError"}"#,
+            r#"{"code":"PartialError","details":[{"code":"EngineError"},{"code":"TimeoutError"}]}"#,
+            r#"{"code":"PartialError","details":[{"code":"ResponseSizeError"}]}"#,
+            r#"{"code":"PartialError","innererror":{"code":"RESPONSESIZEERROR"}}"#,
         ] {
             let cut = reply(Some(text)).cut();
-            assert!(cut.partial && cut.timed_out, "{text}");
+            assert!(cut.partial && cut.truncated, "{text}");
         }
+    }
+
+    #[test]
+    fn a_query_the_server_cut_has_no_tables_and_is_truncated_not_partial() {
+        let cut = Reply::cut_short().cut();
+        assert!(cut.truncated && !cut.partial);
+        assert!(Reply::cut_short().into_table().rows.is_empty());
     }
 
     #[test]
@@ -1085,5 +1434,58 @@ mod tests {
             ..Table::default()
         };
         assert!(t.bins("soc", &[]).is_err());
+    }
+
+    #[test]
+    fn the_source_ends_at_the_first_top_level_pipe_of_the_last_statement() {
+        let end = |text: &str| text.split_at(source_end(text)).0.to_owned();
+        assert_eq!(end("T | where x"), "T ");
+        assert_eq!(end("T"), "T");
+        assert_eq!(end("union A, B | where x"), "union A, B ");
+        // a pipe in a string, a comment or brackets is not the source's end
+        assert_eq!(end("T // a | b\n| where x"), "T // a | b\n");
+        assert_eq!(end("(A | take 1) | where x"), "(A | take 1) ");
+        assert_eq!(end("T[\"a|b\"] | x"), "T[\"a|b\"] ");
+        assert_eq!(end("T | where s == 'it\\'s | no' | take 1"), "T ");
+        // a verbatim string's quote is doubled, not escaped
+        assert_eq!(end("print @'a''|b' | take 1"), "print @'a''|b' ");
+        // a `let` statement's pipes are the statement's own
+        assert_eq!(
+            end("let x = A | take 1;\nlet y = B | take 2;\nT | where x"),
+            "let x = A | take 1;\nlet y = B | take 2;\nT "
+        );
+        // multi-byte text before the pipe is cut on a boundary
+        assert_eq!(end("Événements | where x"), "Événements ");
+    }
+
+    #[test]
+    fn an_ingest_clock_filters_right_after_the_source_before_a_projection() {
+        let span = window("2026-12-01T10:00:00Z", "2026-12-01T10:01:00Z");
+        assert_eq!(
+            read("T | project A, B | where A == 1;", Clock::Ingest, span),
+            "T\n| extend opentide_at = ingestion_time()\n\
+             | where opentide_at >= datetime(2026-12-01T10:00:00.000Z) and opentide_at < datetime(2026-12-01T10:01:00.000Z)\n\
+             | project A, B | where A == 1"
+        );
+        // no operator at all: the filter ends the query
+        assert_eq!(
+            read("T", Clock::Ingest, span),
+            "T\n| extend opentide_at = ingestion_time()\n\
+             | where opentide_at >= datetime(2026-12-01T10:00:00.000Z) and opentide_at < datetime(2026-12-01T10:01:00.000Z)"
+        );
+        // the event clock is added after the rule's own operators
+        assert_eq!(
+            read("T | project A", Clock::Event, span),
+            "T | project A\n| extend opentide_at = TimeGenerated\n\
+             | where opentide_at >= datetime(2026-12-01T10:00:00.000Z) and opentide_at < datetime(2026-12-01T10:01:00.000Z)"
+        );
+    }
+
+    #[test]
+    fn the_retention_is_looked_for_in_two_years_up_to_now() {
+        let now = at("2026-12-13T00:00:00Z");
+        let span = retention_span(now);
+        assert_eq!(span.end, now);
+        assert_eq!(span.start, at("2024-12-13T00:00:00Z"));
     }
 }

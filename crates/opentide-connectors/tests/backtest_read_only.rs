@@ -70,27 +70,40 @@ fn without_tests(text: &str) -> String {
         }
         let indent = line.strip_suffix(trimmed).unwrap_or_default();
         let closing = format!("{indent}}}");
-        // The item's first line: the attribute's own when the item follows it
-        // there, else the next that is not another attribute.
+        // The item's header: the attribute's own line when the item follows
+        // it there, else the lines after it that are not another attribute,
+        // up to the one that ends it (`{` opens a block, `;` ends the item),
+        // so a signature or a `where` clause over several lines is one header.
         let mut head = trimmed.trim_start_matches("#[cfg(test)]").trim().to_owned();
-        while head.is_empty() || head.starts_with("#[") {
-            match lines.next() {
-                Some(next) => next.trim().clone_into(&mut head),
-                None => break,
-            }
-        }
-        if head.ends_with('{') {
-            for next in lines.by_ref() {
-                if next == closing {
+        let mut block = false;
+        loop {
+            if !head.is_empty() && !head.starts_with("#[") {
+                // `use a::{` opens a list, not a block: it ends at its `;`.
+                let is_use = head.starts_with("use ") || head.contains(" use ");
+                if head.ends_with('{') && !is_use {
+                    block = true;
+                    break;
+                }
+                if head.ends_with(';') {
                     break;
                 }
             }
-        } else {
-            let mut last = head;
-            while !last.ends_with(';') && !last.ends_with('}') {
-                match lines.next() {
-                    Some(next) => next.trim().clone_into(&mut last),
-                    None => break,
+            match lines.next() {
+                Some(next) if head.is_empty() || head.starts_with("#[") => {
+                    next.trim().clone_into(&mut head);
+                }
+                Some(next) => {
+                    let next = next.trim();
+                    head.push(' ');
+                    head.push_str(next);
+                }
+                None => break,
+            }
+        }
+        if block {
+            for next in lines.by_ref() {
+                if next == closing {
+                    break;
                 }
             }
         }
@@ -365,6 +378,48 @@ fn code_after_a_test_item_in_the_middle_of_a_file_is_still_scanned() {
             "{between}"
         );
     }
+}
+
+#[test]
+fn a_test_item_with_a_multi_line_signature_is_hidden_whole_and_what_follows_is_code() {
+    let list = "pub(crate) const FORBIDDEN: &[&str] = &[\"retrohunts\"];\n";
+    let hidden = "\
+#[cfg(test)]
+fn helper(
+    client: &Client,
+    name: &str,
+) -> Result<(), Error>
+where
+    Client: Send,
+{
+    client.post(\"retrohunts\");
+}
+";
+    // a name in the body of the hidden item is not code ...
+    assert_eq!(
+        check(
+            &[file(
+                "google_secops.rs",
+                &format!("{list}{hidden}fn f() {{}}\n")
+            )],
+            &[]
+        ),
+        Vec::<String>::new()
+    );
+    // ... and the code after it is still read
+    let after = format!("{list}{hidden}fn f() {{ send(\"retrohunts\"); }}\n");
+    assert_eq!(
+        check(&[file("google_secops.rs", &after)], &[]),
+        ["google_secops.rs names `retrohunts`"]
+    );
+    // a multi-line `use` is one item too
+    let uses = format!(
+        "{list}#[cfg(test)]\nuse std::{{\n    fmt,\n    io,\n}};\nfn f() {{ send(\"retrohunts\"); }}\n"
+    );
+    assert_eq!(
+        check(&[file("google_secops.rs", &uses)], &[]),
+        ["google_secops.rs names `retrohunts`"]
+    );
 }
 
 #[test]

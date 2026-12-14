@@ -74,6 +74,14 @@ impl Stand {
     }
 
     async fn with_retry(retry: RetryPolicy) -> Self {
+        Self::with_settings(HttpSettings {
+            retry,
+            ..HttpSettings::default()
+        })
+        .await
+    }
+
+    async fn with_settings(settings: HttpSettings) -> Self {
         let server = MockServer::start().await;
         Mock::given(method("POST"))
             .and(path(format!("/{TENANT_ID}/oauth2/v2.0/token")))
@@ -90,10 +98,6 @@ impl Stand {
         ))
         .unwrap();
         let env = Environment::default().with("AZURE_CLIENT_SECRET", SECRET);
-        let settings = HttpSettings {
-            retry,
-            ..HttpSettings::default()
-        };
         let tenant =
             Tenant::from_setup("sentinel", "soc", &setup, &env, Mode::Required, &settings).unwrap();
         let http = HttpClient::new(&tenant.label, &tenant.http, &env, None).unwrap();
@@ -198,7 +202,7 @@ async fn a_row_query_is_one_post_with_the_rules_text_and_the_span() {
             "query": "SecurityEvent | where EventID == 4625\n\
                       | extend opentide_at = TimeGenerated\n\
                       | where opentide_at >= datetime(2026-12-01T10:00:00.000Z) and opentide_at < datetime(2026-12-01T11:00:00.000Z)\n\
-                      | project opentide_at, Account, Computer",
+                      | project opentide_at, ['Account'], ['Computer']",
             "timespan": "2026-12-01T10:00:00.000Z/2026-12-01T11:00:00.000Z",
             "workspaces": null,
         })
@@ -246,7 +250,7 @@ async fn a_count_query_is_a_summarize_by_bin_of_every() {
         "SecurityEvent | where EventID == 4625\n\
          | extend opentide_at = TimeGenerated\n\
          | where opentide_at >= datetime(2026-12-01T10:00:00.000Z) and opentide_at < datetime(2026-12-01T10:15:00.000Z)\n\
-         | summarize opentide_count = count() by opentide_bin = bin(opentide_at, 300s), Account"
+         | summarize opentide_count = count() by opentide_bin = bin(opentide_at, 300s), ['Account']"
     );
     assert_eq!(
         bins.bins,
@@ -285,18 +289,61 @@ async fn an_nrt_rule_is_read_on_the_ingest_time() {
     };
     stand.backtester().rows(stand.cx(), &request).await.unwrap();
     let queries = stand.queries().await;
+    // the clock goes right after the source, before the rule's operators
     assert_eq!(
         queries[0]["query"],
-        "SecurityEvent | where EventID == 4625\n\
+        "SecurityEvent\n\
          | extend opentide_at = ingestion_time()\n\
          | where opentide_at >= datetime(2026-12-01T10:00:00.000Z) and opentide_at < datetime(2026-12-01T10:01:00.000Z)\n\
-         | project opentide_at, Account, Computer"
+         | where EventID == 4625\n\
+         | project opentide_at, ['Account'], ['Computer']"
     );
-    // the table's own filter is on TimeGenerated: an hour earlier
+    // the API's own filter is on TimeGenerated: a day earlier
     assert_eq!(
         queries[0]["timespan"],
-        "2026-12-01T09:00:00.000Z/2026-12-01T10:01:00.000Z"
+        "2026-11-30T10:00:00.000Z/2026-12-01T10:01:00.000Z"
     );
+}
+
+#[tokio::test]
+async fn an_nrt_rule_that_projects_is_filtered_before_the_projection() {
+    let stand = Stand::new().await;
+    stand.answer("rows").await;
+    let request = RowsRequest {
+        text: "SecurityEvent | project Account, Computer".into(),
+        clock: Clock::Ingest,
+        ..rows_request("2026-12-01T10:00:00Z", "2026-12-01T10:01:00Z")
+    };
+    stand.backtester().rows(stand.cx(), &request).await.unwrap();
+    let query = stand.queries().await[0]["query"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let clock = query.find("ingestion_time()").unwrap();
+    let project = query.find("| project Account").unwrap();
+    assert!(clock < project, "{query}");
+}
+
+#[tokio::test]
+async fn an_nrt_rule_that_drops_the_clock_column_is_an_error_not_a_zero() {
+    let stand = Stand::new().await;
+    // the tenant refuses a query whose rule projects `opentide_at` away
+    stand
+        .answer_with(
+            400,
+            &serde_json::json!({"error": {"code": "BadArgumentError"}}),
+        )
+        .await;
+    let request = RowsRequest {
+        clock: Clock::Ingest,
+        ..rows_request("2026-12-01T10:00:00Z", "2026-12-01T10:01:00Z")
+    };
+    let error = stand
+        .backtester()
+        .rows(stand.cx(), &request)
+        .await
+        .unwrap_err();
+    assert!(matches!(error, ConnectorError::Refused { .. }), "{error:?}");
 }
 
 #[tokio::test]
@@ -317,7 +364,7 @@ async fn an_nrt_count_is_binned_on_the_ingest_time() {
         "{query}"
     );
     assert!(
-        query.ends_with("bin(opentide_at, 300s), Account"),
+        query.ends_with("bin(opentide_at, 300s), ['Account']"),
         "{query}"
     );
 }
@@ -549,7 +596,14 @@ async fn a_refused_credential_is_an_authentication_error_and_no_query_is_sent() 
         matches!(error, ConnectorError::Authentication { .. }),
         "{error:?}"
     );
-    assert!(!format!("{error:?} {error}").contains(SECRET));
+    let shown = format!("{error:?} {error}");
+    for leak in [SECRET, "invalid_client", "bad secret"] {
+        assert!(!shown.contains(leak), "{leak} in {shown}");
+    }
+    assert_eq!(
+        error.to_string(),
+        "Entra ID refused the backtest's credentials for soc"
+    );
     assert_eq!(stand.queries().await.len(), 0);
 }
 
@@ -580,7 +634,7 @@ async fn an_unset_credential_is_a_setup_error_before_any_request() {
     let request = rows_request("2026-12-01T10:00:00Z", "2026-12-01T11:00:00Z");
     let error = stand.backtester().rows(cx, &request).await.unwrap_err();
     assert!(
-        !matches!(error, ConnectorError::Inconclusive { .. }),
+        matches!(error, ConnectorError::MissingCredential { .. }),
         "{error:?}"
     );
     assert_eq!(stand.server.received_requests().await.unwrap().len(), 0);
@@ -761,7 +815,7 @@ async fn queries_in_flight_are_bounded_by_the_slots() {
         .respond_with(
             ResponseTemplate::new(200)
                 .set_body_json(fixture("empty"))
-                .set_delay(Duration::from_millis(400)),
+                .set_delay(Duration::from_millis(600)),
         )
         .mount(&stand.server)
         .await;
@@ -777,7 +831,7 @@ async fn queries_in_flight_are_bounded_by_the_slots() {
     a.unwrap();
     b.unwrap();
     assert!(
-        started.elapsed() >= Duration::from_millis(800),
+        started.elapsed() >= Duration::from_millis(1200),
         "{:?}",
         started.elapsed()
     );
@@ -793,10 +847,340 @@ async fn queries_in_flight_are_bounded_by_the_slots() {
     a.unwrap();
     b.unwrap();
     assert!(
-        started.elapsed() < Duration::from_millis(790),
+        started.elapsed() < Duration::from_millis(1100),
         "{:?}",
         started.elapsed()
     );
+}
+
+// --- the server's limits, the timeout, the 401 ---------------------------
+
+#[tokio::test]
+async fn a_query_longer_than_the_tenants_timeout_is_waited_for() {
+    // the tenant's read timeout is 1 s; the server answers after 1.5 s
+    let stand = Stand::with_settings(HttpSettings {
+        timeout: Duration::from_secs(1),
+        ..HttpSettings::default()
+    })
+    .await;
+    Mock::given(method("POST"))
+        .and(path(QUERY_PATH))
+        .respond_with(
+            ResponseTemplate::new(200)
+                .set_body_json(fixture("rows"))
+                .set_delay(Duration::from_millis(1500)),
+        )
+        .mount(&stand.server)
+        .await;
+    let request = rows_request("2026-12-01T10:00:00Z", "2026-12-01T11:00:00Z");
+    let rows = stand.backtester().rows(stand.cx(), &request).await.unwrap();
+    assert_eq!(rows.observations.len(), 3);
+    assert!(!rows.truncated);
+    assert!(!rows.partial);
+}
+
+#[tokio::test]
+async fn a_request_that_times_out_is_truncated_and_not_sent_again() {
+    let retry = RetryPolicy {
+        max_retries: 2,
+        base_delay: Duration::from_millis(1),
+    };
+    let stand = Stand::with_retry(retry).await;
+    Mock::given(method("POST"))
+        .and(path(QUERY_PATH))
+        .respond_with(
+            ResponseTemplate::new(200)
+                .set_body_json(fixture("rows"))
+                .set_delay(Duration::from_secs(2)),
+        )
+        .mount(&stand.server)
+        .await;
+    let request = rows_request("2026-12-01T10:00:00Z", "2026-12-01T11:00:00Z");
+    let backtester = stand.backtester().timeout(Duration::from_millis(300));
+    let rows = backtester.rows(stand.cx(), &request).await.unwrap();
+    assert_eq!(
+        rows,
+        opentide_connectors::backtest::Rows {
+            observations: Vec::new(),
+            truncated: true,
+            partial: false,
+        }
+    );
+    assert_eq!(stand.queries().await.len(), 1);
+}
+
+#[tokio::test]
+async fn a_504_is_a_truncated_chunk_and_is_never_sent_again() {
+    let retry = RetryPolicy {
+        max_retries: 3,
+        base_delay: Duration::from_millis(1),
+    };
+    let stand = Stand::with_retry(retry).await;
+    stand.answer_with(504, &vendor_body()).await;
+    let request = rows_request("2026-12-01T10:00:00Z", "2026-12-01T11:00:00Z");
+    let rows = stand.backtester().rows(stand.cx(), &request).await.unwrap();
+    assert_eq!(
+        rows,
+        opentide_connectors::backtest::Rows {
+            observations: Vec::new(),
+            truncated: true,
+            partial: false,
+        }
+    );
+    assert_eq!(stand.queries().await.len(), 1);
+    let bins = stand
+        .backtester()
+        .bins(
+            stand.cx(),
+            &bins_request("2026-12-01T10:00:00Z", "2026-12-01T11:00:00Z"),
+        )
+        .await
+        .unwrap();
+    assert_eq!(
+        bins,
+        opentide_connectors::backtest::Bins {
+            bins: Vec::new(),
+            truncated: true,
+            partial: false,
+        }
+    );
+    assert_eq!(stand.queries().await.len(), 2);
+}
+
+#[tokio::test]
+async fn a_504_on_one_chunk_keeps_the_rows_of_the_others() {
+    let stand = Stand::new().await;
+    Mock::given(method("POST"))
+        .and(path(QUERY_PATH))
+        .respond_with(ResponseTemplate::new(504))
+        .up_to_n_times(1)
+        .mount(&stand.server)
+        .await;
+    stand.answer("rows").await;
+    let mut request = rows_request("2026-12-01T10:00:00Z", "2026-12-02T10:00:00Z");
+    request.chunk_hint = Some(Duration::from_hours(24));
+    let rows = stand.backtester().rows(stand.cx(), &request).await.unwrap();
+    assert_eq!(rows.observations.len(), 3);
+    assert!(rows.truncated);
+    assert_eq!(stand.queries().await.len(), 2);
+}
+
+#[tokio::test]
+async fn a_response_too_large_is_truncated_by_its_code() {
+    let stand = Stand::new().await;
+    stand.answer("response_size").await;
+    let request = RowsRequest {
+        columns: vec!["Account".into()],
+        ..rows_request("2026-12-01T10:00:00Z", "2026-12-01T11:00:00Z")
+    };
+    let rows = stand.backtester().rows(stand.cx(), &request).await.unwrap();
+    assert_eq!(rows.observations.len(), 2);
+    assert!(rows.partial);
+    assert!(rows.truncated);
+}
+
+#[tokio::test]
+async fn the_words_of_a_partial_message_do_not_truncate_it() {
+    let stand = Stand::new().await;
+    stand.answer("partial_with_limit_words").await;
+    let request = RowsRequest {
+        columns: vec!["Account".into()],
+        ..rows_request("2026-12-01T10:00:00Z", "2026-12-01T11:00:00Z")
+    };
+    let rows = stand.backtester().rows(stand.cx(), &request).await.unwrap();
+    assert_eq!(rows.observations.len(), 1);
+    assert!(rows.partial);
+    assert!(!rows.truncated);
+}
+
+fn token_hits(requests: &[Request]) -> usize {
+    requests
+        .iter()
+        .filter(|request| request.url.path().ends_with("/oauth2/v2.0/token"))
+        .count()
+}
+
+#[tokio::test]
+async fn a_401_from_the_query_gets_one_new_token_and_one_resend() {
+    let stand = Stand::new().await;
+    Mock::given(method("POST"))
+        .and(path(QUERY_PATH))
+        .respond_with(ResponseTemplate::new(401))
+        .up_to_n_times(1)
+        .mount(&stand.server)
+        .await;
+    stand.answer("rows").await;
+    let request = rows_request("2026-12-01T10:00:00Z", "2026-12-01T11:00:00Z");
+    let rows = stand.backtester().rows(stand.cx(), &request).await.unwrap();
+    assert_eq!(rows.observations.len(), 3);
+    assert_eq!(stand.queries().await.len(), 2);
+    assert_eq!(
+        token_hits(&stand.server.received_requests().await.unwrap()),
+        2
+    );
+}
+
+#[tokio::test]
+async fn a_401_after_the_new_token_is_an_authentication_error() {
+    let stand = Stand::new().await;
+    stand.answer_with(401, &vendor_body()).await;
+    let request = rows_request("2026-12-01T10:00:00Z", "2026-12-01T11:00:00Z");
+    let error = stand
+        .backtester()
+        .rows(stand.cx(), &request)
+        .await
+        .unwrap_err();
+    assert!(
+        matches!(error, ConnectorError::Authentication { .. }),
+        "{error:?}"
+    );
+    assert_eq!(
+        error.to_string(),
+        "Log Analytics refused the token for soc with HTTP 401"
+    );
+    let shown = format!("{error:?}");
+    for leak in [SECRET, "tok-1", "InsufficientAccessError", "ceo"] {
+        assert!(!shown.contains(leak), "{leak} in {shown}");
+    }
+    // one send, one new token, one resend: two of each, never a third
+    assert_eq!(stand.queries().await.len(), 2);
+    assert_eq!(
+        token_hits(&stand.server.received_requests().await.unwrap()),
+        2
+    );
+}
+
+#[tokio::test]
+async fn a_resend_takes_a_place_in_the_window_like_the_first_send() {
+    let retry = RetryPolicy {
+        max_retries: 2,
+        base_delay: Duration::from_millis(1),
+    };
+    let stand = Stand::with_retry(retry).await;
+    Mock::given(method("POST"))
+        .and(path(QUERY_PATH))
+        .respond_with(ResponseTemplate::new(429).insert_header("Retry-After", "0"))
+        .up_to_n_times(1)
+        .mount(&stand.server)
+        .await;
+    stand.answer("empty").await;
+    // one request per 500 ms: the resend waits for the first to leave
+    let backtester = stand
+        .backtester()
+        .paced(Pace::new(1, Duration::from_millis(500), 5));
+    let request = rows_request("2026-12-01T10:00:00Z", "2026-12-01T11:00:00Z");
+    let started = Instant::now();
+    backtester.rows(stand.cx(), &request).await.unwrap();
+    assert!(
+        started.elapsed() >= Duration::from_millis(500),
+        "{:?}",
+        started.elapsed()
+    );
+    assert_eq!(stand.queries().await.len(), 2);
+}
+
+#[tokio::test]
+async fn a_cancelled_run_does_not_wait_for_a_slot() {
+    let stand = Stand::new().await;
+    Mock::given(method("POST"))
+        .and(path(QUERY_PATH))
+        .respond_with(
+            ResponseTemplate::new(200)
+                .set_body_json(fixture("empty"))
+                .set_delay(Duration::from_secs(3)),
+        )
+        .mount(&stand.server)
+        .await;
+    let backtester = stand
+        .backtester()
+        .paced(Pace::new(200, Duration::from_secs(30), 1));
+    let request = rows_request("2026-12-01T10:00:00Z", "2026-12-01T11:00:00Z");
+    let waiting = CancellationToken::new();
+    let cx = TenantContext {
+        tenant: &stand.tenant,
+        http: &stand.http,
+        cancel: &waiting,
+    };
+    let started = Instant::now();
+    let (first, second) = tokio::join!(backtester.rows(stand.cx(), &request), async {
+        // the first holds the only slot for 3 s; the second is cancelled at once
+        tokio::time::sleep(Duration::from_millis(200)).await;
+        waiting.cancel();
+        backtester.rows(cx, &request).await
+    });
+    first.unwrap();
+    assert!(
+        matches!(second, Err(ConnectorError::Cancelled)),
+        "{second:?}"
+    );
+    // the second returned long before the first's slot was free: the join ends
+    // with the first, so the bound is on the whole, which is the first's 3 s
+    assert!(started.elapsed() < Duration::from_secs(10));
+}
+
+#[tokio::test]
+async fn a_429_on_a_source_count_and_on_the_retention_is_inconclusive() {
+    let stand = Stand::new().await;
+    Mock::given(method("POST"))
+        .and(path(QUERY_PATH))
+        .respond_with(ResponseTemplate::new(429).insert_header("Retry-After", "0"))
+        .mount(&stand.server)
+        .await;
+    let backtester = stand.backtester();
+    let source = backtester
+        .source_events(stand.cx(), &source_request("SecurityEvent | count"))
+        .await
+        .unwrap_err();
+    assert!(
+        matches!(source, ConnectorError::Inconclusive { status: 429, .. }),
+        "{source:?}"
+    );
+    let retention = backtester.retention(stand.cx()).await.unwrap_err();
+    assert!(
+        matches!(retention, ConnectorError::Inconclusive { status: 429, .. }),
+        "{retention:?}"
+    );
+}
+
+// --- the cap across chunks -------------------------------------------------
+
+#[tokio::test]
+async fn two_chunks_past_the_cap_keep_500000_and_say_truncated() {
+    let stand = Stand::new().await;
+    stand.answer_with(200, &records(300_000)).await;
+    let mut request = no_columns();
+    request.chunk_hint = Some(Duration::from_hours(1));
+    request.span = span("2026-12-01T10:00:00Z", "2026-12-01T12:00:00Z");
+    let rows = stand.backtester().rows(stand.cx(), &request).await.unwrap();
+    assert_eq!(rows.observations.len(), 500_000);
+    assert!(rows.truncated);
+    // the second chunk crossed the cap, so there was no third
+    assert_eq!(stand.queries().await.len(), 2);
+}
+
+#[tokio::test]
+async fn two_chunks_that_total_exactly_the_cap_are_flagged_truncated() {
+    // conservative and pinned: 500,000 held is the cap, whatever it came from
+    let stand = Stand::new().await;
+    stand.answer_with(200, &records(250_000)).await;
+    let mut request = no_columns();
+    request.chunk_hint = Some(Duration::from_hours(1));
+    request.span = span("2026-12-01T10:00:00Z", "2026-12-01T12:00:00Z");
+    let rows = stand.backtester().rows(stand.cx(), &request).await.unwrap();
+    assert_eq!(rows.observations.len(), 500_000);
+    assert!(rows.truncated);
+}
+
+#[tokio::test]
+async fn two_chunks_one_short_of_the_cap_are_not_truncated() {
+    let stand = Stand::new().await;
+    stand.answer_with(200, &records(249_999)).await;
+    let mut request = no_columns();
+    request.chunk_hint = Some(Duration::from_hours(1));
+    request.span = span("2026-12-01T10:00:00Z", "2026-12-01T12:00:00Z");
+    let rows = stand.backtester().rows(stand.cx(), &request).await.unwrap();
+    assert_eq!(rows.observations.len(), 499_998);
+    assert!(!rows.truncated);
 }
 
 // --- sources and retention ------------------------------------------------
@@ -906,13 +1290,12 @@ async fn the_retention_is_the_age_of_the_oldest_record() {
     assert!(kept >= sentinel::age(oldest, before), "{kept:?}");
     assert!(kept <= sentinel::age(oldest, after), "{kept:?}");
     let queries = stand.queries().await;
+    // its own span is pinned by the two-year test below
     assert_eq!(
-        queries[0],
-        serde_json::json!({
-            "query": "union withsource=opentide_table *\n| summarize opentide_oldest = min(TimeGenerated)",
-            "workspaces": null,
-        })
+        queries[0]["query"],
+        "union withsource=opentide_table *\n| summarize opentide_oldest = min(TimeGenerated)"
     );
+    assert_eq!(queries[0]["workspaces"], serde_json::Value::Null);
 }
 
 #[tokio::test]
@@ -931,6 +1314,72 @@ async fn a_workspace_with_no_records_has_no_retention_to_report() {
         stand.backtester().retention(stand.cx()).await.unwrap(),
         None
     );
+}
+
+#[tokio::test]
+async fn a_partial_oldest_is_not_a_retention() {
+    let stand = Stand::new().await;
+    stand.answer("oldest_partial").await;
+    // the oldest of the tables that finished would be a shorter retention
+    assert_eq!(
+        stand.backtester().retention(stand.cx()).await.unwrap(),
+        None
+    );
+}
+
+#[tokio::test]
+async fn a_cut_oldest_is_not_a_retention_either() {
+    let stand = Stand::new().await;
+    stand.answer_with(504, &vendor_body()).await;
+    assert_eq!(
+        stand.backtester().retention(stand.cx()).await.unwrap(),
+        None
+    );
+}
+
+#[tokio::test]
+async fn the_oldest_is_looked_for_in_two_years_up_to_now() {
+    let stand = Stand::new().await;
+    stand.answer("oldest").await;
+    stand.backtester().retention(stand.cx()).await.unwrap();
+    let queries = stand.queries().await;
+    let timespan = queries[0]["timespan"].as_str().unwrap();
+    let (start, end) = timespan.split_once('/').unwrap();
+    let (start, end): (Timestamp, Timestamp) = (start.parse().unwrap(), end.parse().unwrap());
+    assert_eq!(
+        end.duration_since(start),
+        jiff::SignedDuration::from_hours(24 * 730)
+    );
+    assert!(Timestamp::now().duration_since(end) < jiff::SignedDuration::from_secs(60));
+}
+
+#[tokio::test]
+async fn an_integer_group_column_is_not_added_to_the_count() {
+    let stand = Stand::new().await;
+    stand.answer("source_count_grouped").await;
+    let events = stand
+        .backtester()
+        .source_events(
+            stand.cx(),
+            &source_request("SecurityEvent | summarize count() by EventID"),
+        )
+        .await
+        .unwrap();
+    // 1,200,000 + 640,233, not plus 4625 and 4624
+    assert_eq!(events.events, 1_840_233);
+}
+
+#[tokio::test]
+async fn a_cut_source_count_is_zero_and_partial_not_an_error() {
+    let stand = Stand::new().await;
+    stand.answer_with(504, &vendor_body()).await;
+    let events = stand
+        .backtester()
+        .source_events(stand.cx(), &source_request("SecurityEvent | count"))
+        .await
+        .unwrap();
+    assert_eq!(events.events, 0);
+    assert!(events.partial);
 }
 
 // --- the platform -----------------------------------------------------------
@@ -1004,7 +1453,7 @@ async fn every_request_is_a_query_or_the_sign_in_and_nothing_else() {
 fn the_texts_of_a_row_and_a_count_query_are_exact() {
     let rows = RowsRequest {
         text: "  T | where x == 1 ;; \n".into(),
-        columns: vec!["a".into(), "Tàble".into(), "it's".into()],
+        columns: vec!["a".into(), "Tàble".into(), "it's".into(), "by".into()],
         ..rows_request("2026-12-01T10:00:00Z", "2026-12-01T11:00:00Z")
     };
     let part = span("2026-12-01T10:00:00Z", "2026-12-01T10:30:00.1234Z");
@@ -1012,7 +1461,7 @@ fn the_texts_of_a_row_and_a_count_query_are_exact() {
         rows_text(&rows, Clock::Event, part),
         "T | where x == 1\n| extend opentide_at = TimeGenerated\n\
          | where opentide_at >= datetime(2026-12-01T10:00:00.000Z) and opentide_at < datetime(2026-12-01T10:30:00.1234Z)\n\
-         | project opentide_at, a, ['Tàble'], ['it\\'s']"
+         | project opentide_at, ['a'], ['Tàble'], ['it\\'s'], ['by']"
     );
     let bins = BinsRequest {
         text: "T".into(),
