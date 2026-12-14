@@ -36,7 +36,7 @@ pub fn report(
     cx: &Context<'_>,
 ) -> Report {
     let shown = render::Report {
-        window: window.clone(),
+        window: *window,
         results: results.clone(),
         today: jiff::tz::Offset::UTC.to_datetime(cx.now).date(),
         max_exception_days,
@@ -65,7 +65,7 @@ pub fn report(
         let (code, message) = failure(&results);
         report.outcome.status = Outcome::Failed;
         report.outcome.exit_code = ExitCode::Failure;
-        report.outcome.message = message.clone();
+        report.outcome.message.clone_from(&message);
         report.outcome.failure = Some(Failure::new(code, message));
     } else {
         report.outcome.message = format!("{} measured, none at error", results.len());

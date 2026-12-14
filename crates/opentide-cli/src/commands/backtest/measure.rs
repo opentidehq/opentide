@@ -301,7 +301,7 @@ async fn one(
         config_changed: shared.selected.config_changed,
         ..GateContext::default()
     };
-    let mut measurement = Measurement::empty(window.clone());
+    let mut measurement = Measurement::empty(*window);
     let mut base_measurement: Option<Measurement> = None;
     let mut cause: Option<String> = None;
     match &entry.disposition {
@@ -495,16 +495,16 @@ fn connection_setup(shared: &Shared<'_>, entry: &Entry) -> Json {
         .map_or(Json::Null, |table| table.setup.clone())
 }
 
-/// One rule version measured on the tenant: compiled as released, planned and
-/// executed.
-async fn measure_rule(
-    shared: &Shared<'_>,
-    entry: &Entry,
-    rule: &Rule,
-    extracted: &Extracted,
-    backtester: &dyn Backtester,
-    connection: &Connection,
-) -> Result<Measurement, Failed> {
+/// What a rule version is planned from: the rule as the deploy sends it to the
+/// tenant, compiled as released, and its query texts.
+struct Prepared {
+    compiled: Json,
+    texts: Vec<LabeledText>,
+    language: LanguageId,
+}
+
+/// `rule` as the tenant is sent it, compiled as released, with its queries.
+fn prepare(shared: &Shared<'_>, entry: &Entry, rule: &Rule) -> Result<Prepared, Failed> {
     let key = PlatformKey::from(entry.platform);
     let compile_cx = shared.owned.context(shared.workspace.index());
     let sent = modifiers::rule_for_tenant(
@@ -553,23 +553,42 @@ async fn measure_rule(
                 entry.platform
             ))
         })?;
-    let texts: Vec<LabeledText> = queries
+    let texts = queries
         .iter()
         .map(|query| LabeledText {
             label: query.label.clone(),
             text: query.text_for(&entry.tenant),
         })
         .collect();
+    Ok(Prepared {
+        compiled,
+        texts,
+        language,
+    })
+}
+
+/// One rule version measured on the tenant: compiled as released, planned and
+/// executed.
+async fn measure_rule(
+    shared: &Shared<'_>,
+    entry: &Entry,
+    rule: &Rule,
+    extracted: &Extracted,
+    backtester: &dyn Backtester,
+    connection: &Connection,
+) -> Result<Measurement, Failed> {
+    let Prepared {
+        compiled,
+        texts,
+        language,
+    } = prepare(shared, entry, rule)?;
     let cancel = shared.cancel;
     let cx = TenantContext {
         tenant: &connection.tenant,
         http: &connection.http,
         cancel,
     };
-    let retention = backtester
-        .retention(cx)
-        .await
-        .map_err(|error| failed_connector(error))?;
+    let retention = backtester.retention(cx).await.map_err(failed_connector)?;
     let shape = shape_of(
         language,
         &texts

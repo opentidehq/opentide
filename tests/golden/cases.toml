@@ -1719,12 +1719,24 @@ variant = "invalid-config"
 args = ["backtest", "--all", "--plan"]
 fixtures = ["backtest-plan-bad-config"]
 
-# Until the executor is in, a run that would measure refuses, exit 2.
+# A run that measures, with no credential set: every tenant is `unreachable`
+# (never exit 2, and nothing is sent: no variable of any tenant is set), the
+# report names the variables to set, the rule in DISABLED is `skipped`
+# (retired), and with the bundled configuration nothing fails.
 [[case]]
 command = "backtest"
-variant = "measure-not-available"
+variant = "all-credentials-unset"
 args = ["backtest", "--all"]
 fixtures = ["backtest-plan"]
+
+# `--changed` on a rule whose push touched its description only: the block and
+# query text the deploy sends `prod` are byte-identical on the base and the
+# head, so the result is `skipped` (`unchanged`) and no tenant is asked.
+[[case]]
+command = "backtest"
+variant = "changed-unchanged"
+args = ["backtest", "--changed"]
+fixtures = ["backtest-plan-push"]
 
 # ---- sync ----
 

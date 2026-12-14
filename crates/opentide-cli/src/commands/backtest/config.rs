@@ -178,7 +178,7 @@ pub fn exception_of(
     now: jiff::Timestamp,
 ) -> Option<opentide_compile::backtest::ExceptionRef> {
     let today = jiff::tz::Offset::UTC.to_datetime(now).date();
-    let budget = opentide_compile::backtest::budget::resolve(config, facts, today).ok()?;
+    let budget = opentide_compile::backtest::budget::resolve(config, facts, today);
     let name = exception_name(&budget)?;
     let exception = config.exceptions.iter().find(|found| found.name == name)?;
     Some(opentide_compile::backtest::ExceptionRef {

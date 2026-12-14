@@ -398,13 +398,7 @@ fn run_measure(
             .and_then(select::Candidate::rule)
             .map(|rule| measure::facts(entry, rule))
             .ok_or_else(|| Box::new(Report::error(COMMAND, "a selected rule has no document")))?;
-        budgets.push(resolve(config, &facts, today).map_err(|error| {
-            Box::new(Report::failed(
-                COMMAND,
-                ExitCode::Usage,
-                Failure::new(OPERATION_UNSUPPORTED, error.to_string()),
-            ))
-        })?);
+        budgets.push(resolve(config, &facts, today));
     }
     let environment = opentide_connectors::Environment::from_pairs(cx.env.iter());
     let cache = cache::DirCache::of(workspace.root());
@@ -435,6 +429,15 @@ fn run_measure(
         &cancel,
         cx.interrupted,
     ));
+    // A press of Ctrl-C cancels the executors, which answer with what they had:
+    // that is no result to report, and the run is not a pass.
+    if (cx.interrupted)() {
+        return Err(Box::new(Report::failed(
+            COMMAND,
+            ExitCode::Usage,
+            Failure::new("interrupted", "interrupted"),
+        )));
+    }
     let results = match ran {
         Ok(Ok(results)) => results,
         Ok(Err(_)) => {

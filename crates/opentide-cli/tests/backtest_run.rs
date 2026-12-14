@@ -244,7 +244,7 @@ fn events(per_day: u32, span: &opentide_connectors::connector::TimeWindow) -> Ve
 }
 
 impl Platform for Scripted {
-    fn id(&self) -> &str {
+    fn id(&self) -> &'static str {
         "sentinel"
     }
 
@@ -432,9 +432,9 @@ fn failure_code(report: &opentide_cli::commands::Report) -> Option<&str> {
         .map(|failure| failure.code.as_str())
 }
 
-/// A budget that a rule raising `per_day` alerts a day is over: a mean of 1 and
-/// a peak of 3.
-const TIGHT: &str = "[budget]\ndaily_mean = 1\ndaily_peak = 3\nbreach = \"error\"\n";
+/// A budget that a rule raising 2 alerts a day is within and one raising 6 is
+/// over, in the mean and the peak: a mean of 3 and a peak of 5.
+const TIGHT: &str = "[budget]\ndaily_mean = 3\ndaily_peak = 5\nbreach = \"error\"\n";
 
 // ---- measuring and grading -----------------------------------------------
 
@@ -541,7 +541,7 @@ fn unreachable_fails_only_at_the_unmeasured_level() {
     let report = run_in(strict.path(), &scripted, &all(), &[], false);
     assert_eq!(report.outcome.exit_code, ExitCode::Failure);
     assert_eq!(failure_code(&report), Some("backtest_unmeasured"));
-    assert_eq!(rows(&report)[0], row(1, "prod", "unreachable", "error"));
+    assert_eq!(rows(&report)[1], row(1, "prod", "unreachable", "error"));
     let lenient = workspace(
         &rules,
         "[budget]\nbreach = \"error\"\nunmeasured = \"warning\"\n",
@@ -840,7 +840,9 @@ fn max_increase_measures_the_base_and_breaches_on_a_rise() {
         results(&report)[0].get("breaches"),
         Some(&Json::Array(vec![Json::str("max_increase")]))
     );
-    // A rise of exactly `max_increase` is within.
+    // A rise of exactly `max_increase` is within (a workspace of its own: the
+    // measurements of the first are cached).
+    let ws = modified(4689, 4688, config);
     let scripted = Scripted::new(&[(4688, 3), (4689, 2)]);
     let report = run(ws.path(), &scripted, &prod());
     assert_eq!(rows(&report), vec![row(1, "prod", "within", "off")]);
