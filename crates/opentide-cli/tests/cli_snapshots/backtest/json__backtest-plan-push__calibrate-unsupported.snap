@@ -1,0 +1,74 @@
+---
+source: crates/opentide-cli/tests/common/snapshot.rs
+description: backtest/json/backtest-plan-push/calibrate-unsupported
+---
+args: opentide --json backtest --calibrate
+exit: 0
+
+━━━ stdout · json, 1 lines
+{
+  "calibration": [],
+  "command": "backtest",
+  "duration_ms": 0,
+  "excluded": [
+    {
+      "platform": "sentinel",
+      "reason": "not_enabled",
+      "rule": {
+        "name": "Sentinel rule in development",
+        "path": "objects/rules/sentinel-development.yaml",
+        "uuid": "00000000-0000-4000-8047-000000000001"
+      },
+      "tenant": "lab"
+    },
+    {
+      "platform": "splunk",
+      "reason": "not_enabled",
+      "rule": {
+        "name": "Splunk rule disabled",
+        "path": "objects/rules/splunk-disabled.yaml",
+        "uuid": "00000000-0000-4000-8047-000000000004"
+      },
+      "tenant": "soc"
+    }
+  ],
+  "exit_code": 0,
+  "failure": null,
+  "message": "0 of 1 measured rules compared with the alert store",
+  "next_actions": [],
+  "ok": true,
+  "rules": [
+    {
+      "backtest": null,
+      "cause": "credentials: set SPLUNK_TOKEN",
+      "error": null,
+      "fidelity": null,
+      "platform": "splunk",
+      "real": null,
+      "rule": {
+        "name": "Splunk rule in production",
+        "path": "objects/rules/splunk-production.yaml",
+        "uuid": "00000000-0000-4000-8047-000000000002"
+      },
+      "status": "unreachable",
+      "tenant": "soc"
+    }
+  ],
+  "schema_version": 1,
+  "status": "completed",
+  "summary": {
+    "calibrated": 0,
+    "excluded": 2,
+    "incomplete": 0,
+    "no_data": 0,
+    "unreachable": 1,
+    "unsupported": 0
+  },
+  "window": {
+    "days": 14,
+    "from": "0000-00-00T00:00:00Z",
+    "to": "0000-00-00T00:00:00Z"
+  }
+}
+
+━━━ stderr · empty

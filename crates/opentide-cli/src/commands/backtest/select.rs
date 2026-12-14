@@ -216,9 +216,9 @@ fn changed(workspace: &Workspace, cx: &Context<'_>) -> Result<Selected, Box<Repo
     let (changed, note) = git::changed_rules(&root, cx.cwd, &lookup, source, &|path| {
         is_rule(path) || path_is_nested(path, &folder) || in_configurations(path)
     })
-    .map_err(|error| refused_by_git(&error))?;
+    .map_err(|error| refused_by_git(&error, "--changed"))?;
     let trusted = git::base_files(&root, cx.cwd, &lookup, source, super::trusted::FOLDER)
-        .map_err(|error| refused_by_git(&error))?;
+        .map_err(|error| refused_by_git(&error, "--changed"))?;
     let mut selected = Selected {
         trusted,
         config_changed: changed.iter().any(|file| in_configurations(&file.path)),
@@ -378,11 +378,11 @@ fn path_is_nested(path: &str, folder: &str) -> bool {
 
 /// The report of a diff that could not be made: the run could not start, so
 /// exit 2 (exit 1 is a result at `error`, and nothing else).
-fn refused_by_git(error: &git::GitError) -> Box<Report> {
+pub fn refused_by_git(error: &git::GitError, argument: &str) -> Box<Report> {
     let (message, failure_code) = match error {
         git::GitError::MissingCheckout(searched) => (
             format!(
-                "--changed needs a git checkout; no .git was found from {}",
+                "{argument} needs a git checkout; no .git was found from {}",
                 searched.display()
             ),
             code::USAGE_ERROR,
@@ -393,6 +393,6 @@ fn refused_by_git(error: &git::GitError) -> Box<Report> {
         git::GitError::Failed(message) => (message.clone(), crate::commands::COMMAND_FAILED),
     };
     let mut failure = Failure::new(failure_code, message);
-    failure.argument = Some("--changed".to_owned());
+    failure.argument = Some(argument.to_owned());
     Box::new(Report::failed(COMMAND, ExitCode::Usage, failure))
 }

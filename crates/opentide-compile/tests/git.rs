@@ -2477,3 +2477,179 @@ fn the_state_ignore_check_reads_the_runs_configuration() {
     ];
     assert!(git::state_ignore(&repo, &env_of(&overridden)).is_some());
 }
+
+// ---- the history of a folder's files ------------------------------------------
+
+/// A commit made at `seconds` since the epoch.
+fn commit_at(dir: &Path, message: &str, seconds: i64) -> String {
+    git_cmd(dir, &["add", "-A"]);
+    let date = format!("@{seconds} +0000");
+    let output = Command::new("git")
+        .args(["commit", "-q", "-m", message])
+        .current_dir(dir)
+        .env("GIT_CONFIG_NOSYSTEM", "1")
+        .env("HOME", dir)
+        .env("GIT_AUTHOR_NAME", "t")
+        .env("GIT_AUTHOR_EMAIL", "t@example.invalid")
+        .env("GIT_COMMITTER_NAME", "t")
+        .env("GIT_COMMITTER_EMAIL", "t@example.invalid")
+        .env("GIT_AUTHOR_DATE", &date)
+        .env("GIT_COMMITTER_DATE", &date)
+        .output()
+        .unwrap();
+    assert!(output.status.success(), "{output:?}");
+    git_cmd(dir, &["rev-parse", "HEAD"])
+}
+
+fn history_of(root: &Path, floor: i64) -> std::collections::BTreeMap<String, git::FileHistory> {
+    let env = |_: &str| None;
+    git::folder_history(root, &env, "objects/rules", floor)
+        .unwrap()
+        .unwrap()
+}
+
+/// r1 at 1000 (`a`), 2000 (`b`), 3000 (`c`); r2 at 2000 (added); r3 at 1000
+/// then deleted at 2000 and added again at 3000; `other/` is not the folder.
+fn folder_repo() -> (tempfile::TempDir, PathBuf) {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dunce::canonicalize(dir.path()).unwrap();
+    git_cmd(&root, &["init", "-q", "-b", "main"]);
+    write(&root, "objects/rules/r1.yaml", "a\n");
+    write(&root, "objects/rules/r3.yaml", "x\n");
+    write(&root, "other/o.yaml", "o\n");
+    commit_at(&root, "one", 1000);
+    write(&root, "objects/rules/r1.yaml", "b\n");
+    write(&root, "objects/rules/r2.yaml", "n\n");
+    std::fs::remove_file(root.join("objects/rules/r3.yaml")).unwrap();
+    commit_at(&root, "two", 2000);
+    write(&root, "objects/rules/r1.yaml", "c\n");
+    write(&root, "objects/rules/r3.yaml", "y\n");
+    commit_at(&root, "three", 3000);
+    (dir, root)
+}
+
+fn texts(history: &git::FileHistory) -> Vec<(i64, Option<String>)> {
+    history
+        .revisions
+        .iter()
+        .map(|revision| {
+            (
+                revision.seconds,
+                revision
+                    .content
+                    .as_ref()
+                    .map(|bytes| String::from_utf8(bytes.clone()).unwrap()),
+            )
+        })
+        .collect()
+}
+
+/// Each file of the folder, its revisions newest first with what each held, and
+/// nothing of another folder.
+#[test]
+fn a_folders_files_have_their_revisions_newest_first() {
+    let (_dir, root) = folder_repo();
+    let found = history_of(&root, 0);
+    assert_eq!(
+        found.keys().map(String::as_str).collect::<Vec<_>>(),
+        ["r1.yaml", "r2.yaml", "r3.yaml"]
+    );
+    // floor 0: every revision down to the first commit.
+    assert_eq!(
+        texts(&found["r1.yaml"]),
+        [
+            (3000, Some("c\n".into())),
+            (2000, Some("b\n".into())),
+            (1000, Some("a\n".into()))
+        ]
+    );
+    assert!(found["r1.yaml"].complete);
+    assert_eq!(texts(&found["r2.yaml"]), [(2000, Some("n\n".into()))]);
+    assert!(found["r2.yaml"].complete);
+    // r3 was deleted at 2000 and added again at 3000: the deletion is a
+    // revision with no content.
+    assert_eq!(
+        texts(&found["r3.yaml"]),
+        [
+            (3000, Some("y\n".into())),
+            (2000, None),
+            (1000, Some("x\n".into()))
+        ]
+    );
+}
+
+/// The walk stops at the first change at or before the floor: a change at the
+/// floor itself is the revision in force, one second after it is not.
+#[test]
+fn the_walk_ends_at_the_revision_in_force_at_the_floor() {
+    let (_dir, root) = folder_repo();
+    let at = |floor: i64| texts(&history_of(&root, floor)["r1.yaml"]);
+    // The floor is the change's own time: that change is in force, nothing older is read.
+    assert_eq!(
+        at(2000),
+        [(3000, Some("c\n".into())), (2000, Some("b\n".into()))]
+    );
+    // One second before it: the older change is in force.
+    assert_eq!(
+        at(1999),
+        [
+            (3000, Some("c\n".into())),
+            (2000, Some("b\n".into())),
+            (1000, Some("a\n".into()))
+        ]
+    );
+    // After the newest change: it alone.
+    assert_eq!(at(3500), [(3000, Some("c\n".into()))]);
+    assert!(history_of(&root, 3500)["r1.yaml"].complete);
+}
+
+/// A shallow clone ends before the revision in force: the file's history is
+/// not complete, and a revision it does hold is kept. The clone's oldest
+/// commit has no parent to compare with, so it names no revision.
+#[test]
+fn a_shallow_clone_leaves_the_history_incomplete() {
+    let (_dir, root) = folder_repo();
+    let clone_dir = tempfile::tempdir().unwrap();
+    let clone = dunce::canonicalize(clone_dir.path()).unwrap().join("c");
+    git_cmd(
+        clone_dir.path(),
+        &[
+            "clone",
+            "-q",
+            "--depth",
+            "2",
+            &format!("file://{}", root.display()),
+            clone.to_str().unwrap(),
+        ],
+    );
+    // The clone holds the 3000 and 2000 commits. r1 changed at 3000 (held); the
+    // revision in force at 1500 was made at 1000, beyond the clone.
+    let found = history_of(&clone, 1500);
+    assert_eq!(texts(&found["r1.yaml"]), [(3000, Some("c\n".into()))]);
+    assert!(!found["r1.yaml"].complete);
+    // A floor the held revision is at or before ends the walk there.
+    let found = history_of(&clone, 3000);
+    assert_eq!(texts(&found["r1.yaml"]), [(3000, Some("c\n".into()))]);
+    assert!(found["r1.yaml"].complete);
+    // A file the held commits did not change has no revision at all, and its
+    // history is incomplete: it may have changed before them.
+    let found = history_of(&clone, 1500);
+    assert_eq!(
+        texts(&found["r2.yaml"]),
+        Vec::<(i64, Option<String>)>::new()
+    );
+    assert!(!found["r2.yaml"].complete);
+}
+
+/// A checkout with no commit has no history.
+#[test]
+fn a_checkout_without_a_commit_has_no_history() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dunce::canonicalize(dir.path()).unwrap();
+    git_cmd(&root, &["init", "-q", "-b", "main"]);
+    let env = |_: &str| None;
+    assert_eq!(
+        git::folder_history(&root, &env, "objects/rules", 0).unwrap(),
+        None
+    );
+}

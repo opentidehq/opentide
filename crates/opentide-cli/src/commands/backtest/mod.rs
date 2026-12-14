@@ -31,6 +31,7 @@ use crate::envelope::{Failure, code};
 
 pub mod base;
 pub mod cache;
+pub mod calibrate;
 pub mod config;
 pub mod measure;
 pub mod plan;
@@ -178,13 +179,6 @@ impl Args {
     ///
     /// The report of the usage error (exit 2).
     pub fn check(&self) -> Result<Request, Box<Report>> {
-        if self.calibrate {
-            return Err(Box::new(usage(
-                "--calibrate",
-                "--calibrate is not available yet",
-                code::USAGE_ERROR,
-            )));
-        }
         let named = !self.files.is_empty() || !self.uuids.is_empty();
         if self.changed && named {
             return Err(Box::new(usage(
@@ -200,9 +194,12 @@ impl Args {
                 code::USAGE_ERROR,
             )));
         }
+        if self.calibrate {
+            self.check_calibrate()?;
+        }
         let scope = if self.changed {
             Scope::Changed
-        } else if self.all {
+        } else if self.all || (self.calibrate && !named) {
             Scope::All
         } else if named {
             Scope::Named
@@ -226,6 +223,21 @@ impl Args {
                 ))
             })?,
         };
+        if self.calibrate
+            && !matches!(
+                format,
+                render::Format::Table | render::Format::Json | render::Format::Markdown
+            )
+        {
+            return Err(Box::new(usage(
+                "--format",
+                format!(
+                    "--calibrate prints a table, json or markdown, not {}",
+                    format.name()
+                ),
+                code::USAGE_INVALID_CHOICE,
+            )));
+        }
         if self.plan && !matches!(format, render::Format::Table | render::Format::Json) {
             return Err(Box::new(usage(
                 "--format",
@@ -246,6 +258,38 @@ impl Args {
                 .map_or(Ok(0), |value| count("--samples", value))?,
             format,
         })
+    }
+
+    /// The usage errors of `--calibrate` with the other arguments: it is a
+    /// report over the catalogue (or the rules named), so a change, a plan,
+    /// a base, entity samples and a phase count have no meaning with it.
+    fn check_calibrate(&self) -> Result<(), Box<Report>> {
+        let refuse = |option: &str, with: &str| {
+            Err(Box::new(usage(
+                option,
+                format!("{option} cannot be combined with {with}"),
+                code::USAGE_ERROR,
+            )))
+        };
+        if self.changed {
+            return refuse(
+                "--calibrate",
+                "--changed: it reads the deployed rules, not a change",
+            );
+        }
+        if self.plan {
+            return refuse("--calibrate", "--plan");
+        }
+        if self.no_base {
+            return refuse("--calibrate", "--no-base: it measures no base");
+        }
+        if self.samples.is_some() {
+            return refuse(
+                "--calibrate",
+                "--samples: a calibration reports counts only",
+            );
+        }
+        Ok(())
     }
 
     /// `--window`, or `--from` with `--to`.
@@ -335,6 +379,13 @@ fn run_inner(
             .window(cx.now, config.backtest.window_days)
             .map_err(|message| Box::new(usage("--from", message, code::USAGE_INVALID_VALUE)))?;
         route::check_tenants(args, &owned)?;
+        if args.calibrate {
+            let mut report = calibrate::run(
+                args, &request, &window, &config, &workspace, &owned, &selected, registry, cx,
+            )?;
+            report.warnings.splice(0..0, selected.warnings.clone());
+            return Ok(Box::new(report));
+        }
         let routed = route::route(args, &workspace, &owned, &selected.rules);
         if args.plan {
             let mut report = plan::report(args, &request, &window, &selected, &routed, cx);

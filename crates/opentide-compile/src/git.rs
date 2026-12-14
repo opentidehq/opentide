@@ -440,6 +440,17 @@ struct Commit {
 }
 
 impl Repo {
+    /// The committer time of `id`, in seconds since the epoch (0 when it
+    /// cannot be read).
+    fn seconds(&self, id: ObjectId) -> i64 {
+        let mut buf = Vec::new();
+        self.odb
+            .find_commit(&id, &mut buf)
+            .ok()
+            .and_then(|commit| commit.time().ok())
+            .map_or(0, |time| time.seconds)
+    }
+
     fn commit(&self, id: ObjectId) -> Option<Commit> {
         let mut buf = Vec::new();
         let commit = self.odb.find_commit(&id, &mut buf).ok()?;
@@ -1527,6 +1538,136 @@ pub fn changed_rules(
     };
     let rules = changed_rules_between(&range.repo, range.base, range.head, keep)?;
     Ok((rules, range.note))
+}
+
+/// One revision of a file on the branch: the commit that made the file what it
+/// is.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Revision {
+    /// The commit.
+    pub commit: String,
+    /// The commit's committer time, in seconds since the epoch.
+    pub seconds: i64,
+    /// What the file held after the commit; `None` when the commit deleted it.
+    pub content: Option<Vec<u8>>,
+}
+
+/// A file's revisions on a branch.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct FileHistory {
+    /// Where the file changed, newest first, down to the first change at or
+    /// before the floor it was asked for.
+    pub revisions: Vec<Revision>,
+    /// Whether the walk reached that change (or the first commit of the
+    /// branch). `false`: a shallow clone ends before it, so what the file held
+    /// at the floor is unknown.
+    pub complete: bool,
+}
+
+/// The history of each file now in `folder` (relative to `workspace`, as `/`)
+/// along the first parents from HEAD: for each file the commits that changed
+/// it, newest first, down to the first at or before `floor` (seconds since the
+/// epoch), the revision that was in force then. One walk serves every file,
+/// and a commit that leaves the folder as it was costs one comparison.
+///
+/// `None` when the checkout has no commit. A file whose walk ends at a
+/// shallow clone's edge before a revision at the floor is not `complete`.
+///
+/// # Errors
+///
+/// [`GitError`]: no checkout holds `workspace`, or an object cannot be read.
+pub fn folder_history(
+    workspace: &Path,
+    env: Env<'_>,
+    folder: &str,
+    floor: i64,
+) -> Result<Option<std::collections::BTreeMap<String, FileHistory>>, GitError> {
+    use std::collections::{BTreeMap, BTreeSet};
+    let os = os_env(env);
+    let (top, _) = discover_with(workspace, &os)
+        .ok_or_else(|| GitError::MissingCheckout(workspace.to_path_buf()))?;
+    let repo = open_with(workspace, &os)?;
+    let Some(head) = head_commit(&repo) else {
+        return Ok(None);
+    };
+    let top = std::fs::canonicalize(&top).unwrap_or(top);
+    let root = std::fs::canonicalize(workspace).unwrap_or_else(|_| workspace.to_path_buf());
+    let prefix = root
+        .strip_prefix(&top)
+        .map(|relative| relative.to_string_lossy().replace('\\', "/"))
+        .unwrap_or_default();
+    let folder = folder.trim_matches('/');
+    let path = if prefix.is_empty() {
+        folder.to_owned()
+    } else {
+        format!("{prefix}/{folder}")
+    };
+    let entries = |id: ObjectId| -> Result<BTreeMap<String, ObjectId>, GitError> {
+        Ok(tree_entries(&repo, id, &path)?
+            .into_iter()
+            .filter(|(_, _, blob)| *blob)
+            .map(|(name, oid, _)| (name, oid))
+            .collect())
+    };
+    let blob = |oid: &ObjectId| -> Result<Vec<u8>, GitError> {
+        let mut buf = Vec::new();
+        repo.odb
+            .find_blob(oid, &mut buf)
+            .map(|found| found.data.to_vec())
+            .map_err(|error| failed(format!("Could not find git object {oid}: {error}")))
+    };
+    let mut current = head;
+    let mut here = entries(current)?;
+    let mut pending: BTreeSet<String> = here.keys().cloned().collect();
+    let mut found: BTreeMap<String, FileHistory> = pending
+        .iter()
+        .map(|name| (name.clone(), FileHistory::default()))
+        .collect();
+    while !pending.is_empty() {
+        let commit = repo
+            .commit(current)
+            .ok_or_else(|| failed(format!("Could not find git commit {current}")))?;
+        let seconds = repo.seconds(current);
+        let revision = |oid: Option<&ObjectId>| -> Result<Revision, GitError> {
+            Ok(Revision {
+                commit: current.to_string(),
+                seconds,
+                content: oid.map(blob).transpose()?,
+            })
+        };
+        let Some(parent) = commit.parents.first().copied() else {
+            // The first commit: every file still pending began here.
+            for name in std::mem::take(&mut pending) {
+                let history = found.entry(name.clone()).or_default();
+                if let Some(oid) = here.get(&name) {
+                    history.revisions.push(revision(Some(oid))?);
+                }
+                history.complete = true;
+            }
+            break;
+        };
+        // A shallow clone names a parent it does not hold: the walk ends, and
+        // what is still pending is unknown.
+        if repo.commit(parent).is_none() {
+            break;
+        }
+        let before = entries(parent)?;
+        for name in pending.clone() {
+            let (now, then) = (here.get(&name), before.get(&name));
+            if now == then {
+                continue;
+            }
+            let history = found.entry(name.clone()).or_default();
+            history.revisions.push(revision(now)?);
+            if seconds <= floor {
+                history.complete = true;
+                pending.remove(&name);
+            }
+        }
+        current = parent;
+        here = before;
+    }
+    Ok(Some(found))
 }
 
 /// The files of the base commit under one folder: path and bytes.
