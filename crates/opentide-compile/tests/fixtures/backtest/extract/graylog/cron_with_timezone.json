@@ -24,5 +24,7 @@
     "zone": "Europe/Paris"
   },
   "source_note": null,
-  "unverified": []
+  "unverified": [
+    "the cron expression is read on the clock of Europe/Paris, daylight saving time included: a local time the clock skips runs once, an hour later, and one it repeats runs at its first occurrence; Graylog states neither (unverified)"
+  ]
 }

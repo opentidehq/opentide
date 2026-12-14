@@ -22,6 +22,7 @@
 use std::collections::BTreeSet;
 
 use super::civil::{DAY, civil_from_days, days_in_month, weekday};
+use super::zone::Zone;
 use crate::backtest::NotModelled;
 
 const UNREADABLE: NotModelled =
@@ -270,15 +271,23 @@ impl Cron {
     }
 
     /// The fire times in `[from, to)` (seconds since the epoch, to the second),
-    /// in order; at most `cap` of them. It walks every day of the window, so its
-    /// work is the days plus the fire times, whatever the expression.
-    pub(super) fn fires(&self, from: i64, to: i64, cap: usize) -> Result<Vec<i64>, NotModelled> {
+    /// in order, of the expression on the zone's clock; at most `cap` of them.
+    /// It walks every day of the window (and one either side, for the zone's
+    /// offset), so its work is the days plus the fire times, whatever the
+    /// expression. A time the clock skips or repeats is read as `Zone` says.
+    pub(super) fn fires(
+        &self,
+        zone: &Zone,
+        from: i64,
+        to: i64,
+        cap: usize,
+    ) -> Result<Vec<i64>, NotModelled> {
         let mut fires = Vec::new();
         if to <= from {
             return Ok(fires);
         }
-        let first_day = from.div_euclid(DAY);
-        let last_day = (to - 1).div_euclid(DAY);
+        let first_day = zone.local(from).div_euclid(DAY) - 1;
+        let last_day = zone.local(to - 1).div_euclid(DAY) + 1;
         for day in first_day..=last_day {
             let (year, month, of_month) = civil_from_days(day);
             if !self.day_fires(year, month, of_month, weekday(day)) {
@@ -287,10 +296,11 @@ impl Cron {
             for hour in &self.hours {
                 for minute in &self.minutes {
                     for second in &self.seconds {
-                        let t = day * DAY
+                        let local = day * DAY
                             + i64::from(*hour) * 3_600
                             + i64::from(*minute) * 60
                             + i64::from(*second);
+                        let t = zone.instant(local);
                         if t >= from && t < to {
                             if fires.len() >= cap {
                                 return Err(TOO_MANY);
@@ -301,6 +311,8 @@ impl Cron {
                 }
             }
         }
+        fires.sort_unstable();
+        fires.dedup();
         Ok(fires)
     }
 }

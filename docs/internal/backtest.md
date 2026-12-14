@@ -735,7 +735,6 @@ Sysdig and Bitdefender stay `Unsupported::Platform` in their files.
 | Datadog `detection.method: third_party` | a Datadog third_party rule is built on another product's findings, which a backtest does not replay (specs/backtest.md, Scope) |
 | Datadog `detection.method: anomaly` | a Datadog anomaly rule depends on a learned baseline, which only the vendor's engine replays (RFC 0023 A.13) |
 | Datadog `detection.method: impossible_travel` | a Datadog impossible_travel rule depends on a learned baseline, which only the vendor's engine replays (RFC 0023 A.13) |
-| Datadog scheduled rule, `schedule.timezone` not UTC | a Datadog scheduled rule in a time zone other than UTC is not backtested: its runs follow the zone's daylight saving time |
 | SentinelOne correlation, sub-queries with different `matches_required` | a SentinelOne correlation whose sub-queries need different matches_required is not backtested: the alert model holds one count |
 | HarfangLab, Sysdig, Bitdefender | `<platform> has no backtest` (`Unsupported::Platform`) |
 
@@ -783,9 +782,8 @@ and #3650). `Extracted` has no field for that and gets none: `extract` answers `
   streaming. Under a threshold window of `0` the model requires `keep_alive` and `max_duration` to be `0`, and an
   unset one is `0`. A scheduled rule is `Schedule::Recurrence` over `detection.window`, which must not be `0` (a
   run would read `[t, t)`: unsupported); its `rrule` is checked by the model's `rrule_problem`, its zone by
-  `timezone_ok`, and a zone other than `UTC` or `Etc/UTC` is unsupported until [#3710](https://github.com/opentidehq/opentide/issues/3710) reads a time-zone
-  database (the workspace's `jiff` has none). `start` is read as UTC and an error is a reason, not a dropped
-  start. Retention is `None`: A.6 gives 12 to 15 months, and 11i owns it with the historical job.
+  `timezone_ok`, and a zone other than UTC is read on its own clock ([04e](#04e-zones)). `start` is a time on that
+  clock and an error is a reason, not a dropped start. Retention is `None`: A.6 gives 12 to 15 months, and 11i owns it with the historical job.
 - **Datadog, where a condition is evaluated.** A `Trigger` means the simulator applies the condition to each
   window's raw row count: it is emitted only for one case whose condition is one whole-number comparison of a
   plain count (the compared query sets none of `sum`, `max`, `count_distinct`), and never for a `sequence`.
@@ -945,7 +943,28 @@ Exabeam's mask (`day`, `week`, `month`, `days` over `HH:MMZ-HH:MMZ`): the end is
 says) and an overnight span (`from` later than `to`) runs to midnight and from midnight on the day after, its days naming the day it
 starts (also **unverified**). The anchor moves nothing for a cron expression, which names its times.
 
-**Not modelled, each named** (`NotModelled`, never a guess): an interval of zero, a time zone other than UTC (#3710), an expression
+**Not modelled, each named** (`NotModelled`, never a guess): an interval of zero, a time zone the database does not have, an expression
 or rule it cannot read, a Quartz `W`, a recurrence rule with `COUNT`, `BYMONTH`, `BYMONTHDAY`, `BYYEARDAY`, `BYWEEKNO`, `BYSETPOS` or an
 ordinal `BYDAY`, `MONTHLY` and `YEARLY`, and more than 1,000,000 runs. A 1-minute interval over 90 days is 129,600 runs.
+
+## 04e. Zones
+
+Issue [#3710](https://github.com/opentidehq/opentide/issues/3710). `Schedule::runs` lists a cron expression, a recurrence rule or a mask on
+the clock of its zone (`schedule/zone.rs`); the refusal of a Datadog rule in a zone other than UTC is gone (a fixture,
+`datadog/scheduled_rrule_in_another_zone`, still holds it: it now extracts, with the clock's note).
+
+- **The database.** The IANA data of the `jiff-tzdb` crate, embedded, read with `jiff_tzdb::get` and parsed by
+  `TimeZone::tzif`, never from the host: `jiff`'s own lookup reads `/usr/share/zoneinfo` first whenever it exists, and another
+  crate of the workspace (`gix-date`) turns its defaults on, so a run would depend on the machine. `jiff-tzdb` was already a package
+  of `Cargo.lock` (a dependency of `jiff`); this adds the dependency edge from `opentide-compile`, no new package. Cost on a
+  minimal stripped LTO release binary: 304,784 bytes (298 KiB, 572,624 to 877,408). A test checks that every one of the
+  598 names the models accept (`data/catalogs/tz/zones.txt`) is in it.
+- **Skipped and repeated local times.** A time the clock skips (`02:30` on the spring day) is read with the offset before the gap: it
+  runs once, an hour later (`03:30`), never dropped. A time it repeats (`02:30` in the autumn) runs at its first occurrence, once. This is
+  `jiff`'s `compatible` and RFC 5545's rule for a `DTSTART`; it errs towards more runs, never fewer. **Unverified**: no vendor states it
+  (Splunk, Graylog's Quartz, Datadog), and RFC 5545 section 3.3.10 would drop a recurrence instance in the gap. The plan says so (Datadog
+  and Graylog add a note when the zone is not UTC).
+- **Elapsed or local.** `HOURLY`, `MINUTELY` and `SECONDLY` rules step in elapsed time (the repeated hour is walked twice, each pass at its
+  own instants) and read `BYHOUR` and `BYDAY` on the zone's clock; `DAILY` and `WEEKLY` step in calendar days and weeks on the zone's clock.
+  A cron expression and a mask read the zone's clock. Splunk's cron (the search head's zone, **unverified**) and Exabeam's mask stay UTC.
 

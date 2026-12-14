@@ -100,6 +100,15 @@ pub(super) fn extract(block: &Json, tenant_setup: &Json) -> Result<Extracted, Un
     };
 
     let mut unverified = Vec::new();
+    if let Schedule::Cron { zone, .. } = &schedule
+        && !matches!(zone.as_str(), "UTC" | "Etc/UTC")
+    {
+        unverified.push(format!(
+            "the cron expression is read on the clock of {zone}, daylight saving time included: \
+             a local time the clock skips runs once, an hour later, and one it repeats runs at \
+             its first occurrence; Graylog states neither (unverified)"
+        ));
+    }
     let model = match block.get("aggregation").filter(|a| a.as_object().is_some()) {
         Some(aggregation) => {
             unverified.push(format!(

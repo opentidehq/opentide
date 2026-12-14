@@ -18,6 +18,7 @@
 use std::collections::BTreeMap;
 
 use super::civil::{DAY, days_from_civil, weekday};
+use super::zone::Zone;
 use crate::backtest::NotModelled;
 
 const UNREADABLE: NotModelled =
@@ -58,7 +59,16 @@ pub(super) struct Rule {
     by_hour: Vec<u32>,
     by_day: Vec<u32>,
     wkst: u32,
-    until: Option<i64>,
+    until: Option<Until>,
+}
+
+/// Where `UNTIL` ends the series.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Until {
+    /// The last instant it keeps (a date-time, in UTC).
+    Instant(i64),
+    /// The last day it keeps, on the zone's clock (a date).
+    Day(i64),
 }
 
 fn numbers(value: &str, high: u32) -> Result<Vec<u32>, NotModelled> {
@@ -90,8 +100,8 @@ fn weekday_of(name: &str) -> Result<u32, NotModelled> {
         .ok_or(UNREADABLE)
 }
 
-/// `UNTIL` as the last second it keeps.
-fn until(value: &str) -> Result<i64, NotModelled> {
+/// `UNTIL`: a date-time is an instant, a date is that day on the zone's clock.
+fn until(value: &str) -> Result<Until, NotModelled> {
     let digits = |text: &str| -> Option<i64> {
         (text.len() >= 2 && text.bytes().all(|byte| byte.is_ascii_digit()))
             .then(|| text.parse().ok())
@@ -112,7 +122,7 @@ fn until(value: &str) -> Result<i64, NotModelled> {
         u32::try_from(day).map_err(|_| UNREADABLE)?,
     ) * DAY;
     match value.get(8..) {
-        Some("") => Ok(midnight + DAY - 1),
+        Some("") => Ok(Until::Day(midnight / DAY)),
         Some(time) => {
             let time = time
                 .strip_prefix('T')
@@ -123,7 +133,9 @@ fn until(value: &str) -> Result<i64, NotModelled> {
             }
             let part =
                 |at: usize| digits(time.get(at..at + 2).ok_or(UNREADABLE)?).ok_or(UNREADABLE);
-            Ok(midnight + part(0)? * 3_600 + part(2)? * 60 + part(4)?)
+            Ok(Until::Instant(
+                midnight + part(0)? * 3_600 + part(2)? * 60 + part(4)?,
+            ))
         }
         None => Err(UNREADABLE),
     }
@@ -225,140 +237,101 @@ impl Rule {
         })
     }
 
-    /// The seconds a period of the frequency is, and how far back from a
-    /// period's time its expanded times can lie.
-    fn unit(&self) -> (i64, i64) {
-        match self.freq {
-            Freq::Secondly => (1, 1),
-            Freq::Minutely => (60, 60),
-            Freq::Hourly => (3_600, 3_600),
-            Freq::Daily => (DAY, DAY),
-            Freq::Weekly => (7 * DAY, 7 * DAY),
+    /// `value`'s list, or `[own]` when the rule names none.
+    fn or(list: &[u32], own: u32) -> Vec<u32> {
+        if list.is_empty() {
+            vec![own]
+        } else {
+            list.to_vec()
         }
     }
 
-    /// The times of one period whose time is `p`, before the window and the
-    /// start are applied.
-    fn period(&self, p: i64, start: i64) -> Vec<i64> {
-        let day = p.div_euclid(DAY);
-        let into = p.rem_euclid(DAY);
+    fn allows(list: &[u32], value: u32) -> bool {
+        list.is_empty() || list.contains(&value)
+    }
+
+    /// The times of one period of a `SECONDLY`, `MINUTELY` or `HOURLY` rule
+    /// whose time is the instant `p`: the period steps in elapsed time (a
+    /// minute is a minute through a change of the clock), and `BYHOUR`,
+    /// `BYDAY` and the like read the zone's clock at `p`. The expansions
+    /// (`BYSECOND`, `BYMINUTE`) are offsets from `p`, so a repeated hour is
+    /// walked twice, each pass at its own instants.
+    fn elapsed_period(&self, zone: &Zone, p: i64) -> Vec<i64> {
+        let local = zone.local(p);
+        let day = local.div_euclid(DAY);
+        let into = local.rem_euclid(DAY);
         let (h, m, s) = (
             u32::try_from(into / 3_600).unwrap_or(0),
             u32::try_from(into / 60 % 60).unwrap_or(0),
             u32::try_from(into % 60).unwrap_or(0),
         );
-        let or = |list: &[u32], own: u32| {
-            if list.is_empty() {
-                vec![own]
-            } else {
-                list.to_vec()
-            }
-        };
-        let in_list = |list: &[u32], value: u32| list.is_empty() || list.contains(&value);
-        let at = |day: i64, h: u32, m: u32, s: u32| {
-            day * DAY + i64::from(h) * 3_600 + i64::from(m) * 60 + i64::from(s)
-        };
+        let day_ok = Self::allows(&self.by_day, weekday(day));
         let mut times = Vec::new();
         match self.freq {
             Freq::Secondly => {
-                if in_list(&self.by_second, s)
-                    && in_list(&self.by_minute, m)
-                    && in_list(&self.by_hour, h)
-                    && in_list(&self.by_day, weekday(day))
+                if Self::allows(&self.by_second, s)
+                    && Self::allows(&self.by_minute, m)
+                    && Self::allows(&self.by_hour, h)
+                    && day_ok
                 {
                     times.push(p);
                 }
             }
             Freq::Minutely => {
-                if in_list(&self.by_minute, m)
-                    && in_list(&self.by_hour, h)
-                    && in_list(&self.by_day, weekday(day))
-                {
-                    times.extend(or(&self.by_second, s).into_iter().map(|s| at(day, h, m, s)));
+                if Self::allows(&self.by_minute, m) && Self::allows(&self.by_hour, h) && day_ok {
+                    for second in Self::or(&self.by_second, s) {
+                        times.push(p + i64::from(second) - i64::from(s));
+                    }
                 }
             }
             Freq::Hourly => {
-                if in_list(&self.by_hour, h) && in_list(&self.by_day, weekday(day)) {
-                    for m in or(&self.by_minute, m) {
-                        for s in or(&self.by_second, s) {
-                            times.push(at(day, h, m, s));
+                if Self::allows(&self.by_hour, h) && day_ok {
+                    for minute in Self::or(&self.by_minute, m) {
+                        for second in Self::or(&self.by_second, s) {
+                            times.push(
+                                p + (i64::from(minute) - i64::from(m)) * 60 + i64::from(second)
+                                    - i64::from(s),
+                            );
                         }
                     }
                 }
             }
-            Freq::Daily | Freq::Weekly => {
-                let days: Vec<i64> = if self.freq == Freq::Daily {
-                    if in_list(&self.by_day, weekday(day)) {
-                        vec![day]
-                    } else {
-                        Vec::new()
-                    }
-                } else if self.by_day.is_empty() {
-                    // the weekday of the start, in the week this period is
-                    let own = weekday(start.div_euclid(DAY));
-                    vec![day + i64::from((own + 7 - self.wkst) % 7)]
-                } else {
-                    self.by_day
-                        .iter()
-                        .map(|wd| day + i64::from((wd + 7 - self.wkst) % 7))
-                        .collect()
-                };
-                for day in days {
-                    for h in or(&self.by_hour, h) {
-                        for m in or(&self.by_minute, m) {
-                            for s in or(&self.by_second, s) {
-                                times.push(at(day, h, m, s));
-                            }
-                        }
-                    }
-                }
-            }
+            Freq::Daily | Freq::Weekly => {}
         }
-        times.sort_unstable();
-        times.dedup();
         times
     }
 
-    /// The fire times in `[from, to)` of the series that starts at `start`
-    /// (seconds since the epoch), in order; at most `cap` of them.
-    pub(super) fn fires(
+    /// The fire times of a `SECONDLY`, `MINUTELY` or `HOURLY` rule.
+    fn elapsed(
         &self,
+        zone: &Zone,
         start: i64,
-        from: i64,
-        to: i64,
+        window: (i64, i64),
         cap: usize,
     ) -> Result<Vec<i64>, NotModelled> {
-        let mut fires = Vec::new();
-        let (unit, slack) = self.unit();
-        let step = self.interval.saturating_mul(match self.freq {
-            Freq::Weekly => 7 * DAY,
-            _ => unit,
-        });
-        // The time of period 0: the start, or for a week the start of the
-        // week (WKST) it is in, at the start's time of day.
-        let first = if self.freq == Freq::Weekly {
-            let day = start.div_euclid(DAY);
-            let back = i64::from((weekday(day) + 7 - self.wkst) % 7);
-            (day - back) * DAY + start.rem_euclid(DAY)
-        } else {
-            start
+        let (from, to) = window;
+        let (unit, slack) = match self.freq {
+            Freq::Secondly => (1, 1),
+            Freq::Minutely => (60, 60),
+            _ => (3_600, 3_600),
         };
+        let step = self.interval.saturating_mul(unit);
         let lowest = from.max(start);
-        let mut p = ((lowest - slack - first).div_euclid(step)).max(0);
+        let mut p = ((lowest - slack - start).div_euclid(step)).max(0);
+        let mut fires = Vec::new();
         let mut periods = 0_usize;
         loop {
-            let time = first.saturating_add(p.saturating_mul(step));
-            // the start of the unit the period's times are in
-            let floor = time - time.rem_euclid(if self.freq == Freq::Weekly { DAY } else { unit });
-            if floor >= to {
+            let time = start.saturating_add(p.saturating_mul(step));
+            // every time of the period is within `slack` before it, or after
+            if time.saturating_sub(slack) >= to {
                 break;
             }
             periods += 1;
             if periods > MAX_PERIODS {
                 return Err(TOO_LONG);
             }
-            for t in self.period(time, start) {
-                if t >= lowest && t < to && self.until.is_none_or(|until| t <= until) {
+            for t in self.elapsed_period(zone, time) {
+                if t >= lowest && t < to && self.keeps_until(zone, t) {
                     if fires.len() >= cap {
                         return Err(TOO_MANY);
                     }
@@ -367,6 +340,120 @@ impl Rule {
             }
             p += 1;
         }
+        Ok(fires)
+    }
+
+    /// Whether `t` is not after `UNTIL`.
+    fn keeps_until(&self, zone: &Zone, t: i64) -> bool {
+        match self.until {
+            None => true,
+            Some(Until::Instant(until)) => t <= until,
+            // a date: the whole of that day on the zone's clock
+            Some(Until::Day(last)) => zone.local(t).div_euclid(DAY) <= last,
+        }
+    }
+
+    /// The fire times of a `DAILY` or `WEEKLY` rule: the periods are calendar
+    /// days or weeks on the zone's clock (a day is a day through a change of
+    /// the clock), and each time is a local time read by the zone's rule for a
+    /// skipped or repeated one (see [`Zone`]).
+    fn nominal(
+        &self,
+        zone: &Zone,
+        start: i64,
+        window: (i64, i64),
+        cap: usize,
+    ) -> Result<Vec<i64>, NotModelled> {
+        let (from, to) = window;
+        let local_start = zone.local(start);
+        let start_day = local_start.div_euclid(DAY);
+        let into = local_start.rem_euclid(DAY);
+        let (h, m, s) = (
+            u32::try_from(into / 3_600).unwrap_or(0),
+            u32::try_from(into / 60 % 60).unwrap_or(0),
+            u32::try_from(into % 60).unwrap_or(0),
+        );
+        let weekly = self.freq == Freq::Weekly;
+        let base_day = if weekly {
+            start_day - i64::from((weekday(start_day) + 7 - self.wkst) % 7)
+        } else {
+            start_day
+        };
+        let step_days = self.interval.saturating_mul(if weekly { 7 } else { 1 });
+        // a local day's times are at most 14 hours from their instants
+        let guard = 14 * 3_600;
+        let lowest = from.max(start);
+        let span = if weekly { 7 } else { 1 };
+        let first = (lowest - guard).div_euclid(DAY) - span - base_day;
+        let mut p = first.div_euclid(step_days).max(0);
+        let mut fires = Vec::new();
+        let mut periods = 0_usize;
+        loop {
+            let day = base_day.saturating_add(p.saturating_mul(step_days));
+            if day.saturating_mul(DAY) - guard >= to {
+                break;
+            }
+            periods += 1;
+            if periods > MAX_PERIODS {
+                return Err(TOO_LONG);
+            }
+            let days: Vec<i64> = if !weekly {
+                if Self::allows(&self.by_day, weekday(day)) {
+                    vec![day]
+                } else {
+                    Vec::new()
+                }
+            } else if self.by_day.is_empty() {
+                vec![day + i64::from((weekday(start_day) + 7 - self.wkst) % 7)]
+            } else {
+                self.by_day
+                    .iter()
+                    .map(|wd| day + i64::from((wd + 7 - self.wkst) % 7))
+                    .collect()
+            };
+            let mut times = Vec::new();
+            for day in days {
+                for hour in Self::or(&self.by_hour, h) {
+                    for minute in Self::or(&self.by_minute, m) {
+                        for second in Self::or(&self.by_second, s) {
+                            let local = day * DAY
+                                + i64::from(hour) * 3_600
+                                + i64::from(minute) * 60
+                                + i64::from(second);
+                            times.push(zone.instant(local));
+                        }
+                    }
+                }
+            }
+            for t in times {
+                if t >= lowest && t < to && self.keeps_until(zone, t) {
+                    if fires.len() >= cap {
+                        return Err(TOO_MANY);
+                    }
+                    fires.push(t);
+                }
+            }
+            p += 1;
+        }
+        Ok(fires)
+    }
+
+    /// The fire times in `[from, to)` of the series that starts at the instant
+    /// `start` (seconds since the epoch), in order, on the zone's clock; at
+    /// most `cap` of them.
+    pub(super) fn fires(
+        &self,
+        zone: &Zone,
+        start: i64,
+        window: (i64, i64),
+        cap: usize,
+    ) -> Result<Vec<i64>, NotModelled> {
+        let mut fires = match self.freq {
+            Freq::Secondly | Freq::Minutely | Freq::Hourly => {
+                self.elapsed(zone, start, window, cap)?
+            }
+            Freq::Daily | Freq::Weekly => self.nominal(zone, start, window, cap)?,
+        };
         fires.sort_unstable();
         fires.dedup();
         Ok(fires)
