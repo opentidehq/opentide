@@ -659,3 +659,41 @@ fn the_deploy_drift_and_query_builders_read_the_setup_credentials_only() {
     assert_eq!(secret(&query, "azure_client_secret"), "deploy-secret-value");
     assert_eq!(secret(&query, "azure_client_id"), "deploy-client");
 }
+
+#[test]
+fn a_backtest_connection_waits_as_long_as_the_platforms_backtester_lets_a_request_wait() {
+    use std::time::Duration;
+    let (tenant, _http, _) = backtest_connection(
+        "sentinel",
+        "prod",
+        &sentinel_setup(),
+        None,
+        &full_env(),
+        &settings(),
+        None,
+    )
+    .unwrap();
+    // Sentinel's server wait (600 s) and its margin (30 s).
+    assert_eq!(tenant.http.timeout, Duration::from_secs(630));
+    assert!(settings().timeout < tenant.http.timeout);
+}
+
+#[test]
+fn a_backtest_connection_keeps_a_longer_timeout_than_the_backtesters() {
+    use std::time::Duration;
+    let long = HttpSettings {
+        timeout: Duration::from_secs(3_600),
+        ..HttpSettings::default()
+    };
+    let (tenant, _http, _) = backtest_connection(
+        "sentinel",
+        "prod",
+        &sentinel_setup(),
+        None,
+        &full_env(),
+        &long,
+        None,
+    )
+    .unwrap();
+    assert_eq!(tenant.http.timeout, Duration::from_secs(3_600));
+}

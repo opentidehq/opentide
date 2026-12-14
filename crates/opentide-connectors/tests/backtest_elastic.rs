@@ -1725,14 +1725,21 @@ async fn a_gateway_that_cuts_a_long_preview_is_inconclusive_not_a_dead_tenant() 
 }
 
 #[test]
-fn a_backtest_tenant_waits_longer_than_kibana_runs_a_preview() {
-    // The transport gives every call the tenant's read timeout, so the
-    // settings a backtest connects with must exceed the preview's 60 s.
-    let settings = opentide_connectors::backtest::elastic::http_settings();
-    assert_eq!(settings.timeout, Duration::from_secs(75));
-    assert!(settings.timeout > PREVIEW_TIMEOUT);
+fn elastics_backtester_lets_a_request_wait_longer_than_kibana_runs_a_preview() {
+    // The transport gives every call the tenant's read timeout, so a backtest
+    // connection (`backtest_connection`, which reads this) must exceed the
+    // preview's 60 s.
+    let registry = opentide_connectors::builtin();
+    let limits = registry
+        .get("elastic")
+        .unwrap()
+        .backtester()
+        .unwrap()
+        .limits();
+    assert_eq!(limits.request_timeout, Duration::from_secs(75));
+    assert!(limits.request_timeout > PREVIEW_TIMEOUT);
     assert_eq!(
-        settings.timeout,
+        limits.request_timeout,
         opentide_connectors::backtest::elastic::PREVIEW_WAIT
     );
 }
