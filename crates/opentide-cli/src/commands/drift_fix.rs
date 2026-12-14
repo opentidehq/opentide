@@ -54,6 +54,68 @@ pub const DRIFT_FIX_FAILED: &str = "drift_fix_failed";
 /// `failure.code` of a write-back that would fail `opentide validate`.
 pub const DRIFT_FIX_INVALID: &str = "drift_fix_invalid";
 
+/// The `reason_code`s the command itself gives a fix, beside the write-back
+/// engine's ([`opentide_compile::write_back::CODES`]), with what each says.
+/// `docs/cli/drift.md` lists every one; a test holds the two together.
+pub const REASON_CODES: &[(&str, &str)] = &[
+    (
+        "definition_key_unknown",
+        "a Falco definition's key was not understood, so it cannot be deployed",
+    ),
+    (
+        "definition_unresolved",
+        "the deploy would send an object that this run does not resolve (excluded, no direction, conflict, not expressible, reported, or not written)",
+    ),
+    (
+        "delete_not_given",
+        "removing an object's block from the repository needs `--delete`",
+    ),
+    (
+        "deploy_failed",
+        "the deploy refused or failed to send the object",
+    ),
+    (
+        "deploy_sent_nothing",
+        "the deploy sent nothing for the object",
+    ),
+    (
+        "full_run_needed",
+        "a lingering Falco definition is deleted only by a full run, which `drift fix` does not start",
+    ),
+    (
+        "not_compared",
+        "the deploy would send an object that was not compared: `--kind` left its kind out, or it could not be read",
+    ),
+    (
+        "status_is_a_decision",
+        "keeping a lingering object means choosing a status, which is a person's decision",
+    ),
+    (
+        "stopped_after_failure",
+        "an earlier tenant's deploy failed, so this one was not attempted",
+    ),
+    (
+        "workspace_changed",
+        "a file changed between the plan and the write, so nothing was written",
+    ),
+    (
+        "write_back_failed",
+        "the write-back failed to land, so no deploy of the run started",
+    ),
+    (
+        "write_back_invalid",
+        "the write-back would fail `opentide validate`, so nothing was written and no deploy of the run started",
+    ),
+    (
+        "write_failed",
+        "a file could not be written (what was written before it was put back)",
+    ),
+    (
+        "write_refused",
+        "the write-back was refused before anything was written",
+    ),
+];
+
 /// The status of a dry run in which every finding has a planned action.
 pub const PLANNED: &str = "planned";
 
@@ -369,7 +431,11 @@ pub fn run_with(
     if args.yes {
         repository::apply_write_back(&mut staged, &mut fixes);
     }
-    repository::allow_list(args, &findings, &mut fixes, &staged);
+    let sent = match repository::sent_with(cx, &findings, &fixes) {
+        Ok(sent) => sent,
+        Err(report) => return rename(*report),
+    };
+    repository::allow_list(args, &findings, &mut fixes, &staged, &sent);
     if args.yes {
         apply(&findings, &mut fixes, args, cx, registry);
     }
@@ -1771,5 +1837,96 @@ mod tests {
     #[test]
     fn no_policy_gives_no_direction() {
         assert_eq!(NoPolicy.direction("rule", "sysdig", "t", Some("p")), None);
+    }
+
+    /// The words of `source` that are `snake_case` identifiers of two or more
+    /// parts, outside its tests.
+    fn words(source: &str) -> Vec<String> {
+        let code = source.split("#[cfg(test)]").next().unwrap();
+        code.split('"')
+            .skip(1)
+            .step_by(2)
+            .filter(|word| {
+                word.contains('_')
+                    && word.bytes().all(|b| b.is_ascii_lowercase() || b == b'_')
+                    && !word.starts_with('_')
+            })
+            .map(str::to_owned)
+            .collect()
+    }
+
+    #[test]
+    fn every_reason_code_the_command_can_give_is_listed_and_documented() {
+        const NOT_CODES: &[&str] = &[
+            "drift_fix_failed",
+            "drift_fix_invalid",
+            "drift_incomplete",
+            "drift_unresolved",
+            "in_sync",
+            "no_direction",
+            "not_attempted",
+            "not_expressible",
+            "not_reached",
+            "output_not_written",
+            "reason_code",
+            "write_back",
+            "sysdig_falco_definition",
+            "sysdig_policy_membership",
+            "sysdig_policy_name",
+            "no_field_identified",
+            "not_deployed",
+        ];
+        let listed: Vec<&str> = REASON_CODES.iter().map(|(code, _)| *code).collect();
+        let engine: Vec<&str> = opentide_compile::write_back::CODES
+            .iter()
+            .map(|(code, _)| *code)
+            .collect();
+        // `no_field_identified` and `not_deployed` are the engine's too.
+        for source in [
+            include_str!("drift_fix.rs"),
+            include_str!("drift_fix_repository.rs"),
+        ] {
+            for word in words(source) {
+                assert!(
+                    listed.contains(&word.as_str())
+                        || engine.contains(&word.as_str())
+                        || NOT_CODES.contains(&word.as_str()),
+                    "`{word}` is in the command's source and is neither a listed code nor a known word"
+                );
+            }
+        }
+        // No code is listed twice, and the engine's are not redefined here.
+        for code in &listed {
+            assert_eq!(listed.iter().filter(|other| *other == code).count(), 1);
+            assert!(!engine.contains(code), "{code}");
+            // Each is given somewhere.
+            let quoted = format!("\"{code}\"");
+            let uses = [
+                include_str!("drift_fix.rs"),
+                include_str!("drift_fix_repository.rs"),
+            ]
+            .iter()
+            .map(|source| {
+                source
+                    .split("#[cfg(test)]")
+                    .next()
+                    .unwrap()
+                    .matches(&quoted)
+                    .count()
+            })
+            .sum::<usize>();
+            assert!(
+                uses >= 2,
+                "`{code}` is listed and the command never gives it"
+            );
+        }
+        // The page lists every code, the engine's and the command's.
+        let page = include_str!("../../../../docs/cli/drift.md");
+        for code in listed.iter().chain(engine.iter()) {
+            assert!(
+                page.contains(&format!("| `{code}` |")),
+                "docs/cli/drift.md does not list `{code}`"
+            );
+        }
     }
 }

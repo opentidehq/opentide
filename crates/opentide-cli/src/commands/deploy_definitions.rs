@@ -551,6 +551,33 @@ fn readers_first(
     out.into_iter().filter_map(|at| slots[at].take()).collect()
 }
 
+/// The names of the entries of `sysdig.toml` that a narrowed deploy of the
+/// rule *uuid* to *tenant* sends with it: what [`search`] chooses for a run
+/// that is not full (the entries the rule names, transitively through the
+/// entries that carry them, that the file holds on the tenant). A drift fix
+/// asks it, so the entries it holds a deploy back for are those the deploy
+/// sends. `None` when the file does not read: the deploy refuses, and every
+/// entry is taken as sent.
+pub(crate) fn entries_sent_with_rule(
+    workspace: &Workspace,
+    owned: &Owned,
+    tenant: &str,
+    uuid: &str,
+) -> Option<BTreeSet<String>> {
+    let tenant_names: Vec<String> = plan::tenants(&owned.config, &PlatformKey::new(PLATFORM))
+        .iter()
+        .map(|table| Tenant::from_config(table).name)
+        .collect();
+    let read = sysdig_falco::read(workspace.fs().as_ref(), workspace.root(), &tenant_names);
+    if !read.issues.is_empty() {
+        return None;
+    }
+    let file: Vec<&Entry> = read.on(tenant).collect();
+    let mut named = named_by_rules(workspace, &[uuid.to_owned()], &file);
+    named.retain(|name| file.iter().any(|entry| &entry.name == name));
+    Some(named)
+}
+
 /// The names the rules of *uuids* name on a tenant, and, transitively, the
 /// names the entries of *file* that carry them name.
 fn named_by_rules(workspace: &Workspace, uuids: &[String], file: &[&Entry]) -> BTreeSet<String> {

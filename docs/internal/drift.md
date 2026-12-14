@@ -330,15 +330,18 @@ apply(&WriteBack, &dyn WriteFs, &Validated)             -> Result<Applied, Apply
   finding's differences) and a `reason` that names every refused field and only counts one whose difference
   prints as `<redacted>`, `Reported` is `reported` with the engine's code. Every engine code is a `reason_code`
   of a `not_expressible` row; the engine's `conflict` (two findings, one field) is a code, never the row's
-  `result: conflict`. A gate failure leaves the rows `planned` (a `failed` row would outrank
-  `drift_fix_invalid`) and the message names the findings in `Verdict.broke`. `apply` is `--yes`, before any
+  `result: conflict`. A gate failure makes each fix the refused write-back would have written `not_attempted`
+  (`write_back_invalid`; it wins over `not_expressible` for a partly expressible finding, whose reason still names its
+  refused fields and whose `files` still list what would have been written), names the gate's diagnostic codes
+  (codes only) in the reason of the findings in `Verdict.broke`, and keeps the run `drift_fix_invalid` (a `failed`
+  row would outrank it). A deploy sends exactly the Falco entries its own plan sends with a rule
+  (`deploy_definitions::entries_sent_with_rule`, the code a narrowed run chooses them by), on its one tenant. `apply` is `--yes`, before any
   deploy: a failure is `failed` (`workspace_changed`, `write_failed`, `write_refused`) and the deploys are
   `not_attempted` (`write_back_failed`; `write_back_invalid` for a gate failure). A deploy then starts only if
   each object it sends besides its own is `in_sync`, `inflight`, sent by a deploy that starts, or written back
-  whole: the Falco entries of a Sysdig rule's tenant, and the same rule on the other tenants of the platform
-  (a block or shared field feeds each); else `not_attempted` with `definition_unresolved` or `not_compared`
-  (`--kind` left the Falco entries out, or an object could not be read). Holding a deploy back can hold the
-  deploys that send it, so it repeats until nothing changes.
+  whole: the Falco entries its own plan sends with a Sysdig rule on its tenant; else `not_attempted`
+  with `definition_unresolved` or `not_compared` (`--kind` left the Falco entries it sends out, or an object
+  could not be read).
 * `Verdict.proof` is a `Validated` token, `Some` exactly when the gate passed, issued for this write-back
   (a fingerprint of its files); `apply` takes it and refuses (`NotValidated`) any other, so a caller
   cannot write what did not pass.

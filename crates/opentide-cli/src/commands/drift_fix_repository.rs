@@ -32,6 +32,67 @@ use super::{Report, placement};
 use crate::json::Json;
 use crate::queries::EngineQueries;
 
+/// The Falco entries each deploy of a Sysdig rule (or its memberships) sends
+/// with it, by the finding's index: the entries the deploy's own plan sends
+/// ([`super::deploy_definitions::entries_sent_with_rule`]). `None` for a rule
+/// whose file does not read: every entry of the tenant is taken as sent.
+#[derive(Default)]
+pub struct Sent(std::collections::BTreeMap<usize, Option<std::collections::BTreeSet<String>>>);
+
+impl Sent {
+    /// The deploy of the finding *finding* sends the entries *names*.
+    pub fn insert(&mut self, finding: usize, names: Option<std::collections::BTreeSet<String>>) {
+        self.0.insert(finding, names);
+    }
+}
+
+/// The entries each planned deploy of a Sysdig rule sends, asked of the
+/// deploy's own planning.
+///
+/// # Errors
+///
+/// The workspace cannot be opened: the cause's own code.
+pub fn sent_with(
+    cx: &Context<'_>,
+    findings: &[Finding],
+    fixes: &[Fix],
+) -> Result<Sent, Box<Report>> {
+    let mut sent = Sent::default();
+    let wanted: Vec<usize> = fixes
+        .iter()
+        .filter(|fix| fix.result == Resolved::Planned && matches!(fix.action, Action::Deploy))
+        .map(|fix| fix.finding)
+        .filter(|index| {
+            let expected = &findings[*index].expected;
+            expected.platform == "sysdig"
+                && matches!(expected.kind, drift::RULE | sysdig_kinds::POLICY_MEMBERSHIP)
+        })
+        .collect();
+    if wanted.is_empty() {
+        return Ok(sent);
+    }
+    let (_, options) = placement(cx.repo, cx.env, cx.cwd);
+    let ws = super::open(options).map_err(|message| Box::new(Report::error(COMMAND, message)))?;
+    let owned = opentide_compile::Owned::new(
+        &opentide_schema::vocab::Vocabularies::bundled(),
+        &ws.configuration().resolved,
+    )
+    .map_err(|error| Box::new(Report::error(COMMAND, error.to_string())))?;
+    for index in wanted {
+        let expected = &findings[index].expected;
+        sent.insert(
+            index,
+            super::deploy_definitions::entries_sent_with_rule(
+                &ws,
+                &owned,
+                &expected.tenant,
+                &expected.uuid,
+            ),
+        );
+    }
+    Ok(sent)
+}
+
 /// What the write-back stage left for the later ones.
 #[derive(Default)]
 pub struct Staged {
@@ -160,9 +221,34 @@ pub fn stage(
         });
         return Ok(staged);
     }
-    // The gate refused it: nothing is written, and no deploy starts. The
-    // fixes stay as planned (the run is `drift_fix_invalid`, which a `failed`
-    // fix would outrank), and the message names the findings that broke it.
+    // The gate refused it: nothing is written, and no deploy starts. Each
+    // fix the refused write-back would have written is `not_attempted` (which
+    // wins over `not_expressible` for a partly expressible finding, whose
+    // reason still names its refused fields and whose files list what would
+    // have been written); the findings that broke validation name the
+    // diagnostics' codes.
+    for (index, position) in positions.iter().enumerate() {
+        let finding = &findings[fixes[*position].finding];
+        let fix = &mut fixes[*position];
+        if fix.files.is_empty() {
+            continue;
+        }
+        let mut reason = String::from("the write-back would fail `opentide validate`");
+        if verdict.broke.contains(&index) {
+            let codes = diagnostic_codes(&verdict, finding, &fix.files);
+            if !codes.is_empty() {
+                reason.push_str(&format!(" at {}", codes.join(", ")));
+            }
+        }
+        if fix.result == Resolved::NotExpressible
+            && let Some(refused) = fix.reason.take()
+        {
+            reason.push_str(&format!("; {refused}"));
+        }
+        fix.result = Resolved::NotAttempted;
+        fix.reason_code = Some("write_back_invalid".to_owned());
+        fix.reason = Some(reason);
+    }
     let message = invalid_message(&verdict, &positions, findings, fixes);
     staged.blocked = Some((
         "write_back_invalid",
@@ -170,6 +256,28 @@ pub fn stage(
     ));
     staged.invalid = Some(message);
     Ok(staged)
+}
+
+/// The codes of the diagnostics that name *finding*'s object or one of its
+/// files: codes only, never a message.
+fn diagnostic_codes(verdict: &Verdict, finding: &Finding, files: &[WrittenFile]) -> Vec<String> {
+    let mut codes: Vec<String> = Vec::new();
+    for diagnostic in &verdict.diagnostics {
+        let by_object =
+            !finding.expected.uuid.is_empty() && diagnostic.object_uuid == finding.expected.uuid;
+        let by_file = diagnostic.file_path.as_ref().is_some_and(|path| {
+            files.iter().any(|file| {
+                path.to_string_lossy()
+                    .replace('\\', "/")
+                    .ends_with(&file.path)
+            })
+        });
+        if (by_object || by_file) && !codes.contains(&diagnostic.code) {
+            codes.push(diagnostic.code.clone());
+        }
+    }
+    codes.truncate(5);
+    codes
 }
 
 /// The message of `drift_fix_invalid`: what failed, and which findings broke
@@ -344,7 +452,13 @@ pub fn apply_write_back(staged: &mut Staged, fixes: &mut [Fix]) {
 /// besides its own is, in this run, `in_sync`, `inflight`, sent by a deploy
 /// that starts, or written back whole. Otherwise its fix is `not_attempted`:
 /// the tenant keeps what it holds. A dry run marks the same fixes.
-pub fn allow_list(args: &Args, findings: &[Finding], fixes: &mut [Fix], staged: &Staged) {
+pub fn allow_list(
+    args: &Args,
+    findings: &[Finding],
+    fixes: &mut [Fix],
+    staged: &Staged,
+    sent: &Sent,
+) {
     let deploying = |fix: &Fix| matches!(fix.action, Action::Deploy | Action::Delete);
     if let Some((code, reason)) = &staged.blocked {
         for fix in fixes.iter_mut().filter(|fix| deploying(fix)) {
@@ -362,7 +476,7 @@ pub fn allow_list(args: &Args, findings: &[Finding], fixes: &mut [Fix], staged: 
             if !deploying(&fixes[position]) || fixes[position].result != Resolved::Planned {
                 continue;
             }
-            if let Some((code, reason)) = unsettled(args, findings, fixes, position) {
+            if let Some((code, reason)) = unsettled(args, findings, fixes, position, sent) {
                 not_attempted(&mut fixes[position], code, &reason);
                 changed = true;
             }
@@ -386,17 +500,35 @@ fn unsettled(
     findings: &[Finding],
     fixes: &[Fix],
     position: usize,
+    sent: &Sent,
 ) -> Option<(&'static str, String)> {
-    let finding = &findings[fixes[position].finding];
+    let finding_index = fixes[position].finding;
+    let finding = &findings[finding_index];
     let expected = &finding.expected;
     let compared = |kind: &str| {
         args.compare.kinds.is_empty() || args.compare.kinds.iter().any(|name| name == kind)
     };
-    let mut others: Vec<usize> = Vec::new();
-    // A rule sends the Falco entries it names: those of the tenant.
-    let sends_definitions = expected.platform == "sysdig"
-        && matches!(expected.kind, drift::RULE | sysdig_kinds::POLICY_MEMBERSHIP);
-    if sends_definitions && !compared(sysdig_kinds::FALCO_DEFINITION) {
+    // The Falco entries the deploy's own plan sends with the rule: those it
+    // names on the tenant. `None` for another object, which sends only itself.
+    let names = sent.0.get(&finding_index)?;
+    let is_sent = |other: &Finding| {
+        let theirs = &other.expected;
+        theirs.kind == sysdig_kinds::FALCO_DEFINITION
+            && theirs.platform == expected.platform
+            && theirs.tenant == expected.tenant
+            && names.as_ref().is_none_or(|names| {
+                theirs
+                    .key
+                    .as_ref()
+                    .and_then(|key| key.get("name"))
+                    .and_then(Json::as_str)
+                    .is_some_and(|name| names.contains(name))
+            })
+    };
+    // Entries the file holds that the deploy sends, with `--kind` leaving
+    // Falco definitions out of the comparison: refused, not guessed at.
+    let sends_any = names.as_ref().is_none_or(|names| !names.is_empty());
+    if sends_any && !compared(sysdig_kinds::FALCO_DEFINITION) {
         return Some((
             "not_compared",
             "the deploy would send the Falco entries the rule names, which `--kind` left out of \
@@ -405,25 +537,9 @@ fn unsettled(
         ));
     }
     for (index, other) in findings.iter().enumerate() {
-        let theirs = &other.expected;
-        if std::ptr::eq(other, finding) || theirs.platform != expected.platform {
+        if std::ptr::eq(other, finding) || !is_sent(other) {
             continue;
         }
-        let definition_of_tenant = sends_definitions
-            && theirs.kind == sysdig_kinds::FALCO_DEFINITION
-            && theirs.tenant == expected.tenant;
-        // A field of the rule or its block feeds every tenant it is deployed to.
-        let same_rule = matches!(expected.kind, drift::RULE | sysdig_kinds::POLICY_MEMBERSHIP)
-            && theirs.kind == drift::RULE
-            && !expected.uuid.is_empty()
-            && theirs.uuid == expected.uuid
-            && theirs.tenant != expected.tenant;
-        if definition_of_tenant || same_rule {
-            others.push(index);
-        }
-    }
-    for index in others {
-        let other = &findings[index];
         if matches!(other.state, "in_sync" | "inflight") {
             continue;
         }
@@ -440,11 +556,8 @@ fn unsettled(
         let settled = fixes.iter().any(|fix| {
             fix.finding == index
                 && match fix.action {
-                    Action::Deploy | Action::Delete => {
-                        matches!(fix.result, Resolved::Planned | Resolved::Applied)
-                    }
                     // Whole: a partly expressible finding is `not_expressible`.
-                    Action::WriteBack => {
+                    Action::Deploy | Action::Delete | Action::WriteBack => {
                         matches!(fix.result, Resolved::Planned | Resolved::Applied)
                     }
                     Action::Report => false,
@@ -545,6 +658,19 @@ mod tests {
         ]
     }
 
+    fn sent(names: Option<&[&str]>) -> Sent {
+        let mut sent = Sent::default();
+        sent.insert(
+            0,
+            names.map(|names| names.iter().map(|name| (*name).to_owned()).collect()),
+        );
+        sent
+    }
+
+    fn run(args: &Args, findings: &[Finding], fixes: &mut [Fix], sent: &Sent) {
+        allow_list(args, findings, fixes, &Staged::default(), sent);
+    }
+
     #[test]
     fn a_write_back_that_was_not_applied_starts_no_deploy() {
         let findings = vec![
@@ -559,7 +685,13 @@ mod tests {
             blocked: Some(("write_back_failed", "it failed".to_owned())),
             ..Staged::default()
         };
-        allow_list(&Args::default(), &findings, &mut fixes, &staged);
+        allow_list(
+            &Args::default(),
+            &findings,
+            &mut fixes,
+            &staged,
+            &Sent::default(),
+        );
         assert_eq!(
             results(&fixes),
             [
@@ -569,12 +701,12 @@ mod tests {
         );
         // Without it, nothing is held back.
         let mut fixes = vec![fix(0, Action::Deploy, Resolved::Planned)];
-        allow_list(&Args::default(), &findings, &mut fixes, &Staged::default());
+        run(&Args::default(), &findings, &mut fixes, &Sent::default());
         assert_eq!(fixes[0].result, Resolved::Planned);
     }
 
     #[test]
-    fn a_rule_deploy_waits_for_the_falco_entries_of_its_tenant_to_be_settled() {
+    fn a_rule_deploy_waits_for_the_falco_entries_its_own_plan_sends() {
         let unresolved = [
             Resolved::Excluded,
             Resolved::NoDirection,
@@ -589,13 +721,39 @@ mod tests {
                 fix(0, Action::Deploy, Resolved::Planned),
                 fix(1, Action::Report, result),
             ];
-            allow_list(&Args::default(), &findings, &mut fixes, &Staged::default());
+            run(
+                &Args::default(),
+                &findings,
+                &mut fixes,
+                &sent(Some(&["ci"])),
+            );
             assert_eq!(
                 results(&fixes)[0],
                 (Resolved::NotAttempted, Some("definition_unresolved")),
                 "{result:?}"
             );
         }
+        // An entry the deploy does not send (the rule does not name it) does
+        // not hold it back, whatever the run does with the entry.
+        let findings = rule_and_definition("drifted");
+        let mut fixes = vec![
+            fix(0, Action::Deploy, Resolved::Planned),
+            fix(1, Action::Report, Resolved::NoDirection),
+        ];
+        run(
+            &Args::default(),
+            &findings,
+            &mut fixes,
+            &sent(Some(&["other"])),
+        );
+        assert_eq!(fixes[0].result, Resolved::Planned);
+        // A rule whose file did not read sends every entry of the tenant.
+        let mut fixes = vec![
+            fix(0, Action::Deploy, Resolved::Planned),
+            fix(1, Action::Report, Resolved::NoDirection),
+        ];
+        run(&Args::default(), &findings, &mut fixes, &sent(None));
+        assert_eq!(fixes[0].result, Resolved::NotAttempted);
         // The same entry in sync, deployed by this run, or written back whole
         // is settled, and the rule's deploy starts.
         let settled: [(&'static str, Option<Fix>); 4] = [
@@ -611,17 +769,31 @@ mod tests {
             let findings = rule_and_definition(state);
             let mut fixes = vec![fix(0, Action::Deploy, Resolved::Planned)];
             fixes.extend(other);
-            allow_list(&Args::default(), &findings, &mut fixes, &Staged::default());
+            run(
+                &Args::default(),
+                &findings,
+                &mut fixes,
+                &sent(Some(&["ci"])),
+            );
             assert_eq!(fixes[0].result, Resolved::Planned, "{state}");
         }
-        // Another tenant's entry is not sent by this rule.
+        // Another tenant's entry is not sent by this deploy, and another
+        // tenant's finding of the same rule is no object it sends: a narrowed
+        // deploy reaches one tenant.
         let mut findings = rule_and_definition("drifted");
         findings[1].expected.tenant = "us1".into();
+        findings.push(finding(drift::RULE, "sysdig", "us1", RULE_A, "drifted"));
         let mut fixes = vec![
             fix(0, Action::Deploy, Resolved::Planned),
             fix(1, Action::Report, Resolved::NoDirection),
+            fix(2, Action::Report, Resolved::NoDirection),
         ];
-        allow_list(&Args::default(), &findings, &mut fixes, &Staged::default());
+        run(
+            &Args::default(),
+            &findings,
+            &mut fixes,
+            &sent(Some(&["ci"])),
+        );
         assert_eq!(fixes[0].result, Resolved::Planned);
     }
 
@@ -630,7 +802,12 @@ mod tests {
         for state in ["unreadable", "not_reached", "unsupported"] {
             let findings = rule_and_definition(state);
             let mut fixes = vec![fix(0, Action::Deploy, Resolved::Planned)];
-            allow_list(&Args::default(), &findings, &mut fixes, &Staged::default());
+            run(
+                &Args::default(),
+                &findings,
+                &mut fixes,
+                &sent(Some(&["ci"])),
+            );
             assert_eq!(
                 results(&fixes)[0],
                 (Resolved::NotAttempted, Some("not_compared")),
@@ -638,71 +815,31 @@ mod tests {
             );
         }
         // `--kind rule` leaves the entries a Sysdig rule names uncompared:
-        // the deploy refuses, whatever else the run holds.
+        // the deploy refuses when it sends any, whatever else the run holds.
         let findings = vec![finding(drift::RULE, "sysdig", "eu3", RULE_A, "drifted")];
         let mut fixes = vec![fix(0, Action::Deploy, Resolved::Planned)];
-        allow_list(&kinds(&["rule"]), &findings, &mut fixes, &Staged::default());
+        run(
+            &kinds(&["rule"]),
+            &findings,
+            &mut fixes,
+            &sent(Some(&["ci"])),
+        );
         assert_eq!(
             results(&fixes)[0],
             (Resolved::NotAttempted, Some("not_compared"))
         );
+        // A rule that names no entry has nothing to compare.
+        let mut fixes = vec![fix(0, Action::Deploy, Resolved::Planned)];
+        run(&kinds(&["rule"]), &findings, &mut fixes, &sent(Some(&[])));
+        assert_eq!(fixes[0].result, Resolved::Planned);
         // With the entries in the comparison, or on a platform that has none.
         let mut fixes = vec![fix(0, Action::Deploy, Resolved::Planned)];
         let both = kinds(&["rule", sysdig_kinds::FALCO_DEFINITION]);
-        allow_list(&both, &findings, &mut fixes, &Staged::default());
+        run(&both, &findings, &mut fixes, &sent(Some(&["ci"])));
         assert_eq!(fixes[0].result, Resolved::Planned);
         let findings = vec![finding(drift::RULE, "datadog", "eu", RULE_A, "drifted")];
         let mut fixes = vec![fix(0, Action::Deploy, Resolved::Planned)];
-        allow_list(&kinds(&["rule"]), &findings, &mut fixes, &Staged::default());
+        run(&kinds(&["rule"]), &findings, &mut fixes, &Sent::default());
         assert_eq!(fixes[0].result, Resolved::Planned);
-    }
-
-    #[test]
-    fn a_rule_deploy_waits_for_the_same_rule_on_the_other_tenants() {
-        let findings = vec![
-            finding(drift::RULE, "datadog", "eu", RULE_A, "drifted"),
-            finding(drift::RULE, "datadog", "us", RULE_A, "drifted"),
-            finding(drift::RULE, "datadog", "ap", RULE_A, "in_sync"),
-            // Another rule's finding on another tenant is not sent with it.
-            finding(drift::RULE, "datadog", "au", "other", "drifted"),
-        ];
-        let mut fixes = vec![
-            fix(0, Action::Deploy, Resolved::Planned),
-            fix(1, Action::Report, Resolved::NoDirection),
-            fix(3, Action::Report, Resolved::NoDirection),
-        ];
-        allow_list(&Args::default(), &findings, &mut fixes, &Staged::default());
-        assert_eq!(
-            results(&fixes)[0],
-            (Resolved::NotAttempted, Some("definition_unresolved"))
-        );
-        // Settled: the other tenant's finding is deployed by this run.
-        let mut fixes = vec![
-            fix(0, Action::Deploy, Resolved::Planned),
-            fix(1, Action::Deploy, Resolved::Planned),
-        ];
-        allow_list(&Args::default(), &findings, &mut fixes, &Staged::default());
-        assert_eq!(fixes[0].result, Resolved::Planned);
-        assert_eq!(fixes[1].result, Resolved::Planned);
-    }
-
-    #[test]
-    fn holding_one_deploy_back_holds_back_the_deploy_that_sends_it() {
-        // eu sends us and us sends ap, which is unresolved: us is held back,
-        // and then eu, which sent the deploy that does not start.
-        let findings = vec![
-            finding(drift::RULE, "datadog", "eu", RULE_A, "drifted"),
-            finding(drift::RULE, "datadog", "us", RULE_A, "drifted"),
-            finding(drift::RULE, "datadog", "ap", RULE_A, "drifted"),
-        ];
-        let mut fixes = vec![
-            fix(0, Action::Deploy, Resolved::Planned),
-            fix(1, Action::Deploy, Resolved::Planned),
-            fix(2, Action::Report, Resolved::Conflict),
-        ];
-        allow_list(&Args::default(), &findings, &mut fixes, &Staged::default());
-        assert_eq!(fixes[0].result, Resolved::NotAttempted);
-        assert_eq!(fixes[1].result, Resolved::NotAttempted);
-        assert_eq!(fixes[2].result, Resolved::Conflict);
     }
 }

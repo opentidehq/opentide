@@ -44,6 +44,128 @@ use crate::Json;
 
 pub use gate::{Applied, ApplyError, GateOptions, Validated, Verdict, apply, apply_to_copy};
 
+/// Every code the engine gives a finding it does not write or only reports,
+/// with what it says: the `reason_code` of a `drift fix` row.
+pub const CODES: &[(&str, &str)] = &[
+    ("bad_date", "the date the plan was given does not read"),
+    ("bad_key", "the finding's key is not the form its kind has"),
+    (
+        "baseline_failed",
+        "the rule does not compile for the tenant as it stands, so the edit cannot be compared with it",
+    ),
+    (
+        "compiled_from_parts",
+        "the platform compiles the field from parts of the block, or assembles it, so it is not a 1:1 field",
+    ),
+    (
+        "config_unreadable",
+        "the platform's configuration, or a modifier of it, cannot be read or applied",
+    ),
+    (
+        "conflict",
+        "two findings write one field with different values",
+    ),
+    (
+        "derived_field",
+        "writing the field also changes another compiled field the tenant is not reported to differ in",
+    ),
+    ("duplicate_entry", "the entry is in the file more than once"),
+    (
+        "edit_failed",
+        "the file cannot be edited in place (an anchor, a mixed line ending, a text it cannot hold)",
+    ),
+    (
+        "enabled_state",
+        "whether a rule is enabled follows its status, which choosing is a person's decision",
+    ),
+    (
+        "field_unset",
+        "neither the block nor a shared field sets it, and an unset key is not added",
+    ),
+    (
+        "forward_normalises",
+        "the forward mapping would not send the text as held, so it would not compile back to it",
+    ),
+    (
+        "label_unset",
+        "the policy's table has no `name` label, and an unset key is not added",
+    ),
+    (
+        "lingering",
+        "the object lingers: keeping it means choosing a status, a person's decision",
+    ),
+    (
+        "membership_by_type",
+        "the policy was chosen by type: the block sets no `policies`",
+    ),
+    (
+        "missing",
+        "the object is absent on the tenant and removing its block needs `--delete`",
+    ),
+    ("no_block", "the rule has no block for the platform"),
+    ("no_change", "the repository already holds the value"),
+    ("no_entry", "the file has no such entry"),
+    (
+        "no_field_identified",
+        "the comparison found no field that differs",
+    ),
+    ("no_file", "the file the object lives in is not there"),
+    ("no_object", "the repository has no such object"),
+    ("no_policy", "the tenant has no such policy table"),
+    (
+        "no_reverse_mapping",
+        "the field is the platform's own, or a value opentide does not send",
+    ),
+    ("no_tenant", "the tenant is not configured"),
+    (
+        "not_deployed",
+        "never deployed: a create would leave a second copy",
+    ),
+    ("not_held", "the tenant holds no value at the path"),
+    ("not_own_entry", "the held entry belongs to another rule"),
+    (
+        "not_recorded",
+        "deployment state does not record the object, so it is not proved to be opentide's",
+    ),
+    (
+        "outside_schema",
+        "the held value is outside what the block's schema takes",
+    ),
+    (
+        "platform_disabled",
+        "the platform disabled the rule itself, which must not become `enabled: false`",
+    ),
+    (
+        "policy_required",
+        "writing the membership would empty the block's policies",
+    ),
+    (
+        "round_trip",
+        "compiling the written text does not give what the tenant holds",
+    ),
+    (
+        "shared_block",
+        "the block or its level is read by other tenants or rules, which would change too",
+    ),
+    (
+        "shared_entry",
+        "the entry names several tenants and is not split",
+    ),
+    (
+        "shared_field",
+        "the platform compiles the field from a rule-level field that other blocks read too",
+    ),
+    ("unplanned", "no step of the plan took the finding up"),
+    (
+        "unsettled",
+        "an edit it needed was dropped with another finding's",
+    ),
+    (
+        "version_dependent",
+        "the held value's meaning depends on the server version, which the read-back does not carry",
+    ),
+];
+
 /// The kind of object a finding is about.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Kind {
@@ -1323,5 +1445,80 @@ mod tests {
         };
         let refused = Planner::target("p", (&indexed, &[0]), (&data, &block), &held).unwrap_err();
         assert_eq!(refused.0, "field_unset");
+    }
+
+    /// The snake_case words of a source that are neither codes nor one of
+    /// these (a platform, a kind, a field's name, a path): a new one means a
+    /// code that is not in [`CODES`], or a word to name here.
+    const NOT_CODES: &[&str] = &[
+        "alert_severity",
+        "carbon_black_cloud",
+        "google_secops",
+        "microsoft_defender",
+        "only_block",
+        "policy_id",
+        "risk_score",
+        "sentinel_one",
+        "severity_x",
+        "single_event",
+        "sub_queries",
+        "sub_query",
+        "sysdig_falco_definition",
+        "sysdig_policy_membership",
+        "sysdig_policy_name",
+    ];
+
+    #[test]
+    fn every_code_a_source_of_the_engine_names_is_listed() {
+        let sources = [
+            include_str!("mod.rs"),
+            include_str!("reverse.rs"),
+            include_str!("check.rs"),
+            include_str!("sysdig.rs"),
+            include_str!("gate.rs"),
+        ];
+        let listed: BTreeSet<&str> = CODES.iter().map(|(code, _)| *code).collect();
+        assert_eq!(listed.len(), CODES.len(), "a code is listed twice");
+        let mut seen: BTreeSet<String> = BTreeSet::new();
+        for source in sources {
+            // The literals of the code, outside the lists above.
+            let code = source.split("#[cfg(test)]").next().unwrap();
+            for literal in code.split('"').skip(1).step_by(2) {
+                let word = !literal.is_empty()
+                    && literal.bytes().all(|b| b.is_ascii_lowercase() || b == b'_')
+                    && (literal.contains('_')
+                        || ["conflict", "lingering", "missing", "unplanned", "unsettled"]
+                            .contains(&literal));
+                if word && !literal.starts_with('_') {
+                    seen.insert(literal.to_owned());
+                }
+            }
+        }
+        // The module's own list is not a use.
+        for (code, _) in CODES {
+            seen.insert((*code).to_owned());
+        }
+        for word in &seen {
+            assert!(
+                listed.contains(word.as_str()) || NOT_CODES.contains(&word.as_str()),
+                "`{word}` is in the engine's sources and is neither a listed code nor a known word"
+            );
+        }
+        // And each listed code is used: a code nothing gives is stale.
+        for (code, _) in CODES {
+            let quoted = format!("\"{code}\"");
+            let uses: usize = sources
+                .iter()
+                .map(|source| {
+                    source
+                        .split("#[cfg(test)]")
+                        .next()
+                        .unwrap()
+                        .matches(&quoted)
+                        .count()
+                })
+                .sum();
+            assert!(uses >= 2, "`{code}` is listed and no source gives it");
+        }
     }
 }

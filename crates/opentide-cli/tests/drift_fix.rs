@@ -17,7 +17,7 @@ use opentide_cli::commands::drift::{Expected, Finding};
 use opentide_cli::commands::drift_fix::{
     Args, Context, Direction, NoPolicy, Policy, Resolved, To, outcome, resolve, run_with,
 };
-use opentide_cli::commands::drift_fix_repository::{allow_list, apply_write_back, stage};
+use opentide_cli::commands::drift_fix_repository::{Sent, allow_list, apply_write_back, stage};
 use opentide_cli::commands::result::{ExitCode, Status};
 use opentide_cli::env::Env;
 use opentide_cli::json::Json;
@@ -633,15 +633,19 @@ fn a_write_back_the_gate_refuses_is_drift_fix_invalid_and_no_deploy_starts() {
         );
         assert_eq!(report.outcome.exit_code, ExitCode::Failure);
         assert_eq!(report.outcome.status, Status::Failed);
-        // The repository's fix stays planned (nothing was written, and a
-        // failed fix would outrank the run's code), and the tenant fix that
-        // follows it was not attempted.
+        // The write-back the gate refused is `not_attempted`, as is the tenant
+        // fix that follows it; the run's code stays `drift_fix_invalid`.
         let rows = report.outcome.data["fixes"].as_array().unwrap();
         let write = rows
             .iter()
             .find(|row| at(row, "action") == &Json::str("write_back"))
             .unwrap();
-        assert_eq!(at(write, "result"), &Json::str("planned"));
+        assert_eq!(at(write, "result"), &Json::str("not_attempted"));
+        assert_eq!(at(write, "reason_code"), &Json::str("write_back_invalid"));
+        let why = at(write, "reason").as_str().unwrap();
+        assert!(why.contains("would fail `opentide validate`"), "{why}");
+        // What it would have written is still listed.
+        assert_eq!(at(write, "files/0/path"), &Json::str(DISABLED_FILE));
         let message = &report.outcome.failure.as_ref().unwrap().message;
         assert!(message.contains("It breaks validation"), "{message}");
         assert!(
@@ -1049,7 +1053,7 @@ fn a_write_back_that_fails_to_land_is_failed_and_holds_every_deploy_back() {
     let text = std::fs::read_to_string(&file).unwrap();
     std::fs::write(&file, format!("{text}# edited meanwhile\n")).unwrap();
     apply_write_back(&mut staged, &mut fixes);
-    allow_list(&run, &findings, &mut fixes, &staged);
+    allow_list(&run, &findings, &mut fixes, &staged, &Sent::default());
     let write = &fixes[0];
     assert_eq!(write.result, Resolved::Failed);
     assert_eq!(write.reason_code.as_deref(), Some("workspace_changed"));
@@ -1065,4 +1069,67 @@ fn a_write_back_that_fails_to_land_is_failed_and_holds_every_deploy_back() {
             .unwrap()
             .ends_with("# edited meanwhile\n")
     );
+}
+
+#[test]
+fn a_partly_expressible_finding_the_gate_refuses_is_not_attempted_and_names_what_was_refused() {
+    let ws = single_tenant_workspace();
+    let diff = |path: &str| Difference {
+        path: path.into(),
+        kind: Kind::Changed,
+        expected: None,
+        observed: None,
+    };
+    let findings = vec![eu_finding(
+        DISABLED,
+        "drifted",
+        vec![diff("queries[0].query"), diff("isEnabled")],
+        Some(Json::object([
+            (
+                "queries",
+                Json::Array(vec![Json::object([(
+                    "query",
+                    Json::str("source:cloudtrail @a:(( OR"),
+                )])]),
+            ),
+            ("isEnabled", Json::Bool(true)),
+        ])),
+    )];
+    let run = args(to_repository());
+    let mut fixes = resolve(&findings, &run, &NoPolicy);
+    let env = env();
+    let never = || false;
+    let repo = ws.path().to_string_lossy().into_owned();
+    let cx = Context {
+        repo: Some(&repo),
+        env: &env,
+        cwd: ws.path(),
+        proxy: None,
+        version: "9.9.9",
+        interrupted: &never,
+        now: jiff::Timestamp::from_second(0).unwrap(),
+        lines: Lines {
+            sink: Arc::new(Mutex::new(std::io::sink())),
+            console: Console {
+                colour: Colour::None,
+                width: None,
+            },
+            silent: true,
+            quiet: true,
+            progress: false,
+            terminal: false,
+            live: None,
+        },
+        json: true,
+        debug: false,
+    };
+    let staged = stage(&run, &cx, &NoPolicy, &findings, &mut fixes).unwrap();
+    assert!(staged.invalid.is_some());
+    let fix = &fixes[0];
+    // `not_attempted` wins over `not_expressible`; the refused field is still
+    // named, and the files it would have written are listed.
+    assert_eq!(fix.result, Resolved::NotAttempted);
+    assert_eq!(fix.reason_code.as_deref(), Some("write_back_invalid"));
+    assert!(fix.reason.as_deref().unwrap().contains("`isEnabled`"));
+    assert_eq!(fix.files[0].path, DISABLED_FILE);
 }
