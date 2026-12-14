@@ -21,7 +21,7 @@ use opentide_compile::backtest::{Clock, Observation};
 use opentide_connectors::backtest::crowdstrike::{
     self, CrowdstrikeBacktest, Endpoints, Pace, bins_text, rows_text,
 };
-use opentide_connectors::backtest::exec::http_settings;
+use opentide_connectors::backtest::exec::read_timeout;
 use opentide_connectors::backtest::{
     Backtester, Bin, Bins, BinsRequest, Invocation, NativeRequest, Rows, RowsRequest, SourceEvents,
     SourceRequest,
@@ -144,7 +144,6 @@ impl Stand {
             .mount(&server)
             .await;
         let (tenant, http) = if through {
-            let settings = http_settings(&CrowdstrikeBacktest::default().limits(), &settings);
             through_connection(&settings)
         } else {
             tenant(&settings, true)
@@ -1011,8 +1010,8 @@ fn the_backtesters_request_timeout_is_the_job_wait_and_a_margin() {
     let limits = CrowdstrikeBacktest::default().limits();
     assert_eq!(limits.request_timeout, Duration::from_secs(630));
     assert_eq!(
-        http_settings(&limits, &HttpSettings::default()).read_timeout,
-        Some(Duration::from_secs(630)),
+        read_timeout(&limits, &HttpSettings::default()),
+        Duration::from_secs(630),
     );
 }
 

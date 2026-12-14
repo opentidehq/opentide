@@ -118,7 +118,7 @@ impl Stand {
     }
 
     /// A tenant connected as the executor connects one: `backtest_connection`
-    /// on the settings [`exec::http_settings`] makes of a tenant timeout of
+    /// with a client that reads for [`exec::read_timeout`] of a tenant timeout of
     /// `seconds` and the backtester's own limits, so a request may wait
     /// [`Limits::request_timeout`].
     async fn through_backtest_connection(seconds: u64) -> Self {
@@ -159,10 +159,6 @@ impl Stand {
             ..datadog::http_defaults()
         };
         let (tenant, http) = if through {
-            let settings = exec::http_settings(
-                &DatadogBacktest::new(Arc::new(Recorded::default())).limits(),
-                &settings,
-            );
             let (tenant, http, _) =
                 backtest_connection("datadog", "datadog-eu", &setup, None, &env, &settings, None)
                     .unwrap();
@@ -1740,8 +1736,8 @@ fn the_backtesters_request_timeout_is_the_aggregate_wait() {
     let limits = DatadogBacktest::new(Arc::new(Recorded::default())).limits();
     assert_eq!(limits.request_timeout, AGGREGATE_WAIT);
     assert_eq!(
-        exec::http_settings(&limits, &datadog::http_defaults()).read_timeout,
-        Some(Duration::from_secs(90)),
+        exec::read_timeout(&limits, &datadog::http_defaults()),
+        Duration::from_secs(90),
     );
 }
 

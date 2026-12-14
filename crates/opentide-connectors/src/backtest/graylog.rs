@@ -50,7 +50,7 @@
 //! # Completeness
 //!
 //! - A `504`, or no answer within the client's wait (see [`REQUEST_TIMEOUT`]:
-//!   the tenant's timeout, which [`http_settings`] sets past
+//!   the client's read timeout, which [`Limits::request_timeout`] sets past
 //!   [`SERVER_WAIT`], what Graylog gives a search), is **not** `unreachable`
 //!   and is never sent again: what was read before is `truncated` (a partial
 //!   table), and with nothing read it is [`ConnectorError::Inconclusive`].

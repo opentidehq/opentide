@@ -17,7 +17,7 @@ use jiff::Timestamp;
 use opentide_analysis::backtest::SourceFilter;
 use opentide_compile::Json;
 use opentide_compile::backtest::Clock;
-use opentide_connectors::backtest::exec::http_settings;
+use opentide_connectors::backtest::exec::read_timeout;
 use opentide_connectors::backtest::microsoft_defender::{
     self, DefenderBacktest, Endpoints, Meter, Pace, bins_text, rows_text, shared_pace,
 };
@@ -167,7 +167,6 @@ impl Stand {
         .unwrap();
         let env = Environment::default().with("DEFENDER_CLIENT_SECRET", SECRET);
         let (tenant, http) = if through {
-            let settings = http_settings(&DefenderBacktest::default().limits(), &settings);
             let (tenant, http, _) = backtest_connection(
                 "microsoft_defender",
                 name,
@@ -1524,8 +1523,8 @@ fn the_backtesters_request_timeout_is_the_servers_limit_and_a_margin() {
     let limits = DefenderBacktest::default().limits();
     assert_eq!(limits.request_timeout, Duration::from_secs(630));
     assert_eq!(
-        http_settings(&limits, &HttpSettings::default()).read_timeout,
-        Some(Duration::from_secs(630)),
+        read_timeout(&limits, &HttpSettings::default()),
+        Duration::from_secs(630),
     );
 }
 

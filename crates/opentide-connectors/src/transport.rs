@@ -591,6 +591,11 @@ pub struct TransportSpec<'a> {
     pub label: &'a TenantLabel,
     /// Its TLS, timeout and retries.
     pub settings: &'a HttpSettings,
+    /// The read timeout when it is not `settings.timeout`: how long the tenant
+    /// has to send the head of its answer once connected, and each read of its
+    /// body. `None` is `settings.timeout`; the connect timeout is always
+    /// `settings.timeout`.
+    pub read_timeout: Option<Duration>,
     /// Its proxies.
     pub proxies: &'a ProxySettings,
     /// The run's environment (the CA bundle variables).
@@ -840,7 +845,7 @@ impl ReqwestTransport {
         // HTTP/2 when the tenant (or its gateway) speaks it, else HTTP/1.1.
         tls.alpn_protocols = vec![b"h2".to_vec(), b"http/1.1".to_vec()];
         let connect_timeout = settings.timeout;
-        let read_timeout = settings.read_timeout.unwrap_or(settings.timeout);
+        let read_timeout = spec.read_timeout.unwrap_or(settings.timeout);
         let mut builder = reqwest::Client::builder()
             .tls_backend_preconfigured(tls)
             .connect_timeout(connect_timeout)
@@ -1090,6 +1095,7 @@ mod tests {
         let spec = TransportSpec {
             label: &TenantLabel::new("splunk", "lab"),
             settings: &settings,
+            read_timeout: None,
             proxies: &ProxySettings::default(),
             env: &Environment::default(),
         };
@@ -1223,6 +1229,7 @@ mod tests {
         let spec = TransportSpec {
             label: &TenantLabel::new("splunk", "lab"),
             settings: &crate::HttpSettings::default(),
+            read_timeout: None,
             proxies: &ProxySettings::default(),
             env: &Environment::default(),
         };
@@ -1244,26 +1251,21 @@ mod tests {
     #[test]
     fn a_read_timeout_of_its_own_leaves_the_connect_timeout_alone() {
         let label = TenantLabel::new("sentinel", "lab");
-        let transport = |settings: &crate::HttpSettings| {
+        let transport = |read_timeout: Option<Duration>| {
             ReqwestTransport::new(&TransportSpec {
                 label: &label,
-                settings,
+                settings: &crate::HttpSettings::default(),
+                read_timeout,
                 proxies: &ProxySettings::default(),
                 env: &Environment::default(),
             })
             .unwrap()
         };
-        let plain = crate::HttpSettings::default();
-        assert_eq!(plain.read_timeout, None);
-        let same = transport(&plain);
+        let same = transport(None);
         assert_eq!(same.connect_timeout, Duration::from_secs(120));
         assert_eq!(same.read_timeout, Duration::from_secs(120));
 
-        let raised = crate::HttpSettings {
-            read_timeout: Some(Duration::from_secs(630)),
-            ..plain
-        };
-        let long = transport(&raised);
+        let long = transport(Some(Duration::from_secs(630)));
         assert_eq!(long.connect_timeout, Duration::from_secs(120));
         assert_eq!(long.read_timeout, Duration::from_secs(630));
         // the deadline is the connect timeout and four reads, of the raised one

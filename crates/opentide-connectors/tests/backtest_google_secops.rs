@@ -81,6 +81,8 @@ fn alert(time: &str) -> Alert {
 struct Opts {
     pace: Pace,
     settings: HttpSettings,
+    /// The read timeout of the client when it is not the settings' timeout.
+    read_timeout: Option<Duration>,
     scope: Option<&'static str>,
     /// `None`: the Application Default Credentials file is missing.
     token: Option<(u16, serde_json::Value)>,
@@ -95,6 +97,7 @@ impl Default for Opts {
             // says so.
             pace: Pace::new(1000, 1000, Duration::from_secs(60)).retrying(RetryPolicy::none()),
             settings: HttpSettings::default(),
+            read_timeout: None,
             scope: None,
             token: Some((
                 200,
@@ -171,7 +174,11 @@ impl Stand {
         )
         .unwrap();
         let label = TenantLabel::new("google_secops", TENANT);
-        let http = HttpClient::new(&label, &opts.settings, &env, None).unwrap();
+        let http = match opts.read_timeout {
+            Some(read) => HttpClient::with_read_timeout(&label, &opts.settings, read, &env, None),
+            None => HttpClient::new(&label, &opts.settings, &env, None),
+        }
+        .unwrap();
         let clock: Clock = Arc::new(|| Timestamp::from_second(1_800_000_000).unwrap());
         Self {
             connector: GoogleSecops::with_clock(env, clock).paced(opts.pace),
@@ -1132,11 +1139,11 @@ async fn the_limits_carry_the_request_timeout_the_transport_is_built_from() {
     let limits = stand.backtester().limits();
     assert_eq!(limits.request_timeout, REQUEST_TIMEOUT);
     assert!(limits.request_timeout > SERVER_WAIT);
-    // A connection built with the executor's settings waits that long for an
-    // answer, whatever its base timeout was.
+    // A connection built with the executor's read timeout waits that long for
+    // an answer, whatever its base timeout was.
     let base = HttpSettings::default();
     assert_eq!(
-        opentide_connectors::backtest::exec::http_settings(&limits, &base).timeout,
+        opentide_connectors::backtest::exec::read_timeout(&limits, &base),
         REQUEST_TIMEOUT
     );
 }
@@ -1164,10 +1171,11 @@ async fn a_tenant_connected_with_the_limits_timeout_waits_for_a_slow_run() {
         timeout: Duration::from_secs(1),
         ..HttpSettings::default()
     };
-    let raised = opentide_connectors::backtest::exec::http_settings(&limits, &base);
-    assert_eq!(raised.timeout, Duration::from_secs(4));
+    let raised = opentide_connectors::backtest::exec::read_timeout(&limits, &base);
+    assert_eq!(raised, Duration::from_secs(4));
     let stand = Stand::with(Opts {
-        settings: raised,
+        settings: base,
+        read_timeout: Some(raised),
         ..Opts::default()
     })
     .await;

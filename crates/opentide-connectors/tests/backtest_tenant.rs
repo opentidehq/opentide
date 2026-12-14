@@ -6,13 +6,16 @@
 
 #![expect(clippy::unwrap_used, reason = "a test: a failed set-up is a failure")]
 
+use opentide_connectors::backtest::exec::read_timeout;
 use opentide_connectors::credentials::{CredentialSource, Mode};
 use opentide_connectors::error::ConnectorError;
 use opentide_connectors::http::HttpSettings;
 use opentide_connectors::tenant::{
     Backtest, Native, NativeWrite, Tenant, backtest_setup, unset_variables,
 };
-use opentide_connectors::{Environment, backtest_connection, connect, deploy_connection};
+use opentide_connectors::{
+    Environment, backtest_connection, builtin_with, connect, deploy_connection,
+};
 use opentide_core::json::{Json, Object};
 
 /// A `[tenants.setup]` (or `[tenants.backtest]`) table from TOML.
@@ -663,7 +666,7 @@ fn the_deploy_drift_and_query_builders_read_the_setup_credentials_only() {
 #[test]
 fn a_backtest_connection_waits_as_long_as_the_platforms_backtester_lets_a_request_wait() {
     use std::time::Duration;
-    let (tenant, _http, _) = backtest_connection(
+    let (tenant, http, _) = backtest_connection(
         "sentinel",
         "prod",
         &sentinel_setup(),
@@ -674,7 +677,7 @@ fn a_backtest_connection_waits_as_long_as_the_platforms_backtester_lets_a_reques
     )
     .unwrap();
     // Sentinel's server wait (600 s) and its margin (30 s).
-    assert_eq!(tenant.http.read_timeout, Some(Duration::from_secs(630)));
+    assert_eq!(http.read_timeout(), Duration::from_secs(630));
     // and the connect timeout is the tenant's own, never the request's
     assert_eq!(tenant.http.timeout, settings().timeout);
     assert!(settings().timeout < Duration::from_secs(630));
@@ -687,7 +690,7 @@ fn a_backtest_connection_keeps_a_longer_timeout_than_the_backtesters() {
         timeout: Duration::from_secs(3_600),
         ..HttpSettings::default()
     };
-    let (tenant, _http, _) = backtest_connection(
+    let (tenant, http, _) = backtest_connection(
         "sentinel",
         "prod",
         &sentinel_setup(),
@@ -698,14 +701,14 @@ fn a_backtest_connection_keeps_a_longer_timeout_than_the_backtesters() {
     )
     .unwrap();
     assert_eq!(tenant.http.timeout, Duration::from_secs(3_600));
-    assert_eq!(tenant.http.read_timeout, Some(Duration::from_secs(3_600)));
+    assert_eq!(http.read_timeout(), Duration::from_secs(3_600));
 }
 
 #[test]
 fn a_deploy_connection_has_no_read_timeout_of_its_own() {
     // only a backtest raises the read side: every other caller reads for
     // `timeout`, exactly as before
-    let (tenant, _http) = deploy_connection(
+    let (tenant, http) = deploy_connection(
         "sentinel",
         "prod",
         &sentinel_setup(),
@@ -714,5 +717,106 @@ fn a_deploy_connection_has_no_read_timeout_of_its_own() {
         None,
     )
     .unwrap();
-    assert_eq!(tenant.http.read_timeout, None);
+    assert_eq!(http.read_timeout(), tenant.http.timeout);
+}
+
+#[test]
+fn every_backtesters_connection_reads_for_what_its_limits_ask() {
+    // A backtester that built its own client from the tenant's settings would
+    // get the base read timeout again: every platform with a backtester is
+    // connected through `backtest_connection`, and its client reads for the
+    // platform's own limit (or the tenant's own timeout when that is longer, as
+    // Elastic's 75 s is under the default 120 s), with the tenant's connect
+    // timeout untouched.
+    let env = full_env();
+    let registry = builtin_with(&env);
+    let mut seen = Vec::new();
+    for id in registry.ids() {
+        let Some(backtester) = registry.get(id).and_then(|platform| platform.backtester()) else {
+            continue;
+        };
+        let limits = backtester.limits();
+        let (tenant, http, _) =
+            backtest_connection(id, "prod", &Object::new(), None, &env, &settings(), None).unwrap();
+        assert_eq!(
+            http.read_timeout(),
+            read_timeout(&limits, &settings()),
+            "{id}"
+        );
+        assert!(http.read_timeout() >= limits.request_timeout, "{id}");
+        assert_eq!(tenant.http.timeout, settings().timeout, "{id}");
+        seen.push(id.to_owned());
+    }
+    seen.sort();
+    assert!(seen.len() >= 9, "{seen:?}");
+    assert!(seen.iter().any(|id| id == "sentinel"));
+}
+
+/// A listener whose accept queue is full, so that a further connection hangs
+/// instead of being refused or accepted; `None` where the system does not do
+/// that (the connection is accepted or refused at once).
+fn hanging_address() -> Option<(
+    std::net::TcpListener,
+    Vec<std::net::TcpStream>,
+    std::net::SocketAddr,
+)> {
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").ok()?;
+    let address = listener.local_addr().ok()?;
+    let mut held = Vec::new();
+    for _ in 0..2_000 {
+        match std::net::TcpStream::connect_timeout(&address, std::time::Duration::from_millis(100))
+        {
+            Ok(stream) => held.push(stream),
+            // the queue is full: the connection hangs
+            Err(error) if error.kind() == std::io::ErrorKind::TimedOut => {
+                return Some((listener, held, address));
+            }
+            Err(_) => return None,
+        }
+    }
+    None
+}
+
+#[test]
+fn an_unreachable_tenant_fails_within_its_connect_timeout_not_the_requests() {
+    use std::time::{Duration, Instant};
+    let Some((_listener, _held, address)) = hanging_address() else {
+        // this system does not leave a connection hanging; the transport's own
+        // test (`a_read_timeout_of_its_own_leaves_the_connect_timeout_alone`)
+        // holds the connect side there
+        return;
+    };
+    // Sentinel's backtest waits 630 s for an answer; the tenant's own timeout
+    // is 300 ms, and that is all a tenant that cannot be reached may take.
+    let base = HttpSettings {
+        timeout: Duration::from_millis(300),
+        ..HttpSettings::default()
+    };
+    let (_tenant, http, _) = backtest_connection(
+        "sentinel",
+        "prod",
+        &sentinel_setup(),
+        None,
+        &full_env(),
+        &base,
+        None,
+    )
+    .unwrap();
+    assert_eq!(http.read_timeout(), Duration::from_secs(630));
+    let request = http
+        .request(
+            opentide_connectors::transport::Method::GET,
+            &format!("http://{address}/"),
+        )
+        .build()
+        .unwrap();
+    let started = Instant::now();
+    let answered = opentide_connectors::runtime::block_on(async {
+        http.send(request, &tokio_util::sync::CancellationToken::new())
+            .await
+    })
+    .unwrap();
+    let took = started.elapsed();
+    assert!(answered.is_err(), "reached a listener that never accepts");
+    assert!(took < Duration::from_secs(10), "{took:?}");
 }

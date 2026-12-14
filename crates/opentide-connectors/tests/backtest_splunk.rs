@@ -16,7 +16,7 @@ use jiff::Timestamp;
 use opentide_analysis::backtest::SourceFilter;
 use opentide_compile::Json;
 use opentide_compile::backtest::{Clock, Observation};
-use opentide_connectors::backtest::exec::http_settings;
+use opentide_connectors::backtest::exec::read_timeout;
 use opentide_connectors::backtest::splunk::{self, SplunkBacktest};
 use opentide_connectors::backtest::{
     Backtester, Bin, BinsRequest, Invocation, NativeRequest, Rows, RowsRequest, SourceEvents,
@@ -118,7 +118,6 @@ impl Stand {
         let setup: opentide_core::json::Object = toml::from_str(SETUP).unwrap();
         let env = Environment::default().with("SPLUNK_TOKEN", SECRET);
         let (tenant, http) = if through {
-            let settings = http_settings(&SplunkBacktest::new().limits(), &settings);
             let (tenant, http, _) =
                 backtest_connection("splunk", "soc", &setup, None, &env, &settings, None).unwrap();
             (tenant, http)
@@ -882,8 +881,8 @@ fn the_backtesters_request_timeout_is_a_page_of_work_and_a_margin() {
     let limits = SplunkBacktest::new().limits();
     assert_eq!(limits.request_timeout, splunk::REQUEST_TIMEOUT);
     assert_eq!(
-        http_settings(&limits, &HttpSettings::default()).read_timeout,
-        Some(Duration::from_mins(5)),
+        read_timeout(&limits, &HttpSettings::default()),
+        Duration::from_mins(5),
     );
 }
 

@@ -1522,7 +1522,7 @@ fn execute_runs_the_real_simulator() {
 // ---- the transport's timeout -------------------------------------------
 
 mod transport {
-    use opentide_connectors::backtest::exec::http_settings;
+    use opentide_connectors::backtest::exec::read_timeout;
     use opentide_connectors::runtime::block_on;
     use opentide_connectors::transport::Method;
     use opentide_connectors::{Environment, HttpClient, HttpSettings, TenantLabel};
@@ -1533,9 +1533,14 @@ mod transport {
     use super::{Duration, limits};
 
     /// The status of a `GET` the server answers after `delay`, from a client
-    /// built on `settings`, the request asking to wait `wait`: `None` when the
-    /// client gave up.
-    fn get_after(settings: &HttpSettings, delay: Duration, wait: Duration) -> Option<u16> {
+    /// built on `settings` (reading for `read` when it is given), the request
+    /// asking to wait `wait`: `None` when the client gave up.
+    fn get_after(
+        settings: &HttpSettings,
+        read: Option<Duration>,
+        delay: Duration,
+        wait: Duration,
+    ) -> Option<u16> {
         let runtime = tokio::runtime::Runtime::new().unwrap();
         let server = runtime.block_on(async {
             let server = MockServer::start().await;
@@ -1545,12 +1550,12 @@ mod transport {
                 .await;
             server
         });
-        let client = HttpClient::new(
-            &TenantLabel::new("sentinel", "slow"),
-            settings,
-            &Environment::default(),
-            None,
-        )
+        let label = TenantLabel::new("sentinel", "slow");
+        let env = Environment::default();
+        let client = match read {
+            Some(read) => HttpClient::with_read_timeout(&label, settings, read, &env, None),
+            None => HttpClient::new(&label, settings, &env, None),
+        }
         .unwrap();
         let request = client
             .request(Method::GET, &server.uri())
@@ -1577,20 +1582,22 @@ mod transport {
     #[test]
     fn a_request_that_waits_longer_than_the_tenants_timeout_is_cut_without_the_helper() {
         let slow = Duration::from_millis(900);
-        assert_eq!(get_after(&short(), slow, Duration::from_secs(5)), None);
+        assert_eq!(
+            get_after(&short(), None, slow, Duration::from_secs(5)),
+            None
+        );
     }
 
     #[test]
     fn a_request_within_request_timeout_is_not_cut_with_it() {
         let mut platform = limits(1, None, 10);
         platform.request_timeout = Duration::from_secs(5);
-        let settings = http_settings(&platform, &short());
-        // the read side is raised; the connect timeout is the tenant's own
-        assert_eq!(settings.read_timeout, Some(Duration::from_secs(5)));
-        assert_eq!(settings.timeout, short().timeout);
+        // the read side is raised; the connect timeout stays the tenant's own
+        let read = read_timeout(&platform, &short());
+        assert_eq!(read, Duration::from_secs(5));
         let slow = Duration::from_millis(900);
         assert_eq!(
-            get_after(&settings, slow, Duration::from_secs(5)),
+            get_after(&short(), Some(read), slow, Duration::from_secs(5)),
             Some(200)
         );
     }
@@ -1603,9 +1610,7 @@ mod transport {
             timeout: Duration::from_secs(60),
             ..HttpSettings::default()
         };
-        let settings = http_settings(&platform, &long);
-        assert_eq!(settings.read_timeout, Some(Duration::from_secs(60)));
-        assert_eq!(settings.timeout, Duration::from_secs(60));
+        assert_eq!(read_timeout(&platform, &long), Duration::from_secs(60));
     }
 }
 

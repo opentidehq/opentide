@@ -15,7 +15,7 @@ use std::time::{Duration, Instant};
 
 use opentide_analysis::backtest::SourceFilter;
 use opentide_compile::backtest::{Clock, Observation};
-use opentide_connectors::backtest::exec::http_settings;
+use opentide_connectors::backtest::exec::read_timeout;
 use opentide_connectors::backtest::graylog::{
     Caps, GraylogBacktest, MAX_BINS, MAX_ROWS, REQUEST_TIMEOUT, SERVER_WAIT,
 };
@@ -148,7 +148,6 @@ impl Stand {
             Resolve::Counting
         };
         let (tenant, http) = if through {
-            let settings = http_settings(&backtester(Caps::default()).limits(), settings);
             let (tenant, http, _) = backtest_connection(
                 "graylog",
                 "graylog-prod",
@@ -300,9 +299,9 @@ fn the_request_outlasts_the_servers_wait() {
 
 #[test]
 fn a_backtest_tenant_keeps_its_connect_timeout_and_reads_past_the_servers_wait() {
-    let settings = http_settings(&backtester(Caps::default()).limits(), &http_defaults());
-    assert_eq!(settings.timeout, Duration::from_secs(30));
-    assert_eq!(settings.read_timeout, Some(REQUEST_TIMEOUT));
+    let limits = backtester(Caps::default()).limits();
+    assert_eq!(http_defaults().timeout, Duration::from_secs(30));
+    assert_eq!(read_timeout(&limits, &http_defaults()), REQUEST_TIMEOUT);
     assert!(REQUEST_TIMEOUT > SERVER_WAIT);
 }
 
@@ -992,8 +991,8 @@ fn the_backtesters_request_timeout_is_the_servers_wait_and_a_margin() {
     let limits = backtester(Caps::default()).limits();
     assert_eq!(limits.request_timeout, Duration::from_secs(90));
     assert_eq!(
-        http_settings(&limits, &short_timeout()).read_timeout,
-        Some(Duration::from_secs(90)),
+        read_timeout(&limits, &short_timeout()),
+        Duration::from_secs(90),
     );
 }
 

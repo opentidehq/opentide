@@ -34,18 +34,8 @@ pub const DEFAULT_TIMEOUT: Duration = Duration::from_secs(120);
 pub struct HttpSettings {
     /// TLS verification and CA bundle.
     pub tls: TlsSettings,
-    /// The connect timeout and, unless [`read_timeout`](Self::read_timeout)
-    /// says otherwise, the read timeout.
+    /// The connect timeout and the read timeout.
     pub timeout: Duration,
-    /// The read timeout when it is not `timeout`: how long a tenant has to
-    /// send the head of its answer once connected, and each read of its body.
-    /// `None` (every deploy, query and drift run) is `timeout`. A backtest
-    /// raises it to its platform's [`Limits::request_timeout`] and keeps the
-    /// tenant's own connect timeout, so an unreachable tenant still fails as
-    /// fast as it does anywhere else.
-    ///
-    /// [`Limits::request_timeout`]: crate::backtest::Limits::request_timeout
-    pub read_timeout: Option<Duration>,
     /// When a request is sent again.
     pub retry: RetryPolicy,
     /// Requests in flight to this tenant at once.
@@ -57,7 +47,6 @@ impl Default for HttpSettings {
         Self {
             tls: TlsSettings::default(),
             timeout: DEFAULT_TIMEOUT,
-            read_timeout: None,
             retry: RetryPolicy::none(),
             max_in_flight: 4,
         }
@@ -70,6 +59,10 @@ pub struct HttpClient {
     transport: Arc<dyn Transport>,
     label: TenantLabel,
     settings: HttpSettings,
+    /// How long the tenant has to send each part of its answer once connected:
+    /// the settings' `timeout`, unless [`HttpClient::with_read_timeout`] raised
+    /// it.
+    read_timeout: Duration,
     permits: Arc<Semaphore>,
     proxies: ProxySettings,
     /// What reached the tenant ([`HttpClient::requests_sent`],
@@ -108,15 +101,55 @@ impl HttpClient {
         Self::with_proxies(label, settings, env, ProxySettings::default())
     }
 
+    /// A client of *label* that connects within `settings.timeout` and waits
+    /// *read_timeout* for each part of the answer (the head, then each read of
+    /// the body), in place of `settings.timeout`: a backtest's request may wait
+    /// as long as its platform lets it
+    /// ([`Limits::request_timeout`](crate::backtest::Limits::request_timeout)),
+    /// while an unreachable tenant still fails as fast as it does for a deploy.
+    /// A request's own timeout cannot lengthen this, which is why the client
+    /// is built with it. Otherwise as [`HttpClient::new`].
+    pub fn with_read_timeout(
+        label: &TenantLabel,
+        settings: &HttpSettings,
+        read_timeout: Duration,
+        env: &Environment,
+        explicit_proxy: Option<&str>,
+    ) -> Result<Self, ConnectorError> {
+        Self::build(
+            label,
+            settings,
+            Some(read_timeout),
+            env,
+            ProxySettings::from_env(env, explicit_proxy),
+        )
+    }
+
+    /// How long this client waits for each part of an answer once connected.
+    pub fn read_timeout(&self) -> Duration {
+        self.read_timeout
+    }
+
     fn with_proxies(
         label: &TenantLabel,
         settings: &HttpSettings,
         env: &Environment,
         proxies: ProxySettings,
     ) -> Result<Self, ConnectorError> {
+        Self::build(label, settings, None, env, proxies)
+    }
+
+    fn build(
+        label: &TenantLabel,
+        settings: &HttpSettings,
+        read_timeout: Option<Duration>,
+        env: &Environment,
+        proxies: ProxySettings,
+    ) -> Result<Self, ConnectorError> {
         let transport = transport::make(&TransportSpec {
             label,
             settings,
+            read_timeout,
             proxies: &proxies,
             env,
         })
@@ -135,6 +168,7 @@ impl HttpClient {
             transport,
             label: label.clone(),
             settings: settings.clone(),
+            read_timeout: read_timeout.unwrap_or(settings.timeout),
             permits: Arc::new(Semaphore::new(settings.max_in_flight.max(1))),
             proxies,
             reached: Arc::new(Reached::default()),
@@ -198,11 +232,7 @@ impl HttpClient {
                 platform,
                 tenant,
                 address,
-                seconds: self
-                    .settings
-                    .read_timeout
-                    .unwrap_or(self.settings.timeout)
-                    .as_secs(),
+                seconds: self.read_timeout.as_secs(),
             },
             TransportFailure::Deadline { after } => ConnectorError::Timeout {
                 platform,

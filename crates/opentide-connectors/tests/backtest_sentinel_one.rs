@@ -18,7 +18,7 @@ use jiff::Timestamp;
 use opentide_analysis::backtest::SourceFilter;
 use opentide_compile::Json;
 use opentide_compile::backtest::Clock;
-use opentide_connectors::backtest::exec::http_settings;
+use opentide_connectors::backtest::exec::read_timeout;
 use opentide_connectors::backtest::sentinel_one::{self, Pace, SentinelOneBacktest, shared_pace};
 use opentide_connectors::backtest::slots::key_of;
 use opentide_connectors::backtest::{
@@ -152,7 +152,6 @@ impl Stand {
             ..HttpSettings::default()
         };
         let (tenant, http) = if through {
-            let settings = http_settings(&SentinelOneBacktest::new().limits(), &settings);
             let (tenant, http, _) =
                 backtest_connection("sentinel_one", name, &setup, None, &env, &settings, None)
                     .unwrap();
@@ -1190,8 +1189,8 @@ fn the_request_timeout_is_a_constant_and_below_the_job_wait() {
     let limits = SentinelOneBacktest::new().limits();
     assert_eq!(limits.request_timeout, sentinel_one::REQUEST_TIMEOUT);
     assert_eq!(
-        http_settings(&limits, &HttpSettings::default()).read_timeout,
-        Some(Duration::from_secs(150)),
+        read_timeout(&limits, &HttpSettings::default()),
+        Duration::from_secs(150),
     );
 }
 
