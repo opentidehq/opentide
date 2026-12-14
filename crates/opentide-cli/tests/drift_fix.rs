@@ -17,7 +17,9 @@ use opentide_cli::commands::drift::{Expected, Finding};
 use opentide_cli::commands::drift_fix::{
     Args, Context, Direction, NoPolicy, Policy, Resolved, To, outcome, resolve, run_with,
 };
-use opentide_cli::commands::drift_fix_repository::{Sent, allow_list, apply_write_back, stage};
+use opentide_cli::commands::drift_fix_repository::{
+    Sent as Falco, allow_list, apply_write_back, stage,
+};
 use opentide_cli::commands::result::{ExitCode, Status};
 use opentide_cli::env::Env;
 use opentide_cli::json::Json;
@@ -1053,7 +1055,7 @@ fn a_write_back_that_fails_to_land_is_failed_and_holds_every_deploy_back() {
     let text = std::fs::read_to_string(&file).unwrap();
     std::fs::write(&file, format!("{text}# edited meanwhile\n")).unwrap();
     apply_write_back(&mut staged, &mut fixes);
-    allow_list(&run, &findings, &mut fixes, &staged, &Sent::default());
+    allow_list(&run, &findings, &mut fixes, &staged, &Falco::default());
     let write = &fixes[0];
     assert_eq!(write.result, Resolved::Failed);
     assert_eq!(write.reason_code.as_deref(), Some("workspace_changed"));
