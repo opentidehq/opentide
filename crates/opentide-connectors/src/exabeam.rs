@@ -1727,6 +1727,8 @@ pub fn rule_check_window(end: jiff::Timestamp) -> crate::connector::TimeWindow {
 #[derive(Debug)]
 pub struct Exabeam {
     pacer: Arc<Pacer>,
+    /// The read-only backtester, on the same pacer.
+    backtest: crate::backtest::exabeam::ExabeamBacktest,
     /// The token of each tenant the deployer reached in this run.
     tokens: Mutex<std::collections::BTreeMap<TenantLabel, Secret>>,
 }
@@ -1746,6 +1748,7 @@ impl Exabeam {
     /// The platform, paced by `pacer`.
     pub fn with_pacer(pacer: Arc<Pacer>) -> Self {
         Self {
+            backtest: crate::backtest::exabeam::ExabeamBacktest::new(Arc::clone(&pacer)),
             pacer,
             tokens: Mutex::new(std::collections::BTreeMap::new()),
         }
@@ -1989,6 +1992,10 @@ impl Platform for Exabeam {
 
     fn auditor(&self) -> Option<&dyn crate::connector::Auditor> {
         Some(self)
+    }
+
+    fn backtester(&self) -> Option<&dyn crate::backtest::Backtester> {
+        Some(&self.backtest)
     }
 }
 

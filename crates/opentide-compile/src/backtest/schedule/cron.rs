@@ -8,7 +8,7 @@
 //!   *either* matches; otherwise both must.
 //! - **Six or seven fields** (Graylog, Quartz): second, minute, hour, day of
 //!   month, month, day of week (`1` Sunday to `7`, or names), and an optional
-//!   year. One day field is `?`; if both are set both must match. Day of month
+//!   year. Exactly one day field is `?` (an expression that leaves none, or both, is refused: Quartz itself rejects it). Day of month
 //!   `L` (last day) and `L-n`, day of week `nL` (last such weekday of the
 //!   month) and `n#k` (the kth) are read; `W` (the nearest weekday) is not.
 //!
@@ -30,6 +30,9 @@ const WIDTH: NotModelled =
     NotModelled::new("schedule::runs (a cron expression of other than 5, 6 or 7 fields)");
 const NEAREST_WEEKDAY: NotModelled =
     NotModelled::new("schedule::runs (a Quartz W day of the month)");
+const DAY_FIELDS: NotModelled = NotModelled::new(
+    "schedule::runs (a Quartz expression that does not leave exactly one day field to ?)",
+);
 const TOO_MANY: NotModelled = NotModelled::new("schedule::runs (more than 1,000,000 runs)");
 
 const MONTHS: [&str; 12] = [
@@ -205,12 +208,16 @@ impl Cron {
                     values: shift(&day_of_week.values),
                     ..day_of_week
                 };
+                let day_of_month = field(fields[3], (1, 31), (&[], 0), Kind::DayOfMonth, true)?;
+                if day_of_month.any == day_of_week.any {
+                    return Err(DAY_FIELDS);
+                }
                 Ok(Self {
                     quartz: true,
                     seconds: set(fields[0], (0, 59))?,
                     minutes: set(fields[1], (0, 59))?,
                     hours: set(fields[2], (0, 23))?,
-                    day_of_month: field(fields[3], (1, 31), (&[], 0), Kind::DayOfMonth, true)?,
+                    day_of_month,
                     months: field(fields[4], (1, 12), (&MONTHS, 1), Kind::Plain, true)?.values,
                     day_of_week,
                     years: match fields.get(6) {
@@ -249,10 +256,11 @@ impl Cron {
                 .any(|(wanted, nth)| *wanted == weekday && (day - 1) / 7 + 1 == *nth)
             || (of_week.last_weekdays.contains(&weekday) && day + 7 > last);
         if self.quartz {
-            match (of_month.any, of_week.any) {
-                (true, _) => week_matches,
-                (_, true) => month_matches,
-                _ => month_matches && week_matches,
+            // exactly one day field is `?` (read refuses the rest)
+            if of_month.any {
+                week_matches
+            } else {
+                month_matches
             }
         } else if of_month.star || of_week.star {
             month_matches && week_matches
@@ -262,7 +270,8 @@ impl Cron {
     }
 
     /// The fire times in `[from, to)` (seconds since the epoch, to the second),
-    /// in order; at most `cap` of them.
+    /// in order; at most `cap` of them. It walks every day of the window, so its
+    /// work is the days plus the fire times, whatever the expression.
     pub(super) fn fires(&self, from: i64, to: i64, cap: usize) -> Result<Vec<i64>, NotModelled> {
         let mut fires = Vec::new();
         if to <= from {
