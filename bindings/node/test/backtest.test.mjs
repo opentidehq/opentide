@@ -11,7 +11,7 @@ import { test } from 'node:test'
 import { PACKAGE } from './corpus.mjs'
 
 const require = createRequire(import.meta.url)
-const { Connection, TenantConfig, plan } = require(PACKAGE)
+const { Connection, TenantConfig, Workspace, plan } = require(PACKAGE)
 
 const RULE = `name: Example
 metadata:
@@ -314,7 +314,7 @@ test('an option that does not read rejects the promise and sends nothing', async
       assert.doesNotThrow(() => {
         pending = connection.backtest(RULE, { now: NOW, ...options })
       })
-      const error = await rejects(pending, options.signal === undefined ? 'usage_invalid_value' : 'usage_invalid_value')
+      const error = await rejects(pending, 'usage_invalid_value')
       if (message) assert.ok(error.message.startsWith(message), error.message)
     }
     assert.deepEqual(stand.asked, [])
@@ -399,7 +399,7 @@ test('a cancelled connection rejects its backtest with interrupted', async () =>
   })
 })
 
-test('the promise settles once and the event loop stays free while it waits', async () => {
+test('the event loop stays free while a backtest waits on the tenant', async () => {
   await withConsole(THREE_DAYS, { stall: true }, async (stand) => {
     const controller = new AbortController()
     const pending = connect(stand.url).backtest(RULE, { window: '3d', now: NOW, signal: controller.signal })
@@ -410,19 +410,114 @@ test('the promise settles once and the event loop stays free while it waits', as
     await new Promise((resolve) => setTimeout(resolve, 300))
     clearInterval(timer)
     assert.ok(ticks >= 5, `${ticks} ticks in 300 ms`)
-    let settled = 0
-    pending.then(
-      () => {
-        settled += 1
-      },
-      () => {
-        settled += 1
-      },
-    )
-    controller.abort()
     controller.abort()
     await rejects(pending, 'interrupted')
-    await new Promise((resolve) => setTimeout(resolve, 50))
-    assert.equal(settled, 1)
   })
+})
+
+// --------------------------------------------------------------------------
+// A job the tenant keeps (backtest 1.4)
+// --------------------------------------------------------------------------
+
+const DATADOG_RULE = `name: Datadog jobs
+metadata:
+  uuid: 00000000-0000-4000-8051-000000000001
+  schema: rule::1.0
+configurations:
+  datadog:
+    schema: platform::datadog::1.0
+    status: PRODUCTION
+    queries:
+      - query: source:cloudtrail @evt.name:ConsoleLogin @evt.outcome:Failure
+    cases:
+      - condition: a > 5
+        notify: [soc]
+`
+/** The rule as a deploy sends it to Datadog, which a historical job is made from. */
+const DATADOG_COMPILED = JSON.stringify({
+  name: 'Datadog jobs',
+  queries: [{ name: 'a', query: 'source:cloudtrail @evt.name:ConsoleLogin', aggregation: 'count' }],
+  cases: [{ name: '', status: 'high', condition: 'a > 5', notifications: ['@soc'] }],
+})
+const VENDOR_WORDS = 'vendor-words-must-not-reach-an-error'
+const JOBS = '/api/v2/siem-historical-detections/jobs'
+
+/** A Datadog tenant on loopback whose job fails the rule and cannot be cancelled or deleted. */
+async function datadogRefusingToDelete() {
+  const seen = []
+  const server = createServer((request, response) => {
+    const path = request.url.split('?')[0]
+    seen.push(`${request.method} ${path}`)
+    request.resume()
+    const send = (status, body) => {
+      response.writeHead(status, { 'content-type': 'application/json' })
+      response.end(JSON.stringify(body))
+    }
+    if (request.method === 'GET' && path === '/api/v1/logs/config/indexes') {
+      return send(200, { indexes: [{ name: 'main', num_retention_days: 15 }] })
+    }
+    if (request.method === 'POST' && path === JOBS) {
+      return send(201, { data: { id: 'job-1', type: 'historicalDetectionsJob' } })
+    }
+    if (request.method === 'GET' && path === `${JOBS}/job-1`) {
+      return send(200, {
+        data: {
+          id: 'job-1',
+          type: 'historicalDetectionsJob',
+          attributes: {
+            jobName: 'x',
+            jobStatus: 'failed',
+            failure: { reason: 'rule_configuration', hint: VENDOR_WORDS },
+          },
+        },
+      })
+    }
+    if (request.method === 'PATCH' && path === `${JOBS}/job-1/cancel`) return send(409, {})
+    if (request.method === 'DELETE' && path === `${JOBS}/job-1`) return send(403, {})
+    return send(404, {})
+  })
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve))
+  const url = `http://127.0.0.1:${server.address().port}`
+  const ws = Workspace.fromFiles('/ws', {
+    '.opentide/configurations/platforms/datadog.toml':
+      '[platform]\nenabled = true\n\n[[tenants]]\nname = "prod"\n[tenants.setup]\n' +
+      `api_url = "${url}"\napi_key = "$DD_API"\napp_key = "$DD_APP"\n` +
+      '[tenants.backtest]\nnative_jobs = true\n',
+  })
+  const connection = Connection.open(ws.tenants('datadog')[0], {
+    environment: { DD_API: 'api-3665-secret', DD_APP: 'app-3665-secret' },
+  })
+  return {
+    connection,
+    seen,
+    stop: () => {
+      server.closeAllConnections()
+      server.close()
+    },
+  }
+}
+
+test('a backtest that fails and leaves a job on the tenant names the job on the error', async () => {
+  const stand = await datadogRefusingToDelete()
+  try {
+    const error = await rejects(
+      stand.connection.backtest(DATADOG_RULE, { compiled: DATADOG_COMPILED, window: '3d', now: NOW }),
+      'tenant_refused',
+    )
+    assert.equal(error.jobMayRemain, true)
+    assert.equal(error.jobs.length, 1)
+    assert.match(error.jobs[0], /^opentide backtest: Datadog jobs \[[0-9a-f]+\] \(job job-1\)$/)
+    // The job was created, cancelled and deleted (both refused), once each.
+    assert.equal(stand.seen.filter((line) => line === `POST ${JOBS}`).length, 1)
+    assert.equal(stand.seen.filter((line) => line === `PATCH ${JOBS}/job-1/cancel`).length, 1)
+    assert.equal(stand.seen.filter((line) => line === `DELETE ${JOBS}/job-1`).length, 1)
+    // The name is on the list, never in the message, and nor are the vendor's words or the keys.
+    const shown = JSON.stringify(error, Object.getOwnPropertyNames(error))
+    assert.ok(!error.message.includes('Datadog jobs ['), error.message)
+    assert.ok(!error.message.includes('job-1'), error.message)
+    assert.ok(!shown.includes(VENDOR_WORDS), shown)
+    assert.ok(!shown.includes('secret'), shown)
+  } finally {
+    stand.stop()
+  }
 })

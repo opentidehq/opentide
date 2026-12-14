@@ -279,9 +279,11 @@ export interface BacktestOptions {
   path?: string
   /**
    * Aborts this backtest alone: the promise rejects with `interrupted` and
-   * the searches stop where the API allows it, a job it created on the
-   * tenant is cancelled and deleted. A signal already aborted rejects at
-   * once.
+   * the searches stop where the API allows it. The abort stops waiting at
+   * once: a Datadog historical job the backtest created is cancelled and
+   * deleted in the background, which finishes only while the process lives
+   * (`Connection.canceller` waits for that before it rejects; #3783). A
+   * signal already aborted rejects at once.
    */
   signal?: AbortSignal
 }

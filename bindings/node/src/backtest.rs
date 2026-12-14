@@ -245,6 +245,8 @@ pub struct BacktestResult {
     /// The exception that applies or is noted.
     pub exception: Option<BacktestException>,
     /// The grouping keys and their alerts, when asked for.
+    // The key is absent when there is nothing to say: napi cannot declare one optional key
+    // beside nullable ones (`use_nullable` is the struct's), so it is `| undefined`.
     #[napi(ts_type = "Array<BacktestSample> | undefined")]
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub samples: Vec<BacktestSample>,
@@ -386,9 +388,11 @@ pub struct BacktestOptions<'a> {
     /// The file the rule came from, which the document's `rule.path` names.
     pub path: Option<String>,
     /// Aborts this backtest alone: the promise rejects with `interrupted` and
-    /// the searches stop where the API allows it, a job it created on the
-    /// tenant is cancelled and deleted. A signal already aborted rejects at
-    /// once.
+    /// the searches stop where the API allows it. The abort stops waiting at
+    /// once: a Datadog historical job the backtest created is cancelled and
+    /// deleted in the background, which finishes only while the process lives
+    /// (`Connection.canceller` waits for that before it rejects; #3783). A
+    /// signal already aborted rejects at once.
     #[napi(ts_type = "AbortSignal")]
     pub signal: Option<Object<'a>>,
 }
