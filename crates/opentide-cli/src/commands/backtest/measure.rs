@@ -22,8 +22,8 @@ use jiff::Timestamp;
 use opentide_compile::backtest::extract::{Extracted, Unsupported};
 use opentide_compile::backtest::gate::{GateContext, Graded, grade};
 use opentide_compile::backtest::{
-    BacktestResult, Base, ExceptionRef, Measurement, ResolvedBudget, RuleFacts, SkipReason, Status,
-    Window,
+    BacktestResult, Base, ExceptionRef, Measurement, Note, ResolvedBudget, RuleFacts, SkipReason,
+    Status, Window,
 };
 use opentide_compile::rule_query::rule_queries;
 use opentide_compile::strategy::{StatusStrategy, Statuses};
@@ -129,16 +129,46 @@ impl Cache for Scoped<'_> {
 pub enum Failed {
     /// The tenant could not be queried.
     Unreachable(String),
+    /// The tenant could not be queried, and a job the run started may remain
+    /// on it: `unreachable` with the note `job_may_remain`.
+    JobMayRemain(String),
     /// There is no backtest of this.
     Unsupported(String),
     /// The run was interrupted.
     Interrupted,
 }
 
+impl Failed {
+    /// What the failure does to a result: the gate's context says which
+    /// status it is, the measurement carries its notes. Returns the cause.
+    fn apply(self, context: &mut GateContext, measurement: &mut Measurement) -> String {
+        match self {
+            Self::Unreachable(text) => {
+                context.unreachable = true;
+                text
+            }
+            Self::JobMayRemain(text) => {
+                context.unreachable = true;
+                measurement.notes.push(Note::JobMayRemain);
+                text
+            }
+            Self::Unsupported(text) => {
+                context.unsupported = true;
+                text
+            }
+            Self::Interrupted => {
+                context.unreachable = true;
+                "interrupted".to_owned()
+            }
+        }
+    }
+}
+
 impl From<ExecError> for Failed {
     fn from(error: ExecError) -> Self {
         match error {
             ExecError::Cancelled => Self::Interrupted,
+            other if other.job_may_remain() => Self::JobMayRemain(other.reason().to_owned()),
             other => Self::Unreachable(other.reason().to_owned()),
         }
     }
@@ -432,17 +462,8 @@ async fn one(
                             measurement = head;
                             measured = true;
                         }
-                        Err(Failed::Unreachable(text)) => {
-                            context.unreachable = true;
-                            cause = Some(text);
-                        }
-                        Err(Failed::Unsupported(text)) => {
-                            context.unsupported = true;
-                            cause = Some(text);
-                        }
-                        Err(Failed::Interrupted) => {
-                            context.unreachable = true;
-                            cause = Some("interrupted".to_owned());
+                        Err(failed) => {
+                            cause = Some(failed.apply(&mut context, &mut measurement));
                         }
                     }
                 }
@@ -890,6 +911,18 @@ mod tests {
         assert_eq!(
             Failed::from(ExecError::Rejected(refused)),
             Failed::Unreachable("query_rejected".into())
+        );
+        let refused = opentide_connectors::ConnectorError::Refused {
+            platform: "datadog".into(),
+            tenant: "prod".into(),
+            message: "no".into(),
+            detail: None,
+        };
+        assert_eq!(
+            Failed::from(ExecError::JobMayRemain(Box::new(ExecError::Rejected(
+                refused
+            )))),
+            Failed::JobMayRemain("query_rejected".into())
         );
     }
 

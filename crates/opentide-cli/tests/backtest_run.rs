@@ -167,6 +167,8 @@ struct Scripted {
     /// The status the tenant answers every retention request with, when it
     /// does not answer.
     retention_status: Arc<Mutex<Option<u16>>>,
+    /// The jobs the tenant says may remain when a run ends.
+    leftovers: Arc<Mutex<Vec<String>>>,
 }
 
 impl Scripted {
@@ -178,6 +180,7 @@ impl Scripted {
             delay: Duration::ZERO,
             retention_calls: Arc::default(),
             retention_status: Arc::default(),
+            leftovers: Arc::default(),
         }
     }
 
@@ -266,6 +269,10 @@ impl Platform for Scripted {
 }
 
 impl Backtester for Scripted {
+    fn settle(&self) -> BoxFuture<'_, Vec<String>> {
+        Box::pin(async { self.leftovers.lock().unwrap().clone() })
+    }
+
     fn limits(&self) -> Limits {
         Limits {
             max_span: Duration::from_hours(24 * 7),
@@ -603,6 +610,36 @@ fn a_query_the_tenant_refuses_is_unreachable() {
     assert!(printed.contains("query_rejected"), "{printed}");
     assert!(!printed.contains("will not run"), "{printed}");
     assert!(!printed.contains("vendor words"), "{printed}");
+}
+
+/// A job that may remain on the tenant when a query fails: the result is
+/// `unreachable` as for any error, and still carries the note
+/// `job_may_remain`; a measured result carries it too.
+#[test]
+fn a_job_that_may_remain_is_noted_on_an_unreachable_result() {
+    let ws = workspace(&[("a", rule(1, &sentinel_block("PRODUCTION", 4688)))], "");
+    let scripted = Scripted::new(&[(4688, 2)]);
+    scripted.refusing.lock().unwrap().push("prod".into());
+    scripted.leftovers.lock().unwrap().push("job-1".into());
+    let args = Args {
+        tenants: vec!["prod".into()],
+        ..all()
+    };
+    let report = run(ws.path(), &scripted, &args);
+    assert_eq!(
+        rows(&report),
+        vec![row(1, "prod", "unreachable", "warning")]
+    );
+    assert_eq!(text(&results(&report)[0], "cause"), "query_rejected");
+    assert!(
+        notes_of(&results(&report)[0]).contains(&"job_may_remain"),
+        "{:?}",
+        notes_of(&results(&report)[0])
+    );
+    // No job remaining, no note.
+    scripted.leftovers.lock().unwrap().clear();
+    let report = run(ws.path(), &scripted, &args);
+    assert!(!notes_of(&results(&report)[0]).contains(&"job_may_remain"));
 }
 
 /// A failing tenant stops no other: `prod` is measured, `both` refuses.
