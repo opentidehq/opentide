@@ -145,3 +145,5 @@ pub fn items(value: &Json) -> &[Json] {
         _ => panic!("not an array: {value:?}"),
     }
 }
+
+pub mod backtest;
