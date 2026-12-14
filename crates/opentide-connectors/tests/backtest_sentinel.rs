@@ -369,6 +369,39 @@ async fn an_nrt_count_is_binned_on_the_ingest_time() {
     );
 }
 
+#[tokio::test]
+async fn an_nrt_rule_whose_query_does_not_parse_is_refused_and_nothing_is_sent() {
+    let stand = Stand::new().await;
+    stand.answer("rows").await;
+    for text in ["SecurityEvent | where (", "", "let x = 1;"] {
+        let request = RowsRequest {
+            text: text.into(),
+            clock: Clock::Ingest,
+            ..rows_request("2026-12-01T10:00:00Z", "2026-12-01T10:01:00Z")
+        };
+        let error = stand
+            .backtester()
+            .rows(stand.cx(), &request)
+            .await
+            .unwrap_err();
+        assert_eq!(
+            error.to_string(),
+            "the backtest cannot place the ingestion-time filter in the rule's query on soc: it does not parse or holds no query",
+            "{text:?}"
+        );
+        let bins = BinsRequest {
+            text: text.into(),
+            clock: Clock::Ingest,
+            ..bins_request("2026-12-01T10:00:00Z", "2026-12-01T10:15:00Z")
+        };
+        assert!(matches!(
+            stand.backtester().bins(stand.cx(), &bins).await,
+            Err(ConnectorError::Refused { .. })
+        ));
+    }
+    assert_eq!(stand.queries().await.len(), 0);
+}
+
 // --- chunking ------------------------------------------------------------
 
 #[tokio::test]
@@ -1458,7 +1491,7 @@ fn the_texts_of_a_row_and_a_count_query_are_exact() {
     };
     let part = span("2026-12-01T10:00:00Z", "2026-12-01T10:30:00.1234Z");
     assert_eq!(
-        rows_text(&rows, Clock::Event, part),
+        rows_text(&rows, Clock::Event, part).unwrap(),
         "T | where x == 1\n| extend opentide_at = TimeGenerated\n\
          | where opentide_at >= datetime(2026-12-01T10:00:00.000Z) and opentide_at < datetime(2026-12-01T10:30:00.1234Z)\n\
          | project opentide_at, ['a'], ['Tàble'], ['it\\'s'], ['by']"
@@ -1470,7 +1503,7 @@ fn the_texts_of_a_row_and_a_count_query_are_exact() {
         ..bins_request("2026-12-01T10:00:00Z", "2026-12-01T11:00:00Z")
     };
     assert_eq!(
-        bins_text(&bins, Clock::Ingest, part),
+        bins_text(&bins, Clock::Ingest, part).unwrap(),
         "T\n| extend opentide_at = ingestion_time()\n\
          | where opentide_at >= datetime(2026-12-01T10:00:00.000Z) and opentide_at < datetime(2026-12-01T10:30:00.1234Z)\n\
          | summarize opentide_count = count() by opentide_bin = bin(opentide_at, 1500ms)"

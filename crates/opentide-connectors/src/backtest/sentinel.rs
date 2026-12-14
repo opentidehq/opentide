@@ -33,6 +33,11 @@
 //! be dropped with no error. A rule that then drops `opentide_at` itself is
 //! refused by the tenant (a `400`), which is an error, not a silent zero.
 //!
+//! The place is read off the syntax tree (`opentide_kql::inspect::syntax_tree`):
+//! the end of the source of the rule's last query statement. A text that does
+//! not parse, or holds no query, is refused (fixed text) and nothing is sent:
+//! no insertion point is guessed.
+//!
 //! # Lower bounds the notes carry
 //!
 //! The API's own time filter is on `TimeGenerated`, so an ingest-time span is
@@ -492,13 +497,12 @@ impl SentinelBacktest {
         clock: Clock,
         span: TimeWindow,
         chunk: Duration,
-        build: impl Fn(TimeWindow) -> String,
+        build: impl Fn(TimeWindow) -> Option<String>,
     ) -> Result<Table, ConnectorError> {
         let mut joined = Table::default();
         for part in chunks(span, chunk) {
-            let reply = self
-                .query(cx, &build(part), Some(api_span(clock, part)))
-                .await?;
+            let text = build(part).ok_or_else(|| unplaceable(&cx.tenant.label.tenant))?;
+            let reply = self.query(cx, &text, Some(api_span(clock, part))).await?;
             let cut = reply.cut();
             let mut table = reply.into_table();
             joined.partial |= cut.partial;
@@ -593,47 +597,24 @@ fn clock_expr(clock: Clock) -> &'static str {
     }
 }
 
-/// Where the source of the last statement of `text` ends: the byte of its
-/// first top-level `|`, or its length when it has none. Strings (`'`, `"`,
-/// `@'`), `//` comments and brackets are skipped, and a `;` starts a new
-/// statement.
-fn source_end(text: &str) -> usize {
-    let mut quote: Option<(char, bool)> = None;
-    let mut depth = 0_u32;
-    let mut first: Option<usize> = None;
-    let mut chars = text.char_indices().peekable();
-    let mut previous = ' ';
-    while let Some((at, c)) = chars.next() {
-        if let Some((mark, verbatim)) = quote {
-            if !verbatim && c == '\\' {
-                chars.next();
-            } else if c == mark {
-                if verbatim && chars.peek().is_some_and(|(_, next)| *next == mark) {
-                    chars.next();
-                } else {
-                    quote = None;
-                }
-            }
-        } else {
-            match c {
-                '\'' | '"' => quote = Some((c, previous == '@')),
-                '/' if chars.peek().is_some_and(|(_, next)| *next == '/') => {
-                    for (_, rest) in chars.by_ref() {
-                        if rest == '\n' {
-                            break;
-                        }
-                    }
-                }
-                '(' | '[' | '{' => depth += 1,
-                ')' | ']' | '}' => depth = depth.saturating_sub(1),
-                ';' if depth == 0 => first = None,
-                '|' if depth == 0 && first.is_none() => first = Some(at),
-                _ => {}
-            }
-        }
-        previous = c;
-    }
-    first.unwrap_or(text.len())
+/// Where the source of the rule's query ends, read off the syntax tree of
+/// `text` (`opentide_kql::inspect::syntax_tree`): the end of the source of the
+/// last query statement, so the first top-level `|` of that statement follows
+/// it. `None` when the text does not parse or holds no query: no insertion
+/// point is guessed.
+fn source_end(text: &str) -> Option<usize> {
+    let root = opentide_kql::inspect::syntax_tree(text)?;
+    let query = root
+        .children()
+        .filter(|node| node.kind() == opentide_kql::SyntaxKind::QUERY)
+        .last()?;
+    let expression = query
+        .children()
+        .find(|node| node.kind() == opentide_kql::SyntaxKind::TABULAR_EXPRESSION)?;
+    let source = expression
+        .children()
+        .find(|node| node.kind() == opentide_kql::SyntaxKind::TABULAR_SOURCE)?;
+    Some(usize::from(source.text_range().end()))
 }
 
 /// `text` read on `clock` over `span`: every record whose time is in
@@ -645,7 +626,7 @@ fn source_end(text: &str) -> usize {
 /// the row (`project`, `summarize`) does not keep, so after one it would drop
 /// every row with no error. A rule that then projects `opentide_at` away is
 /// refused by the tenant, loudly.
-fn read(text: &str, clock: Clock, span: TimeWindow) -> String {
+fn read(text: &str, clock: Clock, span: TimeWindow) -> Option<String> {
     let text = open(text);
     let filter = format!(
         "| extend {AT} = {}\n| where {AT} >= datetime({}) and {AT} < datetime({})",
@@ -654,33 +635,48 @@ fn read(text: &str, clock: Clock, span: TimeWindow) -> String {
         serialize_iso(span.end),
     );
     match clock {
-        Clock::Event => format!("{text}\n{filter}"),
+        Clock::Event => Some(format!("{text}\n{filter}")),
         Clock::Ingest => {
-            let (head, tail) = text.split_at(source_end(text));
-            let head = head.trim_end();
-            if tail.is_empty() {
+            let (head, tail) = text.split_at_checked(source_end(text)?)?;
+            let (head, tail) = (head.trim_end(), tail.trim());
+            Some(if tail.is_empty() {
                 format!("{head}\n{filter}")
             } else {
                 format!("{head}\n{filter}\n{tail}")
-            }
+            })
         }
     }
 }
 
-/// The row query for `request`'s text on `clock` over `span`.
-pub fn rows_text(request: &RowsRequest, clock: Clock, span: TimeWindow) -> String {
-    let mut text = read(&request.text, clock, span);
+/// What a rule whose query the ingest clock cannot be placed in says: it does
+/// not parse, or holds no query.
+fn unplaceable(tenant: &str) -> ConnectorError {
+    ConnectorError::refused(
+        PLATFORM,
+        tenant,
+        format!(
+            "the backtest cannot place the ingestion-time filter in the rule's query on {tenant}: it does not parse or holds no query"
+        ),
+        None,
+    )
+}
+
+/// The row query for `request`'s text on `clock` over `span`; `None` when
+/// the ingest clock cannot be placed in the text.
+pub fn rows_text(request: &RowsRequest, clock: Clock, span: TimeWindow) -> Option<String> {
+    let mut text = read(&request.text, clock, span)?;
     text.push_str(&format!("\n| project {AT}"));
     for column in &request.columns {
         text.push_str(", ");
         text.push_str(&ident(column));
     }
-    text
+    Some(text)
 }
 
-/// The count query for `request`'s text on `clock` over `span`.
-pub fn bins_text(request: &BinsRequest, clock: Clock, span: TimeWindow) -> String {
-    let mut text = read(&request.text, clock, span);
+/// The count query for `request`'s text on `clock` over `span`; `None` as
+/// [`rows_text`].
+pub fn bins_text(request: &BinsRequest, clock: Clock, span: TimeWindow) -> Option<String> {
+    let mut text = read(&request.text, clock, span)?;
     text.push_str(&format!(
         "\n| summarize {COUNT} = count() by {BIN} = bin({AT}, {})",
         timespan(request.bin)
@@ -689,7 +685,7 @@ pub fn bins_text(request: &BinsRequest, clock: Clock, span: TimeWindow) -> Strin
         text.push_str(", ");
         text.push_str(&ident(column));
     }
-    text
+    Some(text)
 }
 
 /// The span a query for `span` on `clock` sends as the API's `timespan`: the
@@ -1436,46 +1432,111 @@ mod tests {
         assert!(t.bins("soc", &[]).is_err());
     }
 
+    /// The text of `text` up to the end of its source, or `None`.
+    fn source_of(text: &str) -> Option<String> {
+        source_end(text).map(|end| text.split_at(end).0.to_owned())
+    }
+
     #[test]
-    fn the_source_ends_at_the_first_top_level_pipe_of_the_last_statement() {
-        let end = |text: &str| text.split_at(source_end(text)).0.to_owned();
-        assert_eq!(end("T | where x"), "T ");
-        assert_eq!(end("T"), "T");
-        assert_eq!(end("union A, B | where x"), "union A, B ");
-        // a pipe in a string, a comment or brackets is not the source's end
-        assert_eq!(end("T // a | b\n| where x"), "T // a | b\n");
-        assert_eq!(end("(A | take 1) | where x"), "(A | take 1) ");
-        assert_eq!(end("T[\"a|b\"] | x"), "T[\"a|b\"] ");
-        assert_eq!(end("T | where s == 'it\\'s | no' | take 1"), "T ");
-        // a verbatim string's quote is doubled, not escaped
-        assert_eq!(end("print @'a''|b' | take 1"), "print @'a''|b' ");
-        // a `let` statement's pipes are the statement's own
+    fn the_source_ends_where_the_tree_says_it_does() {
+        assert_eq!(source_of("T | where x").as_deref(), Some("T"));
+        assert_eq!(source_of("T").as_deref(), Some("T"));
         assert_eq!(
-            end("let x = A | take 1;\nlet y = B | take 2;\nT | where x"),
-            "let x = A | take 1;\nlet y = B | take 2;\nT "
+            source_of("union A, B | where x").as_deref(),
+            Some("union A, B")
         );
         // multi-byte text before the pipe is cut on a boundary
-        assert_eq!(end("Événements | where x"), "Événements ");
+        assert_eq!(
+            source_of("['Événements'] | where x").as_deref(),
+            Some("['Événements']")
+        );
+    }
+
+    #[test]
+    fn what_a_hand_written_scanner_could_misread_the_tree_reads_right() {
+        // a pipe in a verbatim string, with a doubled quote
+        assert_eq!(
+            source_of("print @'a|b' | take 1").as_deref(),
+            Some("print @'a|b'")
+        );
+        assert_eq!(
+            source_of("print @'a''|b' | take 1").as_deref(),
+            Some("print @'a''|b'")
+        );
+        // a `//` inside a string is not a comment
+        assert_eq!(
+            source_of("print 'http://x|y' | take 1").as_deref(),
+            Some("print 'http://x|y'")
+        );
+        // a `let` with a pipe before the last statement
+        assert_eq!(
+            source_of("let x = A | take 1;\nlet y = B | take 2;\nT | where x").as_deref(),
+            Some("let x = A | take 1;\nlet y = B | take 2;\nT")
+        );
+        // a union with a parenthesised leg that has its own pipe
+        assert_eq!(
+            source_of("union A, (B | where x) | take 1").as_deref(),
+            Some("union A, (B | where x)")
+        );
+        // a materialize
+        assert_eq!(
+            source_of("materialize(T | where x) | take 1").as_deref(),
+            Some("materialize(T | where x)")
+        );
+        // a comment with a pipe, before the pipe of the operators
+        assert!(
+            source_of("T // a | b\n| where x")
+                .is_some_and(|source| source.starts_with('T') && !source.contains("where"))
+        );
+        // a pipe inside brackets, in an operator's string
+        assert_eq!(
+            source_of("T | where Bag[\"a|b\"] == 1").as_deref(),
+            Some("T")
+        );
+    }
+
+    #[test]
+    fn a_text_that_does_not_parse_or_holds_no_query_has_no_source() {
+        for text in [
+            "",
+            "   ",
+            "// only a comment",
+            "let x = 1;",
+            "T | where (",
+            "T | | where x",
+            "| where x",
+        ] {
+            assert_eq!(source_end(text), None, "{text:?}");
+        }
+    }
+
+    #[test]
+    fn the_ingest_clock_is_not_placed_in_a_text_it_cannot_read() {
+        let span = window("2026-12-01T10:00:00Z", "2026-12-01T10:01:00Z");
+        assert_eq!(read("T | where (", Clock::Ingest, span), None);
+        assert_eq!(read("", Clock::Ingest, span), None);
+        // the event clock appends and needs no tree: it is the tenant's to refuse
+        assert!(read("T | where (", Clock::Event, span).is_some());
     }
 
     #[test]
     fn an_ingest_clock_filters_right_after_the_source_before_a_projection() {
         let span = window("2026-12-01T10:00:00Z", "2026-12-01T10:01:00Z");
         assert_eq!(
-            read("T | project A, B | where A == 1;", Clock::Ingest, span),
+            read("T | project A, B | where A == 1;", Clock::Ingest, span).unwrap(),
             "T\n| extend opentide_at = ingestion_time()\n\
              | where opentide_at >= datetime(2026-12-01T10:00:00.000Z) and opentide_at < datetime(2026-12-01T10:01:00.000Z)\n\
              | project A, B | where A == 1"
         );
         // no operator at all: the filter ends the query
         assert_eq!(
-            read("T", Clock::Ingest, span),
+            read("T", Clock::Ingest, span).unwrap(),
             "T\n| extend opentide_at = ingestion_time()\n\
              | where opentide_at >= datetime(2026-12-01T10:00:00.000Z) and opentide_at < datetime(2026-12-01T10:01:00.000Z)"
         );
         // the event clock is added after the rule's own operators
         assert_eq!(
-            read("T | project A", Clock::Event, span),
+            read("T | project A", Clock::Event, span).unwrap(),
             "T | project A\n| extend opentide_at = TimeGenerated\n\
              | where opentide_at >= datetime(2026-12-01T10:00:00.000Z) and opentide_at < datetime(2026-12-01T10:01:00.000Z)"
         );
