@@ -2063,11 +2063,11 @@ impl crate::connector::Auditor for Elastic {
             use crate::connector::AuditError;
             let client = client(cx)?;
             let get = client.get_rule(cx, &request.rule_id).await?;
-            if let Err(error) = tenant_refused_lookup(cx, &get) {
-                return Err(match error {
-                    ElasticError::Connector(error) => AuditError::of(&error),
-                    _ => AuditError::answered(get.status),
-                });
+            // A refused lookup is the tenant's (`401`, `403`) or a gateway's
+            // (`502` to `504`): `answered` classes each as `of` would class the
+            // gateway's `ConnectorError`.
+            if tenant_refused_lookup(cx, &get).is_err() {
+                return Err(AuditError::answered(get.status));
             }
             let remote = match get.status {
                 // Kibana's "rule not found" is a missing rule; any other 404
