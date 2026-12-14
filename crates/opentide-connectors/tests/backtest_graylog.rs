@@ -1503,26 +1503,6 @@ async fn a_rule_that_reads_the_tenants_default_is_counted_over_the_tenants_strea
 }
 
 #[tokio::test]
-async fn a_tenant_that_writes_its_one_default_stream_as_a_string_is_counted_too() {
-    // Deploy reads `streams = "sysmon"` as one name, as a list of one.
-    let stand = Stand::with_streams(true, "streams = \"sysmon\"\n").await;
-    stand.serve(AGGREGATE, "agg_grouped").await;
-    backtester(Caps::default())
-        .source_events(stand.cx(), &default_request(&[]))
-        .await
-        .unwrap();
-    assert_eq!(stand.bodies().await[0]["streams"], json!([STREAM_ID]));
-    // An empty string names none: nothing to count.
-    let stand = Stand::with_streams(true, "streams = \"\"\n").await;
-    let error = backtester(Caps::default())
-        .source_events(stand.cx(), &default_request(&[]))
-        .await
-        .unwrap_err();
-    assert!(matches!(error, ConnectorError::Refused { .. }), "{error:?}");
-    assert!(stand.received().await.is_empty());
-}
-
-#[tokio::test]
 async fn the_tenants_default_is_read_even_if_the_filter_names_other_sources() {
     let stand = Stand::new().await;
     stand.serve(AGGREGATE, "agg_grouped").await;

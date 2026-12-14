@@ -386,19 +386,6 @@ enum Reply {
     Body { body: Value, partial: bool },
 }
 
-/// The tenant's default stream aliases, as deploy reads `streams` (`default_streams`):
-/// a list, or one name written as a string.
-fn tenant_streams(cx: TenantContext<'_>) -> Result<Vec<String>, ConnectorError> {
-    let listed = cx.tenant.list("streams");
-    if !listed.is_empty() {
-        return Ok(listed.to_vec());
-    }
-    Ok(match cx.tenant.optional_secret("streams")? {
-        Some(one) if !one.expose().is_empty() => vec![one.expose().to_owned()],
-        _ => Vec::new(),
-    })
-}
-
 /// The ids of the stream aliases a rule reads: `aliases`, else the tenant's
 /// `streams`, each through the tenant's `stream_ids` table, **and only through
 /// it**: deploy refuses an alias the table lacks, a 24-hex id included, so the
@@ -406,7 +393,7 @@ fn tenant_streams(cx: TenantContext<'_>) -> Result<Vec<String>, ConnectorError> 
 /// `resolve_streams` accepts a raw id for `--index`).
 fn stream_ids(cx: TenantContext<'_>, aliases: &[String]) -> Result<Vec<String>, ConnectorError> {
     let names: Vec<String> = if aliases.is_empty() {
-        tenant_streams(cx)?
+        cx.tenant.list("streams").to_vec()
     } else {
         aliases.to_vec()
     };
