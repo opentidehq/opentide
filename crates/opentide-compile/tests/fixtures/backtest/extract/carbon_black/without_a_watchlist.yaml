@@ -1,0 +1,6 @@
+# Source: https://developer.carbonblack.com/reference/carbon-black-cloud/cb-threathunter/latest/watchlist-api/
+# Source: https://developer.carbonblack.com/reference/carbon-black-cloud/platform/latest/platform-search-api-processes/
+# Source: RFC 0023 Appendix A.11
+# Behaviour: a block with no watchlist uses the tenant's, which the block does not name
+block:
+  query: "process_name:rundll32.exe"

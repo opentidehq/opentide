@@ -1,0 +1,10 @@
+{
+  "synthetic": true,
+  "answer": {
+    "error": {
+      "code": "BadRequest",
+      "message": "The request failed.",
+      "innererror": {"code": "Timeout", "message": "Query execution has exceeded the allowed limits."}
+    }
+  }
+}

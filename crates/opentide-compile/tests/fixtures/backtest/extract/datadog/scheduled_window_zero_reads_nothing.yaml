@@ -1,0 +1,17 @@
+# Source: https://docs.datadoghq.com/security/cloud_siem/historical_jobs/
+# Source: RFC 0023 Appendix A.6
+# Behaviour: a scheduled rule over a window of 0 reads no events: unsupported
+block:
+  queries:
+    - query: "@evt.name:authentication @evt.outcome:error"
+      group_by: ["@usr.name"]
+  detection:
+    window: 0
+  cases:
+    - condition: "a > 5"
+  signal:
+    keep_alive: 0
+    max_duration: 0
+  schedule:
+    rrule: "FREQ=HOURLY"
+    timezone: UTC

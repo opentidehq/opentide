@@ -1,0 +1,16 @@
+# Source: https://www.sentinelone.com/platform/singularity-complete/
+# Source: RFC 0023 Appendix A.7
+# Behaviour: an entity is text: a multi-byte one is the group, as written
+block:
+  condition:
+    type: Correlation
+    correlation:
+      entity: "hôte-東京"
+      match_in_order: true
+      time_window: 1h
+      sub_queries:
+        - query: "event.type = 'Login'"
+          matches_required: 2
+        - query: "event.type = 'Logout'"
+          matches_required: 2
+    cool_off: 30m

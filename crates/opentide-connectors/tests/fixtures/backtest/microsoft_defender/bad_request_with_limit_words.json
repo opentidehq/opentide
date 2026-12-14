@@ -1,0 +1,9 @@
+{
+  "synthetic": true,
+  "answer": {
+    "error": {
+      "code": "BadRequest",
+      "message": "timeout exceeded: Syntax error near 'DeviceEvents | where Account == ceo'"
+    }
+  }
+}

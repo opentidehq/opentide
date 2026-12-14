@@ -1,0 +1,28 @@
+{
+  "synthetic": "synthetic: shaped from Graylog's documented search APIs, not recorded from a tenant; Graylog's `backtest` capability stays `no` until issue 18 replaces it with a recording.",
+  "status": 200,
+  "body": {
+    "schema": [
+      {
+        "column_type": "grouping",
+        "field": "src_ip"
+      },
+      {
+        "column_type": "metric",
+        "function": "count()",
+        "field": null
+      }
+    ],
+    "datarows": [
+      [
+        "10.0.0.1",
+        3
+      ]
+    ],
+    "errors": [
+      {
+        "description": "vendor-words-must-not-reach-a-result"
+      }
+    ]
+  }
+}
