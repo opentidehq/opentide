@@ -49,9 +49,15 @@
 //! `sendalert`, `delete`, `map`, ...) or a `rest` that is not a `GET`, in any
 //! pipeline at any depth (subsearches and the sub-pipelines of `append`,
 //! `join`, `foreach`, ...), is refused with fixed text and nothing is sent.
-//! A macro is expanded by the server, where this file cannot see: the role the
-//! backtest's token has must not be able to write either (the least privilege
-//! is in the pull request that adds this file).
+//! A macro is opaque to the parser, so a text with one is expanded through the
+//! tenant's read-only search parser (`GET search/parser`, `parse_only`) and the
+//! expansion is checked the same way, again until no macro is left, at most
+//! [`MAX_MACRO_DEPTH`] times; a parser that fails or expands nothing, or a macro
+//! still there after the last level, refuses the text (fixed text naming the
+//! macro) and nothing is sent. The parser's answer is read for `eventsSearch`,
+//! `reportsSearch` and the names in `commands` **(unverified shapes)**. The role
+//! the backtest's token has must still not be able to write (the least
+//! privilege is in the pull request that adds this file).
 //!
 //! # The job
 //!
@@ -185,8 +191,11 @@ pub(crate) const FORBIDDEN: &[&str] = &[
 pub const WRITING: &[&str] = &[
     "collect",
     "createrss",
+    "dbxlookup",
     "dbxoutput",
+    "dbxquery",
     "delete",
+    "fit",
     "input",
     "localop",
     "map",
@@ -210,6 +219,9 @@ pub const WRITING: &[&str] = &[
     "tscollect",
 ];
 
+/// How many times a text with a macro is sent to the tenant's parser to expand
+/// it, nested macros included; one still there after that is refused.
+pub const MAX_MACRO_DEPTH: usize = 8;
 /// Rows one answer holds at most.
 pub const MAX_ROWS: u64 = 500_000;
 /// [`MAX_ROWS`] as a length.
@@ -371,6 +383,7 @@ impl SplunkBacktest {
         request: &RowsRequest,
     ) -> Result<Rows, ConnectorError> {
         let tenant = cx.tenant.label.tenant.clone();
+        self.vet(cx, &request.text).await?;
         let chunk = chunk_length(request.chunk_hint, Duration::ZERO);
         let joined = self
             .joined(cx, request.span, chunk, request.clock, |part| {
@@ -390,6 +403,7 @@ impl SplunkBacktest {
         request: &BinsRequest,
     ) -> Result<Bins, ConnectorError> {
         let tenant = cx.tenant.label.tenant.clone();
+        self.vet(cx, &request.text).await?;
         let chunk = chunk_length(request.chunk_hint, request.bin);
         let joined = self
             .joined(cx, request.span, chunk, request.clock, |part| {
@@ -716,6 +730,90 @@ impl SplunkBacktest {
         }
     }
 
+    /// Checks a text with a macro as it will run: a macro is opaque to the
+    /// parser, so the tenant's read-only search parser expands it (`GET
+    /// search/parser`, `parse_only`), and the expansion is checked for the
+    /// commands that write and for a `rest` that is not a `GET`, again until no
+    /// macro is left, at most [`MAX_MACRO_DEPTH`] times. A text without a macro
+    /// sends nothing here. A parser that fails, answers with no expansion or
+    /// the text it was given, or a macro still there after the last level, is
+    /// a refusal naming the macro, and nothing is sent.
+    async fn vet(&self, cx: TenantContext<'_>, text: &str) -> Result<(), ConnectorError> {
+        let tenant = cx.tenant.label.tenant.clone();
+        let mut current = spl_search(text);
+        let mut last = String::new();
+        for expansions in 0..=MAX_MACRO_DEPTH {
+            match inspect(&current) {
+                // The rule's own text that does not parse is `assemble`'s to
+                // refuse; an expansion that does not is refused here.
+                Inspected::Unreadable if expansions == 0 => return Ok(()),
+                Inspected::Unreadable => break,
+                Inspected::Writes(command) => {
+                    return Err(unplaceable(&tenant, &TextError::Writes(command)));
+                }
+                Inspected::Rest => return Err(unplaceable(&tenant, &TextError::Rest)),
+                Inspected::Clean => return Ok(()),
+                Inspected::Macro(name) => last = name,
+            }
+            if expansions == MAX_MACRO_DEPTH {
+                break;
+            }
+            current = self.expand(cx, &current, &last).await?;
+        }
+        Err(unplaceable(&tenant, &TextError::Macro(last)))
+    }
+
+    /// `text` with its macros expanded by the tenant's parser.
+    async fn expand(
+        &self,
+        cx: TenantContext<'_>,
+        text: &str,
+        name: &str,
+    ) -> Result<String, ConnectorError> {
+        let tenant = cx.tenant.label.tenant.clone();
+        let refused = || unplaceable(&tenant, &TextError::Macro(name.to_owned()));
+        let query = url::form_urlencoded::Serializer::new(String::new())
+            .extend_pairs([("q", text), ("parse_only", "t"), ("output_mode", "json")])
+            .finish();
+        let path = format!("{}search/parser?{query}", Splunk::namespace(cx)?);
+        let called = self
+            .call(cx, crate::transport::Method::GET, &path, None)
+            .await?;
+        let Called::Answer(answer) = called else {
+            return Err(refused());
+        };
+        if answer.status != 200 {
+            return Err(refused());
+        }
+        let body = answer.json().ok_or_else(refused)?;
+        // The commands the parser lists are checked by name beside the text.
+        if let Some(Json::Array(commands)) = body.get("commands") {
+            for command in commands {
+                let name = cell_text(command.get("command")).to_ascii_lowercase();
+                if let Some(writes) = WRITING.iter().find(|writes| **writes == name) {
+                    return Err(unplaceable(&tenant, &TextError::Writes(writes)));
+                }
+            }
+        }
+        let part = |key: &str| {
+            body.get(key)
+                .and_then(Json::as_str)
+                .map(str::trim)
+                .filter(|part| !part.is_empty())
+                .map(str::to_owned)
+        };
+        let expanded = match (part("eventsSearch"), part("reportsSearch")) {
+            (Some(events), Some(reports)) => format!("{events}\n| {reports}"),
+            (Some(only), None) | (None, Some(only)) => only,
+            (None, None) => return Err(refused()),
+        };
+        // An answer that expanded nothing would ask again for ever.
+        if expanded == text {
+            return Err(refused());
+        }
+        Ok(expanded)
+    }
+
     /// Every index the tenant lists, one row for each server that holds it
     /// (`splunk_server=*`). `None` when the answer is partial or cut.
     async fn index_rows(
@@ -793,7 +891,8 @@ impl SplunkBacktest {
     /// How long the data of a rule is kept: the shortest period over exactly
     /// the `indexes` it names (an internal index included, a disabled one
     /// not), or, when it names none, over every enabled non-internal index. An
-    /// index with no stated period is left out. `None` when it cannot say.
+    /// index with no stated period is left out. `None` when it cannot say,
+    /// an index it names that the tenant does not list included.
     ///
     /// # Errors
     ///
@@ -812,6 +911,14 @@ impl SplunkBacktest {
         let Some(rows) = self.index_rows(cx).await? else {
             return Ok(None);
         };
+        // An index the tenant does not list: cannot say, not the shortest of
+        // those it does.
+        if indexes
+            .iter()
+            .any(|name| !rows.iter().any(|row| &row.title == name))
+        {
+            return Ok(None);
+        }
         Ok(rows
             .iter()
             .filter(|row| !row.disabled && indexes.contains(&row.title))
@@ -930,6 +1037,10 @@ pub enum TextError {
     /// A command of the text writes on the tenant ([`WRITING`]).
     #[error("it has the command {0}, which writes")]
     Writes(&'static str),
+    /// A macro the tenant's parser could not expand to a search this file can
+    /// check (the name of the macro, as the text calls it).
+    #[error("its macro {0} cannot be expanded through the tenant")]
+    Macro(String),
     /// A `rest` command with a `method` that is not `GET`.
     #[error("its rest command is not a GET")]
     Rest,
@@ -981,6 +1092,51 @@ fn writing(root: &SyntaxNode) -> Option<&'static str> {
         let name = stage_name(&stage);
         WRITING.iter().find(|writes| **writes == name).copied()
     })
+}
+
+/// What the tree of a text says of it.
+enum Inspected {
+    /// It does not parse, or holds no search.
+    Unreadable,
+    /// A command that writes.
+    Writes(&'static str),
+    /// A `rest` that is not a `GET`.
+    Rest,
+    /// A macro, by name, which only the tenant can expand.
+    Macro(String),
+    /// Nothing to expand, nothing that writes.
+    Clean,
+}
+
+/// `text` read on its tree.
+fn inspect(text: &str) -> Inspected {
+    let Some(root) = tree(text) else {
+        return Inspected::Unreadable;
+    };
+    if let Some(command) = writing(&root) {
+        return Inspected::Writes(command);
+    }
+    if rest_writes(&root) {
+        return Inspected::Rest;
+    }
+    first_macro(&root).map_or(Inspected::Clean, Inspected::Macro)
+}
+
+/// The name of the first macro of `root` (`name` of `` `name(args)` ``), at any
+/// depth, as the text calls it.
+fn first_macro(root: &SyntaxNode) -> Option<String> {
+    let call = root
+        .descendants()
+        .find(|node| node.kind() == K::MACRO_CALL)?;
+    let text = call.text().to_string();
+    let name: String = text
+        .trim()
+        .trim_start_matches('`')
+        .chars()
+        .take_while(|c| !matches!(c, '(' | '`'))
+        .take(80)
+        .collect();
+    Some(name.trim().to_owned())
 }
 
 /// Whether a `rest` stage of `root` names a `method` other than `get`: read
@@ -1427,6 +1583,7 @@ impl Backtester for SplunkBacktest {
             }
             let text = assemble(&request.filter.count_query, &[])
                 .map_err(|error| unplaceable(&tenant, &error))?;
+            self.vet(cx, &request.filter.count_query).await?;
             let results = self.search(cx, &text, request.span).await?;
             // A search the limits cut counts a lower bound, which is partial.
             let partial = results.partial || results.truncated;
@@ -1693,6 +1850,9 @@ mod tests {
             "sendemail" => " to=x",
             "map" => " search=\"search index=b\"",
             "savedsearch" => " x",
+            "dbxquery" => " query=\"select 1\"",
+            "dbxlookup" => " x",
+            "fit" => " LinearRegression y from x into m",
             "runshellscript" => " x.sh",
             "summaryindex" => " index=x",
             "sichart" | "sistats" | "sitimechart" | "sitop" | "sirare" => " count by x",

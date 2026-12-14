@@ -1645,7 +1645,7 @@ async fn a_row_with_no_time_is_read_inside_the_last_bin_of_the_span() {
 #[tokio::test]
 async fn a_rule_naming_its_indexes_is_read_on_exactly_those_internal_ones_included() {
     let named = |names: &[&str]| -> Vec<String> { names.iter().map(|n| (*n).to_owned()).collect() };
-    let cases: [(Vec<String>, Option<u64>); 6] = [
+    let cases: [(Vec<String>, Option<u64>); 7] = [
         // `main` keeps 90 days on its shortest server
         (named(&["main"]), Some(90 * DAY)),
         (named(&["main", "web"]), Some(30 * DAY)),
@@ -1655,6 +1655,9 @@ async fn a_rule_naming_its_indexes_is_read_on_exactly_those_internal_ones_includ
         // a disabled index holds no data, an unknown one is not listed
         (named(&["old"]), None),
         (named(&["nowhere"]), None),
+        // one named index the tenant does not list: cannot say, not the
+        // shortest of the ones it does
+        (named(&["main", "nowhere"]), None),
     ];
     for (indexes, expected) in cases {
         let stand = Stand::new().await;
@@ -1718,4 +1721,328 @@ async fn a_period_of_zero_or_less_is_unknown_for_that_index_not_a_retention_of_n
         stand.backtester().retention(stand.cx()).await.unwrap(),
         None
     );
+}
+
+// --- macros, expanded through the tenant --------------------------------
+
+const PARSER: &str = "/servicesNS/nobody/search/search/parser";
+
+/// The parser's answer: the events search, macros expanded.
+fn expansion(events: &str) -> serde_json::Value {
+    serde_json::json!({"eventsSearch": events, "reportsSearch": "", "commands": [{"command": "search"}]})
+}
+
+fn macro_request(text: &str) -> RowsRequest {
+    RowsRequest {
+        text: text.into(),
+        ..rows_request("2026-12-01T10:00:00Z", "2026-12-01T11:00:00Z")
+    }
+}
+
+#[tokio::test]
+async fn a_macro_that_expands_to_a_writer_is_refused_and_no_job_is_created() {
+    let stand = Stand::new().await;
+    stand
+        .mount(
+            "GET",
+            PARSER,
+            200,
+            &expansion("search index=a | outputlookup x.csv"),
+        )
+        .await;
+    let error = stand
+        .backtester()
+        .rows(stand.cx(), &macro_request("index=a `exfiltrate(1)`"))
+        .await
+        .unwrap_err();
+    assert_eq!(
+        error.to_string(),
+        "the backtest will not send the rule's search on soc: it has the command outputlookup, which writes"
+    );
+    assert!(matches!(error, ConnectorError::Refused { .. }));
+    // the parser was asked, nothing else
+    let seen = stand.seen().await;
+    assert_eq!(seen.len(), 1);
+    assert_eq!(
+        (seen[0].method.as_str(), seen[0].path.as_str()),
+        ("GET", PARSER)
+    );
+    assert!(seen[0].query.contains("parse_only=t"), "{}", seen[0].query);
+    assert!(
+        seen[0].query.contains("output_mode=json"),
+        "{}",
+        seen[0].query
+    );
+}
+
+#[tokio::test]
+async fn a_macro_expanding_to_a_rest_that_is_not_a_get_is_refused() {
+    let stand = Stand::new().await;
+    stand
+        .mount(
+            "GET",
+            PARSER,
+            200,
+            &expansion("| rest /services/x method=post"),
+        )
+        .await;
+    let error = stand
+        .backtester()
+        .rows(stand.cx(), &macro_request("`m`"))
+        .await
+        .unwrap_err();
+    assert_eq!(
+        error.to_string(),
+        "the backtest will not send the rule's search on soc: its rest command is not a GET"
+    );
+    assert_eq!(stand.posts().await.len(), 0);
+}
+
+#[tokio::test]
+async fn a_writer_in_the_commands_the_parser_lists_is_refused_too() {
+    let stand = Stand::new().await;
+    let mut answer = expansion("search index=a");
+    answer["commands"] = serde_json::json!([{"command": "search"}, {"command": "SendAlert"}]);
+    stand.mount("GET", PARSER, 200, &answer).await;
+    let error = stand
+        .backtester()
+        .rows(stand.cx(), &macro_request("index=a `m`"))
+        .await
+        .unwrap_err();
+    assert_eq!(
+        error.to_string(),
+        "the backtest will not send the rule's search on soc: it has the command sendalert, which writes"
+    );
+    assert_eq!(stand.posts().await.len(), 0);
+}
+
+#[tokio::test]
+async fn a_clean_macro_is_sent_as_written_for_the_server_to_expand() {
+    let stand = Stand::new().await;
+    stand
+        .mount(
+            "GET",
+            PARSER,
+            200,
+            &expansion("search index=win EventCode=4625"),
+        )
+        .await;
+    stand.job(&fixture("job_done"), &fixture("rows")).await;
+    let rows = stand
+        .backtester()
+        .rows(
+            stand.cx(),
+            &macro_request("index=win `windows_failed_logons`"),
+        )
+        .await
+        .unwrap();
+    assert_eq!(rows.observations.len(), 3);
+    let search = form(&stand.posts().await[0])[0].1.clone();
+    assert!(
+        search.starts_with("search index=win `windows_failed_logons`\n| eval"),
+        "{search}"
+    );
+    // the parser is asked once, with the rule's text
+    let asked: Vec<_> = stand
+        .seen()
+        .await
+        .into_iter()
+        .filter(|seen| seen.path == PARSER)
+        .collect();
+    assert_eq!(asked.len(), 1);
+}
+
+#[tokio::test]
+async fn a_text_without_a_macro_never_asks_the_parser() {
+    let stand = Stand::new().await;
+    stand.job(&fixture("job_done"), &fixture("rows")).await;
+    stand
+        .backtester()
+        .rows(stand.cx(), &macro_request("index=win"))
+        .await
+        .unwrap();
+    assert!(stand.seen().await.iter().all(|seen| seen.path != PARSER));
+}
+
+#[tokio::test]
+async fn a_nested_macro_is_expanded_again_and_a_writer_at_the_second_level_is_refused() {
+    // the first expansion still holds a macro; the second is clean or not
+    for (second, writes) in [
+        ("search index=win", false),
+        ("search index=win | collect index=x", true),
+    ] {
+        let stand = Stand::new().await;
+        Mock::given(method("GET"))
+            .and(path(PARSER))
+            .respond_with(move |request: &Request| {
+                let q = request
+                    .url
+                    .query_pairs()
+                    .find(|(key, _)| key == "q")
+                    .unwrap()
+                    .1
+                    .into_owned();
+                if q.contains("`outer`") {
+                    ResponseTemplate::new(200).set_body_json(expansion("search index=win `inner`"))
+                } else {
+                    ResponseTemplate::new(200).set_body_json(expansion(second))
+                }
+            })
+            .mount(&stand.server)
+            .await;
+        stand.job(&fixture("job_done"), &fixture("rows")).await;
+        let result = stand
+            .backtester()
+            .rows(stand.cx(), &macro_request("`outer`"))
+            .await;
+        let asked = stand
+            .seen()
+            .await
+            .into_iter()
+            .filter(|seen| seen.path == PARSER)
+            .count();
+        assert_eq!(asked, 2, "{second}");
+        if writes {
+            assert_eq!(
+                result.unwrap_err().to_string(),
+                "the backtest will not send the rule's search on soc: it has the command collect, which writes"
+            );
+            assert_eq!(stand.posts().await.len(), 0);
+        } else {
+            assert_eq!(result.unwrap().observations.len(), 3);
+        }
+    }
+}
+
+#[tokio::test]
+async fn a_macro_still_there_after_eight_expansions_is_refused_naming_it() {
+    let stand = Stand::new().await;
+    let calls = std::sync::atomic::AtomicUsize::new(0);
+    Mock::given(method("GET"))
+        .and(path(PARSER))
+        .respond_with(move |_: &Request| {
+            // every answer holds a new macro
+            let n = calls.fetch_add(1, std::sync::atomic::Ordering::SeqCst) + 1;
+            ResponseTemplate::new(200).set_body_json(expansion(&format!("search index=win `m{n}`")))
+        })
+        .mount(&stand.server)
+        .await;
+    let error = stand
+        .backtester()
+        .rows(stand.cx(), &macro_request("`m0`"))
+        .await
+        .unwrap_err();
+    assert!(
+        error
+            .to_string()
+            .starts_with("the backtest will not send the rule's search on soc: its macro m8 "),
+        "{error}"
+    );
+    assert!(
+        error
+            .to_string()
+            .ends_with("cannot be expanded through the tenant")
+    );
+    let asked = stand.seen().await.len();
+    assert_eq!(asked, 8);
+    assert_eq!(stand.posts().await.len(), 0);
+}
+
+#[tokio::test]
+async fn a_parser_that_fails_or_expands_nothing_refuses_the_text_naming_the_macro() {
+    let refused = "the backtest will not send the rule's search on soc: its macro get_notable_index cannot be expanded through the tenant";
+    let bad_request = serde_json::json!({"messages": [{"type": "FATAL", "text": format!("macro {SECRET} unknown")}]});
+    let cases: Vec<(u16, serde_json::Value)> = vec![
+        (400, bad_request.clone()),
+        (404, bad_request),
+        // no expansion at all
+        (200, serde_json::json!({"commands": []})),
+        (
+            200,
+            serde_json::json!({"eventsSearch": "", "reportsSearch": ""}),
+        ),
+        // the text it was given: nothing was expanded
+        (200, expansion("search index=a `get_notable_index`")),
+        // not JSON
+        (200, serde_json::json!("sign in")),
+    ];
+    for (status, body) in cases {
+        let stand = Stand::new().await;
+        stand.mount("GET", PARSER, status, &body).await;
+        let error = stand
+            .backtester()
+            .rows(stand.cx(), &macro_request("index=a `get_notable_index`"))
+            .await
+            .unwrap_err();
+        assert_eq!(error.to_string(), refused, "{status} {body}");
+        assert!(matches!(error, ConnectorError::Refused { .. }));
+        let shown = format!("{error:?}");
+        assert!(!shown.contains(SECRET), "{shown}");
+        assert_eq!(stand.posts().await.len(), 0);
+    }
+}
+
+#[tokio::test]
+async fn a_parser_that_is_cut_refuses_the_text() {
+    let stand = Stand::new().await;
+    Mock::given(method("GET"))
+        .and(path(PARSER))
+        .respond_with(ResponseTemplate::new(504))
+        .mount(&stand.server)
+        .await;
+    let error = stand
+        .backtester()
+        .rows(stand.cx(), &macro_request("index=a `m`"))
+        .await
+        .unwrap_err();
+    assert!(matches!(error, ConnectorError::Refused { .. }), "{error:?}");
+    assert_eq!(stand.seen().await.len(), 1);
+}
+
+#[tokio::test]
+async fn a_parser_that_refuses_the_token_is_an_authentication_error() {
+    let stand = Stand::new().await;
+    stand.mount("GET", PARSER, 403, &vendor_body()).await;
+    let error = stand
+        .backtester()
+        .rows(stand.cx(), &macro_request("index=a `m`"))
+        .await
+        .unwrap_err();
+    assert!(
+        matches!(error, ConnectorError::Authentication { .. }),
+        "{error:?}"
+    );
+}
+
+#[tokio::test]
+async fn a_count_search_and_a_bins_request_with_a_macro_are_expanded_too() {
+    let stand = Stand::new().await;
+    stand
+        .mount(
+            "GET",
+            PARSER,
+            200,
+            &expansion("search index=a | outputlookup x.csv"),
+        )
+        .await;
+    let error = stand
+        .backtester()
+        .source_events(
+            stand.cx(),
+            &source_request(LanguageId::Spl, "index=win `m` | stats count"),
+        )
+        .await
+        .unwrap_err();
+    assert!(error.to_string().contains("outputlookup"), "{error}");
+    let bins = BinsRequest {
+        text: "index=win `m`".into(),
+        ..bins_request("2026-12-01T10:00:00Z", "2026-12-01T10:15:00Z")
+    };
+    let error = stand
+        .backtester()
+        .bins(stand.cx(), &bins)
+        .await
+        .unwrap_err();
+    assert!(error.to_string().contains("outputlookup"), "{error}");
+    assert_eq!(stand.posts().await.len(), 0);
 }

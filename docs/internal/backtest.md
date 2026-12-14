@@ -374,7 +374,7 @@ A run is a search job (`POST search/jobs`, polled, then its results in pages of 
 `latest_time` and its end as `now`; the rule's text is sent as it is (`Rebase::JobParameter`) with stages appended
 (`eval opentide_at`, then `table` or `bin` and `stats`), and the whole is parsed again on the syntax tree and must end in
 exactly those stages. A text that does not parse, or has a command that writes (`outputlookup`, `collect`, `sendalert`,
-`delete`, ...), is refused and nothing is sent.
+`delete`, ...), is refused and nothing is sent. A macro is expanded through the tenant's read-only `search/parser` (up to 8 levels) and the expansion is checked the same way; a parser that fails, or a macro left after 8 levels, refuses the text.
 
 - **Never a smaller count with no flag.** A finalized job (`isFinalized`, after `max_time`), a gateway `504`, the request's
   timeout and 500,000 rows are `truncated`; a `WARN`, `ERROR` or `FATAL` message (by its type, never its text) is
