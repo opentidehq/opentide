@@ -1,0 +1,9 @@
+# Source: https://learn.microsoft.com/en-us/azure/sentinel/create-analytics-rules
+# Behaviour: a frequency that is not a Sentinel duration is unsupported, naming the field
+block:
+  query: SecurityEvent | where EventID == 4625
+  scheduling:
+    frequency: hourly
+    lookback: PT1H
+  grouping:
+    event: SingleAlert

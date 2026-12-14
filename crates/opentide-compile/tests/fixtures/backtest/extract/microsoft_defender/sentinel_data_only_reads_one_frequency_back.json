@@ -1,0 +1,27 @@
+{
+  "append_search": null,
+  "model": {
+    "cap": null,
+    "correlation": null,
+    "dedup": "None",
+    "group_by": [],
+    "guardrail": null,
+    "suppression": null,
+    "trigger": null,
+    "unit": "per_result"
+  },
+  "not_counted": null,
+  "retention_seconds": null,
+  "schedule": {
+    "clock": "ingest",
+    "delay_seconds": 0,
+    "every_seconds": 10800,
+    "kind": "interval",
+    "lookback_seconds": 10800
+  },
+  "source_note": "the query reads SecurityEvent",
+  "unverified": [
+    "a run is modelled as raising an alert for every result: a cap of 150 alerts per run is not modelled (unverified, RFC 0023 question 13)",
+    "runs that see the same entities are modelled as raising an alert each: deduplication by entity is not modelled (unverified, RFC 0023 question 13)"
+  ]
+}

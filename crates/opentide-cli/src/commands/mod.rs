@@ -8,6 +8,7 @@
 //! before the outcome line. `app::Run::emit_report` writes it in the run's
 //! mode.
 
+pub mod backtest;
 pub(crate) mod completion;
 pub(crate) mod cve;
 pub(crate) mod deploy;

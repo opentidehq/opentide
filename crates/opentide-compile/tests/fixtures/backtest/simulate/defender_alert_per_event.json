@@ -1,0 +1,36 @@
+{
+  "behaviour": "Defender alert_per_event: one alert per result",
+  "source": "RFC 0023 Appendix A.2; Microsoft Learn, 'Create and manage custom detection rules' (alert grouping, default).",
+  "verified": true,
+  "window": {
+    "from": "2026-12-01T00:00:00Z",
+    "to": "2026-12-03T00:00:00Z"
+  },
+  "model": {
+    "unit": "per_result"
+  },
+  "read": {
+    "lookback": "1h",
+    "delay": "0s"
+  },
+  "cases": [
+    {
+      "name": "three_rows",
+      "runs": [
+        "2026-12-01T10:00:00Z"
+      ],
+      "observations": [
+        {
+          "at": "2026-12-01T09:30:00Z",
+          "count": 3
+        }
+      ],
+      "expected": {
+        "daily": [
+          3,
+          0
+        ]
+      }
+    }
+  ]
+}
