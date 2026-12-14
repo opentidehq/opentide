@@ -1,0 +1,28 @@
+{
+  "synthetic": "synthetic: shaped from Datadog's documented historical-job API (beta), not recorded from a tenant; `jobStatus` values, the unit of `from`/`to` and the job limits are not in its documentation; Datadog's `backtest` capability stays `no` until issue 18 replaces it with a recording.",
+  "status": 200,
+  "body": {
+    "data": [
+      {
+        "id": "sig-52",
+        "type": "signal",
+        "attributes": {
+          "attributes": {
+            "usr": {
+              "name": "bob"
+            },
+            "host": "web-1"
+          },
+          "timestamp": "2026-12-01T11:00:00.000Z",
+          "message": "vendor-words-must-not-reach-a-result",
+          "tags": []
+        }
+      }
+    ],
+    "meta": {
+      "status": "done",
+      "request_id": "synthetic",
+      "elapsed": 9
+    }
+  }
+}

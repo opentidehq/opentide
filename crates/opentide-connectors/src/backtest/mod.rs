@@ -40,6 +40,20 @@ use opentide_core::LanguageId;
 use crate::connector::{BoxFuture, TenantContext, TimeWindow};
 use crate::error::ConnectorError;
 
+tokio::task_local! {
+    /// The `execute` call the work belongs to, so that what a dropped request
+    /// leaves running is waited for, and reported, by the run it came from.
+    pub(crate) static RUN: u64;
+}
+
+/// The next run's id (0 is the id outside any `execute`).
+pub(crate) static NEXT_RUN: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+/// The id of the run the caller is in: 0 outside an `execute`.
+pub(crate) fn run_id() -> u64 {
+    RUN.try_with(|id| *id).unwrap_or(0)
+}
+
 pub mod cache;
 pub mod exec;
 pub mod kql;
@@ -50,6 +64,7 @@ pub mod slots;
 pub mod carbon_black;
 pub mod crowdstrike;
 pub mod datadog;
+pub mod datadog_jobs;
 pub mod elastic;
 pub mod exabeam;
 pub mod google_secops;
@@ -279,6 +294,48 @@ pub trait Backtester: Send + Sync {
         cx: TenantContext<'a>,
         request: &'a NativeRequest,
     ) -> BoxFuture<'a, Result<NativeAlerts, ConnectorError>>;
+
+    /// Told, once the tenant is connected (`backtest_connection`), what its
+    /// `[tenants.backtest]` makes of the run (`settings`) and which tenant it
+    /// is (`tenant`): a backtester whose native plan writes (Datadog's job)
+    /// allows it for exactly that tenant when `settings` makes the plan
+    /// [`Native::Allowed`](crate::tenant::Native::Allowed), and **withdraws**
+    /// any earlier permission otherwise, so a process that connects again after
+    /// a configuration change fails closed. The default does nothing.
+    ///
+    /// The command calls it right after `backtest_connection`, with the
+    /// `Tenant` and the `Backtest` that returned (TODO(#3667)).
+    fn configure(&self, tenant: &crate::tenant::Tenant, settings: &crate::tenant::Backtest) {
+        let _ = (tenant, settings);
+    }
+
+    /// Waits, for a bounded time, for what the backtester left running on its
+    /// own after a request of **this run** was dropped (a cancelled run or an
+    /// expired deadline does not stop a historical job's cleanup), and returns
+    /// what it could not clean up: the jobs that may remain on a tenant, each
+    /// named, for the run to report. The run awaits it before it returns, so a
+    /// run that ends on its own leaves no delete pending; another run's work
+    /// is not waited for, and a caller outside `execute` (run 0) shares one
+    /// list with every other. The wait is bounded, and a process that exits
+    /// before it ends (a second Ctrl-C, a hard exit) leaves a job on the
+    /// tenant: `datadog_jobs::pending_jobs` names it for the exit path to print.
+    ///
+    /// `TODO(#3667)`: the backtest command must (1) on the first Ctrl-C keep
+    /// the process alive while `settle` runs, up to the settle bound, printing
+    /// that Datadog jobs are being cleaned up and that a second Ctrl-C
+    /// abandons them, and not run `execute` under a `select!` that drops it
+    /// on cancel; (2) on a second Ctrl-C, or when the grace runs out, print
+    /// every name from `datadog_jobs::pending_jobs()` to standard error
+    /// before it exits; (3) report `ExecError::job_may_remain` as the note
+    /// `job_may_remain` on its `unreachable` result, classifying an
+    /// `ExecError` through `reason()`, `cause()` and `job_may_remain()`, never
+    /// by matching its variants; (4) a `tokio::spawn` around `execute`
+    /// carries the caller's `tracing` dispatcher
+    /// (`with_current_subscriber`), or the log of a job that may remain is lost.
+    /// The default has nothing to wait for or report.
+    fn settle(&self) -> BoxFuture<'_, Vec<String>> {
+        Box::pin(async { Vec::new() })
+    }
 }
 
 /// The platform's own alert store, which `--calibrate` counts a deployed rule's

@@ -483,7 +483,8 @@ exit: 0
               "state_reset",
               "exception_pending",
               "exception_expired",
-              "config_changed"
+              "config_changed",
+              "job_may_remain"
             ],
             "type": "string"
           },
