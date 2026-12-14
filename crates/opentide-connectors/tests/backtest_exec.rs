@@ -14,6 +14,7 @@ use std::time::Duration;
 use jiff::Timestamp;
 use opentide_analysis::backtest::SourceFilter;
 use opentide_compile::Json;
+use opentide_compile::backtest::sample::{Stratum, extrapolate};
 use opentide_compile::backtest::{
     Alert, AlertModel, Clock, Daily, Extracted, Fidelity, LowerBound, Measurement, Note,
     Observation, PlanKind, Run, Schedule, SimError, Simulated, Window,
@@ -138,6 +139,7 @@ fn plan(kind: PlanKind, fidelity: Fidelity, queries: Vec<PlannedQuery>) -> Plan 
         phases: vec![Phase {
             anchor: Duration::ZERO,
             runs: Vec::new(),
+            population: 0,
         }],
         queries,
         required: TimeWindow {
@@ -145,6 +147,7 @@ fn plan(kind: PlanKind, fidelity: Fidelity, queries: Vec<PlannedQuery>) -> Plan 
             end: window().to,
         },
         notes: Vec::new(),
+        fallback: None,
     }
 }
 
@@ -1138,4 +1141,317 @@ fn the_simulators_failure_is_the_executors() {
         "simulate::x is not modelled yet (backtest epic #3632)"
     );
     assert_eq!(error.reason(), "simulator");
+}
+
+// ---- a sample of the runs, and the fallback ----------------------------
+
+/// A run at six in the morning of day `day` of the window, reading the hour
+/// before.
+fn morning_run(day: u64) -> Run {
+    let t = window()
+        .from
+        .checked_add(Duration::from_hours(24 * day + 6))
+        .unwrap();
+    Run {
+        t,
+        read_from: t.checked_sub(Duration::from_hours(1)).unwrap(),
+        read_to: t,
+    }
+}
+
+/// One alert per row a run reads, raised at the run's time, as the platform
+/// does.
+fn at_run_time(
+    _: &AlertModel,
+    runs: &[Run],
+    rows: &[Observation],
+    window: &Window,
+) -> Result<Simulated, SimError> {
+    let first = window.from.as_second().div_euclid(86_400);
+    let mut daily = vec![0u32; window.days() as usize];
+    let mut alerts = Vec::new();
+    for run in runs {
+        for row in rows {
+            if run.read_from <= row.at && row.at < run.read_to {
+                let day = usize::try_from(run.t.as_second().div_euclid(86_400) - first).unwrap();
+                daily[day] += 1;
+                alerts.push(Alert::new(run.t));
+            }
+        }
+    }
+    Ok(Simulated {
+        alerts,
+        daily: Daily::new(daily),
+        ..Simulated::default()
+    })
+}
+
+fn sampled_plan() -> Plan {
+    let runs: Vec<Run> = (0..14).map(morning_run).collect();
+    let queries = runs
+        .iter()
+        .enumerate()
+        .map(|(day, run)| {
+            rows_query(
+                &run.read_from.to_string(),
+                &run.read_to.to_string(),
+                Some((0, day)),
+            )
+        })
+        .collect();
+    let mut sampled = plan(PlanKind::RunByRun, Fidelity::Replayed, queries);
+    sampled.phases[0].runs = runs;
+    // Four runs a day in the window; one of them was sampled.
+    sampled.phases[0].population = 56;
+    sampled.notes = vec![Note::Sampled];
+    sampled
+}
+
+/// The run of a day answers `day % 3` rows.
+fn sampled_fake() -> Fake {
+    let mut fake = Fake::new(limits(5, None, 500_000));
+    fake.rows = Box::new(|_, request| {
+        let day = (request.span.start - window().from).as_secs() / 86_400;
+        let rows = usize::try_from(day % 3).unwrap();
+        Ok(Rows {
+            observations: (0..rows)
+                .map(|_| {
+                    Observation::new(
+                        request
+                            .span
+                            .end
+                            .checked_sub(Duration::from_mins(30))
+                            .unwrap(),
+                    )
+                })
+                .collect(),
+            ..Rows::default()
+        })
+    });
+    fake
+}
+
+#[test]
+fn a_sample_of_the_runs_is_extrapolated_with_its_interval_and_is_estimated() {
+    let rig = Rig::new("sampled");
+    let measured = run_with(
+        &sampled_fake(),
+        &rig,
+        &sampled_plan(),
+        None,
+        &NoCache,
+        &at_run_time,
+    )
+    .unwrap();
+    // Each day: 4 runs, one sampled with `day % 3` alerts.
+    let strata: Vec<Stratum> = (0..14u32)
+        .map(|day| Stratum {
+            population: 4,
+            sampled: vec![day % 3],
+        })
+        .collect();
+    let expected = extrapolate(&strata);
+    assert_eq!(measured.daily, expected.daily);
+    assert_eq!(measured.daily.as_slice()[..4], [0, 4, 8, 0]);
+    assert_eq!(measured.alerts, 52);
+    assert_eq!(measured.interval, Some(expected.interval));
+    assert_eq!(measured.notes, [Note::Sampled]);
+    assert_eq!(measured.fidelity, Some(Fidelity::Estimated));
+    assert_eq!(measured.queries_sent, 14);
+}
+
+#[test]
+fn runs_that_were_not_sampled_have_no_interval() {
+    let rig = Rig::new("not-sampled");
+    let mut whole = sampled_plan();
+    whole.phases[0].population = 14;
+    whole.notes = Vec::new();
+    let measured = run_with(&sampled_fake(), &rig, &whole, None, &NoCache, &at_run_time).unwrap();
+    assert_eq!(measured.interval, None);
+    assert_eq!(measured.notes, []);
+    assert_eq!(measured.fidelity, Some(Fidelity::Replayed));
+    assert_eq!(measured.alerts, 13);
+}
+
+fn with_fallback(fallback: Plan) -> Plan {
+    let mut folded = checked_plan();
+    folded.fallback = Some(Box::new(fallback));
+    folded
+}
+
+fn two_run_fallback() -> Plan {
+    let runs: Vec<Run> = (0..2).map(morning_run).collect();
+    let queries = runs
+        .iter()
+        .enumerate()
+        .map(|(day, run)| {
+            rows_query(
+                &run.read_from.to_string(),
+                &run.read_to.to_string(),
+                Some((0, day)),
+            )
+        })
+        .collect();
+    let mut fallback = plan(PlanKind::RunByRun, Fidelity::Replayed, queries);
+    fallback.phases[0].runs = runs;
+    fallback.phases[0].population = 2;
+    fallback
+}
+
+/// The folded query (the first) and the checks disagree; the fallback's own
+/// queries answer one row a run.
+fn disagreeing_fake() -> Fake {
+    let mut fake = Fake::new(limits(1, None, 500_000));
+    fake.rows = Box::new(|n, request| {
+        Ok(match n {
+            0 => ok_rows(&[]),
+            1..=3 => ok_rows(&["2026-11-20T10:00:00Z"]),
+            _ => Rows {
+                observations: vec![Observation::new(
+                    request
+                        .span
+                        .end
+                        .checked_sub(Duration::from_mins(30))
+                        .unwrap(),
+                )],
+                ..Rows::default()
+            },
+        })
+    });
+    fake
+}
+
+#[test]
+fn a_mismatch_with_a_fallback_measures_the_rule_run_by_run() {
+    let rig = Rig::new("fallback-used");
+    let fake = disagreeing_fake();
+    let measured = run_with(
+        &fake,
+        &rig,
+        &with_fallback(two_run_fallback()),
+        None,
+        &NoCache,
+        &at_run_time,
+    )
+    .unwrap();
+    assert_eq!(measured.plan, Some(PlanKind::RunByRun));
+    assert_eq!(measured.alerts, 2, "the fallback's counts, one a run");
+    assert_eq!(measured.notes, [Note::SelfCheckMismatch]);
+    assert_eq!(measured.fidelity, Some(Fidelity::Replayed));
+    assert_eq!(
+        measured.queries_sent, 6,
+        "the folded replay, its three checks, the fallback's two"
+    );
+    assert_eq!(measured.lower_bound, []);
+}
+
+#[test]
+fn a_sampled_fallback_is_estimated_with_both_notes() {
+    let rig = Rig::new("fallback-sampled");
+    let mut fallback = two_run_fallback();
+    fallback.phases[0].population = 8;
+    fallback.notes = vec![Note::Sampled];
+    let measured = run_with(
+        &disagreeing_fake(),
+        &rig,
+        &with_fallback(fallback),
+        None,
+        &NoCache,
+        &at_run_time,
+    )
+    .unwrap();
+    assert_eq!(measured.notes, [Note::Sampled, Note::SelfCheckMismatch]);
+    assert_eq!(measured.fidelity, Some(Fidelity::Estimated));
+    assert!(measured.interval.is_some());
+}
+
+#[test]
+fn a_fallback_is_not_run_when_the_self_check_agrees() {
+    let rig = Rig::new("fallback-unused");
+    let mut fake = Fake::new(limits(5, None, 500_000));
+    fake.rows = Box::new(|_, _| Ok(ok_rows(&[])));
+    let measured = run_with(
+        &fake,
+        &rig,
+        &with_fallback(two_run_fallback()),
+        None,
+        &NoCache,
+        &per_row,
+    )
+    .unwrap();
+    assert_eq!(measured.plan, Some(PlanKind::Folded));
+    assert_eq!(measured.notes, []);
+    assert_eq!(measured.queries_sent, 4);
+    assert_eq!(fake.total(), 4);
+}
+
+#[test]
+fn a_fallback_that_the_tenant_fails_is_the_tenants_failure() {
+    let rig = Rig::new("fallback-fails");
+    let mut fake = Fake::new(limits(1, None, 500_000));
+    fake.rows = Box::new(|n, _| match n {
+        0 => Ok(ok_rows(&[])),
+        1..=3 => Ok(ok_rows(&["2026-11-20T10:00:00Z"])),
+        _ => Err(unreachable()),
+    });
+    let error = run_with(
+        &fake,
+        &rig,
+        &with_fallback(two_run_fallback()),
+        None,
+        &NoCache,
+        &per_row,
+    )
+    .unwrap_err();
+    assert!(matches!(error, ExecError::Connector(_)));
+    assert_eq!(fake.total(), 5, "no request follows the failed one");
+}
+
+// ---- the real simulator -------------------------------------------------
+
+/// `execute` is `execute_with` and the simulator of `opentide-compile`: one
+/// row in each of two runs' spans is one alert each, on their days.
+#[test]
+fn execute_runs_the_real_simulator() {
+    use opentide_connectors::backtest::exec::execute;
+    let mut fake = Fake::new(limits(5, None, 500_000));
+    fake.rows = Box::new(|_, _| {
+        Ok(Rows {
+            observations: vec![
+                Observation::new(
+                    morning_run(1)
+                        .t
+                        .checked_sub(Duration::from_mins(30))
+                        .unwrap(),
+                ),
+                Observation::new(
+                    morning_run(3)
+                        .t
+                        .checked_sub(Duration::from_mins(30))
+                        .unwrap(),
+                ),
+            ],
+            ..Rows::default()
+        })
+    });
+    let rig = Rig::new("real-simulator");
+    let mut folded = folded_one(0);
+    folded.phases[0].runs = (0..14).map(morning_run).collect();
+    folded.phases[0].population = 14;
+    let (extracted, window) = (extracted(), window());
+    let input = ExecInput {
+        extracted: &extracted,
+        window: &window,
+        budget: None,
+        cache: &NoCache,
+    };
+    let measured = tokio::runtime::Builder::new_current_thread()
+        .enable_time()
+        .start_paused(true)
+        .build()
+        .unwrap()
+        .block_on(execute(&fake, rig.cx(), &folded, input))
+        .unwrap();
+    assert_eq!(measured.alerts, 2);
+    assert_eq!(measured.daily.as_slice()[..5], [0, 1, 0, 1, 0]);
 }

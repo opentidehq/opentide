@@ -1,0 +1,244 @@
+//! Extrapolating a sample of runs to a window (`specs/backtest.md`, Execution
+//! plans, "Cost bound"): past `max_queries_per_rule` the planner replays a
+//! stratified sample of the runs, and each day's count is the sampled runs'
+//! alerts scaled to the runs the day holds, with a 90% interval.
+//!
+//! A pure function of its arguments, like the simulator.
+//!
+//! # The estimator
+//!
+//! A day is a stratum of `population` runs, of which some were sampled
+//! (without replacement); `x` is the alerts of each sampled run.
+//!
+//! - The day's count is `population × mean(x)`.
+//! - Its variance is `population² × (1 − n/population) × s² / n`, `n` the
+//!   sampled runs and `s²` their sample variance; a day that was sampled in
+//!   full (`n ≥ population`) has none.
+//! - One sampled run has no sample variance: its mean stands for it (alerts
+//!   of a run are counts, so a Poisson variance equals its mean).
+//! - A day with runs and none sampled takes the mean alerts of a run over
+//!   every sampled run, with a Poisson variance for its runs.
+//! - Days are independent: the variance of the mean over the window is the
+//!   days' variances summed over the square of their number.
+//!
+//! The interval is `estimate ± 1.645 × sd`, its low end at least 0. The peak's
+//! interval is the highest low and the highest high of the days.
+
+use super::observation::Daily;
+use super::result::{Range, SampleInterval};
+
+/// The z-score of a two-sided 90% interval.
+pub const Z90: f64 = 1.645;
+
+/// One day's runs: how many there were, and the alerts of each that was
+/// sampled.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Stratum {
+    /// The runs of the day before sampling.
+    pub population: u32,
+    /// The alerts each sampled run raised.
+    pub sampled: Vec<u32>,
+}
+
+/// A sample, extrapolated.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Extrapolated {
+    /// Each day's estimate, rounded to whole alerts.
+    pub daily: Daily,
+    /// The 90% intervals of `daily_mean` and `daily_peak`.
+    pub interval: SampleInterval,
+}
+
+/// One day's estimate and its variance.
+fn day(stratum: &Stratum, pooled_mean: f64) -> (f64, f64) {
+    let population = f64::from(stratum.population);
+    let n = stratum.sampled.len();
+    if n == 0 {
+        return (population * pooled_mean, population * pooled_mean);
+    }
+    #[expect(clippy::cast_precision_loss, reason = "a run count is far below 2^52")]
+    let count = n as f64;
+    let mean = stratum.sampled.iter().map(|x| f64::from(*x)).sum::<f64>() / count;
+    let spread = if n == 1 {
+        mean
+    } else {
+        stratum
+            .sampled
+            .iter()
+            .map(|x| (f64::from(*x) - mean).powi(2))
+            .sum::<f64>()
+            / (count - 1.0)
+    };
+    let unsampled = (1.0 - count / population).max(0.0);
+    let variance = if population == 0.0 {
+        0.0
+    } else {
+        population * population * unsampled * spread / count
+    };
+    (population * mean, variance)
+}
+
+/// The days of `strata` extrapolated, in order.
+pub fn extrapolate(strata: &[Stratum]) -> Extrapolated {
+    let sampled_runs: usize = strata.iter().map(|s| s.sampled.len()).sum();
+    let sampled_alerts: f64 = strata
+        .iter()
+        .flat_map(|s| s.sampled.iter())
+        .map(|x| f64::from(*x))
+        .sum();
+    #[expect(clippy::cast_precision_loss, reason = "a run count is far below 2^52")]
+    let pooled_mean = if sampled_runs == 0 {
+        0.0
+    } else {
+        sampled_alerts / sampled_runs as f64
+    };
+
+    let days: Vec<(f64, f64)> = strata.iter().map(|s| day(s, pooled_mean)).collect();
+    #[expect(clippy::cast_precision_loss, reason = "a day count is far below 2^52")]
+    let count = days.len().max(1) as f64;
+    let total: f64 = days.iter().map(|(estimate, _)| estimate).sum();
+    let variance: f64 = days.iter().map(|(_, variance)| variance).sum();
+    let mean = total / count;
+    let sd_mean = variance.sqrt() / count;
+
+    let mut peak = Range {
+        low: 0.0,
+        high: 0.0,
+    };
+    for (estimate, variance) in &days {
+        let sd = variance.sqrt();
+        peak.low = peak.low.max((estimate - Z90 * sd).max(0.0));
+        peak.high = peak.high.max(estimate + Z90 * sd);
+    }
+
+    #[expect(
+        clippy::cast_possible_truncation,
+        clippy::cast_sign_loss,
+        reason = "an estimate is at least 0, and a day's alerts fit u32"
+    )]
+    let daily = Daily::new(
+        days.iter()
+            .map(|(estimate, _)| estimate.round().clamp(0.0, f64::from(u32::MAX)) as u32)
+            .collect(),
+    );
+    Extrapolated {
+        daily,
+        interval: SampleInterval {
+            daily_mean: Range {
+                low: (mean - Z90 * sd_mean).max(0.0),
+                high: mean + Z90 * sd_mean,
+            },
+            daily_peak: peak,
+        },
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn close(a: f64, b: f64) {
+        assert!((a - b).abs() < 1e-9, "{a} is not {b}");
+    }
+
+    fn stratum(population: u32, sampled: &[u32]) -> Stratum {
+        Stratum {
+            population,
+            sampled: sampled.to_vec(),
+        }
+    }
+
+    #[test]
+    fn a_day_sampled_in_full_is_exact_and_has_no_width() {
+        let got = extrapolate(&[stratum(3, &[1, 2, 3])]);
+        assert_eq!(got.daily, Daily::new(vec![6]));
+        close(got.interval.daily_mean.low, 6.0);
+        close(got.interval.daily_mean.high, 6.0);
+        close(got.interval.daily_peak.low, 6.0);
+        close(got.interval.daily_peak.high, 6.0);
+    }
+
+    #[test]
+    fn more_sampled_than_the_population_has_no_width_either() {
+        let got = extrapolate(&[stratum(2, &[1, 2, 3])]);
+        // mean 2 × 2 runs.
+        assert_eq!(got.daily, Daily::new(vec![4]));
+        close(got.interval.daily_mean.high, 4.0);
+    }
+
+    #[test]
+    fn one_sampled_run_stands_for_its_day_with_a_poisson_variance() {
+        // 4 runs, one sampled with 3 alerts: 12; variance 16 × 0.75 × 3 = 36.
+        let got = extrapolate(&[stratum(4, &[3])]);
+        assert_eq!(got.daily, Daily::new(vec![12]));
+        close(got.interval.daily_mean.high, 12.0 + Z90 * 6.0);
+        close(got.interval.daily_mean.low, 12.0 - Z90 * 6.0);
+    }
+
+    #[test]
+    fn two_sampled_runs_use_their_sample_variance() {
+        // 10 runs, [2, 4]: mean 3, s² 2, variance 100 × 0.8 × 2 / 2 = 80.
+        let got = extrapolate(&[stratum(10, &[2, 4])]);
+        assert_eq!(got.daily, Daily::new(vec![30]));
+        close(got.interval.daily_mean.high, 30.0 + Z90 * 80f64.sqrt());
+        close(got.interval.daily_peak.high, 30.0 + Z90 * 80f64.sqrt());
+    }
+
+    #[test]
+    fn the_low_end_is_never_below_zero() {
+        // 4 runs, [1]: 4, variance 16 × 0.75 × 1 = 12, 4 - 1.645 × 3.46 < 0.
+        let got = extrapolate(&[stratum(4, &[1])]);
+        close(got.interval.daily_mean.low, 0.0);
+        close(got.interval.daily_peak.low, 0.0);
+        close(got.interval.daily_mean.high, 4.0 + Z90 * 12f64.sqrt());
+    }
+
+    #[test]
+    fn a_day_with_no_sampled_run_takes_the_pooled_mean() {
+        // Pooled mean 4 over the one sampled run. Day 0: 2 × 4 = 8, variance
+        // 2 × 4 = 8. Day 1: 2 runs, [4]: 8, variance 4 × 0.5 × 4 = 8.
+        let got = extrapolate(&[stratum(2, &[]), stratum(2, &[4])]);
+        assert_eq!(got.daily, Daily::new(vec![8, 8]));
+        // The variances sum to 16: the mean's sd is 4 / 2 = 2.
+        close(got.interval.daily_mean.high, 8.0 + Z90 * 2.0);
+    }
+
+    #[test]
+    fn with_nothing_sampled_anywhere_every_day_is_zero() {
+        let got = extrapolate(&[stratum(5, &[]), stratum(5, &[])]);
+        assert_eq!(got.daily, Daily::new(vec![0, 0]));
+        close(got.interval.daily_mean.high, 0.0);
+    }
+
+    #[test]
+    fn a_day_with_no_runs_is_zero_whatever_was_sampled() {
+        let got = extrapolate(&[stratum(0, &[7])]);
+        assert_eq!(got.daily, Daily::new(vec![0]));
+        close(got.interval.daily_mean.high, 0.0);
+    }
+
+    #[test]
+    fn the_peak_is_the_highest_low_and_the_highest_high_of_the_days() {
+        // Day 0: 3 runs fully sampled [5,5,5]: 15, no width. Day 1: 4 runs,
+        // [2]: 8, variance 16 × 0.75 × 2 = 24.
+        let got = extrapolate(&[stratum(3, &[5, 5, 5]), stratum(4, &[2])]);
+        assert_eq!(got.daily, Daily::new(vec![15, 8]));
+        close(got.interval.daily_peak.low, 15.0);
+        close(
+            got.interval.daily_peak.high,
+            (8.0 + Z90 * 24f64.sqrt()).max(15.0),
+        );
+        // The mean over two days: (15 + 8) / 2, sd sqrt(24) / 2.
+        close(
+            got.interval.daily_mean.high,
+            11.5 + Z90 * 24f64.sqrt() / 2.0,
+        );
+    }
+
+    #[test]
+    fn no_days_is_nothing() {
+        let got = extrapolate(&[]);
+        assert_eq!(got.daily, Daily::new(vec![]));
+        close(got.interval.daily_mean.high, 0.0);
+    }
+}

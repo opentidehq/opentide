@@ -43,6 +43,7 @@ use std::sync::{Arc, Mutex, OnceLock};
 use std::time::Duration;
 
 use jiff::Timestamp;
+use opentide_compile::backtest::sample::{Stratum, extrapolate};
 use opentide_compile::backtest::simulate::simulate;
 use opentide_compile::backtest::{
     AlertModel, Daily, Extracted, Fidelity, LowerBound, Measurement, NotModelled, Note,
@@ -51,7 +52,7 @@ use opentide_compile::backtest::{
 use tokio::sync::Semaphore;
 use tokio::time::Instant;
 
-use super::cache::{Cache, CacheKey};
+use super::cache::{Cache, CacheKey, NoCache};
 use super::plan::{Plan, PlannedRequest};
 use super::{
     Backtester, Bins, BinsRequest, Limits, NativeAlerts, NativeRequest, Rows, RowsRequest,
@@ -194,6 +195,7 @@ pub(crate) async fn run(
         return Ok(kept);
     }
 
+    let started = Instant::now();
     let limits = backtester.limits();
     let gate = Gate::default();
     let limiter = limiter_of(&cx.tenant.label, limits);
@@ -277,6 +279,31 @@ pub(crate) async fn run(
             &mut tally,
         )?
     };
+    if tally.mismatch
+        && !gate.halted()
+        && let Some(fallback) = &plan.fallback
+    {
+        // The folded count is not trusted: the rule is measured run by
+        // run (sampled past the cost bound) in what is left of the budget.
+        let rest = ExecInput {
+            budget: input
+                .budget
+                .map(|left| left.saturating_sub(started.elapsed())),
+            cache: &NoCache,
+            ..input
+        };
+        let mut again = Box::pin(run(backtester, cx, fallback, rest, simulator, now)).await?;
+        let mut notes: BTreeSet<Note> = again.notes.iter().copied().collect();
+        notes.extend(plan.notes.iter().copied());
+        notes.insert(Note::SelfCheckMismatch);
+        again.notes = notes.into_iter().collect();
+        again.queries_sent = again.queries_sent.saturating_add(gate.sent());
+        again.source_events = source.or(again.source_events);
+        if settled(&again) {
+            input.cache.put(key, &again);
+        }
+        return Ok(again);
+    }
     if plan.kind == PlanKind::Estimate {
         tally.notes.insert(Note::Streaming);
     }
@@ -301,17 +328,21 @@ pub(crate) async fn run(
             .summary(u32::try_from(tally.runs).unwrap_or(u32::MAX)),
     );
 
-    // A result cut short is not what the next run will see.
-    let settled = !measured.lower_bound.iter().any(|reason| {
+    if settled(&measured) {
+        input.cache.put(key, &measured);
+    }
+    Ok(measured)
+}
+
+/// Whether a result is what the next run would see too: a result cut short
+/// (out of time, out of quota, a partial answer) is not.
+fn settled(measured: &Measurement) -> bool {
+    !measured.lower_bound.iter().any(|reason| {
         matches!(
             reason,
             LowerBound::TimedOut | LowerBound::QuotaExhausted | LowerBound::Partial
         )
-    });
-    if settled {
-        input.cache.put(key, &measured);
-    }
-    Ok(measured)
+    })
 }
 
 /// What is kept of the answers while the measurement is built.
@@ -323,6 +354,8 @@ struct Tally {
     fidelity: Option<Fidelity>,
     /// The runs of the phase the measurement is of.
     runs: usize,
+    /// Whether the self-check disagreed.
+    mismatch: bool,
 }
 
 impl Tally {
@@ -478,6 +511,7 @@ fn replay(
     let empty: Vec<super::plan::Phase> = vec![super::plan::Phase {
         anchor: Duration::ZERO,
         runs: Vec::new(),
+        population: 0,
     }];
     let phases = if plan.phases.is_empty() {
         &empty
@@ -485,7 +519,7 @@ fn replay(
         &plan.phases
     };
 
-    let mut best: Option<(Measurement, Simulated, usize)> = None;
+    let mut best: Option<(Measurement, bool, usize)> = None;
     for (index, phase) in phases.iter().enumerate() {
         let rows = if plan.kind == PlanKind::RunByRun {
             let ours: Vec<_> = sets
@@ -518,15 +552,34 @@ fn replay(
         measured.alerts = simulated.daily.total();
         measured.daily = simulated.daily.clone();
         measured.would_deactivate = simulated.would_deactivate;
+        // Runs that were sampled stand for those that were not.
+        let sampled = phase.population as usize > phase.runs.len();
+        if sampled {
+            let strata = strata(
+                &runs,
+                &simulated.alerts,
+                &effective,
+                window,
+                phase.population,
+            );
+            let extrapolated = extrapolate(&strata);
+            measured.alerts = extrapolated.daily.total();
+            measured.daily = extrapolated.daily;
+            measured.interval = Some(extrapolated.interval);
+        }
         let better = best
             .as_ref()
             .is_none_or(|(kept, _, _)| measured.daily_mean() > kept.daily_mean());
         if better {
-            best = Some((measured, simulated, runs.len()));
+            best = Some((measured, sampled, runs.len()));
         }
     }
-    let (measured, _, runs) = best.ok_or(NotModelled::new("backtest::exec::phases"))?;
+    let (measured, sampled, runs) = best.ok_or(NotModelled::new("backtest::exec::phases"))?;
     tally.runs = runs;
+    if sampled {
+        tally.notes.insert(Note::Sampled);
+        tally.fidelity = Some(Fidelity::Estimated);
+    }
 
     if plan.kind == PlanKind::Folded {
         let checks: Vec<_> = sets.iter().filter(|(run, _)| run.is_some()).collect();
@@ -541,9 +594,52 @@ fn replay(
         )? {
             tally.notes.insert(Note::SelfCheckMismatch);
             tally.fidelity = Some(Fidelity::Estimated);
+            tally.mismatch = true;
         }
     }
     Ok(measured)
+}
+
+/// The days of the sample of `runs` as strata: each day's share of
+/// `population` (the runs of `window`, spread over its days; fewer when the
+/// effective window is shorter), and the alerts each sampled run raised. An
+/// alert is its run's when it falls at or after the run's time and before the
+/// next sampled run's.
+fn strata(
+    runs: &[Run],
+    alerts: &[opentide_compile::backtest::Alert],
+    effective: &Window,
+    window: &Window,
+    population: u32,
+) -> Vec<Stratum> {
+    let days = effective.days() as usize;
+    let first_day = effective.from.as_second().div_euclid(86_400);
+    let day_of =
+        |at: Timestamp| usize::try_from(at.as_second().div_euclid(86_400) - first_day).ok();
+
+    let whole = u64::from(window.days().max(1));
+    let share = u64::from(population) * days as u64 / whole;
+    let (each, extra) = (share / days.max(1) as u64, share % days.max(1) as u64);
+    let mut strata: Vec<Stratum> = (0..days)
+        .map(|day| Stratum {
+            population: u32::try_from(each + u64::from((day as u64) < extra)).unwrap_or(u32::MAX),
+            sampled: Vec::new(),
+        })
+        .collect();
+
+    let mut counts = vec![0u32; runs.len()];
+    for alert in alerts {
+        let after = runs.partition_point(|run| run.t <= alert.at);
+        if let Some(count) = after.checked_sub(1).and_then(|run| counts.get_mut(run)) {
+            *count += 1;
+        }
+    }
+    for (run, count) in runs.iter().zip(counts) {
+        if let Some(stratum) = day_of(run.t).and_then(|day| strata.get_mut(day)) {
+            stratum.sampled.push(count);
+        }
+    }
+    strata
 }
 
 /// Whether a folded replay disagrees with the runs sent one by one: for each
