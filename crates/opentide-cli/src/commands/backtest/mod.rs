@@ -138,7 +138,7 @@ pub struct Request {
     pub format: render::Format,
 }
 
-pub use opentide_compile::backtest::WindowSpec;
+pub use opentide_compile::backtest::{Window, WindowSpec};
 
 /// A usage error: exit 2, naming the option.
 fn usage(argument: &str, message: impl Into<String>, failure_code: &str) -> Report {
