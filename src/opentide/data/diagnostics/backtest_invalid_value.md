@@ -4,7 +4,7 @@ A value of `backtest.toml`, or of a tenant's `[tenants.backtest]` table, that is
 
 Severity: error. Reported by `opentide validate` (its `configuration` check) and in an editor running `opentide lsp start`, at the value.
 
-**In `backtest.toml`**: a level is `"error"`, `"warning"`, `"info"` or `"off"` (lower case); `window` is whole days from `"1d"` to `"90d"`; `timeout` is a positive whole number and `m`, `h` or `d`; `max_queries_per_rule` is a whole number from 1; `max_exception_days` from 1 to 365; `daily_mean` and `max_increase` are numbers from 0; `daily_peak` is a whole number from 0; `grandfather` is `true` or `false`; `expires` is a date (`2027-01-15`); `rule` is a lower-case canonical UUID; `name`, `reason` and `owner` are not empty or blank. A value of the wrong type is not converted: `daily_peak = 2.5` and `grandfather = "true"` are both refused.
+**In `backtest.toml`**: a level is `"error"`, `"warning"`, `"info"` or `"off"` (lower case); `window` is whole days from `"1d"` to `"90d"`; `timeout` is a positive whole number and `m`, `h` or `d`; `max_queries_per_rule` is a whole number from 1; `max_exception_days` from 1 to 365; `daily_mean` and `max_increase` are finite numbers from 0; `daily_peak` is a whole number from 0; `grandfather` is `true` or `false`; `expires` is a date (`2027-01-15`); `rule` is a lower-case canonical UUID; `name`, `reason` and `owner` are not empty or blank. A value of the wrong type is not converted: `daily_peak = 2.5` and `grandfather = "true"` are both refused.
 
 **In `[tenants.backtest]`**: `native_jobs` is `true` or `false`; every credential is a `$NAME` or `${NAME}` placeholder naming an environment variable. The message names the key and never the value, since these are credentials.
 

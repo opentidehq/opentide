@@ -1,0 +1,63 @@
+# The same two overrides in the other order: precise-high is last, so severity wins on the EMEA tenant too.
+
+
+[config.budget]
+breach = "error"
+
+[[config.overrides]]
+name = "emea-splunk"
+conditions = { platforms = ["splunk"], tenants = ["splunk-soc-emea"] }
+daily_mean = 10
+daily_peak = 40
+
+[[config.overrides]]
+name = "precise-high"
+conditions = { severity = ["High", "Critical"] }
+daily_mean = 2
+daily_peak = 10
+
+[[case]]
+name = "high splunk on emea: severity last"
+rule = "5b8e1c70-3a64-4f0e-9d21-6c4a7e8b2f13"
+platform = "splunk"
+tenant = "splunk-soc-emea"
+[case.expect]
+daily_mean = 2
+daily_peak = 10
+breach = "error"
+unmeasured = "error"
+estimated_breach = "error"
+grandfather = true
+level_if_over = "error"
+notes = []
+[case.expect.from]
+daily_mean = "override precise-high"
+daily_peak = "override precise-high"
+max_increase = "[budget]"
+breach = "[budget]"
+unmeasured = "as breach"
+estimated_breach = "as breach"
+grandfather = "[budget]"
+
+[[case]]
+name = "high splunk on us"
+rule = "5b8e1c70-3a64-4f0e-9d21-6c4a7e8b2f13"
+platform = "splunk"
+tenant = "splunk-soc-us"
+[case.expect]
+daily_mean = 2
+daily_peak = 10
+breach = "error"
+unmeasured = "error"
+estimated_breach = "error"
+grandfather = true
+level_if_over = "error"
+notes = []
+[case.expect.from]
+daily_mean = "override precise-high"
+daily_peak = "override precise-high"
+max_increase = "[budget]"
+breach = "[budget]"
+unmeasured = "as breach"
+estimated_breach = "as breach"
+grandfather = "[budget]"

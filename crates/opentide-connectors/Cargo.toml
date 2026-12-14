@@ -32,6 +32,9 @@ opentide-analysis.workspace = true
 # `cql_with_limit` reads the query's parse tree, not its text (#2813).
 opentide-cql.workspace = true
 opentide-esql.workspace = true
+# The backtester reads a query's syntax tree (clauses it must not send beside
+# its own `fields` and `groupBy`), never its text (#3655).
+opentide-exabeam.workspace = true
 opentide-spl.workspace = true
 # `kql_with_limit` reads a control command off the query's parse tree (#2798).
 opentide-kql.workspace = true
