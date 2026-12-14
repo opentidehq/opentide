@@ -1,0 +1,12 @@
+# Source: https://docs.exabeam.com/en/threat-detection-management/all/threat-detection-management-guide/correlation-rules/create-correlation-rules/correlation-rule-evaluation-delay.html
+# Source: https://developers.exabeam.com/exabeam/reference/search-2
+# Spec: specs/backtest.md, Schedules and runs; RFC 0023 Appendix A
+# Behaviour: Two or more sequences are an ordered correlation over correlation.within, per correlation.group_by.
+block:
+  correlation:
+    within: 1h
+    group_by: [user]
+  sequences:
+    - name: failures
+      query: 'event_type = "login-failure"'
+    - query: 'event_type = "login-success"'

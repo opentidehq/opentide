@@ -1,0 +1,10 @@
+# Source: https://docs.cloud.google.com/chronicle/docs/detection/rule-execution-frequency
+# Source: https://docs.cloud.google.com/chronicle/docs/detection/detection-delays
+# Spec: specs/backtest.md, Schedules and runs; RFC 0023 Appendix A
+# Behaviour: run_frequency unset on a single-event rule: Google's default, modelled as real-time and said to be unverified.
+block:
+  events: |
+    $e.metadata.event_type = "USER_LOGIN"
+    $user = $e.principal.user.userid
+    $host = $e.principal.hostname
+  condition: $e

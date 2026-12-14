@@ -93,9 +93,17 @@ pub struct ArmError {
 }
 
 /// The Sentinel connector.
-#[derive(Debug, Default)]
+#[derive(Debug)]
 pub struct Sentinel {
     tokens: Arc<TokenCache>,
+    /// The read-only backtester (`Platform::backtester`), on the same tokens.
+    backtest: crate::backtest::sentinel::SentinelBacktest,
+}
+
+impl Default for Sentinel {
+    fn default() -> Self {
+        Self::with_tokens(Arc::default())
+    }
 }
 
 impl Sentinel {
@@ -106,7 +114,10 @@ impl Sentinel {
 
     /// A connector whose tokens are kept in *tokens*.
     pub fn with_tokens(tokens: Arc<TokenCache>) -> Self {
-        Self { tokens }
+        Self {
+            backtest: crate::backtest::sentinel::SentinelBacktest::new(Arc::clone(&tokens)),
+            tokens,
+        }
     }
 
     /// A bearer token for *scope*, signing in when none is kept.
@@ -1237,6 +1248,10 @@ impl Platform for Sentinel {
 
     fn auditor(&self) -> Option<&dyn crate::connector::Auditor> {
         Some(self)
+    }
+
+    fn backtester(&self) -> Option<&dyn crate::backtest::Backtester> {
+        Some(&self.backtest)
     }
 }
 

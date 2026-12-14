@@ -1,0 +1,14 @@
+# Source: https://developer.crowdstrike.com/ngsiem/correlation-rules/
+# Source: https://developer.crowdstrike.com/cac/terraform/provider/next-gen-siem/resources/correlation-rule/
+# Spec: specs/backtest.md, Schedules and runs; RFC 0023 Appendix A
+# Behaviour: schedule.start equal to schedule.end: an empty span, refused for the same reason.
+block:
+  query: "#event_simpleName=ProcessRollup2"
+  schedule:
+    frequency: 1h
+    lookback: 1h
+    start: "2026-03-01T00:00:00Z"
+    end: "2026-03-01T00:00:00Z"
+  details:
+    trigger: summary
+    outcome: detection

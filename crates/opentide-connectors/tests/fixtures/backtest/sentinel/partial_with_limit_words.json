@@ -1,0 +1,36 @@
+{
+  "synthetic": true,
+  "answer": {
+    "error": {
+      "code": "PartialError",
+      "message": "timeout exceeded timed out",
+      "details": [
+        {
+          "code": "EngineError",
+          "message": "limit exceeded after a timeout"
+        }
+      ]
+    },
+    "tables": [
+      {
+        "name": "PrimaryResult",
+        "columns": [
+          {
+            "name": "opentide_at",
+            "type": "datetime"
+          },
+          {
+            "name": "Account",
+            "type": "string"
+          }
+        ],
+        "rows": [
+          [
+            "2026-12-01T10:00:00Z",
+            "alice"
+          ]
+        ]
+      }
+    ]
+  }
+}

@@ -1,0 +1,14 @@
+# Source: https://developer.crowdstrike.com/ngsiem/correlation-rules/
+# Source: https://developer.crowdstrike.com/cac/terraform/provider/next-gen-siem/resources/correlation-rule/
+# Spec: specs/backtest.md, Schedules and runs; RFC 0023 Appendix A
+# Behaviour: schedule.start after schedule.end: the rule never runs, so extraction refuses it rather than measure an empty rule as 0 alerts.
+block:
+  query: "#event_simpleName=ProcessRollup2"
+  schedule:
+    frequency: 1h
+    lookback: 1h
+    start: "2026-03-05T00:00:00Z"
+    end: "2026-03-01T00:00:00Z"
+  details:
+    trigger: summary
+    outcome: detection
