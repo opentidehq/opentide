@@ -1,0 +1,337 @@
+//! `opentide drift fix --to repository` for Sysdig, end to end through the
+//! command: a Falco list and a policy name the stand-in tenant (wiremock)
+//! holds otherwise than the repository says are written back to
+//! `platforms/sysdig.toml` (the list's `items`, the policy table's `name`
+//! label), the rest of the file and its comments untouched; and a rule deploy
+//! that would send an entry the run leaves unresolved does not start.
+//!
+//! Every answer here is synthetic, written from the shapes the connector
+//! reads (`tests/fixtures/drift/sysdig`), none recorded from a tenant.
+
+#![cfg(unix)]
+#![expect(clippy::unwrap_used, reason = "a test: a failed set-up is a failure")]
+
+#[path = "common/isolate.rs"]
+mod isolate;
+
+use std::path::Path;
+use std::sync::{Arc, Mutex};
+
+use opentide_cli::env::Env;
+use opentide_cli::json::Json;
+use serde_json::{Value, json};
+use wiremock::{Mock, MockServer, ResponseTemplate};
+
+const TOKEN: &str = "sysdig-stand-in-token-0123";
+
+#[derive(Clone, Default)]
+struct Buffer(Arc<Mutex<Vec<u8>>>);
+
+impl std::io::Write for Buffer {
+    fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+        self.0.lock().unwrap().extend_from_slice(bytes);
+        Ok(bytes.len())
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
+}
+
+/// Runs `opentide <argv>` in `ws`: the exit code, stdout and stderr.
+fn cli(ws: &Path, argv: &[&str]) -> (i32, String, String) {
+    cli_in(ws, argv, &[])
+}
+
+/// [`cli`] with *extra* variables, as CI sets them.
+fn cli_in(ws: &Path, argv: &[&str], extra: &[(&str, &str)]) -> (i32, String, String) {
+    use opentide_cli::logging::Sink;
+    use opentide_cli::{Host, run as run_cli};
+    let stderr = Buffer::default();
+    let sink: Sink = Arc::new(Mutex::new(stderr.clone()));
+    let host = Host {
+        version: "0.28.1".into(),
+        stdout_tty: false,
+        stderr_tty: false,
+        log_sink: sink,
+        cwd: Some(ws.to_path_buf()),
+        width: None,
+        interrupt: opentide_cli::app::Interrupt::default(),
+    };
+    let argv: Vec<String> = argv.iter().map(|arg| (*arg).to_owned()).collect();
+    let mut out = Vec::new();
+    let mut err = stderr.clone();
+    let env = Env::from_pairs(
+        isolate::env()
+            .into_iter()
+            .chain([("SYSDIG_SECURE_API_TOKEN".to_owned(), TOKEN.to_owned())])
+            .chain(
+                extra
+                    .iter()
+                    .map(|(name, value)| ((*name).to_owned(), (*value).to_owned())),
+            ),
+    );
+    let code = run_cli(&argv, &env, &host, &mut out, &mut err);
+    let text = String::from_utf8(stderr.0.lock().unwrap().clone()).unwrap();
+    (code, String::from_utf8(out).unwrap(), text)
+}
+
+fn sent(rt: &tokio::runtime::Runtime, server: &MockServer) -> Vec<String> {
+    rt.block_on(server.received_requests())
+        .unwrap()
+        .iter()
+        .map(|request| format!("{} {}", request.method, request.url.path()))
+        .collect()
+}
+
+/// Records *entries* as the tenant's state file.
+fn record(ws: &Path, entries: &[Value]) {
+    let folder = ws.join(".opentide/states/sysdig-falco");
+    std::fs::create_dir_all(&folder).unwrap();
+    std::fs::write(
+        folder.join("eu3.json"),
+        serde_json::to_string_pretty(&json!({
+            "entries": entries, "schema": "sysdig.falco.state::1.0", "tenant": "eu3"
+        }))
+        .unwrap(),
+    )
+    .unwrap();
+}
+
+const LIST_ID: i64 = 5120;
+const POLICY_ID: i64 = 7;
+const TUNE: &str = "00000000-0000-4000-8099-000000000310";
+
+/// A workspace with one Sysdig tenant, the list `ci_runners` (recorded as
+/// 5120) and a policy table labelled "Managed detections", with a comment
+/// above each to see it kept, and a tuning rule that names the list.
+fn drift_workspace(url: &str) -> tempfile::TempDir {
+    let dir = tempfile::tempdir().unwrap();
+    let platforms = dir.path().join(".opentide/configurations/platforms");
+    std::fs::create_dir_all(&platforms).unwrap();
+    std::fs::write(
+        platforms.join("sysdig.toml"),
+        format!(
+            "[platform]\nenabled = true\nname = \"Sysdig\"\n\n[[tenants]]\nname = \"eu3\"\n\
+             [tenants.setup]\nurl = \"{url}\"\napi_token = \"$SYSDIG_SECURE_API_TOKEN\"\n\n\
+             # The policy opentide's detections join.\n[[tenants.setup.policies]]\nid = {POLICY_ID}\n\
+             name = \"Managed detections\"\n\n# The runners CI uses.\n[[lists]]\nname = \"ci_runners\"\n\
+             tenants = [\"eu3\"]\nitems = [\"gitlab-runner\"]\n"
+        ),
+    )
+    .unwrap();
+    std::fs::create_dir_all(dir.path().join("objects/rules")).unwrap();
+    std::fs::write(
+        dir.path().join("objects/rules/shell.yaml"),
+        format!(
+            "name: Tune the shell rule\nmetadata:\n  uuid: {TUNE}\n  schema: rule::1.0\n  version: 1\n  \
+             created: 2026-01-01\n  modified: 2026-01-02\n  tlp: clear\ndescription: Tunes it.\n\
+             response:\n  alert_severity: High\nconfigurations:\n  sysdig:\n    \
+             schema: platform::sysdig::1.0\n    status: PRODUCTION\n    \
+             append_to_rule: Terminal shell in container\n    \
+             condition: and not proc.name in (ci_runners)\n"
+        ),
+    )
+    .unwrap();
+    record(
+        dir.path(),
+        &[
+            json!({"append": false, "id": LIST_ID.to_string(), "kind": "list", "name": "ci_runners", "version": 3}),
+        ],
+    );
+    dir
+}
+
+/// A tenant that answers the list and the policy as the test holds them.
+fn tenant_holding(items: &[&str], policy_name: &str) -> (tokio::runtime::Runtime, MockServer) {
+    use wiremock::matchers::{method, path};
+    let rt = tokio::runtime::Runtime::new().unwrap();
+    let server = rt.block_on(MockServer::start());
+    rt.block_on(async {
+        Mock::given(method("GET"))
+            .and(path(format!("/api/secure/falco/lists/{LIST_ID}")))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+                "id": LIST_ID, "name": "ci_runners", "append": false, "origin": "Secure UI",
+                "version": 3, "items": {"items": items}
+            })))
+            .mount(&server)
+            .await;
+        Mock::given(method("GET"))
+            .and(path(format!("/api/v2/policies/{POLICY_ID}")))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+                "id": POLICY_ID, "name": policy_name, "type": "falco", "ruleNames": []
+            })))
+            .mount(&server)
+            .await;
+    });
+    (rt, server)
+}
+
+fn fix_rows(document: &Json) -> Vec<&Json> {
+    match document.get("fixes") {
+        Some(Json::Array(rows)) => rows.iter().collect(),
+        _ => Vec::new(),
+    }
+}
+
+fn row_of<'a>(rows: &[&'a Json], kind: &str) -> &'a Json {
+    rows.iter()
+        .find(|row| text(row, "kind") == kind)
+        .unwrap_or_else(|| panic!("no {kind} row in {rows:?}"))
+}
+
+fn text<'a>(row: &'a Json, key: &str) -> &'a str {
+    row.get(key).and_then(Json::as_str).unwrap_or_default()
+}
+
+const FIX: [&str; 5] = ["--json", "drift", "fix", "--platform", "sysdig"];
+
+fn run_fix(ws: &Path, extra: &[&str]) -> (i32, Json, String) {
+    let mut argv: Vec<&str> = FIX.to_vec();
+    argv.extend(extra);
+    let (code, out, err) = cli(ws, &argv);
+    (
+        code,
+        Json::parse(&out).unwrap_or_else(|_| panic!("{out}\n{err}")),
+        err,
+    )
+}
+
+#[test]
+fn a_falco_list_and_a_policy_name_are_written_back_to_sysdig_toml_and_nothing_else_changes() {
+    let (rt, server) = tenant_holding(&["gitlab-runner", "buildkite-agent"], "Renamed by hand");
+    let ws = drift_workspace(&server.uri());
+    let file = ws
+        .path()
+        .join(".opentide/configurations/platforms/sysdig.toml");
+    let before = std::fs::read_to_string(&file).unwrap();
+    let kinds = [
+        "--to",
+        "repository",
+        "--kind",
+        "sysdig_falco_definition",
+        "--kind",
+        "sysdig_policy_name",
+    ];
+    // A dry run plans both and writes nothing.
+    let (code, document, err) = run_fix(ws.path(), &kinds);
+    assert_eq!(code, 0, "{document:?}\n{err}");
+    let rows = fix_rows(&document);
+    for kind in ["sysdig_falco_definition", "sysdig_policy_name"] {
+        let row = row_of(&rows, kind);
+        assert_eq!(text(row, "result"), "planned", "{row:?}");
+        assert_eq!(text(row, "direction"), "repository");
+        assert_eq!(text(row, "action"), "write_back");
+    }
+    assert_eq!(std::fs::read_to_string(&file).unwrap(), before);
+    // --yes writes them.
+    let mut yes = kinds.to_vec();
+    yes.push("--yes");
+    let (code, document, err) = run_fix(ws.path(), &yes);
+    assert_eq!(code, 0, "{document:?}\n{err}");
+    let rows = fix_rows(&document);
+    for kind in ["sysdig_falco_definition", "sysdig_policy_name"] {
+        assert_eq!(text(row_of(&rows, kind), "result"), "applied");
+    }
+    let after = std::fs::read_to_string(&file).unwrap();
+    let expected = before
+        .replace(
+            "items = [\"gitlab-runner\"]",
+            "items = [\"gitlab-runner\", \"buildkite-agent\"]",
+        )
+        .replace("Managed detections", "Renamed by hand");
+    assert_eq!(after, expected, "only the two values change, comments kept");
+    // The tenant was only read.
+    let requests = sent(&rt, &server);
+    assert!(
+        requests.iter().all(|line| line.starts_with("GET ")),
+        "{requests:?}"
+    );
+}
+
+#[test]
+fn a_rule_deploy_that_would_send_an_unresolved_entry_does_not_start_even_under_only_tenant() {
+    use wiremock::matchers::{method, path};
+    let (rt, server) = tenant_holding(&["gitlab-runner", "buildkite-agent"], "Managed detections");
+    let ws = drift_workspace(&server.uri());
+    // The rule is deployed (id 4242) and the tenant holds another version of
+    // it; the list drifted too. The policy sends the list to the repository
+    // and the rule to the tenant.
+    std::fs::create_dir_all(ws.path().join(".opentide/states/deployment")).unwrap();
+    std::fs::write(
+        ws.path()
+            .join(format!(".opentide/states/deployment/{TUNE}.json")),
+        serde_json::to_string_pretty(&json!({
+            "object_uuid": TUNE,
+            "platforms": {"sysdig": {"eu3": {"id": "4242", "name": "Netcat Spawned", "policies": [7]}}},
+            "schema": "deployment.state::1.0"
+        }))
+        .unwrap(),
+    )
+    .unwrap();
+    std::fs::write(
+        ws.path().join(".opentide/configurations/drift.toml"),
+        "[[policy]]\nkind = \"sysdig_falco_definition\"\ndirection = \"repository\"\n\n\
+         [[policy]]\nkind = \"rule\"\ndirection = \"tenant\"\n",
+    )
+    .unwrap();
+    let held = serde_json::from_str::<Value>(
+        &std::fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join(
+            "../opentide-connectors/tests/fixtures/drift/sysdig/held/as_sysdig_answers.json",
+        ))
+        .unwrap(),
+    )
+    .unwrap();
+    rt.block_on(
+        Mock::given(method("GET"))
+            .and(path("/api/secure/rules/4242"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(held["rule"].clone()))
+            .mount(&server),
+    );
+    let (code, document, err) = run_fix(
+        ws.path(),
+        &[
+            "--only",
+            "tenant",
+            "--kind",
+            "rule",
+            "--kind",
+            "sysdig_falco_definition",
+            "--yes",
+        ],
+    );
+    assert_eq!(code, 1, "{document:?}\n{err}");
+    let rows = fix_rows(&document);
+    let list = row_of(&rows, "sysdig_falco_definition");
+    assert_eq!(text(list, "result"), "excluded");
+    let rule = row_of(&rows, "rule");
+    // The deploy of the rule would send the list its plan names, which the
+    // run leaves to the repository: it does not start.
+    assert_eq!(text(rule, "result"), "not_attempted", "{rule:?}");
+    assert_eq!(text(rule, "reason_code"), "definition_unresolved");
+    assert_eq!(
+        document
+            .get("failure")
+            .and_then(|f| f.get("code"))
+            .and_then(Json::as_str),
+        Some("drift_unresolved")
+    );
+    // Nothing was sent to the tenant but reads.
+    let requests = sent(&rt, &server);
+    assert!(
+        requests.iter().all(|line| line.starts_with("GET ")),
+        "{requests:?}"
+    );
+    // `--kind rule` alone leaves the entries it would send out of the
+    // comparison: refused, not guessed at.
+    let (_, document, err) = run_fix(ws.path(), &["--only", "tenant", "--kind", "rule", "--yes"]);
+    let rows = fix_rows(&document);
+    let rule = row_of(&rows, "rule");
+    assert_eq!(text(rule, "result"), "not_attempted", "{document:?}\n{err}");
+    assert_eq!(text(rule, "reason_code"), "not_compared");
+    let requests = sent(&rt, &server);
+    assert!(
+        requests.iter().all(|line| line.starts_with("GET ")),
+        "{requests:?}"
+    );
+}
