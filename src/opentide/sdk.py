@@ -19,6 +19,7 @@ runtime starts on the first tenant operation, never on import.
 
 from __future__ import annotations
 
+import asyncio
 import json
 import os
 from collections.abc import Awaitable, Callable, Mapping, Sequence
@@ -204,6 +205,30 @@ async def _document(
         return json.loads(await function(*args, **kwargs))
     except SdkError as exc:
         raise _error(exc) from None
+
+
+async def _until_cleaned_up(
+    cancel: Any, function: Callable[..., Awaitable[str]], *args: object, **kwargs: object
+) -> Any:
+    """:func:`_document` for a call that cleans up after itself (a backtest):
+    cancelling the awaiting task fires *cancel* and waits for the call to
+    settle, so the platform's cleanup (a Datadog job's cancel and delete) is
+    sent before the cancellation lands. A job the cleanup could not delete
+    raises its :class:`OpentideError` (naming it) in place of ``CancelledError``;
+    a second cancellation stops the wait."""
+    call = asyncio.ensure_future(_document(function, *args, cancel=cancel, **kwargs))
+    try:
+        return await asyncio.shield(call)
+    except asyncio.CancelledError:
+        cancel.cancel()
+        try:
+            await call
+        except OpentideError as error:
+            if error.job_may_remain:
+                raise error from None
+        except BaseException:  # noqa: BLE001, S110 -- the cancellation is what propagates
+            pass
+        raise
 
 
 @dataclass(frozen=True)
@@ -615,12 +640,15 @@ class TenantConfig:
         setup: Mapping[str, str],
         *,
         backtest: Mapping[str, str] | None = None,
+        native_jobs: bool | None = None,
     ) -> None:
         """The tenant *name* of *platform*; each value of *setup* is a string, a
         ``$NAME`` one read from the environment when it connects. *backtest* is
         the tenant's ``[tenants.backtest]`` credentials, which replace the
         *setup*'s credential keys for a backtest only (a read-only credential);
-        without it a backtest uses the *setup*'s."""
+        without it a backtest uses the *setup*'s. *native_jobs* is that table's
+        ``native_jobs`` (Datadog: a backtest may start the platform's historical
+        job, which writes); a workspace tenant carries the file's own."""
         _load()
         from opentide._native.sdk import TenantConfig as NativeTenantConfig
 
@@ -629,6 +657,7 @@ class TenantConfig:
             name,
             list(setup.items()),
             backtest=None if backtest is None else list(backtest.items()),
+            native_jobs=native_jobs,
         )
 
     @classmethod
@@ -828,7 +857,11 @@ class Connection:
         bundled 5 and 25 otherwise); the SDK never reads ``backtest.toml``.
         *compiled* is the rule as a deploy sends it (JSON text), which lets a
         platform's own engine replay it. The awaitable is cancellable: it stops
-        the searches where the API allows it. The connection's own credentials
+        the searches where the API allows it, and **waits for the platform's
+        cleanup before the cancellation lands** (a Datadog historical job is
+        cancelled and deleted on the tenant); a job it could not delete raises
+        :class:`OpentideError` with :attr:`OpentideError.jobs` naming it, in
+        place of ``CancelledError``. The connection's own credentials
         are used, or the tenant's ``[tenants.backtest]`` credentials when it has them (a
         workspace tenant; they replace the ``setup``'s credential keys for
         backtests only, as the command reads them).
@@ -844,7 +877,9 @@ class Connection:
         from opentide.backtest import day_text, parse_result, rule_source, window_days
 
         yaml, path = rule_source(rule)
-        data = await _document(
+        cancel = _sdk.BacktestCancel()
+        data = await _until_cleaned_up(
+            cancel,
             self._inner.backtest,
             yaml,
             window=None if window is None else window_days(window),
@@ -858,6 +893,7 @@ class Connection:
             compiled=compiled,
             now=now,
             path=path,
+            cancel=cancel,
         )
         return parse_result(data)
 

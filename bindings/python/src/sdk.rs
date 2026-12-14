@@ -501,7 +501,9 @@ pub mod module {
     #[pymodule_export]
     use super::backtest::plan;
     #[pymodule_export]
-    use super::tenants::{Canceller, Connection, TenantConfig, capabilities, platforms};
+    use super::tenants::{
+        BacktestCancel, Canceller, Connection, TenantConfig, capabilities, platforms,
+    };
     #[pymodule_export]
     use super::{Workspace, run_json};
 

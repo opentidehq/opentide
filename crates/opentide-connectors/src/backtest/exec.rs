@@ -112,8 +112,9 @@ pub enum ExecError {
     /// tenant may remain (backtest 1.4): the result is the inner error's
     /// (`reason` is its), with the note `job_may_remain`. The job's name is on
     /// standard error, never in the report; it is here, for a caller that
-    /// has no report (an SDK error). A cancelled run is not wrapped: it
-    /// reports nothing for the tenant.
+    /// has no report (an SDK error). A cancelled run is wrapped too: its
+    /// `cause()` is [`ExecError::Cancelled`], which reports nothing for the
+    /// tenant.
     #[error("{error}")]
     JobMayRemain {
         /// The failure itself.
@@ -368,9 +369,10 @@ fn with_leftovers(
             }
             Ok(measurement)
         }
-        // A cancelled run reports nothing for the tenant; the name is on
-        // standard error and in `pending_jobs`.
-        Err(ExecError::Cancelled) => Err(ExecError::Cancelled),
+        // A cancelled run reports nothing for the tenant, but its error still
+        // names the job that may remain (`cause()` is `Cancelled`, which the
+        // command reads as an interruption): an SDK call that was aborted
+        // learns of it too.
         Err(error) if error.job_may_remain() => Err(error),
         Err(error) => Err(ExecError::JobMayRemain {
             error: Box::new(error),

@@ -29,6 +29,31 @@ pub async fn watched<T>(
     }
 }
 
+/// Runs *work* with Ctrl-C watched, and **never drops it**: a press cancels
+/// *cancel* and the work runs on to its end, which is when every backtest has
+/// cancelled and deleted what it started on its tenant (a Datadog historical
+/// job; `Backtester::settle`). The process's own Ctrl-C handler bounds the
+/// wait: a second press, or the settle bound, ends the process and names the
+/// jobs that may remain.
+pub async fn watched_to_settle<T>(
+    work: impl std::future::Future<Output = T>,
+    cancel: &CancellationToken,
+    interrupted: &(dyn Fn() -> bool + Sync),
+) -> T {
+    let mut work = std::pin::pin!(work);
+    let watch = async {
+        while !interrupted() {
+            tokio::time::sleep(POLL).await;
+        }
+        cancel.cancel();
+    };
+    tokio::select! {
+        result = &mut work => return result,
+        () = watch => {}
+    }
+    work.await
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -61,5 +86,31 @@ mod tests {
         let answer = run(watched(work, &cancel, &|| true));
         assert!(matches!(answer, Err(ConnectorError::Cancelled)));
         assert!(cancel.is_cancelled());
+    }
+
+    /// A press does not drop the work: it runs on, past the press, to the end
+    /// (its cleanup), and its own answer comes back.
+    #[test]
+    fn a_press_cancels_the_token_and_waits_for_the_work_to_settle() {
+        let cancel = CancellationToken::new();
+        let settled = std::sync::atomic::AtomicBool::new(false);
+        let work = async {
+            cancel.cancelled().await;
+            // The cleanup that runs after the cancel, which a drop would skip.
+            tokio::time::sleep(Duration::from_millis(200)).await;
+            settled.store(true, std::sync::atomic::Ordering::SeqCst);
+            7
+        };
+        let answer = run(watched_to_settle(work, &cancel, &|| true));
+        assert_eq!(answer, 7);
+        assert!(settled.load(std::sync::atomic::Ordering::SeqCst));
+        assert!(cancel.is_cancelled());
+    }
+
+    #[test]
+    fn work_that_finishes_without_a_press_is_not_cancelled() {
+        let cancel = CancellationToken::new();
+        assert_eq!(run(watched_to_settle(async { 3 }, &cancel, &|| false)), 3);
+        assert!(!cancel.is_cancelled());
     }
 }

@@ -889,3 +889,135 @@ def test_a_datadog_tenant_with_native_jobs_runs_its_job_and_a_failed_one_names_i
     assert "Datadog jobs [" not in str(error)
     assert "vendor-words" not in str(error)
     assert "secret" not in str(error)
+
+
+# ---------------------------------------------------------------------------
+# An aborted backtest cleans up before the cancellation lands (#3783)
+
+DATADOG_RULE = (
+    "name: Impossible logins\nmetadata:\n  uuid: 11111111-1111-4111-8111-111111111111\n"
+    "  schema: rule::1.1\nconfigurations:\n  datadog:\n    schema: platform::datadog::1.0\n"
+    "    status: PRODUCTION\n    queries:\n      - query: 'source:okta'\n"
+    "        group_by: ['@usr.name']\n    detection:\n      window: 5m\n    cases:\n"
+    "      - condition: 'a > 5'\n        status: high\n"
+)
+
+DATADOG_COMPILED = json.dumps(
+    {
+        "name": "Impossible logins",
+        "type": "log_detection",
+        "isEnabled": True,
+        "message": "alert",
+        "tags": [],
+        "queries": [
+            {
+                "query": "source:okta",
+                "name": "a",
+                "aggregation": "count",
+                "groupByFields": ["@usr.name"],
+            }
+        ],
+        "cases": [{"name": "c", "status": "high", "condition": "a > 5", "notifications": []}],
+        "options": {"evaluationWindow": 300, "keepAlive": 3600},
+        "groupSignalsBy": ["@usr.name"],
+    }
+)
+
+FIXTURES = (
+    Path(__file__).parents[2] / "crates/opentide-connectors/tests/fixtures/backtest/datadog_jobs"
+)
+
+
+def _fixture(name: str) -> bytes:
+    return json.dumps(json.loads((FIXTURES / f"{name}.json").read_text())["body"]).encode()
+
+
+class DatadogJobs(BaseHTTPRequestHandler):
+    """A Datadog tenant whose historical job runs until it is cancelled: it
+    records each request, and the poll of the job is slow."""
+
+    asked: list[str] = []
+    polled = threading.Event()
+    protocol_version = "HTTP/1.1"
+
+    def log_message(self, format: str, *args: Any) -> None:
+        return
+
+    def _answer(self, status: int, body: bytes = b"") -> None:
+        self.send_response(status)
+        self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
+    def _handle(self) -> None:
+        path = self.path.split("?")[0]
+        type(self).asked.append(f"{self.command} {path}")
+        length = int(self.headers.get("Content-Length") or 0)
+        if length:
+            self.rfile.read(length)
+        if path.endswith("/logs/config/indexes"):
+            self._answer(200, _fixture("indexes"))
+        elif path.endswith("/jobs") and self.command == "POST":
+            self._answer(201, _fixture("job_created"))
+        elif path.endswith("/cancel"):
+            self._answer(204)
+        elif path.endswith("/jobs/job-1") and self.command == "GET":
+            type(self).polled.set()
+            time.sleep(8)
+            self._answer(200, _fixture("job_running"))
+        elif path.endswith("/jobs/job-1") and self.command == "DELETE":
+            self._answer(204)
+        else:
+            self._answer(404)
+
+    do_GET = do_POST = do_PATCH = do_DELETE = _handle
+
+
+@contextmanager
+def datadog_jobs() -> Iterator[str]:
+    DatadogJobs.asked = []
+    DatadogJobs.polled = threading.Event()
+    server = ThreadingHTTPServer(("127.0.0.1", 0), DatadogJobs)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    try:
+        yield f"http://127.0.0.1:{server.server_address[1]}"
+    finally:
+        server.shutdown()
+        server.server_close()
+
+
+def test_cancelling_a_backtest_cancels_and_deletes_the_datadog_job_before_the_cancellation_lands() -> (
+    None
+):
+    with datadog_jobs() as url:
+        tenant = TenantConfig(
+            "datadog",
+            "datadog-eu",
+            {
+                "ssl": "true",
+                "site": "datadoghq.eu",
+                "api_key": "$DD_API_KEY",
+                "app_key": "$DD_APP_KEY",
+                "api_url": f"{url}/",
+            },
+            native_jobs=True,
+        )
+        connection = Connection.open(tenant, environment={"DD_API_KEY": "api", "DD_APP_KEY": "app"})
+
+        async def go() -> list[str]:
+            task = asyncio.ensure_future(
+                connection.backtest(DATADOG_RULE, window="3d", now=NOW, compiled=DATADOG_COMPILED)
+            )
+            loop = asyncio.get_running_loop()
+            assert await loop.run_in_executor(None, DatadogJobs.polled.wait, 20)
+            task.cancel()
+            with pytest.raises(asyncio.CancelledError):
+                await task
+            # What the tenant had been sent by the time the cancellation landed.
+            return list(DatadogJobs.asked)
+
+        asked = run(go())
+    assert any(line.startswith("PATCH ") and line.endswith("/cancel") for line in asked), asked
+    assert any(line.startswith("DELETE ") and line.endswith("/jobs/job-1") for line in asked), asked

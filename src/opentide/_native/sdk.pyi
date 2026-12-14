@@ -12,13 +12,31 @@ from _typeshed import SupportsGetItem
 from collections.abc import Awaitable
 from typing import Any, Final, SupportsFloat, SupportsIndex, final
 
-__all__ = ["SdkError", "Canceller", "Connection", "TenantConfig", "Workspace", "backtest_plan", "capabilities", "platforms", "run_json"]
+__all__ = ["SdkError", "BacktestCancel", "Canceller", "Connection", "TenantConfig", "Workspace", "backtest_plan", "capabilities", "platforms", "run_json"]
 
 SdkError: Final[type[Exception]]
 """
 The error every call raises: `args` is `(code, message, detail, scope,
 status, fields, partial, more)`.
 """
+
+@final
+class BacktestCancel:
+    """
+    Cancels one backtest (`Connection.backtest(..., cancel=...)`): the run
+    stops its searches, runs the platform's cleanup (a Datadog job's cancel and
+    delete) and settles with `interrupted`, naming a job it could not delete.
+    """
+    def __new__(cls, /) -> BacktestCancel: ...
+    def cancel(self, /) -> None:
+        """
+        Cancels the backtest this was given to.
+        """
+    @property
+    def is_cancelled(self, /) -> bool:
+        """
+        Whether `cancel` was called.
+        """
 
 @final
 class Canceller:
@@ -43,7 +61,7 @@ class Connection:
     credentials resolved. Secrets never reach a message or a `repr`.
     """
     def __repr__(self, /) -> str: ...
-    def backtest(self, /, rule: str, *, window: str | None = None, from_date: str | None = None, to_date: str | None = None, max_queries_per_rule: Any | None = None, phases: Any | None = None, timeout: Any | None = None, budget_daily_mean: Any | None = None, budget_daily_peak: Any | None = None, compiled: str | None = None, now: str | None = None, path: str | None = None) -> Awaitable[str]:
+    def backtest(self, /, rule: str, *, window: str | None = None, from_date: str | None = None, to_date: str | None = None, max_queries_per_rule: Any | None = None, phases: Any | None = None, timeout: Any | None = None, budget_daily_mean: Any | None = None, budget_daily_peak: Any | None = None, compiled: str | None = None, now: str | None = None, path: str | None = None, cancel: BacktestCancel | None = None) -> Awaitable[str]:
         """
         Measures the rule *rule* (a rule document, YAML text) on the tenant
         (`opentide backtest`): an awaitable of the result's document as JSON
@@ -53,7 +71,9 @@ class Connection:
         the seconds after which what has not finished is `incomplete`;
         *compiled* is the rule as a deploy sends it (JSON text), which lets a
         platform's own engine replay it. Cancelling the awaitable stops the
-        searches where the API allows it.
+        searches where the API allows it. *cancel* (a `BacktestCancel`) stops
+        this backtest alone and waits for the platform's cleanup before the
+        awaitable settles.
         """
     def canceller(self, /) -> Canceller:
         """
@@ -120,14 +140,16 @@ class TenantConfig:
     A tenant as the workspace configures it, or as code configures it: its
     platform, its name and its `setup` (`$NAME` credentials unresolved).
     """
-    def __new__(cls, /, platform: str, name: str, setup: SupportsGetItem[int, tuple[str, str]], *, backtest: SupportsGetItem[int, tuple[str, str]] | None = None) -> TenantConfig:
+    def __new__(cls, /, platform: str, name: str, setup: SupportsGetItem[int, tuple[str, str]], *, backtest: SupportsGetItem[int, tuple[str, str]] | None = None, native_jobs: bool | None = None) -> TenantConfig:
         """
         The tenant *name* of *platform* with its *setup*: each key and its
         value, a `$NAME` value read from the environment when it connects.
 
         *backtest* is the tenant's `[tenants.backtest]` credentials, which
         replace the *setup*'s credential keys for a backtest only (a read-only
-        credential); `None` backtests with the *setup*'s.
+        credential); `None` backtests with the *setup*'s. *native_jobs* sets
+        `[tenants.backtest]`'s `native_jobs` (Datadog: a backtest may start the
+        platform's historical job, which writes); `None` leaves it unset.
         """
     def __repr__(self, /) -> str: ...
     @property

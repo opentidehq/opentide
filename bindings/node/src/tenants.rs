@@ -357,10 +357,18 @@ impl Connection {
     ) -> napi::Result<Object<'env>> {
         let (given, signal) = backtest::given(options);
         let abort = listen(*env, signal);
+        // The signal cancels the backtest instead of dropping it: it runs the
+        // platform's cleanup (a Datadog job's cancel and delete) before the
+        // promise rejects.
+        let cancel = opentide::backtest::BacktestCancel::new();
         let work = backtest::rule(*env, rule_document, given.path.as_deref())
             .and_then(|rule| Ok((rule, given.options()?)))
-            .map(|(rule, options)| run_backtest(Arc::clone(&self.inner), rule, options));
-        promise_with(env, work, abort, |env, text: String| parse(env, &text))
+            .map(|(rule, options)| {
+                run_backtest(Arc::clone(&self.inner), rule, options, cancel.clone())
+            });
+        promise_with(env, work, abort, Some(cancel), |env, text: String| {
+            parse(env, &text)
+        })
     }
 
     /// Applies `operation` to the rule `ruleId` on the tenant, sending `body`
@@ -617,9 +625,10 @@ async fn run_backtest(
     connection: Arc<connectors::Connection>,
     rule: opentide::backtest::Rule,
     options: opentide::backtest::BacktestOptions,
+    cancel: opentide::backtest::BacktestCancel,
 ) -> Result<String, Failure> {
     Ok(connection
-        .backtest(&rule, &options)
+        .backtest_until(&rule, &options, &cancel)
         .await?
         .as_json()
         .to_text())
@@ -648,7 +657,7 @@ where
     T: Serialize + Send + 'static,
     F: Future<Output = Result<T, Failure>> + Send + 'static,
 {
-    promise_with(env, work, listening, |env, document: T| {
+    promise_with(env, work, listening, None, |env, document: T| {
         env.to_js_value(&document)
     })
 }
@@ -660,6 +669,7 @@ fn promise_with<T, F, C>(
     env: &Env,
     work: Result<F, Failure>,
     listening: Result<Listening, Failure>,
+    cleaning_up: Option<opentide::backtest::BacktestCancel>,
     convert: C,
 ) -> napi::Result<Object<'_>>
 where
@@ -684,7 +694,13 @@ where
             }
         }));
     });
-    let ready = ready(work, abort).and_then(|work| Ok((runtime()?, work)));
+    // An operation that cleans up after itself is not dropped when its
+    // signal aborts: the signal cancels it, and it settles when it is done.
+    let ready = match cleaning_up {
+        Some(cancel) => cleaning(work, abort, cancel).map(|work| Box::pin(work) as Pinned<T>),
+        None => ready(work, abort).map(|work| Box::pin(work) as Pinned<T>),
+    }
+    .and_then(|work| Ok((runtime()?, work)));
     match ready {
         Ok((runtime, work)) => {
             runtime.spawn(async move { settle(work.await) });
@@ -718,6 +734,44 @@ where
         Abort::Already => Err(interrupted()),
         abort => Ok(abortable(work, abort)),
     }
+}
+
+/// An operation's future, pinned.
+type Pinned<T> = Pin<Box<dyn Future<Output = Result<T, Failure>> + Send>>;
+
+/// [`ready`] for an operation that cleans up after itself (a backtest): the
+/// signal's `abort` fires `cancel` and the operation runs on, to its end,
+/// instead of being dropped, so what it started on the tenant (a Datadog job)
+/// is cancelled and deleted before the promise settles.
+fn cleaning<T, F>(
+    work: Result<F, Failure>,
+    abort: Result<Abort, Failure>,
+    cancel: opentide::backtest::BacktestCancel,
+) -> Result<impl Future<Output = Result<T, Failure>>, Failure>
+where
+    F: Future<Output = Result<T, Failure>>,
+{
+    let work = work?;
+    let mut receiver = match abort? {
+        Abort::Already => return Err(interrupted()),
+        Abort::Never => None,
+        Abort::On(receiver) => Some(receiver),
+    };
+    let mut work = Box::pin(work);
+    Ok(std::future::poll_fn(move |cx| {
+        if let Some(signal) = receiver.as_mut() {
+            match Pin::new(signal).poll(cx) {
+                Poll::Ready(Ok(())) => {
+                    cancel.cancel();
+                    receiver = None;
+                }
+                // The listener is gone (the signal was collected): it never aborts.
+                Poll::Ready(Err(_)) => receiver = None,
+                Poll::Pending => {}
+            }
+        }
+        work.as_mut().poll(cx)
+    }))
 }
 
 /// Whether, and when, an operation stops waiting: its `AbortSignal`.

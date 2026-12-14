@@ -388,11 +388,11 @@ pub struct BacktestOptions<'a> {
     /// The file the rule came from, which the document's `rule.path` names.
     pub path: Option<String>,
     /// Aborts this backtest alone: the promise rejects with `interrupted` and
-    /// the searches stop where the API allows it. The abort stops waiting at
-    /// once: a Datadog historical job the backtest created is cancelled and
-    /// deleted in the background, which finishes only while the process lives
-    /// (`Connection.canceller` waits for that before it rejects; #3783). A
-    /// signal already aborted rejects at once.
+    /// the searches stop where the API allows it. The abort cancels the
+    /// backtest instead of dropping it: a Datadog historical job it created is
+    /// cancelled and deleted on the tenant **before** the promise rejects, as
+    /// `Connection.canceller` does; a job the cleanup could not delete is named
+    /// on the error (`jobs`). A signal already aborted rejects at once.
     #[napi(ts_type = "AbortSignal")]
     pub signal: Option<Object<'a>>,
 }

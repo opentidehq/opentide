@@ -450,6 +450,33 @@ pub fn plan(rule: &Rule, platform: &str, options: &BacktestOptions) -> Result<Ba
     Ok(BacktestPlan::of(&planned))
 }
 
+/// Cancels one backtest ([`Connection::backtest_until`]
+/// (crate::connectors::Connection::backtest_until)): the run stops its
+/// searches, runs the platform's cleanup (a Datadog job's cancel and delete)
+/// and settles with `interrupted`, naming a job it could not delete. Cloning
+/// it is cheap; cancelling before the call starts stops it at once.
+#[derive(Debug, Clone, Default)]
+pub struct BacktestCancel(tokio_util::sync::CancellationToken);
+
+impl BacktestCancel {
+    /// A cancel that has not fired.
+    #[must_use]
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// Cancels the backtest this was given to.
+    pub fn cancel(&self) {
+        self.0.cancel();
+    }
+
+    /// Whether [`BacktestCancel::cancel`] was called.
+    #[must_use]
+    pub fn is_cancelled(&self) -> bool {
+        self.0.is_cancelled()
+    }
+}
+
 /// What a backtest found: counts, never rows (`data.results[]` of `opentide
 /// backtest --format json`).
 #[derive(Debug, Clone, PartialEq)]
@@ -569,6 +596,7 @@ pub(crate) async fn measure(
     connection: &crate::connectors::Connection,
     rule: &Rule,
     options: &BacktestOptions,
+    cancel: Option<&BacktestCancel>,
 ) -> Result<BacktestResult, Error> {
     use opentide_connectors::backtest::cache::NoCache;
     use opentide_connectors::backtest::exec::{ExecInput, execute};
@@ -609,10 +637,25 @@ pub(crate) async fn measure(
     // tenant only when `native_jobs` and a credential that may write say so,
     // and withdraws an earlier permission otherwise.
     backtester.configure(&backtest_tenant, &held);
+    // This operation's own token, a child of the connection's (its canceller
+    // stops every operation): `cancel` stops this one, and the run, which is
+    // not dropped, settles the platform's cleanup before it returns. Dropping
+    // the future cancels it too, so the cleanup that runs on its own begins.
+    let operation = connection.cancel_ref().child_token();
+    let _stops_with_the_call = operation.clone().drop_guard();
+    if let Some(cancel) = cancel {
+        let (from, to) = (cancel.0.clone(), operation.clone());
+        tokio::spawn(async move {
+            tokio::select! {
+                () = from.cancelled() => to.cancel(),
+                () = to.cancelled() => {}
+            }
+        });
+    }
     let cx = opentide_connectors::connector::TenantContext {
         tenant: &backtest_tenant,
         http: &http,
-        cancel: connection.cancel_ref(),
+        cancel: &operation,
     };
     let input = ExecInput {
         extracted: &planned.extracted,

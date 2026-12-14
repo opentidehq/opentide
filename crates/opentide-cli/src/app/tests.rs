@@ -2294,3 +2294,45 @@ fn a_usage_error_does_not_echo_a_secret_the_run_holds() {
         assert!(shown.contains("unrecognized subcommand"), "{line}: {shown}");
     }
 }
+
+// ---- Ctrl-C and a Datadog job that may remain (#3667) -----------------------
+
+#[test]
+fn every_job_that_may_remain_is_named_on_stderr() {
+    let names = vec![
+        "opentide backtest: Rule one [run-1] (job job-1)".to_owned(),
+        "opentide backtest: Rule two [run-1] (job job-2)".to_owned(),
+    ];
+    let text = jobs_may_remain_text(&names);
+    assert_eq!(text.lines().count(), 2, "{text}");
+    for name in &names {
+        assert!(text.contains(name.as_str()), "{text}");
+    }
+    assert!(jobs_may_remain_text(&[]).is_empty());
+}
+
+#[test]
+fn the_first_ctrl_c_says_jobs_are_being_cleaned_up_and_a_second_abandons_them() {
+    assert!(cleaning_up_text(&[]).is_empty());
+    let text = cleaning_up_text(&["a job".to_owned()]);
+    assert!(text.contains("being cancelled and deleted"), "{text}");
+    assert!(text.contains("Ctrl-C again"), "{text}");
+}
+
+#[test]
+fn a_run_with_a_job_to_clean_up_outlives_the_grace_up_to_the_settle_bound() {
+    use opentide_connectors::backtest::datadog_jobs::SETTLE_WAIT;
+    // Nothing pending: the grace ends it.
+    assert!(!interrupt_grace_over(
+        INTERRUPT_GRACE - Duration::from_millis(1),
+        false
+    ));
+    assert!(interrupt_grace_over(INTERRUPT_GRACE, false));
+    // A job pending: the settle bound, never longer.
+    assert!(!interrupt_grace_over(INTERRUPT_GRACE, true));
+    assert!(!interrupt_grace_over(
+        SETTLE_WAIT - Duration::from_millis(1),
+        true
+    ));
+    assert!(interrupt_grace_over(SETTLE_WAIT, true));
+}

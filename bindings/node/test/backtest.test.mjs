@@ -521,3 +521,94 @@ test('a backtest that fails and leaves a job on the tenant names the job on the 
     stand.stop()
   }
 })
+
+// --------------------------------------------------------------------------
+// An aborted backtest cleans up before it settles (#3783)
+// --------------------------------------------------------------------------
+
+/** A Datadog tenant on loopback whose job runs until it is cancelled (its poll is slow). */
+async function datadogRunningJob() {
+  const seen = []
+  const timers = []
+  const server = createServer((request, response) => {
+    const path = request.url.split('?')[0]
+    seen.push(`${request.method} ${path}`)
+    request.resume()
+    const send = (status, body) => {
+      response.writeHead(status, { 'content-type': 'application/json' })
+      response.end(JSON.stringify(body))
+    }
+    if (request.method === 'GET' && path === '/api/v1/logs/config/indexes') {
+      return send(200, { indexes: [{ name: 'main', num_retention_days: 15 }] })
+    }
+    if (request.method === 'POST' && path === JOBS) {
+      return send(201, { data: { id: 'job-1', type: 'historicalDetectionsJob' } })
+    }
+    if (request.method === 'GET' && path === `${JOBS}/job-1`) {
+      timers.push(
+        setTimeout(() => {
+          if (!response.destroyed) {
+            send(200, {
+              data: {
+                id: 'job-1',
+                type: 'historicalDetectionsJob',
+                attributes: { jobName: 'x', jobStatus: 'running' },
+              },
+            })
+          }
+        }, 8000),
+      )
+      return undefined
+    }
+    if (request.method === 'PATCH' && path === `${JOBS}/job-1/cancel`) return send(204, {})
+    if (request.method === 'DELETE' && path === `${JOBS}/job-1`) return send(204, {})
+    return send(404, {})
+  })
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve))
+  const url = `http://127.0.0.1:${server.address().port}`
+  const ws = Workspace.fromFiles('/ws', {
+    '.opentide/configurations/platforms/datadog.toml':
+      '[platform]\nenabled = true\n\n[[tenants]]\nname = "prod"\n[tenants.setup]\n' +
+      `api_url = "${url}"\napi_key = "$DD_API"\napp_key = "$DD_APP"\n` +
+      '[tenants.backtest]\nnative_jobs = true\n',
+  })
+  const connection = Connection.open(ws.tenants('datadog')[0], {
+    environment: { DD_API: 'api-3783-secret', DD_APP: 'app-3783-secret' },
+  })
+  return {
+    connection,
+    seen,
+    stop: () => {
+      for (const timer of timers) clearTimeout(timer)
+      server.closeAllConnections()
+      server.close()
+    },
+  }
+}
+
+test('an AbortSignal cancels and deletes the Datadog job before the backtest rejects', async () => {
+  const stand = await datadogRunningJob()
+  try {
+    const controller = new AbortController()
+    const pending = stand.connection.backtest(DATADOG_RULE, {
+      compiled: DATADOG_COMPILED,
+      window: '3d',
+      now: NOW,
+      signal: controller.signal,
+    })
+    for (let waited = 0; !stand.seen.includes(`GET ${JOBS}/job-1`) && waited < 200; waited += 1) {
+      await new Promise((resolve) => setTimeout(resolve, 50))
+    }
+    assert.ok(stand.seen.includes(`GET ${JOBS}/job-1`), 'the job was being polled')
+    controller.abort()
+    const error = await rejects(pending, 'interrupted')
+    // By the time the promise rejected, the tenant had been sent the cancel and the delete.
+    assert.equal(stand.seen.filter((line) => line === `PATCH ${JOBS}/job-1/cancel`).length, 1)
+    assert.equal(stand.seen.filter((line) => line === `DELETE ${JOBS}/job-1`).length, 1)
+    // The job was deleted: nothing may remain.
+    assert.deepEqual(error.jobs, [])
+    assert.equal(error.jobMayRemain, false)
+  } finally {
+    stand.stop()
+  }
+})
