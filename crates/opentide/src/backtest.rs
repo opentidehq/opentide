@@ -461,7 +461,7 @@ pub(crate) async fn measure(
     options: &BacktestOptions,
 ) -> Result<BacktestResult, Error> {
     use opentide_connectors::backtest::cache::NoCache;
-    use opentide_connectors::backtest::exec::{ExecInput, execute, http_settings};
+    use opentide_connectors::backtest::exec::{ExecInput, execute};
     let (platform, tenant) = (connection.platform(), connection.tenant());
     let backtester = connection
         .backtester()
@@ -490,10 +490,9 @@ pub(crate) async fn measure(
     .map_err(|error| plan_error(error, platform))?;
 
     // The client waits as long as the platform lets one request wait.
-    let settings = http_settings(&backtester.limits(), &connection.tenant_ref().http);
-    let http = connection.backtest_client(&settings)?;
+    let (backtest_tenant, http) = connection.backtest_tenant()?;
     let cx = opentide_connectors::connector::TenantContext {
-        tenant: connection.tenant_ref(),
+        tenant: &backtest_tenant,
         http: &http,
         cancel: connection.cancel_ref(),
     };

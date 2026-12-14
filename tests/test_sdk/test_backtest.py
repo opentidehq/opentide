@@ -55,6 +55,25 @@ RULE_DOC = {
         }
     },
 }
+SENTINEL_RULE = """name: Example
+metadata:
+  uuid: 11111111-1111-4111-8111-111111111111
+  schema: rule::1.1
+configurations:
+  sentinel:
+    status: RELEASE
+    name: Example
+    query: SecurityEvent | where EventID == 4688
+    severity: Medium
+    scheduling:
+      frequency: 1h
+      lookback: 1h
+    grouping:
+      event: AlertPerResult
+    trigger:
+      operator: GreaterThan
+      threshold: 0
+"""
 NOW = "2026-12-14T05:00:00Z"
 
 
@@ -171,6 +190,42 @@ def test_the_plan_of_a_streaming_rule_is_an_estimate_of_one_search() -> None:
     assert "streaming" in planned.notes
     assert planned.document["queries"][0]["kind"] == "rows"
     assert planned.document["queries"][0]["text"] == 'event.type = "Process Creation"'
+
+
+def test_the_plan_of_a_row_wise_hourly_rule_is_folded_with_a_self_check() -> None:
+    planned = plan(SENTINEL_RULE, "sentinel", window="7d", now=NOW)
+    assert (planned.plan, planned.fidelity) == ("folded", "replayed")
+    # 7 days of hourly runs; two chunks of the fold, three runs re-sent to
+    # check it, and the count of the rule's source.
+    assert planned.runs == 7 * 24
+    kinds = [(query["kind"], query["run"]) for query in planned.document["queries"]]
+    assert [kind for kind, _ in kinds].count("rows") == 5
+    assert [run for kind, run in kinds if kind == "rows" and run is not None] == [
+        [0, 0],
+        [0, 1],
+        [0, 2],
+    ]
+    assert kinds[-1] == ("source", None)
+    assert planned.queries == 6
+    assert planned.sampled is False
+    assert planned.document["self_check"] == 3
+    assert planned.document["fallback"] is True
+    assert planned.document["language"] == "kql"
+
+
+def test_an_aggregating_rule_past_the_cost_bound_is_sampled_and_estimated() -> None:
+    aggregating = SENTINEL_RULE.replace(
+        "SecurityEvent | where EventID == 4688",
+        "SecurityEvent | summarize n = count() by Account | where n > 5",
+    )
+    exact = plan(aggregating, "sentinel", window="7d", max_queries_per_rule=500, now=NOW)
+    assert (exact.plan, exact.fidelity, exact.sampled) == ("per_run", "replayed", False)
+    sampled = plan(aggregating, "sentinel", window="7d", max_queries_per_rule=50, now=NOW)
+    assert (sampled.plan, sampled.fidelity, sampled.sampled) == ("per_run", "estimated", True)
+    assert "sampled" in sampled.notes
+    assert sampled.runs == 7 * 24
+    # 50 runs, and the count of the rule's source.
+    assert sampled.queries <= 51
 
 
 def test_a_rule_is_yaml_text_a_file_or_a_mapping(tmp_path: Path) -> None:

@@ -490,24 +490,31 @@ impl Connection {
         &self.backtest.setup
     }
 
-    pub(crate) fn tenant_ref(&self) -> &Tenant {
-        &self.tenant
-    }
-
     pub(crate) fn cancel_ref(&self) -> &CancellationToken {
         &self.cancel
     }
 
-    /// A client for the tenant on `settings`, through the proxy and
-    /// environment the connection opened with.
-    pub(crate) fn backtest_client(&self, settings: &HttpSettings) -> Result<HttpClient, Error> {
-        HttpClient::new(
-            &self.tenant.label,
-            settings,
+    /// The tenant and a client that waits as long as the platform's
+    /// backtester lets one request wait, through the proxy and environment the
+    /// connection opened with (`opentide_connectors::backtest_connection`).
+    pub(crate) fn backtest_tenant(&self) -> Result<(Tenant, HttpClient), Error> {
+        let opentide_compile::Json::Object(setup) = &self.backtest.setup else {
+            return Err(Error::Usage {
+                code: "usage_invalid_value",
+                message: "the tenant's setup is not a table".to_owned(),
+            });
+        };
+        let (tenant, http, _) = opentide_connectors::backtest_connection(
+            &self.platform,
+            &self.tenant.label.tenant,
+            setup,
+            None,
             &self.backtest.environment,
+            &self.tenant.http,
             self.backtest.proxy.as_deref(),
         )
-        .map_err(Error::from)
+        .map_err(Error::from)?;
+        Ok((tenant, http))
     }
 
     fn unsupported(&self, what: &str) -> Error {
