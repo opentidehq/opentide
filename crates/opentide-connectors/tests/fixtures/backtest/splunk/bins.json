@@ -1,0 +1,42 @@
+{
+  "synthetic": true,
+  "answer": {
+    "preview": false,
+    "init_offset": 0,
+    "messages": [],
+    "fields": [
+      {
+        "name": "opentide_at"
+      },
+      {
+        "name": "user"
+      },
+      {
+        "name": "opentide_count"
+      }
+    ],
+    "results": [
+      {
+        "opentide_at": "1796119200",
+        "opentide_count": "7",
+        "user": "alice"
+      },
+      {
+        "opentide_at": "1796119200",
+        "opentide_count": "2",
+        "user": "bob"
+      },
+      {
+        "opentide_at": "1796119500",
+        "opentide_count": "11",
+        "user": "(opentide-null)"
+      },
+      {
+        "opentide_at": "1796119800",
+        "opentide_count": "1",
+        "user": "alice"
+      }
+    ],
+    "highlighted": {}
+  }
+}
