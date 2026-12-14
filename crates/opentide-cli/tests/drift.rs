@@ -541,12 +541,55 @@ fn a_tenants_identifiers_are_masked_in_every_value_a_report_prints() {
     assert_eq!(*at(drifted, "differences/0/direction"), Json::Null);
     assert_eq!(*at(drifted, "differences/0/expressible"), Json::Bool(false));
     assert_eq!(*at(drifted, "kind"), Json::str("rule"));
-    // The body the tenant held reaches no part of the document, however it
-    // is printed.
-    for printed in [
+    // The body the tenant held reaches no part of the report, however it is
+    // printed: the document, its Markdown and text forms, the warnings, and
+    // the finding itself under `Debug`.
+    let ws = workspace();
+    let markdown = Args {
+        format: Some("markdown".into()),
+        ..Args::default()
+    };
+    let md = run(
+        ws.path(),
+        &markdown,
+        &failing(AuditError::answered(403), true),
+    );
+    let mut printed = vec![
         Json::Object(report.outcome.data.clone()).to_compact(),
         format!("{:?}", report.outcome.data),
-    ] {
+        format!("{:?}", report.body),
+        format!("{:?}", report.warnings),
+        format!("{:?}", md.whole_stdout),
+        format!("{:?}", md.body),
+        format!("{:?}", md.warnings),
+    ];
+    let env = env();
+    let never = || false;
+    let repo = ws.path().to_string_lossy().into_owned();
+    let comparison = opentide_cli::commands::drift::compare(
+        &Args::default(),
+        &Context {
+            repo: Some(&repo),
+            env: &env,
+            cwd: ws.path(),
+            proxy: None,
+            version: "9.9.9",
+            interrupted: &never,
+        },
+        &failing(AuditError::answered(403), true),
+    )
+    .unwrap();
+    assert!(
+        comparison
+            .findings
+            .iter()
+            .any(|finding| finding.held.is_some())
+    );
+    for finding in &comparison.findings {
+        printed.push(format!("{finding:?}"));
+        printed.push(format!("{finding:#?}"));
+    }
+    for printed in printed {
         assert!(!printed.contains("held-body-secret-77"), "{printed}");
     }
 }

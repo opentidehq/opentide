@@ -443,3 +443,35 @@ fn the_sysdig_kinds_hold_the_body_their_write_back_reads() {
         Some(&Json::Str("Renamed by hand".into()))
     );
 }
+
+#[test]
+fn the_two_sysdig_paths_the_body_does_not_carry_are_the_documented_exceptions() {
+    use opentide_connectors::sysdig::kinds::membership_audit;
+    // A membership: the difference names `ruleNames`, the body says whether
+    // the policy holds the rule.
+    let audit = membership_audit("rule", true, Some(false));
+    let held = audit.held.as_ref().unwrap().json();
+    assert_eq!(audit.differences[0].path, "ruleNames");
+    assert!(reverse::json_at(held, &reverse::split("ruleNames", false).unwrap()).is_none());
+    assert_eq!(held.get("holds"), Some(&Json::Bool(false)));
+    // A disabled rule a policy still holds: the difference names `policies`,
+    // which the rule's body does not carry; the other paths resolve in it.
+    let case = read(&root().join("sysdig/held/as_sysdig_answers.json"));
+    let rule = case.get("rule").unwrap();
+    let compiled = read(&root().join("sysdig/compiled.json"));
+    let request = AuditRequest {
+        rule_id: "4242".into(),
+        expect: Expect::Present,
+        disabled: true,
+        compiled: None,
+        body: compiled,
+    };
+    let audit = sysdig::audit_held(&request, Some(rule), &[101]);
+    let paths: Vec<&str> = audit.differences.iter().map(|d| d.path.as_str()).collect();
+    assert!(paths.contains(&"policies"), "{paths:?}");
+    let held = audit.held.as_ref().unwrap().json();
+    for path in paths {
+        let found = reverse::json_at(held, &reverse::split(path, false).unwrap());
+        assert_eq!(found.is_none(), path == "policies", "{path}");
+    }
+}

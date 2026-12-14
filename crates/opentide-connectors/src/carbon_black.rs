@@ -1602,7 +1602,7 @@ pub fn audit_held(
     let next = next_report(&existing, &plan, &ioc_of(&plan));
     // Gone, or still holding what a deploy would take out of it.
     let held = (expect == Expect::Present || next != Next::Unchanged).then_some(held);
-    let audit = crate::connector::Audit::of(
+    let audit = crate::connector::Audit::of_without_held(
         expect,
         held,
         |_| next != Next::Unchanged,
