@@ -278,7 +278,6 @@ fn fix_with(
             interrupted: &never,
             now: jiff::Timestamp::from_second(0).unwrap(),
             lines,
-            json: true,
             debug: false,
         },
         registry,
@@ -320,7 +319,6 @@ fn fix_interrupted(
             interrupted: &pressed,
             now: jiff::Timestamp::from_second(0).unwrap(),
             lines,
-            json: true,
             debug: false,
         },
         &registry(platform),
@@ -1136,7 +1134,6 @@ fn a_write_back_that_fails_to_land_is_failed_and_holds_every_deploy_back() {
             terminal: false,
             live: None,
         },
-        json: true,
         debug: false,
     };
     let mut staged = stage(&run, &cx, &QueryHome, &findings, &mut fixes).unwrap();
@@ -1212,7 +1209,6 @@ fn a_partly_expressible_finding_the_gate_refuses_is_not_attempted_and_names_what
             terminal: false,
             live: None,
         },
-        json: true,
         debug: false,
     };
     let staged = stage(&run, &cx, &NoPolicy, &findings, &mut fixes).unwrap();
@@ -1320,7 +1316,6 @@ fn mixed_run(
                 terminal: false,
                 live: None,
             },
-            json: true,
             debug: false,
         },
         &registry(platform),
@@ -1412,7 +1407,6 @@ fn staged_run(
             terminal: false,
             live: None,
         },
-        json: true,
         debug: false,
     };
     let mut staged = stage(&run, &cx, policy, findings, &mut fixes).unwrap();

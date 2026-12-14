@@ -164,7 +164,6 @@ impl Run<'_> {
             delete: fix.delete,
             yes: fix.yes,
         };
-        let json = self.mode == Mode::Json;
         let lines = crate::commands::deploy_send::Lines {
             sink: self.host.log_sink.clone(),
             console: self.console(self.host.stderr_tty),
@@ -185,7 +184,6 @@ impl Run<'_> {
                 interrupted,
                 now: jiff::Timestamp::now(),
                 lines,
-                json,
                 debug: self.globals.debug,
             },
         )
