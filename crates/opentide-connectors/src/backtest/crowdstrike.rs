@@ -57,8 +57,16 @@
 //! job (it may have started one), where it is
 //! [`ConnectorError::Inconclusive`]. One `401` gets a new token and one resend.
 //!
-//! # Stopping
+//! # Orphaned jobs
 //!
+//! A start cut by a timeout or a `504` may have started a job whose id is not
+//! known, so it cannot be stopped; it runs on to the tenant's own end. The
+//! job body carries no lifetime (the API has no parameter for one that is
+//! known), so this is a cost the run cannot bound: it is why a cut start is
+//! never sent again.
+//!
+//! # Stopping
+//!//!
 //! A job a run no longer waits for costs production capacity: it is stopped
 //! (`DELETE`) when the run is cancelled, when it outlives [`MAX_JOB`], when its
 //! polls fail, and when the tenant cancelled it. It is not stopped after it
@@ -152,7 +160,10 @@ pub const MAX_JOB: Duration = Duration::from_secs(600);
 /// the request's own timeout is the longer, so the tenant's shorter read
 /// timeout never cuts a slow answer.
 pub const REQUEST_MARGIN: Duration = Duration::from_secs(30);
-/// How long one request is held: the executor's `Limits.request_timeout`.
+/// How long one request is held: the request's own timeout, which replaces the
+/// tenant's read timeout when it is longer (the transport's deadline takes the
+/// longer of the two). A poll answers at once, so this only matters for a slow
+/// single answer; the executor's `Limits.request_timeout` will set it.
 pub const REQUEST_TIMEOUT: Duration = Duration::from_secs(630);
 /// The wait before the first poll, doubled up to [`MAX_POLL_DELAY`].
 pub const FIRST_POLL_DELAY: Duration = Duration::from_millis(500);
@@ -576,6 +587,12 @@ impl CrowdstrikeBacktest {
             let cancelled = status.cancelled.as_ref().is_some_and(Json::is_true);
             let done = status.done.as_ref().is_some_and(Json::is_true);
             let said = !status.messages.is_empty();
+            // The job counted more events than it sent: the server capped it.
+            let capped = status
+                .meta
+                .as_ref()
+                .and_then(|meta| cell_count(meta.get("eventCount")))
+                .is_some_and(|counted| counted > status.events.len() as u64);
             seen = status.events;
             if cancelled {
                 return Ok((
@@ -592,7 +609,7 @@ impl CrowdstrikeBacktest {
                     Done {
                         events: seen,
                         partial: said,
-                        truncated: false,
+                        truncated: capped,
                     },
                     false,
                 ));
@@ -635,6 +652,7 @@ impl CrowdstrikeBacktest {
         cx: TenantContext<'_>,
         span: TimeWindow,
         chunk: Duration,
+        time_field: &str,
         build: impl Fn(usize) -> Option<String>,
     ) -> Result<Done, ConnectorError> {
         let tenant = &cx.tenant.label.tenant;
@@ -643,6 +661,12 @@ impl CrowdstrikeBacktest {
             let budget = MAX_LEN - joined.events.len();
             let text = build(budget).ok_or_else(|| unplaceable(tenant))?;
             let mut done = self.job(cx, &text, part).await?;
+            // Half-open `[start, end)`: an event on the boundary belongs to
+            // one chunk only. One whose time cannot be read is kept, for the
+            // reader to refuse.
+            done.events.retain(|event| {
+                cell_time(event.get(time_field)).is_none_or(|at| part.start <= at && at < part.end)
+            });
             joined.partial |= done.partial;
             joined.truncated |= done.truncated;
             if done.events.len() > budget {
@@ -665,7 +689,9 @@ impl CrowdstrikeBacktest {
         event_clock(request.language, request.clock, &tenant)?;
         let chunk = chunk_length(request.chunk_hint, Duration::ZERO);
         let done = self
-            .events(cx, request.span, chunk, |budget| rows_text(request, budget))
+            .events(cx, request.span, chunk, TIMESTAMP, |budget| {
+                rows_text(request, budget)
+            })
             .await?;
         let observations = done
             .events
@@ -696,7 +722,9 @@ impl CrowdstrikeBacktest {
         event_clock(request.language, request.clock, &tenant)?;
         let chunk = chunk_length(request.chunk_hint, request.bin);
         let done = self
-            .events(cx, request.span, chunk, |budget| bins_text(request, budget))
+            .events(cx, request.span, chunk, BUCKET, |budget| {
+                bins_text(request, budget)
+            })
             .await?;
         let bins = done
             .events
@@ -806,12 +834,21 @@ struct Status {
     events: Vec<Json>,
     #[serde(default)]
     messages: Vec<Json>,
+    #[serde(default, rename = "metaData")]
+    meta: Option<Json>,
 }
 
 /// What a request that did not answer `200` says: the class and the status,
 /// fixed text.
 fn failure(status: u16, tenant: &str) -> ConnectorError {
-    if crate::error::is_inconclusive(status) {
+    if status == 403 {
+        // An API client without the scope is a refused credential.
+        ConnectorError::authentication(
+            PLATFORM,
+            tenant,
+            format!("CrowdStrike refused the backtest's credentials for {tenant} with HTTP 403"),
+        )
+    } else if crate::error::is_inconclusive(status) {
         ConnectorError::inconclusive(
             PLATFORM,
             tenant,

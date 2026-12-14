@@ -44,6 +44,8 @@ const TOKEN: &str = "/oauth2/token";
 const POLLS: &str = r"^/humio/api/v1/repositories/search-all/queryjobs/job-\d+$";
 /// 2026-12-01T10:00:00Z in milliseconds.
 const TEN: i64 = 1_796_119_200_000;
+/// 2026-12-02T00:00:00Z in milliseconds.
+const MIDNIGHT: i64 = 1_796_169_600_000;
 
 /// A fixture's `answer`, as the stand-in serves it.
 fn fixture(name: &str) -> serde_json::Value {
@@ -549,7 +551,9 @@ async fn a_long_span_is_cut_at_multiples_of_the_chunk_and_the_answers_joined() {
     let mut request = rows_request("2026-12-01T10:00:00Z", "2026-12-03T10:00:00Z");
     request.chunk_hint = Some(Duration::from_hours(24));
     let rows = stand.backtester().rows(stand.cx(), &request).await.unwrap();
-    assert_eq!(rows.observations.len(), 9);
+    // every job answers the same three events at 10:00 on the 1st: only the
+    // first chunk's span holds them, so the others' copies are clamped away
+    assert_eq!(rows.observations.len(), 3);
     let starts = stand.starts().await;
     let windows: Vec<(i64, i64)> = starts
         .iter()
@@ -560,7 +564,7 @@ async fn a_long_span_is_cut_at_multiples_of_the_chunk_and_the_answers_joined() {
             )
         })
         .collect();
-    let midnight = 1_796_169_600_000_i64;
+    let midnight = MIDNIGHT;
     assert_eq!(
         windows,
         [
@@ -610,9 +614,14 @@ async fn a_job_is_polled_until_it_is_done() {
 
 // --- the cap ------------------------------------------------------------------
 
-/// A done job of `count` events.
+/// A done job of `count` events at `TEN`.
 fn events(count: usize) -> serde_json::Value {
-    let event = format!("{{\"@timestamp\":{TEN}}}");
+    events_at(count, TEN)
+}
+
+/// A done job of `count` events at `at` milliseconds.
+fn events_at(count: usize, at: i64) -> serde_json::Value {
+    let event = format!("{{\"@timestamp\":{at}}}");
     let body = format!(
         "{{\"done\":true,\"cancelled\":false,\"events\":[{}]}}",
         vec![event; count].join(",")
@@ -675,10 +684,11 @@ async fn two_chunks(first: usize, second: usize) -> (Stand, Rows) {
         .respond_with(Starts(AtomicUsize::new(0)))
         .mount(&stand.server)
         .await;
-    for (job, count) in [(1, first), (2, second)] {
+    // the first chunk is [Dec 1 10:00, Dec 2 00:00), the second [Dec 2 00:00, ...)
+    for (job, count, at) in [(1, first, TEN), (2, second, MIDNIGHT)] {
         Mock::given(method("GET"))
             .and(path(format!("{JOBS}/job-{job}")))
-            .respond_with(ResponseTemplate::new(200).set_body_json(events(count)))
+            .respond_with(ResponseTemplate::new(200).set_body_json(events_at(count, at)))
             .mount(&stand.server)
             .await;
     }
@@ -729,6 +739,82 @@ async fn a_chunk_after_a_full_cap_is_truncated_by_its_first_event() {
         stand.starts().await[1]["queryString"],
         "#event_simpleName=ProcessRollup2\n| select([@timestamp])\n| head(limit=1)"
     );
+}
+
+#[tokio::test]
+async fn an_event_on_the_boundary_between_two_chunks_is_counted_once() {
+    let stand = Stand::new().await;
+    let midnight = MIDNIGHT;
+    Mock::given(method("POST"))
+        .and(path(JOBS))
+        .respond_with(Starts(AtomicUsize::new(0)))
+        .mount(&stand.server)
+        .await;
+    // both chunks answer the boundary event and one inside, and the first
+    // also one at the very end of its chunk's span
+    for job in [1, 2] {
+        Mock::given(method("GET"))
+            .and(path(format!("{JOBS}/job-{job}")))
+            .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+                "done": true,
+                "events": [
+                    {"@timestamp": midnight},
+                    {"@timestamp": midnight - 1},
+                    {"@timestamp": midnight + 86_400_000},
+                ]
+            })))
+            .mount(&stand.server)
+            .await;
+    }
+    let mut request = no_columns();
+    request.span = span("2026-12-01T10:00:00Z", "2026-12-02T10:00:00Z");
+    request.chunk_hint = Some(Duration::from_hours(24));
+    let rows = stand.backtester().rows(stand.cx(), &request).await.unwrap();
+    let times: Vec<i64> = rows
+        .observations
+        .iter()
+        .map(|o| o.at.as_millisecond())
+        .collect();
+    // job 1 is [10:00, midnight): keeps midnight - 1; job 2 is [midnight, 10:00):
+    // keeps midnight; the event a day later is in neither
+    assert_eq!(times, [midnight - 1, midnight]);
+}
+
+#[tokio::test]
+async fn a_job_that_counted_more_events_than_it_sent_is_truncated() {
+    let stand = Stand::new().await;
+    stand
+        .jobs(
+            1,
+            serde_json::json!({"done": true, "events": [{"@timestamp": TEN}], "metaData": {"eventCount": 2}}),
+        )
+        .await;
+    let rows = stand
+        .backtester()
+        .rows(stand.cx(), &no_columns())
+        .await
+        .unwrap();
+    assert_eq!(rows.observations.len(), 1);
+    assert!(rows.truncated);
+    assert!(!rows.partial);
+}
+
+#[tokio::test]
+async fn a_job_that_counted_what_it_sent_is_not_truncated() {
+    let stand = Stand::new().await;
+    stand
+        .jobs(
+            1,
+            serde_json::json!({"done": true, "events": [{"@timestamp": TEN}, {"@timestamp": TEN}], "metaData": {"eventCount": 2}}),
+        )
+        .await;
+    let rows = stand
+        .backtester()
+        .rows(stand.cx(), &no_columns())
+        .await
+        .unwrap();
+    assert_eq!(rows.observations.len(), 2);
+    assert!(!rows.truncated);
 }
 
 // --- partial and cancelled jobs -----------------------------------------------
@@ -818,7 +904,8 @@ async fn a_chunk_that_is_partial_makes_the_whole_answer_partial() {
     let mut request = rows_request("2026-12-01T10:00:00Z", "2026-12-02T10:00:00Z");
     request.chunk_hint = Some(Duration::from_hours(24));
     let rows = stand.backtester().rows(stand.cx(), &request).await.unwrap();
-    assert_eq!(rows.observations.len(), 5);
+    // job 2's two events are on the 1st, outside its chunk of the 2nd
+    assert_eq!(rows.observations.len(), 3);
     assert!(rows.partial);
     assert!(!rows.truncated);
 }
@@ -999,16 +1086,31 @@ async fn a_504_on_a_poll_is_truncated_stopped_and_never_sent_again() {
     assert_eq!(stand.stops().await, 1);
 }
 
+/// The first start starts a job and the second is a `504`.
+struct SecondStartIs504(AtomicUsize);
+
+impl Respond for SecondStartIs504 {
+    fn respond(&self, _: &Request) -> ResponseTemplate {
+        match self.0.fetch_add(1, Ordering::SeqCst) {
+            0 => ResponseTemplate::new(200).set_body_json(fixture("start")),
+            _ => ResponseTemplate::new(504),
+        }
+    }
+}
+
 #[tokio::test]
 async fn a_504_on_one_chunk_keeps_the_rows_of_the_others() {
     let stand = Stand::new().await;
     Mock::given(method("POST"))
         .and(path(JOBS))
-        .respond_with(ResponseTemplate::new(504))
-        .up_to_n_times(1)
+        .respond_with(SecondStartIs504(AtomicUsize::new(0)))
         .mount(&stand.server)
         .await;
-    stand.job("rows").await;
+    Mock::given(method("GET"))
+        .and(path(format!("{JOBS}/job-1")))
+        .respond_with(ResponseTemplate::new(200).set_body_json(fixture("rows")))
+        .mount(&stand.server)
+        .await;
     let mut request = rows_request("2026-12-01T10:00:00Z", "2026-12-02T10:00:00Z");
     request.chunk_hint = Some(Duration::from_hours(24));
     let rows = stand.backtester().rows(stand.cx(), &request).await.unwrap();
@@ -1086,11 +1188,14 @@ async fn a_forbidden_start_is_refused_with_fixed_text_and_no_vendor_text() {
         )
         .await
         .unwrap_err();
-    assert!(matches!(error, ConnectorError::Refused { .. }), "{error:?}");
+    assert!(
+        matches!(error, ConnectorError::Authentication { .. }),
+        "{error:?}"
+    );
     assert_no_vendor_text(&error);
     assert_eq!(
         error.to_string(),
-        "Next-Gen SIEM refused the backtest's search with HTTP 403 on soc"
+        "CrowdStrike refused the backtest's credentials for soc with HTTP 403"
     );
     assert_eq!(stand.starts().await.len(), 1);
 }
@@ -1109,9 +1214,13 @@ async fn a_forbidden_poll_is_refused_and_the_job_is_stopped() {
         )
         .await
         .unwrap_err();
+    assert!(
+        matches!(error, ConnectorError::Authentication { .. }),
+        "{error:?}"
+    );
     assert_eq!(
         error.to_string(),
-        "Next-Gen SIEM refused the backtest's search with HTTP 403 on soc"
+        "CrowdStrike refused the backtest's credentials for soc with HTTP 403"
     );
     assert_no_vendor_text(&error);
     assert_eq!(stand.stops().await, 1);
