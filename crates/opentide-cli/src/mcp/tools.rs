@@ -8,7 +8,7 @@ use std::path::Path;
 use serde_json::{Map, Value, json};
 
 use super::args::Args;
-use super::{catalog, deploy, graph, queries};
+use super::{backtest, catalog, deploy, graph, queries};
 use crate::env::Env;
 use crate::json::{Json, Object, document_text};
 
@@ -145,6 +145,7 @@ fn answer(name: &str, arguments: &Map<String, Value>, context: &Context<'_>) -> 
             queries::run_query(&request, context).map(Payload::One)
         })(),
         "deploy_rule" => deploy_rule(&args, context).map(Payload::One),
+        backtest::TOOL => backtest::tool(&args, context).map(Payload::One),
         other => return error_result(&format!("Unknown tool: {other}")),
     };
     match payload {
@@ -233,6 +234,8 @@ pub fn failed_result(payload: &Json) -> Value {
 /// - `run_query`: the call failed (`status: "failed"`, `supported: false`): it
 ///   did not run, or no tenant answered it. A call that failed on some tenants
 ///   and answered on others is a failure too: its rows are in the payload.
+/// - `backtest_rule`: the call was refused or the command failed (`status:
+///   "failed"`, `supported: false`); a result that breached the gate is an answer.
 /// - `deploy_rule`: `action: "error"`, a rule that could not be deployed or
 ///   previewed (a real deploy that failed or was refused included).
 /// - `validate_rule`: the rule is not in the catalogue (missing input).
@@ -252,6 +255,7 @@ fn is_failure(name: &str, payload: &Json) -> bool {
                 || (text("status") == Some("failed") && flag("valid") != Some(false))
         }
         "run_query" => flag("supported") == Some(false) || text("status") == Some("failed"),
+        backtest::TOOL => backtest::is_failure(payload),
         "deploy_rule" => text("action") == Some("error"),
         // A rule that is not in the catalogue: missing input, as `deploy_rule` has it.
         // (A rule that is invalid has issues; this one has none, only the error.)

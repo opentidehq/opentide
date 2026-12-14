@@ -470,6 +470,34 @@ fn tools_and_resources_answer_with_nothing_but_json_rpc_on_stdout() {
 
 /// A typo on disk comes back with its position, a fix and the next actions.
 #[test]
+fn backtest_rule_is_not_listed_and_answers_operation_unsupported_as_data() {
+    let (_dir, _, mut client) = on_the_corpus();
+    client.handshake();
+    let listed = client.request("tools/list", json!({}));
+    let names: Vec<&str> = listed["result"]["tools"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|tool| tool["name"].as_str().unwrap())
+        .collect();
+    assert!(!names.contains(&"backtest_rule"), "{names:?}");
+    // The call is an error as data (a code, not a protocol error), and the
+    // stream stays clean JSON-RPC: the next call answers.
+    let payload = client.failed_call(
+        "backtest_rule",
+        json!({"uuid": SENTINEL_RULE, "live": true}),
+    );
+    assert_eq!(payload["code"], "operation_unsupported", "{payload}");
+    assert_eq!(payload["status"], "failed", "{payload}");
+    assert_eq!(payload["supported"], false, "{payload}");
+    assert_eq!(
+        uuids(&client.call("search", json!({"query": SENTINEL_RULE}))),
+        [SENTINEL_RULE]
+    );
+    client.close();
+}
+
+#[test]
 fn the_validation_report_carries_the_diagnostic_fields() {
     let dir = tempfile::tempdir().unwrap();
     let ws = corpus(dir.path());

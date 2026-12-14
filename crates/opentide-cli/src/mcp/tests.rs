@@ -2158,3 +2158,53 @@ fn frames_a_closed_client_did_not_read_are_logged_below_warn() {
         "{events:?}"
     );
 }
+
+/// `backtest_rule` is hidden until a backtest ships: no call reaches the
+/// command or a tenant, and each answers `operation_unsupported` as data.
+#[test]
+fn backtest_rule_answers_operation_unsupported_until_a_backtest_ships() {
+    let root = tempfile::tempdir().unwrap();
+    let ws = corpus(root.path());
+    let server = server(&ws);
+    for arguments in [
+        json!({"uuid": SENTINEL_RULE}),
+        json!({"uuid": SENTINEL_RULE, "live": false}),
+        json!({"uuid": SENTINEL_RULE, "live": true}),
+        json!({"uuid": SENTINEL_RULE, "plan": true}),
+        json!({"uuid": SENTINEL_RULE, "plan": true, "live": true}),
+        // Even a call that names no rule: the tool is not there yet.
+        json!({}),
+    ] {
+        let payload = failed_call(&server, "backtest_rule", arguments.clone());
+        assert_eq!(payload["code"], "operation_unsupported", "{arguments}");
+        assert_eq!(payload["status"], "failed", "{arguments}");
+        assert_eq!(payload["supported"], false, "{arguments}");
+        assert!(
+            payload["message"]
+                .as_str()
+                .unwrap()
+                .starts_with("backtest_rule is not available yet"),
+            "{arguments}"
+        );
+    }
+}
+
+/// An argument of the wrong type is the call's own error, in opentide's
+/// words, and the tool is still not reached.
+#[test]
+fn backtest_rule_refuses_a_mistyped_argument_in_opentides_words() {
+    let root = tempfile::tempdir().unwrap();
+    let ws = corpus(root.path());
+    let server = server(&ws);
+    let Answer::Result(result) = server.call(
+        "backtest_rule",
+        &arguments(json!({"uuid": SENTINEL_RULE, "live": "maybe"})),
+    ) else {
+        panic!("not a result");
+    };
+    assert_eq!(result["isError"], true);
+    assert_eq!(
+        result["content"][0]["text"],
+        "Error executing tool backtest_rule: argument live must be a boolean (true or false), not \"maybe\""
+    );
+}
