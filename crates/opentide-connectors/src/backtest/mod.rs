@@ -72,6 +72,12 @@ pub struct Limits {
     pub concurrency: u32,
     /// The most queries a minute; `None` when the vendor states none.
     pub per_minute: Option<u32>,
+    /// The longest one request to the vendor may wait for its answer (a
+    /// Sentinel query waits on the server up to ten minutes). The tenant's
+    /// transport must not cut a request sooner: build its settings with
+    /// [`exec::http_settings`], because a request's own timeout cannot
+    /// lengthen the client's read timeout.
+    pub request_timeout: Duration,
 }
 
 /// A row query: the observations whose time falls in `span`.
@@ -297,6 +303,7 @@ mod tests {
                 native_chunk: None,
                 concurrency: 5,
                 per_minute: Some(400),
+                request_timeout: Duration::from_mins(11),
             }
         }
 

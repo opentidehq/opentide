@@ -141,6 +141,7 @@ mod tests {
             native_chunk: None,
             concurrency: 5,
             per_minute: None,
+            request_timeout: Duration::from_secs(60),
         }
     }
 

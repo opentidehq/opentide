@@ -47,6 +47,7 @@ fn limits(concurrency: u32, per_minute: Option<u32>, max_rows: u64) -> Limits {
         native_chunk: None,
         concurrency,
         per_minute,
+        request_timeout: Duration::from_secs(60),
     }
 }
 
@@ -109,6 +110,7 @@ fn rows_request(from: &str, to: &str) -> RowsRequest {
         },
         columns: Vec::new(),
         chunk_hint: None,
+        clock: Clock::Event,
     }
 }
 
@@ -361,6 +363,7 @@ fn counts_of_a_count_query_become_rows_per_bin() {
                 columns: Vec::new(),
                 chunk_hint: None,
                 bin: Duration::from_mins(5),
+                clock: Clock::Event,
             }),
             label: None,
             run: None,
@@ -1457,4 +1460,93 @@ fn execute_runs_the_real_simulator() {
         .unwrap();
     assert_eq!(measured.alerts, 2);
     assert_eq!(measured.daily.as_slice()[..5], [0, 1, 0, 1, 0]);
+}
+
+// ---- the transport's timeout -------------------------------------------
+
+mod transport {
+    use opentide_connectors::backtest::exec::http_settings;
+    use opentide_connectors::runtime::block_on;
+    use opentide_connectors::transport::Method;
+    use opentide_connectors::{Environment, HttpClient, HttpSettings, TenantLabel};
+    use tokio_util::sync::CancellationToken;
+    use wiremock::matchers::method;
+    use wiremock::{Mock, MockServer, ResponseTemplate};
+
+    use super::{Duration, limits};
+
+    /// The status of a `GET` the server answers after `delay`, from a client
+    /// built on `settings`, the request asking to wait `wait`: `None` when the
+    /// client gave up.
+    fn get_after(settings: &HttpSettings, delay: Duration, wait: Duration) -> Option<u16> {
+        let runtime = tokio::runtime::Runtime::new().unwrap();
+        let server = runtime.block_on(async {
+            let server = MockServer::start().await;
+            Mock::given(method("GET"))
+                .respond_with(ResponseTemplate::new(200).set_delay(delay))
+                .mount(&server)
+                .await;
+            server
+        });
+        let client = HttpClient::new(
+            &TenantLabel::new("sentinel", "slow"),
+            settings,
+            &Environment::default(),
+            None,
+        )
+        .unwrap();
+        let request = client
+            .request(Method::GET, &server.uri())
+            .timeout(wait)
+            .build()
+            .unwrap();
+        block_on(async {
+            client
+                .send(request, &CancellationToken::new())
+                .await
+                .ok()
+                .map(|response| response.status().as_u16())
+        })
+        .unwrap()
+    }
+
+    fn short() -> HttpSettings {
+        HttpSettings {
+            timeout: Duration::from_millis(300),
+            ..HttpSettings::default()
+        }
+    }
+
+    #[test]
+    fn a_request_that_waits_longer_than_the_tenants_timeout_is_cut_without_the_helper() {
+        let slow = Duration::from_millis(900);
+        assert_eq!(get_after(&short(), slow, Duration::from_secs(5)), None);
+    }
+
+    #[test]
+    fn a_request_within_request_timeout_is_not_cut_with_it() {
+        let mut platform = limits(1, None, 10);
+        platform.request_timeout = Duration::from_secs(5);
+        let settings = http_settings(&platform, &short());
+        assert_eq!(settings.timeout, Duration::from_secs(5));
+        let slow = Duration::from_millis(900);
+        assert_eq!(
+            get_after(&settings, slow, Duration::from_secs(5)),
+            Some(200)
+        );
+    }
+
+    #[test]
+    fn a_tenant_timeout_longer_than_request_timeout_is_kept() {
+        let mut platform = limits(1, None, 10);
+        platform.request_timeout = Duration::from_secs(5);
+        let long = HttpSettings {
+            timeout: Duration::from_secs(60),
+            ..HttpSettings::default()
+        };
+        assert_eq!(
+            http_settings(&platform, &long).timeout,
+            Duration::from_secs(60)
+        );
+    }
 }

@@ -135,6 +135,18 @@ pub struct ExecInput<'a> {
     pub cache: &'a dyn Cache,
 }
 
+/// `base` with the read timeout at least `limits.request_timeout`: the
+/// settings a tenant's backtest transport is built with
+/// ([`backtest_connection`](crate::backtest_connection)). The transport
+/// applies the settings' timeout as the client's read timeout, which a
+/// request's own timeout cannot lengthen, so a request that the platform
+/// allows to wait long (Sentinel's ten minutes) would otherwise be cut.
+pub fn http_settings(limits: &Limits, base: &crate::HttpSettings) -> crate::HttpSettings {
+    let mut settings = base.clone();
+    settings.timeout = settings.timeout.max(limits.request_timeout);
+    settings
+}
+
 /// A simulator: [`simulate`], or another with its signature.
 pub type Simulator<'a> = dyn Fn(&AlertModel, &[Run], &[Observation], &Window) -> Result<Simulated, SimError>
     + Send
@@ -601,8 +613,7 @@ fn replay(
 }
 
 /// The days of the sample of `runs` as strata: each day's share of
-/// `population` (the runs of `window`, spread over its days; fewer when the
-/// effective window is shorter), and the alerts each sampled run raised. An
+/// `population` (the runs of `window`, spread over its days, rounded up), and the alerts each sampled run raised. An
 /// alert is its run's when it falls at or after the run's time and before the
 /// next sampled run's.
 fn strata(
@@ -617,12 +628,13 @@ fn strata(
     let day_of =
         |at: Timestamp| usize::try_from(at.as_second().div_euclid(86_400) - first_day).ok();
 
-    let whole = u64::from(window.days().max(1));
-    let share = u64::from(population) * days as u64 / whole;
-    let (each, extra) = (share / days.max(1) as u64, share % days.max(1) as u64);
+    // The runs of each day are `population` over the days of the window, up
+    // to a whole run: an approximation, rounded up so that the estimate and
+    // its upper bound err high (until the plan states each day's runs).
+    let each = u64::from(population).div_ceil(u64::from(window.days().max(1)));
     let mut strata: Vec<Stratum> = (0..days)
-        .map(|day| Stratum {
-            population: u32::try_from(each + u64::from((day as u64) < extra)).unwrap_or(u32::MAX),
+        .map(|_| Stratum {
+            population: u32::try_from(each).unwrap_or(u32::MAX),
             sampled: Vec::new(),
         })
         .collect();
