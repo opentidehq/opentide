@@ -2171,4 +2171,33 @@ name: mine
         );
         assert_eq!(std::fs::read(&path).unwrap(), bytes);
     }
+
+    /// A removal that is already done is not an error; one that cannot be
+    /// done is.
+    #[test]
+    fn a_removal_already_done_is_fine_and_one_that_fails_is_reported() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        std::fs::write(root.join("gone.yml"), "x").unwrap();
+        std::fs::create_dir(root.join("a-directory")).unwrap();
+        let run = |removals: &[&str]| Run {
+            files: Vec::new(),
+            removals: removals.iter().map(|path| (*path).to_owned()).collect(),
+            warnings: Vec::new(),
+            platforms: Vec::new(),
+            branch: "main".into(),
+            pipeline: String::new(),
+        };
+        assert!(write_ci_files(root, &run(&["gone.yml"])).is_ok());
+        assert!(!root.join("gone.yml").exists());
+        // Already removed: still fine.
+        assert!(write_ci_files(root, &run(&["gone.yml", "never-was.yml"])).is_ok());
+        // `remove_file` on a directory fails with something else.
+        let failed = write_ci_files(root, &run(&["a-directory"])).unwrap_err();
+        assert!(
+            failed.outcome.message.contains("a-directory"),
+            "{}",
+            failed.outcome.message
+        );
+    }
 }

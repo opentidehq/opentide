@@ -1659,3 +1659,56 @@ fn no_backtest_leaves_a_pipeline_opentide_did_not_write_untouched() {
         "{stdout}{stderr}"
     );
 }
+
+/// `--stdout` prints the pipeline and writes nothing, so it removes nothing
+/// either: a generated drift file survives `--no-drift --stdout`.
+#[test]
+fn no_drift_with_stdout_removes_nothing() {
+    let (_scratch, ws) = tide_corpus();
+    let drift_file = ws.join(".github/workflows/opentide-drift.yml");
+    let (code, stdout, stderr) = opentide(&ws, &["setup", "ci", "github", "--drift", "--yes"]);
+    assert_eq!(code, 0, "{stdout}{stderr}");
+    assert!(drift_file.exists());
+    let (code, stdout, stderr) = opentide(
+        &ws,
+        &["--json", "setup", "ci", "github", "--no-drift", "--stdout"],
+    );
+    assert_eq!(code, 0, "{stdout}{stderr}");
+    assert!(drift_file.exists(), "{stdout}");
+    assert!(!stdout.contains("\"removed\""), "{stdout}");
+}
+
+/// A run whose only change is the removal of the drift file says `Removed
+/// <path>`, not "Nothing written"; and the summary names what each written
+/// file is for.
+#[test]
+fn a_run_that_only_removes_the_drift_file_says_so() {
+    let (_scratch, ws) = tide_corpus();
+    let drift_file = ws.join(".github/workflows/opentide-drift.yml");
+    let main = ws.join(".github/workflows/opentide.yml");
+    let (code, stdout, stderr) = opentide(&ws, &["setup", "ci", "github", "--drift", "--yes"]);
+    assert_eq!(code, 0, "{stdout}{stderr}");
+    // The summary lists each file with its purpose.
+    assert!(
+        stdout.contains(".github/workflows/opentide.yml")
+            && stdout.contains("GitHub Actions pipeline"),
+        "{stdout}"
+    );
+    assert!(
+        stdout.contains("GitHub Actions nightly drift run"),
+        "{stdout}"
+    );
+    // The main pipeline becomes the user's own: kept, so nothing is written
+    // but the removal.
+    std::fs::write(&main, "name: mine\non: push\n").unwrap();
+    let (code, stdout, stderr) = opentide(
+        &ws,
+        &["--json", "setup", "ci", "github", "--no-drift", "--yes"],
+    );
+    assert_eq!(code, 0, "{stdout}{stderr}");
+    assert!(!drift_file.exists(), "{stdout}");
+    assert!(
+        stdout.contains("\"message\":\"Removed .github/workflows/opentide-drift.yml\""),
+        "{stdout}"
+    );
+}
