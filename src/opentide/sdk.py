@@ -94,6 +94,13 @@ class OpentideError(Exception):
     :class:`OpentideError` of the same scope, when the deploy failed more than
     once (this error is the first). Any other error's ``scope``, ``status`` and
     ``partial`` are ``None`` and its ``fields`` and ``more_failures`` empty.
+
+    A failed :meth:`Connection.backtest` that created a job on the tenant (a
+    Datadog historical job) which may remain names it: ``jobs`` lists the
+    names (delete them on the tenant, or they run on) and
+    :attr:`job_may_remain` is true. The code and message are the failure's own;
+    the names are never in a result's document. Any other error's ``jobs`` is
+    empty.
     """
 
     def __init__(
@@ -107,6 +114,7 @@ class OpentideError(Exception):
         fields: dict[str, str] | None = None,
         partial: DeployOutcome | None = None,
         more_failures: Sequence[OpentideError] = (),
+        jobs: Sequence[str] = (),
     ) -> None:
         # A connector's message may already lead with its code
         # (``sysdig_policy_id: policy '0' ...``): it is not said twice.
@@ -119,6 +127,12 @@ class OpentideError(Exception):
         self.fields: dict[str, str] = dict(fields or {})
         self.partial = partial
         self.more_failures: list[OpentideError] = list(more_failures)
+        self.jobs: list[str] = list(jobs)
+
+    @property
+    def job_may_remain(self) -> bool:
+        """Whether a job the failed backtest created on the tenant may remain."""
+        return bool(self.jobs)
 
     def __reduce__(self) -> tuple[Any, ...]:
         """Pickles and copies with every field: the error is rebuilt from its
@@ -145,7 +159,7 @@ def _load() -> None:
 
 def _error(exc: BaseException) -> OpentideError:
     """The ``SdkError`` *exc* as :class:`OpentideError`."""
-    code, message, detail, scope, status, fields, partial, more = exc.args
+    code, message, detail, scope, status, fields, partial, more, jobs = exc.args
     return OpentideError(
         str(code),
         str(message),
@@ -165,6 +179,7 @@ def _error(exc: BaseException) -> OpentideError:
             )
             for further_code, further_message, further_status, further_fields in more
         ],
+        jobs=[str(job) for job in jobs],
     )
 
 

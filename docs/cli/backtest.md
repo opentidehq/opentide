@@ -43,12 +43,13 @@ Each rule is measured where its release would deploy it. The budget protects the
 | `PREVIEW`, `RELEASE`, `UNIVERSAL` | Measured on the tenants its `RELEASE` deploy reaches, as released |
 | `INERT` | No result |
 | `DISABLEMENT`, `DELETION`, or the file is deleted | `skipped` with the reason `retired` |
+| The change drops the block | `skipped` with the reason `retired`, on each tenant the dropped block deployed to |
 
 A tenant is reached as a deploy reaches it: a rule's `tenants` list names it, or the rule lists none and the tenant is not `manual`, and the tenant accepts the strategy. A rule with no tenant says why, in the words of `deploy --dry-run`. Each reached tenant gets the block as the deploy sends it, after the platform's `[[modifiers]]`.
 
 `--as-deployed` asks a different question: it measures each rule on the tenants where, and as, its current status deploys it, so a `DEVELOPMENT` rule is measured on its staging tenant.
 
-With `--changed`, a deleted rule file is retired: its blocks come from the base, and it is reported on the tenants they reach.
+With `--changed`, a deleted rule file is retired: its blocks come from the base, and it is reported on the tenants they reach. A change that drops a platform block, or stops a block's `tenants` list from reaching a tenant, retires the rule on the tenants it no longer runs on: each is reported `skipped` (`retired`) at level `off`, never left out, and nothing is sent to it.
 
 ## Measuring a rule
 

@@ -339,6 +339,12 @@ source = "tests/golden/fixtures/backtest-plan"
 about = "`backtest-plan` as a git checkout whose last commit, a push, changed the description of one Sentinel rule: the one rule `backtest --changed` looks at (#3647)"
 pushed = [{ path = "objects/rules/sentinel-development.yaml", find = "description: Sentinel rule in development.", replace = "description: Sentinel rule in development, reworded." }]
 
+[fixtures.backtest-retired-tenants]
+kind = "copy"
+source = "tests/golden/fixtures/backtest-retired-tenants"
+about = "a rule with a Sentinel block (`prod`, `lab`: `prod` takes RELEASE) and a Splunk block (`soc`) as a git checkout whose last commit, a push, drops the Splunk block: `backtest --changed` measures the Sentinel block on `prod` and reports `soc`, which the dropped block deployed to, as `skipped` (`retired`) (backtest 1.5, #3765)"
+pushed = [{ path = "objects/rules/two-platforms.yaml", find = "  splunk:\n    status: PRODUCTION\n    query: index=main EventCode=4688 | stats count by host\n    scheduling:\n      schedule:\n        cron: '*/15 * * * *'\n      timerange:\n        lookback: 1h\n    trigger:\n      type: once\n", replace = "" }]
+
 [fixtures.backtest-plan-bad-config]
 kind = "copy"
 source = "tests/golden/fixtures/backtest-plan"
@@ -1673,6 +1679,15 @@ command = "backtest"
 variant = "plan-changed"
 args = ["backtest", "--changed", "--plan"]
 fixtures = ["backtest-plan-push"]
+
+# A push that drops a platform block retires the rule on the tenants the block
+# deployed to: `soc` is `skipped (retired)` beside the measured Sentinel block
+# (backtest 1.5, #3765).
+[[case]]
+command = "backtest"
+variant = "plan-dropped-block"
+args = ["backtest", "--changed", "--plan"]
+fixtures = ["backtest-retired-tenants"]
 
 # `--changed` outside a git checkout is a usage error naming the checkout.
 [[case]]

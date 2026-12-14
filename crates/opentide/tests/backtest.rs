@@ -9,7 +9,9 @@
 )]
 
 use opentide::backtest::{BacktestOptions, BacktestWindow, Rule};
-use opentide::connectors::{ConnectOptions, Connection, TenantConfig, Timestamp};
+use opentide::connectors::{
+    ConnectOptions, Connection, DeployRequest, Operation, TenantConfig, Timestamp,
+};
 use wiremock::matchers::{header, method, path_regex};
 use wiremock::{Mock, MockServer, ResponseTemplate};
 
@@ -232,4 +234,56 @@ async fn a_read_only_credential_is_never_sent_to_elastics_preview() {
     let writable = Connection::open(&elastic(false), &env).unwrap();
     let _ = writable.backtest(&rule, &compiled).await;
     assert!(previews(server.received_requests().await.unwrap()) >= 1);
+}
+
+/// A connection opened for a backtest alone holds the read-only credential
+/// and nothing that writes: a deploy of every kind names the setup's
+/// variable, sends nothing, and the secret is in no header and no `Debug`.
+#[tokio::test]
+async fn a_deploy_on_a_connection_opened_for_a_backtest_alone_is_refused() {
+    let server = console("read-token").await;
+    let tenant = tenant(&server.uri());
+    let connection =
+        Connection::open(&tenant, &connect(&[("S1_READ", "secret-read-token")])).unwrap();
+    for operation in [Operation::Create, Operation::Update, Operation::Delete] {
+        let request = DeployRequest::new("rule-1", operation, b"{}".to_vec());
+        let error = connection.deploy(&request).await.unwrap_err();
+        assert_eq!(error.code(), "credential_unset", "{operation:?}");
+        assert!(error.to_string().contains("S1_WRITE"), "{error}");
+        assert!(!error.to_string().contains("secret-read-token"));
+    }
+    assert!(server.received_requests().await.unwrap().is_empty());
+    for text in [format!("{connection:?}"), format!("{tenant:?}")] {
+        assert!(!text.contains("secret-read-token"), "{text}");
+    }
+}
+
+#[tokio::test]
+async fn native_jobs_set_in_code_is_a_boolean_the_table_accepts_and_a_string_is_not() {
+    let datadog = || {
+        TenantConfig::new(
+            "datadog",
+            "prod",
+            [("api_key", "$DD_W"), ("app_key", "$DD_WA")],
+        )
+        .with_backtest([("api_key", "$DD_R"), ("app_key", "$DD_RA")])
+    };
+    let env = connect(&[("DD_R", "r"), ("DD_RA", "ra")]);
+    Connection::open(&datadog().with_native_jobs(true), &env).unwrap();
+    Connection::open(&datadog().with_native_jobs(false), &env).unwrap();
+    let as_text = TenantConfig::new(
+        "datadog",
+        "prod",
+        [("api_key", "$DD_W"), ("app_key", "$DD_WA")],
+    )
+    .with_backtest([
+        ("api_key", "$DD_R"),
+        ("app_key", "$DD_RA"),
+        ("native_jobs", "true"),
+    ]);
+    // A text `true` is refused when the table is used, naming the key.
+    let connection = Connection::open(&as_text, &env).unwrap();
+    let rule = Rule::from_yaml(SENTINEL_ONE_RULE).unwrap();
+    let error = connection.backtest(&rule, &options()).await.unwrap_err();
+    assert!(error.to_string().contains("native_jobs"), "{error}");
 }
