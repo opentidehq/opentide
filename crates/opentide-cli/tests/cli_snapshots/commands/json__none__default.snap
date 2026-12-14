@@ -585,6 +585,37 @@ exit: 0
       "title": "BacktestException",
       "type": "object"
     },
+    "BacktestInfo": {
+      "additionalProperties": true,
+      "properties": {
+        "fidelity": {
+          "description": "The fidelity the platform targets or ships; null where the state is unsupported",
+          "enum": [
+            "native",
+            "replayed",
+            "estimated",
+            null
+          ],
+          "title": "Fidelity"
+        },
+        "state": {
+          "description": "unsupported (no backtest exists), pending (it targets the fidelity and none has shipped) or available",
+          "enum": [
+            "unsupported",
+            "pending",
+            "available"
+          ],
+          "title": "State",
+          "type": "string"
+        }
+      },
+      "required": [
+        "state",
+        "fidelity"
+      ],
+      "title": "BacktestInfo",
+      "type": "object"
+    },
     "BacktestInterval": {
       "additionalProperties": false,
       "description": "The 90% intervals of a sampled result.",
@@ -5894,6 +5925,10 @@ exit: 0
     "PlatformInfo": {
       "additionalProperties": true,
       "properties": {
+        "backtest": {
+          "$ref": "#/$defs/BacktestInfo",
+          "description": "The platform's backtest capability: the fidelity it targets and whether a backtester has shipped"
+        },
         "can_deploy": {
           "title": "Can Deploy",
           "type": "boolean"
