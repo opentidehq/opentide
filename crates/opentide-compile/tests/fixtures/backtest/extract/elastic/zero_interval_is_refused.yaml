@@ -1,0 +1,7 @@
+# Source: https://www.elastic.co/docs/solutions/security/detect-and-alert/common-rule-settings
+# Behaviour: a zero interval is not a duration Elastic takes: unsupported, naming the field
+block:
+  type: query
+  query: "event.code: 4625"
+  scheduling:
+    interval: 0m

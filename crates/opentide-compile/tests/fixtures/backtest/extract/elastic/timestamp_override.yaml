@@ -1,0 +1,8 @@
+# Source: https://www.elastic.co/docs/solutions/security/detect-and-alert/common-rule-settings
+# Source: RFC 0023 Appendix A.4 (opentidehq/specifications, rfcs/0023-backtesting-and-alert-budgets.md)
+# Behaviour: overrides.timestamp reads another field: taken as an ingestion clock, and the plan says so
+block:
+  type: query
+  query: "event.code: 4625"
+  overrides:
+    timestamp: event.ingested

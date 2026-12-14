@@ -1,0 +1,6 @@
+# Source: https://github.com/elastic/kibana/blob/main/x-pack/solutions/security/plugins/security_solution/server/lib/detection_engine/rule_preview/api/preview_rules/run_rule_preview.ts
+# Source: RFC 0023 Appendix A.4 (opentidehq/specifications, rfcs/0023-backtesting-and-alert-budgets.md)
+# Behaviour: an ES|QL result with _id (METADATA _id) is deduplicated across overlapping runs
+block:
+  type: esql
+  query: "FROM logs-* METADATA _id, _version, _index | WHERE event.code == \"4625\""

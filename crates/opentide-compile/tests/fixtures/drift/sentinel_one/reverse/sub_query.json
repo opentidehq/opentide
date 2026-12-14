@@ -1,0 +1,8 @@
+{
+  "field": "sub_query",
+  "held": "EventType = \"File Creation\" AND tgt.file.path ContainsCIS \"\\\\Temp\\\\\"",
+  "text": "EventType = \"File Creation\" AND tgt.file.path ContainsCIS \"\\\\Temp\\\\\"",
+  "index": [
+    0
+  ]
+}

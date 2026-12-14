@@ -1,0 +1,7 @@
+# Source: https://www.elastic.co/docs/solutions/security/detect-and-alert/common-rule-settings
+# Behaviour: a rule with no index reads the tenant's setup.index
+block:
+  type: query
+  query: "event.code: 4625"
+setup:
+  index: [logs-tenant-*]
