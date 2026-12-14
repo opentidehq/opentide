@@ -2321,6 +2321,19 @@ async fn a_view_the_tenant_did_not_answer_ends_the_execution_as_a_search_would()
             "{name}"
         );
     }
+    // A server error on the view is the tenant's, not a fact about the rule.
+    let stand = Stand::new().await;
+    get_view(&stand, "data_view_server_error").await;
+    let error = run_replay(&stand).await.unwrap_err();
+    assert!(
+        matches!(
+            &error,
+            ExecError::Connector(ConnectorError::Inconclusive { status: 500, .. })
+        ),
+        "{error:?}"
+    );
+    assert_eq!(error.reason(), "server_error");
+    assert_eq!(stand.received().await, [format!("GET {VIEW_GET}")]);
     let stand = Stand::new().await;
     get_view(&stand, "data_view_unauthorized").await;
     let error = run_replay(&stand).await.unwrap_err();

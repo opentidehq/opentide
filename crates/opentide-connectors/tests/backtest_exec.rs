@@ -2880,18 +2880,20 @@ fn a_scope_read_that_did_not_answer_sends_no_search() {
         assert_eq!(measured.queries_sent, 0, "{status}");
         assert_eq!(*fake.asked.lock().unwrap(), ["scope"], "{status}");
     }
-    // An answer that cannot be read: the sources are not known.
+    // A server error on the read is the tenant's, not a fact about the rule:
+    // it halts the execution with the error, and nothing is searched.
     let mut fake = fake_of(THREE_DAYS);
     fake.scope = Box::new(|_| Err(inconclusive(500)));
-    let rig = Rig::new("scope-unreadable");
+    let rig = Rig::new("scope-server-error");
     let error = run_all_scoped(&fake, &rig, &[VIEW]).unwrap_err();
     assert!(
         matches!(
             &error,
-            ExecError::Unsupported(UnsupportedScope::DataViewUnreadable)
+            ExecError::Connector(ConnectorError::Inconclusive { status: 500, .. })
         ),
         "{error:?}"
     );
+    assert_eq!(error.reason(), "server_error");
     assert_eq!(*fake.asked.lock().unwrap(), ["scope"]);
 }
 

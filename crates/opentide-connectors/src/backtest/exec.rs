@@ -265,11 +265,9 @@ pub(crate) async fn run(
             // No answer in time: no search can go without its sources, so the
             // execution ends as a search that ran out of time does.
             Err(Lost::QueryTimeout) => gate.halt(0, Halt::TimedOut),
-            // An answer that cannot be read, or a refused one: the sources are
-            // not known, so the rule is not replayed, and no search is sent.
-            Err(Lost::Unreadable | Lost::Dropped) => {
-                return Err(ExecError::Unsupported(UnsupportedScope::DataViewUnreadable));
-            }
+            // `lose` halts the tenant for the other failures of a scope read, so
+            // these are not produced for it; if one ever is, no search is sent.
+            Err(Lost::Unreadable | Lost::Dropped) => gate.halt(0, Halt::TimedOut),
             Ok(_) => {}
         }
     }
@@ -1232,13 +1230,16 @@ impl<'a> Ctx<'a> {
             };
             match answered {
                 Ok(answer) => Ok(answer),
-                Err(error) => Err(self.lose(index, error, auxiliary)),
+                Err(error) => Err(self.lose(index, error, auxiliary, matches!(job, Job::Scope(_)))),
             }
         })
     }
 
-    /// Records what a failed request means for the rest.
-    fn lose(&self, index: usize, error: ConnectorError, auxiliary: bool) -> Lost {
+    /// Records what a failed request means for the rest. A `scope` read is
+    /// every search's sources, so an answer of it that is not a timeout or a
+    /// rate limit (a server error, an answer that cannot be read) is not one
+    /// query's: it halts the tenant with the error, and nothing is searched.
+    fn lose(&self, index: usize, error: ConnectorError, auxiliary: bool, scope: bool) -> Lost {
         match error {
             ConnectorError::Cancelled => self.gate.halt(index, Halt::Cancelled),
             ConnectorError::Refused { .. } if auxiliary => return Lost::Dropped,
@@ -1258,6 +1259,11 @@ impl<'a> Ctx<'a> {
             // Another server error, or an answer that says its count may be
             // incomplete (Elastic's preview with warnings, status 200): that
             // query's lower bound, and the others go on.
+            other @ (ConnectorError::Inconclusive { .. } | ConnectorError::Answer { .. })
+                if scope =>
+            {
+                self.gate.halt(index, Halt::Down(other));
+            }
             ConnectorError::Inconclusive { .. } | ConnectorError::Answer { .. } => {
                 return Lost::Unreadable;
             }

@@ -948,8 +948,9 @@ tenant's default otherwise. Every other platform names its sources in the query 
   read-only credential, which the spec recommends, may be refused the view. The read is **sent once** (`data_view_once`: the
   transport does not resend it, because a resend would not pass the executor's pacer) and its other outcomes are mapped as a
   search's are: a `401` is the credential (`unreachable`, `credentials`); a `429` is the quota and a gateway answer or no
-  answer in time a timeout, each an `incomplete` result with nothing searched; any other server error is a view that could
-  not be read (`unsupported`). An unset credential, an unreachable tenant and a cancelled run are the tenant's. The
+  answer in time a timeout, each an `incomplete` result with nothing searched; any other server error is the tenant's
+  (`unreachable`, with its status): it is transient, not a fact about the rule, so only the definite answers above are
+  `unsupported`. An unset credential, an unreachable tenant and a cancelled run are the tenant's. The
   resolution is read once per execution and its self-check fallback reuses it (one `GET`, not one per chunk or per
   fallback); a later execution of another rule on the same view reads it again.
   The one place that reads the marker is `resolve_scope`, beside a guard in `indices()` that refuses an unresolved marker.
