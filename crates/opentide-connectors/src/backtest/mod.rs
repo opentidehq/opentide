@@ -89,6 +89,11 @@ pub struct Limits {
 /// A row query: the observations whose time falls in `span`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RowsRequest {
+    /// Where the rule says it reads, as [`Extracted::scope`](opentide_compile::backtest::Extracted::scope)
+    /// gives it (Elastic's `index` patterns, Graylog's `streams` aliases): read
+    /// when it is not empty, else the tenant's default, as deploy does. Every
+    /// other platform names its sources in the query text and ignores it.
+    pub scope: Vec<String>,
     /// The query, as the rule sends it (rebased where the plan needs).
     pub text: String,
     /// Its language.
@@ -121,6 +126,11 @@ pub struct Rows {
 /// A count query: the matching rows per `bin` of `span` (and per group).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct BinsRequest {
+    /// Where the rule says it reads, as [`Extracted::scope`](opentide_compile::backtest::Extracted::scope)
+    /// gives it (Elastic's `index` patterns, Graylog's `streams` aliases): read
+    /// when it is not empty, else the tenant's default, as deploy does. Every
+    /// other platform names its sources in the query text and ignores it.
+    pub scope: Vec<String>,
     /// The query, as the rule sends it.
     pub text: String,
     /// Its language.
@@ -164,6 +174,11 @@ pub struct Bins {
 /// A count of the events of a rule's sources over a span.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SourceRequest {
+    /// Where the rule says it reads, as [`Extracted::scope`](opentide_compile::backtest::Extracted::scope)
+    /// gives it (Elastic's `index` patterns, Graylog's `streams` aliases): read
+    /// when it is not empty, else the tenant's default, as deploy does. Every
+    /// other platform names its sources in the query text and ignores it.
+    pub scope: Vec<String>,
     /// The language of the rule's query.
     pub language: LanguageId,
     /// The sources and the query that counts them.

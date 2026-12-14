@@ -22,11 +22,11 @@
 //!   in a Lucene query to rebase and no edit to make to its syntax tree.
 //!   Whether the text is valid is Graylog's answer (a `400` is
 //!   [`ConnectorError::Refused`]).
-//! - **Streams** are the tenant's `streams` aliases, resolved to ids as deploy
-//!   resolves them ([`resolve_streams`]); a source count names its own
-//!   (`SourceFilter::sources`). A rule's own `streams` is not on the request
-//!   types, so a rule that overrides the tenant's streams is read over the
-//!   tenant's: the same limit as Elastic's `index`.
+//! - **Streams** are the request's `scope`, the aliases the rule's block
+//!   names, resolved to ids as deploy resolves them ([`resolve_streams`]), and
+//!   the tenant's `streams` when the block names none (as deploy does). A
+//!   source count with no `scope` uses its `SourceFilter::sources`, then the
+//!   tenant's. `stream_categories` are not read.
 //! - **A window is half-open, `[start, end)`.** Graylog's absolute range
 //!   includes its `to`, so the request's `to` is `end` less a millisecond (the
 //!   resolution of a Graylog timestamp), and the rows read are clamped to the
@@ -621,7 +621,7 @@ impl GraylogBacktest {
                 "Graylog's backtest reads on the message's timestamp only",
             ));
         }
-        let streams = resolve_streams(cx, &[])?;
+        let streams = resolve_streams(cx, &request.scope)?;
         let mut fields = vec!["timestamp".to_owned()];
         for column in &request.columns {
             if !fields.contains(column) {
@@ -791,7 +791,7 @@ impl GraylogBacktest {
             .ok()
             .filter(|width| width.as_secs() > 0)
             .ok_or_else(|| unsupported(&tenant, "a bin must be at least a second"))?;
-        let streams = resolve_streams(cx, &[])?;
+        let streams = resolve_streams(cx, &request.scope)?;
         let mut out = Bins::default();
         let mut sent = 0_usize;
         let mut start = request.span.start;
@@ -844,7 +844,14 @@ impl GraylogBacktest {
     ) -> Result<SourceEvents, ConnectorError> {
         let tenant = cx.tenant.label.tenant.clone();
         Self::only_lucene(&tenant, request.language)?;
-        let streams = resolve_streams(cx, &request.filter.sources)?;
+        // The rule's own streams, else those its source filter names, else
+        // the tenant's (`resolve_streams` falls back on an empty list).
+        let named = if request.scope.is_empty() {
+            &request.filter.sources
+        } else {
+            &request.scope
+        };
+        let streams = resolve_streams(cx, named)?;
         // Data presence counts the rule's source only, never its detection
         // logic (spec, "Data presence"): the messages of its streams, with no
         // query filter. With no stream there is no source to count, and the

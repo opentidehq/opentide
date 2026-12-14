@@ -270,6 +270,7 @@ fn tenant(settings: &HttpSettings, set: bool) -> (Tenant, HttpClient) {
 
 fn rows_request(from: &str, to: &str) -> RowsRequest {
     RowsRequest {
+        scope: Vec::new(),
         text: "#event_simpleName=ProcessRollup2".into(),
         language: LanguageId::Cql,
         span: span(from, to),
@@ -281,6 +282,7 @@ fn rows_request(from: &str, to: &str) -> RowsRequest {
 
 fn bins_request(from: &str, to: &str) -> BinsRequest {
     BinsRequest {
+        scope: Vec::new(),
         text: "#event_simpleName=ProcessRollup2".into(),
         language: LanguageId::Cql,
         span: span(from, to),
@@ -444,6 +446,7 @@ async fn a_rule_text_that_does_not_parse_is_refused_and_nothing_is_sent() {
     let stand = Stand::new().await;
     stand.job("rows").await;
     let request = RowsRequest {
+        scope: Vec::new(),
         text: "x=1 | groupBy(".into(),
         ..rows_request("2026-12-01T10:00:00Z", "2026-12-01T11:00:00Z")
     };
@@ -463,6 +466,7 @@ async fn a_rule_text_that_does_not_parse_is_refused_and_nothing_is_sent() {
 async fn another_clock_or_language_is_refused_and_nothing_is_sent() {
     let stand = Stand::new().await;
     let request = RowsRequest {
+        scope: Vec::new(),
         clock: Clock::Ingest,
         ..rows_request("2026-12-01T10:00:00Z", "2026-12-01T11:00:00Z")
     };
@@ -476,6 +480,7 @@ async fn another_clock_or_language_is_refused_and_nothing_is_sent() {
         "the backtest of soc reads CQL on the event clock only"
     );
     let request = BinsRequest {
+        scope: Vec::new(),
         language: LanguageId::Kql,
         ..bins_request("2026-12-01T10:00:00Z", "2026-12-01T11:00:00Z")
     };
@@ -631,6 +636,7 @@ fn events_at(count: usize, at: i64) -> serde_json::Value {
 
 fn no_columns() -> RowsRequest {
     RowsRequest {
+        scope: Vec::new(),
         columns: Vec::new(),
         ..rows_request("2026-12-01T10:00:00Z", "2026-12-01T11:00:00Z")
     }
@@ -1697,6 +1703,7 @@ async fn a_cancelled_run_does_not_wait_for_a_slot_and_starts_nothing() {
 
 fn source_request(count_query: &str) -> SourceRequest {
     SourceRequest {
+        scope: Vec::new(),
         language: LanguageId::Cql,
         filter: SourceFilter::new(["search-all"], count_query),
         span: span("2026-12-01T10:00:00Z", "2026-12-01T11:00:00Z"),
@@ -1827,6 +1834,7 @@ async fn a_source_count_without_a_query_or_in_another_language_or_unparsed_is_re
     for request in [
         source_request("  "),
         SourceRequest {
+            scope: Vec::new(),
             language: LanguageId::Kql,
             ..source_request("x=1 | count()")
         },
@@ -2004,6 +2012,7 @@ async fn every_request_is_the_sign_in_or_a_job_call_and_nothing_else() {
 #[test]
 fn the_texts_of_a_row_and_a_count_query_are_exact() {
     let rows = RowsRequest {
+        scope: Vec::new(),
         text: "  #event_simpleName=ProcessRollup2 | user=\"é\"  \n".into(),
         columns: vec!["a".into(), "aid.id".into()],
         ..rows_request("2026-12-01T10:00:00Z", "2026-12-01T11:00:00Z")
@@ -2013,6 +2022,7 @@ fn the_texts_of_a_row_and_a_count_query_are_exact() {
         "#event_simpleName=ProcessRollup2 | user=\"é\"\n| select([@timestamp, a, aid.id])\n| head(limit=100)"
     );
     let bins = BinsRequest {
+        scope: Vec::new(),
         text: "x=1 |".into(),
         columns: Vec::new(),
         bin: Duration::from_millis(1500),

@@ -58,6 +58,13 @@ pub struct Extracted {
     /// by the planner (#3644). Splunk's `trigger.custom_condition` is the one
     /// user today; `None` for a rule that has none.
     pub append_search: Option<String>,
+    /// Where the block says the rule reads, exactly as deploy sends it, and
+    /// empty when the block names none (the tenant's default applies, as in
+    /// deploy): Elastic's `index` patterns, Graylog's `streams` aliases. The
+    /// planner copies it to each request's `scope`. Every other platform names
+    /// its sources in the query text, so its `scope` is empty and its
+    /// backtester ignores a request's.
+    pub scope: Vec<String>,
 }
 
 /// Why a block has no schedule and alert model to extract.

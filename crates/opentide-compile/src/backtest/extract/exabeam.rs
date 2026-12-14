@@ -142,6 +142,7 @@ pub(super) fn extract(block: &Json, tenant_setup: &Json) -> Result<Extracted, Un
         unverified,
         not_counted: not_counted(block, tenant_setup)?,
         append_search: None,
+        scope: Vec::new(),
     })
 }
 

@@ -202,6 +202,7 @@ fn backtester(caps: Caps) -> GraylogBacktest {
 
 fn rows_request(text: &str, columns: &[&str], span: TimeWindow) -> RowsRequest {
     RowsRequest {
+        scope: Vec::new(),
         text: text.to_owned(),
         language: LanguageId::Lucene,
         span,
@@ -213,6 +214,7 @@ fn rows_request(text: &str, columns: &[&str], span: TimeWindow) -> RowsRequest {
 
 fn bins_request(columns: &[&str], span: TimeWindow, bin_minutes: u64) -> BinsRequest {
     BinsRequest {
+        scope: Vec::new(),
         text: "action:deny".to_owned(),
         language: LanguageId::Lucene,
         span,
@@ -225,6 +227,7 @@ fn bins_request(columns: &[&str], span: TimeWindow, bin_minutes: u64) -> BinsReq
 
 fn source_request(sources: &[&str], span: TimeWindow) -> SourceRequest {
     SourceRequest {
+        scope: Vec::new(),
         language: LanguageId::Lucene,
         filter: SourceFilter::new(sources.iter().copied(), "source:fw*"),
         span,
@@ -1458,4 +1461,66 @@ async fn a_whole_backtest_sends_only_the_two_search_posts() {
     );
     assert_eq!(stand.received().await.len(), 5);
     assert_eq!(stand.http.writes_taken(), 0);
+}
+
+// ---- the rule's own streams (#3719) ----
+
+fn scoped(streams: &[&str]) -> Vec<String> {
+    streams.iter().map(|stream| (*stream).to_owned()).collect()
+}
+
+#[tokio::test]
+async fn rows_bins_and_counts_read_the_streams_the_block_names_not_the_tenants() {
+    let stand = Stand::new().await;
+    stand.serve_rows("rows_two").await;
+    stand.serve(AGGREGATE, "agg_grouped").await;
+    let backtest = backtester(Caps::default());
+    let mut rows = rows_request("x", &["source"], span());
+    rows.scope = scoped(&["winlogs"]);
+    backtest.rows(stand.cx(), &rows).await.unwrap();
+    let mut bins = bins_request(&["src_ip"], span(), 10);
+    bins.scope = scoped(&["winlogs", "sysmon"]);
+    backtest.bins(stand.cx(), &bins).await.unwrap();
+    let mut source = source_request(&["sysmon"], span());
+    source.scope = scoped(&["winlogs"]);
+    backtest.source_events(stand.cx(), &source).await.unwrap();
+    let streams: Vec<Value> = stand
+        .bodies()
+        .await
+        .iter()
+        .map(|body| body["streams"].clone())
+        .collect();
+    // The rows' two requests, the bins' one, the count's one. The tenant's
+    // default (`sysmon`) and the filter's sources are not read beside a scope.
+    assert_eq!(
+        streams,
+        [
+            json!([OTHER_STREAM_ID]),
+            json!([OTHER_STREAM_ID]),
+            json!([OTHER_STREAM_ID, STREAM_ID]),
+            json!([OTHER_STREAM_ID]),
+        ]
+    );
+}
+
+#[tokio::test]
+async fn an_alias_the_block_names_that_the_tenant_does_not_define_is_refused_unsent() {
+    let stand = Stand::new().await;
+    let backtest = backtester(Caps::default());
+    let mut rows = rows_request("x", &[], span());
+    rows.scope = scoped(&["nope"]);
+    let error = backtest.rows(stand.cx(), &rows).await.unwrap_err();
+    assert!(
+        error
+            .to_string()
+            .starts_with("graylog_alias_unknown: stream alias(es) nope"),
+        "{error}"
+    );
+    let mut bins = bins_request(&[], span(), 10);
+    bins.scope = scoped(&["nope"]);
+    assert!(matches!(
+        backtest.bins(stand.cx(), &bins).await.unwrap_err(),
+        ConnectorError::Refused { .. }
+    ));
+    assert!(stand.received().await.is_empty());
 }

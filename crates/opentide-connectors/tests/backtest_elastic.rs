@@ -783,6 +783,7 @@ async fn a_backtest_sends_only_the_preview_and_searches() {
         .source_events(
             stand.cx(),
             &SourceRequest {
+                scope: Vec::new(),
                 language: LanguageId::Lucene,
                 filter: SourceFilter::new(["logs-*", "winlogbeat-*"], "a:b"),
                 span,
@@ -832,6 +833,7 @@ async fn a_backtest_sends_only_the_preview_and_searches() {
 
 fn rows_request(language: LanguageId, text: &str, columns: &[&str]) -> RowsRequest {
     RowsRequest {
+        scope: Vec::new(),
         text: text.to_owned(),
         language,
         span: window("2026-12-01T10:00:00Z", "2026-12-01T11:00:00Z"),
@@ -848,6 +850,7 @@ fn bins_request(
     bin: Duration,
 ) -> BinsRequest {
     BinsRequest {
+        scope: Vec::new(),
         text: "process.name: cmd.exe".to_owned(),
         language,
         span,
@@ -1296,6 +1299,7 @@ async fn source_events(
 
 fn source_request(language: LanguageId, sources: &[&str], count_query: &str) -> SourceRequest {
     SourceRequest {
+        scope: Vec::new(),
         language,
         filter: SourceFilter::new(sources.iter().copied(), count_query),
         span: window("2026-12-01T10:00:00Z", "2026-12-01T11:00:00Z"),
@@ -1863,4 +1867,54 @@ async fn an_ingest_clock_is_refused_for_rows_and_bins() {
         "Elastic rules read `@timestamp`, not the ingest time (elastic 'elastic-soc')"
     );
     assert_eq!(stand.received().await, Vec::<String>::new());
+}
+
+// ---- the rule's own index (#3719) ----
+
+fn scoped(patterns: &[&str]) -> Vec<String> {
+    patterns
+        .iter()
+        .map(|pattern| (*pattern).to_owned())
+        .collect()
+}
+
+#[tokio::test]
+async fn the_index_a_block_names_is_the_one_queried_not_the_tenants() {
+    // The tenant's index is `logs-*,winlogbeat-*`: nothing is mounted there, so
+    // a read of it is a 404 and a failure.
+    let stand = Stand::new().await;
+    stand.post("/sysmon-*,audit-*/_search", "lucene_rows").await;
+    let mut request = rows_request(LanguageId::Lucene, "a:b", &["host.name"]);
+    request.scope = scoped(&["sysmon-*", "audit-*"]);
+    assert_eq!(rows(&stand, &request).await.unwrap().observations.len(), 2);
+    assert_eq!(stand.received().await, ["POST /sysmon-*,audit-*/_search"]);
+
+    let stand = Stand::new().await;
+    stand.post("/sysmon-*,audit-*/_search", "lucene_bins").await;
+    let mut request = bins_request(
+        LanguageId::Lucene,
+        &[],
+        span_of_an_hour(),
+        Duration::from_mins(5),
+    );
+    request.scope = scoped(&["sysmon-*", "audit-*"]);
+    bins(&stand, &request).await.unwrap();
+    assert_eq!(stand.received().await, ["POST /sysmon-*,audit-*/_search"]);
+
+    // The scope is read beside the filter's sources.
+    let stand = Stand::new().await;
+    stand.post("/sysmon-*,audit-*/_count", "count_lucene").await;
+    let mut request = source_request(LanguageId::Lucene, &["logs-*"], "a:b");
+    request.scope = scoped(&["sysmon-*", "audit-*"]);
+    elastic::Elastic
+        .backtester()
+        .unwrap()
+        .source_events(stand.cx(), &request)
+        .await
+        .unwrap();
+    assert_eq!(stand.received().await, ["POST /sysmon-*,audit-*/_count"]);
+}
+
+fn span_of_an_hour() -> TimeWindow {
+    window("2026-12-01T10:00:00Z", "2026-12-01T11:00:00Z")
 }

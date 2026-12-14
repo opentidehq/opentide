@@ -408,6 +408,7 @@ async fn retention_is_not_known_and_rows_and_bins_are_not_this_platforms() {
         None
     );
     let rows = RowsRequest {
+        scope: Vec::new(),
         text: RULE.into(),
         language: LanguageId::Yaral,
         span: window("2026-12-01T00:00:00Z", "2026-12-02T00:00:00Z"),
@@ -422,6 +423,7 @@ async fn retention_is_not_known_and_rows_and_bins_are_not_this_platforms() {
         .unwrap_err();
     assert!(matches!(error, ConnectorError::Refused { .. }), "{error:?}");
     let bins = BinsRequest {
+        scope: Vec::new(),
         text: RULE.into(),
         language: LanguageId::Yaral,
         span: rows.span,
@@ -967,6 +969,7 @@ async fn credentials_that_are_not_set_are_authentication_and_nothing_is_sent() {
         other => panic!("{other:?}"),
     }
     let request = SourceRequest {
+        scope: Vec::new(),
         language: LanguageId::Yaral,
         filter: SourceFilter::new(["x"], "metadata.event_type = \"A\""),
         span: window("2026-12-01T00:00:00Z", "2026-12-02T00:00:00Z"),
@@ -1267,6 +1270,7 @@ fn filter() -> SourceFilter {
 
 fn source_request(filter: SourceFilter) -> SourceRequest {
     SourceRequest {
+        scope: Vec::new(),
         language: LanguageId::Yaral,
         filter,
         span: window("2026-12-01T00:00:00Z", "2026-12-02T00:00:00Z"),

@@ -143,6 +143,9 @@ pub(super) fn extract(block: &Json, tenant_setup: &Json) -> Result<Extracted, Un
         unverified,
         not_counted,
         append_search: None,
+        // The block's own streams, as deploy sends them; the tenant's default
+        // is the backtester's when this is empty.
+        scope: list(block.get("streams")),
     })
 }
 
@@ -277,6 +280,24 @@ mod tests {
             }
             other => panic!("{other:?}"),
         }
+    }
+
+    #[test]
+    fn the_scope_is_the_streams_the_block_names_not_the_tenants() {
+        let scope = |block: &str, setup: &str| {
+            extract(&Json::parse(block).unwrap(), &Json::parse(setup).unwrap())
+                .unwrap()
+                .scope
+        };
+        let tenant = r#"{"streams":["sysmon"]}"#;
+        assert_eq!(
+            scope(r#"{"query":"x","streams":["a","b"]}"#, tenant),
+            ["a", "b"]
+        );
+        assert_eq!(scope(r#"{"query":"x","streams":"a"}"#, tenant), ["a"]);
+        // None named: the tenant's default is the backtester's.
+        assert!(scope(r#"{"query":"x"}"#, tenant).is_empty());
+        assert!(scope(r#"{"query":"x","streams":[]}"#, tenant).is_empty());
     }
 
     #[test]

@@ -865,9 +865,8 @@ the capability stays `no` until issue 18).
   clamped to `[start, end)` besides.
 - **No query edits.** Graylog's time range is the request's, so a Lucene query is sent as written and is not rebased;
   there is no syntax-tree edit to make. A query Graylog cannot parse is its `400`, `Refused`.
-- **Streams** are the tenant's `streams` aliases through `resolve_streams` (a source count: its own `sources`). A rule's
-  own `streams` is not on `RowsRequest`/`BinsRequest`, so it is read over the tenant's (as Elastic's `index`); a shared
-  type change for 07 if it matters. `stream_categories` are not read.
+- **Streams** are the request's `scope` (the aliases the block names; #3719) through `resolve_streams`, else the tenant's
+  default, as deploy falls back; a source count with no `scope` uses its filter's `sources`. `stream_categories` are not read.
 - **Failures.** 401/403 `Authentication`; 408/429/502/503 resent through the pacer after `Retry-After`, then
   `Inconclusive`; 504 or no answer in the client's wait (a request's own timeout cannot lengthen the tenant's 30 s connect + read: connect a backtest tenant with `graylog::http_settings()`, 90 s; `Limits.request_timeout` replaces this once #3698 lands) is never resent: `truncated` when
   rows were read, else `Inconclusive` (never `unreachable`). An answer with a non-empty `errors` is `partial`. Unset
@@ -877,3 +876,14 @@ the capability stays `no` until issue 18).
 - **Read-only list** is by endpoint: event definitions (`events/definitions`, `/execute`), notifications, streams,
   views, and the verbs `PUT`, `DELETE`, `PATCH`.
 - **Least privilege:** a token that may search the streams; no write permission on definitions, notifications or streams.
+
+### The rule's own sources: `scope` (#3719)
+
+A rule can name where it reads in its block (Elastic's `index`, Graylog's `streams`), not in its query. `Extracted.scope`
+holds what the block names as deploy sends it, empty when it names none; the planner copies it to `RowsRequest`,
+`BinsRequest` and `SourceRequest`; the Elastic and Graylog backtesters read it when it is not empty and the tenant's
+default otherwise. Every other platform names its sources in the query text and ignores it. Elastic: ES|QL has none (its
+`FROM`); a rule on a `data_view_id` is `Unsupported` (deploy sends the id and prefers it to `index`; the view's indices are
+Kibana's, so a replay cannot tell what it reads), which makes such a rule unsupported for the native plan too. Tests:
+`crates/opentide-compile/tests/backtest_scope.rs` (extraction agrees with the compiler's body and `stream_aliases`), the
+planner's scope test, and a block-named index or stream is the one queried (`backtest_elastic.rs`, `backtest_graylog.rs`).

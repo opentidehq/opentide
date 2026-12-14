@@ -75,6 +75,7 @@ pub(super) fn extract(block: &Json, tenant_setup: &Json) -> Result<Extracted, Un
         .and_then(Json::as_bool)
         .unwrap_or(false);
 
+    let scope = scope(block, kind)?;
     Ok(Extracted {
         schedule,
         model,
@@ -87,7 +88,41 @@ pub(super) fn extract(block: &Json, tenant_setup: &Json) -> Result<Extracted, Un
                 .to_owned()
         }),
         append_search: None,
+        scope,
     })
+}
+
+/// The index patterns the block names, as deploy sends them: none for an ES|QL
+/// rule (its query names its sources), none when the block names none (the
+/// tenant's `index` applies), and for a rule on a data view, which deploy sends
+/// as its id, the rule is unsupported: the view's indices are Kibana's, so a
+/// replay cannot tell what it reads.
+fn scope(block: &Json, kind: &str) -> Result<Vec<String>, Unsupported> {
+    if kind == "esql" {
+        return Ok(Vec::new());
+    }
+    if let Some(view) = block
+        .get("data_view_id")
+        .and_then(Json::as_str)
+        .filter(|view| !view.is_empty())
+    {
+        return Err(Unsupported::Kind(format!(
+            "data_view_id {view:?} names its indices in Kibana, so a replay cannot tell what \
+             the rule reads"
+        )));
+    }
+    // As deploy reads it: a non-empty list of strings.
+    Ok(block
+        .get("index")
+        .and_then(Json::as_array)
+        .map(|items| {
+            items
+                .iter()
+                .filter_map(Json::as_str)
+                .map(str::to_owned)
+                .collect()
+        })
+        .unwrap_or_default())
 }
 
 /// A `scheduling` duration, or its default, in seconds as a `Duration`.
@@ -984,8 +1019,17 @@ mod tests {
             note(&with("query", r#""index":["logs-*","winlogbeat-*"]"#), "{}").as_deref(),
             Some("the rule reads logs-*, winlogbeat-*")
         );
+        // A data view is read by `source_note` alone: extraction refuses it
+        // (`scope`).
+        let view_note = |block: &str, setup: &str| {
+            source_note(
+                &Json::parse(block).unwrap(),
+                "query",
+                &Json::parse(setup).unwrap(),
+            )
+        };
         assert_eq!(
-            note(&with("query", r#""data_view_id":"dv-1""#), "{}").as_deref(),
+            view_note(&with("query", r#""data_view_id":"dv-1""#), "{}").as_deref(),
             Some("the rule reads the data view dv-1")
         );
         assert_eq!(
@@ -1002,14 +1046,79 @@ mod tests {
             note(&with("esql", r#""index":["logs-*"]"#), r#"{"index":["x"]}"#),
             None
         );
-        // The block's index wins over the data view and the tenant's.
+        // The block's index wins over the tenant's.
         assert_eq!(
-            note(
-                &with("query", r#""index":["a"],"data_view_id":"dv""#),
-                r#"{"index":["t"]}"#
-            )
-            .as_deref(),
+            note(&with("query", r#""index":["a"]"#), r#"{"index":["t"]}"#).as_deref(),
             Some("the rule reads a")
+        );
+    }
+
+    fn scope_of(block: &str, setup: &str) -> Result<Vec<String>, String> {
+        extract(&Json::parse(block).unwrap(), &Json::parse(setup).unwrap())
+            .map(|extracted| extracted.scope)
+            .map_err(|error| match error {
+                Unsupported::Kind(text) => text,
+                other => panic!("{other:?}"),
+            })
+    }
+
+    #[test]
+    fn the_scope_is_the_index_the_block_names_as_deploy_sends_it() {
+        assert_eq!(
+            scope_of(&with("query", r#""index":["logs-*","winlogbeat-*"]"#), "{}"),
+            Ok(vec!["logs-*".to_owned(), "winlogbeat-*".to_owned()])
+        );
+        // The block's own wins over the tenant's.
+        assert_eq!(
+            scope_of(&with("query", r#""index":["a"]"#), r#"{"index":["t"]}"#),
+            Ok(vec!["a".to_owned()])
+        );
+        // Multi-byte names are read whole.
+        assert_eq!(
+            scope_of(&with("query", r#""index":["日本語-*"]"#), "{}"),
+            Ok(vec!["日本語-*".to_owned()])
+        );
+    }
+
+    #[test]
+    fn a_block_that_names_no_index_has_no_scope_and_the_tenants_applies() {
+        assert_eq!(scope_of(&query("query"), r#"{"index":["t"]}"#), Ok(vec![]));
+        assert_eq!(scope_of(&query("query"), "{}"), Ok(vec![]));
+        // Deploy sends no index for an empty list either.
+        assert_eq!(
+            scope_of(&with("query", r#""index":[]"#), r#"{"index":["t"]}"#),
+            Ok(vec![])
+        );
+    }
+
+    #[test]
+    fn an_esql_rule_has_no_scope_its_query_names_its_sources() {
+        assert_eq!(
+            scope_of(&with("esql", r#""index":["logs-*"]"#), r#"{"index":["x"]}"#),
+            Ok(vec![])
+        );
+    }
+
+    #[test]
+    fn a_rule_on_a_data_view_is_unsupported_and_deploy_prefers_the_view_to_an_index() {
+        let reason = "data_view_id \"dv-1\" names its indices in Kibana, so a replay cannot tell \
+                      what the rule reads";
+        assert_eq!(
+            scope_of(&with("query", r#""data_view_id":"dv-1""#), "{}"),
+            Err(reason.to_owned())
+        );
+        // Deploy sends the view and leaves the index out when a block has both.
+        assert_eq!(
+            scope_of(
+                &with("query", r#""index":["a"],"data_view_id":"dv-1""#),
+                "{}"
+            ),
+            Err(reason.to_owned())
+        );
+        // An empty id is no view, as in deploy.
+        assert_eq!(
+            scope_of(&with("query", r#""index":["a"],"data_view_id":"""#), "{}"),
+            Ok(vec!["a".to_owned()])
         );
     }
 

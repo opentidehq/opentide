@@ -190,6 +190,7 @@ fn pairs(list: &[(&str, &str)]) -> Vec<(String, String)> {
 
 fn rows_request(from: &str, to: &str) -> RowsRequest {
     RowsRequest {
+        scope: Vec::new(),
         text: "index=win EventCode=4625".into(),
         language: LanguageId::Spl,
         span: span(from, to),
@@ -201,6 +202,7 @@ fn rows_request(from: &str, to: &str) -> RowsRequest {
 
 fn bins_request(from: &str, to: &str) -> BinsRequest {
     BinsRequest {
+        scope: Vec::new(),
         text: "index=win EventCode=4625".into(),
         language: LanguageId::Spl,
         span: span(from, to),
@@ -387,6 +389,7 @@ async fn a_count_search_with_no_group_has_no_fillnull() {
     let stand = Stand::new().await;
     stand.job(&job_of(1), &fixture("bins")).await;
     let request = BinsRequest {
+        scope: Vec::new(),
         columns: vec![],
         ..bins_request("2026-12-01T10:00:00Z", "2026-12-01T10:15:00Z")
     };
@@ -456,6 +459,7 @@ async fn a_span_with_fractional_edges_is_sent_exactly() {
 async fn an_ingest_clock_is_refused_and_nothing_is_sent() {
     let stand = Stand::new().await;
     let request = RowsRequest {
+        scope: Vec::new(),
         clock: Clock::Ingest,
         ..rows_request("2026-12-01T10:00:00Z", "2026-12-01T11:00:00Z")
     };
@@ -478,6 +482,7 @@ async fn a_span_is_cut_at_multiples_of_the_chunk_one_job_each() {
     let stand = Stand::new().await;
     stand.job(&fixture("job_empty"), &fixture("empty")).await;
     let request = RowsRequest {
+        scope: Vec::new(),
         chunk_hint: Some(Duration::from_hours(24)),
         ..rows_request("2026-12-01T10:00:00Z", "2026-12-03T10:00:00Z")
     };
@@ -638,6 +643,7 @@ async fn the_cap_holds_across_chunks_and_later_chunks_are_not_read() {
         .mount(&stand.server)
         .await;
     let request = RowsRequest {
+        scope: Vec::new(),
         chunk_hint: Some(Duration::from_hours(24)),
         ..rows_request("2026-12-01T10:00:00Z", "2026-12-04T10:00:00Z")
     };
@@ -701,6 +707,7 @@ async fn a_warning_in_one_chunk_makes_the_whole_answer_partial() {
         .job(&fixture("job_warned"), &fixture("rows_warned"))
         .await;
     let request = RowsRequest {
+        scope: Vec::new(),
         chunk_hint: Some(Duration::from_hours(24)),
         ..rows_request("2026-12-01T10:00:00Z", "2026-12-02T10:00:00Z")
     };
@@ -1259,6 +1266,7 @@ async fn a_text_that_does_not_parse_or_writes_is_refused_and_nothing_is_sent() {
     ] {
         let stand = Stand::new().await;
         let request = RowsRequest {
+            scope: Vec::new(),
             text: text.into(),
             ..rows_request("2026-12-01T10:00:00Z", "2026-12-01T11:00:00Z")
         };
@@ -1278,6 +1286,7 @@ async fn a_column_the_search_cannot_name_is_refused_and_nothing_is_sent() {
     for column in ["", "user*", "-user", "+user", "us\ner"] {
         let stand = Stand::new().await;
         let request = RowsRequest {
+            scope: Vec::new(),
             columns: vec![column.into()],
             ..rows_request("2026-12-01T10:00:00Z", "2026-12-01T11:00:00Z")
         };
@@ -1299,6 +1308,7 @@ async fn a_column_the_search_cannot_name_is_refused_and_nothing_is_sent() {
 
 fn source_request(language: LanguageId, query: &str) -> SourceRequest {
     SourceRequest {
+        scope: Vec::new(),
         language,
         filter: SourceFilter::new(["win"], query),
         span: span("2026-12-01T10:00:00Z", "2026-12-01T11:00:00Z"),
@@ -1734,6 +1744,7 @@ fn expansion(events: &str) -> serde_json::Value {
 
 fn macro_request(text: &str) -> RowsRequest {
     RowsRequest {
+        scope: Vec::new(),
         text: text.into(),
         ..rows_request("2026-12-01T10:00:00Z", "2026-12-01T11:00:00Z")
     }
@@ -2035,6 +2046,7 @@ async fn a_count_search_and_a_bins_request_with_a_macro_are_expanded_too() {
         .unwrap_err();
     assert!(error.to_string().contains("outputlookup"), "{error}");
     let bins = BinsRequest {
+        scope: Vec::new(),
         text: "index=win `m`".into(),
         ..bins_request("2026-12-01T10:00:00Z", "2026-12-01T10:15:00Z")
     };

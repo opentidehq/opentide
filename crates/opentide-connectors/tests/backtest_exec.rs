@@ -63,6 +63,7 @@ fn extracted() -> Extracted {
         unverified: Vec::new(),
         not_counted: None,
         append_search: None,
+        scope: Vec::new(),
     }
 }
 
@@ -102,6 +103,7 @@ fn per_row(
 
 fn rows_request(from: &str, to: &str) -> RowsRequest {
     RowsRequest {
+        scope: Vec::new(),
         text: format!("T | where X // {from}"),
         language: LanguageId::Kql,
         span: TimeWindow {
@@ -125,6 +127,7 @@ fn rows_query(from: &str, to: &str, run: Option<(usize, usize)>) -> PlannedQuery
 fn source_query() -> PlannedQuery {
     PlannedQuery {
         request: PlannedRequest::Source(SourceRequest {
+            scope: Vec::new(),
             language: LanguageId::Kql,
             filter: SourceFilter::new(["SecurityEvent"], "SecurityEvent | count"),
             span: TimeWindow {
@@ -364,6 +367,7 @@ fn counts_of_a_count_query_become_rows_per_bin() {
         Fidelity::Estimated,
         vec![PlannedQuery {
             request: PlannedRequest::Bins(BinsRequest {
+                scope: Vec::new(),
                 text: "T | summarize count() by bin(TimeGenerated, 5m)".into(),
                 language: LanguageId::Kql,
                 span: TimeWindow {

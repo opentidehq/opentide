@@ -62,7 +62,7 @@
 //!
 //! [`Backtester::rows`], [`Backtester::bins`] and [`Backtester::source_events`]
 //! read Elasticsearch (`_search`, `_eql/search`, `_query`, `_count`) over the
-//! tenant's `index` list: Lucene and ES|QL (and EQL events for rows). Kibana
+//! rule's `index` patterns (`scope`), else the tenant's `index` list: Lucene and ES|QL (and EQL events for rows). Kibana
 //! KQL runs only inside Kibana, so it is not replayed. A search that answers
 //! `is_partial`, `is_running`, `timed_out` or with a failed shard is `partial`.
 //! The transport does not retry these reads: the executor's pacer owns the
@@ -707,8 +707,17 @@ fn count(
 
 // ---- the replay: what it reads ----
 
-/// The tenant's index list, as one comma-separated target.
-fn indices(cx: TenantContext<'_>, tenant: &str) -> Result<String, ConnectorError> {
+/// What a replay reads, as one comma-separated target: the index patterns the
+/// rule's block names (`scope`, as deploy sends them), else the tenant's
+/// `index` list, as deploy falls back.
+fn indices(
+    cx: TenantContext<'_>,
+    tenant: &str,
+    scope: &[String],
+) -> Result<String, ConnectorError> {
+    if !scope.is_empty() {
+        return Ok(scope.join(","));
+    }
     let list = cx.tenant.list("index");
     if list.is_empty() {
         return Err(unsupported(
@@ -813,7 +822,7 @@ async fn rows(cx: TenantContext<'_>, request: &RowsRequest) -> Result<Rows, Conn
             tenant,
         );
     }
-    let indices = indices(cx, tenant)?;
+    let indices = indices(cx, tenant, &request.scope)?;
     let mut source = vec!["@timestamp".to_owned()];
     source.extend(request.columns.iter().cloned());
     if request.language == LanguageId::Eql {
@@ -985,7 +994,7 @@ async fn bins(cx: TenantContext<'_>, request: &BinsRequest) -> Result<Bins, Conn
         let answer = esql(&client, cx, &query, &request.span).await?;
         return esql_bins(&read(&answer, tenant, "ES|QL count")?, request, tenant);
     }
-    let indices = indices(cx, tenant)?;
+    let indices = indices(cx, tenant, &request.scope)?;
     let histogram = json!({"date_histogram": {
         "field": "@timestamp",
         "fixed_interval": format!("{width}s"),
@@ -1143,8 +1152,10 @@ async fn source_events(
             })
         }
         LanguageId::Lucene => {
-            let target = if request.filter.sources.is_empty() {
-                indices(cx, tenant)?
+            let target = if !request.scope.is_empty() {
+                request.scope.join(",")
+            } else if request.filter.sources.is_empty() {
+                indices(cx, tenant, &[])?
             } else {
                 request.filter.sources.join(",")
             };
