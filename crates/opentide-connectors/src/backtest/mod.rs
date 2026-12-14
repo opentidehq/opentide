@@ -521,9 +521,27 @@ mod tests {
                 "/ngsiem-content/",
             ]
         );
-        for id in ["sentinel_one", "exabeam"] {
-            assert!(by_platform[id].is_empty(), "{id}");
-        }
+        assert!(by_platform["exabeam"].is_empty());
+    }
+
+    #[test]
+    fn sentinel_one_names_its_write_endpoints_by_path() {
+        let by_platform: std::collections::BTreeMap<_, _> = DENYLISTS.into_iter().collect();
+        assert_eq!(
+            by_platform["sentinel_one"],
+            [
+                "cloud-detection",
+                "RULES_PATH",
+                "create_update_rule",
+                "disable_rule",
+                "delete_rule",
+                "api/v2.1/threats",
+                "agents/actions",
+                "api/v2.1/exclusions",
+                "api/v2.1/restrictions",
+                "firewall-control",
+            ]
+        );
     }
 
     /// The platforms of the table: eleven have a backtest, and the registry
