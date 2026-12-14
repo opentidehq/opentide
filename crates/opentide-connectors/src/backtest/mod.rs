@@ -42,7 +42,9 @@ use crate::error::ConnectorError;
 
 pub mod cache;
 pub mod exec;
+pub mod kql;
 pub mod plan;
+pub mod slots;
 
 pub mod carbon_black;
 pub mod crowdstrike;
@@ -429,6 +431,62 @@ mod tests {
         let by_platform: std::collections::BTreeMap<_, _> = DENYLISTS.into_iter().collect();
         assert_eq!(by_platform.len(), 11);
         assert_eq!(
+            by_platform["graylog"],
+            [
+                "events/definitions",
+                "/execute",
+                "create_path",
+                "update_path",
+                "delete_path",
+                "events/notifications",
+                "api/streams",
+                "api/views",
+                "Method::PUT",
+                "Method::DELETE",
+                "Method::PATCH",
+            ]
+        );
+        assert_eq!(by_platform["google_secops"], ["retrohunts"]);
+        assert_eq!(by_platform["datadog"], ["siem-historical-detections"]);
+        assert_eq!(
+            by_platform["sentinel"],
+            [
+                "alertRules",
+                "Microsoft.SecurityInsights",
+                "incidents",
+                "bookmarks",
+                "management.azure.com",
+                "ARM_ENDPOINT",
+                "ARM_SCOPE",
+                "ALERT_RULES_API_VERSION",
+            ]
+        );
+        assert_eq!(by_platform["splunk"], ["saved/searches"]);
+        assert_eq!(by_platform["carbon_black_cloud"], ["watchlistmgr"]);
+        assert_eq!(
+            by_platform["crowdstrike"],
+            [
+                "correlation-rules",
+                "create_detection_rule",
+                "update_detection_rule",
+                "delete_detection_rule",
+                "get_rules",
+                "/detects/",
+                "/incidents/",
+                "/alerts/",
+                "lookupfiles",
+                "/ngsiem-content/",
+            ]
+        );
+        for id in ["sentinel_one", "exabeam"] {
+            assert!(by_platform[id].is_empty(), "{id}");
+        }
+    }
+
+    #[test]
+    fn the_elastic_denylist_is_its_own() {
+        let by_platform: std::collections::BTreeMap<_, _> = DENYLISTS.into_iter().collect();
+        assert_eq!(
             by_platform["elastic"],
             [
                 "_bulk_action",
@@ -459,28 +517,38 @@ mod tests {
                 "_delete_by_query",
             ]
         );
-        assert_eq!(by_platform["graylog"], ["events/definitions"]);
-        assert_eq!(by_platform["google_secops"], ["retrohunts"]);
-        assert_eq!(by_platform["microsoft_defender"], ["detectionRules"]);
-        assert_eq!(by_platform["datadog"], ["siem-historical-detections"]);
+    }
+
+    #[test]
+    fn the_defender_denylist_is_its_own() {
+        let by_platform: std::collections::BTreeMap<_, _> = DENYLISTS.into_iter().collect();
         assert_eq!(
-            by_platform["sentinel"],
+            by_platform["microsoft_defender"],
             [
-                "alertRules",
-                "Microsoft.SecurityInsights",
-                "incidents",
-                "bookmarks",
-                "management.azure.com",
-                "ARM_ENDPOINT",
-                "ARM_SCOPE",
-                "ALERT_RULES_API_VERSION",
+                "detectionRules",
+                "DETECTION_RULES_ENDPOINT",
+                "microsoft_defender::ENDPOINT",
+                "rule_url",
+                "create_body",
+                "GRAPH_API_ENDPOINT",
+                "security/rules",
+                "security/alerts",
+                "alerts_v2",
+                "security/incidents",
+                "security/cases",
+                "security/triggers",
+                "security/labels",
+                "security/collaboration",
+                "security/attackSimulation",
+                "tiIndicators",
+                "threatSubmission",
+                "securityActions",
+                "subjectRightsRequests",
+                "api.securitycenter.microsoft.com",
+                "api.security.microsoft.com",
+                "machineactions",
             ]
         );
-        assert_eq!(by_platform["splunk"], ["saved/searches"]);
-        assert_eq!(by_platform["carbon_black_cloud"], ["watchlistmgr"]);
-        for id in ["sentinel_one", "crowdstrike", "exabeam"] {
-            assert!(by_platform[id].is_empty(), "{id}");
-        }
     }
 
     /// The platforms of the table: eleven have a backtest, and the registry
