@@ -325,6 +325,9 @@ pub fn exercise_at(language: LanguageId, text: &str, setting: &Setting, effort: 
     // The work of the analysis in the default dialect, which the document API
     // reads.
     work.check(language, text.len());
+    // The backtest's reading of the same text (#3642): no text panics it, in any language.
+    let _ = opentide_analysis::backtest::classify(language, text);
+    let _ = opentide_analysis::backtest::time_relative(language, text);
     // The same text read as the drawn setting says: the findings and tokens
     // are as right as the default's.
     let work = Work::read(language);
