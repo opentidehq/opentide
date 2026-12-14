@@ -3683,6 +3683,7 @@ dependencies = [
  "opentide-kql",
  "opentide-schema",
  "opentide-spec",
+ "opentide-spl",
  "opentide-workspace",
  "percent-encoding",
  "proptest",

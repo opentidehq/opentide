@@ -472,8 +472,34 @@ mod tests {
                 "Method::PATCH",
             ]
         );
-        assert_eq!(by_platform["google_secops"], ["retrohunts"]);
-        assert_eq!(by_platform["datadog"], ["siem-historical-detections"]);
+        assert_eq!(
+            by_platform["google_secops"],
+            [
+                "retrohunts",
+                "legacyCreateRetrohunt",
+                "legacyUpdateAlert",
+                "/cases",
+                "/rules",
+                "legacyCreateOrUpdateRule",
+                "create_request",
+                "update_text_request",
+                "update_scope_request",
+                "deployment_request",
+                "archived_request",
+                "delete_request",
+                ".create(",
+                ".update_text(",
+                ".update_scope(",
+                ".update_deployment(",
+                ".set_archived(",
+                ".delete(",
+                "referenceLists",
+                "dataTables",
+                "Method::PUT",
+                "Method::DELETE",
+                "Method::PATCH",
+            ]
+        );
         assert_eq!(
             by_platform["sentinel"],
             [
@@ -518,24 +544,6 @@ mod tests {
                 "/ngsiem-content/",
             ]
         );
-        assert_eq!(
-            by_platform["exabeam"],
-            [
-                "correlation-rules",
-                "RULES_PATH",
-                "create_rule",
-                "update_rule",
-                "delete_rule",
-                "deploy_rule",
-                "rule_call",
-                "/threat-center",
-                "/cases",
-                "/outcomes",
-                "Method::PUT",
-                "Method::DELETE",
-                "Method::PATCH",
-            ]
-        );
     }
 
     #[test]
@@ -554,6 +562,29 @@ mod tests {
                 "api/v2.1/exclusions",
                 "api/v2.1/restrictions",
                 "firewall-control",
+            ]
+        );
+    }
+
+    #[test]
+    fn exabeam_names_its_write_endpoints_and_helpers() {
+        let by_platform: std::collections::BTreeMap<_, _> = DENYLISTS.into_iter().collect();
+        assert_eq!(
+            by_platform["exabeam"],
+            [
+                "correlation-rules",
+                "RULES_PATH",
+                "create_rule",
+                "update_rule",
+                "delete_rule",
+                "deploy_rule",
+                "rule_call",
+                "/threat-center",
+                "/cases",
+                "/outcomes",
+                "Method::PUT",
+                "Method::DELETE",
+                "Method::PATCH",
             ]
         );
     }
@@ -590,6 +621,25 @@ mod tests {
                 "_reindex",
                 "_update_by_query",
                 "_delete_by_query",
+            ]
+        );
+    }
+
+    #[test]
+    fn the_datadog_denylist_is_its_own() {
+        let by_platform: std::collections::BTreeMap<_, _> = DENYLISTS.into_iter().collect();
+        assert_eq!(
+            by_platform["datadog"],
+            [
+                "security_monitoring",
+                "deploy_rule",
+                "RuleDeploy",
+                "RULES_PATH",
+                "VALIDATION_PATH",
+                "siem-historical-detections",
+                "Method::PUT",
+                "Method::DELETE",
+                "Method::PATCH",
             ]
         );
     }
