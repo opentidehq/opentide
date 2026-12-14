@@ -309,21 +309,36 @@ the aggregate's `to` is taken as inclusive (a request asks `end` less a millisec
 **Datadog's historical job (11j)** is `backtest/datadog_jobs.rs`, called from `native()` of 11i's backtester (no second
 `Backtester`); `datadog.rs`'s list stays strict, and `tests/backtest_read_only.rs`'s `ALLOWED_WRITES` allows the one
 job endpoint in `datadog_jobs.rs` and nowhere else (`datadog_jobs.rs` has its own list, which also forbids converting a
-job result into a signal, which notifies). **The opt-in fails closed:** `native()` refuses, sending nothing, unless the
-caller registered the tenant with `Datadog::allow_jobs(&TenantLabel, &tenant::Backtest)` (the instance's own list, by the full label), which records it only when
-`Backtest::native(NativeWrite::Job)` is `Allowed` (`native_jobs = true` and the setup credential, not a read-only
-one); the command (#3667) registers right after `backtest_connection`. A chunk (`Limits.native_chunk`, 7 days) is one
-job: create (a `jobDefinition` of the compiled rule with every case's notifications emptied; `fromRule` needs a
-deployed rule), poll `jobStatus` (5 s doubling to 1 min, 20 min at most), read `.../histsignals` (paged, clamped to
-the half-open window, at most 50 pages: past that `truncated`), then cancel (only a job not seen to finish) and delete,
-each once, on a token of its own so a cancelled run still cleans up; a delete that fails (not a `404`) is reported (`Inconclusive`, naming the job) in place of the count. A create is never sent again after a timeout or a
-gateway error (a job nobody can name may exist: it is named `opentide backtest: <rule>`); only a `429` is resent, on
-the pacer. One job at a time. Failures are the connector's classes with fixed words, and a `failure.reason` is read by
-its code (`rule_configuration` is `Refused`, anything else `Inconclusive`). **Unverified until 18 probes a tenant (RFC
-question 12):** the `jobStatus` values (`DONE`, `STOPPED` are guesses), the unit of `from` and `to` (milliseconds), the
-maximum range and concurrency, that a job with no notifications notifies no one, the index (`cloud_siem`), and whether a
-job object expires (the file deletes it). **Least privilege:** the Cloud SIEM rules-write scope (create, cancel), rules
-read (the job) and signals read, and the right to delete a job.
+job result into a signal, which notifies). **The promise: a job we create is always deleted, or else reported.**
+
+- **The opt-in fails closed.** `native()` refuses, sending nothing, unless the backtester was told about the tenant by
+  the new trait hook `Backtester::configure(&Tenant, &tenant::Backtest)`, which allows the tenant's full label only when
+  `Backtest::native(NativeWrite::Job)` is `Allowed` (`native_jobs = true` and the setup credential) and **withdraws** it
+  otherwise. The list is the instance's own. The command (#3667) calls `configure` right after `backtest_connection`
+  (`TODO(#3667)` on the hook).
+- **A job outlives its request.** The executor drops a request on cancel or deadline, so a job's lifecycle (create,
+  poll, signals, cleanup) is a task of its own that owns its cleanup; the request only awaits it. A cancel, or the
+  request dropped, fires the task's token and the task cancels and deletes. `Backtester::settle` (a new trait hook,
+  awaited by `execute` before it returns, bounded) waits for what is left. The create is sent on a token of its own and
+  never resent (only a `429`, which was not executed, is). A create whose outcome is unknown (cut, reset, `5xx`, an
+  unreadable `2xx`) looks the job up by its unique name (`opentide backtest: <rule> [<run id>]`, `GET .../jobs`) and
+  deletes it, else the error says a job so named may remain.
+- **Cleanup is outside every pace.** The job's own requests (create, poll, signals) take a pace of their own, apart from
+  Logs Aggregate's; cancel and delete take none (a `429` is still waited out) and count `CLEANUP_WAIT` from the first
+  send. A delete that fails is reported in place of the count (`Inconclusive`, naming the job, and saying when nothing
+  was sent), or logged beside the run's own failure.
+- **A chunk** (`Limits.native_chunk`, 7 days) is one job: a `jobDefinition` of the compiled rule with every case's
+  notifications emptied (`fromRule` needs a deployed rule), polled for `jobStatus` (5 s doubling to 1 min, 20 minutes of
+  the pace's clock), then `.../histsignals` (paged, clamped to the half-open window, at most 50 pages: past that
+  `truncated`). One job at a time. Failures are the connector's classes with fixed words; a `failure.reason` is read by
+  its code (`rule_configuration` is `Refused`, anything else `Inconclusive`; nothing yet reads it as "shrink the chunk").
+  A job id the tenant gives is used only when it is letters, digits, `-`, `_` and `.`.
+- **Unverified until 18 probes a tenant (RFC question 12):** the `jobStatus` values (`DONE`, `STOPPED` are guesses), the
+  unit of `from` and `to` (milliseconds), `signalOutput: false`, the index (`cloud_siem`; log signals may live in another),
+  the maximum range and concurrency, that a job with no notifications notifies no one, the list's paging and sorting
+  parameters, and whether a job object expires (the file deletes it).
+- **Least privilege:** the Cloud SIEM rules-write scope (create, cancel), rules read (the job), signals read, and the
+  right to list and delete a job.
 
 ### The capability column
 

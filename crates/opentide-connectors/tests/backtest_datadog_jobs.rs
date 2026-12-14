@@ -37,6 +37,8 @@ const SECOND: &str = "/api/v2/siem-historical-detections/jobs/job-2";
 const SIGNALS: &str = "/api/v2/siem-historical-detections/jobs/job-1/histsignals";
 const CANCEL: &str = "/api/v2/siem-historical-detections/jobs/job-1/cancel";
 /// Text only the tenant's answers carry: it must never reach a result.
+/// The name of the job the stand-in's backtester gives (its run id is fixed).
+const NAME: &str = "opentide backtest: Impossible logins [run-1]";
 const VENDOR_WORDS: &str = "vendor-words-must-not-reach-a-result";
 
 fn fixture(name: &str) -> (u16, Value) {
@@ -116,6 +118,27 @@ impl WaitClock for Cancelling {
     }
 }
 
+/// A clock whose waits never end (until the run is cancelled): a pace whose
+/// hour is spent.
+struct Stuck;
+
+impl WaitClock for Stuck {
+    fn now(&self) -> Duration {
+        Duration::ZERO
+    }
+
+    fn sleep<'a>(
+        &'a self,
+        _duration: Duration,
+        cancel: &'a CancellationToken,
+    ) -> BoxFuture<'a, Result<(), ConnectorError>> {
+        Box::pin(async move {
+            cancel.cancelled().await;
+            Err(ConnectorError::Cancelled)
+        })
+    }
+}
+
 struct Stand {
     server: MockServer,
     tenant: Tenant,
@@ -135,17 +158,34 @@ impl Stand {
     /// A tenant registered as allowing the job.
     async fn new() -> Self {
         let stand = Self::unregistered(true).await;
-        assert!(stand.backtest.allow_jobs(&label(), &OPTED_IN));
+        stand.backtest.configure(&stand.tenant, &OPTED_IN);
         stand
     }
 
     /// A tenant nobody registered.
     async fn unregistered(keys_set: bool) -> Self {
+        Self::at(keys_set, None).await
+    }
+
+    /// A tenant whose API address nothing listens on: every connection is
+    /// refused. It is registered.
+    async fn dead() -> Self {
+        let port = std::net::TcpListener::bind("127.0.0.1:0")
+            .unwrap()
+            .local_addr()
+            .unwrap()
+            .port();
+        let stand = Self::at(true, Some(format!("http://127.0.0.1:{port}"))).await;
+        stand.backtest.configure(&stand.tenant, &OPTED_IN);
+        stand
+    }
+
+    async fn at(keys_set: bool, url: Option<String>) -> Self {
         let server = MockServer::start().await;
+        let url = url.unwrap_or_else(|| server.uri());
         let setup = format!(
             "ssl = true\nsite = \"datadoghq.eu\"\napi_key = \"$DD_API_KEY\"\n\
-             app_key = \"$DD_APP_KEY\"\napi_url = \"{}/\"\n",
-            server.uri()
+             app_key = \"$DD_APP_KEY\"\napi_url = \"{url}/\"\n"
         );
         let mut env = Environment::default();
         if keys_set {
@@ -176,7 +216,7 @@ impl Stand {
             http,
             cancel: CancellationToken::new(),
             clock: clock.clone(),
-            backtest: DatadogBacktest::new(clock),
+            backtest: DatadogBacktest::new(clock).with_run_id("run-1"),
         }
     }
 
@@ -205,6 +245,23 @@ impl Stand {
         self.on("DELETE", JOB, ResponseTemplate::new(204)).await;
     }
 
+    /// The tenant's list of jobs: `jobs` (each `(id, name)`).
+    async fn list(&self, jobs: &[(&str, &str)]) {
+        let data: Vec<Value> = jobs
+            .iter()
+            .map(|(id, name)| {
+                json!({ "id": id, "type": "historicalDetectionsJob",
+                                       "attributes": { "jobName": name } })
+            })
+            .collect();
+        self.on(
+            "GET",
+            JOBS,
+            ResponseTemplate::new(200).set_body_json(json!({ "data": data })),
+        )
+        .await;
+    }
+
     /// Every request the tenant took, `METHOD path`.
     async fn received(&self) -> Vec<String> {
         self.server
@@ -227,10 +284,6 @@ impl Stand {
             .filter(|seen| seen.as_str() == line)
             .count()
     }
-}
-
-fn label() -> TenantLabel {
-    TenantLabel::new("datadog", "datadog-eu")
 }
 
 fn rule() -> Value {
@@ -298,7 +351,7 @@ async fn a_tenant_without_native_jobs_is_not_registered_and_is_refused_with_no_r
         source: CredentialSource::Setup,
         native_jobs: false,
     };
-    assert!(!stand.backtest.allow_jobs(&label(), &without));
+    stand.backtest.configure(&stand.tenant, &without);
     assert!(matches!(
         stand.native(&day()).await.unwrap_err(),
         ConnectorError::Refused { .. }
@@ -315,10 +368,7 @@ async fn a_read_only_credential_is_not_registered_and_is_refused_with_no_request
             source: CredentialSource::ReadOnly,
             native_jobs,
         };
-        assert!(
-            !stand.backtest.allow_jobs(&label(), &read_only),
-            "{native_jobs}"
-        );
+        stand.backtest.configure(&stand.tenant, &read_only);
         assert!(matches!(
             stand.native(&day()).await.unwrap_err(),
             ConnectorError::Refused { .. }
@@ -331,7 +381,7 @@ async fn a_read_only_credential_is_not_registered_and_is_refused_with_no_request
 async fn an_opted_in_tenant_with_a_write_credential_runs_the_job() {
     let stand = Stand::unregistered(true).await;
     stand.happy().await;
-    assert!(stand.backtest.allow_jobs(&label(), &OPTED_IN));
+    stand.backtest.configure(&stand.tenant, &OPTED_IN);
     stand.native(&day()).await.unwrap();
     assert_eq!(stand.count(&format!("POST {JOBS}")).await, 1);
 }
@@ -340,11 +390,10 @@ async fn an_opted_in_tenant_with_a_write_credential_runs_the_job() {
 async fn the_registration_is_of_one_tenant_by_name() {
     let stand = Stand::unregistered(true).await;
     stand.happy().await;
-    assert!(
-        stand
-            .backtest
-            .allow_jobs(&TenantLabel::new("datadog", "another-tenant"), &OPTED_IN)
-    );
+    // Another tenant is told about; this one is not.
+    let mut other = stand.tenant.clone();
+    other.label = TenantLabel::new("datadog", "another-tenant");
+    stand.backtest.configure(&other, &OPTED_IN);
     assert!(matches!(
         stand.native(&day()).await.unwrap_err(),
         ConnectorError::Refused { .. }
@@ -357,11 +406,9 @@ async fn the_registration_is_by_the_full_label_not_the_name_alone() {
     let stand = Stand::unregistered(true).await;
     stand.happy().await;
     // The same name on another platform is another tenant.
-    assert!(
-        stand
-            .backtest
-            .allow_jobs(&TenantLabel::new("sentinel", "datadog-eu"), &OPTED_IN)
-    );
+    let mut other = stand.tenant.clone();
+    other.label = TenantLabel::new("sentinel", "datadog-eu");
+    stand.backtest.configure(&other, &OPTED_IN);
     assert!(matches!(
         stand.native(&day()).await.unwrap_err(),
         ConnectorError::Refused { .. }
@@ -384,7 +431,7 @@ async fn the_registration_is_of_the_instance_not_the_process() {
 #[tokio::test]
 async fn an_unset_key_is_the_tenants_missing_credential_and_nothing_is_sent() {
     let stand = Stand::unregistered(false).await;
-    assert!(stand.backtest.allow_jobs(&label(), &OPTED_IN));
+    stand.backtest.configure(&stand.tenant, &OPTED_IN);
     let error = stand.native(&day()).await.unwrap_err();
     let ConnectorError::MissingCredential { key, variable, .. } = &error else {
         panic!("{error:?}");
@@ -416,7 +463,7 @@ async fn the_job_is_created_from_the_rule_with_no_notifications_over_the_window(
             "attributes": {
                 "signalOutput": false,
                 "jobDefinition": {
-                    "name": "opentide backtest: Impossible logins",
+                    "name": NAME,
                     "message": "alert",
                     "index": "cloud_siem",
                     // 2026-12-01T00:00:00Z and the next day, in milliseconds.
@@ -476,10 +523,7 @@ async fn a_compiled_request_is_read_by_its_body() {
         .unwrap();
     let requests = stand.server.received_requests().await.unwrap();
     let body: Value = serde_json::from_slice(&requests[0].body).unwrap();
-    assert_eq!(
-        body["data"]["attributes"]["jobDefinition"]["name"],
-        "opentide backtest: Impossible logins"
-    );
+    assert_eq!(body["data"]["attributes"]["jobDefinition"]["name"], NAME);
 }
 
 #[tokio::test]
@@ -1063,9 +1107,14 @@ async fn a_bad_request_and_a_server_error_are_refused_and_inconclusive_with_fixe
     );
     assert_eq!(*detail, None);
     assert_fixed(&error);
+    // The tenant refused it: no job to look for.
+    assert_eq!(stand.received().await, [format!("POST {JOBS}")]);
 
+    // A 500 may have made the job: looked up by its name, none found, so the
+    // answer is the 500, and the create was not sent again.
     let stand = Stand::new().await;
     stand.on("POST", JOBS, answer("error_server")).await;
+    stand.list(&[("other-job", "someone else's job")]).await;
     let error = stand.native(&day()).await.unwrap_err();
     let ConnectorError::Inconclusive {
         status, message, ..
@@ -1081,24 +1130,53 @@ async fn a_bad_request_and_a_server_error_are_refused_and_inconclusive_with_fixe
     assert_fixed(&error);
     assert_eq!(
         stand.received().await,
-        [format!("POST {JOBS}")],
-        "sent again"
+        [format!("POST {JOBS}"), format!("GET {JOBS}")]
     );
 }
 
 #[tokio::test]
-async fn a_create_that_a_gateway_cut_is_never_sent_again() {
-    let stand = Stand::new().await;
-    stand
-        .on("POST", JOBS, answer("error_gateway_timeout"))
-        .await;
-    let error = stand.native(&day()).await.unwrap_err();
-    assert!(
-        matches!(error, ConnectorError::Inconclusive { status: 504, .. }),
-        "{error:?}"
-    );
-    assert_fixed(&error);
-    assert_eq!(stand.received().await, [format!("POST {JOBS}")]);
+async fn a_create_that_a_gateway_cut_is_never_sent_again_and_its_job_is_found_and_deleted() {
+    for (name, status) in [
+        ("error_gateway_timeout", 504_u16),
+        ("error_bad_gateway", 502),
+    ] {
+        // The cut hid a job: the lookup finds it by name and deletes it.
+        let stand = Stand::new().await;
+        stand.on("POST", JOBS, answer(name)).await;
+        stand
+            .list(&[("job-1", NAME), ("job-7", "another run")])
+            .await;
+        stand.on("DELETE", JOB, ResponseTemplate::new(204)).await;
+        let error = stand.native(&day()).await.unwrap_err();
+        assert!(
+            matches!(error, ConnectorError::Inconclusive { status: got, .. } if got == status),
+            "{name}: {error:?}"
+        );
+        assert_fixed(&error);
+        assert_eq!(
+            stand.received().await,
+            [
+                format!("POST {JOBS}"),
+                format!("GET {JOBS}"),
+                format!("DELETE {JOB}")
+            ],
+            "{name}"
+        );
+        // The same cut with no job made: the lookup finds none.
+        let stand = Stand::new().await;
+        stand.on("POST", JOBS, answer(name)).await;
+        stand.list(&[]).await;
+        let error = stand.native(&day()).await.unwrap_err();
+        assert!(
+            matches!(error, ConnectorError::Inconclusive { status: got, .. } if got == status),
+            "{name}: {error:?}"
+        );
+        assert_eq!(
+            stand.received().await,
+            [format!("POST {JOBS}"), format!("GET {JOBS}")],
+            "{name}"
+        );
+    }
 }
 
 #[tokio::test]
@@ -1134,16 +1212,25 @@ async fn a_rate_limit_that_persists_is_inconclusive_429() {
 }
 
 #[tokio::test]
-async fn a_201_that_names_no_job_is_unreadable() {
-    let stand = Stand::new().await;
-    stand.on("POST", JOBS, answer("job_created_no_id")).await;
-    let error = stand.native(&day()).await.unwrap_err();
-    assert!(matches!(error, ConnectorError::Refused { .. }), "{error:?}");
-    assert_fixed(&error);
-    assert_eq!(stand.received().await, [format!("POST {JOBS}")]);
+async fn a_201_that_names_no_usable_job_looks_the_job_up_by_name_and_is_unreadable() {
+    for name in ["job_created_no_id", "job_created_bad_id"] {
+        let stand = Stand::new().await;
+        stand.on("POST", JOBS, answer(name)).await;
+        stand.list(&[]).await;
+        let error = stand.native(&day()).await.unwrap_err();
+        assert!(
+            matches!(error, ConnectorError::Refused { .. }),
+            "{name}: {error:?}"
+        );
+        assert_fixed(&error);
+        // No job by that name: nothing to delete, and the id is never used.
+        assert_eq!(
+            stand.received().await,
+            [format!("POST {JOBS}"), format!("GET {JOBS}")],
+            "{name}"
+        );
+    }
 }
-
-// --- cleanup -------------------------------------------------------------
 
 #[tokio::test]
 async fn a_cancelled_run_cancels_and_deletes_its_job_once_each() {
@@ -1152,7 +1239,7 @@ async fn a_cancelled_run_cancels_and_deletes_its_job_once_each() {
         cancel: stand.cancel.clone(),
     });
     let backtest = DatadogBacktest::paced(Pace::new(250, Duration::from_hours(1), 2, clock));
-    assert!(backtest.allow_jobs(&label(), &OPTED_IN));
+    backtest.configure(&stand.tenant, &OPTED_IN);
     stand.on("POST", JOBS, answer("job_created")).await;
     stand.on("GET", JOB, answer("job_running")).await;
     stand.on("PATCH", CANCEL, ResponseTemplate::new(204)).await;
@@ -1269,26 +1356,28 @@ async fn one_job_runs_at_a_time() {
 }
 
 #[tokio::test]
-async fn a_poll_and_every_other_send_takes_a_place_in_the_window() {
+async fn the_jobs_own_requests_take_a_place_in_the_job_pace_and_the_delete_does_not() {
     let stand = Stand::unregistered(true).await;
     let clock = Arc::new(Recorded::default());
-    let backtest = DatadogBacktest::paced(Pace::new(2, Duration::from_secs(60), 2, clock.clone()));
-    assert!(backtest.allow_jobs(&label(), &OPTED_IN));
+    let backtest = DatadogBacktest::new(clock.clone()).with_job_pace(Pace::new(
+        2,
+        Duration::from_secs(60),
+        1,
+        clock.clone(),
+    ));
+    backtest.configure(&stand.tenant, &OPTED_IN);
     stand.happy().await;
     backtest.native(stand.cx(), &day()).await.unwrap();
-    // Four sends, two to a minute: the pacer made the run wait.
+    // The create, the poll and the signals are three sends at two to a
+    // minute: the third waited. The delete did not wait for anything.
     let slept = clock.slept.lock().unwrap().clone();
-    assert!(!slept.is_empty(), "{slept:?}");
+    assert_eq!(slept.len(), 1, "{slept:?}");
     assert!(
-        slept
-            .iter()
-            .all(|wait| *wait > Duration::ZERO && *wait <= Duration::from_secs(60)),
+        slept[0] > Duration::ZERO && slept[0] <= Duration::from_secs(60),
         "{slept:?}"
     );
     assert_eq!(stand.received().await.len(), 4);
 }
-
-// --- what is sent --------------------------------------------------------
 
 #[tokio::test]
 async fn every_request_is_the_jobs_own_and_nothing_converts_a_signal_or_touches_a_rule() {
@@ -1378,7 +1467,10 @@ async fn the_platforms_own_backtester_refuses_a_tenant_it_was_not_told_about_and
         .unwrap_err();
     assert!(matches!(error, ConnectorError::Refused { .. }), "{error:?}");
     assert_eq!(stand.received().await, Vec::<String>::new());
-    assert!(platform.allow_jobs(&label(), &OPTED_IN));
+    platform
+        .backtester()
+        .unwrap()
+        .configure(&stand.tenant, &OPTED_IN);
     let alerts = platform
         .backtester()
         .unwrap()
@@ -1386,4 +1478,408 @@ async fn the_platforms_own_backtester_refuses_a_tenant_it_was_not_told_about_and
         .await
         .unwrap();
     assert_eq!(alerts.alerts.len(), 3);
+}
+
+// --- the job always goes: cancel, deadline, cut create, spent pace --------
+
+/// The tenant's jobs and what was asked of it, for the three cancels below.
+async fn running_job(poll_delay: Duration) -> Stand {
+    let stand = Stand::new().await;
+    stand.on("POST", JOBS, answer("job_created")).await;
+    stand
+        .on("GET", JOB, answer("job_running").set_delay(poll_delay))
+        .await;
+    stand.on("PATCH", CANCEL, ResponseTemplate::new(204)).await;
+    stand.on("DELETE", JOB, ResponseTemplate::new(204)).await;
+    stand
+}
+
+fn the_four() -> Vec<String> {
+    vec![
+        format!("POST {JOBS}"),
+        format!("GET {JOB}"),
+        format!("PATCH {CANCEL}"),
+        format!("DELETE {JOB}"),
+    ]
+}
+
+#[tokio::test]
+async fn a_cancel_that_drops_the_request_still_cancels_and_deletes_the_job() {
+    // The executor sends a request inside `select! { biased; cancelled, ... }`
+    // (`exec.rs`), so a cancel drops the request wherever it is.
+    let stand = running_job(Duration::from_millis(400)).await;
+    let cancel = stand.cancel.clone();
+    tokio::spawn(async move {
+        tokio::time::sleep(Duration::from_millis(150)).await;
+        cancel.cancel();
+    });
+    let request = day();
+    let outcome = tokio::select! {
+        biased;
+        () = stand.cancel.cancelled() => None,
+        answer = stand.backtest.native(stand.cx(), &request) => Some(answer),
+    };
+    assert!(outcome.is_none(), "the request was dropped");
+    // What the run waits for before it returns.
+    stand.backtest.settle().await;
+    assert_eq!(stand.received().await, the_four());
+}
+
+#[tokio::test]
+async fn a_deadline_that_drops_the_request_still_cancels_and_deletes_the_job() {
+    let stand = running_job(Duration::from_millis(400)).await;
+    let request = day();
+    let outcome = tokio::select! {
+        biased;
+        () = tokio::time::sleep(Duration::from_millis(150)) => None,
+        answer = stand.backtest.native(stand.cx(), &request) => Some(answer),
+    };
+    assert!(outcome.is_none(), "the request was dropped");
+    stand.backtest.settle().await;
+    assert_eq!(stand.received().await, the_four());
+}
+
+#[tokio::test]
+async fn a_cancel_seen_by_the_request_waits_for_the_cleanup_and_is_cancelled() {
+    let stand = running_job(Duration::from_millis(400)).await;
+    let cancel = stand.cancel.clone();
+    tokio::spawn(async move {
+        tokio::time::sleep(Duration::from_millis(150)).await;
+        cancel.cancel();
+    });
+    let error = stand.native(&day()).await.unwrap_err();
+    assert!(matches!(error, ConnectorError::Cancelled), "{error:?}");
+    // The job is already deleted when the request answers.
+    assert_eq!(stand.received().await, the_four());
+}
+
+#[tokio::test]
+async fn settle_waits_for_nothing_when_nothing_was_left() {
+    let stand = Stand::new().await;
+    stand.happy().await;
+    stand.native(&day()).await.unwrap();
+    stand.backtest.settle().await;
+    assert_eq!(stand.count(&format!("DELETE {JOB}")).await, 1);
+}
+
+#[tokio::test]
+async fn a_cancel_while_the_create_is_on_the_wire_does_not_cut_it_and_the_job_is_deleted() {
+    let stand = Stand::new().await;
+    stand
+        .on(
+            "POST",
+            JOBS,
+            answer("job_created").set_delay(Duration::from_millis(400)),
+        )
+        .await;
+    stand.on("PATCH", CANCEL, ResponseTemplate::new(204)).await;
+    stand.on("DELETE", JOB, ResponseTemplate::new(204)).await;
+    stand.on("GET", JOB, answer("job_running")).await;
+    let cancel = stand.cancel.clone();
+    tokio::spawn(async move {
+        tokio::time::sleep(Duration::from_millis(150)).await;
+        cancel.cancel();
+    });
+    let error = stand.native(&day()).await.unwrap_err();
+    assert!(matches!(error, ConnectorError::Cancelled), "{error:?}");
+    // The create's answer was read, so the job it made went through cleanup.
+    assert_eq!(
+        stand.received().await,
+        [
+            format!("POST {JOBS}"),
+            format!("PATCH {CANCEL}"),
+            format!("DELETE {JOB}")
+        ]
+    );
+}
+
+#[tokio::test]
+async fn a_cancel_before_the_create_is_sent_sends_nothing() {
+    let stand = Stand::unregistered(true).await;
+    let clock = Arc::new(Recorded::default());
+    // No slot for a request: the create waits for one.
+    let backtest = DatadogBacktest::new(clock.clone()).with_job_pace(Pace::new(
+        10,
+        Duration::from_secs(60),
+        0,
+        clock,
+    ));
+    backtest.configure(&stand.tenant, &OPTED_IN);
+    stand.happy().await;
+    let cancel = stand.cancel.clone();
+    tokio::spawn(async move {
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        cancel.cancel();
+    });
+    let error = backtest.native(stand.cx(), &day()).await.unwrap_err();
+    assert!(matches!(error, ConnectorError::Cancelled), "{error:?}");
+    assert_eq!(stand.received().await, Vec::<String>::new());
+}
+
+#[tokio::test]
+async fn a_spent_pace_does_not_leave_the_job_behind() {
+    let stand = Stand::unregistered(true).await;
+    // Three places an hour, and a clock whose wait never ends: the create,
+    // the poll and the signals use them up. A delete that queued behind the
+    // pace would hang.
+    let backtest = DatadogBacktest::new(Arc::new(Recorded::default())).with_job_pace(Pace::new(
+        3,
+        Duration::from_hours(1),
+        1,
+        Arc::new(Stuck),
+    ));
+    backtest.configure(&stand.tenant, &OPTED_IN);
+    stand.happy().await;
+    let alerts = tokio::time::timeout(Duration::from_secs(10), backtest.native(stand.cx(), &day()))
+        .await
+        .expect("the cleanup waited for the pace")
+        .unwrap();
+    assert_eq!(alerts.alerts.len(), 3);
+    assert_eq!(stand.count(&format!("DELETE {JOB}")).await, 1);
+    // And a cancel and a delete of a job that never finished: also unpaced.
+    let stand = Stand::unregistered(true).await;
+    let backtest = DatadogBacktest::new(Arc::new(Recorded::default())).with_job_pace(Pace::new(
+        2,
+        Duration::from_hours(1),
+        1,
+        Arc::new(Stuck),
+    ));
+    backtest.configure(&stand.tenant, &OPTED_IN);
+    stand.on("POST", JOBS, answer("job_created")).await;
+    stand.on("GET", JOB, answer("job_running")).await;
+    stand.on("PATCH", CANCEL, ResponseTemplate::new(204)).await;
+    stand.on("DELETE", JOB, ResponseTemplate::new(204)).await;
+    // The create and the poll spend the two places; the next poll waits, and
+    // the run is cancelled there.
+    let cancel = stand.cancel.clone();
+    tokio::spawn(async move {
+        tokio::time::sleep(Duration::from_millis(200)).await;
+        cancel.cancel();
+    });
+    let error = tokio::time::timeout(Duration::from_secs(10), backtest.native(stand.cx(), &day()))
+        .await
+        .expect("the cleanup waited for the pace")
+        .unwrap_err();
+    assert!(matches!(error, ConnectorError::Cancelled), "{error:?}");
+    assert_eq!(stand.count(&format!("PATCH {CANCEL}")).await, 1);
+    assert_eq!(stand.count(&format!("DELETE {JOB}")).await, 1);
+}
+
+#[tokio::test]
+async fn a_delete_that_was_never_sent_says_so_and_does_not_give_a_status() {
+    let stand = Stand::new().await;
+    stand.on("POST", JOBS, answer("job_created")).await;
+    stand.on("GET", JOB, answer("job_completed")).await;
+    stand.on("GET", SIGNALS, answer("signals_three")).await;
+    stand.on("DELETE", JOB, answer("error_rate_limited")).await;
+    let error = stand.native(&day()).await.unwrap_err();
+    let ConnectorError::Inconclusive {
+        status, message, ..
+    } = &error
+    else {
+        panic!("{error:?}");
+    };
+    assert_eq!(*status, 0);
+    assert_eq!(
+        message,
+        "Datadog job job-1 on datadog-eu could not be deleted (the request was not sent or not answered); delete it by hand"
+    );
+}
+
+// --- a create whose outcome is unknown ----------------------------------
+
+fn may_remain() -> String {
+    format!("a Datadog historical job named \"{NAME}\" may remain on datadog-eu; delete it by hand")
+}
+
+#[tokio::test]
+async fn a_201_whose_body_cannot_be_read_still_has_its_job_found_and_deleted() {
+    let stand = Stand::new().await;
+    stand
+        .on(
+            "POST",
+            JOBS,
+            ResponseTemplate::new(201).set_body_string("not json"),
+        )
+        .await;
+    stand.list(&[("job-1", NAME)]).await;
+    stand.on("DELETE", JOB, ResponseTemplate::new(204)).await;
+    let error = stand.native(&day()).await.unwrap_err();
+    assert!(matches!(error, ConnectorError::Refused { .. }), "{error:?}");
+    assert_eq!(
+        stand.received().await,
+        [
+            format!("POST {JOBS}"),
+            format!("GET {JOBS}"),
+            format!("DELETE {JOB}")
+        ]
+    );
+}
+
+#[tokio::test]
+async fn a_lookup_that_fails_says_a_job_named_so_may_remain() {
+    for status in [500_u16, 404, 403] {
+        let stand = Stand::new().await;
+        stand
+            .on("POST", JOBS, answer("error_gateway_timeout"))
+            .await;
+        stand.on("GET", JOBS, ResponseTemplate::new(status)).await;
+        let error = stand.native(&day()).await.unwrap_err();
+        let ConnectorError::Inconclusive { message, .. } = &error else {
+            panic!("{status}: {error:?}");
+        };
+        assert_eq!(*message, may_remain(), "{status}");
+        assert_fixed(&error);
+    }
+}
+
+#[tokio::test]
+async fn a_lookup_that_names_our_job_with_an_unusable_id_or_a_delete_that_fails_may_remain() {
+    // The id is not one that can be put in a path.
+    let stand = Stand::new().await;
+    stand
+        .on("POST", JOBS, answer("error_gateway_timeout"))
+        .await;
+    stand.list(&[("bad id/../x", NAME)]).await;
+    let error = stand.native(&day()).await.unwrap_err();
+    assert!(
+        matches!(&error, ConnectorError::Inconclusive { message, .. } if *message == may_remain()),
+        "{error:?}"
+    );
+    assert_eq!(stand.count(&format!("DELETE {JOB}")).await, 0);
+    // The delete of the job found fails.
+    let stand = Stand::new().await;
+    stand
+        .on("POST", JOBS, answer("error_gateway_timeout"))
+        .await;
+    stand.list(&[("job-1", NAME)]).await;
+    stand.on("DELETE", JOB, ResponseTemplate::new(500)).await;
+    let error = stand.native(&day()).await.unwrap_err();
+    assert!(
+        matches!(&error, ConnectorError::Inconclusive { message, .. } if *message == may_remain()),
+        "{error:?}"
+    );
+    assert_eq!(stand.count(&format!("DELETE {JOB}")).await, 1);
+}
+
+#[tokio::test]
+async fn a_create_that_is_reset_or_never_connects_says_a_job_may_remain() {
+    // Nothing listens: the create and the lookup both fail to connect.
+    let stand = Stand::dead().await;
+    let error = stand.native(&day()).await.unwrap_err();
+    let ConnectorError::Inconclusive { message, .. } = &error else {
+        panic!("{error:?}");
+    };
+    assert_eq!(*message, may_remain());
+    assert_fixed(&error);
+}
+
+// --- names, ids, registration ---------------------------------------------
+
+#[tokio::test]
+async fn every_job_gets_a_unique_name_carrying_the_run_id() {
+    let stand = Stand::unregistered(true).await;
+    // A backtester with no fixed run id: each job names itself.
+    let backtest = DatadogBacktest::new(Arc::new(Recorded::default()));
+    backtest.configure(&stand.tenant, &OPTED_IN);
+    stand.happy().await;
+    backtest.native(stand.cx(), &day()).await.unwrap();
+    backtest.native(stand.cx(), &day()).await.unwrap();
+    let names: Vec<String> = stand
+        .server
+        .received_requests()
+        .await
+        .unwrap()
+        .iter()
+        .filter(|request| request.method.as_str() == "POST")
+        .map(|request| {
+            let body: Value = serde_json::from_slice(&request.body).unwrap();
+            body["data"]["attributes"]["jobDefinition"]["name"]
+                .as_str()
+                .unwrap()
+                .to_owned()
+        })
+        .collect();
+    assert_eq!(names.len(), 2);
+    assert_ne!(names[0], names[1]);
+    for name in &names {
+        let run = name
+            .strip_prefix("opentide backtest: Impossible logins [")
+            .and_then(|rest| rest.strip_suffix(']'))
+            .unwrap();
+        assert_eq!(run.len(), 32, "{name}");
+        assert!(run.chars().all(|c| c.is_ascii_hexdigit()), "{name}");
+    }
+}
+
+#[tokio::test]
+async fn a_rule_name_is_printable_and_short_in_the_jobs_name() {
+    let stand = Stand::new().await;
+    stand.happy().await;
+    let mut odd = rule();
+    odd["name"] = json!(format!("evil\nname\u{202e}/{}", "x".repeat(200)));
+    stand
+        .native(&request_for(
+            odd,
+            span("2026-12-01T00:00:00Z", "2026-12-02T00:00:00Z"),
+            0,
+        ))
+        .await
+        .unwrap();
+    let requests = stand.server.received_requests().await.unwrap();
+    let body: Value = serde_json::from_slice(&requests[0].body).unwrap();
+    let name = body["data"]["attributes"]["jobDefinition"]["name"]
+        .as_str()
+        .unwrap();
+    let expected = format!(
+        "opentide backtest: evil_name__{} [run-1]",
+        "x".repeat(80 - "evil_name__".len())
+    );
+    assert_eq!(name, expected);
+}
+
+#[tokio::test]
+async fn a_later_configuration_that_no_longer_allows_the_job_withdraws_it() {
+    let stand = Stand::new().await;
+    stand.happy().await;
+    stand.native(&day()).await.unwrap();
+    // The tenant is connected again with `native_jobs` off, or a read-only
+    // credential: fail closed, nothing sent; and allowed again, it runs.
+    for settings in [
+        Backtest {
+            source: CredentialSource::Setup,
+            native_jobs: false,
+        },
+        Backtest {
+            source: CredentialSource::ReadOnly,
+            native_jobs: true,
+        },
+    ] {
+        let before = stand.received().await.len();
+        stand.backtest.configure(&stand.tenant, &settings);
+        let error = stand.native(&day()).await.unwrap_err();
+        assert!(matches!(error, ConnectorError::Refused { .. }), "{error:?}");
+        assert_eq!(stand.received().await.len(), before);
+        stand.backtest.configure(&stand.tenant, &OPTED_IN);
+        stand.native(&day()).await.unwrap();
+        assert_eq!(stand.received().await.len(), before + 4);
+    }
+}
+
+#[tokio::test]
+async fn only_the_jobs_create_cancel_and_delete_write() {
+    // A finished job: the create and the delete.
+    let stand = Stand::new().await;
+    stand.happy().await;
+    stand.native(&day()).await.unwrap();
+    assert_eq!(stand.http.writes_taken(), 2);
+    // A job that failed: the create, the cancel and the delete are three,
+    // and none was marked read-only (the polls and the lookups were).
+    let stand = Stand::new().await;
+    stand.on("POST", JOBS, answer("job_created")).await;
+    stand.on("GET", JOB, answer("job_failed_rule")).await;
+    stand.on("PATCH", CANCEL, ResponseTemplate::new(204)).await;
+    stand.on("DELETE", JOB, ResponseTemplate::new(204)).await;
+    stand.native(&day()).await.unwrap_err();
+    assert_eq!(stand.http.writes_taken(), 3);
 }

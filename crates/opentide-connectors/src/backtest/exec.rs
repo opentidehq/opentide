@@ -182,7 +182,7 @@ pub fn execute_with<'a>(
 ) -> BoxFuture<'a, Result<Measurement, ExecError>> {
     Box::pin(async move {
         let sent = AtomicU32::new(0);
-        run(
+        let measured = run(
             backtester,
             cx,
             plan,
@@ -191,7 +191,11 @@ pub fn execute_with<'a>(
             Timestamp::now(),
             &sent,
         )
-        .await
+        .await;
+        // What a dropped request left running (a historical job's cleanup)
+        // is waited for, bounded, before the run returns.
+        backtester.settle().await;
+        measured
     })
 }
 

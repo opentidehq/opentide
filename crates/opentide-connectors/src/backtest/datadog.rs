@@ -215,18 +215,25 @@ pub fn http_settings() -> HttpSettings {
 }
 
 /// How fast a backtest may query: queries in flight, and requests per window.
-#[derive(Debug)]
 pub struct Pace {
-    pacer: Pacer,
-    slots: Semaphore,
+    pub(super) pacer: Pacer,
+    pub(super) slots: Semaphore,
+    clock: Arc<dyn WaitClock>,
+}
+
+impl std::fmt::Debug for Pace {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Pace").finish_non_exhaustive()
+    }
 }
 
 impl Pace {
     /// `requests` per `window` and `slots` at once, on `clock`.
     pub fn new(requests: usize, window: Duration, slots: usize, clock: Arc<dyn WaitClock>) -> Self {
         Self {
-            pacer: Pacer::with_clock(requests, window, clock),
+            pacer: Pacer::with_clock(requests, window, Arc::clone(&clock)),
             slots: Semaphore::new(slots),
+            clock,
         }
     }
 
@@ -234,15 +241,20 @@ impl Pace {
     pub(super) fn clock(&self) -> &dyn WaitClock {
         self.pacer.clock()
     }
+
+    /// The clock, to build another pace on it.
+    pub(super) fn shared_clock(&self) -> Arc<dyn WaitClock> {
+        Arc::clone(&self.clock)
+    }
 }
 
 /// The Datadog backtester: sends to the tenant's Logs Aggregate.
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 pub struct DatadogBacktest {
-    pub(super) pace: Pace,
-    /// The historical jobs the tenants allow (11j): none until a caller
-    /// registers one with [`DatadogBacktest::allow_jobs`].
-    pub(super) jobs: super::datadog_jobs::Jobs,
+    pub(super) pace: Arc<Pace>,
+    /// The historical jobs (11j): the tenants that allow them (none until
+    /// [`Backtester::configure`] says so), their pace and their tasks.
+    pub(super) jobs: Arc<super::datadog_jobs::Jobs>,
     /// The most points an answer holds before it is `truncated`.
     cap: usize,
 }
@@ -260,11 +272,32 @@ impl DatadogBacktest {
 
     /// A backtester at `pace` (a test's).
     pub fn paced(pace: Pace) -> Self {
+        let jobs = super::datadog_jobs::Jobs::new(Pace::new(
+            PACED_REQUESTS,
+            PACE_WINDOW,
+            super::datadog_jobs::JOB_CONCURRENCY,
+            pace.shared_clock(),
+        ));
         Self {
-            pace,
-            jobs: super::datadog_jobs::Jobs::default(),
+            pace: Arc::new(pace),
+            jobs: Arc::new(jobs),
             cap: usize::try_from(MAX_ROWS).unwrap_or(usize::MAX),
         }
+    }
+
+    /// The same backtester with `pace` for the job endpoints (a test's).
+    #[must_use]
+    pub fn with_job_pace(mut self, pace: Pace) -> Self {
+        self.jobs = Arc::new(super::datadog_jobs::Jobs::new(pace));
+        self
+    }
+
+    /// The same backtester naming its jobs with `run` (a test's): by default
+    /// every job gets a unique name of its own.
+    #[must_use]
+    pub fn with_run_id(self, run: &str) -> Self {
+        self.jobs.set_run_id(run);
+        self
     }
 
     /// The same backtester holding at most `rows` points (a test's).
@@ -324,6 +357,14 @@ impl Backtester for DatadogBacktest {
         request: &'a NativeRequest,
     ) -> BoxFuture<'a, Result<NativeAlerts, ConnectorError>> {
         Box::pin(self.native_of(cx, request))
+    }
+
+    fn configure(&self, tenant: &crate::tenant::Tenant, settings: &crate::tenant::Backtest) {
+        self.jobs.configure(&tenant.label, *settings);
+    }
+
+    fn settle(&self) -> BoxFuture<'_, ()> {
+        Box::pin(self.settle_jobs())
     }
 }
 
@@ -534,6 +575,20 @@ fn request_of(
     })
 }
 
+/// How one request is sent: which pace it takes a place in (none for a
+/// cleanup, which never waits behind the estimate queries), what its waits
+/// for a slot and a place end with, and whether it writes.
+#[derive(Clone, Copy)]
+pub(super) struct Route<'a> {
+    /// The pace the request takes a slot and a place in, if any.
+    pub(super) pace: Option<&'a Pace>,
+    /// What ends the waits before the request is sent. The request itself,
+    /// once it has left, is ended by `cx.cancel`.
+    pub(super) wait: &'a tokio_util::sync::CancellationToken,
+    /// Whether it is the historical job's own write (11j).
+    pub(super) writes: bool,
+}
+
 /// What one send came to: an answer, or the limit of the server's wait.
 pub(super) enum Fetched {
     /// The answer, whatever its status.
@@ -570,12 +625,17 @@ impl DatadogBacktest {
         body: Option<&[u8]>,
         what: &str,
     ) -> Result<Fetched, ConnectorError> {
-        self.send_with(cx, keys, method, path, body, what, false)
+        let route = Route {
+            pace: Some(&self.pace),
+            wait: cx.cancel,
+            writes: false,
+        };
+        self.send_with(cx, keys, method, path, body, what, route)
             .await
     }
 
-    /// [`send`](Self::send), for a request that `writes` when it is the
-    /// historical job's own (11j): the one that is not marked read-only.
+    /// [`send`](Self::send) on `route` (11j): the historical job's own
+    /// requests take the job pace, and its writes are not marked read-only.
     #[expect(clippy::too_many_arguments, reason = "one request's parts, each named")]
     pub(super) async fn send_with(
         &self,
@@ -585,15 +645,15 @@ impl DatadogBacktest {
         path: &str,
         body: Option<&[u8]>,
         what: &str,
-        writes: bool,
+        route: Route<'_>,
     ) -> Result<Fetched, ConnectorError> {
         let tenant = &cx.tenant.label.tenant;
         let policy = RetryPolicy::rate_limited(MAX_RATE_LIMITED, DEFAULT_RATE_LIMIT_WAIT);
         let fetched = policy
-            .wait_out(self.pace.pacer.clock(), cx.cancel, || async {
+            .wait_out(self.pace.clock(), route.wait, || async {
                 Ok::<_, ConnectorError>(
                     match self
-                        .send_once(cx, keys, method.clone(), path, body, writes)
+                        .send_once(cx, keys, method.clone(), path, body, route)
                         .await?
                     {
                         Sent::Done(fetched) => Attempt::Done(fetched),
@@ -614,15 +674,21 @@ impl DatadogBacktest {
         method: Method,
         path: &str,
         body: Option<&[u8]>,
-        writes: bool,
+        route: Route<'_>,
     ) -> Result<Sent, ConnectorError> {
         let tenant = cx.tenant.label.tenant.clone();
-        let _slot = tokio::select! {
-            slot = self.pace.slots.acquire() => slot.map_err(|_| ConnectorError::Cancelled)?,
-            () = cx.cancel.cancelled() => return Err(ConnectorError::Cancelled),
+        let _slot = match route.pace {
+            Some(pace) => {
+                let slot = tokio::select! {
+                    slot = pace.slots.acquire() => slot.map_err(|_| ConnectorError::Cancelled)?,
+                    () = route.wait.cancelled() => return Err(ConnectorError::Cancelled),
+                };
+                pace.pacer.wait(key_of(&tenant), route.wait).await?;
+                Some(slot)
+            }
+            None => None,
         };
-        self.pace.pacer.wait(key_of(&tenant), cx.cancel).await?;
-        let request = request_of(cx, keys, method, path, body, writes)?;
+        let request = request_of(cx, keys, method, path, body, route.writes)?;
         let credentials = crate::answer::Credentials::of(&request);
         let started = std::time::Instant::now();
         let response = match cx.http.send(request, cx.cancel).await {

@@ -1726,6 +1726,8 @@ async fn every_request_is_an_aggregate_or_the_index_read_and_nothing_else() {
         .await
         .unwrap();
     stand.retention().await.unwrap();
+    // None of the estimate's requests writes: none is counted as a write.
+    assert_eq!(stand.http.writes_taken(), 0);
     let mut seen = stand.received().await;
     seen.sort();
     seen.dedup();

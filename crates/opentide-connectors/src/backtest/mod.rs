@@ -279,6 +279,29 @@ pub trait Backtester: Send + Sync {
         cx: TenantContext<'a>,
         request: &'a NativeRequest,
     ) -> BoxFuture<'a, Result<NativeAlerts, ConnectorError>>;
+
+    /// Told, once the tenant is connected (`backtest_connection`), what its
+    /// `[tenants.backtest]` makes of the run (`settings`) and which tenant it
+    /// is (`tenant`): a backtester whose native plan writes (Datadog's job)
+    /// allows it for exactly that tenant when `settings` makes the plan
+    /// [`Native::Allowed`](crate::tenant::Native::Allowed), and **withdraws**
+    /// any earlier permission otherwise, so a process that connects again after
+    /// a configuration change fails closed. The default does nothing.
+    ///
+    /// The command calls it right after `backtest_connection`, with the
+    /// `Tenant` and the `Backtest` that returned (TODO(#3667)).
+    fn configure(&self, tenant: &crate::tenant::Tenant, settings: &crate::tenant::Backtest) {
+        let _ = (tenant, settings);
+    }
+
+    /// Waits, for a bounded time, for what the backtester left running on its
+    /// own after a request was dropped (a cancelled run or an expired deadline
+    /// does not stop a historical job's cleanup): the run awaits it before it
+    /// returns, so the process never exits with a delete still pending. The
+    /// default has nothing to wait for.
+    fn settle(&self) -> BoxFuture<'_, ()> {
+        Box::pin(async {})
+    }
 }
 
 /// The platform's own alert store, which `--calibrate` counts a deployed rule's
