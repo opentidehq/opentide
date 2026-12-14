@@ -8,7 +8,7 @@ use opentide_parse::{TokenKind, TokenSet};
 /// a [`TokenSet`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 #[repr(u16)]
-pub(crate) enum SyntaxKind {
+pub enum SyntaxKind {
     // Tokens.
     Whitespace,
     /// A term (`foo`, `a\:b`).
@@ -154,7 +154,7 @@ impl SyntaxKind {
 
 /// The rowan language of Lucene.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
-pub(crate) enum Lucene {}
+pub enum Lucene {}
 
 impl rowan::Language for Lucene {
     type Kind = SyntaxKind;
@@ -167,7 +167,7 @@ impl rowan::Language for Lucene {
 }
 
 /// A node of the tree.
-pub(crate) type SyntaxNode = rowan::SyntaxNode<Lucene>;
+pub type SyntaxNode = rowan::SyntaxNode<Lucene>;
 
 /// The `Debug` names of the node kinds, the error node left out (`debug_node_kinds`).
 pub(crate) fn node_kinds() -> Vec<String> {
