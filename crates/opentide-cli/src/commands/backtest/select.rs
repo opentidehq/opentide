@@ -267,6 +267,7 @@ fn changed(workspace: &Workspace, cx: &Context<'_>) -> Result<Selected, Box<Repo
             base,
         });
     }
+    pair_renames(&mut selected.rules);
     selected.rules.sort_by(|a, b| a.path.cmp(&b.path));
     tracing::info!(rules = selected.rules.len(), "backtest_scope_changed");
     let uncommitted: Vec<std::path::PathBuf> = selected
@@ -292,6 +293,38 @@ fn changed(workspace: &Workspace, cx: &Context<'_>) -> Result<Selected, Box<Repo
             }),
     );
     Ok(selected)
+}
+
+/// A rule file the diff deleted and one it added with the same
+/// `metadata.uuid` are one rule that moved (the diff tracks no renames): the
+/// new path is a **modified** rule, whose base is the old path's text. A
+/// rename that changes no byte is then `skipped` (`unchanged`), and one with
+/// edits is measured against its base. A deleted file and an added one of
+/// different rules stay retired and new.
+fn pair_renames(rules: &mut Vec<Candidate>) {
+    let mut at = 0;
+    while at < rules.len() {
+        if rules[at].change != Change::Deleted {
+            at += 1;
+            continue;
+        }
+        let Some(uuid) = rules[at].base.as_ref().map(|rule| rule.uuid.clone()) else {
+            at += 1;
+            continue;
+        };
+        let Some(added) = rules.iter().position(|other| {
+            other.change == Change::Added
+                && other.head.as_ref().is_some_and(|rule| rule.uuid == uuid)
+        }) else {
+            at += 1;
+            continue;
+        };
+        let deleted = rules.remove(at);
+        // Removing the deleted file may have moved the added one down.
+        let added = if added > at { added - 1 } else { added };
+        rules[added].change = Change::Modified;
+        rules[added].base = deleted.base;
+    }
 }
 
 /// What to do when HEAD names no commit.

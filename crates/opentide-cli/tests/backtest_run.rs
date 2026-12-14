@@ -1121,3 +1121,92 @@ fn a_sampled_head_over_on_its_upper_bound_is_grandfathered_by_a_noisier_base() {
         "the base was measured"
     );
 }
+
+// ---- a rule file that moved -------------------------------------------------------------------
+
+/// A rule file renamed with no byte changed is the same rule: `skipped`
+/// (`unchanged`), nothing sent, and no `retired` result for the old path.
+#[test]
+fn a_renamed_rule_file_is_unchanged() {
+    let ws = workspace(
+        &[("a", rule(1, &sentinel_block("PRODUCTION", 4688)))],
+        TIGHT,
+    );
+    pushed(ws.path(), |ws| {
+        std::fs::rename(
+            ws.join("objects/rules/a.yaml"),
+            ws.join("objects/rules/renamed.yaml"),
+        )
+        .unwrap();
+    });
+    let scripted = Scripted::new(&[(4688, 6)]);
+    let report = run(ws.path(), &scripted, &prod());
+    assert_eq!(rows(&report), vec![row(1, "prod", "skipped", "off")]);
+    assert_eq!(text(&results(&report)[0], "reason"), "unchanged");
+    assert_eq!(
+        text(results(&report)[0].get("rule").unwrap(), "path"),
+        "objects/rules/renamed.yaml"
+    );
+    assert_eq!(report.outcome.exit_code, ExitCode::Success);
+    assert_eq!(scripted.total(), 0);
+}
+
+/// A rename with a query change is measured against its base, which is the
+/// old file's text: over the budget but no worse than the base, so
+/// `grandfathered`.
+#[test]
+fn a_renamed_rule_file_with_edits_is_measured_against_its_base() {
+    let ws = workspace(
+        &[("a", rule(1, &sentinel_block("PRODUCTION", 4689)))],
+        TIGHT,
+    );
+    pushed(ws.path(), |ws| {
+        std::fs::remove_file(ws.join("objects/rules/a.yaml")).unwrap();
+        write(
+            ws,
+            "objects/rules/renamed.yaml",
+            &rule(1, &sentinel_block("PRODUCTION", 4688)),
+        );
+    });
+    let scripted = Scripted::new(&[(4688, 6), (4689, 8)]);
+    let report = run(ws.path(), &scripted, &prod());
+    assert_eq!(
+        rows(&report),
+        vec![row(1, "prod", "grandfathered", "warning")]
+    );
+    assert!(
+        scripted
+            .texts("rows")
+            .iter()
+            .any(|text| text.contains("4689")),
+        "the base was measured"
+    );
+}
+
+/// A file deleted and a file added that are not the same rule stay what they
+/// are: the deleted one is retired and the added one is new.
+#[test]
+fn a_deleted_rule_and_an_added_one_of_another_uuid_are_not_a_rename() {
+    let ws = workspace(
+        &[("a", rule(1, &sentinel_block("PRODUCTION", 4688)))],
+        TIGHT,
+    );
+    pushed(ws.path(), |ws| {
+        std::fs::remove_file(ws.join("objects/rules/a.yaml")).unwrap();
+        write(
+            ws,
+            "objects/rules/b.yaml",
+            &rule(2, &sentinel_block("PRODUCTION", 4689)),
+        );
+    });
+    let scripted = Scripted::new(&[(4688, 6), (4689, 2)]);
+    let report = run(ws.path(), &scripted, &prod());
+    assert_eq!(
+        rows(&report),
+        vec![
+            row(1, "prod", "skipped", "off"),
+            row(2, "prod", "within", "off"),
+        ]
+    );
+    assert_eq!(text(&results(&report)[0], "reason"), "retired");
+}
