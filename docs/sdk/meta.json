@@ -10,6 +10,7 @@
     "workspace",
     "migration",
     "validation",
+    "backtest",
     "---Models---",
     "models",
     "platforms",

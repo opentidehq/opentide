@@ -58,6 +58,7 @@ pub mod cache;
 pub mod exec;
 pub mod kql;
 pub mod plan;
+pub mod rule;
 pub mod slots;
 
 pub mod carbon_black;
