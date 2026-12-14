@@ -1,0 +1,85 @@
+---
+title: Backtest a rule
+description: Count what a rule would have raised on a tenant's own data with Connection.backtest, and read how it would be measured with opentide.backtest.plan.
+---
+
+# Backtest a rule
+
+A backtest says how many alerts a rule would have raised over the last days on a tenant's own data, and whether that fits an alert budget. It is `opentide backtest` as a call: the same measurement, the same result document, counts only, never rows. Nothing is written on the tenant; a backtest searches, previews and tests.
+
+Two calls, both on the Rust core:
+
+| Call | Needs | Returns |
+|---|---|---|
+| `opentide.backtest.plan(rule, platform)` | nothing: no tenant, credential or network | `BacktestPlan`: which of the four plans measures the rule, over which window, with what it would send |
+| `await Connection.backtest(rule)` | an open [`Connection`](./workspace.md#tenant-operations) | `BacktestResult`: the status, the alert counts per day, and why a count may be too low |
+
+A rule is a Tide rule document: YAML text, a path to a file, or a mapping (any JSON object is YAML).
+
+## Plan a rule
+
+```python
+from opentide.backtest import plan
+
+planned = plan(open("rule.yaml").read(), "sentinel_one", window="14d")
+print(planned.plan, planned.fidelity, planned.window.days, planned.queries)
+# estimate estimated 14 1
+```
+
+`plan` is the command's `--plan`: `native` (the vendor's engine replays the rule), `folded` (one query, the simulator assigns rows to runs), `per_run` (one query per run) or `estimate` (a streaming rule, one search and client-side grouping), the fidelity it is expected to reach (`native`, `replayed`, `estimated`), and the `notes` and `warnings` that explain it. `planned.document` holds the whole document.
+
+A platform without a backtest raises `operation_unsupported`; a platform that is not built in, a rule with no block for it, or an invalid window raises `usage_invalid_value`. A part of the backtest that is not filled in yet raises `not_modelled`, never a made-up plan.
+
+## Measure a rule
+
+```python
+import asyncio
+from opentide import Connection, TenantConfig
+
+async def main() -> None:
+    tenant = TenantConfig("sentinel", "prod", {...})
+    connection = Connection.open(tenant)
+    result = await connection.backtest(open("rule.yaml").read(), window="14d")
+    print(result.status, result.level, result.alerts, result.daily_peak)
+
+asyncio.run(main())
+```
+
+The call is async, runs on the Rust core's runtime without the GIL, and is cancellable: cancelling the task (or `connection.canceller().cancel()`) stops the searches where the platform's API allows it.
+
+| Option | Meaning |
+|---|---|
+| `window` | Whole days (`"14d"` or `14`, 1 to 90), ending at the last UTC midnight at least an hour before now. `from_date` and `to_date` (with `window=None`) are the explicit alternative |
+| `max_queries_per_rule` | `[backtest]`'s: past it the runs are sampled, and the result is `estimated` with the note `sampled` |
+| `timeout` | `[backtest]`'s, in seconds: what has not finished is `incomplete` with `timed_out`, never dropped |
+| `budget_daily_mean`, `budget_daily_peak` | The budget the result is graded against, both or neither; the bundled 5 and 25 otherwise |
+| `compiled` | The rule as a deploy sends it (JSON text): lets a platform's own engine replay it (Elastic's preview, Google SecOps' test rule) |
+| `now` | An RFC 3339 instant replacing the clock (tests) |
+
+The SDK never reads `backtest.toml`: budgets, overrides and exceptions are the command's. A caller that wants a rule's budget passes it. A tenant from a workspace (`Workspace.tenants`) backtests with its `[tenants.backtest]` credentials when it has them: they replace the `setup`'s credential keys for backtests only, so CI can hold a read-only credential, as the command does. A tenant built from raw credentials (`TenantConfig(platform, name, setup)`) uses those; `TenantConfig(..., backtest={...})` gives one a table in code. An unset variable of the table is `credential_unset`, naming it. A tenant that has a table opens without the `setup`'s secret: only a call that needs the `setup`'s credential (`query`, `deploy`) names the unset variable. A read-only table is never planned onto a vendor's write-needing replay (Elastic's preview, Datadog's job), whether or not `compiled` is passed. The workspace's `[[modifiers]]` apply to a workspace tenant's queries, as in the command; a raw tenant has none.
+
+`budget_daily_mean` and `budget_daily_peak` are the caller's: the SDK never reads `[budget]` from the workspace for them. `max_queries_per_rule` and `phases` must be at least 1, and the budget finite and not negative, or the call raises `usage_invalid_value` before anything is sent. `rule` may be a path (the document's `rule.path` then names it) or YAML text.
+
+### The result
+
+`result.status` is one of `within`, `over`, `incomplete`, `no_data`, `would_deactivate`, `unreachable`, `unsupported`, `excepted`, `grandfathered` or `skipped`, the first that applies; `result.level` is what that status is under the budget (`off`, `info`, `warning`, `error`). A count that may be too low says so: `lower_bound` lists `truncated`, `aborted`, `partial`, `timed_out` or `quota_exhausted`, and the result is `incomplete` within budget, `over` when it is already over (more data can only add alerts). `notes` say what else a reader should know (`clipped`, `sampled`, `streaming`, `self_check_mismatch`). `result.document` is the command's `data.results[]` entry, whole.
+
+A tenant that answers part of the way is a result, never an exception. Errors are `OpentideError` with the facade's codes: `authentication_failed`, `tenant_unreachable`, `tenant_refused` (a query the tenant rejected), `interrupted`, `operation_unsupported`, `usage_invalid_value`.
+
+## In Rust
+
+With the `connectors` feature:
+
+```rust
+use opentide::backtest::{BacktestOptions, BacktestWindow, Rule};
+
+let rule = Rule::from_yaml(&std::fs::read_to_string("rule.yaml")?)?;
+let options = BacktestOptions::default().window(BacktestWindow::Days(14));
+let planned = opentide::backtest::plan(&rule, "sentinel_one", &options)?;
+println!("{} over {} queries", planned.kind(), planned.queries());
+// and, on a connection:
+// let result = connection.backtest(&rule, &options).await?;
+// println!("{} {}", result.status(), result.alerts());
+```
+
+`BacktestResult::as_json()` is the contract (the command's document); `status()`, `level()` and `alerts()` cover what a caller branches on. The types are `#[non_exhaustive]`.

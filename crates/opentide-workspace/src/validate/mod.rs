@@ -7,7 +7,7 @@
 //! | `id-uniqueness` | `duplicate_id` |
 //! | `uuid-format` | `invalid_uuid` |
 //! | `schema` | `schema_validation`, `schema_missing`, `yaml_parse`, `missing_uuid`, `invalid_ref`, `vocab_unknown`, `config_enum_unknown`, `chaining_relation_unknown`, `external_id_in_rule`, `exabeam_name_duplicate`, `google_secops_name_duplicate`, `deployment_state_*`, `modifier_invalid_block`, every platform model's constraint code (`opentide_schema::objects::platform::constraint_codes`), and the compile check's codes below; warnings `deprecated_field`, `platform_not_enabled` |
-//! | `configuration` | `missing_field`, `unknown_key`, `schema_validation`, `promotion_target_unknown`, `modifier_legacy_syntax`, `modifier_invalid`, `backtest.toml`'s `backtest_unknown_key`, `backtest_invalid_value`, `backtest_missing_key`, `backtest_empty_conditions`, `backtest_duplicate_name`, `backtest_exception_incomplete`, `backtest_exception_too_long`; warnings `asset_unknown`, `backtest_exception_expired` |
+//! | `configuration` | `missing_field`, `unknown_key`, `schema_validation`, `promotion_target_unknown`, `modifier_legacy_syntax`, `modifier_invalid`, `backtest.toml`'s `backtest_unknown_key`, `backtest_invalid_value`, `backtest_missing_key`, `backtest_empty_conditions`, `backtest_duplicate_name`, `backtest_exception_incomplete`, `backtest_exception_too_long`, and, from the host's [`CompileCheck::backtest`], `backtest_unknown_selector`, `backtest_peak_below_mean`, `backtest_exception_overlap`; warnings `asset_unknown`, `backtest_exception_expired`, `backtest_exception_stale` |
 //! | `sharing-config` | `sharing.toml`'s codes |
 //! | `queries` | the query engines' codes, from the host's [`QueryCheck`] (UC-2.5, #820) |
 //! | `schema`, once nothing else failed (the codes are the check's own) | `compile_missing_field`, `compile_invalid_value`, `compile_empty_block`, `compile_invalid_rule`, `compile_failed`, from the host's [`CompileCheck`] |
@@ -21,6 +21,7 @@
 //! without them it reports nothing.
 
 pub mod annotate;
+pub mod backtest;
 pub mod modified;
 pub(crate) mod names;
 pub mod objects;
@@ -375,6 +376,24 @@ pub trait CompileCheck: Sync {
         rules: &[CompileRule<'_>],
         enabled: &BTreeSet<String>,
     ) -> Vec<Vec<CompileFailure>>;
+
+    /// The findings of `backtest.toml` that need the catalogue
+    /// (`backtest_unknown_selector`, `backtest_peak_below_mean`,
+    /// `backtest_exception_overlap`, `backtest_exception_stale`): `config` is
+    /// the folded file, which holds no error. Only a host that passes a
+    /// `CompileCheck` to `validate` runs it: the command line's `validate`
+    /// (`opentide_compile::validate::Compilers`) does, the language server
+    /// does not (it calls `validate` without one), so the editor does not show
+    /// these codes. A host that resolves no budget reports none.
+    fn backtest(
+        &self,
+        ws: &Workspace,
+        config: &opentide_schema::configuration::backtest::BacktestConfig,
+        today: jiff::civil::Date,
+    ) -> Vec<backtest::BacktestFinding> {
+        let _ = (ws, config, today);
+        Vec::new()
+    }
 }
 
 /// The drift policy check, which the host supplies: the policy is read with
@@ -2081,7 +2100,7 @@ impl<'a> Run<'a> {
             .options
             .today
             .unwrap_or_else(configuration::backtest::today_utc);
-        for finding in backtest_findings(self.ws, today) {
+        for finding in backtest_findings(self.ws, today, self.options.compile_check) {
             let diagnostic = configuration_diagnostic(finding);
             if diagnostic.is_error() {
                 issues.push(diagnostic);
@@ -2766,7 +2785,11 @@ fn sharing_findings(ws: &Workspace) -> Vec<Finding> {
 /// The findings of `backtest.toml` across the configuration folders (the
 /// `configuration` check): the bundled file, then each folder's, as
 /// [`configuration::checks::backtest_config_issues`] reads them.
-fn backtest_findings(ws: &Workspace, today: jiff::civil::Date) -> Vec<Finding> {
+fn backtest_findings(
+    ws: &Workspace,
+    today: jiff::civil::Date,
+    host: Option<&dyn CompileCheck>,
+) -> Vec<Finding> {
     let fs = ws.fs().as_ref();
     let mut layers = vec![(
         "<bundled>/backtest.toml".to_owned(),
@@ -2784,7 +2807,41 @@ fn backtest_findings(ws: &Workspace, today: jiff::civil::Date) -> Vec<Finding> {
             .map(|bytes| String::from_utf8_lossy(&bytes).into_owned());
         layers.push((file.to_string_lossy().into_owned(), text));
     }
-    configuration::checks::backtest_config_issues(&layers, today)
+    let mut found = configuration::checks::backtest_config_issues(&layers, today);
+    // The checks that need the catalogue run on a file that holds no error,
+    // which is the one `opentide backtest` would read.
+    let Some(host) = host else {
+        return found;
+    };
+    if found
+        .iter()
+        .any(|finding| finding.severity == configuration::Severity::Error)
+    {
+        return found;
+    }
+    let documents: Vec<(&str, opentide_schema::tree::NodeRef)> = layers
+        .iter()
+        .filter_map(|(file, text)| {
+            let text = text.as_deref()?.trim_start_matches('\u{feff}');
+            Some((file.as_str(), configuration::toml::parse(text).ok()?))
+        })
+        .collect();
+    let nodes: Vec<Node<'_>> = documents
+        .iter()
+        .map(|(_, document)| document.node())
+        .collect();
+    let Some(config) = configuration::backtest::read_layers(&nodes, today).config else {
+        return found;
+    };
+    let placed: Vec<backtest::Layer<'_>> = documents
+        .iter()
+        .map(|(file, document)| backtest::Layer {
+            file,
+            node: document.node(),
+        })
+        .collect();
+    found.extend(backtest::placed(host.backtest(ws, &config, today), &placed));
+    found
 }
 
 /// `--file` names a path where nothing exists.

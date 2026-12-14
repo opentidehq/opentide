@@ -3,10 +3,10 @@
 //! trust). A file that fails validation at `error` stops the run with exit 2
 //! before any query, never a pass.
 //!
-//! In CI the budgets and exceptions are the trusted copy's: `opentide setup
-//! ci` has already restored the base branch's `.opentide/configurations/`
-//! into the working tree before the step runs, so reading the working tree
-//! reads it.
+//! With `--changed` the budgets and exceptions are the base's: the command
+//! reads the base commit's `.opentide/configurations/` through git (see
+//! `trusted`) and this module reads the workspace it hands over, so the change
+//! being judged never sets its own budget.
 
 use opentide_schema::configuration::backtest::{self, BacktestConfig};
 use opentide_schema::configuration::{Severity, bundled, toml};
@@ -160,4 +160,55 @@ fn read(
         .data
         .insert("diagnostics".to_owned(), Json::Array(diagnostics));
     Err(Box::new(report))
+}
+
+/// The name of the exception a resolved budget took a key from.
+fn exception_name(budget: &opentide_compile::backtest::ResolvedBudget) -> Option<&str> {
+    budget.from.values().find_map(|source| match source {
+        opentide_compile::backtest::Source::Exception(name) => Some(name.as_str()),
+        _ => None,
+    })
+}
+
+/// The exception `config` applies to `facts`' rule and tenant, as a result
+/// names it, or `None` when none applies.
+pub fn exception_of(
+    config: &BacktestConfig,
+    facts: &opentide_compile::backtest::RuleFacts,
+    now: jiff::Timestamp,
+) -> Option<opentide_compile::backtest::ExceptionRef> {
+    let today = jiff::tz::Offset::UTC.to_datetime(now).date();
+    let budget = opentide_compile::backtest::budget::resolve(config, facts, today);
+    let name = exception_name(&budget)?;
+    let exception = config.exceptions.iter().find(|found| found.name == name)?;
+    Some(opentide_compile::backtest::ExceptionRef {
+        name: exception.name.clone(),
+        owner: exception.owner.clone(),
+        expires: exception.expires,
+    })
+}
+
+/// The exception the **head's** `backtest.toml` (`head_text`, which the change
+/// edits) applies to the rule, with the budget the head resolves with it:
+/// the caller grades the result under that budget, and when the exception
+/// would cover it the result is `over` still and notes `exception_pending`.
+/// The head's file is read for that note alone, layered over the bundled
+/// default: a head file that fails validation is `validate`'s to report, so it
+/// adds nothing. `None` when the head applies no exception.
+pub fn adds_exception(
+    head_text: &str,
+    facts: &opentide_compile::backtest::RuleFacts,
+    now: jiff::Timestamp,
+) -> Option<(
+    opentide_compile::backtest::ExceptionRef,
+    opentide_compile::backtest::ResolvedBudget,
+)> {
+    let today = jiff::tz::Offset::UTC.to_datetime(now).date();
+    let bundled = toml::parse(bundled::text(FILE)?).ok()?;
+    let head = toml::parse(head_text.trim_start_matches('\u{feff}')).ok()?;
+    let nodes = [bundled.node(), head.node()];
+    let config = backtest::read_layers(&nodes, today).config?;
+    let found = exception_of(&config, facts, now)?;
+    let budget = opentide_compile::backtest::budget::resolve(&config, facts, today);
+    Some((found, budget))
 }

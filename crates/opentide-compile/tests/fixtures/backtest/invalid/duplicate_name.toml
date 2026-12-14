@@ -1,0 +1,12 @@
+# expect: backtest_duplicate_name
+[[overrides]]
+name = "twice"
+conditions = { severity = ["High"] }
+daily_mean = 2
+daily_peak = 10
+
+[[overrides]]
+name = "twice"
+conditions = { severity = ["Low"] }
+daily_mean = 3
+daily_peak = 12

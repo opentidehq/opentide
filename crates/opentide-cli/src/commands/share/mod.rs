@@ -641,7 +641,8 @@ fn changed_files(
                 document::resolve(&searched).display()
             ),
             opentide_compile::git::GitError::Failed(message)
-            | opentide_compile::git::GitError::PushBase(message) => message,
+            | opentide_compile::git::GitError::PushBase(message)
+            | opentide_compile::git::GitError::Refused(message) => message,
         };
         let text = text.trim().to_owned();
         if text.is_empty() {

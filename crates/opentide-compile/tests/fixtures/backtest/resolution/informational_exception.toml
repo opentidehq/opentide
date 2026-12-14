@@ -1,0 +1,44 @@
+# An exception lands after the informational override: it can turn breach back on for one rule.
+# unmeasured stays off: the exception did not set it.
+
+today = 2026-12-13
+
+[config.budget]
+breach = "error"
+
+[[config.overrides]]
+name = "informational"
+conditions = { severity = ["Informational"] }
+breach = "off"
+unmeasured = "off"
+
+[[config.exceptions]]
+name = "DET-9"
+rule = "c1d2e3f4-0a5b-4c7d-8e9f-a0b1c2d3e4f5"
+breach = "error"
+reason = "Gate this one rule."
+owner = "soc-detection"
+expires = 2027-01-15
+
+[[case]]
+name = "exception re-enables breach"
+rule = "c1d2e3f4-0a5b-4c7d-8e9f-a0b1c2d3e4f5"
+platform = "elastic"
+tenant = "elastic-prod"
+[case.expect]
+daily_mean = 5
+daily_peak = 25
+breach = "error"
+unmeasured = "off"
+estimated_breach = "error"
+grandfather = true
+level_if_over = "error"
+notes = []
+[case.expect.from]
+daily_mean = "[budget]"
+daily_peak = "[budget]"
+max_increase = "[budget]"
+breach = "exception DET-9"
+unmeasured = "override informational"
+estimated_breach = "as breach"
+grandfather = "[budget]"

@@ -40,15 +40,31 @@ use opentide_core::LanguageId;
 use crate::connector::{BoxFuture, TenantContext, TimeWindow};
 use crate::error::ConnectorError;
 
+tokio::task_local! {
+    /// The `execute` call the work belongs to, so that what a dropped request
+    /// leaves running is waited for, and reported, by the run it came from.
+    pub(crate) static RUN: u64;
+}
+
+/// The next run's id (0 is the id outside any `execute`).
+pub(crate) static NEXT_RUN: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+/// The id of the run the caller is in: 0 outside an `execute`.
+pub(crate) fn run_id() -> u64 {
+    RUN.try_with(|id| *id).unwrap_or(0)
+}
+
 pub mod cache;
 pub mod exec;
 pub mod kql;
 pub mod plan;
+pub mod rule;
 pub mod slots;
 
 pub mod carbon_black;
 pub mod crowdstrike;
 pub mod datadog;
+pub mod datadog_jobs;
 pub mod elastic;
 pub mod exabeam;
 pub mod google_secops;
@@ -80,15 +96,20 @@ pub struct Limits {
     pub per_minute: Option<u32>,
     /// The longest one request to the vendor may wait for its answer (a
     /// Sentinel query waits on the server up to ten minutes). The tenant's
-    /// transport must not cut a request sooner: build its settings with
-    /// [`exec::http_settings`], because a request's own timeout cannot
-    /// lengthen the client's read timeout.
+    /// transport must not cut a request sooner: build its client with
+    /// [`exec::read_timeout`] ([`crate::backtest_connection`] does), because a
+    /// request's own timeout cannot lengthen the client's read timeout.
     pub request_timeout: Duration,
 }
 
 /// A row query: the observations whose time falls in `span`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RowsRequest {
+    /// Where the rule says it reads, as [`Extracted::scope`](opentide_compile::backtest::Extracted::scope)
+    /// gives it (Elastic's `index` patterns, Graylog's `streams` aliases): read
+    /// when it is not empty, else the tenant's default, as deploy does. Every
+    /// other platform names its sources in the query text and ignores it.
+    pub scope: Vec<String>,
     /// The query, as the rule sends it (rebased where the plan needs).
     pub text: String,
     /// Its language.
@@ -121,6 +142,11 @@ pub struct Rows {
 /// A count query: the matching rows per `bin` of `span` (and per group).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct BinsRequest {
+    /// Where the rule says it reads, as [`Extracted::scope`](opentide_compile::backtest::Extracted::scope)
+    /// gives it (Elastic's `index` patterns, Graylog's `streams` aliases): read
+    /// when it is not empty, else the tenant's default, as deploy does. Every
+    /// other platform names its sources in the query text and ignores it.
+    pub scope: Vec<String>,
     /// The query, as the rule sends it.
     pub text: String,
     /// Its language.
@@ -164,6 +190,11 @@ pub struct Bins {
 /// A count of the events of a rule's sources over a span.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SourceRequest {
+    /// Where the rule says it reads, as [`Extracted::scope`](opentide_compile::backtest::Extracted::scope)
+    /// gives it (Elastic's `index` patterns, Graylog's `streams` aliases): read
+    /// when it is not empty, else the tenant's default, as deploy does. Every
+    /// other platform names its sources in the query text and ignores it.
+    pub scope: Vec<String>,
     /// The language of the rule's query.
     pub language: LanguageId,
     /// The sources and the query that counts them.
@@ -215,6 +246,51 @@ pub struct NativeAlerts {
     pub state_resets: Vec<Timestamp>,
 }
 
+/// Why the sources a rule names cannot be replayed ([`Backtester::scope`]): the
+/// result is `unsupported` with this reason, never `unreachable`, and nothing is
+/// searched. Fixed words, never the vendor's.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum UnsupportedScope {
+    /// The data view the rule reads could not be read (an error status, an
+    /// answer that is not a data view, no answer in time).
+    DataViewUnreadable,
+    /// The data view defines runtime fields, which a plain search of its
+    /// index pattern cannot reproduce.
+    DataViewRuntimeFields,
+}
+
+impl UnsupportedScope {
+    /// The fixed word a result reports as its `reason`.
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::DataViewUnreadable => "data_view_unreadable",
+            Self::DataViewRuntimeFields => "data_view_runtime_fields",
+        }
+    }
+
+    /// The fixed text that says why.
+    #[must_use]
+    pub const fn text(self) -> &'static str {
+        match self {
+            Self::DataViewUnreadable => {
+                "the data view the rule reads could not be read, so its indices are not known \
+                 and the rule cannot be replayed"
+            }
+            Self::DataViewRuntimeFields => {
+                "the data view the rule reads defines runtime fields, which a search of its \
+                 index pattern cannot reproduce, so the rule cannot be replayed"
+            }
+        }
+    }
+}
+
+impl std::fmt::Display for UnsupportedScope {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(self.text())
+    }
+}
+
 /// A platform's read-only backtester: only search, preview and test endpoints
 /// (see the module docs). Every method sends to the tenant `cx` names and
 /// returns what the platform answered; none counts alerts, which is the
@@ -237,7 +313,7 @@ pub struct NativeAlerts {
 ///   or an answer that cannot be read ([`ConnectorError::Answer`]) is that
 ///   query's alone; a 429 that persists is the quota.
 /// - **A request may wait [`Limits::request_timeout`].** The transport is
-///   built with [`exec::http_settings`].
+///   built with [`exec::read_timeout`].
 pub trait Backtester: Send + Sync {
     /// The bounds the planner keeps the backtest within.
     fn limits(&self) -> Limits;
@@ -271,6 +347,24 @@ pub trait Backtester: Send + Sync {
         request: &'a SourceRequest,
     ) -> BoxFuture<'a, Result<SourceEvents, ConnectorError>>;
 
+    /// The sources a replay of a rule reads, from the `scope` its block names
+    /// ([`Extracted::scope`](opentide_compile::backtest::Extracted::scope)):
+    /// the executor calls it once for each execution that is not native, before
+    /// any search, through the same pace, deadline and cancellation, and sends
+    /// the requests with what it returns. A platform that names its sources in
+    /// the query text, or whose scope is read as written, returns `scope`
+    /// unchanged (the default). An `Err(UnsupportedScope)` is a rule this
+    /// platform cannot replay: nothing is sent and the result is `unsupported`;
+    /// a [`ConnectorError`] is the tenant's (a credential, a cancelled run).
+    fn scope<'a>(
+        &'a self,
+        cx: TenantContext<'a>,
+        scope: &'a [String],
+    ) -> BoxFuture<'a, Result<Result<Vec<String>, UnsupportedScope>, ConnectorError>> {
+        let _ = cx;
+        Box::pin(async move { Ok(Ok(scope.to_vec())) })
+    }
+
     /// One chunk of the vendor's own replay (Elastic's rule preview, SecOps'
     /// test rule, Datadog's historical job under `native_jobs`).
     fn native<'a>(
@@ -278,6 +372,48 @@ pub trait Backtester: Send + Sync {
         cx: TenantContext<'a>,
         request: &'a NativeRequest,
     ) -> BoxFuture<'a, Result<NativeAlerts, ConnectorError>>;
+
+    /// Told, once the tenant is connected (`backtest_connection`), what its
+    /// `[tenants.backtest]` makes of the run (`settings`) and which tenant it
+    /// is (`tenant`): a backtester whose native plan writes (Datadog's job)
+    /// allows it for exactly that tenant when `settings` makes the plan
+    /// [`Native::Allowed`](crate::tenant::Native::Allowed), and **withdraws**
+    /// any earlier permission otherwise, so a process that connects again after
+    /// a configuration change fails closed. The default does nothing.
+    ///
+    /// The command calls it right after `backtest_connection`, with the
+    /// `Tenant` and the `Backtest` that returned (TODO(#3667)).
+    fn configure(&self, tenant: &crate::tenant::Tenant, settings: &crate::tenant::Backtest) {
+        let _ = (tenant, settings);
+    }
+
+    /// Waits, for a bounded time, for what the backtester left running on its
+    /// own after a request of **this run** was dropped (a cancelled run or an
+    /// expired deadline does not stop a historical job's cleanup), and returns
+    /// what it could not clean up: the jobs that may remain on a tenant, each
+    /// named, for the run to report. The run awaits it before it returns, so a
+    /// run that ends on its own leaves no delete pending; another run's work
+    /// is not waited for, and a caller outside `execute` (run 0) shares one
+    /// list with every other. The wait is bounded, and a process that exits
+    /// before it ends (a second Ctrl-C, a hard exit) leaves a job on the
+    /// tenant: `datadog_jobs::pending_jobs` names it for the exit path to print.
+    ///
+    /// `TODO(#3667)`: the backtest command must (1) on the first Ctrl-C keep
+    /// the process alive while `settle` runs, up to the settle bound, printing
+    /// that Datadog jobs are being cleaned up and that a second Ctrl-C
+    /// abandons them, and not run `execute` under a `select!` that drops it
+    /// on cancel; (2) on a second Ctrl-C, or when the grace runs out, print
+    /// every name from `datadog_jobs::pending_jobs()` to standard error
+    /// before it exits; (3) report `ExecError::job_may_remain` as the note
+    /// `job_may_remain` on its `unreachable` result, classifying an
+    /// `ExecError` through `reason()`, `cause()` and `job_may_remain()`, never
+    /// by matching its variants; (4) a `tokio::spawn` around `execute`
+    /// carries the caller's `tracing` dispatcher
+    /// (`with_current_subscriber`), or the log of a job that may remain is lost.
+    /// The default has nothing to wait for or report.
+    fn settle(&self) -> BoxFuture<'_, Vec<String>> {
+        Box::pin(async { Vec::new() })
+    }
 }
 
 /// The platform's own alert store, which `--calibrate` counts a deployed rule's
@@ -453,6 +589,10 @@ mod tests {
     }
 
     #[test]
+    #[expect(
+        clippy::too_many_lines,
+        reason = "one pin per platform: the table grows with each platform's list"
+    )]
     fn the_denylists_are_the_platform_files_own() {
         let by_platform: std::collections::BTreeMap<_, _> = DENYLISTS.into_iter().collect();
         assert_eq!(by_platform.len(), 11);
@@ -528,7 +668,18 @@ mod tests {
                 "authentication/",
             ]
         );
-        assert_eq!(by_platform["carbon_black_cloud"], ["watchlistmgr"]);
+        assert_eq!(
+            by_platform["carbon_black_cloud"],
+            [
+                "watchlistmgr",
+                "deploy_report",
+                "held_report",
+                "watchlist_evaluation",
+                "/alerts/",
+                "workflow",
+                "dismiss",
+            ]
+        );
         assert_eq!(
             by_platform["crowdstrike"],
             [
@@ -544,7 +695,6 @@ mod tests {
                 "/ngsiem-content/",
             ]
         );
-        assert!(by_platform["exabeam"].is_empty());
     }
 
     #[test]
@@ -563,6 +713,29 @@ mod tests {
                 "api/v2.1/exclusions",
                 "api/v2.1/restrictions",
                 "firewall-control",
+            ]
+        );
+    }
+
+    #[test]
+    fn exabeam_names_its_write_endpoints_and_helpers() {
+        let by_platform: std::collections::BTreeMap<_, _> = DENYLISTS.into_iter().collect();
+        assert_eq!(
+            by_platform["exabeam"],
+            [
+                "correlation-rules",
+                "RULES_PATH",
+                "create_rule",
+                "update_rule",
+                "delete_rule",
+                "deploy_rule",
+                "rule_call",
+                "/threat-center",
+                "/cases",
+                "/outcomes",
+                "Method::PUT",
+                "Method::DELETE",
+                "Method::PATCH",
             ]
         );
     }

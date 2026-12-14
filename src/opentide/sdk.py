@@ -23,12 +23,13 @@ import json
 import os
 from collections.abc import Awaitable, Callable, Mapping, Sequence
 from dataclasses import dataclass, field
-from datetime import UTC, datetime
+from datetime import UTC, date, datetime
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Literal, TypeVar
 
 if TYPE_CHECKING:
     from opentide._native import sdk as _sdk
+    from opentide.backtest import BacktestResult, RuleLike
 
 __all__ = [
     "Canceller",
@@ -592,13 +593,28 @@ class TenantConfig:
 
     __slots__ = ("_inner",)
 
-    def __init__(self, platform: str, name: str, setup: Mapping[str, str]) -> None:
+    def __init__(
+        self,
+        platform: str,
+        name: str,
+        setup: Mapping[str, str],
+        *,
+        backtest: Mapping[str, str] | None = None,
+    ) -> None:
         """The tenant *name* of *platform*; each value of *setup* is a string, a
-        ``$NAME`` one read from the environment when it connects."""
+        ``$NAME`` one read from the environment when it connects. *backtest* is
+        the tenant's ``[tenants.backtest]`` credentials, which replace the
+        *setup*'s credential keys for a backtest only (a read-only credential);
+        without it a backtest uses the *setup*'s."""
         _load()
         from opentide._native.sdk import TenantConfig as NativeTenantConfig
 
-        self._inner = NativeTenantConfig(platform, name, list(setup.items()))
+        self._inner = NativeTenantConfig(
+            platform,
+            name,
+            list(setup.items()),
+            backtest=None if backtest is None else list(backtest.items()),
+        )
 
     @classmethod
     def _wrap(cls, inner: _sdk.TenantConfig) -> TenantConfig:
@@ -620,6 +636,12 @@ class TenantConfig:
     def setup_keys(self) -> list[str]:
         """The keys of its ``setup``, in name order; never their values."""
         return self._inner.setup_keys
+
+    @property
+    def backtest_keys(self) -> list[str]:
+        """The keys of its ``[tenants.backtest]`` table, in name order; never
+        their values. Empty when it has none."""
+        return self._inner.backtest_keys
 
     def __repr__(self) -> str:
         return f"TenantConfig({self.platform!r}, {self.name!r})"
@@ -759,6 +781,70 @@ class Connection:
             timeout=timeout,
         )
         return _query_result(data)
+
+    async def backtest(
+        self,
+        rule: RuleLike,
+        *,
+        window: str | int | None = None,
+        from_date: date | str | None = None,
+        to_date: date | str | None = None,
+        max_queries_per_rule: int = 200,
+        phases: int = 1,
+        timeout: float | None = None,
+        budget_daily_mean: float | None = None,
+        budget_daily_peak: int | None = None,
+        compiled: str | None = None,
+        now: str | None = None,
+    ) -> BacktestResult:
+        """Measures *rule* on the tenant (``opentide backtest``): what it would
+        have raised over *window*, counted on the tenant's own data, and graded
+        against the budget. Read-only: it searches, previews and tests, and
+        writes nothing. The result holds counts, never rows.
+
+        *rule* is a Tide rule document: YAML text, a path to a file, or a
+        mapping. *window* is whole days (``"14d"`` or ``14``; ``14d`` when neither it
+        nor *from_date* and *to_date* is given); the dates are the explicit
+        alternative.
+        *max_queries_per_rule* and *timeout* (seconds) are ``[backtest]``'s:
+        past the first the runs are sampled, past the second what has not
+        finished is ``incomplete`` with ``timed_out``. The budget is
+        *budget_daily_mean* and *budget_daily_peak*, both or neither (the
+        bundled 5 and 25 otherwise); the SDK never reads ``backtest.toml``.
+        *compiled* is the rule as a deploy sends it (JSON text), which lets a
+        platform's own engine replay it. The awaitable is cancellable: it stops
+        the searches where the API allows it. The connection's own credentials
+        are used, or the tenant's ``[tenants.backtest]`` credentials when it has them (a
+        workspace tenant; they replace the ``setup``'s credential keys for
+        backtests only, as the command reads them).
+
+        Raises :class:`OpentideError`: ``operation_unsupported`` for a platform
+        or a rule type with no backtest, ``tenant_unreachable``,
+        ``authentication_failed``, ``tenant_refused`` (a query the tenant
+        rejected), ``interrupted``, ``usage_invalid_value`` (a window, rule or
+        budget the command line would refuse), ``not_modelled`` for a part of
+        the backtest not filled in yet. A tenant that answers part of the way
+        is a result, ``incomplete``, with its ``lower_bound``.
+        """
+        from opentide.backtest import day_text, parse_result, rule_source, window_days
+
+        yaml, path = rule_source(rule)
+        data = await _document(
+            self._inner.backtest,
+            yaml,
+            window=None if window is None else window_days(window),
+            from_date=day_text(from_date),
+            to_date=day_text(to_date),
+            max_queries_per_rule=max_queries_per_rule,
+            phases=phases,
+            timeout=timeout,
+            budget_daily_mean=budget_daily_mean,
+            budget_daily_peak=budget_daily_peak,
+            compiled=compiled,
+            now=now,
+            path=path,
+        )
+        return parse_result(data)
 
     async def validate_query(
         self,

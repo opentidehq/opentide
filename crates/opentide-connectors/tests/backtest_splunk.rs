@@ -16,6 +16,7 @@ use jiff::Timestamp;
 use opentide_analysis::backtest::SourceFilter;
 use opentide_compile::Json;
 use opentide_compile::backtest::{Clock, Observation};
+use opentide_connectors::backtest::exec::read_timeout;
 use opentide_connectors::backtest::splunk::{self, SplunkBacktest};
 use opentide_connectors::backtest::{
     Backtester, Bin, BinsRequest, Invocation, NativeRequest, Rows, RowsRequest, SourceEvents,
@@ -25,7 +26,7 @@ use opentide_connectors::connector::{TenantContext, TimeWindow};
 use opentide_connectors::credentials::Mode;
 use opentide_connectors::retry::RetryPolicy;
 use opentide_connectors::{
-    ConnectorError, Environment, HttpClient, HttpSettings, Platform, Tenant,
+    ConnectorError, Environment, HttpClient, HttpSettings, Platform, Tenant, backtest_connection,
 };
 use opentide_core::LanguageId;
 use tokio_util::sync::CancellationToken;
@@ -90,16 +91,43 @@ impl Stand {
     }
 
     async fn with_retry(retry: RetryPolicy) -> Self {
-        let settings = HttpSettings {
-            retry,
-            ..HttpSettings::default()
-        };
+        Self::connect(
+            HttpSettings {
+                retry,
+                ..HttpSettings::default()
+            },
+            false,
+        )
+        .await
+    }
+
+    /// A tenant on `settings`, plainly connected (a test's own timeout).
+    async fn with_settings(settings: HttpSettings) -> Self {
+        Self::connect(settings, false).await
+    }
+
+    /// A tenant connected as the executor connects one: `backtest_connection`
+    /// on the settings [`http_settings`] makes of `base` and the backtester's
+    /// own limits, so a request may wait [`Limits::request_timeout`].
+    async fn through_backtest_connection(base: HttpSettings) -> Self {
+        Self::connect(base, true).await
+    }
+
+    async fn connect(settings: HttpSettings, through: bool) -> Self {
         let server = MockServer::start().await;
         let setup: opentide_core::json::Object = toml::from_str(SETUP).unwrap();
         let env = Environment::default().with("SPLUNK_TOKEN", SECRET);
-        let tenant =
-            Tenant::from_setup("splunk", "soc", &setup, &env, Mode::Required, &settings).unwrap();
-        let http = HttpClient::new(&tenant.label, &tenant.http, &env, None).unwrap();
+        let (tenant, http) = if through {
+            let (tenant, http, _) =
+                backtest_connection("splunk", "soc", &setup, None, &env, &settings, None).unwrap();
+            (tenant, http)
+        } else {
+            let tenant =
+                Tenant::from_setup("splunk", "soc", &setup, &env, Mode::Required, &settings)
+                    .unwrap();
+            let http = HttpClient::new(&tenant.label, &tenant.http, &env, None).unwrap();
+            (tenant, http)
+        };
         Self {
             server,
             tenant,
@@ -190,6 +218,7 @@ fn pairs(list: &[(&str, &str)]) -> Vec<(String, String)> {
 
 fn rows_request(from: &str, to: &str) -> RowsRequest {
     RowsRequest {
+        scope: Vec::new(),
         text: "index=win EventCode=4625".into(),
         language: LanguageId::Spl,
         span: span(from, to),
@@ -201,6 +230,7 @@ fn rows_request(from: &str, to: &str) -> RowsRequest {
 
 fn bins_request(from: &str, to: &str) -> BinsRequest {
     BinsRequest {
+        scope: Vec::new(),
         text: "index=win EventCode=4625".into(),
         language: LanguageId::Spl,
         span: span(from, to),
@@ -806,13 +836,69 @@ async fn a_gateway_504_creating_the_job_is_truncated_and_not_sent_again() {
     assert_eq!(stand.seen().await.len(), 1);
 }
 
+/// A tenant whose own timeout is 300 ms (so its client reads for at most
+/// 600 ms: the connect limit and the timeout).
+fn short_timeout() -> HttpSettings {
+    HttpSettings {
+        timeout: Duration::from_millis(300),
+        retry: RetryPolicy::none(),
+        ..HttpSettings::default()
+    }
+}
+
+/// A stand-in whose job creation answers after a second (a poll the client
+/// cut is asked again; a creation is never sent twice, so it is the cut that
+/// shows).
+async fn slow_creation(stand: &Stand) {
+    Mock::given(method("POST"))
+        .and(path(JOBS))
+        .respond_with(
+            ResponseTemplate::new(201)
+                .set_body_json(fixture("job_created"))
+                .set_delay(Duration::from_secs(1)),
+        )
+        .mount(&stand.server)
+        .await;
+    Mock::given(method("GET"))
+        .and(path(JOB))
+        .respond_with(ResponseTemplate::new(200).set_body_json(fixture("job_empty")))
+        .mount(&stand.server)
+        .await;
+}
+
+#[tokio::test]
+async fn a_creation_slower_than_the_tenants_timeout_is_waited_for_through_the_executors_connection()
+{
+    let stand = Stand::through_backtest_connection(short_timeout()).await;
+    slow_creation(&stand).await;
+    let request = rows_request("2026-12-01T10:00:00Z", "2026-12-01T11:00:00Z");
+    let rows = stand.backtester().rows(stand.cx(), &request).await.unwrap();
+    assert!(!rows.truncated);
+    assert!(!rows.partial);
+    assert_eq!(stand.posts().await.len(), 1);
+}
+
+#[test]
+fn the_backtesters_request_timeout_is_a_page_of_work_and_a_margin() {
+    let limits = SplunkBacktest::new().limits();
+    assert_eq!(limits.request_timeout, splunk::REQUEST_TIMEOUT);
+    assert_eq!(
+        read_timeout(&limits, &HttpSettings::default()),
+        Duration::from_mins(5),
+    );
+}
+
 #[tokio::test]
 async fn a_creation_that_times_out_is_truncated_and_not_sent_again() {
     let retry = RetryPolicy {
         max_retries: 3,
         base_delay: Duration::from_millis(1),
     };
-    let stand = Stand::with_retry(retry).await;
+    let stand = Stand::with_settings(HttpSettings {
+        retry,
+        ..short_timeout()
+    })
+    .await;
     Mock::given(method("POST"))
         .and(path(JOBS))
         .respond_with(
@@ -823,8 +909,7 @@ async fn a_creation_that_times_out_is_truncated_and_not_sent_again() {
         .mount(&stand.server)
         .await;
     let request = rows_request("2026-12-01T10:00:00Z", "2026-12-01T11:00:00Z");
-    let backtester = stand.backtester().timeout(Duration::from_millis(300));
-    let rows = backtester.rows(stand.cx(), &request).await.unwrap();
+    let rows = stand.backtester().rows(stand.cx(), &request).await.unwrap();
     assert_eq!(
         rows,
         Rows {
@@ -1299,6 +1384,7 @@ async fn a_column_the_search_cannot_name_is_refused_and_nothing_is_sent() {
 
 fn source_request(language: LanguageId, query: &str) -> SourceRequest {
     SourceRequest {
+        scope: Vec::new(),
         language,
         filter: SourceFilter::new(["win"], query),
         span: span("2026-12-01T10:00:00Z", "2026-12-01T11:00:00Z"),

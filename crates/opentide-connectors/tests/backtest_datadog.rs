@@ -18,8 +18,8 @@ use opentide_analysis::backtest::SourceFilter;
 use opentide_compile::backtest::{Clock, Observation};
 use opentide_connectors::backtest::datadog::{
     AGGREGATE_WAIT, DatadogBacktest, GROUP_LIMIT, MAX_ROWS, MAX_SPAN, MULTI_GROUP_LIMIT, Pace,
-    http_settings,
 };
+use opentide_connectors::backtest::exec;
 use opentide_connectors::backtest::{
     Backtester, Bin, Bins, BinsRequest, Invocation, NativeRequest, Rows, RowsRequest, SourceRequest,
 };
@@ -27,7 +27,9 @@ use opentide_connectors::connector::{BoxFuture, TenantContext, TimeWindow};
 use opentide_connectors::credentials::Mode as Resolve;
 use opentide_connectors::error::ConnectorError;
 use opentide_connectors::pace::Clock as WaitClock;
-use opentide_connectors::{Environment, HttpClient, Platform, Tenant, datadog};
+use opentide_connectors::{
+    Environment, HttpClient, Platform, Tenant, backtest_connection, datadog,
+};
 use opentide_core::LanguageId;
 use serde_json::{Value, json};
 use tokio_util::sync::CancellationToken;
@@ -107,25 +109,33 @@ struct Stand {
 
 impl Stand {
     async fn new() -> Self {
-        Self::build(30, true, None).await
+        Self::build(30, true, None, false).await
     }
 
     /// A tenant whose client gives up after `seconds`.
     async fn timed(seconds: u64) -> Self {
-        Self::build(seconds, true, None).await
+        Self::build(seconds, true, None, false).await
+    }
+
+    /// A tenant connected as the executor connects one: `backtest_connection`
+    /// with a client that reads for [`exec::read_timeout`] of a tenant timeout of
+    /// `seconds` and the backtester's own limits, so a request may wait
+    /// [`Limits::request_timeout`].
+    async fn through_backtest_connection(seconds: u64) -> Self {
+        Self::build(seconds, true, None, true).await
     }
 
     /// A tenant whose keys are unset, in a command that sends nothing.
     async fn unset() -> Self {
-        Self::build(30, false, None).await
+        Self::build(30, false, None, false).await
     }
 
     /// A backtester holding at most `rows` points.
     async fn capped(rows: usize) -> Self {
-        Self::build(30, true, Some(rows)).await
+        Self::build(30, true, Some(rows), false).await
     }
 
-    async fn build(seconds: u64, keys_set: bool, cap: Option<usize>) -> Self {
+    async fn build(seconds: u64, keys_set: bool, cap: Option<usize>, through: bool) -> Self {
         let server = MockServer::start().await;
         let setup = format!(
             "ssl = true\nsite = \"datadoghq.eu\"\napi_key = \"$DD_API_KEY\"\n\
@@ -148,9 +158,17 @@ impl Stand {
             timeout: Duration::from_secs(seconds),
             ..datadog::http_defaults()
         };
-        let tenant =
-            Tenant::from_setup("datadog", "datadog-eu", &setup, &env, mode, &settings).unwrap();
-        let http = HttpClient::new(&tenant.label, &tenant.http, &env, None).unwrap();
+        let (tenant, http) = if through {
+            let (tenant, http, _) =
+                backtest_connection("datadog", "datadog-eu", &setup, None, &env, &settings, None)
+                    .unwrap();
+            (tenant, http)
+        } else {
+            let tenant =
+                Tenant::from_setup("datadog", "datadog-eu", &setup, &env, mode, &settings).unwrap();
+            let http = HttpClient::new(&tenant.label, &tenant.http, &env, None).unwrap();
+            (tenant, http)
+        };
         let clock = Arc::new(Recorded::default());
         let mut backtest = DatadogBacktest::new(clock.clone());
         if let Some(rows) = cap {
@@ -252,6 +270,7 @@ impl Stand {
 
 fn bins_request(from: &str, to: &str) -> BinsRequest {
     BinsRequest {
+        scope: Vec::new(),
         text: QUERY.into(),
         language: LanguageId::Datadog,
         span: span(from, to),
@@ -271,6 +290,7 @@ fn grouped(from: &str, to: &str) -> BinsRequest {
 
 fn rows_request(from: &str, to: &str, columns: &[&str]) -> RowsRequest {
     RowsRequest {
+        scope: Vec::new(),
         text: QUERY.into(),
         language: LanguageId::Datadog,
         span: span(from, to),
@@ -282,6 +302,7 @@ fn rows_request(from: &str, to: &str, columns: &[&str]) -> RowsRequest {
 
 fn source_request(count_query: &str, from: &str, to: &str) -> SourceRequest {
     SourceRequest {
+        scope: Vec::new(),
         language: LanguageId::Datadog,
         filter: SourceFilter::new(["okta"], count_query),
         span: span(from, to),
@@ -1630,7 +1651,7 @@ async fn a_refused_retention_read_is_an_error_when_the_key_is_unauthorized_and_a
 // --- the platform --------------------------------------------------------
 
 #[tokio::test]
-async fn datadog_has_no_native_backtest_here() {
+async fn the_native_plan_is_refused_for_a_tenant_that_did_not_opt_in() {
     let stand = Stand::new().await;
     let request = NativeRequest {
         compiled: serde_json::from_value(json!({})).unwrap(),
@@ -1652,7 +1673,7 @@ fn the_platform_hands_out_this_backtester_with_the_vendors_limits() {
     let limits = platform.backtester().unwrap().limits();
     assert_eq!(limits.max_span, Duration::from_hours(7 * 24));
     assert_eq!(limits.max_rows, 500_000);
-    assert_eq!(limits.native_chunk, None);
+    assert_eq!(limits.native_chunk, Some(Duration::from_hours(7 * 24)));
     assert_eq!(limits.concurrency, 2);
     assert_eq!(limits.per_minute, Some(4));
     assert_eq!(limits.request_timeout, Duration::from_secs(90));
@@ -1662,24 +1683,28 @@ fn the_platform_hands_out_this_backtester_with_the_vendors_limits() {
 
 #[test]
 fn a_backtest_tenant_waits_longer_than_the_servers_own_limit() {
-    assert_eq!(http_settings().timeout, AGGREGATE_WAIT);
     assert_eq!(AGGREGATE_WAIT, Duration::from_secs(90));
     // Longer than the 30 seconds a deploy waits.
     assert!(AGGREGATE_WAIT > datadog::REQUEST_TIMEOUT);
 }
 
-#[tokio::test]
-async fn a_query_longer_than_the_tenants_read_timeout_is_waited_for() {
-    // The tenant's client gives up on a silent answer after twice its
-    // timeout (the connect timeout and the read timeout); the query takes
-    // longer than one, shorter than the two, and the request's own wait
-    // lets it finish.
-    let stand = Stand::timed(2).await;
+/// A mock that answers the aggregate after three seconds.
+async fn slow_aggregate(stand: &Stand) {
     Mock::given(method("POST"))
         .and(path(AGGREGATE))
-        .respond_with(answer("bins_ungrouped").set_delay(Duration::from_millis(2_500)))
+        .respond_with(answer("bins_ungrouped").set_delay(Duration::from_secs(3)))
         .mount(&stand.server)
         .await;
+}
+
+#[tokio::test]
+async fn a_query_longer_than_the_tenants_read_timeout_is_waited_for_through_the_executors_connection()
+ {
+    // The tenant's client gives up on a silent answer after twice its timeout
+    // (the connect timeout and the read timeout): 2 s at a timeout of 1 s. The
+    // query takes 3 s, which only the executor's connection waits for.
+    let stand = Stand::through_backtest_connection(1).await;
+    slow_aggregate(&stand).await;
     let bins = stand
         .bins(&bins_request(
             "2026-12-01T10:00:00Z",
@@ -1689,6 +1714,34 @@ async fn a_query_longer_than_the_tenants_read_timeout_is_waited_for() {
         .unwrap();
     assert_eq!(bins.bins.len(), 2);
     assert!(!bins.truncated);
+}
+
+#[tokio::test]
+async fn the_same_query_on_a_connection_that_was_not_raised_is_cut() {
+    let stand = Stand::timed(1).await;
+    slow_aggregate(&stand).await;
+    let error = stand
+        .bins(&bins_request(
+            "2026-12-01T10:00:00Z",
+            "2026-12-01T10:15:00Z",
+        ))
+        .await
+        .unwrap_err();
+    assert!(
+        matches!(error, ConnectorError::Inconclusive { status: 504, .. }),
+        "{error:?}"
+    );
+    assert_eq!(stand.received().await.len(), 1, "sent again");
+}
+
+#[test]
+fn the_backtesters_request_timeout_is_the_aggregate_wait() {
+    let limits = DatadogBacktest::new(Arc::new(Recorded::default())).limits();
+    assert_eq!(limits.request_timeout, AGGREGATE_WAIT);
+    assert_eq!(
+        exec::read_timeout(&limits, &datadog::http_defaults()),
+        Duration::from_secs(90),
+    );
 }
 
 #[tokio::test]
@@ -1726,6 +1779,8 @@ async fn every_request_is_an_aggregate_or_the_index_read_and_nothing_else() {
         .await
         .unwrap();
     stand.retention().await.unwrap();
+    // None of the estimate's requests writes: none is counted as a write.
+    assert_eq!(stand.http.writes_taken(), 0);
     let mut seen = stand.received().await;
     seen.sort();
     seen.dedup();

@@ -49,6 +49,9 @@ pub enum Disposition {
 /// One rule block on one tenant.
 #[derive(Clone, Debug)]
 pub struct Entry {
+    /// The index of the selected rule file it comes from
+    /// ([`Selected::rules`](super::select::Selected::rules)).
+    pub candidate: usize,
     /// The rule.
     pub rule: RuleRef,
     /// The platform.
@@ -148,7 +151,7 @@ pub fn check_tenants(args: &Args, owned: &Owned) -> Result<(), Box<Report>> {
 pub fn route(args: &Args, workspace: &Workspace, owned: &Owned, rules: &[Candidate]) -> Routed {
     let cx = owned.context(workspace.index());
     let mut routed = Routed::default();
-    for candidate in rules {
+    for (index, candidate) in rules.iter().enumerate() {
         let Some(rule) = candidate.rule() else {
             continue;
         };
@@ -172,7 +175,7 @@ pub fn route(args: &Args, workspace: &Workspace, owned: &Owned, rules: &[Candida
             route_block(
                 args,
                 &cx,
-                candidate,
+                (index, candidate),
                 &reference,
                 (platform, block),
                 &mut routed,
@@ -186,7 +189,7 @@ pub fn route(args: &Args, workspace: &Workspace, owned: &Owned, rules: &[Candida
 fn route_block(
     args: &Args,
     cx: &opentide_compile::Context<'_>,
-    candidate: &Candidate,
+    (index, candidate): (usize, &Candidate),
     rule: &RuleRef,
     (platform, block): (PlatformId, &Json),
     routed: &mut Routed,
@@ -265,6 +268,7 @@ fn route_block(
             measured(modifiers, &key, candidate, platform, &tenant.name, &setup)
         };
         routed.entries.push(Entry {
+            candidate: index,
             rule: rule.clone(),
             platform,
             tenant: tenant.name.clone(),

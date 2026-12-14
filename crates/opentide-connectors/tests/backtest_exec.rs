@@ -20,11 +20,13 @@ use opentide_compile::backtest::{
     Observation, PlanKind, Run, Schedule, SimError, Simulated, Window,
 };
 use opentide_connectors::backtest::cache::{Cache, MemoryCache, NoCache};
-use opentide_connectors::backtest::exec::{ExecError, ExecInput, Simulator, execute_with};
+use opentide_connectors::backtest::exec::{
+    ExecError, ExecInput, RetentionUnknown, Simulator, execute_known, execute_with, read_retention,
+};
 use opentide_connectors::backtest::plan::{Phase, Plan, PlannedQuery, PlannedRequest};
 use opentide_connectors::backtest::{
     Bin, Bins, BinsRequest, Invocation, Limits, NativeAlerts, NativeRequest, Rows, RowsRequest,
-    SourceEvents, SourceRequest,
+    SourceEvents, SourceRequest, UnsupportedScope,
 };
 use opentide_connectors::connector::TimeWindow;
 use opentide_connectors::error::ConnectorError;
@@ -63,6 +65,7 @@ fn extracted() -> Extracted {
         unverified: Vec::new(),
         not_counted: None,
         append_search: None,
+        scope: Vec::new(),
     }
 }
 
@@ -102,6 +105,7 @@ fn per_row(
 
 fn rows_request(from: &str, to: &str) -> RowsRequest {
     RowsRequest {
+        scope: Vec::new(),
         text: format!("T | where X // {from}"),
         language: LanguageId::Kql,
         span: TimeWindow {
@@ -125,6 +129,7 @@ fn rows_query(from: &str, to: &str, run: Option<(usize, usize)>) -> PlannedQuery
 fn source_query() -> PlannedQuery {
     PlannedQuery {
         request: PlannedRequest::Source(SourceRequest {
+            scope: Vec::new(),
             language: LanguageId::Kql,
             filter: SourceFilter::new(["SecurityEvent"], "SecurityEvent | count"),
             span: TimeWindow {
@@ -146,6 +151,7 @@ fn plan(kind: PlanKind, fidelity: Fidelity, queries: Vec<PlannedQuery>) -> Plan 
             runs: Vec::new(),
             population: 0,
             population_by_day: Vec::new(),
+            folded_runs: Vec::new(),
         }],
         queries,
         required: TimeWindow {
@@ -154,6 +160,14 @@ fn plan(kind: PlanKind, fidelity: Fidelity, queries: Vec<PlannedQuery>) -> Plan 
         },
         notes: Vec::new(),
         fallback: None,
+        runs: 0,
+        effective: window(),
+        retention_needed: Duration::ZERO,
+        chunks: Vec::new(),
+        sample: None,
+        self_check: Vec::new(),
+        incomplete: false,
+        warnings: Vec::new(),
     }
 }
 
@@ -269,6 +283,26 @@ fn a_folded_plan_sends_one_query_and_counts_the_rows_by_day_with_data_presence()
 }
 
 #[test]
+fn the_run_waits_for_what_the_backtester_left_running_before_it_returns() {
+    // A cleanup a dropped request left (a historical job's delete) is waited
+    // for once, after the measurement, and whatever the measurement says.
+    let fake = fake_of(THREE_DAYS);
+    let rig = Rig::new("settled");
+    let mut folded = plan(
+        PlanKind::Folded,
+        Fidelity::Replayed,
+        vec![
+            rows_query("2026-11-20T00:00:00Z", "2026-12-04T00:00:00Z", None),
+            source_query(),
+        ],
+    );
+    folded.phases[0].runs = daily_runs(14);
+    assert_eq!(fake.settled(), 0);
+    run_all(&fake, &rig, &folded, None, &NoCache).unwrap();
+    assert_eq!(fake.settled(), 1);
+}
+
+#[test]
 fn a_run_by_run_plan_sends_each_runs_query_and_counts_a_row_of_overlapping_runs_once_per_run() {
     let mut fake = Fake::new(limits(5, None, 500_000));
     fake.rows = Box::new(|n, _| {
@@ -355,6 +389,7 @@ fn counts_of_a_count_query_become_rows_per_bin() {
         Fidelity::Estimated,
         vec![PlannedQuery {
             request: PlannedRequest::Bins(BinsRequest {
+                scope: Vec::new(),
                 text: "T | summarize count() by bin(TimeGenerated, 5m)".into(),
                 language: LanguageId::Kql,
                 span: TimeWindow {
@@ -1522,7 +1557,7 @@ fn execute_runs_the_real_simulator() {
 // ---- the transport's timeout -------------------------------------------
 
 mod transport {
-    use opentide_connectors::backtest::exec::http_settings;
+    use opentide_connectors::backtest::exec::read_timeout;
     use opentide_connectors::runtime::block_on;
     use opentide_connectors::transport::Method;
     use opentide_connectors::{Environment, HttpClient, HttpSettings, TenantLabel};
@@ -1533,9 +1568,14 @@ mod transport {
     use super::{Duration, limits};
 
     /// The status of a `GET` the server answers after `delay`, from a client
-    /// built on `settings`, the request asking to wait `wait`: `None` when the
-    /// client gave up.
-    fn get_after(settings: &HttpSettings, delay: Duration, wait: Duration) -> Option<u16> {
+    /// built on `settings` (reading for `read` when it is given), the request
+    /// asking to wait `wait`: `None` when the client gave up.
+    fn get_after(
+        settings: &HttpSettings,
+        read: Option<Duration>,
+        delay: Duration,
+        wait: Duration,
+    ) -> Option<u16> {
         let runtime = tokio::runtime::Runtime::new().unwrap();
         let server = runtime.block_on(async {
             let server = MockServer::start().await;
@@ -1545,12 +1585,12 @@ mod transport {
                 .await;
             server
         });
-        let client = HttpClient::new(
-            &TenantLabel::new("sentinel", "slow"),
-            settings,
-            &Environment::default(),
-            None,
-        )
+        let label = TenantLabel::new("sentinel", "slow");
+        let env = Environment::default();
+        let client = match read {
+            Some(read) => HttpClient::with_read_timeout(&label, settings, read, &env, None),
+            None => HttpClient::new(&label, settings, &env, None),
+        }
         .unwrap();
         let request = client
             .request(Method::GET, &server.uri())
@@ -1577,18 +1617,22 @@ mod transport {
     #[test]
     fn a_request_that_waits_longer_than_the_tenants_timeout_is_cut_without_the_helper() {
         let slow = Duration::from_millis(900);
-        assert_eq!(get_after(&short(), slow, Duration::from_secs(5)), None);
+        assert_eq!(
+            get_after(&short(), None, slow, Duration::from_secs(5)),
+            None
+        );
     }
 
     #[test]
     fn a_request_within_request_timeout_is_not_cut_with_it() {
         let mut platform = limits(1, None, 10);
         platform.request_timeout = Duration::from_secs(5);
-        let settings = http_settings(&platform, &short());
-        assert_eq!(settings.timeout, Duration::from_secs(5));
+        // the read side is raised; the connect timeout stays the tenant's own
+        let read = read_timeout(&platform, &short());
+        assert_eq!(read, Duration::from_secs(5));
         let slow = Duration::from_millis(900);
         assert_eq!(
-            get_after(&settings, slow, Duration::from_secs(5)),
+            get_after(&short(), Some(read), slow, Duration::from_secs(5)),
             Some(200)
         );
     }
@@ -1601,10 +1645,7 @@ mod transport {
             timeout: Duration::from_secs(60),
             ..HttpSettings::default()
         };
-        assert_eq!(
-            http_settings(&platform, &long).timeout,
-            Duration::from_secs(60)
-        );
+        assert_eq!(read_timeout(&platform, &long), Duration::from_secs(60));
     }
 }
 
@@ -1883,6 +1924,7 @@ fn phase_of(runs: Vec<Run>) -> Phase {
         population: u32::try_from(runs.len()).unwrap(),
         runs,
         population_by_day: Vec::new(),
+        folded_runs: Vec::new(),
     }
 }
 
@@ -2665,4 +2707,448 @@ fn a_fallback_that_failed_still_counts_the_queries_it_sent() {
         "the folded query, its checks, and the fallback's first"
     );
     assert_eq!(u32::try_from(fake.total()).unwrap(), measured.queries_sent);
+}
+
+// ---- the sources the rule names: `Backtester::scope` -------------------
+
+const VIEW: &str = "#data_view:dv-1";
+
+/// `plan` run with a rule whose block names `scope`.
+fn run_scoped(
+    fake: &Fake,
+    rig: &Rig,
+    plan: &Plan,
+    scope: &[&str],
+) -> Result<Measurement, ExecError> {
+    run_scoped_with(fake, rig, plan, scope, &per_row)
+}
+
+fn run_scoped_with(
+    fake: &Fake,
+    rig: &Rig,
+    plan: &Plan,
+    scope: &[&str],
+    simulator: &Simulator<'_>,
+) -> Result<Measurement, ExecError> {
+    let mut extracted = extracted();
+    extracted.scope = scope.iter().map(|name| (*name).to_owned()).collect();
+    let window = window();
+    let input = ExecInput {
+        extracted: &extracted,
+        window: &window,
+        budget: None,
+        cache: &NoCache,
+    };
+    tokio::runtime::Builder::new_current_thread()
+        .enable_time()
+        .start_paused(true)
+        .build()
+        .unwrap()
+        .block_on(execute_with(fake, rig.cx(), plan, input, simulator))
+}
+
+fn folded_rows_plan() -> Plan {
+    plan(
+        PlanKind::Folded,
+        Fidelity::Replayed,
+        vec![
+            rows_query("2026-11-20T00:00:00Z", "2026-12-04T00:00:00Z", None),
+            source_query(),
+        ],
+    )
+}
+
+#[test]
+fn a_scope_the_platform_cannot_replay_sends_no_search_and_is_unsupported() {
+    for why in [
+        UnsupportedScope::DataViewRuntimeFields,
+        UnsupportedScope::DataViewUnreadable,
+    ] {
+        let mut fake = fake_of(THREE_DAYS);
+        fake.scope = Box::new(move |_| Ok(Err(why)));
+        let rig = Rig::new("scope-unsupported");
+        let error = run_all_scoped(&fake, &rig, &[VIEW]).unwrap_err();
+        // Neither `unreachable`'s `Rejected` nor the tenant's error: the status
+        // is `unsupported`, with the reason's fixed word.
+        assert!(
+            matches!(&error, ExecError::Unsupported(found) if *found == why),
+            "{error:?}"
+        );
+        assert_eq!(error.reason(), why.as_str());
+        assert_eq!(error.to_string(), why.text());
+        // Only the scope was asked: no retention, no search.
+        assert_eq!(*fake.asked.lock().unwrap(), ["scope"]);
+        assert_eq!(fake.total(), 0);
+    }
+}
+
+fn run_all_scoped(fake: &Fake, rig: &Rig, scope: &[&str]) -> Result<Measurement, ExecError> {
+    run_scoped(fake, rig, &folded_rows_plan(), scope)
+}
+
+#[test]
+fn the_fixed_words_of_an_unsupported_scope_are_these() {
+    assert_eq!(
+        UnsupportedScope::DataViewUnreadable.as_str(),
+        "data_view_unreadable"
+    );
+    assert_eq!(
+        UnsupportedScope::DataViewRuntimeFields.as_str(),
+        "data_view_runtime_fields"
+    );
+    assert_ne!(
+        UnsupportedScope::DataViewUnreadable.text(),
+        UnsupportedScope::DataViewRuntimeFields.text()
+    );
+}
+
+#[test]
+fn the_searches_carry_the_scope_the_platform_resolved() {
+    let seen = std::sync::Arc::new(std::sync::Mutex::new(Vec::<Vec<String>>::new()));
+    let mut fake = Fake::new(limits(5, None, 500_000));
+    fake.scope = Box::new(|scope| {
+        assert_eq!(scope, [VIEW]);
+        Ok(Ok(vec!["logs-*".to_owned(), "b-*".to_owned()]))
+    });
+    let rows_seen = seen.clone();
+    fake.rows = Box::new(move |_, request| {
+        rows_seen.lock().unwrap().push(request.scope.clone());
+        Ok(ok_rows(THREE_DAYS))
+    });
+    let source_seen = seen.clone();
+    fake.source = Box::new(move |_, request| {
+        source_seen.lock().unwrap().push(request.scope.clone());
+        Ok(SourceEvents {
+            events: 5,
+            partial: false,
+        })
+    });
+    let rig = Rig::new("scope-resolved");
+    let measured = run_all_scoped(&fake, &rig, &[VIEW]).unwrap();
+    assert_eq!(measured.alerts, 3);
+    // Asked once, before the searches, and every request carries the result.
+    assert_eq!(fake.asked.lock().unwrap().first().copied(), Some("scope"));
+    assert_eq!(
+        fake.asked
+            .lock()
+            .unwrap()
+            .iter()
+            .filter(|kind| **kind == "scope")
+            .count(),
+        1
+    );
+    let want = vec!["logs-*".to_owned(), "b-*".to_owned()];
+    assert_eq!(*seen.lock().unwrap(), [want.clone(), want]);
+}
+
+#[test]
+fn a_rule_that_names_no_scope_resolves_nothing() {
+    let fake = fake_of(THREE_DAYS);
+    let rig = Rig::new("scope-none");
+    run_all_scoped(&fake, &rig, &[]).unwrap();
+    assert!(!fake.asked.lock().unwrap().contains(&"scope"));
+}
+
+#[test]
+fn a_native_plan_never_resolves_a_scope() {
+    // The preview runs the rule as deployed, data view and all.
+    let fake = native_fake(|_| NativeAlerts::default());
+    let rig = Rig::new("scope-native");
+    run_scoped(&fake, &rig, &native_plan(1), &[VIEW]).unwrap();
+    assert!(!fake.asked.lock().unwrap().contains(&"scope"));
+    assert_eq!(fake.calls().3, 1);
+}
+
+#[test]
+fn a_tenants_error_resolving_the_scope_is_the_tenants_and_sends_no_search() {
+    let mut fake = fake_of(THREE_DAYS);
+    fake.scope = Box::new(|_| {
+        Err(ConnectorError::MissingCredential {
+            platform: "elastic".into(),
+            tenant: "scope-credential".into(),
+            key: "api_key".into(),
+            variable: "ELASTIC_API_KEY".into(),
+        })
+    });
+    let rig = Rig::new("scope-credential");
+    let error = run_all_scoped(&fake, &rig, &[VIEW]).unwrap_err();
+    assert!(
+        matches!(
+            &error,
+            ExecError::Connector(ConnectorError::MissingCredential { .. })
+        ),
+        "{error:?}"
+    );
+    assert_eq!(*fake.asked.lock().unwrap(), ["scope"]);
+}
+
+/// A scope read that did not answer is mapped as a search that did not, and no
+/// search goes without its sources.
+#[test]
+fn a_scope_read_that_did_not_answer_sends_no_search() {
+    for (status, bound) in [
+        (429, LowerBound::QuotaExhausted),
+        (503, LowerBound::TimedOut),
+        (504, LowerBound::TimedOut),
+    ] {
+        let mut fake = fake_of(THREE_DAYS);
+        fake.scope = Box::new(move |_| Err(inconclusive(status)));
+        let rig = Rig::new("scope-lost");
+        let measured = run_all_scoped(&fake, &rig, &[VIEW]).unwrap();
+        assert!(
+            measured.lower_bound.contains(&bound),
+            "{status}: {measured:?}"
+        );
+        assert_eq!(measured.queries_sent, 0, "{status}");
+        assert_eq!(*fake.asked.lock().unwrap(), ["scope"], "{status}");
+    }
+    // A server error on the read is the tenant's, not a fact about the rule:
+    // it halts the execution with the error, and nothing is searched.
+    let mut fake = fake_of(THREE_DAYS);
+    fake.scope = Box::new(|_| Err(inconclusive(500)));
+    let rig = Rig::new("scope-server-error");
+    let error = run_all_scoped(&fake, &rig, &[VIEW]).unwrap_err();
+    assert!(
+        matches!(
+            &error,
+            ExecError::Connector(ConnectorError::Inconclusive { status: 500, .. })
+        ),
+        "{error:?}"
+    );
+    assert_eq!(error.reason(), "server_error");
+    assert_eq!(*fake.asked.lock().unwrap(), ["scope"]);
+}
+
+#[test]
+fn the_scope_read_is_not_a_search_and_is_not_counted() {
+    let mut fake = fake_of(THREE_DAYS);
+    fake.scope = Box::new(|_| Ok(Ok(vec!["logs-*".to_owned()])));
+    let rig = Rig::new("scope-not-counted");
+    let measured = run_all_scoped(&fake, &rig, &[VIEW]).unwrap();
+    // The folded plan's two searches (rows, source count): not the scope read.
+    assert_eq!(measured.queries_sent, 2);
+    assert_eq!(fake.asked.lock().unwrap().len(), 3);
+}
+
+#[test]
+fn a_resolved_scope_reaches_a_bins_request_too() {
+    let seen = std::sync::Arc::new(std::sync::Mutex::new(Vec::<Vec<String>>::new()));
+    let mut fake = Fake::new(limits(5, None, 500_000));
+    fake.scope = Box::new(|_| Ok(Ok(vec!["logs-*".to_owned()])));
+    let recorded = seen.clone();
+    fake.bins = Box::new(move |_, request| {
+        recorded.lock().unwrap().push(request.scope.clone());
+        Ok(Bins::default())
+    });
+    let rig = Rig::new("scope-bins");
+    let bins = plan(
+        PlanKind::Estimate,
+        Fidelity::Estimated,
+        vec![PlannedQuery {
+            request: PlannedRequest::Bins(BinsRequest {
+                scope: Vec::new(),
+                text: "a:b".into(),
+                language: LanguageId::Lucene,
+                span: TimeWindow {
+                    start: window().from,
+                    end: window().to,
+                },
+                columns: Vec::new(),
+                chunk_hint: None,
+                bin: Duration::from_mins(5),
+                clock: Clock::Event,
+            }),
+            label: None,
+            run: None,
+        }],
+    );
+    run_scoped(&fake, &rig, &bins, &[VIEW]).unwrap();
+    assert_eq!(*seen.lock().unwrap(), [vec!["logs-*".to_owned()]]);
+}
+
+/// The self-check's fallback is the same execution: the sources are read once
+/// and each of its searches carries them.
+#[test]
+fn the_fallback_reuses_the_resolved_scope_and_reads_it_once() {
+    let seen = std::sync::Arc::new(std::sync::Mutex::new(Vec::<Vec<String>>::new()));
+    let mut fake = disagreeing_fake();
+    fake.scope = Box::new(|_| Ok(Ok(vec!["logs-*".to_owned()])));
+    let inner = std::mem::replace(&mut fake.rows, Box::new(|_, _| unreachable!()));
+    let recorded = seen.clone();
+    fake.rows = Box::new(move |n, request| {
+        recorded.lock().unwrap().push(request.scope.clone());
+        inner(n, request)
+    });
+    let rig = Rig::new("scope-fallback");
+    let measured = run_scoped_with(
+        &fake,
+        &rig,
+        &with_fallback(two_run_fallback()),
+        &[VIEW],
+        &at_run_time,
+    )
+    .unwrap();
+    assert_eq!(measured.plan, Some(PlanKind::RunByRun), "the fallback ran");
+    assert_eq!(
+        fake.asked
+            .lock()
+            .unwrap()
+            .iter()
+            .filter(|kind| **kind == "scope")
+            .count(),
+        1
+    );
+    let seen = seen.lock().unwrap();
+    assert_eq!(seen.len(), 6, "{seen:?}");
+    assert!(seen.iter().all(|scope| *scope == ["logs-*"]), "{seen:?}");
+}
+
+/// A scope read creates no job, so the executor's wait for what a backtester
+/// left running finds nothing, and a failure of the read is never wrapped as
+/// `JobMayRemain`.
+#[test]
+fn a_failed_scope_read_is_never_a_job_that_may_remain() {
+    let mut fake = fake_of(THREE_DAYS);
+    fake.scope = Box::new(|_| Err(inconclusive(500)));
+    let rig = Rig::new("scope-no-job");
+    let error = run_all_scoped(&fake, &rig, &[VIEW]).unwrap_err();
+    assert!(!error.job_may_remain(), "{error:?}");
+    assert!(matches!(error, ExecError::Connector(_)), "{error:?}");
+    assert_eq!(fake.settled(), 1, "the run settled and found nothing");
+
+    let mut fake = fake_of(THREE_DAYS);
+    fake.scope = Box::new(|_| Ok(Err(UnsupportedScope::DataViewRuntimeFields)));
+    let rig = Rig::new("scope-no-job-unsupported");
+    let error = run_all_scoped(&fake, &rig, &[VIEW]).unwrap_err();
+    assert!(!error.job_may_remain(), "{error:?}");
+    assert!(matches!(error, ExecError::Unsupported(_)), "{error:?}");
+}
+
+/// Were a job's wrapper ever to form around it, the cause is still the
+/// unsupported scope, and the reason the fixed word.
+#[test]
+fn the_cause_of_a_wrapped_unsupported_scope_is_the_scope() {
+    let why = UnsupportedScope::DataViewUnreadable;
+    let wrapped = ExecError::JobMayRemain(Box::new(ExecError::Unsupported(why)));
+    assert!(wrapped.job_may_remain());
+    assert!(matches!(wrapped.cause(), ExecError::Unsupported(found) if *found == why));
+    assert_eq!(wrapped.reason(), why.as_str());
+}
+
+// ---- retention is read once, through the tenant's places ----------------------
+
+fn on_paused_clock<T>(work: impl std::future::Future<Output = T>) -> T {
+    tokio::runtime::Builder::new_current_thread()
+        .enable_time()
+        .start_paused(true)
+        .build()
+        .unwrap()
+        .block_on(work)
+}
+
+/// `read_retention` sends one request and answers what the tenant said, and a
+/// tenant that cannot say is `Ok(None)`.
+#[test]
+fn retention_is_read_with_one_request() {
+    let mut fake = fake_of(THREE_DAYS);
+    fake.retention = Some(Duration::from_hours(24 * 5));
+    let rig = Rig::new("read-retention");
+    let read = on_paused_clock(read_retention(&fake, rig.cx(), None));
+    assert_eq!(read, Ok(Some(Duration::from_hours(24 * 5))));
+    assert_eq!(fake.retention_calls.load(Ordering::SeqCst), 1);
+    let silent = fake_of(THREE_DAYS);
+    let rig = Rig::new("read-retention-none");
+    assert_eq!(
+        on_paused_clock(read_retention(&silent, rig.cx(), None)),
+        Ok(None)
+    );
+}
+
+/// A refused, lost or rate-limited request is `Err`: the retention is unknown
+/// and the caller measures the rule all the same.
+#[test]
+fn a_retention_that_fails_is_unknown() {
+    for (name, error) in [
+        (
+            "refused",
+            (|| ConnectorError::refused("sentinel", "t", "no", None)) as fn() -> ConnectorError,
+        ),
+        ("429", || inconclusive(429)),
+        ("500", || inconclusive(500)),
+    ] {
+        let backtester = RetentionFails {
+            inner: fake_of(THREE_DAYS),
+            error,
+        };
+        let rig = Rig::new(&format!("read-retention-{name}"));
+        assert_eq!(
+            on_paused_clock(read_retention(&backtester, rig.cx(), None)),
+            Err(RetentionUnknown),
+            "{name}"
+        );
+    }
+}
+
+/// A request that cannot go before the budget runs out is `Err`, not a hang.
+#[test]
+fn a_retention_read_after_the_deadline_is_not_sent() {
+    let fake = fake_of(THREE_DAYS);
+    let rig = Rig::new("read-retention-late");
+    let read = on_paused_clock(read_retention(&fake, rig.cx(), Some(Duration::ZERO)));
+    assert_eq!(read, Err(RetentionUnknown));
+    assert_eq!(fake.retention_calls.load(Ordering::SeqCst), 0);
+}
+
+/// With the retention given, the execution asks the tenant no retention
+/// request of its own, and clips the window where the data begins as it does
+/// with one it asked for.
+#[test]
+fn an_execution_given_the_retention_does_not_ask_again() {
+    let extracted = extracted();
+    let window = window();
+    let input = || ExecInput {
+        extracted: &extracted,
+        window: &window,
+        budget: None,
+        cache: &NoCache,
+    };
+    let asked = fake_of(THREE_DAYS);
+    let rig = Rig::new("known-asked");
+    let measured = on_paused_clock(execute_with(
+        &asked,
+        rig.cx(),
+        &folded_one(14),
+        input(),
+        &per_row,
+    ))
+    .unwrap();
+    assert_eq!(asked.retention_calls.load(Ordering::SeqCst), 1);
+
+    let mut known = fake_of(THREE_DAYS);
+    known.retention = Some(Duration::from_hours(24 * 5));
+    let rig = Rig::new("known-given");
+    let given = on_paused_clock(execute_known(
+        &known,
+        rig.cx(),
+        &folded_one(14),
+        input(),
+        None,
+    ))
+    .unwrap();
+    assert_eq!(known.retention_calls.load(Ordering::SeqCst), 0, "not asked");
+    // Unknown, so not clipped, as with a tenant that cannot say.
+    assert_eq!(given.window, measured.window);
+    assert_eq!(given.queries_sent, measured.queries_sent);
+    // A known retention clips the window like one the tenant answered.
+    let rig = Rig::new("known-clip");
+    let clipped = on_paused_clock(execute_known(
+        &known,
+        rig.cx(),
+        &folded_one(14),
+        input(),
+        Some(Duration::from_hours(24 * 5)),
+    ))
+    .unwrap();
+    assert_eq!(known.retention_calls.load(Ordering::SeqCst), 0);
+    assert_ne!(clipped.window, window, "clipped to where the data begins");
 }

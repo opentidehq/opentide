@@ -963,10 +963,7 @@ fn from_and_to_bound_the_window() {
     let (_, message, _) = usage(&span("2026-11-12", "2026-11-11"));
     assert!(message.contains("window"), "{message}");
     let (_, message, _) = usage(&span("2026-01-01", "2026-04-02"));
-    assert_eq!(
-        message,
-        "--from and --to span 91 days; the longest window is 90"
-    );
+    assert_eq!(message, "the window spans 91 days; the longest is 90");
     let ws = workspace(&[("a", rule(1, &sentinel_block("PRODUCTION", "")))]);
     assert_eq!(
         run_at(ws.path(), &span("2026-01-01", "2026-04-01"), NOW)
@@ -1075,13 +1072,19 @@ fn a_warning_does_not_stop_the_run() {
     assert_eq!(plan(ws.path(), &all()).outcome.exit_code, ExitCode::Success);
 }
 
-/// Until the executor is in, a run that would measure is refused, not a pass.
+/// A run that measures, with no credential set, reports each tenant
+/// `unreachable` and passes: unset credentials are never exit 2.
 #[test]
-fn a_run_that_would_measure_is_refused() {
+fn a_run_without_credentials_reports_unreachable_and_passes() {
     let ws = workspace(&[("a", rule(1, &sentinel_block("PRODUCTION", "")))]);
     let report = run_at(ws.path(), &all(), NOW);
-    assert_eq!(report.outcome.exit_code, ExitCode::Usage);
-    assert_eq!(failure_code(&report), "operation_unsupported");
+    assert_eq!(report.outcome.exit_code, ExitCode::Success);
+    assert_eq!(report.outcome.failure, None);
+    let statuses: Vec<&str> = list(&report, "results")
+        .iter()
+        .map(|result| text(result, "status"))
+        .collect();
+    assert_eq!(statuses, vec!["unreachable", "unreachable"]);
 }
 
 // ---- --tenant, backtest.toml that cannot be read, hidden ------------------

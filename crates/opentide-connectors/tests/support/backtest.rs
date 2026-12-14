@@ -10,7 +10,7 @@ use std::time::Duration;
 
 use opentide_connectors::backtest::{
     Backtester, Bins, BinsRequest, Limits, NativeAlerts, NativeRequest, Rows, RowsRequest,
-    SourceEvents, SourceRequest,
+    SourceEvents, SourceRequest, UnsupportedScope,
 };
 use opentide_connectors::connector::{BoxFuture, TenantContext};
 use opentide_connectors::error::ConnectorError;
@@ -20,6 +20,14 @@ use tokio_util::sync::CancellationToken;
 /// What a closure answers to the `n`th (from 0) request of its kind.
 pub type Reply<Request, Answer> =
     Box<dyn Fn(usize, &Request) -> Result<Answer, ConnectorError> + Send + Sync>;
+
+/// What a closure answers to the sources a rule names: what the replay reads,
+/// a rule it cannot replay, or the tenant's own error.
+pub type ScopeReply = Box<
+    dyn Fn(&[String]) -> Result<Result<Vec<String>, UnsupportedScope>, ConnectorError>
+        + Send
+        + Sync,
+>;
 
 /// A backtester of closures. Every method waits `delay` (on tokio's clock, so
 /// a paused one skips it) before it answers.
@@ -31,16 +39,22 @@ pub struct Fake {
     pub bins: Reply<BinsRequest, Bins>,
     pub source: Reply<SourceRequest, SourceEvents>,
     pub native: Reply<NativeRequest, NativeAlerts>,
+    /// The sources a replay reads (`Backtester::scope`): what it names, as is,
+    /// until a test sets it.
+    pub scope: ScopeReply,
     /// The requests asked, as `rows`, `bins`, `source` or `native`, in the
     /// order they began.
     pub asked: Mutex<Vec<&'static str>>,
     /// When each began, on tokio's clock.
     pub began: Mutex<Vec<tokio::time::Instant>>,
+    /// How many retention requests were asked.
+    pub retention_calls: AtomicUsize,
     rows_calls: AtomicUsize,
     bins_calls: AtomicUsize,
     source_calls: AtomicUsize,
     native_calls: AtomicUsize,
     in_flight: AtomicUsize,
+    settled: AtomicUsize,
     /// The most requests that were in flight at once.
     pub most_in_flight: AtomicUsize,
 }
@@ -62,13 +76,16 @@ impl Fake {
             bins: nothing("bins"),
             source: nothing("source"),
             native: nothing("native"),
+            scope: Box::new(|scope| Ok(Ok(scope.to_vec()))),
             asked: Mutex::new(Vec::new()),
             began: Mutex::new(Vec::new()),
+            retention_calls: AtomicUsize::new(0),
             rows_calls: AtomicUsize::new(0),
             bins_calls: AtomicUsize::new(0),
             source_calls: AtomicUsize::new(0),
             native_calls: AtomicUsize::new(0),
             in_flight: AtomicUsize::new(0),
+            settled: AtomicUsize::new(0),
             most_in_flight: AtomicUsize::new(0),
         }
     }
@@ -81,6 +98,12 @@ impl Fake {
             self.source_calls.load(Ordering::SeqCst),
             self.native_calls.load(Ordering::SeqCst),
         )
+    }
+
+    /// How many times the executor waited for what the backtester left
+    /// running (`Backtester::settle`).
+    pub fn settled(&self) -> usize {
+        self.settled.load(Ordering::SeqCst)
     }
 
     /// How many requests of every kind were asked.
@@ -114,11 +137,19 @@ impl Backtester for Fake {
         self.limits
     }
 
+    fn settle(&self) -> BoxFuture<'_, Vec<String>> {
+        self.settled.fetch_add(1, Ordering::SeqCst);
+        Box::pin(async { Vec::new() })
+    }
+
     fn retention<'a>(
         &'a self,
         _cx: TenantContext<'a>,
     ) -> BoxFuture<'a, Result<Option<Duration>, ConnectorError>> {
-        Box::pin(async move { Ok(self.retention) })
+        Box::pin(async move {
+            self.retention_calls.fetch_add(1, Ordering::SeqCst);
+            Ok(self.retention)
+        })
     }
 
     fn rows<'a>(
@@ -163,6 +194,14 @@ impl Backtester for Fake {
             let n = self.native_calls.fetch_add(1, Ordering::SeqCst);
             self.serve("native", || (self.native)(n, request)).await
         })
+    }
+
+    fn scope<'a>(
+        &'a self,
+        _cx: TenantContext<'a>,
+        scope: &'a [String],
+    ) -> BoxFuture<'a, Result<Result<Vec<String>, UnsupportedScope>, ConnectorError>> {
+        Box::pin(async move { self.serve("scope", || (self.scope)(scope)).await })
     }
 }
 

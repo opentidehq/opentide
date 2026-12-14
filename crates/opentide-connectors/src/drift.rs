@@ -697,6 +697,20 @@ mod tests {
     }
 
     #[test]
+    fn a_profile_without_durations_of_its_own_reads_no_seconds() {
+        assert_eq!(no_seconds("PT1H"), None);
+        assert_eq!(no_seconds("3600"), None);
+        let profile = Profile {
+            durations: &["every"],
+            ..Profile::default()
+        };
+        let sent = json(r#"{"every": "PT1H"}"#);
+        let held = json(r#"{"every": "PT01H00M00S"}"#);
+        assert_eq!(diff(&sent, &held, &profile).len(), 1);
+        assert!(diff(&sent, &sent, &profile).is_empty());
+    }
+
+    #[test]
     fn durations_sets_trimming_and_defaults_follow_the_profile() {
         fn seconds(text: &str) -> Option<i64> {
             match text {

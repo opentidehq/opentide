@@ -14,7 +14,7 @@
 //! - `<platform>.rs` is checked against its own list;
 //! - the files of a directory `<platform>/` are checked against the list in
 //!   `<platform>/mod.rs`;
-//! - the shared files (`mod.rs`, `plan.rs`, `exec.rs`, `cache.rs`, `kql.rs`, `slots.rs`) are checked
+//! - the shared files (`mod.rs`, `plan/`, `exec.rs`, `cache.rs`, `rule.rs`, `kql.rs`, `slots.rs`) are checked
 //!   against every platform's list together.
 //!
 //! The text read is the file's code: its `FORBIDDEN` declaration (where the
@@ -35,13 +35,21 @@ use std::collections::BTreeSet;
 use std::path::Path;
 
 /// The writes the spec allows: `(file, forbidden string)`. A file may name
-/// that string of its list, and no other. Empty until issue 11j adds
-/// Datadog's historical job.
-const ALLOWED_WRITES: &[(&str, &str)] = &[];
+/// that string of its list, and no other. Datadog's historical job (11j).
+const ALLOWED_WRITES: &[(&str, &str)] = &[("datadog_jobs.rs", "siem-historical-detections")];
 
 /// The shared files of `src/backtest/`: checked against every list.
-const SHARED: [&str; 6] = [
-    "mod.rs", "plan.rs", "exec.rs", "cache.rs", "kql.rs", "slots.rs",
+const SHARED: [&str; 10] = [
+    "mod.rs",
+    "plan/mod.rs",
+    "plan/chunk.rs",
+    "plan/phase.rs",
+    "plan/sample.rs",
+    "exec.rs",
+    "cache.rs",
+    "rule.rs",
+    "kql.rs",
+    "slots.rs",
 ];
 
 const DECLARATION: &str = "pub(crate) const FORBIDDEN: &[&str] = &[";
@@ -358,6 +366,18 @@ fn the_tree_is_scanned_and_the_specs_endpoints_are_forbidden() {
         assert!(defender.contains(&string.to_owned()), "{string}");
     }
     assert_eq!(
+        forbidden("carbon_black.rs"),
+        [
+            "watchlistmgr",
+            "deploy_report",
+            "held_report",
+            "watchlist_evaluation",
+            "/alerts/",
+            "workflow",
+            "dismiss",
+        ]
+    );
+    assert_eq!(
         forbidden("datadog.rs"),
         [
             "security_monitoring",
@@ -643,7 +663,7 @@ fn the_shared_files_answer_to_every_platforms_list() {
         "pub(crate) const FORBIDDEN: &[&str] = &[\"events/definitions\"];\n",
     );
     for (shared, string) in [
-        ("plan.rs", "events/definitions"),
+        ("plan/mod.rs", "events/definitions"),
         ("exec.rs", "_bulk_action"),
     ] {
         let bad = file(shared, &format!("fn f() {{ send(\"{string}\"); }}\n"));
@@ -682,6 +702,33 @@ fn an_empty_set_passes_and_one_bad_file_among_good_ones_fails_and_names_it() {
 }
 
 #[test]
-fn the_allowed_writes_start_empty() {
-    assert!(ALLOWED_WRITES.is_empty());
+fn the_one_allowed_write_is_the_historical_job_in_its_own_file() {
+    assert_eq!(
+        ALLOWED_WRITES,
+        [("datadog_jobs.rs", "siem-historical-detections")]
+    );
+}
+
+/// `datadog.rs` keeps the strict list: the job's endpoint is on it, and the
+/// allowance is for `datadog_jobs.rs` alone.
+#[test]
+fn the_estimates_file_still_forbids_the_job_endpoint() {
+    let files = tree();
+    assert!(
+        check(&files, ALLOWED_WRITES).is_empty(),
+        "the tree names a forbidden endpoint"
+    );
+    let planted = vec![file(
+        "datadog.rs",
+        "pub(crate) const FORBIDDEN: &[&str] = &[\"siem-historical-detections\"];\nconst J: &str = \"/siem-historical-detections/jobs\";\n",
+    )];
+    assert_eq!(
+        check(&planted, ALLOWED_WRITES),
+        ["datadog.rs names `siem-historical-detections`"]
+    );
+    let allowed = vec![file(
+        "datadog_jobs.rs",
+        "pub(crate) const FORBIDDEN: &[&str] = &[\"siem-historical-detections\"];\nconst J: &str = \"/siem-historical-detections/jobs\";\n",
+    )];
+    assert!(check(&allowed, ALLOWED_WRITES).is_empty());
 }

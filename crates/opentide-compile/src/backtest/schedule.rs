@@ -9,6 +9,43 @@ use super::NotModelled;
 use super::window::{Window, back};
 use crate::json::{Json, Object};
 
+mod civil;
+mod cron;
+mod mask;
+mod rrule;
+
+/// The most runs one window lists (a minute's interval over 90 days is
+/// 129,600): a schedule with more is not modelled, rather than a list that
+/// takes the memory of the machine.
+const MAX_RUNS: usize = 1_000_000;
+
+const ZERO_INTERVAL: NotModelled = NotModelled::new("schedule::runs (an interval of zero)");
+const TIME_ZONE: NotModelled = NotModelled::new("schedule::runs (a time zone other than UTC)");
+const TOO_MANY: NotModelled = NotModelled::new("schedule::runs (more than 1,000,000 runs)");
+
+/// Whether `zone` is UTC, the only zone the runs are listed in.
+fn utc(zone: &str) -> Result<(), NotModelled> {
+    if matches!(zone, "UTC" | "Etc/UTC") {
+        Ok(())
+    } else {
+        Err(TIME_ZONE)
+    }
+}
+
+/// `t` in seconds since the epoch, rounded up.
+fn ceil_second(t: Timestamp) -> i64 {
+    t.as_second() + i64::from(t.subsec_nanosecond() > 0)
+}
+
+/// The runs at `fires` (seconds since the epoch).
+fn at_seconds(fires: &[i64], lookback: Duration, delay: Duration) -> Vec<Run> {
+    fires
+        .iter()
+        .filter_map(|t| Timestamp::from_second(*t).ok())
+        .map(|t| Run::at(t, lookback, delay))
+        .collect()
+}
+
 string_enum! {
     /// Which timestamp a run's read span is on.
     pub enum Clock {
@@ -169,16 +206,131 @@ impl Schedule {
         }
     }
 
-    /// The runs whose time falls in `window`, with run times moved by `anchor`:
-    /// a real rule's runs are anchored to when it was enabled, not to the
-    /// epoch, and `--phases N` replays at N evenly spaced anchors
-    /// (`specs/backtest.md`, Phase). An anchor of zero is the epoch's.
+    /// The runs whose time falls in `window`, in order of run time, each with
+    /// its read span, with run times moved by `anchor`: a real rule's runs are
+    /// anchored to when it was enabled, not to the epoch, and `--phases N`
+    /// replays at N evenly spaced anchors (`specs/backtest.md`, Phase). An
+    /// anchor of zero is the epoch's.
     ///
-    /// Not modelled yet: issue 04 fills it (an interval's `t_k`, a cron
-    /// expression's or recurrence's fire times, no runs for a streaming rule).
+    /// - **Interval**: `anchor + k * every` for every integer `k`, so an anchor
+    ///   moves a run by its remainder over `every` (an anchor of `every` is an
+    ///   anchor of zero). `active` keeps the runs from its `from` (inclusive) to
+    ///   its `to` (exclusive); `mask` keeps those a recurrence names
+    ///   ([`Mask`]).
+    /// - **Cron**: the fire times of the expression in UTC (Vixie's five fields
+    ///   for Splunk, Quartz's six or seven for Graylog). The anchor moves nothing:
+    ///   a cron expression names its times.
+    /// - **Recurrence**: the recurrence rule's times from its `start`, else from
+    ///   the anchor.
+    /// - **Streaming**: no runs, an empty list.
+    ///
+    /// # Errors
+    ///
+    /// [`NotModelled`], named for what it is: an interval of zero, a time zone
+    /// other than UTC, an expression or rule it cannot read or does not model
+    /// (a Quartz `W`, a `COUNT`), or more than 1,000,000 runs. Never a guess.
     pub fn runs(&self, window: &Window, anchor: Duration) -> Result<Runs, NotModelled> {
-        let _ = (window, anchor);
-        Err(NotModelled::new("schedule::runs"))
+        match self {
+            Self::Streaming { .. } => Ok(Runs::new(Vec::new())),
+            Self::Interval {
+                every,
+                lookback,
+                delay,
+                active,
+                mask,
+                ..
+            } => {
+                let masks = match mask {
+                    Some(mask) => {
+                        utc(&mask.zone)?;
+                        mask.expressions
+                            .iter()
+                            .map(|expression| mask::Recurrence::parse(expression))
+                            .collect::<Result<Vec<_>, _>>()?
+                    }
+                    None => Vec::new(),
+                };
+                let every_ns = i128::try_from(every.as_nanos()).unwrap_or(i128::MAX);
+                if every_ns == 0 {
+                    return Err(ZERO_INTERVAL);
+                }
+                let phase = i128::try_from(anchor.as_nanos())
+                    .unwrap_or(0)
+                    .rem_euclid(every_ns);
+                let mut low = window.from.as_nanosecond();
+                let mut high = window.to.as_nanosecond();
+                if let Some(active) = active {
+                    if let Some(from) = active.from {
+                        low = low.max(from.as_nanosecond());
+                    }
+                    if let Some(to) = active.to {
+                        high = high.min(to.as_nanosecond());
+                    }
+                }
+                if high <= low {
+                    return Ok(Runs::new(Vec::new()));
+                }
+                // the first `phase + k * every` at or after `low`
+                let first = phase + (low - phase + every_ns - 1).div_euclid(every_ns) * every_ns;
+                let count = if first >= high {
+                    0
+                } else {
+                    (high - first - 1) / every_ns + 1
+                };
+                if usize::try_from(count).map_or(true, |count| count > MAX_RUNS) {
+                    return Err(TOO_MANY);
+                }
+                let mut runs = Vec::with_capacity(usize::try_from(count).unwrap_or(0));
+                let mut t = first;
+                while t < high {
+                    let Ok(at) = Timestamp::from_nanosecond(t) else {
+                        break;
+                    };
+                    if masks.is_empty() || masks.iter().any(|mask| mask.keeps(at.as_second())) {
+                        runs.push(Run::at(at, *lookback, *delay));
+                    }
+                    t += every_ns;
+                }
+                Ok(Runs::new(runs))
+            }
+            Self::Cron {
+                expression,
+                zone,
+                lookback,
+                delay,
+                ..
+            } => {
+                utc(zone)?;
+                let fires = cron::Cron::parse(expression)?.fires(
+                    ceil_second(window.from),
+                    ceil_second(window.to),
+                    MAX_RUNS,
+                )?;
+                Ok(Runs::new(at_seconds(&fires, *lookback, *delay)))
+            }
+            Self::Recurrence {
+                rrule,
+                zone,
+                start,
+                lookback,
+                delay,
+                ..
+            } => {
+                utc(zone)?;
+                let rule = rrule::Rule::parse(rrule)?;
+                let start = start.map_or_else(
+                    || i64::try_from(anchor.as_secs()).unwrap_or(0),
+                    Timestamp::as_second,
+                );
+                let fires = rule.fires(
+                    start,
+                    ceil_second(window.from),
+                    ceil_second(window.to),
+                    MAX_RUNS,
+                )?;
+                Ok(Runs::new(at_seconds(&fires, *lookback, *delay)))
+            }
+        }
     }
 
     /// The period between runs; `None` for every schedule but an interval.
@@ -366,19 +518,6 @@ mod tests {
     }
 
     #[test]
-    fn the_runs_are_not_modelled_yet() {
-        let window = Window::ending_before(ts("2026-12-04T01:00:00Z"), 1);
-        for schedule in [interval(), cron(), recurrence(), streaming()] {
-            for anchor in [Duration::ZERO, 7 * MINUTE] {
-                assert_eq!(
-                    schedule.runs(&window, anchor).unwrap_err(),
-                    NotModelled::new("schedule::runs")
-                );
-            }
-        }
-    }
-
-    #[test]
     fn each_schedule_names_its_period_lookback_delay_and_clock() {
         assert_eq!(interval().every(), Some(HOUR));
         assert_eq!(interval().lookback(), 2 * HOUR);
@@ -518,5 +657,1301 @@ mod tests {
             serde_json::from_str::<ScheduleSummary>(&text).unwrap(),
             summary
         );
+    }
+
+    // --- the runs ---------------------------------------------------------
+
+    /// A window of any two instants (`Window::new` is whole days).
+    fn win(from: &str, to: &str) -> Window {
+        Window {
+            from: ts(from),
+            to: ts(to),
+        }
+    }
+
+    fn times(schedule: &Schedule, window: &Window, anchor: Duration) -> Vec<String> {
+        schedule
+            .runs(window, anchor)
+            .unwrap()
+            .map(|run| run.t.to_string())
+            .collect()
+    }
+
+    fn at_utc(day: &str, hours: &[&str]) -> Vec<String> {
+        hours
+            .iter()
+            .map(|hour| format!("{day}T{hour}:00Z"))
+            .collect()
+    }
+
+    fn not_modelled(schedule: &Schedule, window: &Window) -> &'static str {
+        schedule.runs(window, Duration::ZERO).unwrap_err().what
+    }
+
+    fn cron_of(expression: &str) -> Schedule {
+        Schedule::Cron {
+            expression: expression.into(),
+            zone: "UTC".into(),
+            lookback: HOUR,
+            delay: Duration::ZERO,
+            clock: Clock::Event,
+        }
+    }
+
+    fn rule_of(rrule: &str, start: Option<&str>) -> Schedule {
+        Schedule::Recurrence {
+            rrule: rrule.into(),
+            zone: "UTC".into(),
+            start: start.map(ts),
+            lookback: HOUR,
+            delay: Duration::ZERO,
+            clock: Clock::Event,
+        }
+    }
+
+    fn every(period: Duration) -> Schedule {
+        Schedule::interval(period, period, Duration::ZERO, Clock::Event)
+    }
+
+    #[test]
+    fn an_hourly_interval_is_one_run_each_hour_with_its_read_span() {
+        let window = win("2026-12-01T00:00:00Z", "2026-12-02T00:00:00Z");
+        let runs: Vec<Run> = interval().runs(&window, Duration::ZERO).unwrap().collect();
+        assert_eq!(runs.len(), 24);
+        assert_eq!(runs[0].t, ts("2026-12-01T00:00:00Z"));
+        assert_eq!(runs[23].t, ts("2026-12-01T23:00:00Z"));
+        // [t - delay - lookback, t - delay) = [t - 2h5m, t - 5m)
+        assert_eq!(runs[1].read_from, ts("2026-11-30T22:55:00Z"));
+        assert_eq!(runs[1].read_to, ts("2026-12-01T00:55:00Z"));
+        assert_eq!(runs[0].read_to, ts("2026-11-30T23:55:00Z"));
+    }
+
+    #[test]
+    fn a_run_exactly_at_the_start_is_in_and_exactly_at_the_end_is_out() {
+        let window = win("2026-12-01T00:00:00Z", "2026-12-01T03:00:00Z");
+        assert_eq!(
+            times(&interval(), &window, Duration::ZERO),
+            at_utc("2026-12-01", &["00:00", "01:00", "02:00"])
+        );
+        // one nanosecond is the whole difference to either side
+        let schedule = every(HOUR);
+        let runs = schedule.runs(&window, Duration::ZERO).unwrap();
+        assert_eq!(runs.len(), 3);
+    }
+
+    #[test]
+    fn an_anchor_moves_the_runs_by_its_remainder_over_the_period() {
+        let window = win("2026-12-01T00:00:00Z", "2026-12-01T03:00:00Z");
+        let at7 = at_utc("2026-12-01", &["00:07", "01:07", "02:07"]);
+        assert_eq!(times(&interval(), &window, 7 * MINUTE), at7);
+        // an anchor of the period is an anchor of nothing, a period and a
+        // remainder is the remainder
+        assert_eq!(
+            times(&interval(), &window, HOUR),
+            times(&interval(), &window, Duration::ZERO)
+        );
+        assert_eq!(times(&interval(), &window, HOUR + 7 * MINUTE), at7);
+        assert_eq!(times(&interval(), &window, 5 * HOUR + 7 * MINUTE), at7);
+        // just under a period
+        assert_eq!(
+            times(&interval(), &window, Duration::from_secs(3_599))[0],
+            "2026-12-01T00:59:59Z"
+        );
+    }
+
+    #[test]
+    fn a_period_that_does_not_divide_a_day_is_aligned_to_the_epoch_not_to_midnight() {
+        let window = win("2026-12-01T00:00:00Z", "2026-12-02T00:00:00Z");
+        let seven = every(7 * MINUTE);
+        let list = times(&seven, &window, Duration::ZERO);
+        // 206 multiples of 7 minutes since 1970 fall on this day
+        assert_eq!(list.len(), 206);
+        assert_eq!(list[0], "2026-12-01T00:03:00Z");
+        assert_eq!(list[1], "2026-12-01T00:10:00Z");
+        assert_eq!(list[205], "2026-12-01T23:58:00Z");
+        // the next day starts where the 7 minutes leave it
+        let next = win("2026-12-02T00:00:00Z", "2026-12-03T00:00:00Z");
+        assert_eq!(
+            times(&seven, &next, Duration::ZERO)[0],
+            "2026-12-02T00:05:00Z"
+        );
+    }
+
+    #[test]
+    fn sub_second_anchors_and_periods_are_kept_to_the_nanosecond() {
+        let window = win("2026-12-01T00:00:00Z", "2026-12-01T00:00:03Z");
+        let schedule = every(Duration::from_millis(1_500));
+        assert_eq!(
+            times(&schedule, &window, Duration::from_millis(250)),
+            vec!["2026-12-01T00:00:00.25Z", "2026-12-01T00:00:01.75Z"]
+        );
+    }
+
+    #[test]
+    fn an_active_bound_on_a_run_keeps_the_start_and_drops_the_end() {
+        let schedule = Schedule::Interval {
+            every: HOUR,
+            lookback: HOUR,
+            delay: Duration::ZERO,
+            clock: Clock::Event,
+            active: Some(Active {
+                from: Some(ts("2026-12-01T03:00:00Z")),
+                to: Some(ts("2026-12-01T05:00:00Z")),
+            }),
+            mask: None,
+        };
+        let window = win("2026-12-01T00:00:00Z", "2026-12-02T00:00:00Z");
+        assert_eq!(
+            times(&schedule, &window, Duration::ZERO),
+            at_utc("2026-12-01", &["03:00", "04:00"])
+        );
+    }
+
+    #[test]
+    fn an_active_span_with_one_bound_open_and_one_outside_the_window() {
+        let bounded = |from: Option<&str>, to: Option<&str>| Schedule::Interval {
+            every: HOUR,
+            lookback: HOUR,
+            delay: Duration::ZERO,
+            clock: Clock::Event,
+            active: Some(Active {
+                from: from.map(ts),
+                to: to.map(ts),
+            }),
+            mask: None,
+        };
+        let window = win("2026-12-01T00:00:00Z", "2026-12-01T04:00:00Z");
+        assert_eq!(
+            times(
+                &bounded(Some("2026-12-01T02:00:00Z"), None),
+                &window,
+                Duration::ZERO
+            ),
+            at_utc("2026-12-01", &["02:00", "03:00"])
+        );
+        assert_eq!(
+            times(
+                &bounded(None, Some("2026-12-01T02:00:00Z")),
+                &window,
+                Duration::ZERO
+            ),
+            at_utc("2026-12-01", &["00:00", "01:00"])
+        );
+        // wholly outside, and an empty span
+        assert!(
+            times(
+                &bounded(Some("2026-12-05T00:00:00Z"), None),
+                &window,
+                Duration::ZERO
+            )
+            .is_empty()
+        );
+        assert!(
+            times(
+                &bounded(None, Some("2026-11-01T00:00:00Z")),
+                &window,
+                Duration::ZERO
+            )
+            .is_empty()
+        );
+        assert!(
+            times(
+                &bounded(Some("2026-12-01T02:00:00Z"), Some("2026-12-01T02:00:00Z")),
+                &window,
+                Duration::ZERO
+            )
+            .is_empty()
+        );
+        // an unbounded span is every run
+        assert_eq!(
+            times(&bounded(None, None), &window, Duration::ZERO).len(),
+            4
+        );
+    }
+
+    fn masked(expressions: &[&str]) -> Schedule {
+        Schedule::Interval {
+            every: 4 * MINUTE,
+            lookback: 4 * MINUTE,
+            delay: 7 * MINUTE,
+            clock: Clock::Event,
+            active: None,
+            mask: Some(Mask {
+                expressions: expressions.iter().map(|e| (*e).to_owned()).collect(),
+                zone: "UTC".into(),
+            }),
+        }
+    }
+
+    #[test]
+    fn a_mask_keeps_the_runs_in_its_span_from_the_start_to_before_the_end() {
+        let window = win("2026-12-01T00:00:00Z", "2026-12-02T00:00:00Z");
+        assert_eq!(
+            times(&masked(&["day 08:00Z-08:12Z"]), &window, Duration::ZERO),
+            vec![
+                "2026-12-01T08:00:00Z",
+                "2026-12-01T08:04:00Z",
+                "2026-12-01T08:08:00Z"
+            ]
+        );
+        // two recurrences: a run is kept when either names it
+        assert_eq!(
+            times(
+                &masked(&["day 08:00Z-08:04Z", "day 20:00Z-20:08Z"]),
+                &window,
+                Duration::ZERO
+            ),
+            vec![
+                "2026-12-01T08:00:00Z",
+                "2026-12-01T20:00:00Z",
+                "2026-12-01T20:04:00Z"
+            ]
+        );
+    }
+
+    #[test]
+    fn a_mask_that_drops_every_run_is_an_empty_list_not_an_error() {
+        let window = win("2026-12-13T00:00:00Z", "2026-12-14T00:00:00Z"); // a Sunday
+        assert!(
+            times(
+                &masked(&["week monday 00:00Z-23:00Z"]),
+                &window,
+                Duration::ZERO
+            )
+            .is_empty()
+        );
+        let day = win("2026-12-01T00:00:00Z", "2026-12-02T00:00:00Z");
+        // a span of equal ends is empty
+        assert!(times(&masked(&["day 09:00Z-09:00Z"]), &day, Duration::ZERO).is_empty());
+        // a run is kept when a mask matches; none at all masks nothing
+        assert_eq!(times(&masked(&[]), &day, Duration::ZERO).len(), 360);
+    }
+
+    #[test]
+    fn a_week_mask_names_weekdays_a_days_mask_a_range_round_the_week() {
+        let week = win("2026-12-13T00:00:00Z", "2026-12-20T00:00:00Z"); // Sunday to Saturday
+        assert_eq!(
+            times(
+                &masked(&["week monday,friday 00:00Z-00:04Z"]),
+                &week,
+                Duration::ZERO
+            ),
+            vec!["2026-12-14T00:00:00Z", "2026-12-18T00:00:00Z"]
+        );
+        assert_eq!(
+            times(
+                &masked(&["days friday-monday 00:00Z-00:04Z"]),
+                &week,
+                Duration::ZERO
+            ),
+            vec![
+                "2026-12-13T00:00:00Z",
+                "2026-12-14T00:00:00Z",
+                "2026-12-18T00:00:00Z",
+                "2026-12-19T00:00:00Z"
+            ]
+        );
+        assert_eq!(
+            times(
+                &masked(&["days monday-monday 00:00Z-00:04Z"]),
+                &week,
+                Duration::ZERO
+            ),
+            vec!["2026-12-14T00:00:00Z"]
+        );
+    }
+
+    #[test]
+    fn a_month_mask_names_days_and_the_last_day() {
+        let window = win("2026-11-30T00:00:00Z", "2026-12-03T00:00:00Z");
+        assert_eq!(
+            times(
+                &masked(&["month 1,last 00:00Z-00:04Z"]),
+                &window,
+                Duration::ZERO
+            ),
+            vec!["2026-11-30T00:00:00Z", "2026-12-01T00:00:00Z"]
+        );
+        // a 31st is not in a month of 30 days, nor the 30th in February
+        let february = win("2026-02-27T00:00:00Z", "2026-03-02T00:00:00Z");
+        assert_eq!(
+            times(
+                &masked(&["month 29,30,31,last 00:00Z-00:04Z"]),
+                &february,
+                Duration::ZERO
+            ),
+            vec!["2026-02-28T00:00:00Z"]
+        );
+        let leap = win("2028-02-27T00:00:00Z", "2028-03-02T00:00:00Z");
+        assert_eq!(
+            times(
+                &masked(&["month 29,last 00:00Z-00:04Z"]),
+                &leap,
+                Duration::ZERO
+            ),
+            vec!["2028-02-29T00:00:00Z"]
+        );
+    }
+
+    #[test]
+    fn an_overnight_mask_runs_to_midnight_and_from_midnight_on_the_day_after() {
+        // 22:00 to 00:08, on mondays: Monday 22:00 to Tuesday 00:08
+        let window = win("2026-12-14T00:00:00Z", "2026-12-16T00:00:00Z");
+        let list = times(
+            &masked(&["week monday 22:00Z-00:08Z"]),
+            &window,
+            Duration::ZERO,
+        );
+        assert_eq!(list.len(), 2 * 60 / 4 + 2);
+        assert_eq!(list[0], "2026-12-14T22:00:00Z");
+        assert_eq!(list[29], "2026-12-14T23:56:00Z");
+        assert_eq!(list[30], "2026-12-15T00:00:00Z");
+        assert_eq!(list[31], "2026-12-15T00:04:00Z");
+        // the first night of a window that starts after midnight has no tail
+        let later = win("2026-12-15T00:00:00Z", "2026-12-16T00:00:00Z");
+        assert_eq!(
+            times(
+                &masked(&["week monday 22:00Z-00:08Z"]),
+                &later,
+                Duration::ZERO
+            ),
+            vec!["2026-12-15T00:00:00Z", "2026-12-15T00:04:00Z"]
+        );
+    }
+
+    #[test]
+    fn a_mask_that_cannot_be_read_or_is_in_another_zone_is_not_modelled() {
+        let window = win("2026-12-01T00:00:00Z", "2026-12-02T00:00:00Z");
+        for expression in [
+            "",
+            "hourly 08:00Z-17:00Z",
+            "day 8:00-17:00",
+            "day 25:00Z-26:00Z",
+            "day 08:60Z-09:00Z",
+            "week funday 08:00Z-17:00Z",
+            "month 0 08:00Z-17:00Z",
+            "month 32 08:00Z-17:00Z",
+            "days monday 08:00Z-17:00Z",
+            "day 08:00Z",
+        ] {
+            assert_eq!(
+                not_modelled(&masked(&[expression]), &window),
+                "schedule::runs (a mask expression it cannot read)",
+                "{expression:?}"
+            );
+        }
+        let zoned = Schedule::Interval {
+            every: 4 * MINUTE,
+            lookback: 4 * MINUTE,
+            delay: Duration::ZERO,
+            clock: Clock::Event,
+            active: None,
+            mask: Some(Mask {
+                expressions: vec!["day 08:00Z-17:00Z".into()],
+                zone: "Europe/Paris".into(),
+            }),
+        };
+        assert_eq!(
+            not_modelled(&zoned, &window),
+            "schedule::runs (a time zone other than UTC)"
+        );
+    }
+
+    #[test]
+    fn a_one_minute_interval_over_ninety_days_is_129600_runs() {
+        let window = win("2026-09-01T00:00:00Z", "2026-11-30T00:00:00Z");
+        assert_eq!(window.days(), 90);
+        let runs: Vec<Run> = every(MINUTE)
+            .runs(&window, Duration::ZERO)
+            .unwrap()
+            .collect();
+        assert_eq!(runs.len(), 129_600);
+        assert_eq!(runs[0].t, ts("2026-09-01T00:00:00Z"));
+        assert_eq!(runs[129_599].t, ts("2026-11-29T23:59:00Z"));
+        assert!(runs.windows(2).all(|pair| pair[0].t < pair[1].t));
+        // the same count through a 5-field cron
+        let fires = cron_of("* * * * *").runs(&window, Duration::ZERO).unwrap();
+        assert_eq!(fires.len(), 129_600);
+    }
+
+    #[test]
+    fn an_interval_of_zero_or_more_than_a_million_runs_is_not_modelled() {
+        let window = win("2026-12-01T00:00:00Z", "2026-12-02T00:00:00Z");
+        assert_eq!(
+            not_modelled(&every(Duration::ZERO), &window),
+            "schedule::runs (an interval of zero)"
+        );
+        let long = win("2026-01-01T00:00:00Z", "2026-04-01T00:00:00Z"); // 90 days
+        // 90 days of seconds is 7,776,000 runs
+        assert_eq!(
+            not_modelled(&every(Duration::from_secs(1)), &long),
+            "schedule::runs (more than 1,000,000 runs)"
+        );
+        // 1,000,000 exactly is the most
+        let exact = win("2026-12-01T00:00:00Z", "2026-12-02T00:00:00Z");
+        assert_eq!(
+            every(Duration::from_micros(86_400))
+                .runs(&exact, Duration::ZERO)
+                .unwrap()
+                .len(),
+            1_000_000
+        );
+        assert_eq!(
+            not_modelled(&every(Duration::from_micros(86_399)), &exact),
+            "schedule::runs (more than 1,000,000 runs)"
+        );
+    }
+
+    #[test]
+    fn a_streaming_schedule_has_no_runs_and_that_is_not_an_error() {
+        let window = win("2026-12-01T00:00:00Z", "2026-12-02T00:00:00Z");
+        let runs = streaming().runs(&window, 7 * MINUTE).unwrap();
+        assert_eq!(runs.len(), 0);
+    }
+
+    // --- cron: Splunk ---------------------------------------------------------
+
+    #[test]
+    fn a_weekday_cron_fires_on_monday_to_friday() {
+        let window = win("2026-12-13T00:00:00Z", "2026-12-21T00:00:00Z"); // Sunday to Sunday
+        assert_eq!(
+            times(&cron_of("0 9 * * 1-5"), &window, Duration::ZERO),
+            vec![
+                "2026-12-14T09:00:00Z",
+                "2026-12-15T09:00:00Z",
+                "2026-12-16T09:00:00Z",
+                "2026-12-17T09:00:00Z",
+                "2026-12-18T09:00:00Z",
+            ]
+        );
+        let runs: Vec<Run> = cron_of("0 9 * * 1-5")
+            .runs(&window, Duration::ZERO)
+            .unwrap()
+            .collect();
+        assert_eq!(runs[0].read_from, ts("2026-12-14T08:00:00Z"));
+        assert_eq!(runs[0].read_to, ts("2026-12-14T09:00:00Z"));
+        // the anchor moves nothing
+        assert_eq!(
+            times(&cron_of("0 9 * * 1-5"), &window, 7 * MINUTE),
+            times(&cron_of("0 9 * * 1-5"), &window, Duration::ZERO)
+        );
+    }
+
+    #[test]
+    fn a_step_restarts_at_each_hour_so_seven_minutes_is_four_minutes_across_the_boundary() {
+        let window = win("2026-12-01T10:00:00Z", "2026-12-01T12:00:00Z");
+        let list = times(&cron_of("*/7 * * * *"), &window, Duration::ZERO);
+        let minutes: Vec<&str> = list.iter().map(|t| t.get(14..16).unwrap()).collect();
+        let hour = ["00", "07", "14", "21", "28", "35", "42", "49", "56"];
+        assert_eq!(list.len(), 18);
+        assert_eq!(minutes[..9], hour);
+        assert_eq!(minutes[9..], hour);
+        assert_eq!(list[8], "2026-12-01T10:56:00Z");
+        assert_eq!(list[9], "2026-12-01T11:00:00Z"); // four minutes later, not seven
+    }
+
+    #[test]
+    fn a_day_of_month_and_a_day_of_week_both_set_fire_on_either() {
+        // Vixie and Splunk: the 13th, or a Friday (December 2026: the 13th is a Sunday)
+        let december = win("2026-12-01T00:00:00Z", "2027-01-01T00:00:00Z");
+        let days = |expression: &str| -> Vec<String> {
+            times(&cron_of(expression), &december, Duration::ZERO)
+                .iter()
+                .map(|t| t.get(8..10).unwrap().to_owned())
+                .collect()
+        };
+        assert_eq!(days("0 0 13 * 5"), ["04", "11", "13", "18", "25"]);
+        // one of them `*`: the other alone
+        assert_eq!(days("0 0 13 * *"), ["13"]);
+        assert_eq!(days("0 0 * * 5"), ["04", "11", "18", "25"]);
+        // a step on the star is still a star: both must match (the 1st, 14th
+        // and 27th are never a Friday this month)
+        assert!(days("0 0 */13 * 5").is_empty());
+    }
+
+    #[test]
+    fn sunday_is_zero_seven_or_its_name_and_names_are_any_case() {
+        let window = win("2026-12-13T00:00:00Z", "2026-12-20T00:00:00Z"); // a Sunday is the 13th
+        for expression in [
+            "0 0 * * 0",
+            "0 0 * * 7",
+            "0 0 * * SUN",
+            "0 0 * * sun",
+            "0 0 * * Sun",
+        ] {
+            assert_eq!(
+                times(&cron_of(expression), &window, Duration::ZERO),
+                vec!["2026-12-13T00:00:00Z"],
+                "{expression}"
+            );
+        }
+        let year = win("2026-01-01T00:00:00Z", "2027-01-01T00:00:00Z");
+        assert_eq!(
+            times(&cron_of("0 0 1 JAN,jul *"), &year, Duration::ZERO),
+            vec!["2026-01-01T00:00:00Z", "2026-07-01T00:00:00Z"]
+        );
+        assert_eq!(
+            times(&cron_of("30 6 1 feb-mar *"), &year, Duration::ZERO),
+            vec!["2026-02-01T06:30:00Z", "2026-03-01T06:30:00Z"]
+        );
+    }
+
+    #[test]
+    fn ranges_and_steps_combine() {
+        let window = win("2026-12-01T00:00:00Z", "2026-12-02T00:00:00Z");
+        assert_eq!(
+            times(&cron_of("*/20 9-17/4 * * *"), &window, Duration::ZERO),
+            at_utc(
+                "2026-12-01",
+                &[
+                    "09:00", "09:20", "09:40", "13:00", "13:20", "13:40", "17:00", "17:20", "17:40"
+                ]
+            )
+        );
+        // a step from a value runs to the end of the field
+        assert_eq!(
+            times(&cron_of("50/5 0 * * *"), &window, Duration::ZERO),
+            at_utc("2026-12-01", &["00:50", "00:55"])
+        );
+        assert_eq!(
+            times(&cron_of("0 0,12 * * *"), &window, Duration::ZERO),
+            at_utc("2026-12-01", &["00:00", "12:00"])
+        );
+    }
+
+    #[test]
+    fn a_window_over_a_leap_day_has_the_29th_and_other_years_do_not() {
+        let leap = win("2028-02-27T00:00:00Z", "2028-03-02T00:00:00Z");
+        assert_eq!(
+            times(&cron_of("0 0 * * *"), &leap, Duration::ZERO),
+            vec![
+                "2028-02-27T00:00:00Z",
+                "2028-02-28T00:00:00Z",
+                "2028-02-29T00:00:00Z",
+                "2028-03-01T00:00:00Z"
+            ]
+        );
+        assert_eq!(
+            times(
+                &cron_of("0 0 29 2 *"),
+                &win("2028-01-01T00:00:00Z", "2029-01-01T00:00:00Z"),
+                Duration::ZERO
+            ),
+            vec!["2028-02-29T00:00:00Z"]
+        );
+        assert!(
+            times(
+                &cron_of("0 0 29 2 *"),
+                &win("2027-01-01T00:00:00Z", "2028-01-01T00:00:00Z"),
+                Duration::ZERO
+            )
+            .is_empty()
+        );
+        // the 31st skips the months of 30 days and February
+        let months = win("2026-04-01T00:00:00Z", "2026-07-01T00:00:00Z");
+        assert!(times(&cron_of("0 0 31 4,6 *"), &months, Duration::ZERO).is_empty());
+        assert_eq!(
+            times(
+                &cron_of("0 0 31 * *"),
+                &win("2026-12-01T00:00:00Z", "2027-02-01T00:00:00Z"),
+                Duration::ZERO
+            ),
+            vec!["2026-12-31T00:00:00Z", "2027-01-31T00:00:00Z"]
+        );
+    }
+
+    #[test]
+    fn a_fire_time_at_the_start_is_in_and_at_the_end_is_out() {
+        let window = win("2026-12-01T00:00:00Z", "2026-12-01T02:00:00Z");
+        assert_eq!(
+            times(&cron_of("0 * * * *"), &window, Duration::ZERO),
+            at_utc("2026-12-01", &["00:00", "01:00"])
+        );
+        let day = win("2026-12-01T00:00:00Z", "2026-12-02T00:00:00Z");
+        assert_eq!(
+            times(&cron_of("0 0 * * *"), &day, Duration::ZERO),
+            at_utc("2026-12-01", &["00:00"])
+        );
+    }
+
+    #[test]
+    fn a_cron_that_cannot_be_read_or_is_in_another_zone_is_not_modelled() {
+        let window = win("2026-12-01T00:00:00Z", "2026-12-02T00:00:00Z");
+        for expression in [
+            "61 * * * *",
+            "* 24 * * *",
+            "* * 0 * *",
+            "* * 32 * *",
+            "* * * 13 *",
+            "* * * * 8",
+            "*/0 * * * *",
+            "5-1 * * * *",
+            "a b c d e",
+            "* * * * MON-",
+            "1,,2 * * * *",
+            "? * * * *",
+            "L * * * *",
+        ] {
+            assert_eq!(
+                not_modelled(&cron_of(expression), &window),
+                "schedule::runs (a cron expression it cannot read)",
+                "{expression}"
+            );
+        }
+        for expression in ["", "* * * *", "0 0 0 * * ? 2026 2027", "@hourly"] {
+            assert_eq!(
+                not_modelled(&cron_of(expression), &window),
+                "schedule::runs (a cron expression of other than 5, 6 or 7 fields)",
+                "{expression:?}"
+            );
+        }
+        let paris = Schedule::Cron {
+            expression: "0 9 * * *".into(),
+            zone: "Europe/Paris".into(),
+            lookback: HOUR,
+            delay: Duration::ZERO,
+            clock: Clock::Event,
+        };
+        assert_eq!(
+            not_modelled(&paris, &window),
+            "schedule::runs (a time zone other than UTC)"
+        );
+        let etc = match cron_of("0 9 * * *") {
+            Schedule::Cron {
+                expression,
+                lookback,
+                delay,
+                clock,
+                ..
+            } => Schedule::Cron {
+                expression,
+                zone: "Etc/UTC".into(),
+                lookback,
+                delay,
+                clock,
+            },
+            other => other,
+        };
+        assert_eq!(
+            times(&etc, &window, Duration::ZERO),
+            at_utc("2026-12-01", &["09:00"])
+        );
+    }
+
+    // --- cron: Graylog (Quartz) -------------------------------------------------
+
+    #[test]
+    fn a_quartz_cron_has_seconds_and_a_question_mark_for_the_day_it_leaves_out() {
+        let window = win("2026-12-13T00:00:00Z", "2026-12-20T00:00:00Z");
+        assert_eq!(
+            times(&cron_of("0 0 9 ? * MON-FRI"), &window, Duration::ZERO),
+            vec![
+                "2026-12-14T09:00:00Z",
+                "2026-12-15T09:00:00Z",
+                "2026-12-16T09:00:00Z",
+                "2026-12-17T09:00:00Z",
+                "2026-12-18T09:00:00Z",
+            ]
+        );
+        // Quartz counts Sunday as 1: 2 is Monday, 7 Saturday
+        assert_eq!(
+            times(&cron_of("0 0 9 ? * 1"), &window, Duration::ZERO),
+            vec!["2026-12-13T09:00:00Z"]
+        );
+        assert_eq!(
+            times(&cron_of("0 0 9 ? * 7"), &window, Duration::ZERO),
+            vec!["2026-12-19T09:00:00Z"]
+        );
+        let hour = win("2026-12-01T10:00:00Z", "2026-12-01T10:01:00Z");
+        assert_eq!(
+            times(&cron_of("15,45 * * * * ?"), &hour, Duration::ZERO),
+            vec!["2026-12-01T10:00:15Z", "2026-12-01T10:00:45Z"]
+        );
+        let list = times(
+            &cron_of("0 */5 * * * ?"),
+            &win("2026-12-01T10:00:00Z", "2026-12-01T10:20:00Z"),
+            Duration::ZERO,
+        );
+        assert_eq!(list.len(), 4);
+        assert_eq!(list[3], "2026-12-01T10:15:00Z");
+    }
+
+    #[test]
+    fn a_quartz_last_day_and_a_last_day_minus_n() {
+        let months = win("2026-11-01T00:00:00Z", "2027-03-01T00:00:00Z");
+        assert_eq!(
+            times(&cron_of("0 0 0 L * ?"), &months, Duration::ZERO),
+            vec![
+                "2026-11-30T00:00:00Z",
+                "2026-12-31T00:00:00Z",
+                "2027-01-31T00:00:00Z",
+                "2027-02-28T00:00:00Z"
+            ]
+        );
+        assert_eq!(
+            times(&cron_of("0 0 0 L-2 * ?"), &months, Duration::ZERO),
+            vec![
+                "2026-11-28T00:00:00Z",
+                "2026-12-29T00:00:00Z",
+                "2027-01-29T00:00:00Z",
+                "2027-02-26T00:00:00Z"
+            ]
+        );
+    }
+
+    #[test]
+    fn a_quartz_last_weekday_of_the_month_and_the_nth() {
+        let december = win("2026-12-01T00:00:00Z", "2027-01-01T00:00:00Z");
+        // the last Friday (6 is Friday in Quartz) and the first Monday (2)
+        assert_eq!(
+            times(&cron_of("0 0 12 ? * 6L"), &december, Duration::ZERO),
+            vec!["2026-12-25T12:00:00Z"]
+        );
+        assert_eq!(
+            times(&cron_of("0 0 12 ? * 2#1"), &december, Duration::ZERO),
+            vec!["2026-12-07T12:00:00Z"]
+        );
+        assert_eq!(
+            times(&cron_of("0 0 12 ? * MON#3"), &december, Duration::ZERO),
+            vec!["2026-12-21T12:00:00Z"]
+        );
+        // a fifth Monday this month has none
+        assert!(times(&cron_of("0 0 12 ? * MON#5"), &december, Duration::ZERO).is_empty());
+        assert_eq!(
+            times(
+                &cron_of("0 0 12 ? * MON#5"),
+                &win("2026-11-01T00:00:00Z", "2026-12-01T00:00:00Z"),
+                Duration::ZERO
+            ),
+            vec!["2026-11-30T12:00:00Z"]
+        );
+    }
+
+    #[test]
+    fn a_quartz_year_is_read_and_exactly_one_day_field_must_be_a_question_mark() {
+        let years = win("2026-01-01T00:00:00Z", "2029-01-01T00:00:00Z");
+        assert_eq!(
+            times(&cron_of("0 0 0 1 1 ? 2027"), &years, Duration::ZERO),
+            vec!["2027-01-01T00:00:00Z"]
+        );
+        assert_eq!(
+            times(&cron_of("0 0 0 1 1 ? 2026-2027"), &years, Duration::ZERO),
+            vec!["2026-01-01T00:00:00Z", "2027-01-01T00:00:00Z"]
+        );
+        // Quartz itself rejects both day fields set, none to `?`, and both `?`:
+        // not zero runs, not a guess
+        for expression in [
+            "0 0 0 13 * FRI",
+            "0 0 0 13 * 6",
+            "0 0 9 * * MON-FRI",
+            "0 0 9 * * *",
+            "0 0 9 ? * ?",
+        ] {
+            assert_eq!(
+                not_modelled(&cron_of(expression), &years),
+                "schedule::runs (a Quartz expression that does not leave exactly one day field to ?)",
+                "{expression}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_quartz_nearest_weekday_is_not_modelled_and_the_question_mark_is_quartz_only() {
+        let window = win("2026-12-01T00:00:00Z", "2026-12-02T00:00:00Z");
+        for expression in ["0 0 0 15W * ?", "0 0 0 LW * ?"] {
+            assert_eq!(
+                not_modelled(&cron_of(expression), &window),
+                "schedule::runs (a Quartz W day of the month)",
+                "{expression}"
+            );
+        }
+        for expression in [
+            "0 0 0 ? * 9",
+            "0 0 0 L-x * ?",
+            "0 0 0 ? * 2#6",
+            "0 0 0 ? * 2#0",
+            "0 0 0 ? * XL",
+        ] {
+            assert_eq!(
+                not_modelled(&cron_of(expression), &window),
+                "schedule::runs (a cron expression it cannot read)",
+                "{expression}"
+            );
+        }
+    }
+
+    // --- recurrence rules -----------------------------------------------------------
+
+    #[test]
+    fn a_daily_rule_with_an_hour_fires_at_that_hour_and_the_starts_minute() {
+        let window = win("2026-12-01T00:00:00Z", "2026-12-04T00:00:00Z");
+        assert_eq!(
+            times(
+                &rule_of("FREQ=DAILY;BYHOUR=9", Some("2026-12-01T00:00:00Z")),
+                &window,
+                Duration::ZERO
+            ),
+            vec![
+                "2026-12-01T09:00:00Z",
+                "2026-12-02T09:00:00Z",
+                "2026-12-03T09:00:00Z"
+            ]
+        );
+        // the start's time of day when no BY part names one
+        assert_eq!(
+            times(
+                &rule_of("FREQ=DAILY", Some("2026-12-01T08:30:00Z")),
+                &window,
+                Duration::ZERO
+            ),
+            vec![
+                "2026-12-01T08:30:00Z",
+                "2026-12-02T08:30:00Z",
+                "2026-12-03T08:30:00Z"
+            ]
+        );
+        assert_eq!(
+            times(
+                &rule_of("FREQ=DAILY;BYHOUR=9", Some("2026-12-01T08:30:00Z")),
+                &window,
+                Duration::ZERO
+            ),
+            vec![
+                "2026-12-01T09:30:00Z",
+                "2026-12-02T09:30:00Z",
+                "2026-12-03T09:30:00Z"
+            ]
+        );
+        assert_eq!(
+            times(
+                &rule_of(
+                    "FREQ=DAILY;BYHOUR=9,17;BYMINUTE=0,30",
+                    Some("2026-12-02T00:00:00Z")
+                ),
+                &window,
+                Duration::ZERO
+            ),
+            vec![
+                "2026-12-02T09:00:00Z",
+                "2026-12-02T09:30:00Z",
+                "2026-12-02T17:00:00Z",
+                "2026-12-02T17:30:00Z",
+                "2026-12-03T09:00:00Z",
+                "2026-12-03T09:30:00Z",
+                "2026-12-03T17:00:00Z",
+                "2026-12-03T17:30:00Z",
+            ]
+        );
+    }
+
+    #[test]
+    fn nothing_fires_before_the_start_and_a_start_after_the_window_has_no_runs() {
+        let window = win("2026-12-01T00:00:00Z", "2026-12-04T00:00:00Z");
+        // the 09:00 of the 1st is before a start at 10:00
+        assert_eq!(
+            times(
+                &rule_of("FREQ=DAILY;BYHOUR=9", Some("2026-12-01T10:00:00Z")),
+                &window,
+                Duration::ZERO
+            ),
+            vec!["2026-12-02T09:00:00Z", "2026-12-03T09:00:00Z"]
+        );
+        assert!(
+            times(
+                &rule_of("FREQ=DAILY", Some("2026-12-05T00:00:00Z")),
+                &window,
+                Duration::ZERO
+            )
+            .is_empty()
+        );
+        // a start exactly at a fire time is in
+        assert_eq!(
+            times(
+                &rule_of("FREQ=DAILY;BYHOUR=9", Some("2026-12-02T09:00:00Z")),
+                &window,
+                Duration::ZERO
+            ),
+            vec!["2026-12-02T09:00:00Z", "2026-12-03T09:00:00Z"]
+        );
+    }
+
+    #[test]
+    fn a_rule_with_no_start_starts_at_the_anchor() {
+        let window = win("2026-12-01T00:00:00Z", "2026-12-01T03:00:00Z");
+        assert_eq!(
+            times(&rule_of("FREQ=HOURLY", None), &window, Duration::ZERO),
+            at_utc("2026-12-01", &["00:00", "01:00", "02:00"])
+        );
+        assert_eq!(
+            times(&rule_of("FREQ=HOURLY", None), &window, 7 * MINUTE),
+            at_utc("2026-12-01", &["00:07", "01:07", "02:07"])
+        );
+        // every 90 minutes from the epoch
+        assert_eq!(
+            times(
+                &rule_of("FREQ=MINUTELY;INTERVAL=90", None),
+                &window,
+                Duration::ZERO
+            ),
+            at_utc("2026-12-01", &["00:00", "01:30"])
+        );
+    }
+
+    #[test]
+    fn an_hourly_rule_with_an_interval_counts_from_the_start() {
+        let window = win("2026-12-01T00:00:00Z", "2026-12-02T04:00:00Z");
+        assert_eq!(
+            times(
+                &rule_of("FREQ=HOURLY;INTERVAL=6", Some("2026-12-01T03:00:00Z")),
+                &window,
+                Duration::ZERO
+            ),
+            vec![
+                "2026-12-01T03:00:00Z",
+                "2026-12-01T09:00:00Z",
+                "2026-12-01T15:00:00Z",
+                "2026-12-01T21:00:00Z",
+                "2026-12-02T03:00:00Z",
+            ]
+        );
+        // BYMINUTE expands an hour to the minutes it names
+        assert_eq!(
+            times(
+                &rule_of(
+                    "FREQ=HOURLY;INTERVAL=12;BYMINUTE=0,30",
+                    Some("2026-12-01T03:00:00Z")
+                ),
+                &window,
+                Duration::ZERO
+            ),
+            vec![
+                "2026-12-01T03:00:00Z",
+                "2026-12-01T03:30:00Z",
+                "2026-12-01T15:00:00Z",
+                "2026-12-01T15:30:00Z",
+                "2026-12-02T03:00:00Z",
+                "2026-12-02T03:30:00Z"
+            ]
+        );
+        // BYHOUR limits an hourly rule
+        assert_eq!(
+            times(
+                &rule_of("FREQ=HOURLY;BYHOUR=9,10", Some("2026-12-01T00:00:00Z")),
+                &win("2026-12-01T00:00:00Z", "2026-12-02T00:00:00Z"),
+                Duration::ZERO
+            ),
+            at_utc("2026-12-01", &["09:00", "10:00"])
+        );
+    }
+
+    #[test]
+    fn a_minutely_and_a_secondly_rule() {
+        let window = win("2026-12-01T00:00:00Z", "2026-12-01T01:00:00Z");
+        assert_eq!(
+            times(
+                &rule_of("FREQ=MINUTELY;INTERVAL=30", Some("2026-12-01T00:00:00Z")),
+                &window,
+                Duration::ZERO
+            ),
+            at_utc("2026-12-01", &["00:00", "00:30"])
+        );
+        let minute = win("2026-12-01T00:00:00Z", "2026-12-01T00:01:00Z");
+        assert_eq!(
+            times(
+                &rule_of("FREQ=SECONDLY;INTERVAL=20", Some("2026-12-01T00:00:05Z")),
+                &minute,
+                Duration::ZERO
+            ),
+            vec![
+                "2026-12-01T00:00:05Z",
+                "2026-12-01T00:00:25Z",
+                "2026-12-01T00:00:45Z"
+            ]
+        );
+        assert_eq!(
+            times(
+                &rule_of("FREQ=MINUTELY;BYSECOND=10,40", Some("2026-12-01T00:00:00Z")),
+                &minute,
+                Duration::ZERO
+            ),
+            vec!["2026-12-01T00:00:10Z", "2026-12-01T00:00:40Z"]
+        );
+    }
+
+    #[test]
+    fn a_weekly_rule_fires_on_its_days_in_the_week_the_week_starts_on() {
+        let window = win("2026-12-01T00:00:00Z", "2026-12-15T00:00:00Z");
+        // the start is a Tuesday (the 1st): its own week's Monday is before it
+        assert_eq!(
+            times(
+                &rule_of("FREQ=WEEKLY;BYDAY=MO,FR", Some("2026-12-01T10:00:00Z")),
+                &window,
+                Duration::ZERO
+            ),
+            vec![
+                "2026-12-04T10:00:00Z",
+                "2026-12-07T10:00:00Z",
+                "2026-12-11T10:00:00Z",
+                "2026-12-14T10:00:00Z"
+            ]
+        );
+        // no BYDAY: the start's weekday
+        assert_eq!(
+            times(
+                &rule_of("FREQ=WEEKLY", Some("2026-12-01T10:00:00Z")),
+                &window,
+                Duration::ZERO
+            ),
+            vec!["2026-12-01T10:00:00Z", "2026-12-08T10:00:00Z"]
+        );
+        // every second week
+        assert_eq!(
+            times(
+                &rule_of(
+                    "FREQ=WEEKLY;INTERVAL=2;BYDAY=MO",
+                    Some("2026-12-01T10:00:00Z")
+                ),
+                &win("2026-12-01T00:00:00Z", "2027-01-05T00:00:00Z"),
+                Duration::ZERO
+            ),
+            vec!["2026-12-14T10:00:00Z", "2026-12-28T10:00:00Z"]
+        );
+        // a week that starts on a Sunday: the start (a Wednesday) is in the
+        // week of Sunday the 29th, whose days are before it
+        assert_eq!(
+            times(
+                &rule_of(
+                    "FREQ=WEEKLY;WKST=SU;BYDAY=SU,MO",
+                    Some("2026-12-02T10:00:00Z")
+                ),
+                &win("2026-12-02T00:00:00Z", "2026-12-16T00:00:00Z"),
+                Duration::ZERO
+            ),
+            vec![
+                "2026-12-06T10:00:00Z",
+                "2026-12-07T10:00:00Z",
+                "2026-12-13T10:00:00Z",
+                "2026-12-14T10:00:00Z"
+            ]
+        );
+    }
+
+    #[test]
+    fn a_daily_rule_limited_to_a_weekday_and_an_until() {
+        let window = win("2026-12-01T00:00:00Z", "2026-12-22T00:00:00Z");
+        assert_eq!(
+            times(
+                &rule_of("FREQ=DAILY;BYDAY=MO", Some("2026-12-01T00:00:00Z")),
+                &window,
+                Duration::ZERO
+            ),
+            vec![
+                "2026-12-07T00:00:00Z",
+                "2026-12-14T00:00:00Z",
+                "2026-12-21T00:00:00Z"
+            ]
+        );
+        // UNTIL in full keeps a run at it, a date keeps that day
+        assert_eq!(
+            times(
+                &rule_of(
+                    "FREQ=DAILY;UNTIL=20261203T000000Z",
+                    Some("2026-12-01T00:00:00Z")
+                ),
+                &window,
+                Duration::ZERO
+            ),
+            vec![
+                "2026-12-01T00:00:00Z",
+                "2026-12-02T00:00:00Z",
+                "2026-12-03T00:00:00Z"
+            ]
+        );
+        assert_eq!(
+            times(
+                &rule_of("FREQ=DAILY;UNTIL=20261202", Some("2026-12-01T09:00:00Z")),
+                &window,
+                Duration::ZERO
+            ),
+            vec!["2026-12-01T09:00:00Z", "2026-12-02T09:00:00Z"]
+        );
+    }
+
+    #[test]
+    fn a_key_the_rule_does_not_model_is_refused_never_ignored() {
+        let window = win("2026-12-01T00:00:00Z", "2026-12-02T00:00:00Z");
+        // a misspelt BYHOUR would list 31 runs at midnight, an unknown key
+        // another rule, a DTSTART inside the rule every time wrong
+        for rule in [
+            "FREQ=DAILY;BYHOURS=9",
+            "FREQ=DAILY;X-FOO=1",
+            "FREQ=DAILY;byhour=9",
+            "FREQ=DAILY;RDATE=20261201",
+        ] {
+            assert_eq!(
+                not_modelled(&rule_of(rule, Some("2026-12-01T00:00:00Z")), &window),
+                "schedule::runs (a recurrence rule key it does not model)",
+                "{rule}"
+            );
+        }
+        assert_eq!(
+            not_modelled(
+                &rule_of(
+                    "FREQ=DAILY;DTSTART=20261201T000000Z",
+                    Some("2026-12-01T00:00:00Z")
+                ),
+                &window
+            ),
+            "schedule::runs (a recurrence rule with DTSTART)"
+        );
+        // every supported key is still read
+        let all =
+            "FREQ=DAILY;INTERVAL=1;UNTIL=20261231;WKST=MO;BYSECOND=0;BYMINUTE=0;BYHOUR=9;BYDAY=TU";
+        assert_eq!(
+            times(
+                &rule_of(all, Some("2026-12-01T00:00:00Z")),
+                &window,
+                Duration::ZERO
+            ),
+            vec!["2026-12-01T09:00:00Z"]
+        );
+    }
+
+    #[test]
+    fn a_rule_over_more_periods_than_it_walks_is_not_modelled_not_walked_for_ever() {
+        // a secondly rule limited to one second a day, over a year: 31.5 million
+        // periods for 365 runs
+        let year = win("2026-01-01T00:00:00Z", "2027-01-01T00:00:00Z");
+        let rule = "FREQ=SECONDLY;BYHOUR=23;BYMINUTE=59;BYSECOND=59";
+        assert_eq!(
+            not_modelled(&rule_of(rule, Some("2026-01-01T00:00:00Z")), &year),
+            "schedule::runs (a recurrence rule over more than 10,000,000 periods)"
+        );
+        // 90 days of seconds (7,776,000 periods) is walked
+        let days = win("2026-09-01T00:00:00Z", "2026-11-30T00:00:00Z");
+        let list = times(
+            &rule_of(rule, Some("2026-09-01T00:00:00Z")),
+            &days,
+            Duration::ZERO,
+        );
+        assert_eq!(list.len(), 90);
+        assert_eq!(list[0], "2026-09-01T23:59:59Z");
+    }
+
+    #[test]
+    fn a_rule_that_is_not_modelled_says_which_part() {
+        let window = win("2026-12-01T00:00:00Z", "2026-12-02T00:00:00Z");
+        for (rule, what) in [
+            (
+                "FREQ=DAILY;COUNT=3",
+                "schedule::runs (a recurrence rule with COUNT)",
+            ),
+            (
+                "FREQ=DAILY;BYMONTH=12",
+                "schedule::runs (a recurrence rule with BYMONTH)",
+            ),
+            (
+                "FREQ=DAILY;BYMONTHDAY=1",
+                "schedule::runs (a recurrence rule with BYMONTHDAY)",
+            ),
+            (
+                "FREQ=DAILY;BYYEARDAY=1",
+                "schedule::runs (a recurrence rule with BYYEARDAY)",
+            ),
+            (
+                "FREQ=DAILY;BYWEEKNO=1",
+                "schedule::runs (a recurrence rule with BYWEEKNO)",
+            ),
+            (
+                "FREQ=DAILY;BYSETPOS=1",
+                "schedule::runs (a recurrence rule with BYSETPOS)",
+            ),
+            (
+                "FREQ=MONTHLY",
+                "schedule::runs (a monthly or yearly recurrence rule)",
+            ),
+            (
+                "FREQ=YEARLY",
+                "schedule::runs (a monthly or yearly recurrence rule)",
+            ),
+            ("FREQ=WEEKLY;BYDAY=1MO", "schedule::runs (an ordinal BYDAY)"),
+            (
+                "FREQ=WEEKLY;BYDAY=-1FR",
+                "schedule::runs (an ordinal BYDAY)",
+            ),
+        ] {
+            assert_eq!(
+                not_modelled(&rule_of(rule, Some("2026-12-01T00:00:00Z")), &window),
+                what,
+                "{rule}"
+            );
+        }
+        for rule in [
+            "",
+            "DAILY",
+            "FREQ=",
+            "FREQ=FORTNIGHTLY",
+            "FREQ=DAILY;FREQ=DAILY",
+            "FREQ=DAILY;INTERVAL=0",
+            "FREQ=DAILY;INTERVAL=x",
+            "FREQ=DAILY;BYHOUR=24",
+            "FREQ=DAILY;BYMINUTE=60",
+            "FREQ=DAILY;BYSECOND=60",
+            "FREQ=DAILY;BYDAY=XX",
+            "FREQ=DAILY;UNTIL=soon",
+            "FREQ=DAILY;UNTIL=20261301",
+            "FREQ=DAILY;UNTIL=20261201T0000Z",
+            "BYHOUR=9",
+        ] {
+            assert_eq!(
+                not_modelled(&rule_of(rule, Some("2026-12-01T00:00:00Z")), &window),
+                "schedule::runs (a recurrence rule it cannot read)",
+                "{rule:?}"
+            );
+        }
+        let paris = Schedule::Recurrence {
+            rrule: "FREQ=DAILY".into(),
+            zone: "Europe/Paris".into(),
+            start: None,
+            lookback: HOUR,
+            delay: Duration::ZERO,
+            clock: Clock::Event,
+        };
+        assert_eq!(
+            not_modelled(&paris, &window),
+            "schedule::runs (a time zone other than UTC)"
+        );
+    }
+
+    #[test]
+    fn the_read_span_of_every_kind_of_run_is_the_schedules_lookback_and_delay() {
+        let window = win("2026-12-01T00:00:00Z", "2026-12-01T02:00:00Z");
+        for schedule in [
+            Schedule::interval(HOUR, 2 * HOUR, 5 * MINUTE, Clock::Event),
+            Schedule::Cron {
+                expression: "0 * * * *".into(),
+                zone: "UTC".into(),
+                lookback: 2 * HOUR,
+                delay: 5 * MINUTE,
+                clock: Clock::Event,
+            },
+            Schedule::Recurrence {
+                rrule: "FREQ=HOURLY".into(),
+                zone: "UTC".into(),
+                start: Some(ts("2026-12-01T00:00:00Z")),
+                lookback: 2 * HOUR,
+                delay: 5 * MINUTE,
+                clock: Clock::Event,
+            },
+        ] {
+            let runs: Vec<Run> = schedule.runs(&window, Duration::ZERO).unwrap().collect();
+            assert_eq!(runs.len(), 2);
+            assert_eq!(
+                runs[1],
+                Run::at(ts("2026-12-01T01:00:00Z"), 2 * HOUR, 5 * MINUTE)
+            );
+            assert_eq!(runs[1].read_from, ts("2026-11-30T22:55:00Z"));
+            assert_eq!(runs[1].read_to, ts("2026-12-01T00:55:00Z"));
+        }
     }
 }
