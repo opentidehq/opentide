@@ -22,6 +22,7 @@ mod carbon_black;
 mod crowdstrike;
 mod datadog;
 mod elastic;
+pub use elastic::DATA_VIEW_SCOPE_PREFIX;
 mod exabeam;
 mod google_secops;
 mod graylog;

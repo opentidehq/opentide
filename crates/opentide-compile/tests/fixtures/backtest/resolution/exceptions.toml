@@ -1,0 +1,159 @@
+# Exceptions apply last (Which budget applies, step 3), after every override, and set only the keys they name.
+# DET-2: the informational override turned breach off; the exception turns it back on for that rule. unmeasured stays off:
+# the exception did not set it and a step (the override) already did.
+# DET-3 sets only breach = "off": unmeasured and estimated_breach then follow it. It has no tenants: it covers both Splunk tenants.
+
+today = 2026-12-13
+
+[config.budget]
+daily_mean = 8
+daily_peak = 30
+breach = "warning"
+
+[[config.overrides]]
+name = "informational"
+conditions = { severity = ["Informational"] }
+breach = "off"
+unmeasured = "off"
+
+[[config.exceptions]]
+name = "DET-1"
+rule = "9f3c2a1e-0d4b-4c6e-8a2f-1b7d5e3c9a40"
+tenants = ["sentinel-prod"]
+daily_mean = 60
+daily_peak = 150
+breach = "error"
+reason = "Noisy by design."
+owner = "soc-detection"
+expires = 2027-01-15
+
+[[config.exceptions]]
+name = "DET-2"
+rule = "c1d2e3f4-0a5b-4c7d-8e9f-a0b1c2d3e4f5"
+breach = "warning"
+reason = "Gate this one after all."
+owner = "soc-detection"
+expires = 2027-01-15
+
+[[config.exceptions]]
+name = "DET-3"
+rule = "5b8e1c70-3a64-4f0e-9d21-6c4a7e8b2f13"
+breach = "off"
+reason = "Measured, not gated."
+owner = "soc-detection"
+expires = 2027-01-15
+
+[[case]]
+name = "exception on its tenant"
+rule = "9f3c2a1e-0d4b-4c6e-8a2f-1b7d5e3c9a40"
+platform = "sentinel"
+tenant = "sentinel-prod"
+[case.expect]
+daily_mean = 60
+daily_peak = 150
+breach = "error"
+unmeasured = "error"
+estimated_breach = "error"
+grandfather = true
+level_if_over = "error"
+notes = []
+[case.expect.from]
+daily_mean = "exception DET-1"
+daily_peak = "exception DET-1"
+max_increase = "[budget]"
+breach = "exception DET-1"
+unmeasured = "as breach"
+estimated_breach = "as breach"
+grandfather = "[budget]"
+
+[[case]]
+name = "same rule, a tenant the exception does not name"
+rule = "9f3c2a1e-0d4b-4c6e-8a2f-1b7d5e3c9a40"
+platform = "sentinel"
+tenant = "sentinel-dev"
+[case.expect]
+daily_mean = 8
+daily_peak = 30
+breach = "warning"
+unmeasured = "warning"
+estimated_breach = "warning"
+grandfather = true
+level_if_over = "warning"
+notes = []
+[case.expect.from]
+daily_mean = "[budget]"
+daily_peak = "[budget]"
+max_increase = "[budget]"
+breach = "[budget]"
+unmeasured = "as breach"
+estimated_breach = "as breach"
+grandfather = "[budget]"
+
+[[case]]
+name = "exception after the override that turned breach off"
+rule = "c1d2e3f4-0a5b-4c7d-8e9f-a0b1c2d3e4f5"
+platform = "elastic"
+tenant = "elastic-prod"
+[case.expect]
+daily_mean = 8
+daily_peak = 30
+breach = "warning"
+unmeasured = "off"
+estimated_breach = "warning"
+grandfather = true
+level_if_over = "warning"
+notes = []
+[case.expect.from]
+daily_mean = "[budget]"
+daily_peak = "[budget]"
+max_increase = "[budget]"
+breach = "exception DET-2"
+unmeasured = "override informational"
+estimated_breach = "as breach"
+grandfather = "[budget]"
+
+[[case]]
+name = "exception without tenants, emea"
+rule = "5b8e1c70-3a64-4f0e-9d21-6c4a7e8b2f13"
+platform = "splunk"
+tenant = "splunk-soc-emea"
+[case.expect]
+daily_mean = 8
+daily_peak = 30
+breach = "off"
+unmeasured = "off"
+estimated_breach = "off"
+grandfather = true
+level_if_over = "off"
+notes = []
+[case.expect.from]
+daily_mean = "[budget]"
+daily_peak = "[budget]"
+max_increase = "[budget]"
+breach = "exception DET-3"
+unmeasured = "as breach"
+estimated_breach = "as breach"
+grandfather = "[budget]"
+
+[[case]]
+name = "exception without tenants, us"
+rule = "5b8e1c70-3a64-4f0e-9d21-6c4a7e8b2f13"
+platform = "splunk"
+tenant = "splunk-soc-us"
+[case.expect]
+daily_mean = 8
+daily_peak = 30
+breach = "off"
+unmeasured = "off"
+estimated_breach = "off"
+grandfather = true
+level_if_over = "off"
+notes = []
+[case.expect.from]
+daily_mean = "[budget]"
+daily_peak = "[budget]"
+max_increase = "[budget]"
+breach = "exception DET-3"
+unmeasured = "as breach"
+estimated_breach = "as breach"
+grandfather = "[budget]"

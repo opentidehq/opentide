@@ -584,7 +584,6 @@ mod tests {
                 "/ngsiem-content/",
             ]
         );
-        assert!(by_platform["exabeam"].is_empty());
     }
 
     #[test]
@@ -603,6 +602,29 @@ mod tests {
                 "api/v2.1/exclusions",
                 "api/v2.1/restrictions",
                 "firewall-control",
+            ]
+        );
+    }
+
+    #[test]
+    fn exabeam_names_its_write_endpoints_and_helpers() {
+        let by_platform: std::collections::BTreeMap<_, _> = DENYLISTS.into_iter().collect();
+        assert_eq!(
+            by_platform["exabeam"],
+            [
+                "correlation-rules",
+                "RULES_PATH",
+                "create_rule",
+                "update_rule",
+                "delete_rule",
+                "deploy_rule",
+                "rule_call",
+                "/threat-center",
+                "/cases",
+                "/outcomes",
+                "Method::PUT",
+                "Method::DELETE",
+                "Method::PATCH",
             ]
         );
     }

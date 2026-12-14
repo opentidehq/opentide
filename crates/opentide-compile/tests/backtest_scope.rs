@@ -100,6 +100,20 @@ fn elastic_extraction_and_deploy_read_the_same_index() {
     );
     assert!(scope.is_empty());
     assert_eq!(sent_index(&body), ["tenant-*"]);
+    // A data view: deploy sends the view and no index, even when the block names
+    // one, and the scope is the view's marker.
+    for block in [
+        "    status: STAGING\n    type: query\n    query: a:b\n    data_view_id: dv-1\n",
+        "    status: STAGING\n    type: query\n    query: a:b\n    index: [logs-*]\n    data_view_id: dv-1\n",
+    ] {
+        let (scope, body) = elastic_sides(block, &tenant, r#"{"index":["tenant-*"]}"#);
+        assert_eq!(scope, ["#data_view:dv-1"]);
+        assert_eq!(
+            body.get("data_view_id").and_then(Json::as_str),
+            Some("dv-1")
+        );
+        assert!(sent_index(&body).is_empty());
+    }
 }
 
 #[test]

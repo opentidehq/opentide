@@ -1951,3 +1951,46 @@ async fn a_scope_count_for_es_ql_is_still_refused_and_a_query_one_for_kql_too() 
 fn span_of_an_hour() -> TimeWindow {
     window("2026-12-01T10:00:00Z", "2026-12-01T11:00:00Z")
 }
+
+#[tokio::test]
+async fn a_rule_on_a_data_view_is_not_replayed_but_a_replay_is_refused_unsent() {
+    let stand = Stand::new().await;
+    let words = "the rule reads a data view, whose indices are Kibana's and cannot be read, so it \
+                 cannot be replayed (elastic 'elastic-soc')";
+    let marker = scoped(&["#data_view:dv-1"]);
+    let mut request = rows_request(LanguageId::Lucene, "a:b", &[]);
+    request.scope = marker.clone();
+    let error = rows(&stand, &request).await.unwrap_err();
+    assert!(matches!(error, ConnectorError::Refused { .. }), "{error:?}");
+    assert_eq!(error.to_string(), words);
+    let mut request = bins_request(
+        LanguageId::Lucene,
+        &[],
+        span_of_an_hour(),
+        Duration::from_mins(5),
+    );
+    request.scope = marker.clone();
+    assert_eq!(bins(&stand, &request).await.unwrap_err().to_string(), words);
+    let mut request = source_request(LanguageId::Lucene, &["logs-*"], "a:b");
+    request.scope = marker;
+    let error = elastic::Elastic
+        .backtester()
+        .unwrap()
+        .source_events(stand.cx(), &request)
+        .await
+        .unwrap_err();
+    assert_eq!(error.to_string(), words);
+    assert!(stand.received().await.is_empty());
+}
+
+/// The native preview runs the rule as deployed, data view and all: it has no
+/// scope to refuse.
+#[tokio::test]
+async fn a_rule_on_a_data_view_is_previewed_natively() {
+    let stand = Stand::new().await;
+    preview_with(&stand, "preview_ok", "alerts_three").await;
+    let mut view = rule();
+    view["data_view_id"] = json!("dv-1");
+    let got = stand.native(&native_request(view, 0)).await.unwrap();
+    assert_eq!(got.alerts.len(), 3);
+}

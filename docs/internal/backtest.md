@@ -206,6 +206,55 @@ would count without a document cap; it is a follow-up (see the PR for #3650). A 
 other than the maximum-alert warning make the count unknown, so `native()` returns `Inconclusive` rather than a
 complete 0; `NativeAlerts` has no `partial` flag.
 
+**Exabeam's list (11g)** names the rules API (`correlation-rules`, `RULES_PATH`, `create_rule`, `update_rule`,
+`delete_rule`, `deploy_rule`, `rule_call`), the case and outcome writes (`/threat-center`, `/cases`, `/outcomes`)
+and the verbs that are never a read. The backtester sends `Session::search` and nothing else; the sign-in is the
+connector's. `tests/backtest_exabeam.rs` checks that only `POST /auth/v1/token` and `POST /search/v2/events` reach
+the stand-in tenant.
+
+**Exabeam's replay (11g).** Every vendor field name here is unconfirmed: the fixtures are `synthetic` and the
+capability stays `no` until 18 records them.
+
+- *Rows* read `approxLogTime` and the model's columns, no `groupBy`; *bins* send `groupBy` on the clock and the
+  columns with `COUNT(*) AS opentide_count` and read the count **by that name**, then fold into epoch-aligned bins
+  client-side (05b's simulator windows the rest).
+- *Pages.* A search returns at most 3,000 rows (`PAGE`). A part that fills a page (3,000 rows, or `totalRows` past
+  the rows held) is **split in halves at a whole second** and both are read, down to one second; a part of one
+  second that is still full is `truncated`. Halves are cut at seconds because the API writes whole seconds.
+- *Windows.* Chunks are cut at epoch multiples of the chunk (the hint, else one UTC day, at most 31 days) and every
+  row is clamped to `[start, end)` of its own request, so an edge row is counted by one chunk only.
+- *Source events.* The request's `count_query` alone, summed over every returned source and over 31-day parts.
+  06b's Exabeam `source_filter` is still `None` (its file is a stub), so a request without a count query is an
+  error ("cannot say"), never 0.
+- *Query text* is read on the Exabeam syntax tree (`opentide-exabeam`): one that does not parse, or has a
+  statement or clause of its own (`SELECT`, `FROM`, `GROUP-BY`, `ORDER-BY`, `LIMIT`, a pipe), is refused, since
+  the request's own `fields` and `groupBy` would contradict it. When the Exabeam parser cannot read a rule's
+  advanced operators (06b `Unknown`), the planner replays run by run, which at 10,800 runs exceeds
+  `max_queries_per_rule` and samples: the plan table says so.
+- *Retention* is the default search span, 31 days, with no request (`MAX_SPAN`), so the planner clips the window.
+- *Timeouts.* `Limits.request_timeout` is `REQUEST_TIMEOUT` (150 s), which the executor builds the tenant's
+  transport from (`exec::http_settings`); the search asks for the same. A chunk that times out or answers `408`, `502`,
+  `503` or `504` is never sent again: the table so far is `truncated`, or, when no chunk answered,
+  `Inconclusive` (the planner shrinks the chunk), never `unreachable`. A `429` or `5xx` at the sign-in is
+  `Inconclusive` with its status; a `401` or `403` there is `Authentication`.
+- *Unreadable answers.* A `200` with no `rows` array, a row that is not an object, a time that is an integer
+  outside the millisecond range (seconds and microseconds are not told apart from a time in 1970), or a count
+  that is missing or negative is an error (`Answer`), never a complete zero. Cells that are floats, arrays or
+  objects become their JSON text, so distinct groups stay distinct. `endTime` is rounded up to a whole second
+  and the rows are clamped to the half-open window.
+- *Cap.* Exactly 500,000 rows is complete; 500,001 is `truncated` at 500,000.
+- *For the recording in #3667:* whether `groupBy` has its own bucket cap, the time unit of `approxLogTime`,
+  and the server-side wait.
+- *Retries.* There is no transport retry and no `.idempotent()`. A `429` is waited out and resent by the
+  session's own loop on `exabeam::shared_pacer()`, whose 100-a-minute window a deploy in the same process shares
+  (ten resends, then `Inconclusive` with status 429).
+- *Failures* are the class and the HTTP status in fixed words; the tenant's `errors[]` text never reaches a result,
+  and an `errors` list on a `200` makes the answer `partial`.
+
+**The least privilege an Exabeam backtest needs** (for 09 and 18 to collect): an API key whose role may search
+events (`POST /search/v2/events`) and nothing on correlation rules, cases or outcomes. A key that cannot is
+refused at the sign-in or on the search (`401` or `403`): `Authentication`, so the tenant is `unreachable`.
+
 ### Google SecOps (11h)
 
 Native, through the test rule (`v1alpha legacy:legacyRunTestRule`), which persists nothing. A retrohunt persists
@@ -891,7 +940,31 @@ A rule can name where it reads in its block (Elastic's `index`, Graylog's `strea
 holds what the block names as deploy sends it, empty when it names none; the planner copies it to `RowsRequest`,
 `BinsRequest` and `SourceRequest`; the Elastic and Graylog backtesters read it when it is not empty and the tenant's
 default otherwise. Every other platform names its sources in the query text and ignores it. Elastic: ES|QL has none (its
-`FROM`); a rule on a `data_view_id` is `Unsupported` (deploy sends the id and prefers it to `index`; the view's indices are
-Kibana's, so a replay cannot tell what it reads), which makes such a rule unsupported for the native plan too. Tests:
+`FROM`); a rule on a `data_view_id` has the marker `#data_view:<id>` (`DATA_VIEW_SCOPE_PREFIX`; deploy sends the id and
+prefers it to `index`, and the view's indices are Kibana's). The native preview ignores the marker and runs the rule as
+deployed; the replay refuses it as unsupported, in fixed words. Tests:
 `crates/opentide-compile/tests/backtest_scope.rs` (extraction agrees with the compiler's body and `stream_aliases`), the
 planner's scope test, and a block-named index or stream is the one queried (`backtest_elastic.rs`, `backtest_graylog.rs`).
+
+## 04d. Enumerating a schedule's runs
+
+Issue [#3750](https://github.com/opentidehq/opentide/issues/3750) fills `Schedule::runs` (`crates/opentide-compile/src/backtest/schedule.rs`
+and `schedule/`). It returns the runs whose time is in the window's `[from, to)`, in order, each with its read span
+`[t - delay - lookback, t - delay)`. No time zone database and no new crate: dates are integer arithmetic (`civil.rs`).
+
+| Schedule | Run times |
+|---|---|
+| `Interval` | `anchor + k * every` for every integer `k`: an anchor moves the runs by its remainder over `every` (an anchor of `every` is zero). `active` keeps `[from, to)` of it; `mask` keeps the runs a recurrence names |
+| `Cron`, 5 fields (Splunk) | Vixie: both day fields restricted is *either* (a field starting with `*`, a step on it included, makes it *both*); `0` and `7` are Sunday; a step restarts each hour (`*/7` is `:56` then `:00`) |
+| `Cron`, 6 or 7 fields (Graylog) | Quartz: seconds, `?`, `L`, `L-n`, `nL`, `n#k`, a year; Sunday is 1; both day fields set must both match |
+| `Recurrence` (Datadog) | `FREQ` `SECONDLY` to `WEEKLY` with `INTERVAL`, `UNTIL`, `WKST`, `BYSECOND`, `BYMINUTE`, `BYHOUR`, `BYDAY`, from `start`, else from the anchor (**unverified**) |
+| `Streaming` | no runs: an empty list, not an error |
+
+Exabeam's mask (`day`, `week`, `month`, `days` over `HH:MMZ-HH:MMZ`): the end is exclusive (**unverified**, as `Extracted::unverified`
+says) and an overnight span (`from` later than `to`) runs to midnight and from midnight on the day after, its days naming the day it
+starts (also **unverified**). The anchor moves nothing for a cron expression, which names its times.
+
+**Not modelled, each named** (`NotModelled`, never a guess): an interval of zero, a time zone other than UTC (#3710), an expression
+or rule it cannot read, a Quartz `W`, a recurrence rule with `COUNT`, `BYMONTH`, `BYMONTHDAY`, `BYYEARDAY`, `BYWEEKNO`, `BYSETPOS` or an
+ordinal `BYDAY`, `MONTHLY` and `YEARLY`, and more than 1,000,000 runs. A 1-minute interval over 90 days is 129,600 runs.
+
