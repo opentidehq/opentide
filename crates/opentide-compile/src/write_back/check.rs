@@ -382,4 +382,149 @@ mod tests {
         assert!(covers(&wrapped, &at("[0].body.search"), &[]));
         assert!(!covers(&wrapped, &at("[0].body.name"), &[]));
     }
+
+    const ELASTIC: &str = "/ws/objects/rules/rule-0009-elastic-kql.yaml";
+    const ELASTIC_UUID: &str = "00000000-0000-4000-8003-000000000009";
+
+    /// The tide corpus under `/ws`, and the Elastic rule's file with its alert
+    /// severity lowered (an edit that changes the compiled `severity` and, with
+    /// it, `risk_score`).
+    fn lowered() -> (Workspace, FileEdit) {
+        use opentide_workspace::{FileSystem, MemoryFs, Options, RootOptions};
+        use std::path::{Path, PathBuf};
+        use std::sync::Arc;
+
+        fn read(dir: &Path, prefix: &Path, out: &mut Vec<(PathBuf, String)>) {
+            for entry in std::fs::read_dir(dir).unwrap() {
+                let path = entry.unwrap().path();
+                let relative = prefix.join(path.file_name().unwrap());
+                if path.is_dir() {
+                    read(&path, &relative, out);
+                } else {
+                    out.push((relative, std::fs::read_to_string(&path).unwrap()));
+                }
+            }
+        }
+        let source =
+            Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/fixtures/tide_corpus/current");
+        let fs = Arc::new(MemoryFs::new());
+        for top in [
+            ".opentide/configurations",
+            "objects/threats",
+            "objects/objectives",
+            "objects/rules",
+        ] {
+            let mut found = Vec::new();
+            read(&source.join(top), Path::new(""), &mut found);
+            let base = Path::new("/ws").join(top);
+            fs.create_dir(&base);
+            for (relative, text) in found {
+                fs.write(base.join(relative), text);
+            }
+        }
+        let before = String::from_utf8(fs.read(Path::new(ELASTIC)).unwrap()).unwrap();
+        let after = before.replace(
+            "response:\n  alert_severity: High",
+            "response:\n  alert_severity: Low",
+        );
+        assert_ne!(before, after);
+        let ws = Workspace::open(
+            Arc::clone(&fs) as Arc<dyn FileSystem>,
+            Options {
+                roots: RootOptions {
+                    repo: Some(PathBuf::from("/ws")),
+                    cwd: PathBuf::from("/ws"),
+                    ..RootOptions::default()
+                },
+            },
+        )
+        .unwrap();
+        let edit = FileEdit {
+            path: PathBuf::from(ELASTIC),
+            object: Some(ELASTIC_UUID.to_owned()),
+            paths: vec!["response.alert_severity".to_owned()],
+            findings: vec![0],
+            before,
+            after,
+        };
+        (ws, edit)
+    }
+
+    fn elastic(tenant: &str, uuid: &str, field: &'static str, held: &str) -> Check {
+        Check {
+            platform: "elastic".to_owned(),
+            tenant: tenant.to_owned(),
+            uuid: uuid.to_owned(),
+            field,
+            compiled: if field == "severity" {
+                &["severity"]
+            } else {
+                &["risk_score"]
+            },
+            indexes: Vec::new(),
+            held: Json::Str(held.to_owned()),
+            canon: None,
+        }
+    }
+
+    fn intent(id: usize, check: Check) -> Intent {
+        Intent {
+            id,
+            findings: vec![id],
+            file: std::path::PathBuf::from(ELASTIC),
+            op: super::super::FileOp::Yaml(super::super::yaml::Op::Remove {
+                path: vec![super::super::yaml::Seg::key("response")],
+            }),
+            checks: vec![check],
+        }
+    }
+
+    /// The failures of intent `id` (the other intents only lend their checks).
+    fn failures_of(failed: &[Failure], id: usize) -> Vec<(&'static str, Option<&str>)> {
+        failed
+            .iter()
+            .filter(|(at, ..)| *at == id)
+            .map(|(_, field, code, _)| (*code, field.as_deref()))
+            .collect()
+    }
+
+    #[test]
+    fn a_stray_change_is_allowed_only_by_a_check_of_the_same_rule_and_tenant() {
+        let (ws, file) = lowered();
+        let files = [file];
+        let mine = || intent(0, elastic("staging", ELASTIC_UUID, "severity", "low"));
+        let none = BTreeSet::new();
+        // Alone, lowering the level also changes `risk_score`: a stray change.
+        let failed = round_trips(&ws, &files, &[mine()], &none);
+        assert_eq!(
+            failures_of(&failed, 0),
+            [("derived_field", Some("severity"))]
+        );
+        // The same rule and tenant also edits `risk_score`: it may change.
+        let sibling = intent(1, elastic("staging", ELASTIC_UUID, "risk_score", "21"));
+        let failed = round_trips(&ws, &files, &[mine(), sibling], &none);
+        assert_eq!(failures_of(&failed, 0), []);
+    }
+
+    #[test]
+    fn a_check_of_another_rule_or_another_tenant_does_not_allow_a_change() {
+        let (ws, file) = lowered();
+        let files = [file];
+        let none = BTreeSet::new();
+        let mine = || intent(0, elastic("staging", ELASTIC_UUID, "severity", "low"));
+        // Another rule of the same platform and tenant edits `risk_score`.
+        let other_rule = intent(1, elastic("staging", "other-rule", "risk_score", "21"));
+        let failed = round_trips(&ws, &files, &[mine(), other_rule], &none);
+        assert_eq!(
+            failures_of(&failed, 0),
+            [("derived_field", Some("severity"))]
+        );
+        // The same rule on another tenant edits `risk_score`.
+        let other_tenant = intent(1, elastic("prod", ELASTIC_UUID, "risk_score", "21"));
+        let failed = round_trips(&ws, &files, &[mine(), other_tenant], &none);
+        assert_eq!(
+            failures_of(&failed, 0),
+            [("derived_field", Some("severity"))]
+        );
+    }
 }

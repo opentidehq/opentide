@@ -349,8 +349,6 @@ pub struct Context<'a> {
     pub now: jiff::Timestamp,
     /// Where the deploy's lines go.
     pub lines: Lines,
-    /// `--json`.
-    pub json: bool,
     /// `--debug`.
     pub debug: bool,
 }
@@ -752,7 +750,6 @@ fn apply(
                 now: cx.now,
                 registry,
                 lines: cx.lines.clone(),
-                json: cx.json,
                 debug: cx.debug,
             },
         );

@@ -1419,6 +1419,29 @@ mod tests {
         Json::parse(text).unwrap()
     }
 
+    /// A float is a whole number held exactly only below 2^53: the last
+    /// float under it is, 2^53 itself (which 2^53 + 1 rounds to) is not.
+    #[test]
+    fn a_float_is_whole_only_below_two_to_the_53() {
+        assert_eq!(
+            whole(&Json::Float(9_007_199_254_740_991.0)),
+            Some(9_007_199_254_740_991)
+        );
+        assert_eq!(whole(&Json::Float(9_007_199_254_740_992.0)), None);
+        assert_eq!(whole(&Json::Float(-9_007_199_254_740_992.0)), None);
+        assert_eq!(whole(&Json::Float(-3.0)), Some(-3));
+        assert_eq!(whole(&Json::Float(0.5)), None);
+        assert_eq!(whole(&Json::Float(f64::INFINITY)), None);
+        assert!(!same_value(
+            &Json::Float(9_007_199_254_740_992.0),
+            &Json::Int(9_007_199_254_740_992)
+        ));
+        assert!(same_value(
+            &Json::Float(9_007_199_254_740_991.0),
+            &Json::Int(9_007_199_254_740_991)
+        ));
+    }
+
     /// What a deploy of a correlation rule to a site sends.
     const SENT: &str = r#"{"data":{"expirationMode":"Temporary","name":"N","description":"D",
         "queryType":"correlation","severity":"High","status":"Active","networkQuarantine":false,

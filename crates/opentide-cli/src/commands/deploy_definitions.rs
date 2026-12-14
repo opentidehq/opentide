@@ -957,6 +957,74 @@ mod tests {
         items.iter().map(Item::id).collect()
     }
 
+    /// A narrowed run writes the entry its key names on the tenant it names
+    /// it on, and no other: not the tenant's other entries, and not the same
+    /// entry on another tenant the run reaches for a rule.
+    #[test]
+    fn a_key_chooses_its_entry_on_its_tenant_alone() {
+        use opentide_schema::vocab::Vocabularies;
+        use opentide_workspace::{FileSystem, MemoryFs, Options, RootOptions};
+        use std::path::PathBuf;
+        use std::sync::Arc;
+
+        let fs = Arc::new(MemoryFs::new());
+        fs.create_dir("/ws/.opentide/configurations/platforms");
+        fs.write(
+            "/ws/.opentide/configurations/platforms/sysdig.toml",
+            "[platform]\nenabled = true\nname = \"Sysdig\"\n\n\
+             [[tenants]]\nname = \"eu3\"\n[tenants.setup]\nurl = \"https://eu3.example\"\n\n\
+             [[tenants]]\nname = \"us1\"\n[tenants.setup]\nurl = \"https://us1.example\"\n\n\
+             [[lists]]\nname = \"first\"\ntenants = [\"eu3\", \"us1\"]\nitems = [\"a\"]\n\n\
+             [[lists]]\nname = \"second\"\ntenants = [\"eu3\", \"us1\"]\nitems = [\"b\"]\n"
+                .to_owned(),
+        );
+        let workspace = Workspace::open(
+            fs as Arc<dyn FileSystem>,
+            Options {
+                roots: RootOptions {
+                    repo: Some(PathBuf::from("/ws")),
+                    cwd: PathBuf::from("/ws"),
+                    ..RootOptions::default()
+                },
+            },
+        )
+        .unwrap();
+        let owned = Owned::new(
+            &Vocabularies::bundled(),
+            &workspace.configuration().resolved,
+        )
+        .unwrap();
+        let first = Key {
+            kind: Kind::List,
+            name: "first".to_owned(),
+            append: false,
+        };
+        let keys = [("eu3".to_owned(), first)];
+        // A rule goes to `us1`, which opens it for the run.
+        let mut rules = IndexMap::new();
+        rules.insert(
+            "us1".to_owned(),
+            vec!["00000000-0000-4000-8099-000000000001".to_owned()],
+        );
+        let run = plan(&Search {
+            workspace: &workspace,
+            owned: &owned,
+            runs: &[StatusStrategy::Preview],
+            platform: Some(PLATFORM),
+            retire: false,
+            selecting: true,
+            keys: &keys,
+            rules: &rules,
+        });
+        assert!(run.issues.is_empty(), "{:?}", run.issues);
+        let planned: Vec<(&str, &str)> = run
+            .items
+            .iter()
+            .map(|item| (item.tenant.as_str(), item.key.name.as_str()))
+            .collect();
+        assert_eq!(planned, [("eu3", "first")]);
+    }
+
     #[test]
     fn a_full_run_opens_a_tenant_with_a_run_strategy_and_a_narrowed_one_a_tenant_with_rules() {
         use StatusStrategy::{Preview, Release};
