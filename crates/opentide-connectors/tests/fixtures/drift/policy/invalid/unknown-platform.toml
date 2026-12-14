@@ -1,0 +1,6 @@
+# expect: drift_policy_invalid
+# drift 1.7: platform names are exact registry identifiers.
+[[policy]]
+kind = "rule"
+platform = "Splunk"
+direction = "tenant"

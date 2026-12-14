@@ -625,3 +625,58 @@ fn a_failed_read_of_the_shards_side_keeps_the_committed_verdict() {
     assert_eq!(found.reads("eu", "a-eu"), 2);
     assert_eq!(found.report.outcome.exit_code, ExitCode::Failure);
 }
+
+#[test]
+fn the_policys_inflight_max_age_decides_which_shard_is_stale() {
+    let now = jiff::Timestamp::now();
+    let written = |days: i64, hours: i64| {
+        (now - jiff::SignedDuration::from_hours(days * 24 + hours)).to_string()
+    };
+    let held = with(committed(), "a-eu", A_SHARD);
+    for (days, hours, policy, args_max, stale) in [
+        // The policy's days, 14 without a key.
+        (15, 1, Some("inflight_max_age = 30\n"), None, false),
+        (15, 1, Some("inflight_max_age = 14\n"), None, true),
+        (15, 1, Some("default = \"report\"\n"), None, true),
+        (15, 1, None, None, true),
+        (2, 1, Some("inflight_max_age = 1\n"), None, true),
+        (2, 1, Some("inflight_max_age = 2\n"), None, false),
+        // A number of days beyond `u32` saturates: nothing is stale.
+        (
+            400,
+            1,
+            Some("inflight_max_age = 9223372036854775807\n"),
+            None,
+            false,
+        ),
+        // The run's own days win over the policy's.
+        (15, 1, Some("inflight_max_age = 30\n"), Some(14), true),
+        (15, 1, Some("inflight_max_age = 14\n"), Some(30), false),
+    ] {
+        let ws = workspace(&[]);
+        let path = ws.path().join(shard_file(A));
+        let text = std::fs::read_to_string(&path).unwrap();
+        std::fs::write(
+            &path,
+            text.replace("2999-01-01T00:00:00+00:00", &written(days, hours)),
+        )
+        .unwrap();
+        if let Some(policy) = policy {
+            let folder = ws.path().join(".opentide/configurations");
+            std::fs::create_dir_all(&folder).unwrap();
+            std::fs::write(folder.join("drift.toml"), policy).unwrap();
+        }
+        let args = Args {
+            inflight_max_age: args_max,
+            ..Args::default()
+        };
+        let found = run(ws.path(), &held, &args);
+        let case = format!("{days}d{hours}h, policy {policy:?}, run {args_max:?}");
+        if stale {
+            assert_eq!(found.notes("eu", A), vec!["stale_inflight"], "{case}");
+        } else {
+            assert_eq!(found.state("eu", A), "inflight", "{case}");
+            assert!(found.notes("eu", A).is_empty(), "{case}");
+        }
+    }
+}

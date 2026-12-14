@@ -27,9 +27,39 @@ pub enum Shape {
     /// The name the platform's forward table maps to the held string
     /// (`(held, name)`).
     Table(&'static [(&'static str, &'static str)]),
+    /// As [`Shape::Table`], the held string read as the platform reads it:
+    /// without white space at its ends and in any case (Sysdig's names).
+    FoldedTable(&'static [(&'static str, &'static str)]),
     /// The held integer, when it is in `min..=max`: a number the block holds
     /// as it is.
     Int(i64, i64),
+}
+
+/// What a forward mapping does to a text that a held value therefore never
+/// has, and a write of which would not compile back to it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Forbid {
+    /// A line break (a carriage return or a line feed).
+    Newline,
+    /// A carriage return.
+    Cr,
+    /// White space at either end.
+    Trim,
+    /// White space at the end only (leading white space is kept).
+    TrimEnd,
+}
+
+impl Forbid {
+    /// Whether `text` is one the forward mapping would change.
+    #[must_use]
+    pub fn hits(self, text: &str) -> bool {
+        match self {
+            Self::Newline => text.contains(['\n', '\r']),
+            Self::Cr => text.contains('\r'),
+            Self::Trim => text.trim() != text,
+            Self::TrimEnd => text.trim_end() != text,
+        }
+    }
 }
 
 /// One field with a reverse mapping.
@@ -68,10 +98,9 @@ pub struct Field {
     /// Held numbers whose meaning depends on something the read-back does not
     /// carry (a server version): never written, whichever way they read.
     pub ambiguous: &'static [(i64, &'static str)],
-    /// Text the forward mapping would not send as written: `newline`
-    /// (a line break), `trim` (white space at either end), `cr` (a carriage
-    /// return), with why.
-    pub forbid: Option<(&'static str, &'static str)>,
+    /// Text the forward mapping would not send as written, with why: see
+    /// [`Forbid`].
+    pub forbid: Option<(Forbid, &'static str)>,
     /// How the platform reads a held value and the compiled one as equal
     /// where they are written differently (Sysdig's `info` and `INFORMATIONAL`),
     /// applied to both before they are compared.
@@ -200,7 +229,10 @@ const SENTINEL: &[Field] = &[
 
 const SPLUNK: &[Field] = &[
     Field {
-        forbid: Some(("trim", "Splunk trims the block's query on the way out")),
+        forbid: Some((
+            Forbid::Trim,
+            "Splunk trims the block's query on the way out",
+        )),
         ..text_field(
             "query",
             "splunk::create_query",
@@ -227,7 +259,7 @@ const SPLUNK: &[Field] = &[
 
 const ELASTIC: &[Field] = &[Field {
     forbid: Some((
-        "trim_end",
+        Forbid::TrimEnd,
         "Elastic trims the end of the block's query on the way out",
     )),
     ..text_field(
@@ -331,7 +363,7 @@ const CARBON_BLACK: &[Field] = &[
         // A report holds one query per IOC value: text with a line break
         // splits into several on the way out.
         forbid: Some((
-            "newline",
+            Forbid::Newline,
             "Carbon Black's forward mapping replaces each line break of a query with a space, so a held query never has one and the text written would not compile back to it",
         )),
         ..text_field(
@@ -402,7 +434,10 @@ const GRAYLOG: &[Field] = &[
 
 const EXABEAM: &[Field] = &[
     Field {
-        forbid: Some(("trim", "Exabeam trims a sequence's query on the way out")),
+        forbid: Some((
+            Forbid::Trim,
+            "Exabeam trims a sequence's query on the way out",
+        )),
         ..text_field(
             "query",
             "exabeam::sequence",
@@ -431,7 +466,7 @@ const EXABEAM: &[Field] = &[
 const DATADOG: &[Field] = &[
     Field {
         parts: &[&["queries", "[]", "rules"]],
-        forbid: Some(("trim", "Datadog trims a query on the way out")),
+        forbid: Some((Forbid::Trim, "Datadog trims a query on the way out")),
         ..text_field(
             "query",
             "datadog::query",
@@ -441,7 +476,10 @@ const DATADOG: &[Field] = &[
         )
     },
     Field {
-        forbid: Some(("trim", "Datadog trims a case's condition on the way out")),
+        forbid: Some((
+            Forbid::Trim,
+            "Datadog trims a case's condition on the way out",
+        )),
         ..text_field(
             "condition",
             "datadog::case",
@@ -479,7 +517,10 @@ const HARFANGLAB: &[Field] = &[Field {
         "compiled_from_parts",
         "the rule is a Sigma rule built from the block's parts, or a YARA rule assembled from `meta`, `strings`, `condition` and `imports`; only a YARA `signature` is sent as written",
     )),
-    forbid: Some(("cr", "HarfangLab's read-back normalises line endings to LF")),
+    forbid: Some((
+        Forbid::Cr,
+        "HarfangLab's read-back normalises line endings to LF",
+    )),
     ..text_field(
         "signature",
         "harfanglab::yara_body (`deployed_signature`)",
@@ -508,8 +549,8 @@ fn sysdig_priority(value: &Json) -> Json {
 const SYSDIG: &[Field] = &[Field {
     canon: Some(sysdig_priority),
     shared: Some(SHARED_SEVERITY),
-    shared_shape: Some(Shape::Table(SYSDIG_PRIORITY_SHARED)),
-    shape: Shape::Table(SYSDIG_PRIORITY),
+    shared_shape: Some(Shape::FoldedTable(SYSDIG_PRIORITY_SHARED)),
+    shape: Shape::FoldedTable(SYSDIG_PRIORITY),
     ..text_field(
         "priority",
         "sysdig::derive_priority",
@@ -594,8 +635,12 @@ pub fn lookup(platform: &str, path: &str) -> Option<(&'static Field, Vec<usize>)
     })
 }
 
-/// The keys `path` has where `pattern` has `*`, when it is `pattern`.
+/// The keys `path` has where `pattern` has `*`: none unless `path` is
+/// `pattern`.
 pub fn captured_keys(pattern: &str, path: &str) -> Vec<String> {
+    if match_indexes(pattern, path).is_none() {
+        return Vec::new();
+    }
     let (Some(pattern), Some(path)) = (split(pattern, true), split(path, false)) else {
         return Vec::new();
     };
@@ -607,6 +652,19 @@ pub fn captured_keys(pattern: &str, path: &str) -> Vec<String> {
             _ => None,
         })
         .collect()
+}
+
+impl Field {
+    /// The keys the held `path` has where the pattern it is has `*`: those of
+    /// the one held pattern that `path` matches, never of another.
+    #[must_use]
+    pub fn keys_of(&self, path: &str) -> Vec<String> {
+        self.held
+            .iter()
+            .find(|pattern| match_indexes(pattern, path).is_some())
+            .map(|pattern| captured_keys(pattern, path))
+            .unwrap_or_default()
+    }
 }
 
 /// The specific refusal of a held path the platform's compiler makes from
@@ -944,19 +1002,13 @@ impl Field {
                 reason: format!("{} {number}: {reason}", self.id),
             });
         }
-        if let (Some((kind, reason)), Json::Str(held)) = (self.forbid, held) {
-            let hit = match kind {
-                "newline" => held.contains(['\n', '\r']),
-                "cr" => held.contains('\r'),
-                "trim_end" => held.trim_end() != held,
-                _ => held.trim() != held,
-            };
-            if hit {
-                return Err(Refusal {
-                    code: "forward_normalises",
-                    reason: format!("{}: {reason}", self.id),
-                });
-            }
+        if let (Some((kind, reason)), Json::Str(held)) = (self.forbid, held)
+            && kind.hits(held)
+        {
+            return Err(Refusal {
+                code: "forward_normalises",
+                reason: format!("{}: {reason}", self.id),
+            });
         }
         match (shape, held) {
             (Shape::Text, Json::Str(held)) => text(held),
@@ -964,9 +1016,15 @@ impl Field {
                 .iter()
                 .find(|name| **name == held)
                 .map_or_else(|| Err(outside(&format!("`{held}`"))), |name| text(name)),
-            (Shape::Table(table), Json::Str(held)) => table
+            (Shape::Table(table), Json::Str(held)) => {
+                table.iter().find(|(from, _)| from == held).map_or_else(
+                    || Err(outside(&format!("`{held}`"))),
+                    |(_, name)| text(name),
+                )
+            }
+            (Shape::FoldedTable(table), Json::Str(held)) => table
                 .iter()
-                .find(|(from, _)| from.eq_ignore_ascii_case(held))
+                .find(|(from, _)| from.eq_ignore_ascii_case(held.trim()))
                 .map_or_else(
                     || Err(outside(&format!("`{held}`"))),
                     |(_, name)| text(name),
@@ -1372,5 +1430,67 @@ mod tests {
             priority.text(&Json::Int(9)).unwrap_err().code,
             "outside_schema"
         );
+    }
+
+    #[test]
+    fn keys_are_captured_only_from_the_pattern_the_path_is() {
+        // A path that is not the pattern captures nothing, though its first
+        // steps line up with it.
+        assert!(captured_keys("iocs_v2.*.values[]", "iocs_v2.abc.other").is_empty());
+        assert_eq!(
+            captured_keys("iocs_v2.*.values[]", "iocs_v2.abc.values[0]"),
+            ["abc"]
+        );
+        // And of a field's patterns, only the one that matched is read.
+        let field = Field {
+            ..text_field("k", "t", &["k.*.v", "*.w"], &["x"], &["x"])
+        };
+        assert_eq!(field.keys_of("z.w"), ["z"]);
+        assert_eq!(field.keys_of("k.a.v"), ["a"]);
+        assert!(field.keys_of("k.a.other").is_empty());
+    }
+
+    #[test]
+    fn each_kind_of_forbidden_text_hits_what_the_forward_mapping_changes() {
+        assert!(Forbid::Newline.hits("a\nb") && Forbid::Newline.hits("a\rb"));
+        assert!(!Forbid::Newline.hits("a b"));
+        assert!(Forbid::Cr.hits("a\r\nb") && !Forbid::Cr.hits("a\nb"));
+        assert!(Forbid::Trim.hits(" a") && Forbid::Trim.hits("a "));
+        assert!(Forbid::TrimEnd.hits("a ") && !Forbid::TrimEnd.hits(" a"));
+        assert!(!Forbid::Trim.hits("a b"));
+    }
+
+    #[test]
+    fn a_table_name_is_matched_without_its_surrounding_white_space() {
+        let priority = &SYSDIG[0];
+        assert_eq!(
+            priority.text(&Json::Str(" warning ".into())),
+            Ok(Value::Text("WARNING".into()))
+        );
+        assert_eq!(
+            priority.shared_text(&Json::Str("\tERROR\n".into())),
+            Ok(Value::Text("High".into()))
+        );
+        // Only Sysdig's names are read that way: the other platforms'
+        // connectors do not trim or fold, so a padded or re-cased value is
+        // not the held one.
+        let defender = &DEFENDER[1];
+        assert!(defender.text(&Json::Str("high".into())).is_ok());
+        for held in [" high ", "High", "HIGH"] {
+            assert_eq!(
+                defender.text(&Json::Str(held.into())).unwrap_err().code,
+                "outside_schema",
+                "{held:?}"
+            );
+        }
+        let exabeam = &EXABEAM[1];
+        assert_eq!(
+            exabeam
+                .shared_text(&Json::Str(" low".into()))
+                .unwrap_err()
+                .code,
+            "outside_schema"
+        );
+        assert!(priority.text(&Json::Str("war ning".into())).is_err());
     }
 }

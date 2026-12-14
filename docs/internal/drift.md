@@ -170,8 +170,8 @@ both plans.
   future counts as fresh (the golden fixture uses 2999 for that).
 - **Stale shards.** `written_at` older than `inflight_max_age` whole days, or one that does not read, is
   stale: not applied, and the note `stale_inflight` on the rule's findings on the tenants that would
-  have taken it. The value is `Args::inflight_max_age` (14 when `None`); the loader of `drift.toml`
-  fills it.
+  have taken it. The value is `Args::inflight_max_age` when set, else `drift.toml`'s `inflight_max_age`
+  (`Policy::inflight_max_age`, 14 without one), narrowed to `u32` by saturating.
 
 ## 4. States and exit codes
 
@@ -373,7 +373,7 @@ that every difference it names finds its row.
 | `sentinel_one` | sub-query | `correlationParams.subQueries[i].subQuery` | `condition.correlation.sub_queries[i].query` |
 | `sentinel_one` | severity | `severity` | `details.severity`, else the shared level (Low stands for Informational and Low: written as `Low`) |
 | `carbon_black_cloud` | query | `iocs_v2.<id>.values[i]` | `query` of the rule's own IOC (key = the rule's uuid); the forward mapping replaces a line break with a space, so a held query with one is refused |
-| `carbon_black_cloud` | severity | `severity` (1 to 10) | the shared level only: the block has no severity; refused (`shared_block`) when the block's `report` names a report other than the rule's own, whose severity is the highest of its rules |
+| `carbon_black_cloud` | severity | `severity` (1 to 10) | the shared level only: the block has no severity; refused (`shared_block`) when the block's `report`, as the deploy sends it to the tenant (a `[[modifiers]]` entry may set it), is not the rule's trimmed name compared untrimmed: such a report is shared, and holds the highest severity of its rules |
 | `graylog` | query | `config.query` | `query` |
 | `graylog` | priority | `priority` (2, 3, 4) | `priority`, else the shared level. A held 0 or 1 is `version_dependent` and never written: Graylog sends Informational as 1 before 7.1 and as 0 from it, and Low as 1 from 7.1, and the read-back carries no server version |
 | `exabeam` | query | `sequencesConfig.sequences[i].query` | `sequences[i].query` |
@@ -387,6 +387,11 @@ that every difference it names finds its row.
 | `sysdig_falco_definition` | condition, items | `{condition}`, `{items}` | the enabled entry of `platforms/sysdig.toml` that names the tenant alone |
 | `sysdig_policy_membership` | policy ids | `{holds}` per policy | the block's `policies`, when the block sets them and the platform has one tenant |
 | `sysdig_policy_name` | name | `{name}` | the `name` label of the policy's `[[tenants.setup.policies]]` table, when it has one |
+
+Names are matched as the platform's own comparison matches them: Sysdig's priority names are trimmed and
+case-folded (its connector and `canon` do), while Defender's severity (`high`, as Graph answers it) and
+Exabeam's (`high`) are exact, since their connectors compare the strings as they are: a held `High` or
+`" high "` is `outside_schema`, and writing it would not compile back to what the tenant holds anyway.
 
 Reverse fixtures are `crates/opentide-compile/tests/fixtures/drift/<platform>/reverse/<case>.json`,
 `{field, held, text}` (optionally `index`: the indexes the held path has, `variant`: the rule it is written
@@ -403,6 +408,7 @@ of a platform's tables and every refusal has one.
 | `derived_field` | Elastic's `severity` and `risk_score`: both derive from one alert level, with `low` standing for two names; any edit that changes the compiled rule beyond the written field (a Splunk notable's severity) |
 | `forward_normalises` | The forward mapping would not send the text as held: Carbon Black text with a line break (replaced by a space), Splunk, Exabeam and Datadog text with white space at either end, Elastic text with trailing white space, HarfangLab text with a carriage return |
 | `not_own_entry` | A Carbon Black IOC of another rule in the same report |
+| `config_unreadable` | The platform configuration does not load, or a `[[modifiers]]` entry cannot apply to the rule, for a field that reads the block as the deploy sends it (Carbon Black's severity: whether the report is shared); a query is written without reading either |
 | `baseline_failed` | The rule does not compile for the tenant as it stands, so the edit cannot be compared with it |
 | `compiled_from_parts` | A query compiled from parts (`exclusions`, a Datadog query's `rules`), a Sysdig rule's condition (expanded macros and lists), a Google SecOps rule's text, an Exabeam sequence's condition, a Sigma rule's detection, a Bitdefender criteria list, a decomposed YARA rule, a Splunk `advanced` `alert.severity` (it overrides both levels) |
 | `outside_schema` | A held value the block's schema does not take |

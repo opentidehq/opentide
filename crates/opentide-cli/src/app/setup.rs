@@ -105,6 +105,7 @@ impl Run<'_> {
             app_token: pipeline.app_token.get(),
             prune: pipeline.prune.get(),
             drift: pipeline.drift.get(),
+            drift_flags: crate::commands::setup::DriftFlags::from(pipeline),
             backtest: pipeline.backtest.get(),
             stdout: ci.stdout,
             default_branch: pipeline.default_branch.clone(),

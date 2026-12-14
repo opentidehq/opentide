@@ -2797,7 +2797,14 @@ impl Session {
                     .any(|key| key.starts_with(&prefix))
             }
         };
-        let mut issues = configuration_issues(&path, &doc.text, &open, &read, &is_dir);
+        // `drift.toml` is read by the host's drift policy check, which reports
+        // a syntax error as `drift_policy_invalid`: the generic configuration
+        // check would add a `config_parse` for the same fault.
+        let mut issues = if crate::drift_config::reads_it(&path) {
+            Vec::new()
+        } else {
+            configuration_issues(&path, &doc.text, &open, &read, &is_dir)
+        };
         // The tenants' policies against their snapshots (#3453).
         if opentide_analysis::sysdig_setup::is_sysdig_configuration(&path) {
             issues.extend(opentide_analysis::sysdig_setup::issues(
@@ -2811,6 +2818,10 @@ impl Session {
         // against the tenants the same file configures (#3493, #3560).
         if crate::falco_config::is_falco_configuration(&path) {
             placed.extend(self.falco_findings(doc.root, &doc.text));
+        }
+        // The drift policy, read by the host's check (`drift_policy_invalid`).
+        if crate::drift_config::is_drift_configuration(&path) {
+            placed.extend(crate::drift_config::diagnostics(&doc.text));
         }
         placed
     }
@@ -4079,5 +4090,45 @@ mod tests {
         session.touch();
         assert_eq!(names(&session.sysdig_policies(Some(0))), ["Renamed"]);
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// The editor reports a `drift.toml` that does not parse once, as
+    /// `drift_policy_invalid`, never beside a `config_parse`.
+    #[test]
+    fn a_drift_toml_that_does_not_parse_is_only_drift_policy_invalid() {
+        use opentide_workspace::FileSystem;
+        use opentide_workspace::validate::{DriftPolicyCheck, DriftPolicyFault};
+        struct Reads;
+        impl DriftPolicyCheck for Reads {
+            fn check(
+                &self,
+                _: &dyn FileSystem,
+                _: &[std::path::PathBuf],
+                _: &[String],
+            ) -> Vec<DriftPolicyFault> {
+                Vec::new()
+            }
+            fn check_text(&self, _: &str, _: &[String]) -> Vec<DriftPolicyFault> {
+                vec![DriftPolicyFault::new("is not valid TOML").at(10..11)]
+            }
+        }
+        let session = Session::default();
+        let text = "default = \n";
+        let doc = super::Document {
+            language: opentide_core::LanguageId::Config,
+            text: text.to_owned(),
+            version: Some(1),
+            root: None,
+            serial: 0,
+        };
+        let uri = "file:///w/.opentide/configurations/drift.toml";
+        let found =
+            crate::server::with_drift_check(&Reads, || session.configuration_findings(uri, &doc));
+        let codes: Vec<&str> = found.iter().map(|d| d.code.as_str()).collect();
+        assert_eq!(codes, ["drift_policy_invalid"], "{found:?}");
+        // Another configuration file keeps its generic check.
+        let other =
+            session.configuration_findings("file:///w/.opentide/configurations/paths.toml", &doc);
+        assert!(other.iter().any(|d| d.code == "config_parse"), "{other:?}");
     }
 }

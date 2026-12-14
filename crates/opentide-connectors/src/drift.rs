@@ -31,6 +31,7 @@
     )
 )]
 pub mod path;
+pub mod policy;
 
 use opentide_compile::Json;
 use path::Segment;

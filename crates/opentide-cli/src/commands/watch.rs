@@ -138,6 +138,7 @@ fn build_watcher<'a>(
     validate.query_check = Some(&EngineQueries);
     validate.platform_configurations = crate::plugins::configurations();
     validate.compile_check = Some(&opentide_compile::validate::Compilers);
+    validate.drift_policy = Some(&opentide_connectors::drift::policy::Check);
     let roots: Vec<PathBuf> = validate
         .roots()
         .into_iter()
