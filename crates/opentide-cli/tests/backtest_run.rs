@@ -591,11 +591,13 @@ fn a_query_the_tenant_refuses_is_unreachable() {
         vec![row(1, "prod", "unreachable", "warning")]
     );
     assert_eq!(text(&results(&report)[0], "cause"), "query_rejected");
-    assert!(
-        !serde_json::to_string(&report.outcome.data.len())
-            .unwrap()
-            .contains("will not run")
-    );
+    // No word of the tenant's reaches any report: the whole document, not a
+    // count of it.
+    let printed =
+        opentide_cli::json::document_text(&Json::Object(report.outcome.data.clone()), true);
+    assert!(printed.contains("query_rejected"), "{printed}");
+    assert!(!printed.contains("will not run"), "{printed}");
+    assert!(!printed.contains("vendor words"), "{printed}");
 }
 
 /// A failing tenant stops no other: `prod` is measured, `both` refuses.
@@ -931,6 +933,38 @@ fn a_second_run_reads_the_cache() {
     assert_eq!(
         std::fs::read_to_string(ws.path().join(".opentide/cache/backtest/.gitignore")).unwrap(),
         "*\n"
+    );
+}
+
+/// The cache is keyed by who the tenant is: pointing the same tenant name at
+/// another workspace is not served the old workspace's measurement.
+#[test]
+fn a_tenant_pointed_elsewhere_is_not_served_the_old_measurement() {
+    let ws = workspace(&[("a", rule(1, &sentinel_block("PRODUCTION", 4688)))], "");
+    let scripted = Scripted::new(&[(4688, 2)]);
+    let args = Args {
+        tenants: vec!["prod".into()],
+        ..all()
+    };
+    run(ws.path(), &scripted, &args);
+    let sent = scripted.total();
+    let platform = ws
+        .path()
+        .join(".opentide/configurations/platforms/sentinel.toml");
+    let text = std::fs::read_to_string(&platform).unwrap();
+    assert!(text.contains("11111111-2222-4333-8444-555555555555"));
+    std::fs::write(
+        &platform,
+        text.replace(
+            "11111111-2222-4333-8444-555555555555",
+            "11111111-2222-4333-8444-555555555599",
+        ),
+    )
+    .unwrap();
+    run(ws.path(), &scripted, &args);
+    assert!(
+        scripted.total() > sent,
+        "the re-pointed tenant was measured"
     );
 }
 

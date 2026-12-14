@@ -26,7 +26,7 @@ use opentide_compile::backtest::{
     Window,
 };
 use opentide_compile::rule_query::rule_queries;
-use opentide_compile::strategy::StatusStrategy;
+use opentide_compile::strategy::{StatusStrategy, Statuses};
 use opentide_compile::{Json, Owned, Rule, modifiers, preview};
 use opentide_connectors::backtest::Backtester;
 use opentide_connectors::backtest::cache::{Cache, CacheKey};
@@ -569,21 +569,9 @@ fn prepare(shared: &Shared<'_>, entry: &Entry, rule: &Rule) -> Result<Prepared, 
             error.reason
         ))
     })?;
-    // As released: a version in a PREVIEW status is compiled as a RELEASE one.
-    // The strategy is the version's own: a promotion's base is still PREVIEW
-    // where its head is RELEASE.
-    let own = sent
-        .block(entry.platform.as_str())
-        .and_then(opentide_compile::deploy::status)
-        .and_then(|status| shared.owned.statuses.strategy(&status).ok());
-    let released = match released_status(shared.owned) {
-        Some(status)
-            if entry.reached_as == StatusStrategy::Release
-                && own.is_some_and(|own| own != StatusStrategy::Release) =>
-        {
-            modifiers::with_status(&sent, &key, status)
-        }
-        _ => sent.clone().into_owned(),
+    let released = match released_as(&shared.owned.statuses, entry, &sent) {
+        Some(status) => modifiers::with_status(&sent, &key, status),
+        None => sent.clone().into_owned(),
     };
     let compiled = preview::compile_tenant(
         &compile_cx,
@@ -723,10 +711,24 @@ async fn retention_of(
         .await
 }
 
+/// The status a version is compiled under, when it is not its own: a version in
+/// a PREVIEW status is measured as released, so it is compiled as a RELEASE one
+/// (`None` for a version that is one already, or a run that measures as
+/// deployed). The strategy is the **version's own** (`rule`'s block), not the
+/// head's: a promotion's base is still PREVIEW where its head is RELEASE.
+fn released_as<'o>(statuses: &'o Statuses, entry: &Entry, rule: &Rule) -> Option<&'o str> {
+    let own = rule
+        .block(entry.platform.as_str())
+        .and_then(opentide_compile::deploy::status)
+        .and_then(|status| statuses.strategy(&status).ok())?;
+    (entry.reached_as == StatusStrategy::Release && own != StatusStrategy::Release)
+        .then(|| released_status(statuses))
+        .flatten()
+}
+
 /// The first status a RELEASE run deploys.
-fn released_status(owned: &Owned) -> Option<&str> {
-    owned
-        .statuses
+fn released_status(statuses: &Statuses) -> Option<&str> {
+    statuses
         .0
         .iter()
         .find(|(_, strategy)| *strategy == StatusStrategy::Release)
@@ -827,6 +829,66 @@ mod tests {
         assert_eq!(
             Failed::from(ExecError::Rejected(refused)),
             Failed::Unreachable("query_rejected".into())
+        );
+    }
+
+    fn entry(reached_as: StatusStrategy) -> Entry {
+        Entry {
+            candidate: 0,
+            rule: opentide_compile::backtest::RuleRef {
+                uuid: "u".into(),
+                name: "n".into(),
+                path: "p".into(),
+            },
+            platform: PlatformId::Sentinel,
+            tenant: "prod".into(),
+            status: "PRODUCTION".into(),
+            // The head's: a promotion's head is RELEASE.
+            strategy: StatusStrategy::Release,
+            reached_as,
+            change: Change::Modified,
+            disposition: Disposition::Retired,
+        }
+    }
+
+    fn version(status: &str) -> Rule {
+        let text =
+            format!("name: R\nconfigurations:\n  sentinel:\n    status: {status}\n    query: q\n");
+        let document = opentide_schema::node::load(&text).unwrap();
+        Rule::new(document.root_node().unwrap(), None)
+    }
+
+    /// A version is compiled as released by **its own** status: a promotion's
+    /// base (DEVELOPMENT) is compiled under PRODUCTION where its head
+    /// (PRODUCTION) already is, whatever strategy the head has.
+    #[test]
+    fn each_version_is_compiled_under_its_own_status_strategy() {
+        let owned = Statuses(
+            vec![
+                ("DEVELOPMENT".to_owned(), StatusStrategy::Preview),
+                ("PRODUCTION".to_owned(), StatusStrategy::Release),
+            ],
+            None,
+        );
+        let measured_as_released = entry(StatusStrategy::Release);
+        assert_eq!(
+            released_as(&owned, &measured_as_released, &version("DEVELOPMENT")),
+            Some("PRODUCTION"),
+            "a PREVIEW base is compiled as released"
+        );
+        assert_eq!(
+            released_as(&owned, &measured_as_released, &version("PRODUCTION")),
+            None,
+            "a RELEASE version already is"
+        );
+        // `--as-deployed` compiles each as its own status deploys it.
+        assert_eq!(
+            released_as(
+                &owned,
+                &entry(StatusStrategy::Preview),
+                &version("DEVELOPMENT")
+            ),
+            None
         );
     }
 }
