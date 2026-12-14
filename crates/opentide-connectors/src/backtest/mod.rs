@@ -34,7 +34,7 @@ use std::time::Duration;
 use jiff::Timestamp;
 use opentide_analysis::backtest::SourceFilter;
 use opentide_compile::Json;
-use opentide_compile::backtest::{Alert, Observation};
+use opentide_compile::backtest::{Alert, Clock, Observation};
 use opentide_core::LanguageId;
 
 use crate::connector::{BoxFuture, TenantContext, TimeWindow};
@@ -89,6 +89,10 @@ pub struct RowsRequest {
     pub columns: Vec<String>,
     /// A chunk length the planner suggests when the span is long.
     pub chunk_hint: Option<Duration>,
+    /// Which timestamp the span is on: the rule's clock (Sentinel NRT reads on
+    /// ingestion time). The planner sets it from the rule's alert model; there
+    /// is no default.
+    pub clock: Clock,
 }
 
 /// What a row query answers.
@@ -118,6 +122,9 @@ pub struct BinsRequest {
     pub chunk_hint: Option<Duration>,
     /// The width of a bin, the rule's `every`.
     pub bin: Duration,
+    /// Which timestamp the span and the bins are on: the rule's clock. The
+    /// planner sets it; there is no default.
+    pub clock: Clock,
 }
 
 /// One bin of a count query.
@@ -422,7 +429,19 @@ mod tests {
         assert_eq!(by_platform["google_secops"], ["retrohunts"]);
         assert_eq!(by_platform["microsoft_defender"], ["detectionRules"]);
         assert_eq!(by_platform["datadog"], ["siem-historical-detections"]);
-        assert_eq!(by_platform["sentinel"], ["alertRules"]);
+        assert_eq!(
+            by_platform["sentinel"],
+            [
+                "alertRules",
+                "Microsoft.SecurityInsights",
+                "incidents",
+                "bookmarks",
+                "management.azure.com",
+                "ARM_ENDPOINT",
+                "ARM_SCOPE",
+                "ALERT_RULES_API_VERSION",
+            ]
+        );
         assert_eq!(by_platform["splunk"], ["saved/searches"]);
         assert_eq!(by_platform["carbon_black_cloud"], ["watchlistmgr"]);
         for id in ["sentinel_one", "crowdstrike", "exabeam"] {

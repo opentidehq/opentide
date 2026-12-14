@@ -41,6 +41,7 @@ fn options(provider: Provider, platforms: &[&str], available: &[&str]) -> Option
         app_token: false,
         prune: true,
         drift: false,
+        drift_options: opentide_compile::ci::DriftOptions::default(),
         backtest: true,
         backtest_platforms: available.iter().map(|name| (*name).to_owned()).collect(),
         user_region: None,
@@ -415,7 +416,8 @@ fn a_gitlab_schedule_starts_no_backtest_job() {
         .unwrap();
     assert_eq!(
         rules[0].get("if").and_then(Json::as_str),
-        Some("$CI_PIPELINE_SOURCE == \"schedule\"")
+        // Neither a schedule nor a drift pipeline run by hand starts it.
+        Some("$CI_PIPELINE_SOURCE == \"schedule\" || $OPENTIDE_DRIFT == \"true\"")
     );
     assert_eq!(rules[0].get("when").and_then(Json::as_str), Some("never"));
 }
