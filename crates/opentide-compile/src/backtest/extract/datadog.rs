@@ -350,19 +350,15 @@ fn recurrence(
             "schedule.timezone {zone:?} is not a time zone"
         )));
     }
-    // `start` is a time on the zone's clock, which the schedule keeps as written
-    // (a UTC timestamp of the same digits): a start in a skipped hour keeps its
-    // time of day for every later run.
+    // `start` is a time on the zone's clock, which the schedule keeps as written:
+    // a start in a skipped hour keeps its time of day for every later run.
     let start = start_text
         .map(|start| {
-            let local: DateTime = start.parse().map_err(|_| {
+            start.parse::<DateTime>().map_err(|_| {
                 Unsupported::Kind(format!(
                     "schedule.start {start:?} is not YYYY-MM-DDThh:mm:ss"
                 ))
-            })?;
-            jiff::tz::TimeZone::UTC
-                .to_timestamp(local)
-                .map_err(|_| Unsupported::Kind(format!("schedule.start {start:?} is out of range")))
+            })
         })
         .transpose()?;
     if !matches!(zone, "UTC" | "Etc/UTC") {
@@ -896,7 +892,7 @@ mod tests {
                 Schedule::Recurrence { start, .. } => start.map(|start| start.to_string()),
                 other => panic!("{other:?}"),
             },
-            Some("2026-12-01T08:30:00Z".to_owned())
+            Some("2026-12-01T08:30:00".to_owned())
         );
         // Nothing is said of the zone or the start.
         assert!(

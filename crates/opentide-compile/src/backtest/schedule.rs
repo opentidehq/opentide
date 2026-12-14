@@ -23,6 +23,8 @@ use zone::Zone;
 const MAX_RUNS: usize = 1_000_000;
 
 const ZERO_INTERVAL: NotModelled = NotModelled::new("schedule::runs (an interval of zero)");
+const START_RANGE: NotModelled =
+    NotModelled::new("schedule::runs (a start outside the years 1 to 9999)");
 const TOO_MANY: NotModelled = NotModelled::new("schedule::runs (more than 1,000,000 runs)");
 
 /// `t` in seconds since the epoch, rounded up.
@@ -115,11 +117,11 @@ pub enum Schedule {
         rrule: String,
         /// The zone it is in.
         zone: String,
-        /// The first time it may fire at (`schedule.start`), **as the wall
-        /// clock of `zone` reads it, written as a UTC timestamp**: `start` of
-        /// `2027-03-28T02:30:00Z` in Paris is 02:30 there, a time the clock
-        /// skips, which keeps its time of day for every later run (`zone.rs`).
-        start: Option<Timestamp>,
+        /// The first time it may fire at (`schedule.start`): a time on the
+        /// clock of `zone`, with no offset, resolved only by [`Schedule::runs`].
+        /// `2027-03-28T02:30:00` in Paris is a time the clock skips, which
+        /// keeps its time of day for every later run (`zone.rs`).
+        start: Option<jiff::civil::DateTime>,
         /// How far back a run reads.
         lookback: Duration,
         /// How long before the run the read ends.
@@ -263,7 +265,13 @@ impl Schedule {
                 // the wall clock and the instant of the series' first time: an
                 // anchor is an instant, a `start` is a wall clock
                 let start = match start {
-                    Some(wall) => (wall.as_second(), zone.instant(wall.as_second())?),
+                    Some(wall) => {
+                        let wall = jiff::tz::TimeZone::UTC
+                            .to_timestamp(*wall)
+                            .map_err(|_| START_RANGE)?
+                            .as_second();
+                        (wall, zone.instant(wall)?)
+                    }
                     None => {
                         let anchor = i64::try_from(anchor.as_secs()).unwrap_or(0);
                         (zone.local(anchor), anchor)
@@ -458,6 +466,11 @@ pub fn duration_text(duration: Duration) -> String {
 mod tests {
     use super::*;
 
+    /// A time on a zone's clock, as a `Recurrence` start is.
+    fn civil(text: &str) -> jiff::civil::DateTime {
+        text.parse().unwrap()
+    }
+
     fn ts(text: &str) -> Timestamp {
         text.parse().unwrap()
     }
@@ -483,7 +496,7 @@ mod tests {
         Schedule::Recurrence {
             rrule: "FREQ=DAILY;BYHOUR=9".into(),
             zone: "UTC".into(),
-            start: Some(ts("2026-12-01T00:00:00Z")),
+            start: Some(civil("2026-12-01T00:00:00")),
             lookback: 6 * HOUR,
             delay: 3 * MINUTE,
             clock: Clock::Event,
@@ -719,7 +732,7 @@ mod tests {
         Schedule::Recurrence {
             rrule: rrule.into(),
             zone: "UTC".into(),
-            start: start.map(ts),
+            start: start.map(civil),
             lookback: HOUR,
             delay: Duration::ZERO,
             clock: Clock::Event,
@@ -1504,7 +1517,7 @@ mod tests {
         let window = win("2026-12-01T00:00:00Z", "2026-12-04T00:00:00Z");
         assert_eq!(
             times(
-                &rule_of("FREQ=DAILY;BYHOUR=9", Some("2026-12-01T00:00:00Z")),
+                &rule_of("FREQ=DAILY;BYHOUR=9", Some("2026-12-01T00:00:00")),
                 &window,
                 Duration::ZERO
             ),
@@ -1517,7 +1530,7 @@ mod tests {
         // the start's time of day when no BY part names one
         assert_eq!(
             times(
-                &rule_of("FREQ=DAILY", Some("2026-12-01T08:30:00Z")),
+                &rule_of("FREQ=DAILY", Some("2026-12-01T08:30:00")),
                 &window,
                 Duration::ZERO
             ),
@@ -1529,7 +1542,7 @@ mod tests {
         );
         assert_eq!(
             times(
-                &rule_of("FREQ=DAILY;BYHOUR=9", Some("2026-12-01T08:30:00Z")),
+                &rule_of("FREQ=DAILY;BYHOUR=9", Some("2026-12-01T08:30:00")),
                 &window,
                 Duration::ZERO
             ),
@@ -1543,7 +1556,7 @@ mod tests {
             times(
                 &rule_of(
                     "FREQ=DAILY;BYHOUR=9,17;BYMINUTE=0,30",
-                    Some("2026-12-02T00:00:00Z")
+                    Some("2026-12-02T00:00:00")
                 ),
                 &window,
                 Duration::ZERO
@@ -1567,7 +1580,7 @@ mod tests {
         // the 09:00 of the 1st is before a start at 10:00
         assert_eq!(
             times(
-                &rule_of("FREQ=DAILY;BYHOUR=9", Some("2026-12-01T10:00:00Z")),
+                &rule_of("FREQ=DAILY;BYHOUR=9", Some("2026-12-01T10:00:00")),
                 &window,
                 Duration::ZERO
             ),
@@ -1575,7 +1588,7 @@ mod tests {
         );
         assert!(
             times(
-                &rule_of("FREQ=DAILY", Some("2026-12-05T00:00:00Z")),
+                &rule_of("FREQ=DAILY", Some("2026-12-05T00:00:00")),
                 &window,
                 Duration::ZERO
             )
@@ -1584,7 +1597,7 @@ mod tests {
         // a start exactly at a fire time is in
         assert_eq!(
             times(
-                &rule_of("FREQ=DAILY;BYHOUR=9", Some("2026-12-02T09:00:00Z")),
+                &rule_of("FREQ=DAILY;BYHOUR=9", Some("2026-12-02T09:00:00")),
                 &window,
                 Duration::ZERO
             ),
@@ -1619,7 +1632,7 @@ mod tests {
         let window = win("2026-12-01T00:00:00Z", "2026-12-02T04:00:00Z");
         assert_eq!(
             times(
-                &rule_of("FREQ=HOURLY;INTERVAL=6", Some("2026-12-01T03:00:00Z")),
+                &rule_of("FREQ=HOURLY;INTERVAL=6", Some("2026-12-01T03:00:00")),
                 &window,
                 Duration::ZERO
             ),
@@ -1636,7 +1649,7 @@ mod tests {
             times(
                 &rule_of(
                     "FREQ=HOURLY;INTERVAL=12;BYMINUTE=0,30",
-                    Some("2026-12-01T03:00:00Z")
+                    Some("2026-12-01T03:00:00")
                 ),
                 &window,
                 Duration::ZERO
@@ -1653,7 +1666,7 @@ mod tests {
         // BYHOUR limits an hourly rule
         assert_eq!(
             times(
-                &rule_of("FREQ=HOURLY;BYHOUR=9,10", Some("2026-12-01T00:00:00Z")),
+                &rule_of("FREQ=HOURLY;BYHOUR=9,10", Some("2026-12-01T00:00:00")),
                 &win("2026-12-01T00:00:00Z", "2026-12-02T00:00:00Z"),
                 Duration::ZERO
             ),
@@ -1666,7 +1679,7 @@ mod tests {
         let window = win("2026-12-01T00:00:00Z", "2026-12-01T01:00:00Z");
         assert_eq!(
             times(
-                &rule_of("FREQ=MINUTELY;INTERVAL=30", Some("2026-12-01T00:00:00Z")),
+                &rule_of("FREQ=MINUTELY;INTERVAL=30", Some("2026-12-01T00:00:00")),
                 &window,
                 Duration::ZERO
             ),
@@ -1675,7 +1688,7 @@ mod tests {
         let minute = win("2026-12-01T00:00:00Z", "2026-12-01T00:01:00Z");
         assert_eq!(
             times(
-                &rule_of("FREQ=SECONDLY;INTERVAL=20", Some("2026-12-01T00:00:05Z")),
+                &rule_of("FREQ=SECONDLY;INTERVAL=20", Some("2026-12-01T00:00:05")),
                 &minute,
                 Duration::ZERO
             ),
@@ -1687,7 +1700,7 @@ mod tests {
         );
         assert_eq!(
             times(
-                &rule_of("FREQ=MINUTELY;BYSECOND=10,40", Some("2026-12-01T00:00:00Z")),
+                &rule_of("FREQ=MINUTELY;BYSECOND=10,40", Some("2026-12-01T00:00:00")),
                 &minute,
                 Duration::ZERO
             ),
@@ -1701,7 +1714,7 @@ mod tests {
         // the start is a Tuesday (the 1st): its own week's Monday is before it
         assert_eq!(
             times(
-                &rule_of("FREQ=WEEKLY;BYDAY=MO,FR", Some("2026-12-01T10:00:00Z")),
+                &rule_of("FREQ=WEEKLY;BYDAY=MO,FR", Some("2026-12-01T10:00:00")),
                 &window,
                 Duration::ZERO
             ),
@@ -1715,7 +1728,7 @@ mod tests {
         // no BYDAY: the start's weekday
         assert_eq!(
             times(
-                &rule_of("FREQ=WEEKLY", Some("2026-12-01T10:00:00Z")),
+                &rule_of("FREQ=WEEKLY", Some("2026-12-01T10:00:00")),
                 &window,
                 Duration::ZERO
             ),
@@ -1726,7 +1739,7 @@ mod tests {
             times(
                 &rule_of(
                     "FREQ=WEEKLY;INTERVAL=2;BYDAY=MO",
-                    Some("2026-12-01T10:00:00Z")
+                    Some("2026-12-01T10:00:00")
                 ),
                 &win("2026-12-01T00:00:00Z", "2027-01-05T00:00:00Z"),
                 Duration::ZERO
@@ -1739,7 +1752,7 @@ mod tests {
             times(
                 &rule_of(
                     "FREQ=WEEKLY;WKST=SU;BYDAY=SU,MO",
-                    Some("2026-12-02T10:00:00Z")
+                    Some("2026-12-02T10:00:00")
                 ),
                 &win("2026-12-02T00:00:00Z", "2026-12-16T00:00:00Z"),
                 Duration::ZERO
@@ -1758,7 +1771,7 @@ mod tests {
         let window = win("2026-12-01T00:00:00Z", "2026-12-22T00:00:00Z");
         assert_eq!(
             times(
-                &rule_of("FREQ=DAILY;BYDAY=MO", Some("2026-12-01T00:00:00Z")),
+                &rule_of("FREQ=DAILY;BYDAY=MO", Some("2026-12-01T00:00:00")),
                 &window,
                 Duration::ZERO
             ),
@@ -1773,7 +1786,7 @@ mod tests {
             times(
                 &rule_of(
                     "FREQ=DAILY;UNTIL=20261203T000000Z",
-                    Some("2026-12-01T00:00:00Z")
+                    Some("2026-12-01T00:00:00")
                 ),
                 &window,
                 Duration::ZERO
@@ -1786,7 +1799,7 @@ mod tests {
         );
         assert_eq!(
             times(
-                &rule_of("FREQ=DAILY;UNTIL=20261202", Some("2026-12-01T09:00:00Z")),
+                &rule_of("FREQ=DAILY;UNTIL=20261202", Some("2026-12-01T09:00:00")),
                 &window,
                 Duration::ZERO
             ),
@@ -1806,7 +1819,7 @@ mod tests {
             "FREQ=DAILY;RDATE=20261201",
         ] {
             assert_eq!(
-                not_modelled(&rule_of(rule, Some("2026-12-01T00:00:00Z")), &window),
+                not_modelled(&rule_of(rule, Some("2026-12-01T00:00:00")), &window),
                 "schedule::runs (a recurrence rule key it does not model)",
                 "{rule}"
             );
@@ -1815,7 +1828,7 @@ mod tests {
             not_modelled(
                 &rule_of(
                     "FREQ=DAILY;DTSTART=20261201T000000Z",
-                    Some("2026-12-01T00:00:00Z")
+                    Some("2026-12-01T00:00:00")
                 ),
                 &window
             ),
@@ -1826,7 +1839,7 @@ mod tests {
             "FREQ=DAILY;INTERVAL=1;UNTIL=20261231;WKST=MO;BYSECOND=0;BYMINUTE=0;BYHOUR=9;BYDAY=TU";
         assert_eq!(
             times(
-                &rule_of(all, Some("2026-12-01T00:00:00Z")),
+                &rule_of(all, Some("2026-12-01T00:00:00")),
                 &window,
                 Duration::ZERO
             ),
@@ -1841,13 +1854,13 @@ mod tests {
         let year = win("2026-01-01T00:00:00Z", "2027-01-01T00:00:00Z");
         let rule = "FREQ=SECONDLY;BYHOUR=23;BYMINUTE=59;BYSECOND=59";
         assert_eq!(
-            not_modelled(&rule_of(rule, Some("2026-01-01T00:00:00Z")), &year),
+            not_modelled(&rule_of(rule, Some("2026-01-01T00:00:00")), &year),
             "schedule::runs (a recurrence rule over more than 10,000,000 periods)"
         );
         // 90 days of seconds (7,776,000 periods) is walked
         let days = win("2026-09-01T00:00:00Z", "2026-11-30T00:00:00Z");
         let list = times(
-            &rule_of(rule, Some("2026-09-01T00:00:00Z")),
+            &rule_of(rule, Some("2026-09-01T00:00:00")),
             &days,
             Duration::ZERO,
         );
@@ -1898,7 +1911,7 @@ mod tests {
             ),
         ] {
             assert_eq!(
-                not_modelled(&rule_of(rule, Some("2026-12-01T00:00:00Z")), &window),
+                not_modelled(&rule_of(rule, Some("2026-12-01T00:00:00")), &window),
                 what,
                 "{rule}"
             );
@@ -1921,7 +1934,7 @@ mod tests {
             "BYHOUR=9",
         ] {
             assert_eq!(
-                not_modelled(&rule_of(rule, Some("2026-12-01T00:00:00Z")), &window),
+                not_modelled(&rule_of(rule, Some("2026-12-01T00:00:00")), &window),
                 "schedule::runs (a recurrence rule it cannot read)",
                 "{rule:?}"
             );
@@ -1955,7 +1968,7 @@ mod tests {
             Schedule::Recurrence {
                 rrule: "FREQ=HOURLY".into(),
                 zone: "UTC".into(),
-                start: Some(ts("2026-12-01T00:00:00Z")),
+                start: Some(civil("2026-12-01T00:00:00")),
                 lookback: 2 * HOUR,
                 delay: 5 * MINUTE,
                 clock: Clock::Event,
@@ -1988,7 +2001,7 @@ mod tests {
         Schedule::Recurrence {
             rrule: rrule.into(),
             zone: zone.into(),
-            start: Some(ts(start)),
+            start: Some(civil(start)),
             lookback: HOUR,
             delay: Duration::ZERO,
             clock: Clock::Event,
@@ -2019,11 +2032,7 @@ mod tests {
         );
         assert_eq!(
             times(
-                &zoned_rule(
-                    "FREQ=DAILY;BYHOUR=9",
-                    "Europe/Paris",
-                    "2027-03-01T00:00:00Z"
-                ),
+                &zoned_rule("FREQ=DAILY;BYHOUR=9", "Europe/Paris", "2027-03-01T00:00:00"),
                 &spring,
                 Duration::ZERO
             ),
@@ -2046,11 +2055,7 @@ mod tests {
         );
         assert_eq!(
             times(
-                &zoned_rule(
-                    "FREQ=DAILY;BYHOUR=9",
-                    "Europe/Paris",
-                    "2027-10-01T00:00:00Z"
-                ),
+                &zoned_rule("FREQ=DAILY;BYHOUR=9", "Europe/Paris", "2027-10-01T00:00:00"),
                 &autumn,
                 Duration::ZERO
             ),
@@ -2087,7 +2092,7 @@ mod tests {
                 &zoned_rule(
                     "FREQ=DAILY;BYHOUR=2;BYMINUTE=30",
                     "Europe/Paris",
-                    "2027-03-01T00:00:00Z"
+                    "2027-03-01T00:00:00"
                 ),
                 &window,
                 Duration::ZERO
@@ -2159,7 +2164,7 @@ mod tests {
                 &zoned_rule(
                     "FREQ=DAILY;BYHOUR=2;BYMINUTE=30",
                     "Europe/Paris",
-                    "2027-10-01T00:00:00Z"
+                    "2027-10-01T00:00:00"
                 ),
                 &window,
                 Duration::ZERO
@@ -2175,7 +2180,7 @@ mod tests {
         let window = win("2027-10-30T22:00:00Z", "2027-10-31T03:00:00Z");
         assert_eq!(
             times(
-                &zoned_rule("FREQ=HOURLY", "Europe/Paris", "2027-10-01T00:00:00Z"),
+                &zoned_rule("FREQ=HOURLY", "Europe/Paris", "2027-10-01T00:00:00"),
                 &window,
                 Duration::ZERO
             ),
@@ -2193,7 +2198,7 @@ mod tests {
                 &zoned_rule(
                     "FREQ=HOURLY;BYHOUR=2",
                     "Europe/Paris",
-                    "2027-10-01T00:00:00Z"
+                    "2027-10-01T00:00:00"
                 ),
                 &window,
                 Duration::ZERO
@@ -2208,7 +2213,7 @@ mod tests {
                 &zoned_rule(
                     "FREQ=HOURLY;BYHOUR=2",
                     "Europe/Paris",
-                    "2027-03-01T00:00:00Z"
+                    "2027-03-01T00:00:00"
                 ),
                 &spring,
                 Duration::ZERO
@@ -2220,7 +2225,7 @@ mod tests {
                 &zoned_rule(
                     "FREQ=HOURLY;BYHOUR=3",
                     "Europe/Paris",
-                    "2027-03-01T00:00:00Z"
+                    "2027-03-01T00:00:00"
                 ),
                 &spring,
                 Duration::ZERO
@@ -2238,7 +2243,7 @@ mod tests {
                 &zoned_rule(
                     "FREQ=WEEKLY;BYDAY=SU,MO;BYHOUR=9",
                     "Europe/Paris",
-                    "2027-03-01T00:00:00Z"
+                    "2027-03-01T00:00:00"
                 ),
                 &window,
                 Duration::ZERO
@@ -2533,7 +2538,7 @@ mod tests {
                 &zoned_rule(
                     "FREQ=DAILY;BYHOUR=2;BYMINUTE=30",
                     "Australia/Sydney",
-                    "2027-10-01T00:00:00Z"
+                    "2027-10-01T00:00:00"
                 ),
                 &gap,
                 Duration::ZERO
@@ -2561,7 +2566,7 @@ mod tests {
                 &zoned_rule(
                     "FREQ=DAILY;BYHOUR=2;BYMINUTE=30",
                     "Australia/Sydney",
-                    "2027-04-01T00:00:00Z"
+                    "2027-04-01T00:00:00"
                 ),
                 &fold,
                 Duration::ZERO
@@ -2576,7 +2581,7 @@ mod tests {
         // Sydney's fold: 02:00 AEDT and 02:00 AEST are both the hour 2
         assert_eq!(
             times(
-                &rule("Australia/Sydney", "2027-04-01T00:00:00Z"),
+                &rule("Australia/Sydney", "2027-04-01T00:00:00"),
                 &win("2027-04-03T13:00:00Z", "2027-04-03T18:00:00Z"),
                 Duration::ZERO
             ),
@@ -2585,7 +2590,7 @@ mod tests {
         // Sydney's gap: hour 2 is shifted to 03:00 AEDT, once
         assert_eq!(
             times(
-                &rule("Australia/Sydney", "2027-10-01T00:00:00Z"),
+                &rule("Australia/Sydney", "2027-10-01T00:00:00"),
                 &win("2027-10-02T14:00:00Z", "2027-10-02T18:00:00Z"),
                 Duration::ZERO
             ),
@@ -2594,7 +2599,7 @@ mod tests {
         // New York's gap, 02:00 EST to 03:00 EDT at 07:00 UTC: once, at 03:00 EDT
         assert_eq!(
             times(
-                &rule("America/New_York", "2027-03-01T00:00:00Z"),
+                &rule("America/New_York", "2027-03-01T00:00:00"),
                 &win("2027-03-14T05:00:00Z", "2027-03-14T10:00:00Z"),
                 Duration::ZERO
             ),
@@ -2606,7 +2611,7 @@ mod tests {
                 &zoned_rule(
                     "FREQ=HOURLY;BYHOUR=1",
                     "America/New_York",
-                    "2027-11-01T00:00:00Z"
+                    "2027-11-01T00:00:00"
                 ),
                 &win("2027-11-07T04:00:00Z", "2027-11-07T08:00:00Z"),
                 Duration::ZERO
@@ -2618,7 +2623,7 @@ mod tests {
             &zoned_rule(
                 "FREQ=MINUTELY;BYHOUR=2",
                 "Europe/Paris",
-                "2027-03-01T00:00:00Z",
+                "2027-03-01T00:00:00",
             ),
             &win("2027-03-28T00:00:00Z", "2027-03-28T03:00:00Z"),
             Duration::ZERO,
@@ -2649,7 +2654,7 @@ mod tests {
                 &zoned_rule(
                     "FREQ=HOURLY;BYHOUR=2",
                     "Australia/Lord_Howe",
-                    "2027-10-01T00:00:00Z"
+                    "2027-10-01T00:00:00"
                 ),
                 &win("2027-10-02T14:00:00Z", "2027-10-02T17:00:00Z"),
                 Duration::ZERO
@@ -2674,12 +2679,38 @@ mod tests {
     }
 
     #[test]
+    fn in_utc_a_civil_start_is_the_instant_it_names() {
+        // the same runs as a start that was an instant: UTC has no offset
+        let window = win("2026-12-01T00:00:00Z", "2026-12-02T00:00:00Z");
+        for zone in ["UTC", "Etc/UTC"] {
+            let schedule = Schedule::Recurrence {
+                rrule: "FREQ=HOURLY;INTERVAL=5".into(),
+                zone: zone.into(),
+                start: Some(civil("2026-12-01T03:20:00")),
+                lookback: HOUR,
+                delay: Duration::ZERO,
+                clock: Clock::Event,
+            };
+            assert_eq!(
+                times(&schedule, &window, Duration::ZERO),
+                vec![
+                    "2026-12-01T03:20:00Z",
+                    "2026-12-01T08:20:00Z",
+                    "2026-12-01T13:20:00Z",
+                    "2026-12-01T18:20:00Z",
+                    "2026-12-01T23:20:00Z",
+                ]
+            );
+        }
+    }
+
+    #[test]
     fn a_start_in_the_skipped_hour_does_not_move_every_later_run() {
         // `start` is a wall clock: 02:30 in Paris on 2027-03-28 does not exist, so
         // the first run is 03:30 CEST, and the days after are 02:30 CEST, not 03:30
         assert_eq!(
             times(
-                &zoned_rule("FREQ=DAILY", "Europe/Paris", "2027-03-28T02:30:00Z"),
+                &zoned_rule("FREQ=DAILY", "Europe/Paris", "2027-03-28T02:30:00"),
                 &win("2027-03-28T00:00:00Z", "2027-03-31T00:00:00Z"),
                 Duration::ZERO
             ),
