@@ -564,6 +564,18 @@ fn streams(text: &mut String, view: View, stdout: &str, stderr: &str) {
     }
 }
 
+/// How many days before the run's own a command's output reaches back: `query`
+/// starts 24 hours ago, and a backtest's default window starts 14 days before
+/// its end (a day later, when the run is in the first hour of a UTC day), so
+/// both ends of it are the clock.
+pub fn recent_reach(command_dir: &str) -> u64 {
+    match command_dir {
+        "query" | "validate.query" => 7,
+        "backtest" => 15,
+        _ => 0,
+    }
+}
+
 /// The goldens' normaliser for `case`: its root's paths, the clock (the
 /// dates the run spans and, for `query`'s default window, the week before),
 /// and the case's own rules, with the UUIDs no run mints (the fixture's, the
@@ -600,7 +612,7 @@ fn normaliser(
     let mut dates = vec![day(started, 0), day(std::time::SystemTime::now(), 0)];
     dates.dedup();
     let dates = clock(dates);
-    let windowed = matches!(case.command_dir.as_str(), "query" | "validate.query");
+    let reach = recent_reach(case.command_dir.as_str());
     let mut known_uuids = std::collections::BTreeSet::new();
     if case.normalise.contains(&Rule::FreshUuids) {
         for arg in &case.args {
@@ -631,11 +643,7 @@ fn normaliser(
                 }))
                 .collect(),
             dates,
-            recent_dates: if windowed {
-                clock((1..=7).map(|days| day(started, days)).collect())
-            } else {
-                Vec::new()
-            },
+            recent_dates: clock((1..=reach).map(|days| day(started, days)).collect()),
             known_uuids,
             git_version: git_version(),
             engine_version: Some(opentide_analysis::VERSION.to_owned()),
@@ -1392,6 +1400,35 @@ pub fn package_uuids() -> &'static std::collections::BTreeSet<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A backtest's default window starts 14 days before its end, which is
+    /// the last midnight an hour before now: at any time of any day, both its
+    /// ends are within the days the harness takes for the clock, so a
+    /// snapshot of `--plan` holds on every day (a literal `from` would fail
+    /// the next one).
+    #[test]
+    fn a_backtest_window_is_within_the_days_taken_for_the_clock() {
+        let reach = recent_reach("backtest");
+        for now in [
+            "2026-12-14T00:00:00Z",
+            "2026-12-14T00:59:59Z",
+            "2026-12-14T01:00:00Z",
+            "2026-12-14T23:59:59Z",
+            "2027-01-01T00:30:00Z",
+        ] {
+            let now: jiff::Timestamp = now.parse().unwrap();
+            let window = opentide_compile::backtest::Window::ending_before(now, 14);
+            let today = jiff::tz::Offset::UTC.to_datetime(now).date();
+            let from = jiff::tz::Offset::UTC.to_datetime(window.from).date();
+            let back = i64::from((today - from).get_days());
+            assert!(
+                (14..=i64::try_from(reach).unwrap()).contains(&back),
+                "{now}: from is {back} days back, reach {reach}"
+            );
+        }
+        assert_eq!(recent_reach("query"), 7);
+        assert_eq!(recent_reach("deploy"), 0);
+    }
 
     const SARIF: &str = r#"{"runs":[{"tool":{"driver":{"rules":[
         {"id":"a_code","name":"ACode","helpUri":"u#a","defaultConfiguration":{"level":"error"}},

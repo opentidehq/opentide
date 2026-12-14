@@ -56,6 +56,7 @@ fn measurement(daily: &[u32]) -> Measurement {
             runs: 336,
         }),
         would_deactivate: false,
+        phase_peak: None,
     }
 }
 
@@ -74,6 +75,7 @@ fn unmeasured() -> Measurement {
         window: window(),
         schedule_summary: None,
         would_deactivate: false,
+        phase_peak: None,
     }
 }
 

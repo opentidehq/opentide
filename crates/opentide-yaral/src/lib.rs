@@ -30,6 +30,7 @@ pub mod assist;
 pub mod catalog;
 mod catalog_model;
 mod check;
+pub mod inspect;
 // `assist`'s path before ADR 0017's layout (#2239), kept for its callers.
 pub use assist as editor;
 mod highlight;

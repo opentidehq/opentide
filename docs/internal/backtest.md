@@ -101,10 +101,10 @@ replacement of one function body inside one file.
 | `correlate::correlate` | `(&AlertModel, &[Observation]) -> Result<Vec<Observation>, SimError>` | `simulate/correlate.rs` | 05b |
 | `budget::resolve` | `(&BacktestConfig, &RuleFacts, today: Date) -> Result<ResolvedBudget, NotModelled>` | `budget.rs` | 02 |
 | `gate::grade` | `(&Measurement, &ResolvedBudget, Option<&Measurement>, &GateContext) -> Result<Graded, NotModelled>` | `gate.rs` | 03 |
-| `analysis::backtest::classify` and the rest | `(LanguageId, &str) -> QueryShape`, `time_relative`, `rebase` (`-> Result<Rebase, NotRebasable>`, below), `source_filter`, each dispatching to a language's file | `backtest/{kql,spl,cql,exabeam,lucene}.rs` | 06a, 06b |
+| `analysis::backtest::classify` and the rest | `(LanguageId, &str) -> QueryShape`, `time_relative`, `rebase` (`-> Result<Rebase, NotRebasable>`, below), `source_filter`, each dispatching to a language's file | `backtest/{kql,spl,cql,exabeam,lucene}.rs` (and `datadog.rs`, its `source_filter` alone) | 06a, 06b, 11i |
 | `plan::plan` | `(&PlanInput) -> Result<Plan, NotModelled>`; a `PlannedQuery` holds its `PlannedRequest` (rows, bins, source or native, with text and language), its label and its `(phase, run)` | `plan.rs` | 07 |
 | `exec::execute` | `(&dyn Backtester, TenantContext, &Plan, ExecInput) -> BoxFuture<Result<Measurement, ExecError>>`; `ExecInput` holds the window, the time budget left of `timeout`, and the cache | `exec.rs` | 08 |
-| `CacheKey::of` | `(&Json, &AlertModel, &str, &Window) -> Result<CacheKey, NotModelled>` | `cache.rs` | 08 |
+| `CacheKey::of` | `(&Json, &AlertModel, &str, &Window) -> CacheKey` (infallible: a SHA-256 of the four, each length-prefixed); `exec` puts everything else that changes an answer in the first (below) | `cache.rs` | 08 |
 
 `rebase` returns `Result<Rebase, NotRebasable>` (changed in 06a, #3642, with the orchestrator's approval; nothing
 called it before):
@@ -193,8 +193,8 @@ security error, is `Authentication`, and the executor falls back to a replay). R
 hands one `native()` request. Elastic sets it to one UTC day so daily counts stay whole. Kibana's preview has
 60 seconds of wall-clock per call (`PREVIEW_TIMEOUT`), so `native()` splits its window into preview calls itself:
 the first replays 6 runs, the next are sized from how long it took (`invocations_per_call`), and every internal
-boundary is a `state_reset`. A backtest tenant must be connected with `backtest::elastic::http_settings()`
-(75 s), because the transport gives every call the tenant's read timeout. A 502 or 504 from a proxy in front of
+boundary is a `state_reset`. A backtest tenant's client waits `Limits.request_timeout`
+(`PREVIEW_WAIT`, 75 s), which `backtest_connection` applies, because the transport gives every call the tenant's read timeout. A 502 or 504 from a proxy in front of
 Kibana is `Inconclusive` (the tenant answered): the planner should shrink the call, not call the tenant
 `unreachable`. Sentinel maps its cut query to `truncated` because its chunk still holds a partial table; a cut
 Elastic preview returns no counts at all, so "cannot say" (`Inconclusive`) is the honest answer, and the executor
@@ -205,6 +205,106 @@ rule is `truncated`, a lower bound with the later days empty. A per-UTC-day `dat
 would count without a document cap; it is a follow-up (see the PR for #3650). A preview's `logs[].warnings`
 other than the maximum-alert warning make the count unknown, so `native()` returns `Inconclusive` rather than a
 complete 0; `NativeAlerts` has no `partial` flag.
+
+### Google SecOps (11h)
+
+Native, through the test rule (`v1alpha legacy:legacyRunTestRule`), which persists nothing. A retrohunt persists
+detections and raises SOAR alerts, so it is never used. The request and answer shapes (`detectionTime`,
+`timeWindow`, `progressPercent`, `tooManyDetections`, `warnings`, `error.code`) are **synthetic**, read from the API
+reference and not recorded; the capability stays `no` until 18's probe.
+
+**`Limits.native_chunk` is the test window, 14 days.** One `native()` request covers up to 14 days (the planner
+aligns it to UTC days) and `native()` cuts longer ones into calls of at most 14 days itself: a window of 14 days is
+one call, 14 days and a second is two. Every boundary inside the request is a `state_reset`, as the start of any
+request after the first. The test rule has 3 calls a minute: a `Pace` held by the connector (one run at a time,
+`Pacer` of 3 a minute, shared by the process, queued and not refused).
+
+**Request timeout.** `Limits.request_timeout` is `REQUEST_TIMEOUT` (12 minutes: the 10-minute `SERVER_WAIT`,
+**unverified**, the API states no bound, and a margin). The transport waits for an answer's head for the tenant's
+`HttpSettings.timeout` plus its connect timeout and a request's own `.timeout()` cannot lengthen that, so the backtest
+connection is built with `exec::http_settings`, which raises the tenant's timeout to the limit; this file sets no
+per-request timeout. A tenant connected without it cuts a longer run and ends `incomplete`. A client timeout, a `504`
+and a stream that stops before `progressPercent` reaches 100 are a cut call: `ConnectorError::Inconclusive`, and the
+executor must end the tenant `incomplete`, never `within`.
+
+**Retries are ours.** No request is `.idempotent()`; a `429`, `502`, `503` or `408` is resent by the file's own loop
+(`Pace::retrying`, 3 resends, `Retry-After` honoured, at most two minutes), and every send takes its place in the
+window again. A `504` is never sent again: a long run would run again. A `401` or `403` is `Authentication`, sent
+once.
+
+**Every message is read.** The answer is a streamed array of messages. An `error` in any message is the call's,
+classed by its `code` (the gRPC status, or the `status` name when there is no number), never by its message words:
+`UNAUTHENTICATED` and `PERMISSION_DENIED` are `Authentication` (the executor ends the tenant `unreachable`);
+`RESOURCE_EXHAUSTED`, `ABORTED`, `DEADLINE_EXCEEDED`, `INTERNAL` and `UNAVAILABLE` are `Inconclusive`; anything else is
+a rule the test rule refused (`Refused`). A non-blank `warnings` entry (the rule matched nothing because its data is
+missing) is `Inconclusive` in fixed words, never a complete 0; `NativeAlerts` has no `partial` flag. A detection with
+no readable time is an error, never dropped.
+
+**Counting.** A detection counts at its `detectionTime`, else the end of its `timeWindow`, only inside its own call's
+`[start, end)`, so adjacent calls tile (a detection at a boundary counts once). One `id` seen twice is one.
+**A match across a boundary.** A rule's `match` window (`opentide_analysis::backtest::yaral::lookback`, read off the
+syntax tree) is how far a match reaches back, so a call that continues another also asks for that much before its own
+window (its own part is that much shorter, so no call is over 14 days) and keeps only the detections in its own part:
+a match whose events fall on both sides of the boundary is seen whole by the call that keeps its detection, and
+counted once. A `match` window that cannot be read leaves no overlap and, where there is a boundary, sets `truncated`
+(the lower bound; `NativeAlerts` has no `partial`). Detections outside a call's own window are dropped, and that is
+right once the overlap is in; it assumes `detectionTime` is the time of the detection, not of its generation
+(**unverified**, for 18's probe). `tooManyDetections`, or 10,000 detections or more in
+one call, is `truncated`: the API coerces `maxResults` to its cap, so a call that returns exactly the cap may have
+been cut with no flag (a probe for 18). The answer is read whole: the transport
+bounds a body at 64 MiB and the file does not parse it incrementally. Late data (RFC question 15, whether the test
+rule applies the late-arriving-data re-runs) is open: detections are counted once each and the plan prints
+`unverified`. `alerting` off is the extraction's (`not_counted`), not this file's. The 10,000 a day a rule version may
+raise is the simulator's `would_deactivate`.
+
+**Data presence.** The YARA-L arm of `opentide_analysis::backtest::source_filter` (`backtest/yaral.rs`, on
+`opentide_yaral::inspect`, a documented accessor of the crate) reads the rule's own `events` block: the
+`metadata.event_type` and `metadata.log_type` literals each event variable is bound to (an `or` on one field is a
+list, two lines on one field are read as alternatives, a superset, and `nocase` is kept). `sources` is one UDM filter
+per variable and `count_query` is the only one or their union. `source_events` runs `udmSearch` on each source and
+**sums** them; a filter of one source runs its `count_query`. The API returns at most 10,000 events, so a search that
+returns that many, or says `moreDataAvailable` or `stats.tooManyResults`, is `partial` (a lower bound that is not 0).
+An `events` member that is neither a list nor an object holding one (`search.rs` accepts the nested form) is
+unreadable, never 0. When a source cannot be determined (a variable with no such literal, a binding to a name, a
+regular expression, a list or a negation, an `or` across fields, a rule that does not parse) there is no filter, and a
+`SourceRequest` with none is `Inconclusive`: cannot say, never 0.
+
+**Pace.** One `Pace` per process (`Pace::shared`), keyed by tenant, so two connectors in a process (an MCP server and a
+command line run) share the vendor's 3 calls a minute; a connector can be given its own with `paced`.
+
+**Read-only.** `FORBIDDEN` names the retrohunt, rule write, deployment, alert and case endpoints and the connector's
+helpers that send them, the reference lists and data tables, and the verbs that are never a read. `tests/backtest_google_secops.rs`
+also checks every request a backtest sent at runtime: only the test rule, `udmSearch` and the token.
+
+**The least privilege a SecOps backtest needs** (for 09 and 18 to collect): the Chronicle API `legacy` test-run
+permission on the instance (`chronicle.legacy.legacyRunTestRule`, **unverified** name) and, for the data-presence
+count, `chronicle.instances.udmSearch`: no rule, retrohunt or case write.
+
+**Datadog's list (11i)** names the Cloud SIEM API as a whole (`security_monitoring`: rule create, update and
+delete, validation, signal state and assignees), the connector's helpers that send a rule (`deploy_rule`,
+`RuleDeploy`, `RULES_PATH`, `VALIDATION_PATH`), the historical job (`siem-historical-detections`, 11j's file
+only) and the verbs that are never a read (`Method::PUT`, `Method::DELETE`, `Method::PATCH`). The file's own
+requests are `POST /api/v2/logs/analytics/aggregate` and `GET /api/v1/logs/config/indexes`, both marked
+read-only, and `tests/backtest_datadog.rs` checks every request it sent at runtime.
+
+**The least privilege a Datadog backtest needs** (for 09 and 18 to collect): an application key with
+`logs_read_data` (Logs Aggregate) and, for the retention, `logs_read_config`; without the second the retention is
+unknown (`None`): the documented 12 to 15 months is a floor of what Datadog keeps, not what the tenant's index says, so it is never reported as the retention. No Cloud
+SIEM scope: a backtest reads no rule and no signal. A backtest tenant is connected with
+`backtest::datadog::http_settings()` (90 s), because the transport gives every call the tenant's read timeout.
+
+**Datadog's counts (11i).** Everything is Logs Aggregate: `bins` is a `timeseries` `count` at the rule's window,
+one facet per model column; `rows` is the same at one minute, one observation per (minute, group) that matched
+(Datadog's aggregate carries counts, not events); `source_events` is a `total` over the rule's `index:` and
+`source:` clauses alone, cut out of the Datadog search syntax tree by `opentide_analysis::backtest::source_filter` (the
+planner's count query; `source_events` sends it as given). The count is read from the compute `c0`, by name. A `meta.status` that is not
+`done`, or any `meta.warnings`, is `partial`; `timeout` is also `truncated`. A cut chunk (`408`, `502`, `503`,
+`504`, no answer in 90 s) is never sent again and is `truncated`; with no chunk answered it is `Inconclusive`.
+Only a `429` is sent again, on the pacer, after its `Retry-After` or `X-RateLimit-Reset`. A condition on `sum`,
+`max` or `count_distinct` is the extractor's (04c), not this file's. **Unverified until issue 18 records them:**
+the aggregate's `to` is taken as inclusive (a request asks `end` less a millisecond), buckets are anchored at
+`from`, a facet's limit is 1,000 (100 with several), and Logs Aggregate allows a few hundred requests an hour
+(the pace is 250). The capability stays `no`.
 
 ### The capability column
 
@@ -394,6 +494,62 @@ never folded. The orchestrator approved this on #3705, because it errs on the sa
 here. The SecOps backtester (11h, #3656) builds its own data-presence count from the events block, since that count
 is a SecOps API shape and not query text.
 
+## 6c. What the executor decides (issue 08)
+
+`exec::execute` (and `execute_with`, the simulator injected) sends a `Plan` and returns one `Measurement`. It adds
+`Plan.fallback` and `Phase.population` / `Phase.population_by_day` to the planner's types, `Limits.request_timeout`
+to the platform's, `Measurement.phase_peak` to the result's, and `compile::backtest::sample` for the extrapolation.
+
+- **Sent, shared, paced.** Every request of a plan (and the `retention()` call, which is not counted in
+  `queries_sent`) goes through one place: the tenant's permits (`Limits.concurrency`), its pacer
+  (`Limits.per_minute`), the deadline (`ExecInput.budget`) and the cancellation token. The permits and pacer are a
+  process-wide map keyed on the tenant label, concurrency and rate, so rules that run side by side share a tenant's
+  capacity. The plan's futures are polled together by `runtime::all`, which re-polls each pending one on every wake:
+  quadratic in the plan's queries, which `max_queries_per_rule` bounds.
+- **Retries and pace.** The executor paces once per request and does not count an attempt a backtester sends
+  again, so a backtester that resends must do so under its own pace, which holds the resend to the vendor's
+  rate (Sentinel and Elastic resend after a 429, 502, 503, 408 or 401 under their own `Pace`; the executor's pacer
+  does not resend). `backtest_connection` builds the tenant's client with `exec::http_settings(&limits, &settings)`
+  from the platform's own `limits()`, so its read timeout is at least `Limits.request_timeout`; a request's own
+  timeout cannot lengthen the client's. A caller does not call `http_settings` itself.
+- **Failure classes.** `Refused` on a main query is `ExecError::Rejected`; every `ExecError` is reported `unreachable` (level
+  `unmeasured`) with `reason()` as its reason, `Rejected` included, never `unsupported`, which would pass at `info`; a
+  credential the tenant does not accept must be `ConnectorError::Authentication` (`unreachable`, `credentials`),
+  because `Refused` cannot say which. A refused source count or self-check run is dropped, not fatal. `Timeout`,
+  `QueryTimedOut`, `Gateway` and `Inconclusive` 408, 502, 503 and 504 are `timed_out` (one query's, the others
+  go on); an unreadable answer, another `Inconclusive` 5xx, or an `Inconclusive` 200 (Elastic's preview with
+  warnings) is `partial`; a 429 is the quota; every other failure of the tenant is `ExecError::Connector` (`unreachable`) and nothing is
+  sent after it. Of several failures the one of the earliest request in the plan is reported.
+- **`quota_exhausted`** is the backstop: an `Inconclusive` 429 that outlasted the retries halts the sends and keeps
+  what finished. The spec also requires an implementation to meter Defender's query time per tenant *before*
+  Defender blocks the tenant's hunting; that proactive meter is not here (#3708).
+- **Folded replay.** The queries with `run: None` are the folded ones, those with `run: Some` beside them in a
+  folded plan are the self-check's. The self-check compares, for three runs, the simulator on the run's own rows
+  with the simulator on the folded rows inside the run's span. It is skipped when a folded query was lost, or the
+  rows were `truncated`, `partial`, `timed_out` or out of quota, so a transient 504 is not a bug report. On a
+  mismatch the executor runs `Plan.fallback` (run by run, sampled past the cost bound) with `self_check_mismatch`;
+  a fallback that fails, or runs out of time or quota, leaves the folded count with `self_check_mismatch`,
+  `estimated` and a lower bound. With no fallback the folded count is kept as `estimated`.
+- **Rows of several queries** merge so that a row both spans cover counts once (as often as the query that saw it
+  most), and a row only one span covers is summed. A count query's bins expand to rows, at most one million per
+  execution.
+- **`--phases N`.** The phase with the highest `daily_mean` gives `daily`; the busiest day over every phase is
+  `Measurement.phase_peak`, the guardrail flags are OR-ed, and the widest peak interval is kept.
+- **Sampling.** `sample::extrapolate` takes one stratum per UTC day: the day's runs before sampling
+  (`Phase.population_by_day`, from the window's first day; where the plan leaves it empty, `population` spread
+  evenly and rounded up, an approximation that errs high) and the alerts of each sampled run. The estimate is
+  `population x mean`; the variance has the finite-population correction and a Poisson floor; a sample of zeros is
+  bounded by the rule of three. `daily_mean` and `daily_peak` are checked on the upper bounds. `would_deactivate` of a
+  sampled phase also holds when a verified one-day guardrail is under the peak's upper bound. `schedule.runs` is the
+  population, not the sample.
+- **The effective window** starts at the first run whose whole read span is in the data (`now` less the
+  shorter of the block's and the tenant's retention): for a sampled phase, the first run of the population, which is
+  `data_from + lookback + delay`.
+- **The cache key** is `CacheKey::of` over: the plan (every request, the kind, phases, fallback, notes), the
+  schedule and retention, the row cap, a schema number and the build's version, the platform and tenant, the alert
+  model and the window. A result cut short (`timed_out`, `quota_exhausted`, `partial`, `aborted`) is not cached;
+  `truncated` is.
+
 ## 7. Verus
 
 Rule 1 of `.agents/skills/verus/SKILL.md` (exact arithmetic) puts `Window::ending_before` in scope: its
@@ -461,6 +617,7 @@ Sysdig and Bitdefender stay `Unsupported::Platform` in their files.
 |---|---|
 | Elastic `type: machine_learning` | an Elastic machine_learning rule depends on an anomaly job's state, which only the vendor's engine replays (RFC 0023 A.13) |
 | Splunk finding-based (risk) detection | a Splunk finding-based (risk) detection is built on other rules' alerts, which a backtest does not replay (specs/backtest.md, Scope) |
+| Splunk search that may read the risk index through a macro or a value the tree cannot resolve | splunk_risk_unresolved: a Splunk search may read the risk index through a macro or a value that cannot be resolved offline, so it is not backtested (specs/backtest.md, Scope) |
 | Datadog `queries[].from: signals` | a Datadog rule with a from: signals query is built on other rules' signals, which a backtest does not replay (specs/backtest.md, Scope) |
 | Datadog `detection.method: third_party` | a Datadog third_party rule is built on another product's findings, which a backtest does not replay (specs/backtest.md, Scope) |
 | Datadog `detection.method: anomaly` | a Datadog anomaly rule depends on a learned baseline, which only the vendor's engine replays (RFC 0023 A.13) |
@@ -473,11 +630,31 @@ Each has a near miss that is replayed: a Datadog `logs`, `audit` or `events` que
 `threshold`, `new_value` and `sequence` (the model's `SOURCES` is walked by a test), an Elastic `query` rule, a
 Splunk search of `index=risky`, and a rule that only raises risk (`actions.risk`); equal SentinelOne counts.
 
-**A Splunk risk detection is recognised by its search**, since the block has no field that says it is
-finding-based: `index=risk` (blanks around `=` and `:`, any case, `index IN (..., risk)`), `datamodel Risk`,
-`datamodel=Risk`, `datamodel:Risk.All_Risk` and the macros `` `get_risk...` ``. Known holes, which are replayed and
-counted: any other macro that expands to the risk index, a subsearch that reads the index through a lookup, and an
-index name built by `eval`. The better fix is to read the SPL syntax tree, which is a later change.
+**A Splunk risk detection is recognised on the SPL syntax tree** (`opentide_spl::syntax_tree`; the block has no
+field that says it is finding-based, so the search is what is read, #3716). A literal `risk` as the value of
+`index` (`index=risk`, `index = "risk"`, `index IN (main, risk)`, `| metadata index=risk`) and the data model
+`Risk` (`| tstats ... from datamodel=Risk.All_Risk`, `| from datamodel:Risk.All_Risk`,
+`| from datamodel = Risk.All_Risk`, `| datamodel Risk ...`) are `SPLUNK_RISK`. So is any glob, quoted or not, that
+matches `risk` and has at least one literal character in it: `risk*`, `ri*k`, `ri?k`, `?isk`, `*isk`, `ri*`, `r*`.
+The price is an over-refusal on purpose: `index=r*` meant for `router` is refused, because the other side of the
+choice is replaying a risk read. `risky`, `riskless`, `risk-archive`, `risk?` and `ma*` are other indexes and are
+replayed. A string or a comment that says `index=risk` is not a read.
+
+Where the tree cannot resolve what is read, the safe side is `splunk_risk_unresolved`: a macro whose name has `risk`
+in it, an `index` or `datamodel` that is not a literal (a `$token$`, a macro such as
+``| tstats ... from datamodel=`my_dm` `` or the quoted ``datamodel="`m`"``, an `eval`), a subsearch that returns the
+field `index`, and a search that does not parse, which is read as text (so a string or a comment can match there).
+A glob with no literal character (`*`, `????`) matches every index, so it is `splunk_risk_unresolved` only when the
+search also reads risk events: a field whose last dotted segment is `risk_object`, `risk_score`, `risk_message` or
+`risk_object_type`, or whose name ends in `risk_score` (`All_Risk.risk_score`, `calculated_risk_score`), or a
+`sourcetype` given as a glob with a literal character or in an `IN` list that matches `stash` (`stash*`,
+`IN (stash)`). A plain `index=*` rule is replayed: a known hole.
+
+Holes that remain, replayed and counted: a macro with no `risk` in its name that expands to the risk index, a
+subsearch that returns an index by another name (`rename`, `return`), an index reached through a lookup, an
+`index=*` rule with no risk-event field, and a search that names the risk index only inside a string handed to
+`map` (``| map search="search index=risk"``): the Splunk backtester's writing guard refuses `map` at replay, so
+that search is never run.
 
 **The learned methods.** A Datadog `anomaly` or `impossible_travel` rule, and an Elastic `machine_learning` rule, are
 `native` only where the vendor's engine replays them (Datadog's historical job, 11j; Elastic's rule preview, 11b

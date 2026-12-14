@@ -766,6 +766,7 @@ impl Backtester for SentinelOneBacktest {
             native_chunk: None,
             concurrency: CONCURRENCY,
             per_minute: u32::try_from(PACED_REQUESTS).ok(),
+            request_timeout: REQUEST_TIMEOUT,
         }
     }
 

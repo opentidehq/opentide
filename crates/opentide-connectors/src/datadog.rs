@@ -2133,6 +2133,8 @@ pub struct Datadog {
     /// from a route's `404`: one listing per tenant per run, cleared by
     /// [`Auditor::begin_run`](crate::connector::Auditor::begin_run).
     audit_lists: std::sync::Mutex<AuditLists>,
+    /// The read-only backtester (`opentide backtest`), paced for this process.
+    backtest: crate::backtest::datadog::DatadogBacktest,
 }
 
 /// [`Datadog::audit_lists`]: each tenant's (by name) behind a lock a read
@@ -2164,6 +2166,7 @@ impl Datadog {
     /// The platform, waiting on `clock` (a test's).
     pub fn with_clock(clock: Arc<dyn Clock>) -> Self {
         Self {
+            backtest: crate::backtest::datadog::DatadogBacktest::new(Arc::clone(&clock)),
             clock,
             listings: Listings::default(),
             audit_lists: std::sync::Mutex::default(),
@@ -2373,6 +2376,10 @@ impl Platform for Datadog {
 
     fn auditor(&self) -> Option<&dyn crate::connector::Auditor> {
         Some(self)
+    }
+
+    fn backtester(&self) -> Option<&dyn crate::backtest::Backtester> {
+        Some(&self.backtest)
     }
 }
 

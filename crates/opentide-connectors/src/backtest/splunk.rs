@@ -1535,6 +1535,7 @@ impl Backtester for SplunkBacktest {
             native_chunk: None,
             concurrency: CONCURRENCY,
             per_minute: None,
+            request_timeout: REQUEST_TIMEOUT,
         }
     }
 

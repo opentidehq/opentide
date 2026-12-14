@@ -78,6 +78,12 @@ pub struct Limits {
     pub concurrency: u32,
     /// The most queries a minute; `None` when the vendor states none.
     pub per_minute: Option<u32>,
+    /// The longest one request to the vendor may wait for its answer (a
+    /// Sentinel query waits on the server up to ten minutes). The tenant's
+    /// transport must not cut a request sooner: build its settings with
+    /// [`exec::http_settings`], because a request's own timeout cannot
+    /// lengthen the client's read timeout.
+    pub request_timeout: Duration,
 }
 
 /// A row query: the observations whose time falls in `span`.
@@ -213,6 +219,25 @@ pub struct NativeAlerts {
 /// (see the module docs). Every method sends to the tenant `cx` names and
 /// returns what the platform answered; none counts alerts, which is the
 /// simulator's work (and, for [`native`](Backtester::native), the vendor's).
+///
+/// # The contract with the executor
+///
+/// - **Resends stay under the backtester's own pace.** The executor paces
+///   each request once ([`Limits::per_minute`]) and bounds the requests in
+///   flight ([`Limits::concurrency`]); it does not count an attempt a
+///   backtester sends again. Sentinel and Elastic resend after a 429, 502,
+///   503, 408 or 401 under their own `Pace`, which holds the resend to the
+///   vendor's rate; a backtester that resends must do the same, or not at
+///   all.
+/// - **Failures are the connector's classes.** A credential the tenant does
+///   not accept is [`ConnectorError::Authentication`] (the tenant is
+///   `unreachable`); [`ConnectorError::Refused`] is a query the tenant will not
+///   run. A request that timed out ([`ConnectorError::Timeout`],
+///   [`ConnectorError::QueryTimedOut`], [`ConnectorError::Gateway`], a 408)
+///   or an answer that cannot be read ([`ConnectorError::Answer`]) is that
+///   query's alone; a 429 that persists is the quota.
+/// - **A request may wait [`Limits::request_timeout`].** The transport is
+///   built with [`exec::http_settings`].
 pub trait Backtester: Send + Sync {
     /// The bounds the planner keeps the backtest within.
     fn limits(&self) -> Limits;
@@ -303,6 +328,7 @@ mod tests {
                 native_chunk: None,
                 concurrency: 5,
                 per_minute: Some(400),
+                request_timeout: Duration::from_mins(11),
             }
         }
 
@@ -446,8 +472,34 @@ mod tests {
                 "Method::PATCH",
             ]
         );
-        assert_eq!(by_platform["google_secops"], ["retrohunts"]);
-        assert_eq!(by_platform["datadog"], ["siem-historical-detections"]);
+        assert_eq!(
+            by_platform["google_secops"],
+            [
+                "retrohunts",
+                "legacyCreateRetrohunt",
+                "legacyUpdateAlert",
+                "/cases",
+                "/rules",
+                "legacyCreateOrUpdateRule",
+                "create_request",
+                "update_text_request",
+                "update_scope_request",
+                "deployment_request",
+                "archived_request",
+                "delete_request",
+                ".create(",
+                ".update_text(",
+                ".update_scope(",
+                ".update_deployment(",
+                ".set_archived(",
+                ".delete(",
+                "referenceLists",
+                "dataTables",
+                "Method::PUT",
+                "Method::DELETE",
+                "Method::PATCH",
+            ]
+        );
         assert_eq!(
             by_platform["sentinel"],
             [
@@ -547,6 +599,25 @@ mod tests {
                 "_reindex",
                 "_update_by_query",
                 "_delete_by_query",
+            ]
+        );
+    }
+
+    #[test]
+    fn the_datadog_denylist_is_its_own() {
+        let by_platform: std::collections::BTreeMap<_, _> = DENYLISTS.into_iter().collect();
+        assert_eq!(
+            by_platform["datadog"],
+            [
+                "security_monitoring",
+                "deploy_rule",
+                "RuleDeploy",
+                "RULES_PATH",
+                "VALIDATION_PATH",
+                "siem-historical-detections",
+                "Method::PUT",
+                "Method::DELETE",
+                "Method::PATCH",
             ]
         );
     }
