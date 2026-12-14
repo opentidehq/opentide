@@ -211,8 +211,14 @@ mod tests {
             last: at(0),
         };
         assert_eq!(early.end(Duration::MAX, Duration::MAX), Timestamp::MAX);
-        assert_eq!(early.end(Duration::MAX, Duration::from_secs(HOUR)), at(HOUR));
-        assert_eq!(early.end(Duration::from_secs(HOUR), Duration::MAX), at(HOUR));
+        assert_eq!(
+            early.end(Duration::MAX, Duration::from_secs(HOUR)),
+            at(HOUR)
+        );
+        assert_eq!(
+            early.end(Duration::from_secs(HOUR), Duration::MAX),
+            at(HOUR)
+        );
     }
 
     #[test]
@@ -251,7 +257,10 @@ mod tests {
         // 0, 30m, 80m: 80m is 50m after the last absorbed match, 80m after the
         // first. Then 140m: 60m after 80m, so a new signal.
         assert_eq!(
-            opened(&model(HOUR, DAY), &matches(&[0, 30 * MIN, 80 * MIN, 140 * MIN])),
+            opened(
+                &model(HOUR, DAY),
+                &matches(&[0, 30 * MIN, 80 * MIN, 140 * MIN])
+            ),
             [at(0), at(140 * MIN)]
         );
     }
@@ -273,7 +282,10 @@ mod tests {
         let model = model(2 * DAY, DAY);
         assert_eq!(opened(&model, &matches(&[0, DAY - 1])), [at(0)]);
         assert_eq!(opened(&model, &matches(&[0, DAY])), [at(0), at(DAY)]);
-        assert_eq!(opened(&model, &matches(&[0, DAY + 1])), [at(0), at(DAY + 1)]);
+        assert_eq!(
+            opened(&model, &matches(&[0, DAY + 1])),
+            [at(0), at(DAY + 1)]
+        );
     }
 
     #[test]
@@ -290,7 +302,10 @@ mod tests {
     fn a_new_signal_after_a_cut_has_its_own_maximum() {
         // Cut at 1h; the signal opened at 1h runs to 2h.
         assert_eq!(
-            opened(&model(DAY, HOUR), &matches(&[0, HOUR, 2 * HOUR - 1, 2 * HOUR])),
+            opened(
+                &model(DAY, HOUR),
+                &matches(&[0, HOUR, 2 * HOUR - 1, 2 * HOUR])
+            ),
             [at(0), at(HOUR), at(2 * HOUR)]
         );
     }
@@ -356,7 +371,11 @@ mod tests {
 
     #[test]
     fn a_group_never_extends_another_groups_signal() {
-        let input = [keyed(0, "a"), keyed(50 * MIN, "b"), keyed(HOUR + 10 * MIN, "a")];
+        let input = [
+            keyed(0, "a"),
+            keyed(50 * MIN, "b"),
+            keyed(HOUR + 10 * MIN, "a"),
+        ];
         assert_eq!(
             opened(&model(HOUR, DAY), &input),
             [at(0), at(50 * MIN), at(HOUR + 10 * MIN)]

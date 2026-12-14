@@ -1,0 +1,250 @@
+{
+  "behaviour": "Datadog sequence: the steps match in order per entity within the window; the completing event is the alert",
+  "source": "RFC 0023 Appendix A.6 ('sequence is estimated per entity over detection.steps[].window and within'); Datadog docs, real-time rules (https://docs.datadoghq.com/security/cloud_siem/detect_and_monitor/custom_detection_rules/create_rule/real_time_rule/), sequence detection method. Whether other events may sit between steps, and the instant a window ends, are not documented: modelled as allowed and as exclusive (unverified).",
+  "verified": false,
+  "window": {
+    "from": "2026-12-01T00:00:00Z",
+    "to": "2026-12-03T00:00:00Z"
+  },
+  "model": {
+    "unit": "per_event",
+    "group_by": [
+      "host"
+    ],
+    "correlation": {
+      "labels": [
+        "login",
+        "escalate",
+        "exfil"
+      ],
+      "within": "15m",
+      "matches_required": 1,
+      "ordered": true
+    }
+  },
+  "read": {
+    "lookback": "0s",
+    "delay": "0s"
+  },
+  "cases": [
+    {
+      "name": "three_steps_in_order_alert_on_the_last",
+      "runs": [],
+      "observations": [
+        {
+          "at": "2026-12-01T00:00:00Z",
+          "group": [
+            "a"
+          ],
+          "label": "login"
+        },
+        {
+          "at": "2026-12-01T00:05:00Z",
+          "group": [
+            "a"
+          ],
+          "label": "escalate"
+        },
+        {
+          "at": "2026-12-01T00:10:00Z",
+          "group": [
+            "a"
+          ],
+          "label": "exfil"
+        }
+      ],
+      "expected": {
+        "daily": [
+          1,
+          0
+        ]
+      }
+    },
+    {
+      "name": "steps_out_of_order_do_not",
+      "runs": [],
+      "observations": [
+        {
+          "at": "2026-12-01T00:00:00Z",
+          "group": [
+            "a"
+          ],
+          "label": "escalate"
+        },
+        {
+          "at": "2026-12-01T00:05:00Z",
+          "group": [
+            "a"
+          ],
+          "label": "login"
+        },
+        {
+          "at": "2026-12-01T00:10:00Z",
+          "group": [
+            "a"
+          ],
+          "label": "exfil"
+        }
+      ],
+      "expected": {
+        "daily": [
+          0,
+          0
+        ]
+      }
+    },
+    {
+      "name": "the_last_step_exactly_at_the_window_does_not",
+      "runs": [],
+      "observations": [
+        {
+          "at": "2026-12-01T00:00:00Z",
+          "group": [
+            "a"
+          ],
+          "label": "login"
+        },
+        {
+          "at": "2026-12-01T00:05:00Z",
+          "group": [
+            "a"
+          ],
+          "label": "escalate"
+        },
+        {
+          "at": "2026-12-01T00:15:00Z",
+          "group": [
+            "a"
+          ],
+          "label": "exfil"
+        }
+      ],
+      "expected": {
+        "daily": [
+          0,
+          0
+        ]
+      }
+    },
+    {
+      "name": "the_last_step_one_second_inside_does",
+      "runs": [],
+      "observations": [
+        {
+          "at": "2026-12-01T00:00:00Z",
+          "group": [
+            "a"
+          ],
+          "label": "login"
+        },
+        {
+          "at": "2026-12-01T00:05:00Z",
+          "group": [
+            "a"
+          ],
+          "label": "escalate"
+        },
+        {
+          "at": "2026-12-01T00:14:59Z",
+          "group": [
+            "a"
+          ],
+          "label": "exfil"
+        }
+      ],
+      "expected": {
+        "daily": [
+          1,
+          0
+        ]
+      }
+    },
+    {
+      "name": "steps_by_different_entities_do_not_combine",
+      "runs": [],
+      "observations": [
+        {
+          "at": "2026-12-01T00:00:00Z",
+          "group": [
+            "a"
+          ],
+          "label": "login"
+        },
+        {
+          "at": "2026-12-01T00:05:00Z",
+          "group": [
+            "b"
+          ],
+          "label": "escalate"
+        },
+        {
+          "at": "2026-12-01T00:10:00Z",
+          "group": [
+            "a"
+          ],
+          "label": "exfil"
+        }
+      ],
+      "expected": {
+        "daily": [
+          0,
+          0
+        ]
+      }
+    },
+    {
+      "name": "two_entities_each_complete_their_own",
+      "runs": [],
+      "observations": [
+        {
+          "at": "2026-12-01T00:00:00Z",
+          "group": [
+            "a"
+          ],
+          "label": "login"
+        },
+        {
+          "at": "2026-12-01T00:01:00Z",
+          "group": [
+            "b"
+          ],
+          "label": "login"
+        },
+        {
+          "at": "2026-12-01T00:05:00Z",
+          "group": [
+            "a"
+          ],
+          "label": "escalate"
+        },
+        {
+          "at": "2026-12-01T00:06:00Z",
+          "group": [
+            "b"
+          ],
+          "label": "escalate"
+        },
+        {
+          "at": "2026-12-01T00:10:00Z",
+          "group": [
+            "a"
+          ],
+          "label": "exfil"
+        },
+        {
+          "at": "2026-12-01T00:11:00Z",
+          "group": [
+            "b"
+          ],
+          "label": "exfil"
+        }
+      ],
+      "expected": {
+        "daily": [
+          2,
+          0
+        ]
+      }
+    }
+  ]
+}

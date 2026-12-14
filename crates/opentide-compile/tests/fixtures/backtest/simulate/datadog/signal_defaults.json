@@ -1,0 +1,303 @@
+{
+  "behaviour": "Datadog: the defaults are a keep_alive of 1h and a max_duration of 1d",
+  "source": "RFC 0023 Appendix A.6 (Datadog Cloud SIEM: 'an open signal absorbs matches while they arrive within signal.keep_alive, until signal.max_duration'; defaults 1h and 1d); Datadog docs, real-time rules (https://docs.datadoghq.com/security/cloud_siem/detect_and_monitor/custom_detection_rules/create_rule/real_time_rule/: 'keep alive' and 'maximum signal duration'). The documents give the two durations, not the instant a signal closes at: a match exactly at the end is modelled as opening a new signal (unverified).",
+  "verified": false,
+  "window": {
+    "from": "2026-12-01T00:00:00Z",
+    "to": "2026-12-03T00:00:00Z"
+  },
+  "model": {
+    "unit": "per_event",
+    "group_by": [
+      "host"
+    ],
+    "dedup": {
+      "open_signal": {
+        "keep_alive": "1h",
+        "max_duration": "1d"
+      }
+    }
+  },
+  "read": {
+    "lookback": "0s",
+    "delay": "0s"
+  },
+  "cases": [
+    {
+      "name": "a_match_every_50_minutes_for_a_day_and_a_half_is_two_signals",
+      "runs": [],
+      "observations": [
+        {
+          "at": "2026-12-01T00:00:00Z",
+          "group": [
+            "a"
+          ]
+        },
+        {
+          "at": "2026-12-01T00:50:00Z",
+          "group": [
+            "a"
+          ]
+        },
+        {
+          "at": "2026-12-01T01:40:00Z",
+          "group": [
+            "a"
+          ]
+        },
+        {
+          "at": "2026-12-01T02:30:00Z",
+          "group": [
+            "a"
+          ]
+        },
+        {
+          "at": "2026-12-01T03:20:00Z",
+          "group": [
+            "a"
+          ]
+        },
+        {
+          "at": "2026-12-01T04:10:00Z",
+          "group": [
+            "a"
+          ]
+        },
+        {
+          "at": "2026-12-01T05:00:00Z",
+          "group": [
+            "a"
+          ]
+        },
+        {
+          "at": "2026-12-01T05:50:00Z",
+          "group": [
+            "a"
+          ]
+        },
+        {
+          "at": "2026-12-01T06:40:00Z",
+          "group": [
+            "a"
+          ]
+        },
+        {
+          "at": "2026-12-01T07:30:00Z",
+          "group": [
+            "a"
+          ]
+        },
+        {
+          "at": "2026-12-01T08:20:00Z",
+          "group": [
+            "a"
+          ]
+        },
+        {
+          "at": "2026-12-01T09:10:00Z",
+          "group": [
+            "a"
+          ]
+        },
+        {
+          "at": "2026-12-01T10:00:00Z",
+          "group": [
+            "a"
+          ]
+        },
+        {
+          "at": "2026-12-01T10:50:00Z",
+          "group": [
+            "a"
+          ]
+        },
+        {
+          "at": "2026-12-01T11:40:00Z",
+          "group": [
+            "a"
+          ]
+        },
+        {
+          "at": "2026-12-01T12:30:00Z",
+          "group": [
+            "a"
+          ]
+        },
+        {
+          "at": "2026-12-01T13:20:00Z",
+          "group": [
+            "a"
+          ]
+        },
+        {
+          "at": "2026-12-01T14:10:00Z",
+          "group": [
+            "a"
+          ]
+        },
+        {
+          "at": "2026-12-01T15:00:00Z",
+          "group": [
+            "a"
+          ]
+        },
+        {
+          "at": "2026-12-01T15:50:00Z",
+          "group": [
+            "a"
+          ]
+        },
+        {
+          "at": "2026-12-01T16:40:00Z",
+          "group": [
+            "a"
+          ]
+        },
+        {
+          "at": "2026-12-01T17:30:00Z",
+          "group": [
+            "a"
+          ]
+        },
+        {
+          "at": "2026-12-01T18:20:00Z",
+          "group": [
+            "a"
+          ]
+        },
+        {
+          "at": "2026-12-01T19:10:00Z",
+          "group": [
+            "a"
+          ]
+        },
+        {
+          "at": "2026-12-01T20:00:00Z",
+          "group": [
+            "a"
+          ]
+        },
+        {
+          "at": "2026-12-01T20:50:00Z",
+          "group": [
+            "a"
+          ]
+        },
+        {
+          "at": "2026-12-01T21:40:00Z",
+          "group": [
+            "a"
+          ]
+        },
+        {
+          "at": "2026-12-01T22:30:00Z",
+          "group": [
+            "a"
+          ]
+        },
+        {
+          "at": "2026-12-01T23:20:00Z",
+          "group": [
+            "a"
+          ]
+        },
+        {
+          "at": "2026-12-02T00:10:00Z",
+          "group": [
+            "a"
+          ]
+        },
+        {
+          "at": "2026-12-02T01:00:00Z",
+          "group": [
+            "a"
+          ]
+        },
+        {
+          "at": "2026-12-02T01:50:00Z",
+          "group": [
+            "a"
+          ]
+        },
+        {
+          "at": "2026-12-02T02:40:00Z",
+          "group": [
+            "a"
+          ]
+        },
+        {
+          "at": "2026-12-02T03:30:00Z",
+          "group": [
+            "a"
+          ]
+        },
+        {
+          "at": "2026-12-02T04:20:00Z",
+          "group": [
+            "a"
+          ]
+        },
+        {
+          "at": "2026-12-02T05:10:00Z",
+          "group": [
+            "a"
+          ]
+        },
+        {
+          "at": "2026-12-02T06:00:00Z",
+          "group": [
+            "a"
+          ]
+        },
+        {
+          "at": "2026-12-02T06:50:00Z",
+          "group": [
+            "a"
+          ]
+        },
+        {
+          "at": "2026-12-02T07:40:00Z",
+          "group": [
+            "a"
+          ]
+        },
+        {
+          "at": "2026-12-02T08:30:00Z",
+          "group": [
+            "a"
+          ]
+        },
+        {
+          "at": "2026-12-02T09:20:00Z",
+          "group": [
+            "a"
+          ]
+        },
+        {
+          "at": "2026-12-02T10:10:00Z",
+          "group": [
+            "a"
+          ]
+        },
+        {
+          "at": "2026-12-02T11:00:00Z",
+          "group": [
+            "a"
+          ]
+        },
+        {
+          "at": "2026-12-02T11:50:00Z",
+          "group": [
+            "a"
+          ]
+        }
+      ],
+      "expected": {
+        "daily": [
+          1,
+          1
+        ]
+      }
+    }
+  ]
+}

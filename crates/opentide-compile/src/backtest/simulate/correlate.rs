@@ -277,7 +277,10 @@ mod tests {
     fn the_window_is_strictly_shorter_than_within() {
         let pair = |gap: u64| [row("a", "h", 0), row("a", "h", gap)];
         let two = ten_minutes(&["a"], 2, false);
-        assert_eq!(seconds(&completed(&two, &pair(10 * MIN - 1))), [10 * MIN - 1]);
+        assert_eq!(
+            seconds(&completed(&two, &pair(10 * MIN - 1))),
+            [10 * MIN - 1]
+        );
         assert_eq!(completed(&two, &pair(10 * MIN)), vec![]);
         assert_eq!(completed(&two, &pair(10 * MIN + 1)), vec![]);
         assert_eq!(seconds(&completed(&two, &pair(0))), [0]);
@@ -362,7 +365,10 @@ mod tests {
     #[test]
     fn an_unordered_correlation_needs_every_sub_query_not_any() {
         let rows = [row("a", "h", 0), row("a", "h", 1), row("a", "h", 2)];
-        assert_eq!(completed(&ten_minutes(&["a", "b"], 1, false), &rows), vec![]);
+        assert_eq!(
+            completed(&ten_minutes(&["a", "b"], 1, false), &rows),
+            vec![]
+        );
     }
 
     #[test]
@@ -387,7 +393,10 @@ mod tests {
     fn ordered_sub_queries_complete_in_their_order_only() {
         let ordered = ten_minutes(&["a", "b"], 1, true);
         assert_eq!(
-            seconds(&completed(&ordered, &[row("a", "h", 0), row("b", "h", MIN)])),
+            seconds(&completed(
+                &ordered,
+                &[row("a", "h", 0), row("b", "h", MIN)]
+            )),
             [MIN]
         );
         assert_eq!(
@@ -454,7 +463,10 @@ mod tests {
     fn an_ordered_sequence_must_fit_in_the_window_from_its_first_match() {
         let ordered = ten_minutes(&["a", "b"], 1, true);
         let gap = |gap: u64| [row("a", "h", 0), row("b", "h", gap)];
-        assert_eq!(seconds(&completed(&ordered, &gap(10 * MIN - 1))), [10 * MIN - 1]);
+        assert_eq!(
+            seconds(&completed(&ordered, &gap(10 * MIN - 1))),
+            [10 * MIN - 1]
+        );
         assert_eq!(completed(&ordered, &gap(10 * MIN)), vec![]);
     }
 
@@ -487,7 +499,10 @@ mod tests {
         ];
         let forward = completed(&ten_minutes(&["a", "b"], 1, true), &rows);
         rows.reverse();
-        assert_eq!(completed(&ten_minutes(&["a", "b"], 1, true), &rows), forward);
+        assert_eq!(
+            completed(&ten_minutes(&["a", "b"], 1, true), &rows),
+            forward
+        );
         assert_eq!(seconds(&forward), [MIN, 3 * MIN]);
     }
 
@@ -514,7 +529,9 @@ mod tests {
         ];
         let done = completed(&ten_minutes(&["a"], 2, false), &rows);
         assert_eq!(
-            done.iter().map(|(_, host, _)| host.as_str()).collect::<Vec<_>>(),
+            done.iter()
+                .map(|(_, host, _)| host.as_str())
+                .collect::<Vec<_>>(),
             ["y", "x"]
         );
     }

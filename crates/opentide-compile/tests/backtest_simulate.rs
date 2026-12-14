@@ -58,12 +58,27 @@ fn model(value: &Value) -> AlertModel {
     ] {
         object.entry(key).or_insert(default);
     }
-    let dedup = match object.get("dedup").and_then(Value::as_str) {
-        None | Some("none") => "None",
-        Some("by_document") => "ByDocument",
+    let dedup = match object.get("dedup") {
+        None => Value::from("None"),
+        Some(Value::String(name)) if name == "none" => Value::from("None"),
+        Some(Value::String(name)) if name == "by_document" => Value::from("ByDocument"),
+        Some(Value::Object(open)) if open.contains_key("open_signal") => {
+            let open = &open["open_signal"];
+            let secs = |key: &str| {
+                let d = duration(open[key].as_str().unwrap());
+                serde_json::json!({"secs": d.as_secs(), "nanos": 0})
+            };
+            serde_json::json!({"OpenSignal": {
+                "keep_alive": secs("keep_alive"),
+                "max_duration": secs("max_duration"),
+            }})
+        }
         Some(other) => panic!("dedup {other:?}"),
     };
-    object.insert("dedup".into(), Value::from(dedup));
+    object.insert("dedup".into(), dedup);
+    if let Some(correlation) = object.get_mut("correlation").filter(|v| !v.is_null()) {
+        secs(correlation.get_mut("within").unwrap());
+    }
     if let Some(suppression) = value.get_mut("suppression").filter(|v| !v.is_null()) {
         secs(suppression.get_mut("duration").unwrap());
     }
@@ -107,6 +122,9 @@ fn observations(value: &Value) -> Vec<Observation> {
         }
         if let Some(id) = entry.get("id") {
             row = row.with_id(id.as_str().unwrap());
+        }
+        if let Some(label) = entry.get("label") {
+            row = row.with_label(label.as_str().unwrap());
         }
         let count = entry.get("count").map_or(1, |n| n.as_u64().unwrap());
         rows.extend((0..count).map(|_| row.clone()));
@@ -160,17 +178,31 @@ fn check(name: &str, fixture: &Value) -> Result<usize, String> {
     Ok(cases.len())
 }
 
+/// Every `.json` under `dir`, one level of vendor folders deep.
+fn json_files(dir: &Path, out: &mut Vec<PathBuf>) {
+    for entry in std::fs::read_dir(dir).unwrap() {
+        let path = entry.unwrap().path();
+        if path.is_dir() {
+            json_files(&path, out);
+        } else if path.extension().is_some_and(|ext| ext == "json") {
+            out.push(path);
+        }
+    }
+}
+
 fn files() -> Vec<(String, Value)> {
-    let mut names: Vec<_> = std::fs::read_dir(root())
-        .unwrap()
-        .map(|entry| entry.unwrap().path())
-        .filter(|path| path.extension().is_some_and(|ext| ext == "json"))
-        .collect();
+    let mut names = Vec::new();
+    json_files(&root(), &mut names);
     names.sort();
     names
         .into_iter()
         .map(|path| {
-            let name = path.file_stem().unwrap().to_string_lossy().into_owned();
+            let name = path
+                .strip_prefix(root())
+                .unwrap()
+                .with_extension("")
+                .to_string_lossy()
+                .into_owned();
             let text = std::fs::read_to_string(&path).unwrap();
             (name, serde_json::from_str(&text).unwrap())
         })
@@ -180,12 +212,12 @@ fn files() -> Vec<(String, Value)> {
 #[test]
 fn every_fixture_holds() {
     let files = files();
-    assert_eq!(files.len(), 16, "a fixture was added or lost: update this");
+    assert_eq!(files.len(), 26, "a fixture was added or lost: update this");
     let mut cases = 0;
     for (name, fixture) in &files {
         cases += check(name, fixture).unwrap_or_else(|error| panic!("{error}"));
     }
-    assert_eq!(cases, 39);
+    assert_eq!(cases, 82);
 }
 
 #[test]

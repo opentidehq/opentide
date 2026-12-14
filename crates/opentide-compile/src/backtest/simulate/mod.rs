@@ -641,7 +641,7 @@ mod walk_tests {
         let pair = |host: &str, minute: u32| {
             [
                 step("a", host, &format!("2026-12-01T10:{minute:02}:00Z")),
-                step("b", host, &format!("2026-12-01T10:{:02}:30Z", minute)),
+                step("b", host, &format!("2026-12-01T10:{minute:02}:30Z")),
             ]
         };
         let mut rows = Vec::new();
