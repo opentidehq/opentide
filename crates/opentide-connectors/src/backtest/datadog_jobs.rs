@@ -109,7 +109,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use std::time::Duration;
 use tracing::instrument::WithSubscriber as _;
@@ -225,6 +225,13 @@ pub const SETTLE_WAIT: Duration = AGGREGATE_WAIT
     .saturating_add(CLEANUP_WAIT)
     .saturating_add(Duration::from_secs(10));
 
+/// The guard of `lock`, whatever a panic elsewhere did to it: the state these
+/// locks hold (maps and lists of names) is never left half-written, and a job
+/// must be named even after a task panicked.
+fn locked<T>(lock: &Mutex<T>) -> MutexGuard<'_, T> {
+    lock.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
 /// What a lifecycle that is still running is.
 #[derive(Debug)]
 struct Live {
@@ -237,6 +244,9 @@ struct Live {
     tenant: String,
     /// The job's name.
     name: String,
+    /// Its job that may remain was reported, by the task or by `settle`:
+    /// whichever claims it first reports it, the other does not.
+    reported: bool,
 }
 
 /// The id of the next job task, for the whole process.
@@ -254,10 +264,10 @@ static PENDING: Mutex<BTreeMap<u64, (String, bool)>> = Mutex::new(BTreeMap::new(
 /// is pending.
 #[must_use]
 pub fn pending_jobs() -> Vec<String> {
-    PENDING.lock().map_or_else(
-        |_| Vec::new(),
-        |pending| pending.values().map(|(name, _)| name.clone()).collect(),
-    )
+    locked(&PENDING)
+        .values()
+        .map(|(name, _)| name.clone())
+        .collect()
 }
 
 /// The tenants that allow a historical job, the one job at a time, the pace of
@@ -297,114 +307,94 @@ impl Jobs {
 
     /// Whether the tenant `label` was allowed.
     fn allows(&self, label: &TenantLabel) -> bool {
-        self.allowed
-            .lock()
-            .is_ok_and(|allowed| allowed.contains(label))
+        locked(&self.allowed).contains(label)
     }
 
     /// Allows the tenant `label` when `settings` makes the job plan
     /// [`Native::Allowed`], and withdraws any earlier permission otherwise.
     pub(super) fn configure(&self, label: &TenantLabel, settings: Backtest) {
-        if let Ok(mut allowed) = self.allowed.lock() {
-            if settings.native(NativeWrite::Job) == Native::Allowed {
-                allowed.insert(label.clone());
-            } else {
-                allowed.remove(label);
-            }
+        let mut allowed = locked(&self.allowed);
+        if settings.native(NativeWrite::Job) == Native::Allowed {
+            allowed.insert(label.clone());
+        } else {
+            allowed.remove(label);
         }
     }
 
     /// Names every job with `run` (a test's).
     pub(super) fn set_run_id(&self, run: &str) {
-        if let Ok(mut id) = self.run_id.lock() {
-            *id = Some(run.to_owned());
-        }
+        *locked(&self.run_id) = Some(run.to_owned());
     }
 
     /// How long `settle` waits (a test's).
     pub(super) fn set_settle_wait(&self, wait: Duration) {
-        if let Ok(mut settle) = self.settle_wait.lock() {
-            *settle = wait;
-        }
+        *locked(&self.settle_wait) = wait;
     }
 
     /// The run's id: the one set, else a new one for each job.
     fn run_id(&self) -> String {
-        self.run_id
-            .lock()
-            .ok()
-            .and_then(|id| id.clone())
+        locked(&self.run_id)
+            .clone()
             .unwrap_or_else(|| uuid::Uuid::new_v4().simple().to_string())
     }
 
     /// A lifecycle begins, in `run`.
     fn start(&self, run: u64, tenant: &str, name: &str) -> u64 {
         let task = NEXT_TASK.fetch_add(1, Ordering::Relaxed);
-        if let Ok(mut pending) = PENDING.lock() {
-            pending.insert(task, (name.to_owned(), false));
-        }
-        if let Ok(mut live) = self.live.lock() {
-            live.insert(
-                task,
-                Live {
-                    run,
-                    orphaned: false,
-                    tenant: tenant.to_owned(),
-                    name: name.to_owned(),
-                },
-            );
-        }
+        locked(&PENDING).insert(task, (name.to_owned(), false));
+        locked(&self.live).insert(
+            task,
+            Live {
+                run,
+                orphaned: false,
+                tenant: tenant.to_owned(),
+                name: name.to_owned(),
+                reported: false,
+            },
+        );
         task
     }
 
     /// The request of `task` was dropped: `settle` waits for it from now on.
     fn orphan(&self, task: u64) {
-        if let Ok(mut live) = self.live.lock()
-            && let Some(entry) = live.get_mut(&task)
-        {
+        if let Some(entry) = locked(&self.live).get_mut(&task) {
             entry.orphaned = true;
         }
     }
 
     /// `task` is done (or given up on). A job that may remain stays in
-    /// [`pending_jobs`].
-    fn finish(&self, task: u64) {
-        if let Ok(mut live) = self.live.lock() {
-            live.remove(&task);
-        }
-        if let Ok(mut pending) = PENDING.lock()
-            && pending.get(&task).is_some_and(|(_, remains)| !remains)
-        {
+    /// [`pending_jobs`], unless `gone`: the task's own outcome left no job
+    /// (it confirmed the delete, even after `settle` gave up on it).
+    fn finish(&self, task: u64, gone: bool) {
+        locked(&self.live).remove(&task);
+        let mut pending = locked(&PENDING);
+        if gone || pending.get(&task).is_some_and(|(_, remains)| !remains) {
             pending.remove(&task);
         }
+        drop(pending);
         self.changed.notify_waiters();
     }
 
     /// How long `settle` waits.
     fn settle_wait(&self) -> Duration {
-        self.settle_wait.lock().map_or(SETTLE_WAIT, |wait| *wait)
+        *locked(&self.settle_wait)
     }
 
     /// The tenant `task` runs on.
     fn tenant_of(&self, task: u64) -> String {
-        self.live
-            .lock()
-            .ok()
-            .and_then(|live| live.get(&task).map(|entry| entry.tenant.clone()))
+        locked(&self.live)
+            .get(&task)
+            .map(|entry| entry.tenant.clone())
             .unwrap_or_default()
     }
 
     /// The orphans of `run` still running: `(task, name)`.
     fn orphans_of(&self, run: u64) -> Vec<(u64, String)> {
-        self.live
-            .lock()
-            .map(|live| {
-                live.iter()
-                    .filter(|(_, entry)| entry.run == run && entry.orphaned)
-                    .map(|(task, entry)| (*task, entry.name.clone()))
-                    .collect()
-            })
-            .unwrap_or_default()
+        locked(&self.live)
+            .iter()
+            .filter(|(_, entry)| entry.run == run && entry.orphaned)
+            .map(|(task, entry)| (*task, entry.name.clone()))
+            .collect()
     }
 
     /// A job of `run` may remain on the tenant: logged (at ERROR, so that
@@ -412,28 +402,27 @@ impl Jobs {
     /// for `settle`. A task that `settle` already gave up on, and reported,
     /// is not reported again.
     fn leave(&self, run: u64, task: u64, tenant: &str, job: String) {
-        let live = self.live.lock().is_ok_and(|live| live.contains_key(&task));
-        if !live {
-            return;
+        // The claim is made under the lock: the task and `settle` never both
+        // report one job.
+        {
+            let mut live = locked(&self.live);
+            match live.get_mut(&task) {
+                Some(entry) if !entry.reported => entry.reported = true,
+                _ => return,
+            }
         }
         tracing::error!(
             tenant = %tenant,
             job = %job,
             "a Datadog historical job may remain on the tenant; delete it by hand"
         );
-        if let Ok(mut pending) = PENDING.lock() {
-            pending.insert(task, (job.clone(), true));
-        }
-        if let Ok(mut left) = self.leftovers.lock() {
-            left.push((run, job));
-        }
+        locked(&PENDING).insert(task, (job.clone(), true));
+        locked(&self.leftovers).push((run, job));
     }
 
     /// The jobs of `run` that may remain, taken.
     fn take_leftovers(&self, run: u64) -> Vec<String> {
-        let Ok(mut left) = self.leftovers.lock() else {
-            return Vec::new();
-        };
+        let mut left = locked(&self.leftovers);
         let (mine, others): (Vec<_>, Vec<_>) = left.drain(..).partition(|(id, _)| *id == run);
         *left = others;
         mine.into_iter().map(|(_, job)| job).collect()
@@ -635,11 +624,12 @@ impl DatadogBacktest {
         tokio::spawn(
             async move {
                 let outcome = lifecycle.run().await;
+                let gone = outcome.remains.is_none();
                 if let Some(job) = outcome.remains {
                     jobs.leave(run, task, &tenant, job);
                 }
                 let _ = sender.send(outcome.result);
-                jobs.finish(task);
+                jobs.finish(task, gone);
             }
             .with_subscriber(dispatch),
         );
@@ -685,7 +675,7 @@ impl DatadogBacktest {
                     for (task, name) in orphans {
                         let tenant = self.jobs.tenant_of(task);
                         self.jobs.leave(run, task, &tenant, name);
-                        self.jobs.finish(task);
+                        self.jobs.finish(task, false);
                     }
                     break;
                 }

@@ -326,7 +326,11 @@ pub trait Backtester: Send + Sync {
     /// on cancel; (2) on a second Ctrl-C, or when the grace runs out, print
     /// every name from `datadog_jobs::pending_jobs()` to standard error
     /// before it exits; (3) report `ExecError::job_may_remain` as the note
-    /// `job_may_remain` on its `unreachable` result.
+    /// `job_may_remain` on its `unreachable` result, classifying an
+    /// `ExecError` through `reason()`, `cause()` and `job_may_remain()`, never
+    /// by matching its variants; (4) a `tokio::spawn` around `execute`
+    /// carries the caller's `tracing` dispatcher
+    /// (`with_current_subscriber`), or the log of a job that may remain is lost.
     /// The default has nothing to wait for or report.
     fn settle(&self) -> BoxFuture<'_, Vec<String>> {
         Box::pin(async { Vec::new() })

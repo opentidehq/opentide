@@ -2239,6 +2239,14 @@ fn capture() -> (Logged, tracing::subscriber::DefaultGuard) {
     (logged, guard)
 }
 
+/// Cancels the stand's run once the tenant has been sent `line`.
+async fn cancel_on_seeing(stand: &Stand, line: String) {
+    while !stand.received().await.contains(&line) {
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    stand.cancel.cancel();
+}
+
 async fn with_indexes(stand: &Stand) {
     stand.get_indexes("indexes").await;
 }
@@ -2267,12 +2275,9 @@ async fn execute_on_a_native_plan_reads_the_retention_then_runs_the_job_and_dele
 async fn execute_cancelled_during_a_poll_cancels_and_deletes_before_it_returns() {
     let stand = running_job(Duration::from_millis(2_000)).await;
     with_indexes(&stand).await;
-    let cancel = stand.cancel.clone();
-    tokio::spawn(async move {
-        tokio::time::sleep(Duration::from_millis(500)).await;
-        cancel.cancel();
-    });
-    let _ = executed(&stand, &stand.cancel.clone(), None).await;
+    let token = stand.cancel.clone();
+    let canceller = cancel_on_seeing(&stand, format!("GET {JOB}"));
+    let (_, ()) = tokio::join!(executed(&stand, &token, None), canceller);
     let seen = stand.received().await;
     assert_eq!(seen[0], format!("GET {INDEXES}"));
     assert_eq!(&seen[1..], the_four().as_slice());
@@ -2308,12 +2313,9 @@ async fn a_job_that_may_remain_when_the_request_was_dropped_is_logged_through_ex
         .await;
     stand.on("GET", JOBS, ResponseTemplate::new(500)).await;
     with_indexes(&stand).await;
-    let cancel = stand.cancel.clone();
-    tokio::spawn(async move {
-        tokio::time::sleep(Duration::from_millis(500)).await;
-        cancel.cancel();
-    });
-    let _ = executed(&stand, &stand.cancel.clone(), None).await;
+    let token = stand.cancel.clone();
+    let canceller = cancel_on_seeing(&stand, format!("POST {JOBS}"));
+    let (_, ()) = tokio::join!(executed(&stand, &token, None), canceller);
     let text = logged.text();
     assert!(text.contains("ERROR"), "{text}");
     assert!(text.contains("may remain on the tenant"), "{text}");
@@ -2594,7 +2596,78 @@ async fn a_refused_rule_whose_job_cannot_be_deleted_still_carries_the_note() {
     assert!(matches!(error.cause(), ExecError::Rejected(_)), "{error:?}");
     assert_eq!(error.reason(), "query_rejected");
     assert_eq!(stand.count(&format!("DELETE {JOB}")).await, 1);
-    assert!(!format!("{error:?}").contains("job_created"));
+    // The report holds neither the job's name nor its id.
+    let shown = format!("{error:?} {error}");
+    assert!(!shown.contains(NAME), "{shown}");
+    assert!(!shown.contains("job-1"), "{shown}");
+}
+
+#[tokio::test]
+async fn a_cancelled_run_whose_job_may_remain_is_cancelled_not_wrapped() {
+    // Cancel during the poll, the delete answers 500: a job may remain, but a
+    // cancelled run reports nothing for the tenant.
+    let stand = Stand::new().await;
+    stand.on("POST", JOBS, answer("job_created")).await;
+    stand
+        .on(
+            "GET",
+            JOB,
+            answer("job_running").set_delay(Duration::from_millis(6_000)),
+        )
+        .await;
+    stand.on("PATCH", CANCEL, ResponseTemplate::new(204)).await;
+    stand.on("DELETE", JOB, ResponseTemplate::new(500)).await;
+    with_indexes(&stand).await;
+    let canceller = cancel_on_seeing(&stand, format!("GET {JOB}"));
+    let token = stand.cancel.clone();
+    let (result, ()) = tokio::join!(executed(&stand, &token, None), canceller);
+    assert!(matches!(result, Err(ExecError::Cancelled)), "{result:?}");
+    assert_eq!(stand.count(&format!("DELETE {JOB}")).await, 1);
+}
+
+#[tokio::test]
+async fn a_delete_confirmed_after_settle_gave_up_leaves_nothing_pending() {
+    let own = NAME.replace("run-1", "pending-3");
+    let stand = Stand::unregistered(true).await;
+    let backtest = DatadogBacktest::new(Arc::new(Recorded::default()))
+        .with_run_id("pending-3")
+        .with_settle_wait(Duration::from_millis(200));
+    backtest.configure(&stand.tenant, &OPTED_IN);
+    stand.on("POST", JOBS, answer("job_created")).await;
+    stand
+        .on(
+            "GET",
+            JOB,
+            answer("job_running").set_delay(Duration::from_millis(2_000)),
+        )
+        .await;
+    stand.on("PATCH", CANCEL, ResponseTemplate::new(204)).await;
+    stand
+        .on(
+            "DELETE",
+            JOB,
+            ResponseTemplate::new(204).set_delay(Duration::from_millis(1_500)),
+        )
+        .await;
+    let request = day();
+    let dropped = tokio::select! {
+        biased;
+        () = tokio::time::sleep(Duration::from_millis(500)) => None,
+        answer = backtest.native(stand.cx(), &request) => Some(answer),
+    };
+    assert!(dropped.is_none());
+    // `settle` gives up: the job is reported, and listed.
+    assert_eq!(backtest.settle().await, [own.clone()]);
+    assert!(pending_jobs().contains(&own));
+    // The task then confirms the delete: nothing remains, nothing is listed.
+    for _ in 0..500 {
+        if !pending_jobs().contains(&own) {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    assert!(!pending_jobs().contains(&own), "{:?}", pending_jobs());
+    assert_eq!(stand.count(&format!("DELETE {JOB}")).await, 1);
 }
 
 #[tokio::test]

@@ -376,7 +376,7 @@ job result into a signal, which notifies). **The promise: a job we create is alw
   cut (an error, the page cap, a page repeated) means the job may remain. A create that never connected (not sent)
   does not say "may remain".
 - **"May remain" does not depend on anyone listening** (backtest 1.4). When a job cannot be confirmed gone, the task
-  logs a WARN with fixed text and the job's name (stderr at the default verbosity, never stdout, so `--format json`
+  logs an ERROR with fixed text and the job's name (stderr at the default verbosity, never stdout, so `--format json`
   stays pure) and keeps it on a list of the run; `settle` (scoped to the `execute` call that made the job, never
   aborting a live job's task, bounded by constants: the create's read timeout, `CLEANUP_WAIT` and a margin) returns it
   and `execute` adds the note `job_may_remain` to the measurement (without the name). A `settle` whose bound runs out
