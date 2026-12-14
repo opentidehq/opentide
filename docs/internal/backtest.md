@@ -81,7 +81,7 @@ Types that go beyond the spec's text, on purpose, which a reviewer should look a
 
 - `AlertModel` has a `correlation` part (`Correlation { labels, within, matches_required, ordered }`). The spec's
   alert-model table names sequences and correlation (Exabeam, SentinelOne, Datadog, EQL); without a place for
-  them 04 and 05b would have edited this file to agree. 05b fills the semantics.
+  them 04 and 05b would have edited this file to agree. Its semantics are in "05b" below.
 - `BacktestResult` has `samples` (`--samples` grouping keys) and `cause` (why a tenant was `unreachable`), printed after `exception` only when set. The spec puts the keys in the JSON without naming them: the names are provisional until it does.
 - `duration_text` writes the file's grammar (`m`, `h`, `d`); sub-minute values round up to a minute and zero is `"0m"`, which 10b prints for a streaming rule's lookback.
 - `Guardrail` has `verified: bool`. The spec says a guardrail marked **(unverified)** MUST NOT produce
@@ -255,7 +255,55 @@ Where the spec leaves a choice, `simulate::simulate` takes this one; each is hel
 - **Per event** has no runs: each row in the window is a run of its own at its own time, without trigger or cap.
 - **Guardrail:** more than `outcomes` in a UTC day when `per` is a day, else in any span of `per`; never when
   not verified.
-- **Not here:** open signals (`dedup = OpenSignal`) and correlation return `NotModelled` until 05b.
+- **Not here:** open signals and correlation are 05b's (below).
+
+## 05b. The stateful stages: open signals and correlation
+
+Issue [#3641](https://github.com/opentidehq/opentide/issues/3641) fills `simulate/signal.rs` and
+`simulate/correlate.rs`. `simulate` runs `correlate` on the rows before the walk and `open_signals` on the
+alerts the walk raised.
+
+- **Signal end.** A signal starts at its first match, `start`, and has a latest match, `last`. It ends at
+  `min(last + keep_alive, start + max_duration)`: `keep_alive` extends it from the last match, `max_duration` caps
+  it from the first. A sum past the clock saturates (the signal never closes). A match at `t < end` is absorbed
+  and becomes `last`; a match at `end` or after opens a new signal. A zero `keep_alive` or `max_duration`
+  absorbs nothing.
+- **Ends are exclusive (unverified).** Datadog, SentinelOne and Exabeam document the durations and not the
+  instant a window or signal closes at. Every window here ends exactly at its end, as a suppression's does, so a
+  match at the end is outside it. The fixtures that sit on a boundary are `verified: false`.
+- **Signals are counted on the day they open.** The alert of a signal is the match that opened it, at that
+  match's time; what it absorbs raises nothing on a later day.
+- **The group of a signal** is the alert's `key`, the values of the model's `group_by`. For Datadog the extractor
+  (04c, and the backtester 11i) puts `signal.group_by` there. A cap's summary alert has an empty key and falls in
+  the whole rule's group.
+- **A completion consumes the entity's matches.** Per entity (`group_by`; none means one entity), the matches
+  within `within` of the arriving row (`row.at - match.at < within`) satisfy an unordered correlation when every
+  label has `matches_required`, an ordered one when a greedy scan finds `matches_required` of the first label,
+  then of the second after them, to the last. The completing row goes on to the walk and the entity's matches are
+  cleared, so alerts are disjoint completions. A rule's repeats are the cool-off's or suppression's to limit
+  (SentinelOne `condition.cool_off` and Exabeam `suppression` are the walk's per-group suppression).
+- **Ordered completion is a greedy scan**, made only when the arriving row is of the last label and every label
+  has its count (kept as matches enter and leave the window), so a push is not a rescan.
+- **Rows.** Only rows whose label is named take part; an unlabelled row is the only label's when there is one and
+  is ignored when there are several. No label named: the rows pass through. `matches_required` of 0 is 1. One
+  `matches_required` serves every label because 04b makes any other Exabeam shape unsupported; a rule that counts
+  nothing (`outcome` none, `test_mode`) is `Extracted.not_counted` and never reaches the simulator.
+- **Datadog `sequence`.** `within` is the sum of the `within` of every step but the first (the longest a whole
+  sequence can take); a step's `window` is what its condition is tested over, which the backtester applies when
+  it makes the step's matches. That can only over-count, and Datadog is `estimated`.
+- **A fold is marked seen at carry.** A folded candidate raises its alert in a later run, so its documents (or
+  entities) are seen when it is carried: an overlapping run does not raise a fresh candidate beside it. The fold
+  counts as raised for deduplication, also if the next run's suppression then silences it (the same window would
+  silence its fresh re-detection).
+- **Per-group pass.** The first candidate of a group is kept, not the first raised alert; the two never differ in
+  what a run raises, because the cap keeps a prefix in order. A group whose first candidate the cap dropped opens
+  no window.
+- **The daily series** is sized from the calendar-day span of the window (`calendar_days`), so a window whose `to`
+  is not a midnight keeps its last day.
+- **No state crosses `simulate` calls.** Each call starts with no window, seen document, signal or carry; a
+  chunked or fallback replay that splits a window loses them, which is `state_reset`.
+- **Guardrails** for Exabeam (50 triggers in 5 minutes) and SentinelOne (2,000,000 entities) are unverified
+  (RFC question 16): the model's `verified` is false and the simulator never sets `would_deactivate` for them.
 
 ## 7. Verus
 
@@ -264,7 +312,9 @@ result has an exact specification (`to % 86400 == 0` and `now - 3600 - 86400 < t
 saturation at the ends of time), and a failure would be quiet. The scaffold holds it by boundary tests
 (00:59:59 and 01:00:00, 0, 1 and 90 days, a year end, before the epoch, the ends of time); its proof is a
 follow-up issue under #2587, linked from #3632. `Window::effective` (a clamp) and `days()` are small enough
-to go with it. The other proved module the scaffold touches is `platforms.rs`: its new `backtest` column and
+to go with it. 05b's day buckets and the saturating signal and window ends (`calendar_days`, `bucket`,
+`Open::end`, `Entity::expire`) pass rules 1 and 4 too: their proof is #3704, a sub-issue of #2587, also linked
+from #3632; the PR holds them by boundary tests at -1 s, exact and +1 s. The other proved module the scaffold touches is `platforms.rs`: its new `backtest` column and
 the `Fidelity` and `BacktestSupport` enums sit inside the `verus!` block, so `cargo xtask verify` still
 proves the registry's table lemmas with them.
 

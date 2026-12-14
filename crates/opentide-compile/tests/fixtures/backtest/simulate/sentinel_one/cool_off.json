@@ -1,0 +1,210 @@
+{
+  "behaviour": "SentinelOne condition.cool_off: after an alert for an entity, none for it until the cool-off ends; other entities are not silenced",
+  "source": "RFC 0023 Appendix A.7 (SentinelOne: 'condition.cool_off is applied statefully, when deploy sends it'; its upper bound is unverified, unresolved question 16); third-party documentation. A cool-off is modelled as a per-entity suppression whose window ends exactly at its end, as every suppression is (specs/backtest.md, The alert model).",
+  "verified": false,
+  "window": {
+    "from": "2026-12-01T00:00:00Z",
+    "to": "2026-12-03T00:00:00Z"
+  },
+  "model": {
+    "unit": "per_event",
+    "group_by": [
+      "host"
+    ],
+    "suppression": {
+      "duration": "30m",
+      "group_by": [
+        "host"
+      ]
+    },
+    "correlation": {
+      "labels": [
+        "proc",
+        "net"
+      ],
+      "within": "10m",
+      "matches_required": 1,
+      "ordered": false
+    }
+  },
+  "read": {
+    "lookback": "0s",
+    "delay": "0s"
+  },
+  "cases": [
+    {
+      "name": "a_second_alert_inside_the_cool_off_is_suppressed",
+      "runs": [],
+      "observations": [
+        {
+          "at": "2026-12-01T00:00:00Z",
+          "group": [
+            "a"
+          ],
+          "label": "proc"
+        },
+        {
+          "at": "2026-12-01T00:00:30Z",
+          "group": [
+            "a"
+          ],
+          "label": "net"
+        },
+        {
+          "at": "2026-12-01T00:20:00Z",
+          "group": [
+            "a"
+          ],
+          "label": "proc"
+        },
+        {
+          "at": "2026-12-01T00:20:30Z",
+          "group": [
+            "a"
+          ],
+          "label": "net"
+        }
+      ],
+      "expected": {
+        "daily": [
+          1,
+          0
+        ]
+      }
+    },
+    {
+      "name": "another_entity_alerts_inside_it",
+      "runs": [],
+      "observations": [
+        {
+          "at": "2026-12-01T00:00:00Z",
+          "group": [
+            "a"
+          ],
+          "label": "proc"
+        },
+        {
+          "at": "2026-12-01T00:00:30Z",
+          "group": [
+            "a"
+          ],
+          "label": "net"
+        },
+        {
+          "at": "2026-12-01T00:10:00Z",
+          "group": [
+            "b"
+          ],
+          "label": "proc"
+        },
+        {
+          "at": "2026-12-01T00:10:30Z",
+          "group": [
+            "b"
+          ],
+          "label": "net"
+        }
+      ],
+      "expected": {
+        "daily": [
+          2,
+          0
+        ]
+      }
+    },
+    {
+      "name": "a_cool_off_ending_exactly_at_the_next_match_alerts",
+      "runs": [],
+      "observations": [
+        {
+          "at": "2026-12-01T00:00:00Z",
+          "group": [
+            "a"
+          ],
+          "label": "proc"
+        },
+        {
+          "at": "2026-12-01T00:00:30Z",
+          "group": [
+            "a"
+          ],
+          "label": "net"
+        },
+        {
+          "at": "2026-12-01T00:30:00Z",
+          "group": [
+            "a"
+          ],
+          "label": "proc"
+        },
+        {
+          "at": "2026-12-01T00:30:30Z",
+          "group": [
+            "a"
+          ],
+          "label": "net"
+        }
+      ],
+      "expected": {
+        "daily": [
+          2,
+          0
+        ]
+      }
+    },
+    {
+      "name": "a_suppressed_alert_does_not_extend_the_cool_off",
+      "runs": [],
+      "observations": [
+        {
+          "at": "2026-12-01T00:00:00Z",
+          "group": [
+            "a"
+          ],
+          "label": "proc"
+        },
+        {
+          "at": "2026-12-01T00:00:30Z",
+          "group": [
+            "a"
+          ],
+          "label": "net"
+        },
+        {
+          "at": "2026-12-01T00:20:00Z",
+          "group": [
+            "a"
+          ],
+          "label": "proc"
+        },
+        {
+          "at": "2026-12-01T00:20:30Z",
+          "group": [
+            "a"
+          ],
+          "label": "net"
+        },
+        {
+          "at": "2026-12-01T00:30:00Z",
+          "group": [
+            "a"
+          ],
+          "label": "proc"
+        },
+        {
+          "at": "2026-12-01T00:30:30Z",
+          "group": [
+            "a"
+          ],
+          "label": "net"
+        }
+      ],
+      "expected": {
+        "daily": [
+          2,
+          0
+        ]
+      }
+    }
+  ]
+}
