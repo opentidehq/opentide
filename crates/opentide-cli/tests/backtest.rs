@@ -963,10 +963,7 @@ fn from_and_to_bound_the_window() {
     let (_, message, _) = usage(&span("2026-11-12", "2026-11-11"));
     assert!(message.contains("window"), "{message}");
     let (_, message, _) = usage(&span("2026-01-01", "2026-04-02"));
-    assert_eq!(
-        message,
-        "--from and --to span 91 days; the longest window is 90"
-    );
+    assert_eq!(message, "the window spans 91 days; the longest is 90");
     let ws = workspace(&[("a", rule(1, &sentinel_block("PRODUCTION", "")))]);
     assert_eq!(
         run_at(ws.path(), &span("2026-01-01", "2026-04-01"), NOW)

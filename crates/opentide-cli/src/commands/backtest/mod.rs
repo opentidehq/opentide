@@ -21,7 +21,6 @@
 use std::path::Path;
 
 use opentide_compile::Owned;
-use opentide_compile::backtest::Window;
 use opentide_schema::configuration::backtest::BacktestConfig;
 use opentide_schema::vocab::Vocabularies;
 
@@ -139,45 +138,7 @@ pub struct Request {
     pub format: render::Format,
 }
 
-/// The window a run asked for.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum WindowSpec {
-    /// `--window`'s days, or `[backtest] window` (`None`), ending before now.
-    Days(Option<u32>),
-    /// `--from` and `--to`: whole days, explicitly.
-    Between(jiff::civil::Date, jiff::civil::Date),
-}
-
-impl WindowSpec {
-    /// The window, `days` being `[backtest] window` when the run names none.
-    ///
-    /// # Errors
-    ///
-    /// The message of a `--from`/`--to` that is not a window of whole days
-    /// (an empty or longer than 90 days one).
-    pub fn window(self, now: jiff::Timestamp, days: u32) -> Result<Window, String> {
-        match self {
-            Self::Days(own) => Ok(Window::ending_before(now, own.unwrap_or(days))),
-            Self::Between(from, to) => {
-                let midnight = |date: jiff::civil::Date| {
-                    jiff::tz::Offset::UTC
-                        .to_timestamp(date.at(0, 0, 0, 0))
-                        .map_err(|error| error.to_string())
-                };
-                let window = Window::new(midnight(from)?, midnight(to)?)
-                    .map_err(|error| error.to_string())?;
-                if window.days() > opentide_schema::configuration::backtest::MAX_WINDOW_DAYS {
-                    return Err(format!(
-                        "--from and --to span {} days; the longest window is {}",
-                        window.days(),
-                        opentide_schema::configuration::backtest::MAX_WINDOW_DAYS
-                    ));
-                }
-                Ok(window)
-            }
-        }
-    }
-}
+pub use opentide_compile::backtest::WindowSpec;
 
 /// A usage error: exit 2, naming the option.
 fn usage(argument: &str, message: impl Into<String>, failure_code: &str) -> Report {

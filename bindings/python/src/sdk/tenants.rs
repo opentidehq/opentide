@@ -84,10 +84,24 @@ impl From<connectors::TenantConfig> for TenantConfig {
 impl TenantConfig {
     /// The tenant *name* of *platform* with its *setup*: each key and its
     /// value, a `$NAME` value read from the environment when it connects.
+    ///
+    /// *backtest* is the tenant's `[tenants.backtest]` credentials, which
+    /// replace the *setup*'s credential keys for a backtest only (a read-only
+    /// credential); `None` backtests with the *setup*'s.
     #[new]
-    fn new(platform: String, name: String, setup: Vec<(String, String)>) -> Self {
+    #[pyo3(signature = (platform, name, setup, *, backtest=None))]
+    fn new(
+        platform: String,
+        name: String,
+        setup: Vec<(String, String)>,
+        backtest: Option<Vec<(String, String)>>,
+    ) -> Self {
+        let inner = connectors::TenantConfig::new(platform, name, setup);
         Self {
-            inner: connectors::TenantConfig::new(platform, name, setup),
+            inner: match backtest {
+                Some(table) => inner.with_backtest(table),
+                None => inner,
+            },
         }
     }
 
@@ -107,6 +121,13 @@ impl TenantConfig {
     #[getter]
     fn setup_keys(&self) -> Vec<String> {
         self.inner.setup_keys().map(str::to_owned).collect()
+    }
+
+    /// The keys of its `[tenants.backtest]` table, in name order; empty when
+    /// it has none. Never their values.
+    #[getter]
+    fn backtest_keys(&self) -> Vec<String> {
+        self.inner.backtest_keys().map(str::to_owned).collect()
     }
 
     fn __repr__(&self) -> String {
@@ -265,6 +286,59 @@ impl Connection {
                 .await
                 .map_err(|error| from_facade(&error))?;
             to_json(&QueryJson::from(&outcome))
+        })
+    }
+
+    /// Measures the rule *rule* (a rule document, YAML text) on the tenant
+    /// (`opentide backtest`): an awaitable of the result's document as JSON
+    /// (counts, never rows), graded against the budget given or the bundled
+    /// one. Read-only. *window* is whole days (`"14d"`); *from_date* and
+    /// *to_date* (`YYYY-MM-DD`) are the explicit alternative. *timeout* is
+    /// the seconds after which what has not finished is `incomplete`;
+    /// *compiled* is the rule as a deploy sends it (JSON text), which lets a
+    /// platform's own engine replay it. Cancelling the awaitable stops the
+    /// searches where the API allows it.
+    #[pyo3(signature = (rule, *, window=None, from_date=None, to_date=None, max_queries_per_rule=200, phases=1, timeout=None, budget_daily_mean=None, budget_daily_peak=None, compiled=None, now=None, path=None))]
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "the options' fields, one keyword each, as the facade has them"
+    )]
+    fn backtest<'py>(
+        &self,
+        py: Python<'py>,
+        rule: &str,
+        window: Option<&str>,
+        from_date: Option<&str>,
+        to_date: Option<&str>,
+        max_queries_per_rule: i64,
+        phases: i64,
+        timeout: Option<f64>,
+        budget_daily_mean: Option<f64>,
+        budget_daily_peak: Option<i64>,
+        compiled: Option<String>,
+        now: Option<&str>,
+        path: Option<&str>,
+    ) -> PyResult<Pending<'py>> {
+        let rule = super::backtest::rule(rule, path)?;
+        let options = super::backtest::options(
+            window,
+            from_date,
+            to_date,
+            max_queries_per_rule,
+            phases,
+            timeout,
+            budget_daily_mean,
+            budget_daily_peak,
+            compiled,
+            now,
+        )?;
+        let connection = Arc::clone(&self.inner);
+        pending(py, async move {
+            let result = connection
+                .backtest(&rule, &options)
+                .await
+                .map_err(|error| from_facade(&error))?;
+            Ok(result.as_json().to_text())
         })
     }
 
