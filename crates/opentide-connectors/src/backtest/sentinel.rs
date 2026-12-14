@@ -520,9 +520,17 @@ enum Sent {
 }
 
 /// What a query that did not answer `200` says: the class and the status,
-/// fixed text.
+/// fixed text. A `401` or a `403` is a refused credential (the identity cannot
+/// read the workspace), as the other platforms read it; any other refusal is
+/// a query Log Analytics will not run.
 fn failure(status: u16, tenant: &str) -> ConnectorError {
-    if crate::error::is_inconclusive(status) {
+    if matches!(status, 401 | 403) {
+        ConnectorError::authentication(
+            PLATFORM,
+            tenant,
+            format!("Log Analytics refused the credentials for {tenant} with HTTP {status}"),
+        )
+    } else if crate::error::is_inconclusive(status) {
         ConnectorError::inconclusive(
             PLATFORM,
             tenant,
@@ -916,6 +924,34 @@ mod tests {
             failure(404, "soc").to_string(),
             "Log Analytics refused the backtest's query with HTTP 404 on soc"
         );
+    }
+
+    #[test]
+    fn a_401_and_a_403_are_a_refused_credential_with_fixed_text() {
+        for status in [401_u16, 403] {
+            let error = failure(status, "soc");
+            assert!(
+                matches!(error, ConnectorError::Authentication { .. }),
+                "{status}: {error:?}"
+            );
+            assert_eq!(
+                error.to_string(),
+                format!("Log Analytics refused the credentials for soc with HTTP {status}")
+            );
+        }
+        // the statuses beside them are not
+        for status in [400_u16, 402, 404, 405, 499] {
+            assert!(
+                matches!(failure(status, "soc"), ConnectorError::Refused { .. }),
+                "{status}"
+            );
+        }
+        for status in [408_u16, 429, 500, 502, 503, 504] {
+            assert!(
+                matches!(failure(status, "soc"), ConnectorError::Inconclusive { .. }),
+                "{status}"
+            );
+        }
     }
 
     #[test]

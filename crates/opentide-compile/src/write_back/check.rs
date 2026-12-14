@@ -193,13 +193,12 @@ fn verify(
                 .any(|pattern| covers(&pattern, path, &other.indexes))
         })
     });
-    if let Some(path) = stray {
+    if stray.is_some() {
         return Err((
             "derived_field",
             format!(
-                "writing {} also changes what the rule compiles to at `{}`, which the tenant is not reported to differ in",
-                check.field,
-                render(path)
+                "writing {} also changes what the rule compiles to at another field, which the tenant is not reported to differ in",
+                check.field
             ),
         ));
     }
@@ -267,6 +266,7 @@ fn differing(a: &Json, b: &Json, path: &mut Vec<Seg>, out: &mut Vec<Vec<Seg>>) {
     }
 }
 
+#[cfg(test)]
 fn render(path: &[Seg]) -> String {
     let mut out = String::new();
     for seg in path {
