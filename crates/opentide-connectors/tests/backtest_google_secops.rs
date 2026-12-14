@@ -976,6 +976,7 @@ async fn credentials_that_are_not_set_are_authentication_and_nothing_is_sent() {
         other => panic!("{other:?}"),
     }
     let request = SourceRequest {
+        origin: opentide_connectors::backtest::SourceOrigin::Query,
         scope: Vec::new(),
         language: LanguageId::Yaral,
         filter: SourceFilter::new(["x"], "metadata.event_type = \"A\""),
@@ -1278,6 +1279,7 @@ fn filter() -> SourceFilter {
 
 fn source_request(filter: SourceFilter) -> SourceRequest {
     SourceRequest {
+        origin: opentide_connectors::backtest::SourceOrigin::Query,
         scope: Vec::new(),
         language: LanguageId::Yaral,
         filter,

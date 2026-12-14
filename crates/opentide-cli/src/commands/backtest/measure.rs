@@ -22,8 +22,8 @@ use jiff::Timestamp;
 use opentide_compile::backtest::extract::{Extracted, Unsupported};
 use opentide_compile::backtest::gate::{GateContext, Graded, grade};
 use opentide_compile::backtest::{
-    BacktestResult, Base, ExceptionRef, Measurement, Note, ResolvedBudget, RuleFacts, SkipReason,
-    Status, Window,
+    BacktestResult, Base, ExceptionRef, Measurement, NotModelled, Note, ResolvedBudget, RuleFacts,
+    SkipReason, Status, Window,
 };
 use opentide_compile::rule_query::rule_queries;
 use opentide_compile::strategy::{StatusStrategy, Statuses};
@@ -768,19 +768,30 @@ async fn measure_rule(
     // The cache first: a measurement that is kept asks the tenant for nothing,
     // its retention included. The retention is read only for a rule that has
     // to be measured.
-    let first = plan(&planning(None)).map_err(|error| Failed::Unreachable(error.to_string()))?;
+    let first = plan(&planning(None)).map_err(failed_planning)?;
     if let Some(kept) = cached(backtester, cx, &first, &exec_input(None)) {
         return Ok(kept);
     }
     let retention = retention_of(shared, backtester, cx, connection).await;
-    let planned =
-        plan(&planning(retention)).map_err(|error| Failed::Unreachable(error.to_string()))?;
+    let planned = plan(&planning(retention)).map_err(failed_planning)?;
     let budget = shared
         .deadline
         .map(|deadline| deadline.saturating_duration_since(Instant::now()));
     execute_known(backtester, cx, &planned, exec_input(budget), retention)
         .await
         .map_err(Failed::from)
+}
+
+/// Why a rule could not be planned: a schedule the backtest refuses (backtest
+/// 1.7: an `INTERVAL` rule across a change of the clock) is `unsupported` with
+/// the refusal's words, as the SDK reports it; a part not filled in yet is
+/// `unreachable`. Nothing was sent to the tenant either way.
+fn failed_planning(error: NotModelled) -> Failed {
+    if error.is_refusal() {
+        Failed::Unsupported(error.what.into_owned())
+    } else {
+        Failed::Unreachable(error.to_string())
+    }
 }
 
 /// How long the tenant keeps its data, asked once for the tenant and only
@@ -895,6 +906,19 @@ mod tests {
         ] {
             assert_eq!(language(platform, None), None, "{platform}");
         }
+    }
+
+    #[test]
+    fn a_refused_schedule_is_unsupported_in_its_words_and_a_stub_is_unreachable() {
+        let refusal = NotModelled::refusal("schedule::runs (a zone and a change)".to_owned());
+        assert_eq!(
+            failed_planning(refusal),
+            Failed::Unsupported("schedule::runs (a zone and a change)".into())
+        );
+        assert_eq!(
+            failed_planning(NotModelled::new("schedule::runs")),
+            Failed::Unreachable("schedule::runs is not modelled yet (backtest epic #3632)".into())
+        );
     }
 
     #[test]

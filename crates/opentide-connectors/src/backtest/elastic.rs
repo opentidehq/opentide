@@ -94,7 +94,7 @@ use serde_json::{Value, json};
 
 use super::{
     Backtester, Bin, Bins, BinsRequest, Invocation, Limits, NativeAlerts, NativeRequest, Rows,
-    RowsRequest, SourceEvents, SourceRequest, UnsupportedScope,
+    RowsRequest, SourceEvents, SourceOrigin, SourceRequest, UnsupportedScope,
 };
 use opentide_compile::backtest::extract::DATA_VIEW_SCOPE_PREFIX;
 
@@ -180,6 +180,10 @@ const MAX_BUCKETS: u64 = 10_000;
 
 /// Elastic's backtester is [`Elastic`]'s.
 impl Backtester for Elastic {
+    fn counts_scope_source(&self) -> bool {
+        true
+    }
+
     fn limits(&self) -> Limits {
         Limits {
             max_span: Duration::from_hours(24),
@@ -997,6 +1001,14 @@ fn request_partial(value: &Value) -> bool {
             .pointer("/_shards/failed")
             .and_then(Value::as_u64)
             .is_some_and(|failed| failed > 0)
+        // A remote cluster that was skipped (`skip_unavailable`) or failed took
+        // its documents out of the answer, with no failed shard to say so.
+        || ["skipped", "failed"].iter().any(|key| {
+            value
+                .pointer(&format!("/_clusters/{key}"))
+                .and_then(Value::as_u64)
+                .is_some_and(|count| count > 0)
+        })
 }
 
 /// The rows of `hits`, at most `limit`.
@@ -1251,6 +1263,41 @@ fn esql_bins(value: &Value, request: &BinsRequest, tenant: &str) -> Result<Bins,
 
 // ---- source events ----
 
+/// The events of `target` over the request's span, narrowed by the request's
+/// count query when `with_query` (a Lucene query's source filter).
+async fn count_indices(
+    client: &Client,
+    cx: TenantContext<'_>,
+    tenant: &str,
+    target: &str,
+    request: &SourceRequest,
+    with_query: bool,
+) -> Result<SourceEvents, ConnectorError> {
+    let mut filter = vec![span_filter(&request.span)];
+    if with_query && !request.filter.count_query.trim().is_empty() {
+        filter.push(
+            json!({"query_string": {"query": request.filter.count_query, "analyze_wildcard": true}}),
+        );
+    }
+    let answer = search(
+        client,
+        cx,
+        target,
+        "_count",
+        json!({"query": {"bool": {"filter": filter}}}),
+    )
+    .await?;
+    let value = read(&answer, tenant, "source count")?;
+    let events = value
+        .get("count")
+        .and_then(Value::as_u64)
+        .ok_or_else(|| unreadable(tenant, "source count"))?;
+    Ok(SourceEvents {
+        events,
+        partial: request_partial(&value),
+    })
+}
+
 async fn source_events(
     cx: TenantContext<'_>,
     request: &SourceRequest,
@@ -1258,6 +1305,12 @@ async fn source_events(
     let tenant = cx.tenant.label.tenant.as_str();
     let client = client(cx)?;
     match request.language {
+        // ES|QL names its index in its `FROM`, never in the block: a count of a
+        // block's scope has no query to run.
+        LanguageId::Esql if request.origin == SourceOrigin::Scope => Err(unsupported(
+            tenant,
+            "an ES|QL rule has no scope to count: its FROM names its source",
+        )),
         LanguageId::Esql => {
             let query = format!(
                 "{}\n| STATS events = COUNT(*)",
@@ -1282,29 +1335,15 @@ async fn source_events(
             } else {
                 request.filter.sources.join(",")
             };
-            let mut filter = vec![span_filter(&request.span)];
-            if !request.filter.count_query.trim().is_empty() {
-                filter.push(
-                    json!({"query_string": {"query": request.filter.count_query, "analyze_wildcard": true}}),
-                );
-            }
-            let answer = search(
-                &client,
-                cx,
-                &target,
-                "_count",
-                json!({"query": {"bool": {"filter": filter}}}),
-            )
-            .await?;
-            let value = read(&answer, tenant, "source count")?;
-            let events = value
-                .get("count")
-                .and_then(Value::as_u64)
-                .ok_or_else(|| unreadable(tenant, "source count"))?;
-            Ok(SourceEvents {
-                events,
-                partial: request_partial(&value),
-            })
+            count_indices(&client, cx, tenant, &target, request, true).await
+        }
+        // The rule's own `index` is counted whatever language its query is
+        // in: only the span filters it (and a Lucene query's own source
+        // filter, above).
+        _ if request.origin == SourceOrigin::Scope && !request.scope.is_empty() => {
+            // A data view's indices are Kibana's: refused, not counted.
+            let target = indices(cx, tenant, &request.scope)?;
+            count_indices(&client, cx, tenant, &target, request, false).await
         }
         other => {
             if other != LanguageId::Eql {

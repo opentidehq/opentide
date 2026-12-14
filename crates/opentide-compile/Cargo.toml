@@ -86,6 +86,15 @@ thiserror.workspace = true
 vstd.workspace = true
 # Exabeam's Search window (`startTime`, `endTime`), in UTC.
 jiff = { workspace = true, features = ["serde"] }
+# The backtest's schedules in their zone (`backtest::schedule`, `Schedule::runs`):
+# the IANA database, read from this crate's embedded copy (`jiff_tzdb::get`,
+# parsed by `jiff::tz::TimeZone::tzif`) and never from the host. `jiff` alone
+# would read the host's `/usr/share/zoneinfo` first (another crate of the
+# workspace enables its defaults), so a run's times would depend on the machine.
+# Already a package of `Cargo.lock` (a dependency of `jiff`). Cost: about 298 KiB on a
+# minimal stripped LTO release binary on Linux and macOS; about nothing on Windows,
+# where `gix-date` already links it through `jiff`'s defaults; none in `opentide-wasm`.
+jiff-tzdb.workspace = true
 # Log events (a rule without a status), written by the host's layer.
 tracing.workspace = true
 # `setup ci`'s pipelines are templates too (UC-3.2c, #916; `custom_syntax`
