@@ -24,6 +24,7 @@ use opentide_connectors::credentials::{CredentialSource, Mode as Resolve};
 use opentide_connectors::error::ConnectorError;
 use opentide_connectors::pace::Clock as WaitClock;
 use opentide_connectors::tenant::Backtest;
+use opentide_connectors::tenant::TenantLabel;
 use opentide_connectors::{Environment, HttpClient, Tenant, datadog};
 use serde_json::{Value, json};
 use tokio_util::sync::CancellationToken;
@@ -134,7 +135,7 @@ impl Stand {
     /// A tenant registered as allowing the job.
     async fn new() -> Self {
         let stand = Self::unregistered(true).await;
-        assert!(stand.backtest.allow_jobs("datadog-eu", &OPTED_IN));
+        assert!(stand.backtest.allow_jobs(&label(), &OPTED_IN));
         stand
     }
 
@@ -228,6 +229,10 @@ impl Stand {
     }
 }
 
+fn label() -> TenantLabel {
+    TenantLabel::new("datadog", "datadog-eu")
+}
+
 fn rule() -> Value {
     json!({
         "name": "Impossible logins", "type": "log_detection", "isEnabled": true,
@@ -293,7 +298,7 @@ async fn a_tenant_without_native_jobs_is_not_registered_and_is_refused_with_no_r
         source: CredentialSource::Setup,
         native_jobs: false,
     };
-    assert!(!stand.backtest.allow_jobs("datadog-eu", &without));
+    assert!(!stand.backtest.allow_jobs(&label(), &without));
     assert!(matches!(
         stand.native(&day()).await.unwrap_err(),
         ConnectorError::Refused { .. }
@@ -311,7 +316,7 @@ async fn a_read_only_credential_is_not_registered_and_is_refused_with_no_request
             native_jobs,
         };
         assert!(
-            !stand.backtest.allow_jobs("datadog-eu", &read_only),
+            !stand.backtest.allow_jobs(&label(), &read_only),
             "{native_jobs}"
         );
         assert!(matches!(
@@ -326,7 +331,7 @@ async fn a_read_only_credential_is_not_registered_and_is_refused_with_no_request
 async fn an_opted_in_tenant_with_a_write_credential_runs_the_job() {
     let stand = Stand::unregistered(true).await;
     stand.happy().await;
-    assert!(stand.backtest.allow_jobs("datadog-eu", &OPTED_IN));
+    assert!(stand.backtest.allow_jobs(&label(), &OPTED_IN));
     stand.native(&day()).await.unwrap();
     assert_eq!(stand.count(&format!("POST {JOBS}")).await, 1);
 }
@@ -335,7 +340,11 @@ async fn an_opted_in_tenant_with_a_write_credential_runs_the_job() {
 async fn the_registration_is_of_one_tenant_by_name() {
     let stand = Stand::unregistered(true).await;
     stand.happy().await;
-    assert!(stand.backtest.allow_jobs("another-tenant", &OPTED_IN));
+    assert!(
+        stand
+            .backtest
+            .allow_jobs(&TenantLabel::new("datadog", "another-tenant"), &OPTED_IN)
+    );
     assert!(matches!(
         stand.native(&day()).await.unwrap_err(),
         ConnectorError::Refused { .. }
@@ -344,9 +353,38 @@ async fn the_registration_is_of_one_tenant_by_name() {
 }
 
 #[tokio::test]
+async fn the_registration_is_by_the_full_label_not_the_name_alone() {
+    let stand = Stand::unregistered(true).await;
+    stand.happy().await;
+    // The same name on another platform is another tenant.
+    assert!(
+        stand
+            .backtest
+            .allow_jobs(&TenantLabel::new("sentinel", "datadog-eu"), &OPTED_IN)
+    );
+    assert!(matches!(
+        stand.native(&day()).await.unwrap_err(),
+        ConnectorError::Refused { .. }
+    ));
+    assert_eq!(stand.received().await, Vec::<String>::new());
+}
+
+#[tokio::test]
+async fn the_registration_is_of_the_instance_not_the_process() {
+    let stand = Stand::new().await;
+    stand.happy().await;
+    // A second backtester was told nothing, though the first allows the tenant.
+    let other = DatadogBacktest::new(Arc::new(Recorded::default()));
+    let error = other.native(stand.cx(), &day()).await.unwrap_err();
+    assert!(matches!(error, ConnectorError::Refused { .. }), "{error:?}");
+    assert_eq!(stand.received().await, Vec::<String>::new());
+    stand.native(&day()).await.unwrap();
+}
+
+#[tokio::test]
 async fn an_unset_key_is_the_tenants_missing_credential_and_nothing_is_sent() {
     let stand = Stand::unregistered(false).await;
-    assert!(stand.backtest.allow_jobs("datadog-eu", &OPTED_IN));
+    assert!(stand.backtest.allow_jobs(&label(), &OPTED_IN));
     let error = stand.native(&day()).await.unwrap_err();
     let ConnectorError::MissingCredential { key, variable, .. } = &error else {
         panic!("{error:?}");
@@ -1114,7 +1152,7 @@ async fn a_cancelled_run_cancels_and_deletes_its_job_once_each() {
         cancel: stand.cancel.clone(),
     });
     let backtest = DatadogBacktest::paced(Pace::new(250, Duration::from_hours(1), 2, clock));
-    assert!(backtest.allow_jobs("datadog-eu", &OPTED_IN));
+    assert!(backtest.allow_jobs(&label(), &OPTED_IN));
     stand.on("POST", JOBS, answer("job_created")).await;
     stand.on("GET", JOB, answer("job_running")).await;
     stand.on("PATCH", CANCEL, ResponseTemplate::new(204)).await;
@@ -1136,18 +1174,73 @@ async fn a_cancelled_run_cancels_and_deletes_its_job_once_each() {
 }
 
 #[tokio::test]
-async fn a_cleanup_that_fails_does_not_change_what_was_counted() {
-    for status in [404_u16, 409, 500, 403] {
+async fn a_job_that_is_already_gone_or_deleted_is_cleaned_up() {
+    for status in [200_u16, 204, 404] {
         let stand = Stand::new().await;
         stand.on("POST", JOBS, answer("job_created")).await;
         stand.on("GET", JOB, answer("job_completed")).await;
         stand.on("GET", SIGNALS, answer("signals_three")).await;
         stand.on("DELETE", JOB, ResponseTemplate::new(status)).await;
-        let alerts = stand.native(&day()).await.unwrap();
-        assert_eq!(alerts.alerts.len(), 3, "{status}");
-        // Asked once, and not again.
+        assert_eq!(
+            stand.native(&day()).await.unwrap().alerts.len(),
+            3,
+            "{status}"
+        );
         assert_eq!(stand.count(&format!("DELETE {JOB}")).await, 1, "{status}");
     }
+}
+
+#[tokio::test]
+async fn a_delete_that_fails_is_reported_in_place_of_the_count_naming_the_job() {
+    for status in [409_u16, 500, 403, 504] {
+        let stand = Stand::new().await;
+        stand.on("POST", JOBS, answer("job_created")).await;
+        stand.on("GET", JOB, answer("job_completed")).await;
+        stand.on("GET", SIGNALS, answer("signals_three")).await;
+        stand.on("DELETE", JOB, ResponseTemplate::new(status)).await;
+        let error = stand.native(&day()).await.unwrap_err();
+        let ConnectorError::Inconclusive {
+            status: got,
+            message,
+            ..
+        } = &error
+        else {
+            panic!("{status}: {error:?}");
+        };
+        assert_eq!(*got, status);
+        assert!(
+            message.contains("job-1") && message.contains("delete it by hand"),
+            "{message}"
+        );
+        assert_fixed(&error);
+        assert_eq!(stand.count(&format!("DELETE {JOB}")).await, 1, "{status}");
+    }
+}
+
+#[tokio::test]
+async fn a_delete_that_stays_rate_limited_is_reported_too() {
+    let stand = Stand::new().await;
+    stand.on("POST", JOBS, answer("job_created")).await;
+    stand.on("GET", JOB, answer("job_completed")).await;
+    stand.on("GET", SIGNALS, answer("signals_three")).await;
+    stand.on("DELETE", JOB, answer("error_rate_limited")).await;
+    let error = stand.native(&day()).await.unwrap_err();
+    assert!(
+        matches!(&error, ConnectorError::Inconclusive { message, .. } if message.contains("job-1")),
+        "{error:?}"
+    );
+}
+
+#[tokio::test]
+async fn a_run_that_failed_keeps_its_own_error_when_the_delete_fails_too() {
+    let stand = Stand::new().await;
+    stand.on("POST", JOBS, answer("job_created")).await;
+    stand.on("GET", JOB, answer("job_failed_rule")).await;
+    stand.on("PATCH", CANCEL, ResponseTemplate::new(409)).await;
+    stand.on("DELETE", JOB, ResponseTemplate::new(500)).await;
+    let error = stand.native(&day()).await.unwrap_err();
+    assert!(matches!(error, ConnectorError::Refused { .. }), "{error:?}");
+    assert_eq!(stand.count(&format!("DELETE {JOB}")).await, 1);
 }
 
 #[tokio::test]
@@ -1180,7 +1273,7 @@ async fn a_poll_and_every_other_send_takes_a_place_in_the_window() {
     let stand = Stand::unregistered(true).await;
     let clock = Arc::new(Recorded::default());
     let backtest = DatadogBacktest::paced(Pace::new(2, Duration::from_secs(60), 2, clock.clone()));
-    assert!(backtest.allow_jobs("datadog-eu", &OPTED_IN));
+    assert!(backtest.allow_jobs(&label(), &OPTED_IN));
     stand.happy().await;
     backtest.native(stand.cx(), &day()).await.unwrap();
     // Four sends, two to a minute: the pacer made the run wait.
@@ -1212,10 +1305,26 @@ async fn every_request_is_the_jobs_own_and_nothing_converts_a_signal_or_touches_
         format!("DELETE {JOB}"),
         format!("GET {SIGNALS}"),
     ];
-    for seen in stand.received().await {
-        assert!(allowed.contains(&seen), "{seen}");
-        assert!(!seen.contains("security_monitoring") && !seen.contains("signal_convert"));
+    let seen = stand.received().await;
+    for line in &seen {
+        assert!(allowed.contains(line), "{line}");
+        assert!(!line.contains("security_monitoring") && !line.contains("signal_convert"));
     }
+    // The writes are the create, the cancel and the delete, and nothing else.
+    let mut writes: Vec<&String> = seen
+        .iter()
+        .filter(|line| !line.starts_with("GET "))
+        .collect();
+    writes.sort();
+    writes.dedup();
+    assert_eq!(
+        writes,
+        [
+            &format!("DELETE {JOB}"),
+            &format!("PATCH {CANCEL}"),
+            &format!("POST {JOBS}"),
+        ]
+    );
 }
 
 #[tokio::test]
@@ -1269,7 +1378,7 @@ async fn the_platforms_own_backtester_refuses_a_tenant_it_was_not_told_about_and
         .unwrap_err();
     assert!(matches!(error, ConnectorError::Refused { .. }), "{error:?}");
     assert_eq!(stand.received().await, Vec::<String>::new());
-    assert!(platform.allow_jobs("datadog-eu", &OPTED_IN));
+    assert!(platform.allow_jobs(&label(), &OPTED_IN));
     let alerts = platform
         .backtester()
         .unwrap()

@@ -58,9 +58,12 @@
 //!    then deleted (`DELETE .../jobs/{id}`), each once, on a token of its own so
 //!    a cancelled run still cleans up, within [`CLEANUP_WAIT`]. The docs state no
 //!    expiry for a job object, so the file does not leave one to expire. A
-//!    cleanup that fails (a `404`, a `409`, a tenant that went away) cannot
-//!    change what was counted and is not an error; the job it leaves is the
-//!    one named above.
+//!    cleanup that fails to delete (anything but a `2xx` or a `404`: the job is
+//!    already gone) is **reported, never silent**: [`ConnectorError::Inconclusive`]
+//!    naming the job id, in place of the count (a count beside a job left
+//!    behind would hide it), or, when the run had failed already, logged beside
+//!    that failure. A cancel that fails is ignored: a job that ended answers a
+//!    conflict.
 //!
 //! A chunk after the first reports its start in `state_resets`: each job
 //! starts without the open signals of the one before.
@@ -98,7 +101,7 @@ use crate::answer::Answer;
 use crate::connector::{TenantContext, TimeWindow};
 use crate::datadog::PLATFORM;
 use crate::error::ConnectorError;
-use crate::tenant::{Backtest, Native, NativeWrite};
+use crate::tenant::{Backtest, Native, NativeWrite, TenantLabel};
 use crate::transport::Method;
 
 /// What this file's code must not contain: the endpoints a backtest never
@@ -170,7 +173,7 @@ const JOBS_PATH: &str = "/api/v2/siem-historical-detections/jobs";
 /// The tenants that allow a historical job, and the one job at a time.
 #[derive(Debug)]
 pub struct Jobs {
-    allowed: Mutex<BTreeSet<String>>,
+    allowed: Mutex<BTreeSet<TenantLabel>>,
     one: Semaphore,
 }
 
@@ -184,32 +187,38 @@ impl Default for Jobs {
 }
 
 impl Jobs {
-    /// Whether `tenant` was registered.
-    fn allows(&self, tenant: &str) -> bool {
+    /// Whether the tenant `label` was registered.
+    fn allows(&self, label: &TenantLabel) -> bool {
         self.allowed
             .lock()
-            .is_ok_and(|allowed| allowed.contains(tenant))
+            .is_ok_and(|allowed| allowed.contains(label))
     }
 
-    /// Registers `tenant`.
-    fn allow(&self, tenant: &str) {
+    /// Registers the tenant `label`.
+    fn allow(&self, label: &TenantLabel) {
         if let Ok(mut allowed) = self.allowed.lock() {
-            allowed.insert(tenant.to_owned());
+            allowed.insert(label.clone());
         }
     }
 }
 
 impl DatadogBacktest {
-    /// Lets the historical job run on the tenant `tenant`, when its
+    /// Lets the historical job run on the tenant `label`, when its
     /// `[tenants.backtest]` (`backtest`, from
     /// [`backtest_connection`](crate::backtest_connection)) allows it: `native_jobs
     /// = true` and a credential that may write. Returns whether it was
-    /// registered. Without this, [`Backtester::native`](super::Backtester::native)
-    /// refuses and sends nothing.
-    pub fn allow_jobs(&self, tenant: &str, backtest: &Backtest) -> bool {
+    /// registered. This is the only way a tenant is registered, and the
+    /// registration is this backtester's own, by the tenant's full label.
+    /// Without it, [`Backtester::native`](super::Backtester::native) refuses
+    /// and sends nothing.
+    ///
+    // TODO(#3667): the command must call this right after `backtest_connection`,
+    // with the tenant's label and the `Backtest` it returned, before any plan
+    // that may use `native()` runs.
+    pub fn allow_jobs(&self, label: &TenantLabel, backtest: &Backtest) -> bool {
         let allowed = backtest.native(NativeWrite::Job) == Native::Allowed;
         if allowed {
-            self.jobs.allow(tenant);
+            self.jobs.allow(label);
         }
         allowed
     }
@@ -221,7 +230,7 @@ impl DatadogBacktest {
         request: &NativeRequest,
     ) -> Result<NativeAlerts, ConnectorError> {
         let tenant = cx.tenant.label.tenant.clone();
-        if !self.jobs.allows(&tenant) {
+        if !self.jobs.allows(&cx.tenant.label) {
             return Err(refusal(
                 &tenant,
                 "a Datadog historical job needs native_jobs in [tenants.backtest] and a credential \
@@ -242,8 +251,24 @@ impl DatadogBacktest {
         let id = self.create(cx, &keys, &definition).await?;
         let mut finished = false;
         let read = self.run(cx, &keys, &id, request, &mut finished).await;
-        self.clean_up(cx, &keys, &id, finished).await;
-        read
+        let cleaned = self.clean_up(cx, &keys, &id, finished).await;
+        match (read, cleaned) {
+            (Ok(alerts), Ok(())) => Ok(alerts),
+            // The job is still there: that is reported, not hidden behind a
+            // count.
+            (Ok(_), Err(left)) => Err(left),
+            (Err(error), Ok(())) => Err(error),
+            // The run's own failure is the answer; the job it leaves is
+            // logged.
+            (Err(error), Err(left)) => {
+                tracing::warn!(
+                    tenant = %cx.tenant.label.tenant,
+                    job = %id,
+                    "a Datadog historical job was left behind: {left}"
+                );
+                Err(error)
+            }
+        }
     }
 
     /// Creates the job; its id.
@@ -414,27 +439,60 @@ impl DatadogBacktest {
     }
 
     /// Cancels the job when it was not seen to finish, then deletes it, each
-    /// once, on a token of its own so a cancelled run still cleans up.
-    async fn clean_up(&self, cx: TenantContext<'_>, keys: &Keys<'_>, id: &str, finished: bool) {
+    /// once, on a token of its own so a cancelled run still cleans up. An
+    /// error says the job is still on the tenant; a job that is already gone
+    /// (`404`) is cleaned up.
+    async fn clean_up(
+        &self,
+        cx: TenantContext<'_>,
+        keys: &Keys<'_>,
+        id: &str,
+        finished: bool,
+    ) -> Result<(), ConnectorError> {
         let token = CancellationToken::new();
         let cx = TenantContext {
             cancel: &token,
             ..cx
         };
+        let tenant = cx.tenant.label.tenant.clone();
         let path = format!("{JOBS_PATH}/{}", segment(id));
+        let left = |status: u16| {
+            ConnectorError::inconclusive(
+                PLATFORM,
+                &tenant,
+                status,
+                format!(
+                    "Datadog job {id} on {tenant} could not be deleted (HTTP {status}); delete it by hand"
+                ),
+                None,
+            )
+        };
         let work = async {
             if !finished {
+                // Best effort: a job that has ended answers a conflict.
                 let cancel = format!("{path}/cancel");
                 let _ = self
                     .send_with(cx, keys, Method::PATCH, &cancel, None, "job cancel", true)
                     .await;
             }
-            let _ = self
+            match self
                 .send_with(cx, keys, Method::DELETE, &path, None, "job delete", true)
-                .await;
+                .await
+            {
+                Ok(Fetched::Answer(answer))
+                    if (200..300).contains(&answer.status) || answer.status == 404 =>
+                {
+                    Ok(())
+                }
+                Ok(Fetched::Answer(answer)) => Err(left(answer.status)),
+                Ok(Fetched::Cut(status)) => Err(left(status)),
+                Err(_) => Err(left(504)),
+            }
         };
-        // A cleanup that does not finish is given up on, not waited for.
-        let _ = tokio::time::timeout(CLEANUP_WAIT, work).await;
+        // A cleanup that does not finish is given up on, and reported.
+        tokio::time::timeout(CLEANUP_WAIT, work)
+            .await
+            .unwrap_or_else(|_| Err(left(504)))
     }
 }
 

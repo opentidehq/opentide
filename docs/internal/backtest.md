@@ -236,13 +236,13 @@ the aggregate's `to` is taken as inclusive (a request asks `end` less a millisec
 `Backtester`); `datadog.rs`'s list stays strict, and `tests/backtest_read_only.rs`'s `ALLOWED_WRITES` allows the one
 job endpoint in `datadog_jobs.rs` and nowhere else (`datadog_jobs.rs` has its own list, which also forbids converting a
 job result into a signal, which notifies). **The opt-in fails closed:** `native()` refuses, sending nothing, unless the
-caller registered the tenant with `Datadog::allow_jobs(tenant, &tenant::Backtest)`, which records it only when
+caller registered the tenant with `Datadog::allow_jobs(&TenantLabel, &tenant::Backtest)` (the instance's own list, by the full label), which records it only when
 `Backtest::native(NativeWrite::Job)` is `Allowed` (`native_jobs = true` and the setup credential, not a read-only
 one); the command (#3667) registers right after `backtest_connection`. A chunk (`Limits.native_chunk`, 7 days) is one
 job: create (a `jobDefinition` of the compiled rule with every case's notifications emptied; `fromRule` needs a
 deployed rule), poll `jobStatus` (5 s doubling to 1 min, 20 min at most), read `.../histsignals` (paged, clamped to
 the half-open window, at most 50 pages: past that `truncated`), then cancel (only a job not seen to finish) and delete,
-each once, on a token of its own so a cancelled run still cleans up. A create is never sent again after a timeout or a
+each once, on a token of its own so a cancelled run still cleans up; a delete that fails (not a `404`) is reported (`Inconclusive`, naming the job) in place of the count. A create is never sent again after a timeout or a
 gateway error (a job nobody can name may exist: it is named `opentide backtest: <rule>`); only a `429` is resent, on
 the pacer. One job at a time. Failures are the connector's classes with fixed words, and a `failure.reason` is read by
 its code (`rule_configuration` is `Refused`, anything else `Inconclusive`). **Unverified until 18 probes a tenant (RFC

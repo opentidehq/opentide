@@ -2173,13 +2173,17 @@ impl Datadog {
         }
     }
 
-    /// Lets the historical job run on the tenant `tenant`, when its
+    /// Lets the historical job run on the tenant `label`, when its
     /// `[tenants.backtest]` (`backtest`) allows it: see
     /// [`crate::backtest::datadog::DatadogBacktest::allow_jobs`]. A tenant
     /// nobody registered never gets a job.
     #[doc(hidden)]
-    pub fn allow_jobs(&self, tenant: &str, backtest: &crate::tenant::Backtest) -> bool {
-        self.backtest.allow_jobs(tenant, backtest)
+    pub fn allow_jobs(
+        &self,
+        label: &crate::tenant::TenantLabel,
+        backtest: &crate::tenant::Backtest,
+    ) -> bool {
+        self.backtest.allow_jobs(label, backtest)
     }
 
     /// A session for `cx`.
