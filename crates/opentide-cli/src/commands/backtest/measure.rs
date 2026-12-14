@@ -82,9 +82,11 @@ pub struct Shared<'a> {
 }
 
 /// A tenant's connection, or why there is none.
-struct Connection {
-    tenant: Tenant,
-    http: HttpClient,
+pub struct Connection {
+    /// The tenant.
+    pub tenant: Tenant,
+    /// Its client.
+    pub http: HttpClient,
     /// The credential the backtest holds and whether `native_jobs` is set:
     /// what decides whether a vendor's own replay may run.
     held: Backtest,
@@ -267,7 +269,11 @@ async fn tenant_run(
 }
 
 /// The tenant's connection for a backtest.
-fn connect(shared: &Shared<'_>, platform: PlatformId, name: &str) -> Result<Connection, String> {
+pub fn connect(
+    shared: &Shared<'_>,
+    platform: PlatformId,
+    name: &str,
+) -> Result<Connection, String> {
     let key = PlatformKey::from(platform);
     let table = opentide_compile::plan::tenants(&shared.owned.config, &key)
         .iter()

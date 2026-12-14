@@ -815,7 +815,7 @@ pub struct BacktestArgs {
     pub plan: bool,
     #[arg(
         long = "calibrate",
-        help = "Compare deployed rules' backtests with the alerts the platform raised (not available yet)"
+        help = "Compare deployed, unchanged rules' backtests with the alerts the platform raised: a report, never a gate"
     )]
     pub calibrate: bool,
     #[arg(

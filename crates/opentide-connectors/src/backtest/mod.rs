@@ -200,6 +200,13 @@ pub enum SourceOrigin {
     /// ([`Backtester::counts_scope_source`]) serves it; the executor does not
     /// send it to another, and the presence stays unknown.
     Scope,
+    /// Nowhere in the rule: it names no source and reads the tenant's default
+    /// (`Extracted::reads_tenant_default`: Graylog's default streams,
+    /// Elastic's `index` list). `scope` is empty, and the backtester resolves
+    /// the default as deploy does; a tenant that sets none leaves the count
+    /// unanswered. Served like [`SourceOrigin::Scope`], by a backtester that
+    /// says so ([`Backtester::counts_scope_source`]).
+    TenantDefault,
 }
 
 /// A count of the events of a rule's sources over a span.
@@ -334,7 +341,8 @@ impl std::fmt::Display for UnsupportedScope {
 ///   built with [`exec::read_timeout`].
 pub trait Backtester: Send + Sync {
     /// Whether [`source_events`](Backtester::source_events) can count the
-    /// events of the sources a rule's block names ([`SourceOrigin::Scope`]).
+    /// events of the sources a rule's block names ([`SourceOrigin::Scope`]), or
+    /// of the tenant's default ([`SourceOrigin::TenantDefault`]).
     /// A platform that names its sources in the query alone keeps `false`.
     fn counts_scope_source(&self) -> bool {
         false

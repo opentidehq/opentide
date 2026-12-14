@@ -112,7 +112,7 @@ pub struct BacktestFailed {
 }
 
 impl BacktestFailed {
-    /// A failed backtest with the jobs that may remain on the tenant.
+    /// *cause*, with the *jobs* that may remain on the tenant.
     #[must_use]
     pub fn new(cause: Error, jobs: Vec<String>) -> Self {
         Self { cause, jobs }

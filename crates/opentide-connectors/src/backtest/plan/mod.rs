@@ -884,8 +884,9 @@ fn native_parts(context: &Context<'_>, warnings: &mut Vec<Warning>) -> Parts {
 /// (`Extracted::scope`: Elastic's `index`, Graylog's `streams`). When the block
 /// names one it wins, as in deploy (where Elastic's data view in turn wins over
 /// `index`, which extraction refuses as unsupported); the query then adds only
-/// its own source filter. A rule that names none gets no count, so its presence
-/// reads `unknown`, never 0. Sub-queries that ask the same count are asked once.
+/// its own source filter. A rule that names none but reads the tenant's default
+/// asks for a count of that (`SourceOrigin::TenantDefault`); any other rule that
+/// names none gets no count, so its presence reads `unknown`, never 0. Sub-queries that ask the same count are asked once.
 fn sources(context: &Context<'_>, queries: &mut Vec<PlannedQuery>, native: bool) {
     let input = context.input;
     let scope = &input.extracted.scope;
@@ -905,6 +906,11 @@ fn sources(context: &Context<'_>, queries: &mut Vec<PlannedQuery>, native: bool)
         let (origin, filter) = match filter {
             _ if !scope.is_empty() => (SourceOrigin::Scope, filter.unwrap_or_default()),
             Some(filter) => (SourceOrigin::Query, filter),
+            // No source in the query or the block: the rule reads the tenant's
+            // default, if its platform has one.
+            None if input.extracted.reads_tenant_default => {
+                (SourceOrigin::TenantDefault, SourceFilter::default())
+            }
             None => continue,
         };
         let request = PlannedRequest::Source(SourceRequest {
@@ -952,6 +958,7 @@ mod tests {
             not_counted: None,
             append_search: None,
             scope: Vec::new(),
+            reads_tenant_default: false,
         }
     }
 
@@ -2252,6 +2259,53 @@ mod tests {
         assert_eq!(sources.len(), 1);
         assert_eq!(sources[0].0.origin, SourceOrigin::Scope);
         assert_eq!(sources[0].0.scope, ["#data_view:dv-1"]);
+    }
+
+    #[test]
+    fn a_rule_that_reads_the_tenants_default_asks_for_that_count() {
+        let mut case = per_run_case(HOUR).days(1);
+        case.extracted.reads_tenant_default = true;
+        let plan = case.plan();
+        let sources = source_requests(&plan);
+        assert_eq!(sources.len(), 1);
+        let (request, label) = sources[0];
+        assert_eq!(request.origin, SourceOrigin::TenantDefault);
+        assert!(request.scope.is_empty());
+        assert_eq!(request.filter, SourceFilter::default());
+        assert_eq!(label, None);
+        assert_eq!(request.span.start, plan.effective.from);
+        assert_eq!(request.span.end, plan.effective.to);
+        // Identical sub-query counts are asked once.
+        let mut labeled = per_run_case(HOUR).labeled(&["a", "b"]).days(1);
+        labeled.extracted.reads_tenant_default = true;
+        assert_eq!(source_requests(&labeled.plan()).len(), 1);
+        // A native plan asks for it too: the tenant's default needs no
+        // resolving.
+        let mut native = native_case();
+        native.extracted.reads_tenant_default = true;
+        assert_eq!(source_requests(&native.plan()).len(), 1);
+    }
+
+    #[test]
+    fn the_tenants_default_is_asked_only_where_the_rule_names_no_source_at_all() {
+        // A rule that does not say it reads the default asks for nothing.
+        assert_eq!(source_requests(&per_run_case(HOUR).days(1).plan()), []);
+        // The query's own source is the one counted, as before.
+        let mut named = per_run_case(HOUR).days(1);
+        named.extracted.reads_tenant_default = true;
+        named.source = |_| Some(SourceFilter::new(["x"], "x | count"));
+        let plan = named.plan();
+        let sources = source_requests(&plan);
+        assert_eq!(sources.len(), 1);
+        assert_eq!(sources[0].0.origin, SourceOrigin::Query);
+        // The block's scope beats the default.
+        let mut scoped = per_run_case(HOUR).days(1);
+        scoped.extracted.reads_tenant_default = true;
+        scoped.extracted.scope = vec!["logs-*".to_owned()];
+        let plan = scoped.plan();
+        let sources = source_requests(&plan);
+        assert_eq!(sources.len(), 1);
+        assert_eq!(sources[0].0.origin, SourceOrigin::Scope);
     }
 
     #[test]
