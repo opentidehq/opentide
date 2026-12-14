@@ -1,0 +1,38 @@
+{
+  "synthetic": true,
+  "answer": {
+    "data": {
+      "status": "FINISHED",
+      "progress": 100,
+      "queryId": "q-1",
+      "columns": [
+        {
+          "name": "event.time"
+        },
+        {
+          "name": "endpoint.name"
+        },
+        {
+          "name": "src.process.user"
+        }
+      ],
+      "data": [
+        [
+          1796119200000,
+          "ws-01",
+          "alice"
+        ],
+        [
+          1796119260000,
+          "ws-é",
+          "Zoë"
+        ],
+        [
+          "2026-12-01T10:02:30.5Z",
+          "ws-02",
+          null
+        ]
+      ]
+    }
+  }
+}

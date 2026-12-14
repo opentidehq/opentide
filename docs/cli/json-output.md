@@ -65,7 +65,7 @@ Every document carries these keys next to the command's own. From 1.0 on, the en
 | `drift_incomplete` | 1 | `drift`: no drift was found, but some objects could not be read back; `drift fix`: some objects could not be read, so they were neither compared nor fixed |
 | `drift_unresolved` | 1 | `drift fix`: some findings had no direction, conflicted, held a value the repository cannot express, or are in a state 1.0 only reports ([drift fix](./drift.md#exit-codes)) |
 | `drift_fix_failed` | 1 | `drift fix`: a deploy failed; what landed is reported in `fixes`, and the rest is left as it was |
-| `drift_fix_invalid` | 1 | `drift fix`: a write-back would fail `opentide validate`. Reserved: the write-back is not available yet |
+| `drift_fix_invalid` | 1 | `drift fix`: a write-back would fail `opentide validate`. Nothing was written and no deploy started |
 | `query_rejected` | 1 | `validate query --live`: a tenant refused at least one query as invalid. `rejected` lists them, each with the rule's `file` and `line` |
 | `credential_unset` | 1 | `validate query --live`: a tenant's setup names an environment variable that is not set |
 | `tenant_unreachable` | 1 | `validate query --live`: a tenant did not answer, so nothing was checked on it |

@@ -349,7 +349,7 @@ a lookup file, a context table) is `Unknown`, and `Unsupported` to rebase where 
 |---|---|---|---|---|
 | CQL | filters, `case`/`match`, `:=`, calls of per-event functions | an aggregating function, `[count()]`, `join`, `selfJoinFilter`, `sample`, `defineTable`, `remoteTable`, `head`/`tail`/`sort`/`top` | `now()` becomes epoch milliseconds; `start()`/`end()` are time-relative and `Unsupported` | every function of `data/catalogs/cql/functions.toml` is in `FUNCTIONS` |
 | Exabeam | a filter, `FROM`, `WHERE`, `SELECT` of fields and `RGX_EXTRACT`, `ORDER-BY` | `GROUP-BY`, `COUNT`/`MIN`/`MAX`/`SUM`/`AVG`, `SELECT DISTINCT`, `LIMIT`, `FOREACH` | none: absolute ranges only, so the text is its own rebase | the five aggregates and `RGX_EXTRACT` are in `COLUMN_FUNCTIONS` |
-| Lucene (Graylog, Carbon Black) | every query that parses (one grammar serves both dialects) | none: a Graylog aggregation is the block's `series`/`group_by`, which the alert model reads | no function; date math in a range bound, quoted or not, or after a comparison (`[now-1h TO now]`, `t:>now-1h`) is time-relative and `Unsupported` | the corpus (`tests/backtest_classify.rs`) |
+| Lucene (Graylog, Carbon Black) | every query that parses (one grammar serves both dialects) | none: a Graylog aggregation is the block's `series`/`group_by`, which the alert model reads | no function; date math in a range bound, quoted or not, or after a comparison, quoted or not, behind any modifier or group (`[now-1h TO now]`, `t:>now-1h`, `NOT t:>="now-1d"`, `t:(>="now-1d")`) is time-relative and `Unsupported` | the corpus (`tests/backtest_classify.rs`) |
 
 SentinelOne's PowerQuery and Datadog's search syntax need no classification: their plan is always `Estimate`
 (streaming), and neither is a language of this crate. This issue adds none.
@@ -369,10 +369,10 @@ names no useful source: never a partial filter.
 
 | Language | Sources | `count_query` | `None` when |
 |---|---|---|---|
-| KQL | `Shape.tables`, once each (a `let`-bound name is not one) | `['T'] \| count`, or `union ['A'], ['B'] \| count`; names are always bracket-quoted | no table (`print`, `datatable`); a wildcard (`*`, `Sign*`, a `union` or `search` leg), a table of another database, a stored function or `table()` (a quoted wildcard would count 0, and the others are sources the shape does not list); no parse |
+| KQL | `Shape.tables`, once each (a `let`-bound name is not one) | `['T'] \| count`, or `union ['A'], ['B'] \| count`; names are always bracket-quoted | no table (`print`, `datatable`); a wildcard (`*`, `Sign*`, a `union` or `search` leg), a table of another database, a stored function, `table()`, `external_table()`, `materialized_view()`, a `let` function or an alias of one called with an argument (which may be a table), an `as` alias in any case, a piped `find`, or the subquery of a `partition` or `mv-apply` (which the parser reads as an unknown operator) (a quoted wildcard would count 0, and the others are sources the shape does not list or names it takes for tables); no parse |
 | SPL | the `index=` (or `index IN (...)`) values of the first search, else `sourcetype=`, else `source=`; `(index=a OR index=b)` is two | those terms with the narrowing ones, `\| stats count` | `index=*`; a negated or non-equality term; two of the primary field; a top-level `OR`; a first stage that is not a search; a subsearch, `join`, `append`, `appendcols`, `union`, `multisearch`, `tstats`, `from`, a lookup or a macro anywhere (another source) |
-| CQL | the leading `#repo=` / `#type=` tags, as one entry | `<tags> \| count()` | the query starts with a free-text term, a field or another tag; `#repo=*`; a repeated tag; `join`, `selfJoin`, `selfJoinFilter`, `correlate`, `defineTable`, `readFile`, a saved query, a parameter or an unknown function anywhere |
-| Exabeam | the `product` values of the first statement (else `vendor`) | the `product` and `vendor` terms, joined with `AND` | no top-level conjunct on either field; two of the primary field; a comparison, range or negated term |
+| CQL | the leading `#repo=` / `#type=` tags, as one entry | `<tags> \| count()` | the query starts with a free-text term, a field or another tag; `#repo=*`; a repeated tag; `join`, `selfJoin`, `selfJoinFilter`, `correlate`, `defineTable`, `readFile`, `readPersistedAggregation`, a saved query, a parameter or an unknown function anywhere |
+| Exabeam | the `product` values of the first filter of the first statement (else `vendor`) | the `product` and `vendor` terms of that filter, joined with `AND` | no top-level conjunct on either field; two of the primary field; a comparison, range or negated term; the filter follows a `GROUP-BY`, `LIMIT`, aggregate or `DISTINCT`; a column is aliased as `product` or `vendor` |
 | Lucene (Graylog, Carbon Black) | none | none: the query is the detection logic | always. The Graylog backtester counts its streams; Carbon Black's reports that it cannot say |
 
 **Exabeam's `|`.** Between statements it is a pipeline, not a union: each statement works on the output of the one
@@ -604,6 +604,29 @@ calls the same function, so the two cannot drift:
 
 **Fixtures.** Same layout and rules as 04a, run by `tests/backtest_extract_b.rs`; every `# Source:` host is the vendor's
 and every fixture that does not extract has its exact reason pinned in `the_unsupported_fixtures_say_exactly_why`.
+
+## 11c. The Splunk backtester
+
+Issue [#3651](https://github.com/opentidehq/opentide/issues/3651) fills `crates/opentide-connectors/src/backtest/splunk.rs`.
+A run is a search job (`POST search/jobs`, polled, then its results in pages of 10,000) with the span as `earliest_time` and
+`latest_time` and its end as `now`; the rule's text is sent as it is (`Rebase::JobParameter`) with stages appended
+(`eval opentide_at`, then `table` or `bin` and `stats`), and the whole is parsed again on the syntax tree and must end in
+exactly those stages. A text that does not parse, or has a command that writes (`outputlookup`, `collect`, `sendalert`,
+`delete`, ...), is refused and nothing is sent. A macro is expanded through the tenant's read-only `search/parser` (up to 8 levels) and the expansion is checked the same way; a parser that fails, or a macro left after 8 levels, refuses the text.
+
+- **Never a smaller count with no flag.** A finalized job (`isFinalized`, after `max_time`), a gateway `504`, the request's
+  timeout and 500,000 rows are `truncated`; a `WARN`, `ERROR` or `FATAL` message (by its type, never its text) is
+  `partial`; a failed or cancelled job is an error; fewer rows than the job's `resultCount`, or more than 500,000, are `truncated` (exactly 500,000 is complete). A `401` or `403` is a refused credential (`unreachable`). A cut creation of a job is never sent again. A row with no `_time` is read at a literal, the last second of the span, never `now()`.
+- **Retention.** Per index, `| rest /services/data/indexes` (`SplunkBacktest::retention_by_index`). The trait takes no source,
+  so `retention()` answers the **conservative minimum**: the shortest `frozenTimePeriodInSecs` over the enabled indexes, which
+  can report `clipped` too early and never counts a day without data as quiet. Splunk retention stays the conservative minimum
+  until [#3709](https://github.com/opentidehq/opentide/issues/3709) (`retention(cx, sources)` for every platform).
+- **Pace.** Two jobs at a time (below the smallest role quota, `srchJobsQuota` 3) and 120 requests a minute, each resend
+  through the pacer; Splunk states no rate.
+- **Unverified**, until a recorded answer exists (the fixtures are synthetic, the capability stays `no`): the v1 endpoints on
+  every version, `isFinalized` after `max_time`, the type codes of `messages`, `now` as a job parameter, and `max_count` above
+  a tenant's `maxresultrows`.
+
 
 ## 11f. The Graylog backtester
 

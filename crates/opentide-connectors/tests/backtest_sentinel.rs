@@ -674,7 +674,7 @@ async fn an_unset_credential_is_a_setup_error_before_any_request() {
 }
 
 #[tokio::test]
-async fn a_forbidden_answer_is_refused_with_fixed_text_and_no_vendor_text() {
+async fn a_forbidden_answer_is_a_refused_credential_with_fixed_text_and_no_vendor_text() {
     let stand = Stand::new().await;
     stand.answer_with(403, &vendor_body()).await;
     let request = rows_request("2026-12-01T10:00:00Z", "2026-12-01T11:00:00Z");
@@ -685,13 +685,15 @@ async fn a_forbidden_answer_is_refused_with_fixed_text_and_no_vendor_text() {
         .unwrap_err();
     assert_eq!(
         error.to_string(),
-        "Log Analytics refused the backtest's query with HTTP 403 on soc"
+        "Log Analytics refused the credentials for soc with HTTP 403"
     );
     let shown = format!("{error:?}");
     for leak in [SECRET, "tok-1", "InsufficientAccessError", "ceo", "take 5"] {
         assert!(!shown.contains(leak), "{leak} in {shown}");
     }
-    assert!(matches!(error, ConnectorError::Refused { .. }));
+    assert!(matches!(error, ConnectorError::Authentication { .. }));
+    // sent once: a 403 is not a token to renew
+    assert_eq!(stand.queries().await.len(), 1);
 }
 
 #[tokio::test]
@@ -705,6 +707,10 @@ async fn a_bad_request_is_refused_not_inconclusive() {
         .await
         .unwrap_err();
     assert!(matches!(error, ConnectorError::Refused { .. }), "{error:?}");
+    assert_eq!(
+        error.to_string(),
+        "Log Analytics refused the backtest's query with HTTP 400 on soc"
+    );
 }
 
 #[tokio::test]

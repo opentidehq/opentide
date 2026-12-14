@@ -1,0 +1,24 @@
+{
+  "synthetic": true,
+  "answer": {
+    "data": {
+      "status": "FINISHED",
+      "progress": 100,
+      "queryId": "q-1",
+      "columns": [
+        {
+          "name": "a"
+        },
+        {
+          "name": "b"
+        }
+      ],
+      "data": [
+        [
+          1,
+          2
+        ]
+      ]
+    }
+  }
+}

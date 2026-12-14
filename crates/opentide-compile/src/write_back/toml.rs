@@ -7,7 +7,7 @@
 //! `'...'` stays literal, a multi-line string stays multi-line). A list of
 //! strings keeps the items that stay, with their comments, in their places.
 
-use toml_edit::{Array, DocumentMut, Item, Value};
+use toml_edit::{Array, Decor, DocumentMut, Item, Value};
 
 /// One step of a path into a document.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -275,6 +275,22 @@ fn commented(old: &Array) -> bool {
         || has(old.decor().suffix())
 }
 
+/// How the items after the first lay out: as the second does; with only one
+/// item to go by, as the first, but set off by a space as a list is.
+fn rest_layout(old: &Array, first: Option<&Decor>) -> Option<Decor> {
+    old.get(1).map(|item| item.decor().clone()).or_else(|| {
+        first.cloned().map(|mut decor| {
+            if decor
+                .prefix()
+                .is_none_or(|prefix| prefix.as_str() == Some(""))
+            {
+                decor.set_prefix(" ");
+            }
+            decor
+        })
+    })
+}
+
 /// `texts` as an array, in the layout of `old`. Without comments in the
 /// array, the items that stay keep their place and a new item takes the layout
 /// of its neighbours. With comments, a comment belongs to the place it is
@@ -288,10 +304,7 @@ fn strings_like(old: &Array, texts: &[String]) -> Option<Array> {
         held.push((item.as_str()?, item));
     }
     let first = old.get(0).map(|item| item.decor().clone());
-    let rest = old
-        .get(1)
-        .map(|item| item.decor().clone())
-        .or_else(|| first.clone());
+    let rest = rest_layout(old, first.as_ref());
     let layout = |place: usize| {
         if place == 0 {
             first.clone()
@@ -416,6 +429,15 @@ mod tests {
         assert_eq!(
             apply(before, &[text(&at("macros", 0, "condition"), "a and c")]).unwrap(),
             after
+        );
+    }
+
+    #[test]
+    fn items_added_to_a_one_item_list_are_set_off_by_a_space() {
+        let before = "[[lists]]\nname = \"l\"\nitems = [\"a\"]\n";
+        assert_eq!(
+            apply(before, &[texts(&at("lists", 0, "items"), &["a", "b", "c"])]).unwrap(),
+            "[[lists]]\nname = \"l\"\nitems = [\"a\", \"b\", \"c\"]\n"
         );
     }
 

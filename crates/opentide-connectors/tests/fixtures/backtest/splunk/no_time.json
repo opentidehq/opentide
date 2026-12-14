@@ -1,0 +1,23 @@
+{
+  "synthetic": true,
+  "answer": {
+    "preview": false,
+    "init_offset": 0,
+    "messages": [],
+    "fields": [
+      {
+        "name": "user"
+      }
+    ],
+    "results": [
+      {
+        "user": "alice"
+      },
+      {
+        "opentide_at": "not a time",
+        "user": "bob"
+      }
+    ],
+    "highlighted": {}
+  }
+}
