@@ -1,0 +1,8 @@
+# expect: backtest_missing_key
+[[exceptions]]
+name = "DET-4006"
+daily_mean = 6
+daily_peak = 30
+reason = "No rule."
+owner = "soc-detection"
+expires = 2027-01-15

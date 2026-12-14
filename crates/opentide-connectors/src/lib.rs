@@ -204,7 +204,7 @@ pub fn deploy_connection(
 
 /// [`connect`] as a backtest opens a tenant: *setup* with the credentials
 /// of the tenant's `[tenants.backtest]` *table* in their place
-/// ([`tenant::backtest_setup`]), on *settings* (the timeout and retries no tenant key sets, the timeout raised to the platform's [`backtest::Limits::request_timeout`]), always in [`credentials::Mode::Required`]: a backtest reaches the tenant. Returns what
+/// ([`tenant::backtest_setup`]), on *settings* (the timeout and retries no tenant key sets) with a client that reads for the platform's [`backtest::Limits::request_timeout`] ([`HttpClient::with_read_timeout`]), always in [`credentials::Mode::Required`]: a backtest reaches the tenant. Returns what
 /// the table makes of the run: the credential the connection holds
 /// ([`credentials::CredentialSource`]) and `native_jobs`. A deploy, a query and
 /// a drift run never call this, so they never read the table.
@@ -227,25 +227,31 @@ pub fn backtest_connection(
         Some(table) => tenant::backtest_setup(platform, name, setup, table)?,
         None => (setup.clone(), tenant::Backtest::SETUP),
     };
-    // The transport gives every call the client's read timeout, which a
-    // request's own timeout cannot lengthen: the client waits as long as the
-    // platform's backtester lets one request wait.
-    let settings = match builtin_with(env)
-        .get(platform)
-        .and_then(|found| found.backtester())
-    {
-        Some(backtester) => backtest::exec::http_settings(&backtester.limits(), settings),
-        None => settings.clone(),
-    };
-    let (tenant, http) = connect(
+    let tenant = Tenant::from_setup(
         platform,
         name,
         &merged,
         env,
         credentials::Mode::Required,
-        &settings,
-        explicit_proxy,
+        settings,
     )?;
+    // The transport gives every call the client's read timeout, which a
+    // request's own timeout cannot lengthen: the client waits as long as the
+    // platform's backtester lets one request wait. Only the read side: the
+    // tenant's `timeout` stays its connect timeout.
+    let http = match builtin_with(env)
+        .get(platform)
+        .and_then(|found| found.backtester())
+    {
+        Some(backtester) => HttpClient::with_read_timeout(
+            &tenant.label,
+            &tenant.http,
+            backtest::exec::read_timeout(&backtester.limits(), &tenant.http),
+            env,
+            explicit_proxy,
+        )?,
+        None => HttpClient::new(&tenant.label, &tenant.http, env, explicit_proxy)?,
+    };
     Ok((tenant, http, backtest))
 }
 

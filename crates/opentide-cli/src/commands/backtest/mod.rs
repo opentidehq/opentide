@@ -21,7 +21,6 @@
 use std::path::Path;
 
 use opentide_compile::Owned;
-use opentide_compile::backtest::Window;
 use opentide_schema::configuration::backtest::BacktestConfig;
 use opentide_schema::vocab::Vocabularies;
 
@@ -30,11 +29,16 @@ use super::{Report, placement};
 use crate::env::Env;
 use crate::envelope::{Failure, code};
 
+pub mod base;
+pub mod cache;
 pub mod config;
+pub mod measure;
 pub mod plan;
 pub mod render;
+pub mod report;
 pub mod route;
 pub mod select;
+pub mod trusted;
 
 /// The command path.
 pub const COMMAND: &str = "backtest";
@@ -134,45 +138,7 @@ pub struct Request {
     pub format: render::Format,
 }
 
-/// The window a run asked for.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum WindowSpec {
-    /// `--window`'s days, or `[backtest] window` (`None`), ending before now.
-    Days(Option<u32>),
-    /// `--from` and `--to`: whole days, explicitly.
-    Between(jiff::civil::Date, jiff::civil::Date),
-}
-
-impl WindowSpec {
-    /// The window, `days` being `[backtest] window` when the run names none.
-    ///
-    /// # Errors
-    ///
-    /// The message of a `--from`/`--to` that is not a window of whole days
-    /// (an empty or longer than 90 days one).
-    pub fn window(self, now: jiff::Timestamp, days: u32) -> Result<Window, String> {
-        match self {
-            Self::Days(own) => Ok(Window::ending_before(now, own.unwrap_or(days))),
-            Self::Between(from, to) => {
-                let midnight = |date: jiff::civil::Date| {
-                    jiff::tz::Offset::UTC
-                        .to_timestamp(date.at(0, 0, 0, 0))
-                        .map_err(|error| error.to_string())
-                };
-                let window = Window::new(midnight(from)?, midnight(to)?)
-                    .map_err(|error| error.to_string())?;
-                if window.days() > opentide_schema::configuration::backtest::MAX_WINDOW_DAYS {
-                    return Err(format!(
-                        "--from and --to span {} days; the longest window is {}",
-                        window.days(),
-                        opentide_schema::configuration::backtest::MAX_WINDOW_DAYS
-                    ));
-                }
-                Ok(window)
-            }
-        }
-    }
-}
+pub use opentide_compile::backtest::{Window, WindowSpec};
 
 /// A usage error: exit 2, naming the option.
 fn usage(argument: &str, message: impl Into<String>, failure_code: &str) -> Report {
@@ -322,43 +288,192 @@ impl Args {
     }
 }
 
-/// Runs `opentide backtest`.
+/// Runs `opentide backtest`, each platform through the built-in backtesters.
 pub fn run(args: &Args, cx: &Context<'_>) -> Report {
-    match run_inner(args, cx) {
+    let environment = opentide_connectors::Environment::from_pairs(cx.env.iter());
+    run_with(args, cx, &opentide_connectors::builtin_with(&environment))
+}
+
+/// [`run`] with the platforms of `registry` (a test's scripted ones).
+pub fn run_with(args: &Args, cx: &Context<'_>, registry: &opentide_connectors::Registry) -> Report {
+    match run_inner(args, cx, registry) {
         Ok(report) | Err(report) => *report,
     }
 }
 
-fn run_inner(args: &Args, cx: &Context<'_>) -> Result<Box<Report>, Box<Report>> {
+fn run_inner(
+    args: &Args,
+    cx: &Context<'_>,
+    registry: &opentide_connectors::Registry,
+) -> Result<Box<Report>, Box<Report>> {
     let request = args.check()?;
     let (_, options) = placement(cx.repo, cx.env, cx.cwd);
-    let workspace = super::open_for(COMMAND, options)?;
+    let head = super::open_for(COMMAND, options.clone())?;
+    let mut selected = match select::select(args, &request, &head, cx) {
+        Ok(selected) => selected,
+        Err(report) => {
+            crate::app::release(head);
+            return Err(report);
+        }
+    };
+    // With `--changed`, the configuration is the base's: budgets, exceptions,
+    // tenants and modifiers (`specs/backtest.md`, Layers and trust). The
+    // rules stay the head's.
+    let workspace = match selected.trusted.take() {
+        Some(files) => {
+            let view = trusted::Trusted::new(head.root(), files);
+            let opened = super::open_for_fs(COMMAND, options, std::sync::Arc::new(view));
+            crate::app::release(head);
+            opened?
+        }
+        None => head,
+    };
     let loaded = load(&workspace, cx);
     let result = loaded.and_then(|(owned, config)| {
         let window = request
             .window
             .window(cx.now, config.backtest.window_days)
             .map_err(|message| Box::new(usage("--from", message, code::USAGE_INVALID_VALUE)))?;
-        if !args.plan {
-            return Err(Box::new(Report::failed(
-                COMMAND,
-                ExitCode::Usage,
-                Failure::new(
-                    OPERATION_UNSUPPORTED,
-                    "opentide backtest only prints its plan (--plan) so far: measuring a rule \
-                     is not available yet",
-                ),
-            )));
-        }
-        let selected = select::select(args, &request, &workspace, cx)?;
         route::check_tenants(args, &owned)?;
         let routed = route::route(args, &workspace, &owned, &selected.rules);
-        let mut report = plan::report(args, &request, &window, &selected, &routed, cx);
-        report.warnings.splice(0..0, selected.warnings);
+        if args.plan {
+            let mut report = plan::report(args, &request, &window, &selected, &routed, cx);
+            report.warnings.splice(0..0, selected.warnings.clone());
+            return Ok(Box::new(report));
+        }
+        let mut report = run_measure(
+            args, &request, &window, &config, &workspace, &owned, &selected, &routed, registry, cx,
+        )?;
+        report.warnings.splice(0..0, selected.warnings.clone());
         Ok(Box::new(report))
     });
     crate::app::release(workspace);
     result
+}
+
+/// The budget of each entry and the measurements, as a report.
+#[expect(
+    clippy::too_many_arguments,
+    reason = "what one run reads, each part once"
+)]
+fn run_measure(
+    args: &Args,
+    request: &Request,
+    window: &Window,
+    config: &BacktestConfig,
+    workspace: &opentide_workspace::Workspace,
+    owned: &Owned,
+    selected: &select::Selected,
+    routed: &route::Routed,
+    registry: &opentide_connectors::Registry,
+    cx: &Context<'_>,
+) -> Result<Report, Box<Report>> {
+    use opentide_compile::backtest::budget::resolve;
+    let today = jiff::tz::Offset::UTC.to_datetime(cx.now).date();
+    let mut budgets = Vec::new();
+    for entry in &routed.entries {
+        let facts = selected
+            .rules
+            .get(entry.candidate)
+            .and_then(select::Candidate::rule)
+            .map(|rule| measure::facts(entry, rule))
+            .ok_or_else(|| Box::new(Report::error(COMMAND, "a selected rule has no document")))?;
+        budgets.push(resolve(config, &facts, today));
+    }
+    let environment = opentide_connectors::Environment::from_pairs(cx.env.iter());
+    let cache = cache::DirCache::of(workspace.root());
+    let cancel = tokio_util::sync::CancellationToken::new();
+    let shared = measure::Shared {
+        args,
+        request,
+        window,
+        config,
+        owned,
+        workspace,
+        registry,
+        environment: &environment,
+        cache: &cache,
+        selected,
+        proxy: cx.proxy,
+        now: cx.now,
+        deadline: Some(std::time::Instant::now() + config.backtest.timeout),
+        cancel: &cancel,
+    };
+    let work = async {
+        Ok::<_, opentide_connectors::ConnectorError>(
+            measure::all(&shared, &routed.entries, &budgets).await,
+        )
+    };
+    let ran = opentide_connectors::runtime::block_on(super::interrupt::watched(
+        work,
+        &cancel,
+        cx.interrupted,
+    ));
+    // A press of Ctrl-C cancels the executors, which answer with what they had:
+    // that is no result to report, and the run is not a pass.
+    if (cx.interrupted)() {
+        return Err(Box::new(Report::failed(
+            COMMAND,
+            ExitCode::Usage,
+            Failure::new("interrupted", "interrupted"),
+        )));
+    }
+    let results = match ran {
+        Ok(Ok(results)) => results,
+        Ok(Err(_)) => {
+            return Err(Box::new(Report::failed(
+                COMMAND,
+                ExitCode::Usage,
+                Failure::new("interrupted", "interrupted"),
+            )));
+        }
+        Err(error) => return Err(Box::new(Report::error(COMMAND, error.to_string()))),
+    };
+    Ok(report::report(
+        args,
+        request,
+        window,
+        results,
+        secrets(owned, routed, &environment),
+        config.backtest.max_exception_days,
+        cx,
+    ))
+}
+
+/// The values of the variables the measured tenants' setups name, which no
+/// report may print.
+fn secrets(
+    owned: &Owned,
+    routed: &route::Routed,
+    environment: &opentide_connectors::Environment,
+) -> Vec<String> {
+    let mut values: Vec<String> = Vec::new();
+    for entry in &routed.entries {
+        let key = opentide_schema::platforms::PlatformKey::from(entry.platform);
+        for table in opentide_compile::plan::tenants(&owned.config, &key) {
+            if table.name != entry.tenant {
+                continue;
+            }
+            for setup in [&table.setup, &table.backtest] {
+                for value in setup
+                    .as_object()
+                    .into_iter()
+                    .flat_map(|object| object.values())
+                {
+                    if let Some(variable) = value
+                        .as_str()
+                        .and_then(opentide_workspace::info::env_reference)
+                        && let Some(secret) = environment.raw(variable)
+                        && !secret.is_empty()
+                        && !values.contains(&secret.to_owned())
+                    {
+                        values.push(secret.to_owned());
+                    }
+                }
+            }
+        }
+    }
+    values
 }
 
 /// What the workspace owns and its `backtest.toml`, or the report of why the

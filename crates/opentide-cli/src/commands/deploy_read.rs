@@ -7,10 +7,13 @@
 //! the unset variables says. A read that fails warns
 //! `microsoft_defender_rule_unread` and leaves its row as it was.
 
+use std::sync::Arc;
+
 use opentide_compile::plan;
 use opentide_connectors::connector::{DeployError, Deployer, TenantContext};
 use opentide_connectors::credentials::Mode;
 use opentide_connectors::microsoft_defender::{self, Deployed, MicrosoftDefender, Sent};
+use opentide_connectors::token::{Clock, TokenCache};
 use opentide_schema::platforms::PlatformKey;
 use tokio_util::sync::CancellationToken;
 
@@ -141,11 +144,32 @@ pub(crate) struct Tenant {
     pub warnings: Vec<String>,
 }
 
-/// Reads *rules* on the tenant of *cx*: its sign-in, then one `GET` each.
-pub(crate) async fn read_tenant(cx: TenantContext<'_>, rules: &[Read]) -> Tenant {
-    let connector = MicrosoftDefender::new();
+/// The tokens of a dry run's read pass, on *clock*: one sign-in, kept for the
+/// whole pass. The pass reads one tenant for a few seconds, so it never asks
+/// for a new token ahead of the old one's expiry
+/// ([`TokenCache::without_refresh`]). A token the tenant refuses is another
+/// matter: a `401` forgets it and signs in again once, then resends the
+/// request ([`TokenCache::send`]). A deploy's connector keeps the default
+/// cache, which refreshes a long run's token ahead of its end.
+pub(crate) fn pass_tokens(clock: Clock) -> Arc<TokenCache> {
+    Arc::new(TokenCache::with_clock(clock).without_refresh())
+}
+
+/// Reads *rules* on the tenant of *cx*: its sign-in, then one `GET` each, the
+/// pass's tokens timed by *clock*.
+pub(crate) async fn read_tenant(cx: TenantContext<'_>, rules: &[Read], clock: Clock) -> Tenant {
+    read_with(
+        &MicrosoftDefender::with_tokens(pass_tokens(clock)),
+        cx,
+        rules,
+    )
+    .await
+}
+
+/// [`read_tenant`] on *connector*.
+async fn read_with(connector: &MicrosoftDefender, cx: TenantContext<'_>, rules: &[Read]) -> Tenant {
     let mut done = Tenant::default();
-    if let Err(error) = Deployer::open(&connector, cx).await {
+    if let Err(error) = Deployer::open(connector, cx).await {
         done.warnings
             .push(unread_tenant(&cx.tenant.label.tenant, &message(&error)));
         return done;
@@ -214,12 +238,15 @@ pub(crate) fn with_stored(dry: &mut DryRun, cx: &Context<'_>, owned: &opentide_c
                     http: &http,
                     cancel: &cancel,
                 };
-                opentide_connectors::runtime::block_on(read_tenant(context, &rules)).unwrap_or_else(
-                    |error| Tenant {
-                        read: Vec::new(),
-                        warnings: vec![unread_tenant(&tenant.name, &error.to_string())],
-                    },
-                )
+                opentide_connectors::runtime::block_on(read_tenant(
+                    context,
+                    &rules,
+                    Arc::new(std::time::Instant::now),
+                ))
+                .unwrap_or_else(|error| Tenant {
+                    read: Vec::new(),
+                    warnings: vec![unread_tenant(&tenant.name, &error.to_string())],
+                })
             }
             Err(error) => Tenant {
                 read: Vec::new(),
@@ -255,6 +282,164 @@ mod tests {
     }
 
     const UUID: &str = "00000000-0000-4000-8047-0000000000d2";
+
+    /// The pass `dry-run-defender-read` records: one sign-in, then these
+    /// seven rules' `GET`s (`d5` is a deletion, not read).
+    fn recorded_rules() -> Vec<Read> {
+        [1, 2, 3, 4, 6, 7, 8]
+            .into_iter()
+            .map(|n| Read {
+                row: n,
+                id: format!("opentide-00000000-0000-4000-8047-0000000000d{n}"),
+                body: Json::Object(Object::new()),
+                disabling: false,
+            })
+            .collect()
+    }
+
+    /// What a replayed pass did.
+    struct Replay {
+        /// The requests that are not the recording's (`Mismatch::index`).
+        mismatches: Vec<usize>,
+        /// The methods of the requests the tenant received, in order.
+        methods: Vec<String>,
+        /// The rules read.
+        read: usize,
+        /// The pass's warnings.
+        warnings: Vec<String>,
+    }
+
+    impl Replay {
+        /// Sign-ins: the token `POST`s the tenant received.
+        fn sign_ins(&self) -> usize {
+            self.methods.iter().filter(|m| *m == "POST").count()
+        }
+    }
+
+    /// The recorded cassette.
+    fn recorded() -> opentide_cassette::Cassette {
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../tests/cassettes/golden/dry-run-defender-read.json");
+        opentide_cassette::Cassette::parse(&std::fs::read_to_string(path).unwrap()).unwrap()
+    }
+
+    /// *cassette* replayed through the pass of [`read_tenant`] timed by
+    /// *clock*, or, with *refreshing*, through a connector on a cache that
+    /// refreshes its token (what a deploy's connector keeps).
+    fn replayed(
+        cassette: opentide_cassette::Cassette,
+        rules: &[Read],
+        clock: Clock,
+        refreshing: bool,
+    ) -> Replay {
+        let proxy = opentide_cassette::Proxy::start(
+            opentide_cassette::Mode::Replay { cassette },
+            opentide_cassette::Redaction::default(),
+        )
+        .unwrap();
+        let mut ca = tempfile::NamedTempFile::new().unwrap();
+        std::io::Write::write_all(&mut ca, proxy.ca_pem().as_bytes()).unwrap();
+        let environment = opentide_connectors::Environment::from_pairs(
+            proxy.client_env(ca.path().to_str().unwrap()),
+        )
+        .with("DEFENDER_CLIENT_SECRET", "golden-stand-in-credential");
+        let setup: Object = toml::from_str(
+            "tenant_id = \"00000000-0000-4000-8000-00000000de1d\"\n\
+             client_id = \"00000000-0000-4000-8000-00000000c11d\"\n\
+             client_secret = \"$DEFENDER_CLIENT_SECRET\"\n",
+        )
+        .unwrap();
+        let (tenant, http) = opentide_connectors::deploy_connection(
+            microsoft_defender::PLATFORM,
+            "lab",
+            &setup,
+            &environment,
+            Mode::Required,
+            None,
+        )
+        .unwrap();
+        let cancel = CancellationToken::new();
+        let cx = TenantContext {
+            tenant: &tenant,
+            http: &http,
+            cancel: &cancel,
+        };
+        let read = if refreshing {
+            let connector = MicrosoftDefender::with_tokens(Arc::new(TokenCache::with_clock(clock)));
+            opentide_connectors::runtime::block_on(read_with(&connector, cx, rules)).unwrap()
+        } else {
+            opentide_connectors::runtime::block_on(read_tenant(cx, rules, clock)).unwrap()
+        };
+        Replay {
+            mismatches: proxy.verify().iter().map(|m| m.index).collect(),
+            methods: proxy.requests().into_iter().map(|r| r.method).collect(),
+            read: read.read.len(),
+            warnings: read.warnings,
+        }
+    }
+
+    /// A clock that moves 1,000 s each time it is read: far past a token's
+    /// `expires_in` of 3,599 s less the 300 s margin within a pass of seven
+    /// reads, and the same every run.
+    fn racing_clock() -> Clock {
+        let base = std::time::Instant::now();
+        let reads = std::sync::atomic::AtomicU64::new(0);
+        Arc::new(move || {
+            let n = reads.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            base + std::time::Duration::from_secs(1000 * n)
+        })
+    }
+
+    /// A pass signs in once, however the clock runs: on a cache that
+    /// refreshes this clock sends a second token `POST` in the middle of the
+    /// pass (#3749). It calls [`read_tenant`], so going back to a default
+    /// cache there fails this test. The recorded pass is replayed whole, so
+    /// any other request is a mismatch.
+    #[test]
+    fn a_read_pass_signs_in_once_whatever_the_clock_does() {
+        let replay = replayed(recorded(), &recorded_rules(), racing_clock(), false);
+        assert_eq!(replay.mismatches, Vec::<usize>::new());
+        assert_eq!(replay.sign_ins(), 1);
+        assert_eq!(replay.methods.len(), 8);
+        assert_eq!(replay.read, 7);
+    }
+
+    /// The same pass on a cache that refreshes (what a deploy's connector
+    /// keeps) signs in again mid-pass: the known-bad input beside the good one.
+    #[test]
+    fn the_same_pass_on_a_cache_that_refreshes_signs_in_again() {
+        let replay = replayed(recorded(), &recorded_rules(), racing_clock(), true);
+        // However many times the cache reads its clock, it signs in again.
+        assert!(replay.sign_ins() > 1, "{:?}", replay.methods);
+        assert!(!replay.mismatches.is_empty());
+    }
+
+    /// A token the tenant refuses is replaced whatever the pass's cache does
+    /// about expiry: the `401` on a `GET` signs in once more and resends it.
+    #[test]
+    fn a_401_on_a_read_signs_in_once_more_and_resends_the_request() {
+        let recorded = recorded();
+        let (token, first) = (
+            recorded.interactions[0].clone(),
+            recorded.interactions[1].clone(),
+        );
+        let mut refused = first.clone();
+        refused.response.status = 401;
+        refused.response.body = opentide_cassette::cassette::Body::Text(
+            r#"{"error":{"code":"REDACTED","message":"The token expired."}}"#.to_owned(),
+        );
+        let cassette = opentide_cassette::Cassette::new(
+            &recorded.scenario,
+            recorded.recorded_from.clone(),
+            vec![token.clone(), refused, token, first],
+        );
+        let rules = &recorded_rules()[..1];
+        let replay = replayed(cassette, rules, Arc::new(std::time::Instant::now), false);
+        assert_eq!(replay.methods, ["POST", "GET", "POST", "GET"]);
+        assert_eq!(replay.mismatches, Vec::<usize>::new());
+        assert_eq!(replay.warnings, Vec::<String>::new());
+        assert_eq!(replay.read, 1);
+    }
 
     fn changes() -> Vec<Json> {
         let row = |uuid: &str, action: &str, platform: &str, tenant: &str| {

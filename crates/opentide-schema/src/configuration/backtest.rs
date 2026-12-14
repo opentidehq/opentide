@@ -16,8 +16,10 @@
 //!
 //! The codes that need the catalogue or the configuration's tenants
 //! (`backtest_unknown_selector`, `backtest_peak_below_mean`,
-//! `backtest_exception_overlap`, `backtest_exception_stale`) are issue 02's
-//! (#3632); the resolution of a budget for one rule on one tenant is
+//! `backtest_exception_overlap`, `backtest_exception_stale`) are decided by
+//! `opentide_compile::backtest::catalogue` once a file reads without an error,
+//! and reported by `validate` through the host's compile check; the
+//! resolution of a budget for one rule on one tenant is
 //! `opentide_compile::backtest::budget`.
 //!
 //! Keys with no default are `Option`s. A key that follows another when it is

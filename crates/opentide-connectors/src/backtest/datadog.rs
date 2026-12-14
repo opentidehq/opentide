@@ -38,8 +38,9 @@
 //!   months, by tier, is a floor of what Datadog keeps, not what this tenant's
 //!   index does, and a tenant with a short retention must not be planned as
 //!   fully covered.
-//! - [`Backtester::native`] is refused: the historical job is 11j's
-//!   (`native_jobs`).
+//! - [`Backtester::native`] is the historical job of `datadog_jobs.rs` (11j),
+//!   which a tenant must opt in to (`native_jobs`); without that it is refused
+//!   and sends nothing.
 //!
 //! # Windows
 //!
@@ -72,11 +73,13 @@
 //!
 //! # Time and the request's wait
 //!
-//! A request is given [`AGGREGATE_WAIT`], longer than the wait Datadog's
-//! gateway allows a query, so the tenant's own read timeout never cuts a
-//! query the server is still running. The transport applies the tenant's read
-//! timeout to the answer's head, so the caller of the backtest's connection
-//! passes [`http_settings`].
+//! The client waits [`AGGREGATE_WAIT`] for an answer
+//! ([`Limits::request_timeout`]), longer than the wait Datadog's gateway allows
+//! a query, so the tenant's own read timeout never cuts a query the server is
+//! still running. The executor builds the tenant's transport with it
+//! ([`backtest_connection`](crate::backtest_connection)); no request sets a
+//! timeout of its own, which could not lengthen the transport's per-read limit
+//! (the tenant's connect and read timeouts together).
 //!
 //! # Pace and retries
 //!
@@ -128,7 +131,6 @@ use crate::answer::Answer;
 use crate::connector::{BoxFuture, TenantContext, TimeWindow};
 use crate::datadog::{DEFAULT_RATE_LIMIT_WAIT, MAX_RATE_LIMITED, PLATFORM, base_url};
 use crate::error::ConnectorError;
-use crate::http::HttpSettings;
 use crate::pace::{Clock as WaitClock, Pacer};
 use crate::retry::{Attempt, RetryPolicy};
 use crate::transport::{Method, Request};
@@ -200,40 +202,47 @@ pub const PACE_WINDOW: Duration = Duration::from_hours(1);
 /// of an answer `c0`, `c1`, ... in the order they were asked.
 const COUNT: &str = "c0";
 
-/// The client settings a backtest tenant is connected with: a read timeout of
-/// [`AGGREGATE_WAIT`]. The transport applies the tenant's read timeout to the
-/// head of every answer (a request's own timeout cannot shorten it), so a tenant
-/// connected with Datadog's usual 30 seconds would give up on a query the server
-/// is still running.
-#[must_use]
-pub fn http_settings() -> HttpSettings {
-    HttpSettings {
-        timeout: AGGREGATE_WAIT,
-        ..crate::datadog::http_defaults()
-    }
+/// How fast a backtest may query: queries in flight, and requests per window.
+pub struct Pace {
+    pub(super) pacer: Pacer,
+    pub(super) slots: Semaphore,
+    clock: Arc<dyn WaitClock>,
 }
 
-/// How fast a backtest may query: queries in flight, and requests per window.
-#[derive(Debug)]
-pub struct Pace {
-    pacer: Pacer,
-    slots: Semaphore,
+impl std::fmt::Debug for Pace {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Pace").finish_non_exhaustive()
+    }
 }
 
 impl Pace {
     /// `requests` per `window` and `slots` at once, on `clock`.
     pub fn new(requests: usize, window: Duration, slots: usize, clock: Arc<dyn WaitClock>) -> Self {
         Self {
-            pacer: Pacer::with_clock(requests, window, clock),
+            pacer: Pacer::with_clock(requests, window, Arc::clone(&clock)),
             slots: Semaphore::new(slots),
+            clock,
         }
+    }
+
+    /// The clock the pace waits on, which a job's polls wait on too (11j).
+    pub(super) fn clock(&self) -> &dyn WaitClock {
+        self.pacer.clock()
+    }
+
+    /// The clock, to build another pace on it.
+    pub(super) fn shared_clock(&self) -> Arc<dyn WaitClock> {
+        Arc::clone(&self.clock)
     }
 }
 
 /// The Datadog backtester: sends to the tenant's Logs Aggregate.
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 pub struct DatadogBacktest {
-    pace: Pace,
+    pub(super) pace: Arc<Pace>,
+    /// The historical jobs (11j): the tenants that allow them (none until
+    /// [`Backtester::configure`] says so), their pace and their tasks.
+    pub(super) jobs: Arc<super::datadog_jobs::Jobs>,
     /// The most points an answer holds before it is `truncated`.
     cap: usize,
 }
@@ -251,10 +260,42 @@ impl DatadogBacktest {
 
     /// A backtester at `pace` (a test's).
     pub fn paced(pace: Pace) -> Self {
+        let jobs = super::datadog_jobs::Jobs::new(Pace::new(
+            PACED_REQUESTS,
+            PACE_WINDOW,
+            super::datadog_jobs::JOB_CONCURRENCY,
+            pace.shared_clock(),
+        ));
         Self {
-            pace,
+            pace: Arc::new(pace),
+            jobs: Arc::new(jobs),
             cap: usize::try_from(MAX_ROWS).unwrap_or(usize::MAX),
         }
+    }
+
+    /// The same backtester with `pace` for the job endpoints (a test's).
+    #[doc(hidden)]
+    #[must_use]
+    pub fn with_job_pace(mut self, pace: Pace) -> Self {
+        self.jobs = Arc::new(super::datadog_jobs::Jobs::new(pace));
+        self
+    }
+
+    /// The same backtester waiting `wait` in `settle` (a test's).
+    #[doc(hidden)]
+    #[must_use]
+    pub fn with_settle_wait(self, wait: Duration) -> Self {
+        self.jobs.set_settle_wait(wait);
+        self
+    }
+
+    /// The same backtester naming its jobs with `run` (a test's): by default
+    /// every job gets a unique name of its own.
+    #[doc(hidden)]
+    #[must_use]
+    pub fn with_run_id(self, run: &str) -> Self {
+        self.jobs.set_run_id(run);
+        self
     }
 
     /// The same backtester holding at most `rows` points (a test's).
@@ -270,7 +311,7 @@ impl Backtester for DatadogBacktest {
         Limits {
             max_span: MAX_SPAN,
             max_rows: MAX_ROWS,
-            native_chunk: None,
+            native_chunk: Some(super::datadog_jobs::JOB_CHUNK),
             concurrency: CONCURRENCY,
             per_minute: Some(4),
             request_timeout: AGGREGATE_WAIT,
@@ -311,28 +352,30 @@ impl Backtester for DatadogBacktest {
     fn native<'a>(
         &'a self,
         cx: TenantContext<'a>,
-        _request: &'a NativeRequest,
+        request: &'a NativeRequest,
     ) -> BoxFuture<'a, Result<NativeAlerts, ConnectorError>> {
-        let tenant = cx.tenant.label.tenant.clone();
-        Box::pin(async move {
-            Err(refusal(
-                &tenant,
-                "Datadog has no native backtest here: the historical job is not part of this backtester",
-            ))
-        })
+        Box::pin(self.native_of(cx, request))
+    }
+
+    fn configure(&self, tenant: &crate::tenant::Tenant, settings: &crate::tenant::Backtest) {
+        self.jobs.configure(&tenant.label, *settings);
+    }
+
+    fn settle(&self) -> BoxFuture<'_, Vec<String>> {
+        Box::pin(self.settle_jobs())
     }
 }
 
 // ---- errors ----
 
 /// A refusal of the backtester's own, in fixed words.
-fn refusal(tenant: &str, message: &str) -> ConnectorError {
+pub(super) fn refusal(tenant: &str, message: &str) -> ConnectorError {
     ConnectorError::refused(PLATFORM, tenant, format!("{message} (on {tenant})"), None)
 }
 
 /// What a query that did not answer `200` says: the class and the status,
 /// fixed text.
-fn failure(status: u16, tenant: &str, what: &str) -> ConnectorError {
+pub(super) fn failure(status: u16, tenant: &str, what: &str) -> ConnectorError {
     match status {
         401 | 403 => ConnectorError::authentication(
             PLATFORM,
@@ -356,7 +399,7 @@ fn failure(status: u16, tenant: &str, what: &str) -> ConnectorError {
 }
 
 /// An answer that is not the shape the API documents.
-fn unreadable(tenant: &str, what: &str) -> ConnectorError {
+pub(super) fn unreadable(tenant: &str, what: &str) -> ConnectorError {
     ConnectorError::refused(
         PLATFORM,
         tenant,
@@ -366,7 +409,7 @@ fn unreadable(tenant: &str, what: &str) -> ConnectorError {
 }
 
 /// No chunk of a query answered: no counts at all.
-fn no_counts(tenant: &str, status: u16, what: &str) -> ConnectorError {
+pub(super) fn no_counts(tenant: &str, status: u16, what: &str) -> ConnectorError {
     ConnectorError::inconclusive(
         PLATFORM,
         tenant,
@@ -379,7 +422,7 @@ fn no_counts(tenant: &str, status: u16, what: &str) -> ConnectorError {
 // ---- keys and requests ----
 
 /// The tenant's site and keys, checked before anything is sent.
-struct Keys<'a> {
+pub(super) struct Keys<'a> {
     base: String,
     api: &'a Secret,
     app: &'a Secret,
@@ -388,7 +431,7 @@ struct Keys<'a> {
 impl<'a> Keys<'a> {
     /// The keys of `cx`: an unset one is the tenant's missing-credential
     /// error, so nothing is sent.
-    fn of(cx: TenantContext<'a>) -> Result<Self, ConnectorError> {
+    pub(super) fn of(cx: TenantContext<'a>) -> Result<Self, ConnectorError> {
         let api = cx.tenant.secret("api_key")?;
         let app = cx.tenant.secret("app_key")?;
         let base = base_url(cx).map_err(|error| ConnectorError::Setup {
@@ -495,15 +538,17 @@ fn aggregate_body(
 }
 
 /// The request of one attempt: the keys, the body, and the marks of a read.
-/// It is read-only (a query writes nothing), has its own timeout of
-/// [`AGGREGATE_WAIT`], and is **not** idempotent, so the transport never sends
-/// it again: this file's loop does, through the pacer.
+/// It is read-only (a query writes nothing; a historical job's own writes are
+/// the exception) and **not** idempotent, so the transport never sends it
+/// again: this file's loop does, through the pacer. It waits as long as the
+/// client's timeout, which the executor sets to [`Limits::request_timeout`].
 fn request_of(
     cx: TenantContext<'_>,
     keys: &Keys<'_>,
     method: Method,
     path: &str,
     body: Option<&[u8]>,
+    writes: bool,
 ) -> Result<Request, ConnectorError> {
     let url = format!("{}{path}", keys.base.trim_end_matches('/'));
     let mut builder = cx
@@ -511,9 +556,11 @@ fn request_of(
         .request(method, &url)
         .header("Accept", "application/json")
         .secret_header("DD-API-KEY", keys.api.expose())
-        .secret_header("DD-APPLICATION-KEY", keys.app.expose())
-        .read_only()
-        .timeout(AGGREGATE_WAIT);
+        .secret_header("DD-APPLICATION-KEY", keys.app.expose());
+    // Only a historical job's create, cancel and delete write (11j).
+    if !writes {
+        builder = builder.read_only();
+    }
     if let Some(body) = body {
         builder = builder
             .header("Content-Type", "application/json")
@@ -526,8 +573,25 @@ fn request_of(
     })
 }
 
+/// How one request is sent: which pace it takes a place in (none for a
+/// cleanup, which never waits behind the estimate queries), what its waits
+/// for a slot and a place end with, and whether it writes.
+#[derive(Clone, Copy)]
+pub(super) struct Route<'a> {
+    /// The pace the request takes a slot and a place in, if any.
+    pub(super) pace: Option<&'a Pace>,
+    /// What ends the waits before the request is sent. The request itself,
+    /// once it has left, is ended by `cx.cancel`.
+    pub(super) wait: &'a tokio_util::sync::CancellationToken,
+    /// Whether it is the historical job's own write (11j).
+    pub(super) writes: bool,
+    /// Set when the request never left (a connection that could not be
+    /// made): a create that did not leave made no job.
+    pub(super) unsent: Option<&'a std::sync::atomic::AtomicBool>,
+}
+
 /// What one send came to: an answer, or the limit of the server's wait.
-enum Fetched {
+pub(super) enum Fetched {
     /// The answer, whatever its status.
     Answer(Answer),
     /// The server or the request's timeout cut it (`408`, `502`, `503`,
@@ -562,12 +626,38 @@ impl DatadogBacktest {
         body: Option<&[u8]>,
         what: &str,
     ) -> Result<Fetched, ConnectorError> {
+        let route = Route {
+            pace: Some(&self.pace),
+            wait: cx.cancel,
+            writes: false,
+            unsent: None,
+        };
+        self.send_with(cx, keys, method, path, body, what, route)
+            .await
+    }
+
+    /// [`send`](Self::send) on `route` (11j): the historical job's own
+    /// requests take the job pace, and its writes are not marked read-only.
+    #[expect(clippy::too_many_arguments, reason = "one request's parts, each named")]
+    pub(super) async fn send_with(
+        &self,
+        cx: TenantContext<'_>,
+        keys: &Keys<'_>,
+        method: Method,
+        path: &str,
+        body: Option<&[u8]>,
+        what: &str,
+        route: Route<'_>,
+    ) -> Result<Fetched, ConnectorError> {
         let tenant = &cx.tenant.label.tenant;
         let policy = RetryPolicy::rate_limited(MAX_RATE_LIMITED, DEFAULT_RATE_LIMIT_WAIT);
         let fetched = policy
-            .wait_out(self.pace.pacer.clock(), cx.cancel, || async {
+            .wait_out(self.pace.clock(), route.wait, || async {
                 Ok::<_, ConnectorError>(
-                    match self.send_once(cx, keys, method.clone(), path, body).await? {
+                    match self
+                        .send_once(cx, keys, method.clone(), path, body, route)
+                        .await?
+                    {
                         Sent::Done(fetched) => Attempt::Done(fetched),
                         Sent::Limited(wait) => Attempt::RateLimited(wait),
                     },
@@ -586,20 +676,36 @@ impl DatadogBacktest {
         method: Method,
         path: &str,
         body: Option<&[u8]>,
+        route: Route<'_>,
     ) -> Result<Sent, ConnectorError> {
         let tenant = cx.tenant.label.tenant.clone();
-        let _slot = tokio::select! {
-            slot = self.pace.slots.acquire() => slot.map_err(|_| ConnectorError::Cancelled)?,
-            () = cx.cancel.cancelled() => return Err(ConnectorError::Cancelled),
+        let _slot = match route.pace {
+            Some(pace) => {
+                let slot = tokio::select! {
+                    slot = pace.slots.acquire() => slot.map_err(|_| ConnectorError::Cancelled)?,
+                    () = route.wait.cancelled() => return Err(ConnectorError::Cancelled),
+                };
+                pace.pacer.wait(key_of(&tenant), route.wait).await?;
+                Some(slot)
+            }
+            None => None,
         };
-        self.pace.pacer.wait(key_of(&tenant), cx.cancel).await?;
-        let request = request_of(cx, keys, method, path, body)?;
+        let request = request_of(cx, keys, method, path, body, route.writes)?;
         let credentials = crate::answer::Credentials::of(&request);
         let started = std::time::Instant::now();
-        let response = match cx.http.send(request, cx.cancel).await {
+        let response = match cx.http.send_or_unsent(request, cx.cancel).await {
             Ok(response) => response,
-            Err(ConnectorError::Timeout { .. }) => return Ok(Sent::Done(Fetched::Cut(504))),
-            Err(error) => return Err(error),
+            Err(failed) => {
+                if failed.unsent
+                    && let Some(flag) = route.unsent
+                {
+                    flag.store(true, std::sync::atomic::Ordering::Relaxed);
+                }
+                return match failed.error {
+                    ConnectorError::Timeout { .. } => Ok(Sent::Done(Fetched::Cut(504))),
+                    error => Err(error),
+                };
+            }
         };
         let header = |name: &str| {
             response
@@ -1196,9 +1302,11 @@ mod tests {
             cancel: &cancel,
         };
         let keys = Keys::of(cx).unwrap();
-        let request = request_of(cx, &keys, Method::POST, AGGREGATE_PATH, Some(b"{}")).unwrap();
+        let request =
+            request_of(cx, &keys, Method::POST, AGGREGATE_PATH, Some(b"{}"), false).unwrap();
         assert!(request.is_read_only());
-        assert_eq!(request.timeout(), Some(AGGREGATE_WAIT));
+        // no timeout of its own: it could not lengthen the transport's
+        assert_eq!(request.timeout(), None);
         // A POST the transport would not send again: this file's loop does.
         assert!(!RetryPolicy::is_idempotent(&Method::POST));
         assert_eq!(
@@ -1207,9 +1315,9 @@ mod tests {
         );
         // Longer than the minute and a half a query is given server side.
         assert!(AGGREGATE_WAIT > Duration::from_secs(60));
-        let read = request_of(cx, &keys, Method::GET, INDEXES_PATH, None).unwrap();
+        let read = request_of(cx, &keys, Method::GET, INDEXES_PATH, None, false).unwrap();
         assert!(read.is_read_only());
-        assert_eq!(read.timeout(), Some(AGGREGATE_WAIT));
+        assert_eq!(read.timeout(), None);
     }
 
     #[test]

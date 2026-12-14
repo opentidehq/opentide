@@ -573,7 +573,7 @@ timeout = "30m"                # default; a positive whole number and m, h or d
 max_exception_days = 90        # default; 1 to 365: the furthest an exception may expire
 
 [budget]                       # every rule on every tenant, unless an override says otherwise
-daily_mean = 5                 # default; mean alerts a day, a number from 0
+daily_mean = 5                 # default; mean alerts a day, a finite number from 0
 daily_peak = 25                # default; alerts on the busiest UTC day, a whole number from 0
 max_increase = 2               # not set by default; alerts a day a change may add over the base
 breach = "error"               # default "warning"; "error" | "warning" | "info" | "off"
@@ -609,7 +609,18 @@ A level is `"error"`, `"warning"`, `"info"` or `"off"` (lower case). A condition
 
 **Layers.** `backtest.toml` follows the [layering above](#how-configuration-is-layered), with one difference from the other files: `[backtest]` and `[budget]` merge key by key, and `[[overrides]]` and `[[exceptions]]` merge by `name`, *whole*. An entry whose name an earlier layer (the bundled file, or a parent instance's) already has replaces that entry in its place, so a layer never inherits half of a budget or a stale `reason`; a new name goes after the earlier layers' entries. An inherited entry cannot be removed, only replaced. Unlike [`sharing.toml`](../cli/share.md), the keys of a replaced entry are not merged. `opentide deploy` never reads the file: the budget is a review gate, not a deploy gate.
 
-**What `validate` checks.** Each of these needs only the file, and appears in `opentide validate`'s `configuration` check and in the editor:
+**Which budget applies.** Each rule on each tenant gets one budget, and the report records where each key came from (`budget.from`):
+
+1. It starts from `[budget]`.
+2. Every `[[overrides]]` entry whose `conditions` match applies, **in file order**. Each sets only the keys it names, and when two matching entries set the same key the later wins. Put broad overrides first and specific ones last. With `precise-high` (severity `High`, mean 2) before `emea-splunk` (platform `splunk`, tenant `splunk-soc-emea`, mean 10), a High-severity Splunk rule on `splunk-soc-emea` gets a mean of 10, because `emea-splunk` comes after; swap the two and severity wins.
+3. The rule's exception for that tenant applies, if it has not expired, the same way. An exception that lists the tenant beats one for every tenant; if it has expired, the one for every tenant applies.
+4. `unmeasured` and `estimated_breach` that no step set follow the resolved `breach`, and `estimated_breach` is lowered to `breach` if it is higher (its source is then `as breach`). A value a step set stays, so `unmeasured = "error"` in `[budget]` does not follow a later override's `breach = "off"`.
+
+The source of each key is `[budget]`, `override <name>`, `exception <name>` or `as breach`. `severity`, `status` and `flags` are read from the rule as the head of the change has it, and `severity` is what deploy sends (`response.alert_severity`). The result depends only on the file, the rule and the tenant, never on the order rules or tenants are read.
+
+An exception with `expires` before today does not apply, and the result carries the note `exception_expired`; on its `expires` day it still applies.
+
+**What `validate` checks.** The first table needs only the file; the second needs the workspace's rules and tenants. The first appears in `opentide validate`'s `configuration` check and in the editor; the second in `opentide validate` only:
 
 | Code | When |
 |------|------|
@@ -621,6 +632,15 @@ A level is `"error"`, `"warning"`, `"info"` or `"off"` (lower case). A condition
 | `backtest_exception_incomplete` | An exception without `reason`, `owner` or `expires`, or without a budget key |
 | `backtest_exception_too_long` | `expires` more than `max_exception_days` after today (UTC) |
 | `backtest_exception_expired` (warning) | `expires` is before today (UTC): the exception no longer applies |
+
+| Code | When |
+|------|------|
+| `backtest_unknown_selector` | A condition names a platform, tenant, status or severity that does not exist |
+| `backtest_peak_below_mean` | The budget resolved for some rule and tenant has `daily_peak` below `daily_mean`; the message names the override or exception that set the larger mean |
+| `backtest_exception_overlap` | Two exceptions for one rule both list a tenant, or both list none, whatever their expiry dates |
+| `backtest_exception_stale` (warning) | An exception names a rule absent from the catalogue, or a tenant the rule does not deploy to: it applies to nothing |
+
+These run once the file itself reads without an error. The budget is resolved once for each distinct set of overrides and exception that reaches a rule and tenant, so a file with no overrides and no exceptions costs one resolution however many rules there are.
 
 `expires` is the last day an exception applies: one that expires today is not expired, and one that expires exactly `max_exception_days` from today is allowed. The dates are checked against the current date, never a commit date, so a file does not turn red on a day nobody changed it; an expired exception only warns. `opentide explain <code>` describes each one.
 

@@ -1,0 +1,515 @@
+//! A rule on a platform, planned: the one place that turns a rule document
+//! into what [`plan::plan`] takes, so that `opentide backtest --plan`, the
+//! facade's `backtest::plan` and a measurement all plan alike.
+//!
+//! The steps, in order:
+//!
+//! 1. the platform's [`Backtester`](super::Backtester) (and its [`Limits`](super::Limits)): a
+//!    platform without one is [`PlanRuleError::Unsupported`];
+//! 2. the rule as a deploy sends it to the tenant
+//!    ([`modifiers::rule_for_tenant`]);
+//! 3. its schedule and alert model ([`extract::extract`]);
+//! 4. its query texts ([`rule_queries`]), with the tenant's
+//!    exclusions, and their language;
+//! 5. the planner.
+//!
+//! Nothing here reads a tenant or sends: the caller supplies what the tenant
+//! knows (its `setup`, the compiled rule for a native plan, how long it keeps
+//! its data).
+
+use std::time::Duration;
+
+use jiff::Timestamp;
+use opentide_compile::backtest::extract::{self, Extracted, Unsupported};
+use opentide_compile::backtest::{NotModelled, Window};
+use opentide_compile::modifiers::{self, Modifiers};
+use opentide_compile::{CompileError, Json, Rule, RuleQueryError, rule_queries};
+use opentide_core::LanguageId;
+use opentide_schema::platforms::{PlatformId, PlatformKey};
+
+use super::plan::{self, LabeledText, Plan, PlanInput, shape_of};
+
+/// What [`plan_rule`] needs besides the rule.
+#[derive(Debug, Clone)]
+pub struct RuleInput<'a> {
+    /// The rule document.
+    pub rule: &'a Rule,
+    /// The platform (`sentinel`, `elastic`).
+    pub platform: &'a str,
+    /// The tenant's name, which the modifiers and the exclusions are keyed on.
+    pub tenant: &'a str,
+    /// The tenant's `setup` table (`Json::Null` for none): what an extraction
+    /// reads of the tenant (Splunk's skew).
+    pub setup: &'a Json,
+    /// The platform's `[[modifiers]]`.
+    pub modifiers: &'a Modifiers,
+    /// The compiled rule as a deploy sends it to this tenant, for a native
+    /// plan; `Json::Null` where the caller has none (the plan then never
+    /// reaches a native call that needs it).
+    pub compiled: &'a Json,
+    /// The window to measure.
+    pub window: &'a Window,
+    /// Now, which the retention is counted back from.
+    pub now: Timestamp,
+    /// `[backtest] max_queries_per_rule`.
+    pub max_queries_per_rule: u32,
+    /// `--phases N`; 1 by default.
+    pub phases: u32,
+    /// How long the tenant keeps its data, where known.
+    pub retention: Option<Duration>,
+    /// Whether the credential can run the vendor's own replay.
+    pub native_allowed: bool,
+}
+
+/// A rule, planned.
+#[derive(Debug, Clone, PartialEq)]
+pub struct RulePlan {
+    /// The rule's schedule and alert model on this tenant.
+    pub extracted: Extracted,
+    /// What would be sent.
+    pub plan: Plan,
+    /// The query texts the plan replays, with their labels.
+    pub queries: Vec<LabeledText>,
+    /// Their language.
+    pub language: LanguageId,
+}
+
+/// Why a rule has no plan.
+#[derive(Debug, thiserror::Error)]
+pub enum PlanRuleError {
+    /// The platform has no backtester, or the rule's type has none there: the
+    /// result is `unsupported`. The text says which.
+    #[error("{0}")]
+    Unsupported(String),
+    /// The platform is not one of the built-in platforms.
+    #[error("{0} is not a platform with a backtest")]
+    UnknownPlatform(String),
+    /// The rule has no block for the platform, or none a search can run.
+    #[error(transparent)]
+    Query(#[from] RuleQueryError),
+    /// The tenant's modifiers cannot apply to the rule.
+    #[error("{}", .0.reason)]
+    Modifiers(CompileError),
+    /// A part of the backtest that is not filled in yet.
+    #[error(transparent)]
+    NotModelled(#[from] NotModelled),
+}
+
+/// Whether the platform's own engine may replay the rule with the credential a
+/// backtest connection holds (`held`, what
+/// [`backtest_connection`](crate::backtest_connection) returns): Elastic's
+/// preview writes, so a read-only credential falls back to a replay; Datadog's
+/// historical job also needs `native_jobs`; Google SecOps' test rule writes
+/// nothing; every other platform has no native plan.
+pub fn native_allowed(platform: &str, held: &crate::tenant::Backtest) -> bool {
+    use crate::tenant::{Native, NativeWrite};
+    match platform {
+        "elastic" => held.native(NativeWrite::Preview) == Native::Allowed,
+        "datadog" => held.native(NativeWrite::Job) == Native::Allowed,
+        "google_secops" => true,
+        _ => false,
+    }
+}
+
+/// The language a platform's queries are in when the rule does not say.
+///
+/// SentinelOne's PowerQuery has no language of its own here: its rules are
+/// streaming, so their shape is never read, and `Kql` stands for it (the
+/// command line's choice too). The platforms without a backtest answer
+/// `TideYaml`, which no plan reads.
+fn default_language(platform: PlatformId) -> LanguageId {
+    match platform {
+        PlatformId::Sentinel | PlatformId::MicrosoftDefender | PlatformId::SentinelOne => {
+            LanguageId::Kql
+        }
+        PlatformId::Splunk => LanguageId::Spl,
+        PlatformId::Crowdstrike => LanguageId::Cql,
+        PlatformId::CarbonBlackCloud | PlatformId::Graylog => LanguageId::Lucene,
+        PlatformId::Elastic => LanguageId::Esql,
+        PlatformId::Exabeam => LanguageId::Exabeam,
+        PlatformId::GoogleSecops => LanguageId::Yaral,
+        PlatformId::Datadog => LanguageId::Datadog,
+        PlatformId::Harfanglab | PlatformId::Sysdig | PlatformId::Bitdefender => {
+            LanguageId::TideYaml
+        }
+    }
+}
+
+/// Plans `input.rule` on `input.platform`.
+///
+/// # Errors
+///
+/// [`PlanRuleError`]: the platform or the rule type has no backtest, the rule
+/// holds nothing to search, the modifiers cannot apply, or the schedule's runs
+/// are not modelled yet.
+pub fn plan_rule(input: &RuleInput<'_>) -> Result<RulePlan, PlanRuleError> {
+    let platform = PlatformId::parse(input.platform)
+        .ok_or_else(|| PlanRuleError::UnknownPlatform(input.platform.to_owned()))?;
+    let registry = crate::builtin();
+    let backtester = registry
+        .get(input.platform)
+        .and_then(|found| found.backtester())
+        .ok_or_else(|| PlanRuleError::Unsupported(format!("{platform} has no backtest")))?;
+
+    let key = PlatformKey::from(platform);
+    let sent = modifiers::rule_for_tenant(input.modifiers, &key, input.rule, input.tenant)
+        .map_err(PlanRuleError::Modifiers)?;
+    let Some(block) = sent.block(input.platform).cloned() else {
+        return Err(RuleQueryError::NoBlock {
+            rule: input.rule.name.clone(),
+            platform: input.platform.to_owned(),
+        }
+        .into());
+    };
+    let extracted =
+        extract::extract(platform, &block, input.setup).map_err(|error| match error {
+            Unsupported::NotModelled(not_modelled) => PlanRuleError::NotModelled(not_modelled),
+            other => PlanRuleError::Unsupported(other.to_string()),
+        })?;
+
+    // A rule the platform's own engine replays (Google SecOps' YARA-L) holds
+    // no search: its plan is native, from the compiled rule.
+    let (queries, language) = match rule_queries(&sent, input.platform) {
+        Ok(found) => {
+            let language = found
+                .iter()
+                .find_map(|query| query.language.as_deref().and_then(LanguageId::parse))
+                .unwrap_or_else(|| default_language(platform));
+            let texts = found
+                .iter()
+                .map(|query| LabeledText {
+                    label: query.label.clone(),
+                    text: query.text_for(input.tenant),
+                })
+                .collect();
+            (texts, language)
+        }
+        Err(RuleQueryError::DetectionRule { .. }) => (Vec::new(), default_language(platform)),
+        Err(error) => return Err(error.into()),
+    };
+
+    let texts: Vec<String> = queries.iter().map(|query| query.text.clone()).collect();
+    let shape = shape_of(language, &texts);
+    let rule_uuid = input.rule.uuid.as_str();
+    let planned = plan::plan(&PlanInput {
+        extracted: &extracted,
+        queries: &queries,
+        language,
+        shape,
+        compiled: input.compiled,
+        rule_uuid,
+        window: input.window,
+        now: input.now,
+        limits: backtester.limits(),
+        max_queries_per_rule: input.max_queries_per_rule,
+        phases: input.phases,
+        retention: input.retention,
+        native_allowed: input.native_allowed,
+    })?;
+    Ok(RulePlan {
+        extracted,
+        plan: planned,
+        queries,
+        language,
+    })
+}
+
+impl RulePlan {
+    /// The plan as a document: what `--plan` prints of the planner's part and
+    /// what the SDKs return. Counts, spans and fixed words, never a row; a
+    /// query's text is the rule's own. The key order is the one here.
+    pub fn to_json(&self) -> Json {
+        use opentide_compile::json::Object;
+        let plan = &self.plan;
+        let mut object = Object::new();
+        let seconds =
+            |duration: Duration| Json::Int(i64::try_from(duration.as_secs()).unwrap_or(i64::MAX));
+        let span = |window: &crate::connector::TimeWindow| {
+            let mut span = Object::new();
+            span.insert("from".into(), Json::str(window.start.to_string()));
+            span.insert("to".into(), Json::str(window.end.to_string()));
+            Json::Object(span)
+        };
+        object.insert("plan".into(), Json::str(plan.kind.name()));
+        object.insert("fidelity".into(), Json::str(plan.fidelity.name()));
+        object.insert("language".into(), Json::str(self.language.as_str()));
+        object.insert("window".into(), plan.effective.to_json());
+        object.insert(
+            "runs".into(),
+            Json::Int(i64::try_from(plan.runs).unwrap_or(i64::MAX)),
+        );
+        object.insert(
+            "phases".into(),
+            Json::Int(i64::try_from(plan.phases.len()).unwrap_or(i64::MAX)),
+        );
+        object.insert("required".into(), span(&plan.required));
+        object.insert("retention_needed".into(), seconds(plan.retention_needed));
+        object.insert(
+            "chunks".into(),
+            Json::Int(i64::try_from(plan.chunks.len()).unwrap_or(i64::MAX)),
+        );
+        let queries = plan.queries.iter().map(|query| {
+            let mut one = Object::new();
+            let (kind, text, window) = match &query.request {
+                plan::PlannedRequest::Rows(request) => {
+                    ("rows", Some(&request.text), Some(request.span))
+                }
+                plan::PlannedRequest::Bins(request) => {
+                    ("bins", Some(&request.text), Some(request.span))
+                }
+                plan::PlannedRequest::Source(request) => (
+                    "source",
+                    Some(&request.filter.count_query),
+                    Some(request.span),
+                ),
+                plan::PlannedRequest::Native(request) => ("native", None, Some(request.window)),
+            };
+            one.insert("kind".into(), Json::str(kind));
+            one.insert(
+                "label".into(),
+                query.label.as_deref().map_or(Json::Null, Json::str),
+            );
+            one.insert("text".into(), text.map_or(Json::Null, Json::str));
+            one.insert("span".into(), window.as_ref().map_or(Json::Null, span));
+            one.insert(
+                "run".into(),
+                query.run.map_or(Json::Null, |(phase, run)| {
+                    Json::Array(vec![
+                        Json::Int(i64::try_from(phase).unwrap_or(i64::MAX)),
+                        Json::Int(i64::try_from(run).unwrap_or(i64::MAX)),
+                    ])
+                }),
+            );
+            Json::Object(one)
+        });
+        object.insert("queries".into(), Json::Array(queries.collect()));
+        object.insert("sampled".into(), Json::Bool(plan.sample.is_some()));
+        object.insert(
+            "self_check".into(),
+            Json::Int(i64::try_from(plan.self_check.len()).unwrap_or(i64::MAX)),
+        );
+        object.insert("incomplete".into(), Json::Bool(plan.incomplete));
+        object.insert("fallback".into(), Json::Bool(plan.fallback.is_some()));
+        object.insert(
+            "notes".into(),
+            Json::Array(
+                plan.notes
+                    .iter()
+                    .map(|note| Json::str(note.name()))
+                    .collect(),
+            ),
+        );
+        object.insert(
+            "warnings".into(),
+            Json::Array(
+                plan.warnings
+                    .iter()
+                    .map(|warning| Json::str(warning.code()))
+                    .collect(),
+            ),
+        );
+        Json::Object(object)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const HEAD: &str = "name: Example\nmetadata:\n  uuid: 11111111-1111-4111-8111-111111111111\n  \
+                        schema: rule::1.1\n";
+
+    fn rule(yaml: &str) -> Rule {
+        let document = opentide_schema::node::load(yaml).unwrap();
+        Rule::new(document.root_node().unwrap(), None)
+    }
+
+    fn window() -> Window {
+        Window::ending_before("2026-12-04T01:00:00Z".parse().unwrap(), 14)
+    }
+
+    fn plan_on(yaml: &str, platform: &str) -> Result<RulePlan, PlanRuleError> {
+        let rule = rule(yaml);
+        let window = window();
+        plan_rule(&RuleInput {
+            rule: &rule,
+            platform,
+            tenant: "lab",
+            setup: &Json::Null,
+            modifiers: &Modifiers::default(),
+            compiled: &Json::Null,
+            window: &window,
+            now: "2026-12-04T01:00:00Z".parse().unwrap(),
+            max_queries_per_rule: 200,
+            phases: 1,
+            retention: None,
+            native_allowed: false,
+        })
+    }
+
+    #[test]
+    fn a_platform_that_is_not_built_in_is_unknown_and_never_a_panic() {
+        let error = plan_on(HEAD, "nowhere").unwrap_err();
+        assert!(matches!(error, PlanRuleError::UnknownPlatform(name) if name == "nowhere"));
+    }
+
+    #[test]
+    fn a_platform_without_a_backtest_is_unsupported_with_its_name() {
+        for platform in ["sysdig", "bitdefender", "harfanglab"] {
+            let error = plan_on(HEAD, platform).unwrap_err();
+            assert_eq!(
+                error.to_string(),
+                format!("{platform} has no backtest"),
+                "{platform}"
+            );
+            assert!(matches!(error, PlanRuleError::Unsupported(_)), "{platform}");
+        }
+    }
+
+    #[test]
+    fn a_rule_with_no_block_for_the_platform_says_so_and_is_not_unsupported() {
+        for platform in ["sentinel", "splunk", "elastic"] {
+            let error = plan_on(HEAD, platform).unwrap_err();
+            assert!(
+                matches!(error, PlanRuleError::Query(RuleQueryError::NoBlock { .. })),
+                "{platform}: {error:?}"
+            );
+        }
+    }
+
+    const SENTINEL_RULE: &str = "configurations:\n  sentinel:\n    status: RELEASE\n    \
+        name: Example\n    query: SecurityEvent\n    severity: Medium\n    scheduling:\n      \
+        frequency: 1h\n      lookback: 1h\n    grouping:\n      event: AlertPerResult\n";
+
+    fn modifiers_of(text: &str) -> Modifiers {
+        use opentide_schema::configuration::modifiers::{Scope, read};
+        let value: Json = serde_json::from_str(text).unwrap();
+        let (read, findings) = read(
+            &value,
+            Scope {
+                platform: Some(PlatformId::Sentinel),
+                ..Scope::default()
+            },
+        );
+        assert!(findings.is_empty(), "{findings:?}");
+        Modifiers::new(read)
+    }
+
+    fn queries_with(modifiers: &Modifiers, tenant: &str) -> Vec<String> {
+        let rule = rule(&format!("{HEAD}{SENTINEL_RULE}"));
+        let window = window();
+        plan_rule(&RuleInput {
+            rule: &rule,
+            platform: "sentinel",
+            tenant,
+            setup: &Json::Null,
+            modifiers,
+            compiled: &Json::Null,
+            window: &window,
+            now: "2026-12-04T01:00:00Z".parse().unwrap(),
+            max_queries_per_rule: 200,
+            phases: 1,
+            retention: None,
+            native_allowed: false,
+        })
+        .unwrap()
+        .queries
+        .into_iter()
+        .map(|query| query.text)
+        .collect()
+    }
+
+    /// The command and the SDK both plan through `plan_rule`, so a modifier of
+    /// the workspace changes the query both count, for the tenants it names and
+    /// no other.
+    #[test]
+    fn a_modifier_of_the_workspace_changes_the_query_planned_for_its_tenant_only() {
+        let none = Modifiers::default();
+        let set = modifiers_of(
+            r#"[{"conditions": {"tenants": ["lab"]}, "set": {"query": "SecurityEvent | where Lab == 1"}}]"#,
+        );
+        assert_eq!(queries_with(&none, "lab"), ["SecurityEvent"]);
+        assert_eq!(
+            queries_with(&set, "lab"),
+            ["SecurityEvent | where Lab == 1"]
+        );
+        assert_eq!(queries_with(&set, "prod"), ["SecurityEvent"]);
+        let suffix = modifiers_of(
+            r#"[{"conditions": {"default": true}, "suffix": {"query": " | take 5"}}]"#,
+        );
+        assert_eq!(queries_with(&suffix, "prod"), ["SecurityEvent | take 5"]);
+    }
+
+    #[test]
+    fn a_read_only_credential_never_plans_onto_a_write() {
+        use crate::credentials::CredentialSource;
+        use crate::tenant::Backtest;
+        let setup = Backtest::SETUP;
+        let read_only = Backtest {
+            source: CredentialSource::ReadOnly,
+            native_jobs: true,
+        };
+        let jobs = Backtest {
+            source: CredentialSource::Setup,
+            native_jobs: true,
+        };
+        assert!(native_allowed("elastic", &setup));
+        assert!(!native_allowed("elastic", &read_only));
+        assert!(!native_allowed("datadog", &setup), "native_jobs is off");
+        assert!(native_allowed("datadog", &jobs));
+        assert!(
+            !native_allowed("datadog", &read_only),
+            "even with native_jobs"
+        );
+        assert!(
+            native_allowed("google_secops", &read_only),
+            "the test rule writes nothing"
+        );
+        assert!(!native_allowed("sentinel", &setup));
+    }
+
+    #[test]
+    fn each_warning_has_its_own_fixed_word() {
+        use plan::Warning;
+        let words = [
+            Warning::RetentionExceeded {
+                needed: Duration::from_secs(2),
+                kept: Duration::from_secs(1),
+            },
+            Warning::EveryOverAnHour,
+            Warning::PhasesIgnored,
+            Warning::NativeNotAllowed,
+            Warning::PhasesLimited,
+            Warning::CostBoundTooLow,
+            Warning::SpanTooFine,
+            Warning::StreamingReadsTheClock,
+        ]
+        .map(Warning::code);
+        let mut sorted = words.to_vec();
+        sorted.sort_unstable();
+        sorted.dedup();
+        assert_eq!(sorted.len(), 8);
+        assert_eq!(words[0], "retention_exceeded");
+        assert_eq!(words[7], "streaming_reads_the_clock");
+    }
+
+    #[test]
+    fn the_default_language_of_each_platform_is_its_query_language() {
+        let cases = [
+            (PlatformId::Sentinel, LanguageId::Kql),
+            (PlatformId::MicrosoftDefender, LanguageId::Kql),
+            (PlatformId::SentinelOne, LanguageId::Kql),
+            (PlatformId::Splunk, LanguageId::Spl),
+            (PlatformId::Crowdstrike, LanguageId::Cql),
+            (PlatformId::CarbonBlackCloud, LanguageId::Lucene),
+            (PlatformId::Graylog, LanguageId::Lucene),
+            (PlatformId::Elastic, LanguageId::Esql),
+            (PlatformId::Exabeam, LanguageId::Exabeam),
+            (PlatformId::GoogleSecops, LanguageId::Yaral),
+            (PlatformId::Datadog, LanguageId::Datadog),
+        ];
+        for (platform, language) in cases {
+            assert_eq!(default_language(platform), language, "{platform}");
+        }
+    }
+}

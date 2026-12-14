@@ -1,0 +1,29 @@
+# The smallest file that turns the gate on (The minimal file): every other key follows the bundled [budget].
+# unmeasured and estimated_breach follow breach (step 4).
+
+
+[config.budget]
+breach = "error"
+
+[[case]]
+name = "minimal gate"
+rule = "9f3c2a1e-0d4b-4c6e-8a2f-1b7d5e3c9a40"
+platform = "sentinel"
+tenant = "sentinel-prod"
+[case.expect]
+daily_mean = 5
+daily_peak = 25
+breach = "error"
+unmeasured = "error"
+estimated_breach = "error"
+grandfather = true
+level_if_over = "error"
+notes = []
+[case.expect.from]
+daily_mean = "[budget]"
+daily_peak = "[budget]"
+max_increase = "[budget]"
+breach = "[budget]"
+unmeasured = "as breach"
+estimated_breach = "as breach"
+grandfather = "[budget]"

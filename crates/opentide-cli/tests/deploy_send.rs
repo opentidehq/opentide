@@ -164,7 +164,6 @@ fn deploy_watched(
             now: jiff::Timestamp::from_second(now).unwrap(),
             registry,
             lines,
-            json: false,
             debug: false,
         },
     );

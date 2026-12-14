@@ -43,6 +43,15 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU8, AtomicU64, Ordering};
 use std::time::{Duration, Instant};
 
+/// What tells the time: [`Instant::now`] in a run, a test's own clock. Every instant and every
+/// span the loop measures (its deadline, the stats' interval, the report's times) comes from it.
+pub type Clock = fn() -> Instant;
+
+/// The time from *then* to what *clock* says now (zero if it says earlier).
+fn since(clock: Clock, then: Instant) -> Duration {
+    clock().saturating_duration_since(then)
+}
+
 /// A target: a plain function over the fuzzer's bytes.
 pub type RunFn = fn(&mut Unstructured<'_>) -> arbitrary::Result<()>;
 
@@ -82,6 +91,8 @@ pub struct Options {
     pub cmp_per_site: u8,
     /// Whether comparisons are logged for CmpLog's input-to-state replacement (on by default).
     pub cmplog: bool,
+    /// What tells the time ([`Instant::now`] unless a test drives it).
+    pub clock: Clock,
 }
 
 /// The pieces counters are pruned in, unless told otherwise.
@@ -109,6 +120,7 @@ impl Options {
             recheck_execs: DEFAULT_RECHECK_EXECS,
             cmp_per_site: hooks::DEFAULT_PER_SITE,
             cmplog: true,
+            clock: Instant::now,
         }
     }
 }
@@ -522,6 +534,7 @@ fn round(options: &Options, plan: &Plan<'_>) -> Result<Round> {
     // Inputs the harness let go by after the deadline: they are not executions.
     let skipped = AtomicU64::new(0);
     let hard = plan.hard;
+    let now = options.clock;
     // The counters this round does not observe, and whether an input has hit one. A pruned round
     // observes only the pieces the corpus touched: an input that reaches code outside them would
     // show no new edge, and the entry would be lost for good (`magic` is solved on a layout where
@@ -533,7 +546,7 @@ fn round(options: &Options, plan: &Plan<'_>) -> Result<Round> {
     let mut harness = |input: &BytesInput| {
         // One clock read (tens of nanoseconds) for each input, so that a target taking 100 ms
         // overruns by one input, not by the stages' batch of them.
-        if Instant::now() >= hard {
+        if now() >= hard {
             skipped.fetch_add(1, Ordering::Relaxed);
             return ExitKind::Ok;
         }
@@ -632,32 +645,32 @@ fn round(options: &Options, plan: &Plan<'_>) -> Result<Round> {
     ));
     let sync = SyncFromDiskStage::with_from_file(options.sync.clone(), SYNC_EVERY);
     let mut stages = tuple_list!(ShadowTracingStage::new(), sync, replace, havoc);
-    let started = Instant::now();
+    let started = now();
     let loaded = executed(&state, &skipped);
     let loop_figures = |state: &_| {
         (
             plan.fuzz_before.0 + executed(state, &skipped) - loaded,
-            plan.fuzz_before.1 + started.elapsed(),
+            plan.fuzz_before.1 + since(now, started),
         )
     };
     let mut written = None::<Instant>;
     let mut vanished = 0u32;
-    while plan.until.is_some_and(|until| Instant::now() < until)
+    while plan.until.is_some_and(|until| now() < until)
         && !reached.load(Ordering::Relaxed)
         && plan
             .max_execs
             .is_none_or(|most| executed(&state, &skipped) < most)
     {
-        if stats_due(written.map(|at| at.elapsed())) {
+        if stats_due(written.map(|at| since(now, at))) {
             write_stats(
                 &options.out,
                 &state,
                 plan.before,
-                plan.began.elapsed(),
+                since(now, plan.began),
                 &skipped,
                 loop_figures(&state),
             );
-            written = Some(Instant::now());
+            written = Some(now());
         }
         // One corpus entry through every stage, then the clock: the run ends within the
         // time the slowest entry takes, not a batch of them.
@@ -675,7 +688,7 @@ fn round(options: &Options, plan: &Plan<'_>) -> Result<Round> {
         &options.out,
         &state,
         plan.before,
-        plan.began.elapsed(),
+        since(now, plan.began),
         &skipped,
         loop_figures(&state),
     );
@@ -684,11 +697,11 @@ fn round(options: &Options, plan: &Plan<'_>) -> Result<Round> {
         &skipped,
         instrumented,
         start_edges,
-        started.elapsed(),
+        since(now, started),
         observed,
     );
     summary.loop_executions = executed(&state, &skipped) - loaded;
-    summary.loop_elapsed = started.elapsed();
+    summary.loop_elapsed = since(now, started);
     Ok(Round {
         report: summary,
         touched: touched(&state, plan.observed),
@@ -737,7 +750,8 @@ pub fn fuzz(options: &Options) -> Result<Report> {
     ] {
         remove_unfinished_writes(&dir);
     }
-    let began = Instant::now();
+    let now = options.clock;
+    let began = now();
     let hard = began + options.duration;
     let all = regions();
     if !options.prune {
@@ -780,7 +794,7 @@ pub fn fuzz(options: &Options) -> Result<Report> {
             first = false;
         }
         before += scanned.report.executions;
-        if began.elapsed() >= options.duration
+        if since(now, began) >= options.duration
             && let Some(last) = last.take()
         {
             // The time ran out inside this scan: the harness let every input go by, so it saw
@@ -790,7 +804,7 @@ pub fn fuzz(options: &Options) -> Result<Report> {
                 last,
                 (before, start_edges),
                 (fuzz_executions, fuzz_time),
-                began,
+                since(now, began),
             ));
         }
         let keep = if scanned.touched.is_empty() {
@@ -818,12 +832,12 @@ pub fn fuzz(options: &Options) -> Result<Report> {
         fuzz_executions += done.report.loop_executions;
         fuzz_time += done.report.loop_elapsed;
         last = Some(done.report.clone());
-        if began.elapsed() >= options.duration {
+        if since(now, began) >= options.duration {
             return Ok(whole_run(
                 done.report,
                 (before, start_edges),
                 (fuzz_executions, fuzz_time),
-                began,
+                since(now, began),
             ));
         }
     }
@@ -835,11 +849,11 @@ fn whole_run(
     mut report: Report,
     (executions, start_edges): (u64, usize),
     (loop_executions, loop_elapsed): (u64, Duration),
-    began: Instant,
+    elapsed: Duration,
 ) -> Report {
     report.executions = executions;
     report.start_edges = start_edges;
-    report.elapsed = began.elapsed();
+    report.elapsed = elapsed;
     report.loop_executions = loop_executions;
     report.loop_elapsed = loop_elapsed;
     report
@@ -1146,11 +1160,30 @@ mod tests {
         Ok(())
     }
 
+    /// Milliseconds the test clock has been moved since [`test_now`]'s first reading.
+    static MOVED_MS: AtomicU64 = AtomicU64::new(0);
+
+    /// A clock that moves only when [`slow_on_the_test_clock`] runs: the same every run, on
+    /// whatever load the runner is under.
+    fn test_now() -> Instant {
+        static BASE: std::sync::OnceLock<Instant> = std::sync::OnceLock::new();
+        *BASE.get_or_init(Instant::now) + Duration::from_millis(MOVED_MS.load(Relaxed))
+    }
+
+    /// [`slow`] on the test clock: it moves the clock 100 ms and does not wait.
+    fn slow_on_the_test_clock(_: &mut Unstructured<'_>) -> arbitrary::Result<()> {
+        MOVED_MS.fetch_add(100, Relaxed);
+        Ok(())
+    }
+
+    /// The loop's deadline is its own bookkeeping, measured on `Options::clock`: the test
+    /// moves that clock and never waits, so how fast the runner is changes nothing (#3735).
     #[test]
     fn a_slow_target_and_a_corpus_that_cannot_load_in_time_still_end_the_loop_on_time() {
         let _one = ONE_LOOP_AT_A_TIME
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
+        MOVED_MS.store(0, Relaxed);
         let out = tempfile::tempdir().expect("a temporary directory");
         // 100 seeds at 100 ms: the load alone takes 10 s, twice the budget (#2965).
         let seeds = out.path().join("seeds");
@@ -1159,23 +1192,25 @@ mod tests {
             std::fs::write(seeds.join(format!("seed{number}")), [number, 1, 2]).expect("a seed");
         }
         let run_out = out.path().join("run");
-        let mut options = Options::new(slow, Duration::from_secs(5), run_out.clone());
+        let mut options = Options::new(
+            slow_on_the_test_clock,
+            Duration::from_secs(5),
+            run_out.clone(),
+        );
         options.seed = Some(5);
         options.seeds = vec![seeds];
-        let started = Instant::now();
+        options.clock = test_now;
         let report = fuzz(&options).expect("the loop runs");
-        let wall = started.elapsed();
-        assert!(wall < Duration::from_secs(6), "{wall:?} {report:?}");
-        assert!(report.elapsed < Duration::from_secs(6), "{report:?}");
-        // The figures are the target's runs only: at most 5 s of 100 ms inputs, and not the
-        // inputs the harness let go by after the deadline.
-        assert!(
-            (10..=52).contains(&report.executions),
-            "executions: {report:?}"
-        );
+        // Inputs run while the clock reads before the 5 s deadline: the first 50 seeds, at
+        // 0 ms to 4,900 ms. The other 50 are let go by, and the clock stops at the deadline.
+        assert_eq!(MOVED_MS.load(Relaxed), 5_000, "{report:?}");
+        assert_eq!(report.elapsed, Duration::from_secs(5), "{report:?}");
+        // The figures are the target's runs only, not the inputs let go by after the deadline.
+        assert_eq!(report.executions, 50, "{report:?}");
+        assert_eq!(report.loop_executions, 0, "{report:?}");
         let stats = read_stats(&run_out).expect("stats.json was written");
         assert_eq!(stats.executions, report.executions);
-        assert!(stats.elapsed_ms < 6_000, "{stats:?}");
+        assert_eq!(stats.elapsed_ms, 5_000, "{stats:?}");
     }
 
     #[test]

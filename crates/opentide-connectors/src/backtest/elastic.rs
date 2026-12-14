@@ -62,8 +62,12 @@
 //!
 //! [`Backtester::rows`], [`Backtester::bins`] and [`Backtester::source_events`]
 //! read Elasticsearch (`_search`, `_eql/search`, `_query`, `_count`) over the
-//! tenant's `index` list: Lucene and ES|QL (and EQL events for rows). Kibana
-//! KQL runs only inside Kibana, so it is not replayed. A search that answers
+//! rule's `index` patterns (`scope`), else the tenant's `index` list: Lucene
+//! and ES|QL (and EQL events for rows). A rule on a data view is resolved
+//! before any search ([`Backtester::scope`]): over the view's `title` when it
+//! defines no runtime fields, else `unsupported` (see `resolve_scope`); the
+//! native preview runs it as deployed. Kibana KQL runs only inside Kibana, so
+//! it is not replayed. A search that answers
 //! `is_partial`, `is_running`, `timed_out` or with a failed shard is `partial`.
 //! The transport does not retry these reads: the executor's pacer owns the
 //! retries of a 429 or a 5xx, so `Limits` bounds the real load.
@@ -90,8 +94,10 @@ use serde_json::{Value, json};
 
 use super::{
     Backtester, Bin, Bins, BinsRequest, Invocation, Limits, NativeAlerts, NativeRequest, Rows,
-    RowsRequest, SourceEvents, SourceRequest,
+    RowsRequest, SourceEvents, SourceRequest, UnsupportedScope,
 };
+use opentide_compile::backtest::extract::DATA_VIEW_SCOPE_PREFIX;
+
 use crate::answer::Answer;
 use crate::connector::{BoxFuture, TenantContext, TimeWindow, utc_z};
 use crate::elastic::{Client, Elastic, MAX_PREVIEW_ALERTS, PLATFORM, client, utc_ms};
@@ -226,6 +232,110 @@ impl Backtester for Elastic {
     ) -> BoxFuture<'a, Result<NativeAlerts, ConnectorError>> {
         Box::pin(native(cx, request))
     }
+
+    fn scope<'a>(
+        &'a self,
+        cx: TenantContext<'a>,
+        scope: &'a [String],
+    ) -> BoxFuture<'a, Result<Result<Vec<String>, UnsupportedScope>, ConnectorError>> {
+        Box::pin(resolve_scope(cx, scope))
+    }
+}
+
+/// The index patterns a replay reads for `scope`: the patterns the block names
+/// as they are, and for a rule on a data view (the marker,
+/// [`DATA_VIEW_SCOPE_PREFIX`]) the view's `title`, which is its index pattern,
+/// read with the same `GET` `validate --live` sends. **Unverified for exotic
+/// views**: that the title is the whole of what a view reads (a view of an
+/// alias, a cross-cluster pattern, one whose indices Kibana filters).
+///
+/// A view with runtime fields cannot be replayed by a plain search, and a view
+/// that is refused (`403` or `404`, which a read-only credential may get) or is
+/// not a view is not known: both are [`UnsupportedScope`], so that a read-only
+/// credential does not fail the gate. A `401`, a credential that is not set, a
+/// tenant that cannot be reached and a cancelled run are the tenant's, and a
+/// rate limit, a gateway answer, a server error and no answer in time did not
+/// answer: they are errors the executor maps as it maps a search's (the quota,
+/// a timeout). The read is sent once: the transport does not resend it.
+async fn resolve_scope(
+    cx: TenantContext<'_>,
+    scope: &[String],
+) -> Result<Result<Vec<String>, UnsupportedScope>, ConnectorError> {
+    let Some(view) = scope
+        .iter()
+        .find_map(|entry| entry.strip_prefix(DATA_VIEW_SCOPE_PREFIX))
+    else {
+        return Ok(Ok(scope.to_vec()));
+    };
+    let client = client(cx)?;
+    // Sent once (`data_view_once`): a resend would not pass the executor's
+    // pacer. Any failure to get an answer is the tenant's or the read's as for
+    // a search (a cancelled run, a credential, a timeout), which the executor
+    // maps.
+    let answer = client.data_view_once(cx, view).await?;
+    match answer.status {
+        200 => {}
+        // A key that is wrong or revoked is a credential, as for every other
+        // read: not an unsupported rule.
+        401 => {
+            return Err(ConnectorError::authentication(
+                PLATFORM,
+                &cx.tenant.label.tenant,
+                format!(
+                    "Elastic refused the credential for the data view read on {} (HTTP 401)",
+                    cx.tenant.label.tenant
+                ),
+            ));
+        }
+        // A read-only credential Kibana does not let see the view (403), or a
+        // view that is not there (404), is a rule this replay cannot read the
+        // indices of.
+        403 | 404 => return Ok(Err(UnsupportedScope::DataViewUnreadable)),
+        // A rate limit, a gateway, a server error: the read did not answer,
+        // which is not a verdict on the rule. The executor maps the class as it
+        // does for a search (a 429 is the quota, a gateway answer a timeout).
+        status if is_inconclusive(status) => {
+            return Err(ConnectorError::inconclusive(
+                PLATFORM,
+                &cx.tenant.label.tenant,
+                status,
+                format!(
+                    "Elastic answered the data view read on {} with HTTP {status}",
+                    cx.tenant.label.tenant
+                ),
+                None,
+            ));
+        }
+        _ => return Ok(Err(UnsupportedScope::DataViewUnreadable)),
+    }
+    let Ok(body) = serde_json::from_slice::<Value>(&answer.body) else {
+        return Ok(Err(UnsupportedScope::DataViewUnreadable));
+    };
+    // Kibana answers `{"data_view": {...}}`; accept the view itself too.
+    let data = body
+        .get("data_view")
+        .filter(|data| data.is_object())
+        .unwrap_or(&body);
+    let runtime_fields = data
+        .get("runtimeFieldMap")
+        .and_then(Value::as_object)
+        .is_some_and(|fields| !fields.is_empty());
+    if runtime_fields {
+        return Ok(Err(UnsupportedScope::DataViewRuntimeFields));
+    }
+    let patterns: Vec<String> = data
+        .get("title")
+        .and_then(Value::as_str)
+        .unwrap_or_default()
+        .split(',')
+        .map(str::trim)
+        .filter(|pattern| !pattern.is_empty())
+        .map(str::to_owned)
+        .collect();
+    if patterns.is_empty() {
+        return Ok(Err(UnsupportedScope::DataViewUnreadable));
+    }
+    Ok(Ok(patterns))
 }
 
 // ---- chunks ----
@@ -707,8 +817,30 @@ fn count(
 
 // ---- the replay: what it reads ----
 
-/// The tenant's index list, as one comma-separated target.
-fn indices(cx: TenantContext<'_>, tenant: &str) -> Result<String, ConnectorError> {
+/// What a replay reads, as one comma-separated target: the index patterns the
+/// rule's block names (`scope`, as deploy sends them), else the tenant's
+/// `index` list, as deploy falls back.
+fn indices(
+    cx: TenantContext<'_>,
+    tenant: &str,
+    scope: &[String],
+) -> Result<String, ConnectorError> {
+    if scope
+        .iter()
+        .any(|entry| entry.starts_with(DATA_VIEW_SCOPE_PREFIX))
+    {
+        // A guard, not the path: the executor resolves the marker first
+        // (`resolve_scope`), so a request that still carries it was sent
+        // without that step, and fails closed.
+        return Err(unsupported(
+            tenant,
+            "the rule reads a data view, whose indices are Kibana's and cannot be read, so it \
+             cannot be replayed",
+        ));
+    }
+    if !scope.is_empty() {
+        return Ok(scope.join(","));
+    }
     let list = cx.tenant.list("index");
     if list.is_empty() {
         return Err(unsupported(
@@ -813,7 +945,7 @@ async fn rows(cx: TenantContext<'_>, request: &RowsRequest) -> Result<Rows, Conn
             tenant,
         );
     }
-    let indices = indices(cx, tenant)?;
+    let indices = indices(cx, tenant, &request.scope)?;
     let mut source = vec!["@timestamp".to_owned()];
     source.extend(request.columns.iter().cloned());
     if request.language == LanguageId::Eql {
@@ -985,7 +1117,7 @@ async fn bins(cx: TenantContext<'_>, request: &BinsRequest) -> Result<Bins, Conn
         let answer = esql(&client, cx, &query, &request.span).await?;
         return esql_bins(&read(&answer, tenant, "ES|QL count")?, request, tenant);
     }
-    let indices = indices(cx, tenant)?;
+    let indices = indices(cx, tenant, &request.scope)?;
     let histogram = json!({"date_histogram": {
         "field": "@timestamp",
         "fixed_interval": format!("{width}s"),
@@ -1143,8 +1275,10 @@ async fn source_events(
             })
         }
         LanguageId::Lucene => {
-            let target = if request.filter.sources.is_empty() {
-                indices(cx, tenant)?
+            let target = if !request.scope.is_empty() {
+                indices(cx, tenant, &request.scope)?
+            } else if request.filter.sources.is_empty() {
+                indices(cx, tenant, &[])?
             } else {
                 request.filter.sources.join(",")
             };

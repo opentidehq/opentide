@@ -173,6 +173,31 @@ async fn a_401_signs_in_again_once_and_resends_the_post_once() {
 }
 
 #[tokio::test]
+async fn a_cache_without_refresh_still_signs_in_again_once_on_a_401() {
+    let stand = Stand::start("a", SECRET).await;
+    stand.issuing().await;
+    Mock::given(method("POST"))
+        .and(path("/rules"))
+        .and(header("authorization", "Bearer t1"))
+        .respond_with(ResponseTemplate::new(401))
+        .mount(&stand.server)
+        .await;
+    Mock::given(method("POST"))
+        .and(path("/rules"))
+        .and(header("authorization", "Bearer t2"))
+        .respond_with(ResponseTemplate::new(201))
+        .mount(&stand.server)
+        .await;
+    let tokens = TokenCache::new().without_refresh();
+    assert_eq!(post(&stand, &tokens).await.unwrap(), 201);
+    assert_eq!(stand.count("/token").await, 2);
+    assert_eq!(stand.count("/rules").await, 2);
+    // The new token is the one kept, with no refresh of it either.
+    assert_eq!(post(&stand, &tokens).await.unwrap(), 201);
+    assert_eq!(stand.count("/token").await, 2);
+}
+
+#[tokio::test]
 async fn a_second_401_is_an_authentication_failure_and_no_loop() {
     let stand = Stand::start("lab", SECRET).await;
     stand.issuing().await;

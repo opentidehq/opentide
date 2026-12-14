@@ -1838,6 +1838,14 @@ impl crate::connector::Auditor for Splunk {
 mod tests {
     use super::*;
 
+    /// Splunk reads a saved search back for `opentide drift`: it has an
+    /// auditor, where the trait's default has none.
+    #[test]
+    fn splunk_has_an_auditor() {
+        use crate::connector::Platform;
+        assert!(Splunk::default().auditor().is_some());
+    }
+
     /// A saved search the tenant has with every setting a deploy sends is
     /// not written again (#1711): Splunk's `1` and `0` are booleans, and
     /// only the settings sent are compared, since an update writes no other.

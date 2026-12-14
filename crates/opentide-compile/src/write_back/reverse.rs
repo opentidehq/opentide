@@ -1498,4 +1498,53 @@ mod tests {
             assert!(!refusal.reason.contains("s3cr3t"), "{}", refusal.reason);
         }
     }
+
+    #[test]
+    fn an_index_holds_digits_only() {
+        // `usize` parsing alone would read `+1` as 1.
+        assert_eq!(split("a[+1]", false), None);
+        assert_eq!(split("a[+1]", true), None);
+        assert_eq!(split("a[x]", false), None);
+        assert_eq!(split("a[1x]", false), None);
+        assert_eq!(
+            split("a[12]", false),
+            Some(vec![Seg::Key("a".into()), Seg::Index(12)])
+        );
+    }
+
+    #[test]
+    fn the_refused_table_is_listed_whole() {
+        let entries: Vec<_> = refused_entries().collect();
+        assert_eq!(entries.len(), REFUSED.len());
+        assert_eq!(entries.len(), 5);
+        assert_eq!(
+            entries[0],
+            (
+                "elastic",
+                "severity",
+                "Kibana's `severity` and `risk_score` are both derived from one alert level (the block's `severity` or `response.alert_severity`), with `low` standing for two names: writing one changes the other, and neither is a 1:1 field"
+            )
+        );
+        let paths: Vec<(&str, &str)> = entries.iter().map(|(p, path, _)| (*p, *path)).collect();
+        assert_eq!(
+            paths,
+            [
+                ("elastic", "severity"),
+                ("elastic", "risk_score"),
+                ("google_secops", "text"),
+                ("exabeam", "sequencesConfig.sequences[].condition"),
+                ("bitdefender", "settings.criteriaList"),
+            ]
+        );
+        for (platform, path, reason) in entries {
+            assert!(split(path, true).is_some(), "{path}");
+            assert!(reason.len() > 20, "{platform} {path}");
+            if !path.contains("[]") {
+                assert_eq!(
+                    refused(platform, path).map(|(_, why)| why),
+                    Some(reason.to_owned())
+                );
+            }
+        }
+    }
 }

@@ -1,0 +1,3 @@
+# expect: backtest_unknown_key
+[budget]
+alerts_per_day = 5

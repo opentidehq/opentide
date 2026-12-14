@@ -160,7 +160,6 @@ fn deploy(ws: &Path, env: &Env) -> (Sent, String) {
                 terminal: false,
                 live: None,
             },
-            json: false,
             debug: false,
         },
     );

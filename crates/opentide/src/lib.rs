@@ -112,7 +112,9 @@
 //! crates are not, and their APIs change with the engine.
 //! `cargo semver-checks` runs on this crate in CI. The `connectors` feature
 //! re-exports `jiff::Timestamp` ([`connectors::Timestamp`], the time of a
-//! query's window): a jiff release that breaks it is a breaking release here. Structs that may gain a
+//! query's window), and `jiff::civil::Date` ([`backtest::Date`], a backtest
+//! window's day): a jiff release that breaks either is a breaking release
+//! here. Structs that may gain a
 //! field and enums that may gain a variant are `#[non_exhaustive]`.
 //!
 //! Platforms, query languages and diagnostic codes are open sets. Adding one
@@ -175,6 +177,8 @@ pub mod cli;
 #[cfg(feature = "lsp")]
 pub mod lsp;
 
+#[cfg(feature = "connectors")]
+pub mod backtest;
 #[cfg(feature = "connectors")]
 pub mod connectors;
 
