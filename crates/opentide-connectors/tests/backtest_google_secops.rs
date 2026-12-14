@@ -17,7 +17,6 @@ use opentide_analysis::backtest::SourceFilter;
 use opentide_compile::backtest::Alert;
 use opentide_connectors::backtest::google_secops::{
     CALLS_PER_MINUTE, MAX_DETECTIONS, NATIVE_CHUNK, Pace, REQUEST_TIMEOUT, SERVER_WAIT,
-    source_filter,
 };
 use opentide_connectors::backtest::{
     Backtester, BinsRequest, Invocation, NativeRequest, RowsRequest, SourceRequest,
@@ -33,7 +32,7 @@ use opentide_connectors::{
 use opentide_core::LanguageId;
 use tempfile::TempDir;
 use tokio_util::sync::CancellationToken;
-use wiremock::matchers::{body_partial_json, method, path};
+use wiremock::matchers::{body_partial_json, method, path, query_param};
 use wiremock::{Mock, MockServer, ResponseTemplate};
 
 const INSTANCE: &str =
@@ -210,6 +209,24 @@ impl Stand {
     ) -> Result<opentide_connectors::backtest::NativeAlerts, ConnectorError> {
         let request = NativeRequest {
             compiled: serde_json::from_value(serde_json::json!({"name": "r", "text": RULE}))
+                .unwrap(),
+            window: span,
+            invocation: Invocation {
+                chunk,
+                of: chunk + 1,
+            },
+        };
+        self.backtester().native(self.cx(), &request).await
+    }
+
+    async fn native_text(
+        &self,
+        text: &str,
+        span: TimeWindow,
+        chunk: u32,
+    ) -> Result<opentide_connectors::backtest::NativeAlerts, ConnectorError> {
+        let request = NativeRequest {
+            compiled: serde_json::from_value(serde_json::json!({"name": "r", "text": text}))
                 .unwrap(),
             window: span,
             invocation: Invocation {
@@ -772,7 +789,8 @@ async fn an_error_in_a_later_message_discards_the_count_it_follows() {
         .native(window("2026-12-01T00:00:00Z", "2026-12-02T00:00:00Z"))
         .await
         .unwrap_err();
-    expect_inconclusive(&error, 0);
+    // `UNAVAILABLE` is 503.
+    expect_inconclusive(&error, 503);
     let text = format!("{error} {error:?}");
     assert!(!text.contains("overloaded"), "{text}");
 }
@@ -785,7 +803,36 @@ async fn an_error_before_complete_detections_is_still_the_calls() {
         .native(window("2026-12-01T00:00:00Z", "2026-12-02T00:00:00Z"))
         .await
         .unwrap_err();
-    expect_inconclusive(&error, 0);
+    // `RESOURCE_EXHAUSTED` is 429.
+    expect_inconclusive(&error, 429);
+}
+
+#[tokio::test]
+async fn a_code_written_as_a_string_of_digits_is_a_number_not_a_refusal() {
+    for (code, class) in [
+        ("16", "authentication"),
+        ("14", "inconclusive"),
+        ("3", "refused"),
+    ] {
+        let stand = Stand::new().await;
+        stand
+            .run_answers(
+                200,
+                serde_json::json!([{"error": {"code": code, "message": "m"}}]),
+            )
+            .await;
+        let error = stand
+            .native(window("2026-12-01T00:00:00Z", "2026-12-02T00:00:00Z"))
+            .await
+            .unwrap_err();
+        let got = match &error {
+            ConnectorError::Authentication { .. } => "authentication",
+            ConnectorError::Inconclusive { status: 503, .. } => "inconclusive",
+            ConnectorError::Refused { .. } => "refused",
+            other => panic!("{other:?}"),
+        };
+        assert_eq!(got, class, "{code}");
+    }
 }
 
 #[tokio::test]
@@ -1084,15 +1131,18 @@ async fn a_429_that_is_not_retried_is_inconclusive_with_its_status() {
 // ---- time ----
 
 #[tokio::test]
-async fn the_request_outlives_the_tenants_read_timeout() {
-    // The tenant gives up after a second; the backtest waits longer.
+async fn the_tenants_timeout_bounds_the_wait_for_the_answer_not_the_requests_own() {
+    // The tenant gives up after a second (and its connect timeout, a second
+    // more): a request's own `.timeout()` of ten seconds does not lengthen the
+    // wait for the answer's head, so an answer later than both is a cut call,
+    // `Inconclusive(408)`, never a count, sent once.
     let stand = Stand::with(Opts {
         settings: HttpSettings {
             timeout: Duration::from_secs(1),
             ..HttpSettings::default()
         },
         pace: Pace::new(1000, 1000, Duration::from_secs(60))
-            .retrying(RetryPolicy::none())
+            .retrying(RetryPolicy::rate_limited(3, Duration::from_millis(5)))
             .timeout(Duration::from_secs(10)),
         ..Opts::default()
     })
@@ -1102,15 +1152,16 @@ async fn the_request_outlives_the_tenants_read_timeout() {
         .respond_with(
             ResponseTemplate::new(200)
                 .set_body_json(fixture("test_rule_two").1)
-                .set_delay(Duration::from_millis(1600)),
+                .set_delay(Duration::from_millis(2800)),
         )
         .mount(&stand.server)
         .await;
-    let out = stand
+    let error = stand
         .native(window("2026-12-01T00:00:00Z", "2026-12-03T00:00:00Z"))
         .await
-        .unwrap();
-    assert_eq!(out.alerts.len(), 2);
+        .unwrap_err();
+    expect_inconclusive(&error, 408);
+    assert_eq!(stand.runs().await.len(), 1);
 }
 
 #[tokio::test]
@@ -1375,90 +1426,310 @@ async fn a_search_429_is_resent_through_its_own_pacer() {
     );
 }
 
-// ---- the rule's own source ----
-
-fn filter_of(events: &str) -> Option<SourceFilter> {
-    source_filter(&format!(
-        "rule r {{\n  events:\n{events}\n  condition:\n    $e\n}}\n"
-    ))
+#[tokio::test]
+async fn every_connector_shares_the_one_pace_unless_it_is_given_its_own() {
+    assert!(Arc::ptr_eq(&Pace::shared(), &Pace::shared()));
+    assert_eq!(Pace::shared().runs().limit(), 3);
 }
 
-#[test]
-fn an_event_type_literal_is_the_source() {
+// ---- a match across a boundary ----
+
+const MATCH_5M: &str = "rule r {\n  events:\n    $e.metadata.event_type = \"USER_LOGIN\"\n  match:\n    $e.principal.hostname over 5m\n  condition:\n    #e > 3\n}\n";
+const MATCH_NO_WINDOW: &str = "rule r {\n  events:\n    $e.metadata.event_type = \"USER_LOGIN\"\n  match:\n    $e.principal.hostname\n  condition:\n    #e > 3\n}\n";
+
+#[tokio::test]
+async fn a_call_that_continues_another_asks_for_the_match_window_before_its_own() {
+    let stand = Stand::new().await;
+    stand.serve("test_rule_empty").await;
+    stand
+        .native_text(
+            MATCH_5M,
+            window("2026-12-01T00:00:00Z", "2026-12-15T00:00:01Z"),
+            0,
+        )
+        .await
+        .unwrap();
     assert_eq!(
-        filter_of(
-            "    $e.metadata.event_type = \"USER_LOGIN\"\n    $e.principal.user.userid = $user"
+        starts(&stand.runs().await),
+        vec![
+            (
+                "2026-12-01T00:00:00.000Z".to_owned(),
+                "2026-12-15T00:00:00.000Z".to_owned()
+            ),
+            // Five minutes before the part it keeps.
+            (
+                "2026-12-14T23:55:00.000Z".to_owned(),
+                "2026-12-15T00:00:01.000Z".to_owned()
+            ),
+        ]
+    );
+}
+
+#[tokio::test]
+async fn a_match_whose_events_straddle_a_boundary_is_counted_once() {
+    let stand = Stand::new().await;
+    // The first call sees what is before the boundary (and one past it, which
+    // is the second's); the second, asked from five minutes earlier, sees the
+    // match whole: its detection at the boundary, and the one the first call
+    // kept again (before its own start, dropped), and one at the window's end.
+    Mock::given(method("POST"))
+        .and(path(RUN))
+        .and(body_partial_json(serde_json::json!({
+            "timeRange": {"startTime": "2026-12-01T00:00:00.000Z"}
+        })))
+        .respond_with(
+            ResponseTemplate::new(200).set_body_json(serde_json::json!([{
+                "detections": [
+                    {"id": "x1", "detectionTime": "2026-12-14T23:59:00Z"},
+                    {"id": "x2", "detectionTime": "2026-12-15T00:00:00Z"},
+                ],
+                "progressPercent": 100,
+            }])),
+        )
+        .mount(&stand.server)
+        .await;
+    Mock::given(method("POST"))
+        .and(path(RUN))
+        .and(body_partial_json(serde_json::json!({
+            "timeRange": {"startTime": "2026-12-14T23:55:00.000Z"}
+        })))
+        .respond_with(
+            ResponseTemplate::new(200).set_body_json(serde_json::json!([{
+                "detections": [
+                    {"id": "x1", "detectionTime": "2026-12-14T23:59:00Z"},
+                    {"id": "y1", "detectionTime": "2026-12-15T00:00:00Z"},
+                    {"id": "y2", "detectionTime": "2026-12-15T00:00:01Z"},
+                ],
+                "progressPercent": 100,
+            }])),
+        )
+        .mount(&stand.server)
+        .await;
+    let out = stand
+        .native_text(
+            MATCH_5M,
+            window("2026-12-01T00:00:00Z", "2026-12-15T00:00:01Z"),
+            0,
+        )
+        .await
+        .unwrap();
+    assert_eq!(
+        out.alerts,
+        vec![alert("2026-12-14T23:59:00Z"), alert("2026-12-15T00:00:00Z")]
+    );
+    assert!(!out.truncated);
+}
+
+#[tokio::test]
+async fn a_request_that_continues_another_also_asks_from_before_its_start() {
+    let stand = Stand::new().await;
+    stand.serve("test_rule_empty").await;
+    let out = stand
+        .native_text(
+            MATCH_5M,
+            window("2026-12-15T00:00:00Z", "2026-12-16T00:00:00Z"),
+            1,
+        )
+        .await
+        .unwrap();
+    assert_eq!(
+        starts(&stand.runs().await),
+        vec![(
+            "2026-12-14T23:55:00.000Z".to_owned(),
+            "2026-12-16T00:00:00.000Z".to_owned()
+        )]
+    );
+    assert!(!out.truncated);
+}
+
+#[tokio::test]
+async fn a_match_window_that_cannot_be_read_makes_a_count_with_a_boundary_a_lower_bound() {
+    // Two calls and no way to say how far a match reaches: no overlap, and the
+    // count is a lower bound.
+    let stand = Stand::new().await;
+    stand.serve("test_rule_empty").await;
+    let out = stand
+        .native_text(
+            MATCH_NO_WINDOW,
+            window("2026-12-01T00:00:00Z", "2026-12-15T00:00:01Z"),
+            0,
+        )
+        .await
+        .unwrap();
+    assert!(out.truncated);
+    assert_eq!(
+        starts(&stand.runs().await)[1],
+        (
+            "2026-12-15T00:00:00.000Z".to_owned(),
+            "2026-12-15T00:00:01.000Z".to_owned()
+        )
+    );
+    // No boundary, nothing lost: one call is complete.
+    let stand = Stand::new().await;
+    stand.serve("test_rule_empty").await;
+    let out = stand
+        .native_text(
+            MATCH_NO_WINDOW,
+            window("2026-12-01T00:00:00Z", "2026-12-02T00:00:00Z"),
+            0,
+        )
+        .await
+        .unwrap();
+    assert!(!out.truncated);
+    // A rule with no `match` section needs no overlap: not a lower bound.
+    let stand = Stand::new().await;
+    stand.serve("test_rule_empty").await;
+    let out = stand
+        .native(window("2026-12-01T00:00:00Z", "2026-12-15T00:00:01Z"))
+        .await
+        .unwrap();
+    assert!(!out.truncated);
+}
+
+// ---- the count of sources ----
+
+async fn serve_search_body(stand: &Stand, body: serde_json::Value) {
+    Mock::given(method("GET"))
+        .and(path(SEARCH))
+        .respond_with(ResponseTemplate::new(200).set_body_json(body))
+        .mount(&stand.server)
+        .await;
+}
+
+async fn events_of(stand: &Stand) -> Result<(u64, bool), ConnectorError> {
+    stand
+        .backtester()
+        .source_events(stand.cx(), &source_request(filter()))
+        .await
+        .map(|found| (found.events, found.partial))
+}
+
+fn events(n: usize) -> serde_json::Value {
+    serde_json::Value::Array((0..n).map(|_| serde_json::json!({"udm": {}})).collect())
+}
+
+#[tokio::test]
+async fn an_events_member_is_a_list_or_an_object_holding_one_and_nothing_else() {
+    for (body, expected) in [
+        (serde_json::json!({"events": [{}, {}]}), Some((2, false))),
+        (
+            serde_json::json!({"events": {"events": [{}, {}, {}]}}),
+            Some((3, false)),
         ),
-        Some(SourceFilter::new(
-            ["metadata.event_type = \"USER_LOGIN\""],
-            "metadata.event_type = \"USER_LOGIN\""
-        ))
-    );
-}
-
-#[test]
-fn an_or_of_event_types_is_a_list_and_a_log_type_is_anded() {
-    assert_eq!(
-        filter_of(
-            "    ($e.metadata.event_type = \"USER_LOGIN\" or $e.metadata.event_type = \"USER_LOGOUT\")\n    $e.metadata.log_type = \"OKTA\""
-        ),
-        Some(SourceFilter::new(
-            [
-                "(metadata.event_type = \"USER_LOGIN\" or metadata.event_type = \"USER_LOGOUT\") and metadata.log_type = \"OKTA\""
-            ],
-            "(metadata.event_type = \"USER_LOGIN\" or metadata.event_type = \"USER_LOGOUT\") and metadata.log_type = \"OKTA\""
-        ))
-    );
-}
-
-#[test]
-fn an_and_chain_and_nocase_are_read() {
-    assert_eq!(
-        filter_of("    $e.metadata.log_type = \"okta\" nocase and $e.target.ip != \"\""),
-        Some(SourceFilter::new(
-            ["metadata.log_type = \"okta\" nocase"],
-            "metadata.log_type = \"okta\" nocase"
-        ))
-    );
-}
-
-#[test]
-fn two_event_variables_are_two_sources_and_their_union() {
-    assert_eq!(
-        filter_of(
-            "    $a.metadata.event_type = \"USER_LOGIN\"\n    $b.metadata.log_type = \"OKTA\"\n    $a.principal.hostname = $b.principal.hostname"
-        ),
-        Some(SourceFilter::new(
-            [
-                "metadata.event_type = \"USER_LOGIN\"",
-                "metadata.log_type = \"OKTA\""
-            ],
-            "(metadata.event_type = \"USER_LOGIN\") or (metadata.log_type = \"OKTA\")"
-        ))
-    );
-}
-
-#[test]
-fn a_source_that_cannot_be_determined_has_no_filter() {
-    // No binding at all, a variable that is read and never bound, a binding
-    // to a name, a regular expression, a not-equal, another field, an `or` of
-    // two fields, text that is not a rule, and a rule with errors.
-    for events in [
-        "    $e.principal.user.userid = \"x\"",
-        "    $e.metadata.event_type = \"A\"\n    $f.target.ip = $e.principal.ip",
-        "    $e.metadata.event_type = $type",
-        "    $e.metadata.event_type = /LOGIN/",
-        "    $e.metadata.event_type != \"A\"",
-        "    ($e.metadata.event_type = \"A\" or $e.metadata.log_type = \"B\")",
-        "    $e.metadata.event_type = `A`",
-        "",
+        (serde_json::json!({"events": {}}), Some((0, false))),
+        (serde_json::json!({"events": null}), Some((0, false))),
+        (serde_json::json!({}), Some((0, false))),
+        (serde_json::json!({"events": "many"}), None),
+        (serde_json::json!({"events": 5}), None),
+        (serde_json::json!({"events": true}), None),
+        (serde_json::json!({"events": {"events": "many"}}), None),
     ] {
-        assert_eq!(filter_of(events), None, "{events}");
+        let stand = Stand::new().await;
+        serve_search_body(&stand, body.clone()).await;
+        match (events_of(&stand).await, expected) {
+            (Ok(got), Some(want)) => assert_eq!(got, want, "{body}"),
+            (Err(ConnectorError::Refused { .. }), None) => {}
+            (other, _) => panic!("{body}: {other:?}"),
+        }
     }
-    assert_eq!(source_filter("not a rule"), None);
-    assert_eq!(source_filter(""), None);
-    assert_eq!(
-        source_filter("rule r { events: $e.metadata.event_type = \"A\" condition: $e "),
-        None
-    );
+}
+
+#[tokio::test]
+async fn a_search_at_the_limit_is_capped_and_one_below_it_is_complete() {
+    for (n, partial) in [(9_999, false), (10_000, true)] {
+        let stand = Stand::new().await;
+        serve_search_body(&stand, serde_json::json!({"events": events(n)})).await;
+        assert_eq!(events_of(&stand).await.unwrap(), (n as u64, partial), "{n}");
+    }
+}
+
+#[tokio::test]
+async fn more_results_by_either_flag_is_partial() {
+    for body in [
+        serde_json::json!({"events": [{}], "moreDataAvailable": true}),
+        serde_json::json!({"events": [{}], "stats": {"tooManyResults": true}}),
+    ] {
+        let stand = Stand::new().await;
+        serve_search_body(&stand, body.clone()).await;
+        assert_eq!(events_of(&stand).await.unwrap(), (1, true), "{body}");
+    }
+    let stand = Stand::new().await;
+    serve_search_body(
+        &stand,
+        serde_json::json!({"events": [{}], "moreDataAvailable": false, "stats": {"tooManyResults": false}}),
+    )
+    .await;
+    assert_eq!(events_of(&stand).await.unwrap(), (1, false));
+}
+
+#[tokio::test]
+async fn the_sources_are_counted_each_and_summed() {
+    let stand = Stand::new().await;
+    for (query, n) in [
+        ("metadata.event_type = \"A\"", 2),
+        ("metadata.log_type = \"B\"", 3),
+    ] {
+        Mock::given(method("GET"))
+            .and(path(SEARCH))
+            .and(query_param("query", query))
+            .respond_with(
+                ResponseTemplate::new(200).set_body_json(serde_json::json!({"events": events(n)})),
+            )
+            .mount(&stand.server)
+            .await;
+    }
+    let got = stand
+        .backtester()
+        .source_events(
+            stand.cx(),
+            &source_request(SourceFilter::new(
+                ["metadata.event_type = \"A\"", "metadata.log_type = \"B\""],
+                "(metadata.event_type = \"A\") or (metadata.log_type = \"B\")",
+            )),
+        )
+        .await
+        .unwrap();
+    assert_eq!((got.events, got.partial), (5, false));
+    assert_eq!(stand.received().await.len(), 2);
+}
+
+#[tokio::test]
+async fn one_capped_source_makes_the_sum_partial_and_a_blank_source_is_cannot_say() {
+    let stand = Stand::new().await;
+    Mock::given(method("GET"))
+        .and(path(SEARCH))
+        .and(query_param("query", "metadata.event_type = \"A\""))
+        .respond_with(
+            ResponseTemplate::new(200)
+                .set_body_json(serde_json::json!({"events": [{}], "moreDataAvailable": true})),
+        )
+        .mount(&stand.server)
+        .await;
+    Mock::given(method("GET"))
+        .and(path(SEARCH))
+        .and(query_param("query", "metadata.log_type = \"B\""))
+        .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({})))
+        .mount(&stand.server)
+        .await;
+    let got = stand
+        .backtester()
+        .source_events(
+            stand.cx(),
+            &source_request(SourceFilter::new(
+                ["metadata.event_type = \"A\"", "metadata.log_type = \"B\""],
+                "x",
+            )),
+        )
+        .await
+        .unwrap();
+    assert_eq!((got.events, got.partial), (1, true));
+    let error = stand
+        .backtester()
+        .source_events(
+            stand.cx(),
+            &source_request(SourceFilter::new(["metadata.event_type = \"A\"", " "], "x")),
+        )
+        .await
+        .unwrap_err();
+    expect_inconclusive(&error, 200);
 }

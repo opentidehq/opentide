@@ -19,10 +19,18 @@
 //! `state_reset` (the test rule carries no suppression state from one call to
 //! the next), and so is the start of every chunk after the first.
 //!
-//! - **Clamped.** A detection counts at its `detectionTime` (else the end of
-//!   its `timeWindow`) and only inside the call's own `[start, end)`. Adjacent
-//!   calls tile, so a detection at the boundary counts once, in the call that
-//!   starts there. A detection seen twice (one `id`) is one.
+//! - **Clamped, and overlapped.** A detection counts at its `detectionTime`
+//!   (else the end of its `timeWindow`) and only inside the call's own
+//!   `[start, end)`, which tile the window: a detection at the boundary
+//!   counts once, in the call that starts there. A rule with a `match` window
+//!   (`opentide_analysis::backtest::yaral::lookback`) could have its events on
+//!   both sides of a boundary, and neither call would see the match whole, so a
+//!   call that continues another also asks for the rule's window *before* its
+//!   own start (its own part is that much shorter, so no call is over 14
+//!   days) and keeps only the detections in its own part. A window that cannot
+//!   be read leaves no overlap and, where there is a boundary, makes the count
+//!   `truncated`, a lower bound (`NativeAlerts` has no `partial`). A detection
+//!   seen twice (one `id`) is one.
 //! - **Truncated.** `tooManyDetections`, or more than [`MAX_DETECTIONS`]
 //!   detections in one call, is `truncated`: a lower bound, never complete.
 //! - **The answer is read whole.** The streamed answer is a JSON array of
@@ -49,11 +57,16 @@
 //!
 //! # Time, pace and retries
 //!
-//! The request is given up after [`REQUEST_TIMEOUT`], longer than the wait
-//! [`SERVER_WAIT`] opentide allows the server, so the tenant's shorter read
-//! timeout never cuts a long run. A timeout, a `504` and a stream that stops
-//! early cut the call: [`ConnectorError::Inconclusive`], and the executor ends
-//! the tenant `incomplete`, never `within`. Nothing here is idempotent for the
+//! **The tenant's `HttpSettings.timeout` bounds the wait for the answer**: the
+//! client waits that long, plus the connect timeout, for the answer's head, and
+//! a request's own `.timeout()` ([`REQUEST_TIMEOUT`], on top of
+//! [`SERVER_WAIT`]) only raises the total deadline of a body that is arriving.
+//! A test run longer than that is cut and the tenant ends `incomplete`, never a
+//! count: the remedy is the executor's `Limits.request_timeout` (#3698) and a
+//! backtest connection whose timeout is [`SERVER_WAIT`] or more. A timeout, a
+//! `504` and a stream that stops early cut the call:
+//! [`ConnectorError::Inconclusive`], and the executor ends the tenant
+//! `incomplete`, never `within`. Nothing here is idempotent for the
 //! transport: **the retry loop is ours**, and each send takes a slot and a place
 //! in the window of [`CALLS_PER_MINUTE`] (3 a minute, shared by the process and
 //! queued, not refused): a resend after a `429`, a `502`, a `503` or a `408`
@@ -64,16 +77,17 @@
 //!
 //! # Data presence
 //!
-//! `source_filter` returns `None` for YARA-L ([`opentide_analysis`], 06b), so
-//! this file reads the rule's own `events` block ([`source_filter`], on the
-//! syntax tree, `opentide-yaral`): the UDM event types and log types each
-//! event variable is bound to. [`Backtester::source_events`] counts the events
-//! of that filter with `udmSearch`, by returned events (at most 10,000: a
-//! search that has more says `moreDataAvailable`, and the count is then
-//! `partial`, a lower bound that is still not zero). A rule whose source cannot
-//! be determined (an event variable with no literal `metadata.event_type` or
-//! `metadata.log_type`) has no filter, and a request with none is
-//! `Inconclusive`: cannot say, never 0.
+//! The rule's own source is `opentide_analysis::backtest::source_filter` for
+//! YARA-L (read off the `events` block of the syntax tree, `opentide_yaral::
+//! inspect`): the UDM event types and log types each event variable is bound
+//! to, as one UDM filter per variable. [`Backtester::source_events`] counts
+//! each source with `udmSearch` and **sums** them (a filter of one source runs
+//! its `count_query`), by returned events. The API returns at most 10,000
+//! (more is coerced to it): a search that returns that many, or says
+//! `moreDataAvailable` or `stats.tooManyResults`, is `partial`, a lower bound
+//! that is still not zero. An `events` that is neither a list nor an object
+//! holding one is unreadable, never 0. A filter with no source (a variable the
+//! rule binds to no literal) is `Inconclusive`: cannot say, never 0.
 //!
 //! # What a failure says
 //!
@@ -87,16 +101,15 @@
 use std::collections::HashSet;
 use std::collections::hash_map::DefaultHasher;
 use std::hash::{Hash as _, Hasher as _};
-use std::sync::Arc;
 use std::sync::atomic::{AtomicU16, Ordering};
+use std::sync::{Arc, OnceLock};
 use std::time::Duration;
 
 use jiff::Timestamp;
-use opentide_analysis::backtest::SourceFilter;
+use opentide_analysis::backtest::yaral::{Lookback, lookback};
 use opentide_compile::Json;
 use opentide_compile::backtest::Alert;
 use opentide_compile::json::Object;
-use opentide_yaral::syntax::{SyntaxKind, SyntaxNode};
 use serde_json::Value;
 use tokio::sync::Semaphore;
 
@@ -170,9 +183,11 @@ pub const SERVER_WAIT: Duration = Duration::from_mins(10);
 /// What the client waits beyond [`SERVER_WAIT`] for the answer to arrive.
 pub const REQUEST_MARGIN: Duration = Duration::from_mins(2);
 
-/// How long the client waits for one call: longer than [`SERVER_WAIT`], or the
-/// tenant's read timeout would cut a run the server is still making. The
-/// executor's `Limits.request_timeout` (#3698) replaces it when it lands.
+/// The request's own timeout: [`SERVER_WAIT`] and a margin. It raises the
+/// total deadline of an answer that is arriving; **it does not lengthen the
+/// wait for the answer's head, which is the tenant's `HttpSettings.timeout`
+/// (plus its connect timeout)**. The executor's `Limits.request_timeout`
+/// (#3698) is what sets the tenant's, and replaces this constant when it lands.
 pub const REQUEST_TIMEOUT: Duration = SERVER_WAIT.saturating_add(REQUEST_MARGIN);
 
 const _: () = assert!(REQUEST_TIMEOUT.as_secs() > SERVER_WAIT.as_secs());
@@ -207,7 +222,17 @@ impl Default for Pace {
     }
 }
 
+/// The pace every [`GoogleSecops`] shares unless it is given its own.
+static SHARED: OnceLock<Arc<Pace>> = OnceLock::new();
+
 impl Pace {
+    /// The process's own pace: the vendor's limits are the tenant's, however
+    /// many connectors a process makes (an MCP server and a command line run),
+    /// so every connector shares one, keyed by tenant.
+    pub fn shared() -> Arc<Self> {
+        Arc::clone(SHARED.get_or_init(|| Arc::new(Self::default())))
+    }
+
     /// `runs` test-rule calls and `searches` searches per `window`, on the
     /// system clock.
     pub fn new(runs: usize, searches: usize, window: Duration) -> Self {
@@ -259,7 +284,7 @@ impl Backtester for GoogleSecops {
         Limits {
             // `rows` and `bins` are not this platform's: the plan is native.
             max_span: NATIVE_CHUNK,
-            max_rows: MAX_DETECTIONS as u64,
+            max_rows: u64::try_from(MAX_DETECTIONS).unwrap_or(u64::MAX),
             native_chunk: Some(NATIVE_CHUNK),
             // One test run at a time: 3 a minute is the limit.
             concurrency: 1,
@@ -390,32 +415,46 @@ fn tenant_failure(tenant: &str, error: CodedError) -> ConnectorError {
     }
 }
 
-/// The error of an answer's `error` object, by its gRPC status `code` (a
-/// number, else the `status` name), never by the words of its message.
+/// The gRPC status a name stands for.
+fn status_named(name: &str) -> Option<i64> {
+    match name {
+        "UNAUTHENTICATED" => Some(16),
+        "PERMISSION_DENIED" => Some(7),
+        "RESOURCE_EXHAUSTED" => Some(8),
+        "DEADLINE_EXCEEDED" => Some(4),
+        "UNAVAILABLE" => Some(14),
+        "INTERNAL" => Some(13),
+        "ABORTED" => Some(10),
+        _ => None,
+    }
+}
+
+/// The error of an answer's `error` object, by its `code` (a number, or a
+/// string of digits), else its `status` name, never by the words of its
+/// message. A number below 100 is a gRPC status, above it an HTTP one.
 fn error_of_code(tenant: &str, error: &Value) -> ConnectorError {
-    let number = match error.get("code").or_else(|| error.get("status")) {
+    let code = match error.get("code").or_else(|| error.get("status")) {
         Some(Value::Number(number)) => number.as_i64(),
-        Some(Value::String(name)) => match name.as_str() {
-            "UNAUTHENTICATED" => Some(16),
-            "PERMISSION_DENIED" => Some(7),
-            "RESOURCE_EXHAUSTED" => Some(8),
-            "DEADLINE_EXCEEDED" => Some(4),
-            "UNAVAILABLE" => Some(14),
-            "INTERNAL" => Some(13),
-            "ABORTED" => Some(10),
-            _ => None,
-        },
+        Some(Value::String(text)) => text
+            .trim()
+            .parse::<i64>()
+            .ok()
+            .or_else(|| status_named(text)),
         _ => None,
     };
-    match number {
+    match code {
         // The credential: unauthenticated and permission denied, and their
         // HTTP numbers.
         Some(16 | 7 | 401 | 403) => refused_credential(tenant),
-        // The service could not finish: resource exhausted, aborted,
-        // deadline exceeded, internal, unavailable (and their HTTP numbers).
-        Some(8 | 10 | 4 | 13 | 14 | 429 | 500 | 502 | 503 | 504) => {
-            inconclusive(tenant, 0, "reported an error running the test rule")
-        }
+        // The service could not finish, with the HTTP status the code stands
+        // for: resource exhausted, unavailable, deadline exceeded, internal,
+        // aborted, or the HTTP number itself.
+        Some(8 | 429) => inconclusive(tenant, 429, "reported an error running the test rule"),
+        Some(14 | 503) => inconclusive(tenant, 503, "reported an error running the test rule"),
+        Some(4 | 504) => inconclusive(tenant, 504, "reported an error running the test rule"),
+        Some(13 | 500) => inconclusive(tenant, 500, "reported an error running the test rule"),
+        Some(502) => inconclusive(tenant, 502, "reported an error running the test rule"),
+        Some(10) => inconclusive(tenant, 409, "reported an error running the test rule"),
         // Anything else is a rule the test rule refuses (invalid argument,
         // not found, failed precondition, a code not known).
         _ => ConnectorError::refused(
@@ -429,23 +468,58 @@ fn error_of_code(tenant: &str, error: &Value) -> ConnectorError {
 
 // ---- time ----
 
-/// `window` cut into spans of at most `length`, in order: the last is the
-/// rest. An empty window has none.
-fn chunks(window: TimeWindow, length: Duration) -> Vec<TimeWindow> {
-    let step = match jiff::SignedDuration::try_from(length) {
-        Ok(step) if !step.is_zero() => step,
-        _ => return vec![window],
+/// One call of a backtest: the window it asks the test rule for, and the
+/// part of it whose detections it keeps.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct Part {
+    /// What the call asks for: `keep`, and `overlap` before it when the call
+    /// continues one before it.
+    ask: TimeWindow,
+    /// The call's own half-open window. The keeps of a backtest tile its
+    /// window, so a detection belongs to exactly one.
+    keep: TimeWindow,
+}
+
+/// `window` cut into calls of at most [`NATIVE_CHUNK`] asked for. A call that
+/// continues one before it (every call but the first of a window that does not
+/// continue another request) also asks for `overlap` before its own window, so
+/// a match whose events fall on both sides of the boundary is seen whole by
+/// the call that keeps its detection; its own window is `overlap` shorter, so
+/// that the call is never longer than the vendor's 14 days. An empty window
+/// has no calls.
+fn parts(window: TimeWindow, continues: bool, overlap: Duration) -> Vec<Part> {
+    let (Ok(full), Ok(overlap)) = (
+        jiff::SignedDuration::try_from(NATIVE_CHUNK),
+        jiff::SignedDuration::try_from(overlap),
+    ) else {
+        return vec![Part {
+            ask: window,
+            keep: window,
+        }];
     };
-    let mut parts = Vec::new();
+    let mut out = Vec::new();
     let mut start = window.start;
     while start < window.end {
+        let overlapped = continues || !out.is_empty();
+        let length = if overlapped { full - overlap } else { full };
         let end = start
-            .checked_add(step)
+            .checked_add(length)
             .map_or(window.end, |end| end.min(window.end));
-        parts.push(TimeWindow { start, end });
+        let ask_start = if overlapped {
+            start.checked_sub(overlap).unwrap_or(start)
+        } else {
+            start
+        };
+        out.push(Part {
+            ask: TimeWindow {
+                start: ask_start,
+                end,
+            },
+            keep: TimeWindow { start, end },
+        });
         start = end;
     }
-    parts
+    out
 }
 
 /// The pacer's key for a tenant: a digest, so the pacer holds no name.
@@ -514,10 +588,16 @@ impl GoogleSecops {
         for (name, value) in headers {
             // The bearer token is a credential, marked so its echo is masked;
             // the only other header is the quota project, an identifier.
-            request = if name.eq_ignore_ascii_case("authorization") {
-                request.secret_header("Authorization", value)
-            } else {
-                request.header("x-goog-user-project", value)
+            request = match name {
+                n if n.eq_ignore_ascii_case("authorization") => {
+                    request.secret_header("Authorization", value)
+                }
+                n if n.eq_ignore_ascii_case("x-goog-user-project") => {
+                    request.header("x-goog-user-project", value)
+                }
+                // Any other header the authorizer may add is not sent until
+                // it is named here and classed.
+                _ => request,
             };
         }
         let built = request.build().map_err(|error| ConnectorError::Setup {
@@ -665,21 +745,43 @@ impl GoogleSecops {
             ));
         };
         let (setup, authorizer) = self.backtest_setup(cx)?;
+        // How far back a match reaches: the overlap of every call that
+        // continues one before it. A window that cannot be read leaves no
+        // overlap, and a count that has a boundary is a lower bound.
+        let (overlap, known) = match lookback(text) {
+            Lookback::None => (Duration::ZERO, true),
+            Lookback::Window(window) if window < NATIVE_CHUNK => (window, true),
+            Lookback::Window(_) | Lookback::Unknown => (Duration::ZERO, false),
+        };
+        let continues = request.invocation.chunk > 0;
+        let calls = parts(request.window, continues, overlap);
         let mut out = NativeAlerts::default();
-        if request.invocation.chunk > 0 {
+        if continues {
             out.state_resets.push(request.window.start);
         }
+        // A boundary a match may straddle, and no way to say how far: what
+        // the count lacks cannot be told. `NativeAlerts` has no `partial`;
+        // `truncated` is its lower bound.
+        if !known && (continues || calls.len() > 1) {
+            out.truncated = true;
+        }
         let mut seen: HashSet<String> = HashSet::new();
-        for (index, part) in chunks(request.window, NATIVE_CHUNK).into_iter().enumerate() {
+        for (index, part) in calls.into_iter().enumerate() {
             if index > 0 {
-                out.state_resets.push(part.start);
+                out.state_resets.push(part.keep.start);
             }
-            let call = self.test_rule(cx, &setup, &authorizer, text, part).await?;
+            let call = self
+                .test_rule(cx, &setup, &authorizer, text, part.ask)
+                .await?;
             out.truncated |= call.truncated;
             for (id, at) in call.detections {
-                // The call's own `[start, end)`: a detection outside it is
-                // another call's, never this one's.
-                if at < part.start || at >= part.end {
+                // Only the call's own `[start, end)`. What lies before it (the
+                // overlap) was the call before's, which kept it; what lies
+                // past it is never asked for. Dropping them is right because
+                // the overlap makes each call see its matches whole: a
+                // detection is counted by the call whose window holds its
+                // time, once.
+                if at < part.keep.start || at >= part.keep.end {
                     continue;
                 }
                 if !id.is_empty() && !seen.insert(id) {
@@ -697,8 +799,15 @@ impl GoogleSecops {
         request: &SourceRequest,
     ) -> Result<SourceEvents, ConnectorError> {
         let tenant = cx.tenant.label.tenant.as_str();
-        let query = request.filter.count_query.trim();
-        if query.is_empty() || request.filter.sources.is_empty() {
+        // The rule's sources are counted each and summed (the spec); a filter
+        // of one source is its `count_query`.
+        let filter = &request.filter;
+        let queries: Vec<&str> = if filter.sources.len() > 1 {
+            filter.sources.iter().map(|source| source.trim()).collect()
+        } else {
+            vec![filter.count_query.trim()]
+        };
+        if filter.sources.is_empty() || queries.iter().any(|query| query.is_empty()) {
             return Err(inconclusive(
                 tenant,
                 200,
@@ -706,11 +815,34 @@ impl GoogleSecops {
             ));
         }
         let (setup, authorizer) = self.backtest_setup(cx)?;
+        let mut total = SourceEvents::default();
+        for query in queries {
+            let found = self
+                .count_events(cx, &setup, &authorizer, query, request.span)
+                .await?;
+            total.events = total.events.saturating_add(found.events);
+            total.partial |= found.partial;
+        }
+        Ok(total)
+    }
+
+    /// The events matching the UDM filter `query` over `span`, one search.
+    async fn count_events(
+        &self,
+        cx: TenantContext<'_>,
+        setup: &Setup,
+        authorizer: &crate::google_secops::auth::Authorizer,
+        query: &str,
+        span: TimeWindow,
+    ) -> Result<SourceEvents, ConnectorError> {
+        let tenant = cx.tenant.label.tenant.as_str();
+        // The API takes at most 10,000: more is coerced to it, so a search
+        // that returns that many is capped, and said so.
         let params = [
             ("query", query.to_owned()),
             ("queryDialect", "YL2".to_owned()),
-            ("timeRange.startTime", TimeWindow::utc_z(request.span.start)),
-            ("timeRange.endTime", TimeWindow::utc_z(request.span.end)),
+            ("timeRange.startTime", TimeWindow::utc_z(span.start)),
+            ("timeRange.endTime", TimeWindow::utc_z(span.end)),
             ("limit", MAX_UDM_LIMIT.to_string()),
         ];
         let url = format!(
@@ -722,7 +854,7 @@ impl GoogleSecops {
                 .finish()
         );
         let answer = self
-            .send(cx, &self.pace.search, None, &authorizer, "search", || {
+            .send(cx, &self.pace.search, None, authorizer, "search", || {
                 cx.http
                     .request(crate::transport::Method::GET, &url)
                     .timeout(self.pace.timeout)
@@ -848,238 +980,34 @@ fn detection_time(detection: &Value) -> Option<Timestamp> {
         .ok()
 }
 
-/// A `udmSearch` answer as the events it holds: its events, `partial` when it
-/// says more data is available.
+/// A `udmSearch` answer as the events it holds: its `events` (a list, or an
+/// object whose own `events` are the list, as `google_secops::search` reads
+/// it; absent or null is none), `partial` when it says more are available
+/// (`moreDataAvailable`, `stats.tooManyResults`) or holds as many as the API
+/// returns ([`MAX_UDM_LIMIT`], which it caps a search at). Any other `events`
+/// is unreadable, never zero.
 fn read_search(body: &[u8], tenant: &str) -> Result<SourceEvents, ConnectorError> {
     let value: Value = serde_json::from_slice(body).map_err(|_| unreadable(tenant, "search"))?;
     if !value.is_object() {
         return Err(unreadable(tenant, "search"));
     }
-    let events = value
-        .get("events")
-        .and_then(Value::as_array)
-        .map_or(0, Vec::len);
-    let more = value.get("moreDataAvailable").and_then(Value::as_bool) == Some(true);
+    let listed = |member: Option<&Value>| match member {
+        None | Some(Value::Null) => Some(0),
+        Some(Value::Array(items)) => Some(items.len()),
+        Some(_) => None,
+    };
+    let events = match value.get("events") {
+        Some(Value::Object(nested)) => listed(nested.get("events")),
+        other => listed(other),
+    }
+    .ok_or_else(|| unreadable(tenant, "search"))?;
+    let flagged = ["/moreDataAvailable", "/stats/tooManyResults"]
+        .iter()
+        .any(|pointer| value.pointer(pointer).and_then(Value::as_bool) == Some(true));
     Ok(SourceEvents {
         events: u64::try_from(events).unwrap_or(u64::MAX),
-        partial: more,
+        partial: flagged || events >= MAX_UDM_LIMIT,
     })
-}
-
-// ---- data presence: the rule's own source ----
-
-/// A rule's source filter: what its `events` block binds each event variable
-/// to, read off the syntax tree.
-///
-/// Each event variable (`$e`) of the block must be bound to at least one
-/// literal `metadata.event_type` or `metadata.log_type` (`=`, alone or in an
-/// `or` of them on one field); its conditions are anded. The filter's sources
-/// are the variables' conditions, and its count query is a UDM search filter
-/// matching the events of any of them (a union, so an event two variables
-/// read is counted once: the status `no_data` only needs zero).
-///
-/// `None` when the source cannot be determined: no event variable, a variable
-/// with no such literal (`= $name`, a regular expression, a reference list), a
-/// rule that does not parse. The caller must say "cannot say", never 0.
-#[must_use]
-pub fn source_filter(rule_text: &str) -> Option<SourceFilter> {
-    let root = opentide_yaral::parse_facts::tree(rule_text);
-    let rule = root
-        .descendants()
-        .find(|node| node.kind() == SyntaxKind::RULE_DECLARATION)?;
-    let events = rule
-        .descendants()
-        .find(|node| node.kind() == SyntaxKind::EVENTS_SECTION)?;
-    // A rule that does not parse says nothing sure about its source.
-    if opentide_yaral::parse_facts::parse_error_count(rule_text) > 0 {
-        return None;
-    }
-    let mut variables: Vec<Source> = Vec::new();
-    for statement in events.children() {
-        for expr in conjuncts(&statement) {
-            collect(&expr, &mut variables);
-        }
-    }
-    if variables.is_empty() || variables.iter().any(Source::is_open) {
-        return None;
-    }
-    let sources: Vec<String> = variables.iter().map(Source::condition).collect();
-    let count_query = match sources.as_slice() {
-        [only] => only.clone(),
-        many => many
-            .iter()
-            .map(|source| format!("({source})"))
-            .collect::<Vec<_>>()
-            .join(" or "),
-    };
-    Some(SourceFilter::new(sources, count_query))
-}
-
-/// What one event variable is bound to.
-struct Source {
-    variable: String,
-    event_types: Vec<String>,
-    log_types: Vec<String>,
-}
-
-impl Source {
-    /// A variable is open while it is bound to neither field: its source is
-    /// everything, which the count cannot say.
-    fn is_open(&self) -> bool {
-        self.event_types.is_empty() && self.log_types.is_empty()
-    }
-
-    /// The conditions, as a UDM search filter.
-    fn condition(&self) -> String {
-        let one = |field: &str, values: &[String]| match values {
-            [] => None,
-            [value] => Some(format!("{field} = {value}")),
-            values => Some(format!(
-                "({})",
-                values
-                    .iter()
-                    .map(|value| format!("{field} = {value}"))
-                    .collect::<Vec<_>>()
-                    .join(" or ")
-            )),
-        };
-        [
-            one("metadata.event_type", &self.event_types),
-            one("metadata.log_type", &self.log_types),
-        ]
-        .into_iter()
-        .flatten()
-        .collect::<Vec<_>>()
-        .join(" and ")
-    }
-}
-
-/// The operands of an `and` chain, parentheses opened; any other node alone.
-fn conjuncts(node: &SyntaxNode) -> Vec<SyntaxNode> {
-    match node.kind() {
-        SyntaxKind::AND_EXPR => node
-            .children()
-            .flat_map(|child| conjuncts(&child))
-            .collect(),
-        SyntaxKind::PAREN_EXPR => node
-            .children()
-            .flat_map(|child| conjuncts(&child))
-            .collect(),
-        _ => vec![node.clone()],
-    }
-}
-
-/// The variable of an event field `$e.metadata.event_type`, the field's path
-/// and the literal a comparison binds it to, when `node` is such a comparison:
-/// `$e.field = "value"` (the string with its quotes, `nocase` kept).
-fn binding(node: &SyntaxNode) -> Option<(String, String, String)> {
-    if node.kind() != SyntaxKind::COMPARISON {
-        return None;
-    }
-    let mut operands = node.children();
-    let (left, right) = (operands.next()?, operands.next()?);
-    let is_equal = node
-        .children_with_tokens()
-        .filter_map(|element| element.into_token())
-        .any(|token| token.text() == "=");
-    if left.kind() != SyntaxKind::UDM_FIELD || right.kind() != SyntaxKind::LITERAL || !is_equal {
-        return None;
-    }
-    let variable = left
-        .children()
-        .find(|child| child.kind() == SyntaxKind::VARIABLE)?
-        .text()
-        .to_string();
-    let path: Vec<String> = left
-        .children()
-        .filter(|child| child.kind() == SyntaxKind::MEMBER)
-        .filter_map(|member| {
-            member
-                .children_with_tokens()
-                .filter_map(|element| element.into_token())
-                .find(|token| token.kind() == SyntaxKind::FIELD_NAME)
-                .map(|token| token.text().to_owned())
-        })
-        .collect();
-    let literal = right.text().to_string();
-    if !literal.starts_with('"') {
-        return None;
-    }
-    let nocase = node
-        .children_with_tokens()
-        .filter_map(|element| element.into_token())
-        .any(|token| token.text().eq_ignore_ascii_case("nocase"));
-    let value = if nocase {
-        format!("{literal} nocase")
-    } else {
-        literal
-    };
-    Some((variable, path.join("."), value))
-}
-
-/// Records the event types and log types `node` binds, to its variable. An
-/// `or` of bindings of one variable and field is a list of values; a binding
-/// under any other construct narrows the events further and says nothing the
-/// count needs.
-fn collect(node: &SyntaxNode, variables: &mut Vec<Source>) {
-    let mut record = |variable: String, path: &str, values: Vec<String>| {
-        let index = variables
-            .iter()
-            .position(|source| source.variable == variable)
-            .unwrap_or_else(|| {
-                variables.push(Source {
-                    variable,
-                    event_types: Vec::new(),
-                    log_types: Vec::new(),
-                });
-                variables.len() - 1
-            });
-        match path {
-            "metadata.event_type" => variables[index].event_types.extend(values),
-            "metadata.log_type" => variables[index].log_types.extend(values),
-            _ => {}
-        }
-    };
-    if let Some((variable, path, value)) = binding(node) {
-        record(variable, &path, vec![value]);
-        return;
-    }
-    if node.kind() == SyntaxKind::OR_EXPR {
-        let alternatives: Vec<_> = node.children().map(|child| binding(&child)).collect();
-        if let Some(Some((variable, path, _))) = alternatives.first()
-            && alternatives.iter().all(|found| {
-                found
-                    .as_ref()
-                    .is_some_and(|(v, p, _)| v == variable && p == path)
-            })
-        {
-            let values = alternatives
-                .iter()
-                .flatten()
-                .map(|(_, _, value)| value.clone())
-                .collect();
-            record(variable.clone(), path, values);
-        }
-    }
-    // Any variable named in the events block is one the rule reads, even if
-    // this statement binds nothing about it: it stays open.
-    for field in node
-        .descendants()
-        .filter(|descendant| descendant.kind() == SyntaxKind::UDM_FIELD)
-    {
-        if let Some(variable) = field
-            .children()
-            .find(|child| child.kind() == SyntaxKind::VARIABLE)
-            .map(|variable| variable.text().to_string())
-            && !variables.iter().any(|source| source.variable == variable)
-        {
-            variables.push(Source {
-                variable,
-                event_types: Vec::new(),
-                log_types: Vec::new(),
-            });
-        }
-    }
 }
 
 #[cfg(test)]
@@ -1108,41 +1036,102 @@ mod tests {
         assert_eq!(pace.slot.available_permits(), 1);
     }
 
+    fn part(ask: &str, from: &str, to: &str) -> Part {
+        Part {
+            ask: window(ask, to),
+            keep: window(from, to),
+        }
+    }
+
     #[test]
-    fn a_window_is_cut_into_spans_of_at_most_the_length() {
-        let day = Duration::from_hours(24);
-        let spans = |to: &str| chunks(window("2026-12-01T00:00:00Z", to), day);
-        assert_eq!(spans("2026-12-01T00:00:00Z"), Vec::new());
+    fn a_window_is_cut_into_calls_of_at_most_14_days_asked_for() {
+        let none = Duration::ZERO;
+        let calls = |to: &str, continues, overlap| {
+            parts(window("2026-12-01T00:00:00Z", to), continues, overlap)
+        };
+        assert_eq!(calls("2026-12-01T00:00:00Z", false, none), Vec::new());
         assert_eq!(
-            spans("2026-12-01T23:59:59Z"),
-            vec![window("2026-12-01T00:00:00Z", "2026-12-01T23:59:59Z")]
+            calls("2026-12-14T23:59:59Z", false, none),
+            vec![part(
+                "2026-12-01T00:00:00Z",
+                "2026-12-01T00:00:00Z",
+                "2026-12-14T23:59:59Z"
+            )]
         );
         assert_eq!(
-            spans("2026-12-02T00:00:00Z"),
-            vec![window("2026-12-01T00:00:00Z", "2026-12-02T00:00:00Z")]
+            calls("2026-12-15T00:00:00Z", false, none),
+            vec![part(
+                "2026-12-01T00:00:00Z",
+                "2026-12-01T00:00:00Z",
+                "2026-12-15T00:00:00Z"
+            )]
         );
         assert_eq!(
-            spans("2026-12-02T00:00:01Z"),
+            calls("2026-12-15T00:00:01Z", false, none),
             vec![
-                window("2026-12-01T00:00:00Z", "2026-12-02T00:00:00Z"),
-                window("2026-12-02T00:00:00Z", "2026-12-02T00:00:01Z"),
+                part(
+                    "2026-12-01T00:00:00Z",
+                    "2026-12-01T00:00:00Z",
+                    "2026-12-15T00:00:00Z"
+                ),
+                part(
+                    "2026-12-15T00:00:00Z",
+                    "2026-12-15T00:00:00Z",
+                    "2026-12-15T00:00:01Z"
+                ),
             ]
         );
-        // A zero length cannot cut: the window is whole, never a loop.
+    }
+
+    #[test]
+    fn a_call_that_continues_another_asks_from_the_overlap_and_keeps_less() {
+        let five = Duration::from_mins(5);
+        let calls =
+            |to: &str, continues| parts(window("2026-12-01T00:00:00Z", to), continues, five);
+        // The first call of a window that begins a backtest has nothing before
+        // it; the second asks from five minutes earlier.
         assert_eq!(
-            chunks(
-                window("2026-12-01T00:00:00Z", "2026-12-03T00:00:00Z"),
-                Duration::ZERO
-            ),
-            vec![window("2026-12-01T00:00:00Z", "2026-12-03T00:00:00Z")]
+            calls("2026-12-15T00:00:01Z", false),
+            vec![
+                part(
+                    "2026-12-01T00:00:00Z",
+                    "2026-12-01T00:00:00Z",
+                    "2026-12-15T00:00:00Z"
+                ),
+                part(
+                    "2026-12-14T23:55:00Z",
+                    "2026-12-15T00:00:00Z",
+                    "2026-12-15T00:00:01Z"
+                ),
+            ]
         );
+        // A window that continues one before it asks from before its start,
+        // and keeps five minutes less than 14 days a call: 3 calls here.
+        let continued = calls("2026-12-29T00:00:00Z", true);
+        assert_eq!(continued.len(), 3);
+        assert_eq!(
+            continued[0],
+            part(
+                "2026-11-30T23:55:00Z",
+                "2026-12-01T00:00:00Z",
+                "2026-12-14T23:55:00Z"
+            )
+        );
+        assert_eq!(continued[1].keep.start, continued[0].keep.end);
+        assert_eq!(continued[2].keep.end, at("2026-12-29T00:00:00Z"));
+        // Never a call over 14 days asked for.
+        for call in continued {
+            assert!(call.ask.end.duration_since(call.ask.start).as_secs() <= 14 * 86_400);
+        }
     }
 
     #[test]
     fn a_status_code_is_classed_by_number_or_name() {
         let class = |error: serde_json::Value| match error_of_code("t", &error) {
             ConnectorError::Authentication { .. } => "authentication",
-            ConnectorError::Inconclusive { .. } => "inconclusive",
+            ConnectorError::Inconclusive { status, .. } => {
+                Box::leak(format!("inconclusive {status}").into_boxed_str())
+            }
             ConnectorError::Refused { .. } => "refused",
             other => panic!("{other:?}"),
         };
@@ -1151,16 +1140,16 @@ mod tests {
             (7, "authentication"),
             (401, "authentication"),
             (403, "authentication"),
-            (8, "inconclusive"),
-            (10, "inconclusive"),
-            (4, "inconclusive"),
-            (13, "inconclusive"),
-            (14, "inconclusive"),
-            (429, "inconclusive"),
-            (500, "inconclusive"),
-            (502, "inconclusive"),
-            (503, "inconclusive"),
-            (504, "inconclusive"),
+            (8, "inconclusive 429"),
+            (10, "inconclusive 409"),
+            (4, "inconclusive 504"),
+            (13, "inconclusive 500"),
+            (14, "inconclusive 503"),
+            (429, "inconclusive 429"),
+            (500, "inconclusive 500"),
+            (502, "inconclusive 502"),
+            (503, "inconclusive 503"),
+            (504, "inconclusive 504"),
             (3, "refused"),
             (5, "refused"),
             (0, "refused"),
@@ -1171,11 +1160,11 @@ mod tests {
         for (name, expected) in [
             ("UNAUTHENTICATED", "authentication"),
             ("PERMISSION_DENIED", "authentication"),
-            ("RESOURCE_EXHAUSTED", "inconclusive"),
-            ("DEADLINE_EXCEEDED", "inconclusive"),
-            ("UNAVAILABLE", "inconclusive"),
-            ("INTERNAL", "inconclusive"),
-            ("ABORTED", "inconclusive"),
+            ("RESOURCE_EXHAUSTED", "inconclusive 429"),
+            ("DEADLINE_EXCEEDED", "inconclusive 504"),
+            ("UNAVAILABLE", "inconclusive 503"),
+            ("INTERNAL", "inconclusive 500"),
+            ("ABORTED", "inconclusive 409"),
             ("INVALID_ARGUMENT", "refused"),
             ("A TIMEOUT IN WORDS", "refused"),
         ] {
@@ -1185,6 +1174,12 @@ mod tests {
                 "{name}"
             );
         }
+        // A string of digits is a number.
+        assert_eq!(class(serde_json::json!({"code": "16"})), "authentication");
+        assert_eq!(
+            class(serde_json::json!({"code": " 14 "})),
+            "inconclusive 503"
+        );
         // The code wins over the name; neither is a refusal of the rule.
         assert_eq!(
             class(serde_json::json!({"code": 3, "status": "UNAVAILABLE"})),

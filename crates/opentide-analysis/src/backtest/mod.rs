@@ -27,6 +27,7 @@ pub mod kql;
 pub mod lucene;
 pub mod source;
 pub mod spl;
+pub mod yaral;
 
 pub use source::SourceFilter;
 
@@ -150,6 +151,7 @@ pub fn source_filter(language: LanguageId, text: &str) -> Option<SourceFilter> {
         LanguageId::Cql => cql::source_filter(text),
         LanguageId::Exabeam => exabeam::source_filter(text),
         LanguageId::Lucene => lucene::source_filter(text),
+        LanguageId::Yaral => yaral::source_filter(text),
         _ => None,
     }
 }

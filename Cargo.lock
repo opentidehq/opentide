@@ -3723,7 +3723,6 @@ dependencies = [
  "opentide-spec",
  "opentide-spl",
  "opentide-workspace",
- "opentide-yaral",
  "percent-encoding",
  "proptest",
  "regex",

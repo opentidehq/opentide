@@ -122,7 +122,7 @@ pub struct GoogleSecops {
     clock: Clock,
     authorizers: Mutex<BTreeMap<TenantLabel, Arc<Authorizer>>>,
     /// How fast a backtest may call (`backtest::google_secops`).
-    pub(crate) pace: crate::backtest::google_secops::Pace,
+    pub(crate) pace: Arc<crate::backtest::google_secops::Pace>,
 }
 
 impl std::fmt::Debug for GoogleSecops {
@@ -143,14 +143,14 @@ impl GoogleSecops {
             env,
             clock,
             authorizers: Mutex::new(BTreeMap::new()),
-            pace: crate::backtest::google_secops::Pace::default(),
+            pace: crate::backtest::google_secops::Pace::shared(),
         }
     }
 
     /// The same connector backtesting at `pace`.
     #[must_use]
     pub fn paced(mut self, pace: crate::backtest::google_secops::Pace) -> Self {
-        self.pace = pace;
+        self.pace = Arc::new(pace);
         self
     }
 

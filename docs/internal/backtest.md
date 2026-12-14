@@ -219,11 +219,14 @@ one call, 14 days and a second is two. Every boundary inside the request is a `s
 request after the first. The test rule has 3 calls a minute: a `Pace` held by the connector (one run at a time,
 `Pacer` of 3 a minute, shared by the process, queued and not refused).
 
-**Request timeout.** The request is given up after `REQUEST_TIMEOUT` (12 minutes), longer than the `SERVER_WAIT`
-(10 minutes, **unverified**: the API states no bound) opentide expects, so the tenant's shorter read timeout never
-cuts a long run. It is a `pub const` until the executor's `Limits.request_timeout` (#3698) replaces it. A client
-timeout, a `504` and a stream that stops before `progressPercent` reaches 100 are a cut call:
-`ConnectorError::Inconclusive`, and the executor must end the tenant `incomplete`, never `within`.
+**Request timeout.** The transport waits for an answer's head for the tenant's `HttpSettings.timeout` plus its
+connect timeout; a request's own `.timeout()` (`REQUEST_TIMEOUT`, 12 minutes, on top of the 10-minute `SERVER_WAIT`,
+**unverified**: the API states no bound) only raises the total deadline of a body that is arriving, it does not
+lengthen the wait for the head. A test run longer than the tenant's timeout is therefore cut, and the tenant ends
+`incomplete` unless the backtest connection's timeout is at least `SERVER_WAIT`; the executor's
+`Limits.request_timeout` (#3698) is the remedy and replaces the constant when it lands. A client timeout, a `504` and
+a stream that stops before `progressPercent` reaches 100 are a cut call: `ConnectorError::Inconclusive`, and the
+executor must end the tenant `incomplete`, never `within`.
 
 **Retries are ours.** No request is `.idempotent()`; a `429`, `502`, `503` or `408` is resent by the file's own loop
 (`Pace::retrying`, 3 resends, `Retry-After` honoured, at most two minutes), and every send takes its place in the
@@ -240,22 +243,35 @@ no readable time is an error, never dropped.
 
 **Counting.** A detection counts at its `detectionTime`, else the end of its `timeWindow`, only inside its own call's
 `[start, end)`, so adjacent calls tile (a detection at a boundary counts once). One `id` seen twice is one.
+**A match across a boundary.** A rule's `match` window (`opentide_analysis::backtest::yaral::lookback`, read off the
+syntax tree) is how far a match reaches back, so a call that continues another also asks for that much before its own
+window (its own part is that much shorter, so no call is over 14 days) and keeps only the detections in its own part:
+a match whose events fall on both sides of the boundary is seen whole by the call that keeps its detection, and
+counted once. A `match` window that cannot be read leaves no overlap and, where there is a boundary, sets `truncated`
+(the lower bound; `NativeAlerts` has no `partial`). Detections outside a call's own window are dropped, and that is
+right once the overlap is in; it assumes `detectionTime` is the time of the detection, not of its generation
+(**unverified**, for 18's probe). Exactly 10,000 detections with no `tooManyDetections` is counted complete: the
+request cannot tell it from the cap (a probe for 18).
 `tooManyDetections`, or more than 10,000 detections in one call, is `truncated`. The answer is read whole: the transport
 bounds a body at 64 MiB and the file does not parse it incrementally. Late data (RFC question 15, whether the test
 rule applies the late-arriving-data re-runs) is open: detections are counted once each and the plan prints
 `unverified`. `alerting` off is the extraction's (`not_counted`), not this file's. The 10,000 a day a rule version may
 raise is the simulator's `would_deactivate`.
 
-**Data presence.** `opentide_analysis::backtest::source_filter` returns `None` for YARA-L (06b), so the file reads the
-rule's own `events` block off the syntax tree (`opentide_yaral`): `google_secops::source_filter(text)` returns the
-`metadata.event_type` and `metadata.log_type` literals each event variable is bound to (an `or` on one field is a list,
-`nocase` is kept) and a UDM search filter that counts them. `source_events` runs it as `udmSearch` and counts the
-returned events (at most 10,000; `moreDataAvailable` makes the count `partial`, a lower bound that is not 0). When the
-source cannot be determined (an event variable with no such literal, a binding to a name or a regular expression, a
-rule that does not parse) there is no filter, and a `SourceRequest` with none is `Inconclusive`: cannot say, never 0.
-The planner calls `source_filter` for this platform in place of the analysis crate's. It reads the tree through
-`opentide_yaral::parse_facts::tree`, which is `#[doc(hidden)]`: a public parse entry of the crate would replace it.
-Two variables' union counts an event both read once; `no_data` only needs zero.
+**Data presence.** The YARA-L arm of `opentide_analysis::backtest::source_filter` (`backtest/yaral.rs`, on
+`opentide_yaral::inspect`, a documented accessor of the crate) reads the rule's own `events` block: the
+`metadata.event_type` and `metadata.log_type` literals each event variable is bound to (an `or` on one field is a
+list, two lines on one field are read as alternatives, a superset, and `nocase` is kept). `sources` is one UDM filter
+per variable and `count_query` is the only one or their union. `source_events` runs `udmSearch` on each source and
+**sums** them; a filter of one source runs its `count_query`. The API returns at most 10,000 events, so a search that
+returns that many, or says `moreDataAvailable` or `stats.tooManyResults`, is `partial` (a lower bound that is not 0).
+An `events` member that is neither a list nor an object holding one (`search.rs` accepts the nested form) is
+unreadable, never 0. When a source cannot be determined (a variable with no such literal, a binding to a name, a
+regular expression, a list or a negation, an `or` across fields, a rule that does not parse) there is no filter, and a
+`SourceRequest` with none is `Inconclusive`: cannot say, never 0.
+
+**Pace.** One `Pace` per process (`Pace::shared`), keyed by tenant, so two connectors in a process (an MCP server and a
+command line run) share the vendor's 3 calls a minute; a connector can be given its own with `paced`.
 
 **Read-only.** `FORBIDDEN` names the retrohunt, rule write, deployment, alert and case endpoints and the connector's
 helpers that send them, the reference lists and data tables, and the verbs that are never a read. `tests/backtest_google_secops.rs`
