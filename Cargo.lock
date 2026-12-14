@@ -3717,7 +3717,6 @@ dependencies = [
  "opentide-compile",
  "opentide-core",
  "opentide-cql",
- "opentide-datadog",
  "opentide-esql",
  "opentide-kql",
  "opentide-schema",

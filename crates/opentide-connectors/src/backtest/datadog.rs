@@ -23,9 +23,12 @@
 //!   (the first time a value is seen) and for a sequence (per entity, the
 //!   steps in order within `within`), not for a count.
 //! - [`Backtester::source_events`]: a `total` compute over the rule's source
-//!   filter **alone** (its `index:` and `source:` terms, [`source_filter`]),
-//!   never its detection logic, summed over the span. A query whose source
-//!   cannot be told is refused: the answer is "cannot say", never `0`.
+//!   filter **alone** (its `index:` and `source:` terms), never its detection
+//!   logic, summed over the span. The query is the request's `count_query`,
+//!   which `opentide_analysis::backtest::source_filter` writes off the Datadog
+//!   search syntax tree and sends as it is; a blank one, which would count
+//!   every log, is refused, and a rule whose source cannot be told has none:
+//!   the answer is "cannot say", never `0`.
 //! - [`Backtester::retention`]: `GET /api/v1/logs/config/indexes`, the longest
 //!   `num_retention_days` plus `num_flex_logs_retention_days` of the tenant's
 //!   indexes: an upper bound for the rule's own index, which a query does not
@@ -36,13 +39,6 @@
 //!   nothing but the tail of the span.
 //! - [`Backtester::native`] is refused: the historical job is 11j's
 //!   (`native_jobs`).
-//!
-//! **Edits on the search syntax tree.** The one query this file writes is the
-//! source count, and it is cut out of the rule's query on the Datadog parser's
-//! tree (`opentide_datadog`), never by scanning text: the clauses `index:` and
-//! `source:` that stand alone in the rule's top-level conjunction, with their
-//! values, as written. A query that does not parse is `None` here and refused
-//! by `source_events`.
 //!
 //! # Windows
 //!
@@ -117,10 +113,8 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use jiff::Timestamp;
-use opentide_analysis::backtest::SourceFilter;
 use opentide_compile::backtest::Observation;
 use opentide_core::LanguageId;
-use opentide_datadog::{SyntaxKind as K, SyntaxNode, debug_syntax};
 use serde_json::{Value, json};
 use tokio::sync::Semaphore;
 
@@ -999,11 +993,10 @@ impl DatadogBacktest {
         request: &SourceRequest,
     ) -> Result<SourceEvents, ConnectorError> {
         let tenant = cx.tenant.label.tenant.clone();
-        if request.language != LanguageId::Datadog || !is_source_filter(&request.filter.count_query)
-        {
+        if request.language != LanguageId::Datadog || request.filter.count_query.trim().is_empty() {
             return Err(refusal(
                 &tenant,
-                "the source count is not a Datadog filter on index and source alone",
+                "the source count has no Datadog query to count with",
             ));
         }
         let keys = Keys::of(cx)?;
@@ -1154,103 +1147,6 @@ fn chunk_length(hint: Option<Duration>, unit: Duration) -> Duration {
     }
     let whole = length.as_secs() / unit_secs * unit_secs;
     Duration::from_secs(whole.max(unit_secs))
-}
-
-// ---- the source filter, on the search syntax tree ----
-
-/// The tree of `text`, when it parses without an error.
-fn tree(text: &str) -> Option<SyntaxNode> {
-    let (root, errors) = debug_syntax(text);
-    (errors == 0).then_some(root)
-}
-
-/// The sources a clause or an expression of only `index:` and `source:`
-/// terms names, or `None` when it is anything else. A negated clause is a
-/// source filter that names none.
-fn source_names(node: &SyntaxNode) -> Option<Vec<String>> {
-    match node.kind() {
-        K::FIELD_CLAUSE => {
-            let mut parts = node.children();
-            let field = parts.next()?;
-            let name = field.text().to_string();
-            if field.kind() != K::TAG_KEY || !matches!(name.trim(), "index" | "source") {
-                return None;
-            }
-            let value = parts.next()?;
-            let mut names = Vec::new();
-            let leaves = std::iter::once(value.clone()).chain(value.descendants());
-            for leaf in leaves {
-                match leaf.kind() {
-                    K::TERM => names.push(leaf.text().to_string()),
-                    K::PHRASE => names.push(leaf.text().to_string().trim_matches('"').to_owned()),
-                    K::COMPARISON | K::RANGE => return None,
-                    _ => {}
-                }
-            }
-            names.retain(|name| !name.is_empty());
-            (!names.is_empty()).then_some(names)
-        }
-        K::OR_EXPR | K::AND_EXPR => {
-            let mut names = Vec::new();
-            for child in node.children() {
-                names.extend(source_names(&child)?);
-            }
-            Some(names)
-        }
-        K::GROUP => source_names(&node.children().next()?),
-        K::NOT_EXPR => {
-            // `+x` is not a negation: only `-`, `!` and `NOT` are.
-            let first = node.first_token()?;
-            if first.text() == "+" {
-                return None;
-            }
-            source_names(&node.children().next()?).map(|_| Vec::new())
-        }
-        _ => None,
-    }
-}
-
-/// The top-level expression of a parsed query.
-fn expression(root: &SyntaxNode) -> Option<SyntaxNode> {
-    root.children().next()
-}
-
-/// The sources of `text`, and a query that counts their events with the
-/// rule's source filter alone: the `index:` and `source:` clauses of its
-/// top-level conjunction, as written, cut out of the Datadog search syntax
-/// tree. `None` when `text` does not parse or names none (the source cannot be
-/// told: the data presence is "cannot say", never `0`).
-#[must_use]
-pub fn source_filter(text: &str) -> Option<SourceFilter> {
-    let root = tree(text)?;
-    let top = expression(&root)?;
-    let clauses: Vec<SyntaxNode> = if top.kind() == K::AND_EXPR {
-        top.children().collect()
-    } else {
-        vec![top]
-    };
-    let mut sources: Vec<String> = Vec::new();
-    let mut kept: Vec<String> = Vec::new();
-    for clause in &clauses {
-        if let Some(names) = source_names(clause) {
-            for name in names {
-                if !sources.contains(&name) {
-                    sources.push(name);
-                }
-            }
-            kept.push(clause.text().to_string().trim().to_owned());
-        }
-    }
-    (!sources.is_empty()).then(|| SourceFilter::new(sources, kept.join(" ")))
-}
-
-/// Whether `text` is a Datadog query of `index:` and `source:` clauses alone,
-/// which parses: what a source count may send.
-fn is_source_filter(text: &str) -> bool {
-    tree(text)
-        .and_then(|root| expression(&root))
-        .and_then(|top| source_names(&top))
-        .is_some_and(|names| !names.is_empty())
 }
 
 #[cfg(test)]

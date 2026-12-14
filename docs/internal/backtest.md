@@ -101,7 +101,7 @@ replacement of one function body inside one file.
 | `correlate::correlate` | `(&AlertModel, &[Observation]) -> Result<Vec<Observation>, SimError>` | `simulate/correlate.rs` | 05b |
 | `budget::resolve` | `(&BacktestConfig, &RuleFacts, today: Date) -> Result<ResolvedBudget, NotModelled>` | `budget.rs` | 02 |
 | `gate::grade` | `(&Measurement, &ResolvedBudget, Option<&Measurement>, &GateContext) -> Result<Graded, NotModelled>` | `gate.rs` | 03 |
-| `analysis::backtest::classify` and the rest | `(LanguageId, &str) -> QueryShape`, `time_relative`, `rebase` (`-> Result<Rebase, NotRebasable>`, below), `source_filter`, each dispatching to a language's file | `backtest/{kql,spl,cql,exabeam,lucene}.rs` | 06a, 06b |
+| `analysis::backtest::classify` and the rest | `(LanguageId, &str) -> QueryShape`, `time_relative`, `rebase` (`-> Result<Rebase, NotRebasable>`, below), `source_filter`, each dispatching to a language's file | `backtest/{kql,spl,cql,exabeam,lucene}.rs` (and `datadog.rs`, its `source_filter` alone) | 06a, 06b, 11i |
 | `plan::plan` | `(&PlanInput) -> Result<Plan, NotModelled>`; a `PlannedQuery` holds its `PlannedRequest` (rows, bins, source or native, with text and language), its label and its `(phase, run)` | `plan.rs` | 07 |
 | `exec::execute` | `(&dyn Backtester, TenantContext, &Plan, ExecInput) -> BoxFuture<Result<Measurement, ExecError>>`; `ExecInput` holds the window, the time budget left of `timeout`, and the cache | `exec.rs` | 08 |
 | `CacheKey::of` | `(&Json, &AlertModel, &str, &Window) -> Result<CacheKey, NotModelled>` | `cache.rs` | 08 |
@@ -222,9 +222,8 @@ SIEM scope: a backtest reads no rule and no signal. A backtest tenant is connect
 **Datadog's counts (11i).** Everything is Logs Aggregate: `bins` is a `timeseries` `count` at the rule's window,
 one facet per model column; `rows` is the same at one minute, one observation per (minute, group) that matched
 (Datadog's aggregate carries counts, not events); `source_events` is a `total` over the rule's `index:` and
-`source:` clauses alone, cut out of the Datadog search syntax tree (`source_filter`, which
-`opentide_analysis::backtest::source_filter` does not yet dispatch to: the planner needs that line before it can
-ask for a Datadog source count). The count is read from the compute `c0`, by name. A `meta.status` that is not
+`source:` clauses alone, cut out of the Datadog search syntax tree by `opentide_analysis::backtest::source_filter` (the
+planner's count query; `source_events` sends it as given). The count is read from the compute `c0`, by name. A `meta.status` that is not
 `done`, or any `meta.warnings`, is `partial`; `timeout` is also `truncated`. A cut chunk (`408`, `502`, `503`,
 `504`, no answer in 90 s) is never sent again and is `truncated`; with no chunk answered it is `Inconclusive`.
 Only a `429` is sent again, on the pacer, after its `Retry-After` or `X-RateLimit-Reset`. A condition on `sum`,

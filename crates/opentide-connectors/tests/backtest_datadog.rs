@@ -18,7 +18,7 @@ use opentide_analysis::backtest::SourceFilter;
 use opentide_compile::backtest::{Clock, Observation};
 use opentide_connectors::backtest::datadog::{
     AGGREGATE_WAIT, DatadogBacktest, GROUP_LIMIT, MAX_ROWS, MAX_SPAN, MULTI_GROUP_LIMIT, Pace,
-    RETENTION_FLOOR, http_settings, source_filter,
+    RETENTION_FLOOR, http_settings,
 };
 use opentide_connectors::backtest::{
     Backtester, Bin, BinsRequest, Invocation, NativeRequest, RowsRequest, SourceRequest,
@@ -1514,24 +1514,9 @@ async fn an_unreadable_total_is_refused_not_counted() {
 }
 
 #[tokio::test]
-async fn a_source_count_that_is_not_a_source_filter_is_refused_and_nothing_is_sent() {
+async fn a_source_count_with_no_query_or_in_another_language_is_refused_and_nothing_is_sent() {
     let stand = Stand::new().await;
-    let cases = [
-        // The rule's detection logic: not the filter alone.
-        "source:okta status:error",
-        // Not a source at all.
-        "status:error",
-        "",
-        // Does not parse.
-        "source:(okta",
-        // A negation alone names no source.
-        "-source:okta",
-        // An `OR` with a term that is not a source.
-        "source:okta OR status:error",
-        // A range is not a source name.
-        "source:>5",
-    ];
-    for count_query in cases {
+    for count_query in ["", "   "] {
         let error = stand
             .events(&source_request(
                 count_query,
@@ -1556,66 +1541,6 @@ async fn a_source_count_that_is_not_a_source_filter_is_refused_and_nothing_is_se
     let error = stand.events(&request).await.unwrap_err();
     assert!(matches!(error, ConnectorError::Refused { .. }), "{error:?}");
     assert_eq!(stand.received().await, Vec::<String>::new());
-}
-
-#[test]
-fn the_sources_are_cut_out_of_the_tree_as_written() {
-    let cases: [(&str, &[&str], &str); 9] = [
-        ("source:okta", &["okta"], "source:okta"),
-        (QUERY, &["okta"], "source:okta"),
-        (
-            "index:main source:(okta OR aws) status:error",
-            &["main", "okta", "aws"],
-            "index:main source:(okta OR aws)",
-        ),
-        (
-            "(index:a OR index:b) status:error",
-            &["a", "b"],
-            "(index:a OR index:b)",
-        ),
-        (
-            "index:main OR index:audit",
-            &["main", "audit"],
-            "index:main OR index:audit",
-        ),
-        (
-            "source:\"my app\" status:error",
-            &["my app"],
-            "source:\"my app\"",
-        ),
-        ("index:a -source:b status:x", &["a"], "index:a -source:b"),
-        ("source:a index:a", &["a"], "source:a index:a"),
-        ("source:web* status:error", &["web*"], "source:web*"),
-    ];
-    for (text, sources, count_query) in cases {
-        assert_eq!(
-            source_filter(text),
-            Some(SourceFilter::new(sources.iter().copied(), count_query)),
-            "{text}"
-        );
-    }
-}
-
-#[test]
-fn a_query_whose_source_cannot_be_told_has_no_source_filter() {
-    for text in [
-        "",
-        "status:error",
-        "service:web @evt.name:login",
-        // The attribute is `@source`, not `source`.
-        "@source:okta",
-        // An `OR` with a term that is not a source.
-        "source:okta OR status:error",
-        // A negation alone.
-        "-source:okta status:error",
-        // A range.
-        "source:>5",
-        // Does not parse: refused, never guessed at.
-        "source:(okta",
-        "source:okta AND (",
-    ] {
-        assert_eq!(source_filter(text), None, "{text:?}");
-    }
 }
 
 // --- the retention -------------------------------------------------------
