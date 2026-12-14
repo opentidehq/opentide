@@ -4,12 +4,12 @@
 //!
 //! The steps, in order:
 //!
-//! 1. the platform's [`Backtester`] (and its [`Limits`](super::Limits)): a
+//! 1. the platform's [`Backtester`](super::Backtester) (and its [`Limits`](super::Limits)): a
 //!    platform without one is [`PlanRuleError::Unsupported`];
 //! 2. the rule as a deploy sends it to the tenant
 //!    ([`modifiers::rule_for_tenant`]);
 //! 3. its schedule and alert model ([`extract::extract`]);
-//! 4. its query texts ([`rule_query::rule_queries`]), with the tenant's
+//! 4. its query texts ([`rule_queries`]), with the tenant's
 //!    exclusions, and their language;
 //! 5. the planner.
 //!
