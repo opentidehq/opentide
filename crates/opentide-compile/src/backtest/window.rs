@@ -167,7 +167,7 @@ impl WindowSpec {
                     .map_err(|error| error.to_string())?;
                 if window.days() > opentide_schema::configuration::backtest::MAX_WINDOW_DAYS {
                     return Err(format!(
-                        "--from and --to span {} days; the longest window is {}",
+                        "the window spans {} days; the longest is {}",
                         window.days(),
                         opentide_schema::configuration::backtest::MAX_WINDOW_DAYS
                     ));
@@ -234,10 +234,7 @@ mod tests {
         let refused = WindowSpec::Between(over, to).window(now, 14).unwrap_err();
         assert_eq!(
             refused,
-            format!(
-                "--from and --to span {} days; the longest window is {max}",
-                max + 1
-            )
+            format!("the window spans {} days; the longest is {max}", max + 1)
         );
         assert!(
             WindowSpec::Between(to, to).window(now, 14).is_err(),

@@ -786,7 +786,7 @@ class Connection:
         self,
         rule: RuleLike,
         *,
-        window: str | int | None = "14d",
+        window: str | int | None = None,
         from_date: date | str | None = None,
         to_date: date | str | None = None,
         max_queries_per_rule: int = 200,
@@ -803,8 +803,9 @@ class Connection:
         writes nothing. The result holds counts, never rows.
 
         *rule* is a Tide rule document: YAML text, a path to a file, or a
-        mapping. *window* is whole days (``"14d"`` or ``14``); *from_date* and
-        *to_date* are the explicit alternative (then pass ``window=None``).
+        mapping. *window* is whole days (``"14d"`` or ``14``; ``14d`` when neither it
+        nor *from_date* and *to_date* is given); the dates are the explicit
+        alternative.
         *max_queries_per_rule* and *timeout* (seconds) are ``[backtest]``'s:
         past the first the runs are sampled, past the second what has not
         finished is ``incomplete`` with ``timed_out``. The budget is
@@ -825,11 +826,12 @@ class Connection:
         the backtest not filled in yet. A tenant that answers part of the way
         is a result, ``incomplete``, with its ``lower_bound``.
         """
-        from opentide.backtest import day_text, parse_result, rule_text, window_days
+        from opentide.backtest import day_text, parse_result, rule_source, window_days
 
+        yaml, path = rule_source(rule)
         data = await _document(
             self._inner.backtest,
-            rule_text(rule),
+            yaml,
             window=None if window is None else window_days(window),
             from_date=day_text(from_date),
             to_date=day_text(to_date),
@@ -840,6 +842,7 @@ class Connection:
             budget_daily_peak=budget_daily_peak,
             compiled=compiled,
             now=now,
+            path=path,
         )
         return parse_result(data)
 

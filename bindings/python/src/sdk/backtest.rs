@@ -6,7 +6,6 @@
 use opentide::backtest::{
     self, BacktestBudget, BacktestOptions, BacktestWindow, Date, Rule, Timestamp,
 };
-use opentide_schema::configuration::backtest::Window as WindowDays;
 use pyo3::prelude::*;
 
 use super::{failure, from_facade};
@@ -16,9 +15,20 @@ fn invalid(message: String) -> PyErr {
     failure("usage_invalid_value", message)
 }
 
-/// The rule *yaml* holds.
-pub fn rule(yaml: &str) -> PyResult<Rule> {
-    Rule::from_yaml(yaml).map_err(|error| from_facade(&error))
+/// The rule *yaml* holds, read from the file *path* when it came from one.
+pub fn rule(yaml: &str, path: Option<&str>) -> PyResult<Rule> {
+    let rule = Rule::from_yaml(yaml).map_err(|error| from_facade(&error))?;
+    Ok(match path {
+        Some(path) => rule.with_path(path),
+        None => rule,
+    })
+}
+
+/// A count of at least 0 that fits `u32`: a negative or a huge one is
+/// `usage_invalid_value`, never an `OverflowError`.
+fn count(name: &str, value: i64) -> PyResult<u32> {
+    u32::try_from(value)
+        .map_err(|_| invalid(format!("{name}: {value} is not a whole number from 0 up")))
 }
 
 /// A calendar day, `YYYY-MM-DD`.
@@ -36,17 +46,17 @@ pub fn options(
     window: Option<&str>,
     from_date: Option<&str>,
     to_date: Option<&str>,
-    max_queries_per_rule: u32,
-    phases: u32,
+    max_queries_per_rule: i64,
+    phases: i64,
     timeout: Option<f64>,
     budget_daily_mean: Option<f64>,
-    budget_daily_peak: Option<u64>,
+    budget_daily_peak: Option<i64>,
     compiled: Option<String>,
     now: Option<&str>,
 ) -> PyResult<BacktestOptions> {
     let mut options = BacktestOptions::default()
-        .max_queries_per_rule(max_queries_per_rule)
-        .phases(phases);
+        .max_queries_per_rule(count("max_queries_per_rule", max_queries_per_rule)?)
+        .phases(count("phases", phases)?);
     options = match (window, from_date, to_date) {
         (Some(_), Some(_), _) | (Some(_), _, Some(_)) => {
             return Err(invalid(
@@ -60,13 +70,7 @@ pub fn options(
         (None, Some(_), None) => return Err(invalid("from_date: needs to_date".to_owned())),
         (None, None, Some(_)) => return Err(invalid("to_date: needs from_date".to_owned())),
         (Some(text), None, None) => {
-            let days = WindowDays::parse(text).ok_or_else(|| {
-                invalid(format!(
-                    "window: {text} is not whole days from 1d to {}d, like 14d",
-                    opentide_schema::configuration::backtest::MAX_WINDOW_DAYS
-                ))
-            })?;
-            options.window(BacktestWindow::Days(days.0))
+            options.window(BacktestWindow::parse(text).map_err(|error| from_facade(&error))?)
         }
         (None, None, None) => options,
     };
@@ -77,7 +81,14 @@ pub fn options(
     }
     match (budget_daily_mean, budget_daily_peak) {
         (None, None) => {}
-        (Some(mean), Some(peak)) => options = options.budget(BacktestBudget::new(mean, peak)),
+        (Some(mean), Some(peak)) => {
+            let peak = u64::try_from(peak).map_err(|_| {
+                invalid(format!(
+                    "budget_daily_peak: {peak} is not a whole number from 0 up"
+                ))
+            })?;
+            options = options.budget(BacktestBudget::new(mean, peak));
+        }
         (Some(_), None) => {
             return Err(invalid(
                 "budget_daily_peak: needs budget_daily_mean's partner".to_owned(),
@@ -106,7 +117,7 @@ pub fn options(
 /// JSON text. A platform with no backtest raises `operation_unsupported`; a
 /// part of the backtest that is not filled in yet raises `not_modelled`.
 #[pyfunction(name = "backtest_plan")]
-#[pyo3(signature = (rule_yaml, platform, *, window=None, from_date=None, to_date=None, max_queries_per_rule=200, phases=1, now=None))]
+#[pyo3(signature = (rule_yaml, platform, *, window=None, from_date=None, to_date=None, max_queries_per_rule=200, phases=1, now=None, path=None))]
 #[expect(
     clippy::too_many_arguments,
     reason = "the options' fields, one keyword each, as the facade has them"
@@ -118,11 +129,12 @@ pub fn plan(
     window: Option<&str>,
     from_date: Option<&str>,
     to_date: Option<&str>,
-    max_queries_per_rule: u32,
-    phases: u32,
+    max_queries_per_rule: i64,
+    phases: i64,
     now: Option<&str>,
+    path: Option<&str>,
 ) -> PyResult<String> {
-    let rule = rule(rule_yaml)?;
+    let rule = rule(rule_yaml, path)?;
     let options = options(
         window,
         from_date,

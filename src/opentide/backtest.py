@@ -199,13 +199,14 @@ def parse_plan(data: dict[str, Any]) -> BacktestPlan:
     )
 
 
-def rule_text(rule: RuleLike) -> str:
-    """*rule* as the YAML text the core reads."""
+def rule_source(rule: RuleLike) -> tuple[str, str | None]:
+    """*rule* as the YAML text the core reads, and the file it came from."""
     if isinstance(rule, str):
-        return rule
+        return rule, None
     if isinstance(rule, Mapping):
-        return json.dumps(rule)
-    return Path(rule).read_text(encoding="utf-8")
+        return json.dumps(rule), None
+    path = Path(rule)
+    return path.read_text(encoding="utf-8"), os.fspath(path)
 
 
 def window_days(window: str | int) -> str:
@@ -247,9 +248,10 @@ def plan(
     from opentide._native import sdk as _sdk
     from opentide.sdk import _error
 
+    yaml, path = rule_source(rule)
     try:
         text = _sdk.backtest_plan(
-            rule_text(rule),
+            yaml,
             platform,
             window=None if window is None else window_days(window),
             from_date=day_text(from_date),
@@ -257,6 +259,7 @@ def plan(
             max_queries_per_rule=max_queries_per_rule,
             phases=phases,
             now=now,
+            path=path,
         )
     except _sdk.SdkError as exc:
         raise _error(exc) from None

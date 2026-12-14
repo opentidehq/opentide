@@ -94,6 +94,8 @@ class Console(BaseHTTPRequestHandler):
     asked: list[str] = []
     #: The `Authorization` header of each request, in order.
     tokens: list[str] = []
+    #: The body of each request, in order.
+    bodies: list[str] = []
     dropped = threading.Event()
 
     protocol_version = "HTTP/1.1"
@@ -105,8 +107,8 @@ class Console(BaseHTTPRequestHandler):
         type(self).asked.append(f"{self.command} {self.path.split('?')[0]}")
         type(self).tokens.append(self.headers.get("Authorization", ""))
         length = int(self.headers.get("Content-Length") or 0)
-        if length:
-            self.rfile.read(length)
+        body = self.rfile.read(length).decode("utf-8", "replace") if length else ""
+        type(self).bodies.append(body)
         if type(self).stall.is_set():
             try:
                 while not self.wfile.closed:
@@ -147,6 +149,7 @@ def console(rows: list[list[Any]], *, stall: bool = False) -> Iterator[str]:
     Console.rows = rows
     Console.asked = []
     Console.tokens = []
+    Console.bodies = []
     Console.dropped = threading.Event()
     Console.stall = threading.Event()
     if stall:
@@ -574,3 +577,117 @@ def test_an_unset_variable_of_the_table_is_named_and_nothing_is_sent() -> None:
     assert raised.value.code == "credential_unset"
     assert "S1_READ" in str(raised.value)
     assert "read-token" not in repr(connection) and "write-token" not in repr(connection)
+
+
+def test_a_connection_opens_with_only_the_read_only_variable_set_and_a_backtest_works() -> None:
+    with console(THREE_DAYS) as url:
+        connection = Connection.open(
+            workspace_tenant(url, RO_TABLE), environment={"S1_READ": "read-token"}
+        )
+        result = run(connection.backtest(RULE, window="3d", now=NOW))
+        tokens = list(Console.tokens)
+        assert result.alerts == 3
+        assert tokens
+        assert all(token.endswith("read-token") for token in tokens), tokens
+        # The setup's credential is what a query needs: it says so, naming it,
+        # and sends nothing.
+        Console.asked.clear()
+        for call in (lambda: connection.query("x"), lambda: connection.validate_query("x")):
+            with pytest.raises(OpentideError) as raised:
+                run(call())
+            assert raised.value.code == "credential_unset"
+            assert "S1_WRITE" in str(raised.value)
+        assert Console.asked == []
+
+
+def test_without_either_variable_the_open_still_names_the_setups() -> None:
+    with console(THREE_DAYS) as url:
+        tenant = workspace_tenant(url, RO_TABLE)
+        connection = Connection.open(tenant, environment={"S1_READ": "read-token"})
+        assert connection.tenant == "soc"
+        # A tenant with no table fails at the open, as it always did.
+        with pytest.raises(OpentideError) as raised:
+            Connection.open(workspace_tenant(url, ""), environment={"S1_READ": "read-token"})
+        assert raised.value.code == "credential_unset"
+        assert "S1_WRITE" in str(raised.value)
+        # And a table whose own variable is unset fails the backtest, naming it.
+        bare = Connection.open(tenant, environment={"S1_WRITE": "write-token"})
+        with pytest.raises(OpentideError) as raised:
+            run(bare.backtest(RULE, window="3d", now=NOW))
+        assert "S1_READ" in str(raised.value)
+
+
+MODIFIER = (
+    "\n[[modifiers]]\nname = 'Cap'\n[modifiers.conditions]\ndefault = true\n"
+    "[modifiers.suffix]\ncondition.single_event.query = ' | limit 5'\n"
+)
+
+
+def test_the_workspaces_modifiers_change_the_query_a_backtest_counts() -> None:
+    with console(THREE_DAYS) as url:
+        plain = Connection.open(workspace_tenant(url, ""), environment=ENV)
+        run(plain.backtest(RULE, window="3d", now=NOW))
+        before = " ".join(Console.bodies)
+        Console.bodies.clear()
+        modified = Connection.open(workspace_tenant(url, MODIFIER), environment=ENV)
+        run(modified.backtest(RULE, window="3d", now=NOW))
+        after = " ".join(Console.bodies)
+    assert "limit 5" not in before
+    assert "limit 5" in after
+    assert 'event.type = \\"Process Creation\\" | limit 5' in after
+
+
+def test_a_negative_or_zero_bound_is_a_usage_error_with_the_sdks_words() -> None:
+    for options in (
+        {"max_queries_per_rule": 0},
+        {"max_queries_per_rule": -1},
+        {"phases": 0},
+        {"phases": -2},
+    ):
+        with pytest.raises(OpentideError) as raised:
+            plan(RULE, "sentinel_one", now=NOW, **options)
+        assert raised.value.code == "usage_invalid_value", options
+        assert "--from" not in str(raised.value) and "--to" not in str(raised.value)
+
+
+def test_a_budget_the_command_would_refuse_is_a_usage_error_and_nothing_is_sent() -> None:
+    with console(THREE_DAYS) as url:
+        connection = connect(url)
+        for budget in (
+            {"budget_daily_mean": float("nan"), "budget_daily_peak": 1},
+            {"budget_daily_mean": float("inf"), "budget_daily_peak": 1},
+            {"budget_daily_mean": -1.0, "budget_daily_peak": 1},
+            {"budget_daily_mean": 1.0, "budget_daily_peak": -1},
+        ):
+            with pytest.raises(OpentideError) as raised:
+                run(connection.backtest(RULE, window="3d", now=NOW, **budget))
+            assert raised.value.code == "usage_invalid_value", budget
+        with pytest.raises(OpentideError) as raised:
+            run(connection.backtest(RULE, window="3d", now=NOW, max_queries_per_rule=0))
+        assert raised.value.code == "usage_invalid_value"
+        assert Console.asked == []
+
+
+def test_a_window_between_two_days_that_is_too_long_says_it_without_the_commands_flags() -> None:
+    with pytest.raises(OpentideError) as raised:
+        plan(RULE, "sentinel_one", from_date="2026-01-01", to_date="2026-04-02", now=NOW)
+    assert str(raised.value).endswith("the window spans 91 days; the longest is 90")
+    assert "--from" not in str(raised.value)
+
+
+def test_dates_work_alone_on_a_connection_because_the_window_defaults_to_none() -> None:
+    with console(THREE_DAYS) as url:
+        result = run(
+            connect(url).backtest(RULE, from_date="2026-12-11", to_date="2026-12-14", now=NOW)
+        )
+    assert result.window.days == 3
+
+
+def test_a_rule_from_a_file_names_its_path_in_the_document(tmp_path: Path) -> None:
+    file = tmp_path / "rule.yaml"
+    file.write_text(RULE, encoding="utf-8")
+    with console(THREE_DAYS) as url:
+        from_file = run(connect(url).backtest(file, window="3d", now=NOW))
+        from_text = run(connect(url).backtest(RULE, window="3d", now=NOW))
+    assert from_file.document["rule"]["path"] == str(file)
+    assert from_text.document["rule"]["path"] == ""

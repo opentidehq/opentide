@@ -41,7 +41,7 @@ use opentide_compile::{Json, Rule as CompileRule};
 use opentide_connectors::backtest::rule::{PlanRuleError, RuleInput, RulePlan, plan_rule};
 use opentide_schema::platforms::PlatformId;
 
-pub use jiff::Timestamp;
+pub use crate::connectors::Timestamp;
 pub use jiff::civil::Date;
 
 use crate::Error;
@@ -73,6 +73,14 @@ impl Rule {
         Ok(Self(CompileRule::new(root, None)))
     }
 
+    /// The same rule, read from the file `path`: the result's `rule.path` names
+    /// it, as the command's does.
+    #[must_use]
+    pub fn with_path(mut self, path: impl Into<String>) -> Self {
+        self.0.file = Some(path.into());
+        self
+    }
+
     /// The rule's name; empty when it has none.
     pub fn name(&self) -> &str {
         &self.0.name
@@ -94,6 +102,32 @@ pub enum BacktestWindow {
     /// From one day to another (`opentide backtest --from --to`): whole UTC
     /// days, at most 90.
     Between(Date, Date),
+}
+
+impl BacktestWindow {
+    /// Whole days from text like `14d` (the command's `--window`): 1 to 90.
+    ///
+    /// ```
+    /// use opentide::backtest::BacktestWindow;
+    /// assert_eq!(BacktestWindow::parse("14d")?, BacktestWindow::Days(14));
+    /// assert_eq!(BacktestWindow::parse("0d").unwrap_err().code(), "usage_invalid_value");
+    /// # Ok::<(), opentide::Error>(())
+    /// ```
+    ///
+    /// # Errors
+    ///
+    /// [`Error::Usage`] (`usage_invalid_value`) for text that is not whole days
+    /// from `1d` to `90d`.
+    pub fn parse(text: &str) -> Result<Self, Error> {
+        let max = opentide_schema::configuration::backtest::MAX_WINDOW_DAYS;
+        opentide_schema::configuration::backtest::Window::parse(text)
+            .map(|days| Self::Days(days.0))
+            .ok_or_else(|| {
+                usage(format!(
+                    "{text} is not whole days from 1d to {max}d, like 14d"
+                ))
+            })
+    }
 }
 
 /// What a backtest is held to: the bounds the command's `[backtest]` table
@@ -224,6 +258,25 @@ impl BacktestOptions {
         self
     }
 
+    /// The bounds the command refuses, refused before anything is sent.
+    pub(crate) fn validate(&self) -> Result<(), Error> {
+        if self.max_queries_per_rule < 1 {
+            return Err(usage("max_queries_per_rule must be at least 1"));
+        }
+        if self.phases < 1 {
+            return Err(usage("phases must be at least 1"));
+        }
+        if let Some(budget) = &self.budget
+            && !(budget.daily_mean.is_finite() && budget.daily_mean >= 0.0)
+        {
+            return Err(usage(format!(
+                "the budget's daily mean must be a number of at least 0, not {}",
+                budget.daily_mean
+            )));
+        }
+        Ok(())
+    }
+
     /// The window as the command reads it, at `now`.
     pub(crate) fn resolved(
         &self,
@@ -339,6 +392,7 @@ impl BacktestPlan {
 /// is not built in, a rule with no block for it or nothing to search, or an
 /// invalid window.
 pub fn plan(rule: &Rule, platform: &str, options: &BacktestOptions) -> Result<BacktestPlan, Error> {
+    options.validate()?;
     let now = options.clock();
     let window = options.resolved(now)?;
     let planned = plan_rule(&RuleInput {
@@ -351,7 +405,7 @@ pub fn plan(rule: &Rule, platform: &str, options: &BacktestOptions) -> Result<Ba
         window: &window,
         now,
         max_queries_per_rule: options.max_queries_per_rule,
-        phases: options.phases.max(1),
+        phases: options.phases,
         retention: None,
         native_allowed: false,
     })
@@ -466,6 +520,7 @@ pub(crate) async fn measure(
     let backtester = connection
         .backtester()
         .ok_or_else(|| connection.unsupported_error("has no backtest"))?;
+    options.validate()?;
     let now = options.clock();
     let window = options.resolved(now)?;
     let compiled = match &options.compiled {
@@ -473,24 +528,28 @@ pub(crate) async fn measure(
             .map_err(|error| usage(format!("the compiled rule is not JSON: {error}")))?,
         None => Json::Null,
     };
+    // The connection first: its credential decides whether the platform's
+    // own engine may replay the rule (a read-only one never writes into
+    // Elastic's preview), and a table that cannot be read fails here, before
+    // anything is planned or sent.
+    let (backtest_tenant, http, held) = connection.backtest_tenant()?;
     let planned = plan_rule(&RuleInput {
         rule: &rule.0,
         platform,
         tenant,
         setup: connection.setup_json(),
-        modifiers: &Modifiers::default(),
+        modifiers: connection.modifiers(),
         compiled: &compiled,
         window: &window,
         now,
         max_queries_per_rule: options.max_queries_per_rule,
-        phases: options.phases.max(1),
+        phases: options.phases,
         retention: None,
-        native_allowed: options.compiled.is_some(),
+        native_allowed: options.compiled.is_some()
+            && opentide_connectors::backtest::rule::native_allowed(platform, &held),
     })
     .map_err(|error| plan_error(error, platform))?;
 
-    // The client waits as long as the platform lets one request wait.
-    let (backtest_tenant, http) = connection.backtest_tenant()?;
     let cx = opentide_connectors::connector::TenantContext {
         tenant: &backtest_tenant,
         http: &http,

@@ -133,6 +133,9 @@ pub struct TenantConfig {
     /// `setup`'s (`None`: the tenant has none, or was configured in code
     /// without one).
     backtest: Option<opentide_compile::json::Object>,
+    /// The platform's `[[modifiers]]` of the workspace: a backtest measures
+    /// the rule as a deploy sends it to this tenant, as the command does.
+    modifiers: opentide_compile::modifiers::Modifiers,
 }
 
 impl TenantConfig {
@@ -160,6 +163,7 @@ impl TenantConfig {
                 .map(|(key, value)| (key.into(), opentide_compile::Json::Str(value.into())))
                 .collect(),
             backtest: None,
+            modifiers: opentide_compile::modifiers::Modifiers::empty(),
         }
     }
 
@@ -230,7 +234,7 @@ impl std::fmt::Debug for TenantConfig {
             .field("name", &self.name)
             .field("setup", &self.setup_keys().collect::<Vec<_>>())
             .field("backtest", &self.backtest_keys().collect::<Vec<_>>())
-            .finish()
+            .finish_non_exhaustive()
     }
 }
 
@@ -288,6 +292,7 @@ impl Workspace {
                 name,
                 setup,
                 backtest: listed.backtest.as_object().cloned(),
+                modifiers: config.modifiers(platform).clone(),
             })
             .collect())
     }
@@ -409,6 +414,14 @@ struct BacktestSource {
     setup: opentide_compile::Json,
     /// The tenant's `[tenants.backtest]` table, when it has one.
     table: Option<opentide_compile::json::Object>,
+    /// The platform's `[[modifiers]]`, as the workspace lists them.
+    modifiers: opentide_compile::modifiers::Modifiers,
+    /// The tenant's own `setup` was opened without its credential, because
+    /// the `[tenants.backtest]` table supplies the backtest's: a query, a
+    /// check or a deploy fails until it is set.
+    setup_unset: bool,
+    /// The tenant as configured, for the error such an operation names.
+    configured: TenantConfig,
 }
 
 impl std::fmt::Debug for Connection {
@@ -446,15 +459,33 @@ impl Connection {
             &tenant.platform,
             options.timeout.unwrap_or(DEFAULT_QUERY_TIMEOUT),
         );
-        let resolved = Tenant::from_setup(
+        // A tenant whose `[tenants.backtest]` supplies the credential a
+        // backtest signs in with (a read-only one, the only secret CI holds)
+        // opens without the `setup`'s: the operations that need it say so
+        // when they run ([`Connection::ready`]).
+        let (resolved, setup_unset) = match Tenant::from_setup(
             &tenant.platform,
             &tenant.name,
             &tenant.setup,
             &environment,
             Mode::Required,
             &settings,
-        )
-        .map_err(Error::from)?;
+        ) {
+            Ok(resolved) => (resolved, false),
+            Err(ConnectorError::MissingCredential { .. }) if tenant.backtest.is_some() => (
+                Tenant::from_setup(
+                    &tenant.platform,
+                    &tenant.name,
+                    &tenant.setup,
+                    &environment,
+                    Mode::Counting,
+                    &settings,
+                )
+                .map_err(Error::from)?,
+                true,
+            ),
+            Err(error) => return Err(Error::from(error)),
+        };
         let http = HttpClient::new(
             &resolved.label,
             &resolved.http,
@@ -487,6 +518,9 @@ impl Connection {
                 proxy: options.proxy.clone(),
                 setup: opentide_compile::Json::Object(tenant.setup.clone()),
                 table: tenant.backtest.clone(),
+                modifiers: tenant.modifiers.clone(),
+                setup_unset,
+                configured: tenant.clone(),
             },
         })
     }
@@ -531,12 +565,37 @@ impl Connection {
         }
     }
 
+    /// What every operation that signs in with the tenant's `setup` checks
+    /// first: that its credential is set. A connection opened for a backtest
+    /// alone (the `[tenants.backtest]` credential set, the `setup`'s not) fails
+    /// here with the `credential_unset` the open deferred, naming the variable.
+    fn ready(&self) -> Result<(), Error> {
+        if !self.backtest.setup_unset {
+            return Ok(());
+        }
+        let tenant = &self.backtest.configured;
+        Tenant::from_setup(
+            &tenant.platform,
+            &tenant.name,
+            &tenant.setup,
+            &self.backtest.environment,
+            Mode::Required,
+            &self.tenant.http,
+        )
+        .map(|_| ())
+        .map_err(Error::from)
+    }
+
     pub(crate) fn backtester(&self) -> Option<&dyn opentide_connectors::backtest::Backtester> {
         self.connector().and_then(Platform::backtester)
     }
 
     pub(crate) fn unsupported_error(&self, what: &str) -> Error {
         self.unsupported(what)
+    }
+
+    pub(crate) fn modifiers(&self) -> &opentide_compile::modifiers::Modifiers {
+        &self.backtest.modifiers
     }
 
     pub(crate) fn setup_json(&self) -> &opentide_compile::Json {
@@ -550,14 +609,16 @@ impl Connection {
     /// The tenant and a client that waits as long as the platform's
     /// backtester lets one request wait, through the proxy and environment the
     /// connection opened with (`opentide_connectors::backtest_connection`).
-    pub(crate) fn backtest_tenant(&self) -> Result<(Tenant, HttpClient), Error> {
+    pub(crate) fn backtest_tenant(
+        &self,
+    ) -> Result<(Tenant, HttpClient, opentide_connectors::tenant::Backtest), Error> {
         let opentide_compile::Json::Object(setup) = &self.backtest.setup else {
             return Err(Error::Usage {
                 code: "usage_invalid_value",
                 message: "the tenant's setup is not a table".to_owned(),
             });
         };
-        let (tenant, http, _) = opentide_connectors::backtest_connection(
+        let (tenant, http, held) = opentide_connectors::backtest_connection(
             &self.platform,
             &self.tenant.label.tenant,
             setup,
@@ -567,7 +628,7 @@ impl Connection {
             self.backtest.proxy.as_deref(),
         )
         .map_err(Error::from)?;
-        Ok((tenant, http))
+        Ok((tenant, http, held))
     }
 
     fn unsupported(&self, what: &str) -> Error {
@@ -596,6 +657,7 @@ impl Connection {
     /// [`MAX_QUERY_LIMIT`], as the command line's `--limit` refuses it;
     /// nothing is sent then.
     pub async fn query(&self, request: &QueryRequest) -> Result<QueryOutcome, Error> {
+        self.ready()?;
         check_limit(request)?;
         let runner = self
             .connector()
@@ -650,6 +712,7 @@ impl Connection {
     /// [`Error::Usage`] (`usage_invalid_value`) for a `limit` outside 1 to
     /// [`MAX_QUERY_LIMIT`], before anything is sent.
     pub async fn validate_query(&self, request: &QueryRequest) -> Result<LiveCheck, Error> {
+        self.ready()?;
         check_limit(request)?;
         let validator = self
             .connector()
@@ -674,6 +737,7 @@ impl Connection {
     /// `operation_unsupported` on a platform without a deployer, which no
     /// built-in platform is.
     pub async fn deploy(&self, request: &DeployRequest) -> Result<DeployOutcome, Error> {
+        self.ready()?;
         let deployer = self
             .connector()
             .and_then(Platform::deployer)

@@ -95,6 +95,22 @@ pub enum PlanRuleError {
     NotModelled(#[from] NotModelled),
 }
 
+/// Whether the platform's own engine may replay the rule with the credential a
+/// backtest connection holds (`held`, what
+/// [`backtest_connection`](crate::backtest_connection) returns): Elastic's
+/// preview writes, so a read-only credential falls back to a replay; Datadog's
+/// historical job also needs `native_jobs`; Google SecOps' test rule writes
+/// nothing; every other platform has no native plan.
+pub fn native_allowed(platform: &str, held: &crate::tenant::Backtest) -> bool {
+    use crate::tenant::{Native, NativeWrite};
+    match platform {
+        "elastic" => held.native(NativeWrite::Preview) == Native::Allowed,
+        "datadog" => held.native(NativeWrite::Job) == Native::Allowed,
+        "google_secops" => true,
+        _ => false,
+    }
+}
+
 /// The language a platform's queries are in when the rule does not say.
 ///
 /// SentinelOne's PowerQuery has no language of its own here: its rules are
@@ -359,6 +375,97 @@ mod tests {
                 "{platform}: {error:?}"
             );
         }
+    }
+
+    const SENTINEL_RULE: &str = "configurations:\n  sentinel:\n    status: RELEASE\n    \
+        name: Example\n    query: SecurityEvent\n    severity: Medium\n    scheduling:\n      \
+        frequency: 1h\n      lookback: 1h\n    grouping:\n      event: AlertPerResult\n";
+
+    fn modifiers_of(text: &str) -> Modifiers {
+        use opentide_schema::configuration::modifiers::{Scope, read};
+        let value: Json = serde_json::from_str(text).unwrap();
+        let (read, findings) = read(
+            &value,
+            Scope {
+                platform: Some(PlatformId::Sentinel),
+                ..Scope::default()
+            },
+        );
+        assert!(findings.is_empty(), "{findings:?}");
+        Modifiers::new(read)
+    }
+
+    fn queries_with(modifiers: &Modifiers, tenant: &str) -> Vec<String> {
+        let rule = rule(&format!("{HEAD}{SENTINEL_RULE}"));
+        let window = window();
+        plan_rule(&RuleInput {
+            rule: &rule,
+            platform: "sentinel",
+            tenant,
+            setup: &Json::Null,
+            modifiers,
+            compiled: &Json::Null,
+            window: &window,
+            now: "2026-12-04T01:00:00Z".parse().unwrap(),
+            max_queries_per_rule: 200,
+            phases: 1,
+            retention: None,
+            native_allowed: false,
+        })
+        .unwrap()
+        .queries
+        .into_iter()
+        .map(|query| query.text)
+        .collect()
+    }
+
+    /// The command and the SDK both plan through `plan_rule`, so a modifier of
+    /// the workspace changes the query both count, for the tenants it names and
+    /// no other.
+    #[test]
+    fn a_modifier_of_the_workspace_changes_the_query_planned_for_its_tenant_only() {
+        let none = Modifiers::default();
+        let set = modifiers_of(
+            r#"[{"conditions": {"tenants": ["lab"]}, "set": {"query": "SecurityEvent | where Lab == 1"}}]"#,
+        );
+        assert_eq!(queries_with(&none, "lab"), ["SecurityEvent"]);
+        assert_eq!(
+            queries_with(&set, "lab"),
+            ["SecurityEvent | where Lab == 1"]
+        );
+        assert_eq!(queries_with(&set, "prod"), ["SecurityEvent"]);
+        let suffix = modifiers_of(
+            r#"[{"conditions": {"default": true}, "suffix": {"query": " | take 5"}}]"#,
+        );
+        assert_eq!(queries_with(&suffix, "prod"), ["SecurityEvent | take 5"]);
+    }
+
+    #[test]
+    fn a_read_only_credential_never_plans_onto_a_write() {
+        use crate::credentials::CredentialSource;
+        use crate::tenant::Backtest;
+        let setup = Backtest::SETUP;
+        let read_only = Backtest {
+            source: CredentialSource::ReadOnly,
+            native_jobs: true,
+        };
+        let jobs = Backtest {
+            source: CredentialSource::Setup,
+            native_jobs: true,
+        };
+        assert!(native_allowed("elastic", &setup));
+        assert!(!native_allowed("elastic", &read_only));
+        assert!(!native_allowed("datadog", &setup), "native_jobs is off");
+        assert!(native_allowed("datadog", &jobs));
+        assert!(
+            !native_allowed("datadog", &read_only),
+            "even with native_jobs"
+        );
+        assert!(
+            native_allowed("google_secops", &read_only),
+            "the test rule writes nothing"
+        );
+        assert!(!native_allowed("sentinel", &setup));
     }
 
     #[test]
