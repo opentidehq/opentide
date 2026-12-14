@@ -206,6 +206,46 @@ would count without a document cap; it is a follow-up (see the PR for #3650). A 
 other than the maximum-alert warning make the count unknown, so `native()` returns `Inconclusive` rather than a
 complete 0; `NativeAlerts` has no `partial` flag.
 
+**Exabeam's list (11g)** names the rules API (`correlation-rules`, `RULES_PATH`, `create_rule`, `update_rule`,
+`delete_rule`, `deploy_rule`, `rule_call`), the case and outcome writes (`/threat-center`, `/cases`, `/outcomes`)
+and the verbs that are never a read. The backtester sends `Session::search` and nothing else; the sign-in is the
+connector's. `tests/backtest_exabeam.rs` checks that only `POST /auth/v1/token` and `POST /search/v2/events` reach
+the stand-in tenant.
+
+**Exabeam's replay (11g).** Every vendor field name here is unconfirmed: the fixtures are `synthetic` and the
+capability stays `no` until 18 records them.
+
+- *Rows* read `approxLogTime` and the model's columns, no `groupBy`; *bins* send `groupBy` on the clock and the
+  columns with `COUNT(*) AS opentide_count` and read the count **by that name**, then fold into epoch-aligned bins
+  client-side (05b's simulator windows the rest).
+- *Pages.* A search returns at most 3,000 rows (`PAGE`). A part that fills a page (3,000 rows, or `totalRows` past
+  the rows held) is **split in halves at a whole second** and both are read, down to one second; a part of one
+  second that is still full is `truncated`. Halves are cut at seconds because the API writes whole seconds.
+- *Windows.* Chunks are cut at epoch multiples of the chunk (the hint, else one UTC day, at most 31 days) and every
+  row is clamped to `[start, end)` of its own request, so an edge row is counted by one chunk only.
+- *Source events.* The request's `count_query` alone, summed over every returned source and over 31-day parts.
+  06b's Exabeam `source_filter` is still `None` (its file is a stub), so a request without a count query is an
+  error ("cannot say"), never 0.
+- *Query text* is read on the Exabeam syntax tree (`opentide-exabeam`): one that does not parse, or has a
+  statement or clause of its own (`SELECT`, `FROM`, `GROUP-BY`, `ORDER-BY`, `LIMIT`, a pipe), is refused, since
+  the request's own `fields` and `groupBy` would contradict it. When the Exabeam parser cannot read a rule's
+  advanced operators (06b `Unknown`), the planner replays run by run, which at 10,800 runs exceeds
+  `max_queries_per_rule` and samples: the plan table says so.
+- *Retention* is the default search span, 31 days, with no request (`MAX_SPAN`), so the planner clips the window.
+- *Timeouts.* The request timeout (`REQUEST_TIMEOUT`, 150 s) is longer than the server-side wait the search is
+  assumed to have (`SERVER_WAIT`, 120 s, unverified). A chunk that times out or answers `408`, `502`, `503` or
+  `504` is never sent again: the table so far is `truncated`, or, when no chunk answered, `Inconclusive` (the
+  planner shrinks the chunk), never `unreachable`.
+- *Retries.* There is no transport retry and no `.idempotent()`. A `429` is waited out and resent by the
+  session's own loop on `exabeam::shared_pacer()`, whose 100-a-minute window a deploy in the same process shares
+  (ten resends, then `Inconclusive` with status 429).
+- *Failures* are the class and the HTTP status in fixed words; the tenant's `errors[]` text never reaches a result,
+  and an `errors` list on a `200` makes the answer `partial`.
+
+**The least privilege an Exabeam backtest needs** (for 09 and 18 to collect): an API key whose role may search
+events (`POST /search/v2/events`) and nothing on correlation rules, cases or outcomes. A key that cannot is
+refused at the sign-in or on the search (`401` or `403`): `Authentication`, so the tenant is `unreachable`.
+
 ### The capability column
 
 `Platform` in `crates/opentide-schema/src/platforms.rs` gains `backtest: BacktestSupport`:

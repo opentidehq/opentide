@@ -1,0 +1,19 @@
+{
+  "synthetic": "synthetic: shaped from Exabeam's documentation, not recorded from a tenant (issue 18 records them)",
+  "status": 200,
+  "body": {
+    "totalRows": 2,
+    "rows": [
+      {
+        "serviceName": "a",
+        "EventID": 4625,
+        "opentide_count": 1500000
+      },
+      {
+        "serviceName": "b",
+        "EventID": 4625,
+        "opentide_count": 340233
+      }
+    ]
+  }
+}
