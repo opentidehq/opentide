@@ -242,6 +242,10 @@ pub(crate) fn shared() -> &'static GraylogBacktest {
 }
 
 impl Backtester for GraylogBacktest {
+    fn counts_scope_source(&self) -> bool {
+        true
+    }
+
     fn limits(&self) -> Limits {
         Limits {
             max_span: MAX_SPAN,

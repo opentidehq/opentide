@@ -302,6 +302,7 @@ fn rows_request(from: &str, to: &str, columns: &[&str]) -> RowsRequest {
 
 fn source_request(count_query: &str, from: &str, to: &str) -> SourceRequest {
     SourceRequest {
+        origin: opentide_connectors::backtest::SourceOrigin::Query,
         scope: Vec::new(),
         language: LanguageId::Datadog,
         filter: SourceFilter::new(["okta"], count_query),

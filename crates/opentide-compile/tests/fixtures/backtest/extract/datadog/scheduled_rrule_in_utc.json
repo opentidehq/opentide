@@ -34,7 +34,7 @@
     "kind": "recurrence",
     "lookback_seconds": 3600,
     "rrule": "FREQ=HOURLY;INTERVAL=1",
-    "start": "2026-12-01T08:30:00Z",
+    "start": "2026-12-01T08:30:00",
     "zone": "UTC"
   },
   "source_note": "the queries read: a from logs",

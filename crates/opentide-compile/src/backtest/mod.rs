@@ -132,17 +132,40 @@ pub use window::{Window, WindowError, WindowSpec};
 ///
 /// `what` names the function (`extract::sentinel`, `gate::grade`), so a caller
 /// and a test can tell which stub spoke.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 #[error("{what} is not modelled yet (backtest epic #3632)")]
 pub struct NotModelled {
     /// The function that is not filled in.
-    pub what: &'static str,
+    pub what: std::borrow::Cow<'static, str>,
+    /// A refusal, not a part that is not filled in: a schedule the backtest
+    /// will not place (backtest 1.7), which a host reports as `unsupported`
+    /// with `what` as its text.
+    refused: bool,
 }
 
 impl NotModelled {
     /// The answer of the function named `what`.
     pub const fn new(what: &'static str) -> Self {
-        Self { what }
+        Self {
+            what: std::borrow::Cow::Borrowed(what),
+            refused: false,
+        }
+    }
+
+    /// The refusal of a case the backtest does not model, named in `what` (a
+    /// zone, a date): it is `unsupported` for the rule, never a part to fill in
+    /// (see [`NotModelled::is_refusal`]).
+    pub const fn refusal(what: String) -> Self {
+        Self {
+            what: std::borrow::Cow::Owned(what),
+            refused: true,
+        }
+    }
+
+    /// Whether this is a refusal of a case, reported as `unsupported`, and not a
+    /// part that is not filled in yet.
+    pub const fn is_refusal(&self) -> bool {
+        self.refused
     }
 }
 

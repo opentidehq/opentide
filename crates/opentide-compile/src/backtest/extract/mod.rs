@@ -64,7 +64,11 @@ pub struct Extracted {
     /// deploy): Elastic's `index` patterns, Graylog's `streams` aliases. The
     /// planner copies it to each request's `scope`. Every other platform names
     /// its sources in the query text, so its `scope` is empty and its
-    /// backtester ignores a request's.
+    /// backtester ignores a request's. Fill it only for a platform whose
+    /// backtester counts a scope (`Backtester::counts_scope_source`, now Elastic
+    /// and Graylog): the planner prefers a block's scope to the query's source
+    /// for the data-presence count, and a backtester that reads none is not sent
+    /// that count, so its presence would read unknown.
     pub scope: Vec<String>,
 }
 

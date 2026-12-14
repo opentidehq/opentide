@@ -58,7 +58,7 @@ use super::cache::{Cache, CacheKey, NoCache};
 use super::plan::{Phase, Plan, PlannedQuery, PlannedRequest};
 use super::{
     Backtester, Bins, BinsRequest, Limits, NativeAlerts, NativeRequest, Rows, RowsRequest,
-    SourceEvents, SourceRequest, UnsupportedScope,
+    SourceEvents, SourceOrigin, SourceRequest, UnsupportedScope,
 };
 use crate::TenantLabel;
 use crate::connector::{BoxFuture, TenantContext, TimeWindow};
@@ -498,9 +498,12 @@ pub(crate) async fn run(
                     source_unknown = true;
                 }
                 match lost {
-                    Lost::QueryTimeout => {
+                    // A presence count that timed out says nothing about the
+                    // alerts: its answer stays unknown, and the count is whole.
+                    Lost::QueryTimeout if !matches!(query.request, PlannedRequest::Source(_)) => {
                         tally.lower.insert(LowerBound::TimedOut);
                     }
+                    Lost::QueryTimeout => {}
                     // One answer that could not be read: what the rest says
                     // is a lower bound.
                     Lost::Unreadable if !matches!(query.request, PlannedRequest::Source(_)) => {
@@ -1184,6 +1187,13 @@ impl<'a> Job<'a> {
         }
     }
 
+    /// Whether it counts the sources the rule's block names, which
+    /// `backtester` cannot.
+    fn needs_scope(&self, backtester: &dyn Backtester) -> bool {
+        matches!(self, Self::Source(request)
+            if request.origin == SourceOrigin::Scope && !backtester.counts_scope_source())
+    }
+
     /// Whether it is a search, which `queries_sent` counts.
     fn counts(&self) -> bool {
         !matches!(self, Self::Retention | Self::Scope(_))
@@ -1358,6 +1368,11 @@ impl<'a> Ctx<'a> {
     ) -> BoxFuture<'a, Result<Answer, Lost>> {
         Box::pin(async move {
             let cancel = self.cx.cancel;
+            // A count of the sources a rule's block names, for a backtester
+            // that reads no scope: not sent, and the presence stays unknown.
+            if job.needs_scope(self.backtester) {
+                return Err(Lost::Dropped);
+            }
             if self.gate.halted() {
                 return Err(Lost::NotSent);
             }
