@@ -157,6 +157,12 @@ impl Stand {
             .await;
     }
 
+    /// The first page of a message search is `name`; any later page is empty.
+    async fn serve_rows(&self, name: &str) {
+        self.serve_when(MESSAGES, json!({"from": 0}), name).await;
+        self.serve(MESSAGES, "rows_empty").await;
+    }
+
     /// `name` for a request whose body holds `partial`.
     async fn serve_when(&self, at: &str, partial: Value, name: &str) {
         Mock::given(method("POST"))
@@ -258,6 +264,15 @@ fn the_request_outlasts_the_servers_wait() {
     assert_eq!(MAX_BINS, 1_500);
 }
 
+#[test]
+fn a_backtest_tenant_is_connected_with_a_read_timeout_past_the_servers_wait() {
+    // A request's own timeout cannot lengthen the client's: the tenant's does.
+    let settings = opentide_connectors::backtest::graylog::http_settings();
+    assert_eq!(settings.timeout, REQUEST_TIMEOUT);
+    assert!(settings.timeout > SERVER_WAIT);
+    assert_eq!(http_defaults().timeout, Duration::from_secs(30));
+}
+
 #[tokio::test]
 async fn retention_is_not_known_and_there_is_no_native_plan() {
     let stand = Stand::new().await;
@@ -300,7 +315,7 @@ async fn rows_are_asked_for_in_the_shape_the_api_takes() {
                 "to": "2026-12-01T10:09:59.999Z",
             },
             "fields": ["timestamp", "source", "user"],
-            "sort": "timestamp",
+            "sort": "gl2_message_id",
             "sort_order": "asc",
             "from": 0,
             "size": 1000,
@@ -340,8 +355,8 @@ async fn a_column_named_twice_or_as_the_timestamp_is_asked_for_once() {
 #[tokio::test]
 async fn the_rows_are_the_messages_with_their_group_values() {
     let stand = Stand::new().await;
-    stand.serve(MESSAGES, "rows_two").await;
-    let request = rows_request("x", &["source", "user"], span());
+    stand.serve_rows("rows_two").await;
+    let request = rows_request("x", &["source"], span());
     let rows = backtester(Caps::default())
         .rows(stand.cx(), &request)
         .await
@@ -349,9 +364,8 @@ async fn the_rows_are_the_messages_with_their_group_values() {
     assert_eq!(
         rows.observations,
         [
-            Observation::new(at("2026-12-01T10:01:00Z")).with_group(["host-a", "alice"]),
-            // Graylog's `-` is a value the message does not have.
-            Observation::new(at("2026-12-01T10:02:30.500Z")).with_group(["host-b", ""]),
+            Observation::new(at("2026-12-01T10:01:00Z")).with_group(["host-a"]),
+            Observation::new(at("2026-12-01T10:02:30.500Z")).with_group(["host-b"]),
         ]
     );
     assert!(!rows.truncated && !rows.partial);
@@ -373,7 +387,7 @@ async fn a_tenant_with_no_rows_has_none_and_is_not_truncated() {
 async fn a_message_on_the_end_of_the_window_is_the_next_windows() {
     let stand = Stand::new().await;
     // Graylog includes `to`, and even if it did not, the window is half open.
-    stand.serve(MESSAGES, "rows_at_edges").await;
+    stand.serve_rows("rows_at_edges").await;
     let rows = backtester(Caps::default())
         .rows(stand.cx(), &rows_request("x", &["source"], span()))
         .await
@@ -392,7 +406,7 @@ async fn adjacent_windows_count_a_message_on_their_boundary_once() {
     let stand = Stand::new().await;
     // The stand-in answers both windows with the same three messages, as a
     // server that includes both ends of a range would.
-    stand.serve(MESSAGES, "rows_at_edges").await;
+    stand.serve_rows("rows_at_edges").await;
     let backtest = backtester(Caps::default());
     let first = backtest
         .rows(
@@ -425,7 +439,8 @@ async fn adjacent_windows_count_a_message_on_their_boundary_once() {
     );
     let bodies = stand.bodies().await;
     assert_eq!(bodies[0]["timerange"]["to"], "2026-12-01T10:09:59.999Z");
-    assert_eq!(bodies[1]["timerange"]["from"], "2026-12-01T10:10:00.000Z");
+    // The second window's first page follows the first's two.
+    assert_eq!(bodies[2]["timerange"]["from"], "2026-12-01T10:10:00.000Z");
 }
 
 #[tokio::test]
@@ -447,15 +462,104 @@ async fn a_page_of_exactly_the_page_size_is_followed_by_one_more_request() {
 }
 
 #[tokio::test]
-async fn a_page_one_short_of_the_page_size_is_the_last() {
+async fn a_short_page_is_not_the_last_only_an_empty_one_is() {
     let stand = Stand::new().await;
-    stand.serve(MESSAGES, "rows_two").await;
+    stand.serve_rows("rows_two").await;
     let rows = backtester(caps_of(3, 100))
         .rows(stand.cx(), &rows_request("x", &["source"], span()))
         .await
         .unwrap();
     assert_eq!(rows.observations.len(), 2);
-    assert_eq!(stand.received().await.len(), 1);
+    let bodies = stand.bodies().await;
+    assert_eq!(bodies.len(), 2);
+    assert_eq!(
+        (bodies[1]["from"].clone(), bodies[1]["size"].clone()),
+        (json!(2), json!(3))
+    );
+}
+
+#[tokio::test]
+async fn a_server_that_caps_its_pages_below_the_size_asked_loses_no_rows() {
+    let stand = Stand::new().await;
+    // 4 asked, 2 then 1 given: the server's own cap on `size`.
+    stand
+        .serve_when(MESSAGES, json!({"from": 0, "size": 4}), "rows_two")
+        .await;
+    stand
+        .serve_when(MESSAGES, json!({"from": 2, "size": 4}), "rows_one_early")
+        .await;
+    stand.serve(MESSAGES, "rows_empty").await;
+    let rows = backtester(caps_of(4, 100))
+        .rows(stand.cx(), &rows_request("x", &["source"], span()))
+        .await
+        .unwrap();
+    assert_eq!(
+        rows.observations,
+        [
+            Observation::new(at("2026-12-01T10:01:00Z")).with_group(["host-a"]),
+            Observation::new(at("2026-12-01T10:02:30.500Z")).with_group(["host-b"]),
+            Observation::new(at("2026-12-01T10:03:00Z")).with_group(["host-c"]),
+        ]
+    );
+    assert!(!rows.truncated);
+    assert_eq!(stand.received().await.len(), 3);
+}
+
+#[tokio::test]
+async fn two_messages_of_one_millisecond_split_by_a_page_are_each_read_once() {
+    let stand = Stand::new().await;
+    stand
+        .serve_when(
+            MESSAGES,
+            json!({"from": 0, "size": 1}),
+            "rows_same_ms_first",
+        )
+        .await;
+    stand
+        .serve_when(
+            MESSAGES,
+            json!({"from": 1, "size": 1}),
+            "rows_same_ms_second",
+        )
+        .await;
+    stand.serve(MESSAGES, "rows_empty").await;
+    let rows = backtester(caps_of(1, 100))
+        .rows(stand.cx(), &rows_request("x", &["source"], span()))
+        .await
+        .unwrap();
+    assert_eq!(
+        rows.observations,
+        [
+            Observation::new(at("2026-12-01T10:05:00Z")).with_group(["host-x"]),
+            Observation::new(at("2026-12-01T10:05:00Z")).with_group(["host-y"]),
+        ]
+    );
+    // The sort is the message id, a total order: the offsets cannot skip or
+    // repeat a message that shares its timestamp.
+    assert!(
+        stand
+            .bodies()
+            .await
+            .iter()
+            .all(|body| body["sort"] == "gl2_message_id")
+    );
+}
+
+#[tokio::test]
+async fn a_message_without_a_group_by_field_is_in_no_group() {
+    let stand = Stand::new().await;
+    // `rows_two`'s second message has no `user` (`-`): Graylog's own
+    // aggregation leaves it out of every group.
+    stand.serve_rows("rows_two").await;
+    let rows = backtester(Caps::default())
+        .rows(stand.cx(), &rows_request("x", &["source", "user"], span()))
+        .await
+        .unwrap();
+    assert_eq!(
+        rows.observations,
+        [Observation::new(at("2026-12-01T10:01:00Z")).with_group(["host-a", "alice"])]
+    );
+    assert!(!rows.truncated);
 }
 
 #[tokio::test]
@@ -472,7 +576,7 @@ async fn a_window_that_fills_the_result_window_is_split_and_each_half_read() {
     stand
         .serve_when(
             MESSAGES,
-            json!({"timerange": {"from": "2026-12-01T10:00:00.000Z", "to": "2026-12-01T10:04:59.999Z"}}),
+            json!({"timerange": {"from": "2026-12-01T10:00:00.000Z", "to": "2026-12-01T10:04:59.999Z"}, "from": 0}),
             "rows_one_early",
         )
         .await;
@@ -483,6 +587,7 @@ async fn a_window_that_fills_the_result_window_is_split_and_each_half_read() {
             "rows_one_late",
         )
         .await;
+    stand.serve(MESSAGES, "rows_empty").await;
     let rows = backtester(caps_of(2, 4))
         .rows(stand.cx(), &rows_request("x", &["source"], span()))
         .await
@@ -501,7 +606,7 @@ async fn a_window_that_fills_the_result_window_is_split_and_each_half_read() {
 #[tokio::test]
 async fn a_window_of_a_millisecond_that_overflows_keeps_what_it_has_and_is_truncated() {
     let stand = Stand::new().await;
-    stand.serve(MESSAGES, "rows_two").await;
+    stand.serve_rows("rows_two").await;
     let one_ms = window("2026-12-01T10:01:00Z", "2026-12-01T10:01:00.001Z");
     let rows = backtester(caps_of(2, 2))
         .rows(stand.cx(), &rows_request("x", &["source"], one_ms))
@@ -519,7 +624,7 @@ async fn a_window_of_a_millisecond_that_overflows_keeps_what_it_has_and_is_trunc
 #[tokio::test]
 async fn more_rows_than_the_cap_are_cut_and_truncated() {
     let stand = Stand::new().await;
-    stand.serve(MESSAGES, "rows_two").await;
+    stand.serve_rows("rows_two").await;
     let caps = Caps {
         max_rows: 1,
         ..Caps::default()
@@ -538,7 +643,7 @@ async fn more_rows_than_the_cap_are_cut_and_truncated() {
 #[tokio::test]
 async fn exactly_the_cap_is_not_truncated() {
     let stand = Stand::new().await;
-    stand.serve(MESSAGES, "rows_two").await;
+    stand.serve_rows("rows_two").await;
     let caps = Caps {
         max_rows: 2,
         ..Caps::default()
@@ -554,7 +659,7 @@ async fn exactly_the_cap_is_not_truncated() {
 #[tokio::test]
 async fn an_answer_with_errors_is_partial() {
     let stand = Stand::new().await;
-    stand.serve(MESSAGES, "rows_partial").await;
+    stand.serve_rows("rows_partial").await;
     let rows = backtester(Caps::default())
         .rows(stand.cx(), &rows_request("x", &["source"], span()))
         .await
@@ -567,7 +672,7 @@ async fn an_answer_with_errors_is_partial() {
 #[tokio::test]
 async fn a_field_graylog_did_not_return_is_refused_not_read_as_empty() {
     let stand = Stand::new().await;
-    stand.serve(MESSAGES, "rows_missing_column").await;
+    stand.serve_rows("rows_missing_column").await;
     let error = backtester(Caps::default())
         .rows(stand.cx(), &rows_request("x", &["user"], span()))
         .await
@@ -581,7 +686,7 @@ async fn a_field_graylog_did_not_return_is_refused_not_read_as_empty() {
 #[tokio::test]
 async fn a_row_without_a_time_is_refused_not_dropped() {
     let stand = Stand::new().await;
-    stand.serve(MESSAGES, "rows_bad_time").await;
+    stand.serve_rows("rows_bad_time").await;
     let error = backtester(Caps::default())
         .rows(stand.cx(), &rows_request("x", &["user"], span()))
         .await
@@ -683,13 +788,13 @@ async fn a_rate_limit_is_sent_again_after_its_wait_and_then_read() {
         .up_to_n_times(1)
         .mount(&stand.server)
         .await;
-    stand.serve(MESSAGES, "rows_two").await;
+    stand.serve_rows("rows_two").await;
     let rows = backtester(Caps::default())
         .rows(stand.cx(), &rows_request("x", &["source"], span()))
         .await
         .unwrap();
     assert_eq!(rows.observations.len(), 2);
-    assert_eq!(stand.received().await.len(), 2);
+    assert_eq!(stand.received().await.len(), 3);
 }
 
 #[tokio::test]
@@ -722,13 +827,13 @@ async fn a_bad_gateway_is_sent_again_like_a_rate_limit_and_a_gateway_timeout_is_
         .up_to_n_times(1)
         .mount(&stand.server)
         .await;
-    stand.serve(MESSAGES, "rows_two").await;
+    stand.serve_rows("rows_two").await;
     let rows = backtester(Caps::default())
         .rows(stand.cx(), &rows_request("x", &["source"], span()))
         .await
         .unwrap();
     assert_eq!(rows.observations.len(), 2);
-    assert_eq!(stand.received().await.len(), 2);
+    assert_eq!(stand.received().await.len(), 3);
 }
 
 #[tokio::test]
@@ -772,7 +877,7 @@ async fn a_gateway_timeout_after_a_read_keeps_the_table_and_is_truncated() {
     stand
         .serve_when(
             MESSAGES,
-            json!({"timerange": {"to": "2026-12-01T10:04:59.999Z"}}),
+            json!({"timerange": {"to": "2026-12-01T10:04:59.999Z"}, "from": 0}),
             "rows_one_early",
         )
         .await;
@@ -783,6 +888,7 @@ async fn a_gateway_timeout_after_a_read_keeps_the_table_and_is_truncated() {
             "gateway_timeout",
         )
         .await;
+    stand.serve(MESSAGES, "rows_empty").await;
     let rows = backtester(caps_of(2, 4))
         .rows(stand.cx(), &rows_request("x", &["source"], span()))
         .await
@@ -1066,6 +1172,29 @@ async fn more_bins_than_the_cap_are_cut_after_the_last_sent_and_truncated() {
 }
 
 #[tokio::test]
+async fn more_bins_than_max_rows_are_cut_and_truncated() {
+    // Each bin answers 2 groups; 3 bins of 5 minutes are 6 in all.
+    let three_bins = window("2026-12-01T10:00:00Z", "2026-12-01T10:15:00Z");
+    for (cap, count, truncated) in [(7, 6, false), (6, 6, false), (5, 5, true), (3, 3, true)] {
+        let stand = Stand::new().await;
+        stand.serve(AGGREGATE, "agg_grouped").await;
+        let caps = Caps {
+            max_rows: cap,
+            ..Caps::default()
+        };
+        let bins = backtester(caps)
+            .bins(stand.cx(), &bins_request(&["src_ip"], three_bins, 5))
+            .await
+            .unwrap();
+        assert_eq!(
+            (bins.bins.len(), bins.truncated),
+            (count, truncated),
+            "cap {cap}"
+        );
+    }
+}
+
+#[tokio::test]
 async fn a_partial_aggregation_is_partial() {
     let stand = Stand::new().await;
     stand.serve(AGGREGATE, "agg_partial").await;
@@ -1305,7 +1434,7 @@ async fn an_empty_span_counts_nothing_and_sends_nothing() {
 #[tokio::test]
 async fn a_whole_backtest_sends_only_the_two_search_posts() {
     let stand = Stand::new().await;
-    stand.serve(MESSAGES, "rows_two").await;
+    stand.serve_rows("rows_two").await;
     stand.serve(AGGREGATE, "agg_grouped").await;
     let backtest = backtester(Caps::default());
     backtest
@@ -1327,6 +1456,6 @@ async fn a_whole_backtest_sends_only_the_two_search_posts() {
         received,
         ["POST /api/search/aggregate", "POST /api/search/messages"]
     );
-    assert_eq!(stand.received().await.len(), 4);
+    assert_eq!(stand.received().await.len(), 5);
     assert_eq!(stand.http.writes_taken(), 0);
 }

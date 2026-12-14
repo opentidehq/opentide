@@ -5,7 +5,7 @@
 //! the alert model.
 //!
 //! - [`Backtester::rows`]: `POST /api/search/messages`, the Lucene query on
-//!   the tenant's streams, oldest first, a page at a time.
+//!   the tenant's streams, a page at a time, in time order.
 //! - [`Backtester::bins`] and [`Backtester::source_events`]:
 //!   `POST /api/search/aggregate` with a `count` metric (and the rule's
 //!   `group_by` fields as groupings).
@@ -36,7 +36,9 @@
 //!
 //! # Paging and cluster load
 //!
-//! A page is [`Caps::page`] rows. OpenSearch answers at most
+//! A page is [`Caps::page`] rows, read until an empty page (the answer has no
+//! total, and a vendor cap on `size` would cut a short page silently), sorted
+//! by message id ([`TIEBREAK_SORT`]) so the offsets are stable. OpenSearch answers at most
 //! [`Caps::result_window`] rows of one query (`from + size`): a window whose
 //! pages fill it is split in two at its middle and each half read, down to one
 //! millisecond, where what the window holds is kept and the result is
@@ -47,7 +49,8 @@
 //!
 //! # Completeness
 //!
-//! - A `504`, or no answer within [`REQUEST_TIMEOUT`] (longer than
+//! - A `504`, or no answer within the client's wait (see [`REQUEST_TIMEOUT`]:
+//!   the tenant's timeout, which [`http_settings`] sets past
 //!   [`SERVER_WAIT`], what Graylog gives a search), is **not** `unreachable`
 //!   and is never sent again: what was read before is `truncated` (a partial
 //!   table), and with nothing read it is [`ConnectorError::Inconclusive`].
@@ -56,6 +59,8 @@
 //! - An answer with an `errors` member that is not empty is `partial`: the
 //!   count is a lower bound, never complete. The error kinds are read from the
 //!   HTTP status and from members, never from the vendor's words.
+//! - A message without a group-by field is in no group: Graylog's own
+//!   aggregation leaves it out, so the rows of a `group_by` rule drop it.
 //! - A count is read from the `count()` column of the schema by name, an
 //!   integer or the answer is refused. A group of 0 buckets is no bin.
 //!
@@ -123,13 +128,34 @@ pub(crate) const FORBIDDEN: &[&str] = &[
 ];
 
 /// How long Graylog works on one search before it gives up: its default
-/// `search` timeout, which the request must outlast.
+/// `search` timeout.
 pub const SERVER_WAIT: Duration = Duration::from_secs(60);
 
-/// How long the client waits for an answer: [`SERVER_WAIT`] and a margin for
-/// the answer to arrive. Longer than the server's wait, so a slow search is
-/// Graylog's own timeout (`504`), not the client's.
+/// How long a backtest wants to wait for an answer: [`SERVER_WAIT`] and a margin
+/// for the answer to arrive. **A request's own timeout cannot lengthen the
+/// client's**: the transport waits at most the tenant's connect and read
+/// timeouts together (60 s at Graylog's usual 30 s), so a tenant meant to
+/// outlast a slow search is connected with [`http_settings`], whose read
+/// timeout is this. Until then a search that takes between 60 s and
+/// [`SERVER_WAIT`] is cut by the client, which is the same cut as Graylog's
+/// own `504`: `truncated` or `Inconclusive`, never `unreachable`.
 pub const REQUEST_TIMEOUT: Duration = Duration::from_secs(90);
+
+/// The sort of a message read: Graylog's unique message id, so that
+/// `from`-offset paging is a total order and two messages in one millisecond
+/// are never skipped or repeated across a page boundary. The rows are put in
+/// time order after they are read.
+pub const TIEBREAK_SORT: &str = "gl2_message_id";
+
+/// The client settings a backtest tenant is connected with: a read timeout of
+/// [`REQUEST_TIMEOUT`], and the connectors' retries.
+#[must_use]
+pub fn http_settings() -> crate::HttpSettings {
+    crate::HttpSettings {
+        timeout: REQUEST_TIMEOUT,
+        ..crate::graylog::http_defaults()
+    }
+}
 
 /// The most rows one answer holds before it is `truncated`.
 pub const MAX_ROWS: u64 = 500_000;
@@ -675,7 +701,7 @@ impl GraylogBacktest {
                 "streams": streams,
                 "timerange": timerange(window, last),
                 "fields": fields,
-                "sort": "timestamp",
+                "sort": TIEBREAK_SORT,
                 "sort_order": "asc",
                 "from": offset,
                 "size": size,
@@ -718,19 +744,30 @@ impl GraylogBacktest {
                 if time < window.start || time >= window.end {
                     continue;
                 }
-                let group = request.columns.iter().map(|column| {
-                    position(column)
-                        .and_then(|index| row.get(index))
-                        .and_then(cell)
-                        .unwrap_or_default()
-                });
-                rows.push(Observation::new(time).with_group(group));
+                // A message without a group-by field is in no group: Graylog's
+                // own aggregation leaves it out, so the rows do too.
+                let group: Option<Vec<String>> = request
+                    .columns
+                    .iter()
+                    .map(|column| {
+                        position(column)
+                            .and_then(|index| row.get(index))
+                            .and_then(cell)
+                    })
+                    .collect();
+                if let Some(group) = group {
+                    rows.push(Observation::new(time).with_group(group));
+                }
             }
             offset += raw.len();
-            if raw.len() < size {
+            // A short page is not the last: the answer has no total, and a
+            // vendor cap on `size` would cut it silently. Only an empty page is.
+            if raw.is_empty() {
+                rows.sort_by_key(|row| row.at);
                 return Ok(Page::Done { rows, partial });
             }
             if offset >= self.caps.result_window {
+                rows.sort_by_key(|row| row.at);
                 return Ok(Page::Full { rows, partial });
             }
         }
@@ -789,6 +826,12 @@ impl GraylogBacktest {
                     count,
                     group,
                 }));
+            // The answer holds at most `max_rows` bins, as a rows answer does.
+            if out.bins.len() > self.caps.max_rows {
+                out.bins.truncate(self.caps.max_rows);
+                out.truncated = true;
+                break;
+            }
         }
         Ok(out)
     }

@@ -454,12 +454,12 @@ Issue [#3654](https://github.com/opentidehq/opentide/issues/3654) fills `crates/
 its stand-in tests are `tests/backtest_graylog.rs`, its fixtures `tests/fixtures/backtest/graylog/` (all `synthetic`, so
 the capability stays `no` until issue 18).
 
-- **Rows** are `POST /api/search/messages`, oldest first, `Caps::page` (1,000) at a time with `from`/`size`. OpenSearch
+- **Rows** are `POST /api/search/messages`, sorted by `gl2_message_id` (a total order, so `from` offsets never skip or repeat messages of one millisecond; rows are put in time order after), `Caps::page` (1,000) at a time with `from`/`size`, until an empty page (a short page is not proof of the last: the answer has no total). A message missing a `group_by` field is dropped, as Graylog's own aggregation does. OpenSearch
   answers at most `result_window` (10,000) rows of one query, so a window whose pages fill it is split at its middle and
   each half read, down to a millisecond (kept, `truncated`). More than `MAX_ROWS` (500,000) is `truncated`.
 - **Bins and source counts** are `POST /api/search/aggregate` with a `count` metric and the rule's `group_by` as
   groupings (limit 10,000; a grouping that reaches it is `truncated`). One request goes per bin of the rule's `every`,
-  at most `MAX_BINS` (1,500) a call, so `Limits.max_span` is one day: the cost of a call is `span / bin` requests, which
+  at most `MAX_BINS` (1,500) a call and `max_rows` bins (`truncated` past it), so `Limits.max_span` is one day: the cost of a call is `span / bin` requests, which
   the planner's `max_queries_per_rule` does not see. The count is read from the `count()` schema column by name.
 - **Half-open windows.** Graylog's absolute range includes `to`, so a request's `to` is `end` less 1 ms and rows are
   clamped to `[start, end)` besides.
@@ -469,7 +469,7 @@ the capability stays `no` until issue 18).
   own `streams` is not on `RowsRequest`/`BinsRequest`, so it is read over the tenant's (as Elastic's `index`); a shared
   type change for 07 if it matters. `stream_categories` are not read.
 - **Failures.** 401/403 `Authentication`; 408/429/502/503 resent through the pacer after `Retry-After`, then
-  `Inconclusive`; 504 or no answer in `REQUEST_TIMEOUT` (90 s, over Graylog's 60 s) is never resent: `truncated` when
+  `Inconclusive`; 504 or no answer in the client's wait (a request's own timeout cannot lengthen the tenant's 30 s connect + read: connect a backtest tenant with `graylog::http_settings()`, 90 s; `Limits.request_timeout` replaces this once #3698 lands) is never resent: `truncated` when
   rows were read, else `Inconclusive` (never `unreachable`). An answer with a non-empty `errors` is `partial`. Unset
   credentials are `MissingCredential`. Texts are fixed: the vendor's words never reach a result.
 - **Pacing.** A process-wide `Pacer` (120 a minute per tenant) takes every send, a retry included; the transport never
