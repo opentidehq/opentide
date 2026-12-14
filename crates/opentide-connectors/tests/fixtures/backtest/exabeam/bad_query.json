@@ -1,0 +1,13 @@
+{
+  "synthetic": "synthetic: shaped from Exabeam's documentation, not recorded from a tenant (issue 18 records them)",
+  "status": 400,
+  "body": {
+    "errors": [
+      {
+        "code": "BAD_FILTER",
+        "message": "vendor-words-must-not-reach-a-result"
+      }
+    ],
+    "traceId": "vendor-words-must-not-reach-a-result"
+  }
+}

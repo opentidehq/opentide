@@ -126,6 +126,13 @@ pub(super) fn extract(block: &Json, tenant_setup: &Json) -> Result<Extracted, Un
         "the rule is modelled as deactivated past {outcomes} outcomes a day, which is never \
          reported as would_deactivate (unverified, RFC 0023 question 16)"
     ));
+    if to.is_some() {
+        unverified.push(
+            "schedule.end is read as exclusive: whether a run at the end instant itself runs is \
+             not confirmed by a vendor source (unverified)"
+                .to_owned(),
+        );
+    }
 
     Ok(Extracted {
         schedule: Schedule::Interval {
@@ -632,6 +639,28 @@ mod tests {
             extracted.unverified[2],
             "this rule's schedule.lookback 169h is above the vendor's 168h bound"
         );
+    }
+
+    #[test]
+    fn an_end_the_rule_sets_is_named_unverified_and_a_rule_without_one_is_not() {
+        let with_end = ok(
+            r#"{"frequency":"1h","lookback":"2h","end":"2026-03-02T09:30:00Z"}"#,
+            "summary",
+            "detection",
+        );
+        assert_eq!(with_end.unverified.len(), 3);
+        assert_eq!(
+            with_end.unverified[2],
+            "schedule.end is read as exclusive: whether a run at the end instant itself runs is \
+             not confirmed by a vendor source (unverified)"
+        );
+        // a start alone has no end to be unsure of
+        let start_only = ok(
+            r#"{"frequency":"1h","lookback":"2h","start":"2026-03-01T08:00:00Z"}"#,
+            "summary",
+            "detection",
+        );
+        assert_eq!(start_only.unverified.len(), 2);
     }
 
     #[test]

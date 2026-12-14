@@ -15,6 +15,7 @@ use std::collections::{BTreeSet, HashMap};
 use opentide_schema::platforms::{PlatformId, PlatformKey};
 use opentide_schema::vocab::Vocabularies;
 use opentide_workspace::Workspace;
+use opentide_workspace::validate::backtest::BacktestFinding;
 use opentide_workspace::validate::{CompileCheck, CompileFailure, CompileRule};
 
 use crate::harfanglab;
@@ -85,6 +86,35 @@ impl CompileCheck for Compilers {
                 found
             })
             .collect()
+    }
+
+    fn backtest(
+        &self,
+        ws: &Workspace,
+        config: &opentide_schema::configuration::backtest::BacktestConfig,
+        today: jiff::civil::Date,
+    ) -> Vec<BacktestFinding> {
+        Self::backtest_findings(ws, config, today)
+    }
+}
+
+impl Compilers {
+    /// The catalogue checks of `backtest.toml` ([`crate::backtest::catalogue`]).
+    fn backtest_findings(
+        ws: &Workspace,
+        config: &opentide_schema::configuration::backtest::BacktestConfig,
+        today: jiff::civil::Date,
+    ) -> Vec<BacktestFinding> {
+        // A configuration that does not load is the `configuration` check's
+        // finding; nothing is resolved against it.
+        let Ok(owned) = Owned::new(&Vocabularies::bundled(), &ws.configuration().resolved) else {
+            return Vec::new();
+        };
+        let cx = owned.context(ws.index());
+        crate::backtest::catalogue::check_with(config, today, || {
+            crate::backtest::catalogue::Catalogue::of_workspace(&cx)
+        })
+        .findings
     }
 }
 

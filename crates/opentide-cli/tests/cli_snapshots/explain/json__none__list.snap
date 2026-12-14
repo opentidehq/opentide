@@ -45,6 +45,14 @@ exit: 0
       "meaning": "An `[[exceptions]]` entry of `backtest.toml` has no `reason`, `owner` or `expires`, or sets no budget key."
     },
     {
+      "code": "backtest_exception_overlap",
+      "meaning": "Two `[[exceptions]]` entries for one rule both list a tenant, or both list none."
+    },
+    {
+      "code": "backtest_exception_stale",
+      "meaning": "An `[[exceptions]]` entry names a rule the catalogue does not have, or a tenant the rule does not deploy to."
+    },
+    {
       "code": "backtest_exception_too_long",
       "meaning": "An `[[exceptions]]` entry's `expires` is more than `max_exception_days` after today (UTC)."
     },
@@ -57,8 +65,16 @@ exit: 0
       "meaning": "An `[[overrides]]` entry of `backtest.toml` has no `name` or no `conditions`, or an `[[exceptions]]` entry has no `name` or no `rule`."
     },
     {
+      "code": "backtest_peak_below_mean",
+      "meaning": "A budget of `backtest.toml`, resolved for some rule and tenant of the catalogue, has `daily_peak` below `daily_mean`."
+    },
+    {
       "code": "backtest_unknown_key",
       "meaning": "A key that `backtest.toml`, or a tenant's `[tenants.backtest]` table, does not take."
+    },
+    {
+      "code": "backtest_unknown_selector",
+      "meaning": "A `[[overrides]]` entry's `conditions` names a platform, tenant, status or severity that does not exist."
     },
     {
       "code": "bitdefender_action_scope",
@@ -2501,13 +2517,13 @@ exit: 0
   "duration_ms": 0,
   "exit_code": 0,
   "failure": null,
-  "message": "622 diagnostic codes",
+  "message": "626 diagnostic codes",
   "next_actions": [],
   "ok": true,
   "schema_version": 1,
   "status": "completed",
   "summary": {
-    "codes": 622
+    "codes": 626
   }
 }
 

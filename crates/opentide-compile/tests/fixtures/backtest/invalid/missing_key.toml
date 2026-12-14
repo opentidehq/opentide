@@ -1,0 +1,4 @@
+# expect: backtest_missing_key
+[[overrides]]
+daily_mean = 2
+daily_peak = 10

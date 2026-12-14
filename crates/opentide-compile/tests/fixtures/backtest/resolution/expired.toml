@@ -1,0 +1,97 @@
+# An expired exception is ignored (Exceptions): the rule gets the budget it would have without it, and the note exception_expired.
+# Pinned today: 2026-12-13. DET-OLD expired yesterday; DET-LAST expires today and still applies.
+# sentinel-dev is not a tenant DET-OLD names, so no exception of that rule covers it and there is no note.
+
+today = 2026-12-13
+
+[config.budget]
+breach = "error"
+
+[[config.exceptions]]
+name = "DET-OLD"
+rule = "9f3c2a1e-0d4b-4c6e-8a2f-1b7d5e3c9a40"
+tenants = ["sentinel-prod"]
+daily_mean = 60
+daily_peak = 150
+breach = "off"
+reason = "Entra ID migration."
+owner = "soc-detection"
+expires = 2026-12-12
+
+[[config.exceptions]]
+name = "DET-LAST"
+rule = "5b8e1c70-3a64-4f0e-9d21-6c4a7e8b2f13"
+daily_mean = 40
+daily_peak = 100
+reason = "Expires today: the last day it applies."
+owner = "soc-detection"
+expires = 2026-12-13
+
+[[case]]
+name = "expired exception ignored"
+rule = "9f3c2a1e-0d4b-4c6e-8a2f-1b7d5e3c9a40"
+platform = "sentinel"
+tenant = "sentinel-prod"
+[case.expect]
+daily_mean = 5
+daily_peak = 25
+breach = "error"
+unmeasured = "error"
+estimated_breach = "error"
+grandfather = true
+level_if_over = "error"
+notes = ["exception_expired"]
+[case.expect.from]
+daily_mean = "[budget]"
+daily_peak = "[budget]"
+max_increase = "[budget]"
+breach = "[budget]"
+unmeasured = "as breach"
+estimated_breach = "as breach"
+grandfather = "[budget]"
+
+[[case]]
+name = "a tenant the expired exception never covered"
+rule = "9f3c2a1e-0d4b-4c6e-8a2f-1b7d5e3c9a40"
+platform = "sentinel"
+tenant = "sentinel-dev"
+[case.expect]
+daily_mean = 5
+daily_peak = 25
+breach = "error"
+unmeasured = "error"
+estimated_breach = "error"
+grandfather = true
+level_if_over = "error"
+notes = []
+[case.expect.from]
+daily_mean = "[budget]"
+daily_peak = "[budget]"
+max_increase = "[budget]"
+breach = "[budget]"
+unmeasured = "as breach"
+estimated_breach = "as breach"
+grandfather = "[budget]"
+
+[[case]]
+name = "expires today still applies"
+rule = "5b8e1c70-3a64-4f0e-9d21-6c4a7e8b2f13"
+platform = "splunk"
+tenant = "splunk-soc-emea"
+[case.expect]
+daily_mean = 40
+daily_peak = 100
+breach = "error"
+unmeasured = "error"
+estimated_breach = "error"
+grandfather = true
+level_if_over = "error"
+notes = []
+[case.expect.from]
+daily_mean = "exception DET-LAST"
+daily_peak = "exception DET-LAST"
+max_increase = "[budget]"
+breach = "[budget]"
+unmeasured = "as breach"
+estimated_breach = "as breach"
+grandfather = "[budget]"
