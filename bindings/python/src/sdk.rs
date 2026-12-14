@@ -23,6 +23,7 @@ use pyo3::prelude::*;
 use pyo3::types::PyType;
 use serde::Serialize;
 
+mod backtest;
 mod tenants;
 
 use opentide::lint::{LintCheck, LintFinding, LintReport, LintStatus, LintSummary, NextAction};
@@ -483,6 +484,8 @@ impl<'a> From<&'a LintReport> for LintJson<'a> {
 /// operations, and [`SdkError`].
 #[pymodule(submodule, name = "sdk")]
 pub mod module {
+    #[pymodule_export]
+    use super::backtest::plan;
     #[pymodule_export]
     use super::tenants::{Canceller, Connection, TenantConfig, capabilities, platforms};
     #[pymodule_export]

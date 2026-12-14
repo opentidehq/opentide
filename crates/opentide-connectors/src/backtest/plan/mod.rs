@@ -181,6 +181,22 @@ pub enum Warning {
     StreamingReadsTheClock,
 }
 
+impl Warning {
+    /// Its fixed word, as the document prints it.
+    pub const fn code(self) -> &'static str {
+        match self {
+            Self::RetentionExceeded { .. } => "retention_exceeded",
+            Self::EveryOverAnHour => "every_over_an_hour",
+            Self::PhasesIgnored => "phases_ignored",
+            Self::NativeNotAllowed => "native_not_allowed",
+            Self::PhasesLimited => "phases_limited",
+            Self::CostBoundTooLow => "cost_bound_too_low",
+            Self::SpanTooFine => "span_too_fine",
+            Self::StreamingReadsTheClock => "streaming_reads_the_clock",
+        }
+    }
+}
+
 /// The plan for one rule on one tenant: what `--plan` prints and the executor
 /// runs.
 #[derive(Debug, Clone, PartialEq)]

@@ -59,7 +59,7 @@ The names are the spec's, spelled as `--json` prints them. Every enum has `name(
 | `Status` | `skipped`, `unreachable`, `unsupported`, `would_deactivate`, `excepted`, `grandfathered`, `over`, `incomplete`, `no_data`, `within`, in the order the first that applies is taken | Statuses and levels |
 | `Level` | `off`, `info`, `warning`, `error`, in that order (`off` lowest) | Terminology |
 | `LowerBound` | `truncated`, `aborted`, `partial`, `timed_out`, `quota_exhausted` | Completeness |
-| `Note` | `clipped`, `sampled`, `streaming`, `retention_limit`, `self_check_mismatch`, `time_relative_query`, `state_reset`, `exception_pending`, `exception_expired`, `config_changed` | Completeness |
+| `Note` | `clipped`, `sampled`, `streaming`, `retention_limit`, `self_check_mismatch`, `time_relative_query`, `state_reset`, `exception_pending`, `exception_expired`, `config_changed`, `job_may_remain` | Completeness |
 | `PlanKind` | `native`, `folded`, `per_run`, `estimate` | Output |
 | `Fidelity` | `native`, `replayed`, `estimated` | Fidelity |
 | `SkipReason` | `unchanged`, `retired` | Statuses and levels |
@@ -354,6 +354,58 @@ Only a `429` is sent again, on the pacer, after its `Retry-After` or `X-RateLimi
 the aggregate's `to` is taken as inclusive (a request asks `end` less a millisecond), buckets are anchored at
 `from`, a facet's limit is 1,000 (100 with several), and Logs Aggregate allows a few hundred requests an hour
 (the pace is 250). The capability stays `no`.
+
+**Datadog's historical job (11j)** is `backtest/datadog_jobs.rs`, called from `native()` of 11i's backtester (no second
+`Backtester`); `datadog.rs`'s list stays strict, and `tests/backtest_read_only.rs`'s `ALLOWED_WRITES` allows the one
+job endpoint in `datadog_jobs.rs` and nowhere else (`datadog_jobs.rs` has its own list, which also forbids converting a
+job result into a signal, which notifies). **The promise: a job we create is always deleted, or else reported.**
+
+- **The opt-in fails closed.** `native()` refuses, sending nothing, unless the backtester was told about the tenant by
+  the new trait hook `Backtester::configure(&Tenant, &tenant::Backtest)`, which allows the tenant's full label only when
+  `Backtest::native(NativeWrite::Job)` is `Allowed` (`native_jobs = true` and the setup credential) and **withdraws** it
+  otherwise. The list is the instance's own. The command (#3667) calls `configure` right after `backtest_connection`
+  (`TODO(#3667)` on the hook).
+- **A job outlives its request.** The executor drops a request on cancel or deadline, so a job's lifecycle (create,
+  poll, signals, cleanup) is a task of its own that owns its cleanup; the request only awaits it. A cancel, or the
+  request dropped, fires the task's token and the task cancels and deletes. `Backtester::settle` (a new trait hook,
+  awaited by `execute` before it returns, bounded) waits for what is left. The create is sent on a token of its own and
+  never resent (only a `429`, which was not executed, is). A create whose outcome is unknown (cut, reset, `5xx`, an
+  unreadable `2xx`) looks the job up by its unique name (`opentide backtest: <rule> [<run id>]`, `GET .../jobs`) and
+  deletes it, else the error says a job so named may remain. The lookup **pages through every job** (100 a page, until
+  an empty page, at most 50 pages), matching the exact name; "not found" is said only after a complete scan, and a scan
+  cut (an error, the page cap, a page repeated) means the job may remain. A create that never connected (not sent)
+  does not say "may remain".
+- **"May remain" does not depend on anyone listening** (backtest 1.4). When a job cannot be confirmed gone, the task
+  logs an ERROR with fixed text and the job's name (stderr at the default verbosity, never stdout, so `--format json`
+  stays pure) and keeps it on a list of the run; `settle` (scoped to the `execute` call that made the job, never
+  aborting a live job's task, bounded by constants: the create's read timeout, `CLEANUP_WAIT` and a margin) returns it
+  and `execute` adds the note `job_may_remain` to the measurement (without the name). A `settle` whose bound runs out
+  puts each unfinished job on that list too. The note survives an error: a run that fails and leaves a job returns
+  `ExecError::JobMayRemain` (its `reason` and `cause()` are the failure's), which the command's `unreachable` result
+  turns into the note; a cancelled run is not wrapped (nothing is reported for the tenant). The log line is at ERROR
+  so that `--quiet` prints it, and the job's task carries the caller's `tracing` dispatcher, since the CLI sets its
+  log layer for the calling thread only.
+- **Ctrl-C** (`TODO(#3667)`, on `Backtester::settle`). `settle` is bounded (`SETTLE_WAIT`, 160 s), longer than the
+  CLI's 5 s interrupt grace. The backtest command must keep the process alive on the first Ctrl-C while `settle`
+  runs (saying that Datadog jobs are being cleaned up and that a second Ctrl-C abandons them), not run `execute`
+  under a `select!` that drops it, and on a second Ctrl-C or when the grace runs out print every name of
+  `datadog_jobs::pending_jobs()` (jobs created and not confirmed deleted, and those that may remain) to stderr.
+- **Cleanup is outside every pace.** The job's own requests (create, poll, signals) take a pace of their own, apart from
+  Logs Aggregate's; cancel and delete take none (a `429` is still waited out) and count `CLEANUP_WAIT` from the first
+  send. A delete that fails is reported in place of the count (`Inconclusive`, naming the job, and saying when nothing
+  was sent), or logged beside the run's own failure.
+- **A chunk** (`Limits.native_chunk`, 7 days) is one job: a `jobDefinition` of the compiled rule with every case's
+  notifications emptied (`fromRule` needs a deployed rule), polled for `jobStatus` (5 s doubling to 1 min, 20 minutes of
+  the pace's clock), then `.../histsignals` (paged, clamped to the half-open window, at most 50 pages: past that
+  `truncated`). One job at a time. Failures are the connector's classes with fixed words; a `failure.reason` is read by
+  its code (`rule_configuration` is `Refused`, anything else `Inconclusive`; nothing yet reads it as "shrink the chunk").
+  A job id the tenant gives is used only when it is letters, digits, `-`, `_` and `.`.
+- **Unverified until 18 probes a tenant (RFC question 12):** the `jobStatus` values (`DONE`, `STOPPED` are guesses), the
+  unit of `from` and `to` (milliseconds), `signalOutput: false`, the index (`cloud_siem`; log signals may live in another),
+  the maximum range and concurrency, that a job with no notifications notifies no one, the list's paging and sorting
+  parameters, and whether a job object expires (the file deletes it).
+- **Least privilege:** the Cloud SIEM rules-write scope (create, cancel), rules read (the job), signals read, and the
+  right to list and delete a job.
 
 ### The capability column
 
@@ -960,8 +1012,9 @@ tenant's default otherwise. Every other platform names its sources in the query 
   read-only credential, which the spec recommends, may be refused the view. The read is **sent once** (`data_view_once`: the
   transport does not resend it, because a resend would not pass the executor's pacer) and its other outcomes are mapped as a
   search's are: a `401` is the credential (`unreachable`, `credentials`); a `429` is the quota and a gateway answer or no
-  answer in time a timeout, each an `incomplete` result with nothing searched; any other server error is a view that could
-  not be read (`unsupported`). An unset credential, an unreachable tenant and a cancelled run are the tenant's. The
+  answer in time a timeout, each an `incomplete` result with nothing searched; any other server error is the tenant's
+  (`unreachable`, with its status): it is transient, not a fact about the rule, so only the definite answers above are
+  `unsupported`. An unset credential, an unreachable tenant and a cancelled run are the tenant's. The
   resolution is read once per execution and its self-check fallback reuses it (one `GET`, not one per chunk or per
   fallback); a later execution of another rule on the same view reads it again.
   The one place that reads the marker is `resolve_scope`, beside a guard in `indices()` that refuses an unresolved marker.

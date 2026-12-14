@@ -55,6 +55,7 @@ pub struct Fake {
     source_calls: AtomicUsize,
     native_calls: AtomicUsize,
     in_flight: AtomicUsize,
+    settled: AtomicUsize,
     /// The most requests that were in flight at once.
     pub most_in_flight: AtomicUsize,
 }
@@ -85,6 +86,7 @@ impl Fake {
             source_calls: AtomicUsize::new(0),
             native_calls: AtomicUsize::new(0),
             in_flight: AtomicUsize::new(0),
+            settled: AtomicUsize::new(0),
             most_in_flight: AtomicUsize::new(0),
         }
     }
@@ -97,6 +99,12 @@ impl Fake {
             self.source_calls.load(Ordering::SeqCst),
             self.native_calls.load(Ordering::SeqCst),
         )
+    }
+
+    /// How many times the executor waited for what the backtester left
+    /// running (`Backtester::settle`).
+    pub fn settled(&self) -> usize {
+        self.settled.load(Ordering::SeqCst)
     }
 
     /// How many requests of every kind were asked.
@@ -128,6 +136,11 @@ impl Drop for Leave<'_> {
 impl Backtester for Fake {
     fn limits(&self) -> Limits {
         self.limits
+    }
+
+    fn settle(&self) -> BoxFuture<'_, Vec<String>> {
+        self.settled.fetch_add(1, Ordering::SeqCst);
+        Box::pin(async { Vec::new() })
     }
 
     fn counts_scope_source(&self) -> bool {

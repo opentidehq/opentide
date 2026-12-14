@@ -108,9 +108,32 @@ pub enum ExecError {
     /// The run was cancelled (Ctrl-C): nothing is reported for the tenant.
     #[error("interrupted")]
     Cancelled,
+    /// The run failed with the error inside, and a job it created on the
+    /// tenant may remain (backtest 1.4): the result is the inner error's
+    /// (`reason` is its), with the note `job_may_remain`. The job's name is on
+    /// standard error, never in the report. A cancelled run is not wrapped:
+    /// it reports nothing for the tenant.
+    #[error("{0}")]
+    JobMayRemain(Box<ExecError>),
 }
 
 impl ExecError {
+    /// The failure itself, under the mark of a job that may remain.
+    #[must_use]
+    pub fn cause(&self) -> &ExecError {
+        match self {
+            Self::JobMayRemain(error) => error.cause(),
+            error => error,
+        }
+    }
+
+    /// Whether a job the run created may remain on the tenant: the result
+    /// carries the note [`Note::JobMayRemain`].
+    #[must_use]
+    pub fn job_may_remain(&self) -> bool {
+        matches!(self, Self::JobMayRemain(_))
+    }
+
     /// The class a result reports as its `reason`: a fixed word, never the
     /// vendor's text, a URL or a variable's value.
     pub fn reason(&self) -> &'static str {
@@ -120,6 +143,7 @@ impl ExecError {
             Self::Unsupported(why) => why.as_str(),
             Self::Simulator(_) => "simulator",
             Self::Cancelled => "interrupted",
+            Self::JobMayRemain(error) => error.reason(),
             Self::Connector(error) => match error {
                 ConnectorError::MissingCredential { .. }
                 | ConnectorError::Authentication { .. }
@@ -190,19 +214,52 @@ pub fn execute_with<'a>(
     simulator: &'a Simulator<'a>,
 ) -> BoxFuture<'a, Result<Measurement, ExecError>> {
     Box::pin(async move {
-        let sent = AtomicU32::new(0);
-        run(
-            backtester,
-            cx,
-            plan,
-            input,
-            simulator,
-            Timestamp::now(),
-            &sent,
-            None,
-        )
-        .await
+        let id = super::NEXT_RUN.fetch_add(1, std::sync::atomic::Ordering::Relaxed) + 1;
+        super::RUN
+            .scope(id, async move {
+                let sent = AtomicU32::new(0);
+                let measured = run(
+                    backtester,
+                    cx,
+                    plan,
+                    input,
+                    simulator,
+                    Timestamp::now(),
+                    &sent,
+                    None,
+                )
+                .await;
+                // What a dropped request left running (a historical job's
+                // cleanup) is waited for, bounded, before the run returns,
+                // and the jobs that may remain on the tenant are reported.
+                let left = backtester.settle().await;
+                with_leftovers(measured, &left)
+            })
+            .await
     })
+}
+
+/// `measured` with the jobs that may remain on a tenant reported.
+fn with_leftovers(
+    measured: Result<Measurement, ExecError>,
+    left: &[String],
+) -> Result<Measurement, ExecError> {
+    if left.is_empty() {
+        return measured;
+    }
+    match measured {
+        Ok(mut measurement) => {
+            if !measurement.notes.contains(&Note::JobMayRemain) {
+                measurement.notes.push(Note::JobMayRemain);
+            }
+            Ok(measurement)
+        }
+        // A cancelled run reports nothing for the tenant; the name is on
+        // standard error and in `pending_jobs`.
+        Err(ExecError::Cancelled) => Err(ExecError::Cancelled),
+        Err(error) if error.job_may_remain() => Err(error),
+        Err(error) => Err(ExecError::JobMayRemain(Box::new(error))),
+    }
 }
 
 /// What [`execute`] runs, with `now` given: the effective window starts where
@@ -265,11 +322,9 @@ pub(crate) async fn run(
             // No answer in time: no search can go without its sources, so the
             // execution ends as a search that ran out of time does.
             Err(Lost::QueryTimeout) => gate.halt(0, Halt::TimedOut),
-            // An answer that cannot be read, or a refused one: the sources are
-            // not known, so the rule is not replayed, and no search is sent.
-            Err(Lost::Unreadable | Lost::Dropped) => {
-                return Err(ExecError::Unsupported(UnsupportedScope::DataViewUnreadable));
-            }
+            // `lose` halts the tenant for the other failures of a scope read, so
+            // these are not produced for it; if one ever is, no search is sent.
+            Err(Lost::Unreadable | Lost::Dropped) => gate.halt(0, Halt::TimedOut),
             Ok(_) => {}
         }
     }
@@ -1247,13 +1302,16 @@ impl<'a> Ctx<'a> {
             };
             match answered {
                 Ok(answer) => Ok(answer),
-                Err(error) => Err(self.lose(index, error, auxiliary)),
+                Err(error) => Err(self.lose(index, error, auxiliary, matches!(job, Job::Scope(_)))),
             }
         })
     }
 
-    /// Records what a failed request means for the rest.
-    fn lose(&self, index: usize, error: ConnectorError, auxiliary: bool) -> Lost {
+    /// Records what a failed request means for the rest. A `scope` read is
+    /// every search's sources, so an answer of it that is not a timeout or a
+    /// rate limit (a server error, an answer that cannot be read) is not one
+    /// query's: it halts the tenant with the error, and nothing is searched.
+    fn lose(&self, index: usize, error: ConnectorError, auxiliary: bool, scope: bool) -> Lost {
         match error {
             ConnectorError::Cancelled => self.gate.halt(index, Halt::Cancelled),
             ConnectorError::Refused { .. } if auxiliary => return Lost::Dropped,
@@ -1273,6 +1331,11 @@ impl<'a> Ctx<'a> {
             // Another server error, or an answer that says its count may be
             // incomplete (Elastic's preview with warnings, status 200): that
             // query's lower bound, and the others go on.
+            other @ (ConnectorError::Inconclusive { .. } | ConnectorError::Answer { .. })
+                if scope =>
+            {
+                self.gate.halt(index, Halt::Down(other));
+            }
             ConnectorError::Inconclusive { .. } | ConnectorError::Answer { .. } => {
                 return Lost::Unreadable;
             }
