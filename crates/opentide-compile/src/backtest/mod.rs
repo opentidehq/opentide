@@ -22,6 +22,7 @@
 //! | [`budget_types`] | [`ResolvedBudget`], [`Source`], [`RuleFacts`] | 00 |
 //! | [`extract`] | a block's schedule and alert model, one file per platform | 04a to 04c |
 //! | [`simulate`] | rows to alerts; `signal` and `correlate` | 05a, 05b |
+//! | [`sample`] | a sample of runs extrapolated to the window, with its 90% interval | 08 |
 //! | [`budget`] | `resolve` | 02 |
 //! | [`gate`] | `grade`, `exit_code` | 03 |
 
@@ -102,6 +103,7 @@ pub mod extract;
 pub mod gate;
 pub mod observation;
 pub mod result;
+pub mod sample;
 pub mod schedule;
 pub mod simulate;
 pub mod window;

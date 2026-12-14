@@ -1,0 +1,27 @@
+{
+  "synthetic": true,
+  "answer": {
+    "preview": false,
+    "init_offset": 0,
+    "messages": [],
+    "fields": [
+      {
+        "name": "EventCode"
+      },
+      {
+        "name": "count"
+      }
+    ],
+    "results": [
+      {
+        "EventCode": "4625",
+        "count": "7"
+      },
+      {
+        "EventCode": "4624",
+        "count": "11"
+      }
+    ],
+    "highlighted": {}
+  }
+}

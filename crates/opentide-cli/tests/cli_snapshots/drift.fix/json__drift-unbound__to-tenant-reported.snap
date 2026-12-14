@@ -9,13 +9,13 @@ exit: 1
 {
   "command": "drift fix",
   "duration_ms": 0,
-  "error": "6 findings could not be resolved: no direction, a conflict, a value the repository cannot express, or a state that is only reported",
+  "error": "6 findings could not be resolved: no direction, a conflict, a value the repository cannot express, a state that is only reported, or a deploy that did not start",
   "exit_code": 1,
   "failure": {
     "argument": null,
     "code": "drift_unresolved",
     "crash_log": null,
-    "message": "6 findings could not be resolved: no direction, a conflict, a value the repository cannot express, or a state that is only reported",
+    "message": "6 findings could not be resolved: no direction, a conflict, a value the repository cannot express, a state that is only reported, or a deploy that did not start",
     "suggestion": null
   },
   "findings": [
@@ -117,6 +117,7 @@ exit: 1
       "kind": "rule",
       "platform": "datadog",
       "reason": "never deployed, or its deployment state was lost: a create would leave a second copy",
+      "reason_code": "not_deployed",
       "result": "reported",
       "state": "not_deployed",
       "tenant": "eu",
@@ -128,6 +129,7 @@ exit: 1
       "kind": "rule",
       "platform": "datadog",
       "reason": "never deployed, or its deployment state was lost: a create would leave a second copy",
+      "reason_code": "not_deployed",
       "result": "reported",
       "state": "not_deployed",
       "tenant": "eu",
@@ -139,6 +141,7 @@ exit: 1
       "kind": "rule",
       "platform": "datadog",
       "reason": "never deployed, or its deployment state was lost: a create would leave a second copy",
+      "reason_code": "not_deployed",
       "result": "reported",
       "state": "not_deployed",
       "tenant": "eu",
@@ -150,6 +153,7 @@ exit: 1
       "kind": "rule",
       "platform": "datadog",
       "reason": "never deployed, or its deployment state was lost: a create would leave a second copy",
+      "reason_code": "not_deployed",
       "result": "reported",
       "state": "not_deployed",
       "tenant": "us",
@@ -161,6 +165,7 @@ exit: 1
       "kind": "rule",
       "platform": "datadog",
       "reason": "never deployed, or its deployment state was lost: a create would leave a second copy",
+      "reason_code": "not_deployed",
       "result": "reported",
       "state": "not_deployed",
       "tenant": "us",
@@ -172,13 +177,14 @@ exit: 1
       "kind": "rule",
       "platform": "datadog",
       "reason": "never deployed, or its deployment state was lost: a create would leave a second copy",
+      "reason_code": "not_deployed",
       "result": "reported",
       "state": "not_deployed",
       "tenant": "us",
       "uuid": "00000000-0000-4000-8051-000000000005"
     }
   ],
-  "message": "6 findings could not be resolved: no direction, a conflict, a value the repository cannot express, or a state that is only reported",
+  "message": "6 findings could not be resolved: no direction, a conflict, a value the repository cannot express, a state that is only reported, or a deploy that did not start",
   "next_actions": [],
   "ok": true,
   "platforms": [

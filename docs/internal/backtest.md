@@ -104,7 +104,7 @@ replacement of one function body inside one file.
 | `analysis::backtest::classify` and the rest | `(LanguageId, &str) -> QueryShape`, `time_relative`, `rebase` (`-> Result<Rebase, NotRebasable>`, below), `source_filter`, each dispatching to a language's file | `backtest/{kql,spl,cql,exabeam,lucene}.rs` | 06a, 06b |
 | `plan::plan` | `(&PlanInput) -> Result<Plan, NotModelled>`; a `PlannedQuery` holds its `PlannedRequest` (rows, bins, source or native, with text and language), its label and its `(phase, run)` | `plan.rs` | 07 |
 | `exec::execute` | `(&dyn Backtester, TenantContext, &Plan, ExecInput) -> BoxFuture<Result<Measurement, ExecError>>`; `ExecInput` holds the window, the time budget left of `timeout`, and the cache | `exec.rs` | 08 |
-| `CacheKey::of` | `(&Json, &AlertModel, &str, &Window) -> Result<CacheKey, NotModelled>` | `cache.rs` | 08 |
+| `CacheKey::of` | `(&Json, &AlertModel, &str, &Window) -> CacheKey` (infallible: a SHA-256 of the four, each length-prefixed); `exec` puts everything else that changes an answer in the first (below) | `cache.rs` | 08 |
 
 `rebase` returns `Result<Rebase, NotRebasable>` (changed in 06a, #3642, with the orchestrator's approval; nothing
 called it before):
@@ -193,8 +193,8 @@ security error, is `Authentication`, and the executor falls back to a replay). R
 hands one `native()` request. Elastic sets it to one UTC day so daily counts stay whole. Kibana's preview has
 60 seconds of wall-clock per call (`PREVIEW_TIMEOUT`), so `native()` splits its window into preview calls itself:
 the first replays 6 runs, the next are sized from how long it took (`invocations_per_call`), and every internal
-boundary is a `state_reset`. A backtest tenant must be connected with `backtest::elastic::http_settings()`
-(75 s), because the transport gives every call the tenant's read timeout. A 502 or 504 from a proxy in front of
+boundary is a `state_reset`. A backtest tenant's client waits `Limits.request_timeout`
+(`PREVIEW_WAIT`, 75 s), which `backtest_connection` applies, because the transport gives every call the tenant's read timeout. A 502 or 504 from a proxy in front of
 Kibana is `Inconclusive` (the tenant answered): the planner should shrink the call, not call the tenant
 `unreachable`. Sentinel maps its cut query to `truncated` because its chunk still holds a partial table; a cut
 Elastic preview returns no counts at all, so "cannot say" (`Inconclusive`) is the honest answer, and the executor
@@ -424,7 +424,7 @@ a lookup file, a context table) is `Unknown`, and `Unsupported` to rebase where 
 |---|---|---|---|---|
 | CQL | filters, `case`/`match`, `:=`, calls of per-event functions | an aggregating function, `[count()]`, `join`, `selfJoinFilter`, `sample`, `defineTable`, `remoteTable`, `head`/`tail`/`sort`/`top` | `now()` becomes epoch milliseconds; `start()`/`end()` are time-relative and `Unsupported` | every function of `data/catalogs/cql/functions.toml` is in `FUNCTIONS` |
 | Exabeam | a filter, `FROM`, `WHERE`, `SELECT` of fields and `RGX_EXTRACT`, `ORDER-BY` | `GROUP-BY`, `COUNT`/`MIN`/`MAX`/`SUM`/`AVG`, `SELECT DISTINCT`, `LIMIT`, `FOREACH` | none: absolute ranges only, so the text is its own rebase | the five aggregates and `RGX_EXTRACT` are in `COLUMN_FUNCTIONS` |
-| Lucene (Graylog, Carbon Black) | every query that parses (one grammar serves both dialects) | none: a Graylog aggregation is the block's `series`/`group_by`, which the alert model reads | no function; date math in a range bound, quoted or not, or after a comparison (`[now-1h TO now]`, `t:>now-1h`) is time-relative and `Unsupported` | the corpus (`tests/backtest_classify.rs`) |
+| Lucene (Graylog, Carbon Black) | every query that parses (one grammar serves both dialects) | none: a Graylog aggregation is the block's `series`/`group_by`, which the alert model reads | no function; date math in a range bound, quoted or not, or after a comparison, quoted or not, behind any modifier or group (`[now-1h TO now]`, `t:>now-1h`, `NOT t:>="now-1d"`, `t:(>="now-1d")`) is time-relative and `Unsupported` | the corpus (`tests/backtest_classify.rs`) |
 
 SentinelOne's PowerQuery and Datadog's search syntax need no classification: their plan is always `Estimate`
 (streaming), and neither is a language of this crate. This issue adds none.
@@ -444,10 +444,10 @@ names no useful source: never a partial filter.
 
 | Language | Sources | `count_query` | `None` when |
 |---|---|---|---|
-| KQL | `Shape.tables`, once each (a `let`-bound name is not one) | `['T'] \| count`, or `union ['A'], ['B'] \| count`; names are always bracket-quoted | no table (`print`, `datatable`); a wildcard (`*`, `Sign*`, a `union` or `search` leg), a table of another database, a stored function or `table()` (a quoted wildcard would count 0, and the others are sources the shape does not list); no parse |
+| KQL | `Shape.tables`, once each (a `let`-bound name is not one) | `['T'] \| count`, or `union ['A'], ['B'] \| count`; names are always bracket-quoted | no table (`print`, `datatable`); a wildcard (`*`, `Sign*`, a `union` or `search` leg), a table of another database, a stored function, `table()`, `external_table()`, `materialized_view()`, a `let` function or an alias of one called with an argument (which may be a table), an `as` alias in any case, a piped `find`, or the subquery of a `partition` or `mv-apply` (which the parser reads as an unknown operator) (a quoted wildcard would count 0, and the others are sources the shape does not list or names it takes for tables); no parse |
 | SPL | the `index=` (or `index IN (...)`) values of the first search, else `sourcetype=`, else `source=`; `(index=a OR index=b)` is two | those terms with the narrowing ones, `\| stats count` | `index=*`; a negated or non-equality term; two of the primary field; a top-level `OR`; a first stage that is not a search; a subsearch, `join`, `append`, `appendcols`, `union`, `multisearch`, `tstats`, `from`, a lookup or a macro anywhere (another source) |
-| CQL | the leading `#repo=` / `#type=` tags, as one entry | `<tags> \| count()` | the query starts with a free-text term, a field or another tag; `#repo=*`; a repeated tag; `join`, `selfJoin`, `selfJoinFilter`, `correlate`, `defineTable`, `readFile`, a saved query, a parameter or an unknown function anywhere |
-| Exabeam | the `product` values of the first statement (else `vendor`) | the `product` and `vendor` terms, joined with `AND` | no top-level conjunct on either field; two of the primary field; a comparison, range or negated term |
+| CQL | the leading `#repo=` / `#type=` tags, as one entry | `<tags> \| count()` | the query starts with a free-text term, a field or another tag; `#repo=*`; a repeated tag; `join`, `selfJoin`, `selfJoinFilter`, `correlate`, `defineTable`, `readFile`, `readPersistedAggregation`, a saved query, a parameter or an unknown function anywhere |
+| Exabeam | the `product` values of the first filter of the first statement (else `vendor`) | the `product` and `vendor` terms of that filter, joined with `AND` | no top-level conjunct on either field; two of the primary field; a comparison, range or negated term; the filter follows a `GROUP-BY`, `LIMIT`, aggregate or `DISTINCT`; a column is aliased as `product` or `vendor` |
 | Lucene (Graylog, Carbon Black) | none | none: the query is the detection logic | always. The Graylog backtester counts its streams; Carbon Black's reports that it cannot say |
 
 **Exabeam's `|`.** Between statements it is a pipeline, not a union: each statement works on the output of the one
@@ -468,6 +468,62 @@ never folded. The orchestrator approved this on #3705, because it errs on the sa
 **YARA-L: done in 11h.** The issue lists the events block's source filter, but `LanguageId::Yaral` answers `None`
 here. The SecOps backtester (11h, #3656) builds its own data-presence count from the events block, since that count
 is a SecOps API shape and not query text.
+
+## 6c. What the executor decides (issue 08)
+
+`exec::execute` (and `execute_with`, the simulator injected) sends a `Plan` and returns one `Measurement`. It adds
+`Plan.fallback` and `Phase.population` / `Phase.population_by_day` to the planner's types, `Limits.request_timeout`
+to the platform's, `Measurement.phase_peak` to the result's, and `compile::backtest::sample` for the extrapolation.
+
+- **Sent, shared, paced.** Every request of a plan (and the `retention()` call, which is not counted in
+  `queries_sent`) goes through one place: the tenant's permits (`Limits.concurrency`), its pacer
+  (`Limits.per_minute`), the deadline (`ExecInput.budget`) and the cancellation token. The permits and pacer are a
+  process-wide map keyed on the tenant label, concurrency and rate, so rules that run side by side share a tenant's
+  capacity. The plan's futures are polled together by `runtime::all`, which re-polls each pending one on every wake:
+  quadratic in the plan's queries, which `max_queries_per_rule` bounds.
+- **Retries and pace.** The executor paces once per request and does not count an attempt a backtester sends
+  again, so a backtester that resends must do so under its own pace, which holds the resend to the vendor's
+  rate (Sentinel and Elastic resend after a 429, 502, 503, 408 or 401 under their own `Pace`; the executor's pacer
+  does not resend). `backtest_connection` builds the tenant's client with `exec::http_settings(&limits, &settings)`
+  from the platform's own `limits()`, so its read timeout is at least `Limits.request_timeout`; a request's own
+  timeout cannot lengthen the client's. A caller does not call `http_settings` itself.
+- **Failure classes.** `Refused` on a main query is `ExecError::Rejected`; every `ExecError` is reported `unreachable` (level
+  `unmeasured`) with `reason()` as its reason, `Rejected` included, never `unsupported`, which would pass at `info`; a
+  credential the tenant does not accept must be `ConnectorError::Authentication` (`unreachable`, `credentials`),
+  because `Refused` cannot say which. A refused source count or self-check run is dropped, not fatal. `Timeout`,
+  `QueryTimedOut`, `Gateway` and `Inconclusive` 408, 502, 503 and 504 are `timed_out` (one query's, the others
+  go on); an unreadable answer, another `Inconclusive` 5xx, or an `Inconclusive` 200 (Elastic's preview with
+  warnings) is `partial`; a 429 is the quota; every other failure of the tenant is `ExecError::Connector` (`unreachable`) and nothing is
+  sent after it. Of several failures the one of the earliest request in the plan is reported.
+- **`quota_exhausted`** is the backstop: an `Inconclusive` 429 that outlasted the retries halts the sends and keeps
+  what finished. The spec also requires an implementation to meter Defender's query time per tenant *before*
+  Defender blocks the tenant's hunting; that proactive meter is not here (#3708).
+- **Folded replay.** The queries with `run: None` are the folded ones, those with `run: Some` beside them in a
+  folded plan are the self-check's. The self-check compares, for three runs, the simulator on the run's own rows
+  with the simulator on the folded rows inside the run's span. It is skipped when a folded query was lost, or the
+  rows were `truncated`, `partial`, `timed_out` or out of quota, so a transient 504 is not a bug report. On a
+  mismatch the executor runs `Plan.fallback` (run by run, sampled past the cost bound) with `self_check_mismatch`;
+  a fallback that fails, or runs out of time or quota, leaves the folded count with `self_check_mismatch`,
+  `estimated` and a lower bound. With no fallback the folded count is kept as `estimated`.
+- **Rows of several queries** merge so that a row both spans cover counts once (as often as the query that saw it
+  most), and a row only one span covers is summed. A count query's bins expand to rows, at most one million per
+  execution.
+- **`--phases N`.** The phase with the highest `daily_mean` gives `daily`; the busiest day over every phase is
+  `Measurement.phase_peak`, the guardrail flags are OR-ed, and the widest peak interval is kept.
+- **Sampling.** `sample::extrapolate` takes one stratum per UTC day: the day's runs before sampling
+  (`Phase.population_by_day`, from the window's first day; where the plan leaves it empty, `population` spread
+  evenly and rounded up, an approximation that errs high) and the alerts of each sampled run. The estimate is
+  `population x mean`; the variance has the finite-population correction and a Poisson floor; a sample of zeros is
+  bounded by the rule of three. `daily_mean` and `daily_peak` are checked on the upper bounds. `would_deactivate` of a
+  sampled phase also holds when a verified one-day guardrail is under the peak's upper bound. `schedule.runs` is the
+  population, not the sample.
+- **The effective window** starts at the first run whose whole read span is in the data (`now` less the
+  shorter of the block's and the tenant's retention): for a sampled phase, the first run of the population, which is
+  `data_from + lookback + delay`.
+- **The cache key** is `CacheKey::of` over: the plan (every request, the kind, phases, fallback, notes), the
+  schedule and retention, the row cap, a schema number and the build's version, the platform and tenant, the alert
+  model and the window. A result cut short (`timed_out`, `quota_exhausted`, `partial`, `aborted`) is not cached;
+  `truncated` is.
 
 ## 7. Verus
 
@@ -658,6 +714,29 @@ calls the same function, so the two cannot drift:
 
 **Fixtures.** Same layout and rules as 04a, run by `tests/backtest_extract_b.rs`; every `# Source:` host is the vendor's
 and every fixture that does not extract has its exact reason pinned in `the_unsupported_fixtures_say_exactly_why`.
+
+## 11c. The Splunk backtester
+
+Issue [#3651](https://github.com/opentidehq/opentide/issues/3651) fills `crates/opentide-connectors/src/backtest/splunk.rs`.
+A run is a search job (`POST search/jobs`, polled, then its results in pages of 10,000) with the span as `earliest_time` and
+`latest_time` and its end as `now`; the rule's text is sent as it is (`Rebase::JobParameter`) with stages appended
+(`eval opentide_at`, then `table` or `bin` and `stats`), and the whole is parsed again on the syntax tree and must end in
+exactly those stages. A text that does not parse, or has a command that writes (`outputlookup`, `collect`, `sendalert`,
+`delete`, ...), is refused and nothing is sent. A macro is expanded through the tenant's read-only `search/parser` (up to 8 levels) and the expansion is checked the same way; a parser that fails, or a macro left after 8 levels, refuses the text.
+
+- **Never a smaller count with no flag.** A finalized job (`isFinalized`, after `max_time`), a gateway `504`, the request's
+  timeout and 500,000 rows are `truncated`; a `WARN`, `ERROR` or `FATAL` message (by its type, never its text) is
+  `partial`; a failed or cancelled job is an error; fewer rows than the job's `resultCount`, or more than 500,000, are `truncated` (exactly 500,000 is complete). A `401` or `403` is a refused credential (`unreachable`). A cut creation of a job is never sent again. A row with no `_time` is read at a literal, the last second of the span, never `now()`.
+- **Retention.** Per index, `| rest /services/data/indexes` (`SplunkBacktest::retention_by_index`). The trait takes no source,
+  so `retention()` answers the **conservative minimum**: the shortest `frozenTimePeriodInSecs` over the enabled indexes, which
+  can report `clipped` too early and never counts a day without data as quiet. Splunk retention stays the conservative minimum
+  until [#3709](https://github.com/opentidehq/opentide/issues/3709) (`retention(cx, sources)` for every platform).
+- **Pace.** Two jobs at a time (below the smallest role quota, `srchJobsQuota` 3) and 120 requests a minute, each resend
+  through the pacer; Splunk states no rate.
+- **Unverified**, until a recorded answer exists (the fixtures are synthetic, the capability stays `no`): the v1 endpoints on
+  every version, `isFinalized` after `max_time`, the type codes of `messages`, `now` as a job parameter, and `max_count` above
+  a tenant's `maxresultrows`.
+
 
 ## 11f. The Graylog backtester
 
