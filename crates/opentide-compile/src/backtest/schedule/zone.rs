@@ -41,6 +41,8 @@ const OUT_OF_RANGE: NotModelled =
 /// A time zone: UTC, or one of the database's.
 #[derive(Debug, Clone)]
 pub(super) struct Zone {
+    /// The name it was asked for.
+    name: String,
     /// `None` is UTC, which needs no database.
     tz: Option<TimeZone>,
 }
@@ -49,13 +51,19 @@ impl Zone {
     /// The zone `name` (`UTC`, `Etc/UTC`, or an IANA name of the database).
     pub(super) fn get(name: &str) -> Result<Self, NotModelled> {
         if matches!(name, "UTC" | "Etc/UTC") {
-            return Ok(Self { tz: None });
+            return Ok(Self {
+                name: name.to_owned(),
+                tz: None,
+            });
         }
         // The embedded copy only: `TimeZone::get` would read the host's tzdata
         // first.
         let (iana, data) = jiff_tzdb::get(name).ok_or(UNKNOWN)?;
         TimeZone::tzif(iana, data)
-            .map(|tz| Self { tz: Some(tz) })
+            .map(|tz| Self {
+                name: name.to_owned(),
+                tz: Some(tz),
+            })
             .map_err(|_| UNKNOWN)
     }
 
@@ -81,6 +89,11 @@ impl Zone {
     /// that clock.
     pub(super) fn local(&self, t: i64) -> i64 {
         t + self.offset(t)
+    }
+
+    /// The name the zone was asked for.
+    pub(super) fn name(&self) -> &str {
+        &self.name
     }
 
     /// The gaps (a clock jump forward) whose shifted times can fall in

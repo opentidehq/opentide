@@ -17,7 +17,7 @@
 
 use std::collections::BTreeMap;
 
-use super::civil::{DAY, days_from_civil, weekday};
+use super::civil::{DAY, civil_from_days, days_from_civil, weekday};
 use super::zone::Zone;
 use crate::backtest::NotModelled;
 
@@ -26,9 +26,6 @@ const UNREADABLE: NotModelled =
 const TOO_MANY: NotModelled = NotModelled::new("schedule::runs (more than 1,000,000 runs)");
 const TOO_LONG: NotModelled =
     NotModelled::new("schedule::runs (a recurrence rule over more than 10,000,000 periods)");
-const INTERVAL_GAP: NotModelled = NotModelled::new(
-    "schedule::runs (an INTERVAL over 1 with BYHOUR across a clock change that skips a time)",
-);
 const UNKNOWN_KEY: NotModelled =
     NotModelled::new("schedule::runs (a recurrence rule key it does not model)");
 /// The keys a rule may have: the others are refused by name, never ignored.
@@ -389,8 +386,10 @@ impl Rule {
         }
         if fixed {
             let gaps = zone.gaps(lowest, to);
-            if !gaps.is_empty() && self.interval > 1 {
-                return Err(INTERVAL_GAP);
+            if let Some((first, _)) = gaps.first()
+                && self.interval > 1
+            {
+                return Err(self.interval_gap(zone, *first));
             }
             for (first, jump) in gaps {
                 for n in first..first + jump {
@@ -416,6 +415,28 @@ impl Rule {
         let local = zone.local(t);
         let hour = u32::try_from(local.rem_euclid(DAY) / 3_600).unwrap_or(0);
         Ok(self.by_hour.contains(&hour) && zone.instant(local)? == t)
+    }
+
+    /// The refusal of a rule with `INTERVAL` over 1 and `BYHOUR` across the gap
+    /// whose first skipped local time is `first`: it names the rule, the zone
+    /// and the skipped time.
+    fn interval_gap(&self, zone: &Zone, first: i64) -> NotModelled {
+        let (year, month, day) = civil_from_days(first.div_euclid(DAY));
+        let into = first.rem_euclid(DAY);
+        let freq = match self.freq {
+            Freq::Secondly => "SECONDLY",
+            Freq::Minutely => "MINUTELY",
+            _ => "HOURLY",
+        };
+        NotModelled::owned(format!(
+            "schedule::runs (a {freq} recurrence with INTERVAL={} and BYHOUR cannot place its runs \
+             across {}'s skipped time on {year:04}-{month:02}-{day:02} {:02}:{:02}; use INTERVAL=1 \
+             or a cron schedule)",
+            self.interval,
+            zone.name(),
+            into / 3_600,
+            into / 60 % 60,
+        ))
     }
 
     /// Fails when `fires` holds more than `cap` distinct instants.

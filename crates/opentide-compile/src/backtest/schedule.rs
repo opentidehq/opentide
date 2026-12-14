@@ -729,8 +729,12 @@ mod tests {
             .collect()
     }
 
-    fn not_modelled(schedule: &Schedule, window: &Window) -> &'static str {
-        schedule.runs(window, Duration::ZERO).unwrap_err().what
+    fn not_modelled(schedule: &Schedule, window: &Window) -> String {
+        schedule
+            .runs(window, Duration::ZERO)
+            .unwrap_err()
+            .what
+            .into_owned()
     }
 
     fn cron_of(expression: &str) -> Schedule {
@@ -2920,15 +2924,29 @@ mod tests {
     }
 
     #[test]
-    fn an_interval_over_one_with_byhour_across_a_gap_is_not_modelled() {
+    fn an_interval_over_one_with_byhour_across_a_gap_is_not_modelled_and_names_the_gap() {
         let rule = zoned_rule(
-            "FREQ=HOURLY;INTERVAL=2;BYHOUR=2",
+            "FREQ=HOURLY;INTERVAL=3;BYHOUR=2",
             "Europe/Paris",
             "2027-03-01T00:00:00",
         );
         assert_eq!(
             not_modelled(&rule, &win("2027-03-27T23:00:00Z", "2027-03-28T03:00:00Z")),
-            "schedule::runs (an INTERVAL over 1 with BYHOUR across a clock change that skips a time)"
+            "schedule::runs (a HOURLY recurrence with INTERVAL=3 and BYHOUR cannot place its \
+             runs across Europe/Paris's skipped time on 2027-03-28 02:00; use INTERVAL=1 or a \
+             cron schedule)"
+        );
+        // another zone and gap: Lord Howe skips 02:00 to 02:30 on 2027-10-03
+        let rule = zoned_rule(
+            "FREQ=MINUTELY;INTERVAL=2;BYHOUR=2",
+            "Australia/Lord_Howe",
+            "2027-01-01T00:00:00",
+        );
+        assert_eq!(
+            not_modelled(&rule, &win("2027-10-02T14:00:00Z", "2027-10-02T17:00:00Z")),
+            "schedule::runs (a MINUTELY recurrence with INTERVAL=2 and BYHOUR cannot place its \
+             runs across Australia/Lord_Howe's skipped time on 2027-10-03 02:00; use INTERVAL=1 \
+             or a cron schedule)"
         );
         // and not across a window with no gap
         assert!(

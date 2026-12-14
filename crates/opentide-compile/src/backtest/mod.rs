@@ -132,17 +132,27 @@ pub use window::{Window, WindowError};
 ///
 /// `what` names the function (`extract::sentinel`, `gate::grade`), so a caller
 /// and a test can tell which stub spoke.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 #[error("{what} is not modelled yet (backtest epic #3632)")]
 pub struct NotModelled {
     /// The function that is not filled in.
-    pub what: &'static str,
+    pub what: std::borrow::Cow<'static, str>,
 }
 
 impl NotModelled {
     /// The answer of the function named `what`.
     pub const fn new(what: &'static str) -> Self {
-        Self { what }
+        Self {
+            what: std::borrow::Cow::Borrowed(what),
+        }
+    }
+
+    /// The answer of a function that names the case it cannot place (a zone, a
+    /// date): the text is built when it is raised.
+    pub const fn owned(what: String) -> Self {
+        Self {
+            what: std::borrow::Cow::Owned(what),
+        }
     }
 }
 
