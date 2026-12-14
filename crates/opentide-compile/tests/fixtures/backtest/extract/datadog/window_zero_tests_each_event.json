@@ -7,11 +7,11 @@
       "OpenSignal": {
         "keep_alive": {
           "nanos": 0,
-          "secs": 3600
+          "secs": 0
         },
         "max_duration": {
           "nanos": 0,
-          "secs": 86400
+          "secs": 0
         }
       }
     },
@@ -34,5 +34,7 @@
     "kind": "streaming"
   },
   "source_note": "the queries read: a from logs",
-  "unverified": []
+  "unverified": [
+    "signal.group_by is not set: Datadog's default is no signal grouping, but the model keeps a signal open for each of the queries' groups [\"@usr.name\"], which can only count more signals"
+  ]
 }

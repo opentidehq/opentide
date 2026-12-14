@@ -37,6 +37,7 @@
   },
   "source_note": "the queries read: a from logs",
   "unverified": [
-    "a real-time rule slides its 900-second window continuously; the model reads consecutive windows of that length"
+    "a real-time rule slides its 900-second window continuously; the model reads consecutive windows of that length",
+    "signal.group_by is not set: Datadog's default is no signal grouping, but the model keeps a signal open for each of the queries' groups [\"@usr.name\"], which can only count more signals"
   ]
 }

@@ -326,38 +326,65 @@ Sysdig and Bitdefender stay `Unsupported::Platform` in their files.
 | Datadog `detection.method: third_party` | a Datadog third_party rule is built on another product's findings, which a backtest does not replay (specs/backtest.md, Scope) |
 | Datadog `detection.method: anomaly` | a Datadog anomaly rule depends on a learned baseline, which only the vendor's engine replays (RFC 0023 A.13) |
 | Datadog `detection.method: impossible_travel` | a Datadog impossible_travel rule depends on a learned baseline, which only the vendor's engine replays (RFC 0023 A.13) |
+| Datadog scheduled rule, `schedule.timezone` not UTC | a Datadog scheduled rule in a time zone other than UTC is not backtested: its runs follow the zone's daylight saving time |
+| SentinelOne correlation, sub-queries with different `matches_required` | a SentinelOne correlation whose sub-queries need different matches_required is not backtested: the alert model holds one count |
 | HarfangLab, Sysdig, Bitdefender | `<platform> has no backtest` (`Unsupported::Platform`) |
 
 Each has a near miss that is replayed: a Datadog `logs`, `audit` or `events` query (only `signals` is not),
-`threshold`, `new_value` and `sequence` (the model's `SOURCES` and `METHOD_KEYS` are walked by a test), an
-Elastic `query` rule, and a Splunk search of `index=risky` or a rule that only raises risk (`actions.risk`).
-A Splunk search is finding-based when it reads `index=risk` or the `Risk` data model at a word boundary: the
-block has no field that says so, so this is the search's text.
+`threshold`, `new_value` and `sequence` (the model's `SOURCES` is walked by a test), an Elastic `query` rule, a
+Splunk search of `index=risky`, and a rule that only raises risk (`actions.risk`); equal SentinelOne counts.
 
-A Datadog `anomaly` or `impossible_travel` rule is `native` only through the historical job (11j). `Extracted` has
-no `requires_native`, so the extraction answers `unsupported` and the planner cannot yet lift it; a field would be
-a change to the scaffold's type, which the orchestrator owns.
+**A Splunk risk detection is recognised by its search**, since the block has no field that says it is
+finding-based: `index=risk` (blanks around `=` and `:`, any case, `index IN (..., risk)`), `datamodel Risk`,
+`datamodel=Risk`, `datamodel:Risk.All_Risk` and the macros `` `get_risk...` ``. Known holes, which are replayed and
+counted: any other macro that expands to the risk index, a subsearch that reads the index through a lookup, and an
+index name built by `eval`. The better fix is to read the SPL syntax tree, which is a later change.
+
+**The learned methods.** A Datadog `anomaly` or `impossible_travel` rule, and an Elastic `machine_learning` rule, are
+`native` only where the vendor's engine replays them (Datadog's historical job, 11j; Elastic's rule preview, 11b
+and #3650). `Extracted` has no field for that and gets none: `extract` answers `unsupported`, and
+`unsupported::native_candidate(platform, block)` names exactly these rules (it shares its predicate with
+`unsupported::kind`), so a planner that can go native calls it and otherwise reports the same reason.
 
 **What each platform reads.**
 
-- **Datadog.** Windows through `window_seconds`, the model's list (`0`, `1m` to `1d`), and the defaults
-  `5m`, `1h` and `1d`. A real-time rule is the model's *sliding* window taken as consecutive windows of that
-  length (`Interval { every: window, lookback: window }`, said in `unverified`); window `0` and `new_value`
-  are streaming. A `sequence` reads its longest step window and has a `Correlation` over the step names with the
-  steps' `within` summed. A scheduled rule is `Schedule::Recurrence` over `detection.window`; its `start` is read
-  in UTC only, since the workspace's `jiff` has no time-zone database: another zone is said, not converted.
-  One case with one whole-number comparison of one query is the `Trigger`; several cases or a compound condition
-  leave it to the replay (said). Every rule dedups by `OpenSignal { keep_alive, max_duration }`;
-  `signal.group_by`, when set, is the model's `group_by` (open signals are keyed on it, 05b); one coarser than the
-  queries' is said, since the trigger is then counted per signal group. A `sequence`'s single `within` is the sum of
-  the steps' `within` (a step with none counts its own `window`), checked, and its lookback is the longest step `window`. `downgrade_non_production` is never read.
+- **Datadog.** Windows through `window_seconds`, the model's list (`0`, `1m` to `1d`), and the defaults `5m`, `1h`
+  and `1d`. A real-time rule is the model's *sliding* window taken as consecutive windows of that length
+  (`Interval { every: window, lookback: window }`, said in `unverified`); window `0` and `new_value` are
+  streaming. Under a threshold window of `0` the model requires `keep_alive` and `max_duration` to be `0`, and an
+  unset one is `0`. A scheduled rule is `Schedule::Recurrence` over `detection.window`, which must not be `0` (a
+  run would read `[t, t)`: unsupported); its `rrule` is checked by the model's `rrule_problem`, its zone by
+  `timezone_ok`, and a zone other than `UTC` or `Etc/UTC` is unsupported until a follow-up reads a time-zone
+  database (the workspace's `jiff` has none). `start` is read as UTC and an error is a reason, not a dropped
+  start. Retention is `None`: A.6 gives 12 to 15 months, and 11i owns it with the historical job.
+- **Datadog, where a condition is evaluated.** A `Trigger` means the simulator applies the condition to each
+  window's raw row count: it is emitted only for one case whose condition is one whole-number comparison of a
+  plain count (the compared query sets none of `sum`, `max`, `count_distinct`), and never for a `sequence`.
+  Every other condition (several cases, a compound or two-query condition, a measure) has no `Trigger` and is
+  evaluated by the backtester (11i) on the aggregates before it returns rows, so nothing is applied twice;
+  `unverified` says which.
+- **Datadog, the signal.** Every rule dedups by `OpenSignal { keep_alive, max_duration }`. Open signals are
+  keyed on `AlertModel.group_by` (05b), which is also what the trigger counts per group: `signal.group_by`, when
+  set, is the model's `group_by` (said when it is coarser than the queries'); when it is not set, Datadog's default
+  is no signal grouping, but the model keeps the queries' `group_by`, which opens a signal for each group and so can
+  only count more signals: said in `unverified`, not hidden. `downgrade_non_production` is never read.
+- **Datadog, a `sequence`.** The steps are the `Correlation`'s labels, in order, `ordered`, `matches_required: 1`:
+  right only because the backtester (11i) evaluates each `steps[].condition` over the step's own window and returns
+  the step matches (the per-step thresholds are in no model field). The step windows do not become the single
+  `within`: it is the sum of `steps[1..].within` (each required, as deploy requires it), which can only be longer
+  than any one chain needs, so it can only count more sequences. The lookback is the longest step `window`.
 - **SentinelOne.** Streaming on the event clock. `Single Event` is one alert per event; `Correlation` is a
-  `Correlation` over `sub_queries` (labels `sub_query_<n>`), `time_window` and `match_in_order`, with
-  the largest `matches_required` (the type holds one count; different counts are said). `cool_off` is read from the
-  block's own `cool_off` key, never from the console's `coolOffSetting` or `coolOffSettings` (opentide#3599), and
-  is whole-rule for `Single Event`, per entity for a `Correlation`, both said.
+  `Correlation` over `sub_queries` (labels `sub_query_<n>`), `time_window` and `match_in_order`, keyed on its
+  `entity` (`model.group_by`, which `correlate` keys on, so hosts A and B never correlate together). Sub-queries
+  with different `matches_required` are unsupported: the largest under-counts one that needs fewer, the smallest
+  over-counts one that needs more. Spans go through `bounded`. `cool_off` is read from the block's own `cool_off` key,
+  never from the console's `coolOffSetting` or `coolOffSettings` (opentide#3599), `""` and `null` are none, and it is
+  per entity for a `Correlation`. For a `Single Event` it is modelled for the whole rule, which is the direction of
+  the error if the vendor's cool-off is per endpoint: a multi-host rule is then under-counted. RFC A.7 does not say
+  which, so it stays whole-rule and says so in `unverified`, which `--plan` prints.
 - **Carbon Black.** Streaming on the event clock, `Dedup::ByColumns(["threat_id"])` (unverified, RFC question 14),
-  30 days of events. The rolling hour has no place in the model and is said.
+  30 days of events. The watchlist named in `--plan` is the block's, else the tenant's `setup.watchlist`, read by
+  the function deploy uses (`carbon_black::watchlist`). The rolling hour has no place in the model and is said.
 
 ## 04b. Schedule and alert model: CrowdStrike, Graylog, Exabeam, Google SecOps
 

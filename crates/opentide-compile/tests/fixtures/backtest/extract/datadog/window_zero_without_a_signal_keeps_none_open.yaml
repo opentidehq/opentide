@@ -1,0 +1,11 @@
+# Source: https://docs.datadoghq.com/security/cloud_siem/detect_and_monitor/custom_detection_rules/create_rule/real_time_rule/
+# Source: RFC 0023 Appendix A.6
+# Behaviour: under a threshold window of 0 an unset keep_alive and max_duration are 0, as the model requires
+block:
+  queries:
+    - query: "@evt.name:authentication @evt.outcome:error"
+      group_by: ["@usr.name"]
+  detection:
+    window: 0
+  cases:
+    - condition: "a > 0"

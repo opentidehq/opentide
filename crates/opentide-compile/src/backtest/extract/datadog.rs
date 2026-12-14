@@ -10,28 +10,46 @@
 //! which is what the estimate over the logs aggregate does. A `sequence` has a
 //! window for each step, and the longest is read. A `new_value` rule has no
 //! window: each event is tested against what was learned. A scheduled rule
-//! (`schedule.rrule`) runs at its recurrences, each over `detection.window`.
+//! (`schedule.rrule`, in UTC) runs at its recurrences, each over
+//! `detection.window`, which must not be `0` (a run would read no events).
 //!
-//! Each case's condition is the trigger when it is one whole-number comparison
-//! of one query; any other is left to the replay, which has the aggregates.
-//! Matches update an open signal per group, which stays open while a case
-//! matches again within `signal.keep_alive` (default 1 h) and closes
-//! `signal.max_duration` (default 1 d) after its first match.
+//! **Where a case's condition is evaluated.** A [`Trigger`] here means the
+//! simulator applies the condition to each window's raw row count, so it is
+//! emitted only for one case whose condition is one whole-number comparison of
+//! a plain count (a query with no `sum`, `max` or `count_distinct`), and never
+//! for a `sequence`. Every other condition has no `Trigger` and is evaluated
+//! by the backtester (11i) on the aggregates before it returns rows, so no
+//! condition is applied twice; each says so in [`Extracted::unverified`].
+//! The same holds for a sequence's steps: its `matches_required` of 1 and the
+//! per-step thresholds are right only because 11i evaluates each
+//! `steps[].condition` over its window and returns the step matches.
+//!
+//! Matches update an open signal, which stays open while a case matches again
+//! within `signal.keep_alive` (default 1 h) and closes `signal.max_duration`
+//! (default 1 d) after its first match; under a threshold window of `0` the
+//! model requires both to be `0` and an unset one is `0`.
 //! `signal.downgrade_non_production` changes a signal's severity, not its
-//! count, so the model never reads it.
+//! count, so the model never reads it. Retention is not stated here (A.6 gives
+//! 12 to 15 months): 11i owns it with the historical job.
 
 use std::time::Duration;
 
 use jiff::civil::DateTime;
 use opentide_schema::objects::platform::datadog::condition::{Operand, parse};
 use opentide_schema::objects::platform::datadog::{
-    DEFAULT_KEEP_ALIVE, DEFAULT_MAX_DURATION, DEFAULT_METHOD, DEFAULT_WINDOW, window_seconds,
+    DEFAULT_KEEP_ALIVE, DEFAULT_MAX_DURATION, DEFAULT_METHOD, DEFAULT_WINDOW, default_query_name,
+    rrule_problem, window_seconds,
 };
+use opentide_schema::objects::platform::graylog::cron::timezone_ok;
 
+use super::unsupported::DATADOG_SCHEDULE_ZONE;
 use super::{Extracted, Unsupported};
 use crate::Json;
 use crate::backtest::alert_model::{AlertModel, Comparator, Correlation, Dedup, Trigger, Unit};
 use crate::backtest::schedule::{Clock, Schedule};
+
+/// The measures a query may compare instead of a row count.
+const MEASURES: [&str; 3] = ["count_distinct", "sum", "max"];
 
 /// The schedule and alert model of `block`, a Datadog Cloud SIEM rule's block as
 /// `modifiers::rule_for_tenant` returns it for a tenant, with that tenant's
@@ -74,50 +92,16 @@ pub(super) fn extract(block: &Json, tenant_setup: &Json) -> Result<Extracted, Un
         "sequence" => Some(sequence(detection, &mut model, &mut unverified)?),
         _ => Some(window_of(detection)?),
     };
+    let schedule = schedule_of(block, method, window, &mut model, &mut unverified)?;
 
-    let schedule = match (block.get("schedule").filter(|s| !s.is_null()), window) {
-        (Some(schedule), window) => {
-            let window = window.ok_or_else(|| {
-                Unsupported::Kind(format!(
-                    "a scheduled {method} rule has no detection.window to read"
-                ))
-            })?;
-            recurrence(schedule, window, &mut unverified)?
-        }
-        (None, None) => {
-            model.unit = Unit::PerEvent;
-            unverified.push(
-                "a new_value rule tests each event against the values learned before it; the \
-                 learning period is the replay's"
-                    .to_owned(),
-            );
-            Schedule::Streaming {
-                delay: Duration::ZERO,
-                clock: Clock::Event,
-            }
-        }
-        (None, Some(window)) if window.is_zero() => {
-            model.unit = Unit::PerEvent;
-            Schedule::Streaming {
-                delay: Duration::ZERO,
-                clock: Clock::Event,
-            }
-        }
-        (None, Some(window)) => {
-            unverified.push(format!(
-                "a real-time rule slides its {window}-second window continuously; the model reads \
-                 consecutive windows of that length",
-                window = window.as_secs()
-            ));
-            Schedule::interval(window, window, Duration::ZERO, Clock::Event)
-        }
-    };
-
-    trigger(cases, &mut model, &mut unverified);
+    if method != "sequence" {
+        trigger(cases, queries, &mut model, &mut unverified);
+    }
 
     let signal = block.get("signal");
-    let keep_alive = signal_window(signal, "keep_alive", DEFAULT_KEEP_ALIVE)?;
-    let max_duration = signal_window(signal, "max_duration", DEFAULT_MAX_DURATION)?;
+    let unmatched = method == "threshold" && window.is_some_and(|window| window.is_zero());
+    let keep_alive = signal_window(signal, "keep_alive", DEFAULT_KEEP_ALIVE, unmatched)?;
+    let max_duration = signal_window(signal, "max_duration", DEFAULT_MAX_DURATION, unmatched)?;
     model.dedup = Dedup::OpenSignal {
         keep_alive,
         max_duration,
@@ -135,25 +119,56 @@ pub(super) fn extract(block: &Json, tenant_setup: &Json) -> Result<Extracted, Un
     })
 }
 
-/// Open signals are keyed on the model's `group_by`, so `signal.group_by` is the
-/// model's when the block sets it.
-fn signal_group_by(signal: Option<&Json>, model: &mut AlertModel, unverified: &mut Vec<String>) {
-    let signal_by = strings(signal.and_then(|signal| signal.get("group_by")));
-    if signal_by.is_empty() {
-        return;
+/// How the rule runs: a recurrence, consecutive windows, or each event.
+fn schedule_of(
+    block: &Json,
+    method: &str,
+    window: Option<Duration>,
+    model: &mut AlertModel,
+    unverified: &mut Vec<String>,
+) -> Result<Schedule, Unsupported> {
+    if let Some(schedule) = block.get("schedule").filter(|s| !s.is_null()) {
+        let window = window.ok_or_else(|| {
+            Unsupported::Kind(format!(
+                "a scheduled {method} rule has no detection.window to read"
+            ))
+        })?;
+        if window.is_zero() {
+            return Err(Unsupported::Kind(
+                "a scheduled rule with detection.window 0 reads no events".to_owned(),
+            ));
+        }
+        return recurrence(schedule, window);
     }
-    if model
-        .group_by
-        .iter()
-        .any(|field| !signal_by.contains(field))
-    {
-        unverified.push(format!(
-            "signal.group_by {signal_by:?} is coarser than the queries' group_by {:?}: the \
-             model counts and keeps one open signal for each of signal.group_by",
-            model.group_by
-        ));
-    }
-    model.group_by = signal_by;
+    Ok(match window {
+        None => {
+            model.unit = Unit::PerEvent;
+            unverified.push(
+                "a new_value rule tests each event against the values learned before it; the \
+                 learning period is the replay's"
+                    .to_owned(),
+            );
+            Schedule::Streaming {
+                delay: Duration::ZERO,
+                clock: Clock::Event,
+            }
+        }
+        Some(window) if window.is_zero() => {
+            model.unit = Unit::PerEvent;
+            Schedule::Streaming {
+                delay: Duration::ZERO,
+                clock: Clock::Event,
+            }
+        }
+        Some(window) => {
+            unverified.push(format!(
+                "a real-time rule slides its {}-second window continuously; the model reads \
+                 consecutive windows of that length",
+                window.as_secs()
+            ));
+            Schedule::interval(window, window, Duration::ZERO, Clock::Event)
+        }
+    })
 }
 
 /// The strings of a list, as written; none when it is not a list.
@@ -179,10 +194,10 @@ fn window_text(value: &Json, path: &str) -> Result<Duration, Unsupported> {
         .and_then(|seconds| u64::try_from(seconds).ok())
         .map(Duration::from_secs)
         .ok_or_else(|| {
-            let shown = value
-                .as_str()
-                .map_or_else(|| format!("{value:?}"), str::to_owned);
-            Unsupported::Kind(format!("{path} {shown:?} is not a Datadog window"))
+            Unsupported::Kind(format!(
+                "{path} {:?} is not a Datadog window",
+                value.to_text()
+            ))
         })
 }
 
@@ -197,19 +212,61 @@ fn window_of(detection: Option<&Json>) -> Result<Duration, Unsupported> {
     }
 }
 
-/// `signal.keep_alive` or `signal.max_duration`, a window value.
-fn signal_window(signal: Option<&Json>, key: &str, default: &str) -> Result<Duration, Unsupported> {
+/// `signal.keep_alive` or `signal.max_duration`, a window value; `0` when the
+/// block sets none under a threshold window of `0`, which keeps no signal open.
+fn signal_window(
+    signal: Option<&Json>,
+    key: &str,
+    default: &str,
+    unmatched: bool,
+) -> Result<Duration, Unsupported> {
     match signal
         .and_then(|signal| signal.get(key))
         .filter(|value| !value.is_null())
     {
         Some(value) => window_text(value, &format!("signal.{key}")),
+        None if unmatched => Ok(Duration::ZERO),
         None => window_text(&Json::str(default), key),
     }
 }
 
-/// A `sequence`: its steps are the correlation's labels, in order, within the
-/// steps' own `within` spans in total; the window read is the longest step's.
+/// Open signals are keyed on the model's `group_by`, so `signal.group_by` is the
+/// model's when the block sets it. Without it the model's default is no signal
+/// grouping; the queries' own `group_by` is kept as the key (the trigger counts
+/// per group), which opens a signal for each group and so can only count more:
+/// said in `unverified`.
+fn signal_group_by(signal: Option<&Json>, model: &mut AlertModel, unverified: &mut Vec<String>) {
+    let signal_by = strings(signal.and_then(|signal| signal.get("group_by")));
+    if signal_by.is_empty() {
+        if !model.group_by.is_empty() {
+            unverified.push(format!(
+                "signal.group_by is not set: Datadog's default is no signal grouping, but the \
+                 model keeps a signal open for each of the queries' groups {:?}, which can only \
+                 count more signals",
+                model.group_by
+            ));
+        }
+        return;
+    }
+    if model
+        .group_by
+        .iter()
+        .any(|field| !signal_by.contains(field))
+    {
+        unverified.push(format!(
+            "signal.group_by {signal_by:?} is coarser than the queries' group_by {:?}: the \
+             model counts and keeps one open signal for each of signal.group_by",
+            model.group_by
+        ));
+    }
+    model.group_by = signal_by;
+}
+
+/// A `sequence`: its steps are the correlation's labels, in order. Each step
+/// follows the one before within its own `within` (deploy refuses one with
+/// none), so the correlation's single `within` is the sum of `steps[1..].within`,
+/// which can only be longer than any one chain needs and so can only count
+/// more; the lookback is the longest step `window`.
 fn sequence(
     detection: Option<&Json>,
     model: &mut AlertModel,
@@ -235,13 +292,14 @@ fn sequence(
             &format!("detection.steps[{index}].window"),
         )?;
         longest = longest.max(window);
-        // Each later step follows the one before within `within`, else within
-        // its own window.
         if index > 0 {
-            let span = match step.get("within").filter(|value| !value.is_null()) {
-                Some(value) => window_text(value, &format!("detection.steps[{index}].within"))?,
-                None => window,
-            };
+            let value = step
+                .get("within")
+                .filter(|value| !value.is_null() && value.as_str() != Some(""))
+                .ok_or_else(|| {
+                    Unsupported::Kind(format!("detection.steps[{index}].within is required"))
+                })?;
+            let span = window_text(value, &format!("detection.steps[{index}].within"))?;
             within = within.checked_add(span).ok_or_else(|| {
                 Unsupported::Kind("detection.steps[].within add up to a span too long".to_owned())
             })?;
@@ -254,19 +312,17 @@ fn sequence(
         ordered: true,
     });
     unverified.push(
-        "a sequence is estimated per entity: each step's condition is tested over its own window \
-         and the next step must follow within its `within`"
+        "a sequence is estimated per entity: the backtester evaluates each step's condition over \
+         its own window and returns the step matches (so one match per step is required here), \
+         and the next step must follow within the sum of the steps' `within`, which can only \
+         count more sequences than the steps' own spans"
             .to_owned(),
     );
     Ok(longest)
 }
 
-/// A scheduled rule's recurrence, from `schedule.start` in `schedule.timezone`.
-fn recurrence(
-    schedule: &Json,
-    lookback: Duration,
-    unverified: &mut Vec<String>,
-) -> Result<Schedule, Unsupported> {
+/// A scheduled rule's recurrence, from `schedule.start`, in UTC.
+fn recurrence(schedule: &Json, lookback: Duration) -> Result<Schedule, Unsupported> {
     let text = |key: &str| {
         schedule
             .get(key)
@@ -276,29 +332,36 @@ fn recurrence(
     };
     let rrule = text("rrule")?;
     let zone = text("timezone")?;
-    let start = match schedule
+    let start_text = schedule
         .get("start")
         .and_then(Json::as_str)
-        .filter(|value| !value.is_empty())
-    {
-        None => None,
-        Some(start) => {
+        .filter(|value| !value.is_empty());
+    if let Some(problem) = rrule_problem(rrule, start_text.is_some()) {
+        return Err(Unsupported::Kind(format!(
+            "schedule.rrule is not valid: {problem}"
+        )));
+    }
+    if !timezone_ok(zone) {
+        return Err(Unsupported::Kind(format!(
+            "schedule.timezone {zone:?} is not a time zone"
+        )));
+    }
+    // The zone's daylight saving time is not read: only UTC is backtested.
+    if !matches!(zone, "UTC" | "Etc/UTC") {
+        return Err(Unsupported::Kind(DATADOG_SCHEDULE_ZONE.to_owned()));
+    }
+    let start = start_text
+        .map(|start| {
             let local: DateTime = start.parse().map_err(|_| {
                 Unsupported::Kind(format!(
                     "schedule.start {start:?} is not YYYY-MM-DDThh:mm:ss"
                 ))
             })?;
-            if zone == "UTC" {
-                jiff::tz::TimeZone::UTC.to_timestamp(local).ok()
-            } else {
-                unverified.push(format!(
-                    "schedule.start {start} is a local time in {zone}, which is not converted \
-                     here: the runs are counted from the first recurrence of the window"
-                ));
-                None
-            }
-        }
-    };
+            jiff::tz::TimeZone::UTC
+                .to_timestamp(local)
+                .map_err(|_| Unsupported::Kind(format!("schedule.start {start:?} is out of range")))
+        })
+        .transpose()?;
     Ok(Schedule::Recurrence {
         rrule: rrule.to_owned(),
         zone: zone.to_owned(),
@@ -310,14 +373,15 @@ fn recurrence(
 }
 
 /// The trigger of the cases: one case whose condition is one whole-number
-/// comparison. Cases are tested in order and the first that matches raises the
-/// signal, so a rule with several, or a condition of several comparisons, is
-/// left to the replay.
-fn trigger(cases: &[Json], model: &mut AlertModel, unverified: &mut Vec<String>) {
+/// comparison of a plain count. Cases are tested in order and the first that
+/// matches raises the signal, so a rule with several, a condition of several
+/// comparisons, or one over a `sum`, `max` or `count_distinct`, is evaluated by
+/// the backtester on the aggregates (said), not here.
+fn trigger(cases: &[Json], queries: &[Json], model: &mut AlertModel, unverified: &mut Vec<String>) {
     if cases.len() > 1 {
         unverified.push(format!(
             "{} cases are tested in order and the first that matches raises the signal; the \
-             replay evaluates them",
+             backtester evaluates them on the aggregates",
             cases.len()
         ));
         return;
@@ -325,32 +389,69 @@ fn trigger(cases: &[Json], model: &mut AlertModel, unverified: &mut Vec<String>)
     let Some(text) = cases[0].get("condition").and_then(Json::as_str) else {
         return;
     };
-    let single = parse(text).ok().and_then(|condition| {
-        let [comparison] = condition.comparisons.as_slice() else {
-            return None;
-        };
-        let Operand::Number { text: number, .. } = &comparison.right else {
-            return None;
-        };
-        let comparator = match comparison.op {
-            ">" => Comparator::Gt,
-            ">=" => Comparator::Ge,
-            "<" => Comparator::Lt,
-            "<=" => Comparator::Le,
-            _ => return None,
-        };
-        Some(Trigger {
-            comparator,
-            threshold: number.parse().ok()?,
-        })
-    });
-    match single {
-        Some(trigger) => model.trigger = Some(trigger),
-        None => unverified.push(format!(
-            "the condition {text:?} is not one whole-number comparison; the replay evaluates it \
-             on the aggregates"
+    let Some(condition) = parse(text).ok().filter(|c| c.comparisons.len() == 1) else {
+        unverified.push(format!(
+            "the condition {text:?} is not one comparison; the backtester evaluates it on the \
+             aggregates"
+        ));
+        return;
+    };
+    let comparison = &condition.comparisons[0];
+    let Operand::Number { text: number, .. } = &comparison.right else {
+        unverified.push(format!(
+            "the condition {text:?} compares two queries; the backtester evaluates it on the \
+             aggregates"
+        ));
+        return;
+    };
+    let comparator = match comparison.op {
+        ">" => Some(Comparator::Gt),
+        ">=" => Some(Comparator::Ge),
+        "<" => Some(Comparator::Lt),
+        "<=" => Some(Comparator::Le),
+        _ => None,
+    };
+    let threshold = number.parse::<u64>().ok();
+    if let Some(measure) = measure_of(queries, &comparison.query) {
+        unverified.push(format!(
+            "the condition {text:?} compares the {measure} of query {:?}, not a row count; the \
+             backtester evaluates it on the aggregates",
+            comparison.query
+        ));
+        return;
+    }
+    match (comparator, threshold) {
+        (Some(comparator), Some(threshold)) => {
+            model.trigger = Some(Trigger {
+                comparator,
+                threshold,
+            });
+        }
+        _ => unverified.push(format!(
+            "the condition {text:?} is not a whole-number comparison; the backtester evaluates \
+             it on the aggregates"
         )),
     }
+}
+
+/// The measure (`sum`, `max`, `count_distinct`) the query named `name` compares
+/// instead of a row count, when it sets one; its name is its `name`, else its
+/// position's.
+fn measure_of(queries: &[Json], name: &str) -> Option<&'static str> {
+    queries
+        .iter()
+        .enumerate()
+        .find(|(index, query)| {
+            query
+                .get("name")
+                .and_then(Json::as_str)
+                .map_or_else(|| default_query_name(*index) == name, |own| own == name)
+        })
+        .and_then(|(_, query)| {
+            MEASURES
+                .into_iter()
+                .find(|measure| query.get(measure).is_some_and(|value| !value.is_null()))
+        })
 }
 
 /// Where the queries read, for `--plan`: `a from logs, b from audit`.
@@ -359,10 +460,10 @@ fn sources(queries: &[Json]) -> String {
         .iter()
         .enumerate()
         .map(|(index, query)| {
-            let name = query.get("name").and_then(Json::as_str).map_or_else(
-                || char::from(b'a' + u8::try_from(index % 26).unwrap_or(0)).to_string(),
-                str::to_owned,
-            );
+            let name = query
+                .get("name")
+                .and_then(Json::as_str)
+                .map_or_else(|| default_query_name(index), str::to_owned);
             let from = query.get("from").and_then(Json::as_str).unwrap_or("logs");
             format!("{name} from {from}")
         })
@@ -374,6 +475,7 @@ fn sources(queries: &[Json]) -> String {
 mod tests {
     use super::*;
     use crate::backtest::alert_model::Unit;
+    use crate::backtest::extract::unsupported::DATADOG_SCHEDULE_ZONE;
 
     fn yaml(text: &str) -> Json {
         let loaded = opentide_schema::node::load_bytes(text.as_bytes()).unwrap();
@@ -417,39 +519,106 @@ mod tests {
         }
     }
 
+    /// What the extraction says about the condition, apart from the window and
+    /// the signal grouping.
+    fn condition_notes(extracted: &Extracted) -> Vec<&str> {
+        extracted
+            .unverified
+            .iter()
+            .map(String::as_str)
+            .filter(|line| line.starts_with("the condition"))
+            .collect()
+    }
+
     #[test]
     fn a_trigger_needs_a_whole_number_and_one_comparison() {
-        for text in [
-            "a > 1.5",
-            "a > b",
-            "a > 1 && b > 1",
-            "a > 1 || a < 9",
-            "a > 1 THEN b > 1",
+        for (text, note) in [
+            (
+                "a > 1.5",
+                "the condition \"a > 1.5\" is not a whole-number comparison; the backtester \
+                 evaluates it on the aggregates",
+            ),
+            (
+                "a > b",
+                "the condition \"a > b\" compares two queries; the backtester evaluates it on \
+                 the aggregates",
+            ),
+            (
+                "a > 1 && b > 1",
+                "the condition \"a > 1 && b > 1\" is not one comparison; the backtester \
+                 evaluates it on the aggregates",
+            ),
+            (
+                "a > 1 || a < 9",
+                "the condition \"a > 1 || a < 9\" is not one comparison; the backtester \
+                 evaluates it on the aggregates",
+            ),
+            (
+                "a > 1 THEN b > 1",
+                "the condition \"a > 1 THEN b > 1\" is not one comparison; the backtester \
+                 evaluates it on the aggregates",
+            ),
+            (
+                "a =",
+                "the condition \"a =\" is not one comparison; the backtester evaluates it on \
+                 the aggregates",
+            ),
         ] {
             let extracted = run(&rule(text, "")).unwrap();
             assert_eq!(extracted.model.trigger, None, "{text}");
-            assert!(
-                extracted
-                    .unverified
-                    .iter()
-                    .any(|line| line.contains("is not one whole-number comparison")),
-                "{text}"
-            );
+            assert_eq!(condition_notes(&extracted), [note], "{text}");
         }
-        // A condition that does not parse at all is the model's to refuse;
-        // here it is left to the replay as well.
-        assert_eq!(run(&rule("a =", "")).unwrap().model.trigger, None);
         // A case with no condition has no trigger and nothing to say about one.
         let extracted = run("queries:\n  - query: x\ncases:\n  - severity: low\n").unwrap();
         assert_eq!(extracted.model.trigger, None);
-        assert!(
-            !extracted
-                .unverified
-                .iter()
-                .any(|line| line.contains("comparison")),
-            "{:?}",
-            extracted.unverified
+        assert_eq!(condition_notes(&extracted), Vec::<&str>::new());
+    }
+
+    #[test]
+    fn a_trigger_is_a_plain_count_and_never_a_measure() {
+        for measure in ["sum", "max", "count_distinct"] {
+            let block = format!(
+                "queries:\n  - query: x\n    {measure}: size\ncases:\n  - condition: a > 7\n"
+            );
+            let extracted = run(&block).unwrap();
+            assert_eq!(extracted.model.trigger, None, "{measure}");
+            assert_eq!(
+                condition_notes(&extracted),
+                [format!(
+                    "the condition \"a > 7\" compares the {measure} of query \"a\", not a row \
+                     count; the backtester evaluates it on the aggregates"
+                )
+                .as_str()],
+                "{measure}"
+            );
+        }
+        // A measure on another query than the one compared is not the compared
+        // one's: `b` is a plain count and `a` a sum.
+        let two =
+            "queries:\n  - query: x\n    sum: size\n  - query: y\ncases:\n  - condition: b > 7\n";
+        assert_eq!(
+            run(two).unwrap().model.trigger.map(|t| t.threshold),
+            Some(7)
         );
+        // A named query is found by its name, not its position.
+        let named = "queries:\n  - name: big\n    query: x\n    sum: size\ncases:\n  - condition: big > 7\n";
+        assert_eq!(run(named).unwrap().model.trigger, None);
+        let renamed = "queries:\n  - name: big\n    query: x\n    sum: size\n  - query: y\ncases:\n  - condition: b > 7\n";
+        assert_eq!(
+            run(renamed).unwrap().model.trigger.map(|t| t.threshold),
+            Some(7)
+        );
+        // `new_value`'s own measure is not a count compared either, and has no
+        // case condition to compare.
+        assert!(MEASURES.iter().all(|measure| *measure != "new_value"));
+    }
+
+    #[test]
+    fn a_sequence_has_no_trigger() {
+        let block = "queries:\n  - query: x\ncases:\n  - condition: s2 > 3\ndetection:\n  method: sequence\n  steps:\n    - name: s1\n      condition: a > 1\n      window: 5m\n    - name: s2\n      condition: a > 1\n      window: 5m\n      within: 5m\n";
+        let extracted = run(block).unwrap();
+        assert_eq!(extracted.model.trigger, None);
+        assert_eq!(condition_notes(&extracted), Vec::<&str>::new());
     }
 
     #[test]
@@ -521,7 +690,7 @@ mod tests {
         );
         assert_eq!(
             kind(run(&rule("a > 1", "detection:\n  window: 5\n"))),
-            "detection.window \"Int(5)\" is not a Datadog window"
+            "detection.window \"5\" is not a Datadog window"
         );
         assert_eq!(
             kind(run(&rule("a > 1", "signal:\n  keep_alive: 20m\n"))),
@@ -586,7 +755,7 @@ mod tests {
             let said = extracted
                 .unverified
                 .iter()
-                .any(|line| line.starts_with("signal.group_by"));
+                .any(|line| line.contains("is coarser than"));
             (extracted.model.group_by, said)
         };
         let names = |fields: &[&str]| fields.iter().map(|f| (*f).to_owned()).collect::<Vec<_>>();
@@ -658,15 +827,35 @@ mod tests {
     }
 
     #[test]
-    fn a_step_without_within_follows_within_its_own_window() {
-        let block = "queries:\n  - query: x\ncases:\n  - condition: s3 > 0\ndetection:\n  method: sequence\n  steps:\n    - name: s1\n      window: 5m\n    - name: s2\n      window: 10m\n    - name: s3\n      window: 30m\n      within: 1m\n";
-        let extracted = run(block).unwrap();
-        // 10m (its own window) + 1m, and the longest window is read.
+    fn a_step_after_the_first_needs_a_within_and_they_add_up() {
+        let block = |within: &str| {
+            format!(
+                "queries:\n  - query: x\ncases:\n  - condition: s3 > 0\ndetection:\n  method: sequence\n  steps:\n    - name: s1\n      window: 5m\n    - name: s2\n      window: 10m\n      within: 5m\n    - name: s3\n      window: 30m\n{within}"
+            )
+        };
+        assert_eq!(
+            kind(run(&block(""))),
+            "detection.steps[2].within is required"
+        );
+        assert_eq!(
+            kind(run(&block("      within: \"\"\n"))),
+            "detection.steps[2].within is required"
+        );
+        let extracted = run(&block("      within: 1m\n")).unwrap();
+        // 5m + 1m, and the longest window is read.
         assert_eq!(
             extracted.model.correlation.unwrap().within,
-            Duration::from_mins(11)
+            Duration::from_mins(6)
         );
         assert_eq!(extracted.schedule.lookback(), Duration::from_mins(30));
+        assert!(
+            extracted
+                .unverified
+                .iter()
+                .any(|line| line.contains("can only count more")),
+            "{:?}",
+            extracted.unverified
+        );
     }
 
     #[test]
@@ -697,7 +886,160 @@ mod tests {
             },
             Some("2026-12-01T08:30:00Z".to_owned())
         );
-        assert!(utc.unverified.is_empty(), "{:?}", utc.unverified);
+        // Nothing is said of the zone or the start.
+        assert!(
+            !utc.unverified.iter().any(|line| line.contains("schedule.")),
+            "{:?}",
+            utc.unverified
+        );
+    }
+
+    #[test]
+    fn a_schedule_is_utc_or_unsupported_and_its_rrule_and_zone_are_checked() {
+        let scheduled = |rrule: &str, zone: &str| {
+            rule(
+                "a > 1",
+                &format!("schedule:\n  rrule: {rrule}\n  timezone: {zone}\n"),
+            )
+        };
+        for zone in ["UTC", "Etc/UTC"] {
+            assert!(run(&scheduled("FREQ=DAILY", zone)).is_ok(), "{zone}");
+        }
+        for zone in ["Europe/Brussels", "America/New_York", "Asia/Tokyo"] {
+            assert_eq!(
+                kind(run(&scheduled("FREQ=DAILY", zone))),
+                DATADOG_SCHEDULE_ZONE,
+                "{zone}"
+            );
+        }
+        // A zone that does not exist, and a name that only looks like UTC, are
+        // not zones: they are refused as such, before the UTC test.
+        for zone in ["Mars/Phobos", "utc", "UTC ", "Ｕ東京"] {
+            assert_eq!(
+                kind(run(&scheduled("FREQ=DAILY", &format!("\"{zone}\"")))),
+                format!("schedule.timezone {zone:?} is not a time zone"),
+                "{zone}"
+            );
+        }
+        assert!(
+            kind(run(&scheduled("FREQ=BANANA", "UTC")))
+                .starts_with("schedule.rrule is not valid: "),
+        );
+        assert!(
+            kind(run(&scheduled("freq=daily", "UTC"))).starts_with("schedule.rrule is not valid: "),
+        );
+    }
+
+    #[test]
+    fn a_scheduled_rule_reads_a_window_and_a_start_that_exists() {
+        let scheduled = |window: &str, start: &str| {
+            rule(
+                "a > 1",
+                &format!(
+                    "detection:\n  window: {window}\nsignal:\n  keep_alive: 1d\n  max_duration: 1d\nschedule:\n  rrule: FREQ=DAILY\n  timezone: UTC\n{start}"
+                ),
+            )
+        };
+        assert_eq!(
+            kind(run(&scheduled("0", ""))),
+            "a scheduled rule with detection.window 0 reads no events"
+        );
+        let one_minute = run(&scheduled("1m", "")).unwrap();
+        assert_eq!(one_minute.schedule.lookback(), Duration::from_mins(1));
+        // A date that is not a date is refused where it is read, not dropped.
+        assert_eq!(
+            kind(run(&scheduled("1m", "  start: \"2026-02-30T00:00:00\"\n"))),
+            "schedule.start \"2026-02-30T00:00:00\" is not YYYY-MM-DDThh:mm:ss"
+        );
+        assert_eq!(
+            kind(run(&scheduled(
+                "1m",
+                "  start: \"９９９９-01-01T00:00:00\"\n"
+            ))),
+            "schedule.start \"９９９９-01-01T00:00:00\" is not YYYY-MM-DDThh:mm:ss"
+        );
+    }
+
+    #[test]
+    fn a_threshold_window_of_zero_keeps_no_signal_open_unless_the_block_says_so() {
+        let zero = |signal: &str| {
+            run(&rule(
+                "a > 1",
+                &format!("detection:\n  window: 0\n{signal}"),
+            ))
+            .unwrap()
+        };
+        assert_eq!(
+            zero("").model.dedup,
+            Dedup::OpenSignal {
+                keep_alive: Duration::ZERO,
+                max_duration: Duration::ZERO
+            }
+        );
+        assert_eq!(
+            zero("signal:\n  keep_alive: 0\n").model.dedup,
+            Dedup::OpenSignal {
+                keep_alive: Duration::ZERO,
+                max_duration: Duration::ZERO
+            }
+        );
+        // What the block writes is read, the model's to refuse.
+        assert_eq!(
+            zero("signal:\n  keep_alive: 1h\n").model.dedup,
+            Dedup::OpenSignal {
+                keep_alive: Duration::from_hours(1),
+                max_duration: Duration::ZERO
+            }
+        );
+        // A window of 0 under another method is not the threshold's zero: a
+        // sequence has no window, and a real window has the defaults.
+        assert_eq!(
+            run(&rule("a > 1", "")).unwrap().model.dedup,
+            Dedup::OpenSignal {
+                keep_alive: Duration::from_hours(1),
+                max_duration: Duration::from_hours(24)
+            }
+        );
+    }
+
+    #[test]
+    fn the_signal_grouping_default_is_said_and_multi_byte_fields_are_kept_whole() {
+        let extracted = run(
+            "queries:\n  - query: x\n    group_by: [\"@usr.名前\", \"@réseau.ip\"]\ncases:\n  - condition: a > 1\n",
+        )
+        .unwrap();
+        assert_eq!(extracted.model.group_by, ["@usr.名前", "@réseau.ip"]);
+        assert!(
+            extracted
+                .unverified
+                .iter()
+                .any(|line| line.starts_with("signal.group_by is not set")
+                    && line.contains("@usr.名前")),
+            "{:?}",
+            extracted.unverified
+        );
+        // Set: it is the model's, and said only when coarser.
+        let finer = run(
+            "queries:\n  - query: x\n    group_by: [\"@usr.名前\"]\ncases:\n  - condition: a > 1\nsignal:\n  group_by: [\"@usr.名前\"]\n",
+        )
+        .unwrap();
+        assert_eq!(finer.model.group_by, ["@usr.名前"]);
+        assert!(
+            !finer
+                .unverified
+                .iter()
+                .any(|line| line.contains("signal.group_by")),
+            "{:?}",
+            finer.unverified
+        );
+        // No group_by anywhere: nothing to say about signal grouping.
+        let none = run("queries:\n  - query: x\ncases:\n  - condition: a > 1\n").unwrap();
+        assert!(
+            !none
+                .unverified
+                .iter()
+                .any(|line| line.contains("signal.group_by"))
+        );
     }
 
     #[test]

@@ -17,7 +17,8 @@ use std::time::Duration;
 
 use opentide_schema::objects::platform::sentinel_one::window_minutes;
 
-use super::{Extracted, Unsupported};
+use super::unsupported::SENTINEL_ONE_MATCH_COUNTS;
+use super::{Extracted, Unsupported, bounded};
 use crate::Json;
 use crate::backtest::alert_model::{AlertModel, Correlation, Suppression, Unit};
 use crate::backtest::schedule::{Clock, Schedule};
@@ -48,8 +49,11 @@ pub(super) fn extract(block: &Json, tenant_setup: &Json) -> Result<Extracted, Un
                 .ok_or_else(|| {
                     Unsupported::Kind("condition.correlation is required for a Correlation".into())
                 })?;
-            let (read, name) = correlation_of(correlation, &mut unverified)?;
+            let (read, name) = correlation_of(correlation)?;
             model.correlation = Some(read);
+            // The simulator keys a correlation on `group_by`: an entity's
+            // matches correlate with its own and no other's.
+            model.group_by = vec![name.clone()];
             entity = Some(name);
         }
         other => {
@@ -59,7 +63,10 @@ pub(super) fn extract(block: &Json, tenant_setup: &Json) -> Result<Extracted, Un
         }
     }
 
-    let cool_off = condition.get("cool_off").filter(|value| !value.is_null());
+    // Null and `""` are no cool-off, as deploy reads it (`typed::set`).
+    let cool_off = condition
+        .get("cool_off")
+        .filter(|value| !value.is_null() && value.as_str() != Some(""));
     if let Some(value) = cool_off {
         let text = value.as_str().ok_or_else(|| {
             Unsupported::Kind("condition.cool_off is not a duration in minutes or hours".to_owned())
@@ -94,24 +101,21 @@ pub(super) fn extract(block: &Json, tenant_setup: &Json) -> Result<Extracted, Un
     })
 }
 
-/// A span `30m` or `2h`, as deploy reads it.
+/// A span `30m` or `2h`, as deploy reads it, and no longer than the epoch's
+/// bound ([`bounded`]).
 fn span(path: &str, text: &str) -> Result<Duration, Unsupported> {
     window_minutes(text)
-        .and_then(|minutes| u64::try_from(minutes).ok())
-        .and_then(|minutes| minutes.checked_mul(60))
-        .map(Duration::from_secs)
+        .and_then(|minutes| u128::try_from(minutes).ok())
+        .and_then(|minutes| bounded(minutes * 60))
         .ok_or_else(|| {
             Unsupported::Kind(format!(
-                "{path} {text:?} is not a duration in minutes (30m) or hours (2h)"
+                "{path} {text:?} is not a duration in minutes (30m) or hours (2h), or is too long"
             ))
         })
 }
 
 /// A correlation, and the entity it correlates on.
-fn correlation_of(
-    correlation: &Json,
-    unverified: &mut Vec<String>,
-) -> Result<(Correlation, String), Unsupported> {
+fn correlation_of(correlation: &Json) -> Result<(Correlation, String), Unsupported> {
     let entity = correlation
         .get("entity")
         .and_then(Json::as_str)
@@ -152,14 +156,12 @@ fn correlation_of(
             })?;
         required.push(count);
     }
-    // The model holds one count for the correlation; the largest is the one no
-    // sub-query is short of.
+    // The model holds one count for the correlation: the largest under-counts
+    // a sub-query that needs fewer, the smallest over-counts one that needs
+    // more, so sub-queries that differ are not backtested.
     let most = required.iter().copied().max().unwrap_or(1);
     if required.iter().any(|count| *count != most) {
-        unverified.push(format!(
-            "the sub-queries need different match counts ({required:?}); the model holds the \
-             largest, {most}, for all of them"
-        ));
+        return Err(Unsupported::Kind(SENTINEL_ONE_MATCH_COUNTS.to_owned()));
     }
     let labels = (1..=sub_queries.len())
         .map(|number| format!("sub_query_{number}"))
@@ -248,7 +250,7 @@ mod tests {
             assert_eq!(
                 kind(run(&correlation(&GOOD.replace("1h", text)))),
                 format!(
-                    "condition.correlation.time_window \"{text}\" is not a duration in minutes (30m) or hours (2h)"
+                    "condition.correlation.time_window \"{text}\" is not a duration in minutes (30m) or hours (2h), or is too long"
                 ),
                 "{text}"
             );
@@ -280,13 +282,74 @@ mod tests {
     }
 
     #[test]
-    fn equal_counts_are_not_said_and_different_ones_are() {
+    fn equal_counts_are_one_count_and_different_ones_are_unsupported() {
         let same = GOOD.to_owned() + "      - query: r\n        matches_required: 2\n";
-        assert!(run(&correlation(&same)).unwrap().unverified.is_empty());
+        let extracted = run(&correlation(&same)).unwrap();
+        assert_eq!(extracted.model.correlation.unwrap().matches_required, 2);
+        assert!(extracted.unverified.is_empty());
+        // The larger first and the smaller first: neither is held at one.
         let other = GOOD.to_owned() + "      - query: r\n        matches_required: 3\n";
-        let extracted = run(&correlation(&other)).unwrap();
-        assert_eq!(extracted.model.correlation.unwrap().matches_required, 3);
-        assert_eq!(extracted.unverified.len(), 1);
+        assert_eq!(
+            kind(run(&correlation(&other))),
+            crate::backtest::extract::unsupported::SENTINEL_ONE_MATCH_COUNTS
+        );
+        let smaller = GOOD.to_owned() + "      - query: r\n        matches_required: 1\n";
+        assert_eq!(
+            kind(run(&correlation(&smaller))),
+            crate::backtest::extract::unsupported::SENTINEL_ONE_MATCH_COUNTS
+        );
+    }
+
+    #[test]
+    fn the_entity_keys_a_correlation_and_a_single_event_has_none() {
+        let correlated = run(&correlation(GOOD)).unwrap();
+        assert_eq!(correlated.model.group_by, ["host"]);
+        let single = run("condition:\n  type: Single Event\n").unwrap();
+        assert_eq!(single.model.group_by, Vec::<String>::new());
+        // Multi-byte text is the entity as written, in the group and the cool-off.
+        let block = correlation(&GOOD.replace("host", "hôte-東京😀")) + "  cool_off: 30m\n";
+        let extracted = run(&block).unwrap();
+        assert_eq!(extracted.model.group_by, ["hôte-東京😀"]);
+        assert_eq!(
+            extracted.model.suppression.unwrap().group_by,
+            ["hôte-東京😀"]
+        );
+    }
+
+    #[test]
+    fn a_span_is_bounded_and_digits_are_ascii() {
+        use crate::backtest::extract::MAX_SPAN_SECONDS;
+        let largest = MAX_SPAN_SECONDS / 60;
+        let within = |text: &str| {
+            run(&correlation(&GOOD.replace("1h", text)))
+                .map(|extracted| extracted.model.correlation.unwrap().within)
+        };
+        assert_eq!(
+            within(&format!("{largest}m")).unwrap(),
+            Duration::from_secs(u64::try_from(largest * 60).unwrap())
+        );
+        for text in [
+            format!("{}m", largest + 1),
+            "99999999999999999m".to_owned(),
+            "99999999999999999h".to_owned(),
+            "３０m".to_owned(),
+        ] {
+            assert!(
+                matches!(within(&text), Err(Unsupported::Kind(ref why)) if why.contains(&format!("{text:?}"))),
+                "{text}: {:?}",
+                within(&text)
+            );
+        }
+        let single = |text: &str| {
+            run(&format!(
+                "condition:\n  type: Single Event\n  cool_off: \"{text}\"\n"
+            ))
+        };
+        assert!(single(&format!("{largest}m")).is_ok());
+        assert!(single(&format!("{}m", largest + 1)).is_err());
+        assert!(single("３０m").is_err());
+        // `""` is no cool-off, as deploy reads it.
+        assert_eq!(single("").unwrap().model.suppression, None);
     }
 
     #[test]
@@ -308,7 +371,7 @@ mod tests {
             assert_eq!(
                 kind(run(&single(text))),
                 format!(
-                    "condition.cool_off \"{text}\" is not a duration in minutes (30m) or hours (2h)"
+                    "condition.cool_off \"{text}\" is not a duration in minutes (30m) or hours (2h), or is too long"
                 ),
                 "{text}"
             );

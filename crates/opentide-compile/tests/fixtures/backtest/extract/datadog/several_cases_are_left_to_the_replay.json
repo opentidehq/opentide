@@ -35,6 +35,7 @@
   "source_note": "the queries read: a from logs",
   "unverified": [
     "a real-time rule slides its 300-second window continuously; the model reads consecutive windows of that length",
-    "2 cases are tested in order and the first that matches raises the signal; the replay evaluates them"
+    "2 cases are tested in order and the first that matches raises the signal; the backtester evaluates them on the aggregates",
+    "signal.group_by is not set: Datadog's default is no signal grouping, but the model keeps a signal open for each of the queries' groups [\"@usr.name\"], which can only count more signals"
   ]
 }

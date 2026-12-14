@@ -1,6 +1,6 @@
 # Source: https://www.sentinelone.com/platform/singularity-complete/
 # Source: RFC 0023 Appendix A.7
-# Behaviour: sub-queries that need different counts are held at the largest, and said
+# Behaviour: sub-queries that need different counts have no one count: unsupported
 block:
   condition:
     type: Correlation

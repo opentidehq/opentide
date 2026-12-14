@@ -35,6 +35,7 @@
   "source_note": "the queries read: failed from logs, success from logs",
   "unverified": [
     "a real-time rule slides its 300-second window continuously; the model reads consecutive windows of that length",
-    "the condition \"failed > 10 && success > 0\" is not one whole-number comparison; the replay evaluates it on the aggregates"
+    "the condition \"failed > 10 && success > 0\" is not one comparison; the backtester evaluates it on the aggregates",
+    "signal.group_by is not set: Datadog's default is no signal grouping, but the model keeps a signal open for each of the queries' groups [\"@usr.name\"], which can only count more signals"
   ]
 }

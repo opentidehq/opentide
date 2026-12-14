@@ -32,6 +32,7 @@
   },
   "source_note": "the queries read: a from logs",
   "unverified": [
-    "a new_value rule tests each event against the values learned before it; the learning period is the replay's"
+    "a new_value rule tests each event against the values learned before it; the learning period is the replay's",
+    "signal.group_by is not set: Datadog's default is no signal grouping, but the model keeps a signal open for each of the queries' groups [\"@usr.name\"], which can only count more signals"
   ]
 }

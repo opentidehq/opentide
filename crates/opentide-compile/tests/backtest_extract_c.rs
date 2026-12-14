@@ -249,14 +249,14 @@ fn fixture(directory: &str, name: &str) -> Result<Extracted, Unsupported> {
 
 #[test]
 fn every_datadog_fixture_extracts_to_its_expected_file() {
-    assert_eq!(run_directory("datadog", Some(PlatformId::Datadog)), 23);
+    assert_eq!(run_directory("datadog", Some(PlatformId::Datadog)), 34);
 }
 
 #[test]
 fn every_sentinel_one_fixture_extracts_to_its_expected_file() {
     assert_eq!(
         run_directory("sentinel_one", Some(PlatformId::SentinelOne)),
-        10
+        14
     );
 }
 
@@ -264,13 +264,13 @@ fn every_sentinel_one_fixture_extracts_to_its_expected_file() {
 fn every_carbon_black_fixture_extracts_to_its_expected_file() {
     assert_eq!(
         run_directory("carbon_black", Some(PlatformId::CarbonBlackCloud)),
-        2
+        4
     );
 }
 
 #[test]
 fn every_unsupported_fixture_extracts_to_its_expected_file() {
-    assert_eq!(run_directory(MIXED, None), 7);
+    assert_eq!(run_directory(MIXED, None), 13);
 }
 
 /// The directories are exactly the ones this issue fills.
@@ -342,11 +342,15 @@ fn the_unsupported_fixtures_give_the_reasons_of_the_table() {
             "third_party_is_unsupported",
             unsupported::DATADOG_THIRD_PARTY.to_owned(),
         ),
-        ("datadog", "anomaly_is_unsupported", anomaly("anomaly")),
+        (
+            "datadog",
+            "anomaly_is_unsupported",
+            unsupported::DATADOG_ANOMALY.to_owned(),
+        ),
         (
             "datadog",
             "impossible_travel_is_unsupported",
-            anomaly("impossible_travel"),
+            unsupported::DATADOG_IMPOSSIBLE_TRAVEL.to_owned(),
         ),
         (
             MIXED,
@@ -370,13 +374,6 @@ fn the_unsupported_fixtures_give_the_reasons_of_the_table() {
     }
 }
 
-fn anomaly(method: &str) -> String {
-    format!(
-        "a Datadog {method} rule depends on a learned baseline, which only the vendor's engine \
-         replays (RFC 0023 A.13)"
-    )
-}
-
 /// Every reason `unsupported::kind` gives is a row of the table in
 /// `docs/internal/backtest.md`, so a rewording is a change to the table.
 #[test]
@@ -390,8 +387,10 @@ fn the_reasons_are_listed_in_the_internal_docs() {
         unsupported::SPLUNK_RISK.to_owned(),
         unsupported::DATADOG_SIGNALS.to_owned(),
         unsupported::DATADOG_THIRD_PARTY.to_owned(),
-        anomaly("anomaly"),
-        anomaly("impossible_travel"),
+        unsupported::DATADOG_ANOMALY.to_owned(),
+        unsupported::DATADOG_IMPOSSIBLE_TRAVEL.to_owned(),
+        unsupported::DATADOG_SCHEDULE_ZONE.to_owned(),
+        unsupported::SENTINEL_ONE_MATCH_COUNTS.to_owned(),
     ] {
         assert!(docs.contains(&reason), "{reason}");
     }
@@ -419,60 +418,33 @@ fn the_unsupported_fixtures_say_exactly_why() {
     }
     found.sort();
     let expected: Vec<(String, String)> = [
-        ("datadog/anomaly_is_unsupported", anomaly("anomaly")),
-        (
-            "datadog/from_signals_is_unsupported",
-            unsupported::DATADOG_SIGNALS.to_owned(),
-        ),
-        (
-            "datadog/impossible_travel_is_unsupported",
-            anomaly("impossible_travel"),
-        ),
-        (
-            "datadog/scheduled_new_value_has_no_window",
-            "a scheduled new_value rule has no detection.window to read".to_owned(),
-        ),
-        (
-            "datadog/third_party_is_unsupported",
-            unsupported::DATADOG_THIRD_PARTY.to_owned(),
-        ),
-        (
-            "datadog/window_is_not_a_datadog_window",
-            "detection.window \"7m\" is not a Datadog window".to_owned(),
-        ),
-        (
-            "sentinel_one/cool_off_that_is_not_minutes_or_hours",
-            "condition.cool_off \"30s\" is not a duration in minutes (30m) or hours (2h)"
-                .to_owned(),
-        ),
-        (
-            "sentinel_one/correlation_without_sub_queries",
-            "condition.correlation.sub_queries is required".to_owned(),
-        ),
-        (
-            "sentinel_one/unknown_condition_type",
-            "condition.type \"Behavioral\" is not Single Event or Correlation".to_owned(),
-        ),
-        (
-            "unsupported/bitdefender_has_no_backtest",
-            "bitdefender has no backtest".to_owned(),
-        ),
-        (
-            "unsupported/harfanglab_has_no_backtest",
-            "harfanglab has no backtest".to_owned(),
-        ),
-        (
-            "unsupported/splunk_risk_data_model",
-            unsupported::SPLUNK_RISK.to_owned(),
-        ),
-        (
-            "unsupported/splunk_risk_index",
-            unsupported::SPLUNK_RISK.to_owned(),
-        ),
-        (
-            "unsupported/sysdig_has_no_backtest",
-            "sysdig has no backtest".to_owned(),
-        ),
+        ("datadog/anomaly_is_unsupported", unsupported::DATADOG_ANOMALY.to_owned()),
+        ("datadog/from_signals_is_unsupported", unsupported::DATADOG_SIGNALS.to_owned()),
+        ("datadog/impossible_travel_is_unsupported", unsupported::DATADOG_IMPOSSIBLE_TRAVEL.to_owned()),
+        ("datadog/scheduled_new_value_has_no_window", "a scheduled new_value rule has no detection.window to read".to_owned()),
+        ("datadog/scheduled_rrule_in_another_zone", unsupported::DATADOG_SCHEDULE_ZONE.to_owned()),
+        ("datadog/scheduled_rrule_that_is_not_one", "schedule.rrule is not valid: a recurrence rule has a FREQ: SECONDLY, MINUTELY, HOURLY, DAILY, WEEKLY, MONTHLY, YEARLY".to_owned()),
+        ("datadog/scheduled_window_zero_reads_nothing", "a scheduled rule with detection.window 0 reads no events".to_owned()),
+        ("datadog/scheduled_zone_that_is_not_one", "schedule.timezone \"Mars/Phobos\" is not a time zone".to_owned()),
+        ("datadog/sequence_step_without_within_is_unsupported", "detection.steps[1].within is required".to_owned()),
+        ("datadog/third_party_is_unsupported", unsupported::DATADOG_THIRD_PARTY.to_owned()),
+        ("datadog/window_is_not_a_datadog_window", "detection.window \"7m\" is not a Datadog window".to_owned()),
+        ("datadog/window_that_is_a_number_says_its_value", "detection.window \"5\" is not a Datadog window".to_owned()),
+        ("sentinel_one/cool_off_that_is_not_minutes_or_hours", "condition.cool_off \"30s\" is not a duration in minutes (30m) or hours (2h), or is too long".to_owned()),
+        ("sentinel_one/correlation_unordered_with_different_counts", unsupported::SENTINEL_ONE_MATCH_COUNTS.to_owned()),
+        ("sentinel_one/correlation_without_sub_queries", "condition.correlation.sub_queries is required".to_owned()),
+        ("sentinel_one/time_window_past_the_bound_is_unsupported", "condition.correlation.time_window \"99999999999999999m\" is not a duration in minutes (30m) or hours (2h), or is too long".to_owned()),
+        ("sentinel_one/unknown_condition_type", "condition.type \"Behavioral\" is not Single Event or Correlation".to_owned()),
+        ("unsupported/bitdefender_has_no_backtest", "bitdefender has no backtest".to_owned()),
+        ("unsupported/harfanglab_has_no_backtest", "harfanglab has no backtest".to_owned()),
+        ("unsupported/splunk_risk_after_multi_byte_text", unsupported::SPLUNK_RISK.to_owned()),
+        ("unsupported/splunk_risk_data_model", unsupported::SPLUNK_RISK.to_owned()),
+        ("unsupported/splunk_risk_data_model_with_a_space", unsupported::SPLUNK_RISK.to_owned()),
+        ("unsupported/splunk_risk_index", unsupported::SPLUNK_RISK.to_owned()),
+        ("unsupported/splunk_risk_index_in_a_list", unsupported::SPLUNK_RISK.to_owned()),
+        ("unsupported/splunk_risk_index_with_spaces", unsupported::SPLUNK_RISK.to_owned()),
+        ("unsupported/splunk_risk_macro", unsupported::SPLUNK_RISK.to_owned()),
+        ("unsupported/sysdig_has_no_backtest", "sysdig has no backtest".to_owned()),
     ]
     .into_iter()
     .map(|(name, reason)| (name.to_owned(), reason))
@@ -569,6 +541,15 @@ fn splunk_risk_is_read_at_a_word_boundary() {
         "| tstats count from datamodel=Risk.All_Risk",
         "index=main | append [search index=risk]",
         "index=risk",
+        "index = risk | stats count",
+        "INDEX  =  Risk",
+        "index IN (main, risk) | stats count",
+        "index in (\"risk\")",
+        "| from datamodel Risk.All_Risk",
+        "| from datamodel : Risk.All_Risk",
+        "`get_risk_data` | stats count",
+        "é東京😀 index=risk",
+        "é東京😀\nindex = risk",
     ];
     let supported = [
         "index=risky | stats count",
@@ -578,6 +559,12 @@ fn splunk_risk_is_read_at_a_word_boundary() {
         "index=main risk=1 | stats count",
         "| from datamodel:Riskless | stats count",
         "index=main",
+        "index = risky | stats count",
+        "index IN (main, risky) | stats count",
+        "index IN (main)",
+        "éindex=risk | stats count",
+        "index=riské | stats count",
+        "datamodel Riskless",
     ];
     for query in unsupported {
         let block = Json::Object(
@@ -664,5 +651,59 @@ fn the_platforms_without_a_backtest_answer_for_the_platform() {
             extract(platform, &yaml("query: \"index=risk\"\n"), &Json::Null),
             Err(Unsupported::Platform(platform))
         );
+    }
+}
+
+/// The learned methods are the ones [`unsupported::native_candidate`] names, and
+/// [`unsupported::kind`] answers the same reason for them: 11j and 11b go native
+/// for exactly these and otherwise report what `extract` reports.
+#[test]
+fn native_candidates_are_the_learned_methods_and_kind_agrees() {
+    let blocks = [
+        (
+            "type: machine_learning\n",
+            Some(unsupported::ELASTIC_MACHINE_LEARNING),
+            PlatformId::Elastic,
+        ),
+        (
+            "detection:\n  method: anomaly\n",
+            Some(unsupported::DATADOG_ANOMALY),
+            PlatformId::Datadog,
+        ),
+        (
+            "detection:\n  method: impossible_travel\n",
+            Some(unsupported::DATADOG_IMPOSSIBLE_TRAVEL),
+            PlatformId::Datadog,
+        ),
+        (
+            "detection:\n  method: third_party\n",
+            None,
+            PlatformId::Datadog,
+        ),
+        (
+            "detection:\n  method: threshold\n",
+            None,
+            PlatformId::Datadog,
+        ),
+        ("queries:\n  - from: signals\n", None, PlatformId::Datadog),
+        ("type: query\n", None, PlatformId::Elastic),
+    ];
+    for (block, native, own) in blocks {
+        let block = yaml(block);
+        for platform in PlatformId::ALL {
+            let expected = if platform == own { native } else { None };
+            assert_eq!(
+                unsupported::native_candidate(platform, &block),
+                expected,
+                "{platform}"
+            );
+            if let Some(reason) = expected {
+                assert_eq!(
+                    unsupported::kind(platform, &block),
+                    Some(Unsupported::Kind(reason.to_owned())),
+                    "{platform}"
+                );
+            }
+        }
     }
 }

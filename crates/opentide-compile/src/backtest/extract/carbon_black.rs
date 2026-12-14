@@ -16,6 +16,7 @@ use super::{Extracted, Unsupported};
 use crate::Json;
 use crate::backtest::alert_model::{AlertModel, Dedup, Unit};
 use crate::backtest::schedule::{Clock, Schedule};
+use crate::carbon_black::watchlist;
 
 /// How long Carbon Black Cloud keeps the events a process search reads (A.11).
 const RETENTION: Duration = Duration::from_hours(30 * 24);
@@ -25,15 +26,16 @@ const GROUP: &str = "threat_id";
 
 /// The schedule and alert model of `block`, a Carbon Black Cloud watchlist
 /// report's block as `modifiers::rule_for_tenant` returns it for a tenant, with
-/// that tenant's `setup` (not read: the watchlist's window is the platform's).
+/// that tenant's `setup` (its `watchlist` is the default of a block that names
+/// none, read by the function deploy uses).
 pub(super) fn extract(block: &Json, tenant_setup: &Json) -> Result<Extracted, Unsupported> {
-    let _ = tenant_setup;
     let mut model = AlertModel::new(Unit::PerEvent);
     model.dedup = Dedup::ByColumns(vec![GROUP.to_owned()]);
-    let watchlist = block
+    let own = block
         .get("watchlist")
         .and_then(Json::as_str)
-        .filter(|name| !name.trim().is_empty());
+        .map(str::to_owned);
+    let watchlist = watchlist(own.as_ref(), tenant_setup.get("watchlist"));
     Ok(Extracted {
         schedule: Schedule::Streaming {
             delay: Duration::ZERO,
@@ -41,7 +43,7 @@ pub(super) fn extract(block: &Json, tenant_setup: &Json) -> Result<Extracted, Un
         },
         model,
         retention: Some(RETENTION),
-        source_note: watchlist.map(|name| format!("the watchlist {name:?}")),
+        source_note: (!watchlist.is_empty()).then(|| format!("the watchlist {watchlist:?}")),
         unverified: vec![
             "alerts are grouped by threat_id, one per distinct process_guid of a report (not \
              confirmed for watchlist alerts, RFC 0023 question 14)"
@@ -67,16 +69,44 @@ mod tests {
         Json::Object([("watchlist".to_owned(), watchlist)].into_iter().collect())
     }
 
+    fn with_setup(block: &Json, setup: &Json) -> Extracted {
+        extract(block, setup).unwrap()
+    }
+
     #[test]
-    fn a_watchlist_is_named_and_a_blank_or_missing_one_is_not() {
-        assert_eq!(
-            run(&block(Json::str("Tide"))).source_note.as_deref(),
-            Some("the watchlist \"Tide\"")
+    fn a_watchlist_is_the_blocks_else_the_tenants_else_none() {
+        let tenant = Json::Object(
+            [("watchlist".to_owned(), Json::str("Tenant défaut 😀"))]
+                .into_iter()
+                .collect(),
         );
-        for watchlist in [Json::str(""), Json::str("  "), Json::Null, Json::Int(3)] {
-            assert_eq!(run(&block(watchlist)).source_note, None);
+        // The block's own wins, multi-byte text as it is.
+        assert_eq!(
+            with_setup(&block(Json::str("Règles é")), &tenant)
+                .source_note
+                .as_deref(),
+            Some("the watchlist \"Règles é\"")
+        );
+        // A block with none, or a blank one, takes the tenant's.
+        for own in [Json::Null, Json::str(""), Json::Int(3)] {
+            assert_eq!(
+                with_setup(&block(own), &tenant).source_note.as_deref(),
+                Some("the watchlist \"Tenant défaut 😀\"")
+            );
         }
+        assert_eq!(
+            with_setup(&Json::Null, &tenant).source_note.as_deref(),
+            Some("the watchlist \"Tenant défaut 😀\"")
+        );
+        // Neither: none. A blank tenant value is none too.
+        assert_eq!(run(&block(Json::str(""))).source_note, None);
         assert_eq!(run(&Json::Null).source_note, None);
+        let blank = Json::Object(
+            [("watchlist".to_owned(), Json::str(""))]
+                .into_iter()
+                .collect(),
+        );
+        assert_eq!(with_setup(&Json::Null, &blank).source_note, None);
     }
 
     #[test]

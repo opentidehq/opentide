@@ -15,7 +15,9 @@
       }
     },
     "dedup": "None",
-    "group_by": [],
+    "group_by": [
+      "host"
+    ],
     "guardrail": null,
     "suppression": null,
     "trigger": null,
