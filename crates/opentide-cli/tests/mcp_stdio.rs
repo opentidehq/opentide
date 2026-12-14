@@ -468,7 +468,8 @@ fn tools_and_resources_answer_with_nothing_but_json_rpc_on_stdout() {
     client.close();
 }
 
-/// A typo on disk comes back with its position, a fix and the next actions.
+/// `backtest_rule` is not listed until a backtest ships, and a call to it is an
+/// error as data (a code, not a protocol error) on a clean JSON-RPC stream.
 #[test]
 fn backtest_rule_is_not_listed_and_answers_operation_unsupported_as_data() {
     let (_dir, _, mut client) = on_the_corpus();
@@ -497,6 +498,7 @@ fn backtest_rule_is_not_listed_and_answers_operation_unsupported_as_data() {
     client.close();
 }
 
+/// A typo on disk comes back with its position, a fix and the next actions.
 #[test]
 fn the_validation_report_carries_the_diagnostic_fields() {
     let dir = tempfile::tempdir().unwrap();

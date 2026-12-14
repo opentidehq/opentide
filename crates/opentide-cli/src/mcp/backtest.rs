@@ -31,7 +31,6 @@ use serde_json::Value;
 use super::args::Args;
 use super::tools::{Context, next_action, quote};
 use crate::json::{Json, Object};
-use opentide_schema::platforms::PlatformId;
 
 /// The tool's name.
 pub const TOOL: &str = "backtest_rule";
@@ -106,6 +105,19 @@ pub struct Run {
     pub document: Json,
     /// Its exit code.
     pub exit_code: i32,
+    /// What it logged to standard error (its log sink): where a job that may
+    /// remain on a tenant is named (`specs/backtest.md`, Safety and cost).
+    pub stderr: Vec<u8>,
+}
+
+/// Where a run's standard error goes: a log, never the JSON-RPC stream.
+pub type Log<'a> = dyn Fn(&[u8]) + 'a;
+
+/// A run's standard error, written to this process's standard error (the
+/// client's server log) and never to standard output, which is the protocol's.
+fn to_server_log(bytes: &[u8]) {
+    use std::io::Write;
+    let _ = std::io::stderr().write_all(bytes);
 }
 
 /// Runs the command line with the arguments (after `--json`): the command in
@@ -147,7 +159,7 @@ fn tool_when(args: &Args<'_>, context: &Context<'_>, enabled: bool) -> Result<Js
     if let Some(problem) = &context.workspace_problem {
         return Err(problem.clone());
     }
-    backtest_rule(&request, enabled, &|argv| run_command(argv, context))
+    backtest_rule(&request, enabled, &|argv| run_command(argv, context), &to_server_log)
 }
 
 /// A failed call: `code` and `message` beside the usual keys, so a client
@@ -189,17 +201,8 @@ fn refusal(request: &BacktestRule) -> Option<Json> {
         }
         _ => {}
     }
-    if !request.platform.trim().is_empty() && PlatformId::parse(request.platform.trim()).is_none() {
-        return Some(failed(
-            "usage_invalid_choice",
-            format!(
-                "platform must be one of {}, not {:?}",
-                opentide_schema::platforms::IDS.join(", "),
-                request.platform
-            ),
-            Some("platform"),
-        ));
-    }
+    // `platform` is passed to the command as it is: a plugin platform is the
+    // command's to report (`unsupported`), as an unknown name is its to refuse.
     if !request.window.trim().is_empty()
         && opentide_schema::configuration::backtest::Window::parse(request.window.trim()).is_none()
     {
@@ -279,6 +282,7 @@ pub fn backtest_rule(
     request: &BacktestRule,
     enabled: bool,
     run: &Runner<'_>,
+    log: &Log<'_>,
 ) -> Result<Json, String> {
     if !enabled {
         return Ok(failed(
@@ -295,7 +299,13 @@ pub fn backtest_rule(
     let Run {
         document,
         exit_code,
+        stderr,
     } = run(&argv)?;
+    // The run's log goes to the server's log: the name of a job that may
+    // remain on a tenant is there and nowhere in the result.
+    if !stderr.is_empty() {
+        log(&stderr);
+    }
     let Json::Object(members) = document else {
         return Err(format!(
             "command_failed: opentide {} wrote no result (exit code {exit_code})",
@@ -310,8 +320,12 @@ pub fn backtest_rule(
             Json::str(if measuring { "backtest" } else { "plan" }),
         ),
     ]);
+    // The envelope adds `error`, a copy of `message`, to a failed run: left
+    // out, as `run_query` leaves it, so the tools have one shape.
+    let message = members.get("message").cloned();
     for (key, value) in members {
-        if !ENVELOPE_KEYS.contains(&key.as_str()) {
+        let added_error = key == "error" && exit_code != 0 && Some(&value) == message.as_ref();
+        if !ENVELOPE_KEYS.contains(&key.as_str()) && !added_error {
             payload.insert(key, value);
         }
     }
@@ -348,7 +362,13 @@ pub fn backtest_rule(
     if capped {
         payload.insert("samples_capped".to_owned(), Json::Int(MAX_SAMPLES));
     }
+    // Without `live` the call refuses, as `run_query` does: a failed call that
+    // still carries the plan, the message and the call that measures. `plan:
+    // true` asked for the plan, and is an answer.
     if !request.live && !request.plan && !call_failed {
+        payload.insert("status".to_owned(), Json::str("failed"));
+        payload.insert("code".to_owned(), Json::str("usage_missing_option"));
+        payload.insert("argument".to_owned(), Json::str("live"));
         payload.insert(
             "message".to_owned(),
             Json::str(
@@ -438,6 +458,7 @@ fn run_command(argv: &[String], context: &Context<'_>) -> Result<Run, String> {
         Ok(document @ Json::Object(_)) => Ok(Run {
             document,
             exit_code: captured.exit_code,
+            stderr: captured.stderr,
         }),
         // A run stopped before it printed (the client's cancel reached it at
         // once, exit code 130) is the run path's `interrupted`, as data: the
@@ -455,6 +476,7 @@ fn run_command(argv: &[String], context: &Context<'_>) -> Result<Run, String> {
                 ),
             ]),
             exit_code: captured.exit_code,
+            stderr: captured.stderr,
         }),
         _ => Err(format!(
             "command_failed: opentide {} wrote no result (exit code {})",
@@ -494,6 +516,8 @@ mod tests {
         seen: RefCell<Vec<Vec<String>>>,
         document: Json,
         exit_code: i32,
+        stderr: Vec<u8>,
+        logged: RefCell<Vec<u8>>,
     }
 
     impl Script {
@@ -502,17 +526,31 @@ mod tests {
                 seen: RefCell::new(Vec::new()),
                 document: doc(document),
                 exit_code,
+                stderr: Vec::new(),
+                logged: RefCell::new(Vec::new()),
             }
         }
 
+        /// The same script, whose run logs `text` on standard error.
+        fn logging(mut self, text: &str) -> Self {
+            self.stderr = text.as_bytes().to_vec();
+            self
+        }
+
         fn run(&self, request: &BacktestRule, enabled: bool) -> Result<Json, String> {
-            backtest_rule(request, enabled, &|argv| {
-                self.seen.borrow_mut().push(argv.to_vec());
-                Ok(Run {
-                    document: self.document.clone(),
-                    exit_code: self.exit_code,
-                })
-            })
+            backtest_rule(
+                request,
+                enabled,
+                &|argv| {
+                    self.seen.borrow_mut().push(argv.to_vec());
+                    Ok(Run {
+                        document: self.document.clone(),
+                        exit_code: self.exit_code,
+                        stderr: self.stderr.clone(),
+                    })
+                },
+                &|bytes| self.logged.borrow_mut().extend_from_slice(bytes),
+            )
         }
 
         fn argv(&self) -> Vec<String> {
@@ -576,28 +614,26 @@ mod tests {
     }
 
     #[test]
-    fn live_absent_answers_with_the_plan_and_the_call_that_measures() {
+    fn live_absent_refuses_as_run_query_does_and_still_carries_the_plan() {
         let script = Script::new(plan_document(), 0);
         let payload = script.run(&request(), true).unwrap();
         assert_eq!(
             script.argv(),
-            strings(&[
-                "backtest",
-                "--uuid",
-                "9f3c2a1e-0d4b-4c6e-8a2f-1b7d5e3c9a40",
-                "--plan"
-            ])
+            strings(&["backtest", "--uuid", "9f3c2a1e-0d4b-4c6e-8a2f-1b7d5e3c9a40", "--plan"])
         );
+        // A failed call (`isError`), as `run_query` without `live` is.
+        assert_eq!(text(&payload, "status").as_deref(), Some("failed"));
+        assert_eq!(text(&payload, "code").as_deref(), Some("usage_missing_option"));
+        assert_eq!(text(&payload, "argument").as_deref(), Some("live"));
+        assert!(is_failure(&payload));
+        assert_eq!(payload.get("supported"), Some(&Json::Bool(true)));
         assert_eq!(text(&payload, "mode").as_deref(), Some("plan"));
         assert!(
             text(&payload, "message")
                 .unwrap()
                 .contains("queries your tenant's data")
         );
-        let step = &payload
-            .get("next_actions")
-            .and_then(Json::as_array)
-            .unwrap()[0];
+        let step = &payload.get("next_actions").and_then(Json::as_array).unwrap()[0];
         assert_eq!(text(step, "tool").as_deref(), Some("backtest_rule"));
         assert_eq!(
             step.get("arguments").unwrap(),
@@ -613,22 +649,99 @@ mod tests {
         assert_eq!(payload.get("ok"), None);
         assert_eq!(payload.get("duration_ms"), None);
         assert_eq!(payload.get("schema_version"), None);
-        assert!(!is_failure(&payload));
     }
 
     #[test]
-    fn live_false_is_live_absent() {
+    fn live_false_refuses_like_live_absent() {
         let script = Script::new(plan_document(), 0);
-        script
-            .run(
-                &BacktestRule {
-                    live: false,
-                    ..request()
-                },
-                true,
-            )
+        let payload = script
+            .run(&BacktestRule { live: false, ..request() }, true)
             .unwrap();
         assert!(script.argv().contains(&"--plan".to_owned()));
+        assert_eq!(text(&payload, "status").as_deref(), Some("failed"));
+        assert!(is_failure(&payload));
+    }
+
+    #[test]
+    fn without_live_a_command_that_failed_keeps_its_own_message_and_no_next_action() {
+        // `rule_not_found` without `live`: the command's failure is the answer,
+        // not the refusal to measure.
+        let script = Script::new(
+            r#"{"ok": false, "status": "failed", "message": "No rule matches", "error": "No rule matches",
+                "command": "backtest", "exit_code": 2,
+                "failure": {"code": "rule_not_found", "message": "No rule matches"}}"#,
+            2,
+        );
+        let payload = script.run(&request(), true).unwrap();
+        assert_eq!(text(&payload, "code").as_deref(), Some("rule_not_found"));
+        assert_eq!(text(&payload, "message").as_deref(), Some("No rule matches"));
+        assert_eq!(payload.get("next_actions"), None);
+        assert_eq!(payload.get("argument"), None);
+        assert!(is_failure(&payload));
+    }
+
+    #[test]
+    fn a_failed_payload_leaves_out_the_envelopes_copy_of_message() {
+        let script = Script::new(
+            r#"{"ok": false, "status": "failed", "message": "m", "error": "m",
+                "command": "backtest", "exit_code": 2,
+                "failure": {"code": "rule_not_found", "message": "m"}}"#,
+            2,
+        );
+        let payload = script
+            .run(&BacktestRule { live: true, ..request() }, true)
+            .unwrap();
+        assert_eq!(payload.get("error"), None);
+        assert_eq!(text(&payload, "message").as_deref(), Some("m"));
+        // An `error` that is not that copy is the command's data and stays.
+        let script = Script::new(
+            r#"{"ok": true, "status": "completed", "message": "m", "error": "other",
+                "command": "backtest", "exit_code": 0, "failure": null}"#,
+            0,
+        );
+        let payload = script
+            .run(&BacktestRule { live: true, ..request() }, true)
+            .unwrap();
+        assert_eq!(text(&payload, "error").as_deref(), Some("other"));
+    }
+
+    #[test]
+    fn a_runs_standard_error_goes_to_the_server_log_and_never_the_result() {
+        // The name of a job that may remain on a Datadog tenant (backtest 1.4)
+        // is logged by the run, on standard error, and in no report.
+        let line = "ERROR job=dd-historical-4711 may remain on the tenant; delete it by hand\n";
+        let script = Script::new(
+            r#"{"ok": true, "status": "completed", "message": "m", "command": "backtest",
+                "exit_code": 0, "failure": null,
+                "results": [{"tenant": "dd", "status": "unreachable", "notes": ["job_may_remain"]}]}"#,
+            0,
+        )
+        .logging(line);
+        let payload = script
+            .run(&BacktestRule { live: true, ..request() }, true)
+            .unwrap();
+        assert_eq!(String::from_utf8(script.logged.borrow().clone()).unwrap(), line);
+        let shown = crate::json::document_text(&payload, true);
+        assert!(!shown.contains("dd-historical-4711"), "{shown}");
+        assert!(shown.contains("job_may_remain"), "{shown}");
+        // A run that logged nothing logs nothing.
+        let quiet = Script::new(plan_document(), 0);
+        quiet.run(&request(), true).unwrap();
+        assert!(quiet.logged.borrow().is_empty());
+    }
+
+    #[test]
+    fn a_stopped_runs_standard_error_is_logged_too() {
+        let script = Script::new(
+            r#"{"ok": false, "status": "failed", "message": "interrupted", "command": "backtest",
+                "exit_code": 2, "failure": {"code": "interrupted", "message": "interrupted"}}"#,
+            2,
+        )
+        .logging("ERROR job=dd-1 may remain\n");
+        script
+            .run(&BacktestRule { live: true, ..request() }, true)
+            .unwrap();
+        assert_eq!(script.logged.borrow().as_slice(), b"ERROR job=dd-1 may remain\n");
     }
 
     #[test]
@@ -801,35 +914,18 @@ mod tests {
     }
 
     #[test]
-    fn a_platform_that_is_not_one_is_refused_with_the_choices() {
-        let script = Script::new(plan_document(), 0);
-        let payload = script
-            .run(
-                &BacktestRule {
-                    platform: "oracle".to_owned(),
-                    ..request()
-                },
-                true,
-            )
-            .unwrap();
-        assert_eq!(
-            text(&payload, "code").as_deref(),
-            Some("usage_invalid_choice")
-        );
-        assert_eq!(text(&payload, "argument").as_deref(), Some("platform"));
-        assert!(text(&payload, "message").unwrap().contains("sentinel"));
-        assert_eq!(script.calls(), 0);
-        // A real one is passed.
-        script
-            .run(
-                &BacktestRule {
-                    platform: "google_secops".to_owned(),
-                    ..request()
-                },
-                true,
-            )
-            .unwrap();
-        assert_eq!(script.calls(), 1);
+    fn a_platform_is_passed_to_the_command_which_judges_it() {
+        // Any name, a plugin platform's included: the command refuses what it
+        // does not know and reports what it cannot measure `unsupported`.
+        for platform in ["sentinel", "google_secops", "my_plugin", "oracle"] {
+            let script = Script::new(plan_document(), 0);
+            script
+                .run(&BacktestRule { platform: platform.to_owned(), plan: true, ..request() }, true)
+                .unwrap();
+            let argv = script.argv();
+            let at = argv.iter().position(|word| word == "--platform").unwrap();
+            assert_eq!(argv[at + 1], platform);
+        }
     }
 
     #[test]
@@ -1129,8 +1225,10 @@ mod tests {
                 Ok(Run {
                     document: Json::Array(Vec::new()),
                     exit_code: 3,
+                    stderr: Vec::new(),
                 })
             },
+            &|_| {},
         )
         .unwrap_err();
         assert_eq!(
@@ -1138,7 +1236,7 @@ mod tests {
             "command_failed: opentide backtest --uuid 9f3c2a1e-0d4b-4c6e-8a2f-1b7d5e3c9a40 \
              wrote no result (exit code 3)"
         );
-        let error = backtest_rule(&request(), true, &|_| Err("boom".to_owned())).unwrap_err();
+        let error = backtest_rule(&request(), true, &|_| Err("boom".to_owned()), &|_| {}).unwrap_err();
         assert_eq!(error, "boom");
     }
 
@@ -1200,5 +1298,65 @@ mod tests {
             Some(&Json::Int(i64::from(INTERRUPTED_EXIT)))
         );
         assert!(is_failure(&payload));
+    }
+
+    /// The tool's plan is the command's own document, not a second
+    /// serialisation: on the corpus, through the real command, every member of
+    /// `opentide --json backtest --uuid … --plan` but the envelope's is in the
+    /// payload as it printed it, and the payload adds only `supported`, `mode`
+    /// and `exit_code`.
+    #[test]
+    fn a_plan_on_the_corpus_is_the_commands_own_document() {
+        let root = tempfile::tempdir().unwrap();
+        let ws = super::super::tests::corpus(root.path());
+        let shown = ws.to_string_lossy().into_owned();
+        let env = crate::env::Env::from_pairs([
+            ("OPENTIDE_REPO_ROOT", shown.clone()),
+            ("OPENTIDE_TIDE_WORKSPACE", shown),
+        ]);
+        let context = Context {
+            env: &env,
+            cwd: Some(&ws),
+            repo: None,
+            version: "1.0.0",
+            workspace_problem: None,
+            interrupt: None,
+        };
+        let rule = super::super::tests::SENTINEL_RULE;
+        let arguments = serde_json::json!({"uuid": rule, "plan": true});
+        let payload = tool_when(&Args::new(arguments.as_object().unwrap()), &context, true).unwrap();
+
+        let printed = crate::embed::run_interruptible(
+            &strings(&["--json", "backtest", "--uuid", rule, "--plan"]),
+            &env,
+            &ws,
+            "1.0.0",
+            false,
+            crate::app::Interrupt::default(),
+        );
+        let Ok(Json::Object(document)) = Json::parse(String::from_utf8_lossy(&printed.stdout).trim())
+        else {
+            panic!("the command wrote no document: {}", String::from_utf8_lossy(&printed.stderr));
+        };
+        assert_eq!(printed.exit_code, 0);
+        let mut carried = 0;
+        for (key, value) in &document {
+            if ENVELOPE_KEYS.contains(&key.as_str()) || key == "duration_ms" || *value == Json::Null {
+                continue;
+            }
+            assert_eq!(payload.get(key), Some(value), "{key}");
+            carried += 1;
+        }
+        assert!(carried >= 3, "the plan's own members are carried: {carried}");
+        for key in payload.as_object().unwrap().keys() {
+            assert!(
+                ["supported", "mode", "exit_code"].contains(&key.as_str())
+                    || document.contains_key(key),
+                "{key} is not the command's"
+            );
+        }
+        assert_eq!(text(&payload, "mode").as_deref(), Some("plan"));
+        assert_eq!(payload.get("exit_code"), Some(&Json::Int(0)));
+        assert!(!is_failure(&payload));
     }
 }

@@ -538,20 +538,23 @@ Not available yet: the tool is **not listed** in `tools/list`, and a call to it 
 |-----------|------|---------|-------------|
 | `uuid` | string | `""` | The rule to measure (give this or `file`) |
 | `file` | string | `""` | A rule file in the workspace (give this or `uuid`) |
-| `platform` | string | `""` | Only this platform; every platform of the rule when empty |
+| `platform` | string | `""` | Only this platform (a plugin platform too: the command reports one it cannot measure `unsupported`); every platform of the rule when empty |
 | `tenant` | string | `""` | Only these tenants, comma-separated; never adds one |
 | `window` | string | `""` | Whole days, `1d` to `90d`; `[backtest] window` when empty |
 | `as_deployed` | boolean | `false` | Measure the deployed version of the rule |
 | `samples` | integer | `0` | Add up to this many grouping keys (the noisiest entities), at most `20`; the output goes to the agent, not to a pull-request comment |
 | `plan` | boolean | `false` | Return the plan only: what would be measured and where. Needs no `live`, and with `live` it is still a plan |
-| `live` | boolean | `false` | Measure. Without it, and without `plan`, the answer is the plan and a message |
+| `live` | boolean | `false` | Measure. Without it, and without `plan`, the call refuses (`isError`), and the refusal carries the plan and the call that measures |
 
-The result is the command's `--json` document without its envelope: the same result model (`summary` and the per-rule, per-tenant `results`, each with its own `status`, `lower_bound` and `notes`, as the command wrote them: `unsupported` with its reason, `unreachable` with `job_may_remain` when a job the run created may still exist, `incomplete`, `over` and the rest), plus `supported`, `mode` (`plan` or `backtest`) and the command's `exit_code`. A run whose gate failed (`exit_code` `1`: a result over its budget at level `error`, or one that could not be measured at `error`) is an **answer**, not a failed call: `isError` is false, and the command's `status` and `failure` (`backtest_over_budget` or `backtest_unmeasured`) say the gate failed. Without `live` or `plan`, the answer is the plan, a `message` and the `next_actions` that measure:
+The result is the command's `--json` document without its envelope: the same result model (`summary` and the per-rule, per-tenant `results`, each with its own `status`, `lower_bound` and `notes`, as the command wrote them: `unsupported` with its reason, `unreachable` with `job_may_remain` when a job the run created may still exist, `incomplete`, `over` and the rest), plus `supported`, `mode` (`plan` or `backtest`) and the command's `exit_code`. A run whose gate failed (`exit_code` `1`: a result over its budget at level `error`, or one that could not be measured at `error`) is an **answer**, not a failed call: `isError` is false, and the command's `status` and `failure` (`backtest_over_budget` or `backtest_unmeasured`) say the gate failed. Without `live` or `plan` the call refuses, as `run_query` does: `isError` is true with `status: "failed"`, `code: "usage_missing_option"` and `argument: "live"`, and the payload still carries the plan, a `message` and the `next_actions` that measure:
 
 ```json
 {
   "supported": true,
   "mode": "plan",
+  "status": "failed",
+  "code": "usage_missing_option",
+  "argument": "live",
   "message": "backtest_rule queries your tenant's data. This is the plan; pass live: true to measure.",
   "next_actions": [
     {
@@ -564,7 +567,7 @@ The result is the command's `--json` document without its envelope: the same res
 }
 ```
 
-A call that cannot be made is an error as data: `isError: true` and a payload with `status: "failed"`, a `code` and a `message` (and, for a failure of the command, its `failure`). A run stopped by the client's `notifications/cancelled` is `interrupted` (`exit_code` `2`, or `130` when it was stopped before it printed): a failed call, never a pass. `operation_unsupported` (`supported: false`) is a call made before a backtest ships; `usage_missing_option` and `usage_error` name a call that does not name exactly one rule; `usage_invalid_choice` an unknown `platform`; `usage_invalid_value` a `window` that is not whole days or a negative `samples`; and the command's own codes (a rule that is not found, a `backtest.toml` that does not load) come through as they are. A `samples` over `20` is capped at `20` and says so in `samples_capped`.
+A call that cannot be made is an error as data: `isError: true` and a payload with `status: "failed"`, a `code` and a `message` (and, for a failure of the command, its `failure`). What the run logs on standard error (the name of a Datadog job that may remain on a tenant, for one) goes to the server's own standard error, the client's server log, and never into the result or the JSON-RPC stream; the result says `job_may_remain`. A run stopped by the client's `notifications/cancelled` is `interrupted` (`exit_code` `2`, or `130` when it was stopped before it printed): a failed call, never a pass. `operation_unsupported` (`supported: false`) is a call made before a backtest ships; `usage_missing_option` and `usage_error` name a call that does not name exactly one rule; `usage_invalid_value` a `window` that is not whole days or a negative `samples`; and the command's own codes (a rule that is not found, a `backtest.toml` that does not load) come through as they are. A `samples` over `20` is capped at `20` and says so in `samples_capped`.
 
 ## deploy_rule
 
