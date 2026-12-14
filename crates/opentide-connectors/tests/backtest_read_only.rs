@@ -258,6 +258,10 @@ fn no_backtester_file_names_a_write_endpoint() {
 /// The check is not vacuous on the tree: it reads files, and the endpoints the
 /// spec names are on their platforms' lists.
 #[test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "one pin per platform: the table grows with each platform's list"
+)]
 fn the_tree_is_scanned_and_the_specs_endpoints_are_forbidden() {
     let files = tree();
     let paths: Vec<&str> = files.iter().map(|(path, _)| path.as_str()).collect();
