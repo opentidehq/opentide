@@ -405,7 +405,6 @@ fn finding_of(item: &Item, found: KindFinding, identifiers: &[&str]) -> Finding 
 
 #[cfg(test)]
 mod tests {
-    #![expect(clippy::unwrap_used, reason = "a test: a failed set-up is a failure")]
 
     use super::*;
 
