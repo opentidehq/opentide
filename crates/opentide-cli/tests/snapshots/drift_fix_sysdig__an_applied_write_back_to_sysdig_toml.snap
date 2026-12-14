@@ -1,0 +1,50 @@
+---
+source: crates/opentide-cli/tests/drift_fix_sysdig.rs
+expression: applied
+---
+[
+  {
+    "kind": "sysdig_falco_definition",
+    "key": {
+      "kind": "list",
+      "name": "ci_runners",
+      "append": false
+    },
+    "platform": "sysdig",
+    "tenant": "eu3",
+    "state": "drifted",
+    "direction": "repository",
+    "action": "write_back",
+    "result": "applied",
+    "files": [
+      {
+        "path": ".opentide/configurations/platforms/sysdig.toml",
+        "paths": [
+          "lists[0].items",
+          "tenants[0].setup.policies[0].name"
+        ]
+      }
+    ]
+  },
+  {
+    "kind": "sysdig_policy_name",
+    "key": {
+      "policy_id": "7"
+    },
+    "platform": "sysdig",
+    "tenant": "eu3",
+    "state": "drifted",
+    "direction": "repository",
+    "action": "write_back",
+    "result": "applied",
+    "files": [
+      {
+        "path": ".opentide/configurations/platforms/sysdig.toml",
+        "paths": [
+          "lists[0].items",
+          "tenants[0].setup.policies[0].name"
+        ]
+      }
+    ]
+  }
+]
