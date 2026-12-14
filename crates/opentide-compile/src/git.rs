@@ -1524,6 +1524,81 @@ pub fn changed_rules(
     Ok((rules, range.note))
 }
 
+/// The files the **base** of the run's diff holds under `under` (a folder
+/// relative to `workspace`, as `/`, such as `.opentide/configurations`), each
+/// with its path relative to `workspace` and its bytes: the trusted copy of a
+/// folder a change may edit (`opentide backtest --changed` reads the budgets
+/// and the platforms' settings from here, so a change never judges itself).
+/// `None` when the diff has no base (a root commit, a push that created its
+/// branch, a checkout with no commit): nothing is trusted then. The same
+/// diff, so the same errors as [`changed_rules`]'s.
+///
+/// # Errors
+///
+/// [`GitError`]: the checkout cannot be found or read, or the base cannot be
+/// found (a shallow checkout without it).
+pub fn base_files(
+    workspace: &Path,
+    cwd: &Path,
+    env: Env<'_>,
+    source: DiffSource,
+    under: &str,
+) -> Result<Option<Vec<(String, Vec<u8>)>>, GitError> {
+    let Some(range) = diff_range(workspace, cwd, env, source)? else {
+        return Ok(None);
+    };
+    let Some(base) = range.base else {
+        return Ok(None);
+    };
+    let os = os_env(env);
+    let (top, _) = discover_with(workspace, &os)
+        .ok_or_else(|| GitError::MissingCheckout(workspace.to_path_buf()))?;
+    let top = std::fs::canonicalize(&top).unwrap_or(top);
+    let root = std::fs::canonicalize(workspace).unwrap_or_else(|_| workspace.to_path_buf());
+    let prefix = root
+        .strip_prefix(&top)
+        .map(|relative| relative.to_string_lossy().replace('\\', "/"))
+        .unwrap_or_default();
+    let folder = under.trim_matches('/');
+    let wanted = if prefix.is_empty() {
+        format!("{folder}/")
+    } else {
+        format!("{prefix}/{folder}/")
+    };
+    let mut files = Vec::new();
+    // Every file of the base, as the additions of an empty tree.
+    for change in tree_changes(&range.repo, None, base)? {
+        let gix_diff::tree::recorder::Change::Addition {
+            entry_mode,
+            path,
+            oid,
+            ..
+        } = change
+        else {
+            continue;
+        };
+        let path = String::from_utf8_lossy(&path).into_owned();
+        if entry_mode.is_tree() || !path.starts_with(&wanted) {
+            continue;
+        }
+        let mut buf = Vec::new();
+        let blob = range
+            .repo
+            .odb
+            .find_blob(&oid, &mut buf)
+            .map_err(|error| failed(format!("Could not find git object {oid}: {error}")))?;
+        let relative = path
+            .strip_prefix(&format!("{prefix}/"))
+            .or_else(|| path.strip_prefix(&prefix))
+            .unwrap_or(&path)
+            .trim_start_matches('/')
+            .to_owned();
+        files.push((relative, blob.data.to_vec()));
+    }
+    files.sort_by(|a, b| a.0.cmp(&b.0));
+    Ok(Some(files))
+}
+
 /// The blob `oid` as text.
 fn blob_text(repo: &Repo, oid: &ObjectId) -> Result<String, GitError> {
     let mut buf = Vec::new();

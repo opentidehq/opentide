@@ -89,6 +89,10 @@ pub struct Selected {
     /// What the head's `backtest.toml` holds, when the change touches it and
     /// does not delete it: where a run reads the exceptions the change adds.
     pub head_config: Option<String>,
+    /// The files the base holds in `.opentide/configurations/` (`--changed`
+    /// with a base): the configuration a run reads, so a change never judges
+    /// itself ([`super::trusted`]). `None` without a base, or off `--changed`.
+    pub trusted: Option<Vec<(String, Vec<u8>)>>,
 }
 
 /// Whether `path` (relative to the git top level) is in a workspace's
@@ -213,7 +217,10 @@ fn changed(workspace: &Workspace, cx: &Context<'_>) -> Result<Selected, Box<Repo
         is_rule(path) || path_is_nested(path, &folder) || in_configurations(path)
     })
     .map_err(|error| refused_by_git(&error))?;
+    let trusted = git::base_files(&root, cx.cwd, &lookup, source, super::trusted::FOLDER)
+        .map_err(|error| refused_by_git(&error))?;
     let mut selected = Selected {
+        trusted,
         config_changed: changed.iter().any(|file| in_configurations(&file.path)),
         head_config: changed
             .iter()
@@ -266,6 +273,13 @@ fn changed(workspace: &Workspace, cx: &Context<'_>) -> Result<Selected, Box<Repo
             head,
             base,
         });
+    }
+    if selected.config_changed && selected.trusted.is_some() {
+        selected.warnings.push(
+            "the change touches .opentide/configurations/, which is read from the base: its \
+             budgets, exceptions, tenants and modifiers apply once it merges"
+                .to_owned(),
+        );
     }
     pair_renames(&mut selected.rules);
     selected.rules.sort_by(|a, b| a.path.cmp(&b.path));

@@ -1210,3 +1210,145 @@ fn a_deleted_rule_and_an_added_one_of_another_uuid_are_not_a_rename() {
     );
     assert_eq!(text(&results(&report)[0], "reason"), "retired");
 }
+
+// ---- the trusted configuration is the base's ---------------------------------------------------
+
+fn exception_for(rule: u32, mean: u32, peak: u32) -> String {
+    format!(
+        "\n[[exceptions]]\nname = \"DET-1\"\nrule = \"{}\"\ndaily_mean = {mean}\ndaily_peak = {peak}\nreason = \"noisy\"\nowner = \"soc\"\nexpires = 2027-01-15\n",
+        uuid(rule)
+    )
+}
+
+fn notes_of(result: &Json) -> Vec<&str> {
+    result
+        .get("notes")
+        .and_then(Json::as_array)
+        .unwrap()
+        .iter()
+        .filter_map(Json::as_str)
+        .collect()
+}
+
+/// A rule over its budget whose exception the **same change** adds: the
+/// command reads the configuration from the base with git (no CI step has
+/// restored anything here), so the exception does not apply to itself. The
+/// result stays `over`, at `error`, and says what would cover it
+/// (`exception_pending`, with the exception's name).
+#[test]
+fn an_exception_the_change_adds_does_not_apply_to_itself() {
+    let ws = workspace(
+        &[("a", rule(1, &sentinel_block("PRODUCTION", 4689)))],
+        TIGHT,
+    );
+    pushed(ws.path(), |ws| {
+        write(
+            ws,
+            "objects/rules/a.yaml",
+            &rule(1, &sentinel_block("PRODUCTION", 4688)),
+        );
+        write(
+            ws,
+            ".opentide/configurations/backtest.toml",
+            &format!("{TIGHT}{}", exception_for(1, 10, 20)),
+        );
+    });
+    let scripted = Scripted::new(&[(4688, 6), (4689, 2)]);
+    let report = run(ws.path(), &scripted, &prod());
+    assert_eq!(rows(&report), vec![row(1, "prod", "over", "error")]);
+    assert_eq!(report.outcome.exit_code, ExitCode::Failure);
+    let result = &results(&report)[0];
+    let mut notes = notes_of(result);
+    notes.sort_unstable();
+    assert_eq!(notes, vec!["config_changed", "exception_pending"]);
+    assert_eq!(
+        text(result.get("exception").unwrap(), "name"),
+        "DET-1",
+        "{result:?}"
+    );
+}
+
+/// The exception is already in the trusted file: it applies, the result is
+/// `excepted` and nothing is pending.
+#[test]
+fn an_exception_the_base_already_holds_applies() {
+    let ws = workspace(
+        &[("a", rule(1, &sentinel_block("PRODUCTION", 4689)))],
+        &format!("{TIGHT}{}", exception_for(1, 10, 20)),
+    );
+    pushed(ws.path(), |ws| {
+        write(
+            ws,
+            "objects/rules/a.yaml",
+            &rule(1, &sentinel_block("PRODUCTION", 4688)),
+        );
+    });
+    let scripted = Scripted::new(&[(4688, 6), (4689, 2)]);
+    let report = run(ws.path(), &scripted, &prod());
+    assert_eq!(rows(&report), vec![row(1, "prod", "excepted", "info")]);
+    assert_eq!(report.outcome.exit_code, ExitCode::Success);
+    assert!(!notes_of(&results(&report)[0]).contains(&"exception_pending"));
+}
+
+/// An exception the change adds that would not cover the result (its limits
+/// are below what was measured) is not pending: the result is `over` and says
+/// nothing of it.
+#[test]
+fn an_exception_that_would_not_cover_the_result_is_not_pending() {
+    let ws = workspace(
+        &[("a", rule(1, &sentinel_block("PRODUCTION", 4689)))],
+        TIGHT,
+    );
+    pushed(ws.path(), |ws| {
+        write(
+            ws,
+            "objects/rules/a.yaml",
+            &rule(1, &sentinel_block("PRODUCTION", 4688)),
+        );
+        write(
+            ws,
+            ".opentide/configurations/backtest.toml",
+            &format!("{TIGHT}{}", exception_for(1, 4, 5)),
+        );
+    });
+    let scripted = Scripted::new(&[(4688, 6), (4689, 2)]);
+    let report = run(ws.path(), &scripted, &prod());
+    assert_eq!(rows(&report), vec![row(1, "prod", "over", "error")]);
+    assert!(!notes_of(&results(&report)[0]).contains(&"exception_pending"));
+}
+
+/// A change that raises its own budget and removes a tenant is measured with
+/// the base's: still over the base's budget, and the tenant it removed is
+/// still measured.
+#[test]
+fn a_change_cannot_edit_the_configuration_it_is_judged_by() {
+    let ws = workspace(
+        &[("a", rule(1, &sentinel_block("PRODUCTION", 4689)))],
+        TIGHT,
+    );
+    pushed(ws.path(), |ws| {
+        write(
+            ws,
+            "objects/rules/a.yaml",
+            &rule(1, &sentinel_block("PRODUCTION", 4688)),
+        );
+        write(
+            ws,
+            ".opentide/configurations/backtest.toml",
+            "[budget]\ndaily_mean = 100\ndaily_peak = 100\nbreach = \"error\"\n",
+        );
+        let platform = ws.join(".opentide/configurations/platforms/sentinel.toml");
+        let text = std::fs::read_to_string(&platform).unwrap();
+        let kept = text.split("[[tenants]]\nname = \"both\"").next().unwrap();
+        std::fs::write(platform, kept).unwrap();
+    });
+    let scripted = Scripted::new(&[(4688, 6), (4689, 2)]);
+    let report = run(ws.path(), &scripted, &changed());
+    assert_eq!(
+        rows(&report),
+        vec![
+            row(1, "both", "over", "error"),
+            row(1, "prod", "over", "error")
+        ]
+    );
+}

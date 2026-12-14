@@ -39,6 +39,7 @@ pub mod render;
 pub mod report;
 pub mod route;
 pub mod select;
+pub mod trusted;
 
 /// The command path.
 pub const COMMAND: &str = "backtest";
@@ -346,25 +347,43 @@ fn run_inner(
 ) -> Result<Box<Report>, Box<Report>> {
     let request = args.check()?;
     let (_, options) = placement(cx.repo, cx.env, cx.cwd);
-    let workspace = super::open_for(COMMAND, options)?;
+    let head = super::open_for(COMMAND, options.clone())?;
+    let mut selected = match select::select(args, &request, &head, cx) {
+        Ok(selected) => selected,
+        Err(report) => {
+            crate::app::release(head);
+            return Err(report);
+        }
+    };
+    // With `--changed`, the configuration is the base's: budgets, exceptions,
+    // tenants and modifiers (`specs/backtest.md`, Layers and trust). The
+    // rules stay the head's.
+    let workspace = match selected.trusted.take() {
+        Some(files) => {
+            let view = trusted::Trusted::new(head.root(), files);
+            let opened = super::open_for_fs(COMMAND, options, std::sync::Arc::new(view));
+            crate::app::release(head);
+            opened?
+        }
+        None => head,
+    };
     let loaded = load(&workspace, cx);
     let result = loaded.and_then(|(owned, config)| {
         let window = request
             .window
             .window(cx.now, config.backtest.window_days)
             .map_err(|message| Box::new(usage("--from", message, code::USAGE_INVALID_VALUE)))?;
-        let selected = select::select(args, &request, &workspace, cx)?;
         route::check_tenants(args, &owned)?;
         let routed = route::route(args, &workspace, &owned, &selected.rules);
         if args.plan {
             let mut report = plan::report(args, &request, &window, &selected, &routed, cx);
-            report.warnings.splice(0..0, selected.warnings);
+            report.warnings.splice(0..0, selected.warnings.clone());
             return Ok(Box::new(report));
         }
         let mut report = run_measure(
             args, &request, &window, &config, &workspace, &owned, &selected, &routed, registry, cx,
         )?;
-        report.warnings.splice(0..0, selected.warnings);
+        report.warnings.splice(0..0, selected.warnings.clone());
         Ok(Box::new(report))
     });
     crate::app::release(workspace);

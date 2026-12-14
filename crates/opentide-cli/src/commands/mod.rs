@@ -472,6 +472,16 @@ pub(crate) fn no_workspace(
 /// help: it has no syntax to fix. Any other problem is `command_failed`, as
 /// before.
 pub(crate) fn open_for(command: &str, options: RootOptions) -> Result<Workspace, Box<Report>> {
+    open_for_fs(command, options, Arc::new(OsFs))
+}
+
+/// [`open_for`] over `fs`: the disk, or a view of it (`opentide backtest
+/// --changed` reads the configuration from the base commit).
+pub(crate) fn open_for_fs(
+    command: &str,
+    options: RootOptions,
+    fs: Arc<dyn opentide_workspace::FileSystem>,
+) -> Result<Workspace, Box<Report>> {
     use opentide_schema::configuration::resolve::ResolveError;
     use opentide_workspace::ConfigError;
     let root = options
@@ -479,10 +489,7 @@ pub(crate) fn open_for(command: &str, options: RootOptions) -> Result<Workspace,
         .as_deref()
         .map(|repo| options.absolute(repo))
         .unwrap_or_default();
-    let error = match Workspace::open(
-        Arc::new(OsFs),
-        opentide_workspace::Options { roots: options },
-    ) {
+    let error = match Workspace::open(fs, opentide_workspace::Options { roots: options }) {
         Ok(workspace) => return Ok(workspace),
         Err(error) => error,
     };

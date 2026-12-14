@@ -818,7 +818,7 @@ mod tests {
     #[test]
     fn an_execution_error_is_a_class_never_the_vendors_words() {
         assert_eq!(Failed::from(ExecError::Cancelled), Failed::Interrupted);
-        let refused = ConnectorError::Refused {
+        let refused = opentide_connectors::ConnectorError::Refused {
             platform: "sentinel".into(),
             tenant: "prod".into(),
             message: "no".into(),
