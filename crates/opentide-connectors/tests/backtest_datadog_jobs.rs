@@ -2657,7 +2657,7 @@ async fn a_delete_confirmed_after_settle_gave_up_leaves_nothing_pending() {
     };
     assert!(dropped.is_none());
     // `settle` gives up: the job is reported, and listed.
-    assert_eq!(backtest.settle().await, [own.clone()]);
+    assert_eq!(backtest.settle().await, std::slice::from_ref(&own));
     assert!(pending_jobs().contains(&own));
     // The task then confirms the delete: nothing remains, nothing is listed.
     for _ in 0..500 {
