@@ -291,6 +291,25 @@ const IDENTITY_KEYS: [&str; 4] = [
     "client_id",
 ];
 
+/// The `setup` keys of *platform* that hold a secret, from the registry of the
+/// credential keys a backtest may replace (the platform's models), less the
+/// keys that name who signs in, a mode or an audience: what a report, a log or
+/// a cache must never hold, whatever the key is called. Empty for a platform
+/// with no model.
+#[must_use]
+pub fn secret_keys(platform: &str) -> Vec<&'static str> {
+    PlatformId::parse(platform)
+        .map_or_else(
+            Vec::new,
+            opentide_schema::configuration::models::backtest_credential_keys,
+        )
+        .into_iter()
+        .filter(|key| {
+            !IDENTITY_KEYS.contains(key) && *key != "auth" && !key.ends_with("oidc_audience")
+        })
+        .collect()
+}
+
 /// *setup* with the credential of a tenant's `[tenants.backtest]` table in its
 /// place, and the settings the table makes. Only a credential the table
 /// supplies replaces the `setup`'s; every other `setup` key (URLs, workspace
@@ -679,6 +698,25 @@ pub const fn default_host(platform: PlatformId) -> Option<&'static str> {
 
 #[cfg(test)]
 mod tests {
+    /// The secret keys are the platform's credential keys less who signs in,
+    /// the mode and the audience.
+    #[test]
+    fn the_secret_keys_are_the_credential_keys_that_are_not_identity() {
+        assert_eq!(super::secret_keys("google_secops"), vec!["credentials"]);
+        assert_eq!(super::secret_keys("datadog"), vec!["api_key", "app_key"]);
+        let sentinel = super::secret_keys("sentinel");
+        assert!(sentinel.contains(&"azure_client_secret"), "{sentinel:?}");
+        for plain in [
+            "azure_client_id",
+            "azure_tenant_id",
+            "auth",
+            "azure_oidc_audience",
+        ] {
+            assert!(!sentinel.contains(&plain), "{plain}");
+        }
+        assert!(super::secret_keys("nope").is_empty());
+    }
+
     use super::*;
 
     #[test]
