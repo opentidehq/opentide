@@ -1,0 +1,4 @@
+# expect: drift_policy_invalid
+[[policy]]
+platform = "sentinel"
+direction = "tenant"

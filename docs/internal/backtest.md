@@ -101,10 +101,27 @@ replacement of one function body inside one file.
 | `correlate::correlate` | `(&AlertModel, &[Observation]) -> Result<Vec<Observation>, SimError>` | `simulate/correlate.rs` | 05b |
 | `budget::resolve` | `(&BacktestConfig, &RuleFacts, today: Date) -> Result<ResolvedBudget, NotModelled>` | `budget.rs` | 02 |
 | `gate::grade` | `(&Measurement, &ResolvedBudget, Option<&Measurement>, &GateContext) -> Result<Graded, NotModelled>` | `gate.rs` | 03 |
-| `analysis::backtest::classify` and the rest | `(LanguageId, &str) -> QueryShape`, `time_relative`, `rebase`, `source_filter`, each dispatching to a language's file | `backtest/{kql,spl,cql,exabeam,lucene}.rs` | 06a, 06b |
+| `analysis::backtest::classify` and the rest | `(LanguageId, &str) -> QueryShape`, `time_relative`, `rebase` (`-> Result<Rebase, NotRebasable>`, below), `source_filter`, each dispatching to a language's file | `backtest/{kql,spl,cql,exabeam,lucene}.rs` | 06a, 06b |
 | `plan::plan` | `(&PlanInput) -> Result<Plan, NotModelled>`; a `PlannedQuery` holds its `PlannedRequest` (rows, bins, source or native, with text and language), its label and its `(phase, run)` | `plan.rs` | 07 |
 | `exec::execute` | `(&dyn Backtester, TenantContext, &Plan, ExecInput) -> BoxFuture<Result<Measurement, ExecError>>`; `ExecInput` holds the window, the time budget left of `timeout`, and the cache | `exec.rs` | 08 |
 | `CacheKey::of` | `(&Json, &AlertModel, &str, &Window) -> Result<CacheKey, NotModelled>` | `cache.rs` | 08 |
+
+`rebase` returns `Result<Rebase, NotRebasable>` (changed in 06a, #3642, with the orchestrator's approval; nothing
+called it before):
+
+| | Meaning | What the caller does |
+|---|---|---|
+| `Rebase::Rewritten { text, substitutions }` | The time functions were moved to the run's instant (KQL: `now()` to `datetime(<t>)`, `ago(d)` to `datetime(<t>) - d`); `substitutions` counts them, 0 when the query reads no clock | Send `text` |
+| `Rebase::JobParameter` | The platform takes the instant as a job parameter (Splunk's `now`, `earliest_time`, `latest_time`) | Send the query as it is, and the instant as the job's parameter (11c) |
+| `NotRebasable::Unsupported` | No rebasing for this language (yet), or the text hides what it reads (a Splunk macro, a KQL stored function) | Replay as written, `estimated`, note `time_relative_query` |
+| `NotRebasable::Shadowed` | The query binds `now` or `ago` itself (`let ago = ...`, a parameter) | The same |
+| `NotRebasable::Malformed` | The text does not parse, has no query (the empty text), or a clock call has arguments the language does not give it (`ago()`) | The same; `validate` reports the text |
+| `NotRebasable::Generator` | The query generates rows by the real clock (`makeresults`, `gentimes`, `reltime`, `time()`) | The same |
+
+A `QueryShape::RowWise` query for which `time_relative` is `true` is not folded: its time functions are part of what it
+selects, so one query over the span would not return what each run sees (the planner's contract, stated on `classify`
+and on `QueryShape::RowWise`). Text that does not parse or holds no query is `QueryShape::Unknown`, `time_relative`
+`true` and `Malformed`, in every language.
 
 Three signatures differ from the epic's first sketch because a stub cannot return a value it does not have:
 `budget::resolve` and `gate::grade` return `Result<_, NotModelled>` (the fills keep the `Result`, which gives

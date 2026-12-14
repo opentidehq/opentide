@@ -38,6 +38,7 @@ fn merge_script() -> String {
         app_token: false,
         prune: true,
         drift: false,
+        drift_options: opentide_compile::ci::DriftOptions::default(),
         backtest: false,
         backtest_platforms: Vec::new(),
         user_region: None,

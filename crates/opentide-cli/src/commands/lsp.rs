@@ -38,6 +38,29 @@ pub struct Host<'a> {
     pub stdin_tty: bool,
 }
 
+/// The drift policy check of the editor's buffers: the connectors', with the
+/// platforms the plugins add.
+struct EditorDriftPolicy;
+
+impl opentide_workspace::validate::DriftPolicyCheck for EditorDriftPolicy {
+    fn check(
+        &self,
+        fs: &dyn opentide_workspace::FileSystem,
+        folders: &[std::path::PathBuf],
+        _: &[String],
+    ) -> Vec<opentide_workspace::validate::DriftPolicyFault> {
+        opentide_connectors::drift::policy::Check.check(fs, folders, &crate::plugins::plugin_ids())
+    }
+
+    fn check_text(
+        &self,
+        text: &str,
+        _: &[String],
+    ) -> Vec<opentide_workspace::validate::DriftPolicyFault> {
+        opentide_connectors::drift::policy::Check.check_text(text, &crate::plugins::plugin_ids())
+    }
+}
+
 /// Serves the language server on stdio with `serve`, after preparing the
 /// process for it; the exit code.
 pub fn start(
@@ -49,6 +72,7 @@ pub fn start(
         writeln!(err, "{TERMINAL_HINT}")?;
     }
     opentide_lsp::set_host_info(crate::catalog::PROGRAM, host.version);
+    opentide_lsp::set_drift_policy_check(&EditorDriftPolicy);
     err.flush()?;
     match serve() {
         // 0 after `shutdown` then `exit`, 1 otherwise.

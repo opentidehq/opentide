@@ -4,11 +4,12 @@
 
 use clap::ValueEnum;
 
+use super::DriftFlags;
 use super::files::RepoOptions;
 use super::run::GroupArgs;
 use crate::tree::{
-    Ci, CiPlatform, Mcp, SetupArgs, SetupMcpArgs, SetupPlatformsArgs, SetupRepoFields,
-    SetupSkillsArgs, Skills,
+    Ci, CiPlatform, Mcp, SetupArgs, SetupMcpArgs, SetupPipelineFields, SetupPlatformsArgs,
+    SetupRepoFields, SetupSkillsArgs, Skills,
 };
 
 /// The names the command line spells `values` with, each once, in order.
@@ -21,6 +22,36 @@ fn names<T: ValueEnum>(values: &[T]) -> Vec<String> {
         }
     }
     out
+}
+
+impl From<&SetupPipelineFields> for DriftFlags {
+    fn from(pipeline: &SetupPipelineFields) -> Self {
+        DriftFlags {
+            strategy: match pipeline.drift_strategy {
+                Some(crate::tree::DriftStrategy::Release) => {
+                    Some(opentide_compile::ci::DriftStrategy::Release)
+                }
+                Some(crate::tree::DriftStrategy::Preview) => {
+                    Some(opentide_compile::ci::DriftStrategy::Preview)
+                }
+                _ => None,
+            },
+            strategy_all: pipeline.drift_strategy == Some(crate::tree::DriftStrategy::All),
+            platforms: names_in_order(&pipeline.drift_platform),
+            schedule: pipeline.drift_schedule.clone(),
+            issue: pipeline.drift_issue.get(),
+            fix_pr: pipeline.drift_fix_pr.get(),
+        }
+    }
+}
+
+/// The names the command line spells `values` with, as typed (repeats kept).
+fn names_in_order<T: ValueEnum>(values: &[T]) -> Vec<String> {
+    values
+        .iter()
+        .filter_map(ValueEnum::to_possible_value)
+        .map(|value| value.get_name().to_owned())
+        .collect()
 }
 
 impl From<&SetupRepoFields> for RepoOptions {
@@ -81,6 +112,7 @@ impl From<&SetupArgs> for GroupArgs {
             app_token: pipeline.app_token.get(),
             prune: pipeline.prune.get(),
             drift: pipeline.drift.get(),
+            drift_flags: DriftFlags::from(pipeline),
             backtest: pipeline.backtest.get(),
             promotion: pipeline.promotion.get(),
             promotion_target: pipeline.promotion_target.clone(),
@@ -178,7 +210,7 @@ mod tests {
     fn parse(words: &[&str]) -> SetupArgs {
         let words = std::iter::once("opentide").chain(words.iter().copied());
         match Cli::try_parse_from(words).map(|cli| cli.command) {
-            Ok(Some(RootCommand::Setup(args))) => args,
+            Ok(Some(RootCommand::Setup(args))) => *args,
             other => panic!("not a setup command: {other:?}"),
         }
     }
@@ -213,7 +245,7 @@ mod tests {
         use clap::FromArgMatches as _;
         let matches = crate::tree::toggle::spellings::matches::<P>(&["setup"], typed);
         match Cli::from_arg_matches(&matches).map(|cli| cli.command) {
-            Ok(Some(RootCommand::Setup(args))) => GroupArgs::from(&args),
+            Ok(Some(RootCommand::Setup(args))) => GroupArgs::from(&*args),
             other => panic!("not a setup command: {other:?}"),
         }
     }

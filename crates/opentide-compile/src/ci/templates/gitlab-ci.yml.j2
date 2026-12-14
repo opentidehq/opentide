@@ -11,11 +11,11 @@
     - if: $CI_MERGE_REQUEST_LABELS =~ /(^|,)skip-deploy(,|$)/
       when: never
 {%- endmacro %}
-{#- With --drift, a scheduled pipeline runs the drift job alone: every
-    other job is never part of one (a schedule on the default branch would
-    otherwise deploy to production). -#}
+{#- With --drift, a scheduled pipeline, and a pipeline run by hand with
+    OPENTIDE_DRIFT set, run the drift job alone: every other job is never part
+    of one (either would otherwise deploy to production). -#}
 {% macro not_scheduled() %}
-    - if: $CI_PIPELINE_SOURCE == "schedule"
+    - if: $CI_PIPELINE_SOURCE == "schedule" || $OPENTIDE_DRIFT == "true"
       when: never
 {%- endmacro %}
 {% macro install(git=false) %}
@@ -47,10 +47,12 @@
 workflow:
   rules:
 {% if drift %}
-    # The nightly drift schedule sets OPENTIDE_DRIFT; any other schedule
-    # starts nothing.
-    - if: $CI_PIPELINE_SOURCE == "schedule" && $OPENTIDE_DRIFT == "true"
-[[ not_scheduled() ]]
+    # The nightly drift schedule sets OPENTIDE_DRIFT, and so does a pipeline
+    # run by hand for drift on the default branch; any other schedule starts
+    # nothing.
+    - if: ($CI_PIPELINE_SOURCE == "schedule" || $CI_PIPELINE_SOURCE == "web") && $OPENTIDE_DRIFT == "true" && $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH
+    - if: $CI_PIPELINE_SOURCE == "schedule"
+      when: never
 {% endif %}
     - if: $CI_PIPELINE_SOURCE == "merge_request_event"
     - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH
@@ -295,16 +297,19 @@ drift:
   stage: drift
   image: [[ image | scalar(4) ]]
   # The default branch only, by a schedule or by hand (a pipeline run from the
-  # web with OPENTIDE_DRIFT set). OPENTIDE_DRIFT_STRATEGY, OPENTIDE_DRIFT_PLATFORM
-  # and OPENTIDE_DRIFT_TENANT narrow the run.
+  # web with OPENTIDE_DRIFT set). OPENTIDE_DRIFT_PLATFORM
+  # and OPENTIDE_DRIFT_TENANT narrow the run (a pipeline schedule's variables).
   rules:
     - if: ($CI_PIPELINE_SOURCE == "schedule" || $CI_PIPELINE_SOURCE == "web") && $OPENTIDE_DRIFT == "true" && $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH
   needs: []
-  # Waits for a deploy in progress, and reads the production environment's
-  # variables (RFC 0024 section 10.1): `access` records no deployment.
-  resource_group: opentide-production
+  # Waits for a deploy in progress, and reads the environment's variables of
+  # the tenants in scope (RFC 0024 section 10.1): `access` records no deployment.
+  resource_group: [[ drift_resource_group ]]
   environment:
-    name: production
+    name: [[ drift_environment | scalar(4) ]]
+{% if drift_preview_only %}
+    deployment_tier: staging
+{% endif %}
     action: access
   artifacts:
     when: always
@@ -312,9 +317,9 @@ drift:
     paths:
       - opentide-reports/drift.md
       - opentide-reports/drift.json
-[[ install() ]]
+[[ install(git=drift_fix_pr) ]]
   script:
-[[ ([drift_run ~ "\n" ~ gitlab_issue ~ "\nexit \"$code\"\n"]) | items(4) ]]
+[[ ([gitlab_drift_script]) | items(4) ]]
 {% endif %}
 
 [[ user_region ]]

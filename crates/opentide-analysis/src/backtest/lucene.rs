@@ -3,7 +3,7 @@
 
 use jiff::Timestamp;
 
-use super::{NotRebasable, QueryShape, SourceFilter};
+use super::{NotRebasable, QueryShape, Rebase, SourceFilter};
 
 /// Whether `text` is row-wise, aggregating or not told.
 ///
@@ -21,7 +21,7 @@ pub(super) fn time_relative(text: &str) -> bool {
 
 /// `text` with its time functions moved to `now`. Not modelled yet:
 /// [`NotRebasable::Unsupported`].
-pub(super) fn rebase(text: &str, now: Timestamp) -> Result<String, NotRebasable> {
+pub(super) fn rebase(text: &str, now: Timestamp) -> Result<Rebase, NotRebasable> {
     let _ = (text, now);
     Err(NotRebasable::Unsupported)
 }

@@ -1,0 +1,4 @@
+# expect: drift_policy_invalid
+[[policy]]
+kind = "sysdig_policy_name"
+direction = "tenant"
