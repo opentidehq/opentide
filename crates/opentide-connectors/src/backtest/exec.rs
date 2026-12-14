@@ -147,8 +147,7 @@ pub struct ExecInput<'a> {
 /// How long a tenant's backtest client waits for each part of an answer once
 /// connected: at least `limits.request_timeout`, and the tenant's own `timeout`
 /// when that is longer. [`backtest_connection`](crate::backtest_connection)
-/// builds the client with it ([`HttpClient::with_read_timeout`]
-/// (crate::HttpClient::with_read_timeout)); the transport applies it as the
+/// builds the client with it ([`HttpClient::with_read_timeout`](crate::HttpClient::with_read_timeout)); the transport applies it as the
 /// client's read timeout, which a request's own timeout cannot lengthen, so a
 /// request that the platform allows to wait long (Sentinel's ten minutes)
 /// would otherwise be cut. The tenant's `timeout`, its connect timeout, is

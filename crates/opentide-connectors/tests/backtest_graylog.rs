@@ -154,7 +154,7 @@ impl Stand {
                 &setup,
                 None,
                 &env,
-                &settings,
+                settings,
                 None,
             )
             .unwrap();
