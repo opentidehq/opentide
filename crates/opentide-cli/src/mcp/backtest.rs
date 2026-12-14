@@ -159,7 +159,12 @@ fn tool_when(args: &Args<'_>, context: &Context<'_>, enabled: bool) -> Result<Js
     if let Some(problem) = &context.workspace_problem {
         return Err(problem.clone());
     }
-    backtest_rule(&request, enabled, &|argv| run_command(argv, context), &to_server_log)
+    backtest_rule(
+        &request,
+        enabled,
+        &|argv| run_command(argv, context),
+        &to_server_log,
+    )
 }
 
 /// A failed call: `code` and `message` beside the usual keys, so a client
@@ -619,11 +624,19 @@ mod tests {
         let payload = script.run(&request(), true).unwrap();
         assert_eq!(
             script.argv(),
-            strings(&["backtest", "--uuid", "9f3c2a1e-0d4b-4c6e-8a2f-1b7d5e3c9a40", "--plan"])
+            strings(&[
+                "backtest",
+                "--uuid",
+                "9f3c2a1e-0d4b-4c6e-8a2f-1b7d5e3c9a40",
+                "--plan"
+            ])
         );
         // A failed call (`isError`), as `run_query` without `live` is.
         assert_eq!(text(&payload, "status").as_deref(), Some("failed"));
-        assert_eq!(text(&payload, "code").as_deref(), Some("usage_missing_option"));
+        assert_eq!(
+            text(&payload, "code").as_deref(),
+            Some("usage_missing_option")
+        );
         assert_eq!(text(&payload, "argument").as_deref(), Some("live"));
         assert!(is_failure(&payload));
         assert_eq!(payload.get("supported"), Some(&Json::Bool(true)));
@@ -633,7 +646,10 @@ mod tests {
                 .unwrap()
                 .contains("queries your tenant's data")
         );
-        let step = &payload.get("next_actions").and_then(Json::as_array).unwrap()[0];
+        let step = &payload
+            .get("next_actions")
+            .and_then(Json::as_array)
+            .unwrap()[0];
         assert_eq!(text(step, "tool").as_deref(), Some("backtest_rule"));
         assert_eq!(
             step.get("arguments").unwrap(),
@@ -655,7 +671,13 @@ mod tests {
     fn live_false_refuses_like_live_absent() {
         let script = Script::new(plan_document(), 0);
         let payload = script
-            .run(&BacktestRule { live: false, ..request() }, true)
+            .run(
+                &BacktestRule {
+                    live: false,
+                    ..request()
+                },
+                true,
+            )
             .unwrap();
         assert!(script.argv().contains(&"--plan".to_owned()));
         assert_eq!(text(&payload, "status").as_deref(), Some("failed"));
@@ -674,7 +696,10 @@ mod tests {
         );
         let payload = script.run(&request(), true).unwrap();
         assert_eq!(text(&payload, "code").as_deref(), Some("rule_not_found"));
-        assert_eq!(text(&payload, "message").as_deref(), Some("No rule matches"));
+        assert_eq!(
+            text(&payload, "message").as_deref(),
+            Some("No rule matches")
+        );
         assert_eq!(payload.get("next_actions"), None);
         assert_eq!(payload.get("argument"), None);
         assert!(is_failure(&payload));
@@ -689,7 +714,13 @@ mod tests {
             2,
         );
         let payload = script
-            .run(&BacktestRule { live: true, ..request() }, true)
+            .run(
+                &BacktestRule {
+                    live: true,
+                    ..request()
+                },
+                true,
+            )
             .unwrap();
         assert_eq!(payload.get("error"), None);
         assert_eq!(text(&payload, "message").as_deref(), Some("m"));
@@ -700,7 +731,13 @@ mod tests {
             0,
         );
         let payload = script
-            .run(&BacktestRule { live: true, ..request() }, true)
+            .run(
+                &BacktestRule {
+                    live: true,
+                    ..request()
+                },
+                true,
+            )
             .unwrap();
         assert_eq!(text(&payload, "error").as_deref(), Some("other"));
     }
@@ -718,9 +755,18 @@ mod tests {
         )
         .logging(line);
         let payload = script
-            .run(&BacktestRule { live: true, ..request() }, true)
+            .run(
+                &BacktestRule {
+                    live: true,
+                    ..request()
+                },
+                true,
+            )
             .unwrap();
-        assert_eq!(String::from_utf8(script.logged.borrow().clone()).unwrap(), line);
+        assert_eq!(
+            String::from_utf8(script.logged.borrow().clone()).unwrap(),
+            line
+        );
         let shown = crate::json::document_text(&payload, true);
         assert!(!shown.contains("dd-historical-4711"), "{shown}");
         assert!(shown.contains("job_may_remain"), "{shown}");
@@ -739,9 +785,18 @@ mod tests {
         )
         .logging("ERROR job=dd-1 may remain\n");
         script
-            .run(&BacktestRule { live: true, ..request() }, true)
+            .run(
+                &BacktestRule {
+                    live: true,
+                    ..request()
+                },
+                true,
+            )
             .unwrap();
-        assert_eq!(script.logged.borrow().as_slice(), b"ERROR job=dd-1 may remain\n");
+        assert_eq!(
+            script.logged.borrow().as_slice(),
+            b"ERROR job=dd-1 may remain\n"
+        );
     }
 
     #[test]
@@ -920,7 +975,14 @@ mod tests {
         for platform in ["sentinel", "google_secops", "my_plugin", "oracle"] {
             let script = Script::new(plan_document(), 0);
             script
-                .run(&BacktestRule { platform: platform.to_owned(), plan: true, ..request() }, true)
+                .run(
+                    &BacktestRule {
+                        platform: platform.to_owned(),
+                        plan: true,
+                        ..request()
+                    },
+                    true,
+                )
                 .unwrap();
             let argv = script.argv();
             let at = argv.iter().position(|word| word == "--platform").unwrap();
@@ -1236,7 +1298,8 @@ mod tests {
             "command_failed: opentide backtest --uuid 9f3c2a1e-0d4b-4c6e-8a2f-1b7d5e3c9a40 \
              wrote no result (exit code 3)"
         );
-        let error = backtest_rule(&request(), true, &|_| Err("boom".to_owned()), &|_| {}).unwrap_err();
+        let error =
+            backtest_rule(&request(), true, &|_| Err("boom".to_owned()), &|_| {}).unwrap_err();
         assert_eq!(error, "boom");
     }
 
@@ -1324,7 +1387,8 @@ mod tests {
         };
         let rule = super::super::tests::SENTINEL_RULE;
         let arguments = serde_json::json!({"uuid": rule, "plan": true});
-        let payload = tool_when(&Args::new(arguments.as_object().unwrap()), &context, true).unwrap();
+        let payload =
+            tool_when(&Args::new(arguments.as_object().unwrap()), &context, true).unwrap();
 
         let printed = crate::embed::run_interruptible(
             &strings(&["--json", "backtest", "--uuid", rule, "--plan"]),
@@ -1334,20 +1398,28 @@ mod tests {
             false,
             crate::app::Interrupt::default(),
         );
-        let Ok(Json::Object(document)) = Json::parse(String::from_utf8_lossy(&printed.stdout).trim())
+        let Ok(Json::Object(document)) =
+            Json::parse(String::from_utf8_lossy(&printed.stdout).trim())
         else {
-            panic!("the command wrote no document: {}", String::from_utf8_lossy(&printed.stderr));
+            panic!(
+                "the command wrote no document: {}",
+                String::from_utf8_lossy(&printed.stderr)
+            );
         };
         assert_eq!(printed.exit_code, 0);
         let mut carried = 0;
         for (key, value) in &document {
-            if ENVELOPE_KEYS.contains(&key.as_str()) || key == "duration_ms" || *value == Json::Null {
+            if ENVELOPE_KEYS.contains(&key.as_str()) || key == "duration_ms" || *value == Json::Null
+            {
                 continue;
             }
             assert_eq!(payload.get(key), Some(value), "{key}");
             carried += 1;
         }
-        assert!(carried >= 3, "the plan's own members are carried: {carried}");
+        assert!(
+            carried >= 3,
+            "the plan's own members are carried: {carried}"
+        );
         for key in payload.as_object().unwrap().keys() {
             assert!(
                 ["supported", "mode", "exit_code"].contains(&key.as_str())
