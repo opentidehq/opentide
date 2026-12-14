@@ -43,10 +43,16 @@ const DAYS: [&str; 7] = ["SUN", "MON", "TUE", "WED", "THU", "FRI", "SAT"];
 
 /// One field read: its values and the day-field forms.
 #[derive(Debug, Default, Clone, PartialEq, Eq)]
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "one flag per form a cron field can take, read together"
+)]
 struct Field {
     values: BTreeSet<u32>,
     /// The field starts with `*` (Vixie's rule for the two day fields).
     star: bool,
+    /// Some part of the field has a step (`/n`).
+    stepped: bool,
     /// The field is `?` (Quartz: no value for this day field).
     any: bool,
     /// Day of month `L`.
@@ -153,6 +159,7 @@ fn field(
                 continue;
             }
         }
+        read.stepped |= step.is_some();
         let (first, last) = if base == "*" {
             read.star = true;
             (low, high)
@@ -177,12 +184,13 @@ fn field(
     Ok(read)
 }
 
-/// Whether the hour field fires several times a day (`specs/backtest.md` 1.6):
-/// it has a step (`*/2`, `0/2`, `0-23/2`), or is `*`, or selects all 24 hours
-/// (`0-23`, a full list). A single hour, or a list or range short of 24 (`1-3`,
-/// `0,12`), is a fixed hour.
-fn several_times(text: &str, hours: &BTreeSet<u32>) -> bool {
-    text.contains('/') || hours.len() == 24
+/// Whether the hour field fires several times a day (`specs/backtest.md` 1.6),
+/// decided from the hours it selects: all 24 (`*`, `0-23`, a full list), or a
+/// step that selects more than one (`*/2`, `0/2`, `0-23/2`). A single hour, a
+/// step that selects one (`2/24`), and a list or range short of 24 (`1-3`,
+/// `0,12`) is a fixed hour.
+fn several_times(hours: &Field) -> bool {
+    hours.values.len() == 24 || (hours.stepped && hours.values.len() > 1)
 }
 
 fn set(text: &str, range: (u32, u32)) -> Result<BTreeSet<u32>, NotModelled> {
@@ -195,7 +203,7 @@ impl Cron {
         let fields: Vec<&str> = expression.split_whitespace().collect();
         match fields.len() {
             5 => {
-                let hours = set(fields[1], (0, 23))?;
+                let hours = field(fields[1], (0, 23), (&[], 0), Kind::Plain, false)?;
                 let mut day_of_week = field(fields[4], (0, 7), (&DAYS, 0), Kind::DayOfWeek, false)?;
                 // 7 is Sunday too
                 if day_of_week.values.remove(&7) {
@@ -205,8 +213,8 @@ impl Cron {
                     quartz: false,
                     seconds: BTreeSet::from([0]),
                     minutes: set(fields[0], (0, 59))?,
-                    hours: hours.clone(),
-                    hour_wild: several_times(fields[1], &hours),
+                    hour_wild: several_times(&hours),
+                    hours: hours.values,
                     day_of_month: field(fields[2], (1, 31), (&[], 0), Kind::DayOfMonth, false)?,
                     months: field(fields[3], (1, 12), (&MONTHS, 1), Kind::Plain, false)?.values,
                     day_of_week,
@@ -214,7 +222,7 @@ impl Cron {
                 })
             }
             6 | 7 => {
-                let hours = set(fields[2], (0, 23))?;
+                let hours = field(fields[2], (0, 23), (&[], 0), Kind::Plain, true)?;
                 let day_of_week = field(fields[5], (1, 7), (&DAYS, 1), Kind::DayOfWeek, true)?;
                 // Quartz counts Sunday as 1: Sunday-zero is one less
                 let shift = |values: &BTreeSet<u32>| -> BTreeSet<u32> {
@@ -232,8 +240,8 @@ impl Cron {
                     quartz: true,
                     seconds: set(fields[0], (0, 59))?,
                     minutes: set(fields[1], (0, 59))?,
-                    hours: hours.clone(),
-                    hour_wild: several_times(fields[2], &hours),
+                    hour_wild: several_times(&hours),
+                    hours: hours.values,
                     day_of_month,
                     months: field(fields[4], (1, 12), (&MONTHS, 1), Kind::Plain, true)?.values,
                     day_of_week,

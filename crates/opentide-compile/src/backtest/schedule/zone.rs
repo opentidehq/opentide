@@ -9,8 +9,9 @@
 //! clock skips (the spring gap) or repeats (the autumn fold) is read by the
 //! shape of the schedule:
 //!
-//! - **several times a day** (a cron hour field that is `*`, has a step
-//!   (`*/2`, `0/2`, `0-23/2`) or selects all 24 hours; `FREQ=HOURLY`,
+//! - **several times a day** (a cron hour field that selects all 24 hours
+//!   (`*`, `0-23`) or has a step that selects more than one (`*/2`, `0/2`,
+//!   `0-23/2`; `2/24` selects one and is fixed); `FREQ=HOURLY`,
 //!   `MINUTELY` or `SECONDLY` without `BYHOUR`) matches every real instant
 //!   whose local time matches: a repeated time fires at both of its instants,
 //!   a skipped time has no instant and fires none;
@@ -96,32 +97,42 @@ impl Zone {
         &self.name
     }
 
-    /// The gaps (a clock jump forward) whose shifted times can fall in
-    /// `[from, to)`, as `(the first local time the gap skips, its length)` in
-    /// seconds: a fixed local hour inside one is shifted by its length.
-    pub(super) fn gaps(&self, from: i64, to: i64) -> Vec<(i64, i64)> {
+    /// The changes of the offset strictly after `from` and before `to`, in
+    /// order, as `(the local time the clock read when it changed, the jump in
+    /// seconds)`: a gap's is its first skipped time, and the jump is positive
+    /// for a gap and negative for a fold.
+    pub(super) fn changes(&self, from: i64, to: i64) -> Vec<(i64, i64)> {
         let Some(tz) = &self.tz else {
             return Vec::new();
         };
-        // a gap's shifted times are within a day after its transition
-        let earliest = from.saturating_sub(DAY);
-        let start = Timestamp::from_second(earliest).unwrap_or(if earliest < 0 {
+        let start = Timestamp::from_second(from).unwrap_or(if from < 0 {
             Timestamp::MIN
         } else {
             Timestamp::MAX
         });
-        let mut gaps = Vec::new();
+        let mut changes = Vec::new();
         for transition in tz.following(start) {
             let at = transition.timestamp().as_second();
             if at >= to {
                 break;
             }
             let jump = self.offset(at) - self.offset(at - 1);
-            if jump > 0 {
-                gaps.push((self.local(at - 1) + 1, jump));
+            if jump != 0 {
+                changes.push((self.local(at - 1) + 1, jump));
             }
         }
-        gaps
+        changes
+    }
+
+    /// The gaps (a clock jump forward) whose shifted times can fall in
+    /// `[from, to)`, as `(the first local time the gap skips, its length)` in
+    /// seconds: a fixed local hour inside one is shifted by its length.
+    pub(super) fn gaps(&self, from: i64, to: i64) -> Vec<(i64, i64)> {
+        // a gap's shifted times are within a day after its transition
+        self.changes(from.saturating_sub(DAY), to)
+            .into_iter()
+            .filter(|(_, jump)| *jump > 0)
+            .collect()
     }
 
     /// The date and time of `local`, for the database.

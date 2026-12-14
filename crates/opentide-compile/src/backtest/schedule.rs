@@ -2924,37 +2924,176 @@ mod tests {
     }
 
     #[test]
-    fn an_interval_over_one_with_byhour_across_a_gap_is_not_modelled_and_names_the_gap() {
-        let rule = zoned_rule(
-            "FREQ=HOURLY;INTERVAL=3;BYHOUR=2",
-            "Europe/Paris",
-            "2027-03-01T00:00:00",
-        );
+    fn an_interval_over_one_with_byhour_is_not_modelled_across_any_clock_change() {
+        let even: String = (0..24)
+            .step_by(2)
+            .map(|h| h.to_string())
+            .collect::<Vec<_>>()
+            .join(",");
+        let refusal = |rule: &str, zone: &str, start: &str, from: &str, to: &str| {
+            not_modelled(&zoned_rule(rule, zone, start), &win(from, to))
+        };
+        // a fold inside the window
         assert_eq!(
-            not_modelled(&rule, &win("2027-03-27T23:00:00Z", "2027-03-28T03:00:00Z")),
-            "schedule::runs (a HOURLY recurrence with INTERVAL=3 and BYHOUR cannot place its \
-             runs across Europe/Paris's skipped time on 2027-03-28 02:00; use INTERVAL=1 or a \
-             cron schedule)"
+            refusal(
+                &format!("FREQ=HOURLY;INTERVAL=2;BYHOUR={even}"),
+                "Europe/Paris",
+                "2027-10-01T00:00:00",
+                "2027-10-30T00:00:00Z",
+                "2027-11-02T00:00:00Z"
+            ),
+            "schedule::runs (an HOURLY recurrence with INTERVAL=2 and BYHOUR cannot place its \
+             runs across Europe/Paris's clock change on 2027-10-31 03:00, when the clock goes \
+             back; use INTERVAL=1 or a cron schedule)"
         );
-        // another zone and gap: Lord Howe skips 02:00 to 02:30 on 2027-10-03
-        let rule = zoned_rule(
-            "FREQ=MINUTELY;INTERVAL=2;BYHOUR=2",
-            "Australia/Lord_Howe",
-            "2027-01-01T00:00:00",
-        );
-        assert_eq!(
-            not_modelled(&rule, &win("2027-10-02T14:00:00Z", "2027-10-02T17:00:00Z")),
-            "schedule::runs (a MINUTELY recurrence with INTERVAL=2 and BYHOUR cannot place its \
-             runs across Australia/Lord_Howe's skipped time on 2027-10-03 02:00; use INTERVAL=1 \
-             or a cron schedule)"
-        );
-        // and not across a window with no gap
-        assert!(
-            rule.runs(
-                &win("2027-04-10T00:00:00Z", "2027-04-11T00:00:00Z"),
-                Duration::ZERO
+        // a change between the start and the window: the gap in March
+        let january = |rule: &str| {
+            refusal(
+                rule,
+                "Europe/Paris",
+                "2027-01-01T00:00:00",
+                "2027-07-01T00:00:00Z",
+                "2027-07-03T00:00:00Z",
             )
-            .is_ok()
+        };
+        let march = "schedule::runs (an HOURLY recurrence with INTERVAL=3 and BYHOUR cannot place \
+             its runs across Europe/Paris's clock change on 2027-03-28 02:00, when the clock \
+             goes forward; use INTERVAL=1 or a cron schedule)";
+        assert_eq!(january("FREQ=HOURLY;INTERVAL=3;BYHOUR=9"), march);
+        assert_eq!(
+            january(&format!("FREQ=HOURLY;INTERVAL=2;BYHOUR={even}")),
+            march.replace("INTERVAL=3", "INTERVAL=2")
+        );
+        // the same rule from a start after the last change reads no change
+        let quiet = zoned_rule(
+            "FREQ=HOURLY;INTERVAL=3;BYHOUR=9",
+            "Europe/Paris",
+            "2027-04-01T00:00:00",
+        );
+        assert!(
+            quiet
+                .runs(
+                    &win("2027-07-01T00:00:00Z", "2027-07-03T00:00:00Z"),
+                    Duration::ZERO
+                )
+                .is_ok()
+        );
+        // a minutely rule, and a half-hour change
+        assert_eq!(
+            refusal(
+                "FREQ=MINUTELY;INTERVAL=2;BYHOUR=2",
+                "Australia/Lord_Howe",
+                "2027-10-01T00:00:00",
+                "2027-10-02T14:00:00Z",
+                "2027-10-02T17:00:00Z"
+            ),
+            "schedule::runs (a MINUTELY recurrence with INTERVAL=2 and BYHOUR cannot place its \
+             runs across Australia/Lord_Howe's clock change on 2027-10-03 02:00, when the clock \
+             goes forward; use INTERVAL=1 or a cron schedule)"
+        );
+        // no BYHOUR, or INTERVAL=1: modelled
+        for rule in [
+            "FREQ=HOURLY;INTERVAL=3",
+            "FREQ=HOURLY;BYHOUR=9",
+            "FREQ=MINUTELY;BYHOUR=9",
+        ] {
+            assert!(
+                zoned_rule(rule, "Europe/Paris", "2027-01-01T00:00:00")
+                    .runs(
+                        &win("2027-07-01T00:00:00Z", "2027-07-03T00:00:00Z"),
+                        Duration::ZERO
+                    )
+                    .is_ok(),
+                "{rule}"
+            );
+        }
+    }
+
+    #[test]
+    fn an_hourly_rule_at_lord_howe_keeps_its_minute_through_the_transition_hours() {
+        let at = |rule: &str, start: &str, from: &str, to: &str| {
+            times(
+                &zoned_rule(rule, "Australia/Lord_Howe", start),
+                &win(from, to),
+                Duration::ZERO,
+            )
+        };
+        // the April fold, 02:00 +11 to 01:30 +10:30 at 15:00 UTC: only :00 local,
+        // so no 14:30 UTC (01:30 +11); the repeated :30 is not a minute of the rule
+        for start in ["2027-01-01T00:00:00", "2027-04-01T00:00:00"] {
+            assert_eq!(
+                at(
+                    "FREQ=HOURLY",
+                    start,
+                    "2027-04-03T13:00:00Z",
+                    "2027-04-03T17:00:00Z"
+                ),
+                vec![
+                    "2027-04-03T13:00:00Z",
+                    "2027-04-03T14:00:00Z",
+                    "2027-04-03T15:30:00Z",
+                    "2027-04-03T16:30:00Z"
+                ],
+                "{start}"
+            );
+        }
+        // the October gap, 02:00 +10:30 to 02:30 +11 at 15:30 UTC: no 15:00 UTC
+        // (01:30 +10:30), and 02:00 is skipped
+        let october = ("2027-10-02T14:00:00Z", "2027-10-02T17:00:00Z");
+        assert_eq!(
+            at("FREQ=HOURLY", "2027-09-30T00:00:00", october.0, october.1),
+            vec!["2027-10-02T14:30:00Z", "2027-10-02T16:00:00Z"]
+        );
+        // a start at :20 keeps :20 local: no 15:20 UTC (01:50 +10:30)
+        assert_eq!(
+            at("FREQ=HOURLY", "2027-06-15T00:20:00", october.0, october.1),
+            vec!["2027-10-02T14:50:00Z", "2027-10-02T16:20:00Z"]
+        );
+        // BYMINUTE=0,30 loses no run: 15:30 UTC is 02:30 +11, a real time just
+        // after the gap
+        assert_eq!(
+            at(
+                "FREQ=HOURLY;BYMINUTE=0,30",
+                "2027-01-01T00:00:00",
+                october.0,
+                october.1
+            ),
+            vec![
+                "2027-10-02T14:00:00Z",
+                "2027-10-02T14:30:00Z",
+                "2027-10-02T15:00:00Z",
+                "2027-10-02T15:30:00Z",
+                "2027-10-02T16:00:00Z",
+                "2027-10-02T16:30:00Z"
+            ]
+        );
+        // with BYHOUR=2 the hour the gap skips is shifted, from any start
+        for start in ["2027-01-01T00:00:00", "2027-06-15T00:20:00"] {
+            let times = at("FREQ=HOURLY;BYHOUR=2", start, october.0, october.1);
+            assert_eq!(times.len(), 1, "{start}");
+        }
+    }
+
+    #[test]
+    fn a_step_that_selects_one_hour_is_a_fixed_hour() {
+        // 2/24 is hour 2 once a day: one run in the Paris fold, not two
+        let window = win("2027-10-30T22:00:00Z", "2027-10-31T04:00:00Z");
+        assert_eq!(
+            times(
+                &zoned_cron("0 0 2/24 * * ?", "Europe/Paris"),
+                &window,
+                Duration::ZERO
+            ),
+            vec!["2027-10-31T00:00:00Z"]
+        );
+        // and a step that selects several is several times a day
+        assert_eq!(
+            times(
+                &zoned_cron("0 0 2/12 * * ?", "Europe/Paris"),
+                &window,
+                Duration::ZERO
+            ),
+            vec!["2027-10-31T00:00:00Z", "2027-10-31T01:00:00Z"]
         );
     }
 

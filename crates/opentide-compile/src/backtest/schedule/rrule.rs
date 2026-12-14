@@ -344,6 +344,9 @@ impl Rule {
         window: (i64, i64),
         cap: usize,
     ) -> Result<Vec<i64>, NotModelled> {
+        if self.freq == Freq::Hourly && self.interval == 1 {
+            return self.local_hours(zone, start, window, cap);
+        }
         let (from, to) = window;
         let (start_wall, start) = start;
         let at = start_wall.rem_euclid(DAY);
@@ -351,6 +354,15 @@ impl Rule {
             u32::try_from(at / 60 % 60).unwrap_or(0),
             u32::try_from(at % 60).unwrap_or(0),
         );
+        // The steps are elapsed time, so a change of the clock anywhere from the
+        // start moves them against the local hours a `BYHOUR` names: refused,
+        // never a guessed run
+        if !self.by_hour.is_empty()
+            && self.interval > 1
+            && let Some(change) = zone.changes(start, to).first()
+        {
+            return Err(self.interval_change(zone, *change));
+        }
         let (unit, slack) = match self.freq {
             Freq::Secondly => (1, 1),
             Freq::Minutely => (60, 60),
@@ -385,13 +397,7 @@ impl Rule {
             p += 1;
         }
         if fixed {
-            let gaps = zone.gaps(lowest, to);
-            if let Some((first, _)) = gaps.first()
-                && self.interval > 1
-            {
-                return Err(self.interval_gap(zone, *first));
-            }
-            for (first, jump) in gaps {
+            for (first, jump) in zone.gaps(lowest, to) {
                 for n in first..first + jump {
                     if !self.names(n, clock) {
                         continue;
@@ -417,26 +423,86 @@ impl Rule {
         Ok(self.by_hour.contains(&hour) && zone.instant(local)? == t)
     }
 
-    /// The refusal of a rule with `INTERVAL` over 1 and `BYHOUR` across the gap
-    /// whose first skipped local time is `first`: it names the rule, the zone
-    /// and the skipped time.
-    fn interval_gap(&self, zone: &Zone, first: i64) -> NotModelled {
-        let (year, month, day) = civil_from_days(first.div_euclid(DAY));
-        let into = first.rem_euclid(DAY);
+    /// The refusal of a rule with `INTERVAL` over 1 and `BYHOUR` across a
+    /// change of the clock, `(the local time it read, the jump)`: it names the
+    /// rule, the zone and the change.
+    fn interval_change(&self, zone: &Zone, (local, jump): (i64, i64)) -> NotModelled {
+        let (year, month, day) = civil_from_days(local.div_euclid(DAY));
+        let into = local.rem_euclid(DAY);
         let freq = match self.freq {
-            Freq::Secondly => "SECONDLY",
-            Freq::Minutely => "MINUTELY",
-            _ => "HOURLY",
+            Freq::Secondly => "a SECONDLY",
+            Freq::Minutely => "a MINUTELY",
+            _ => "an HOURLY",
         };
+        let how = if jump > 0 { "forward" } else { "back" };
         NotModelled::owned(format!(
-            "schedule::runs (a {freq} recurrence with INTERVAL={} and BYHOUR cannot place its runs \
-             across {}'s skipped time on {year:04}-{month:02}-{day:02} {:02}:{:02}; use INTERVAL=1 \
-             or a cron schedule)",
+            "schedule::runs ({freq} recurrence with INTERVAL={} and BYHOUR cannot place its runs \
+             across {}'s clock change on {year:04}-{month:02}-{day:02} {:02}:{:02}, when the \
+             clock goes {how}; use INTERVAL=1 or a cron schedule)",
             self.interval,
             zone.name(),
             into / 3_600,
             into / 60 % 60,
         ))
+    }
+
+    /// The fire times of an `HOURLY` rule with `INTERVAL=1`: every hour of the
+    /// zone's clock, at the minute and second of the rule (the start's when it
+    /// names none), as `cron.rs` reads a clock. Several times a day (no
+    /// `BYHOUR`) it is every real instant of a local time, a repeated one twice
+    /// and a skipped one never; with `BYHOUR` it is fixed, once, a skipped time
+    /// shifted by the gap and a repeated one at its first occurrence
+    /// (`zone.rs`).
+    fn local_hours(
+        &self,
+        zone: &Zone,
+        start: (i64, i64),
+        window: (i64, i64),
+        cap: usize,
+    ) -> Result<Vec<i64>, NotModelled> {
+        let (from, to) = window;
+        let (start_wall, start) = start;
+        let at = start_wall.rem_euclid(DAY);
+        let (start_minute, start_second) = (
+            u32::try_from(at / 60 % 60).unwrap_or(0),
+            u32::try_from(at % 60).unwrap_or(0),
+        );
+        let lowest = from.max(start);
+        // a local hour's times are within a day of their instants
+        let first = (zone.local(lowest) - DAY).div_euclid(3_600);
+        let last = (zone.local(to) + DAY).div_euclid(3_600);
+        let mut fires = Vec::new();
+        let mut periods = 0_usize;
+        for hour in first..=last {
+            periods += 1;
+            if periods > MAX_PERIODS {
+                return Err(TOO_LONG);
+            }
+            let local = hour * 3_600;
+            let of_day = u32::try_from(local.rem_euclid(DAY) / 3_600).unwrap_or(0);
+            if !Self::allows(&self.by_hour, of_day)
+                || !Self::allows(&self.by_day, weekday(local.div_euclid(DAY)))
+            {
+                continue;
+            }
+            for minute in Self::or(&self.by_minute, start_minute) {
+                for second in Self::or(&self.by_second, start_second) {
+                    let n = local + i64::from(minute) * 60 + i64::from(second);
+                    let instants = if self.by_hour.is_empty() {
+                        zone.instants(n)?
+                    } else {
+                        vec![zone.instant(n)?]
+                    };
+                    for t in instants {
+                        if t >= lowest && t < to && self.keeps_until(zone, t) {
+                            fires.push(t);
+                            Self::capped(&mut fires, cap)?;
+                        }
+                    }
+                }
+            }
+        }
+        Ok(fires)
     }
 
     /// Fails when `fires` holds more than `cap` distinct instants.

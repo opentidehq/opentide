@@ -964,14 +964,17 @@ the clock of its zone (`schedule/zone.rs`); the refusal of a Datadog rule in a z
   598 names the models accept (`data/catalogs/tz/zones.txt`) is in it.
 - **Skipped and repeated local times** (backtest 1.5 and 1.6, opentidehq/specifications#190 and #191). One principle: a schedule that
   fires several times a day never loses a run to a clock change. **Several times a day** is a cron hour field that is `*`, has a step
-  (`*/2`, `0/2`, `0-23/2`; read from the parsed hours, not the text) or selects all 24 hours (`0-23`, a full list), and
+  that selects more than one hour (`*/2`, `0/2`, `0-23/2`; `2/24` selects one, so it is fixed) or selects all 24 hours (`0-23`, a full list), and
   `FREQ=HOURLY`, `MINUTELY`, `SECONDLY` without `BYHOUR`: it runs at every real instant whose local time matches, a repeated time at
   both instants, a skipped time never. A **fixed local hour** (any other cron hour, such as `2`, `1-3` or `0,12`; `BYHOUR` on any
   frequency) runs once: a skipped time later by the length of the gap (an hour in most zones, 30 minutes at `Australia/Lord_Howe`, 2
-  hours at `Antarctica/Troll`), a repeated time at its first occurrence. An `HOURLY` rule with `BYHOUR` reads the gap's nominal
-  times, not its elapsed steps, so a gap that is not a whole step still shifts its hour; with `INTERVAL` over 1 that is not modelled
-  across a gap. A sub-daily rule takes its unset minute and second from the start's local clock (`HOURLY`) or its second (`MINUTELY`),
-  as RFC 5545 has `BYMINUTE` and `BYSECOND` default from `DTSTART`. The fixed-hour rule is `jiff`'s `compatible` and RFC 5545's for a
+  hours at `Antarctica/Troll`), a repeated time at its first occurrence. An `HOURLY` rule with `INTERVAL=1` is read hour by hour on the zone's clock, as cron is (its
+  minute and second are the rule's, or the start's: RFC 5545 has `BYMINUTE` and `BYSECOND` default from `DTSTART`, and `MINUTELY` takes only
+  its second), so a half-hour change keeps its minute; a `MINUTELY` or `SECONDLY` rule steps in elapsed time and reads a gap's nominal
+  times for a `BYHOUR`. **`INTERVAL` over 1** steps in elapsed time, so it moves against the local hours at every change of the clock (an
+  `HOURLY;INTERVAL=2` is on even local hours until a fold and on odd ones after it; no run is lost). With `BYHOUR` that is not modelled
+  whenever the zone changes its offset anywhere from the start to the window's end, gap or fold: the refusal names the zone and the
+  first change. The fixed-hour rule is `jiff`'s `compatible` and RFC 5545's for a
   `DTSTART`. **Unverified**: no vendor states any of it (Splunk, Graylog's Quartz, Datadog), and RFC 5545 section 3.3.10 would drop a
   recurrence instance in the gap. The plan says so (Datadog and Graylog add a note when the zone is not UTC). A Datadog `start` is a
   civil time (`schedule.start`, no offset) and keeps its time of day: one inside a gap does not move the later runs.
