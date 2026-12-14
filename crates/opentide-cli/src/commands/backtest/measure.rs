@@ -22,8 +22,8 @@ use jiff::Timestamp;
 use opentide_compile::backtest::extract::{Extracted, Unsupported};
 use opentide_compile::backtest::gate::{GateContext, Graded, grade};
 use opentide_compile::backtest::{
-    BacktestResult, Base, ExceptionRef, Measurement, Note, ResolvedBudget, RuleFacts, SkipReason,
-    Status, Window,
+    BacktestResult, Base, ExceptionRef, Measurement, NotModelled, Note, ResolvedBudget, RuleFacts,
+    SkipReason, Status, Window,
 };
 use opentide_compile::rule_query::rule_queries;
 use opentide_compile::strategy::{StatusStrategy, Statuses};
@@ -762,19 +762,27 @@ async fn measure_rule(
     // The cache first: a measurement that is kept asks the tenant for nothing,
     // its retention included. The retention is read only for a rule that has
     // to be measured.
-    let first = plan(&planning(None)).map_err(|error| Failed::Unreachable(error.to_string()))?;
+    let first = plan(&planning(None)).map_err(failed_planning)?;
     if let Some(kept) = cached(backtester, cx, &first, &exec_input(None)) {
         return Ok(kept);
     }
     let retention = retention_of(shared, backtester, cx, connection).await;
-    let planned =
-        plan(&planning(retention)).map_err(|error| Failed::Unreachable(error.to_string()))?;
+    let planned = plan(&planning(retention)).map_err(failed_planning)?;
     let budget = shared
         .deadline
         .map(|deadline| deadline.saturating_duration_since(Instant::now()));
     execute_known(backtester, cx, &planned, exec_input(budget), retention)
         .await
         .map_err(Failed::from)
+}
+
+/// Why a rule could not be planned: every `NotModelled` of the planner is a
+/// schedule (or a part) the backtest has no model for, so the rule is
+/// `unsupported` at `info`, with the part named in its words (backtest 1.7), and
+/// nothing was sent to the tenant. `unreachable` is for a tenant that cannot be
+/// reached.
+fn failed_planning(error: NotModelled) -> Failed {
+    Failed::Unsupported(error.what.into_owned())
 }
 
 /// How long the tenant keeps its data, asked once for the tenant and only
@@ -892,6 +900,17 @@ mod tests {
     }
 
     #[test]
+    fn every_planning_not_modelled_is_unsupported_in_the_words_of_its_part() {
+        for error in [
+            NotModelled::refusal("schedule::runs (a zone and a change)".to_owned()),
+            NotModelled::new("schedule::runs (a monthly or yearly recurrence rule)"),
+        ] {
+            let what = error.what.to_string();
+            assert_eq!(failed_planning(error), Failed::Unsupported(what));
+        }
+    }
+
+    #[test]
     fn elastic_follows_the_language_of_the_rule() {
         let elastic = |own| language_of(PlatformId::Elastic, own);
         assert_eq!(elastic(Some("esql")), Some(LanguageId::Esql));
@@ -935,16 +954,18 @@ mod tests {
                 Failed::Unsupported(why.text().to_owned())
             );
             assert_eq!(
-                Failed::from(ExecError::JobMayRemain(Box::new(ExecError::Unsupported(
-                    why
-                )))),
+                Failed::from(ExecError::JobMayRemain {
+                    error: Box::new(ExecError::Unsupported(why)),
+                    jobs: vec!["a job".to_owned()],
+                }),
                 Failed::Unsupported(why.text().to_owned())
             );
         }
         assert_eq!(
-            Failed::from(ExecError::JobMayRemain(Box::new(ExecError::Rejected(
-                refused
-            )))),
+            Failed::from(ExecError::JobMayRemain {
+                error: Box::new(ExecError::Rejected(refused)),
+                jobs: vec!["a job".to_owned()],
+            }),
             Failed::JobMayRemain("query_rejected".into())
         );
     }

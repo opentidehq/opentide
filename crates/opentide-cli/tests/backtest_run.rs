@@ -169,6 +169,8 @@ struct Scripted {
     retention_status: Arc<Mutex<Option<u16>>>,
     /// The jobs the tenant says may remain when a run ends.
     leftovers: Arc<Mutex<Vec<String>>>,
+    /// The platform it stands for.
+    platform: &'static str,
 }
 
 impl Scripted {
@@ -181,7 +183,14 @@ impl Scripted {
             retention_calls: Arc::default(),
             retention_status: Arc::default(),
             leftovers: Arc::default(),
+            platform: "sentinel",
         }
+    }
+
+    /// The same tenant, standing for `platform`.
+    fn on(mut self, platform: &'static str) -> Self {
+        self.platform = platform;
+        self
     }
 
     fn registry(&self) -> Registry {
@@ -260,7 +269,7 @@ fn events(per_day: u32, span: &opentide_connectors::connector::TimeWindow) -> Ve
 
 impl Platform for Scripted {
     fn id(&self) -> &'static str {
-        "sentinel"
+        self.platform
     }
 
     fn backtester(&self) -> Option<&dyn Backtester> {
@@ -725,6 +734,282 @@ fn an_unsupported_rule_is_reported_and_passes() {
     assert_eq!(report.outcome.exit_code, ExitCode::Success);
     assert_eq!(rows(&report), vec![row(1, "soc", "unsupported", "info")]);
     assert_eq!(scripted.total(), 0);
+}
+
+const DATADOG: &str = r#"[platform]
+enabled = true
+name = "Datadog"
+
+[[tenants]]
+name = "eu"
+strategies = ["RELEASE"]
+[tenants.setup]
+site = "datadoghq.eu"
+api_key = "$DD_API_KEY"
+app_key = "$DD_APP_KEY"
+"#;
+
+const GRAYLOG: &str = r#"[platform]
+enabled = true
+name = "Graylog"
+
+[[tenants]]
+name = "lab"
+strategies = ["RELEASE"]
+[tenants.setup]
+url = "https://graylog.invalid"
+token = "$GRAYLOG_TOKEN"
+"#;
+
+/// A Datadog rule scheduled by `rrule` in Europe/Paris from 2026-10-01.
+fn datadog_rule(rrule: &str) -> String {
+    rule(
+        1,
+        &format!(
+            "  datadog:\n    schema: platform::datadog::1.0\n    status: PRODUCTION\n    queries:\n      - query: \"@evt.name:authentication\"\n        group_by: [\"@usr.name\"]\n    detection:\n      window: 1d\n    cases:\n      - condition: \"a > 5\"\n    schedule:\n      rrule: \"{rrule}\"\n      timezone: Europe/Paris\n      start: \"2026-10-01T00:00:00\"\n"
+        ),
+    )
+}
+
+/// The result of the one rule on `platform`'s tenant, which must be
+/// `unsupported` at `info` (exit 0) with `cause`, and ask the tenant for
+/// nothing: neither a search nor the retention.
+fn assert_unsupported_unasked(
+    platform: (&'static str, &str, &str),
+    config: &str,
+    rule_text: &str,
+    env: &[(&str, &str)],
+    cause: &str,
+) {
+    let (platform, tenant, file) = platform;
+    let ws = workspace(&[], "[budget]\nbreach = \"error\"\n");
+    write(
+        ws.path(),
+        &format!(".opentide/configurations/platforms/{file}.toml"),
+        config,
+    );
+    write(ws.path(), "objects/rules/a.yaml", rule_text);
+    let scripted = Scripted::new(&[]).on(platform);
+    let report = run_in(ws.path(), &scripted, &all(), env, false);
+    assert_eq!(
+        rows(&report),
+        vec![row(1, tenant, "unsupported", "info")],
+        "{:?}",
+        results(&report)
+    );
+    assert_eq!(report.outcome.exit_code, ExitCode::Success);
+    assert_eq!(text(&results(&report)[0], "cause"), cause);
+    assert_eq!(scripted.total(), 0);
+    assert_eq!(scripted.retention_calls(), 0);
+}
+
+const DATADOG_ENV: [(&str, &str); 2] = [("DD_API_KEY", "api"), ("DD_APP_KEY", "app")];
+
+/// A schedule the backtest refuses (an `INTERVAL` over 1 across a change of the
+/// clock, backtest 1.7) is `unsupported` with the refusal's own words.
+#[test]
+fn a_refused_schedule_is_unsupported_with_its_words_and_sends_nothing() {
+    assert_unsupported_unasked(
+        ("datadog", "eu", "datadog"),
+        DATADOG,
+        &datadog_rule("FREQ=HOURLY;INTERVAL=2"),
+        &DATADOG_ENV,
+        "schedule::runs (an HOURLY recurrence with INTERVAL=2 cannot place its runs across \
+         Europe/Paris's clock change on 2026-10-25 03:00, when the clock goes back; use \
+         INTERVAL=1 or a cron schedule)",
+    );
+}
+
+/// A schedule the backtest has no model for is `unsupported` at `info`, not
+/// `unreachable` (which fails the gate for a tenant that was never asked): a
+/// monthly Datadog recurrence, and a Quartz `W` day of the month.
+#[test]
+fn a_schedule_the_backtest_has_no_model_for_is_unsupported_not_unreachable() {
+    assert_unsupported_unasked(
+        ("datadog", "eu", "datadog"),
+        DATADOG,
+        &datadog_rule("FREQ=MONTHLY"),
+        &DATADOG_ENV,
+        "schedule::runs (a monthly or yearly recurrence rule)",
+    );
+    assert_unsupported_unasked(
+        ("graylog", "lab", "graylog"),
+        GRAYLOG,
+        &rule(
+            1,
+            "  graylog:\n    schema: platform::graylog::1.0\n    status: PRODUCTION\n    query: 'EventID:1'\n    schedule:\n      cron: \"0 0 12 15W * ?\"\n      window: 1h\n      timezone: UTC\n",
+        ),
+        &[("GRAYLOG_TOKEN", "graylog-secret-value")],
+        "schedule::runs (a Quartz W day of the month)",
+    );
+}
+
+// ---- a change that stops a rule running on a tenant ---------------------
+
+/// A rule on Sentinel and Splunk, both in PRODUCTION.
+fn two_platforms(sentinel: &str, splunk: Option<&str>) -> String {
+    let splunk_block = splunk.map_or(String::new(), |query| {
+        format!(
+            "  splunk:\n    status: PRODUCTION\n    query: {query}\n    scheduling:\n      schedule:\n        cron: '*/15 * * * *'\n      timerange:\n        lookback: 1h\n    trigger:\n      type: once\n"
+        )
+    });
+    rule(1, &format!("{sentinel}{splunk_block}"))
+}
+
+/// A change that drops a platform block (the rule's Splunk block) retires the
+/// rule on the tenants that block deployed to: `soc` is `skipped` (`retired`) at
+/// `off`, never left out of the report, the Sentinel block is measured, and no
+/// request reaches `soc` (backtest 1.5, #3765).
+#[test]
+fn a_dropped_platform_block_reports_its_tenants_retired_and_sends_them_nothing() {
+    let ws = workspace(
+        &[(
+            "a",
+            two_platforms(
+                &sentinel_block("PRODUCTION", 4688),
+                Some("index=risk | stats count by host"),
+            ),
+        )],
+        "",
+    );
+    pushed(ws.path(), |ws| {
+        write(
+            ws,
+            "objects/rules/a.yaml",
+            &two_platforms(&sentinel_block("PRODUCTION", 4689), None),
+        );
+    });
+    let scripted = Scripted::new(&[(4689, 1)]);
+    let report = run(ws.path(), &scripted, &changed());
+    assert_eq!(report.outcome.exit_code, ExitCode::Success);
+    let mut found = rows(&report);
+    found.sort();
+    assert_eq!(
+        found,
+        vec![
+            row(1, "both", "within", "off"),
+            row(1, "prod", "within", "off"),
+            row(1, "soc", "skipped", "off"),
+        ]
+    );
+    let retired = results(&report)
+        .iter()
+        .find(|result| text(result, "tenant") == "soc")
+        .unwrap();
+    assert_eq!(text(retired, "platform"), "splunk");
+    assert_eq!(text(retired, "reason"), "retired");
+    // the Sentinel block was asked, the retired tenant never
+    assert!(scripted.total() > 0);
+    assert!(
+        scripted
+            .asked
+            .lock()
+            .unwrap()
+            .iter()
+            .all(|(tenant, _, _)| tenant != "soc")
+    );
+}
+
+/// A tenant the head's block no longer lists is retired too: the rule stops
+/// running on it.
+#[test]
+fn a_tenant_the_head_no_longer_reaches_is_reported_retired() {
+    let listing = |tenants: &[&str]| {
+        let list: String = tenants.iter().fold(String::new(), |mut list, tenant| {
+            use std::fmt::Write as _;
+            writeln!(list, "      - {tenant}").unwrap();
+            list
+        });
+        rule(
+            1,
+            &format!("{}    tenants:\n{list}", sentinel_block("PRODUCTION", 4688)),
+        )
+    };
+    let ws = workspace(&[("a", listing(&["prod", "both"]))], "");
+    pushed(ws.path(), |ws| {
+        write(ws, "objects/rules/a.yaml", &listing(&["prod"]));
+    });
+    let scripted = Scripted::new(&[(4688, 1)]);
+    let report = run(ws.path(), &scripted, &changed());
+    assert_eq!(report.outcome.exit_code, ExitCode::Success);
+    let mut found = rows(&report);
+    found.sort();
+    // `prod` is measured; `both`, no longer listed, is retired
+    assert_eq!(
+        found,
+        vec![
+            row(1, "both", "skipped", "off"),
+            row(1, "prod", "within", "off"),
+        ]
+    );
+    assert!(
+        scripted
+            .asked
+            .lock()
+            .unwrap()
+            .iter()
+            .all(|(tenant, _, _)| tenant != "both")
+    );
+}
+
+/// `--tenant` narrows what is retired as it narrows what is measured, and a
+/// rule that keeps its blocks adds no retired result.
+#[test]
+fn tenant_narrows_the_retired_results_and_an_unchanged_set_of_blocks_adds_none() {
+    let ws = workspace(
+        &[(
+            "a",
+            two_platforms(
+                &sentinel_block("PRODUCTION", 4688),
+                Some("index=risk | stats count by host"),
+            ),
+        )],
+        "",
+    );
+    pushed(ws.path(), |ws| {
+        write(
+            ws,
+            "objects/rules/a.yaml",
+            &two_platforms(&sentinel_block("PRODUCTION", 4689), None),
+        );
+    });
+    let scripted = Scripted::new(&[(4689, 1)]);
+    let report = run(
+        ws.path(),
+        &scripted,
+        &Args {
+            tenants: vec!["prod".into()],
+            ..changed()
+        },
+    );
+    assert_eq!(rows(&report), vec![row(1, "prod", "within", "off")]);
+    // both blocks kept: only the Sentinel query changed
+    let ws = workspace(
+        &[(
+            "a",
+            two_platforms(
+                &sentinel_block("PRODUCTION", 4688),
+                Some("index=risk | stats count by host"),
+            ),
+        )],
+        "",
+    );
+    pushed(ws.path(), |ws| {
+        write(
+            ws,
+            "objects/rules/a.yaml",
+            &two_platforms(
+                &sentinel_block("PRODUCTION", 4689),
+                Some("index=risk | stats count by host"),
+            ),
+        );
+    });
+    let report = run(ws.path(), &scripted, &changed());
+    assert!(
+        rows(&report)
+            .iter()
+            .all(|(_, _, status, _)| status != "skipped")
+    );
 }
 
 // ---- the base, unchanged and grandfathering ------------------------------

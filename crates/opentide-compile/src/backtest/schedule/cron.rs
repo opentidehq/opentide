@@ -1,4 +1,4 @@
-//! A cron expression's fire times in UTC (`specs/backtest.md`, Schedules and
+//! A cron expression's fire times, as instants (`specs/backtest.md`, Schedules and
 //! runs): Splunk's `cron_schedule` and Graylog's `schedule.cron`, which are two
 //! dialects told apart by their fields.
 //!
@@ -22,6 +22,7 @@
 use std::collections::BTreeSet;
 
 use super::civil::{DAY, civil_from_days, days_in_month, weekday};
+use super::zone::Zone;
 use crate::backtest::NotModelled;
 
 const UNREADABLE: NotModelled =
@@ -42,10 +43,16 @@ const DAYS: [&str; 7] = ["SUN", "MON", "TUE", "WED", "THU", "FRI", "SAT"];
 
 /// One field read: its values and the day-field forms.
 #[derive(Debug, Default, Clone, PartialEq, Eq)]
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "one flag per form a cron field can take, read together"
+)]
 struct Field {
     values: BTreeSet<u32>,
     /// The field starts with `*` (Vixie's rule for the two day fields).
     star: bool,
+    /// Some part of the field has a step (`/n`).
+    stepped: bool,
     /// The field is `?` (Quartz: no value for this day field).
     any: bool,
     /// Day of month `L`.
@@ -73,6 +80,10 @@ pub(super) struct Cron {
     seconds: BTreeSet<u32>,
     minutes: BTreeSet<u32>,
     hours: BTreeSet<u32>,
+    /// The hour field fires several times a day ([`several_times`]): a run is
+    /// every real instant of a matching local time, where a fixed hour fires
+    /// once (see `zone.rs`).
+    hour_wild: bool,
     day_of_month: Field,
     months: BTreeSet<u32>,
     day_of_week: Field,
@@ -148,6 +159,7 @@ fn field(
                 continue;
             }
         }
+        read.stepped |= step.is_some();
         let (first, last) = if base == "*" {
             read.star = true;
             (low, high)
@@ -172,6 +184,15 @@ fn field(
     Ok(read)
 }
 
+/// Whether the hour field fires several times a day (`specs/backtest.md` 1.6, and 1.7 for `2/24`),
+/// decided from the hours it selects: all 24 (`*`, `0-23`, a full list), or a
+/// step that selects more than one (`*/2`, `0/2`, `0-23/2`). A single hour, a
+/// step that selects one (`2/24`), and a list or range short of 24 (`1-3`,
+/// `0,12`) is a fixed hour.
+fn several_times(hours: &Field) -> bool {
+    hours.values.len() == 24 || (hours.stepped && hours.values.len() > 1)
+}
+
 fn set(text: &str, range: (u32, u32)) -> Result<BTreeSet<u32>, NotModelled> {
     Ok(field(text, range, (&[], 0), Kind::Plain, false)?.values)
 }
@@ -182,6 +203,7 @@ impl Cron {
         let fields: Vec<&str> = expression.split_whitespace().collect();
         match fields.len() {
             5 => {
+                let hours = field(fields[1], (0, 23), (&[], 0), Kind::Plain, false)?;
                 let mut day_of_week = field(fields[4], (0, 7), (&DAYS, 0), Kind::DayOfWeek, false)?;
                 // 7 is Sunday too
                 if day_of_week.values.remove(&7) {
@@ -191,7 +213,8 @@ impl Cron {
                     quartz: false,
                     seconds: BTreeSet::from([0]),
                     minutes: set(fields[0], (0, 59))?,
-                    hours: set(fields[1], (0, 23))?,
+                    hour_wild: several_times(&hours),
+                    hours: hours.values,
                     day_of_month: field(fields[2], (1, 31), (&[], 0), Kind::DayOfMonth, false)?,
                     months: field(fields[3], (1, 12), (&MONTHS, 1), Kind::Plain, false)?.values,
                     day_of_week,
@@ -199,6 +222,7 @@ impl Cron {
                 })
             }
             6 | 7 => {
+                let hours = field(fields[2], (0, 23), (&[], 0), Kind::Plain, true)?;
                 let day_of_week = field(fields[5], (1, 7), (&DAYS, 1), Kind::DayOfWeek, true)?;
                 // Quartz counts Sunday as 1: Sunday-zero is one less
                 let shift = |values: &BTreeSet<u32>| -> BTreeSet<u32> {
@@ -216,7 +240,8 @@ impl Cron {
                     quartz: true,
                     seconds: set(fields[0], (0, 59))?,
                     minutes: set(fields[1], (0, 59))?,
-                    hours: set(fields[2], (0, 23))?,
+                    hour_wild: several_times(&hours),
+                    hours: hours.values,
                     day_of_month,
                     months: field(fields[4], (1, 12), (&MONTHS, 1), Kind::Plain, true)?.values,
                     day_of_week,
@@ -270,15 +295,25 @@ impl Cron {
     }
 
     /// The fire times in `[from, to)` (seconds since the epoch, to the second),
-    /// in order; at most `cap` of them. It walks every day of the window, so its
-    /// work is the days plus the fire times, whatever the expression.
-    pub(super) fn fires(&self, from: i64, to: i64, cap: usize) -> Result<Vec<i64>, NotModelled> {
+    /// in order, of the expression on the zone's clock; at most `cap` of them.
+    /// It walks every day of the window (and one either side, for the zone's
+    /// offset), so its work is the days plus the fire times, whatever the
+    /// expression. A time the clock skips or repeats is read as `zone.rs` says:
+    /// every real instant for a wildcard or step in the hour, one for a fixed
+    /// hour. The cap counts distinct instants.
+    pub(super) fn fires(
+        &self,
+        zone: &Zone,
+        from: i64,
+        to: i64,
+        cap: usize,
+    ) -> Result<Vec<i64>, NotModelled> {
         let mut fires = Vec::new();
         if to <= from {
             return Ok(fires);
         }
-        let first_day = from.div_euclid(DAY);
-        let last_day = (to - 1).div_euclid(DAY);
+        let first_day = zone.local(from).div_euclid(DAY) - 1;
+        let last_day = zone.local(to - 1).div_euclid(DAY) + 1;
         for day in first_day..=last_day {
             let (year, month, of_month) = civil_from_days(day);
             if !self.day_fires(year, month, of_month, weekday(day)) {
@@ -287,20 +322,50 @@ impl Cron {
             for hour in &self.hours {
                 for minute in &self.minutes {
                     for second in &self.seconds {
-                        let t = day * DAY
+                        let local = day * DAY
                             + i64::from(*hour) * 3_600
                             + i64::from(*minute) * 60
                             + i64::from(*second);
-                        if t >= from && t < to {
-                            if fires.len() >= cap {
+                        let instants = if self.hour_wild {
+                            zone.instants(local)?
+                        } else {
+                            vec![zone.instant(local)?]
+                        };
+                        for t in instants {
+                            if t >= from && t < to {
+                                fires.push(t);
+                            }
+                        }
+                        if fires.len() > cap {
+                            // the same instant twice is one run
+                            fires.sort_unstable();
+                            fires.dedup();
+                            if fires.len() > cap {
                                 return Err(TOO_MANY);
                             }
-                            fires.push(t);
                         }
                     }
                 }
             }
         }
+        fires.sort_unstable();
+        fires.dedup();
         Ok(fires)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_cap_counts_distinct_instants() {
+        // 02:30 and 03:30 are one instant on the day Paris skips 02:xx
+        let zone = Zone::get("Europe/Paris").unwrap();
+        let cron = Cron::parse("30 2,3 * * *").unwrap();
+        let day = 1_806_192_000; // 2027-03-28T00:00Z
+        let fires = cron.fires(&zone, day, day + 86_400, 1);
+        assert!(fires.is_ok(), "{fires:?}");
+        assert_eq!(fires.unwrap().len(), 1);
     }
 }

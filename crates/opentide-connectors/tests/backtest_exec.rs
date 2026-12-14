@@ -3236,7 +3236,10 @@ fn a_failed_scope_read_is_never_a_job_that_may_remain() {
 #[test]
 fn the_cause_of_a_wrapped_unsupported_scope_is_the_scope() {
     let why = UnsupportedScope::DataViewUnreadable;
-    let wrapped = ExecError::JobMayRemain(Box::new(ExecError::Unsupported(why)));
+    let wrapped = ExecError::JobMayRemain {
+        error: Box::new(ExecError::Unsupported(why)),
+        jobs: vec!["a job".to_owned()],
+    };
     assert!(wrapped.job_may_remain());
     assert!(matches!(wrapped.cause(), ExecError::Unsupported(found) if *found == why));
     assert_eq!(wrapped.reason(), why.as_str());

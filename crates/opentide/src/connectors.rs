@@ -197,6 +197,35 @@ impl TenantConfig {
         self
     }
 
+    /// Sets `native_jobs` of its `[tenants.backtest]` table (Datadog only:
+    /// whether a backtest may start the platform's historical job, which
+    /// writes). `with_backtest` takes strings, and the table refuses the
+    /// string `"true"`, so a Datadog tenant built in code sets it here; one
+    /// from a workspace carries the file's own boolean. Another platform's
+    /// table with `native_jobs` is refused when a backtest opens it.
+    ///
+    /// ```
+    /// let tenant = opentide::connectors::TenantConfig::new(
+    ///     "datadog",
+    ///     "prod",
+    ///     [("api_key", "$DD_WRITE"), ("app_key", "$DD_APP")],
+    /// )
+    /// .with_backtest([("api_key", "$DD_READ"), ("app_key", "$DD_READ_APP")])
+    /// .with_native_jobs(true);
+    /// assert_eq!(
+    ///     tenant.backtest_keys().collect::<Vec<_>>(),
+    ///     ["api_key", "app_key", "native_jobs"]
+    /// );
+    /// ```
+    #[must_use]
+    pub fn with_native_jobs(mut self, allowed: bool) -> Self {
+        self.backtest.get_or_insert_with(Default::default).insert(
+            "native_jobs".to_owned(),
+            opentide_compile::Json::Bool(allowed),
+        );
+        self
+    }
+
     /// The keys of its `[tenants.backtest]` table, in name order; empty when
     /// it has none. Never their values.
     pub fn backtest_keys(&self) -> impl Iterator<Item = &str> {

@@ -1,0 +1,26 @@
+{
+  "name": "backtest_rule",
+  "title": "Backtest a rule's alert rate",
+  "description": "Count the alerts one rule would have raised over a past window (live true only).\n\nlive false (or plan true) contacts no tenant: it returns the plan, what would be\nmeasured and where. live true queries your tenants' data with the configured\ncredentials and returns the same result model as opentide backtest: per tenant\nthe status, the mean and peak alerts a day, the budget and the level. Name\none rule by uuid or file. platform and tenant (comma-separated) narrow where;\nwindow is whole days (14d); as_deployed measures the deployed version;\nsamples adds up to 20 grouping keys. It shares the command's cache, timeout and\nper-tenant limits. Ask a person first.\n",
+  "annotations": {
+    "readOnlyHint": false,
+    "destructiveHint": false,
+    "idempotentHint": false,
+    "openWorldHint": true
+  },
+  "inputSchema": {
+    "properties": {
+      "uuid": {"default": "", "title": "Uuid", "type": "string"},
+      "file": {"default": "", "title": "File", "type": "string"},
+      "platform": {"default": "", "title": "Platform", "type": "string"},
+      "tenant": {"default": "", "title": "Tenant", "type": "string"},
+      "window": {"default": "", "title": "Window", "type": "string"},
+      "as_deployed": {"default": false, "title": "As Deployed", "type": "boolean"},
+      "samples": {"default": 0, "title": "Samples", "type": "integer"},
+      "plan": {"default": false, "title": "Plan", "type": "boolean"},
+      "live": {"default": false, "title": "Live", "type": "boolean"}
+    },
+    "title": "backtest_ruleArguments",
+    "type": "object"
+  }
+}

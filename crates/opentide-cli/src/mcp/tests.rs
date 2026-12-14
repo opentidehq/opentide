@@ -8,7 +8,7 @@ use serde_json::{Map, Value, json};
 use super::server::{Answer, Server};
 use crate::env::Env;
 
-const SENTINEL_RULE: &str = "00000000-0000-4000-8003-000000000001";
+pub(super) const SENTINEL_RULE: &str = "00000000-0000-4000-8003-000000000001";
 const THREAT: &str = "00000000-0000-4000-8001-000000000001";
 const OBJECTIVE: &str = "00000000-0000-4000-8002-000000000001";
 const SIGNAL: &str = "00000000-0000-4000-8099-000000000001";
@@ -27,7 +27,7 @@ fn copy_tree(from: &Path, to: &Path) {
 }
 
 /// The corpus, its objects in the default folders.
-fn corpus(root: &Path) -> PathBuf {
+pub(super) fn corpus(root: &Path) -> PathBuf {
     let source =
         Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/fixtures/tide_corpus/current");
     let ws = root.join("ws");
@@ -2156,5 +2156,55 @@ fn frames_a_closed_client_did_not_read_are_logged_below_warn() {
             .iter()
             .all(|(level, _)| *level != tracing::Level::WARN),
         "{events:?}"
+    );
+}
+
+/// `backtest_rule` is hidden until a backtest ships: no call reaches the
+/// command or a tenant, and each answers `operation_unsupported` as data.
+#[test]
+fn backtest_rule_answers_operation_unsupported_until_a_backtest_ships() {
+    let root = tempfile::tempdir().unwrap();
+    let ws = corpus(root.path());
+    let server = server(&ws);
+    for arguments in [
+        json!({"uuid": SENTINEL_RULE}),
+        json!({"uuid": SENTINEL_RULE, "live": false}),
+        json!({"uuid": SENTINEL_RULE, "live": true}),
+        json!({"uuid": SENTINEL_RULE, "plan": true}),
+        json!({"uuid": SENTINEL_RULE, "plan": true, "live": true}),
+        // Even a call that names no rule: the tool is not there yet.
+        json!({}),
+    ] {
+        let payload = failed_call(&server, "backtest_rule", arguments.clone());
+        assert_eq!(payload["code"], "operation_unsupported", "{arguments}");
+        assert_eq!(payload["status"], "failed", "{arguments}");
+        assert_eq!(payload["supported"], false, "{arguments}");
+        assert!(
+            payload["message"]
+                .as_str()
+                .unwrap()
+                .starts_with("backtest_rule is not available yet"),
+            "{arguments}"
+        );
+    }
+}
+
+/// An argument of the wrong type is the call's own error, in opentide's
+/// words, and the tool is still not reached.
+#[test]
+fn backtest_rule_refuses_a_mistyped_argument_in_opentides_words() {
+    let root = tempfile::tempdir().unwrap();
+    let ws = corpus(root.path());
+    let server = server(&ws);
+    let Answer::Result(result) = server.call(
+        "backtest_rule",
+        &arguments(json!({"uuid": SENTINEL_RULE, "live": "maybe"})),
+    ) else {
+        panic!("not a result");
+    };
+    assert_eq!(result["isError"], true);
+    assert_eq!(
+        result["content"][0]["text"],
+        "Error executing tool backtest_rule: argument live must be a boolean (true or false), not \"maybe\""
     );
 }
