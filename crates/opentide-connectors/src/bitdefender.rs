@@ -1527,7 +1527,15 @@ mod tests {
         assert_eq!(made.get("targets"), Some(&parsed("{}")));
         assert_eq!(made.get("returnRuleId"), None);
         // Anything else is no expectation.
-        for body in ["null", "[]", "\"x\"", r#"{"params":{"name":"n"}}"#] {
+        for body in [
+            "null",
+            "[]",
+            "\"x\"",
+            r#"{"params":{"name":"n"}}"#,
+            // An update needs its `ruleId` and its `settings`, both.
+            r#"{"ruleId":"r1","name":"n"}"#,
+            r#"{"settings":{"status":1},"name":"n"}"#,
+        ] {
             assert_eq!(sent(body, false), None, "{body}");
         }
         // Expected disabled, the settings must say status 0.

@@ -620,6 +620,33 @@ fn a_rule_the_pull_request_restores_is_inflight_when_the_tenant_holds_it() {
     );
 }
 
+/// A shard whose rule has a status the deployment configuration does not
+/// define still reads, but the second plan fails with a failure and no usage
+/// error: the shards are not applied, a warning says so, and every rule is
+/// compared with its committed object (`a-eu` holds the shard's version, so
+/// it is drifted).
+#[test]
+fn a_second_plan_that_fails_is_a_warning_and_the_committed_verdicts() {
+    let ws = workspace(&[]);
+    edit(
+        ws.path(),
+        &shard_file(A),
+        "\"status\": \"DEVELOPMENT\"",
+        "\"status\": \"NOPE\"",
+    );
+    let held = with(committed(), "a-eu", A_SHARD);
+    let found = run(ws.path(), &held, &Args::default());
+    assert_eq!(
+        found.report.warnings,
+        [
+            "inflight shards were not applied: the plan with them failed, so every rule is \
+             compared with its committed object"
+        ]
+    );
+    assert_eq!(found.state("eu", A), "drifted");
+    assert_eq!(*at(found.finding("eu", A).unwrap(), "inflight"), Json::Null);
+}
+
 #[test]
 fn a_failed_read_of_the_shards_side_keeps_the_committed_verdict() {
     let ws = workspace(&[]);

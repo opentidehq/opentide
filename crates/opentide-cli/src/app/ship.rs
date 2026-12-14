@@ -105,7 +105,6 @@ impl Run<'_> {
                 now: jiff::Timestamp::now(),
                 registry: &registry,
                 lines,
-                json: self.mode == Mode::Json,
                 debug: self.globals.debug,
             },
         );

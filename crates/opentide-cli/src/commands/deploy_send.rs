@@ -286,8 +286,6 @@ pub struct Context<'a> {
     pub registry: &'a Registry,
     /// Where the run's lines go.
     pub lines: Lines,
-    /// `--json` (the CI annotation of a run that matched nothing is not written).
-    pub json: bool,
     /// `--debug`: status promotion reads every rule file.
     pub debug: bool,
 }

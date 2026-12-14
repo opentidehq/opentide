@@ -402,3 +402,96 @@ fn finding_of(item: &Item, found: KindFinding, identifiers: &[&str]) -> Finding 
         held: found.audit.held,
     }
 }
+
+#[cfg(test)]
+mod tests {
+
+    use super::*;
+
+    const UUID: &str = "00000000-0000-4000-8099-000000000001";
+
+    /// A workspace root whose deployment state binds `UUID` on `eu3` to the
+    /// Sysdig rule 42 named `Recorded name`, holding the policies `policies`
+    /// (a tuning when `tuning`).
+    fn root(policies: &str, tuning: bool) -> tempfile::TempDir {
+        let dir = tempfile::tempdir().unwrap();
+        let states = dir.path().join(".opentide/states/deployment");
+        std::fs::create_dir_all(&states).unwrap();
+        let tuning = if tuning { ", \"tuning\": true" } else { "" };
+        std::fs::write(
+            states.join(format!("{UUID}.json")),
+            format!(
+                "{{\"object_uuid\": \"{UUID}\", \"platforms\": {{\"sysdig\": {{\"eu3\": \
+                 {{\"id\": \"42\", \"name\": \"Recorded name\", \"policies\": {policies}{tuning}}}}}}}, \
+                 \"schema\": \"deployment.state::1.0\"}}\n"
+            ),
+        )
+        .unwrap();
+        dir
+    }
+
+    fn rule(platform: &str, tenant: &str, action: &str) -> Expected {
+        Expected {
+            platform: platform.to_owned(),
+            tenant: tenant.to_owned(),
+            uuid: UUID.to_owned(),
+            name: "Rule".to_owned(),
+            status: "PRODUCTION".to_owned(),
+            action: action.to_owned(),
+            body: Json::object([("name", Json::str("Rule name"))]),
+            compiled: None,
+            kind: RULE,
+            key: None,
+            policies: Some(vec![102, 103]),
+        }
+    }
+
+    /// A Sysdig rule that deployment state binds is read as the membership
+    /// reconcile would make: its desired policies, the recorded ones, and the
+    /// rule's name.
+    #[test]
+    fn a_bound_sysdig_rule_is_a_membership_to_read() {
+        let dir = root("[7]", false);
+        let found = memberships(dir.path(), &[rule("sysdig", "eu3", "update")], &["eu3"]);
+        assert_eq!(found.len(), 1);
+        let item = &found[0];
+        assert_eq!(item.expected.kind, kinds::POLICY_MEMBERSHIP);
+        assert_eq!(item.expected.platform, "sysdig");
+        assert_eq!(item.expected.tenant, "eu3");
+        assert_eq!(item.expected.name, "Rule name");
+        assert_eq!(item.expected.uuid, UUID);
+        let request = item.request.as_ref().unwrap();
+        assert_eq!(request.kind, kinds::POLICY_MEMBERSHIP);
+        assert_eq!(
+            request.input.get("policies").unwrap().to_compact(),
+            "[102,103]"
+        );
+        assert_eq!(request.input.get("recorded").unwrap().to_compact(), "[7]");
+        assert_eq!(request.input.get("disabled"), Some(&Json::Bool(false)));
+        assert_eq!(request.input.get("uuid"), Some(&Json::str(UUID)));
+        // A rule to disable leaves them all.
+        let found = memberships(dir.path(), &[rule("sysdig", "eu3", "disable")], &["eu3"]);
+        let request = found[0].request.as_ref().unwrap();
+        assert_eq!(request.input.get("disabled"), Some(&Json::Bool(true)));
+    }
+
+    /// What is not a Sysdig rule in scope, or is to be deleted, or is a
+    /// tuning, or has no binding, has no membership to read.
+    #[test]
+    fn only_a_bound_sysdig_rule_in_scope_that_is_not_deleted_or_a_tuning_has_memberships() {
+        let dir = root("[7]", false);
+        let read = |rule: Expected, scope: &[&str]| memberships(dir.path(), &[rule], scope).len();
+        assert_eq!(read(rule("sysdig", "eu3", "create"), &["eu3"]), 1);
+        assert_eq!(read(rule("sysdig", "eu3", "delete"), &["eu3"]), 0);
+        assert_eq!(read(rule("sysdig", "eu3", "update"), &["us1"]), 0);
+        assert_eq!(read(rule("sysdig", "us1", "update"), &["us1"]), 0);
+        assert_eq!(read(rule("sentinel", "eu3", "update"), &["eu3"]), 0);
+        let mut other_kind = rule("sysdig", "eu3", "update");
+        other_kind.kind = kinds::FALCO_DEFINITION;
+        assert_eq!(read(other_kind, &["eu3"]), 0);
+        let tuning = root("[]", true);
+        assert!(
+            memberships(tuning.path(), &[rule("sysdig", "eu3", "update")], &["eu3"]).is_empty()
+        );
+    }
+}
