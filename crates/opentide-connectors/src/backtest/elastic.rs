@@ -62,7 +62,9 @@
 //!
 //! [`Backtester::rows`], [`Backtester::bins`] and [`Backtester::source_events`]
 //! read Elasticsearch (`_search`, `_eql/search`, `_query`, `_count`) over the
-//! rule's `index` patterns (`scope`), else the tenant's `index` list: Lucene and ES|QL (and EQL events for rows). Kibana
+//! rule's `index` patterns (`scope`), else the tenant's `index` list (a rule on
+//! a data view is refused as unsupported: its indices are Kibana's, so the
+//! replay cannot tell what it reads; the native preview runs it as deployed): Lucene and ES|QL (and EQL events for rows). Kibana
 //! KQL runs only inside Kibana, so it is not replayed. A search that answers
 //! `is_partial`, `is_running`, `timed_out` or with a failed shard is `partial`.
 //! The transport does not retry these reads: the executor's pacer owns the
@@ -92,6 +94,8 @@ use super::{
     Backtester, Bin, Bins, BinsRequest, Invocation, Limits, NativeAlerts, NativeRequest, Rows,
     RowsRequest, SourceEvents, SourceRequest,
 };
+use opentide_compile::backtest::extract::DATA_VIEW_SCOPE_PREFIX;
+
 use crate::answer::Answer;
 use crate::connector::{BoxFuture, TenantContext, TimeWindow, utc_z};
 use crate::elastic::{Client, Elastic, MAX_PREVIEW_ALERTS, PLATFORM, client, utc_ms};
@@ -715,6 +719,19 @@ fn indices(
     tenant: &str,
     scope: &[String],
 ) -> Result<String, ConnectorError> {
+    if scope
+        .iter()
+        .any(|entry| entry.starts_with(DATA_VIEW_SCOPE_PREFIX))
+    {
+        // Deploy sends a data view's id, and its indices are Kibana's: opentide
+        // cannot read them, so a replay cannot tell what the rule reads. The
+        // native preview runs the rule as deployed and has no such limit.
+        return Err(unsupported(
+            tenant,
+            "the rule reads a data view, whose indices are Kibana's and cannot be read, so it \
+             cannot be replayed",
+        ));
+    }
     if !scope.is_empty() {
         return Ok(scope.join(","));
     }
@@ -1153,7 +1170,7 @@ async fn source_events(
         }
         LanguageId::Lucene => {
             let target = if !request.scope.is_empty() {
-                request.scope.join(",")
+                indices(cx, tenant, &request.scope)?
             } else if request.filter.sources.is_empty() {
                 indices(cx, tenant, &[])?
             } else {

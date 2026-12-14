@@ -1678,6 +1678,23 @@ mod tests {
         case
     }
 
+    /// A rule on a data view carries a scope marker only the replay refuses
+    /// (`DATA_VIEW_SCOPE_PREFIX`): where the tenant allows the preview the plan
+    /// is native, and the marker is on no request.
+    #[test]
+    fn a_rule_on_a_data_view_still_plans_native_where_the_preview_is_allowed() {
+        let mut case = native_case();
+        case.extracted.scope = vec!["#data_view:dv-1".to_owned()];
+        let plan = case.plan();
+        assert_eq!(plan.kind, PlanKind::Native);
+        assert_eq!(plan.fidelity, Fidelity::Native);
+        assert!(
+            plan.queries
+                .iter()
+                .all(|query| matches!(query.request, PlannedRequest::Native(_)))
+        );
+    }
+
     #[test]
     fn a_platform_with_a_native_plan_is_measured_natively_in_chunks() {
         let plan = native_case().plan();

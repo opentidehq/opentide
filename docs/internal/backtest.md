@@ -932,8 +932,9 @@ A rule can name where it reads in its block (Elastic's `index`, Graylog's `strea
 holds what the block names as deploy sends it, empty when it names none; the planner copies it to `RowsRequest`,
 `BinsRequest` and `SourceRequest`; the Elastic and Graylog backtesters read it when it is not empty and the tenant's
 default otherwise. Every other platform names its sources in the query text and ignores it. Elastic: ES|QL has none (its
-`FROM`); a rule on a `data_view_id` is `Unsupported` (deploy sends the id and prefers it to `index`; the view's indices are
-Kibana's, so a replay cannot tell what it reads), which makes such a rule unsupported for the native plan too. Tests:
+`FROM`); a rule on a `data_view_id` has the marker `#data_view:<id>` (`DATA_VIEW_SCOPE_PREFIX`; deploy sends the id and
+prefers it to `index`, and the view's indices are Kibana's). The native preview ignores the marker and runs the rule as
+deployed; the replay refuses it as unsupported, in fixed words. Tests:
 `crates/opentide-compile/tests/backtest_scope.rs` (extraction agrees with the compiler's body and `stream_aliases`), the
 planner's scope test, and a block-named index or stream is the one queried (`backtest_elastic.rs`, `backtest_graylog.rs`).
 
