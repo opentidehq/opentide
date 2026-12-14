@@ -140,6 +140,9 @@ pub const FIXTURES: &[&str] = &[
     "deploy-bodies-bad-config",
     "drift-unbound",
     "drift-inflight",
+    "backtest-plan",
+    "backtest-plan-push",
+    "backtest-plan-bad-config",
     "deploy-falco-definitions",
     "deploy-falco-definitions-staging",
     "deploy-tenants-sysdig",
@@ -233,6 +236,12 @@ pub fn fixture(name: &str, ws: &Path) {
         "deploy-bodies" => copy_tree(&repo().join("tests/golden/fixtures/deploy-bodies"), ws),
         "drift-unbound" => copy_tree(&repo().join("tests/golden/fixtures/drift-unbound"), ws),
         "drift-inflight" => copy_tree(&repo().join("tests/golden/fixtures/drift-inflight"), ws),
+        // #3647: `backtest`'s workspace, and as a push and with a bad file.
+        "backtest-plan" => copy_tree(&repo().join("tests/golden/fixtures/backtest-plan"), ws),
+        "backtest-plan-bad-config" => {
+            copy_tree(&repo().join("tests/golden/fixtures/backtest-plan"), ws);
+            apply_edits(name, ws);
+        }
         "deploy-bodies-bad-config" => {
             copy_tree(&repo().join("tests/golden/fixtures/deploy-bodies"), ws);
             apply_edits(name, ws);
@@ -322,6 +331,8 @@ fn fixture_edited(name: &str, ws: &Path) {
         "share-misp-push" | "share-misp-push-config" => pushed_from_cases(name, ws),
         // #1662: a checkout of one commit, a new repository's first push.
         "deploy-first-commit" | "share-misp-first-commit" => pushed_from_cases(name, ws),
+        // #3647: `backtest-plan` as a checkout whose last commit is a push.
+        "backtest-plan-push" => pushed_from_cases(name, ws),
         // UC-6.2e: pushes the status promotion fails the run on; #2877: one it promotes.
         "deploy-push-no-target" | "deploy-push-key" | "deploy-push-flow-target" => {
             pushed_from_cases(name, ws);

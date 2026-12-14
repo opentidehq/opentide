@@ -1,0 +1,22 @@
+name: Splunk rule in production
+metadata:
+  uuid: 00000000-0000-4000-8047-000000000002
+  schema: rule::1.0
+  version: 1
+  created: 2026-01-01
+  modified: 2026-01-02
+  tlp: clear
+description: Splunk rule in production.
+response:
+  alert_severity: High
+configurations:
+  splunk:
+    status: PRODUCTION
+    query: index=main EventCode=4688 | stats count by host
+    scheduling:
+      schedule:
+        cron: '*/15 * * * *'
+      timerange:
+        lookback: 1h
+    trigger:
+      type: once
