@@ -635,6 +635,10 @@ fn a_job_that_may_remain_is_noted_on_an_unreachable_result() {
         ..all()
     };
     let report = run(ws.path(), &scripted, &args);
+    // The job's name is on standard error and on the SDK's error, never in the
+    // report: not in any key or value of the document.
+    let document = format!("{:?}", report.outcome);
+    assert!(!document.contains("job-1"), "{document}");
     assert_eq!(
         rows(&report),
         vec![row(1, "prod", "unreachable", "warning")]
