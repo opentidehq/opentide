@@ -36,7 +36,7 @@ use crate::json::{Json, Object};
 pub const TOOL: &str = "backtest_rule";
 
 /// The most grouping keys `samples` may ask for.
-pub const MAX_SAMPLES: i64 = 20;
+pub const MAX_SAMPLES: i64 = crate::commands::backtest::MAX_SAMPLES as i64;
 
 /// `failure.code` of a call made before a backtest ships.
 pub const OPERATION_UNSUPPORTED: &str = "operation_unsupported";

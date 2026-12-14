@@ -170,6 +170,8 @@ opentide-connectors.workspace = true
 tokio-util = { workspace = true, features = ["rt"] }
 # `opentide serve`'s `opentide/fetch` (src/serve/fetch.rs): request and answer bodies.
 base64.workspace = true
+# The backtest cache's files are written through a private temporary file.
+tempfile.workspace = true
 
 [features]
 default = ["terminal"]
@@ -210,7 +212,6 @@ opentide-cassette.workspace = true
 # deployed and checked through the CLI flow against wiremock, no recording
 # of a real instance being shareable.
 wiremock.workspace = true
-tempfile.workspace = true
 # `tests/deploy_payload_schema.rs`: the published `deploy` output schema
 # against the dry-run documents it describes (the validator `xtask` uses).
 jsonschema.workspace = true

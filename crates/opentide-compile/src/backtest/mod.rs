@@ -103,6 +103,7 @@ pub mod budget_types;
 pub mod catalogue;
 pub mod extract;
 pub mod gate;
+pub mod keys;
 pub mod observation;
 pub mod result;
 pub mod sample;

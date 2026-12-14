@@ -16,7 +16,7 @@
       "tenant": {"default": "", "title": "Tenant", "type": "string"},
       "window": {"default": "", "title": "Window", "type": "string"},
       "as_deployed": {"default": false, "title": "As Deployed", "type": "boolean"},
-      "samples": {"default": 0, "title": "Samples", "type": "integer"},
+      "samples": {"default": 0, "minimum": 0, "title": "Samples", "type": "integer"},
       "plan": {"default": false, "title": "Plan", "type": "boolean"},
       "live": {"default": false, "title": "Live", "type": "boolean"}
     },
