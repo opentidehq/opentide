@@ -546,7 +546,7 @@ Not available yet: the tool is **not listed** in `tools/list`, and a call to it 
 | `plan` | boolean | `false` | Return the plan only: what would be measured and where. Needs no `live`, and with `live` it is still a plan |
 | `live` | boolean | `false` | Measure. Without it, and without `plan`, the answer is the plan and a message |
 
-The result is the command's `--json` document without its envelope (the same result model, the `summary` and the per-rule, per-tenant `results`), plus `supported`, `mode` (`plan` or `backtest`) and the command's `exit_code`: `1` is a result that breached the gate, which is an answer, not a failure. Without `live` or `plan`, the answer is the plan, a `message` and the `next_actions` that measure:
+The result is the command's `--json` document without its envelope: the same result model (`summary` and the per-rule, per-tenant `results`, each with its own `status`, `lower_bound` and `notes`, as the command wrote them: `unsupported` with its reason, `unreachable` with `job_may_remain` when a job the run created may still exist, `incomplete`, `over` and the rest), plus `supported`, `mode` (`plan` or `backtest`) and the command's `exit_code`. A run whose gate failed (`exit_code` `1`: a result over its budget at level `error`, or one that could not be measured at `error`) is an **answer**, not a failed call: `isError` is false, and the command's `status` and `failure` (`backtest_over_budget` or `backtest_unmeasured`) say the gate failed. Without `live` or `plan`, the answer is the plan, a `message` and the `next_actions` that measure:
 
 ```json
 {
@@ -564,7 +564,7 @@ The result is the command's `--json` document without its envelope (the same res
 }
 ```
 
-A call that cannot be made is an error as data: `isError: true` and a payload with `status: "failed"`, a `code` and a `message` (and, for a failure of the command, its `failure`). `operation_unsupported` (`supported: false`) is a call made before a backtest ships; `usage_missing_option` and `usage_error` name a call that does not name exactly one rule; `usage_invalid_choice` an unknown `platform`; `usage_invalid_value` a `window` that is not whole days or a negative `samples`; and the command's own codes (a rule that is not found, a `backtest.toml` that does not load) come through as they are. A `samples` over `20` is capped at `20` and says so in `samples_capped`. A stopped run (the client's `notifications/cancelled`) stops the searches in flight.
+A call that cannot be made is an error as data: `isError: true` and a payload with `status: "failed"`, a `code` and a `message` (and, for a failure of the command, its `failure`). A run stopped by the client's `notifications/cancelled` is `interrupted` (`exit_code` `2`, or `130` when it was stopped before it printed): a failed call, never a pass. `operation_unsupported` (`supported: false`) is a call made before a backtest ships; `usage_missing_option` and `usage_error` name a call that does not name exactly one rule; `usage_invalid_choice` an unknown `platform`; `usage_invalid_value` a `window` that is not whole days or a negative `samples`; and the command's own codes (a rule that is not found, a `backtest.toml` that does not load) come through as they are. A `samples` over `20` is capped at `20` and says so in `samples_capped`.
 
 ## deploy_rule
 

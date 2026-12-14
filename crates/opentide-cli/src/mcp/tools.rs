@@ -234,8 +234,9 @@ pub fn failed_result(payload: &Json) -> Value {
 /// - `run_query`: the call failed (`status: "failed"`, `supported: false`): it
 ///   did not run, or no tenant answered it. A call that failed on some tenants
 ///   and answered on others is a failure too: its rows are in the payload.
-/// - `backtest_rule`: the call was refused or the command failed (`status:
-///   "failed"`, `supported: false`); a result that breached the gate is an answer.
+/// - `backtest_rule`: the call was refused or the command failed (`code` is
+///   set, `supported: false`); a run whose gate failed (exit code 1, a result over
+///   its budget or unmeasured at `error`) is an answer.
 /// - `deploy_rule`: `action: "error"`, a rule that could not be deployed or
 ///   previewed (a real deploy that failed or was refused included).
 /// - `validate_rule`: the rule is not in the catalogue (missing input).

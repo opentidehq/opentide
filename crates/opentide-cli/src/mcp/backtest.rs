@@ -42,6 +42,18 @@ pub const MAX_SAMPLES: i64 = 20;
 /// `failure.code` of a call made before a backtest ships.
 pub const OPERATION_UNSUPPORTED: &str = "operation_unsupported";
 
+/// The command's failure codes that are an answer, not a failed call: a run
+/// that measured, and whose gate failed (exit code 1): a result over its
+/// budget at level `error` (`backtest_over_budget`), or one that could not be
+/// measured at `error` (`backtest_unmeasured`: `incomplete`, `unreachable`). The
+/// results are in the document, each with its own status (`unsupported`,
+/// `unreachable` with the note `job_may_remain`, ...); every other failure
+/// (`interrupted`, a usage error, a rule that is not found) is a failed call.
+pub const GATE_CODES: [&str; 2] = ["backtest_over_budget", "backtest_unmeasured"];
+
+/// The exit code of a run stopped by Ctrl-C or the client's cancel.
+const INTERRUPTED_EXIT: i32 = 130;
+
 /// The tool's definition (its description and schema), kept apart from the
 /// manifest's tools, which the server lists whatever the registry says.
 pub const DEFINITION: &str = include_str!("../../data/mcp/backtest_rule.json");
@@ -126,11 +138,16 @@ pub fn read(args: &Args<'_>) -> Result<BacktestRule, String> {
 ///
 /// The refusal of an argument or of a workspace that cannot be served.
 pub fn tool(args: &Args<'_>, context: &Context<'_>) -> Result<Json, String> {
+    tool_when(args, context, advertised())
+}
+
+/// [`tool`] with `enabled` in place of the registry's answer (a test's).
+fn tool_when(args: &Args<'_>, context: &Context<'_>, enabled: bool) -> Result<Json, String> {
     let request = read(args)?;
     if let Some(problem) = &context.workspace_problem {
         return Err(problem.clone());
     }
-    backtest_rule(&request, advertised(), &|argv| run_command(argv, context))
+    backtest_rule(&request, enabled, &|argv| run_command(argv, context))
 }
 
 /// A failed call: `code` and `message` beside the usual keys, so a client
@@ -299,23 +316,39 @@ pub fn backtest_rule(
         }
     }
     payload.insert("exit_code".to_owned(), Json::Int(i64::from(exit_code)));
-    // The command's failure is the payload's `code` and `message` too.
-    let failure = payload.get("failure").cloned();
-    if let Some(failure) = &failure {
+    // A document that did not fail has `failure: null`: no failure at all.
+    let failure = match payload.get("failure") {
+        Some(failure @ Json::Object(_)) => Some(failure.clone()),
+        _ => None,
+    };
+    if failure.is_none() {
+        payload.shift_remove("failure");
+    }
+    let code = failure
+        .as_ref()
+        .and_then(|failure| failure.get("code"))
+        .and_then(Json::as_str)
+        .map(str::to_owned);
+    // The gate's failure is an answer: the results are the payload, `failure`
+    // says the gate failed, and `status` and `exit_code` are the command's.
+    let call_failed = code
+        .as_deref()
+        .is_some_and(|code| !GATE_CODES.contains(&code));
+    if call_failed && let Some(failure) = &failure {
         payload.insert("status".to_owned(), Json::str("failed"));
         for key in ["code", "message"] {
             if let Some(value) = failure.get(key) {
                 payload.insert(key.to_owned(), value.clone());
             }
         }
-        if payload.get("code").and_then(Json::as_str) == Some(OPERATION_UNSUPPORTED) {
+        if code.as_deref() == Some(OPERATION_UNSUPPORTED) {
             payload.insert("supported".to_owned(), Json::Bool(false));
         }
     }
     if capped {
         payload.insert("samples_capped".to_owned(), Json::Int(MAX_SAMPLES));
     }
-    if !request.live && !request.plan && failure.is_none() {
+    if !request.live && !request.plan && !call_failed {
         payload.insert(
             "message".to_owned(),
             Json::str(
@@ -406,6 +439,23 @@ fn run_command(argv: &[String], context: &Context<'_>) -> Result<Run, String> {
             document,
             exit_code: captured.exit_code,
         }),
+        // A run stopped before it printed (the client's cancel reached it at
+        // once, exit code 130) is the run path's `interrupted`, as data: the
+        // same code a run stopped mid-way has, never a pass.
+        _ if captured.exit_code == INTERRUPTED_EXIT => Ok(Run {
+            document: Json::object([
+                ("ok", Json::Bool(false)),
+                ("status", Json::str("failed")),
+                (
+                    "failure",
+                    Json::object([
+                        ("code", Json::str("interrupted")),
+                        ("message", Json::str("interrupted")),
+                    ]),
+                ),
+            ]),
+            exit_code: captured.exit_code,
+        }),
         _ => Err(format!(
             "command_failed: opentide {} wrote no result (exit code {})",
             argv.join(" "),
@@ -415,11 +465,11 @@ fn run_command(argv: &[String], context: &Context<'_>) -> Result<Run, String> {
 }
 
 /// Whether a payload of this tool says the call failed (MCP's `isError`): a
-/// call that was refused, or the command's failure. A result that breached the
-/// gate (exit code 1) is an answer.
+/// call that was refused, or a failure of the command that is not the gate's
+/// (`code` is set, and only then). A run whose gate failed (exit code 1, a
+/// `failure` and its `status` kept, no `code`) is an answer.
 pub fn is_failure(payload: &Json) -> bool {
-    payload.get("supported").and_then(Json::as_bool) == Some(false)
-        || payload.get("status").and_then(Json::as_str) == Some("failed")
+    payload.get("supported").and_then(Json::as_bool) == Some(false) || payload.get("code").is_some()
 }
 
 #[cfg(test)]
@@ -894,18 +944,39 @@ mod tests {
         assert!(is_failure(&payload));
     }
 
+    /// A measured run as the command prints it: `failure: null` when the gate
+    /// passed, the gate's failure (exit code 1) when a result is at `error`.
+    fn measured(level: &str, status: &str, exit_code: i32, code: Option<&str>) -> String {
+        let failure = match code {
+            Some(code) => format!(r#"{{"code": "{code}", "message": "1 result at error"}}"#),
+            None => "null".to_owned(),
+        };
+        format!(
+            r#"{{"ok": {ok}, "status": "{outcome}", "message": "m", "command": "backtest",
+                "exit_code": {exit_code}, "failure": {failure},
+                "summary": {{"error": {error}, "warning": 1}},
+                "results": [{{"rule": "u", "tenant": "prod", "status": "{status}",
+                              "level": "{level}", "mean": 41.5, "peak": 90,
+                              "daily": [1, 0, 41, 90]}}]}}"#,
+            ok = exit_code == 0,
+            outcome = if exit_code == 0 {
+                "completed"
+            } else {
+                "failed"
+            },
+            error = i32::from(level == "error"),
+        )
+    }
+
     #[test]
     fn a_result_at_each_level_is_carried_through_unchanged() {
-        for (level, exit_code) in [("off", 0), ("info", 0), ("warning", 0), ("error", 1)] {
-            let document = format!(
-                r#"{{"ok": {ok}, "command": "backtest", "exit_code": {exit_code},
-                    "summary": {{"error": {error}, "warning": 1}},
-                    "results": [{{"rule": "u", "tenant": "prod", "status": "over",
-                                  "level": "{level}", "mean": 41.5, "peak": 90,
-                                  "daily": [1, 0, 41, 90]}}]}}"#,
-                ok = exit_code == 0,
-                error = i32::from(level == "error"),
-            );
+        for (level, exit_code, code) in [
+            ("off", 0, None),
+            ("info", 0, None),
+            ("warning", 0, None),
+            ("error", 1, Some("backtest_over_budget")),
+        ] {
+            let document = measured(level, "over", exit_code, code);
             let script = Script::new(&document, exit_code);
             let payload = script
                 .run(
@@ -931,10 +1002,119 @@ mod tests {
                 Some(&Json::Int(i64::from(exit_code))),
                 "{level}"
             );
-            // A result over its budget is an answer, not a failed call.
+            // A result over its budget is an answer, not a failed call: the
+            // command's `status` and `failure` are kept, and no `code` is set.
             assert!(!is_failure(&payload), "{level}");
-            assert_eq!(payload.get("failure"), None, "{level}");
+            assert_eq!(payload.get("code"), None, "{level}");
+            assert_eq!(
+                payload.get("status"),
+                doc(&document).get("status"),
+                "{level}"
+            );
+            assert_eq!(
+                payload.get("failure").is_some(),
+                code.is_some(),
+                "{level}: a document with `failure: null` has none"
+            );
         }
+    }
+
+    #[test]
+    fn a_run_whose_gate_failed_on_an_unmeasured_result_is_an_answer_too() {
+        for status in ["unreachable", "incomplete"] {
+            let document = measured("error", status, 1, Some("backtest_unmeasured"));
+            let script = Script::new(&document, 1);
+            let payload = script
+                .run(
+                    &BacktestRule {
+                        live: true,
+                        ..request()
+                    },
+                    true,
+                )
+                .unwrap();
+            assert!(!is_failure(&payload), "{status}");
+            assert_eq!(
+                payload.get("results"),
+                doc(&document).get("results"),
+                "{status}"
+            );
+            assert_eq!(
+                payload.get("failure"),
+                doc(&document).get("failure"),
+                "{status}"
+            );
+        }
+    }
+
+    #[test]
+    fn each_tenants_status_and_notes_come_through_as_the_command_wrote_them() {
+        // `unsupported`, `unreachable` with the note `job_may_remain`, and a
+        // result with a note: what the run path says, never re-mapped here.
+        let document = r#"{"ok": true, "status": "completed", "message": "m", "command": "backtest",
+            "exit_code": 0, "failure": null, "summary": {"unsupported": 1, "unreachable": 1},
+            "results": [
+              {"tenant": "a", "status": "unsupported", "level": "info",
+               "reason": "the platform has no backtest"},
+              {"tenant": "b", "status": "unreachable", "level": "warning",
+               "notes": ["job_may_remain"], "cause": "tenant_timeout"}
+            ]}"#;
+        let script = Script::new(document, 0);
+        let payload = script
+            .run(
+                &BacktestRule {
+                    live: true,
+                    ..request()
+                },
+                true,
+            )
+            .unwrap();
+        assert_eq!(payload.get("results"), doc(document).get("results"));
+        assert!(!is_failure(&payload));
+        assert_eq!(payload.get("failure"), None);
+    }
+
+    #[test]
+    fn a_stopped_run_is_a_failed_call_never_a_pass() {
+        let script = Script::new(
+            r#"{"ok": false, "status": "failed", "message": "interrupted", "command": "backtest",
+                "exit_code": 2, "failure": {"code": "interrupted", "message": "interrupted"}}"#,
+            2,
+        );
+        let payload = script
+            .run(
+                &BacktestRule {
+                    live: true,
+                    ..request()
+                },
+                true,
+            )
+            .unwrap();
+        assert_eq!(text(&payload, "code").as_deref(), Some("interrupted"));
+        assert_eq!(text(&payload, "status").as_deref(), Some("failed"));
+        assert_eq!(payload.get("exit_code"), Some(&Json::Int(2)));
+        assert!(is_failure(&payload));
+        assert_eq!(payload.get("supported"), Some(&Json::Bool(true)));
+    }
+
+    #[test]
+    fn a_plan_document_with_a_null_failure_is_no_failure() {
+        let script = Script::new(
+            r#"{"ok": true, "status": "completed", "command": "backtest", "exit_code": 0,
+                "failure": null, "summary": {"rules": 0}}"#,
+            0,
+        );
+        let payload = script
+            .run(
+                &BacktestRule {
+                    plan: true,
+                    ..request()
+                },
+                true,
+            )
+            .unwrap();
+        assert!(!is_failure(&payload));
+        assert_eq!(payload.get("failure"), None);
     }
 
     #[test]
@@ -983,5 +1163,42 @@ mod tests {
         assert!(super::read(&Args::new(wrong.as_object().unwrap())).is_err());
         let wrong = serde_json::json!({"live": "maybe"});
         assert!(super::read(&Args::new(wrong.as_object().unwrap())).is_err());
+    }
+
+    /// The client's `notifications/cancelled` stops the command this call runs:
+    /// a run asked to stop is `interrupted`, a failed call, never a pass (the
+    /// command's own code, through the real command and a real workspace).
+    #[test]
+    fn a_cancelled_call_stops_the_command_and_is_interrupted() {
+        let root = tempfile::tempdir().unwrap();
+        let ws = super::super::tests::corpus(root.path());
+        let shown = ws.to_string_lossy().into_owned();
+        let env = crate::env::Env::from_pairs([
+            ("OPENTIDE_REPO_ROOT", shown.clone()),
+            ("OPENTIDE_TIDE_WORKSPACE", shown),
+        ]);
+        let interrupt = crate::app::Interrupt::default();
+        interrupt.request();
+        let context = Context {
+            env: &env,
+            cwd: Some(&ws),
+            repo: None,
+            version: "1.0.0",
+            workspace_problem: None,
+            interrupt: Some(&interrupt),
+        };
+        let arguments = serde_json::json!({
+            "uuid": super::super::tests::SENTINEL_RULE,
+            "live": true,
+        });
+        let payload =
+            tool_when(&Args::new(arguments.as_object().unwrap()), &context, true).unwrap();
+        assert_eq!(text(&payload, "code").as_deref(), Some("interrupted"));
+        assert_eq!(text(&payload, "status").as_deref(), Some("failed"));
+        assert_eq!(
+            payload.get("exit_code"),
+            Some(&Json::Int(i64::from(INTERRUPTED_EXIT)))
+        );
+        assert!(is_failure(&payload));
     }
 }

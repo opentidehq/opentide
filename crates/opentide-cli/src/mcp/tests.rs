@@ -8,7 +8,7 @@ use serde_json::{Map, Value, json};
 use super::server::{Answer, Server};
 use crate::env::Env;
 
-const SENTINEL_RULE: &str = "00000000-0000-4000-8003-000000000001";
+pub(super) const SENTINEL_RULE: &str = "00000000-0000-4000-8003-000000000001";
 const THREAT: &str = "00000000-0000-4000-8001-000000000001";
 const OBJECTIVE: &str = "00000000-0000-4000-8002-000000000001";
 const SIGNAL: &str = "00000000-0000-4000-8099-000000000001";
@@ -27,7 +27,7 @@ fn copy_tree(from: &Path, to: &Path) {
 }
 
 /// The corpus, its objects in the default folders.
-fn corpus(root: &Path) -> PathBuf {
+pub(super) fn corpus(root: &Path) -> PathBuf {
     let source =
         Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/fixtures/tide_corpus/current");
     let ws = root.join("ws");
