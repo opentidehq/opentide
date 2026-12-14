@@ -73,11 +73,13 @@
 //!
 //! # Time and the request's wait
 //!
-//! A request is given [`AGGREGATE_WAIT`], longer than the wait Datadog's
-//! gateway allows a query, so the tenant's own read timeout never cuts a
-//! query the server is still running. The transport applies the tenant's read
-//! timeout to the answer's head, so the caller of the backtest's connection
-//! passes [`http_settings`].
+//! The client waits [`AGGREGATE_WAIT`] for an answer
+//! ([`Limits::request_timeout`]), longer than the wait Datadog's gateway allows
+//! a query, so the tenant's own read timeout never cuts a query the server is
+//! still running. The executor builds the tenant's transport with it
+//! ([`backtest_connection`](crate::backtest_connection)); no request sets a
+//! timeout of its own, which could not lengthen the transport's per-read limit
+//! (the tenant's connect and read timeouts together).
 //!
 //! # Pace and retries
 //!
@@ -129,7 +131,6 @@ use crate::answer::Answer;
 use crate::connector::{BoxFuture, TenantContext, TimeWindow};
 use crate::datadog::{DEFAULT_RATE_LIMIT_WAIT, MAX_RATE_LIMITED, PLATFORM, base_url};
 use crate::error::ConnectorError;
-use crate::http::HttpSettings;
 use crate::pace::{Clock as WaitClock, Pacer};
 use crate::retry::{Attempt, RetryPolicy};
 use crate::transport::{Method, Request};
@@ -200,19 +201,6 @@ pub const PACE_WINDOW: Duration = Duration::from_hours(1);
 /// The name of the one compute a request asks for: Datadog names the computes
 /// of an answer `c0`, `c1`, ... in the order they were asked.
 const COUNT: &str = "c0";
-
-/// The client settings a backtest tenant is connected with: a read timeout of
-/// [`AGGREGATE_WAIT`]. The transport applies the tenant's read timeout to the
-/// head of every answer (a request's own timeout cannot shorten it), so a tenant
-/// connected with Datadog's usual 30 seconds would give up on a query the server
-/// is still running.
-#[must_use]
-pub fn http_settings() -> HttpSettings {
-    HttpSettings {
-        timeout: AGGREGATE_WAIT,
-        ..crate::datadog::http_defaults()
-    }
-}
 
 /// How fast a backtest may query: queries in flight, and requests per window.
 pub struct Pace {
@@ -550,9 +538,10 @@ fn aggregate_body(
 }
 
 /// The request of one attempt: the keys, the body, and the marks of a read.
-/// It is read-only (a query writes nothing), has its own timeout of
-/// [`AGGREGATE_WAIT`], and is **not** idempotent, so the transport never sends
-/// it again: this file's loop does, through the pacer.
+/// It is read-only (a query writes nothing; a historical job's own writes are
+/// the exception) and **not** idempotent, so the transport never sends it
+/// again: this file's loop does, through the pacer. It waits as long as the
+/// client's timeout, which the executor sets to [`Limits::request_timeout`].
 fn request_of(
     cx: TenantContext<'_>,
     keys: &Keys<'_>,
@@ -567,8 +556,7 @@ fn request_of(
         .request(method, &url)
         .header("Accept", "application/json")
         .secret_header("DD-API-KEY", keys.api.expose())
-        .secret_header("DD-APPLICATION-KEY", keys.app.expose())
-        .timeout(AGGREGATE_WAIT);
+        .secret_header("DD-APPLICATION-KEY", keys.app.expose());
     // Only a historical job's create, cancel and delete write (11j).
     if !writes {
         builder = builder.read_only();
@@ -708,10 +696,10 @@ impl DatadogBacktest {
         let response = match cx.http.send_or_unsent(request, cx.cancel).await {
             Ok(response) => response,
             Err(failed) => {
-                if failed.unsent {
-                    if let Some(flag) = route.unsent {
-                        flag.store(true, std::sync::atomic::Ordering::Relaxed);
-                    }
+                if failed.unsent
+                    && let Some(flag) = route.unsent
+                {
+                    flag.store(true, std::sync::atomic::Ordering::Relaxed);
                 }
                 return match failed.error {
                     ConnectorError::Timeout { .. } => Ok(Sent::Done(Fetched::Cut(504))),
@@ -1317,7 +1305,8 @@ mod tests {
         let request =
             request_of(cx, &keys, Method::POST, AGGREGATE_PATH, Some(b"{}"), false).unwrap();
         assert!(request.is_read_only());
-        assert_eq!(request.timeout(), Some(AGGREGATE_WAIT));
+        // no timeout of its own: it could not lengthen the transport's
+        assert_eq!(request.timeout(), None);
         // A POST the transport would not send again: this file's loop does.
         assert!(!RetryPolicy::is_idempotent(&Method::POST));
         assert_eq!(
@@ -1328,7 +1317,7 @@ mod tests {
         assert!(AGGREGATE_WAIT > Duration::from_secs(60));
         let read = request_of(cx, &keys, Method::GET, INDEXES_PATH, None, false).unwrap();
         assert!(read.is_read_only());
-        assert_eq!(read.timeout(), Some(AGGREGATE_WAIT));
+        assert_eq!(read.timeout(), None);
     }
 
     #[test]

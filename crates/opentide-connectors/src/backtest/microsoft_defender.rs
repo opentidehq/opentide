@@ -157,12 +157,13 @@ pub const MAX_ROWS: u64 = 100_000;
 const MAX_LEN: usize = 100_000;
 /// The longest a query runs on the server: advanced hunting's 10 minutes.
 pub const QUERY_TIMEOUT: Duration = Duration::from_secs(600);
-/// How much longer than the server's limit a request is asked to be held
-/// before it is given up. **A request's own timeout does not lengthen the
-/// transport's read timeout** (the tenant's connect plus `settings.timeout`, 240 s
-/// by default, `transport.rs`): a query that runs longer is cut there as
-/// `truncated` unless the backtest's transport is built with a `settings.timeout`
-/// of at least [`QUERY_TIMEOUT`] (the executor's `Limits.request_timeout`).
+/// How much longer than the server's limit the client waits for an answer:
+/// [`QUERY_TIMEOUT`] and this is [`Limits::request_timeout`], which the executor
+/// builds the tenant's transport with
+/// ([`backtest_connection`](crate::backtest_connection)). No request sets a
+/// timeout of its own: it could not lengthen the transport's per-read limit
+/// (connect plus `settings.timeout`, 240 s by default), and a query that runs
+/// longer would be cut there as `truncated`.
 pub const REQUEST_MARGIN: Duration = Duration::from_secs(30);
 /// The longest span one query covers: the 30 days advanced hunting keeps.
 pub const MAX_SPAN: Duration = Duration::from_hours(24 * MAX_LOOKBACK_DAYS as u64);
@@ -329,7 +330,6 @@ pub struct DefenderBacktest {
     /// process-wide one ([`shared_pace`]).
     pace: Option<Arc<Pace>>,
     meter: Arc<Meter>,
-    timeout: Duration,
     /// The moment retention is counted from; `None` is the system's now.
     now: Option<Timestamp>,
 }
@@ -349,7 +349,6 @@ impl DefenderBacktest {
             endpoints: Endpoints::default(),
             pace: None,
             meter: Meter::shared(),
-            timeout: QUERY_TIMEOUT + REQUEST_MARGIN,
             now: None,
         }
     }
@@ -389,14 +388,6 @@ impl DefenderBacktest {
     #[must_use]
     pub fn metered(mut self, meter: Arc<Meter>) -> Self {
         self.meter = meter;
-        self
-    }
-
-    /// The same backtester giving up on a request after `timeout`: by default
-    /// the server's limit ([`QUERY_TIMEOUT`]) and [`REQUEST_MARGIN`].
-    #[must_use]
-    pub fn timeout(mut self, timeout: Duration) -> Self {
-        self.timeout = timeout;
         self
     }
 
@@ -629,7 +620,6 @@ impl DefenderBacktest {
             .secret_header("Authorization", format!("Bearer {}", token.expose()))
             .header("Content-Type", "application/json")
             .body(bytes.to_vec())
-            .timeout(self.timeout)
             .build()
             .map_err(|error| ConnectorError::Setup {
                 platform: PLATFORM.into(),

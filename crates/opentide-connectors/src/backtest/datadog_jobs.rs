@@ -334,10 +334,10 @@ impl Jobs {
 
     /// The request of `task` was dropped: `settle` waits for it from now on.
     fn orphan(&self, task: u64) {
-        if let Ok(mut live) = self.live.lock() {
-            if let Some(entry) = live.get_mut(&task) {
-                entry.orphaned = true;
-            }
+        if let Ok(mut live) = self.live.lock()
+            && let Some(entry) = live.get_mut(&task)
+        {
+            entry.orphaned = true;
         }
     }
 
@@ -988,9 +988,7 @@ impl DatadogBacktest {
             Ok(Fetched::Answer(answer)) => Err(Left::Status(answer.status)),
             Ok(Fetched::Cut(status)) => Err(Left::Cut(status)),
             // A rate limit that stayed: the tenant answered, and it said 429.
-            Err(ConnectorError::Inconclusive { status, .. }) if status == 429 => {
-                Err(Left::Status(429))
-            }
+            Err(ConnectorError::Inconclusive { status: 429, .. }) => Err(Left::Status(429)),
             Err(_) => Err(Left::NoAnswer),
         }
     }

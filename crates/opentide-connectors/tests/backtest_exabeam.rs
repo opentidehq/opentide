@@ -29,7 +29,9 @@ use opentide_connectors::connector::{BoxFuture, TenantContext, TimeWindow};
 use opentide_connectors::credentials::Mode as Resolve;
 use opentide_connectors::exabeam::{self, Exabeam};
 use opentide_connectors::pace::{Clock, Pacer};
-use opentide_connectors::{ConnectorError, Environment, HttpClient, Platform, Tenant};
+use opentide_connectors::{
+    ConnectorError, Environment, HttpClient, Platform, Tenant, backtest_connection,
+};
 use opentide_core::LanguageId;
 use serde_json::{Value, json};
 use tokio_util::sync::CancellationToken;
@@ -118,7 +120,22 @@ impl Stand {
         Self::build(false).await
     }
 
+    /// A tenant whose client waits `timeout` for an answer (it is not raised).
+    async fn timed(timeout: Duration) -> Self {
+        Self::build_with(true, Some(timeout), false).await
+    }
+
+    /// A tenant connected as the executor connects it: the client reads for
+    /// the backtester's own `Limits::request_timeout`.
+    async fn through_backtest_connection(timeout: Duration) -> Self {
+        Self::build_with(true, Some(timeout), true).await
+    }
+
     async fn build(set: bool) -> Self {
+        Self::build_with(set, None, false).await
+    }
+
+    async fn build_with(set: bool, timeout: Option<Duration>, through: bool) -> Self {
         let server = MockServer::start().await;
         let setup = format!(
             "ssl = true\nregion = \"eu\"\nclient_id = \"$EXABEAM_CLIENT_ID\"\n\
@@ -137,16 +154,21 @@ impl Stand {
         } else {
             Resolve::Counting
         };
-        let tenant = Tenant::from_setup(
-            "exabeam",
-            TENANT,
-            &setup,
-            &env,
-            mode,
-            &exabeam::http_defaults(),
-        )
-        .unwrap();
-        let http = HttpClient::new(&tenant.label, &tenant.http, &env, None).unwrap();
+        let mut settings = exabeam::http_defaults();
+        if let Some(timeout) = timeout {
+            settings.timeout = timeout;
+        }
+        let (tenant, http) = if through {
+            let (tenant, http, _) =
+                backtest_connection("exabeam", TENANT, &setup, None, &env, &settings, None)
+                    .unwrap();
+            (tenant, http)
+        } else {
+            let tenant =
+                Tenant::from_setup("exabeam", TENANT, &setup, &env, mode, &settings).unwrap();
+            let http = HttpClient::new(&tenant.label, &tenant.http, &env, None).unwrap();
+            (tenant, http)
+        };
         let clock = Arc::new(Recorded::default());
         let pacer = Arc::new(Pacer::with_clock(
             exabeam::PACED_CALLS,
@@ -882,7 +904,7 @@ fn two_chunks() -> RowsRequest {
 
 #[tokio::test]
 async fn a_search_that_outlives_the_request_timeout_truncates_the_table_and_is_not_resent() {
-    let stand = Stand::start().await;
+    let stand = Stand::timed(Duration::from_millis(400)).await;
     stand
         .search_from("2026-12-01T00:00:00Z", answer("rows"))
         .await;
@@ -892,8 +914,7 @@ async fn a_search_that_outlives_the_request_timeout_truncates_the_table_and_is_n
             answer("rows").set_delay(Duration::from_secs(5)),
         )
         .await;
-    let backtest =
-        ExabeamBacktest::new(Arc::clone(&stand.pacer)).timeout(Duration::from_millis(400));
+    let backtest = ExabeamBacktest::new(Arc::clone(&stand.pacer));
     let rows = backtest.rows(stand.cx(), &two_chunks()).await.unwrap();
     assert_eq!(rows.observations.len(), 4);
     assert!(rows.truncated);
@@ -904,10 +925,9 @@ async fn a_search_that_outlives_the_request_timeout_truncates_the_table_and_is_n
 
 #[tokio::test]
 async fn a_timeout_on_the_first_chunk_is_inconclusive_with_no_counts_and_not_unreachable() {
-    let stand = Stand::start().await;
+    let stand = Stand::timed(Duration::from_millis(400)).await;
     stand.searches_delayed("rows", Duration::from_secs(5)).await;
-    let backtest =
-        ExabeamBacktest::new(Arc::clone(&stand.pacer)).timeout(Duration::from_millis(400));
+    let backtest = ExabeamBacktest::new(Arc::clone(&stand.pacer));
     let error = backtest.rows(stand.cx(), &two_chunks()).await.unwrap_err();
     assert_eq!(
         inconclusive(&error),
@@ -931,10 +951,29 @@ impl Stand {
 }
 
 #[tokio::test]
-async fn the_default_request_timeout_is_the_constant() {
+async fn a_search_that_takes_longer_than_the_tenants_timeout_is_waited_for_on_the_backtest_connection()
+ {
+    // The connection built for a backtest reads for `Limits::request_timeout`:
+    // an answer after 1 s is waited for at a tenant timeout of 300 ms.
+    let stand = Stand::through_backtest_connection(Duration::from_millis(300)).await;
+    stand.searches_delayed("rows", Duration::from_secs(1)).await;
+    let backtest = ExabeamBacktest::new(Arc::clone(&stand.pacer));
+    let rows = backtest.rows(stand.cx(), &two_chunks()).await.unwrap();
+    assert!(!rows.truncated);
+    assert_eq!(rows.observations.len(), 4);
+    assert_eq!(stand.sent().await.len(), 2);
+}
+
+#[tokio::test]
+async fn the_connection_reads_for_the_limits_request_timeout() {
+    let stand = Stand::through_backtest_connection(Duration::from_millis(300)).await;
+    assert_eq!(stand.http.read_timeout(), REQUEST_TIMEOUT);
     assert_eq!(
-        ExabeamBacktest::new(Arc::clone(&Stand::start().await.pacer)).request_timeout(),
-        REQUEST_TIMEOUT
+        opentide_connectors::backtest::exec::read_timeout(
+            &stand.backtester().limits(),
+            &exabeam::http_defaults(),
+        ),
+        Duration::from_secs(150)
     );
 }
 
