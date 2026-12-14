@@ -430,7 +430,22 @@ mod tests {
     fn the_denylists_are_the_platform_files_own() {
         let by_platform: std::collections::BTreeMap<_, _> = DENYLISTS.into_iter().collect();
         assert_eq!(by_platform.len(), 11);
-        assert_eq!(by_platform["graylog"], ["events/definitions"]);
+        assert_eq!(
+            by_platform["graylog"],
+            [
+                "events/definitions",
+                "/execute",
+                "create_path",
+                "update_path",
+                "delete_path",
+                "events/notifications",
+                "api/streams",
+                "api/views",
+                "Method::PUT",
+                "Method::DELETE",
+                "Method::PATCH",
+            ]
+        );
         assert_eq!(by_platform["google_secops"], ["retrohunts"]);
         assert_eq!(by_platform["datadog"], ["siem-historical-detections"]);
         assert_eq!(
