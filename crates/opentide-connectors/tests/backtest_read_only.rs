@@ -14,7 +14,7 @@
 //! - `<platform>.rs` is checked against its own list;
 //! - the files of a directory `<platform>/` are checked against the list in
 //!   `<platform>/mod.rs`;
-//! - the shared files (`mod.rs`, `plan.rs`, `exec.rs`, `cache.rs`) are checked
+//! - the shared files (`mod.rs`, `plan.rs`, `exec.rs`, `cache.rs`, `kql.rs`, `slots.rs`) are checked
 //!   against every platform's list together.
 //!
 //! The text read is the file's code: its `FORBIDDEN` declaration (where the
@@ -40,7 +40,9 @@ use std::path::Path;
 const ALLOWED_WRITES: &[(&str, &str)] = &[];
 
 /// The shared files of `src/backtest/`: checked against every list.
-const SHARED: [&str; 4] = ["mod.rs", "plan.rs", "exec.rs", "cache.rs"];
+const SHARED: [&str; 6] = [
+    "mod.rs", "plan.rs", "exec.rs", "cache.rs", "kql.rs", "slots.rs",
+];
 
 const DECLARATION: &str = "pub(crate) const FORBIDDEN: &[&str] = &[";
 

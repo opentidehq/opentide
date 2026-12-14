@@ -42,7 +42,9 @@ use crate::error::ConnectorError;
 
 pub mod cache;
 pub mod exec;
+pub mod kql;
 pub mod plan;
+pub mod slots;
 
 pub mod carbon_black;
 pub mod crowdstrike;
