@@ -220,11 +220,13 @@ pub struct NativeAlerts {
 ///
 /// # The contract with the executor
 ///
-/// - **No retries below the executor.** It paces each request once
-///   ([`Limits::per_minute`]) and bounds the requests in flight
-///   ([`Limits::concurrency`]); an attempt the transport sends again would
-///   escape both, so a backtester sends each request once (a retry policy of
-///   none) and reports the failure.
+/// - **Resends stay under the backtester's own pace.** The executor paces
+///   each request once ([`Limits::per_minute`]) and bounds the requests in
+///   flight ([`Limits::concurrency`]); it does not count an attempt a
+///   backtester sends again. Sentinel and Elastic resend after a 429, 502,
+///   503, 408 or 401 under their own `Pace`, which holds the resend to the
+///   vendor's rate; a backtester that resends must do the same, or not at
+///   all.
 /// - **Failures are the connector's classes.** A credential the tenant does
 ///   not accept is [`ConnectorError::Authentication`] (the tenant is
 ///   `unreachable`); [`ConnectorError::Refused`] is a query the tenant will not

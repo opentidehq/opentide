@@ -193,8 +193,8 @@ security error, is `Authentication`, and the executor falls back to a replay). R
 hands one `native()` request. Elastic sets it to one UTC day so daily counts stay whole. Kibana's preview has
 60 seconds of wall-clock per call (`PREVIEW_TIMEOUT`), so `native()` splits its window into preview calls itself:
 the first replays 6 runs, the next are sized from how long it took (`invocations_per_call`), and every internal
-boundary is a `state_reset`. A backtest tenant must be connected with `backtest::elastic::http_settings()`
-(75 s), because the transport gives every call the tenant's read timeout. A 502 or 504 from a proxy in front of
+boundary is a `state_reset`. A backtest tenant's client waits `Limits.request_timeout`
+(`PREVIEW_WAIT`, 75 s), which `backtest_connection` applies, because the transport gives every call the tenant's read timeout. A 502 or 504 from a proxy in front of
 Kibana is `Inconclusive` (the tenant answered): the planner should shrink the call, not call the tenant
 `unreachable`. Sentinel maps its cut query to `truncated` because its chunk still holds a partial table; a cut
 Elastic preview returns no counts at all, so "cannot say" (`Inconclusive`) is the honest answer, and the executor
@@ -406,15 +406,19 @@ to the platform's, `Measurement.phase_peak` to the result's, and `compile::backt
   process-wide map keyed on the tenant label, concurrency and rate, so rules that run side by side share a tenant's
   capacity. The plan's futures are polled together by `runtime::all`, which re-polls each pending one on every wake:
   quadratic in the plan's queries, which `max_queries_per_rule` bounds.
-- **Retries and pace.** A backtester must not retry below the executor: the executor paces once per request, so an
-  attempt the transport sends again would not be counted against `per_minute`. (Sentinel and Elastic send each
-  request once.) A tenant's transport is built with `exec::http_settings(&limits, &settings)`, so its read timeout
-  is at least `Limits.request_timeout`; a request's own timeout cannot lengthen the client's.
-- **Failure classes.** `Refused` on a main query is `ExecError::Rejected` (`unsupported`, `query_rejected`); a
+- **Retries and pace.** The executor paces once per request and does not count an attempt a backtester sends
+  again, so a backtester that resends must do so under its own pace, which holds the resend to the vendor's
+  rate (Sentinel and Elastic resend after a 429, 502, 503, 408 or 401 under their own `Pace`; the executor's pacer
+  does not resend). `backtest_connection` builds the tenant's client with `exec::http_settings(&limits, &settings)`
+  from the platform's own `limits()`, so its read timeout is at least `Limits.request_timeout`; a request's own
+  timeout cannot lengthen the client's. A caller does not call `http_settings` itself.
+- **Failure classes.** `Refused` on a main query is `ExecError::Rejected`; every `ExecError` is reported `unreachable` (level
+  `unmeasured`) with `reason()` as its reason, `Rejected` included, never `unsupported`, which would pass at `info`; a
   credential the tenant does not accept must be `ConnectorError::Authentication` (`unreachable`, `credentials`),
   because `Refused` cannot say which. A refused source count or self-check run is dropped, not fatal. `Timeout`,
-  `QueryTimedOut`, `Gateway` and `Inconclusive` 408 are `timed_out` (one query's, the others go on); an unreadable
-  answer is `partial`; every other failure of the tenant is `ExecError::Connector` (`unreachable`) and nothing is
+  `QueryTimedOut`, `Gateway` and `Inconclusive` 408, 502, 503 and 504 are `timed_out` (one query's, the others
+  go on); an unreadable answer, another `Inconclusive` 5xx, or an `Inconclusive` 200 (Elastic's preview with
+  warnings) is `partial`; a 429 is the quota; every other failure of the tenant is `ExecError::Connector` (`unreachable`) and nothing is
   sent after it. Of several failures the one of the earliest request in the plan is reported.
 - **`quota_exhausted`** is the backstop: an `Inconclusive` 429 that outlasted the retries halts the sends and keeps
   what finished. The spec also requires an implementation to meter Defender's query time per tenant *before*

@@ -2389,3 +2389,280 @@ fn of_several_sources_one_cut_zero_beside_a_complete_zero_is_unknown_and_beside_
     .unwrap();
     assert_eq!(measured.source_events, Some(5));
 }
+
+// ---- real gateway answers -------------------------------------------------
+
+fn inconclusive(status: u16) -> ConnectorError {
+    ConnectorError::inconclusive("elastic", "t", status, "answered", None)
+}
+
+/// A three-chunk native plan whose chunk 2 (index 1) fails with `error`.
+fn chunk_two_fails(
+    name: &str,
+    error: fn() -> ConnectorError,
+) -> (Result<Measurement, ExecError>, usize) {
+    let mut fake = Fake::new(limits(1, None, 500_000));
+    fake.native = Box::new(move |n, _| {
+        if n == 1 {
+            Err(error())
+        } else {
+            Ok(NativeAlerts {
+                alerts: vec![Alert::new(ts("2026-11-21T10:00:00Z"))],
+                ..NativeAlerts::default()
+            })
+        }
+    });
+    let mut three = native_plan(3);
+    // Each chunk is asked its own window: all inside the plan's.
+    for query in &mut three.queries {
+        if let PlannedRequest::Native(request) = &mut query.request {
+            request.window = TimeWindow {
+                start: ts("2026-11-20T00:00:00Z"),
+                end: ts("2026-12-04T00:00:00Z"),
+            };
+        }
+    }
+    let result = run_all(&fake, &Rig::on("elastic", name), &three, None, &NoCache);
+    (result, fake.total())
+}
+
+#[test]
+fn a_gateway_error_on_one_native_chunk_is_that_chunks_lower_bound_and_the_others_count() {
+    for status in [502u16, 503, 504, 408] {
+        let name = format!("native-gw-{status}");
+        let (result, total) = match status {
+            502 => chunk_two_fails(&name, || inconclusive(502)),
+            503 => chunk_two_fails(&name, || inconclusive(503)),
+            504 => chunk_two_fails(&name, || inconclusive(504)),
+            _ => chunk_two_fails(&name, || inconclusive(408)),
+        };
+        let measured = result.unwrap();
+        assert_eq!(measured.alerts, 2, "{status}: chunks 1 and 3 are kept");
+        assert_eq!(measured.lower_bound, [LowerBound::TimedOut], "{status}");
+        assert_eq!(total, 3, "{status}: chunk 3 is sent");
+    }
+}
+
+#[test]
+fn another_server_error_or_a_preview_with_warnings_is_partial_for_that_chunk_only() {
+    for status in [500u16, 501, 599, 200] {
+        let name = format!("native-5xx-{status}");
+        let (result, total) = match status {
+            500 => chunk_two_fails(&name, || inconclusive(500)),
+            501 => chunk_two_fails(&name, || inconclusive(501)),
+            599 => chunk_two_fails(&name, || inconclusive(599)),
+            _ => chunk_two_fails(&name, || inconclusive(200)),
+        };
+        let measured = result.unwrap();
+        assert_eq!(measured.alerts, 2, "{status}");
+        assert_eq!(measured.lower_bound, [LowerBound::Partial], "{status}");
+        assert_eq!(total, 3, "{status}");
+    }
+}
+
+#[test]
+fn a_429_is_still_the_quota_and_stops_the_sends() {
+    let (result, total) = chunk_two_fails("native-429", || inconclusive(429));
+    let measured = result.unwrap();
+    assert_eq!(measured.alerts, 1);
+    assert_eq!(measured.lower_bound, [LowerBound::QuotaExhausted]);
+    assert_eq!(total, 2, "chunk 3 is not sent");
+}
+
+// ---- data presence, again --------------------------------------------------
+
+#[test]
+fn a_source_query_that_was_dropped_or_lost_leaves_data_presence_unsaid_even_beside_a_complete_zero()
+{
+    type Loss = fn() -> ConnectorError;
+    let losses: [(&str, Loss); 3] = [
+        ("refused", || {
+            ConnectorError::refused("sentinel", "t", "no table", None)
+        }),
+        ("504", || inconclusive(504)),
+        ("500", || inconclusive(500)),
+    ];
+    for (name, loss) in losses {
+        let mut fake = fake_of(THREE_DAYS);
+        fake.source = Box::new(move |n, _| {
+            if n == 0 {
+                Ok(SourceEvents {
+                    events: 0,
+                    partial: false,
+                })
+            } else {
+                Err(loss())
+            }
+        });
+        let measured = run_all(
+            &fake,
+            &Rig::new(&format!("source-lost-{name}")),
+            &with_sources(2),
+            None,
+            &NoCache,
+        )
+        .unwrap();
+        assert_eq!(measured.source_events, None, "{name}");
+        assert_eq!(measured.alerts, 3, "{name}: the replay stands");
+    }
+}
+
+#[test]
+fn a_dropped_source_beside_events_still_shows_data_is_present() {
+    let mut fake = fake_of(THREE_DAYS);
+    fake.source = Box::new(|n, _| {
+        if n == 0 {
+            Ok(SourceEvents {
+                events: 9,
+                partial: false,
+            })
+        } else {
+            Err(ConnectorError::refused("sentinel", "t", "no table", None))
+        }
+    });
+    let measured = run_all(
+        &fake,
+        &Rig::new("source-dropped-some"),
+        &with_sources(2),
+        None,
+        &NoCache,
+    )
+    .unwrap();
+    assert_eq!(measured.source_events, Some(9));
+}
+
+// ---- retention is advisory ---------------------------------------------------
+
+/// A backtester whose retention request answers `error`.
+struct RetentionFails {
+    inner: Fake,
+    error: fn() -> ConnectorError,
+}
+
+impl opentide_connectors::backtest::Backtester for RetentionFails {
+    fn limits(&self) -> Limits {
+        self.inner.limits()
+    }
+    fn retention<'a>(
+        &'a self,
+        _cx: opentide_connectors::connector::TenantContext<'a>,
+    ) -> opentide_connectors::connector::BoxFuture<'a, Result<Option<Duration>, ConnectorError>>
+    {
+        Box::pin(async move { Err((self.error)()) })
+    }
+    fn rows<'a>(
+        &'a self,
+        cx: opentide_connectors::connector::TenantContext<'a>,
+        request: &'a RowsRequest,
+    ) -> opentide_connectors::connector::BoxFuture<'a, Result<Rows, ConnectorError>> {
+        self.inner.rows(cx, request)
+    }
+    fn bins<'a>(
+        &'a self,
+        cx: opentide_connectors::connector::TenantContext<'a>,
+        request: &'a BinsRequest,
+    ) -> opentide_connectors::connector::BoxFuture<'a, Result<Bins, ConnectorError>> {
+        self.inner.bins(cx, request)
+    }
+    fn source_events<'a>(
+        &'a self,
+        cx: opentide_connectors::connector::TenantContext<'a>,
+        request: &'a SourceRequest,
+    ) -> opentide_connectors::connector::BoxFuture<'a, Result<SourceEvents, ConnectorError>> {
+        self.inner.source_events(cx, request)
+    }
+    fn native<'a>(
+        &'a self,
+        cx: opentide_connectors::connector::TenantContext<'a>,
+        request: &'a NativeRequest,
+    ) -> opentide_connectors::connector::BoxFuture<'a, Result<NativeAlerts, ConnectorError>> {
+        self.inner.native(cx, request)
+    }
+}
+
+fn run_retention(name: &str, error: fn() -> ConnectorError) -> Result<Measurement, ExecError> {
+    let backtester = RetentionFails {
+        inner: fake_of(THREE_DAYS),
+        error,
+    };
+    let extracted = extracted();
+    let window = window();
+    let input = ExecInput {
+        extracted: &extracted,
+        window: &window,
+        budget: None,
+        cache: &NoCache,
+    };
+    let rig = Rig::new(name);
+    tokio::runtime::Builder::new_current_thread()
+        .enable_time()
+        .start_paused(true)
+        .build()
+        .unwrap()
+        .block_on(execute_with(
+            &backtester,
+            rig.cx(),
+            &folded_one(14),
+            input,
+            &per_row,
+        ))
+}
+
+#[test]
+fn a_refused_or_lost_retention_request_means_no_clip_and_not_a_failed_run() {
+    type Failure = fn() -> ConnectorError;
+    let cases: [(&str, Failure); 3] = [
+        ("refused", || {
+            ConnectorError::refused("sentinel", "t", "no", None)
+        }),
+        ("504", || inconclusive(504)),
+        ("500", || inconclusive(500)),
+    ];
+    for (name, error) in cases {
+        let measured = run_retention(&format!("retention-{name}"), error).unwrap();
+        assert_eq!(measured.alerts, 3, "{name}");
+        assert_eq!(measured.window, window(), "{name}: not clipped");
+        assert_eq!(measured.lower_bound, [], "{name}");
+        assert_eq!(
+            measured.queries_sent, 1,
+            "{name}: the retention request is not a search"
+        );
+    }
+}
+
+#[test]
+fn a_refused_credential_on_the_retention_request_still_ends_the_run() {
+    let error = run_retention("retention-auth", || {
+        ConnectorError::authentication("sentinel", "t", "401")
+    })
+    .unwrap_err();
+    assert_eq!(error.reason(), "credentials");
+}
+
+// ---- the fallback's sends --------------------------------------------------
+
+#[test]
+fn a_fallback_that_failed_still_counts_the_queries_it_sent() {
+    let rig = Rig::new("fallback-sent");
+    let mut fake = Fake::new(limits(1, None, 500_000));
+    fake.rows = Box::new(|n, _| match n {
+        0 => Ok(ok_rows(&[])),
+        1..=3 => Ok(ok_rows(&["2026-11-20T10:00:00Z"])),
+        // The fallback's first query is the one that fails.
+        _ => Err(unreachable()),
+    });
+    let measured = run_with(
+        &fake,
+        &rig,
+        &with_fallback(two_run_fallback()),
+        None,
+        &NoCache,
+        &per_row,
+    )
+    .unwrap();
+    assert_eq!(
+        measured.queries_sent, 5,
+        "the folded query, its checks, and the fallback's first"
+    );
+    assert_eq!(u32::try_from(fake.total()).unwrap(), measured.queries_sent);
+}

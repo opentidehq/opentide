@@ -76,6 +76,13 @@ pub const MAX_EXPANDED_ROWS: u64 = 1_000_000;
 pub const SELF_CHECK_RUNS: usize = 3;
 
 /// Why an execution gave no measurement.
+///
+/// **Every variant is a result that could not be measured**, and the command
+/// reports it as `unreachable` (level `unmeasured`, so the budget's
+/// `unmeasured` key decides whether it fails), with [`ExecError::reason`] as
+/// its reason. That includes [`ExecError::Rejected`]: a tenant that will not
+/// run a compiled query is not a rule without a backtest, so it is never
+/// `unsupported` (which passes at `info`).
 #[derive(Debug, thiserror::Error)]
 pub enum ExecError {
     /// A part the executor needs is not filled in yet.
@@ -84,7 +91,7 @@ pub enum ExecError {
     /// The tenant failed: the result is `unreachable`.
     #[error(transparent)]
     Connector(#[from] ConnectorError),
-    /// The tenant refused a query: the result is `unsupported`, with the
+    /// The tenant refused a query: the result is `unreachable`, with the
     /// reason `query_rejected`.
     #[error("the tenant rejected the query: {0}")]
     Rejected(ConnectorError),
@@ -173,14 +180,19 @@ pub fn execute_with<'a>(
     input: ExecInput<'a>,
     simulator: &'a Simulator<'a>,
 ) -> BoxFuture<'a, Result<Measurement, ExecError>> {
-    Box::pin(run(
-        backtester,
-        cx,
-        plan,
-        input,
-        simulator,
-        Timestamp::now(),
-    ))
+    Box::pin(async move {
+        let sent = AtomicU32::new(0);
+        run(
+            backtester,
+            cx,
+            plan,
+            input,
+            simulator,
+            Timestamp::now(),
+            &sent,
+        )
+        .await
+    })
 }
 
 /// What [`execute`] runs, with `now` given: the effective window starts where
@@ -196,6 +208,7 @@ pub(crate) async fn run(
     input: ExecInput<'_>,
     simulator: &Simulator<'_>,
     now: Timestamp,
+    sent: &AtomicU32,
 ) -> Result<Measurement, ExecError> {
     let limits = backtester.limits();
     let key = cache_key(plan, &input, &cx.tenant.label, &limits);
@@ -206,7 +219,7 @@ pub(crate) async fn run(
     }
 
     let started = Instant::now();
-    let gate = Gate::default();
+    let gate = Gate::new(sent);
     let limiter = limiter_of(&cx.tenant.label, limits);
     let ctx = Ctx {
         backtester,
@@ -225,7 +238,7 @@ pub(crate) async fn run(
         .iter()
         .enumerate()
         .map(|(index, job)| {
-            let auxiliary = index > 0 && is_auxiliary(plan, &plan.queries[index - 1]);
+            let auxiliary = index == 0 || is_auxiliary(plan, &plan.queries[index - 1]);
             ctx.dispatch(index, job, auxiliary)
         })
         .collect();
@@ -246,17 +259,25 @@ pub(crate) async fn run(
     for (query, answer) in plan.queries.iter().zip(answers) {
         let answer = match answer {
             Ok(answer) => answer,
-            Err(Lost::QueryTimeout) => {
-                tally.lower.insert(LowerBound::TimedOut);
+            Err(lost) => {
+                // A source count that did not answer cannot say there was
+                // data, or that there was none.
+                if matches!(query.request, PlannedRequest::Source(_)) {
+                    source_unknown = true;
+                }
+                match lost {
+                    Lost::QueryTimeout => {
+                        tally.lower.insert(LowerBound::TimedOut);
+                    }
+                    // One answer that could not be read: what the rest says
+                    // is a lower bound.
+                    Lost::Unreadable if !matches!(query.request, PlannedRequest::Source(_)) => {
+                        tally.lower.insert(LowerBound::Partial);
+                    }
+                    Lost::Unreadable | Lost::NotSent | Lost::Dropped => {}
+                }
                 continue;
             }
-            // One answer that could not be read: what the rest says is a
-            // lower bound.
-            Err(Lost::Unreadable) => {
-                tally.lower.insert(LowerBound::Partial);
-                continue;
-            }
-            Err(Lost::NotSent | Lost::Dropped) => continue,
         };
         match (answer, &query.request) {
             (Answer::Rows(rows), PlannedRequest::Rows(request)) => {
@@ -334,7 +355,6 @@ pub(crate) async fn run(
     } else {
         replay(plan, sets, folded_ok, &env, &mut tally)?
     };
-    let mut extra_sent = 0;
     if tally.mismatch
         && !gate.halted()
         && let Some(fallback) = &plan.fallback
@@ -348,13 +368,13 @@ pub(crate) async fn run(
             cache: &NoCache,
             ..input
         };
-        match Box::pin(run(backtester, cx, fallback, rest, simulator, now)).await {
+        match Box::pin(run(backtester, cx, fallback, rest, simulator, now, sent)).await {
             Ok(mut again) if !cut_short(&again) => {
                 let mut notes: BTreeSet<Note> = again.notes.iter().copied().collect();
                 notes.extend(plan.notes.iter().copied());
                 notes.insert(Note::SelfCheckMismatch);
                 again.notes = notes.into_iter().collect();
-                again.queries_sent = again.queries_sent.saturating_add(gate.sent());
+                again.queries_sent = sent.load(Ordering::SeqCst);
                 again.source_events = source.or(again.source_events);
                 if settled(&again) {
                     input.cache.put(key, &again);
@@ -365,7 +385,6 @@ pub(crate) async fn run(
             // as a lower bound, with what the fallback found.
             Ok(again) => {
                 tally.lower.extend(again.lower_bound.iter().copied());
-                extra_sent = again.queries_sent;
             }
             Err(ExecError::Cancelled) => return Err(ExecError::Cancelled),
             // The fallback failed: the folded count stands, as a lower bound.
@@ -384,7 +403,7 @@ pub(crate) async fn run(
     measured.source_events = source;
     measured.lower_bound = tally.lower.iter().copied().collect();
     measured.notes = tally.notes.iter().copied().collect();
-    measured.queries_sent = gate.sent().saturating_add(extra_sent);
+    measured.queries_sent = sent.load(Ordering::SeqCst);
     measured.fidelity = Some(
         tally
             .fidelity
@@ -969,15 +988,23 @@ enum Halt {
 }
 
 /// What stops every request still to be sent, and how many were sent.
-#[derive(Default)]
-struct Gate {
+struct Gate<'a> {
     /// Each halt, with the position in the plan of the request that caused it
     /// (0 is the retention request, then the plan's queries in order).
     halt: Mutex<Vec<(usize, Halt)>>,
-    sent: AtomicU32,
+    /// How many searches were sent in all: by this execution, and by the one
+    /// that ran before it or runs after it for the same rule (the fallback).
+    sent: &'a AtomicU32,
 }
 
-impl Gate {
+impl<'a> Gate<'a> {
+    fn new(sent: &'a AtomicU32) -> Self {
+        Self {
+            halt: Mutex::new(Vec::new()),
+            sent,
+        }
+    }
+
     fn halts(&self) -> std::sync::MutexGuard<'_, Vec<(usize, Halt)>> {
         self.halt
             .lock()
@@ -1002,10 +1029,6 @@ impl Gate {
         self.halts()
             .iter()
             .any(|(_, halt)| matches!(halt, Halt::Quota))
-    }
-
-    fn sent(&self) -> u32 {
-        self.sent.load(Ordering::SeqCst)
     }
 
     /// The failure that ends the execution: the tenant's, a rejection or a
@@ -1033,7 +1056,7 @@ impl Gate {
 struct Ctx<'a> {
     backtester: &'a dyn Backtester,
     cx: TenantContext<'a>,
-    gate: &'a Gate,
+    gate: &'a Gate<'a>,
     limiter: &'a Limiter,
     deadline: Option<Instant>,
 }
@@ -1130,12 +1153,21 @@ impl<'a> Ctx<'a> {
             ConnectorError::Inconclusive { status: 429, .. } => {
                 self.gate.halt(index, Halt::Quota);
             }
-            // A request that timed out is that query's, not the tenant's.
-            ConnectorError::Inconclusive { status: 408, .. }
+            // A request that timed out, or that a gateway answered for, is
+            // that query's, not the tenant's.
+            ConnectorError::Inconclusive {
+                status: 408 | 502 | 503 | 504,
+                ..
+            }
             | ConnectorError::Timeout { .. }
             | ConnectorError::QueryTimedOut { .. }
             | ConnectorError::Gateway { .. } => return Lost::QueryTimeout,
-            ConnectorError::Answer { .. } => return Lost::Unreadable,
+            // Another server error, or an answer that says its count may be
+            // incomplete (Elastic's preview with warnings, status 200): that
+            // query's lower bound, and the others go on.
+            ConnectorError::Inconclusive { .. } | ConnectorError::Answer { .. } => {
+                return Lost::Unreadable;
+            }
             other => self.gate.halt(index, Halt::Down(other)),
         }
         Lost::NotSent

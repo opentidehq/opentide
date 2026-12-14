@@ -150,16 +150,6 @@ pub const PREVIEW_TIMEOUT: Duration = Duration::from_secs(60);
 /// answers `isAborted` after, and a margin for the answer to arrive.
 pub const PREVIEW_WAIT: Duration = Duration::from_secs(75);
 
-/// The client settings a backtest tenant is connected with: a read timeout of
-/// [`PREVIEW_WAIT`]. The transport applies the tenant's read timeout to every
-/// call (a request's own timeout cannot lengthen it), so a tenant connected
-/// with Elastic's usual 30 seconds would give up on a preview Kibana is still
-/// running. The caller of `backtest_connection` passes these.
-#[must_use]
-pub fn http_settings() -> crate::HttpSettings {
-    crate::elastic::http_settings(PREVIEW_WAIT)
-}
-
 /// The most rows one replay query holds: Elasticsearch's `max_result_window`,
 /// the largest `size` one search takes.
 pub const MAX_ROWS: u64 = 10_000;
