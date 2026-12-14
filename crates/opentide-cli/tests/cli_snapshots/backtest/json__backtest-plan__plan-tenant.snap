@@ -19,6 +19,7 @@ exit: 0
   "ok": true,
   "schema_version": 1,
   "selection": "all",
+  "selection_warnings": [],
   "status": "completed",
   "summary": {
     "inert": 0,
@@ -42,7 +43,7 @@ exit: 0
   ],
   "window": {
     "days": 14,
-    "from": "2026-11-30T00:00:00Z",
+    "from": "0000-00-00T00:00:00Z",
     "to": "0000-00-00T00:00:00Z"
   }
 }

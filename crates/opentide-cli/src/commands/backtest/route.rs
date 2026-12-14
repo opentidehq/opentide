@@ -28,7 +28,10 @@ use opentide_schema::platforms::{PlatformId, PlatformKey};
 use opentide_workspace::Workspace;
 
 use super::select::{Candidate, Change};
-use super::{Args, Request};
+use super::{Args, COMMAND};
+use crate::commands::Report;
+use crate::commands::result::ExitCode;
+use crate::envelope::{Failure, code};
 
 /// What a rule on a tenant is for.
 #[derive(Clone, Debug)]
@@ -103,15 +106,46 @@ pub struct Routed {
 /// The strategies a deploy runs under, for the tenants that accept them.
 const RUNS: [StatusStrategy; 2] = [StatusStrategy::Preview, StatusStrategy::Release];
 
+/// `--tenant` names that no platform in scope configures: a typo would
+/// otherwise measure nothing and pass.
+///
+/// # Errors
+///
+/// The usage error (exit 2, `--tenant`) naming the first unknown tenant and
+/// the configured ones.
+pub fn check_tenants(args: &Args, owned: &Owned) -> Result<(), Box<Report>> {
+    let configured: Vec<&str> = PlatformId::ALL
+        .into_iter()
+        .filter(|platform| {
+            args.platforms.is_empty() || args.platforms.iter().any(|n| n == platform.as_str())
+        })
+        .flat_map(|platform| owned.config.tenants(platform.as_str()))
+        .map(|tenant| tenant.name.as_str())
+        .collect();
+    let Some(unknown) = args
+        .tenants
+        .iter()
+        .find(|name| !configured.contains(&name.as_str()))
+    else {
+        return Ok(());
+    };
+    let mut failure = Failure::new(
+        code::USAGE_INVALID_VALUE,
+        format!(
+            "no tenant named {unknown:?} on the platforms in scope; configured: {}",
+            if configured.is_empty() {
+                "none".to_owned()
+            } else {
+                configured.join(", ")
+            }
+        ),
+    );
+    failure.argument = Some("--tenant".to_owned());
+    Err(Box::new(Report::failed(COMMAND, ExitCode::Usage, failure)))
+}
+
 /// Routes `rules` to tenants.
-pub fn route(
-    args: &Args,
-    request: &Request,
-    workspace: &Workspace,
-    owned: &Owned,
-    rules: &[Candidate],
-) -> Routed {
-    let _ = (request, workspace);
+pub fn route(args: &Args, workspace: &Workspace, owned: &Owned, rules: &[Candidate]) -> Routed {
     let cx = owned.context(workspace.index());
     let mut routed = Routed::default();
     for candidate in rules {
@@ -123,6 +157,9 @@ pub fn route(
             name: rule.name.clone(),
             path: candidate.path.clone(),
         };
+        // A platform block the base had and the head dropped is not routed: a
+        // modified rule is measured by its head's blocks (the base comparison
+        // of the full run reads the base's).
         for platform in PlatformId::ALL {
             if !args.platforms.is_empty()
                 && !args.platforms.iter().any(|name| name == platform.as_str())

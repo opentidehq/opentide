@@ -12,7 +12,7 @@ exit: 2
   "error": "--changed needs a git checkout; no .git was found from <WS>",
   "exit_code": 2,
   "failure": {
-    "argument": null,
+    "argument": "--changed",
     "code": "usage_error",
     "crash_log": null,
     "message": "--changed needs a git checkout; no .git was found from <WS>",

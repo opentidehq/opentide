@@ -42,14 +42,49 @@ pub fn load(workspace: &Workspace, now: jiff::Timestamp) -> Result<BacktestConfi
             continue;
         }
         let file = folder.join(FILE);
-        let text = fs
-            .is_file(&file)
-            .then(|| fs.read(&file).ok())
-            .flatten()
-            .map(|bytes| String::from_utf8_lossy(&bytes).into_owned());
+        let text = if fs.is_file(&file) {
+            Some(read_file(fs, &file, workspace.root())?)
+        } else if fs.is_dir(&file) {
+            return Err(unreadable(&file, workspace.root(), "it is a directory"));
+        } else {
+            None
+        };
         layers.push((file.to_string_lossy().into_owned(), text));
     }
     read(&layers, workspace.root(), today)
+}
+
+/// The text of `file`, which exists.
+///
+/// # Errors
+///
+/// A file that cannot be read, or is not UTF-8: exit 2 naming it, never the
+/// defaults in its place.
+fn read_file(
+    fs: &dyn opentide_workspace::FileSystem,
+    file: &std::path::Path,
+    root: &std::path::Path,
+) -> Result<String, Box<Report>> {
+    let bytes = fs
+        .read(file)
+        .map_err(|error| unreadable(file, root, &error.to_string()))?;
+    String::from_utf8(bytes).map_err(|_| unreadable(file, root, "it is not valid UTF-8"))
+}
+
+/// The report of a `backtest.toml` that cannot be read.
+fn unreadable(file: &std::path::Path, root: &std::path::Path, why: &str) -> Box<Report> {
+    let shown = file.strip_prefix(root).map_or_else(
+        |_| file.to_string_lossy().into_owned(),
+        |relative| relative.to_string_lossy().replace('\\', "/"),
+    );
+    Box::new(Report::failed(
+        COMMAND,
+        ExitCode::Usage,
+        Failure::new(
+            "backtest_invalid_value",
+            format!("{shown} cannot be read: {why}"),
+        ),
+    ))
 }
 
 /// [`load`], from the layers' text: `(file, its text if it exists)`.
@@ -106,6 +141,11 @@ fn read(
                 Json::Array(finding.field_path.iter().map(Json::str).collect()),
             ),
         ]));
+    }
+    // `read_layers` finds no more than `backtest_config_issues` does, so a
+    // fold with no config has an error to name; the fixed text covers a bug.
+    if errors.is_empty() {
+        messages.push("backtest.toml could not be read as a configuration".to_owned());
     }
     let code = errors
         .first()

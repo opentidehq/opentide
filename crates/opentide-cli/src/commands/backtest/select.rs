@@ -9,9 +9,9 @@
 
 use std::path::Path;
 
+use opentide_compile::Rule;
 use opentide_compile::dry_run::{self, Request as DryRequest};
 use opentide_compile::git::{self, ChangeState};
-use opentide_compile::{Owned, Rule};
 use opentide_workspace::{FileSystem as _, Workspace};
 
 use super::{Args, COMMAND, Context, Request, Scope};
@@ -103,13 +103,11 @@ fn read_rule(workspace: &Workspace, file: &Path) -> Option<Rule> {
     parse_rule(text.trim_start_matches('\u{feff}'), &path)
 }
 
-/// A usage error of the selection: exit 2.
-fn refused(message: String) -> Box<Report> {
-    Box::new(Report::failed(
-        COMMAND,
-        ExitCode::Usage,
-        Failure::new(code::USAGE_ERROR, message),
-    ))
+/// A usage error of the selection: exit 2, naming the argument.
+fn refused(message: String, argument: &str) -> Box<Report> {
+    let mut failure = Failure::new(code::USAGE_ERROR, message);
+    failure.argument = Some(argument.to_owned());
+    Box::new(Report::failed(COMMAND, ExitCode::Usage, failure))
 }
 
 /// The rules `args` and `request` select.
@@ -122,10 +120,8 @@ pub fn select(
     args: &Args,
     request: &Request,
     workspace: &Workspace,
-    owned: &Owned,
     cx: &Context<'_>,
 ) -> Result<Selected, Box<Report>> {
-    let _ = owned;
     match request.scope {
         Scope::Changed => changed(workspace, cx),
         Scope::All | Scope::Named => local(args, request, workspace, cx),
@@ -160,7 +156,16 @@ fn local(
         };
         let (scope, unmatched) = dry_run::selected_scope(fs, workspace, &all, &named, cx.cwd);
         if !unmatched.is_empty() {
-            return Err(refused(format!("No rule matches {}", unmatched.join(", "))));
+            // The first value that matched nothing names the option it came from.
+            let argument = if args.files.contains(&unmatched[0]) {
+                "--file"
+            } else {
+                "--uuid"
+            };
+            return Err(refused(
+                format!("No rule matches {}", unmatched.join(", ")),
+                argument,
+            ));
         }
         scope.files
     };
@@ -287,9 +292,7 @@ fn refused_by_git(error: &git::GitError) -> Box<Report> {
         git::GitError::PushBase(message) => (message.clone(), code::USAGE_ERROR),
         git::GitError::Failed(message) => (message.clone(), crate::commands::COMMAND_FAILED),
     };
-    Box::new(Report::failed(
-        COMMAND,
-        ExitCode::Usage,
-        Failure::new(failure_code, message),
-    ))
+    let mut failure = Failure::new(failure_code, message);
+    failure.argument = Some("--changed".to_owned());
+    Box::new(Report::failed(COMMAND, ExitCode::Usage, failure))
 }

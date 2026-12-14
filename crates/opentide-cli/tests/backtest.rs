@@ -585,6 +585,20 @@ fn a_name_that_matches_no_rule_is_a_usage_error() {
         report.outcome.failure.as_ref().unwrap().message,
         format!("No rule matches {}", uuid(9))
     );
+    assert_eq!(
+        report.outcome.failure.as_ref().unwrap().argument.as_deref(),
+        Some("--uuid")
+    );
+    let by_file = Args {
+        files: vec!["objects/rules/missing.yaml".into()],
+        ..Args::default()
+    };
+    let report = plan(ws.path(), &by_file);
+    assert_eq!(report.outcome.exit_code, ExitCode::Usage);
+    assert_eq!(
+        report.outcome.failure.as_ref().unwrap().argument.as_deref(),
+        Some("--file")
+    );
 }
 
 /// `--changed` looks at the files the last commit touched, each with its
@@ -646,6 +660,10 @@ fn changed_outside_a_checkout_is_a_usage_error() {
     let report = plan(ws.path(), &changed());
     assert_eq!(report.outcome.exit_code, ExitCode::Usage);
     assert_eq!(failure_code(&report), "usage_error");
+    assert_eq!(
+        report.outcome.failure.as_ref().unwrap().argument.as_deref(),
+        Some("--changed")
+    );
     assert!(
         report
             .outcome
@@ -1064,4 +1082,170 @@ fn a_run_that_would_measure_is_refused() {
     let report = run_at(ws.path(), &all(), NOW);
     assert_eq!(report.outcome.exit_code, ExitCode::Usage);
     assert_eq!(failure_code(&report), "operation_unsupported");
+}
+
+// ---- --tenant, backtest.toml that cannot be read, hidden ------------------
+
+/// A `--tenant` no platform in scope configures is a usage error, not an empty
+/// plan that passes: a typo in CI would measure nothing. A tenant that exists
+/// but is not reached by a released rule is not one.
+#[test]
+fn a_tenant_no_platform_in_scope_configures_is_a_usage_error() {
+    let ws = workspace(&[("a", rule(1, &sentinel_block("PRODUCTION", "")))]);
+    let tenant = |names: &[&str], platform: Option<&str>| Args {
+        tenants: names.iter().map(|name| (*name).to_owned()).collect(),
+        platforms: platform.map(|p| vec![p.to_owned()]).unwrap_or_default(),
+        ..all()
+    };
+    let report = plan(ws.path(), &tenant(&["typo"], None));
+    assert_eq!(report.outcome.exit_code, ExitCode::Usage);
+    let failure = report.outcome.failure.as_ref().unwrap();
+    assert_eq!(failure.code, "usage_invalid_value");
+    assert_eq!(failure.argument.as_deref(), Some("--tenant"));
+    assert_eq!(
+        failure.message,
+        "no tenant named \"typo\" on the platforms in scope; configured: prod, lab, both, \
+         reserved, soc"
+    );
+    // The second name is the unknown one.
+    let report = plan(ws.path(), &tenant(&["prod", "typo"], None));
+    assert_eq!(report.outcome.exit_code, ExitCode::Usage);
+    // `lab` is Sentinel's, so with `--platform splunk` it names nothing.
+    let report = plan(ws.path(), &tenant(&["lab"], Some("splunk")));
+    assert_eq!(report.outcome.exit_code, ExitCode::Usage);
+    assert_eq!(
+        report.outcome.failure.as_ref().unwrap().message,
+        "no tenant named \"lab\" on the platforms in scope; configured: soc"
+    );
+    // A configured tenant a released rule does not reach is an empty plan.
+    let report = plan(ws.path(), &tenant(&["lab"], None));
+    assert_eq!(report.outcome.exit_code, ExitCode::Success);
+    assert_eq!(entries(&report), vec![]);
+}
+
+/// A `backtest.toml` that cannot be read is exit 2 naming the file, never the
+/// bundled defaults in its place.
+#[test]
+fn a_backtest_toml_that_cannot_be_read_is_exit_two() {
+    let ws = workspace(&[("a", rule(1, &sentinel_block("PRODUCTION", "")))]);
+    let file = ws.path().join(".opentide/configurations/backtest.toml");
+    std::fs::write(&file, b"[budget]\ndaily_mean = 1\n# \xff\xfe\n").unwrap();
+    let report = plan(ws.path(), &all());
+    assert_eq!(report.outcome.exit_code, ExitCode::Usage);
+    assert_eq!(failure_code(&report), "backtest_invalid_value");
+    assert_eq!(
+        report.outcome.failure.as_ref().unwrap().message,
+        ".opentide/configurations/backtest.toml cannot be read: it is not valid UTF-8"
+    );
+    std::fs::remove_file(&file).unwrap();
+    std::fs::create_dir(&file).unwrap();
+    let report = plan(ws.path(), &all());
+    assert_eq!(report.outcome.exit_code, ExitCode::Usage);
+    assert_eq!(
+        report.outcome.failure.as_ref().unwrap().message,
+        ".opentide/configurations/backtest.toml cannot be read: it is a directory"
+    );
+    // And the file itself, valid, is read.
+    std::fs::remove_dir(&file).unwrap();
+    std::fs::write(&file, "[budget]\ndaily_mean = 1\n").unwrap();
+    assert_eq!(plan(ws.path(), &all()).outcome.exit_code, ExitCode::Success);
+}
+
+/// The selection warnings are in the document too, so `--format json`, which
+/// prints it alone, keeps them.
+#[test]
+fn the_selection_warnings_are_in_the_document() {
+    let ws = workspace(&[("a", rule(1, &sentinel_block("PRODUCTION", "")))]);
+    write(
+        ws.path(),
+        "objects/rules/nested/b.yaml",
+        &rule(2, &sentinel_block("PRODUCTION", "")),
+    );
+    let report = plan(ws.path(), &all());
+    assert_eq!(
+        list(&report, "selection_warnings"),
+        [Json::str(
+            "1 rule file(s) in subfolders of objects/rules are not measured: a rule file sits \
+             directly in the rules folder"
+        )]
+    );
+}
+
+#[derive(Clone, Default)]
+struct Buffer(std::sync::Arc<std::sync::Mutex<Vec<u8>>>);
+
+impl std::io::Write for Buffer {
+    fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+        self.0.lock().unwrap().extend_from_slice(bytes);
+        Ok(bytes.len())
+    }
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
+}
+
+/// `opentide <args>`'s stdout and exit code, through the whole command line.
+fn cli(ws: &Path, args: &[&str]) -> (i32, String) {
+    let words: Vec<String> = args.iter().map(|arg| (*arg).to_owned()).collect();
+    let env = Env::from_pairs::<&str, &str>([]);
+    let stderr = Buffer::default();
+    let sink: opentide_cli::logging::Sink =
+        std::sync::Arc::new(std::sync::Mutex::new(stderr.clone()));
+    let host = opentide_cli::Host {
+        version: "1.0.0".into(),
+        stdout_tty: false,
+        stderr_tty: false,
+        log_sink: sink,
+        cwd: Some(ws.to_path_buf()),
+        width: None,
+        interrupt: opentide_cli::app::Interrupt::default(),
+    };
+    let mut out = Vec::new();
+    let mut err = stderr.clone();
+    let code = opentide_cli::run(&words, &env, &host, &mut out, &mut err);
+    (code, String::from_utf8(out).unwrap())
+}
+
+/// The command stays hidden until #3667: it is in neither `--help` nor
+/// `commands`, and still runs by name; no platform's `backtest` capability is
+/// available.
+#[test]
+fn the_command_stays_hidden_and_every_capability_stays_off() {
+    let ws = workspace(&[]);
+    for args in [&["--help"][..], &["commands"]] {
+        let (code, out) = cli(ws.path(), args);
+        assert_eq!(code, 0, "{args:?}");
+        assert!(!out.contains("backtest"), "{args:?}: {out}");
+    }
+    // `--json commands` also holds the report schemas (`$defs`), which name
+    // the document; the commands it lists do not.
+    let (code, out) = cli(ws.path(), &["--json", "commands"]);
+    assert_eq!(code, 0);
+    let document = Json::parse(&out).unwrap();
+    let listed: Vec<&str> = document
+        .get("commands")
+        .unwrap()
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|command| text(command, "path"))
+        .collect();
+    assert!(listed.len() > 20, "{listed:?}");
+    assert!(
+        listed.iter().all(|path| !path.contains("backtest")),
+        "{listed:?}"
+    );
+    let (code, out) = cli(ws.path(), &["backtest", "--help"]);
+    assert_eq!(code, 0);
+    assert!(out.contains("--plan"), "{out}");
+    for row in opentide_schema::platforms::PLATFORMS {
+        assert!(
+            !matches!(
+                row.backtest,
+                opentide_schema::platforms::BacktestSupport::Available(_)
+            ),
+            "{}",
+            row.id
+        );
+    }
 }

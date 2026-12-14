@@ -35,7 +35,11 @@ pub fn report(
     routed: &Routed,
     cx: &Context<'_>,
 ) -> Report {
-    let data = document(request, window, routed);
+    let mut data = document(request, window, routed);
+    data.insert(
+        "selection_warnings".into(),
+        Json::Array(selected.warnings.iter().map(Json::str).collect()),
+    );
     let mut report = Report::completed(COMMAND, data.clone());
     report.outcome.summary = data
         .get("summary")

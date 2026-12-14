@@ -1648,6 +1648,14 @@ variant = "plan-tenant"
 args = ["backtest", "--all", "--plan", "--platform", "sentinel", "--tenant", "lab"]
 fixtures = ["backtest-plan"]
 
+# A `--tenant` no platform configures is a usage error naming the option, not an
+# empty plan.
+[[case]]
+command = "backtest"
+variant = "unknown-tenant"
+args = ["backtest", "--all", "--plan", "--tenant", "typo"]
+fixtures = ["backtest-plan"]
+
 # `--changed` reads the last commit of a push: one rule.
 [[case]]
 command = "backtest"

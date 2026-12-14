@@ -350,8 +350,9 @@ fn run_inner(args: &Args, cx: &Context<'_>) -> Result<Box<Report>, Box<Report>> 
                 ),
             )));
         }
-        let selected = select::select(args, &request, &workspace, &owned, cx)?;
-        let routed = route::route(args, &request, &workspace, &owned, &selected.rules);
+        let selected = select::select(args, &request, &workspace, cx)?;
+        route::check_tenants(args, &owned)?;
+        let routed = route::route(args, &workspace, &owned, &selected.rules);
         let mut report = plan::report(args, &request, &window, &selected, &routed, cx);
         report.warnings.splice(0..0, selected.warnings);
         Ok(Box::new(report))
