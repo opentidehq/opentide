@@ -20,7 +20,7 @@
 //! # Time
 //!
 //! The language has no clock: its time fields take absolute ranges. A query that parses reads
-//! none, and [`rebase`] gives it back as it is.
+//! none, and [`rebase`](super::rebase) gives it back as it is.
 //!
 //! # Source filter
 //!

@@ -19,7 +19,7 @@
 //!
 //! # Time
 //!
-//! `now()` is the clock. [`rebase`] replaces each call with the instant, in milliseconds since the
+//! `now()` is the clock. [`rebase`](super::rebase) replaces each call with the instant, in milliseconds since the
 //! epoch, which is what `now()` returns. `start()` and `end()` (the search's own span), a saved
 //! query, a parameter and a function whose body the tree does not show may read the clock where the
 //! text cannot show it, so they make a query time-relative and are [`NotRebasable::Unsupported`].

@@ -18,7 +18,7 @@
 //! (`@timestamp:[now-1h TO now]`, which Elasticsearch's `query_string` takes), which this file does
 //! not rewrite: a query with a range bound that starts with `now` is time-relative and
 //! [`NotRebasable::Unsupported`], so that it is never folded and is replayed as written. Every other
-//! query that parses reads no clock, and [`rebase`] gives it back as it is.
+//! query that parses reads no clock, and [`rebase`](super::rebase) gives it back as it is.
 //!
 //! # Source filter
 //!
