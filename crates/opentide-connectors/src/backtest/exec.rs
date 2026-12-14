@@ -242,6 +242,7 @@ pub(crate) async fn run(
     let mut tally = Tally::default();
     let mut room = MAX_EXPANDED_ROWS;
     let (mut sets, mut natives, mut source) = (Vec::new(), Vec::new(), None::<u64>);
+    let mut source_unknown = false;
     for (query, answer) in plan.queries.iter().zip(answers) {
         let answer = match answer {
             Ok(answer) => answer,
@@ -279,7 +280,13 @@ pub(crate) async fn run(
                 });
             }
             (Answer::Source(counted), _) => {
-                source = Some(source.unwrap_or(0).saturating_add(counted.events));
+                // A count that was cut or clipped and found nothing says
+                // nothing: it must never read as "no events".
+                if counted.partial && counted.events == 0 {
+                    source_unknown = true;
+                } else {
+                    source = Some(source.unwrap_or(0).saturating_add(counted.events));
+                }
             }
             (Answer::Native(alerts), PlannedRequest::Native(request)) => {
                 natives.push((request.window, alerts));
@@ -292,6 +299,11 @@ pub(crate) async fn run(
     }
     if gate.quota() {
         tally.lower.insert(LowerBound::QuotaExhausted);
+    }
+    // Events were found, so data is present; else a count that could not say
+    // leaves it unsaid.
+    if source == Some(0) && source_unknown {
+        source = None;
     }
     tally.notes.extend(plan.notes.iter().copied());
 

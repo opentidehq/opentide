@@ -2303,3 +2303,89 @@ fn a_sampled_window_starts_at_the_first_run_of_the_population_that_has_data() {
         4 * u64::from(measured.window.days())
     );
 }
+
+// ---- data presence ---------------------------------------------------------
+
+fn source_fake(answers: &'static [(u64, bool)]) -> Fake {
+    let mut fake = fake_of(THREE_DAYS);
+    fake.source = Box::new(move |n, _| {
+        let (events, partial) = answers[n];
+        Ok(SourceEvents { events, partial })
+    });
+    fake
+}
+
+fn with_sources(count: usize) -> Plan {
+    let mut folded = folded_one(14);
+    for _ in 0..count {
+        folded.queries.push(source_query());
+    }
+    folded
+}
+
+#[test]
+fn a_partial_count_of_zero_is_unknown_and_never_no_data() {
+    let fake = source_fake(&[(0, true)]);
+    let measured = run_all(
+        &fake,
+        &Rig::new("source-cut-zero"),
+        &with_sources(1),
+        None,
+        &NoCache,
+    )
+    .unwrap();
+    assert_eq!(measured.source_events, None);
+}
+
+#[test]
+fn a_partial_count_above_zero_shows_data_is_present() {
+    let fake = source_fake(&[(7, true)]);
+    let measured = run_all(
+        &fake,
+        &Rig::new("source-cut-some"),
+        &with_sources(1),
+        None,
+        &NoCache,
+    )
+    .unwrap();
+    assert_eq!(measured.source_events, Some(7));
+}
+
+#[test]
+fn a_complete_count_of_zero_is_zero() {
+    let fake = source_fake(&[(0, false)]);
+    let measured = run_all(
+        &fake,
+        &Rig::new("source-zero"),
+        &with_sources(1),
+        None,
+        &NoCache,
+    )
+    .unwrap();
+    assert_eq!(measured.source_events, Some(0));
+}
+
+#[test]
+fn of_several_sources_one_cut_zero_beside_a_complete_zero_is_unknown_and_beside_events_is_their_sum()
+ {
+    let unknown = source_fake(&[(0, true), (0, false)]);
+    let measured = run_all(
+        &unknown,
+        &Rig::new("source-two-zero"),
+        &with_sources(2),
+        None,
+        &NoCache,
+    )
+    .unwrap();
+    assert_eq!(measured.source_events, None);
+    let present = source_fake(&[(0, true), (5, false)]);
+    let measured = run_all(
+        &present,
+        &Rig::new("source-two-some"),
+        &with_sources(2),
+        None,
+        &NoCache,
+    )
+    .unwrap();
+    assert_eq!(measured.source_events, Some(5));
+}
