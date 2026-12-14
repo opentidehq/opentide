@@ -104,7 +104,7 @@ replacement of one function body inside one file.
 | `analysis::backtest::classify` and the rest | `(LanguageId, &str) -> QueryShape`, `time_relative`, `rebase` (`-> Result<Rebase, NotRebasable>`, below), `source_filter`, each dispatching to a language's file | `backtest/{kql,spl,cql,exabeam,lucene}.rs` (and `datadog.rs`, its `source_filter` alone) | 06a, 06b, 11i |
 | `plan::plan` | `(&PlanInput) -> Result<Plan, NotModelled>`; a `PlannedQuery` holds its `PlannedRequest` (rows, bins, source or native, with text and language), its label and its `(phase, run)` | `plan.rs` | 07 |
 | `exec::execute` | `(&dyn Backtester, TenantContext, &Plan, ExecInput) -> BoxFuture<Result<Measurement, ExecError>>`; `ExecInput` holds the window, the time budget left of `timeout`, and the cache | `exec.rs` | 08 |
-| `CacheKey::of` | `(&Json, &AlertModel, &str, &Window) -> Result<CacheKey, NotModelled>` | `cache.rs` | 08 |
+| `CacheKey::of` | `(&Json, &AlertModel, &str, &Window) -> CacheKey` (infallible: a SHA-256 of the four, each length-prefixed); `exec` puts everything else that changes an answer in the first (below) | `cache.rs` | 08 |
 
 `rebase` returns `Result<Rebase, NotRebasable>` (changed in 06a, #3642, with the orchestrator's approval; nothing
 called it before):
@@ -193,8 +193,8 @@ security error, is `Authentication`, and the executor falls back to a replay). R
 hands one `native()` request. Elastic sets it to one UTC day so daily counts stay whole. Kibana's preview has
 60 seconds of wall-clock per call (`PREVIEW_TIMEOUT`), so `native()` splits its window into preview calls itself:
 the first replays 6 runs, the next are sized from how long it took (`invocations_per_call`), and every internal
-boundary is a `state_reset`. A backtest tenant must be connected with `backtest::elastic::http_settings()`
-(75 s), because the transport gives every call the tenant's read timeout. A 502 or 504 from a proxy in front of
+boundary is a `state_reset`. A backtest tenant's client waits `Limits.request_timeout`
+(`PREVIEW_WAIT`, 75 s), which `backtest_connection` applies, because the transport gives every call the tenant's read timeout. A 502 or 504 from a proxy in front of
 Kibana is `Inconclusive` (the tenant answered): the planner should shrink the call, not call the tenant
 `unreachable`. Sentinel maps its cut query to `truncated` because its chunk still holds a partial table; a cut
 Elastic preview returns no counts at all, so "cannot say" (`Inconclusive`) is the honest answer, and the executor
@@ -419,6 +419,62 @@ never folded. The orchestrator approved this on #3705, because it errs on the sa
 **YARA-L: done in 11h.** The issue lists the events block's source filter, but `LanguageId::Yaral` answers `None`
 here. The SecOps backtester (11h, #3656) builds its own data-presence count from the events block, since that count
 is a SecOps API shape and not query text.
+
+## 6c. What the executor decides (issue 08)
+
+`exec::execute` (and `execute_with`, the simulator injected) sends a `Plan` and returns one `Measurement`. It adds
+`Plan.fallback` and `Phase.population` / `Phase.population_by_day` to the planner's types, `Limits.request_timeout`
+to the platform's, `Measurement.phase_peak` to the result's, and `compile::backtest::sample` for the extrapolation.
+
+- **Sent, shared, paced.** Every request of a plan (and the `retention()` call, which is not counted in
+  `queries_sent`) goes through one place: the tenant's permits (`Limits.concurrency`), its pacer
+  (`Limits.per_minute`), the deadline (`ExecInput.budget`) and the cancellation token. The permits and pacer are a
+  process-wide map keyed on the tenant label, concurrency and rate, so rules that run side by side share a tenant's
+  capacity. The plan's futures are polled together by `runtime::all`, which re-polls each pending one on every wake:
+  quadratic in the plan's queries, which `max_queries_per_rule` bounds.
+- **Retries and pace.** The executor paces once per request and does not count an attempt a backtester sends
+  again, so a backtester that resends must do so under its own pace, which holds the resend to the vendor's
+  rate (Sentinel and Elastic resend after a 429, 502, 503, 408 or 401 under their own `Pace`; the executor's pacer
+  does not resend). `backtest_connection` builds the tenant's client with `exec::http_settings(&limits, &settings)`
+  from the platform's own `limits()`, so its read timeout is at least `Limits.request_timeout`; a request's own
+  timeout cannot lengthen the client's. A caller does not call `http_settings` itself.
+- **Failure classes.** `Refused` on a main query is `ExecError::Rejected`; every `ExecError` is reported `unreachable` (level
+  `unmeasured`) with `reason()` as its reason, `Rejected` included, never `unsupported`, which would pass at `info`; a
+  credential the tenant does not accept must be `ConnectorError::Authentication` (`unreachable`, `credentials`),
+  because `Refused` cannot say which. A refused source count or self-check run is dropped, not fatal. `Timeout`,
+  `QueryTimedOut`, `Gateway` and `Inconclusive` 408, 502, 503 and 504 are `timed_out` (one query's, the others
+  go on); an unreadable answer, another `Inconclusive` 5xx, or an `Inconclusive` 200 (Elastic's preview with
+  warnings) is `partial`; a 429 is the quota; every other failure of the tenant is `ExecError::Connector` (`unreachable`) and nothing is
+  sent after it. Of several failures the one of the earliest request in the plan is reported.
+- **`quota_exhausted`** is the backstop: an `Inconclusive` 429 that outlasted the retries halts the sends and keeps
+  what finished. The spec also requires an implementation to meter Defender's query time per tenant *before*
+  Defender blocks the tenant's hunting; that proactive meter is not here (#3708).
+- **Folded replay.** The queries with `run: None` are the folded ones, those with `run: Some` beside them in a
+  folded plan are the self-check's. The self-check compares, for three runs, the simulator on the run's own rows
+  with the simulator on the folded rows inside the run's span. It is skipped when a folded query was lost, or the
+  rows were `truncated`, `partial`, `timed_out` or out of quota, so a transient 504 is not a bug report. On a
+  mismatch the executor runs `Plan.fallback` (run by run, sampled past the cost bound) with `self_check_mismatch`;
+  a fallback that fails, or runs out of time or quota, leaves the folded count with `self_check_mismatch`,
+  `estimated` and a lower bound. With no fallback the folded count is kept as `estimated`.
+- **Rows of several queries** merge so that a row both spans cover counts once (as often as the query that saw it
+  most), and a row only one span covers is summed. A count query's bins expand to rows, at most one million per
+  execution.
+- **`--phases N`.** The phase with the highest `daily_mean` gives `daily`; the busiest day over every phase is
+  `Measurement.phase_peak`, the guardrail flags are OR-ed, and the widest peak interval is kept.
+- **Sampling.** `sample::extrapolate` takes one stratum per UTC day: the day's runs before sampling
+  (`Phase.population_by_day`, from the window's first day; where the plan leaves it empty, `population` spread
+  evenly and rounded up, an approximation that errs high) and the alerts of each sampled run. The estimate is
+  `population x mean`; the variance has the finite-population correction and a Poisson floor; a sample of zeros is
+  bounded by the rule of three. `daily_mean` and `daily_peak` are checked on the upper bounds. `would_deactivate` of a
+  sampled phase also holds when a verified one-day guardrail is under the peak's upper bound. `schedule.runs` is the
+  population, not the sample.
+- **The effective window** starts at the first run whose whole read span is in the data (`now` less the
+  shorter of the block's and the tenant's retention): for a sampled phase, the first run of the population, which is
+  `data_from + lookback + delay`.
+- **The cache key** is `CacheKey::of` over: the plan (every request, the kind, phases, fallback, notes), the
+  schedule and retention, the row cap, a schema number and the build's version, the platform and tenant, the alert
+  model and the window. A result cut short (`timed_out`, `quota_exhausted`, `partial`, `aborted`) is not cached;
+  `truncated` is.
 
 ## 7. Verus
 
