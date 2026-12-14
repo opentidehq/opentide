@@ -954,16 +954,18 @@ mod tests {
                 Failed::Unsupported(why.text().to_owned())
             );
             assert_eq!(
-                Failed::from(ExecError::JobMayRemain(Box::new(ExecError::Unsupported(
-                    why
-                )))),
+                Failed::from(ExecError::JobMayRemain {
+                    error: Box::new(ExecError::Unsupported(why)),
+                    jobs: vec!["a job".to_owned()],
+                }),
                 Failed::Unsupported(why.text().to_owned())
             );
         }
         assert_eq!(
-            Failed::from(ExecError::JobMayRemain(Box::new(ExecError::Rejected(
-                refused
-            )))),
+            Failed::from(ExecError::JobMayRemain {
+                error: Box::new(ExecError::Rejected(refused)),
+                jobs: vec!["a job".to_owned()],
+            }),
             Failed::JobMayRemain("query_rejected".into())
         );
     }

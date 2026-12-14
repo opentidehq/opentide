@@ -298,7 +298,7 @@ impl Connection {
     /// *compiled* is the rule as a deploy sends it (JSON text), which lets a
     /// platform's own engine replay it. Cancelling the awaitable stops the
     /// searches where the API allows it.
-    #[pyo3(signature = (rule, *, window=None, from_date=None, to_date=None, max_queries_per_rule=200, phases=1, timeout=None, budget_daily_mean=None, budget_daily_peak=None, compiled=None, now=None, path=None))]
+    #[pyo3(signature = (rule, *, window=None, from_date=None, to_date=None, max_queries_per_rule=None, phases=None, timeout=None, budget_daily_mean=None, budget_daily_peak=None, compiled=None, now=None, path=None))]
     #[expect(
         clippy::too_many_arguments,
         reason = "the options' fields, one keyword each, as the facade has them"
@@ -310,11 +310,11 @@ impl Connection {
         window: Option<&str>,
         from_date: Option<&str>,
         to_date: Option<&str>,
-        max_queries_per_rule: i64,
-        phases: i64,
-        timeout: Option<f64>,
-        budget_daily_mean: Option<f64>,
-        budget_daily_peak: Option<i64>,
+        max_queries_per_rule: Option<&Bound<'py, PyAny>>,
+        phases: Option<&Bound<'py, PyAny>>,
+        timeout: Option<&Bound<'py, PyAny>>,
+        budget_daily_mean: Option<&Bound<'py, PyAny>>,
+        budget_daily_peak: Option<&Bound<'py, PyAny>>,
         compiled: Option<String>,
         now: Option<&str>,
         path: Option<&str>,
