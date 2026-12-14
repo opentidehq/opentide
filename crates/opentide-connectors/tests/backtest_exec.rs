@@ -146,6 +146,7 @@ fn plan(kind: PlanKind, fidelity: Fidelity, queries: Vec<PlannedQuery>) -> Plan 
             runs: Vec::new(),
             population: 0,
             population_by_day: Vec::new(),
+            folded_runs: Vec::new(),
         }],
         queries,
         required: TimeWindow {
@@ -154,6 +155,14 @@ fn plan(kind: PlanKind, fidelity: Fidelity, queries: Vec<PlannedQuery>) -> Plan 
         },
         notes: Vec::new(),
         fallback: None,
+        runs: 0,
+        effective: window(),
+        retention_needed: Duration::ZERO,
+        chunks: Vec::new(),
+        sample: None,
+        self_check: Vec::new(),
+        incomplete: false,
+        warnings: Vec::new(),
     }
 }
 
@@ -1889,6 +1898,7 @@ fn phase_of(runs: Vec<Run>) -> Phase {
         population: u32::try_from(runs.len()).unwrap(),
         runs,
         population_by_day: Vec::new(),
+        folded_runs: Vec::new(),
     }
 }
 
