@@ -65,7 +65,7 @@ Without `--plan`, a run measures each rule on each tenant it reaches: it builds 
 
 ## The cache
 
-A measurement is kept in `.opentide/cache/backtest/`, one file per compiled rule, alert model, tenant (its platform, name and non-secret settings with each `$NAME` read from the environment: pointing a name, or the variable it reads, at another workspace is a miss; a secret is never hashed, so tenants that differ only in a credential share entries) and window, so a re-run of the same rule on the same UTC day sends no query. The folder holds a `.gitignore` of `*`, and `opentide setup` adds `.opentide/cache/` to the repository's own. A file that cannot be read is a miss, and a cache that cannot be written loses the cache, never the run. Delete the folder to measure again.
+A measurement is kept in `.opentide/cache/backtest/`, one file per compiled rule, alert model, tenant (its platform, name and non-secret settings with each `$NAME` read from the environment: pointing a name, or the variable it reads, at another workspace is a miss; a secret (a key the platform's models list as a credential) is never hashed, so tenants that differ only in a credential share entries) and window, so a re-run of the same rule on the same UTC day sends no query. The folder holds a `.gitignore` of `*`, and `opentide setup` adds `.opentide/cache/` to the repository's own. A file that cannot be read is a miss, and a cache that cannot be written loses the cache, never the run. Delete the folder to measure again.
 
 ## `--plan`
 

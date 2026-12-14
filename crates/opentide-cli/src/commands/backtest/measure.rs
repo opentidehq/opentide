@@ -301,24 +301,9 @@ fn connect(shared: &Shared<'_>, platform: PlatformId, name: &str) -> Result<Conn
     }
 }
 
-/// Whether a setup key holds a credential: its value is never hashed or kept.
-fn is_credential_key(key: &str) -> bool {
-    let key = key.to_ascii_lowercase();
-    [
-        "secret",
-        "token",
-        "password",
-        "passwd",
-        "private_key",
-        "api_key",
-        "app_key",
-    ]
-    .iter()
-    .any(|word| key.contains(word))
-}
-
 /// Who a tenant is, as a digest the cache is keyed on: the platform, the name
-/// and each **non-secret** setting with its `$NAME` reference resolved (a
+/// and each **non-secret** setting (a secret is a key the platform's models
+/// list as a credential: `tenant::secret_keys`, never a guess from its name) with its `$NAME` reference resolved (a
 /// workspace id from the environment is the workspace, not the variable's
 /// name). A credential key contributes its name only, so a rotated secret
 /// keeps the cache and no digest of a secret is ever written.
@@ -334,10 +319,11 @@ fn identity_of(
             opentide_connectors::tenant::backtest_setup(platform.as_str(), name, setup, table).ok()
         })
         .map_or_else(|| setup.clone(), |(merged, _)| merged);
+    let secrets = opentide_connectors::tenant::secret_keys(platform.as_str());
     let settings: std::collections::BTreeMap<&str, String> = merged
         .iter()
         .map(|(key, value)| {
-            let shown = if is_credential_key(key) {
+            let shown = if secrets.contains(&key.as_str()) {
                 String::new()
             } else {
                 match value
@@ -967,32 +953,35 @@ mod tests {
         );
     }
 
-    /// A key that holds a credential is never hashed; the ones that say which
-    /// tenant this is are.
+    /// A tenant is its non-secret settings, resolved: the secret is told by
+    /// the platform's own list of credential keys, whatever it is called
+    /// (Google SecOps' is `credentials`, which no name guess would catch), so
+    /// changing it keeps the identity and nothing of it is hashed; changing
+    /// a setting, or the value a variable gives it, does not.
     #[test]
-    fn credential_keys_are_told_from_identifying_ones() {
-        for key in [
-            "client_secret",
-            "azure_client_secret",
-            "token",
-            "api_token",
-            "password",
-            "api_key",
-            "app_key",
-            "private_key",
-            "API_KEY",
-        ] {
-            assert!(is_credential_key(key), "{key}");
-        }
-        for key in [
-            "workspace_id",
-            "azure_client_id",
-            "url",
-            "org_key",
-            "region",
-            "azure_subscription_id",
-        ] {
-            assert!(!is_credential_key(key), "{key}");
-        }
+    fn a_secret_is_told_by_the_platforms_credential_keys_not_by_its_name() {
+        let setup = |project: &str| {
+            let Json::Object(object) = Json::object([
+                ("project_id", Json::str(project)),
+                ("region", Json::str("$REGION")),
+                ("credentials", Json::str("$GCP_CREDENTIALS")),
+            ]) else {
+                unreachable!()
+            };
+            object
+        };
+        let identity = |project: &str, region: &str, credentials: &str| {
+            identity_of(
+                PlatformId::GoogleSecops,
+                "soc",
+                &setup(project),
+                None,
+                &Environment::from_pairs([("REGION", region), ("GCP_CREDENTIALS", credentials)]),
+            )
+        };
+        let base = identity("p1", "eu", "{\"private_key\":\"one\"}");
+        assert_eq!(base, identity("p1", "eu", "{\"private_key\":\"two\"}"));
+        assert_ne!(base, identity("p2", "eu", "{\"private_key\":\"one\"}"));
+        assert_ne!(base, identity("p1", "us", "{\"private_key\":\"one\"}"));
     }
 }
