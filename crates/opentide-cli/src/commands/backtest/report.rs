@@ -150,3 +150,86 @@ fn lines(text: &str) -> Vec<Block> {
         vec![Block::Lines(lines)]
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use opentide_compile::backtest::{Measurement, ResolvedBudget, RuleRef};
+    use opentide_schema::platforms::PlatformId;
+
+    fn result(status: Status, level: Level) -> BacktestResult {
+        BacktestResult {
+            rule: RuleRef {
+                uuid: "00000000-0000-4000-8047-000000000001".into(),
+                name: "R".into(),
+                path: "objects/rules/r.yaml".into(),
+            },
+            platform: PlatformId::Sentinel,
+            tenant: "prod".into(),
+            measurement: Measurement::empty(Window::ending_before(
+                "2026-12-04T05:00:00Z".parse().unwrap(),
+                14,
+            )),
+            status,
+            level,
+            reason: None,
+            base: None,
+            budget: ResolvedBudget::bundled(),
+            breaches: Vec::new(),
+            exception: None,
+            samples: Vec::new(),
+            cause: None,
+        }
+    }
+
+    /// The code says what failed: a result over its budget (or that would
+    /// deactivate the rule) is `backtest_over_budget`, and only results that
+    /// could not be measured are `backtest_unmeasured`.
+    #[test]
+    fn the_failure_code_names_what_failed() {
+        let code = |results: Vec<BacktestResult>| failure(&results).0;
+        assert_eq!(code(vec![result(Status::Over, Level::Error)]), OVER_BUDGET);
+        assert_eq!(
+            code(vec![result(Status::WouldDeactivate, Level::Error)]),
+            OVER_BUDGET
+        );
+        assert_eq!(
+            code(vec![result(Status::Unreachable, Level::Error)]),
+            UNMEASURED
+        );
+        assert_eq!(
+            code(vec![result(Status::Incomplete, Level::Error)]),
+            UNMEASURED
+        );
+        // One over beside one unmeasured is still over budget.
+        assert_eq!(
+            code(vec![
+                result(Status::Unreachable, Level::Error),
+                result(Status::Over, Level::Error),
+            ]),
+            OVER_BUDGET
+        );
+        // Only a result at `error` counts: an over result at `warning` does not.
+        assert_eq!(
+            code(vec![
+                result(Status::Over, Level::Warning),
+                result(Status::Unreachable, Level::Error),
+            ]),
+            UNMEASURED
+        );
+    }
+
+    #[test]
+    fn the_message_counts_the_results_at_error() {
+        let results = vec![
+            result(Status::Over, Level::Error),
+            result(Status::Over, Level::Error),
+            result(Status::Over, Level::Warning),
+        ];
+        assert_eq!(failure(&results).1, "2 results over budget");
+        assert_eq!(
+            failure(&[result(Status::Unreachable, Level::Error)]).1,
+            "1 result could not be measured"
+        );
+    }
+}

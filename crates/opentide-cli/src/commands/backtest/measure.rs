@@ -641,3 +641,85 @@ fn native_allowed(platform: PlatformId, connection: &Connection) -> bool {
 pub fn unsupported_text(reason: &Unsupported) -> String {
     reason.to_string()
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Every platform with a backtest has a language a replay reads, Elastic's
+    /// by the rule's own; the three with none have not.
+    #[test]
+    fn each_platform_has_the_language_of_its_queries() {
+        let language = |platform, own| language_of(platform, own);
+        assert_eq!(language(PlatformId::Sentinel, None), Some(LanguageId::Kql));
+        assert_eq!(
+            language(PlatformId::MicrosoftDefender, None),
+            Some(LanguageId::Kql)
+        );
+        assert_eq!(language(PlatformId::Splunk, None), Some(LanguageId::Spl));
+        assert_eq!(
+            language(PlatformId::Crowdstrike, None),
+            Some(LanguageId::Cql)
+        );
+        assert_eq!(
+            language(PlatformId::CarbonBlackCloud, None),
+            Some(LanguageId::Lucene)
+        );
+        assert_eq!(
+            language(PlatformId::Graylog, None),
+            Some(LanguageId::Lucene)
+        );
+        assert_eq!(
+            language(PlatformId::Exabeam, None),
+            Some(LanguageId::Exabeam)
+        );
+        assert_eq!(
+            language(PlatformId::GoogleSecops, None),
+            Some(LanguageId::Yaral)
+        );
+        assert_eq!(
+            language(PlatformId::Datadog, None),
+            Some(LanguageId::Datadog)
+        );
+        assert_eq!(
+            language(PlatformId::SentinelOne, None),
+            Some(LanguageId::Kql)
+        );
+        for platform in [
+            PlatformId::Harfanglab,
+            PlatformId::Sysdig,
+            PlatformId::Bitdefender,
+        ] {
+            assert_eq!(language(platform, None), None, "{platform}");
+        }
+    }
+
+    #[test]
+    fn elastic_follows_the_language_of_the_rule() {
+        let elastic = |own| language_of(PlatformId::Elastic, own);
+        assert_eq!(elastic(Some("esql")), Some(LanguageId::Esql));
+        assert_eq!(elastic(Some("eql")), Some(LanguageId::Eql));
+        assert_eq!(elastic(Some("lucene")), Some(LanguageId::Lucene));
+        assert_eq!(elastic(Some("kuery")), Some(LanguageId::Kuery));
+        assert_eq!(elastic(Some("kql")), Some(LanguageId::Kuery));
+        assert_eq!(elastic(None), Some(LanguageId::Kuery));
+        assert_eq!(elastic(Some("sql")), None);
+    }
+
+    /// An error of the tenant is `unreachable` with the class of the error, a
+    /// Ctrl-C is no result.
+    #[test]
+    fn an_execution_error_is_a_class_never_the_vendors_words() {
+        assert_eq!(Failed::from(ExecError::Cancelled), Failed::Interrupted);
+        let refused = ConnectorError::Refused {
+            platform: "sentinel".into(),
+            tenant: "prod".into(),
+            message: "no".into(),
+            detail: Some("vendor words".into()),
+        };
+        assert_eq!(
+            Failed::from(ExecError::Rejected(refused)),
+            Failed::Unreachable("query_rejected".into())
+        );
+    }
+}
