@@ -3121,6 +3121,30 @@ mod tests {
 
     #[test]
     fn an_interval_over_one_from_a_start_in_or_just_after_a_gap_is_refused() {
+        // a refusal of the case, which a host reports as unsupported
+        assert!(
+            zoned_rule(
+                "FREQ=HOURLY;INTERVAL=2",
+                "Europe/Paris",
+                "2027-03-28T02:30:00"
+            )
+            .runs(
+                &win("2027-03-28T00:00:00Z", "2027-03-28T08:00:00Z"),
+                Duration::ZERO
+            )
+            .unwrap_err()
+            .is_refusal()
+        );
+        // and an unnamed part is not
+        assert!(
+            !zoned_cron("0 9 * * * ?", "Mars/Phobos")
+                .runs(
+                    &win("2027-03-28T00:00:00Z", "2027-03-28T08:00:00Z"),
+                    Duration::ZERO
+                )
+                .unwrap_err()
+                .is_refusal()
+        );
         // Paris skips 02:00 to 03:00 on 2027-03-28: a start inside the gap
         // resolves to after it, and a start just after it still has the gap a
         // step behind; the refusal looks from a day before the start

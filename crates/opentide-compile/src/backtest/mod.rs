@@ -137,6 +137,10 @@ pub use window::{Window, WindowError, WindowSpec};
 pub struct NotModelled {
     /// The function that is not filled in.
     pub what: std::borrow::Cow<'static, str>,
+    /// A refusal, not a part that is not filled in: a schedule the backtest
+    /// will not place (backtest 1.7), which a host reports as `unsupported`
+    /// with `what` as its text.
+    refused: bool,
 }
 
 impl NotModelled {
@@ -144,15 +148,24 @@ impl NotModelled {
     pub const fn new(what: &'static str) -> Self {
         Self {
             what: std::borrow::Cow::Borrowed(what),
+            refused: false,
         }
     }
 
-    /// The answer of a function that names the case it cannot place (a zone, a
-    /// date): the text is built when it is raised.
-    pub const fn owned(what: String) -> Self {
+    /// The refusal of a case the backtest does not model, named in `what` (a
+    /// zone, a date): it is `unsupported` for the rule, never a part to fill in
+    /// (see [`NotModelled::is_refusal`]).
+    pub const fn refusal(what: String) -> Self {
         Self {
             what: std::borrow::Cow::Owned(what),
+            refused: true,
         }
+    }
+
+    /// Whether this is a refusal of a case, reported as `unsupported`, and not a
+    /// part that is not filled in yet.
+    pub const fn is_refusal(&self) -> bool {
+        self.refused
     }
 }
 

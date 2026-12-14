@@ -1063,7 +1063,7 @@ the clock of its zone (`schedule/zone.rs`); the refusal of a Datadog rule in a z
   its second), so a half-hour change keeps its minute; a `MINUTELY` or `SECONDLY` rule steps in elapsed time and reads a gap's nominal
   times for a `BYHOUR`. **`INTERVAL` over 1** (`HOURLY`, `MINUTELY`, `SECONDLY`, with or without `BYHOUR`) steps in elapsed time where RFC 5545 steps on the local
   clock, and the two differ after any change of the clock, so it is not modelled whenever the zone changes its offset anywhere from the
-  start to the window's end, gap or fold: the refusal names the zone and the first change. In UTC, or in a window with no change since
+  start to the window's end, gap or fold: the refusal names the schedule, the zone and the first change, and is a result of `unsupported` for the rule (`NotModelled::refusal`, `PlanRuleError::Unsupported`, `operation_unsupported` in the SDK), never a stub (`not_modelled`). In UTC, or in a window with no change since
   the start, it runs; the search begins a day before the start, since a start the clock skips resolves to after its change. A run whose time on the clock is before the start's own is not in the series (RFC 5545 reads `DTSTART` on the clock), so a start inside a fold or just after a gap keeps none of the earlier local times. The fixed-hour rule is `jiff`'s `compatible` and RFC 5545's for a
   `DTSTART`. **Unverified**: no vendor states any of it (Splunk, Graylog's Quartz, Datadog), and RFC 5545 section 3.3.10 would drop a
   recurrence instance in the gap. The plan says so (Datadog and Graylog add a note when the zone is not UTC). A Datadog `start` is a

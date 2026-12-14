@@ -443,7 +443,7 @@ impl Rule {
         } else {
             " and BYHOUR"
         };
-        NotModelled::owned(format!(
+        NotModelled::refusal(format!(
             "schedule::runs ({freq} recurrence with INTERVAL={}{by_hour} cannot place its runs \
              across {}'s clock change on {year:04}-{month:02}-{day:02} {:02}:{:02}, when the \
              clock goes {how}; use INTERVAL=1 or a cron schedule)",
