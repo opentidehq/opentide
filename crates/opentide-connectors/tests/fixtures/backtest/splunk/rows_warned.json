@@ -1,0 +1,32 @@
+{
+  "synthetic": true,
+  "answer": {
+    "preview": false,
+    "init_offset": 0,
+    "messages": [
+      {
+        "type": "WARN",
+        "text": "a limit"
+      }
+    ],
+    "fields": [
+      {
+        "name": "opentide_at"
+      },
+      {
+        "name": "user"
+      },
+      {
+        "name": "src_ip"
+      }
+    ],
+    "results": [
+      {
+        "opentide_at": "1796119200.000",
+        "user": "alice",
+        "src_ip": "10.0.0.1"
+      }
+    ],
+    "highlighted": {}
+  }
+}

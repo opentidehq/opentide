@@ -366,3 +366,26 @@ calls the same function, so the two cannot drift:
 
 **Fixtures.** Same layout and rules as 04a, run by `tests/backtest_extract_b.rs`; every `# Source:` host is the vendor's
 and every fixture that does not extract has its exact reason pinned in `the_unsupported_fixtures_say_exactly_why`.
+
+## 11c. The Splunk backtester
+
+Issue [#3651](https://github.com/opentidehq/opentide/issues/3651) fills `crates/opentide-connectors/src/backtest/splunk.rs`.
+A run is a search job (`POST search/jobs`, polled, then its results in pages of 10,000) with the span as `earliest_time` and
+`latest_time` and its end as `now`; the rule's text is sent as it is (`Rebase::JobParameter`) with stages appended
+(`eval opentide_at`, then `table` or `bin` and `stats`), and the whole is parsed again on the syntax tree and must end in
+exactly those stages. A text that does not parse, or has a command that writes (`outputlookup`, `collect`, `sendalert`,
+`delete`, ...), is refused and nothing is sent.
+
+- **Never a smaller count with no flag.** A finalized job (`isFinalized`, after `max_time`), a gateway `504`, the request's
+  timeout and 500,000 rows are `truncated`; a `WARN`, `ERROR` or `FATAL` message (by its type, never its text) is
+  `partial`; a failed or cancelled job is an error. A cut creation of a job is never sent again.
+- **Retention.** Per index, `| rest /services/data/indexes` (`SplunkBacktest::retention_by_index`). The trait takes no source,
+  so `retention()` answers the **conservative minimum**: the shortest `frozenTimePeriodInSecs` over the enabled indexes, which
+  can report `clipped` too early and never counts a day without data as quiet. Splunk retention stays the conservative minimum
+  until [#3709](https://github.com/opentidehq/opentide/issues/3709) (`retention(cx, sources)` for every platform).
+- **Pace.** Two jobs at a time (below the smallest role quota, `srchJobsQuota` 3) and 120 requests a minute, each resend
+  through the pacer; Splunk states no rate.
+- **Unverified**, until a recorded answer exists (the fixtures are synthetic, the capability stays `no`): the v1 endpoints on
+  every version, `isFinalized` after `max_time`, the type codes of `messages`, `now` as a job parameter, and `max_count` above
+  a tenant's `maxresultrows`.
+
