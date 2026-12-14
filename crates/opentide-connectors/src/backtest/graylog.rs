@@ -94,7 +94,7 @@ use serde_json::{Value, json};
 
 use super::{
     Backtester, Bin, Bins, BinsRequest, Limits, NativeAlerts, NativeRequest, Rows, RowsRequest,
-    SourceEvents, SourceRequest,
+    SourceEvents, SourceOrigin, SourceRequest,
 };
 use crate::answer::{Answer, Credentials};
 use crate::connector::{BoxFuture, TenantContext, TimeWindow, utc_z};
@@ -874,10 +874,11 @@ impl GraylogBacktest {
         Self::only_lucene(&tenant, request.language)?;
         // The rule's own streams, else those its source filter names, else
         // the tenant's (`stream_ids` falls back on an empty list).
-        let named = if request.scope.is_empty() {
-            &request.filter.sources
-        } else {
-            &request.scope
+        let named: &[String] = match request.origin {
+            // The rule names none: the tenant's default streams.
+            SourceOrigin::TenantDefault => &[],
+            _ if request.scope.is_empty() => &request.filter.sources,
+            _ => &request.scope,
         };
         let streams = stream_ids(cx, named)?;
         // Data presence counts the rule's source only, never its detection
