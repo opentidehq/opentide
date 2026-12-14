@@ -117,7 +117,7 @@ const GROUPS: &[(&str, &[&str], usize)] = &[
     (
         "deploy",
         &["deploy", "deploy.migrate-state", "drift", "drift.fix"],
-        99,
+        100,
     ),
     // Offline, and against tenants served from cassettes.
     // The commands that read a tenant: `query`, `validate query --live` and

@@ -208,12 +208,27 @@ impl Stand {
         Self::with_retry(RetryPolicy::none()).await
     }
 
-    async fn with_retry(retry: RetryPolicy) -> Self {
-        let server = MockServer::start().await;
-        let settings = HttpSettings {
+    /// A tenant whose client times out after `timeout` (the read limit is that
+    /// plus the connect timeout, which the same setting gives).
+    async fn with_timeout(timeout: Duration, retry: RetryPolicy) -> Self {
+        Self::with_settings(HttpSettings {
+            timeout,
             retry,
             ..HttpSettings::default()
-        };
+        })
+        .await
+    }
+
+    async fn with_retry(retry: RetryPolicy) -> Self {
+        Self::with_settings(HttpSettings {
+            retry,
+            ..HttpSettings::default()
+        })
+        .await
+    }
+
+    async fn with_settings(settings: HttpSettings) -> Self {
+        let server = MockServer::start().await;
         let (tenant, http) = tenant(&server.uri(), &settings, true);
         Self {
             server,
@@ -976,7 +991,7 @@ async fn a_poll_that_times_out_is_truncated_and_not_sent_again() {
         max_retries: 2,
         base_delay: Duration::from_millis(1),
     };
-    let stand = Stand::with_retry(retry).await;
+    let stand = Stand::with_timeout(Duration::from_millis(300), retry).await;
     stand
         .polled_with(
             ResponseTemplate::new(200)
@@ -984,12 +999,7 @@ async fn a_poll_that_times_out_is_truncated_and_not_sent_again() {
                 .set_delay(Duration::from_secs(2)),
         )
         .await;
-    let rows = stand
-        .backtester()
-        .timeout(Duration::from_millis(300))
-        .rows(stand.cx(), &day())
-        .await
-        .unwrap();
+    let rows = stand.backtester().rows(stand.cx(), &day()).await.unwrap();
     assert_eq!(rows, truncated());
     assert_eq!(stand.gets().await.len(), 1);
 }
@@ -1000,7 +1010,7 @@ async fn a_start_that_times_out_is_truncated_and_never_sent_again() {
         max_retries: 2,
         base_delay: Duration::from_millis(1),
     };
-    let stand = Stand::with_retry(retry).await;
+    let stand = Stand::with_timeout(Duration::from_millis(300), retry).await;
     Mock::given(method("POST"))
         .and(path(SEARCHES))
         .respond_with(
@@ -1010,12 +1020,7 @@ async fn a_start_that_times_out_is_truncated_and_never_sent_again() {
         )
         .mount(&stand.server)
         .await;
-    let rows = stand
-        .backtester()
-        .timeout(Duration::from_millis(300))
-        .rows(stand.cx(), &day())
-        .await
-        .unwrap();
+    let rows = stand.backtester().rows(stand.cx(), &day()).await.unwrap();
     assert_eq!(rows, truncated());
     assert_eq!(stand.starts().await.len(), 1);
     assert_eq!(stand.gets().await.len(), 0);
@@ -1274,6 +1279,8 @@ fn the_pace_keeps_a_margin_below_the_vendors_1000_posts_in_5_minutes() {
     assert_eq!(limits.per_minute, Some(180));
     assert_eq!(limits.concurrency, 2);
     assert_eq!(limits.max_rows, 10_000);
+    assert_eq!(limits.request_timeout, carbon_black::REQUEST_TIMEOUT);
+    assert_eq!(limits.request_timeout, Duration::from_secs(60));
     assert_eq!(limits.max_span, Duration::from_hours(24));
     assert_eq!(limits.native_chunk, None);
 }

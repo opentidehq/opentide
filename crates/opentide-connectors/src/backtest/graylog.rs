@@ -260,6 +260,7 @@ impl Backtester for GraylogBacktest {
             native_chunk: None,
             concurrency: CONCURRENCY,
             per_minute: Some(PER_MINUTE),
+            request_timeout: REQUEST_TIMEOUT,
         }
     }
 

@@ -114,7 +114,8 @@ pub enum ConnectorError {
         message: String,
     },
     /// The tenant answered and refused: a query it cannot run, a rule it
-    /// will not take, a credential it does not accept. The
+    /// will not take. A credential it does not accept is
+    /// [`ConnectorError::Authentication`], not this. The
     /// message names the tenant; *detail* is the tenant's own words.
     #[error("{message}")]
     Refused {

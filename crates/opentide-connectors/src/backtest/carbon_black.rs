@@ -155,12 +155,11 @@ pub const PACE_WINDOW: Duration = Duration::from_secs(300);
 /// The longest a search is polled before its rows so far are read and the chunk
 /// is `truncated`.
 pub const MAX_JOB: Duration = Duration::from_secs(600);
-/// How long one request is held. Every call here answers at once (a start, a
-/// poll, a page), so it is short. The request's own timeout cannot lengthen the
-/// client's per-read limit.
-///
-/// TODO(#3734): moves to the executor's `Limits.request_timeout` (#3698), applied
-/// through `backtest_connection`, as it does for the other backtesters.
+/// How long one request may wait: [`Limits::request_timeout`], which the
+/// executor applies to the tenant's client (`exec::http_settings`). Every call
+/// here answers at once (a start, a poll, a page), so it is short. The backtester
+/// sets no timeout on a request of its own: it cannot lengthen the client's
+/// per-read limit.
 pub const REQUEST_TIMEOUT: Duration = Duration::from_secs(60);
 /// The wait between two polls.
 pub const POLL_DELAY: Duration = crate::carbon_black::POLL_DELAY;
@@ -195,7 +194,6 @@ pub struct CarbonBlackBacktest {
     /// A pace of this backtester's own (a test's); `None` is the tenant's
     /// process-wide one ([`shared_pace`]).
     pace: Option<Arc<Pace>>,
-    timeout: Duration,
     job: Duration,
     poll: Duration,
 }
@@ -204,7 +202,6 @@ impl Default for CarbonBlackBacktest {
     fn default() -> Self {
         Self {
             pace: None,
-            timeout: REQUEST_TIMEOUT,
             job: MAX_JOB,
             poll: POLL_DELAY,
         }
@@ -221,13 +218,6 @@ impl CarbonBlackBacktest {
     #[must_use]
     pub fn paced(mut self, pace: Pace) -> Self {
         self.pace = Some(Arc::new(pace));
-        self
-    }
-
-    /// The same backtester giving up on a request after `timeout`.
-    #[must_use]
-    pub fn timeout(mut self, timeout: Duration) -> Self {
-        self.timeout = timeout;
         self
     }
 
@@ -282,8 +272,7 @@ impl CarbonBlackBacktest {
             .http
             .request(call.method.clone(), call.url)
             .secret_header("X-Auth-Token", org.token.expose())
-            .header("Accept", "application/json")
-            .timeout(self.timeout);
+            .header("Accept", "application/json");
         if let Some(body) = call.body {
             builder = builder
                 .header("Content-Type", "application/json")
@@ -901,6 +890,7 @@ impl Backtester for CarbonBlackBacktest {
             native_chunk: None,
             concurrency: CONCURRENCY,
             per_minute: u32::try_from(PACED_POSTS as u64 * 60 / PACE_WINDOW.as_secs()).ok(),
+            request_timeout: REQUEST_TIMEOUT,
         }
     }
 
@@ -1059,6 +1049,7 @@ mod tests {
     fn the_limits_are_the_vendors_margin_and_ours() {
         let limits = CarbonBlackBacktest::new().limits();
         assert_eq!(limits.max_rows, MAX_ROWS);
+        assert_eq!(limits.request_timeout, REQUEST_TIMEOUT);
         assert_eq!(limits.per_minute, Some(180));
         const { assert!(PACED_POSTS < VENDOR_POSTS) };
     }
