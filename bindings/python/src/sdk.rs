@@ -10,12 +10,13 @@
 //! A tenant operation returns an awaitable instead, which resolves to that
 //! text ([`tenants`]).
 //! A failure raises [`SdkError`] with `(code, message, detail, scope,
-//! status, fields, partial, more)`: the facade's stable [`opentide::Error::code`], or
+//! status, fields, partial, more, jobs)`: the facade's stable [`opentide::Error::code`], or
 //! `usage_invalid_choice` for an option the command line would refuse;
 //! `detail` is the vendor's own words when a tenant gave a reason, else
 //! `None`. A failed deploy's `scope` (`"rule"` or `"tenant"`), HTTP `status`
 //! and `fields` (pairs, in order) say what it stops and locate it; any other
-//! failure's are `None`, `None` and empty.
+//! failure's are `None`, `None` and empty. A failed backtest's `jobs` are the
+//! names of the jobs that may remain on the tenant (empty otherwise).
 
 use pyo3::create_exception;
 use pyo3::exceptions::PyException;
@@ -72,6 +73,7 @@ fn failure(code: &str, message: impl Into<String>) -> PyErr {
         Vec::<(String, String)>::new(),
         None::<String>,
         Vec::<Further>::new(),
+        Vec::<String>::new(),
     ))
 }
 
@@ -110,6 +112,13 @@ fn from_facade(error: &opentide::Error) -> PyErr {
         opentide::Error::Connector { detail, .. } => {
             (detail.clone(), None, None, Vec::new(), None, Vec::new())
         }
+        // A backtest that left a job: the failure's own detail, and the jobs.
+        opentide::Error::Backtest(failed) => match &failed.cause {
+            opentide::Error::Connector { detail, .. } => {
+                (detail.clone(), None, None, Vec::new(), None, Vec::new())
+            }
+            _ => (None, None, None, Vec::new(), None, Vec::new()),
+        },
         opentide::Error::Deploy(failed) => (
             failed.detail.clone(),
             Some(match failed.scope {
@@ -126,6 +135,10 @@ fn from_facade(error: &opentide::Error) -> PyErr {
         ),
         _ => (None, None, None, Vec::new(), None, Vec::new()),
     };
+    let jobs = match error {
+        opentide::Error::Backtest(failed) => failed.jobs.clone(),
+        _ => Vec::new(),
+    };
     SdkError::new_err((
         error.code().to_owned(),
         error.to_string(),
@@ -135,6 +148,7 @@ fn from_facade(error: &opentide::Error) -> PyErr {
         fields,
         partial,
         more,
+        jobs,
     ))
 }
 

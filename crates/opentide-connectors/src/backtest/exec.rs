@@ -112,10 +112,16 @@ pub enum ExecError {
     /// The run failed with the error inside, and a job it created on the
     /// tenant may remain (backtest 1.4): the result is the inner error's
     /// (`reason` is its), with the note `job_may_remain`. The job's name is on
-    /// standard error, never in the report. A cancelled run is not wrapped:
-    /// it reports nothing for the tenant.
-    #[error("{0}")]
-    JobMayRemain(Box<ExecError>),
+    /// standard error, never in the report; it is here, for a caller that
+    /// has no report (an SDK error). A cancelled run is not wrapped: it
+    /// reports nothing for the tenant.
+    #[error("{error}")]
+    JobMayRemain {
+        /// The failure itself.
+        error: Box<ExecError>,
+        /// The names of the jobs that may remain on the tenant.
+        jobs: Vec<String>,
+    },
 }
 
 impl ExecError {
@@ -123,8 +129,18 @@ impl ExecError {
     #[must_use]
     pub fn cause(&self) -> &ExecError {
         match self {
-            Self::JobMayRemain(error) => error.cause(),
+            Self::JobMayRemain { error, .. } => error.cause(),
             error => error,
+        }
+    }
+
+    /// The names of the jobs that may remain on the tenant (backtest 1.4);
+    /// empty when none does.
+    #[must_use]
+    pub fn jobs(&self) -> &[String] {
+        match self {
+            Self::JobMayRemain { jobs, .. } => jobs,
+            _ => &[],
         }
     }
 
@@ -132,7 +148,7 @@ impl ExecError {
     /// carries the note [`Note::JobMayRemain`].
     #[must_use]
     pub fn job_may_remain(&self) -> bool {
-        matches!(self, Self::JobMayRemain(_))
+        matches!(self, Self::JobMayRemain { .. })
     }
 
     /// The class a result reports as its `reason`: a fixed word, never the
@@ -144,7 +160,7 @@ impl ExecError {
             Self::Unsupported(why) => why.as_str(),
             Self::Simulator(_) => "simulator",
             Self::Cancelled => "interrupted",
-            Self::JobMayRemain(error) => error.reason(),
+            Self::JobMayRemain { error, .. } => error.reason(),
             Self::Connector(error) => match error {
                 ConnectorError::MissingCredential { .. }
                 | ConnectorError::Authentication { .. }
@@ -376,7 +392,10 @@ fn with_leftovers(
         // standard error and in `pending_jobs`.
         Err(ExecError::Cancelled) => Err(ExecError::Cancelled),
         Err(error) if error.job_may_remain() => Err(error),
-        Err(error) => Err(ExecError::JobMayRemain(Box::new(error))),
+        Err(error) => Err(ExecError::JobMayRemain {
+            error: Box::new(error),
+            jobs: left.to_vec(),
+        }),
     }
 }
 

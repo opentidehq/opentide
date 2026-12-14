@@ -84,9 +84,11 @@ pub struct Shared<'a> {
 }
 
 /// A tenant's connection, or why there is none.
-struct Connection {
-    tenant: Tenant,
-    http: HttpClient,
+pub struct Connection {
+    /// The tenant.
+    pub tenant: Tenant,
+    /// Its client.
+    pub http: HttpClient,
     native_jobs: bool,
     /// Whether the credential may run a native plan that writes.
     credential_read_only: bool,
@@ -294,7 +296,11 @@ async fn tenant_run(
 }
 
 /// The tenant's connection for a backtest.
-fn connect(shared: &Shared<'_>, platform: PlatformId, name: &str) -> Result<Connection, String> {
+pub fn connect(
+    shared: &Shared<'_>,
+    platform: PlatformId,
+    name: &str,
+) -> Result<Connection, String> {
     let key = PlatformKey::from(platform);
     let table = opentide_compile::plan::tenants(&shared.owned.config, &key)
         .iter()
@@ -973,16 +979,18 @@ mod tests {
                 Failed::Unsupported(why.text().to_owned())
             );
             assert_eq!(
-                Failed::from(ExecError::JobMayRemain(Box::new(ExecError::Unsupported(
-                    why
-                )))),
+                Failed::from(ExecError::JobMayRemain {
+                    error: Box::new(ExecError::Unsupported(why)),
+                    jobs: vec!["a job".to_owned()],
+                }),
                 Failed::Unsupported(why.text().to_owned())
             );
         }
         assert_eq!(
-            Failed::from(ExecError::JobMayRemain(Box::new(ExecError::Rejected(
-                refused
-            )))),
+            Failed::from(ExecError::JobMayRemain {
+                error: Box::new(ExecError::Rejected(refused)),
+                jobs: vec!["a job".to_owned()],
+            }),
             Failed::JobMayRemain("query_rejected".into())
         );
     }
