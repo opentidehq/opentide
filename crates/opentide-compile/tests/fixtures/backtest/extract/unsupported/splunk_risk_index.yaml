@@ -1,0 +1,6 @@
+# Source: https://help.splunk.com/en/splunk-enterprise-security-8/administer/8.3/detections/create-event-based-detections-in-splunk-enterprise-security
+# Source: https://github.com/opentidehq/specifications/blob/main/specs/backtest.md
+# Behaviour: a Splunk detection over the risk index is finding-based: unsupported
+platform: splunk
+block:
+  query: "index=risk risk_object=* | stats dc(source) as sources by risk_object | where sources > 3"

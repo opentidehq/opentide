@@ -1,0 +1,44 @@
+{
+  "append_search": null,
+  "model": {
+    "cap": null,
+    "correlation": {
+      "labels": [
+        "sub_query_1"
+      ],
+      "matches_required": 3,
+      "ordered": false,
+      "within": {
+        "nanos": 0,
+        "secs": 900
+      }
+    },
+    "dedup": "None",
+    "group_by": [
+      "host"
+    ],
+    "guardrail": null,
+    "suppression": {
+      "duration": {
+        "nanos": 0,
+        "secs": 3600
+      },
+      "group_by": [
+        "host"
+      ]
+    },
+    "trigger": null,
+    "unit": "per_event"
+  },
+  "not_counted": null,
+  "retention_seconds": null,
+  "schedule": {
+    "clock": "event",
+    "delay_seconds": 0,
+    "kind": "streaming"
+  },
+  "source_note": null,
+  "unverified": [
+    "cool_off is modelled per host: its scope is not documented (deploy sends it as it is written, opentide#3599)"
+  ]
+}

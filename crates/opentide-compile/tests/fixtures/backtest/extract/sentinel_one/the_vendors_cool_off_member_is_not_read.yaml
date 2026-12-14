@@ -1,0 +1,12 @@
+# Source: https://www.sentinelone.com/platform/singularity-complete/
+# Source: RFC 0023 Appendix A.7
+# Behaviour: the block's key is cool_off; coolOffSetting and coolOffSettings (opentide#3599) are the console's and name no key of the block
+block:
+  condition:
+    type: Single Event
+    single_event:
+      query: "event.type = 'Login'"
+    coolOffSetting:
+      renotifyMinutes: 30
+    coolOffSettings:
+      renotifyMinutes: 45

@@ -1,0 +1,15 @@
+# Source: https://docs.datadoghq.com/security/cloud_siem/detect_and_monitor/custom_detection_rules/create_rule/real_time_rule/
+# Source: RFC 0023 Appendix A.6
+# Behaviour: a query that reads audit trails or events is replayed; only from: signals is not
+block:
+  queries:
+    - name: trail
+      query: "@evt.name:login"
+      from: audit
+      group_by: ["@usr.id"]
+    - name: change
+      query: "@evt.category:config"
+      from: events
+      group_by: ["@usr.id"]
+  cases:
+    - condition: "trail > 3"

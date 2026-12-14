@@ -1,0 +1,45 @@
+{
+  "append_search": null,
+  "model": {
+    "cap": null,
+    "correlation": {
+      "labels": [
+        "sub_query_1",
+        "sub_query_2"
+      ],
+      "matches_required": 2,
+      "ordered": true,
+      "within": {
+        "nanos": 0,
+        "secs": 3600
+      }
+    },
+    "dedup": "None",
+    "group_by": [
+      "hôte-東京"
+    ],
+    "guardrail": null,
+    "suppression": {
+      "duration": {
+        "nanos": 0,
+        "secs": 1800
+      },
+      "group_by": [
+        "hôte-東京"
+      ]
+    },
+    "trigger": null,
+    "unit": "per_event"
+  },
+  "not_counted": null,
+  "retention_seconds": null,
+  "schedule": {
+    "clock": "event",
+    "delay_seconds": 0,
+    "kind": "streaming"
+  },
+  "source_note": null,
+  "unverified": [
+    "cool_off is modelled per hôte-東京: its scope is not documented (deploy sends it as it is written, opentide#3599)"
+  ]
+}

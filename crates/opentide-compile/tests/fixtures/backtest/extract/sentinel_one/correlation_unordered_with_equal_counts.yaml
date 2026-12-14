@@ -1,0 +1,15 @@
+# Source: https://www.sentinelone.com/platform/singularity-complete/
+# Source: RFC 0023 Appendix A.7
+# Behaviour: sub-queries that need the same count are one count, and the entity keys the correlation
+block:
+  condition:
+    type: Correlation
+    correlation:
+      entity: user
+      match_in_order: false
+      time_window: 30m
+      sub_queries:
+        - query: "event.type = 'Login'"
+          matches_required: 3
+        - query: "event.type = 'File Creation'"
+          matches_required: 3

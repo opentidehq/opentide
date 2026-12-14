@@ -1,0 +1,12 @@
+# Source: https://docs.datadoghq.com/security/cloud_siem/historical_jobs/
+# Source: RFC 0023 Appendix A.6
+# Behaviour: an impossible_travel rule depends on a learned baseline of each user's locations: unsupported
+block:
+  queries:
+    - query: "@evt.name:authentication @evt.outcome:success"
+      group_by: ["@usr.id"]
+  detection:
+    method: impossible_travel
+    learning: 7d
+  cases:
+    - severity: high

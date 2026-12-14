@@ -1,0 +1,15 @@
+# Source: https://docs.datadoghq.com/security/cloud_siem/historical_jobs/
+# Source: RFC 0023 Appendix A.6
+# Behaviour: a scheduled rule in a zone other than UTC is unsupported: its runs follow the zone's daylight saving time
+block:
+  queries:
+    - query: "@evt.name:authentication @evt.outcome:error"
+      group_by: ["@usr.name"]
+  detection:
+    window: 1d
+  cases:
+    - condition: "a > 5"
+  schedule:
+    rrule: "FREQ=DAILY;INTERVAL=1"
+    timezone: Europe/Brussels
+    start: "2026-12-01T06:00:00"

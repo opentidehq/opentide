@@ -108,17 +108,20 @@ pub fn report(
         ),
         tags,
         severity: severity(alert_severity)?,
-        watchlist: set(block.watchlist.as_ref())
-            .map(str::to_owned)
-            .or_else(|| {
-                deploy::setup(tenant, "watchlist")
-                    .filter(|value| value.is_filled())
-                    .map(Json::to_text)
-            })
-            .unwrap_or_default(),
+        watchlist: watchlist(block.watchlist.as_ref(), deploy::setup(tenant, "watchlist")),
         report: set(block.report.as_ref()).map_or_else(|| name.clone(), str::to_owned),
         name,
     }))
+}
+
+/// The watchlist a report is added to: the block's `watchlist` (not empty),
+/// else the tenant's `setup.watchlist`, else none (`""`). The one function
+/// deploy ([`report`]) and the backtest's extraction share.
+pub fn watchlist(own: Option<&String>, setup: Option<&Json>) -> String {
+    set(own)
+        .map(str::to_owned)
+        .or_else(|| setup.filter(|value| value.is_filled()).map(Json::to_text))
+        .unwrap_or_default()
 }
 
 /// A rule compiled for one tenant ([`crate::compiler::CarbonBlack`]): the

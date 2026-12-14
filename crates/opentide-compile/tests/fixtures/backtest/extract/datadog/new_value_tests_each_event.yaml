@@ -1,0 +1,14 @@
+# Source: https://docs.datadoghq.com/security/cloud_siem/detect_and_monitor/custom_detection_rules/create_rule/real_time_rule/
+# Source: RFC 0023 Appendix A.6
+# Behaviour: new_value has no window: each event is tested against what was learned
+block:
+  queries:
+    - query: "source:cloudtrail"
+      new_value: ["@network.client.geoip.country.iso_code"]
+      group_by: ["@usr.name"]
+  detection:
+    method: new_value
+    learning: 7d
+    forget_after: 14d
+  cases:
+    - severity: medium
