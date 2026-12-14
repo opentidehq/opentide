@@ -100,7 +100,7 @@ use serde::Deserialize;
 use tokio::sync::Semaphore;
 use tokio_util::sync::CancellationToken;
 
-use super::sentinel::chunks;
+use super::kql::chunks;
 use super::{
     Backtester, Bin, Bins, BinsRequest, Clock, Limits, NativeAlerts, NativeRequest, Rows,
     RowsRequest, SourceEvents, SourceRequest,
