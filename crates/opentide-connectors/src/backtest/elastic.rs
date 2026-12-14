@@ -84,7 +84,7 @@ use std::time::Duration;
 
 use jiff::Timestamp;
 use opentide_compile::Json;
-use opentide_compile::backtest::{Alert, Observation};
+use opentide_compile::backtest::{Alert, Clock, Observation};
 use opentide_core::LanguageId;
 use serde_json::{Value, json};
 
@@ -795,8 +795,20 @@ fn replayable(tenant: &str, language: LanguageId, eql: bool) -> Result<(), Conne
     }
 }
 
+/// Elastic's rules read `@timestamp`: the event's clock.
+fn event_clock(tenant: &str, clock: Clock) -> Result<(), ConnectorError> {
+    match clock {
+        Clock::Event => Ok(()),
+        Clock::Ingest => Err(unsupported(
+            tenant,
+            "Elastic rules read `@timestamp`, not the ingest time",
+        )),
+    }
+}
+
 async fn rows(cx: TenantContext<'_>, request: &RowsRequest) -> Result<Rows, ConnectorError> {
     let tenant = cx.tenant.label.tenant.as_str();
+    event_clock(tenant, request.clock)?;
     replayable(tenant, request.language, true)?;
     let client = client(cx)?;
     let limit = usize::try_from(MAX_ROWS).unwrap_or(usize::MAX);
@@ -956,6 +968,7 @@ fn esql_rows(
 
 async fn bins(cx: TenantContext<'_>, request: &BinsRequest) -> Result<Bins, ConnectorError> {
     let tenant = cx.tenant.label.tenant.as_str();
+    event_clock(tenant, request.clock)?;
     replayable(tenant, request.language, false)?;
     let width = request.bin.as_secs();
     if width == 0 || request.bin.subsec_nanos() != 0 {

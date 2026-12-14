@@ -14,7 +14,7 @@ use std::time::Duration;
 
 use opentide_analysis::backtest::SourceFilter;
 use opentide_compile::Json;
-use opentide_compile::backtest::Observation;
+use opentide_compile::backtest::{Clock, Observation};
 use opentide_connectors::backtest::elastic::{
     MAX_ROWS, PREVIEW_TIMEOUT, calls_needed, invocations_per_call,
 };
@@ -837,6 +837,7 @@ fn rows_request(language: LanguageId, text: &str, columns: &[&str]) -> RowsReque
         span: window("2026-12-01T10:00:00Z", "2026-12-01T11:00:00Z"),
         columns: columns.iter().map(|column| (*column).to_owned()).collect(),
         chunk_hint: None,
+        clock: Clock::Event,
     }
 }
 
@@ -852,6 +853,7 @@ fn bins_request(
         span,
         columns: columns.iter().map(|column| (*column).to_owned()).collect(),
         chunk_hint: None,
+        clock: Clock::Event,
         bin,
     }
 }
@@ -1833,4 +1835,25 @@ async fn partial_esql_and_eql_answers_are_partial() {
         .unwrap();
         assert!(got.partial, "{name}");
     }
+}
+
+#[tokio::test]
+async fn an_ingest_clock_is_refused_for_rows_and_bins() {
+    let stand = Stand::new().await;
+    let mut request = rows_request(LanguageId::Lucene, "a:b", &[]);
+    request.clock = Clock::Ingest;
+    let error = rows(&stand, &request).await.unwrap_err();
+    assert_eq!(
+        error.to_string(),
+        "Elastic rules read `@timestamp`, not the ingest time (elastic 'elastic-soc')"
+    );
+    let span = window("2026-12-01T10:00:00Z", "2026-12-01T11:00:00Z");
+    let mut request = bins_request(LanguageId::Lucene, &[], span, Duration::from_secs(300));
+    request.clock = Clock::Ingest;
+    let error = bins(&stand, &request).await.unwrap_err();
+    assert_eq!(
+        error.to_string(),
+        "Elastic rules read `@timestamp`, not the ingest time (elastic 'elastic-soc')"
+    );
+    assert_eq!(stand.received().await, Vec::<String>::new());
 }
