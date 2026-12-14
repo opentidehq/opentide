@@ -848,6 +848,174 @@ fn a_schedule_the_backtest_has_no_model_for_is_unsupported_not_unreachable() {
     );
 }
 
+// ---- a change that stops a rule running on a tenant ---------------------
+
+/// A rule on Sentinel and Splunk, both in PRODUCTION.
+fn two_platforms(sentinel: &str, splunk: Option<&str>) -> String {
+    let splunk_block = splunk.map_or(String::new(), |query| {
+        format!(
+            "  splunk:\n    status: PRODUCTION\n    query: {query}\n    scheduling:\n      schedule:\n        cron: '*/15 * * * *'\n      timerange:\n        lookback: 1h\n    trigger:\n      type: once\n"
+        )
+    });
+    rule(1, &format!("{sentinel}{splunk_block}"))
+}
+
+/// A change that drops a platform block (the rule's Splunk block) retires the
+/// rule on the tenants that block deployed to: `soc` is `skipped` (`retired`) at
+/// `off`, never left out of the report, the Sentinel block is measured, and no
+/// request reaches `soc` (backtest 1.5, #3765).
+#[test]
+fn a_dropped_platform_block_reports_its_tenants_retired_and_sends_them_nothing() {
+    let ws = workspace(
+        &[(
+            "a",
+            two_platforms(
+                &sentinel_block("PRODUCTION", 4688),
+                Some("index=risk | stats count by host"),
+            ),
+        )],
+        "",
+    );
+    pushed(ws.path(), |ws| {
+        write(
+            ws,
+            "objects/rules/a.yaml",
+            &two_platforms(&sentinel_block("PRODUCTION", 4689), None),
+        );
+    });
+    let scripted = Scripted::new(&[(4689, 1)]);
+    let report = run(ws.path(), &scripted, &changed());
+    assert_eq!(report.outcome.exit_code, ExitCode::Success);
+    let mut found = rows(&report);
+    found.sort();
+    assert_eq!(
+        found,
+        vec![
+            row(1, "both", "within", "off"),
+            row(1, "prod", "within", "off"),
+            row(1, "soc", "skipped", "off"),
+        ]
+    );
+    let retired = results(&report)
+        .iter()
+        .find(|result| text(result, "tenant") == "soc")
+        .unwrap();
+    assert_eq!(text(retired, "platform"), "splunk");
+    assert_eq!(text(retired, "reason"), "retired");
+    // the Sentinel block was asked, the retired tenant never
+    assert!(scripted.total() > 0);
+    assert!(
+        scripted
+            .asked
+            .lock()
+            .unwrap()
+            .iter()
+            .all(|(tenant, _, _)| tenant != "soc")
+    );
+}
+
+/// A tenant the head's block no longer lists is retired too: the rule stops
+/// running on it.
+#[test]
+fn a_tenant_the_head_no_longer_reaches_is_reported_retired() {
+    let listing = |tenants: &[&str]| {
+        let list: String = tenants.iter().fold(String::new(), |mut list, tenant| {
+            use std::fmt::Write as _;
+            writeln!(list, "      - {tenant}").unwrap();
+            list
+        });
+        rule(
+            1,
+            &format!("{}    tenants:\n{list}", sentinel_block("PRODUCTION", 4688)),
+        )
+    };
+    let ws = workspace(&[("a", listing(&["prod", "both"]))], "");
+    pushed(ws.path(), |ws| {
+        write(ws, "objects/rules/a.yaml", &listing(&["prod"]));
+    });
+    let scripted = Scripted::new(&[(4688, 1)]);
+    let report = run(ws.path(), &scripted, &changed());
+    assert_eq!(report.outcome.exit_code, ExitCode::Success);
+    let mut found = rows(&report);
+    found.sort();
+    // `prod` is measured; `both`, no longer listed, is retired
+    assert_eq!(
+        found,
+        vec![
+            row(1, "both", "skipped", "off"),
+            row(1, "prod", "within", "off"),
+        ]
+    );
+    assert!(
+        scripted
+            .asked
+            .lock()
+            .unwrap()
+            .iter()
+            .all(|(tenant, _, _)| tenant != "both")
+    );
+}
+
+/// `--tenant` narrows what is retired as it narrows what is measured, and a
+/// rule that keeps its blocks adds no retired result.
+#[test]
+fn tenant_narrows_the_retired_results_and_an_unchanged_set_of_blocks_adds_none() {
+    let ws = workspace(
+        &[(
+            "a",
+            two_platforms(
+                &sentinel_block("PRODUCTION", 4688),
+                Some("index=risk | stats count by host"),
+            ),
+        )],
+        "",
+    );
+    pushed(ws.path(), |ws| {
+        write(
+            ws,
+            "objects/rules/a.yaml",
+            &two_platforms(&sentinel_block("PRODUCTION", 4689), None),
+        );
+    });
+    let scripted = Scripted::new(&[(4689, 1)]);
+    let report = run(
+        ws.path(),
+        &scripted,
+        &Args {
+            tenants: vec!["prod".into()],
+            ..changed()
+        },
+    );
+    assert_eq!(rows(&report), vec![row(1, "prod", "within", "off")]);
+    // both blocks kept: only the Sentinel query changed
+    let ws = workspace(
+        &[(
+            "a",
+            two_platforms(
+                &sentinel_block("PRODUCTION", 4688),
+                Some("index=risk | stats count by host"),
+            ),
+        )],
+        "",
+    );
+    pushed(ws.path(), |ws| {
+        write(
+            ws,
+            "objects/rules/a.yaml",
+            &two_platforms(
+                &sentinel_block("PRODUCTION", 4689),
+                Some("index=risk | stats count by host"),
+            ),
+        );
+    });
+    let report = run(ws.path(), &scripted, &changed());
+    assert!(
+        rows(&report)
+            .iter()
+            .all(|(_, _, status, _)| status != "skipped")
+    );
+}
+
 // ---- the base, unchanged and grandfathering ------------------------------
 
 /// A rule on `development` whose last commit changed its query from

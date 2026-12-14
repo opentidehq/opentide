@@ -143,6 +143,7 @@ pub const FIXTURES: &[&str] = &[
     "backtest-plan",
     "backtest-plan-push",
     "backtest-plan-bad-config",
+    "backtest-retired-tenants",
     "deploy-falco-definitions",
     "deploy-falco-definitions-staging",
     "deploy-tenants-sysdig",
@@ -333,6 +334,8 @@ fn fixture_edited(name: &str, ws: &Path) {
         "deploy-first-commit" | "share-misp-first-commit" => pushed_from_cases(name, ws),
         // #3647: `backtest-plan` as a checkout whose last commit is a push.
         "backtest-plan-push" => pushed_from_cases(name, ws),
+        // #3765: a rule on two platforms whose last commit drops one block.
+        "backtest-retired-tenants" => pushed_from_cases(name, ws),
         // UC-6.2e: pushes the status promotion fails the run on; #2877: one it promotes.
         "deploy-push-no-target" | "deploy-push-key" | "deploy-push-flow-target" => {
             pushed_from_cases(name, ws);
