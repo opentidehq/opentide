@@ -215,7 +215,7 @@ read-only, and `tests/backtest_datadog.rs` checks every request it sent at runti
 
 **The least privilege a Datadog backtest needs** (for 09 and 18 to collect): an application key with
 `logs_read_data` (Logs Aggregate) and, for the retention, `logs_read_config`; without the second the retention is
-the documented floor of 12 months (`RETENTION_FLOOR`), which is a floor and not what the tenant says. No Cloud
+unknown (`None`): the documented 12 to 15 months is a floor of what Datadog keeps, not what the tenant's index says, so it is never reported as the retention. No Cloud
 SIEM scope: a backtest reads no rule and no signal. A backtest tenant is connected with
 `backtest::datadog::http_settings()` (90 s), because the transport gives every call the tenant's read timeout.
 

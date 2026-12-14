@@ -34,9 +34,10 @@
 //!   indexes: an upper bound for the rule's own index, which a query does not
 //!   name. When the tenant cannot be asked (the application key lacks the
 //!   index-configuration scope, `403`, or the answer names no retention) the
-//!   documented floor, [`RETENTION_FLOOR`] (12 months; the tiers keep 12 to 15),
-//!   is reported, and it is a floor: a tenant that keeps data longer loses
-//!   nothing but the tail of the span.
+//!   retention is **unknown** (`None`), never a guess: the documented 12 to 15
+//!   months, by tier, is a floor of what Datadog keeps, not what this tenant's
+//!   index does, and a tenant with a short retention must not be planned as
+//!   fully covered.
 //! - [`Backtester::native`] is refused: the historical job is 11j's
 //!   (`native_jobs`).
 //!
@@ -172,11 +173,6 @@ pub const MAX_SPAN: Duration = Duration::from_hours(7 * 24);
 /// The most points (bins, or rows) one backtest answer holds before it is
 /// `truncated`.
 pub const MAX_ROWS: u64 = 500_000;
-
-/// The documented floor of the retention: Datadog keeps logs for 12 to 15
-/// months by tier (RFC 0023 A.6), so 12 months is what is known without asking
-/// the tenant.
-pub const RETENTION_FLOOR: Duration = Duration::from_hours(365 * 24);
 
 /// The most values asked of a `group_by` facet when it is the only one.
 pub const GROUP_LIMIT: u32 = 1_000;
@@ -657,11 +653,8 @@ struct Reply {
 fn reply_of(answer: &Answer) -> Option<Reply> {
     let value: Value = answer.read()?;
     let data = value.get("data")?.as_object()?;
-    let buckets = data
-        .get("buckets")
-        .and_then(Value::as_array)
-        .cloned()
-        .unwrap_or_default();
+    // An answer with no `buckets` is not "no data": it cannot be read.
+    let buckets = data.get("buckets")?.as_array()?.clone();
     let status = value.pointer("/meta/status").and_then(Value::as_str);
     let warned = value
         .pointer("/meta/warnings")
@@ -888,6 +881,11 @@ impl DatadogBacktest {
         facets: &[String],
     ) -> Result<(Vec<Point>, bool, bool), ConnectorError> {
         let keys = Keys::of(cx)?;
+        // A span with no width holds no event: nothing to ask, and Datadog
+        // would answer a window of `from == to` with a refusal.
+        if span.end <= span.start {
+            return Ok((Vec::new(), false, false));
+        }
         let tenant = cx.tenant.label.tenant.clone();
         let (mut points, mut partial, mut truncated) = (Vec::<Point>::new(), false, false);
         let (mut answered, mut cut) = (false, 504);
@@ -1000,6 +998,12 @@ impl DatadogBacktest {
             ));
         }
         let keys = Keys::of(cx)?;
+        if request.span.end <= request.span.start {
+            return Ok(SourceEvents {
+                events: 0,
+                partial: false,
+            });
+        }
         let (mut events, mut partial) = (0_u64, false);
         let (mut answered, mut cut) = (false, 504);
         for part in chunks(request.span, MAX_SPAN) {
@@ -1058,16 +1062,14 @@ impl DatadogBacktest {
             Fetched::Answer(answer) => answer,
         };
         match answer.status {
-            200 => Ok(Some(
-                answer
-                    .read::<Value>()
-                    .as_ref()
-                    .and_then(retention_of_indexes)
-                    .unwrap_or(RETENTION_FLOOR),
-            )),
+            // An answer that states no retention says nothing: unknown.
+            200 => Ok(answer
+                .read::<Value>()
+                .as_ref()
+                .and_then(retention_of_indexes)),
             // The key lacks the scope that reads the configuration, which a
-            // key that is not Datadog's own gets as well: the floor.
-            403 | 404 => Ok(Some(RETENTION_FLOOR)),
+            // key that is not Datadog's own gets as well: unknown.
+            403 | 404 => Ok(None),
             status => Err(failure(status, &tenant, "retention read")),
         }
     }

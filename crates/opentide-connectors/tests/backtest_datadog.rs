@@ -18,10 +18,10 @@ use opentide_analysis::backtest::SourceFilter;
 use opentide_compile::backtest::{Clock, Observation};
 use opentide_connectors::backtest::datadog::{
     AGGREGATE_WAIT, DatadogBacktest, GROUP_LIMIT, MAX_ROWS, MAX_SPAN, MULTI_GROUP_LIMIT, Pace,
-    RETENTION_FLOOR, http_settings,
+    http_settings,
 };
 use opentide_connectors::backtest::{
-    Backtester, Bin, BinsRequest, Invocation, NativeRequest, RowsRequest, SourceRequest,
+    Backtester, Bin, Bins, BinsRequest, Invocation, NativeRequest, Rows, RowsRequest, SourceRequest,
 };
 use opentide_connectors::connector::{BoxFuture, TenantContext, TimeWindow};
 use opentide_connectors::credentials::Mode as Resolve;
@@ -1564,24 +1564,40 @@ async fn the_retention_is_the_longest_the_indexes_state_with_their_flex_tier() {
 }
 
 #[tokio::test]
-async fn an_index_listing_that_states_no_retention_is_the_documented_floor() {
+async fn an_index_listing_that_states_no_retention_is_unknown_not_a_guess() {
     for name in ["indexes_no_retention", "indexes_empty"] {
         let stand = Stand::new().await;
         stand.get_indexes(name).await;
-        assert_eq!(
-            stand.retention().await.unwrap(),
-            Some(RETENTION_FLOOR),
-            "{name}"
-        );
+        assert_eq!(stand.retention().await.unwrap(), None, "{name}");
     }
-    assert_eq!(RETENTION_FLOOR, Duration::from_hours(365 * 24));
 }
 
 #[tokio::test]
-async fn a_key_that_cannot_read_the_configuration_gets_the_floor() {
+async fn a_key_that_cannot_read_the_configuration_leaves_the_retention_unknown() {
+    for status in [403_u16, 404] {
+        let stand = Stand::new().await;
+        Mock::given(method("GET"))
+            .and(path(INDEXES))
+            .respond_with(ResponseTemplate::new(status))
+            .mount(&stand.server)
+            .await;
+        assert_eq!(stand.retention().await.unwrap(), None, "{status}");
+    }
+    // The fixture of a 403 is the same answer.
     let stand = Stand::new().await;
     stand.get_indexes("error_forbidden").await;
-    assert_eq!(stand.retention().await.unwrap(), Some(RETENTION_FLOOR));
+    assert_eq!(stand.retention().await.unwrap(), None);
+}
+
+#[tokio::test]
+async fn an_index_answer_that_is_not_a_listing_is_unknown() {
+    let stand = Stand::new().await;
+    Mock::given(method("GET"))
+        .and(path(INDEXES))
+        .respond_with(ResponseTemplate::new(200).set_body_string("not json"))
+        .mount(&stand.server)
+        .await;
+    assert_eq!(stand.retention().await.unwrap(), None);
 }
 
 #[tokio::test]
@@ -1737,4 +1753,90 @@ async fn the_header_matcher_the_stand_in_uses_sees_the_keys() {
         ))
         .await
         .unwrap();
+}
+
+#[tokio::test]
+async fn an_answer_with_no_buckets_is_unreadable_never_a_complete_zero() {
+    for body in [
+        json!({ "data": {}, "meta": { "status": "done" } }),
+        json!({ "meta": { "status": "done" } }),
+    ] {
+        let stand = Stand::new().await;
+        Mock::given(method("POST"))
+            .and(path(AGGREGATE))
+            .respond_with(ResponseTemplate::new(200).set_body_json(body.clone()))
+            .mount(&stand.server)
+            .await;
+        let error = stand
+            .events(&source_request(
+                "source:okta",
+                "2026-12-03T00:00:00Z",
+                "2026-12-04T00:00:00Z",
+            ))
+            .await
+            .unwrap_err();
+        assert!(
+            matches!(error, ConnectorError::Refused { .. }),
+            "{body}: {error:?}"
+        );
+        assert_fixed(&error);
+        let error = stand
+            .bins(&bins_request(
+                "2026-12-01T10:00:00Z",
+                "2026-12-01T10:15:00Z",
+            ))
+            .await
+            .unwrap_err();
+        assert!(
+            matches!(error, ConnectorError::Refused { .. }),
+            "{body}: {error:?}"
+        );
+    }
+}
+
+#[tokio::test]
+async fn a_span_with_no_width_settles_as_nothing_without_a_request() {
+    let stand = Stand::new().await;
+    let at = "2026-12-01T10:00:00Z";
+    assert_eq!(
+        stand.bins(&bins_request(at, at)).await.unwrap(),
+        Bins::default()
+    );
+    assert_eq!(
+        stand
+            .rows(&rows_request(at, at, &["@usr.name"]))
+            .await
+            .unwrap(),
+        Rows::default()
+    );
+    let events = stand
+        .events(&source_request("source:okta", at, at))
+        .await
+        .unwrap();
+    assert_eq!((events.events, events.partial), (0, false));
+    // And a span that ends before it starts.
+    let before = stand
+        .bins(&bins_request(
+            "2026-12-01T10:05:00Z",
+            "2026-12-01T10:00:00Z",
+        ))
+        .await
+        .unwrap();
+    assert_eq!(before, Bins::default());
+    assert_eq!(stand.received().await, Vec::<String>::new());
+}
+
+#[tokio::test]
+async fn a_span_one_millisecond_wide_is_still_asked() {
+    let stand = Stand::new().await;
+    stand.post("bins_ungrouped").await;
+    let request = BinsRequest {
+        span: TimeWindow {
+            start: at("2026-12-01T10:00:00Z"),
+            end: at("2026-12-01T10:00:00.001Z"),
+        },
+        ..bins_request("2026-12-01T10:00:00Z", "2026-12-01T10:00:00Z")
+    };
+    stand.bins(&request).await.unwrap();
+    assert_eq!(stand.received().await.len(), 1);
 }

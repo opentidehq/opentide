@@ -38,6 +38,10 @@ fn source_names(node: &SyntaxNode) -> Option<Vec<String>> {
             let mut names = Vec::new();
             let leaves = std::iter::once(value.clone()).chain(value.descendants());
             for leaf in leaves {
+                // A value that is negated (`source:(okta -aws)`) is excluded, not read.
+                if leaf.ancestors().any(|a| a.kind() == K::VALUE_NOT_EXPR) {
+                    continue;
+                }
                 match leaf.kind() {
                     K::TERM => names.push(leaf.text().to_string()),
                     K::PHRASE => names.push(leaf.text().to_string().trim_matches('"').to_owned()),
@@ -108,7 +112,7 @@ mod tests {
 
     #[test]
     fn the_sources_are_cut_out_of_the_tree_as_written() {
-        let cases: [(&str, &[&str], &str); 9] = [
+        let cases: [(&str, &[&str], &str); 11] = [
             ("source:okta", &["okta"], "source:okta"),
             (
                 "source:okta @evt.name:\"user.login\" status:error",
@@ -138,6 +142,13 @@ mod tests {
             ("index:a -source:b status:x", &["a"], "index:a -source:b"),
             ("source:a index:a", &["a"], "source:a index:a"),
             ("source:web* status:error", &["web*"], "source:web*"),
+            // A negated value is not a source it reads.
+            ("source:(okta -aws)", &["okta"], "source:(okta -aws)"),
+            (
+                "source:(okta AND NOT aws)",
+                &["okta"],
+                "source:(okta AND NOT aws)",
+            ),
         ];
         for (text, sources, count_query) in cases {
             assert_eq!(
@@ -162,6 +173,8 @@ mod tests {
             "-source:okta status:error",
             // A range.
             "source:>5",
+            // Every value negated: no source is named.
+            "source:(-aws)",
             // Does not parse: never guessed at.
             "source:(okta",
             "source:okta AND (",
