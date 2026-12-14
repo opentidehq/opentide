@@ -64,7 +64,7 @@ Most rules never notice a clock change. Where a zone's clock does change, one pr
 
 No vendor documents what its scheduler does at a clock change (Splunk's `cron_schedule`, Graylog's Quartz, Datadog's `rrule`), so every one of these rules is **unverified**, and `--plan` says so for a zone other than UTC. The fixed-hour reading is RFC 5545's rule for a start time; RFC 5545 itself would drop a recurrence instance that falls in the gap, so a schedule fixed to a skipped hour is the one place a count can differ from a platform that drops it. A rule in UTC never meets any of this.
 
-A Datadog recurrence the backtest does not read is never guessed. `MONTHLY` and `YEARLY`, `COUNT`, `BYMONTH`, `BYMONTHDAY`, `BYYEARDAY`, `BYWEEKNO`, `BYSETPOS`, an ordinal `BYDAY` (`1MO`) and any other key are named, and the rule is reported `unreachable` with the part named, because nothing was measured and the reason is a gap in the backtest, not a fact about the rule.
+A Datadog recurrence the backtest does not read is never guessed. `MONTHLY` and `YEARLY`, `COUNT`, `BYMONTH`, `BYMONTHDAY`, `BYYEARDAY`, `BYWEEKNO`, `BYSETPOS`, an ordinal `BYDAY` (`1MO`) and any other key are named, and the rule is reported `unsupported` with the part named, at level `info`, rather than approximated. Every other schedule the backtest does not model is `unsupported` the same way.
 
 ## Fidelity: how much to trust a count
 
