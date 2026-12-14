@@ -1753,6 +1753,33 @@ variant = "changed-unchanged"
 args = ["backtest", "--changed"]
 fixtures = ["backtest-plan-push"]
 
+# `--calibrate` (#3661), a report, never a gate: on a checkout whose rules were
+# committed long before the window, the deployed Splunk rule has no alert store
+# to compare with, so it is `unsupported` and nothing is sent for it (exit 0),
+# and the Sentinel rule in DEVELOPMENT, which no tenant of `prod` runs, is left
+# out as not enabled.
+[[case]]
+command = "backtest"
+variant = "calibrate-unsupported"
+args = ["backtest", "--calibrate"]
+fixtures = ["backtest-plan-push"]
+
+# `--calibrate` reads each rule's history from git: with no checkout it is a
+# usage error (exit 2), never an empty report.
+[[case]]
+command = "backtest"
+variant = "calibrate-no-checkout"
+args = ["backtest", "--calibrate"]
+fixtures = ["backtest-plan"]
+
+# `--calibrate` is a report over the catalogue: with `--changed` it is a usage
+# error (exit 2).
+[[case]]
+command = "backtest"
+variant = "calibrate-changed"
+args = ["backtest", "--calibrate", "--changed"]
+fixtures = ["backtest-plan"]
+
 # ---- sync ----
 
 # #3452: `sync sysdig`. A sync from the stand-in tenant (the
