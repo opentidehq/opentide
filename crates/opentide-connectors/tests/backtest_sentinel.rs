@@ -1241,6 +1241,7 @@ async fn two_chunks_one_short_of_the_cap_are_not_truncated() {
 
 fn source_request(count_query: &str) -> SourceRequest {
     SourceRequest {
+        origin: opentide_connectors::backtest::SourceOrigin::Query,
         scope: Vec::new(),
         language: LanguageId::Kql,
         filter: SourceFilter::new(["SecurityEvent"], count_query),

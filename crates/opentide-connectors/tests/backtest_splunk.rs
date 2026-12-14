@@ -1308,6 +1308,7 @@ async fn a_column_the_search_cannot_name_is_refused_and_nothing_is_sent() {
 
 fn source_request(language: LanguageId, query: &str) -> SourceRequest {
     SourceRequest {
+        origin: opentide_connectors::backtest::SourceOrigin::Query,
         scope: Vec::new(),
         language,
         filter: SourceFilter::new(["win"], query),

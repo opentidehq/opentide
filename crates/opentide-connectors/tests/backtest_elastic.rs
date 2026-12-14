@@ -783,6 +783,7 @@ async fn a_backtest_sends_only_the_preview_and_searches() {
         .source_events(
             stand.cx(),
             &SourceRequest {
+                origin: opentide_connectors::backtest::SourceOrigin::Query,
                 scope: Vec::new(),
                 language: LanguageId::Lucene,
                 filter: SourceFilter::new(["logs-*", "winlogbeat-*"], "a:b"),
@@ -1299,6 +1300,7 @@ async fn source_events(
 
 fn source_request(language: LanguageId, sources: &[&str], count_query: &str) -> SourceRequest {
     SourceRequest {
+        origin: opentide_connectors::backtest::SourceOrigin::Query,
         scope: Vec::new(),
         language,
         filter: SourceFilter::new(sources.iter().copied(), count_query),
@@ -1913,6 +1915,37 @@ async fn the_index_a_block_names_is_the_one_queried_not_the_tenants() {
         .await
         .unwrap();
     assert_eq!(stand.received().await, ["POST /sysmon-*,audit-*/_count"]);
+}
+
+#[tokio::test]
+async fn a_rules_index_is_counted_whatever_language_its_query_is_in() {
+    // Kibana KQL and EQL name no source in the query: the block's index is
+    // counted, with the span alone, and no query filter.
+    for language in [LanguageId::Kuery, LanguageId::Eql, LanguageId::Lucene] {
+        let stand = Stand::new().await;
+        stand.post("/sysmon-*,audit-*/_count", "count_lucene").await;
+        let mut request = source_request(language, &[], "");
+        request.origin = opentide_connectors::backtest::SourceOrigin::Scope;
+        request.scope = scoped(&["sysmon-*", "audit-*"]);
+        let got = source_events(&stand, &request).await.unwrap();
+        assert_eq!(got.events, 1_840_233, "{language:?}");
+        assert_eq!(
+            stand.received().await,
+            ["POST /sysmon-*,audit-*/_count"],
+            "{language:?}"
+        );
+    }
+}
+
+#[tokio::test]
+async fn a_scope_count_for_es_ql_is_still_refused_and_a_query_one_for_kql_too() {
+    // ES|QL names its index in its FROM, never in the block's scope.
+    let stand = Stand::new().await;
+    let mut request = source_request(LanguageId::Kuery, &[], "");
+    request.origin = opentide_connectors::backtest::SourceOrigin::Query;
+    request.scope = Vec::new();
+    assert!(source_events(&stand, &request).await.is_err());
+    assert_eq!(stand.received().await, Vec::<String>::new());
 }
 
 fn span_of_an_hour() -> TimeWindow {

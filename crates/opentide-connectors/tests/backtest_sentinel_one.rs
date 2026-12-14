@@ -1397,6 +1397,7 @@ async fn another_tenant_is_not_charged_for_it() {
 
 fn source_request(count_query: &str) -> SourceRequest {
     SourceRequest {
+        origin: opentide_connectors::backtest::SourceOrigin::Query,
         scope: Vec::new(),
         language: LanguageId::TideYaml,
         filter: SourceFilter::new(["Process Creation"], count_query),

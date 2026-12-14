@@ -25,6 +25,9 @@ pub type Reply<Request, Answer> =
 /// a paused one skips it) before it answers.
 pub struct Fake {
     pub limits: Limits,
+    /// Whether it counts the sources a rule's block names
+    /// ([`Backtester::counts_scope_source`]).
+    pub counts_scope: bool,
     pub retention: Option<Duration>,
     pub delay: Duration,
     pub rows: Reply<RowsRequest, Rows>,
@@ -56,6 +59,7 @@ impl Fake {
     pub fn new(limits: Limits) -> Self {
         Self {
             limits,
+            counts_scope: false,
             retention: None,
             delay: Duration::ZERO,
             rows: nothing("rows"),
@@ -112,6 +116,10 @@ impl Drop for Leave<'_> {
 impl Backtester for Fake {
     fn limits(&self) -> Limits {
         self.limits
+    }
+
+    fn counts_scope_source(&self) -> bool {
+        self.counts_scope
     }
 
     fn retention<'a>(

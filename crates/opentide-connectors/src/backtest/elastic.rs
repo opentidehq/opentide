@@ -90,7 +90,7 @@ use serde_json::{Value, json};
 
 use super::{
     Backtester, Bin, Bins, BinsRequest, Invocation, Limits, NativeAlerts, NativeRequest, Rows,
-    RowsRequest, SourceEvents, SourceRequest,
+    RowsRequest, SourceEvents, SourceOrigin, SourceRequest,
 };
 use crate::answer::Answer;
 use crate::connector::{BoxFuture, TenantContext, TimeWindow, utc_z};
@@ -174,6 +174,10 @@ const MAX_BUCKETS: u64 = 10_000;
 
 /// Elastic's backtester is [`Elastic`]'s.
 impl Backtester for Elastic {
+    fn counts_scope_source(&self) -> bool {
+        true
+    }
+
     fn limits(&self) -> Limits {
         Limits {
             max_span: Duration::from_hours(24),
@@ -1128,6 +1132,41 @@ fn esql_bins(value: &Value, request: &BinsRequest, tenant: &str) -> Result<Bins,
 
 // ---- source events ----
 
+/// The events of `target` over the request's span, narrowed by the request's
+/// count query when `with_query` (a Lucene query's source filter).
+async fn count_indices(
+    client: &Client,
+    cx: TenantContext<'_>,
+    tenant: &str,
+    target: &str,
+    request: &SourceRequest,
+    with_query: bool,
+) -> Result<SourceEvents, ConnectorError> {
+    let mut filter = vec![span_filter(&request.span)];
+    if with_query && !request.filter.count_query.trim().is_empty() {
+        filter.push(
+            json!({"query_string": {"query": request.filter.count_query, "analyze_wildcard": true}}),
+        );
+    }
+    let answer = search(
+        client,
+        cx,
+        target,
+        "_count",
+        json!({"query": {"bool": {"filter": filter}}}),
+    )
+    .await?;
+    let value = read(&answer, tenant, "source count")?;
+    let events = value
+        .get("count")
+        .and_then(Value::as_u64)
+        .ok_or_else(|| unreadable(tenant, "source count"))?;
+    Ok(SourceEvents {
+        events,
+        partial: request_partial(&value),
+    })
+}
+
 async fn source_events(
     cx: TenantContext<'_>,
     request: &SourceRequest,
@@ -1159,29 +1198,21 @@ async fn source_events(
             } else {
                 request.filter.sources.join(",")
             };
-            let mut filter = vec![span_filter(&request.span)];
-            if !request.filter.count_query.trim().is_empty() {
-                filter.push(
-                    json!({"query_string": {"query": request.filter.count_query, "analyze_wildcard": true}}),
-                );
-            }
-            let answer = search(
+            count_indices(&client, cx, tenant, &target, request, true).await
+        }
+        // The rule's own `index` is counted whatever language its query is
+        // in: only the span filters it (and a Lucene query's own source
+        // filter, above).
+        _ if request.origin == SourceOrigin::Scope && !request.scope.is_empty() => {
+            count_indices(
                 &client,
                 cx,
-                &target,
-                "_count",
-                json!({"query": {"bool": {"filter": filter}}}),
+                tenant,
+                &request.scope.join(","),
+                request,
+                false,
             )
-            .await?;
-            let value = read(&answer, tenant, "source count")?;
-            let events = value
-                .get("count")
-                .and_then(Value::as_u64)
-                .ok_or_else(|| unreadable(tenant, "source count"))?;
-            Ok(SourceEvents {
-                events,
-                partial: request_partial(&value),
-            })
+            .await
         }
         other => {
             if other != LanguageId::Eql {

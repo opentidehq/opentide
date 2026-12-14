@@ -1703,6 +1703,7 @@ async fn a_cancelled_run_does_not_wait_for_a_slot_and_starts_nothing() {
 
 fn source_request(count_query: &str) -> SourceRequest {
     SourceRequest {
+        origin: opentide_connectors::backtest::SourceOrigin::Query,
         scope: Vec::new(),
         language: LanguageId::Cql,
         filter: SourceFilter::new(["search-all"], count_query),
@@ -1834,6 +1835,7 @@ async fn a_source_count_without_a_query_or_in_another_language_or_unparsed_is_re
     for request in [
         source_request("  "),
         SourceRequest {
+            origin: opentide_connectors::backtest::SourceOrigin::Query,
             scope: Vec::new(),
             language: LanguageId::Kql,
             ..source_request("x=1 | count()")

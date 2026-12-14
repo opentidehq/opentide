@@ -127,6 +127,7 @@ fn rows_query(from: &str, to: &str, run: Option<(usize, usize)>) -> PlannedQuery
 fn source_query() -> PlannedQuery {
     PlannedQuery {
         request: PlannedRequest::Source(SourceRequest {
+            origin: opentide_connectors::backtest::SourceOrigin::Query,
             scope: Vec::new(),
             language: LanguageId::Kql,
             filter: SourceFilter::new(["SecurityEvent"], "SecurityEvent | count"),
@@ -2335,6 +2336,89 @@ fn with_sources(count: usize) -> Plan {
         folded.queries.push(source_query());
     }
     folded
+}
+
+/// A count of the sources the rule's block names (Graylog's streams,
+/// Elastic's index), as the planner asks it.
+fn scope_source_query() -> PlannedQuery {
+    let mut query = source_query();
+    let PlannedRequest::Source(request) = &mut query.request else {
+        unreachable!("a source query");
+    };
+    request.origin = opentide_connectors::backtest::SourceOrigin::Scope;
+    request.scope = vec!["web-*".to_owned()];
+    request.filter = SourceFilter::default();
+    query
+}
+
+fn with_scope_source() -> Plan {
+    let mut folded = folded_one(14);
+    folded.queries.push(scope_source_query());
+    folded
+}
+
+#[test]
+fn a_scope_count_with_no_events_is_zero_for_a_backtester_that_reads_scope() {
+    let mut fake = source_fake(&[(0, false)]);
+    fake.counts_scope = true;
+    let measured = run_all(
+        &fake,
+        &Rig::new("scope-zero"),
+        &with_scope_source(),
+        None,
+        &NoCache,
+    )
+    .unwrap();
+    assert_eq!(measured.source_events, Some(0));
+    assert_eq!(fake.calls().2, 1);
+}
+
+#[test]
+fn a_scope_count_with_events_is_their_sum() {
+    let mut fake = source_fake(&[(12, false)]);
+    fake.counts_scope = true;
+    let measured = run_all(
+        &fake,
+        &Rig::new("scope-some"),
+        &with_scope_source(),
+        None,
+        &NoCache,
+    )
+    .unwrap();
+    assert_eq!(measured.source_events, Some(12));
+}
+
+#[test]
+fn a_scope_count_is_not_sent_to_a_backtester_that_reads_no_scope_and_stays_unknown() {
+    // `source_fake` would answer 0 if it were asked: unknown, never 0.
+    let fake = source_fake(&[(0, false)]);
+    assert!(!fake.counts_scope);
+    let measured = run_all(
+        &fake,
+        &Rig::new("scope-unserved"),
+        &with_scope_source(),
+        None,
+        &NoCache,
+    )
+    .unwrap();
+    assert_eq!(measured.source_events, None);
+    assert_eq!(fake.calls().2, 0);
+    // The rest of the measurement is unaffected.
+    assert_eq!(measured.alerts, 3);
+}
+
+#[test]
+fn a_query_count_is_still_sent_to_a_backtester_that_reads_no_scope() {
+    let fake = source_fake(&[(4, false)]);
+    let measured = run_all(
+        &fake,
+        &Rig::new("query-source"),
+        &with_sources(1),
+        None,
+        &NoCache,
+    )
+    .unwrap();
+    assert_eq!(measured.source_events, Some(4));
 }
 
 #[test]

@@ -616,6 +616,14 @@ plan replays some of the runs (`Phase.population` above `runs.len()`, never for 
 streaming plan. `tests/backtest_plan_exec.rs` runs `plan_with_runs` into `execute` for a folded, a
 run-by-run and a sampled rule.
 
+**Data presence from the rule's scope.** A source is named in the query (`SourceOrigin::Query`: the request's
+`filter`) or in the block (`SourceOrigin::Scope`: `Extracted::scope`, which only Elastic's `index` and Graylog's
+`streams` fill). The planner asks for a count when either names one; when both do the block's wins, as in
+deploy, and the query adds only its source filter. A rule that names none gets no count: its presence reads
+`unknown` (`None`), never 0. A backtester that reads no scope keeps `Backtester::counts_scope_source` at
+`false`, and the executor does not send it a `Scope` request. Elastic counts a scope for Kibana KQL and EQL
+rules too (the span alone filters it); ES|QL names its index in its `FROM`.
+
 **Time-relative text.** A text that reads the clock is rebased per run (`Rebase::Rewritten`), left to the
 platform (`Rebase::JobParameter`), or replayed as written with `time_relative_query` and `estimated`.
 

@@ -285,6 +285,7 @@ fn rows_request(from: &str, to: &str, columns: &[&str]) -> RowsRequest {
 
 fn source_request(count_query: &str, from: &str, to: &str) -> SourceRequest {
     SourceRequest {
+        origin: opentide_connectors::backtest::SourceOrigin::Query,
         scope: Vec::new(),
         language: LanguageId::Datadog,
         filter: SourceFilter::new(["okta"], count_query),
@@ -1548,6 +1549,7 @@ async fn a_source_count_with_no_query_or_in_another_language_is_refused_and_noth
         );
     }
     let request = SourceRequest {
+        origin: opentide_connectors::backtest::SourceOrigin::Query,
         scope: Vec::new(),
         language: LanguageId::Kql,
         ..source_request(
