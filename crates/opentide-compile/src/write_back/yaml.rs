@@ -501,9 +501,6 @@ impl Cx<'_> {
         let mut cursor = header_end;
         while cursor < len {
             let line_start = cursor + 1;
-            if line_start > len {
-                break;
-            }
             let line_end = self.line_end(line_start);
             let line = part(self.source, line_start, line_end);
             cursor = line_end;

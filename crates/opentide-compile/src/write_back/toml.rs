@@ -383,10 +383,8 @@ fn strings_like(old: &Array, texts: &[String]) -> Option<Array> {
                 array.push_formatted(value);
             } else {
                 let mut value = Value::from(text.as_str());
-                match layout(place) {
-                    Some(layout) => *value.decor_mut() = layout,
-                    None if place > 0 => value.decor_mut().set_prefix(" "),
-                    None => {}
+                if let Some(layout) = layout(place) {
+                    *value.decor_mut() = layout;
                 }
                 array.push_formatted(value);
             }
@@ -745,6 +743,24 @@ mod tests {
         assert_eq!(
             apply(before, &[texts(&[Seg::key("items")], &["x", "y"])]).unwrap(),
             "items = [\n  \"x\",\n  \"y\",\n  # the rest\n]\n"
+        );
+    }
+
+    #[test]
+    fn a_list_item_that_stays_keeps_its_quoting_and_a_repeated_one_is_kept_once_each() {
+        let before = "items = ['a', 'b', 'a']\n";
+        assert_eq!(
+            apply(before, &[texts(&[Seg::key("items")], &["a", "c", "a"])]).unwrap(),
+            "items = ['a', \"c\", 'a']\n"
+        );
+        // One held `a` serves one `a` only: the second is a new item.
+        assert_eq!(
+            apply(
+                "items = ['a']\n",
+                &[texts(&[Seg::key("items")], &["a", "a"])]
+            )
+            .unwrap(),
+            "items = ['a', \"a\"]\n"
         );
     }
 }
