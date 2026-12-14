@@ -232,10 +232,20 @@ capability stays `no` until 18 records them.
   advanced operators (06b `Unknown`), the planner replays run by run, which at 10,800 runs exceeds
   `max_queries_per_rule` and samples: the plan table says so.
 - *Retention* is the default search span, 31 days, with no request (`MAX_SPAN`), so the planner clips the window.
-- *Timeouts.* The request timeout (`REQUEST_TIMEOUT`, 150 s) is longer than the server-side wait the search is
-  assumed to have (`SERVER_WAIT`, 120 s, unverified). A chunk that times out or answers `408`, `502`, `503` or
-  `504` is never sent again: the table so far is `truncated`, or, when no chunk answered, `Inconclusive` (the
-  planner shrinks the chunk), never `unreachable`.
+- *Timeouts.* The client's read timeout is the tenant's (connect plus `settings.timeout`, 60 s with Exabeam's
+  defaults) and a per-request `.timeout()` cannot lengthen it, so `REQUEST_TIMEOUT` (150 s) only documents the
+  intent; wiring it into the tenant's settings is follow-up #3734. A chunk that times out or answers `408`, `502`,
+  `503` or `504` is never sent again: the table so far is `truncated`, or, when no chunk answered,
+  `Inconclusive` (the planner shrinks the chunk), never `unreachable`. A `429` or `5xx` at the sign-in is
+  `Inconclusive` with its status; a `401` or `403` there is `Authentication`.
+- *Unreadable answers.* A `200` with no `rows` array, a row that is not an object, a time that is an integer
+  outside the millisecond range (seconds and microseconds are not told apart from a time in 1970), or a count
+  that is missing or negative is an error (`Answer`), never a complete zero. Cells that are floats, arrays or
+  objects become their JSON text, so distinct groups stay distinct. `endTime` is rounded up to a whole second
+  and the rows are clamped to the half-open window.
+- *Cap.* Exactly 500,000 rows is complete; 500,001 is `truncated` at 500,000.
+- *For the recording in #3667:* whether `groupBy` has its own bucket cap, the time unit of `approxLogTime`,
+  and the server-side wait.
 - *Retries.* There is no transport retry and no `.idempotent()`. A `429` is waited out and resent by the
   session's own loop on `exabeam::shared_pacer()`, whose 100-a-minute window a deploy in the same process shares
   (ten resends, then `Inconclusive` with status 429).

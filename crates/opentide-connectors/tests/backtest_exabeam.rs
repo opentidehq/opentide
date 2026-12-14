@@ -19,7 +19,7 @@ use opentide_analysis::backtest::SourceFilter;
 use opentide_compile::Json;
 use opentide_compile::backtest::{Clock as RuleClock, Observation};
 use opentide_connectors::backtest::exabeam::{
-    COUNT, ExabeamBacktest, MAX_ROWS, MAX_SPAN, PAGE, REQUEST_TIMEOUT, SERVER_WAIT, TIME,
+    COUNT, ExabeamBacktest, MAX_ROWS, MAX_SPAN, PAGE, REQUEST_TIMEOUT, TIME,
 };
 use opentide_connectors::backtest::{
     Backtester, Bin, BinsRequest, Invocation, NativeRequest, RowsRequest, SourceEvents,
@@ -432,9 +432,9 @@ async fn a_row_whose_time_cannot_be_read_is_an_error_never_a_missing_row() {
         .unwrap_err();
     assert_eq!(
         error.to_string(),
-        "Exabeam answered the backtest's search on exabeam-eu with rows it cannot read"
+        "exabeam tenant 'exabeam-eu' at POST /search/v2/events: the answer to the backtest's search has no rows it can read"
     );
-    assert!(matches!(error, ConnectorError::Refused { .. }));
+    assert!(matches!(error, ConnectorError::Answer { .. }));
 }
 
 #[tokio::test]
@@ -668,7 +668,7 @@ async fn a_bin_answer_without_the_count_field_or_with_a_negative_one_is_an_error
             .await
             .unwrap_err();
         assert!(
-            matches!(error, ConnectorError::Refused { .. }),
+            matches!(error, ConnectorError::Answer { .. }),
             "{name}: {error:?}"
         );
     }
@@ -708,7 +708,7 @@ async fn an_answer_with_errors_is_partial_never_complete() {
 // ---- the source count ----
 
 #[tokio::test]
-async fn the_source_events_are_the_counts_summed_over_every_source() {
+async fn the_source_events_are_the_count_of_the_filter_over_every_source() {
     let stand = Stand::start().await;
     stand.searches("source_count").await;
     let events = stand
@@ -769,7 +769,7 @@ async fn a_partial_source_count_says_so() {
         .source_events(stand.cx(), &source_request(window(TEN.0, TEN.1)))
         .await
         .unwrap_err();
-    assert!(matches!(error, ConnectorError::Refused { .. }));
+    assert!(matches!(error, ConnectorError::Answer { .. }));
     let stand = Stand::start().await;
     Mock::given(method("POST"))
         .and(path(SEARCH))
@@ -931,8 +931,7 @@ impl Stand {
 }
 
 #[tokio::test]
-async fn the_request_timeout_is_longer_than_the_servers_wait() {
-    assert!(REQUEST_TIMEOUT > SERVER_WAIT);
+async fn the_default_request_timeout_is_the_constant() {
     assert_eq!(
         ExabeamBacktest::new(Arc::clone(&Stand::start().await.pacer)).request_timeout(),
         REQUEST_TIMEOUT
@@ -1341,4 +1340,199 @@ async fn only_searches_and_the_sign_in_are_ever_sent() {
     routes.sort();
     routes.dedup();
     assert_eq!(routes, ["POST /auth/v1/token", "POST /search/v2/events"]);
+}
+
+// ---- answers that must never be a complete zero ----
+
+#[tokio::test]
+async fn an_answer_with_no_rows_array_or_a_row_that_is_not_an_object_is_unreadable() {
+    for name in ["no_rows", "rows_not_a_list", "rows_with_a_non_object"] {
+        let stand = Stand::start().await;
+        stand.searches(name).await;
+        let span = window(TEN.0, TEN.1);
+        let errors = [
+            stand
+                .backtester()
+                .rows(stand.cx(), &rows_request(span, None))
+                .await
+                .unwrap_err(),
+            stand
+                .backtester()
+                .bins(stand.cx(), &bins_request(span))
+                .await
+                .unwrap_err(),
+            stand
+                .backtester()
+                .source_events(stand.cx(), &source_request(span))
+                .await
+                .unwrap_err(),
+        ];
+        for error in errors {
+            assert!(
+                matches!(error, ConnectorError::Answer { .. }),
+                "{name}: {error:?}"
+            );
+        }
+    }
+}
+
+#[tokio::test]
+async fn a_time_in_seconds_or_microseconds_is_unreadable_never_a_time_in_1970() {
+    for name in ["rows_epoch_seconds", "rows_epoch_micros"] {
+        let stand = Stand::start().await;
+        stand.searches(name).await;
+        let error = stand
+            .backtester()
+            .rows(stand.cx(), &rows_request(window(TEN.0, TEN.1), None))
+            .await
+            .unwrap_err();
+        assert!(
+            matches!(error, ConnectorError::Answer { .. }),
+            "{name}: {error:?}"
+        );
+    }
+}
+
+#[tokio::test]
+async fn cells_that_are_not_text_stay_distinct_groups() {
+    let stand = Stand::start().await;
+    stand.searches("rows_typed_groups").await;
+    let rows = stand
+        .backtester()
+        .rows(stand.cx(), &rows_request(window(TEN.0, TEN.1), None))
+        .await
+        .unwrap();
+    let groups: Vec<_> = rows
+        .observations
+        .iter()
+        .map(|observation| observation.group.clone())
+        .collect();
+    assert_eq!(
+        groups,
+        [
+            ["1.5", "[\"a\",\"b\"]"],
+            ["2.5", "{\"k\":1}"],
+            ["", ""],
+            ["true", "[\"a\",\"b\"]"],
+        ]
+    );
+}
+
+#[tokio::test]
+async fn a_window_that_ends_inside_a_second_asks_for_the_next_whole_second_and_clamps() {
+    let stand = Stand::start().await;
+    Mock::given(method("POST"))
+        .and(path(SEARCH))
+        .respond_with(
+            ResponseTemplate::new(200).set_body_json(json!({"totalRows": 3, "rows": [
+                {"approxLogTime": "2026-12-01T10:00:00.700Z", "user": "in", "src_ip": "1"},
+                {"approxLogTime": "2026-12-01T10:00:00.999Z", "user": "in", "src_ip": "2"},
+                {"approxLogTime": "2026-12-01T10:00:01Z", "user": "out", "src_ip": "3"},
+            ]})),
+        )
+        .mount(&stand.server)
+        .await;
+    let rows = stand
+        .backtester()
+        .rows(
+            stand.cx(),
+            &rows_request(
+                window("2026-12-01T10:00:00Z", "2026-12-01T10:00:00.800Z"),
+                None,
+            ),
+        )
+        .await
+        .unwrap();
+    assert_eq!(
+        stand.windows().await,
+        [(
+            "2026-12-01T10:00:00Z".to_owned(),
+            "2026-12-01T10:00:01Z".to_owned()
+        )]
+    );
+    assert_eq!(
+        rows.observations,
+        [observation("2026-12-01T10:00:00.700Z", ["in", "1"])]
+    );
+}
+
+// ---- the sign-in ----
+
+#[tokio::test]
+async fn a_rate_limited_or_failing_sign_in_is_inconclusive_with_its_status() {
+    for (status, sends) in [(429_u16, 11_usize), (503, 1)] {
+        let stand = Stand::start().await;
+        stand.server.reset().await;
+        let response = ResponseTemplate::new(status).insert_header("Retry-After", "0");
+        Mock::given(method("POST"))
+            .and(path(exabeam::TOKEN_PATH))
+            .respond_with(response)
+            .mount(&stand.server)
+            .await;
+        let error = stand
+            .backtester()
+            .rows(stand.cx(), &rows_request(window(TEN.0, TEN.1), None))
+            .await
+            .unwrap_err();
+        assert_eq!(inconclusive(&error).0, status);
+        assert!(!texts(&error).contains(VENDOR_WORDS));
+        assert_eq!(stand.requests().await.len(), sends, "{status}");
+        assert!(stand.sent().await.is_empty());
+    }
+}
+
+// ---- the cap ----
+
+/// Answers every search with `per_chunk(index)` rows at the search's start,
+/// the index being the chunk's place by its start.
+struct Rowful {
+    first: jiff::Timestamp,
+    last_extra: usize,
+    chunks: usize,
+}
+
+impl wiremock::Respond for Rowful {
+    fn respond(&self, request: &Request) -> ResponseTemplate {
+        let body: Value = serde_json::from_slice(&request.body).unwrap();
+        let start = at(body["startTime"].as_str().unwrap());
+        let index = usize::try_from((start.as_second() - self.first.as_second()) / 3600).unwrap();
+        let count = 2500
+            + if index + 1 == self.chunks {
+                self.last_extra
+            } else {
+                0
+            };
+        let rows: Vec<Value> = (0..count)
+            .map(|_| json!({"approxLogTime": body["startTime"], "user": "u"}))
+            .collect();
+        ResponseTemplate::new(200).set_body_json(json!({"totalRows": count, "rows": rows}))
+    }
+}
+
+async fn capped(extra: usize) -> opentide_connectors::backtest::Rows {
+    let stand = Stand::start().await;
+    let request = hourly(200);
+    Mock::given(method("POST"))
+        .and(path(SEARCH))
+        .respond_with(Rowful {
+            first: request.span.start,
+            last_extra: extra,
+            chunks: 200,
+        })
+        .mount(&stand.server)
+        .await;
+    let mut request = request;
+    request.columns = vec!["user".to_owned()];
+    stand.backtester().rows(stand.cx(), &request).await.unwrap()
+}
+
+#[tokio::test]
+async fn exactly_the_cap_of_rows_is_complete_and_one_more_is_truncated() {
+    // 200 chunks of 2,500 rows are 500,000.
+    let rows = capped(0).await;
+    assert_eq!(rows.observations.len(), 500_000);
+    assert!(!rows.truncated);
+    let rows = capped(1).await;
+    assert_eq!(rows.observations.len(), 500_000);
+    assert!(rows.truncated);
 }

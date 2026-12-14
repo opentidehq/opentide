@@ -34,10 +34,8 @@
 //!
 //! # What it never does
 //!
-//! * **No retry of a timeout or a gateway error.** The request's own timeout
-//!   ([`REQUEST_TIMEOUT`]) is longer than the wait the vendor's search is
-//!   assumed to have ([`SERVER_WAIT`], unverified), so a slow search is cut by
-//!   the server, not by us. A chunk that times out, or answers `408`, `502`,
+//! * **No retry of a timeout or a gateway error.** A chunk that times out, or
+//!   answers `408`, `502`,
 //!   `503` or `504`, is never sent again: the table so far is returned
 //!   `truncated`, or, when no chunk answered, the error is
 //!   [`ConnectorError::Inconclusive`] and the tenant is not `unreachable`. The
@@ -126,11 +124,10 @@ pub const MAX_SPAN: Duration = Duration::from_hours(31 * 24);
 pub const DEFAULT_CHUNK: Duration = Duration::from_hours(24);
 /// A part this short is not split again: a full page there is `truncated`.
 pub const MIN_SPLIT: Duration = Duration::from_secs(1);
-/// How long the vendor's search is assumed to run before it answers a timeout
-/// itself (unverified: no source states it).
-pub const SERVER_WAIT: Duration = Duration::from_secs(120);
-/// The request's own timeout: longer than [`SERVER_WAIT`], so the vendor's
-/// answer, not our read timeout, ends a slow search.
+/// The timeout a search is asked to have. The client's read timeout is the
+/// tenant's (connect plus `settings.timeout`) and a per-request timeout cannot
+/// lengthen it, so this only shortens; wiring a longer one into the tenant's
+/// settings is follow-up #3734.
 pub const REQUEST_TIMEOUT: Duration = Duration::from_secs(150);
 /// The most searches in flight at once: below the pacer's own limit.
 pub const CONCURRENCY: u32 = 2;
@@ -256,6 +253,20 @@ impl ExabeamBacktest {
     ) -> Result<Gathered<T>, ConnectorError> {
         let tenant = cx.tenant.label.tenant.clone();
         let session = Session::new(cx, Arc::clone(&self.pacer))?;
+        // The sign-in first, so its failure keeps its own class: a refused key
+        // is `Authentication`, a `429` or a `5xx` is `Inconclusive` with the
+        // status, never "unreachable".
+        match session.token(false).await {
+            Ok(_) => {}
+            Err(Failure::Tenant(error)) => {
+                return Err(tenant_failure(error.code, &tenant, &session));
+            }
+            Err(Failure::Api(error)) => return Err(status_failure(error.status, &tenant)),
+            Err(Failure::NoAnswer(
+                ConnectorError::Timeout { .. } | ConnectorError::QueryTimedOut { .. },
+            )) => return Err(cut_failure(408, &tenant)),
+            Err(Failure::NoAnswer(error)) => return Err(error),
+        }
         let mut gathered = Gathered {
             items: Vec::new(),
             truncated: false,
@@ -292,7 +303,7 @@ impl ExabeamBacktest {
                 }
             }
             gathered.items.append(&mut got.items);
-            if gathered.items.len() >= MAX_LEN {
+            if gathered.items.len() > MAX_LEN {
                 gathered.items.truncate(MAX_LEN);
                 gathered.truncated = true;
                 break;
@@ -319,7 +330,7 @@ impl ExabeamBacktest {
                 true,
                 |part| body(filter, part, &fields, &[]),
                 |json, part| {
-                    let page = Page::of(json);
+                    let page = Page::of(json, &tenant)?;
                     let mut items = Vec::new();
                     for row in &page.rows {
                         let at = cell_time(row.get(TIME)).ok_or_else(|| unreadable(&tenant))?;
@@ -378,7 +389,7 @@ impl ExabeamBacktest {
                 true,
                 |part| body(filter, part, &fields, &group_by),
                 |json, part| {
-                    let page = Page::of(json);
+                    let page = Page::of(json, &tenant)?;
                     let mut items = Vec::new();
                     for row in &page.rows {
                         let at = cell_time(row.get(TIME)).ok_or_else(|| unreadable(&tenant))?;
@@ -445,7 +456,7 @@ impl ExabeamBacktest {
                 false,
                 |part| body(filter, part, &fields, &[]),
                 |json, _part| {
-                    let page = Page::of(json);
+                    let page = Page::of(json, &tenant)?;
                     let mut items = Vec::new();
                     for row in &page.rows {
                         items.push(cell_count(row.get(COUNT)).ok_or_else(|| unreadable(&tenant))?);
@@ -564,7 +575,11 @@ fn filter_of<'a>(
 /// The search body: the filter, the window, one page, the fields and, when
 /// folded, `groupBy`.
 fn body(filter: &str, part: TimeWindow, fields: &[String], group_by: &[String]) -> Json {
-    let mut body = search_body(filter, part.start, part.end, PAGE, fields);
+    // `endTime` is written in whole seconds, which truncates: round the end up
+    // so the last fraction of a second is read; the rows are clamped to the
+    // half-open window afterwards.
+    let end = ceil_second(part.end);
+    let mut body = search_body(filter, part.start, end, PAGE, fields);
     if !group_by.is_empty()
         && let Json::Object(members) = &mut body
     {
@@ -634,6 +649,14 @@ pub fn halves(part: TimeWindow) -> Option<(TimeWindow, TimeWindow)> {
     ))
 }
 
+/// `at` rounded up to a whole second.
+fn ceil_second(at: Timestamp) -> Timestamp {
+    let nanos = at.as_nanosecond();
+    let second = 1_000_000_000_i128;
+    let up = (nanos + second - 1).div_euclid(second) * second;
+    Timestamp::from_nanosecond(up).unwrap_or(at)
+}
+
 /// The start of the bin of `width` seconds `at` falls in, on the epoch grid.
 fn floor(at: Timestamp, width: u64) -> Timestamp {
     let width = i64::try_from(width).unwrap_or(i64::MAX).max(1);
@@ -651,22 +674,26 @@ struct Page<'a> {
 }
 
 impl<'a> Page<'a> {
-    fn of(json: &'a Json) -> Self {
+    /// The page of an answer. An answer with no `rows` array, or a row that
+    /// is not an object, is unreadable: never an empty page.
+    fn of(json: &'a Json, tenant: &str) -> Result<Self, ConnectorError> {
         let rows = json
             .get("rows")
             .and_then(Json::as_array)
-            .map(|rows| rows.iter().filter_map(Json::as_object).collect())
-            .unwrap_or_default();
+            .ok_or_else(|| unreadable(tenant))?
+            .iter()
+            .map(|row| row.as_object().ok_or_else(|| unreadable(tenant)))
+            .collect::<Result<Vec<_>, _>>()?;
         let total = json.get("totalRows").and_then(Json::as_i64);
         let partial = json
             .get("errors")
             .and_then(Json::as_array)
             .is_some_and(|errors| !errors.is_empty());
-        Self {
+        Ok(Self {
             rows,
             total,
             partial,
-        }
+        })
     }
 
     /// Whether the page is the vendor's cap, or says there are more rows.
@@ -684,15 +711,24 @@ fn cell_text(cell: Option<&Json>) -> String {
         Some(Json::Int(number)) => number.to_string(),
         Some(Json::UInt(number)) => number.to_string(),
         Some(Json::Bool(flag)) => flag.to_string(),
-        _ => String::new(),
+        // Each by its JSON text, so distinct values stay distinct groups.
+        Some(value @ (Json::Float(_) | Json::Array(_) | Json::Object(_))) => value.to_text(),
+        Some(Json::Null) | None => String::new(),
     }
 }
+
+/// The milliseconds a time cell may be: from 1973 (10^11) to the year 5138
+/// (10^14). An integer outside it is seconds or microseconds, whose unit the
+/// API does not fix, so it is unreadable, never a time in 1970.
+const PLAUSIBLE_MILLIS: std::ops::Range<i64> = 100_000_000_000..100_000_000_000_000;
 
 /// A time cell: an RFC 3339 string or milliseconds since the epoch.
 fn cell_time(cell: Option<&Json>) -> Option<Timestamp> {
     match cell? {
         Json::Str(text) => text.parse().ok(),
-        Json::Int(millis) => Timestamp::from_millisecond(*millis).ok(),
+        Json::Int(millis) if PLAUSIBLE_MILLIS.contains(millis) => {
+            Timestamp::from_millisecond(*millis).ok()
+        }
         _ => None,
     }
 }
@@ -709,12 +745,12 @@ fn cell_count(cell: Option<&Json>) -> Option<u64> {
 // ---- failures: classes and statuses, fixed words ----
 
 fn unreadable(tenant: &str) -> ConnectorError {
-    ConnectorError::refused(
-        PLATFORM,
-        tenant,
-        format!("Exabeam answered the backtest's search on {tenant} with rows it cannot read"),
-        None,
-    )
+    ConnectorError::Answer {
+        platform: PLATFORM.to_owned(),
+        tenant: tenant.to_owned(),
+        address: format!("POST {}", opentide_compile::exabeam::SEARCH_PATH),
+        reason: "the answer to the backtest's search has no rows it can read".to_owned(),
+    }
 }
 
 /// A tenant refusal, by the connector's code.
@@ -794,8 +830,7 @@ mod tests {
     }
 
     #[test]
-    fn the_request_waits_longer_than_the_server() {
-        assert!(REQUEST_TIMEOUT > SERVER_WAIT);
+    fn the_default_request_timeout_is_the_constant() {
         assert_eq!(
             ExabeamBacktest::default().request_timeout(),
             REQUEST_TIMEOUT
@@ -918,7 +953,60 @@ mod tests {
         assert_eq!(cell_time(Some(&Json::Str("not a time".into()))), None);
         assert_eq!(cell_text(Some(&Json::Int(42))), "42");
         assert_eq!(cell_text(Some(&Json::Null)), "");
+        // Floats, arrays and objects stay distinct by their JSON text.
+        assert_eq!(cell_text(Some(&Json::Float(1.5))), "1.5");
+        assert_eq!(cell_text(Some(&Json::Float(2.5))), "2.5");
+        let list = Json::Array(vec![Json::Str("a".into()), Json::Int(2)]);
+        assert_eq!(cell_text(Some(&list)), "[\"a\",2]");
+        let mut object = opentide_compile::json::Object::new();
+        object.insert("k".into(), Json::Bool(true));
+        assert_eq!(cell_text(Some(&Json::Object(object))), "{\"k\":true}");
+        // Seconds and microseconds are not milliseconds: unreadable.
+        assert_eq!(cell_time(Some(&Json::Int(1_796_119_200))), None);
+        assert_eq!(cell_time(Some(&Json::Int(1_796_119_200_000_000))), None);
+        assert_eq!(cell_time(Some(&Json::Int(99_999_999_999))), None);
+        assert_eq!(
+            cell_time(Some(&Json::Int(100_000_000_000))),
+            Some(Timestamp::from_millisecond(100_000_000_000).unwrap())
+        );
+        assert!(cell_time(Some(&Json::Int(99_999_999_999_999))).is_some());
+        assert_eq!(cell_time(Some(&Json::Int(100_000_000_000_000))), None);
         assert_eq!(cell_text(None), "");
+    }
+
+    #[test]
+    fn a_second_is_rounded_up_never_down() {
+        assert_eq!(
+            ceil_second(at("2026-12-01T10:00:00Z")),
+            at("2026-12-01T10:00:00Z")
+        );
+        assert_eq!(
+            ceil_second(at("2026-12-01T10:00:00.000000001Z")),
+            at("2026-12-01T10:00:01Z")
+        );
+        assert_eq!(
+            ceil_second(at("2026-12-01T10:00:00.9Z")),
+            at("2026-12-01T10:00:01Z")
+        );
+    }
+
+    #[test]
+    fn an_answer_without_rows_or_with_a_row_that_is_not_an_object_is_unreadable() {
+        let parse = |text: &str| serde_json::from_str::<Json>(text).unwrap();
+        for text in [
+            "{}",
+            r#"{"totalRows": 0}"#,
+            r#"{"rows": null}"#,
+            r#"{"rows": "none"}"#,
+            r#"{"rows": {}}"#,
+            r#"{"rows": [{"a": 1}, 7]}"#,
+            r#"{"rows": [null]}"#,
+        ] {
+            let json = parse(text);
+            let error = Page::of(&json, "t").err().unwrap();
+            assert!(matches!(error, ConnectorError::Answer { .. }), "{text}");
+        }
+        assert!(Page::of(&parse(r#"{"rows": []}"#), "t").is_ok());
     }
 
     #[test]
@@ -932,14 +1020,14 @@ mod tests {
             object
         };
         let below = Json::Object(rows(PAGE - 1));
-        assert!(!Page::of(&below).full());
+        assert!(!Page::of(&below, "t").unwrap().full());
         let at_cap = Json::Object(rows(PAGE));
-        assert!(Page::of(&at_cap).full());
+        assert!(Page::of(&at_cap, "t").unwrap().full());
         let mut more = rows(2);
         more.insert("totalRows".into(), Json::Int(3));
-        assert!(Page::of(&Json::Object(more)).full());
+        assert!(Page::of(&Json::Object(more), "t").unwrap().full());
         let mut all = rows(2);
         all.insert("totalRows".into(), Json::Int(2));
-        assert!(!Page::of(&Json::Object(all)).full());
+        assert!(!Page::of(&Json::Object(all), "t").unwrap().full());
     }
 }
