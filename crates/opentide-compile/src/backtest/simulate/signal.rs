@@ -2,7 +2,11 @@
 //! maximum duration (`specs/backtest.md`, The alert model: deduplication;
 //! Platforms: Datadog `signal.keep_alive`, `signal.max_duration`).
 //!
-//! A signal is open per group (the alert's key, the model's `group_by`). A
+//! A signal is open per group: the alert's `key`, which is the values of the
+//! model's `group_by`. For Datadog the extractor (04c, and the backtester 11i)
+//! MUST put `signal.group_by` there, not `detection.group_by`: the signal's
+//! group is what decides which matches share a signal. A cap's summary alert
+//! has an empty key, so it falls in the group of the whole rule. A
 //! match opens a signal when none is open for its group; a match that arrives
 //! while one is open is absorbed into it and keeps it alive; a match after it
 //! closed opens a new one. What is counted is the signals, not the matches.

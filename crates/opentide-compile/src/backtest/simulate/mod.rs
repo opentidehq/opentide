@@ -1066,6 +1066,108 @@ mod state_tests {
         assert_eq!(keys, [vec!["x".to_owned()], vec!["a".to_owned()]]);
     }
 
+    #[test]
+    fn a_carried_alert_meets_the_next_runs_suppression_with_dedup_and_passes_or_not() {
+        // Documents d1 (host a), d2 (host b) and d3 (host a, new in run two);
+        // cap 1 folds. Run one raises d1 (opens a's window) and carries d2.
+        // Run two: d2's group has no window, so the carry is raised; d3 is
+        // suppressed behind a's window.
+        let host = |at: &str, id: &str, host: &str| {
+            Observation::new(ts(at)).with_id(id).with_group([host])
+        };
+        let carried = AlertModel {
+            group_by: vec!["host".into()],
+            dedup: Dedup::ByDocument,
+            cap: Some(Cap {
+                n: 1,
+                past: Past::Fold,
+            }),
+            suppression: Some(Suppression {
+                duration: Duration::from_hours(1),
+                group_by: vec!["host".into()],
+            }),
+            ..AlertModel::new(Unit::PerResult)
+        };
+        let rows = [
+            host("2026-12-01T09:55:00Z", "d1", "a"),
+            host("2026-12-01T09:56:00Z", "d2", "b"),
+            host("2026-12-01T10:01:00Z", "d3", "a"),
+        ];
+        let runs = [run("2026-12-01T10:00:00Z"), run("2026-12-01T10:05:00Z")];
+        let simulated = simulate(&carried, &runs, &rows, &two_days()).unwrap();
+        let keys: Vec<_> = simulated.alerts.iter().map(|a| a.key.clone()).collect();
+        assert_eq!(keys, [vec!["a".to_owned()], vec!["b".to_owned()]]);
+        // Both of a's documents are in view of run two: the carried d2 is the
+        // only alert there, and a re-read of d2 raises nothing further.
+        let later = [runs[0], runs[1], run("2026-12-01T10:08:00Z")];
+        assert_eq!(daily(&carried, &later, &rows), [2, 0]);
+        // A carried alert whose group a window covers is suppressed: the fold
+        // counts as raised for the dedup (seen at carry), and the covered
+        // group stays quiet however often it is read again.
+        let covered = [
+            host("2026-12-01T09:55:00Z", "d1", "a"),
+            host("2026-12-01T09:56:00Z", "d2", "a"),
+        ];
+        assert_eq!(daily(&carried, &later, &covered), [1, 0]);
+    }
+
+    #[test]
+    fn no_state_crosses_simulate_calls() {
+        // Each call starts from nothing: a suppression window, a seen
+        // document, an open signal and a carried fold of one call are not
+        // there for the next (a chunked or fallback replay loses them, which
+        // is `state_reset`).
+        let one_day = |from: &str, to: &str| Window::new(ts(from), ts(to)).unwrap();
+        let day_one = one_day("2026-12-01T00:00:00Z", "2026-12-02T00:00:00Z");
+        let day_two = one_day("2026-12-02T00:00:00Z", "2026-12-03T00:00:00Z");
+        let late = ts("2026-12-01T23:50:00Z");
+        let early = ts("2026-12-02T00:10:00Z");
+        let rows = [
+            Observation::new(late).with_id("d").with_group(["a"]),
+            Observation::new(early).with_id("d").with_group(["a"]),
+        ];
+        let models = [
+            AlertModel {
+                suppression: whole_rule(60),
+                ..AlertModel::new(Unit::PerEvent)
+            },
+            AlertModel {
+                dedup: Dedup::ByDocument,
+                ..AlertModel::new(Unit::PerEvent)
+            },
+            AlertModel {
+                group_by: vec!["host".into()],
+                dedup: Dedup::OpenSignal {
+                    keep_alive: Duration::from_hours(1),
+                    max_duration: Duration::from_hours(24),
+                },
+                ..AlertModel::new(Unit::PerEvent)
+            },
+        ];
+        for model in &models {
+            let first = simulate(model, &[], &rows, &day_one).unwrap();
+            let second = simulate(model, &[], &rows, &day_two).unwrap();
+            let alone = simulate(model, &[], &rows, &day_two).unwrap();
+            assert_eq!(first.daily.as_slice(), [1], "{:?}", model.dedup);
+            assert_eq!(second, alone, "{:?}", model.dedup);
+            assert_eq!(second.daily.as_slice(), [1], "{:?}", model.dedup);
+        }
+        // A fold's carry is lost with the call that made it.
+        let fold = AlertModel {
+            cap: Some(Cap {
+                n: 1,
+                past: Past::Fold,
+            }),
+            ..AlertModel::new(Unit::PerResult)
+        };
+        let burst = [late, late].map(Observation::new);
+        let runs = [run("2026-12-01T23:55:00Z")];
+        let first = simulate(&fold, &runs, &burst, &day_one).unwrap();
+        assert_eq!(first.daily.as_slice(), [1]);
+        let next = simulate(&fold, &[run("2026-12-02T00:05:00Z")], &[], &day_two).unwrap();
+        assert_eq!(next.daily.as_slice(), [0]);
+    }
+
     fn signals(keep_alive_min: u64, max_hours: u64) -> AlertModel {
         AlertModel {
             group_by: vec!["host".into()],

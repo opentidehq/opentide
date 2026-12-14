@@ -1,6 +1,6 @@
 {
   "behaviour": "Datadog sequence: the steps match in order per entity within the window; the completing event is the alert",
-  "source": "RFC 0023 Appendix A.6 ('sequence is estimated per entity over detection.steps[].window and within'); Datadog docs, real-time rules (https://docs.datadoghq.com/security/cloud_siem/detect_and_monitor/custom_detection_rules/create_rule/real_time_rule/), sequence detection method. Whether other events may sit between steps, and the instant a window ends, are not documented: modelled as allowed and as exclusive (unverified).",
+  "source": "RFC 0023 Appendix A.6 ('sequence is estimated per entity over detection.steps[].window and within'); Datadog docs, real-time rules (https://docs.datadoghq.com/security/cloud_siem/detect_and_monitor/custom_detection_rules/create_rule/real_time_rule/), sequence detection method. The model has one within: the sum of the within of every step but the first (the longest a whole sequence can take; a step's own window is what its condition is tested over, which the backtester applies when it makes the step's matches). Whether other events may sit between steps, and the instant a window ends, are not documented: modelled as allowed and as exclusive (unverified).",
   "verified": false,
   "window": {
     "from": "2026-12-01T00:00:00Z",

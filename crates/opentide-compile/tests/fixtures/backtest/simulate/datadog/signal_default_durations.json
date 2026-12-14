@@ -1,5 +1,5 @@
 {
-  "behaviour": "Datadog: the defaults are a keep_alive of 1h and a max_duration of 1d",
+  "behaviour": "Datadog: a rule that sets neither duration gets a keep_alive of 1h and a max_duration of 1d; the extractor passes them to the model explicitly, so this runs the model with those values",
   "source": "RFC 0023 Appendix A.6 (Datadog Cloud SIEM: 'an open signal absorbs matches while they arrive within signal.keep_alive, until signal.max_duration'; defaults 1h and 1d); Datadog docs, real-time rules (https://docs.datadoghq.com/security/cloud_siem/detect_and_monitor/custom_detection_rules/create_rule/real_time_rule/: 'keep alive' and 'maximum signal duration'). The documents give the two durations, not the instant a signal closes at: a match exactly at the end is modelled as opening a new signal (unverified).",
   "verified": false,
   "window": {

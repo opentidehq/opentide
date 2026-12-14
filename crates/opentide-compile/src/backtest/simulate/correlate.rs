@@ -11,6 +11,7 @@
 //! other.
 
 use std::collections::{BTreeMap, VecDeque};
+use std::time::Duration;
 
 use jiff::Timestamp;
 
@@ -28,11 +29,20 @@ use crate::backtest::observation::Observation;
 /// is out, as a suppression window ends exactly at its end):
 ///
 /// - *unordered*: every sub-query of `labels` has at least `matches_required`
-///   matches (SentinelOne `match_in_order = false`);
+///   matches (SentinelOne `match_in_order = false`). A label named twice is
+///   one sub-query;
 /// - *ordered*: `matches_required` matches of the first label, then as many of
 ///   the second after them, and so on to the last, with any other match
 ///   between them (`match_in_order = true`, Exabeam's ordered sequences,
-///   Datadog's `sequence`). Matches at one instant keep the input's order.
+///   Datadog's `sequence`). The completion is a greedy scan of the matches in
+///   view, which finds a sequence whenever one exists. Matches at one instant
+///   keep the input's order.
+///
+/// **Cost.** Each entity keeps a count per sub-query, updated as matches enter
+/// and leave the window, so an unordered push is a check of those counts. An
+/// ordered push scans the matches in view only when the new match is of the
+/// last label and every label has its count (a completion has to end at the
+/// new match, and cannot without them).
 ///
 /// A completion consumes the entity's matches: the next one needs fresh
 /// matches, so alerts are disjoint completions, never one match counted into
@@ -45,6 +55,16 @@ use crate::backtest::observation::Observation;
 /// several. A model whose `labels` is empty has no sub-query to correlate: its
 /// rows come back as they are. `matches_required` of 0 is 1. The entity is the
 /// values of `group_by`; with none, the whole rule is one entity.
+///
+/// **Datadog `sequence`.** A step's `window` is what its own condition is
+/// tested over: the backtester's, when it makes the step's matches (the rows
+/// carry the step's name as `label`). The one `within` here is the longest a
+/// whole sequence can take, the sum of the `within` of every step but the
+/// first (each is how soon after the step before it must match), and
+/// `ordered` is true. That over-approximates a sequence whose steps all match
+/// late (each gap is inside its own `within` only when the sum is), so it can
+/// only count more: Datadog is `estimated`. The extractor (04c, 11i) states it
+/// the same way.
 ///
 /// The input is read in order of time, ties in the input's order; entities
 /// are independent and kept in a `BTreeMap`, so no hash order reaches the
@@ -64,68 +84,146 @@ pub fn correlate(
         return Ok(observations.to_vec());
     }
     let entity_at = positions(&model.columns(), &model.group_by);
-    let mut taking: Vec<(&Observation, &str)> = observations
+    let sub_queries = SubQueries::of(correlation);
+    let mut taking: Vec<(&Observation, usize)> = observations
         .iter()
-        .filter_map(|row| label_of(correlation, row).map(|label| (row, label)))
+        .filter_map(|row| sub_queries.of_row(row).map(|slot| (row, slot)))
         .collect();
     taking.sort_by_key(|(row, _)| row.at);
 
     let required = usize::try_from(correlation.matches_required.max(1)).unwrap_or(usize::MAX);
-    let mut recent: BTreeMap<Vec<String>, VecDeque<(&Observation, &str)>> = BTreeMap::new();
+    let mut entities: BTreeMap<Vec<String>, Entity> = BTreeMap::new();
     let mut completed = Vec::new();
-    for (row, label) in taking {
-        let matches = recent.entry(values(row, &entity_at)).or_default();
-        while matches
-            .front()
-            .is_some_and(|(old, _)| !inside(old.at, row.at, correlation))
-        {
-            matches.pop_front();
-        }
-        matches.push_back((row, label));
-        if satisfied(correlation, required, matches) {
+    for (row, slot) in taking {
+        let entity = entities
+            .entry(values(row, &entity_at))
+            .or_insert_with(|| Entity::new(sub_queries.count()));
+        entity.expire(row.at, correlation.within);
+        entity.push(row, slot);
+        if entity.satisfied(correlation, &sub_queries, required, slot) {
             completed.push(row.clone());
-            matches.clear();
+            entity.clear();
         }
     }
     Ok(completed)
 }
 
-/// The sub-query `row` is a match of: its label when the correlation names it;
-/// the one label for an unlabelled row of a one-label correlation; else none.
-fn label_of<'a>(correlation: &'a Correlation, row: &Observation) -> Option<&'a str> {
-    match row.label.as_deref() {
-        Some(label) => correlation
-            .labels
+/// The sub-queries of a correlation: each distinct label has a slot, the
+/// index of its first place in `labels`.
+struct SubQueries<'a> {
+    labels: &'a [String],
+    /// Per place in `labels`, the slot of its label.
+    slot_of_place: Vec<usize>,
+    /// The slots, each once.
+    distinct: Vec<usize>,
+}
+
+impl<'a> SubQueries<'a> {
+    fn of(correlation: &'a Correlation) -> Self {
+        let labels = correlation.labels.as_slice();
+        let slot_of_place: Vec<usize> = labels
             .iter()
-            .find(|named| named.as_str() == label)
-            .map(String::as_str),
-        None => match correlation.labels.as_slice() {
-            [only] => Some(only.as_str()),
-            _ => None,
-        },
+            .map(|label| labels.iter().position(|named| named == label).unwrap_or(0))
+            .collect();
+        let distinct = slot_of_place
+            .iter()
+            .enumerate()
+            .filter(|(place, slot)| place == *slot)
+            .map(|(place, _)| place)
+            .collect();
+        Self {
+            labels,
+            slot_of_place,
+            distinct,
+        }
+    }
+
+    /// How many places `labels` has: the length of `counts`.
+    fn count(&self) -> usize {
+        self.labels.len()
+    }
+
+    /// The sub-query `row` is a match of: its label when the correlation names
+    /// it; the one place for an unlabelled row of a one-label correlation;
+    /// else none.
+    fn of_row(&self, row: &Observation) -> Option<usize> {
+        match row.label.as_deref() {
+            Some(label) => self.labels.iter().position(|named| named == label),
+            None if self.labels.len() == 1 => Some(0),
+            None => None,
+        }
+        .map(|place| self.slot_of_place[place])
     }
 }
 
-/// Whether a match at `old` is still in view of one at `now`: strictly less
-/// than `within` before it. A window that overflows the clock never ends.
-fn inside(old: Timestamp, now: Timestamp, correlation: &Correlation) -> bool {
-    old.checked_add(correlation.within)
-        .map_or(true, |end| now < end)
+/// What one entity has matched that is still in view.
+struct Entity<'a> {
+    /// The matches in view, oldest first, with their slots.
+    recent: VecDeque<(&'a Observation, usize)>,
+    /// How many of them each slot has.
+    counts: Vec<usize>,
 }
 
-/// Whether the matches in view satisfy the correlation.
-fn satisfied(
-    correlation: &Correlation,
-    required: usize,
-    matches: &VecDeque<(&Observation, &str)>,
-) -> bool {
-    if correlation.ordered {
+impl<'a> Entity<'a> {
+    fn new(places: usize) -> Self {
+        Self {
+            recent: VecDeque::new(),
+            counts: vec![0; places],
+        }
+    }
+
+    /// Drops the matches that are `within` or more before `now`. A window that
+    /// overflows the clock never ends.
+    fn expire(&mut self, now: Timestamp, within: Duration) {
+        while let Some((old, slot)) = self.recent.front().copied() {
+            if old.at.checked_add(within).map_or(true, |end| now < end) {
+                break;
+            }
+            self.recent.pop_front();
+            self.counts[slot] -= 1;
+        }
+    }
+
+    fn push(&mut self, row: &'a Observation, slot: usize) {
+        self.recent.push_back((row, slot));
+        self.counts[slot] += 1;
+    }
+
+    fn clear(&mut self) {
+        self.recent.clear();
+        self.counts.fill(0);
+    }
+
+    /// Whether the matches in view satisfy the correlation, the new one being
+    /// of `slot`.
+    fn satisfied(
+        &self,
+        correlation: &Correlation,
+        sub_queries: &SubQueries<'_>,
+        required: usize,
+        slot: usize,
+    ) -> bool {
+        let every_label_has_its_count = sub_queries
+            .distinct
+            .iter()
+            .all(|wanted| self.counts[*wanted] >= required);
+        if !every_label_has_its_count {
+            return false;
+        }
+        if !correlation.ordered {
+            return true;
+        }
+        // A completion ends at the new match, so at the last label.
+        let last = sub_queries.slot_of_place[sub_queries.labels.len() - 1];
+        if slot != last {
+            return false;
+        }
         // The earliest completion: each label in turn takes the first
         // `required` of its matches after the previous label's.
         let mut stage = 0;
         let mut found = 0;
-        for (_, label) in matches {
-            if correlation.labels.get(stage).map(String::as_str) == Some(*label) {
+        for (_, matched) in &self.recent {
+            if sub_queries.slot_of_place.get(stage) == Some(matched) {
                 found += 1;
                 if found == required {
                     stage += 1;
@@ -133,22 +231,13 @@ fn satisfied(
                 }
             }
         }
-        stage == correlation.labels.len()
-    } else {
-        correlation.labels.iter().all(|wanted| {
-            matches
-                .iter()
-                .filter(|(_, label)| *label == wanted.as_str())
-                .count()
-                >= required
-        })
+        stage == sub_queries.labels.len()
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::time::Duration;
 
     const T0: &str = "2026-12-01T00:00:00Z";
     const MIN: u64 = 60;
@@ -504,6 +593,40 @@ mod tests {
             forward
         );
         assert_eq!(seconds(&forward), [MIN, 3 * MIN]);
+    }
+
+    #[test]
+    fn a_label_named_twice_is_one_sub_query_unordered_and_two_steps_ordered() {
+        let rows = [row("a", "h", 0), row("b", "h", 1), row("a", "h", 2)];
+        // Unordered, `a` is one sub-query: a and b complete it at the b.
+        let unordered = ten_minutes(&["a", "b", "a"], 1, false);
+        assert_eq!(seconds(&completed(&unordered, &rows)), [1]);
+        // Ordered, a then b then a again: the last a completes it.
+        let ordered = ten_minutes(&["a", "b", "a"], 1, true);
+        assert_eq!(seconds(&completed(&ordered, &rows)), [2]);
+        let wrong = [row("a", "h", 0), row("a", "h", 1), row("b", "h", 2)];
+        assert_eq!(completed(&ordered, &wrong), vec![]);
+    }
+
+    #[test]
+    fn the_counts_follow_the_window_as_matches_leave_it() {
+        // Two of each within 10 minutes. The first a leaves before the end,
+        // so the counts must drop with it: a(0) b(1) a(11) b(12) is not two
+        // of each in view, while a(0) b(1) a(2) b(3) is.
+        let two = ten_minutes(&["a", "b"], 2, false);
+        let aged = [
+            row("a", "h", 0),
+            row("b", "h", MIN),
+            row("a", "h", 11 * MIN),
+            row("b", "h", 12 * MIN),
+        ];
+        assert_eq!(completed(&two, &aged), vec![]);
+        // And a completion resets them: nothing carries into the next.
+        let rows: Vec<_> = [("a", 0), ("a", 1), ("b", 2), ("b", 3), ("b", 4), ("a", 5)]
+            .iter()
+            .map(|(l, s)| row(l, "h", s * MIN))
+            .collect();
+        assert_eq!(seconds(&completed(&two, &rows)), [3 * MIN]);
     }
 
     #[test]

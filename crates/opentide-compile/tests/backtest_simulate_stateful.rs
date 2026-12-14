@@ -155,7 +155,7 @@ proptest! {
     }
 
     #[test]
-    fn a_longer_correlation_window_never_lowers_a_one_match_count_below_the_matches(
+    fn with_one_label_and_one_match_required_every_labelled_row_completes_whatever_the_window(
         input in step_events(),
         within in prop::sample::select(vec![0u64, 60, 3_600]),
         ordered in any::<bool>(),
