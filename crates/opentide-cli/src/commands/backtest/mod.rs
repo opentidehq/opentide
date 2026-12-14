@@ -429,7 +429,8 @@ fn run_measure(
         }
         Err(error) => return Err(Box::new(Report::error(COMMAND, error.to_string()))),
     };
-    Ok(report::report(
+    let missing = samples_missing(request, &results);
+    let mut report = report::report(
         args,
         request,
         window,
@@ -437,7 +438,42 @@ fn run_measure(
         secrets(owned, routed, &environment),
         config.backtest.max_exception_days,
         cx,
-    ))
+    );
+    report.warnings.extend(missing);
+    Ok(report)
+}
+
+/// The warnings of a run that asked for grouping keys (`--samples N`) and
+/// measured a result that has none: `samples` stays absent from it, never an
+/// empty list that reads as "no values", and this says why. A result that was
+/// not measured (skipped, unsupported, unreachable) has no keys to give and
+/// says nothing here.
+fn samples_missing(
+    request: &Request,
+    results: &[opentide_compile::backtest::BacktestResult],
+) -> Vec<String> {
+    if request.samples == 0 {
+        return Vec::new();
+    }
+    results
+        .iter()
+        .filter(|result| result.measurement.fidelity.is_some() && result.samples.is_empty())
+        .map(|result| {
+            let why = match result.measurement.plan {
+                Some(opentide_compile::backtest::PlanKind::Native) => {
+                    "the platform's own backtest returns no grouping keys"
+                }
+                _ if result.measurement.interval.is_some() => {
+                    "the result is extrapolated from a sample of runs"
+                }
+                _ => "the rule's alerts are not grouped by a column",
+            };
+            format!(
+                "--samples: no grouping keys for {} on {}: {why}",
+                result.rule.name, result.tenant
+            )
+        })
+        .collect()
 }
 
 /// The values of the variables the measured tenants' setups name, which no

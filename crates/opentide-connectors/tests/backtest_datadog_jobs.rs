@@ -2179,6 +2179,7 @@ async fn executed(
         window: &window,
         budget,
         cache: &NoCache,
+        samples: 0,
     };
     let cx = TenantContext {
         cancel,

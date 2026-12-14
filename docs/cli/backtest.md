@@ -61,7 +61,7 @@ Without `--plan`, a run measures each rule on each tenant it reaches: it builds 
 - **A change to `.opentide/configurations/`** is noted on every result as `config_changed`: budgets, exceptions and platform settings are read from the base's copy in CI, so the change's own effect is not measured until it merges (with `--changed`, the whole folder is read from the base commit through git, so a change cannot edit its own budget or tenants; a symlink there is a changed entry, never followed, and a link or submodule committed in the base's folder is refused with exit 2). With no base to read (a branch's first push, a root commit) the working tree's configuration applies and the report says so; a base without a configuration folder defines no tenants, so nothing is measured, and the report says so. When the change adds an exception that would cover an over-budget result, the result is still `over` and carries `exception_pending`.
 - **A renamed rule is one rule.** A deleted and an added file with the same `metadata.uuid` are paired as a modification of the old file: a pure rename is `unchanged`, a rename with edits is measured against the old file's text on the base.
 - **The data retention** is read once per tenant, never once per rule, and only when a rule has to be measured: a run whose measurements are all cached sends nothing. A tenant that refuses it leaves the retention unknown for the run; the rule is still measured.
-- **`--samples`** is accepted; the grouping keys it adds to the table and the JSON are added with the platforms that report them.
+- **`--samples N`** adds the top `N` grouping values of each measured result: the values of the alert model's grouping columns that raised the most alerts, with their counts and nothing else (never a row). The executor tallies them while it replays, in bounded memory: past 10,000 distinct values the counts of the rarest are upper bounds. Most alerts first, ties by value. A result that has none (a platform's own backtest, a result extrapolated from a sample of runs, a rule whose alerts are not grouped by a column) has no `samples`, never an empty list, and the report carries a warning that says why. A cached measurement taken without `--samples` does not answer a request for them: the tenant is asked again.
 
 ## The cache
 
@@ -119,13 +119,13 @@ Brute force against Entra ID  sentinel-prod  no_data         0.0     0  5 / 25  
 - `new` is a rule with no base on the tenant. A result nothing was measured for (`unsupported`, `unreachable`) has `-` for the numbers, the base and the fidelity.
 - A result at level `off` is not a row. A table of nothing above `off` says so in one line.
 
-`--samples N` adds, under the table, the N noisiest grouping keys of each result that has them: the entities that raised the most alerts, the values of the alert model's grouping columns, joined by ` / `.
+`--samples N` adds, under the table, the top N grouping values of each result that has them (most alerts first, ties by value), the values of the alert model's grouping columns joined by ` / `, with the number of alerts each raised.
 
 ### JSON
 
 The report is `{window, results, summary}`; each result is the document of [the backtest document](./json-output.md#the-backtest-document). Results at every level are listed, `off` included. `summary` counts every status, zeros included, in the order `within`, `over`, `grandfathered`, `excepted`, `incomplete`, `no_data`, `unsupported`, `unreachable`, `would_deactivate`, `skipped`. Durations are written as in `backtest.toml` (`5m`, `2h`, `1d`) and instants in RFC 3339. The document validates against the `BacktestReport` schema of `opentide --json commands`.
 
-`--samples N` adds a `samples` list to a result, `[{"key": ["host-1", "alice"], "alerts": 212}]`. Without it the key is absent.
+`--samples N` adds a `samples` list to a result, `[{"key": ["host-1", "alice"], "alerts": 212}]`, the top N values, most alerts first. Without it, and for a result that has no keys, the key is absent.
 
 ### Markdown
 

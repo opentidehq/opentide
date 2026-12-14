@@ -1,0 +1,4 @@
+- **`opentide backtest --samples N` lists the top grouping values of each rule** ([#3761](https://github.com/opentidehq/opentide/issues/3761)). The values of the alert model's grouping columns that raised the most alerts, with their counts and never a row, in the JSON and the table (the Markdown and SARIF reports never carry them).
+  - A result with no grouping keys to count (a platform's own backtest, a result extrapolated from a sample of runs, a rule not grouped by a column) has no `samples`, and the report warns why
+  - A cached measurement taken without `--samples` does not answer a request for them
+  - The MCP `backtest_rule` tool's `samples` argument (0 to 20) returns them

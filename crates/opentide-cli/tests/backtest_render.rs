@@ -57,6 +57,8 @@ fn measurement(daily: &[u32]) -> Measurement {
         }),
         would_deactivate: false,
         phase_peak: None,
+        samples: Vec::new(),
+        samples_asked: 0,
     }
 }
 
@@ -76,6 +78,8 @@ fn unmeasured() -> Measurement {
         schedule_summary: None,
         would_deactivate: false,
         phase_peak: None,
+        samples: Vec::new(),
+        samples_asked: 0,
     }
 }
 

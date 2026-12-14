@@ -2389,6 +2389,7 @@ async fn run_replay(stand: &Stand) -> Result<opentide_compile::backtest::Measure
         window: &window,
         budget: None,
         cache: &NoCache,
+        samples: 0,
     };
     execute(&elastic::Elastic, stand.cx(), &plan, input).await
 }

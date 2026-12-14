@@ -509,6 +509,8 @@ async fn one(
             measurement.notes.push(*note);
         }
     }
+    // The grouping keys are the result's, not the measurement's.
+    let samples = std::mem::take(&mut measurement.samples);
     BacktestResult {
         rule: entry.rule.clone(),
         platform: entry.platform,
@@ -529,7 +531,7 @@ async fn one(
         budget: budget.clone(),
         breaches: graded.breaches,
         exception: graded.exception,
-        samples: Vec::new(),
+        samples,
         cause,
     }
 }
@@ -597,7 +599,15 @@ async fn measure_head(
         .get(entry.platform.as_str())
         .and_then(|platform| platform.backtester())
         .ok_or_else(|| Failed::Unsupported(format!("{} has no backtest yet", entry.platform)))?;
-    measure_rule(shared, entry, head, extracted, backtester, connection).await
+    measure_rule(
+        shared,
+        entry,
+        head,
+        extracted,
+        backtester,
+        (connection, shared.request.samples),
+    )
+    .await
 }
 
 /// The base measured over the same window, when it can be: a base that cannot
@@ -626,9 +636,17 @@ async fn measure_base(
     )?;
     let extracted =
         opentide_compile::backtest::extract::extract(entry.platform, &block, &setup).ok()?;
-    measure_rule(shared, entry, base_rule, &extracted, backtester, connection)
-        .await
-        .ok()
+    // The base is measured for its counts: no grouping keys.
+    measure_rule(
+        shared,
+        entry,
+        base_rule,
+        &extracted,
+        backtester,
+        (connection, 0),
+    )
+    .await
+    .ok()
 }
 
 /// The tenant's `setup`, for an extraction.
@@ -714,7 +732,7 @@ async fn measure_rule(
     rule: &Rule,
     extracted: &Extracted,
     backtester: &dyn Backtester,
-    connection: &Connection,
+    (connection, samples): (&Connection, u32),
 ) -> Result<Measurement, Failed> {
     let Prepared {
         compiled,
@@ -758,6 +776,7 @@ async fn measure_rule(
         window: shared.window,
         budget,
         cache: &scoped,
+        samples,
     };
     // The cache first: a measurement that is kept asks the tenant for nothing,
     // its retention included. The retention is read only for a rule that has
