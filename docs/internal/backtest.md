@@ -926,3 +926,26 @@ the capability stays `no` until issue 18).
 - **Read-only list** is by endpoint: event definitions (`events/definitions`, `/execute`), notifications, streams,
   views, and the verbs `PUT`, `DELETE`, `PATCH`.
 - **Least privilege:** a token that may search the streams; no write permission on definitions, notifications or streams.
+
+## 04d. Enumerating a schedule's runs
+
+Issue [#3750](https://github.com/opentidehq/opentide/issues/3750) fills `Schedule::runs` (`crates/opentide-compile/src/backtest/schedule.rs`
+and `schedule/`). It returns the runs whose time is in the window's `[from, to)`, in order, each with its read span
+`[t - delay - lookback, t - delay)`. No time zone database and no new crate: dates are integer arithmetic (`civil.rs`).
+
+| Schedule | Run times |
+|---|---|
+| `Interval` | `anchor + k * every` for every integer `k`: an anchor moves the runs by its remainder over `every` (an anchor of `every` is zero). `active` keeps `[from, to)` of it; `mask` keeps the runs a recurrence names |
+| `Cron`, 5 fields (Splunk) | Vixie: both day fields restricted is *either* (a field starting with `*`, a step on it included, makes it *both*); `0` and `7` are Sunday; a step restarts each hour (`*/7` is `:56` then `:00`) |
+| `Cron`, 6 or 7 fields (Graylog) | Quartz: seconds, `?`, `L`, `L-n`, `nL`, `n#k`, a year; Sunday is 1; both day fields set must both match |
+| `Recurrence` (Datadog) | `FREQ` `SECONDLY` to `WEEKLY` with `INTERVAL`, `UNTIL`, `WKST`, `BYSECOND`, `BYMINUTE`, `BYHOUR`, `BYDAY`, from `start`, else from the anchor (**unverified**) |
+| `Streaming` | no runs: an empty list, not an error |
+
+Exabeam's mask (`day`, `week`, `month`, `days` over `HH:MMZ-HH:MMZ`): the end is exclusive (**unverified**, as `Extracted::unverified`
+says) and an overnight span (`from` later than `to`) runs to midnight and from midnight on the day after, its days naming the day it
+starts (also **unverified**). The anchor moves nothing for a cron expression, which names its times.
+
+**Not modelled, each named** (`NotModelled`, never a guess): an interval of zero, a time zone other than UTC (#3710), an expression
+or rule it cannot read, a Quartz `W`, a recurrence rule with `COUNT`, `BYMONTH`, `BYMONTHDAY`, `BYYEARDAY`, `BYWEEKNO`, `BYSETPOS` or an
+ordinal `BYDAY`, `MONTHLY` and `YEARLY`, and more than 1,000,000 runs. A 1-minute interval over 90 days is 129,600 runs.
+
