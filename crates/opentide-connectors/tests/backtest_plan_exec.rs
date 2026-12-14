@@ -60,6 +60,7 @@ fn extracted() -> Extracted {
         unverified: Vec::new(),
         not_counted: None,
         append_search: None,
+        scope: Vec::new(),
     }
 }
 

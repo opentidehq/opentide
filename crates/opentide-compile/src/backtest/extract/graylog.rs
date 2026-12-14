@@ -56,6 +56,20 @@ const DEFAULT_TIMEZONE: &str = "UTC";
 /// `modifiers::rule_for_tenant` returns it for a tenant, with that tenant's
 /// `setup` (`streams` is its default stream aliases).
 pub(super) fn extract(block: &Json, tenant_setup: &Json) -> Result<Extracted, Unsupported> {
+    // Deploy sends `stream_categories` beside `streams`, and the deployed
+    // definition searches every stream of each category. Graylog's search API
+    // as the replay uses it (`/api/search/messages`, `/api/search/aggregate`)
+    // is not recorded to take categories, so the replay could only read the
+    // listed streams or, with none, every stream: a count that is never the
+    // definition's. The rule is unsupported, not approximated.
+    let categories = list(block.get("stream_categories"));
+    if !categories.is_empty() {
+        return Err(Unsupported::Kind(format!(
+            "stream_categories [{}] are searched by the deployed definition and are not read by \
+             the replay, so its count would not be the definition's",
+            categories.join(", ")
+        )));
+    }
     let schedule = block
         .get("schedule")
         .filter(|schedule| schedule.as_object().is_some());
@@ -143,6 +157,9 @@ pub(super) fn extract(block: &Json, tenant_setup: &Json) -> Result<Extracted, Un
         unverified,
         not_counted,
         append_search: None,
+        // The block's own streams, as deploy sends them; the tenant's default
+        // is the backtester's when this is empty.
+        scope: list(block.get("streams")),
     })
 }
 
@@ -196,21 +213,17 @@ fn list(value: Option<&Json>) -> Vec<String> {
 }
 
 /// Where the rule's source is named and how often a message is read: the
-/// streams (the block's, else the tenant's) and stream categories, and the hop
+/// streams (the block's, else the tenant's), and the hop
 /// count of a window longer than the interval. The stream aliases are resolved
 /// per tenant as deploy resolves them, which extraction does not do.
 fn source_note(block: &Json, tenant_setup: &Json, schedule: &Schedule) -> Option<String> {
     let streams = default_streams(list(block.get("streams")), Some(tenant_setup));
-    let categories = list(block.get("stream_categories"));
     let mut parts = Vec::new();
     if !streams.is_empty() {
         parts.push(format!(
             "stream aliases {} (resolved per tenant)",
             streams.join(", ")
         ));
-    }
-    if !categories.is_empty() {
-        parts.push(format!("stream categories {}", categories.join(", ")));
     }
     let mut note =
         (!parts.is_empty()).then(|| format!("the definition searches {}", parts.join(" and ")));
@@ -277,6 +290,24 @@ mod tests {
             }
             other => panic!("{other:?}"),
         }
+    }
+
+    #[test]
+    fn the_scope_is_the_streams_the_block_names_not_the_tenants() {
+        let scope = |block: &str, setup: &str| {
+            extract(&Json::parse(block).unwrap(), &Json::parse(setup).unwrap())
+                .unwrap()
+                .scope
+        };
+        let tenant = r#"{"streams":["sysmon"]}"#;
+        assert_eq!(
+            scope(r#"{"query":"x","streams":["a","b"]}"#, tenant),
+            ["a", "b"]
+        );
+        assert_eq!(scope(r#"{"query":"x","streams":"a"}"#, tenant), ["a"]);
+        // None named: the tenant's default is the backtester's.
+        assert!(scope(r#"{"query":"x"}"#, tenant).is_empty());
+        assert!(scope(r#"{"query":"x","streams":[]}"#, tenant).is_empty());
     }
 
     #[test]
@@ -494,20 +525,22 @@ mod tests {
     }
 
     #[test]
-    fn stream_categories_are_named_too() {
-        let note = ok(r#"{"query":"x","stream_categories":["network"]}"#).source_note;
+    fn stream_categories_make_the_rule_unsupported_alone_or_beside_streams() {
         assert_eq!(
-            note.as_deref(),
-            Some("the definition searches stream categories network")
+            kind(run(r#"{"query":"x","stream_categories":["network"]}"#)),
+            "stream_categories [network] are searched by the deployed definition and are not \
+             read by the replay, so its count would not be the definition's"
         );
-        let note = ok(r#"{"query":"x","streams":["a"],"stream_categories":["b","c"]}"#).source_note;
         assert_eq!(
-            note.as_deref(),
-            Some(
-                "the definition searches stream aliases a (resolved per tenant) and stream \
-                 categories b, c"
-            )
+            kind(run(
+                r#"{"query":"x","streams":["a"],"stream_categories":["b","c"]}"#
+            )),
+            "stream_categories [b, c] are searched by the deployed definition and are not \
+             read by the replay, so its count would not be the definition's"
         );
+        // Empty or null names none.
+        assert!(run(r#"{"query":"x","stream_categories":[]}"#).is_ok());
+        assert!(run(r#"{"query":"x","stream_categories":null}"#).is_ok());
     }
 
     #[test]

@@ -335,6 +335,7 @@ impl Stand {
 
 fn rows_request(from: &str, to: &str) -> RowsRequest {
     RowsRequest {
+        scope: Vec::new(),
         text: QUERY.into(),
         language: LanguageId::Lucene,
         span: span(from, to),
@@ -1505,6 +1506,7 @@ async fn a_cancelled_run_does_not_wait_for_a_slot_and_starts_nothing() {
 
 fn source_request(count_query: &str) -> SourceRequest {
     SourceRequest {
+        scope: Vec::new(),
         language: LanguageId::Lucene,
         filter: SourceFilter::new(["opentide"], count_query),
         span: span("2026-12-01T10:00:00Z", "2026-12-01T11:00:00Z"),
@@ -1658,6 +1660,7 @@ async fn the_retention_is_the_platforms_30_days_and_no_request_is_sent() {
 async fn there_is_no_count_per_bin_and_no_native_backtest() {
     let stand = Stand::new().await;
     let bins = BinsRequest {
+        scope: Vec::new(),
         text: QUERY.into(),
         language: LanguageId::Lucene,
         span: day().span,

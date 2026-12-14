@@ -968,9 +968,8 @@ the capability stays `no` until issue 18).
   clamped to `[start, end)` besides.
 - **No query edits.** Graylog's time range is the request's, so a Lucene query is sent as written and is not rebased;
   there is no syntax-tree edit to make. A query Graylog cannot parse is its `400`, `Refused`.
-- **Streams** are the tenant's `streams` aliases through `resolve_streams` (a source count: its own `sources`). A rule's
-  own `streams` is not on `RowsRequest`/`BinsRequest`, so it is read over the tenant's (as Elastic's `index`); a shared
-  type change for 07 if it matters. `stream_categories` are not read.
+- **Streams** are the request's `scope` (the aliases the block names; #3719) through `resolve_streams`, else the tenant's
+  default, as deploy falls back; a source count with no `scope` uses its filter's `sources`. `stream_categories` are not read.
 - **Failures.** 401/403 `Authentication`; 408/429/502/503 resent through the pacer after `Retry-After`, then
   `Inconclusive`; 504 or no answer in the client's wait (`Limits.request_timeout`, 90 s, which `backtest_connection` applies to the tenant's read timeout; no request sets a timeout of its own) is never resent: `truncated` when
   rows were read, else `Inconclusive` (never `unreachable`). An answer with a non-empty `errors` is `partial`. Unset
@@ -980,6 +979,45 @@ the capability stays `no` until issue 18).
 - **Read-only list** is by endpoint: event definitions (`events/definitions`, `/execute`), notifications, streams,
   views, and the verbs `PUT`, `DELETE`, `PATCH`.
 - **Least privilege:** a token that may search the streams; no write permission on definitions, notifications or streams.
+
+## 11g. The rule's own sources: `scope` (#3719)
+
+A rule can name where it reads in its block (Elastic's `index` or `data_view_id`, Graylog's `streams`), not in its query.
+`Extracted.scope` holds what the block names as deploy sends it, empty when it names none; the planner copies it to
+`RowsRequest`, `BinsRequest` and `SourceRequest`; the Elastic and Graylog backtesters read it when it is not empty and the
+tenant's default otherwise. Every other platform names its sources in the query text and ignores it.
+
+- **Elastic.** ES|QL has none (its `FROM`). Deploy sends the data view and leaves `index` out when a block has both, so
+  the view wins: its scope is the marker `#data_view:<id>` (`DATA_VIEW_SCOPE_PREFIX`; `#` is not valid in an index name).
+  The native preview ignores the marker and runs the rule as deployed. A replay resolves it before any search:
+  `Backtester::scope` (a defaulted trait method; the executor calls it once per execution that is not native, through the
+  same pace, deadline and cancellation as a search, and sends the requests with what it returns). Elastic reads the view
+  with the `GET` `validate --live` sends and replays over its `title` (the index pattern) only when the view defines no
+  `runtimeFieldMap`, **unverified for exotic views** (an alias, a cross-cluster pattern). Any other outcome is
+  `ExecError::Unsupported(UnsupportedScope)` with a fixed word (`data_view_runtime_fields`, `data_view_unreadable`),
+  decided before a search is sent, for a view that defines runtime fields, that Kibana refuses to this credential (403) or
+  does not have (404), or that does not read as a view: the result is `unsupported`, never `unreachable`, because a
+  read-only credential, which the spec recommends, may be refused the view. The read is **sent once** (`data_view_once`: the
+  transport does not resend it, because a resend would not pass the executor's pacer) and its other outcomes are mapped as a
+  search's are: a `401` is the credential (`unreachable`, `credentials`); a `429` is the quota and a gateway answer or no
+  answer in time a timeout, each an `incomplete` result with nothing searched; any other server error is the tenant's
+  (`unreachable`, with its status): it is transient, not a fact about the rule, so only the definite answers above are
+  `unsupported`. An unset credential, an unreachable tenant and a cancelled run are the tenant's. The
+  resolution is read once per execution and its self-check fallback reuses it (one `GET`, not one per chunk or per
+  fallback); a later execution of another rule on the same view reads it again.
+  The one place that reads the marker is `resolve_scope`, beside a guard in `indices()` that refuses an unresolved marker.
+- **Graylog.** The block's `streams`, as deploy sends them; the tenant's `streams` when it names none. Aliases are resolved
+  through the tenant's `stream_ids` table **only**, as deploy does: a raw 24-hex id is refused (`graylog_alias_unknown`).
+  A rule with `stream_categories` is `Unsupported` at extraction: the deployed definition searches every stream of each
+  category, and the search API is not recorded to take them, so the replay would read the listed streams or, with none,
+  every stream.
+- **Data presence is not wired here.** No production plan sends a `SourceRequest` for Elastic or Graylog yet (#3763), so the
+  scope precedence in `source_events` is reached from tests only. When #3763 wires it, a native data-view plan's count
+  carries the marker and is dropped as auxiliary, which is safe and wants a test there.
+- **Tests.** `crates/opentide-compile/tests/backtest_scope.rs` (extraction agrees with the compiler's body and
+  `stream_aliases`), the extraction unit tests and fixtures, the planner's scope test, the executor tests of `scope`
+  (`backtest_exec.rs`), and `backtest_elastic.rs`/`backtest_graylog.rs` (a block-named index or stream is the one queried; each
+  data-view outcome, through the executor).
 
 ## 04d. Enumerating a schedule's runs
 
