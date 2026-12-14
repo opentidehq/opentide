@@ -1,4 +1,383 @@
-//! `opentide backtest` (epic #3632): how a backtest reads is
-//! [`render`]; the command that produces the results is #3647.
+//! `opentide backtest` (epic #3632, `specs/backtest.md`): the rules a change
+//! touches (or the whole catalogue), each replayed on the tenants its release
+//! would deploy it to over a past window, and the alerts counted, not the
+//! rows. How a backtest reads is [`render`]; this module decides **which**
+//! rules and tenants to measure.
+//!
+//! The command is hidden until it is complete (#3667). Today it runs the
+//! selection, the routing and the extraction of each rule's schedule and
+//! alert model, and `--plan` prints them: no tenant, no credential, no
+//! network. A run that would measure refuses with exit 2
+//! (`operation_unsupported`) until the planner and the executor are in, so a
+//! half-finished release never pretends to measure.
+//!
+//! | Module | Holds |
+//! |---|---|
+//! | [`select`] | `--changed`, `--all`, `--file`, `--uuid`: the rules to look at, with a changed rule's base |
+//! | [`route`] | where each rule is measured: the tenants its release reaches, retired, inert, unrouted |
+//! | [`config`] | `backtest.toml`, read and validated (exit 2 when it fails) |
+//! | [`plan`] | the `--plan` document and its text |
 
+use std::path::Path;
+
+use opentide_compile::Owned;
+use opentide_compile::backtest::Window;
+use opentide_schema::configuration::backtest::BacktestConfig;
+use opentide_schema::vocab::Vocabularies;
+
+use super::result::ExitCode;
+use super::{Report, placement};
+use crate::env::Env;
+use crate::envelope::{Failure, code};
+
+pub mod config;
+pub mod plan;
 pub mod render;
+pub mod route;
+pub mod select;
+
+/// The command path.
+pub const COMMAND: &str = "backtest";
+
+/// `--format`'s values.
+pub const FORMATS: [&str; 4] = ["table", "json", "markdown", "sarif"];
+
+/// `failure.code` of a run that could not measure yet.
+pub const OPERATION_UNSUPPORTED: &str = "operation_unsupported";
+
+/// The command's arguments, as the command line spells them.
+#[derive(Clone, Debug, Default)]
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "each bool is one flag of the command line, as `--plan` and `--no-base` are"
+)]
+pub struct Args {
+    /// `--platform`: only these platforms; every platform when empty.
+    pub platforms: Vec<String>,
+    /// `--tenant`: only these tenants (by name); never adds one.
+    pub tenants: Vec<String>,
+    /// `--changed`.
+    pub changed: bool,
+    /// `--all`.
+    pub all: bool,
+    /// `--file`.
+    pub files: Vec<String>,
+    /// `--uuid`.
+    pub uuids: Vec<String>,
+    /// `--window`: `14d`.
+    pub window: Option<String>,
+    /// `--from`: `YYYY-MM-DD`.
+    pub from: Option<String>,
+    /// `--to`: `YYYY-MM-DD`.
+    pub to: Option<String>,
+    /// `--phases`.
+    pub phases: Option<String>,
+    /// `--no-base`.
+    pub no_base: bool,
+    /// `--as-deployed`.
+    pub as_deployed: bool,
+    /// `--plan`.
+    pub plan: bool,
+    /// `--calibrate`.
+    pub calibrate: bool,
+    /// `--samples`.
+    pub samples: Option<String>,
+    /// `--format`.
+    pub format: Option<String>,
+    /// `--output`.
+    pub output: Option<String>,
+}
+
+/// What the command reads besides its arguments.
+pub struct Context<'a> {
+    /// `--repo`.
+    pub repo: Option<&'a str>,
+    /// The environment.
+    pub env: &'a Env,
+    /// The working directory.
+    pub cwd: &'a Path,
+    /// `--proxy`.
+    pub proxy: Option<&'a str>,
+    /// The running opentide's version.
+    pub version: &'a str,
+    /// Whether Ctrl-C was pressed.
+    pub interrupted: &'a (dyn Fn() -> bool + Sync),
+    /// Now: the window ends at the last UTC midnight an hour before it, and an
+    /// exception's expiry is read against its day. The host reads the clock
+    /// once and passes it, so a test pins it.
+    pub now: jiff::Timestamp,
+}
+
+/// Which rules a run looks at.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Scope {
+    /// `--changed`: the rules the change touches.
+    Changed,
+    /// `--all`: the whole catalogue.
+    All,
+    /// `--file` and `--uuid`: the rules they name.
+    Named,
+}
+
+/// The arguments, checked: what the run does and over which window.
+#[derive(Clone, Debug)]
+pub struct Request {
+    /// Which rules.
+    pub scope: Scope,
+    /// The window the run measures, or `None` for `[backtest] window`.
+    pub window: WindowSpec,
+    /// `--phases`.
+    pub phases: u32,
+    /// `--samples`.
+    pub samples: u32,
+    /// `--format`; `table` by default.
+    pub format: render::Format,
+}
+
+/// The window a run asked for.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum WindowSpec {
+    /// `--window`'s days, or `[backtest] window` (`None`), ending before now.
+    Days(Option<u32>),
+    /// `--from` and `--to`: whole days, explicitly.
+    Between(jiff::civil::Date, jiff::civil::Date),
+}
+
+impl WindowSpec {
+    /// The window, `days` being `[backtest] window` when the run names none.
+    ///
+    /// # Errors
+    ///
+    /// The message of a `--from`/`--to` that is not a window of whole days
+    /// (an empty or longer than 90 days one).
+    pub fn window(self, now: jiff::Timestamp, days: u32) -> Result<Window, String> {
+        match self {
+            Self::Days(own) => Ok(Window::ending_before(now, own.unwrap_or(days))),
+            Self::Between(from, to) => {
+                let midnight = |date: jiff::civil::Date| {
+                    jiff::tz::Offset::UTC
+                        .to_timestamp(date.at(0, 0, 0, 0))
+                        .map_err(|error| error.to_string())
+                };
+                let window = Window::new(midnight(from)?, midnight(to)?)
+                    .map_err(|error| error.to_string())?;
+                if window.days() > opentide_schema::configuration::backtest::MAX_WINDOW_DAYS {
+                    return Err(format!(
+                        "--from and --to span {} days; the longest window is {}",
+                        window.days(),
+                        opentide_schema::configuration::backtest::MAX_WINDOW_DAYS
+                    ));
+                }
+                Ok(window)
+            }
+        }
+    }
+}
+
+/// A usage error: exit 2, naming the option.
+fn usage(argument: &str, message: impl Into<String>, failure_code: &str) -> Report {
+    let mut failure = Failure::new(failure_code, message);
+    failure.argument = Some(argument.to_owned());
+    Report::failed(COMMAND, ExitCode::Usage, failure)
+}
+
+/// `value` as a count of at least 1.
+fn count(argument: &str, value: &str) -> Result<u32, Box<Report>> {
+    match value.parse::<u32>() {
+        Ok(count) if count >= 1 => Ok(count),
+        _ => Err(Box::new(usage(
+            argument,
+            format!("{argument} must be a whole number of at least 1, not {value}"),
+            code::USAGE_INVALID_VALUE,
+        ))),
+    }
+}
+
+/// `value` as a calendar day.
+fn day(argument: &str, value: &str) -> Result<jiff::civil::Date, Box<Report>> {
+    value.parse::<jiff::civil::Date>().map_err(|_| {
+        Box::new(usage(
+            argument,
+            format!("{argument} must be a date as YYYY-MM-DD, not {value}"),
+            code::USAGE_INVALID_VALUE,
+        ))
+    })
+}
+
+impl Args {
+    /// The usage errors the arguments make on their own, before anything is
+    /// read, and the request they are otherwise.
+    ///
+    /// # Errors
+    ///
+    /// The report of the usage error (exit 2).
+    pub fn check(&self) -> Result<Request, Box<Report>> {
+        if self.calibrate {
+            return Err(Box::new(usage(
+                "--calibrate",
+                "--calibrate is not available yet",
+                code::USAGE_ERROR,
+            )));
+        }
+        let named = !self.files.is_empty() || !self.uuids.is_empty();
+        if self.changed && named {
+            return Err(Box::new(usage(
+                "--changed",
+                "--changed cannot be combined with --file or --uuid",
+                code::USAGE_ERROR,
+            )));
+        }
+        if self.all && (self.changed || named) {
+            return Err(Box::new(usage(
+                "--all",
+                "--all cannot be combined with --changed, --file or --uuid",
+                code::USAGE_ERROR,
+            )));
+        }
+        let scope = if self.changed {
+            Scope::Changed
+        } else if self.all {
+            Scope::All
+        } else if named {
+            Scope::Named
+        } else {
+            return Err(Box::new(usage(
+                "--changed",
+                "Name what to measure: --changed, --all, --file or --uuid",
+                code::USAGE_MISSING_OPTION,
+            )));
+        };
+        let format = match self.format.as_deref() {
+            None => render::Format::Table,
+            Some(text) => render::Format::parse(text).ok_or_else(|| {
+                Box::new(Report::usage(
+                    COMMAND,
+                    format!("--format must be one of {}, not {text}", FORMATS.join(", ")),
+                    code::USAGE_INVALID_CHOICE,
+                    "--format",
+                    Some(text),
+                    &FORMATS,
+                ))
+            })?,
+        };
+        if self.plan && !matches!(format, render::Format::Table | render::Format::Json) {
+            return Err(Box::new(usage(
+                "--format",
+                format!("--plan prints a table or json, not {}", format.name()),
+                code::USAGE_INVALID_CHOICE,
+            )));
+        }
+        Ok(Request {
+            scope,
+            window: self.window_spec()?,
+            phases: self
+                .phases
+                .as_deref()
+                .map_or(Ok(1), |value| count("--phases", value))?,
+            samples: self
+                .samples
+                .as_deref()
+                .map_or(Ok(0), |value| count("--samples", value))?,
+            format,
+        })
+    }
+
+    /// `--window`, or `--from` with `--to`.
+    fn window_spec(&self) -> Result<WindowSpec, Box<Report>> {
+        match (&self.window, &self.from, &self.to) {
+            (Some(_), Some(_), _) | (Some(_), _, Some(_)) => Err(Box::new(usage(
+                "--window",
+                "--window cannot be combined with --from or --to",
+                code::USAGE_ERROR,
+            ))),
+            (None, Some(from), Some(to)) => {
+                Ok(WindowSpec::Between(day("--from", from)?, day("--to", to)?))
+            }
+            (None, Some(_), None) => Err(Box::new(usage(
+                "--from",
+                "--from needs --to",
+                code::USAGE_MISSING_OPTION,
+            ))),
+            (None, None, Some(_)) => Err(Box::new(usage(
+                "--to",
+                "--to needs --from",
+                code::USAGE_MISSING_OPTION,
+            ))),
+            (Some(text), None, None) => {
+                opentide_schema::configuration::backtest::Window::parse(text)
+                    .map(|days| WindowSpec::Days(Some(days.0)))
+                    .ok_or_else(|| {
+                        Box::new(usage(
+                            "--window",
+                            format!(
+                                "--window must be whole days from 1d to {}d, like 14d, not {text}",
+                                opentide_schema::configuration::backtest::MAX_WINDOW_DAYS
+                            ),
+                            code::USAGE_INVALID_VALUE,
+                        ))
+                    })
+            }
+            (None, None, None) => Ok(WindowSpec::Days(None)),
+        }
+    }
+}
+
+/// Runs `opentide backtest`.
+pub fn run(args: &Args, cx: &Context<'_>) -> Report {
+    match run_inner(args, cx) {
+        Ok(report) | Err(report) => *report,
+    }
+}
+
+fn run_inner(args: &Args, cx: &Context<'_>) -> Result<Box<Report>, Box<Report>> {
+    let request = args.check()?;
+    let (_, options) = placement(cx.repo, cx.env, cx.cwd);
+    let workspace = super::open_for(COMMAND, options)?;
+    let loaded = load(&workspace, cx);
+    let result = loaded.and_then(|(owned, config)| {
+        let window = request
+            .window
+            .window(cx.now, config.backtest.window_days)
+            .map_err(|message| Box::new(usage("--from", message, code::USAGE_INVALID_VALUE)))?;
+        if !args.plan {
+            return Err(Box::new(Report::failed(
+                COMMAND,
+                ExitCode::Usage,
+                Failure::new(
+                    OPERATION_UNSUPPORTED,
+                    "opentide backtest only prints its plan (--plan) so far: measuring a rule \
+                     is not available yet",
+                ),
+            )));
+        }
+        let selected = select::select(args, &request, &workspace, &owned, cx)?;
+        let routed = route::route(args, &request, &workspace, &owned, &selected.rules);
+        let mut report = plan::report(args, &request, &window, &selected, &routed, cx);
+        report.warnings.splice(0..0, selected.warnings);
+        Ok(Box::new(report))
+    });
+    crate::app::release(workspace);
+    result
+}
+
+/// What the workspace owns and its `backtest.toml`, or the report of why the
+/// run cannot start (a configuration that does not load, a file that fails
+/// validation: exit 2, before anything is read from a tenant).
+fn load(
+    workspace: &opentide_workspace::Workspace,
+    cx: &Context<'_>,
+) -> Result<(Owned, BacktestConfig), Box<Report>> {
+    let owned = Owned::new(
+        &Vocabularies::bundled(),
+        &workspace.configuration().resolved,
+    )
+    .map_err(|error| {
+        Box::new(Report::failed(
+            COMMAND,
+            ExitCode::Usage,
+            Failure::new(error.code(), error.to_string()),
+        ))
+    })?;
+    let config = config::load(workspace, cx.now)?;
+    Ok((owned, config))
+}

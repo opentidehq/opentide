@@ -1,0 +1,29 @@
+---
+source: crates/opentide-cli/tests/common/snapshot.rs
+description: backtest/json/backtest-plan/window-zero
+---
+args: opentide --json backtest --all --plan --window 0d
+exit: 2
+
+━━━ stdout · json, 1 lines
+{
+  "command": "backtest",
+  "duration_ms": 0,
+  "error": "--window must be whole days from 1d to 90d, like 14d, not 0d",
+  "exit_code": 2,
+  "failure": {
+    "argument": "--window",
+    "code": "usage_invalid_value",
+    "crash_log": null,
+    "message": "--window must be whole days from 1d to 90d, like 14d, not 0d",
+    "suggestion": null
+  },
+  "message": "--window must be whole days from 1d to 90d, like 14d, not 0d",
+  "next_actions": [],
+  "ok": false,
+  "schema_version": 1,
+  "status": "failed",
+  "summary": {}
+}
+
+━━━ stderr · empty

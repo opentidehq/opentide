@@ -1,0 +1,152 @@
+---
+source: crates/opentide-cli/tests/common/snapshot.rs
+description: backtest/json/backtest-plan/plan-all
+---
+args: opentide --json backtest --all --plan
+exit: 0
+
+━━━ stdout · json, 1 lines
+{
+  "command": "backtest",
+  "duration_ms": 0,
+  "entries": [
+    {
+      "alert_model": {
+        "cap": null,
+        "correlation": null,
+        "dedup": "None",
+        "group_by": [],
+        "guardrail": null,
+        "suppression": null,
+        "trigger": null,
+        "unit": "per_run"
+      },
+      "change": "present",
+      "disposition": "measure",
+      "not_counted": null,
+      "platform": "sentinel",
+      "reached_as": "RELEASE",
+      "reason": null,
+      "retention": null,
+      "rule": {
+        "name": "Sentinel rule in development",
+        "path": "objects/rules/sentinel-development.yaml",
+        "uuid": "00000000-0000-4000-8047-000000000001"
+      },
+      "schedule": {
+        "clock": "event",
+        "delay": "5m",
+        "every": "1h",
+        "lookback": "2h",
+        "streaming": false
+      },
+      "source": "the query reads SecurityEvent",
+      "status": "DEVELOPMENT",
+      "strategy": "PREVIEW",
+      "tenant": "prod",
+      "unverified": [
+        "Sentinel's built-in delay of 5 minutes between a run and the data it reads is modelled as stated, not observed"
+      ]
+    },
+    {
+      "change": "present",
+      "disposition": "retired",
+      "platform": "splunk",
+      "reached_as": "DISABLEMENT",
+      "reason": "retired",
+      "rule": {
+        "name": "Splunk rule disabled",
+        "path": "objects/rules/splunk-disabled.yaml",
+        "uuid": "00000000-0000-4000-8047-000000000004"
+      },
+      "status": "DISABLED",
+      "strategy": "DISABLEMENT",
+      "tenant": "soc"
+    },
+    {
+      "alert_model": {
+        "cap": null,
+        "correlation": null,
+        "dedup": "None",
+        "group_by": [],
+        "guardrail": null,
+        "suppression": null,
+        "trigger": null,
+        "unit": "per_run"
+      },
+      "change": "present",
+      "disposition": "measure",
+      "not_counted": null,
+      "platform": "splunk",
+      "reached_as": "RELEASE",
+      "reason": null,
+      "retention": null,
+      "rule": {
+        "name": "Splunk rule in production",
+        "path": "objects/rules/splunk-production.yaml",
+        "uuid": "00000000-0000-4000-8047-000000000002"
+      },
+      "schedule": {
+        "clock": "event",
+        "delay": "0m",
+        "every": null,
+        "lookback": "1h",
+        "streaming": false
+      },
+      "source": null,
+      "status": "PRODUCTION",
+      "strategy": "RELEASE",
+      "tenant": "soc",
+      "unverified": [
+        "the cron expression is read in UTC: Splunk reads it in the search head's time zone"
+      ]
+    }
+  ],
+  "exit_code": 0,
+  "failure": null,
+  "inert": [
+    {
+      "platform": "splunk",
+      "rule": {
+        "name": "Splunk rule in design",
+        "path": "objects/rules/splunk-design.yaml",
+        "uuid": "00000000-0000-4000-8047-000000000005"
+      },
+      "status": "DESIGN"
+    }
+  ],
+  "message": "Completed successfully",
+  "mode": "plan",
+  "next_actions": [],
+  "ok": true,
+  "schema_version": 1,
+  "selection": "all",
+  "status": "completed",
+  "summary": {
+    "inert": 1,
+    "invalid": 0,
+    "measure": 2,
+    "retired": 1,
+    "unrouted": 1,
+    "unsupported": 0
+  },
+  "unrouted": [
+    {
+      "platform": "sentinel",
+      "reason": "not sent: its tenants list names no sentinel tenant that takes its status PRODUCTION (RELEASE strategy)",
+      "rule": {
+        "name": "Sentinel rule for a tenant that does not exist",
+        "path": "objects/rules/sentinel-unrouted.yaml",
+        "uuid": "00000000-0000-4000-8047-000000000003"
+      },
+      "status": "PRODUCTION"
+    }
+  ],
+  "window": {
+    "days": 14,
+    "from": "2026-11-30T00:00:00Z",
+    "to": "0000-00-00T00:00:00Z"
+  }
+}
+
+━━━ stderr · empty
