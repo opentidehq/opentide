@@ -89,8 +89,9 @@ pub struct RowsRequest {
     pub columns: Vec<String>,
     /// A chunk length the planner suggests when the span is long.
     pub chunk_hint: Option<Duration>,
-    /// The clock `span` is on, from the rule's alert model: event time or
-    /// ingestion time.
+    /// Which timestamp the span is on: the rule's clock (Sentinel NRT reads on
+    /// ingestion time). The planner sets it from the rule's alert model; there
+    /// is no default.
     pub clock: Clock,
 }
 
@@ -121,7 +122,8 @@ pub struct BinsRequest {
     pub chunk_hint: Option<Duration>,
     /// The width of a bin, the rule's `every`.
     pub bin: Duration,
-    /// The clock `span` is on, from the rule's alert model.
+    /// Which timestamp the span and the bins are on: the rule's clock. The
+    /// planner sets it; there is no default.
     pub clock: Clock,
 }
 
@@ -427,7 +429,19 @@ mod tests {
         assert_eq!(by_platform["google_secops"], ["retrohunts"]);
         assert_eq!(by_platform["microsoft_defender"], ["detectionRules"]);
         assert_eq!(by_platform["datadog"], ["siem-historical-detections"]);
-        assert_eq!(by_platform["sentinel"], ["alertRules"]);
+        assert_eq!(
+            by_platform["sentinel"],
+            [
+                "alertRules",
+                "Microsoft.SecurityInsights",
+                "incidents",
+                "bookmarks",
+                "management.azure.com",
+                "ARM_ENDPOINT",
+                "ARM_SCOPE",
+                "ALERT_RULES_API_VERSION",
+            ]
+        );
         assert_eq!(by_platform["splunk"], ["saved/searches"]);
         assert_eq!(by_platform["carbon_black_cloud"], ["watchlistmgr"]);
         for id in ["sentinel_one", "crowdstrike", "exabeam"] {

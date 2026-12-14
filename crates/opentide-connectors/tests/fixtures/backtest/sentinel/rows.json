@@ -1,0 +1,20 @@
+{
+  "synthetic": true,
+  "answer": {
+    "tables": [
+      {
+        "name": "PrimaryResult",
+        "columns": [
+          {"name": "opentide_at", "type": "datetime"},
+          {"name": "Account", "type": "string"},
+          {"name": "Computer", "type": "string"}
+        ],
+        "rows": [
+          ["2026-12-01T10:00:00Z", "alice", "WS-01"],
+          ["2026-12-01T10:00:30.5Z", "Zoë—müller", null],
+          ["2026-12-01T10:05:00Z", "bob", "WS-02"]
+        ]
+      }
+    ]
+  }
+}

@@ -828,6 +828,29 @@ impl Planner<'_> {
         Some((object.path.clone(), data))
     }
 
+    /// The platform block of the rule as a deploy sends it to `tenant`: with
+    /// the platform's `[[modifiers]]` applied.
+    fn sent_block(&self, platform: &str, uuid: &str, tenant: &str) -> Result<Option<Json>, String> {
+        let config = crate::config::Config::from_resolved(&self.ws.configuration().resolved)
+            .map_err(|error| format!("the configuration does not load: {error}"))?;
+        let object = self
+            .ws
+            .index()
+            .get("rule", uuid)
+            .ok_or_else(|| format!("the workspace has no rule {uuid}"))?;
+        let root = object
+            .root()
+            .ok_or_else(|| "the rule is empty".to_owned())?;
+        let rule = crate::Rule::new(root, Some(object.path.to_string_lossy().into_owned()));
+        let id = opentide_schema::platforms::PlatformId::parse(platform)
+            .ok_or_else(|| format!("{platform} is not a built-in platform"))?;
+        let key = opentide_schema::platforms::PlatformKey::from(id);
+        let sent =
+            crate::modifiers::rule_for_tenant(config.modifiers(platform), &key, &rule, tenant)
+                .map_err(|error| error.reason)?;
+        Ok(sent.block(platform).cloned())
+    }
+
     fn rule(&mut self, index: usize, finding: &Finding) {
         let Some(uuid) = finding.uuid.as_deref() else {
             return self.refuse(index, None, "no_object", "the finding names no rule");
@@ -869,7 +892,17 @@ impl Planner<'_> {
             );
         }
         for path in &finding.paths {
-            self.rule_field(index, finding, (&file, &data, block), path);
+            // Only a field that reads another part of the block needs it as
+            // the deploy sends it: any other is written without reading the
+            // configuration.
+            let coupled =
+                reverse::lookup(platform, path).is_some_and(|(field, _)| field.coupled.is_some());
+            let effective = if coupled {
+                self.sent_block(&finding.platform, uuid, &finding.tenant)
+            } else {
+                Ok(None)
+            };
+            self.rule_field(index, finding, (&file, &data, block), &effective, path);
         }
     }
 
@@ -878,9 +911,10 @@ impl Planner<'_> {
         index: usize,
         finding: &Finding,
         context: (&Path, &Json, Option<&Json>),
+        effective: &Result<Option<Json>, String>,
         path: &str,
     ) {
-        match Self::field_intent(index, finding, context, path) {
+        match Self::field_intent(index, finding, context, effective, path) {
             Ok(intent) => self.out.intents.push(intent),
             Err((code, reason)) => self.refuse(index, Some(path), code, reason),
         }
@@ -891,6 +925,7 @@ impl Planner<'_> {
         index: usize,
         finding: &Finding,
         (file, data, block): (&Path, &Json, Option<&Json>),
+        effective: &Result<Option<Json>, String>,
         path: &str,
     ) -> Result<Intent, (&'static str, String)> {
         let platform = finding.platform.as_str();
@@ -916,27 +951,33 @@ impl Planner<'_> {
         // A held entry keyed by an id (Carbon Black's IOCs) is the rule's own
         // only when the key is the rule's uuid.
         let own = finding.uuid.as_deref().unwrap_or_default();
-        for pattern in field.held {
-            if let Some(other) = reverse::captured_keys(pattern, path)
-                .into_iter()
-                .find(|key| !key.eq_ignore_ascii_case(own))
-            {
-                return Err((
-                    "not_own_entry",
-                    format!(
-                        "`{path}` is the entry `{other}`, which is not this rule's: the rule's own is `{own}`"
-                    ),
-                ));
-            }
+        if let Some(other) = field
+            .keys_of(path)
+            .into_iter()
+            .find(|key| !key.eq_ignore_ascii_case(own))
+        {
+            return Err((
+                "not_own_entry",
+                format!(
+                    "`{path}` is the entry `{other}`, which is not this rule's: the rule's own is `{own}`"
+                ),
+            ));
         }
         if let Some((code, at, reason)) = field.coupled {
-            let named = bind(at, &[])
-                .as_deref()
-                .and_then(|at| walk(block, at))
+            // What the deploy sends to the tenant: the block with the
+            // platform's `[[modifiers]]` for it applied, which may set the
+            // field the rule does not.
+            let sent = effective
+                .as_ref()
+                .map_err(|why| ("config_unreadable", why.clone()))?
+                .as_ref();
+            let named = sent
+                .and_then(|sent| bind(at, &[]).as_deref().and_then(|at| walk(sent, at)))
                 .and_then(Json::as_str)
                 .filter(|name| !name.is_empty());
             let rule_name = data.get("name").and_then(Json::as_str).unwrap_or_default();
-            if named.is_some_and(|name| name.trim() != rule_name.trim()) {
+            // As the connector does: the field untrimmed, the name trimmed.
+            if named.is_some_and(|name| name != rule_name.trim()) {
                 return Err((code, format!("{}: {reason}", field.id)));
             }
         }

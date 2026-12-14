@@ -88,6 +88,7 @@ fn validate(ws: &Workspace, check: Option<Check>) -> Validation {
     ws.validate(&ValidateOptions {
         check,
         compile_check: Some(&Compilers),
+        drift_policy: None,
         ..ValidateOptions::default()
     })
 }
@@ -220,6 +221,7 @@ fn every_compile_code_fails_the_schema_check() {
         }
         let validation = corpus(&[]).validate(&ValidateOptions {
             compile_check: Some(&One(code)),
+            drift_policy: None,
             ..ValidateOptions::default()
         });
         assert!(

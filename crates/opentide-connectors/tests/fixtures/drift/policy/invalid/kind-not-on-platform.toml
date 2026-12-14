@@ -1,0 +1,6 @@
+# expect: drift_policy_invalid
+# drift 1.7: a Sysdig kind narrows only to sysdig.
+[[policy]]
+kind = "sysdig_policy_name"
+platform = "splunk"
+direction = "repository"
