@@ -1,0 +1,5 @@
+- **`opentide validate` checks `backtest.toml` against your rules and tenants** ([#3635](https://github.com/opentidehq/opentide/issues/3635)). The codes that need the catalogue now run once the file itself is sound, in `opentide validate`'s `configuration` check (the editor does not run them), and a budget resolves the way the file reads: `[budget]`, then every matching override in file order, then the rule's unexpired exception.
+  - `backtest_unknown_selector`: an override's `conditions` names a platform, tenant, status or severity that does not exist (`severity = ["high"]`, in exact case)
+  - `backtest_peak_below_mean`: the budget resolved for some rule and tenant has `daily_peak` below `daily_mean`, naming the override or exception that set the larger mean
+  - `backtest_exception_overlap`: two exceptions for one rule both list a tenant, or both list none
+  - `backtest_exception_stale`: a warning for an exception whose rule is not in the catalogue, or whose tenant the rule does not deploy to
