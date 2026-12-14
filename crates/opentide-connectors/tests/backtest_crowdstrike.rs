@@ -942,7 +942,7 @@ async fn a_job_that_outlives_its_time_is_stopped_and_truncated_with_what_it_had(
 }
 
 #[tokio::test]
-async fn an_answer_slower_than_the_tenants_timeout_but_inside_its_connect_and_read_limit_is_waited_for() {
+async fn an_answer_inside_the_clients_read_limit_but_slower_than_the_timeout_is_waited_for() {
     // the tenant's timeout is 1 s and the client's read limit is connect + 1 s = 2 s;
     // the poll answers after 1.5 s. A slower answer is cut until the executor
     // applies Limits.request_timeout to the client (#3698).
