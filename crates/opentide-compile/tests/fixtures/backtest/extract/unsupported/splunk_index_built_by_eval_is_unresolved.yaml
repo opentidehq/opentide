@@ -1,0 +1,11 @@
+# Source: https://help.splunk.com/en/splunk-enterprise-security-8/administer/8.3/detections/create-event-based-detections-in-splunk-enterprise-security
+# Source: https://github.com/opentidehq/specifications/blob/main/specs/backtest.md
+# Behaviour: an index built by eval is not a literal: unsupported, not replayed
+platform: splunk
+block:
+  query: "index=main | eval index=\"risk\" | stats count"
+  scheduling:
+    schedule:
+      frequency: 15m
+    timerange:
+      lookback: 1h
