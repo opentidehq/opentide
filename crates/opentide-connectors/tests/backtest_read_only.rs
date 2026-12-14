@@ -14,7 +14,7 @@
 //! - `<platform>.rs` is checked against its own list;
 //! - the files of a directory `<platform>/` are checked against the list in
 //!   `<platform>/mod.rs`;
-//! - the shared files (`mod.rs`, `plan.rs`, `exec.rs`, `cache.rs`) are checked
+//! - the shared files (`mod.rs`, `plan.rs`, `exec.rs`, `cache.rs`, `kql.rs`, `slots.rs`) are checked
 //!   against every platform's list together.
 //!
 //! The text read is the file's code: its `FORBIDDEN` declaration (where the
@@ -40,7 +40,9 @@ use std::path::Path;
 const ALLOWED_WRITES: &[(&str, &str)] = &[];
 
 /// The shared files of `src/backtest/`: checked against every list.
-const SHARED: [&str; 4] = ["mod.rs", "plan.rs", "exec.rs", "cache.rs"];
+const SHARED: [&str; 6] = [
+    "mod.rs", "plan.rs", "exec.rs", "cache.rs", "kql.rs", "slots.rs",
+];
 
 const DECLARATION: &str = "pub(crate) const FORBIDDEN: &[&str] = &[";
 
@@ -294,10 +296,52 @@ fn the_tree_is_scanned_and_the_specs_endpoints_are_forbidden() {
             "_delete_by_query",
         ]
     );
-    assert_eq!(forbidden("graylog.rs"), ["events/definitions"]);
+    assert_eq!(
+        forbidden("graylog.rs"),
+        [
+            "events/definitions",
+            "/execute",
+            "create_path",
+            "update_path",
+            "delete_path",
+            "events/notifications",
+            "api/streams",
+            "api/views",
+            "Method::PUT",
+            "Method::DELETE",
+            "Method::PATCH",
+        ]
+    );
     assert_eq!(forbidden("google_secops.rs"), ["retrohunts"]);
-    assert_eq!(forbidden("microsoft_defender.rs"), ["detectionRules"]);
+    // every write endpoint of Graph's security namespace, not only the rules'
+    let defender = forbidden("microsoft_defender.rs");
+    for string in [
+        "detectionRules",
+        "security/alerts",
+        "alerts_v2",
+        "security/incidents",
+        "security/rules",
+        "tiIndicators",
+        "api.securitycenter.microsoft.com",
+    ] {
+        assert!(defender.contains(&string.to_owned()), "{string}");
+    }
     assert_eq!(forbidden("datadog.rs"), ["siem-historical-detections"]);
+    assert_eq!(
+        forbidden("crowdstrike.rs"),
+        [
+            "correlation-rules",
+            "create_detection_rule",
+            "update_detection_rule",
+            "delete_detection_rule",
+            "get_rules",
+            "/detects/",
+            "/incidents/",
+            "/alerts/",
+            "lookupfiles",
+            "/ngsiem-content/",
+        ]
+    );
     // The shared files answer to all of them together.
     let shared = forbidden("exec.rs");
     for string in ["_bulk_action", "retrohunts", "alertRules", "watchlistmgr"] {

@@ -42,7 +42,9 @@ use crate::error::ConnectorError;
 
 pub mod cache;
 pub mod exec;
+pub mod kql;
 pub mod plan;
+pub mod slots;
 
 pub mod carbon_black;
 pub mod crowdstrike;
@@ -459,9 +461,50 @@ mod tests {
                 "_delete_by_query",
             ]
         );
-        assert_eq!(by_platform["graylog"], ["events/definitions"]);
+        assert_eq!(
+            by_platform["graylog"],
+            [
+                "events/definitions",
+                "/execute",
+                "create_path",
+                "update_path",
+                "delete_path",
+                "events/notifications",
+                "api/streams",
+                "api/views",
+                "Method::PUT",
+                "Method::DELETE",
+                "Method::PATCH",
+            ]
+        );
         assert_eq!(by_platform["google_secops"], ["retrohunts"]);
-        assert_eq!(by_platform["microsoft_defender"], ["detectionRules"]);
+        assert_eq!(
+            by_platform["microsoft_defender"],
+            [
+                "detectionRules",
+                "DETECTION_RULES_ENDPOINT",
+                "microsoft_defender::ENDPOINT",
+                "rule_url",
+                "create_body",
+                "GRAPH_API_ENDPOINT",
+                "security/rules",
+                "security/alerts",
+                "alerts_v2",
+                "security/incidents",
+                "security/cases",
+                "security/triggers",
+                "security/labels",
+                "security/collaboration",
+                "security/attackSimulation",
+                "tiIndicators",
+                "threatSubmission",
+                "securityActions",
+                "subjectRightsRequests",
+                "api.securitycenter.microsoft.com",
+                "api.security.microsoft.com",
+                "machineactions",
+            ]
+        );
         assert_eq!(by_platform["datadog"], ["siem-historical-detections"]);
         assert_eq!(
             by_platform["sentinel"],
@@ -478,7 +521,22 @@ mod tests {
         );
         assert_eq!(by_platform["splunk"], ["saved/searches"]);
         assert_eq!(by_platform["carbon_black_cloud"], ["watchlistmgr"]);
-        for id in ["sentinel_one", "crowdstrike", "exabeam"] {
+        assert_eq!(
+            by_platform["crowdstrike"],
+            [
+                "correlation-rules",
+                "create_detection_rule",
+                "update_detection_rule",
+                "delete_detection_rule",
+                "get_rules",
+                "/detects/",
+                "/incidents/",
+                "/alerts/",
+                "lookupfiles",
+                "/ngsiem-content/",
+            ]
+        );
+        for id in ["sentinel_one", "exabeam"] {
             assert!(by_platform[id].is_empty(), "{id}");
         }
     }

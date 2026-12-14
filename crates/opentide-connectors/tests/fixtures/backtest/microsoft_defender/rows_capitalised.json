@@ -1,0 +1,13 @@
+{
+  "synthetic": true,
+  "answer": {
+    "Schema": [
+      {"Name": "opentide_at", "Type": "DateTime"},
+      {"Name": "Account", "Type": "String"}
+    ],
+    "Results": [
+      {"opentide_at": "2026-12-01T10:00:00Z", "Account": "alice"},
+      {"opentide_at": "2026-12-01T10:01:00Z", "Account": "bob"}
+    ]
+  }
+}
