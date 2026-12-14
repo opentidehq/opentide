@@ -2253,62 +2253,6 @@ fn a_carbon_black_entry_of_another_rule_or_a_shared_reports_severity_is_not_writ
     assert_eq!(codes(&write_back), ["shared_block"]);
 }
 
-/// A drift policy check that finds `drift.toml` wrong.
-struct BadPolicy;
-
-impl opentide_workspace::validate::DriftPolicyCheck for BadPolicy {
-    fn check(
-        &self,
-        _: &dyn opentide_workspace::FileSystem,
-        _: &[std::path::PathBuf],
-        _: &[String],
-    ) -> Vec<opentide_workspace::validate::DriftPolicyFault> {
-        vec![opentide_workspace::validate::DriftPolicyFault::new(
-            "mode is no key",
-        )]
-    }
-
-    fn check_text(
-        &self,
-        _: &str,
-        _: &[String],
-    ) -> Vec<opentide_workspace::validate::DriftPolicyFault> {
-        Vec::new()
-    }
-}
-
-#[test]
-fn the_gate_runs_the_drift_policy_check_it_is_given() {
-    let (ws, _) = workspace_with(&[], &[(SYSDIG_FILE, SYSDIG_TOML)]);
-    let finding = sysdig_finding(
-        Kind::SysdigFalcoDefinition,
-        r#"{"kind":"macro","name":"user_known_shells","append":false}"#,
-        r#"{"condition":"proc.name in (bash)"}"#,
-    );
-    let write_back = plan(&ws, &[finding], &options());
-    assert_eq!(write_back.files().len(), 1);
-    // Without a check the gate passes; with one, it runs what `validate` runs.
-    assert!(apply_to_copy(&write_back, &ws, &GateOptions::default()).valid);
-    let verdict = apply_to_copy(
-        &write_back,
-        &ws,
-        &GateOptions {
-            drift_policy: Some(&BadPolicy),
-            ..GateOptions::default()
-        },
-    );
-    assert!(!verdict.valid);
-    assert!(verdict.proof.is_none());
-    assert!(
-        verdict
-            .diagnostics
-            .iter()
-            .any(|diagnostic| diagnostic.code == "drift_policy_invalid"),
-        "{:?}",
-        verdict.diagnostics
-    );
-}
-
 fn carbon_black_setup() -> (String, String) {
     setup(
         "carbon_black_cloud",
@@ -2427,4 +2371,60 @@ fn a_modifier_that_cannot_apply_refuses_the_carbon_black_severity() {
     assert_eq!(codes(&write_back), ["config_unreadable"]);
     let reason = &write_back.not_expressible[0].reason;
     assert!(reason.contains("is not text"), "{reason}");
+}
+
+/// A drift policy check that finds `drift.toml` wrong.
+struct BadPolicy;
+
+impl opentide_workspace::validate::DriftPolicyCheck for BadPolicy {
+    fn check(
+        &self,
+        _: &dyn opentide_workspace::FileSystem,
+        _: &[std::path::PathBuf],
+        _: &[String],
+    ) -> Vec<opentide_workspace::validate::DriftPolicyFault> {
+        vec![opentide_workspace::validate::DriftPolicyFault::new(
+            "mode is no key",
+        )]
+    }
+
+    fn check_text(
+        &self,
+        _: &str,
+        _: &[String],
+    ) -> Vec<opentide_workspace::validate::DriftPolicyFault> {
+        Vec::new()
+    }
+}
+
+#[test]
+fn the_gate_runs_the_drift_policy_check_it_is_given() {
+    let (ws, _) = workspace_with(&[], &[(SYSDIG_FILE, SYSDIG_TOML)]);
+    let finding = sysdig_finding(
+        Kind::SysdigFalcoDefinition,
+        r#"{"kind":"macro","name":"user_known_shells","append":false}"#,
+        r#"{"condition":"proc.name in (bash)"}"#,
+    );
+    let write_back = plan(&ws, &[finding], &options());
+    assert_eq!(write_back.files().len(), 1);
+    // Without a check the gate passes; with one, it runs what `validate` runs.
+    assert!(apply_to_copy(&write_back, &ws, &GateOptions::default()).valid);
+    let verdict = apply_to_copy(
+        &write_back,
+        &ws,
+        &GateOptions {
+            drift_policy: Some(&BadPolicy),
+            ..GateOptions::default()
+        },
+    );
+    assert!(!verdict.valid);
+    assert!(verdict.proof.is_none());
+    assert!(
+        verdict
+            .diagnostics
+            .iter()
+            .any(|diagnostic| diagnostic.code == "drift_policy_invalid"),
+        "{:?}",
+        verdict.diagnostics
+    );
 }
