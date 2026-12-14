@@ -1303,6 +1303,14 @@ async fn source_events(
     request: &SourceRequest,
 ) -> Result<SourceEvents, ConnectorError> {
     let tenant = cx.tenant.label.tenant.as_str();
+    // The tenant's default is the tenant's: a request that also names a scope
+    // is not one the planner makes.
+    if request.origin == SourceOrigin::TenantDefault && !request.scope.is_empty() {
+        return Err(unsupported(
+            tenant,
+            "a count of the tenant's default names no scope of its own",
+        ));
+    }
     let client = client(cx)?;
     match request.language {
         // ES|QL names its index in its `FROM`, never in the block: a count of a

@@ -1023,9 +1023,8 @@ tenant's default otherwise. Every other platform names its sources in the query 
   A rule with `stream_categories` is `Unsupported` at extraction: the deployed definition searches every stream of each
   category, and the search API is not recorded to take them, so the replay would read the listed streams or, with none,
   every stream.
-- **Data presence is not wired here.** No production plan sends a `SourceRequest` for Elastic or Graylog yet (#3763), so the
-  scope precedence in `source_events` is reached from tests only. When #3763 wires it, a native data-view plan's count
-  carries the marker and is dropped as auxiliary, which is safe and wants a test there.
+- **Data presence.** The planner asks for the count of a block's scope, a data view's resolved indices and the tenant's
+  default (`SourceOrigin::{Scope, TenantDefault}`, below). A native data-view plan asks for none, because it resolves nothing.
 - **Tests.** `crates/opentide-compile/tests/backtest_scope.rs` (extraction agrees with the compiler's body and
   `stream_aliases`), the extraction unit tests and fixtures, the planner's scope test, the executor tests of `scope`
   (`backtest_exec.rs`), and `backtest_elastic.rs`/`backtest_graylog.rs` (a block-named index or stream is the one queried; each

@@ -2032,15 +2032,20 @@ async fn a_count_that_skipped_or_lost_a_remote_cluster_is_partial_so_a_zero_is_n
 }
 
 fn default_request(language: LanguageId) -> SourceRequest {
-    let mut request = source_request(language, &[], "event.code: 4688");
+    // As the planner sends it: no scope, and no filter.
+    let mut request = source_request(language, &[], "");
     request.origin = opentide_connectors::backtest::SourceOrigin::TenantDefault;
     request
+}
+
+fn refused(error: &ConnectorError) -> bool {
+    matches!(error, ConnectorError::Refused { .. })
 }
 
 #[tokio::test]
 async fn a_rule_that_reads_the_tenants_default_index_is_counted_over_it_whatever_its_language() {
     // The tenant's `index` list, as deploy falls back on it: `logs-*` and
-    // `winlogbeat-*`, with the span alone for Kibana KQL and EQL.
+    // `winlogbeat-*`, with the span alone.
     for language in [LanguageId::Kuery, LanguageId::Eql, LanguageId::Lucene] {
         let stand = Stand::new().await;
         stand
@@ -2057,12 +2062,7 @@ async fn a_rule_that_reads_the_tenants_default_index_is_counted_over_it_whatever
         );
         let body = stand.body_of("/logs-*,winlogbeat-*/_count").await;
         let filter = body["query"]["bool"]["filter"].as_array().unwrap();
-        // A Lucene rule's own count query rides along, as it does for a scope.
-        assert_eq!(
-            filter.len(),
-            if language == LanguageId::Lucene { 2 } else { 1 },
-            "{language:?}"
-        );
+        assert_eq!(filter.len(), 1, "{language:?}: the span alone");
     }
 }
 
@@ -2070,29 +2070,29 @@ async fn a_rule_that_reads_the_tenants_default_index_is_counted_over_it_whatever
 async fn a_tenant_that_sets_no_index_leaves_the_default_count_unanswered_and_unsent() {
     for language in [LanguageId::Kuery, LanguageId::Eql, LanguageId::Lucene] {
         let stand = Stand::with_index("").await;
-        assert!(
-            source_events(&stand, &default_request(language))
-                .await
-                .is_err(),
-            "{language:?}"
-        );
+        let error = source_events(&stand, &default_request(language))
+            .await
+            .unwrap_err();
+        assert!(refused(&error), "{language:?}: {error:?}");
         assert_eq!(stand.received().await, Vec::<String>::new(), "{language:?}");
     }
 }
 
 #[tokio::test]
-async fn an_es_ql_default_count_is_refused_and_a_default_with_a_scope_is_not_one() {
+async fn an_es_ql_default_count_is_refused_and_so_is_a_default_that_carries_a_scope() {
     let stand = Stand::new().await;
-    assert!(
-        source_events(&stand, &default_request(LanguageId::Esql))
-            .await
-            .is_err()
-    );
-    assert_eq!(stand.received().await, Vec::<String>::new());
-    // A default request that carries a scope is not the tenant's default.
-    let mut request = default_request(LanguageId::Kuery);
-    request.scope = scoped(&["sysmon-*"]);
-    assert!(source_events(&stand, &request).await.is_err());
+    let error = source_events(&stand, &default_request(LanguageId::Esql))
+        .await
+        .unwrap_err();
+    assert!(refused(&error), "{error:?}");
+    // A default request that carries a scope is not the tenant's default, in
+    // any language.
+    for language in [LanguageId::Kuery, LanguageId::Eql, LanguageId::Lucene] {
+        let mut request = default_request(language);
+        request.scope = scoped(&["sysmon-*"]);
+        let error = source_events(&stand, &request).await.unwrap_err();
+        assert!(refused(&error), "{language:?}: {error:?}");
+    }
     assert_eq!(stand.received().await, Vec::<String>::new());
 }
 
