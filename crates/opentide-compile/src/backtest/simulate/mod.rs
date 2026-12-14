@@ -56,9 +56,10 @@ pub enum SimError {
 /// has no runs: each row in the window is a run of its own at its own time,
 /// without trigger or cap. Alerts are counted in the UTC day of the run time.
 ///
-/// The model must not need stages that are not filled in: a correlation
-/// ([`correlate::correlate`]) or an open signal ([`signal::open_signals`])
-/// returns [`SimError::NotModelled`] (issue 05b).
+/// A correlation ([`correlate::correlate`]) first reduces the rows to those
+/// that complete it; an open signal ([`signal::open_signals`]) then absorbs the
+/// raised alerts of a group that arrive within its keep-alive, so it counts
+/// signals, not matches.
 ///
 /// Deterministic: no clock, no randomness; ties keep the input's order.
 pub fn simulate(
@@ -67,8 +68,8 @@ pub fn simulate(
     observations: &[Observation],
     window: &Window,
 ) -> Result<Simulated, SimError> {
-    // The stages that are not filled in answer before any walk, so a model with
-    // no runs says so too (issue 05b replaces both calls).
+    // A correlation turns the rows into the rows that complete it, before any
+    // walk (issue 05b).
     let correlated;
     let rows: &[Observation] = if model.correlation.is_some() {
         correlated = correlate::correlate(model, observations)?;
@@ -76,9 +77,6 @@ pub fn simulate(
     } else {
         observations
     };
-    if matches!(model.dedup, Dedup::OpenSignal { .. }) {
-        signal::open_signals(model, &[])?;
-    }
     let mut sorted: Vec<&Observation> = rows.iter().collect();
     sorted.sort_by_key(|row| row.at);
 
@@ -113,6 +111,12 @@ pub fn simulate(
         for alert in &capped.raised {
             seen.mark(&alert.consumed);
         }
+        // A folded candidate raises its alert in a later run, so its documents
+        // are seen now: an overlapping run must not raise a fresh candidate
+        // for the same document beside the carried one.
+        for late in &capped.carry {
+            seen.mark(&late.consumed);
+        }
         carry = capped.carry;
         raised.extend(capped.raised);
     }
@@ -124,6 +128,12 @@ pub fn simulate(
             key: candidate.key,
         })
         .collect();
+    // An open signal absorbs the alerts that fall within its keep-alive.
+    let alerts = if matches!(model.dedup, Dedup::OpenSignal { .. }) {
+        signal::open_signals(model, &alerts)?
+    } else {
+        alerts
+    };
     let daily = bucket(&alerts, window);
     let would_deactivate = model
         .guardrail
@@ -174,12 +184,29 @@ fn plan(
     walk
 }
 
+/// The UTC calendar days `window` touches, from the day of `from` to the day
+/// of its last instant. It is [`Window::days`] for a window of whole days, and
+/// for one clipped at the start; a window whose `to` is not a midnight touches
+/// one more day than its length rounded up when `from` is not one either.
+fn calendar_days(window: &Window) -> usize {
+    if window.to <= window.from {
+        return 0;
+    }
+    let first = window
+        .from
+        .as_second()
+        .div_euclid(super::window::DAY_SECONDS);
+    let last = (window.to.as_second() - 1).div_euclid(super::window::DAY_SECONDS);
+    usize::try_from(last - first + 1).unwrap_or(usize::MAX)
+}
+
 /// The alerts per UTC day of `window`, from its first day, by the alert's
 /// time: the day is the UTC calendar day, so a window that does not start at
-/// midnight (a clipped one) still buckets at midnight. An alert outside the
-/// window's days has none.
+/// midnight (a clipped one) still buckets at midnight, and one that does not
+/// end at midnight keeps its last calendar day ([`calendar_days`]). An alert
+/// outside the window's days has none.
 fn bucket(alerts: &[Alert], window: &Window) -> Daily {
-    let mut days = vec![0u32; window.days() as usize];
+    let mut days = vec![0u32; calendar_days(window)];
     let first = window
         .from
         .as_second()
@@ -565,37 +592,65 @@ mod walk_tests {
         );
     }
 
-    #[test]
-    fn a_model_that_needs_a_later_stage_says_so() {
-        use crate::backtest::alert_model::{Correlation, Dedup};
-        let signal = AlertModel {
-            dedup: Dedup::OpenSignal {
-                keep_alive: Duration::from_hours(1),
-                max_duration: Duration::from_hours(24),
-            },
-            ..per_result()
-        };
-        let rows = rows_at("2026-12-01T09:55:00Z", 1);
-        let runs = [run("2026-12-01T10:00:00Z")];
-        assert_eq!(
-            simulate(&signal, &runs, &rows, &two_days()),
-            Err(SimError::NotModelled(NotModelled::new("simulate::signal")))
-        );
-        let correlated = AlertModel {
+    fn correlated(ordered: bool, cool_off_min: Option<u64>) -> AlertModel {
+        use crate::backtest::alert_model::Correlation;
+        AlertModel {
+            group_by: vec!["host".into()],
             correlation: Some(Correlation {
-                labels: vec!["a".into()],
-                within: Duration::from_mins(1),
+                labels: vec!["a".into(), "b".into()],
+                within: Duration::from_mins(10),
                 matches_required: 1,
-                ordered: false,
+                ordered,
             }),
-            ..per_result()
+            suppression: cool_off_min.map(|minutes| Suppression {
+                duration: Duration::from_mins(minutes),
+                group_by: vec!["host".into()],
+            }),
+            ..AlertModel::new(Unit::PerEvent)
+        }
+    }
+
+    fn step(label: &str, host: &str, at: &str) -> Observation {
+        Observation::new(ts(at))
+            .with_group([host])
+            .with_label(label)
+    }
+
+    #[test]
+    fn a_correlation_alerts_on_the_completing_row_per_entity() {
+        let rows = [
+            step("a", "h1", "2026-12-01T10:00:00Z"),
+            step("a", "h2", "2026-12-01T10:01:00Z"),
+            step("b", "h1", "2026-12-01T10:02:00Z"),
+            step("b", "h2", "2026-12-01T10:30:00Z"), // h2's a is 29 minutes old
+        ];
+        let simulated = simulate(&correlated(false, None), &[], &rows, &two_days()).unwrap();
+        let at: Vec<_> = simulated.alerts.iter().map(|alert| alert.at).collect();
+        assert_eq!(at, [ts("2026-12-01T10:02:00Z")]);
+        // Ordered b-then-a does not complete a-then-b.
+        let reversed = [
+            step("b", "h1", "2026-12-01T10:00:00Z"),
+            step("a", "h1", "2026-12-01T10:02:00Z"),
+        ];
+        assert_eq!(total(&correlated(true, None), &[], &reversed), [0, 0]);
+        assert_eq!(total(&correlated(false, None), &[], &reversed), [1, 0]);
+    }
+
+    #[test]
+    fn a_cool_off_silences_one_entity_after_a_correlation_and_ends_exactly() {
+        let pair = |host: &str, minute: u32| {
+            [
+                step("a", host, &format!("2026-12-01T10:{minute:02}:00Z")),
+                step("b", host, &format!("2026-12-01T10:{minute:02}:30Z")),
+            ]
         };
-        assert_eq!(
-            simulate(&correlated, &runs, &rows, &two_days()),
-            Err(SimError::NotModelled(NotModelled::new(
-                "simulate::correlate"
-            )))
-        );
+        let mut rows = Vec::new();
+        rows.extend(pair("h1", 0)); // alerts at 10:00:30
+        rows.extend(pair("h1", 20)); // 19.5 minutes later: inside a 30m cool-off
+        rows.extend(pair("h2", 21)); // another entity: alerts
+        rows.extend(pair("h1", 50)); // 10:50:30, exactly 30m after: alerts
+        assert_eq!(total(&correlated(false, Some(30)), &[], &rows), [3, 0]);
+        assert_eq!(total(&correlated(false, None), &[], &rows), [4, 0]);
     }
 
     #[test]
@@ -878,17 +933,328 @@ mod state_tests {
     }
 
     #[test]
-    fn a_model_that_needs_a_later_stage_says_so_with_no_runs() {
-        let signal = AlertModel {
-            dedup: Dedup::OpenSignal {
-                keep_alive: Duration::from_hours(1),
-                max_duration: Duration::from_hours(24),
-            },
+    fn a_folded_document_is_seen_when_carried_and_no_overlapping_run_raises_it_twice() {
+        let model = AlertModel {
+            dedup: Dedup::ByDocument,
+            cap: Some(Cap {
+                n: 1,
+                past: Past::Fold,
+            }),
             ..AlertModel::new(Unit::PerResult)
         };
+        let rows = [
+            doc("2026-12-01T09:55:00Z", "d1"),
+            doc("2026-12-01T09:56:00Z", "d2"),
+            doc("2026-12-01T10:01:00Z", "d3"),
+        ];
+        // Each run reads 10 minutes. Run one raises d1 and carries d2; run two
+        // (d1, d2 and d3 in view) raises the carried d2 and carries d3; run
+        // three raises d3. Three documents, three alerts.
+        let runs = [
+            run("2026-12-01T10:00:00Z"),
+            run("2026-12-01T10:05:00Z"),
+            run("2026-12-01T10:10:00Z"),
+        ];
+        assert_eq!(daily(&model, &runs, &rows), [3, 0]);
+        let simulated = simulate(&model, &runs, &rows, &two_days()).unwrap();
+        let at: Vec<_> = simulated.alerts.iter().map(|alert| alert.at).collect();
         assert_eq!(
-            simulate(&signal, &[], &[], &two_days()),
-            Err(SimError::NotModelled(NotModelled::new("simulate::signal")))
+            at,
+            [
+                ts("2026-12-01T10:00:00Z"),
+                ts("2026-12-01T10:05:00Z"),
+                ts("2026-12-01T10:10:00Z"),
+            ]
         );
+        // By columns, the entity is seen the same way.
+        let by_host = AlertModel {
+            dedup: Dedup::ByColumns(vec!["host".into()]),
+            ..model.clone()
+        };
+        let hosts = [
+            Observation::new(ts("2026-12-01T09:55:00Z")).with_group(["a"]),
+            Observation::new(ts("2026-12-01T09:56:00Z")).with_group(["b"]),
+        ];
+        assert_eq!(daily(&by_host, &runs, &hosts), [2, 0]);
+    }
+
+    #[test]
+    fn a_dropped_document_is_still_unseen_beside_a_folded_one() {
+        let model = |past| AlertModel {
+            dedup: Dedup::ByDocument,
+            cap: Some(Cap { n: 1, past }),
+            ..AlertModel::new(Unit::PerResult)
+        };
+        let rows = [
+            doc("2026-12-01T09:55:00Z", "d1"),
+            doc("2026-12-01T09:56:00Z", "d2"),
+        ];
+        let runs = [run("2026-12-01T10:00:00Z"), run("2026-12-01T10:05:00Z")];
+        // Dropped, d2 raised nothing: the overlapping second run alerts it.
+        assert_eq!(daily(&model(Past::Drop), &runs, &rows), [2, 0]);
+        // Folded, d2 is carried into the second run and raised there, once.
+        assert_eq!(daily(&model(Past::Fold), &runs, &rows), [2, 0]);
+        // Folded and read by one run only, the carry never finds a later run.
+        assert_eq!(daily(&model(Past::Fold), &runs[..1], &rows), [1, 0]);
+    }
+
+    #[test]
+    fn a_window_that_ends_mid_day_keeps_its_last_calendar_day() {
+        let model = AlertModel::new(Unit::PerEvent);
+        let rows = [
+            "2026-12-01T07:00:00Z",
+            "2026-12-02T12:00:00Z",
+            "2026-12-03T03:00:00Z",
+            "2026-12-03T05:59:59Z",
+            "2026-12-03T06:00:00Z", // `to`: outside
+        ]
+        .map(|at| Observation::new(ts(at)));
+        let window = Window {
+            from: ts("2026-12-01T06:00:00Z"),
+            to: ts("2026-12-03T06:00:00Z"),
+        };
+        assert_eq!(window.days(), 2);
+        let simulated = simulate(&model, &[], &rows, &window).unwrap();
+        assert_eq!(simulated.daily.as_slice(), [1, 1, 2]);
+        assert_eq!(simulated.alerts.len(), 4);
+    }
+
+    #[test]
+    fn the_calendar_days_of_a_window_are_counted_at_their_edges() {
+        let days = |from: &str, to: &str| {
+            calendar_days(&Window {
+                from: ts(from),
+                to: ts(to),
+            })
+        };
+        assert_eq!(days("2026-12-01T00:00:00Z", "2026-12-02T00:00:00Z"), 1);
+        assert_eq!(days("2026-12-01T00:00:00Z", "2026-12-02T00:00:01Z"), 2);
+        assert_eq!(days("2026-12-01T23:59:59Z", "2026-12-02T00:00:00Z"), 1);
+        assert_eq!(days("2026-12-01T23:59:59Z", "2026-12-02T00:00:01Z"), 2);
+        assert_eq!(days("2026-12-01T06:00:00Z", "2026-12-03T06:00:00Z"), 3);
+        assert_eq!(days("2026-12-01T06:00:00Z", "2026-12-01T06:00:00Z"), 0);
+        assert_eq!(days("2026-12-02T00:00:00Z", "2026-12-01T00:00:00Z"), 0);
+    }
+
+    #[test]
+    fn a_group_the_cap_dropped_opens_no_window_and_alerts_in_the_next_run() {
+        // `x` takes the run's one place; `a`'s first candidate is dropped, and
+        // its second was suppressed behind it, so the group raises nothing in
+        // run one (the doc of `Windows::pass`) and nothing blocks run two.
+        let model = AlertModel {
+            group_by: vec!["host".into()],
+            cap: Some(Cap {
+                n: 1,
+                past: Past::Drop,
+            }),
+            suppression: Some(Suppression {
+                duration: Duration::from_hours(1),
+                group_by: vec!["host".into()],
+            }),
+            ..AlertModel::new(Unit::PerResult)
+        };
+        let host = |at: &str, host: &str| Observation::new(ts(at)).with_group([host]);
+        let rows = [
+            host("2026-12-01T09:55:00Z", "x"),
+            host("2026-12-01T09:56:00Z", "a"),
+            host("2026-12-01T09:57:00Z", "a"),
+            host("2026-12-01T10:05:00Z", "a"),
+        ];
+        let runs = [run("2026-12-01T10:00:00Z"), run("2026-12-01T10:10:00Z")];
+        let simulated = simulate(&model, &runs, &rows, &two_days()).unwrap();
+        let keys: Vec<_> = simulated.alerts.iter().map(|a| a.key.clone()).collect();
+        assert_eq!(keys, [vec!["x".to_owned()], vec!["a".to_owned()]]);
+    }
+
+    #[test]
+    fn a_carried_alert_meets_the_next_runs_suppression_with_dedup_and_passes_or_not() {
+        // Documents d1 (host a), d2 (host b) and d3 (host a, new in run two);
+        // cap 1 folds. Run one raises d1 (opens a's window) and carries d2.
+        // Run two: d2's group has no window, so the carry is raised; d3 is
+        // suppressed behind a's window.
+        let host = |at: &str, id: &str, host: &str| {
+            Observation::new(ts(at)).with_id(id).with_group([host])
+        };
+        let carried = AlertModel {
+            group_by: vec!["host".into()],
+            dedup: Dedup::ByDocument,
+            cap: Some(Cap {
+                n: 1,
+                past: Past::Fold,
+            }),
+            suppression: Some(Suppression {
+                duration: Duration::from_hours(1),
+                group_by: vec!["host".into()],
+            }),
+            ..AlertModel::new(Unit::PerResult)
+        };
+        let rows = [
+            host("2026-12-01T09:55:00Z", "d1", "a"),
+            host("2026-12-01T09:56:00Z", "d2", "b"),
+            host("2026-12-01T10:01:00Z", "d3", "a"),
+        ];
+        let runs = [run("2026-12-01T10:00:00Z"), run("2026-12-01T10:05:00Z")];
+        let simulated = simulate(&carried, &runs, &rows, &two_days()).unwrap();
+        let keys: Vec<_> = simulated.alerts.iter().map(|a| a.key.clone()).collect();
+        assert_eq!(keys, [vec!["a".to_owned()], vec!["b".to_owned()]]);
+        // Both of a's documents are in view of run two: the carried d2 is the
+        // only alert there, and a re-read of d2 raises nothing further.
+        let later = [runs[0], runs[1], run("2026-12-01T10:08:00Z")];
+        assert_eq!(daily(&carried, &later, &rows), [2, 0]);
+        // A carried alert whose group a window covers is suppressed: the fold
+        // counts as raised for the dedup (seen at carry), and the covered
+        // group stays quiet however often it is read again.
+        let covered = [
+            host("2026-12-01T09:55:00Z", "d1", "a"),
+            host("2026-12-01T09:56:00Z", "d2", "a"),
+        ];
+        assert_eq!(daily(&carried, &later, &covered), [1, 0]);
+    }
+
+    #[test]
+    fn no_state_crosses_simulate_calls() {
+        // Each call starts from nothing: a suppression window, a seen
+        // document, an open signal and a carried fold of one call are not
+        // there for the next (a chunked or fallback replay loses them, which
+        // is `state_reset`).
+        let one_day = |from: &str, to: &str| Window::new(ts(from), ts(to)).unwrap();
+        let day_one = one_day("2026-12-01T00:00:00Z", "2026-12-02T00:00:00Z");
+        let day_two = one_day("2026-12-02T00:00:00Z", "2026-12-03T00:00:00Z");
+        let late = ts("2026-12-01T23:50:00Z");
+        let early = ts("2026-12-02T00:10:00Z");
+        let rows = [
+            Observation::new(late).with_id("d").with_group(["a"]),
+            Observation::new(early).with_id("d").with_group(["a"]),
+        ];
+        let models = [
+            AlertModel {
+                suppression: whole_rule(60),
+                ..AlertModel::new(Unit::PerEvent)
+            },
+            AlertModel {
+                dedup: Dedup::ByDocument,
+                ..AlertModel::new(Unit::PerEvent)
+            },
+            AlertModel {
+                group_by: vec!["host".into()],
+                dedup: Dedup::OpenSignal {
+                    keep_alive: Duration::from_hours(1),
+                    max_duration: Duration::from_hours(24),
+                },
+                ..AlertModel::new(Unit::PerEvent)
+            },
+        ];
+        for model in &models {
+            let first = simulate(model, &[], &rows, &day_one).unwrap();
+            let second = simulate(model, &[], &rows, &day_two).unwrap();
+            let alone = simulate(model, &[], &rows, &day_two).unwrap();
+            assert_eq!(first.daily.as_slice(), [1], "{:?}", model.dedup);
+            assert_eq!(second, alone, "{:?}", model.dedup);
+            assert_eq!(second.daily.as_slice(), [1], "{:?}", model.dedup);
+        }
+        // A fold's carry is lost with the call that made it.
+        let fold = AlertModel {
+            cap: Some(Cap {
+                n: 1,
+                past: Past::Fold,
+            }),
+            ..AlertModel::new(Unit::PerResult)
+        };
+        let burst = [late, late].map(Observation::new);
+        let runs = [run("2026-12-01T23:55:00Z")];
+        let first = simulate(&fold, &runs, &burst, &day_one).unwrap();
+        assert_eq!(first.daily.as_slice(), [1]);
+        let next = simulate(&fold, &[run("2026-12-02T00:05:00Z")], &[], &day_two).unwrap();
+        assert_eq!(next.daily.as_slice(), [0]);
+    }
+
+    fn signals(keep_alive_min: u64, max_hours: u64) -> AlertModel {
+        AlertModel {
+            group_by: vec!["host".into()],
+            dedup: Dedup::OpenSignal {
+                keep_alive: Duration::from_mins(keep_alive_min),
+                max_duration: Duration::from_hours(max_hours),
+            },
+            ..AlertModel::new(Unit::PerEvent)
+        }
+    }
+
+    fn on(host: &str, at: &str) -> Observation {
+        Observation::new(ts(at)).with_group([host])
+    }
+
+    #[test]
+    fn an_open_signal_counts_signals_and_not_matches_through_the_walk() {
+        let rows = [
+            on("a", "2026-12-01T10:00:00Z"),
+            on("b", "2026-12-01T10:10:00Z"),
+            on("a", "2026-12-01T10:30:00Z"),
+            on("a", "2026-12-01T11:20:00Z"), // 50 minutes after 10:30: absorbed
+            on("a", "2026-12-01T12:30:00Z"), // 70 minutes after 11:20: a new one
+        ];
+        let simulated = simulate(&signals(60, 24), &[], &rows, &two_days()).unwrap();
+        let got: Vec<_> = simulated
+            .alerts
+            .iter()
+            .map(|alert| (alert.at, alert.key.clone()))
+            .collect();
+        assert_eq!(
+            got,
+            [
+                (ts("2026-12-01T10:00:00Z"), vec!["a".to_owned()]),
+                (ts("2026-12-01T10:10:00Z"), vec!["b".to_owned()]),
+                (ts("2026-12-01T12:30:00Z"), vec!["a".to_owned()]),
+            ]
+        );
+        assert_eq!(simulated.daily.as_slice(), [3, 0]);
+        // Without the signal each match is an alert.
+        let plain = AlertModel {
+            dedup: Dedup::None,
+            ..signals(60, 24)
+        };
+        assert_eq!(daily(&plain, &[], &rows), [5, 0]);
+    }
+
+    #[test]
+    fn a_signal_is_counted_on_the_day_it_opened_whatever_it_absorbs_after_midnight() {
+        let rows = [
+            on("a", "2026-12-01T23:30:00Z"),
+            on("a", "2026-12-02T00:10:00Z"), // absorbed: no alert on day two
+            on("a", "2026-12-02T01:30:00Z"), // 80 minutes later: day two's
+        ];
+        assert_eq!(daily(&signals(60, 24), &[], &rows), [1, 1]);
+    }
+
+    #[test]
+    fn an_open_signal_with_nothing_to_absorb_raises_nothing() {
+        assert_eq!(daily(&signals(60, 24), &[], &[]), [0, 0]);
+        let runs = [run("2026-12-01T10:00:00Z")];
+        assert_eq!(daily(&signals(60, 24), &runs, &[]), [0, 0]);
+    }
+
+    #[test]
+    fn a_signal_absorbs_the_alerts_of_successive_runs_of_a_scheduled_rule() {
+        // A scheduled rule alerting per group in every run, over a rolling
+        // read: one signal while it keeps matching.
+        let model = AlertModel {
+            dedup: Dedup::OpenSignal {
+                keep_alive: Duration::from_mins(30),
+                max_duration: Duration::from_hours(24),
+            },
+            group_by: vec!["host".into()],
+            ..AlertModel::new(Unit::PerGroup)
+        };
+        let rows = [
+            on("a", "2026-12-01T09:55:00Z"),
+            on("a", "2026-12-01T10:05:00Z"),
+            on("a", "2026-12-01T10:15:00Z"),
+        ];
+        let runs = [
+            run("2026-12-01T10:00:00Z"),
+            run("2026-12-01T10:10:00Z"),
+            run("2026-12-01T10:20:00Z"),
+            run("2026-12-01T12:00:00Z"),
+        ];
+        assert_eq!(daily(&model, &runs, &rows), [1, 0]);
     }
 }

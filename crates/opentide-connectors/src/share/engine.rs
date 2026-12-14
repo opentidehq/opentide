@@ -236,6 +236,7 @@ impl Validator {
                 drift_policy: None,
                 memo: None,
                 stop: None,
+                today: None,
             });
             for issue in validation.report.issues {
                 if issue.severity == opentide_workspace::Severity::Error && !errors.contains(&issue)

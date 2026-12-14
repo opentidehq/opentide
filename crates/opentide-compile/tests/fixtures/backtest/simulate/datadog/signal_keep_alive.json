@@ -1,0 +1,212 @@
+{
+  "behaviour": "Datadog: matches within keep_alive of the last extend one open signal; the signal count is what is budgeted",
+  "source": "RFC 0023 Appendix A.6 (Datadog Cloud SIEM: 'an open signal absorbs matches while they arrive within signal.keep_alive, until signal.max_duration'; defaults 1h and 1d); Datadog docs, real-time rules (https://docs.datadoghq.com/security/cloud_siem/detect_and_monitor/custom_detection_rules/create_rule/real_time_rule/: 'keep alive' and 'maximum signal duration'). The documents give the two durations, not the instant a signal closes at: a match exactly at the end is modelled as opening a new signal (unverified).",
+  "verified": false,
+  "window": {
+    "from": "2026-12-01T00:00:00Z",
+    "to": "2026-12-03T00:00:00Z"
+  },
+  "model": {
+    "unit": "per_event",
+    "group_by": [
+      "host"
+    ],
+    "dedup": {
+      "open_signal": {
+        "keep_alive": "1h",
+        "max_duration": "1d"
+      }
+    }
+  },
+  "read": {
+    "lookback": "0s",
+    "delay": "0s"
+  },
+  "cases": [
+    {
+      "name": "matches_50_minutes_apart_extend_one_signal",
+      "runs": [],
+      "observations": [
+        {
+          "at": "2026-12-01T00:00:00Z",
+          "group": [
+            "a"
+          ]
+        },
+        {
+          "at": "2026-12-01T00:50:00Z",
+          "group": [
+            "a"
+          ]
+        },
+        {
+          "at": "2026-12-01T01:40:00Z",
+          "group": [
+            "a"
+          ]
+        }
+      ],
+      "expected": {
+        "daily": [
+          1,
+          0
+        ]
+      }
+    },
+    {
+      "name": "one_second_inside_keep_alive_is_absorbed",
+      "runs": [],
+      "observations": [
+        {
+          "at": "2026-12-01T00:00:00Z",
+          "group": [
+            "a"
+          ]
+        },
+        {
+          "at": "2026-12-01T00:59:59Z",
+          "group": [
+            "a"
+          ]
+        }
+      ],
+      "expected": {
+        "daily": [
+          1,
+          0
+        ]
+      }
+    },
+    {
+      "name": "exactly_at_keep_alive_opens_a_new_signal",
+      "runs": [],
+      "observations": [
+        {
+          "at": "2026-12-01T00:00:00Z",
+          "group": [
+            "a"
+          ]
+        },
+        {
+          "at": "2026-12-01T01:00:00Z",
+          "group": [
+            "a"
+          ]
+        }
+      ],
+      "expected": {
+        "daily": [
+          2,
+          0
+        ]
+      }
+    },
+    {
+      "name": "one_second_past_keep_alive_opens_a_new_signal",
+      "runs": [],
+      "observations": [
+        {
+          "at": "2026-12-01T00:00:00Z",
+          "group": [
+            "a"
+          ]
+        },
+        {
+          "at": "2026-12-01T01:00:01Z",
+          "group": [
+            "a"
+          ]
+        }
+      ],
+      "expected": {
+        "daily": [
+          2,
+          0
+        ]
+      }
+    },
+    {
+      "name": "two_groups_interleaved_keep_their_own_signals",
+      "runs": [],
+      "observations": [
+        {
+          "at": "2026-12-01T00:00:00Z",
+          "group": [
+            "a"
+          ]
+        },
+        {
+          "at": "2026-12-01T00:10:00Z",
+          "group": [
+            "b"
+          ]
+        },
+        {
+          "at": "2026-12-01T00:50:00Z",
+          "group": [
+            "a"
+          ]
+        },
+        {
+          "at": "2026-12-01T01:05:00Z",
+          "group": [
+            "b"
+          ]
+        },
+        {
+          "at": "2026-12-01T02:00:00Z",
+          "group": [
+            "a"
+          ]
+        }
+      ],
+      "expected": {
+        "daily": [
+          3,
+          0
+        ]
+      }
+    },
+    {
+      "name": "a_signal_is_counted_on_the_day_it_opened",
+      "runs": [],
+      "observations": [
+        {
+          "at": "2026-12-01T23:30:00Z",
+          "group": [
+            "a"
+          ]
+        },
+        {
+          "at": "2026-12-02T00:10:00Z",
+          "group": [
+            "a"
+          ]
+        },
+        {
+          "at": "2026-12-02T01:30:00Z",
+          "group": [
+            "a"
+          ]
+        }
+      ],
+      "expected": {
+        "daily": [
+          1,
+          1
+        ]
+      }
+    },
+    {
+      "name": "no_matches_no_signals",
+      "runs": [],
+      "observations": [],
+      "expected": {
+        "daily": [
+          0,
+          0
+        ]
+      }
+    }
+  ]
+}

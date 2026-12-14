@@ -1,0 +1,293 @@
+{
+  "behaviour": "Exabeam: two sequences whose thresholds are met for one group_by value within correlation.within, in order",
+  "source": "RFC 0023 Appendix A.10 (Exabeam: 'sequences[].threshold per group_by; correlation.within for ordered sequences; suppression (for, group_by)'); Exabeam correlation-rule documentation (https://docs.exabeam.com/en/threat-detection-management/all/threat-detection-management-guide/correlation-rules/create-correlation-rules/correlation-rule-evaluation-delay.html names the evaluation delay; the correlation window and suppression instants are not documented, modelled as exclusive ends: unverified). The shared Correlation type has one matches_required for every sequence.",
+  "verified": false,
+  "window": {
+    "from": "2026-12-01T00:00:00Z",
+    "to": "2026-12-03T00:00:00Z"
+  },
+  "model": {
+    "unit": "per_event",
+    "group_by": [
+      "host"
+    ],
+    "correlation": {
+      "labels": [
+        "failed_login",
+        "new_device"
+      ],
+      "within": "30m",
+      "matches_required": 3,
+      "ordered": true
+    }
+  },
+  "read": {
+    "lookback": "0s",
+    "delay": "0s"
+  },
+  "cases": [
+    {
+      "name": "three_failures_then_three_new_devices_alert_on_the_last",
+      "runs": [],
+      "observations": [
+        {
+          "at": "2026-12-01T00:00:00Z",
+          "group": [
+            "u"
+          ],
+          "label": "failed_login"
+        },
+        {
+          "at": "2026-12-01T00:01:00Z",
+          "group": [
+            "u"
+          ],
+          "label": "failed_login"
+        },
+        {
+          "at": "2026-12-01T00:02:00Z",
+          "group": [
+            "u"
+          ],
+          "label": "failed_login"
+        },
+        {
+          "at": "2026-12-01T00:10:00Z",
+          "group": [
+            "u"
+          ],
+          "label": "new_device"
+        },
+        {
+          "at": "2026-12-01T00:11:00Z",
+          "group": [
+            "u"
+          ],
+          "label": "new_device"
+        },
+        {
+          "at": "2026-12-01T00:12:00Z",
+          "group": [
+            "u"
+          ],
+          "label": "new_device"
+        }
+      ],
+      "expected": {
+        "daily": [
+          1,
+          0
+        ]
+      }
+    },
+    {
+      "name": "two_failures_do_not_meet_the_threshold",
+      "runs": [],
+      "observations": [
+        {
+          "at": "2026-12-01T00:00:00Z",
+          "group": [
+            "u"
+          ],
+          "label": "failed_login"
+        },
+        {
+          "at": "2026-12-01T00:01:00Z",
+          "group": [
+            "u"
+          ],
+          "label": "failed_login"
+        },
+        {
+          "at": "2026-12-01T00:10:00Z",
+          "group": [
+            "u"
+          ],
+          "label": "new_device"
+        },
+        {
+          "at": "2026-12-01T00:11:00Z",
+          "group": [
+            "u"
+          ],
+          "label": "new_device"
+        },
+        {
+          "at": "2026-12-01T00:12:00Z",
+          "group": [
+            "u"
+          ],
+          "label": "new_device"
+        }
+      ],
+      "expected": {
+        "daily": [
+          0,
+          0
+        ]
+      }
+    },
+    {
+      "name": "the_second_sequence_first_does_not_complete_an_ordered_correlation",
+      "runs": [],
+      "observations": [
+        {
+          "at": "2026-12-01T00:00:00Z",
+          "group": [
+            "u"
+          ],
+          "label": "new_device"
+        },
+        {
+          "at": "2026-12-01T00:01:00Z",
+          "group": [
+            "u"
+          ],
+          "label": "new_device"
+        },
+        {
+          "at": "2026-12-01T00:02:00Z",
+          "group": [
+            "u"
+          ],
+          "label": "new_device"
+        },
+        {
+          "at": "2026-12-01T00:10:00Z",
+          "group": [
+            "u"
+          ],
+          "label": "failed_login"
+        },
+        {
+          "at": "2026-12-01T00:11:00Z",
+          "group": [
+            "u"
+          ],
+          "label": "failed_login"
+        },
+        {
+          "at": "2026-12-01T00:12:00Z",
+          "group": [
+            "u"
+          ],
+          "label": "failed_login"
+        }
+      ],
+      "expected": {
+        "daily": [
+          0,
+          0
+        ]
+      }
+    },
+    {
+      "name": "another_user_does_not_meet_the_threshold",
+      "runs": [],
+      "observations": [
+        {
+          "at": "2026-12-01T00:00:00Z",
+          "group": [
+            "u"
+          ],
+          "label": "failed_login"
+        },
+        {
+          "at": "2026-12-01T00:01:00Z",
+          "group": [
+            "v"
+          ],
+          "label": "failed_login"
+        },
+        {
+          "at": "2026-12-01T00:02:00Z",
+          "group": [
+            "u"
+          ],
+          "label": "failed_login"
+        },
+        {
+          "at": "2026-12-01T00:10:00Z",
+          "group": [
+            "u"
+          ],
+          "label": "new_device"
+        },
+        {
+          "at": "2026-12-01T00:11:00Z",
+          "group": [
+            "u"
+          ],
+          "label": "new_device"
+        },
+        {
+          "at": "2026-12-01T00:12:00Z",
+          "group": [
+            "u"
+          ],
+          "label": "new_device"
+        }
+      ],
+      "expected": {
+        "daily": [
+          0,
+          0
+        ]
+      }
+    },
+    {
+      "name": "matches_older_than_within_do_not_count",
+      "runs": [],
+      "observations": [
+        {
+          "at": "2026-12-01T00:00:00Z",
+          "group": [
+            "u"
+          ],
+          "label": "failed_login"
+        },
+        {
+          "at": "2026-12-01T00:01:00Z",
+          "group": [
+            "u"
+          ],
+          "label": "failed_login"
+        },
+        {
+          "at": "2026-12-01T00:40:00Z",
+          "group": [
+            "u"
+          ],
+          "label": "failed_login"
+        },
+        {
+          "at": "2026-12-01T00:41:00Z",
+          "group": [
+            "u"
+          ],
+          "label": "new_device"
+        },
+        {
+          "at": "2026-12-01T00:42:00Z",
+          "group": [
+            "u"
+          ],
+          "label": "new_device"
+        },
+        {
+          "at": "2026-12-01T00:43:00Z",
+          "group": [
+            "u"
+          ],
+          "label": "new_device"
+        }
+      ],
+      "expected": {
+        "daily": [
+          0,
+          0
+        ]
+      }
+    }
+  ]
+}

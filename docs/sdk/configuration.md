@@ -14,6 +14,7 @@ Every file under `.opentide/configurations/` has one model in opentide's Rust co
 | `visibility.toml` | `VisibilityConfig` (`visibility::1.0`) | `visibility.schema.json` |
 | `documentation.toml` | `DocumentationConfiguration` | `documentation.schema.json` |
 | `sharing.toml` | `SharingConfiguration`, items `MispIntegration` (`sharing::misp::1.0`) | `sharing.schema.json` |
+| `backtest.toml` | `BacktestConfiguration` (`backtest.policy::1.0`), items `OverrideEntry` and `ExceptionEntry` | `backtest.schema.json` |
 | `platforms/<id>.toml` | `SentinelConfiguration`, `SplunkConfiguration`, … | `platforms.<id>.schema.json` |
 | any other `platforms/*.toml` | `PlatformConfiguration` | `platforms.schema.json` |
 
@@ -21,7 +22,7 @@ Every file under `.opentide/configurations/` has one model in opentide's Rust co
 
 Unknown keys are rejected everywhere except a top-level `sharing.toml` array that names a connector opentide does not know (`[[opencti]]`), which is skipped with an `unknown_connector` warning.
 
-A `$NAME` placeholder is a valid value for any tenant `setup` key; the models check the file as written, and the variable is read when the tenant loads. An error never repeats the offending value, since `setup` tables hold credentials.
+A `$NAME` placeholder is a valid value for any tenant `setup` key; the models check the file as written, and the variable is read when the tenant loads. An error never repeats the offending value, since `setup` tables hold credentials. `backtest.toml` holds no credential, so its errors name the key and show the value (`[budget] breach = "fail": expected one of ...`).
 
 ## Declared datasets
 
@@ -33,7 +34,7 @@ The analysis engine reads the same keys from the file's text, so nothing is gene
 
 ## The JSON Schemas
 
-The schemas are generated from the models: the language server offers them for hover and completion in `.opentide/configurations/*.toml` in every editor host. There is one per file kind and a router that maps each file name (`deployment.toml`, `platforms/sentinel.toml`, `platforms/*.toml`, `sharing.toml`, …) to its schema and says how layers merge: `deep` (scalars replace, tables merge, arrays replace) or, for `sharing.toml`, `by-name`. Field descriptions are the hover text; enums (`strategy`, tenant `strategies`, documentation `flavor`, `max_tlp`, object families) are JSON Schema enums. The enriched `visibility.1.0.schema.json` that `opentide generate schemas` writes into `.opentide/schemas/` is instance-specific.
+The schemas are generated from the models: the language server offers them for hover and completion in `.opentide/configurations/*.toml` in every editor host. There is one per file kind and a router that maps each file name (`deployment.toml`, `platforms/sentinel.toml`, `platforms/*.toml`, `sharing.toml`, …) to its schema and says how layers merge: `deep` (scalars replace, tables merge, arrays replace) or, for `sharing.toml` and `backtest.toml`, `by-name` (the router entry of `backtest.toml` also lists `by_name`, its two arrays `overrides` and `exceptions`, and `by_name_replaces: "whole"`: a same-named entry of a later layer replaces the earlier one in place, where `sharing.toml` merges the two key by key). Field descriptions are the hover text; enums (`strategy`, tenant `strategies`, documentation `flavor`, `max_tlp`, object families) are JSON Schema enums. The enriched `visibility.1.0.schema.json` that `opentide generate schemas` writes into `.opentide/schemas/` is instance-specific.
 
 ## Checking one file
 

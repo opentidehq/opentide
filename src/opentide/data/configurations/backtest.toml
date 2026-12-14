@@ -1,0 +1,20 @@
+# The alert budget `opentide backtest` holds a changed rule to: a default
+# [budget], named [[overrides]] and expiring [[exceptions]], and the bounds of
+# [backtest]. This bundled file ships the defaults and no overrides or
+# exceptions. Set a key in .opentide/configurations/backtest.toml; a later
+# layer merges tables key by key, and replaces an [[overrides]] or
+# [[exceptions]] entry of the same `name` whole, in its place (a new name is
+# appended). The bundled default measures and reports, and fails nothing:
+# `[budget] breach = "error"` turns the gate on.
+
+[backtest]
+window = "14d"
+max_queries_per_rule = 200
+timeout = "30m"
+max_exception_days = 90
+
+[budget]
+daily_mean = 5
+daily_peak = 25
+breach = "warning"
+grandfather = true

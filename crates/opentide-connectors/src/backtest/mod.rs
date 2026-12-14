@@ -64,8 +64,12 @@ pub struct Limits {
     pub max_span: Duration,
     /// The most rows or bins one answer holds before it is `truncated`.
     pub max_rows: u64,
-    /// The longest window one native call replays (Elastic's 60 seconds, SecOps'
-    /// 14 days); `None` for a platform with no native plan.
+    /// The longest data window the planner hands one [`Backtester::native`]
+    /// request (Elastic's UTC day, SecOps' 14 days); `None` for a platform with
+    /// no native plan. The backtester chunks inside it where the vendor's call
+    /// is shorter (Elastic's preview has 60 seconds of wall-clock per call and
+    /// splits its window into calls itself, reporting each boundary in
+    /// `state_resets`).
     pub native_chunk: Option<Duration>,
     /// The most queries in flight at once, below the vendor's limit and shared
     /// with production.
@@ -424,7 +428,37 @@ mod tests {
     fn the_denylists_are_the_platform_files_own() {
         let by_platform: std::collections::BTreeMap<_, _> = DENYLISTS.into_iter().collect();
         assert_eq!(by_platform.len(), 11);
-        assert_eq!(by_platform["elastic"], ["_bulk_action"]);
+        assert_eq!(
+            by_platform["elastic"],
+            [
+                "_bulk_action",
+                "fill_gaps",
+                "create_rule",
+                "update_rule",
+                "delete_rule",
+                "rule_query",
+                ".rules()",
+                "Method::PUT",
+                "Method::DELETE",
+                "Method::PATCH",
+                "_bulk",
+                "rules/_import",
+                "/api/detection_engine/signals",
+                "/api/exception_lists",
+                "/api/lists",
+                "/api/cases",
+                "saved_objects",
+                "/api/actions",
+                "/api/alerting",
+                "_run_soon",
+                "_ml/",
+                "/_doc",
+                "/_create",
+                "_reindex",
+                "_update_by_query",
+                "_delete_by_query",
+            ]
+        );
         assert_eq!(by_platform["graylog"], ["events/definitions"]);
         assert_eq!(by_platform["google_secops"], ["retrohunts"]);
         assert_eq!(by_platform["microsoft_defender"], ["detectionRules"]);

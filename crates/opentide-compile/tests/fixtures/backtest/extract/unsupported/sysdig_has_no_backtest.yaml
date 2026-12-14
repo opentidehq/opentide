@@ -1,0 +1,6 @@
+# Source: https://docs.sysdig.com/en/administration/data-retention/
+# Source: RFC 0023 Appendix A.12
+# Behaviour: Sysdig runs Falco on syscalls that are not stored
+platform: sysdig
+block:
+  type: falco

@@ -1,0 +1,6 @@
+# Source: https://www.sentinelone.com/platform/singularity-complete/
+# Source: RFC 0023 Appendix A.7
+# Behaviour: a condition type that is neither is not modelled
+block:
+  condition:
+    type: Behavioral
