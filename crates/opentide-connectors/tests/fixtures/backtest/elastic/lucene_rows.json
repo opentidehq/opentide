@@ -1,0 +1,33 @@
+{
+  "synthetic": "synthetic: shaped from Kibana's documented rule preview and Elasticsearch search answers, not recorded from a tenant; Elastic's `backtest` capability stays `no` until issue 18 replaces it with a recording.",
+  "status": 200,
+  "body": {
+    "timed_out": false,
+    "_shards": {
+      "total": 3,
+      "successful": 3,
+      "failed": 0
+    },
+    "hits": {
+      "hits": [
+        {
+          "_id": "d1",
+          "_source": {
+            "@timestamp": "2026-12-01T10:00:01.000Z",
+            "host.name": "web-01",
+            "user.name": "alice"
+          }
+        },
+        {
+          "_id": "d2",
+          "_source": {
+            "@timestamp": "2026-12-01T10:00:02.500Z",
+            "host": {
+              "name": "web-02"
+            }
+          }
+        }
+      ]
+    }
+  }
+}

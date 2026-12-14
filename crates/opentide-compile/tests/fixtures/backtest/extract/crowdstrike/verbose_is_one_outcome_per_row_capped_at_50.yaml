@@ -1,0 +1,12 @@
+# Source: https://developer.crowdstrike.com/ngsiem/correlation-rules/
+# Source: https://developer.crowdstrike.com/cac/terraform/provider/next-gen-siem/resources/correlation-rule/
+# Spec: specs/backtest.md, Schedules and runs; RFC 0023 Appendix A
+# Behaviour: details.trigger verbose: one outcome per row, capped at 50 per run, the rest dropped.
+block:
+  query: "#event_simpleName=ProcessRollup2"
+  schedule:
+    frequency: 30m
+    lookback: 30m
+  details:
+    trigger: verbose
+    outcome: detection

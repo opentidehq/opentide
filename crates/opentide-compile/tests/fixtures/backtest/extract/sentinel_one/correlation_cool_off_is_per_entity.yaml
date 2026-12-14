@@ -1,0 +1,14 @@
+# Source: https://www.sentinelone.com/platform/singularity-complete/
+# Source: RFC 0023 Appendix A.7
+# Behaviour: a correlation's cool_off is modelled per entity
+block:
+  condition:
+    type: Correlation
+    correlation:
+      entity: host
+      match_in_order: false
+      time_window: 15m
+      sub_queries:
+        - query: "event.type = 'DNS Resolved'"
+          matches_required: 3
+    cool_off: 1h

@@ -5,7 +5,8 @@
 //! `extract(block, tenant_setup)` that [`extract`] dispatches to: issues 04a to
 //! 04c replace the body of their own files and touch no other. Harfanglab,
 //! Sysdig and Bitdefender have no backtest, and answer
-//! [`Unsupported::Platform`] for good.
+//! [`Unsupported::Platform`] for good. What no backtest replays on a platform
+//! that has one (a rule's kind) is [`unsupported`]'s, checked before dispatch.
 
 use std::time::Duration;
 
@@ -30,6 +31,7 @@ mod sentinel;
 mod sentinel_one;
 mod splunk;
 mod sysdig;
+pub mod unsupported;
 
 /// What a block says about when its rule runs and what it raises.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -75,6 +77,21 @@ pub enum Unsupported {
     Kind(String),
 }
 
+/// The longest span, in seconds, a block's duration may name: the longest
+/// Graylog accepts (`MAX_DURATION_SECONDS`, whose milliseconds fit an `i64`),
+/// which is far past any vendor's own maximum. Past it deploy refuses the rule,
+/// and a run time less than it could not be subtracted from a timestamp.
+pub(super) const MAX_SPAN_SECONDS: u128 =
+    opentide_schema::objects::platform::graylog::MAX_DURATION_SECONDS;
+
+/// `seconds` as a span, or `None` past [`MAX_SPAN_SECONDS`].
+pub(super) fn bounded(seconds: u128) -> Option<Duration> {
+    if seconds > MAX_SPAN_SECONDS {
+        return None;
+    }
+    u64::try_from(seconds).ok().map(Duration::from_secs)
+}
+
 /// The schedule and alert model of `block`, a rule's `platform` block as
 /// `modifiers::rule_for_tenant` returns it for a tenant, with that tenant's
 /// `setup` (`tenant_setup`).
@@ -83,6 +100,11 @@ pub fn extract(
     block: &Json,
     tenant_setup: &Json,
 ) -> Result<Extracted, Unsupported> {
+    // What no backtest replays is decided in one place, before any platform's
+    // file reads the block.
+    if let Some(reason) = unsupported::kind(platform, block) {
+        return Err(reason);
+    }
     match platform {
         PlatformId::Bitdefender => bitdefender::extract(block, tenant_setup),
         PlatformId::CarbonBlackCloud => carbon_black::extract(block, tenant_setup),
@@ -105,40 +127,40 @@ pub fn extract(
 mod tests {
     use super::*;
 
-    /// Each platform's file answers for itself: the seven that are not filled
-    /// in yet say which function; the three that have no backtest are
-    /// unsupported. (Sentinel, Defender, Splunk and Elastic are filled in by
-    /// 04a and tested in their own files and `tests/backtest_extract_a.rs`.)
+    /// Each platform's file answers for itself: the three that have no backtest
+    /// are unsupported; the other eleven are filled in, so an empty block is
+    /// missing what each needs, which is not "not modelled". (Tested in their
+    /// own files and `tests/backtest_extract_{a,b,c}.rs`.)
     #[test]
     fn each_platform_dispatches_to_its_own_file() {
-        let not_modelled = [
-            (PlatformId::SentinelOne, "extract::sentinel_one"),
-            (PlatformId::Crowdstrike, "extract::crowdstrike"),
-            (PlatformId::CarbonBlackCloud, "extract::carbon_black"),
-            (PlatformId::Graylog, "extract::graylog"),
-            (PlatformId::Exabeam, "extract::exabeam"),
-            (PlatformId::GoogleSecops, "extract::google_secops"),
-            (PlatformId::Datadog, "extract::datadog"),
-        ];
-        for (platform, what) in not_modelled {
-            assert_eq!(
-                extract(platform, &Json::Null, &Json::Null),
-                Err(Unsupported::NotModelled(NotModelled::new(what))),
-                "{platform}"
-            );
-        }
-        for platform in [
+        let without = [
             PlatformId::Harfanglab,
             PlatformId::Sysdig,
             PlatformId::Bitdefender,
-        ] {
+        ];
+        for platform in without {
             assert_eq!(
                 extract(platform, &Json::Null, &Json::Null),
                 Err(Unsupported::Platform(platform)),
                 "{platform}"
             );
         }
-        assert_eq!(not_modelled.len() + 3 + 4, PlatformId::ALL.len());
+        let mut filled = 0;
+        for platform in PlatformId::ALL {
+            if without.contains(&platform) {
+                continue;
+            }
+            assert!(
+                !matches!(
+                    extract(platform, &Json::Null, &Json::Null),
+                    Err(Unsupported::NotModelled(_))
+                ),
+                "{platform}"
+            );
+            filled += 1;
+        }
+        assert_eq!(filled + without.len(), PlatformId::ALL.len());
+        assert_eq!(filled, 11);
     }
 
     /// What `--plan` and the platforms table read is the registry: a platform

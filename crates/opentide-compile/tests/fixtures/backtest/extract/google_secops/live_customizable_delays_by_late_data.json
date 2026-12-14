@@ -1,0 +1,31 @@
+{
+  "append_search": null,
+  "model": {
+    "cap": null,
+    "correlation": null,
+    "dedup": "None",
+    "group_by": [],
+    "guardrail": {
+      "outcomes": 10000,
+      "per": {
+        "nanos": 0,
+        "secs": 86400
+      },
+      "verified": true
+    },
+    "suppression": null,
+    "trigger": null,
+    "unit": "per_event"
+  },
+  "not_counted": null,
+  "retention_seconds": 31536000,
+  "schedule": {
+    "clock": "event",
+    "delay_seconds": 1800,
+    "kind": "streaming"
+  },
+  "source_note": "the test rule runs at run_frequency LIVE_CUSTOMIZABLE, late_arriving_data_adjustment 30m, ensure_enrichment_completeness on",
+  "unverified": [
+    "whether the test rule applies late_arriving_data_adjustment re-runs or counts each detection once is unsettled (RFC 0023 question 15)"
+  ]
+}

@@ -1,0 +1,16 @@
+{
+  "synthetic": "synthetic: shaped from Kibana's documented rule preview and Elasticsearch search answers, not recorded from a tenant; Elastic's `backtest` capability stays `no` until issue 18 replaces it with a recording.",
+  "status": 200,
+  "body": {
+    "previewId": "prev-0001",
+    "logs": [
+      {
+        "errors": [],
+        "warnings": [],
+        "startedAt": "2026-12-01T00:00:00.000Z",
+        "duration": 812
+      }
+    ],
+    "isAborted": false
+  }
+}

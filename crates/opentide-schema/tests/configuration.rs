@@ -103,6 +103,7 @@ fn text_case(case: &toml::Value) -> Json {
             .get("partial")
             .and_then(toml::Value::as_bool)
             .unwrap_or(false),
+        today: None,
     };
     let path = case["path"].as_str().unwrap();
     let text = case["text"].as_str().unwrap();
@@ -434,7 +435,15 @@ fn configuration_bundled_files_are_the_folder_and_the_models() {
         .iter()
         .map(|path| path.as_str().unwrap())
         .collect();
-    assert_eq!(every, oracle);
+    // The recorded table lists what 0.23.0 shipped; the files added since are listed here.
+    let added_since_oracle = ["backtest.toml"];
+    let without_added: Vec<&str> = every
+        .iter()
+        .copied()
+        .filter(|path| !added_since_oracle.contains(path))
+        .collect();
+    assert_eq!(without_added, oracle);
+    assert_eq!(every.len(), oracle.len() + added_since_oracle.len());
     let folder =
         Path::new(env!("CARGO_MANIFEST_DIR")).join("../../src/opentide/data/configurations");
     let mut on_disk = Vec::new();

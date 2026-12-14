@@ -1,0 +1,28 @@
+{
+  "append_search": null,
+  "model": {
+    "cap": {
+      "n": 100,
+      "past": "drop"
+    },
+    "correlation": null,
+    "dedup": "None",
+    "group_by": [],
+    "guardrail": null,
+    "suppression": null,
+    "trigger": null,
+    "unit": "per_result"
+  },
+  "not_counted": null,
+  "retention_seconds": null,
+  "schedule": {
+    "clock": "event",
+    "delay_seconds": 0,
+    "expression": "0 */5 * * * ?",
+    "kind": "cron",
+    "lookback_seconds": 300,
+    "zone": "UTC"
+  },
+  "source_note": null,
+  "unverified": []
+}

@@ -1,0 +1,52 @@
+{
+  "behaviour": "A result folded past a per-run cap is seen when it is carried: an overlapping run does not raise a second alert for its document",
+  "source": "RFC 0023 section 10.2 and Appendix A.4 (document dedup across overlapping runs); specs/backtest.md 1.2, The alert model: 'A document is seen once it has raised an alert', and a fold is carried to a later run where it raises its alert. No vendor folds a per-run cap today; the case is the simulator's own (found in the re-review of #3687).",
+  "verified": false,
+  "window": {
+    "from": "2026-12-01T00:00:00Z",
+    "to": "2026-12-03T00:00:00Z"
+  },
+  "model": {
+    "unit": "per_result",
+    "dedup": "by_document",
+    "cap": {
+      "n": 1,
+      "past": "fold"
+    }
+  },
+  "read": {
+    "lookback": "10m",
+    "delay": "0s"
+  },
+  "cases": [
+    {
+      "name": "three_documents_three_runs_three_alerts",
+      "runs": [
+        "2026-12-01T10:00:00Z",
+        "2026-12-01T10:05:00Z",
+        "2026-12-01T10:10:00Z"
+      ],
+      "observations": [
+        {"at": "2026-12-01T09:55:00Z", "id": "d1"},
+        {"at": "2026-12-01T09:56:00Z", "id": "d2"},
+        {"at": "2026-12-01T10:01:00Z", "id": "d3"}
+      ],
+      "expected": {
+        "daily": [3, 0]
+      }
+    },
+    {
+      "name": "a_carry_no_later_run_sees_raises_nothing",
+      "runs": [
+        "2026-12-01T10:00:00Z"
+      ],
+      "observations": [
+        {"at": "2026-12-01T09:55:00Z", "id": "d1"},
+        {"at": "2026-12-01T09:56:00Z", "id": "d2"}
+      ],
+      "expected": {
+        "daily": [1, 0]
+      }
+    }
+  ]
+}
