@@ -102,7 +102,7 @@ replacement of one function body inside one file.
 | `budget::resolve` | `(&BacktestConfig, &RuleFacts, today: Date) -> Result<ResolvedBudget, NotModelled>` | `budget.rs` | 02 |
 | `gate::grade` | `(&Measurement, &ResolvedBudget, Option<&Measurement>, &GateContext) -> Result<Graded, NotModelled>` | `gate.rs` | 03 |
 | `analysis::backtest::classify` and the rest | `(LanguageId, &str) -> QueryShape`, `time_relative`, `rebase` (`-> Result<Rebase, NotRebasable>`, below), `source_filter`, each dispatching to a language's file | `backtest/{kql,spl,cql,exabeam,lucene}.rs` | 06a, 06b |
-| `plan::plan` | `(&PlanInput) -> Result<Plan, NotModelled>`; a `PlannedQuery` holds its `PlannedRequest` (rows, bins, source or native, with text and language), its label and its `(phase, run)` | `plan.rs` | 07 |
+| `plan::plan` | `(&PlanInput) -> Result<Plan, NotModelled>`; a `PlannedQuery` holds its `PlannedRequest` (rows, bins, source or native, with text and language), its label and its `(phase, run)` | `plan/mod.rs` | 07 |
 | `exec::execute` | `(&dyn Backtester, TenantContext, &Plan, ExecInput) -> BoxFuture<Result<Measurement, ExecError>>`; `ExecInput` holds the window, the time budget left of `timeout`, and the cache | `exec.rs` | 08 |
 | `CacheKey::of` | `(&Json, &AlertModel, &str, &Window) -> CacheKey` (infallible: a SHA-256 of the four, each length-prefixed); `exec` puts everything else that changes an answer in the first (below) | `cache.rs` | 08 |
 
@@ -462,6 +462,62 @@ to go with it. 05b's day buckets and the saturating signal and window ends (`cal
 from #3632; the PR holds them by boundary tests at -1 s, exact and +1 s. The other proved module the scaffold touches is `platforms.rs`: its new `backtest` column and
 the `Fidelity` and `BacktestSupport` enums sit inside the `verus!` block, so `cargo xtask verify` still
 proves the registry's table lemmas with them.
+
+## 8. The planner (issue 07)
+
+`plan::plan(&PlanInput) -> Result<Plan, NotModelled>` is pure and deterministic: the same input gives the
+same plan. It errs only while `Schedule::runs` is not filled. Unsupported rules never reach it (`extract`
+refuses them first). The input carries what the issue's signature spread over arguments, plus the rule's UUID
+(the seed), `now` (what retention is counted from) and the shape of the rule's queries (`shape_of`).
+
+**Selection**, in order: native (the platform has a `native_chunk`, the credential may run it, a compiled
+rule is given); estimate (a streaming schedule); folded (the shape is row-wise and no query reads the clock);
+run by run (everything else, including an unclassified query and a row-wise query whose time functions the
+planner would have to rebase). A folded plan whose chunks exceed the cost bound falls back to a sampled
+run-by-run plan.
+
+**Folded** cuts `[first read, to)` into chunks of the platform's `max_span`, on UTC midnights where the length
+is a day or more, so that the chunks tile the span exactly. It counts per `every`-sized bin when the model
+needs no columns, dedups nothing, the period divides a day and a run's read span is whole bins (the span then
+starts on the grid of run times); otherwise it reads rows. Three runs (one in each third of the window,
+seeded) are also sent one by one: the self-check.
+
+**Cost bound.** `max_queries_per_rule` counts queries, so a rule with `n` sub-queries replays `cap / n` runs.
+A run-by-run plan with that many runs or fewer sends them all; one more is sampled. The sample is
+stratified by day of week and hour of day, seeded by the rule's UUID and the window, so two backtests of one
+rule over one window pick the same runs. The plan's query count is at most the cap, plus the self-check's
+`3n` for a folded plan and the source counts.
+
+**The sample.** Strata are day of week by hour of day, two runs to a stratum at least; when the budget is
+below that, hours merge (2, 3, 4, 6, 8, 12, 24 wide), then days. Runs are drawn without replacement from a
+seeded generator. `Plan.sample` lists the units taken; `Phase.population` is each anchor's run count before
+sampling. Extrapolating (each UTC day's estimate and its 90% interval, whose upper bound the gate checks)
+is the executor's (`opentide_compile::backtest::sample`).
+
+**Bounds.** `max_queries_per_rule` is never exceeded (a folded plan adds its self-check): a cap below one
+run's queries sends nothing (`CostBoundTooLow`, `incomplete`); a span that a platform's limits cut into
+over a million chunks sends nothing (`SpanTooFine`); `--phases` is cut to 60 (`PhasesLimited`). A folded
+plan is chosen only when the runs outnumber its chunks: a daily or cron rule with a short lookback has
+about as many of each and goes run by run, which also cannot hit `max_rows`. Native windows are cut at UTC
+midnights and then every `native_chunk` from each (an Elastic call's own sizing is inside `native()`), and a
+native plan enumerates no runs. A streaming rule that reads the clock is searched as written over history,
+with `time_relative_query` and a warning: there is no single "now" to rebase on.
+
+**Retention.** `retention_needed = now - (from - delay - lookback)`. When the backend keeps less, the effective
+window starts at the first run whose read span is kept (`clipped`, `incomplete` under 3 whole days, which is
+`MIN_EFFECTIVE_DAYS`); a single run that reads more than is kept is approximated over the whole window
+(`retention_limit`, `estimated`; also when a run reads exactly what is kept, since no run then has its whole span).
+
+**Time-relative text.** A text that reads the clock is rebased per run (`Rebase::Rewritten`), left to the
+platform (`Rebase::JobParameter`), or replayed as written with `time_relative_query` and `estimated`.
+
+`Extracted::append_search` is appended to every replayed text as a further pipeline stage (`| <text>`); the
+caller classifies the text with it appended. Sources are counted over the effective window, one query per
+sub-query whose source filter is known.
+
+**Verus.** The chunk tiling is rule 1; it is held by the property test `chunk::tests::the_chunks_tile_the_span`
+and the planner's tiling test, not proved: the loop's bounds are timestamp arithmetic in 128-bit nanoseconds,
+and a proof is a follow-up if the maintainers want one.
 
 ## 04a. Schedule and alert model: Sentinel, Defender, Splunk, Elastic
 
