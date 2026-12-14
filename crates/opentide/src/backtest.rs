@@ -504,6 +504,9 @@ fn exec_error(error: opentide_connectors::backtest::exec::ExecError, platform: &
     match error {
         ExecError::Connector(error) | ExecError::Rejected(error) => Error::from(error),
         ExecError::Cancelled => Error::from(opentide_connectors::ConnectorError::Cancelled),
+        // The failure itself; the job's name is on standard error (backtest 1.4),
+        // and this error has no result to carry the note.
+        ExecError::JobMayRemain(inner) => exec_error(*inner, platform),
         other @ (ExecError::NotModelled(_) | ExecError::Simulator(_)) => Error::Connector {
             code: NOT_MODELLED,
             platform: platform.to_owned(),
