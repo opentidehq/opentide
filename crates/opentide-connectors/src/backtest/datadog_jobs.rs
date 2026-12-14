@@ -52,8 +52,9 @@
 //!    cancel cannot cut it once it has left, and is **never sent again**; a
 //!    `429` was not executed and is resent. When its outcome is **unknown** (a
 //!    reset, a `5xx`, a timeout, a `2xx` whose body names no usable id) the job
-//!    is looked up by its name (`GET .../jobs`, the newest, unverified
-//!    parameters) and deleted; if that cannot be done either, the error says a
+//!    is looked up by its name (`GET .../jobs`, every page, matched
+//!    exactly on `attributes.jobName`; the paging parameters and that field are
+//!    **unverified**) and deleted; if that cannot be done either, the error says a
 //!    job named so may remain on the tenant.
 //! 2. **Poll** `GET .../jobs/{id}` for `jobStatus` (the docs list no values:
 //!    **unverified**). A status in [`DONE`] ends the wait; one in [`STOPPED`] is
@@ -109,7 +110,9 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
+
 use std::time::Duration;
+use tracing::instrument::WithSubscriber as _;
 
 use jiff::Timestamp;
 use opentide_compile::backtest::Alert;
@@ -236,6 +239,27 @@ struct Live {
     name: String,
 }
 
+/// The id of the next job task, for the whole process.
+static NEXT_TASK: AtomicU64 = AtomicU64::new(0);
+
+/// The jobs this process created, or is creating, and has not confirmed
+/// deleted: `task -> (name, may remain)`.
+static PENDING: Mutex<BTreeMap<u64, (String, bool)>> = Mutex::new(BTreeMap::new());
+
+/// The names of the Datadog historical jobs this process created (or is
+/// creating) and has not confirmed deleted, and of those that may remain on a
+/// tenant. A hard exit prints them on standard error: it is the one hook that
+/// does not wait for a cleanup (backtest 1.4: whatever ends the run, an
+/// interrupt included, the job is named). Synchronous, and empty when nothing
+/// is pending.
+#[must_use]
+pub fn pending_jobs() -> Vec<String> {
+    PENDING.lock().map_or_else(
+        |_| Vec::new(),
+        |pending| pending.values().map(|(name, _)| name.clone()).collect(),
+    )
+}
+
 /// The tenants that allow a historical job, the one job at a time, the pace of
 /// the job's own requests (apart from Logs Aggregate's), and the lifecycles
 /// still running on their own.
@@ -252,7 +276,6 @@ pub struct Jobs {
     /// The jobs that may remain on a tenant, by the run they belong to: what
     /// `settle` returns.
     leftovers: Mutex<Vec<(u64, String)>>,
-    next_task: AtomicU64,
     /// Fires when a lifecycle finishes or is abandoned.
     changed: Notify,
 }
@@ -268,7 +291,6 @@ impl Jobs {
             settle_wait: Mutex::new(SETTLE_WAIT),
             live: Mutex::default(),
             leftovers: Mutex::default(),
-            next_task: AtomicU64::new(0),
             changed: Notify::new(),
         }
     }
@@ -317,7 +339,10 @@ impl Jobs {
 
     /// A lifecycle begins, in `run`.
     fn start(&self, run: u64, tenant: &str, name: &str) -> u64 {
-        let task = self.next_task.fetch_add(1, Ordering::Relaxed);
+        let task = NEXT_TASK.fetch_add(1, Ordering::Relaxed);
+        if let Ok(mut pending) = PENDING.lock() {
+            pending.insert(task, (name.to_owned(), false));
+        }
         if let Ok(mut live) = self.live.lock() {
             live.insert(
                 task,
@@ -341,10 +366,16 @@ impl Jobs {
         }
     }
 
-    /// `task` is done (or given up on).
+    /// `task` is done (or given up on). A job that may remain stays in
+    /// [`pending_jobs`].
     fn finish(&self, task: u64) {
         if let Ok(mut live) = self.live.lock() {
             live.remove(&task);
+        }
+        if let Ok(mut pending) = PENDING.lock()
+            && pending.get(&task).is_some_and(|(_, remains)| !remains)
+        {
+            pending.remove(&task);
         }
         self.changed.notify_waiters();
     }
@@ -376,13 +407,23 @@ impl Jobs {
             .unwrap_or_default()
     }
 
-    /// A job of `run` may remain on the tenant: logged, and kept for `settle`.
-    fn leave(&self, run: u64, tenant: &str, job: String) {
-        tracing::warn!(
+    /// A job of `run` may remain on the tenant: logged (at ERROR, so that
+    /// `--quiet` still prints the name), listed by [`pending_jobs`] and kept
+    /// for `settle`. A task that `settle` already gave up on, and reported,
+    /// is not reported again.
+    fn leave(&self, run: u64, task: u64, tenant: &str, job: String) {
+        let live = self.live.lock().is_ok_and(|live| live.contains_key(&task));
+        if !live {
+            return;
+        }
+        tracing::error!(
             tenant = %tenant,
             job = %job,
             "a Datadog historical job may remain on the tenant; delete it by hand"
         );
+        if let Ok(mut pending) = PENDING.lock() {
+            pending.insert(task, (job.clone(), true));
+        }
         if let Ok(mut left) = self.leftovers.lock() {
             left.push((run, job));
         }
@@ -587,14 +628,21 @@ impl DatadogBacktest {
         let (sender, mut receiver) = oneshot::channel();
         // Not a `JoinSet`: a task that is dropped is aborted, and this one
         // must reach its delete.
-        tokio::spawn(async move {
-            let outcome = lifecycle.run().await;
-            if let Some(job) = outcome.remains {
-                jobs.leave(run, &tenant, job);
+        // The task runs on a worker thread, where the caller's log layer (set
+        // for the calling thread only) is not: it carries the caller's
+        // dispatcher, so the name of a job that may remain is logged.
+        let dispatch = tracing::dispatcher::get_default(Clone::clone);
+        tokio::spawn(
+            async move {
+                let outcome = lifecycle.run().await;
+                if let Some(job) = outcome.remains {
+                    jobs.leave(run, task, &tenant, job);
+                }
+                let _ = sender.send(outcome.result);
+                jobs.finish(task);
             }
-            let _ = sender.send(outcome.result);
-            jobs.finish(task);
-        });
+            .with_subscriber(dispatch),
+        );
         let bound = self.jobs.settle_wait();
         tokio::select! {
             biased;
@@ -636,7 +684,7 @@ impl DatadogBacktest {
                 () = &mut deadline => {
                     for (task, name) in orphans {
                         let tenant = self.jobs.tenant_of(task);
-                        self.jobs.leave(run, &tenant, name);
+                        self.jobs.leave(run, task, &tenant, name);
                         self.jobs.finish(task);
                     }
                     break;

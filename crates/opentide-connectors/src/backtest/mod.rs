@@ -312,9 +312,22 @@ pub trait Backtester: Send + Sync {
     /// own after a request of **this run** was dropped (a cancelled run or an
     /// expired deadline does not stop a historical job's cleanup), and returns
     /// what it could not clean up: the jobs that may remain on a tenant, each
-    /// named, for the run to report. The run awaits it before it returns, so
-    /// the process never exits with a delete still pending; another run's
-    /// work is not waited for. The default has nothing to wait for or report.
+    /// named, for the run to report. The run awaits it before it returns, so a
+    /// run that ends on its own leaves no delete pending; another run's work
+    /// is not waited for, and a caller outside `execute` (run 0) shares one
+    /// list with every other. The wait is bounded, and a process that exits
+    /// before it ends (a second Ctrl-C, a hard exit) leaves a job on the
+    /// tenant: `datadog_jobs::pending_jobs` names it for the exit path to print.
+    ///
+    /// `TODO(#3667)`: the backtest command must (1) on the first Ctrl-C keep
+    /// the process alive while `settle` runs, up to the settle bound, printing
+    /// that Datadog jobs are being cleaned up and that a second Ctrl-C
+    /// abandons them, and not run `execute` under a `select!` that drops it
+    /// on cancel; (2) on a second Ctrl-C, or when the grace runs out, print
+    /// every name from `datadog_jobs::pending_jobs()` to standard error
+    /// before it exits; (3) report `ExecError::job_may_remain` as the note
+    /// `job_may_remain` on its `unreachable` result.
+    /// The default has nothing to wait for or report.
     fn settle(&self) -> BoxFuture<'_, Vec<String>> {
         Box::pin(async { Vec::new() })
     }

@@ -380,7 +380,16 @@ job result into a signal, which notifies). **The promise: a job we create is alw
   stays pure) and keeps it on a list of the run; `settle` (scoped to the `execute` call that made the job, never
   aborting a live job's task, bounded by constants: the create's read timeout, `CLEANUP_WAIT` and a margin) returns it
   and `execute` adds the note `job_may_remain` to the measurement (without the name). A `settle` whose bound runs out
-  puts each unfinished job on that list too.
+  puts each unfinished job on that list too. The note survives an error: a run that fails and leaves a job returns
+  `ExecError::JobMayRemain` (its `reason` and `cause()` are the failure's), which the command's `unreachable` result
+  turns into the note; a cancelled run is not wrapped (nothing is reported for the tenant). The log line is at ERROR
+  so that `--quiet` prints it, and the job's task carries the caller's `tracing` dispatcher, since the CLI sets its
+  log layer for the calling thread only.
+- **Ctrl-C** (`TODO(#3667)`, on `Backtester::settle`). `settle` is bounded (`SETTLE_WAIT`, 160 s), longer than the
+  CLI's 5 s interrupt grace. The backtest command must keep the process alive on the first Ctrl-C while `settle`
+  runs (saying that Datadog jobs are being cleaned up and that a second Ctrl-C abandons them), not run `execute`
+  under a `select!` that drops it, and on a second Ctrl-C or when the grace runs out print every name of
+  `datadog_jobs::pending_jobs()` (jobs created and not confirmed deleted, and those that may remain) to stderr.
 - **Cleanup is outside every pace.** The job's own requests (create, poll, signals) take a pace of their own, apart from
   Logs Aggregate's; cancel and delete take none (a `429` is still waited out) and count `CLEANUP_WAIT` from the first
   send. A delete that fails is reported in place of the count (`Inconclusive`, naming the job, and saying when nothing

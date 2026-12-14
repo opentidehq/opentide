@@ -22,6 +22,7 @@ use opentide_connectors::backtest::cache::NoCache;
 use opentide_connectors::backtest::datadog::{DatadogBacktest, Pace};
 use opentide_connectors::backtest::datadog_jobs::{
     CLEANUP_WAIT, JOB_CHUNK, JOB_WAIT, LOOKUP_PAGES, MAX_PAGES, MAX_PARTS, POLL_FIRST, POLL_MAX,
+    pending_jobs,
 };
 use opentide_connectors::backtest::exec::{ExecError, ExecInput, execute};
 use opentide_connectors::backtest::plan::{Phase, Plan, PlannedQuery, PlannedRequest};
@@ -2185,7 +2186,7 @@ async fn executed(
     execute(&stand.backtest, cx, &plan, input).await
 }
 
-/// What `tracing` logged at WARN or above, by a subscriber of this thread.
+/// What `tracing` logged at ERROR, WARN or below, by a subscriber of this thread.
 #[derive(Clone, Default)]
 struct Logged(Arc<Mutex<Vec<String>>>);
 
@@ -2314,7 +2315,7 @@ async fn a_job_that_may_remain_when_the_request_was_dropped_is_logged_through_ex
     });
     let _ = executed(&stand, &stand.cancel.clone(), None).await;
     let text = logged.text();
-    assert!(text.contains("WARN"), "{text}");
+    assert!(text.contains("ERROR"), "{text}");
     assert!(text.contains("may remain on the tenant"), "{text}");
     assert!(text.contains(NAME), "{text}");
     assert!(!text.contains(VENDOR_WORDS), "{text}");
@@ -2352,7 +2353,7 @@ async fn a_run_past_its_deadline_whose_job_cannot_be_deleted_says_so_in_the_resu
     );
     assert!(measured.lower_bound.contains(&LowerBound::TimedOut));
     let text = logged.text();
-    assert!(text.contains("WARN"), "{text}");
+    assert!(text.contains("ERROR"), "{text}");
     assert!(text.contains(NAME), "{text}");
     assert!(!format!("{measured:?}").contains(NAME));
 }
@@ -2564,5 +2565,142 @@ async fn one_runs_settle_does_not_wait_for_or_report_another_runs_jobs() {
     assert_eq!(
         stand.count(&format!("POST {JOBS}")).await,
         stand.count(&format!("DELETE {JOB}")).await
+    );
+}
+
+/// A stand whose job fails at the poll with `poll`, and whose cancel and
+/// delete answer `cancel` and `delete`.
+async fn failing_job(poll: &str, cancel: u16, delete: u16) -> Stand {
+    let stand = Stand::new().await;
+    stand.on("POST", JOBS, answer("job_created")).await;
+    stand.on("GET", JOB, answer(poll)).await;
+    stand
+        .on("PATCH", CANCEL, ResponseTemplate::new(cancel))
+        .await;
+    stand.on("DELETE", JOB, ResponseTemplate::new(delete)).await;
+    with_indexes(&stand).await;
+    stand
+}
+
+#[tokio::test]
+async fn a_refused_rule_whose_job_cannot_be_deleted_still_carries_the_note() {
+    // `rule_configuration`, the cancel answers 409 and the delete 403: the run
+    // fails (Refused) and a job may remain, which the error says.
+    let stand = failing_job("job_failed_rule", 409, 403).await;
+    let error = executed(&stand, &stand.cancel.clone(), None)
+        .await
+        .expect_err("a refused rule is no count");
+    assert!(error.job_may_remain(), "{error:?}");
+    assert!(matches!(error.cause(), ExecError::Rejected(_)), "{error:?}");
+    assert_eq!(error.reason(), "query_rejected");
+    assert_eq!(stand.count(&format!("DELETE {JOB}")).await, 1);
+    assert!(!format!("{error:?}").contains("job_created"));
+}
+
+#[tokio::test]
+async fn a_forbidden_poll_whose_job_cannot_be_deleted_still_carries_the_note() {
+    let stand = failing_job("error_forbidden", 403, 403).await;
+    let error = executed(&stand, &stand.cancel.clone(), None)
+        .await
+        .expect_err("a forbidden poll is no count");
+    assert!(error.job_may_remain(), "{error:?}");
+    assert!(
+        matches!(error.cause(), ExecError::Connector(_)),
+        "{error:?}"
+    );
+    assert_eq!(error.reason(), "credentials");
+}
+
+#[tokio::test]
+async fn a_failure_with_the_job_deleted_carries_no_note() {
+    let stand = failing_job("error_forbidden", 204, 204).await;
+    let error = executed(&stand, &stand.cancel.clone(), None)
+        .await
+        .expect_err("a forbidden poll is no count");
+    assert!(!error.job_may_remain(), "{error:?}");
+    assert_eq!(error.reason(), "credentials");
+}
+
+#[test]
+fn the_job_that_may_remain_is_logged_on_a_multi_thread_runtime_too() {
+    // The CLI sets its log layer for the calling thread only, and runs the
+    // tenant's work on workers: the job's own task must log through the
+    // caller's dispatcher.
+    let logged = Logged::default();
+    let runtime = tokio::runtime::Builder::new_multi_thread()
+        .worker_threads(2)
+        .enable_all()
+        .build()
+        .unwrap();
+    let measured = tracing::subscriber::with_default(logged.clone(), || {
+        runtime.block_on(async {
+            let stand = Stand::new().await;
+            stand.on("POST", JOBS, answer("job_created")).await;
+            stand
+                .on(
+                    "GET",
+                    JOB,
+                    answer("job_running").set_delay(Duration::from_millis(6_000)),
+                )
+                .await;
+            stand.on("PATCH", CANCEL, ResponseTemplate::new(204)).await;
+            stand.on("DELETE", JOB, ResponseTemplate::new(500)).await;
+            with_indexes(&stand).await;
+            executed(
+                &stand,
+                &stand.cancel.clone(),
+                Some(Duration::from_millis(1_500)),
+            )
+            .await
+        })
+    });
+    assert!(measured.unwrap().notes.contains(&Note::JobMayRemain));
+    let text = logged.text();
+    assert!(text.contains("ERROR"), "{text}");
+    assert!(text.contains(NAME), "{text}");
+}
+
+#[tokio::test]
+async fn pending_jobs_lists_a_job_from_its_create_to_its_delete() {
+    let own = NAME.replace("run-1", "pending-1");
+    let stand = running_job(Duration::from_millis(1_500)).await;
+    let backtest = stand.backtest.clone().with_run_id("pending-1");
+    assert!(!pending_jobs().contains(&own));
+    let request = day();
+    let cx = stand.cx();
+    let native = backtest.native(cx, &request);
+    tokio::pin!(native);
+    let listed = tokio::select! {
+        _ = &mut native => false,
+        listed = async {
+            loop {
+                if pending_jobs().contains(&own) {
+                    break true;
+                }
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+        } => listed,
+    };
+    assert!(listed, "a job being made is pending");
+    stand.cancel.cancel();
+    let _ = native.await;
+    let _ = backtest.settle().await;
+    assert!(
+        !pending_jobs().contains(&own),
+        "a job deleted is not pending"
+    );
+}
+
+#[tokio::test]
+async fn pending_jobs_keeps_a_job_that_may_remain() {
+    let stand = failing_job("error_forbidden", 403, 403).await;
+    let _ = stand.backtest.clone().with_run_id("pending-2");
+    let own = NAME.replace("run-1", "pending-2");
+    let request = day();
+    let _ = stand.native(&request).await;
+    assert!(
+        pending_jobs().iter().any(|job| job.starts_with(&own)),
+        "{:?}",
+        pending_jobs()
     );
 }
