@@ -47,7 +47,7 @@
 //! # Pace
 //!
 //! The tenant allows 1,000 `POST`s in 5 minutes across every search API, so the
-//! process holds one [`Pacer`] per tenant ([`shared_pace`]) of [`PACED_POSTS`]
+//! process holds one [`Pacer`](crate::pace::Pacer) per tenant ([`shared_pace`]) of [`PACED_POSTS`]
 //! (a margin below) in [`PACE_WINDOW`]; each start takes a place, and so does
 //! each resend. [`CONCURRENCY`] searches run at once. The retries are this
 //! file's own loop on the pacer, never the transport's: a `429` is sent again
