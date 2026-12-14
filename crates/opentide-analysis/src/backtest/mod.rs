@@ -6,7 +6,7 @@
 //!
 //! I/O-free, like the rest of this crate, and read off the language's parse
 //! tree, never its text. One file per language (`kql`, `spl`, `cql`,
-//! `exabeam`, `lucene`) holds that language's three functions and [`source`]
+//! `exabeam`, `lucene`, and `datadog` for its source filter alone) holds that language's three functions and [`source`]
 //! the shared type; the functions below dispatch on [`LanguageId`]. Issues 06a
 //! (KQL, SPL) and 06b (CQL, Exabeam, Lucene; the source filter for all) filled
 //! the bodies of their own files. Where a function cannot tell, it answers the
@@ -22,6 +22,7 @@ use opentide_core::LanguageId;
 
 mod classify;
 pub mod cql;
+pub mod datadog;
 pub mod exabeam;
 pub mod kql;
 pub mod lucene;
@@ -150,6 +151,7 @@ pub fn source_filter(language: LanguageId, text: &str) -> Option<SourceFilter> {
         LanguageId::Cql => cql::source_filter(text),
         LanguageId::Exabeam => exabeam::source_filter(text),
         LanguageId::Lucene => lucene::source_filter(text),
+        LanguageId::Datadog => datadog::source_filter(text),
         _ => None,
     }
 }
@@ -165,13 +167,12 @@ mod tests {
     }
 
     /// The languages with no file here, which have no analysis.
-    const WITHOUT_FILES: [LanguageId; 6] = [
+    const WITHOUT_FILES: [LanguageId; 5] = [
         LanguageId::Esql,
         LanguageId::Eql,
         LanguageId::Kuery,
         LanguageId::Falco,
         LanguageId::Yara,
-        LanguageId::Datadog,
     ];
 
     #[test]
@@ -215,6 +216,20 @@ mod tests {
                 "{language:?}"
             );
         }
+    }
+
+    #[test]
+    fn datadog_has_a_source_filter_and_no_other_analysis() {
+        assert_eq!(
+            source_filter(LanguageId::Datadog, "source:okta status:error"),
+            Some(SourceFilter::new(["okta"], "source:okta"))
+        );
+        assert_eq!(source_filter(LanguageId::Datadog, "status:error"), None);
+        assert_eq!(
+            classify(LanguageId::Datadog, "source:okta"),
+            QueryShape::Unknown
+        );
+        assert!(!time_relative(LanguageId::Datadog, "source:okta"));
     }
 
     #[test]

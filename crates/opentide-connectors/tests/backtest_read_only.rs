@@ -258,6 +258,10 @@ fn no_backtester_file_names_a_write_endpoint() {
 /// The check is not vacuous on the tree: it reads files, and the endpoints the
 /// spec names are on their platforms' lists.
 #[test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "one assertion per platform's list, written out"
+)]
 fn the_tree_is_scanned_and_the_specs_endpoints_are_forbidden() {
     let files = tree();
     let paths: Vec<&str> = files.iter().map(|(path, _)| path.as_str()).collect();
@@ -338,7 +342,20 @@ fn the_tree_is_scanned_and_the_specs_endpoints_are_forbidden() {
             "dismiss",
         ]
     );
-    assert_eq!(forbidden("datadog.rs"), ["siem-historical-detections"]);
+    assert_eq!(
+        forbidden("datadog.rs"),
+        [
+            "security_monitoring",
+            "deploy_rule",
+            "RuleDeploy",
+            "RULES_PATH",
+            "VALIDATION_PATH",
+            "siem-historical-detections",
+            "Method::PUT",
+            "Method::DELETE",
+            "Method::PATCH",
+        ]
+    );
     assert_eq!(
         forbidden("crowdstrike.rs"),
         [
