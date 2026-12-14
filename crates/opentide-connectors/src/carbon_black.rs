@@ -1602,7 +1602,7 @@ pub fn audit_held(
     let next = next_report(&existing, &plan, &ioc_of(&plan));
     // Gone, or still holding what a deploy would take out of it.
     let held = (expect == Expect::Present || next != Next::Unchanged).then_some(held);
-    Ok(crate::connector::Audit::of(
+    let audit = crate::connector::Audit::of(
         expect,
         held,
         |_| next != Next::Unchanged,
@@ -1612,7 +1612,13 @@ pub fn audit_held(
             }
             _ => Vec::new(),
         },
-    ))
+    );
+    // The differences name the report as `explainable` reads it (its IOCs
+    // keyed by id), so that is the body they resolve in.
+    Ok(match held {
+        Some(held) => audit.with_held(explainable(held)),
+        None => audit,
+    })
 }
 
 impl CarbonBlack {

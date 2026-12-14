@@ -17,7 +17,7 @@ use opentide_cli::env::Env;
 use opentide_cli::json::Json;
 use opentide_connectors::Registry;
 use opentide_connectors::connector::{
-    Audit, AuditError, AuditRequest, AuditState, Auditor, BoxFuture, Expect, Platform,
+    Audit, AuditError, AuditRequest, AuditState, Auditor, BoxFuture, Expect, Held, Platform,
     TenantContext,
 };
 use opentide_connectors::drift::{Difference, Kind};
@@ -48,6 +48,7 @@ impl Auditor for Scripted {
         let audit = match request.rule_id.as_str() {
             "abc-123-eu" => Ok(Audit {
                 state: AuditState::Drifted,
+                held: None,
                 differences: vec![Difference {
                     path: "isEnabled".into(),
                     kind: Kind::Changed,
@@ -57,10 +58,12 @@ impl Auditor for Scripted {
             }),
             "abc-456-eu" => Ok(Audit {
                 state: AuditState::InSync,
+                held: None,
                 differences: Vec::new(),
             }),
             "abc-456-us" => Ok(Audit {
                 state: AuditState::Lingering,
+                held: None,
                 differences: Vec::new(),
             }),
             _ => Err(AuditError::answered(403)),
@@ -94,6 +97,12 @@ impl Auditor for Failing {
         let audit = if self.leaking && request.rule_id == "abc-123-eu" {
             Ok(Audit {
                 state: AuditState::Drifted,
+                // The unmasked body a write-back reads: it holds a secret
+                // and must reach no report.
+                held: Some(Held::new(Json::object([(
+                    "message",
+                    Json::str("held-body-secret-77 key-eu-secret-1"),
+                )]))),
                 differences: vec![Difference {
                     path: "message".into(),
                     kind: Kind::Changed,
@@ -532,6 +541,14 @@ fn a_tenants_identifiers_are_masked_in_every_value_a_report_prints() {
     assert_eq!(*at(drifted, "differences/0/direction"), Json::Null);
     assert_eq!(*at(drifted, "differences/0/expressible"), Json::Bool(false));
     assert_eq!(*at(drifted, "kind"), Json::str("rule"));
+    // The body the tenant held reaches no part of the document, however it
+    // is printed.
+    for printed in [
+        Json::Object(report.outcome.data.clone()).to_compact(),
+        format!("{:?}", report.outcome.data),
+    ] {
+        assert!(!printed.contains("held-body-secret-77"), "{printed}");
+    }
 }
 
 #[test]
@@ -630,6 +647,7 @@ impl Auditor for Unexplained {
         Box::pin(async move {
             Ok(Audit {
                 state,
+                held: None,
                 differences: Vec::new(),
             })
         })

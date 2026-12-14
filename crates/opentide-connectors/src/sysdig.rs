@@ -3061,6 +3061,7 @@ pub fn audit_held(
         return Audit {
             state: crate::connector::AuditState::InSync,
             differences: Vec::new(),
+            held: None,
         };
     }
     Audit::of(
