@@ -155,14 +155,14 @@ pub enum QueryValidation {
 pub struct SentinelOne;
 
 /// The tenant's `url`, `api_token`, `account_id` and `site_id`.
-struct Setup {
-    url: String,
-    token: Secret,
-    account_id: String,
-    site_id: Option<String>,
+pub(crate) struct Setup {
+    pub(crate) url: String,
+    pub(crate) token: Secret,
+    pub(crate) account_id: String,
+    pub(crate) site_id: Option<String>,
 }
 
-fn setup(cx: TenantContext<'_>) -> Result<Setup, ConnectorError> {
+pub(crate) fn setup(cx: TenantContext<'_>) -> Result<Setup, ConnectorError> {
     let url = cx.tenant.secret("url")?.expose().to_owned();
     let token = cx.tenant.secret("api_token")?.clone();
     let account_id = cx.tenant.secret("account_id")?.expose().to_owned();
@@ -1403,6 +1403,10 @@ impl Platform for SentinelOne {
 
     fn auditor(&self) -> Option<&dyn crate::connector::Auditor> {
         Some(self)
+    }
+
+    fn backtester(&self) -> Option<&dyn crate::backtest::Backtester> {
+        Some(&crate::backtest::sentinel_one::BACKTEST)
     }
 }
 

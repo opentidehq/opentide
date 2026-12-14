@@ -1470,6 +1470,107 @@ pub fn deleted_paths(
     }
 }
 
+/// How the run's diff changed a file (`opentide backtest --changed`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ChangeState {
+    /// The base has no such file.
+    Added,
+    /// Both sides have it, with different content.
+    Modified,
+    /// The head has no such file.
+    Deleted,
+}
+
+/// A file the run's diff changed, with what its base held.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ChangedRule {
+    /// Its path, relative to the git top level.
+    pub path: String,
+    /// How the diff changed it.
+    pub state: ChangeState,
+    /// What the base held (read as UTF-8, invalid bytes replaced): `None` for
+    /// a file the diff added, or when the diff has no base (a root commit, a
+    /// push that created its branch).
+    pub base: Option<String>,
+}
+
+/// The files [`changed_paths_noted`]'s diff changed, each with its state and
+/// the content its base held, sorted by path: what a backtest needs to find
+/// the base version of a changed rule and to retire a deleted one. `keep`
+/// says which paths to return (a rule file), so no other blob is read. The
+/// diff is the same one, so a base it cannot find is the same error; the
+/// note is [`changed_paths_noted`]'s.
+///
+/// # Errors
+///
+/// [`GitError`]: the checkout cannot be found or read, or the diff's base
+/// cannot be found.
+pub fn changed_rules(
+    workspace: &Path,
+    cwd: &Path,
+    env: Env<'_>,
+    source: DiffSource,
+    keep: &dyn Fn(&str) -> bool,
+) -> Result<(Vec<ChangedRule>, Option<String>), GitError> {
+    let Some(range) = diff_range(workspace, cwd, env, source)? else {
+        return Ok((Vec::new(), None));
+    };
+    let rules = changed_rules_between(&range.repo, range.base, range.head, keep)?;
+    Ok((rules, range.note))
+}
+
+/// The blob `oid` as text.
+fn blob_text(repo: &Repo, oid: &ObjectId) -> Result<String, GitError> {
+    let mut buf = Vec::new();
+    let blob = repo
+        .odb
+        .find_blob(oid, &mut buf)
+        .map_err(|error| failed(format!("Could not find git object {oid}: {error}")))?;
+    Ok(String::from_utf8_lossy(blob.data).into_owned())
+}
+
+/// [`changed_rules`] between two commits.
+fn changed_rules_between(
+    repo: &Repo,
+    base: Option<ObjectId>,
+    head: ObjectId,
+    keep: &dyn Fn(&str) -> bool,
+) -> Result<Vec<ChangedRule>, GitError> {
+    use gix_diff::tree::recorder::Change;
+    let mut rules = Vec::new();
+    for change in tree_changes(repo, base, head)? {
+        let (state, entry_mode, path, previous) = match change {
+            Change::Addition {
+                entry_mode, path, ..
+            } => (ChangeState::Added, entry_mode, path, None),
+            Change::Modification {
+                entry_mode,
+                path,
+                previous_oid,
+                ..
+            } => (ChangeState::Modified, entry_mode, path, Some(previous_oid)),
+            Change::Deletion {
+                entry_mode,
+                path,
+                oid,
+                ..
+            } => (ChangeState::Deleted, entry_mode, path, Some(oid)),
+        };
+        let path = String::from_utf8_lossy(&path).into_owned();
+        if entry_mode.is_tree() || !keep(&path) {
+            continue;
+        }
+        let base = match previous {
+            Some(oid) => Some(blob_text(repo, &oid)?),
+            None => None,
+        };
+        rules.push(ChangedRule { path, state, base });
+    }
+    rules.sort_by(|a, b| a.path.cmp(&b.path));
+    rules.dedup_by(|a, b| a.path == b.path);
+    Ok(rules)
+}
+
 /// The commits the run's diff spans; `None` for a local checkout with no
 /// commit yet.
 fn diff_range(

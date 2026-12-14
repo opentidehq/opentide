@@ -233,8 +233,11 @@ pub const MAX_WAIT: Duration = Duration::from_mins(20);
 /// How much longer than the server's `max_time` a job is waited for before it
 /// is given up: the server finalizes first and its rows are read.
 pub const WAIT_MARGIN: Duration = Duration::from_secs(60);
-/// How long one request is held: longer than any one call's own work (a page of
-/// [`PAGE`] rows).
+/// How long the client waits for one answer: longer than any one call's own work
+/// (a page of [`PAGE`] rows). It is [`Limits::request_timeout`], which the
+/// executor builds the tenant's transport with
+/// ([`backtest_connection`](crate::backtest_connection)); no request sets a
+/// timeout of its own.
 pub const REQUEST_TIMEOUT: Duration = Duration::from_secs(300);
 /// How long to wait between two polls of a job.
 pub const POLL: Duration = Duration::from_secs(1);
@@ -299,7 +302,6 @@ pub struct SplunkBacktest {
     /// A stand-in's address, in place of the tenant's `https://<url>:<port>`.
     base: Option<String>,
     pace: Pace,
-    timeout: Duration,
     wait: Duration,
     margin: Duration,
     poll: Duration,
@@ -310,7 +312,6 @@ impl Default for SplunkBacktest {
         Self {
             base: None,
             pace: Pace::default(),
-            timeout: REQUEST_TIMEOUT,
             wait: MAX_WAIT,
             margin: WAIT_MARGIN,
             poll: POLL,
@@ -336,13 +337,6 @@ impl SplunkBacktest {
     #[must_use]
     pub fn paced(mut self, pace: Pace) -> Self {
         self.pace = pace;
-        self
-    }
-
-    /// The same backtester giving up on a request after `timeout`.
-    #[must_use]
-    pub fn timeout(mut self, timeout: Duration) -> Self {
-        self.timeout = timeout;
         self
     }
 
@@ -669,8 +663,7 @@ impl SplunkBacktest {
             .http
             .request(method, &url)
             .header("Accept", "application/json")
-            .secret_header("Authorization", authorization)
-            .timeout(self.timeout);
+            .secret_header("Authorization", authorization);
         if let Some(form) = form {
             builder = builder
                 .header("Content-Type", "application/x-www-form-urlencoded")
@@ -1535,6 +1528,7 @@ impl Backtester for SplunkBacktest {
             native_chunk: None,
             concurrency: CONCURRENCY,
             per_minute: None,
+            request_timeout: REQUEST_TIMEOUT,
         }
     }
 

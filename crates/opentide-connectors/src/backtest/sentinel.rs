@@ -149,10 +149,12 @@ pub const PACED_REQUESTS: usize = 200;
 /// The window the vendor's 200 requests are counted in.
 pub const PACE_WINDOW: Duration = Duration::from_secs(30);
 pub use super::kql::INGEST_LAG;
-/// How much longer than the server's wait a request is held before it is
-/// given up (`Prefer: wait` is the server's bound, the request's own timeout
-/// is the client's, and must be the longer or the tenant's 120 s read timeout
-/// cuts a long query).
+/// How much longer than the server's wait the client waits for an answer
+/// (`Prefer: wait` is the server's bound): [`MAX_WAIT`] and this is
+/// [`Limits::request_timeout`], which the executor builds the tenant's
+/// transport with ([`backtest_connection`](crate::backtest_connection)). No
+/// request sets a timeout of its own: it could not lengthen the transport's
+/// per-read limit, and a long query would be cut there.
 pub const REQUEST_MARGIN: Duration = Duration::from_secs(30);
 /// How far back the oldest record is looked for: the longest interactive
 /// retention of a workspace (two years).
@@ -197,7 +199,6 @@ pub struct SentinelBacktest {
     tokens: Arc<TokenCache>,
     endpoints: Endpoints,
     pace: Pace,
-    timeout: Duration,
 }
 
 impl Default for SentinelBacktest {
@@ -206,7 +207,6 @@ impl Default for SentinelBacktest {
             tokens: Arc::default(),
             endpoints: Endpoints::default(),
             pace: pace(),
-            timeout: MAX_WAIT + REQUEST_MARGIN,
         }
     }
 }
@@ -232,14 +232,6 @@ impl SentinelBacktest {
     #[must_use]
     pub fn paced(mut self, pace: Pace) -> Self {
         self.pace = pace;
-        self
-    }
-
-    /// The same backtester giving up on a request after `timeout`: by default
-    /// the server's wait ([`MAX_WAIT`]) and [`REQUEST_MARGIN`].
-    #[must_use]
-    pub fn timeout(mut self, timeout: Duration) -> Self {
-        self.timeout = timeout;
         self
     }
 
@@ -418,7 +410,6 @@ impl SentinelBacktest {
             .header("Content-Type", "application/json")
             .header("Prefer", format!("wait={wait}"))
             .body(bytes.to_vec())
-            .timeout(self.timeout)
             .build()
             .map_err(|error| ConnectorError::Setup {
                 platform: PLATFORM.into(),
@@ -716,6 +707,7 @@ impl Backtester for SentinelBacktest {
             native_chunk: None,
             concurrency: CONCURRENCY,
             per_minute: u32::try_from(PACED_REQUESTS as u64 * 60 / PACE_WINDOW.as_secs()).ok(),
+            request_timeout: MAX_WAIT + REQUEST_MARGIN,
         }
     }
 

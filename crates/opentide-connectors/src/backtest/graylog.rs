@@ -50,7 +50,7 @@
 //! # Completeness
 //!
 //! - A `504`, or no answer within the client's wait (see [`REQUEST_TIMEOUT`]:
-//!   the tenant's timeout, which [`http_settings`] sets past
+//!   the client's read timeout, which [`Limits::request_timeout`] sets past
 //!   [`SERVER_WAIT`], what Graylog gives a search), is **not** `unreachable`
 //!   and is never sent again: what was read before is `truncated` (a partial
 //!   table), and with nothing read it is [`ConnectorError::Inconclusive`].
@@ -131,14 +131,15 @@ pub(crate) const FORBIDDEN: &[&str] = &[
 /// `search` timeout.
 pub const SERVER_WAIT: Duration = Duration::from_secs(60);
 
-/// How long a backtest wants to wait for an answer: [`SERVER_WAIT`] and a margin
-/// for the answer to arrive. **A request's own timeout cannot lengthen the
-/// client's**: the transport waits at most the tenant's connect and read
-/// timeouts together (60 s at Graylog's usual 30 s), so a tenant meant to
-/// outlast a slow search is connected with [`http_settings`], whose read
-/// timeout is this. Until then a search that takes between 60 s and
-/// [`SERVER_WAIT`] is cut by the client, which is the same cut as Graylog's
-/// own `504`: `truncated` or `Inconclusive`, never `unreachable`.
+/// How long the client waits for an answer: [`SERVER_WAIT`] and a margin for
+/// the answer to arrive. It is [`Limits::request_timeout`], which the executor
+/// builds the tenant's transport with
+/// ([`backtest_connection`](crate::backtest_connection)); no request sets a
+/// timeout of its own, which could not lengthen the transport's per-read limit
+/// (the tenant's connect and read timeouts together, 60 s at Graylog's usual
+/// 30 s). A tenant connected otherwise cuts a search that takes longer, which is
+/// the same cut as Graylog's own `504`: `truncated` or `Inconclusive`, never
+/// `unreachable`.
 pub const REQUEST_TIMEOUT: Duration = Duration::from_secs(90);
 
 /// The sort of a message read: Graylog's unique message id, so that
@@ -146,16 +147,6 @@ pub const REQUEST_TIMEOUT: Duration = Duration::from_secs(90);
 /// are never skipped or repeated across a page boundary. The rows are put in
 /// time order after they are read.
 pub const TIEBREAK_SORT: &str = "gl2_message_id";
-
-/// The client settings a backtest tenant is connected with: a read timeout of
-/// [`REQUEST_TIMEOUT`], and the connectors' retries.
-#[must_use]
-pub fn http_settings() -> crate::HttpSettings {
-    crate::HttpSettings {
-        timeout: REQUEST_TIMEOUT,
-        ..crate::graylog::http_defaults()
-    }
-}
 
 /// The most rows one answer holds before it is `truncated`.
 pub const MAX_ROWS: u64 = 500_000;
@@ -204,8 +195,6 @@ pub struct Caps {
     pub group_limit: usize,
     /// Aggregate requests one `bins` call sends.
     pub max_bins: usize,
-    /// How long the client waits for an answer.
-    pub timeout: Duration,
 }
 
 impl Default for Caps {
@@ -216,7 +205,6 @@ impl Default for Caps {
             max_rows: usize::try_from(MAX_ROWS).unwrap_or(usize::MAX),
             group_limit: GROUP_LIMIT,
             max_bins: MAX_BINS,
-            timeout: REQUEST_TIMEOUT,
         }
     }
 }
@@ -260,6 +248,7 @@ impl Backtester for GraylogBacktest {
             native_chunk: None,
             concurrency: CONCURRENCY,
             per_minute: Some(PER_MINUTE),
+            request_timeout: REQUEST_TIMEOUT,
         }
     }
 
@@ -497,7 +486,6 @@ impl GraylogBacktest {
             // it is never `.idempotent()`: the transport sends it once.
             .read_only()
             .body(bytes.to_vec())
-            .timeout(self.caps.timeout)
             .build()
             .map_err(|error| ConnectorError::Setup {
                 platform: PLATFORM.into(),
@@ -963,7 +951,6 @@ mod tests {
     #[test]
     fn the_request_waits_longer_than_the_server_does() {
         assert!(REQUEST_TIMEOUT > SERVER_WAIT);
-        assert_eq!(Caps::default().timeout, REQUEST_TIMEOUT);
     }
 
     #[test]

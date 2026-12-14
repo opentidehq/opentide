@@ -34,6 +34,7 @@
   "source_note": null,
   "unverified": [
     "the vendor's bounds on schedule.frequency (5m) and schedule.lookback (168h) are not checked (unverified, RFC 0023 A.8 and question 16)",
-    "the rule is modelled as deactivated past 50 outcomes a day, which is never reported as would_deactivate (unverified, RFC 0023 question 16)"
+    "the rule is modelled as deactivated past 50 outcomes a day, which is never reported as would_deactivate (unverified, RFC 0023 question 16)",
+    "schedule.end is read as exclusive: whether a run at the end instant itself runs is not confirmed by a vendor source (unverified)"
   ]
 }

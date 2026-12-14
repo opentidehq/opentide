@@ -1,0 +1,72 @@
+# The same file one day later: DET-LAST has now expired too.
+
+today = 2026-12-14
+
+[config.budget]
+breach = "error"
+
+[[config.exceptions]]
+name = "DET-OLD"
+rule = "9f3c2a1e-0d4b-4c6e-8a2f-1b7d5e3c9a40"
+tenants = ["sentinel-prod"]
+daily_mean = 60
+daily_peak = 150
+breach = "off"
+reason = "Entra ID migration."
+owner = "soc-detection"
+expires = 2026-12-12
+
+[[config.exceptions]]
+name = "DET-LAST"
+rule = "5b8e1c70-3a64-4f0e-9d21-6c4a7e8b2f13"
+daily_mean = 40
+daily_peak = 100
+reason = "Expires today: the last day it applies."
+owner = "soc-detection"
+expires = 2026-12-13
+
+[[case]]
+name = "expired exception ignored, day after"
+rule = "5b8e1c70-3a64-4f0e-9d21-6c4a7e8b2f13"
+platform = "splunk"
+tenant = "splunk-soc-emea"
+[case.expect]
+daily_mean = 5
+daily_peak = 25
+breach = "error"
+unmeasured = "error"
+estimated_breach = "error"
+grandfather = true
+level_if_over = "error"
+notes = ["exception_expired"]
+[case.expect.from]
+daily_mean = "[budget]"
+daily_peak = "[budget]"
+max_increase = "[budget]"
+breach = "[budget]"
+unmeasured = "as breach"
+estimated_breach = "as breach"
+grandfather = "[budget]"
+
+[[case]]
+name = "second tenant, no tenants key"
+rule = "5b8e1c70-3a64-4f0e-9d21-6c4a7e8b2f13"
+platform = "splunk"
+tenant = "splunk-soc-us"
+[case.expect]
+daily_mean = 5
+daily_peak = 25
+breach = "error"
+unmeasured = "error"
+estimated_breach = "error"
+grandfather = true
+level_if_over = "error"
+notes = ["exception_expired"]
+[case.expect.from]
+daily_mean = "[budget]"
+daily_peak = "[budget]"
+max_increase = "[budget]"
+breach = "[budget]"
+unmeasured = "as breach"
+estimated_breach = "as breach"
+grandfather = "[budget]"

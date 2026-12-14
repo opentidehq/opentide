@@ -1,0 +1,7 @@
+{
+  "synthetic": "synthetic: shaped from Exabeam's documentation, not recorded from a tenant (issue 18 records them)",
+  "status": 409,
+  "body": {
+    "message": "Feature is not enabled for subscription vendor-words-must-not-reach-a-result"
+  }
+}
