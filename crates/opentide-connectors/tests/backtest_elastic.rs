@@ -792,6 +792,7 @@ async fn a_backtest_sends_only_the_preview_and_searches() {
         .source_events(
             stand.cx(),
             &SourceRequest {
+                origin: opentide_connectors::backtest::SourceOrigin::Query,
                 scope: Vec::new(),
                 language: LanguageId::Lucene,
                 filter: SourceFilter::new(["logs-*", "winlogbeat-*"], "a:b"),
@@ -1310,6 +1311,7 @@ async fn source_events(
 
 fn source_request(language: LanguageId, sources: &[&str], count_query: &str) -> SourceRequest {
     SourceRequest {
+        origin: opentide_connectors::backtest::SourceOrigin::Query,
         scope: Vec::new(),
         language,
         filter: SourceFilter::new(sources.iter().copied(), count_query),
@@ -1924,6 +1926,147 @@ async fn the_index_a_block_names_is_the_one_queried_not_the_tenants() {
         .await
         .unwrap();
     assert_eq!(stand.received().await, ["POST /sysmon-*,audit-*/_count"]);
+}
+
+#[tokio::test]
+async fn a_rules_index_is_counted_whatever_language_its_query_is_in() {
+    assert!(elastic::Elastic.backtester().unwrap().counts_scope_source());
+    // Kibana KQL and EQL name no source in the query: the block's index is
+    // counted, with the span alone. A count query they carry is Kibana KQL or
+    // EQL, which `query_string` would read as Lucene, so it is not sent.
+    for language in [LanguageId::Kuery, LanguageId::Eql] {
+        let stand = Stand::new().await;
+        stand.post("/sysmon-*,audit-*/_count", "count_lucene").await;
+        let mut request = source_request(language, &[], "event.code: 4688");
+        request.origin = opentide_connectors::backtest::SourceOrigin::Scope;
+        request.scope = scoped(&["sysmon-*", "audit-*"]);
+        let got = source_events(&stand, &request).await.unwrap();
+        assert_eq!(got.events, 1_840_233, "{language:?}");
+        assert_eq!(
+            stand.received().await,
+            ["POST /sysmon-*,audit-*/_count"],
+            "{language:?}"
+        );
+        let body = stand.body_of("/sysmon-*,audit-*/_count").await;
+        let filter = body["query"]["bool"]["filter"].as_array().unwrap();
+        assert_eq!(filter.len(), 1, "{language:?}: the span alone");
+        let range = &filter[0]["range"]["@timestamp"];
+        assert!(
+            range["gte"]
+                .as_str()
+                .unwrap()
+                .starts_with("2026-12-01T10:00:00")
+        );
+        assert!(
+            range["lt"]
+                .as_str()
+                .unwrap()
+                .starts_with("2026-12-01T11:00:00")
+        );
+    }
+    // A Lucene rule's own source filter is kept beside the span.
+    let stand = Stand::new().await;
+    stand.post("/sysmon-*,audit-*/_count", "count_lucene").await;
+    let mut request = source_request(LanguageId::Lucene, &[], "event.code: 4688");
+    request.origin = opentide_connectors::backtest::SourceOrigin::Scope;
+    request.scope = scoped(&["sysmon-*", "audit-*"]);
+    source_events(&stand, &request).await.unwrap();
+    let body = stand.body_of("/sysmon-*,audit-*/_count").await;
+    let filter = body["query"]["bool"]["filter"].as_array().unwrap();
+    assert_eq!(filter.len(), 2);
+    assert_eq!(filter[1]["query_string"]["query"], "event.code: 4688");
+}
+
+#[tokio::test]
+async fn a_scope_count_needs_both_the_scope_origin_and_a_scope() {
+    // Query origin with a scope (a Kibana KQL count by its query), and Scope
+    // origin with none: neither is a count of the block's index.
+    for (origin, scope) in [
+        (
+            opentide_connectors::backtest::SourceOrigin::Query,
+            scoped(&["sysmon-*"]),
+        ),
+        (
+            opentide_connectors::backtest::SourceOrigin::Scope,
+            Vec::new(),
+        ),
+    ] {
+        let stand = Stand::new().await;
+        let mut request = source_request(LanguageId::Kuery, &[], "");
+        request.origin = origin;
+        request.scope = scope;
+        assert!(source_events(&stand, &request).await.is_err(), "{origin:?}");
+        assert_eq!(stand.received().await, Vec::<String>::new(), "{origin:?}");
+    }
+}
+
+#[tokio::test]
+async fn a_count_that_skipped_or_lost_a_remote_cluster_is_partial_so_a_zero_is_not_no_data() {
+    for (clusters, partial) in [
+        (
+            json!({"total": 2, "successful": 1, "skipped": 1, "failed": 0}),
+            true,
+        ),
+        (
+            json!({"total": 2, "successful": 1, "skipped": 0, "failed": 1}),
+            true,
+        ),
+        (
+            json!({"total": 2, "successful": 2, "skipped": 0, "failed": 0}),
+            false,
+        ),
+    ] {
+        let stand = Stand::new().await;
+        stand
+            .post_body(
+                "/remote:logs-*/_count",
+                json!({"count": 0, "_shards": {"total": 3, "failed": 0}, "_clusters": clusters}),
+            )
+            .await;
+        let mut request = source_request(LanguageId::Lucene, &[], "");
+        request.origin = opentide_connectors::backtest::SourceOrigin::Scope;
+        request.scope = scoped(&["remote:logs-*"]);
+        let got = source_events(&stand, &request).await.unwrap();
+        assert_eq!(got, SourceEvents { events: 0, partial }, "{clusters}");
+    }
+}
+
+#[tokio::test]
+async fn an_es_ql_scope_count_is_refused_and_nothing_is_sent() {
+    // ES|QL names its index in its FROM: a block's scope has no query to run.
+    let stand = Stand::new().await;
+    let mut request = source_request(LanguageId::Esql, &[], "");
+    request.origin = opentide_connectors::backtest::SourceOrigin::Scope;
+    request.scope = scoped(&["sysmon-*"]);
+    assert!(source_events(&stand, &request).await.is_err());
+    assert_eq!(stand.received().await, Vec::<String>::new());
+}
+
+#[tokio::test]
+async fn a_scope_count_of_a_rule_on_a_data_view_is_refused_and_nothing_is_sent() {
+    // The view's indices are Kibana's: the presence stays unknown, never 0.
+    for language in [LanguageId::Kuery, LanguageId::Eql, LanguageId::Lucene] {
+        let stand = Stand::new().await;
+        let mut request = source_request(language, &[], "");
+        request.origin = opentide_connectors::backtest::SourceOrigin::Scope;
+        request.scope = scoped(&["#data_view:dv-1"]);
+        assert!(
+            source_events(&stand, &request).await.is_err(),
+            "{language:?}"
+        );
+        assert_eq!(stand.received().await, Vec::<String>::new(), "{language:?}");
+    }
+}
+
+#[tokio::test]
+async fn a_query_count_of_a_kibana_kql_rule_is_still_refused() {
+    // ES|QL names its index in its FROM, never in the block's scope.
+    let stand = Stand::new().await;
+    let mut request = source_request(LanguageId::Kuery, &[], "");
+    request.origin = opentide_connectors::backtest::SourceOrigin::Query;
+    request.scope = Vec::new();
+    assert!(source_events(&stand, &request).await.is_err());
+    assert_eq!(stand.received().await, Vec::<String>::new());
 }
 
 fn span_of_an_hour() -> TimeWindow {

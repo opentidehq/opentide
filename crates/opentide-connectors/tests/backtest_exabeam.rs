@@ -292,6 +292,7 @@ fn bins_request(span: TimeWindow) -> BinsRequest {
 
 fn source_request(span: TimeWindow) -> SourceRequest {
     SourceRequest {
+        origin: opentide_connectors::backtest::SourceOrigin::Query,
         scope: Vec::new(),
         language: LanguageId::Exabeam,
         filter: SourceFilter::new(["a", "b"], "serviceName = \"a\" OR serviceName = \"b\""),

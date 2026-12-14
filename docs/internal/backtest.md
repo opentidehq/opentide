@@ -719,6 +719,18 @@ plan replays some of the runs (`Phase.population` above `runs.len()`, never for 
 streaming plan. `tests/backtest_plan_exec.rs` runs `plan_with_runs` into `execute` for a folded, a
 run-by-run and a sampled rule.
 
+**Data presence from the rule's scope.** A source is named in the query (`SourceOrigin::Query`: the request's
+`filter`) or in the block (`SourceOrigin::Scope`: `Extracted::scope`, which only Elastic's `index` and Graylog's
+`streams` fill). The planner asks for a count when either names one; when both do the block's wins, as in
+deploy, and the query adds only its source filter. A rule that names none gets no count: its presence reads
+`unknown` (`None`), never 0. A backtester that reads no scope keeps `Backtester::counts_scope_source` at
+`false`, and the executor does not send it a `Scope` request. Elastic counts a scope for Kibana KQL and EQL
+rules too (the span alone filters it); ES|QL names its index in its `FROM`. A replay of a rule on a data view (the
+`#data_view:` scope marker) asks for its count like any other: the executor resolves the marker to the view's
+indices on every request. A native plan resolves nothing, so it asks for none. A rule that names no scope but reads
+the tenant's default (a Graylog rule with no `streams`, an Elastic KQL, EQL or Lucene rule with no `index`) gets no
+count: its presence reads `unknown` (follow-up).
+
 **Time-relative text.** A text that reads the clock is rebased per run (`Rebase::Rewritten`), left to the
 platform (`Rebase::JobParameter`), or replayed as written with `time_relative_query` and `estimated`.
 

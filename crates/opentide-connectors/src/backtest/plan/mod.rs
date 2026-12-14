@@ -19,12 +19,15 @@ use opentide_analysis::backtest::{
     NotRebasable, QueryShape, Rebase, SourceFilter, classify, rebase, source_filter, time_relative,
 };
 use opentide_compile::Json;
+use opentide_compile::backtest::extract::DATA_VIEW_SCOPE_PREFIX;
 use opentide_compile::backtest::{
     Dedup, Extracted, Fidelity, NotModelled, Note, PlanKind, Run, Runs, Schedule, Window,
 };
 use opentide_core::LanguageId;
 
-use super::{BinsRequest, Invocation, Limits, NativeRequest, RowsRequest, SourceRequest};
+use super::{
+    BinsRequest, Invocation, Limits, NativeRequest, RowsRequest, SourceOrigin, SourceRequest,
+};
 use crate::connector::TimeWindow;
 
 mod chunk;
@@ -469,7 +472,7 @@ fn build(input: &PlanInput<'_>, env: &Env<'_>, per_run_only: bool) -> Result<Pla
         warnings.push(Warning::PhasesIgnored);
     }
     notes.append(&mut parts.notes);
-    sources(&context, &mut parts.queries);
+    sources(&context, &mut parts.queries, kind == PlanKind::Native);
 
     let degraded = notes.iter().any(|note| {
         matches!(
@@ -875,24 +878,50 @@ fn native_parts(context: &Context<'_>, warnings: &mut Vec<Warning>) -> Parts {
     parts
 }
 
-/// The data-presence count of each query whose sources can be told, over the
-/// effective window.
-fn sources(context: &Context<'_>, queries: &mut Vec<PlannedQuery>) {
+/// The data-presence counts, over the effective window.
+///
+/// A source is named in the rule's query (`source_filter`) or in its block
+/// (`Extracted::scope`: Elastic's `index`, Graylog's `streams`). When the block
+/// names one it wins, as in deploy (where Elastic's data view in turn wins over
+/// `index`, which extraction refuses as unsupported); the query then adds only
+/// its own source filter. A rule that names none gets no count, so its presence
+/// reads `unknown`, never 0. Sub-queries that ask the same count are asked once.
+fn sources(context: &Context<'_>, queries: &mut Vec<PlannedQuery>, native: bool) {
     let input = context.input;
+    let scope = &input.extracted.scope;
+    // A data view's indices are Kibana's. A replay has the executor resolve the
+    // marker to the view's indices before anything is sent, so its count is
+    // asked like any other; a native plan resolves nothing, and has nothing to
+    // count it with.
+    if native
+        && scope
+            .iter()
+            .any(|entry| entry.starts_with(DATA_VIEW_SCOPE_PREFIX))
+    {
+        return;
+    }
     for query in input.queries {
-        let Some(filter) = (context.env.source_filter)(input.language, &query.text) else {
-            continue;
+        let filter = (context.env.source_filter)(input.language, &query.text);
+        let (origin, filter) = match filter {
+            _ if !scope.is_empty() => (SourceOrigin::Scope, filter.unwrap_or_default()),
+            Some(filter) => (SourceOrigin::Query, filter),
+            None => continue,
         };
+        let request = PlannedRequest::Source(SourceRequest {
+            origin,
+            scope: scope.clone(),
+            language: input.language,
+            filter,
+            span: TimeWindow {
+                start: context.effective.from,
+                end: context.effective.to,
+            },
+        });
+        if queries.iter().any(|planned| planned.request == request) {
+            continue;
+        }
         queries.push(PlannedQuery {
-            request: PlannedRequest::Source(SourceRequest {
-                scope: input.extracted.scope.clone(),
-                language: input.language,
-                filter,
-                span: TimeWindow {
-                    start: context.effective.from,
-                    end: context.effective.to,
-                },
-            }),
+            request,
             label: query.label.clone(),
             run: None,
         });
@@ -2132,6 +2161,104 @@ mod tests {
         let mut none = folded_case();
         none.source = source;
         assert!(scopes(&none.plan()).iter().all(Vec::is_empty));
+    }
+
+    fn source_requests(plan: &Plan) -> Vec<(&SourceRequest, Option<&str>)> {
+        plan.queries
+            .iter()
+            .filter_map(|query| match &query.request {
+                PlannedRequest::Source(request) => Some((request, query.label.as_deref())),
+                _ => None,
+            })
+            .collect()
+    }
+
+    #[test]
+    fn a_rule_whose_block_names_the_source_and_whose_query_does_not_is_counted_from_its_scope() {
+        // Graylog: the streams are in the block, the Lucene query names none.
+        let mut case = per_run_case(HOUR).days(1);
+        case.extracted.scope = vec!["streamA".to_owned(), "streamB".to_owned()];
+        let plan = case.plan();
+        let sources = source_requests(&plan);
+        assert_eq!(sources.len(), 1);
+        let (request, label) = sources[0];
+        assert_eq!(request.origin, SourceOrigin::Scope);
+        assert_eq!(request.scope, ["streamA", "streamB"]);
+        assert_eq!(request.filter, SourceFilter::default());
+        assert_eq!(label, None);
+        assert_eq!(request.span.start, plan.effective.from);
+        assert_eq!(request.span.end, plan.effective.to);
+        // The same query with no scope, as it always was: no count, unknown.
+        assert_eq!(source_requests(&per_run_case(HOUR).days(1).plan()), []);
+    }
+
+    #[test]
+    fn an_elastic_index_in_the_block_is_counted_even_when_the_query_names_a_source() {
+        // Both name one: the block's wins (deploy sends it), and the query adds
+        // its own source filter to the count.
+        let mut case = per_run_case(HOUR).days(1);
+        case.source = |_| Some(SourceFilter::new(["from-the-query"], "event.dataset:auth"));
+        case.extracted.scope = vec!["logs-*".to_owned()];
+        let plan = case.plan();
+        let sources = source_requests(&plan);
+        assert_eq!(sources.len(), 1);
+        let (request, _) = sources[0];
+        assert_eq!(request.origin, SourceOrigin::Scope);
+        assert_eq!(request.scope, ["logs-*"]);
+        assert_eq!(request.filter.count_query, "event.dataset:auth");
+        // With no scope the query's source is the one counted.
+        case.extracted.scope = Vec::new();
+        let plan = case.plan();
+        let sources = source_requests(&plan);
+        assert_eq!(sources[0].0.origin, SourceOrigin::Query);
+        assert_eq!(sources[0].0.filter.sources, ["from-the-query"]);
+        assert!(sources[0].0.scope.is_empty());
+    }
+
+    #[test]
+    fn sub_queries_that_ask_the_same_scope_count_ask_it_once() {
+        let mut case = per_run_case(HOUR).labeled(&["a", "b"]).days(1);
+        case.extracted.scope = vec!["streamA".to_owned()];
+        let plan = case.plan();
+        assert_eq!(source_requests(&plan).len(), 1);
+        // Different source filters are different counts.
+        case.source = |text| {
+            Some(SourceFilter::new(
+                Vec::<String>::new(),
+                format!("count {}", text.len()),
+            ))
+        };
+        case.queries[1].text.push_str(" longer");
+        assert_eq!(source_requests(&case.plan()).len(), 2);
+    }
+
+    #[test]
+    fn a_native_plan_on_a_data_view_asks_for_no_count_and_a_replay_asks_it_resolved_by_the_executor()
+     {
+        let mut native = native_case();
+        native.source = |_| Some(SourceFilter::new(["x"], "x | count"));
+        native.extracted.scope = vec!["#data_view:dv-1".to_owned()];
+        assert_eq!(source_requests(&native.plan()), []);
+        // A pattern with a `#` elsewhere is not the marker.
+        native.extracted.scope = vec!["a#data_view:b".to_owned()];
+        assert_eq!(source_requests(&native.plan()).len(), 1);
+        // A replay carries the marker: the executor resolves it to the view's
+        // indices on every request, the count's included.
+        let mut replay = per_run_case(HOUR).days(1);
+        replay.source = |_| Some(SourceFilter::new(["x"], "x | count"));
+        replay.extracted.scope = vec!["#data_view:dv-1".to_owned()];
+        let plan = replay.plan();
+        let sources = source_requests(&plan);
+        assert_eq!(sources.len(), 1);
+        assert_eq!(sources[0].0.origin, SourceOrigin::Scope);
+        assert_eq!(sources[0].0.scope, ["#data_view:dv-1"]);
+    }
+
+    #[test]
+    fn an_unscoped_rule_whose_query_names_no_source_still_gets_no_count() {
+        // Never a count of 0 where nothing can be counted.
+        let plan = per_run_case(HOUR).labeled(&["a", "b"]).days(1).plan();
+        assert_eq!(source_requests(&plan), []);
     }
 
     #[test]

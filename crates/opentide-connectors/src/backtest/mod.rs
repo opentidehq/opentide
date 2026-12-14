@@ -187,9 +187,27 @@ pub struct Bins {
     pub partial: bool,
 }
 
+/// Where a [`SourceRequest`]'s source is named.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum SourceOrigin {
+    /// In the rule's query text: the request's `filter` names the sources.
+    /// Every backtester serves it.
+    #[default]
+    Query,
+    /// In the rule's block (Elastic's `index`, Graylog's `streams`): the
+    /// request's `scope` names them, and `filter` holds only what the query
+    /// adds (it may be empty). Only a backtester that reads `scope`
+    /// ([`Backtester::counts_scope_source`]) serves it; the executor does not
+    /// send it to another, and the presence stays unknown.
+    Scope,
+}
+
 /// A count of the events of a rule's sources over a span.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SourceRequest {
+    /// Where the source is named: the rule's scope wins when the block names
+    /// one, as it does in deploy.
+    pub origin: SourceOrigin,
     /// Where the rule says it reads, as [`Extracted::scope`](opentide_compile::backtest::Extracted::scope)
     /// gives it (Elastic's `index` patterns, Graylog's `streams` aliases): read
     /// when it is not empty, else the tenant's default, as deploy does. Every
@@ -315,6 +333,13 @@ impl std::fmt::Display for UnsupportedScope {
 /// - **A request may wait [`Limits::request_timeout`].** The transport is
 ///   built with [`exec::read_timeout`].
 pub trait Backtester: Send + Sync {
+    /// Whether [`source_events`](Backtester::source_events) can count the
+    /// events of the sources a rule's block names ([`SourceOrigin::Scope`]).
+    /// A platform that names its sources in the query alone keeps `false`.
+    fn counts_scope_source(&self) -> bool {
+        false
+    }
+
     /// The bounds the planner keeps the backtest within.
     fn limits(&self) -> Limits;
 

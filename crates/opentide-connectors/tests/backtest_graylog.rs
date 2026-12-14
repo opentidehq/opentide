@@ -260,6 +260,7 @@ fn bins_request(columns: &[&str], span: TimeWindow, bin_minutes: u64) -> BinsReq
 
 fn source_request(sources: &[&str], span: TimeWindow) -> SourceRequest {
     SourceRequest {
+        origin: opentide_connectors::backtest::SourceOrigin::Query,
         scope: Vec::new(),
         language: LanguageId::Lucene,
         filter: SourceFilter::new(sources.iter().copied(), "source:fw*"),
@@ -1573,6 +1574,25 @@ async fn rows_bins_and_counts_read_the_streams_the_block_names_not_the_tenants()
             json!([OTHER_STREAM_ID]),
         ]
     );
+}
+
+#[tokio::test]
+async fn a_streams_only_count_reads_the_blocks_streams_with_no_query_filter() {
+    // The planner's request for a Graylog rule: the streams are the block's,
+    // the Lucene query names none, so the filter is empty.
+    let stand = Stand::new().await;
+    stand.serve(AGGREGATE, "agg_grouped").await;
+    let backtest = backtester(Caps::default());
+    assert!(backtest.counts_scope_source());
+    let mut source = source_request(&[], span());
+    source.origin = opentide_connectors::backtest::SourceOrigin::Scope;
+    source.scope = scoped(&["winlogs"]);
+    source.filter = SourceFilter::default();
+    backtest.source_events(stand.cx(), &source).await.unwrap();
+    let bodies = stand.bodies().await;
+    assert_eq!(bodies.len(), 1);
+    assert_eq!(bodies[0]["streams"], json!([OTHER_STREAM_ID]));
+    assert_eq!(bodies[0]["query"], json!("*"));
 }
 
 #[tokio::test]
