@@ -10,7 +10,8 @@
 //! is). Each BY part expands or limits as RFC 5545's table says for the
 //! frequency, and a time component with no BY part is `DTSTART`'s.
 //!
-//! Not modelled, each named: `COUNT`, `BYMONTH`, `BYMONTHDAY`, `BYYEARDAY`,
+//! Not modelled, each named: any other key (never ignored), a `DTSTART` inside
+//! the rule, `COUNT`, `BYMONTH`, `BYMONTHDAY`, `BYYEARDAY`,
 //! `BYWEEKNO`, `BYSETPOS`, an ordinal `BYDAY` (`1MO`), and `MONTHLY` and
 //! `YEARLY`. A rule is never guessed.
 
@@ -23,9 +24,17 @@ const UNREADABLE: NotModelled =
     NotModelled::new("schedule::runs (a recurrence rule it cannot read)");
 const TOO_MANY: NotModelled = NotModelled::new("schedule::runs (more than 1,000,000 runs)");
 const TOO_LONG: NotModelled =
-    NotModelled::new("schedule::runs (a recurrence rule over more than 20,000,000 periods)");
-/// The periods one rule is walked over at most.
-const MAX_PERIODS: usize = 20_000_000;
+    NotModelled::new("schedule::runs (a recurrence rule over more than 10,000,000 periods)");
+const UNKNOWN_KEY: NotModelled =
+    NotModelled::new("schedule::runs (a recurrence rule key it does not model)");
+/// The keys a rule may have: the others are refused by name, never ignored.
+const SUPPORTED: [&str; 8] = [
+    "FREQ", "INTERVAL", "UNTIL", "WKST", "BYSECOND", "BYMINUTE", "BYHOUR", "BYDAY",
+];
+/// The periods one rule is walked over at most (90 days of seconds is
+/// 7,776,000): the work is the window's, and a window of years is refused
+/// rather than walked.
+const MAX_PERIODS: usize = 10_000_000;
 
 /// The weekday names of a rule, Sunday as 0.
 const DAYS: [&str; 7] = ["SU", "MO", "TU", "WE", "TH", "FR", "SA"];
@@ -130,6 +139,12 @@ impl Rule {
                 return Err(UNREADABLE);
             }
         }
+        // DTSTART inside the rule would move every time: the start is the block's
+        if parts.contains_key("DTSTART") {
+            return Err(NotModelled::new(
+                "schedule::runs (a recurrence rule with DTSTART)",
+            ));
+        }
         for (key, what) in [
             ("COUNT", "schedule::runs (a recurrence rule with COUNT)"),
             ("BYMONTH", "schedule::runs (a recurrence rule with BYMONTH)"),
@@ -153,6 +168,11 @@ impl Rule {
             if parts.contains_key(key) {
                 return Err(NotModelled::new(what));
             }
+        }
+        // Every other key is refused: ignoring one (a misspelt BYHOUR) would
+        // list runs of another rule.
+        if parts.keys().any(|key| !SUPPORTED.contains(key)) {
+            return Err(UNKNOWN_KEY);
         }
         let freq = match parts.get("FREQ").copied().ok_or(UNREADABLE)? {
             "SECONDLY" => Freq::Secondly,

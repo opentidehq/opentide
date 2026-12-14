@@ -1428,7 +1428,7 @@ mod tests {
     }
 
     #[test]
-    fn a_quartz_year_and_both_day_fields_set_must_both_match() {
+    fn a_quartz_year_is_read_and_exactly_one_day_field_must_be_a_question_mark() {
         let years = win("2026-01-01T00:00:00Z", "2029-01-01T00:00:00Z");
         assert_eq!(
             times(&cron_of("0 0 0 1 1 ? 2027"), &years, Duration::ZERO),
@@ -1438,19 +1438,21 @@ mod tests {
             times(&cron_of("0 0 0 1 1 ? 2026-2027"), &years, Duration::ZERO),
             vec!["2026-01-01T00:00:00Z", "2027-01-01T00:00:00Z"]
         );
-        // the 13th and a Friday (6): Friday the 13th, which is in November 2026
-        assert_eq!(
-            times(
-                &cron_of("0 0 0 13 * 6"),
-                &win("2026-01-01T00:00:00Z", "2027-01-01T00:00:00Z"),
-                Duration::ZERO
-            ),
-            vec![
-                "2026-02-13T00:00:00Z",
-                "2026-03-13T00:00:00Z",
-                "2026-11-13T00:00:00Z"
-            ]
-        );
+        // Quartz itself rejects both day fields set, none to `?`, and both `?`:
+        // not zero runs, not a guess
+        for expression in [
+            "0 0 0 13 * FRI",
+            "0 0 0 13 * 6",
+            "0 0 9 * * MON-FRI",
+            "0 0 9 * * *",
+            "0 0 9 ? * ?",
+        ] {
+            assert_eq!(
+                not_modelled(&cron_of(expression), &years),
+                "schedule::runs (a Quartz expression that does not leave exactly one day field to ?)",
+                "{expression}"
+            );
+        }
     }
 
     #[test]
@@ -1773,6 +1775,67 @@ mod tests {
             ),
             vec!["2026-12-01T09:00:00Z", "2026-12-02T09:00:00Z"]
         );
+    }
+
+    #[test]
+    fn a_key_the_rule_does_not_model_is_refused_never_ignored() {
+        let window = win("2026-12-01T00:00:00Z", "2026-12-02T00:00:00Z");
+        // a misspelt BYHOUR would list 31 runs at midnight, an unknown key
+        // another rule, a DTSTART inside the rule every time wrong
+        for rule in [
+            "FREQ=DAILY;BYHOURS=9",
+            "FREQ=DAILY;X-FOO=1",
+            "FREQ=DAILY;byhour=9",
+            "FREQ=DAILY;RDATE=20261201",
+        ] {
+            assert_eq!(
+                not_modelled(&rule_of(rule, Some("2026-12-01T00:00:00Z")), &window),
+                "schedule::runs (a recurrence rule key it does not model)",
+                "{rule}"
+            );
+        }
+        assert_eq!(
+            not_modelled(
+                &rule_of(
+                    "FREQ=DAILY;DTSTART=20261201T000000Z",
+                    Some("2026-12-01T00:00:00Z")
+                ),
+                &window
+            ),
+            "schedule::runs (a recurrence rule with DTSTART)"
+        );
+        // every supported key is still read
+        let all =
+            "FREQ=DAILY;INTERVAL=1;UNTIL=20261231;WKST=MO;BYSECOND=0;BYMINUTE=0;BYHOUR=9;BYDAY=TU";
+        assert_eq!(
+            times(
+                &rule_of(all, Some("2026-12-01T00:00:00Z")),
+                &window,
+                Duration::ZERO
+            ),
+            vec!["2026-12-01T09:00:00Z"]
+        );
+    }
+
+    #[test]
+    fn a_rule_over_more_periods_than_it_walks_is_not_modelled_not_walked_for_ever() {
+        // a secondly rule limited to one second a day, over a year: 31.5 million
+        // periods for 365 runs
+        let year = win("2026-01-01T00:00:00Z", "2027-01-01T00:00:00Z");
+        let rule = "FREQ=SECONDLY;BYHOUR=23;BYMINUTE=59;BYSECOND=59";
+        assert_eq!(
+            not_modelled(&rule_of(rule, Some("2026-01-01T00:00:00Z")), &year),
+            "schedule::runs (a recurrence rule over more than 10,000,000 periods)"
+        );
+        // 90 days of seconds (7,776,000 periods) is walked
+        let days = win("2026-09-01T00:00:00Z", "2026-11-30T00:00:00Z");
+        let list = times(
+            &rule_of(rule, Some("2026-09-01T00:00:00Z")),
+            &days,
+            Duration::ZERO,
+        );
+        assert_eq!(list.len(), 90);
+        assert_eq!(list[0], "2026-09-01T23:59:59Z");
     }
 
     #[test]
