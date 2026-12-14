@@ -478,6 +478,7 @@ const OTHER_SOURCE_FUNCTIONS: &[&str] = &[
     "definetable",
     "join",
     "readfile",
+    "readpersistedaggregation",
     "remotetable",
     "selfjoin",
     "selfjoinfilter",
@@ -976,5 +977,39 @@ mod tests {
         )
         .unwrap();
         assert_eq!(filter.count_query, "#repo=base_sensor | count()");
+    }
+
+    #[test]
+    fn every_function_that_emits_a_source_is_in_the_list_of_functions_that_read_another() {
+        // The catalog says "Source:" of a function that emits events of its own.
+        let catalog = opentide_cql::catalog::Catalog::cached();
+        let mut sources: Vec<String> = catalog
+            .functions
+            .iter()
+            .filter(|function| function.docs.starts_with("Source:"))
+            .map(|function| function.name.to_ascii_lowercase())
+            .collect();
+        sources.sort();
+        assert_eq!(sources, ["readfile", "readpersistedaggregation"]);
+        for name in &sources {
+            assert!(OTHER_SOURCE_FUNCTIONS.contains(&name.as_str()), "{name}");
+        }
+        for name in OTHER_SOURCE_FUNCTIONS {
+            assert!(
+                catalog.function(name).is_some(),
+                "`{name}` is no catalog function"
+            );
+        }
+    }
+
+    #[test]
+    fn a_persisted_aggregation_or_a_file_is_another_source() {
+        for text in [
+            "#repo=a | readPersistedAggregation(\"x\")",
+            "#repo=a | readFile(\"x.csv\")",
+            "#repo=a | READPERSISTEDAGGREGATION(\"x\")",
+        ] {
+            assert_eq!(source_filter(text), None, "`{text}`");
+        }
     }
 }
