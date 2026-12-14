@@ -269,6 +269,7 @@ impl Stand {
 
 fn rows_request(from: &str, to: &str) -> RowsRequest {
     RowsRequest {
+        scope: Vec::new(),
         text: "event.type = 'Process Creation' and src.process.name = 'cmd.exe'".into(),
         language: LanguageId::TideYaml,
         span: span(from, to),
@@ -1432,6 +1433,7 @@ async fn another_tenant_is_not_charged_for_it() {
 
 fn source_request(count_query: &str) -> SourceRequest {
     SourceRequest {
+        scope: Vec::new(),
         language: LanguageId::TideYaml,
         filter: SourceFilter::new(["Process Creation"], count_query),
         span: span("2026-12-01T00:00:00Z", "2026-12-02T00:00:00Z"),
@@ -1607,6 +1609,7 @@ async fn the_retention_is_fourteen_days_and_asks_no_one() {
 async fn bins_and_a_native_replay_are_refused_and_nothing_is_sent() {
     let stand = Stand::new().await;
     let bins = BinsRequest {
+        scope: Vec::new(),
         text: "x".into(),
         language: LanguageId::TideYaml,
         span: span(HOUR.0, HOUR.1),

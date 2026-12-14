@@ -270,6 +270,7 @@ impl Stand {
 
 fn bins_request(from: &str, to: &str) -> BinsRequest {
     BinsRequest {
+        scope: Vec::new(),
         text: QUERY.into(),
         language: LanguageId::Datadog,
         span: span(from, to),
@@ -289,6 +290,7 @@ fn grouped(from: &str, to: &str) -> BinsRequest {
 
 fn rows_request(from: &str, to: &str, columns: &[&str]) -> RowsRequest {
     RowsRequest {
+        scope: Vec::new(),
         text: QUERY.into(),
         language: LanguageId::Datadog,
         span: span(from, to),
@@ -300,6 +302,7 @@ fn rows_request(from: &str, to: &str, columns: &[&str]) -> RowsRequest {
 
 fn source_request(count_query: &str, from: &str, to: &str) -> SourceRequest {
     SourceRequest {
+        scope: Vec::new(),
         language: LanguageId::Datadog,
         filter: SourceFilter::new(["okta"], count_query),
         span: span(from, to),

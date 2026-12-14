@@ -165,11 +165,17 @@ impl Failed {
 }
 
 impl From<ExecError> for Failed {
+    /// Classified through the error's `cause()` and `reason()`, never by
+    /// matching a wrapper: a rule the platform cannot replay (a data view it
+    /// cannot read) is `unsupported` with the reason's fixed text; a run
+    /// stopped by Ctrl-C is no result; every other error is `unreachable`
+    /// with its class, and a job that may remain on the tenant adds its note.
     fn from(error: ExecError) -> Self {
-        match error {
+        match error.cause() {
             ExecError::Cancelled => Self::Interrupted,
-            other if other.job_may_remain() => Self::JobMayRemain(other.reason().to_owned()),
-            other => Self::Unreachable(other.reason().to_owned()),
+            ExecError::Unsupported(why) => Self::Unsupported(why.text().to_owned()),
+            _ if error.job_may_remain() => Self::JobMayRemain(error.reason().to_owned()),
+            _ => Self::Unreachable(error.reason().to_owned()),
         }
     }
 }
@@ -918,6 +924,23 @@ mod tests {
             message: "no".into(),
             detail: None,
         };
+        // A rule the platform cannot replay is `unsupported` with the reason's
+        // fixed text, never `unreachable`, even under a job's mark.
+        for why in [
+            opentide_connectors::backtest::UnsupportedScope::DataViewUnreadable,
+            opentide_connectors::backtest::UnsupportedScope::DataViewRuntimeFields,
+        ] {
+            assert_eq!(
+                Failed::from(ExecError::Unsupported(why)),
+                Failed::Unsupported(why.text().to_owned())
+            );
+            assert_eq!(
+                Failed::from(ExecError::JobMayRemain(Box::new(ExecError::Unsupported(
+                    why
+                )))),
+                Failed::Unsupported(why.text().to_owned())
+            );
+        }
         assert_eq!(
             Failed::from(ExecError::JobMayRemain(Box::new(ExecError::Rejected(
                 refused

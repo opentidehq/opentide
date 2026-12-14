@@ -58,7 +58,7 @@ use super::cache::{Cache, CacheKey, NoCache};
 use super::plan::{Phase, Plan, PlannedQuery, PlannedRequest};
 use super::{
     Backtester, Bins, BinsRequest, Limits, NativeAlerts, NativeRequest, Rows, RowsRequest,
-    SourceEvents, SourceRequest,
+    SourceEvents, SourceRequest, UnsupportedScope,
 };
 use crate::TenantLabel;
 use crate::connector::{BoxFuture, TenantContext, TimeWindow};
@@ -95,6 +95,13 @@ pub enum ExecError {
     /// reason `query_rejected`.
     #[error("the tenant rejected the query: {0}")]
     Rejected(ConnectorError),
+    /// The sources the rule names cannot be replayed (a data view that cannot
+    /// be read, or has runtime fields): the result is `unsupported`, with this
+    /// reason ([`UnsupportedScope::as_str`]), and nothing was searched. Never
+    /// `unreachable`: a rule on a data view must not fail the gate under a
+    /// read-only credential.
+    #[error("{0}")]
+    Unsupported(UnsupportedScope),
     /// The simulator could not answer.
     #[error(transparent)]
     Simulator(#[from] SimError),
@@ -133,6 +140,7 @@ impl ExecError {
         match self {
             Self::NotModelled(_) => "not_modelled",
             Self::Rejected(_) => "query_rejected",
+            Self::Unsupported(why) => why.as_str(),
             Self::Simulator(_) => "simulator",
             Self::Cancelled => "interrupted",
             Self::JobMayRemain(error) => error.reason(),
@@ -232,6 +240,7 @@ async fn scoped(
                 Timestamp::now(),
                 &sent,
                 retention,
+                None,
             )
             .await;
             let left = backtester.settle().await;
@@ -352,11 +361,16 @@ fn with_leftovers(
 }
 
 /// What [`execute`] runs, with `now` given: the effective window starts where
-/// the data does (`now` less the tenant's retention).
+/// the data does (`now` less the tenant's retention). `scope` is the sources
+/// the platform already resolved for this execution (the self-check's fallback
+/// reuses its parent's), so that the read is made once.
 #[expect(
     clippy::too_many_lines,
-    clippy::too_many_arguments,
     reason = "one execution, in the order the spec's sections give"
+)]
+#[expect(
+    clippy::too_many_arguments,
+    reason = "the execution's inputs, which the fallback passes on as they are"
 )]
 pub(crate) async fn run(
     backtester: &dyn Backtester,
@@ -367,6 +381,7 @@ pub(crate) async fn run(
     now: Timestamp,
     sent: &AtomicU32,
     known: Retention,
+    scope: Option<&[String]>,
 ) -> Result<Measurement, ExecError> {
     let limits = backtester.limits();
     let key = cache_key(plan, &input, &cx.tenant.label, &limits);
@@ -391,8 +406,42 @@ pub(crate) async fn run(
     // word, or the tenant's, the shorter); it goes through the same places,
     // pace, deadline and cancellation as a search, and is not counted as one.
     // A retention the caller already read is request 0 answered, not sent.
+    //
+    // A replay first resolves the sources the block names (a data view's
+    // indices): one request before every search, through the same places, and
+    // a rule the platform cannot replay is `unsupported` with nothing searched.
+    let mut resolved: Option<Vec<String>> = scope.map(<[String]>::to_vec);
+    if resolved.is_none() && plan.kind != PlanKind::Native && !input.extracted.scope.is_empty() {
+        let job = Job::Scope(&input.extracted.scope);
+        match ctx.dispatch(0, &job, false).await {
+            Ok(Answer::Scope(Ok(found))) => resolved = Some(found),
+            Ok(Answer::Scope(Err(why))) => return Err(ExecError::Unsupported(why)),
+            // Halted (cancelled, out of time, quota, the tenant down): the gate
+            // says why, and each search finds it halted and is not sent.
+            Err(Lost::NotSent) => {}
+            // No answer in time: no search can go without its sources, so the
+            // execution ends as a search that ran out of time does.
+            Err(Lost::QueryTimeout) => gate.halt(0, Halt::TimedOut),
+            // `lose` halts the tenant for the other failures of a scope read, so
+            // these are not produced for it; if one ever is, no search is sent.
+            Err(Lost::Unreadable | Lost::Dropped) => gate.halt(0, Halt::TimedOut),
+            Ok(_) => {}
+        }
+    }
+    let patched: Vec<PlannedRequest> = match &resolved {
+        Some(scope) => plan
+            .queries
+            .iter()
+            .map(|query| with_scope(&query.request, scope))
+            .collect(),
+        None => Vec::new(),
+    };
     let mut jobs: Vec<Job<'_>> = vec![Job::Retention];
-    jobs.extend(plan.queries.iter().map(|query| Job::of(&query.request)));
+    if resolved.is_some() {
+        jobs.extend(patched.iter().map(Job::of));
+    } else {
+        jobs.extend(plan.queries.iter().map(|query| Job::of(&query.request)));
+    }
     let futures: Vec<BoxFuture<'_, Result<Answer, Lost>>> = jobs
         .iter()
         .enumerate()
@@ -533,7 +582,15 @@ pub(crate) async fn run(
             ..input
         };
         match Box::pin(run(
-            backtester, cx, fallback, rest, simulator, now, sent, known,
+            backtester,
+            cx,
+            fallback,
+            rest,
+            simulator,
+            now,
+            sent,
+            known,
+            resolved.as_deref(),
         ))
         .await
         {
@@ -1084,11 +1141,14 @@ enum Answer {
     Bins(Bins),
     Source(SourceEvents),
     Native(NativeAlerts),
+    Scope(Result<Vec<String>, UnsupportedScope>),
 }
 
 /// A request to send.
 enum Job<'a> {
     Retention,
+    /// The sources the rule names, to resolve before any search.
+    Scope(&'a [String]),
     Rows(&'a RowsRequest),
     Bins(&'a BinsRequest),
     Source(&'a SourceRequest),
@@ -1107,7 +1167,7 @@ impl<'a> Job<'a> {
 
     /// Whether it is a search, which `queries_sent` counts.
     fn counts(&self) -> bool {
-        !matches!(self, Self::Retention)
+        !matches!(self, Self::Retention | Self::Scope(_))
     }
 
     fn send(
@@ -1118,6 +1178,9 @@ impl<'a> Job<'a> {
         match *self {
             Self::Retention => {
                 Box::pin(async move { backtester.retention(cx).await.map(Answer::Retention) })
+            }
+            Self::Scope(scope) => {
+                Box::pin(async move { backtester.scope(cx, scope).await.map(Answer::Scope) })
             }
             Self::Rows(request) => {
                 Box::pin(async move { backtester.rows(cx, request).await.map(Answer::Rows) })
@@ -1136,6 +1199,18 @@ impl<'a> Job<'a> {
             }
         }
     }
+}
+
+/// `request` with its sources `scope`: what a replay searches.
+fn with_scope(request: &PlannedRequest, scope: &[String]) -> PlannedRequest {
+    let mut request = request.clone();
+    match &mut request {
+        PlannedRequest::Rows(rows) => rows.scope = scope.to_vec(),
+        PlannedRequest::Bins(bins) => bins.scope = scope.to_vec(),
+        PlannedRequest::Source(source) => source.scope = scope.to_vec(),
+        PlannedRequest::Native(_) => {}
+    }
+    request
 }
 
 /// Why a request has no answer to read.
@@ -1318,13 +1393,16 @@ impl<'a> Ctx<'a> {
             };
             match answered {
                 Ok(answer) => Ok(answer),
-                Err(error) => Err(self.lose(index, error, auxiliary)),
+                Err(error) => Err(self.lose(index, error, auxiliary, matches!(job, Job::Scope(_)))),
             }
         })
     }
 
-    /// Records what a failed request means for the rest.
-    fn lose(&self, index: usize, error: ConnectorError, auxiliary: bool) -> Lost {
+    /// Records what a failed request means for the rest. A `scope` read is
+    /// every search's sources, so an answer of it that is not a timeout or a
+    /// rate limit (a server error, an answer that cannot be read) is not one
+    /// query's: it halts the tenant with the error, and nothing is searched.
+    fn lose(&self, index: usize, error: ConnectorError, auxiliary: bool, scope: bool) -> Lost {
         match error {
             ConnectorError::Cancelled => self.gate.halt(index, Halt::Cancelled),
             ConnectorError::Refused { .. } if auxiliary => return Lost::Dropped,
@@ -1344,6 +1422,11 @@ impl<'a> Ctx<'a> {
             // Another server error, or an answer that says its count may be
             // incomplete (Elastic's preview with warnings, status 200): that
             // query's lower bound, and the others go on.
+            other @ (ConnectorError::Inconclusive { .. } | ConnectorError::Answer { .. })
+                if scope =>
+            {
+                self.gate.halt(index, Halt::Down(other));
+            }
             ConnectorError::Inconclusive { .. } | ConnectorError::Answer { .. } => {
                 return Lost::Unreadable;
             }

@@ -10,7 +10,7 @@ use std::time::Duration;
 
 use opentide_connectors::backtest::{
     Backtester, Bins, BinsRequest, Limits, NativeAlerts, NativeRequest, Rows, RowsRequest,
-    SourceEvents, SourceRequest,
+    SourceEvents, SourceRequest, UnsupportedScope,
 };
 use opentide_connectors::connector::{BoxFuture, TenantContext};
 use opentide_connectors::error::ConnectorError;
@@ -20,6 +20,14 @@ use tokio_util::sync::CancellationToken;
 /// What a closure answers to the `n`th (from 0) request of its kind.
 pub type Reply<Request, Answer> =
     Box<dyn Fn(usize, &Request) -> Result<Answer, ConnectorError> + Send + Sync>;
+
+/// What a closure answers to the sources a rule names: what the replay reads,
+/// a rule it cannot replay, or the tenant's own error.
+pub type ScopeReply = Box<
+    dyn Fn(&[String]) -> Result<Result<Vec<String>, UnsupportedScope>, ConnectorError>
+        + Send
+        + Sync,
+>;
 
 /// A backtester of closures. Every method waits `delay` (on tokio's clock, so
 /// a paused one skips it) before it answers.
@@ -31,6 +39,9 @@ pub struct Fake {
     pub bins: Reply<BinsRequest, Bins>,
     pub source: Reply<SourceRequest, SourceEvents>,
     pub native: Reply<NativeRequest, NativeAlerts>,
+    /// The sources a replay reads (`Backtester::scope`): what it names, as is,
+    /// until a test sets it.
+    pub scope: ScopeReply,
     /// The requests asked, as `rows`, `bins`, `source` or `native`, in the
     /// order they began.
     pub asked: Mutex<Vec<&'static str>>,
@@ -65,6 +76,7 @@ impl Fake {
             bins: nothing("bins"),
             source: nothing("source"),
             native: nothing("native"),
+            scope: Box::new(|scope| Ok(Ok(scope.to_vec()))),
             asked: Mutex::new(Vec::new()),
             began: Mutex::new(Vec::new()),
             retention_calls: AtomicUsize::new(0),
@@ -182,6 +194,14 @@ impl Backtester for Fake {
             let n = self.native_calls.fetch_add(1, Ordering::SeqCst);
             self.serve("native", || (self.native)(n, request)).await
         })
+    }
+
+    fn scope<'a>(
+        &'a self,
+        _cx: TenantContext<'a>,
+        scope: &'a [String],
+    ) -> BoxFuture<'a, Result<Result<Vec<String>, UnsupportedScope>, ConnectorError>> {
+        Box::pin(async move { self.serve("scope", || (self.scope)(scope)).await })
     }
 }
 
