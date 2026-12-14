@@ -676,8 +676,6 @@ async fn measure_rule(
             phases: shared.request.phases,
             retention,
             native_allowed: native_allowed(entry.platform.as_str(), &connection.held),
-            // The command reports a rule that holds no search as unsupported.
-            replay_detections: false,
         })
         .map_err(failed_rule_plan)
     };

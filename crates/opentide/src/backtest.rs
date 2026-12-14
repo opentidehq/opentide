@@ -408,7 +408,6 @@ pub fn plan(rule: &Rule, platform: &str, options: &BacktestOptions) -> Result<Ba
         phases: options.phases,
         retention: None,
         native_allowed: false,
-        replay_detections: true,
     })
     .map_err(|error| plan_error(error, platform))?;
     Ok(BacktestPlan::of(&planned))
@@ -561,7 +560,6 @@ pub(crate) async fn measure(
         retention: None,
         native_allowed: options.compiled.is_some()
             && opentide_connectors::backtest::rule::native_allowed(platform, &held),
-        replay_detections: true,
     })
     .map_err(|error| plan_error(error, platform))?;
 

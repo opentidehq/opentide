@@ -59,11 +59,6 @@ pub struct RuleInput<'a> {
     pub retention: Option<Duration>,
     /// Whether the credential can run the vendor's own replay.
     pub native_allowed: bool,
-    /// Whether a rule that holds no search (a Google SecOps detection) is
-    /// planned for the platform's own replay. When `false` it is
-    /// [`RuleQueryError::DetectionRule`], as the command line reports it
-    /// today; the SDKs pass `true`.
-    pub replay_detections: bool,
 }
 
 /// A rule, planned.
@@ -247,7 +242,7 @@ pub fn plan_rule(input: &RuleInput<'_>) -> Result<RulePlan, PlanRuleError> {
                 .collect();
             (texts, language)
         }
-        Err(RuleQueryError::DetectionRule { .. }) if input.replay_detections => (
+        Err(RuleQueryError::DetectionRule { .. }) => (
             Vec::new(),
             language_of(platform, None).ok_or_else(no_language)?,
         ),
@@ -411,7 +406,6 @@ mod tests {
             phases: 1,
             retention: None,
             native_allowed: false,
-            replay_detections: true,
         })
     }
 
@@ -458,7 +452,6 @@ mod tests {
             phases: 1,
             retention: None,
             native_allowed: false,
-            replay_detections: true,
         })
         .unwrap_err();
         match error {
@@ -536,7 +529,6 @@ mod tests {
             phases: 1,
             retention: None,
             native_allowed: false,
-            replay_detections: true,
         })
         .unwrap()
         .queries

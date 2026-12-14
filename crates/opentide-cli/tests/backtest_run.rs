@@ -1904,7 +1904,6 @@ fn the_command_sends_the_query_plan_rule_plans_for_a_rule_with_a_modifier() {
         phases: 1,
         retention: None,
         native_allowed: false,
-        replay_detections: false,
     })
     .unwrap();
     let planned_text = &planned.queries[0].text;
