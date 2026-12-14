@@ -257,6 +257,42 @@ Where the spec leaves a choice, `simulate::simulate` takes this one; each is hel
   not verified.
 - **Not here:** open signals (`dedup = OpenSignal`) and correlation return `NotModelled` until 05b.
 
+## 6b. What the classifier decides (issues 06a and 06b)
+
+`classify`, `time_relative`, `rebase` and `source_filter` read each language's **parse tree**, never its text. In
+every language, text that does not parse or holds no query is `Unknown`, time-relative, `Malformed` to rebase and
+has no source filter; what the tree does not show (a macro, a saved or stored query, a function the catalog lacks,
+a lookup file, a context table) is `Unknown`, and `Unsupported` to rebase where it may hide a clock. A query is
+`RowWise` only when every part is: a wrongly row-wise query is folded into one query and undercounts alerts. A
+`RowWise` query that is time-relative is still not folded (the contract stated on `QueryShape::RowWise`).
+
+| Language | `RowWise` | Not (`Aggregating`) | Clock and `rebase` | Catalog test |
+|---|---|---|---|---|
+| CQL | filters, `case`/`match`, `:=`, calls of per-event functions | an aggregating function, `[count()]`, `join`, `selfJoinFilter`, `sample`, `defineTable`, `remoteTable`, `head`/`tail`/`sort`/`top` | `now()` becomes epoch milliseconds; `start()`/`end()` are time-relative and `Unsupported` | every function of `data/catalogs/cql/functions.toml` is in `FUNCTIONS` |
+| Exabeam | a filter, `FROM`, `WHERE`, `SELECT` of fields and `RGX_EXTRACT`, `ORDER-BY` | `GROUP-BY`, `COUNT`/`MIN`/`MAX`/`SUM`/`AVG`, `SELECT DISTINCT`, `LIMIT`, `FOREACH` | none: absolute ranges only, so the text is its own rebase | the five aggregates and `RGX_EXTRACT` are in `COLUMN_FUNCTIONS` |
+| Lucene (Graylog, Carbon Black) | every query that parses (one grammar serves both dialects) | none: a Graylog aggregation is the block's `series`/`group_by`, which the alert model reads | no function; date math in a range bound (`[now-1h TO now]`) is time-relative and `Unsupported` | the corpus (`tests/backtest_classify.rs`) |
+
+SentinelOne's PowerQuery and Datadog's search syntax need no classification: their plan is always `Estimate`
+(streaming), and neither is a language of this crate. This issue adds none.
+
+**The source filter** is the part of a query that names where events come from. The result is the scaffold's
+`SourceFilter { sources, count_query }` (not the `{ text, kind }` the issue sketched: `opentide-connectors`'s
+`SourceRequest` already holds this type, and the spec counts several sources and sums them). `count_query` counts
+**every** listed source in one query, so that its result is their sum; where one query cannot, the answer is `None`,
+never a partial filter. `None` also for a filter that names no useful source.
+
+| Language | Sources | `count_query` | `None` when |
+|---|---|---|---|
+| KQL | `Shape.tables`, once each (a `let`-bound name is not one) | `T \| where .. \| count` for one table and the `where`s that follow it directly (up to one that reads the clock, another table or a non-per-row function); `union A, B \| count` for several, without `where` | no table (`print`, `datatable`), a name that cannot be written back, no parse |
+| SPL | the `index=` values of the first search, else `sourcetype=`, else `source=` (an `(index=a OR index=b)` group is two) | those terms, with the narrowing ones, `\| stats count` | `index=*`, a negated or non-equality term, two of the primary field, a top-level `OR`, a first stage that is not a search |
+| CQL | the leading `#repo=` / `#type=` tags, as one entry | `<tags> \| count()` | the query starts with a free-text term, a field or another tag, `#repo=*`, a repeated tag |
+| Exabeam | the `FROM` tables, none when absent | the filters of the first statement (implicit and `WHERE`), joined with `AND` | no filter, or a `FOREACH` first |
+| Lucene | none: a stream or watchlist is the block's setting | the query itself | no parse |
+
+Not done here: **YARA-L**'s events-block source filter, which the issue lists. SecOps is `native` fidelity, and what
+its count query is (UDM search is not YARA-L) is a decision for the orchestrator; `LanguageId::Yaral` still answers
+`None`.
+
 ## 7. Verus
 
 Rule 1 of `.agents/skills/verus/SKILL.md` (exact arithmetic) puts `Window::ending_before` in scope: its

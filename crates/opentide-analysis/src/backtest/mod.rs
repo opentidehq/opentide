@@ -8,10 +8,10 @@
 //! tree, never its text. One file per language (`kql`, `spl`, `cql`,
 //! `exabeam`, `lucene`) holds that language's three functions and [`source`]
 //! the shared type; the functions below dispatch on [`LanguageId`]. Issues 06a
-//! (KQL, SPL) and 06b (CQL, Exabeam, Lucene; the source filter for all) replace
-//! the bodies of their own files and touch no other. Until then every function
-//! answers the cautious thing: a query of unknown shape, text that cannot be
-//! rebased, no source filter.
+//! (KQL, SPL) and 06b (CQL, Exabeam, Lucene; the source filter for all) filled
+//! the bodies of their own files. Where a function cannot tell, it answers the
+//! cautious thing: a query of unknown shape, text that cannot be rebased, no
+//! source filter.
 //!
 //! A language with no file here (the rest of [`LanguageId`]) has no analysis:
 //! [`QueryShape::Unknown`], never rebased, no source filter. SentinelOne's

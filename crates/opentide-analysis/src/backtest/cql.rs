@@ -361,11 +361,11 @@ pub(super) fn rebase(text: &str, now: Timestamp) -> Result<Rebase, NotRebasable>
     for call in &calls {
         let range = call.text_range();
         let (start, end) = (usize::from(range.start()), usize::from(range.end()));
-        out.push_str(&text[at..start]);
+        out.push_str(text.get(at..start).ok_or(NotRebasable::Malformed)?);
         out.push_str(&instant);
         at = end;
     }
-    out.push_str(&text[at..]);
+    out.push_str(text.get(at..).ok_or(NotRebasable::Malformed)?);
     Ok(Rebase::Rewritten {
         text: out,
         substitutions: calls.len(),
@@ -671,6 +671,17 @@ mod tests {
         assert_eq!(
             rewritten("eval(d = NOW())"),
             (format!("eval(d = {NOW_MS})"), 1)
+        );
+    }
+
+    #[test]
+    fn multi_byte_text_around_a_now_is_kept_whole() {
+        assert_eq!(
+            rewritten("név=\"é€\" | eval(d = now()) | ü := \"日本\""),
+            (
+                format!("név=\"é€\" | eval(d = {NOW_MS}) | ü := \"日本\""),
+                1
+            )
         );
     }
 

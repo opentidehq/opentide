@@ -174,11 +174,7 @@ pub fn tree_has_error(source: &str) -> bool {
 #[must_use]
 pub fn syntax_tree(source: &str) -> Option<SyntaxNode> {
     let parsed = parse_memo(source);
-    parsed
-        .parse
-        .errors
-        .is_empty()
-        .then(|| parsed.root.clone())
+    parsed.parse.errors.is_empty().then(|| parsed.root.clone())
 }
 
 /// The kind of a punctuation character's token.
