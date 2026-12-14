@@ -461,7 +461,22 @@ mod tests {
                 "_delete_by_query",
             ]
         );
-        assert_eq!(by_platform["graylog"], ["events/definitions"]);
+        assert_eq!(
+            by_platform["graylog"],
+            [
+                "events/definitions",
+                "/execute",
+                "create_path",
+                "update_path",
+                "delete_path",
+                "events/notifications",
+                "api/streams",
+                "api/views",
+                "Method::PUT",
+                "Method::DELETE",
+                "Method::PATCH",
+            ]
+        );
         assert_eq!(by_platform["google_secops"], ["retrohunts"]);
         assert_eq!(
             by_platform["microsoft_defender"],

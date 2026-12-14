@@ -296,7 +296,22 @@ fn the_tree_is_scanned_and_the_specs_endpoints_are_forbidden() {
             "_delete_by_query",
         ]
     );
-    assert_eq!(forbidden("graylog.rs"), ["events/definitions"]);
+    assert_eq!(
+        forbidden("graylog.rs"),
+        [
+            "events/definitions",
+            "/execute",
+            "create_path",
+            "update_path",
+            "delete_path",
+            "events/notifications",
+            "api/streams",
+            "api/views",
+            "Method::PUT",
+            "Method::DELETE",
+            "Method::PATCH",
+        ]
+    );
     assert_eq!(forbidden("google_secops.rs"), ["retrohunts"]);
     // every write endpoint of Graph's security namespace, not only the rules'
     let defender = forbidden("microsoft_defender.rs");

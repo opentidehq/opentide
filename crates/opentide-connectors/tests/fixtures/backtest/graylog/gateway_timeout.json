@@ -1,0 +1,8 @@
+{
+  "synthetic": "synthetic: shaped from Graylog's documented search APIs, not recorded from a tenant; Graylog's `backtest` capability stays `no` until issue 18 replaces it with a recording.",
+  "status": 504,
+  "body": {
+    "type": "ApiError",
+    "message": "vendor-words-must-not-reach-a-result: nope"
+  }
+}
