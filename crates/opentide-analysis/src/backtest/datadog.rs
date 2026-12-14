@@ -1,6 +1,6 @@
 //! Datadog's search syntax: its source filter (issue 11i). Datadog has no classification or
 //! rebasing here: the language has no function of the clock, and a rule's query is replayed as
-//! written ([`QueryShape::Unknown`], [`NotRebasable::Unsupported`] through the dispatch).
+//! written (`QueryShape::Unknown`, `NotRebasable::Unsupported` through the dispatch).
 //!
 //! # Source filter
 //!
