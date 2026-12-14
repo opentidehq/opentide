@@ -124,8 +124,13 @@ pub struct Guardrail {
 /// EQL-style sequences, Exabeam `sequences[]`, SentinelOne correlation,
 /// Datadog `sequence`.
 ///
-/// Issue 05b fills the semantics; the shape is here so extraction (04) and the
-/// simulator (05) agree on it.
+/// The semantics are [`simulate::correlate::correlate`](super::simulate::correlate::correlate)'s:
+/// per entity, the matches within `within` satisfy it, and `matches_required`
+/// is the one count every label needs. That single count is enough because
+/// extraction (04b) makes anything but `count more_than N` on a single Exabeam
+/// sequence, and any threshold beside a correlation, unsupported; a rule whose
+/// outcome is none or that runs under `test_mode` is not counted at all
+/// (`Extracted.not_counted`), so the simulator never sees it.
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct Correlation {
     /// The labels of the sub-queries ([`Observation::label`](super::Observation::label)).

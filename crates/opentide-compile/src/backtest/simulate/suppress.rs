@@ -43,6 +43,14 @@ impl Windows {
     /// suppresses nothing ([`Windows::open`] opens them for the alerts raised).
     /// Per group, the first candidate of a group wins and the rest of it are
     /// suppressed.
+    ///
+    /// The first *candidate* is kept, not the first *raised* alert, and the
+    /// two never differ in what a run raises: the cap keeps a prefix in order
+    /// and this keeps the order, so a cap that drops a group's first candidate
+    /// has dropped (or summarised) every later one of that group too. A
+    /// dropped one opens no window ([`Windows::open`] sees raised alerts
+    /// only), so the group is free to alert in the next run; a folded one is
+    /// carried and passes the next run's window like any other.
     pub fn pass(
         &self,
         suppression: Option<&Suppression>,

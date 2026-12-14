@@ -440,11 +440,15 @@ fn body(
     Ok(Json::Object(body))
 }
 
+/// Whether a tenant's `setup` turns `test_mode` on: the one read deploy
+/// ([`tenant_test_mode`]) and the backtest's extraction share.
+pub fn setup_test_mode(setup: &Json) -> bool {
+    setup.get("test_mode").is_some_and(Json::is_true)
+}
+
 /// The tenant's `setup.test_mode` (a tenant table as the planner holds it).
 pub fn tenant_test_mode(tenant: Option<&Tenant>) -> bool {
-    tenant
-        .and_then(|tenant| tenant.setup.get("test_mode"))
-        .is_some_and(Json::is_true)
+    tenant.is_some_and(|tenant| setup_test_mode(&tenant.setup))
 }
 
 /// What `rule` deploys under `strategy` on the tenant whose table is given

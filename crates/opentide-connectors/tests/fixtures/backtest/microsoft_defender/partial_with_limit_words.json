@@ -1,0 +1,15 @@
+{
+  "synthetic": true,
+  "answer": {
+    "error": {
+      "code": "PartialError",
+      "message": "timeout exceeded: the query timed out and exceeded its limit",
+      "details": [{"code": "EngineError", "message": "timeout exceeded"}]
+    },
+    "schema": [
+      {"name": "opentide_at", "type": "DateTime"},
+      {"name": "Account", "type": "String"}
+    ],
+    "results": [{"opentide_at": "2026-12-01T10:00:00Z", "Account": "alice"}]
+  }
+}

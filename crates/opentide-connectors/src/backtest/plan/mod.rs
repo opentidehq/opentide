@@ -129,6 +129,11 @@ pub struct Phase {
     /// How many runs the window holds at this anchor, before sampling: what a
     /// sample of [`Phase::runs`] is extrapolated to. 0 for a streaming rule.
     pub population: u32,
+    /// [`Phase::population`] by UTC day: one entry per day of the effective
+    /// window, in order, the first of them partial when the window starts inside
+    /// a day; they sum to `population`. Empty when no runs are enumerated (a
+    /// streaming or native plan).
+    pub population_by_day: Vec<u32>,
 }
 
 /// Something a reader of `--plan` should know that is not a note of the result.
@@ -474,6 +479,20 @@ fn build(input: &PlanInput<'_>, env: &Env<'_>, per_run_only: bool) -> Result<Pla
     })
 }
 
+/// How many of `runs` fall on each UTC day of `window`: one entry per day it
+/// touches, the first day being the one `window.from` is in.
+fn by_day(runs: &[Run], window: &Window) -> Vec<u32> {
+    let first_day = window.from.as_second().div_euclid(86_400);
+    let mut days = vec![0_u32; usize::try_from(window.days()).unwrap_or(0)];
+    for run in runs {
+        let day = run.t.as_second().div_euclid(86_400) - first_day;
+        if let Some(count) = usize::try_from(day).ok().and_then(|day| days.get_mut(day)) {
+            *count += 1;
+        }
+    }
+    days
+}
+
 /// The bin width of a folded replay that counts instead of reading rows: the
 /// rule's `every`, when a run's count is the sum of whole bins and nothing but
 /// the count is needed. `None` reads rows.
@@ -594,6 +613,7 @@ fn folded_parts(
         anchor: Duration::ZERO,
         runs: phase_runs,
         population: context.runs,
+        population_by_day: by_day(&runs, &context.effective),
     }];
     Ok(Some(parts))
 }
@@ -660,6 +680,7 @@ fn run_by_run_parts(
             anchor: *anchor,
             runs: Vec::new(),
             population: u32::try_from(runs.len()).unwrap_or(u32::MAX),
+            population_by_day: by_day(runs, &context.effective),
         })
         .collect();
     let mut time_relative_unrebased = false;
@@ -705,6 +726,7 @@ fn estimate_parts(context: &Context<'_>, warnings: &mut Vec<Warning>) -> Parts {
         anchor: Duration::ZERO,
         runs: Vec::new(),
         population: context.runs,
+        population_by_day: Vec::new(),
     }];
     if context.time_relative {
         // One search over history has no single "now" to rebase on.
@@ -758,6 +780,7 @@ fn native_parts(context: &Context<'_>, warnings: &mut Vec<Warning>) -> Parts {
             anchor: Duration::ZERO,
             runs: Vec::new(),
             population: context.runs,
+            population_by_day: Vec::new(),
         }],
         ..Parts::default()
     };
@@ -1579,7 +1602,8 @@ mod tests {
             [Phase {
                 anchor: Duration::ZERO,
                 runs: vec![],
-                population: 0
+                population: 0,
+                population_by_day: vec![]
             }]
         );
     }
@@ -2116,6 +2140,55 @@ mod tests {
         let plan = Case::new(streaming(), QueryShape::RowWise).plan();
         assert_eq!(plan.phases[0].population, 0);
         assert_eq!(native_case().plan().phases[0].population, 0);
+    }
+
+    #[test]
+    fn a_phases_population_by_day_sums_to_its_population() {
+        let plan = folded_case().plan();
+        assert_eq!(plan.phases[0].population_by_day, vec![288; 14]);
+        let plan = per_run_case(6 * HOUR).plan();
+        assert_eq!(plan.phases[0].population_by_day, vec![4; 14]);
+        // Sampling does not change it.
+        let mut case = per_run_case(5 * MIN);
+        case.cap = 50;
+        let plan = case.plan();
+        assert_eq!(plan.phases[0].population_by_day, vec![288; 14]);
+        // A window clipped to the middle of a day starts with a partial one.
+        let mut case = per_run_case(HOUR);
+        case.retention = Some(Duration::from_secs(3 * 86_400 + 9 * 3_600 + 3_600));
+        let plan = case.plan();
+        let days = &plan.phases[0].population_by_day;
+        assert_eq!(days.len(), plan.effective.days() as usize);
+        assert!(
+            days[0] < 24 && days[1..].iter().all(|n| *n == 24),
+            "{days:?}"
+        );
+        for phase in &plan.phases {
+            assert_eq!(
+                phase.population_by_day.iter().sum::<u32>(),
+                phase.population
+            );
+        }
+        // No runs enumerated, no days.
+        assert_eq!(
+            native_case().plan().phases[0].population_by_day,
+            Vec::<u32>::new()
+        );
+        let streaming = Case::new(streaming(), QueryShape::RowWise).plan();
+        assert_eq!(streaming.phases[0].population_by_day, Vec::<u32>::new());
+    }
+
+    #[test]
+    fn each_phases_days_sum_to_its_population_whatever_the_anchor() {
+        let mut case = per_run_case(6 * HOUR);
+        case.phases = 4;
+        for phase in &case.plan().phases {
+            assert_eq!(
+                phase.population_by_day.iter().sum::<u32>(),
+                phase.population
+            );
+            assert_eq!(phase.population_by_day.len(), 14);
+        }
     }
 
     #[test]

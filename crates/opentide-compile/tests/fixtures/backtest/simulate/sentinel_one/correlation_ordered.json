@@ -1,0 +1,115 @@
+{
+  "behaviour": "SentinelOne correlation with match_in_order: the sub-queries match in their listed order",
+  "source": "RFC 0023 Appendix A.7 (SentinelOne: 'sub-queries return events with the correlation entity and time, and the simulator applies time_window, matches_required and match_in_order per entity'); the rule's behaviour comes from third-party documentation, marked unverified there. The instant time_window ends at is modelled as exclusive.",
+  "verified": false,
+  "window": {
+    "from": "2026-12-01T00:00:00Z",
+    "to": "2026-12-03T00:00:00Z"
+  },
+  "model": {
+    "unit": "per_event",
+    "group_by": [
+      "host"
+    ],
+    "correlation": {
+      "labels": [
+        "proc",
+        "net"
+      ],
+      "within": "10m",
+      "matches_required": 1,
+      "ordered": true
+    }
+  },
+  "read": {
+    "lookback": "0s",
+    "delay": "0s"
+  },
+  "cases": [
+    {
+      "name": "in_order_completes",
+      "runs": [],
+      "observations": [
+        {
+          "at": "2026-12-01T00:00:00Z",
+          "group": [
+            "a"
+          ],
+          "label": "proc"
+        },
+        {
+          "at": "2026-12-01T00:01:00Z",
+          "group": [
+            "a"
+          ],
+          "label": "net"
+        }
+      ],
+      "expected": {
+        "daily": [
+          1,
+          0
+        ]
+      }
+    },
+    {
+      "name": "out_of_order_does_not",
+      "runs": [],
+      "observations": [
+        {
+          "at": "2026-12-01T00:00:00Z",
+          "group": [
+            "a"
+          ],
+          "label": "net"
+        },
+        {
+          "at": "2026-12-01T00:01:00Z",
+          "group": [
+            "a"
+          ],
+          "label": "proc"
+        }
+      ],
+      "expected": {
+        "daily": [
+          0,
+          0
+        ]
+      }
+    },
+    {
+      "name": "out_of_order_then_in_order_completes_once",
+      "runs": [],
+      "observations": [
+        {
+          "at": "2026-12-01T00:00:00Z",
+          "group": [
+            "a"
+          ],
+          "label": "net"
+        },
+        {
+          "at": "2026-12-01T00:01:00Z",
+          "group": [
+            "a"
+          ],
+          "label": "proc"
+        },
+        {
+          "at": "2026-12-01T00:02:00Z",
+          "group": [
+            "a"
+          ],
+          "label": "net"
+        }
+      ],
+      "expected": {
+        "daily": [
+          1,
+          0
+        ]
+      }
+    }
+  ]
+}

@@ -7,7 +7,7 @@
 //! | `id-uniqueness` | `duplicate_id` |
 //! | `uuid-format` | `invalid_uuid` |
 //! | `schema` | `schema_validation`, `schema_missing`, `yaml_parse`, `missing_uuid`, `invalid_ref`, `vocab_unknown`, `config_enum_unknown`, `chaining_relation_unknown`, `external_id_in_rule`, `exabeam_name_duplicate`, `google_secops_name_duplicate`, `deployment_state_*`, `modifier_invalid_block`, every platform model's constraint code (`opentide_schema::objects::platform::constraint_codes`), and the compile check's codes below; warnings `deprecated_field`, `platform_not_enabled` |
-//! | `configuration` | `missing_field`, `unknown_key`, `schema_validation`, `promotion_target_unknown`, `modifier_legacy_syntax`, `modifier_invalid`; warnings `asset_unknown` |
+//! | `configuration` | `missing_field`, `unknown_key`, `schema_validation`, `promotion_target_unknown`, `modifier_legacy_syntax`, `modifier_invalid`, `backtest.toml`'s `backtest_unknown_key`, `backtest_invalid_value`, `backtest_missing_key`, `backtest_empty_conditions`, `backtest_duplicate_name`, `backtest_exception_incomplete`, `backtest_exception_too_long`; warnings `asset_unknown`, `backtest_exception_expired` |
 //! | `sharing-config` | `sharing.toml`'s codes |
 //! | `queries` | the query engines' codes, from the host's [`QueryCheck`] (UC-2.5, #820) |
 //! | `schema`, once nothing else failed (the codes are the check's own) | `compile_missing_field`, `compile_invalid_value`, `compile_empty_block`, `compile_invalid_rule`, `compile_failed`, from the host's [`CompileCheck`] |
@@ -516,6 +516,10 @@ pub struct Options<'a> {
     /// uninterrupted run would. Without a `memo` it is not asked. The command
     /// line passes neither: its run never stops.
     pub stop: Option<&'a dyn Fn() -> bool>,
+    /// Today (UTC) for `backtest.toml`'s date checks
+    /// (`backtest_exception_too_long`, `backtest_exception_expired`). `None`
+    /// reads the clock once, here at the edge; a test pins the day.
+    pub today: Option<jiff::civil::Date>,
 }
 
 /// What a run that stopped ([`Options::stop`]) had checked: each object's
@@ -2070,6 +2074,21 @@ impl<'a> Run<'a> {
                 warnings.push(diagnostic);
             }
         }
+        // `backtest.toml`, layered by name (bundled, then each folder's), whole
+        // entries replacing earlier ones: every finding the files decide on
+        // their own, in the file of the layer it is in.
+        let today = self
+            .options
+            .today
+            .unwrap_or_else(configuration::backtest::today_utc);
+        for finding in backtest_findings(self.ws, today) {
+            let diagnostic = configuration_diagnostic(finding);
+            if diagnostic.is_error() {
+                issues.push(diagnostic);
+            } else {
+                warnings.push(diagnostic);
+            }
+        }
         // The Falco macros and lists of the Sysdig tenants (the `[[macros]]`
         // and `[[lists]]` of `platforms/sysdig.toml`, sysdig-falco-1.0): what
         // the one reader of them finds wrong, against the Sysdig tenants of
@@ -2742,6 +2761,30 @@ fn sharing_findings(ws: &Workspace) -> Vec<Finding> {
         .map(configuration::checks::status_names)
         .unwrap_or_else(configuration::checks::bundled_status_names);
     configuration::checks::sharing_config_issues(&layers, &statuses)
+}
+
+/// The findings of `backtest.toml` across the configuration folders (the
+/// `configuration` check): the bundled file, then each folder's, as
+/// [`configuration::checks::backtest_config_issues`] reads them.
+fn backtest_findings(ws: &Workspace, today: jiff::civil::Date) -> Vec<Finding> {
+    let fs = ws.fs().as_ref();
+    let mut layers = vec![(
+        "<bundled>/backtest.toml".to_owned(),
+        configuration::bundled::text("backtest.toml").map(str::to_owned),
+    )];
+    for folder in &ws.configuration().folders {
+        if !fs.is_dir(folder) {
+            continue;
+        }
+        let file = folder.join("backtest.toml");
+        let text = fs
+            .is_file(&file)
+            .then(|| fs.read(&file).ok())
+            .flatten()
+            .map(|bytes| String::from_utf8_lossy(&bytes).into_owned());
+        layers.push((file.to_string_lossy().into_owned(), text));
+    }
+    configuration::checks::backtest_config_issues(&layers, today)
 }
 
 /// `--file` names a path where nothing exists.

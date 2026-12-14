@@ -1,0 +1,11 @@
+{
+  "synthetic": "synthetic: shaped from Kibana's documented rule preview and Elasticsearch search answers, not recorded from a tenant; Elastic's `backtest` capability stays `no` until issue 18 replaces it with a recording.",
+  "status": 404,
+  "body": {
+    "error": {
+      "type": "resource_not_found_exception",
+      "reason": "vendor-words"
+    },
+    "status": 404
+  }
+}

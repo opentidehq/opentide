@@ -1,0 +1,13 @@
+# Source: https://www.sentinelone.com/platform/singularity-complete/
+# Source: RFC 0023 Appendix A.7
+# Behaviour: a window no vendor accepts is refused, not taken as written
+block:
+  condition:
+    type: Correlation
+    correlation:
+      entity: host
+      match_in_order: true
+      time_window: 99999999999999999m
+      sub_queries:
+        - query: "event.type = 'Login'"
+          matches_required: 1

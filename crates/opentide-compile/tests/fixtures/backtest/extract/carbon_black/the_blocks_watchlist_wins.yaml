@@ -1,0 +1,9 @@
+# Source: https://developer.carbonblack.com/reference/carbon-black-cloud/cb-threathunter/latest/watchlist-api/
+# Source: https://developer.carbonblack.com/reference/carbon-black-cloud/platform/latest/platform-search-api-processes/
+# Source: RFC 0023 Appendix A.11
+# Behaviour: the block's own watchlist wins over the tenant's
+setup:
+  watchlist: Tenant default
+block:
+  query: "process_name:rundll32.exe"
+  watchlist: Règles du bloc

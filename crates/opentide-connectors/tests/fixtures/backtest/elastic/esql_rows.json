@@ -1,0 +1,32 @@
+{
+  "synthetic": "synthetic: shaped from Kibana's documented rule preview and Elasticsearch search answers, not recorded from a tenant; Elastic's `backtest` capability stays `no` until issue 18 replaces it with a recording.",
+  "status": 200,
+  "body": {
+    "columns": [
+      {
+        "name": "@timestamp",
+        "type": "date"
+      },
+      {
+        "name": "host.name",
+        "type": "keyword"
+      },
+      {
+        "name": "_id",
+        "type": "keyword"
+      }
+    ],
+    "values": [
+      [
+        "2026-12-01T10:00:01.000Z",
+        "web-01",
+        "d1"
+      ],
+      [
+        "2026-12-01T10:00:02.000Z",
+        "web-02",
+        null
+      ]
+    ]
+  }
+}

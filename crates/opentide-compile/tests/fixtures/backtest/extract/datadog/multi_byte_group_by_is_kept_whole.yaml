@@ -1,0 +1,11 @@
+# Source: https://docs.datadoghq.com/security/cloud_siem/detect_and_monitor/custom_detection_rules/create_rule/real_time_rule/
+# Source: RFC 0023 Appendix A.6
+# Behaviour: group_by fields are text, not positions: multi-byte ones are kept whole, and a coarser signal.group_by is said
+block:
+  queries:
+    - query: "@evt.outcome:error"
+      group_by: ["@usr.名前", "@réseau.ip"]
+  cases:
+    - condition: "a > 5"
+  signal:
+    group_by: ["@usr.名前"]

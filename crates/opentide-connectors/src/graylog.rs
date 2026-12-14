@@ -1807,6 +1807,10 @@ impl Platform for Graylog {
     fn auditor(&self) -> Option<&dyn crate::connector::Auditor> {
         Some(self)
     }
+
+    fn backtester(&self) -> Option<&dyn crate::backtest::Backtester> {
+        Some(crate::backtest::graylog::shared())
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -1904,6 +1908,7 @@ pub fn audit_held(
         return Audit {
             state: AuditState::InSync,
             differences: Vec::new(),
+            held: None,
         };
     }
     let enabled = !request.disabled;

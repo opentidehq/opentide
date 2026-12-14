@@ -112,7 +112,7 @@ pub fn falco_audit_held(wanted: Option<&Content>, held: Option<&Json>) -> Option
         return Some(Audit::of(Expect::Absent, held, |_| false, |_| Vec::new()));
     };
     let mut readable = true;
-    let audit = Audit::of(
+    let audit = Audit::of_without_held(
         Expect::Present,
         held,
         |held| match super::falco_unchanged(wanted, held) {
@@ -124,6 +124,21 @@ pub fn falco_audit_held(wanted: Option<&Content>, held: Option<&Json>) -> Option
         },
         |held| falco_differences(wanted, held),
     );
+    // A write-back reads the content in the form the differences name it
+    // (`condition`, `items`), not the entry as the API answers it.
+    let content = held
+        .filter(|_| audit.state == AuditState::Drifted)
+        .and_then(|held| super::falco_held_content(wanted.kind(), held));
+    let audit = match content {
+        Some(Content::Condition(condition)) => {
+            audit.with_held(object([("condition", Json::str(&condition))]))
+        }
+        Some(Content::Items(items)) => audit.with_held(object([(
+            "items",
+            Json::Array(items.iter().map(Json::str).collect()),
+        )])),
+        None => audit,
+    };
     readable.then_some(audit)
 }
 
@@ -223,7 +238,13 @@ pub fn membership_audit(rule: &str, expected: bool, holds: Option<bool>) -> Audi
             }],
         ),
     };
-    Audit { state, differences }
+    let held = matches!(state, AuditState::Drifted)
+        .then(|| object([("holds", Json::Bool(holds == Some(true)))]));
+    let audit = Audit::without_held(state, differences);
+    match held {
+        Some(held) => audit.with_held(held),
+        None => audit,
+    }
 }
 
 /// What a rule's memberships are judged by.
@@ -280,10 +301,7 @@ pub fn membership_findings(
             found.push(KindFinding {
                 key: membership_key(facts.uuid, id),
                 remote_id: Some(id.to_string()),
-                audit: Audit {
-                    state: AuditState::InSync,
-                    differences: Vec::new(),
-                },
+                audit: Audit::without_held(AuditState::InSync, Vec::new()),
                 notes: vec![POLICY_UNRECORDED],
             });
         }
@@ -343,30 +361,27 @@ fn policy_key(id: i64) -> Json {
 pub fn policy_name_audit(label: &str, held: Option<&Object>) -> Option<Audit> {
     use crate::drift::path::Segment;
     let Some(held) = held else {
-        return Some(Audit {
-            state: AuditState::Missing,
-            differences: Vec::new(),
-        });
+        return Some(Audit::without_held(AuditState::Missing, Vec::new()));
     };
     let Some(Json::Str(name)) = held.get("name") else {
         return None;
     };
     if !policy_renamed(name, label) {
-        return Some(Audit {
-            state: AuditState::InSync,
-            differences: Vec::new(),
-        });
+        return Some(Audit::without_held(AuditState::InSync, Vec::new()));
     }
     let at = [Segment::Key("name".to_owned())];
-    Some(Audit {
-        state: AuditState::Drifted,
-        differences: vec![Difference {
-            path: "name".to_owned(),
-            kind: Kind::Changed,
-            expected: Some(shown(&super::DRIFT, &at, &Json::str(label))),
-            observed: Some(shown(&super::DRIFT, &at, &Json::str(name))),
-        }],
-    })
+    Some(
+        Audit::without_held(
+            AuditState::Drifted,
+            vec![Difference {
+                path: "name".to_owned(),
+                kind: Kind::Changed,
+                expected: Some(shown(&super::DRIFT, &at, &Json::str(label))),
+                observed: Some(shown(&super::DRIFT, &at, &Json::str(name))),
+            }],
+        )
+        .with_held(Json::Object(held.clone())),
+    )
 }
 
 // ---- The reads ----------------------------------------------------------

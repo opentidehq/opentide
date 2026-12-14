@@ -1,0 +1,6 @@
+# Source: https://www.bitdefender.com/business/support/en/77212-1118491-yara-detection-rules.html
+# Source: RFC 0023 Appendix A.12
+# Behaviour: Bitdefender YARA rules scan files and raw events need a paid add-on
+platform: bitdefender
+block:
+  type: yara

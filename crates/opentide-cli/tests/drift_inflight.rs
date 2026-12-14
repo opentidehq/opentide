@@ -19,8 +19,8 @@ use opentide_cli::env::Env;
 use opentide_cli::json::Json;
 use opentide_connectors::Registry;
 use opentide_connectors::connector::{
-    Audit, AuditError, AuditRequest, AuditState, Auditor, BoxFuture, Expect, Platform,
-    TenantContext,
+    Audit, AuditError, AuditRequest, AuditState, Auditor, BoxFuture, Expect, Held as HeldBody,
+    Platform, TenantContext,
 };
 use opentide_connectors::drift::{Difference, Kind};
 
@@ -70,22 +70,27 @@ impl Auditor for Held {
             // A rule expected absent: held absent is the deletion's result.
             None if request.expect == Expect::Absent => Ok(Audit {
                 state: AuditState::InSync,
+                held: None,
                 differences: Vec::new(),
             }),
             Some(_) if request.expect == Expect::Absent => Ok(Audit {
                 state: AuditState::Lingering,
+                held: None,
                 differences: Vec::new(),
             }),
             None => Ok(Audit {
                 state: AuditState::Missing,
+                held: None,
                 differences: Vec::new(),
             }),
             Some(held) if *held == expected => Ok(Audit {
                 state: AuditState::InSync,
+                held: None,
                 differences: Vec::new(),
             }),
             Some(held) => Ok(Audit {
                 state: AuditState::Drifted,
+                held: Some(HeldBody::new(Json::object([("name", Json::str(held))]))),
                 differences: vec![Difference {
                     path: "name".into(),
                     kind: Kind::Changed,
@@ -679,4 +684,78 @@ fn the_policys_inflight_max_age_decides_which_shard_is_stale() {
             assert!(found.notes("eu", A).is_empty(), "{case}");
         }
     }
+}
+
+/// The findings of a run, as the comparison holds them.
+fn findings_of(ws: &Path, held: &[(&str, &str)]) -> Vec<opentide_cli::commands::drift::Finding> {
+    let mut registry = Registry::new();
+    registry
+        .register(Box::new(Held {
+            second_fails: None,
+            names: held
+                .iter()
+                .map(|(id, name)| ((*id).to_owned(), (*name).to_owned()))
+                .collect(),
+            asked: Arc::new(Mutex::new(Vec::new())),
+        }))
+        .unwrap();
+    let env = Env::from_pairs([
+        ("DATADOG_EU_API_KEY", "key-eu-secret-1"),
+        ("DATADOG_EU_APP_KEY", "app-eu-secret-1"),
+        ("DATADOG_US_API_KEY", "key-us-secret-1"),
+        ("DATADOG_US_APP_KEY", "app-us-secret-1"),
+    ]);
+    let never = || false;
+    let repo = ws.to_string_lossy().into_owned();
+    opentide_cli::commands::drift::compare(
+        &Args::default(),
+        &Context {
+            repo: Some(&repo),
+            env: &env,
+            cwd: ws,
+            proxy: None,
+            version: "9.9.9",
+            interrupted: &never,
+        },
+        &registry,
+    )
+    .unwrap()
+    .findings
+}
+
+fn found<'a>(
+    findings: &'a [opentide_cli::commands::drift::Finding],
+    tenant: &str,
+    uuid: &str,
+) -> &'a opentide_cli::commands::drift::Finding {
+    findings
+        .iter()
+        .find(|finding| finding.expected.tenant == tenant && finding.expected.uuid == uuid)
+        .unwrap()
+}
+
+#[test]
+fn only_a_drifted_finding_keeps_the_body_the_tenant_held() {
+    let ws = workspace(&[]);
+    // Held as the pull request's version: the committed read drifted, then
+    // the shard's read matched, and the finding is `inflight`: no body.
+    let findings = findings_of(ws.path(), &with(committed(), "a-eu", A_SHARD));
+    let finding = found(&findings, "eu", A);
+    assert_eq!(finding.state, "inflight");
+    assert!(finding.held.is_none(), "an inflight finding holds no body");
+    // Held as neither: drifted against the shard too, and the body stays.
+    let findings = findings_of(ws.path(), &with(committed(), "a-eu", "something else"));
+    let finding = found(&findings, "eu", A);
+    assert_eq!(finding.state, "drifted");
+    assert!(finding.held.is_some());
+    // A rule only a pull request holds, held as it has it: inflight, no
+    // body; held otherwise: drifted, with the body.
+    let findings = findings_of(ws.path(), &with(committed(), "c-eu", C_SHARD));
+    let finding = found(&findings, "eu", C);
+    assert_eq!(finding.state, "inflight");
+    assert!(finding.held.is_none());
+    let findings = findings_of(ws.path(), &with(committed(), "c-eu", "other"));
+    let finding = found(&findings, "eu", C);
+    assert_eq!(finding.state, "drifted");
+    assert!(finding.held.is_some());
 }

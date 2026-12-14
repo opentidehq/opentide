@@ -1,0 +1,15 @@
+# Source: https://docs.datadoghq.com/security/cloud_siem/detect_and_monitor/custom_detection_rules/create_rule/real_time_rule/
+# Source: RFC 0023 Appendix A.6
+# Behaviour: signal.downgrade_non_production changes severity, so the model is the one of keep_alive_and_max_duration
+block:
+  queries:
+    - query: "@evt.name:authentication @evt.outcome:error"
+      group_by: ["@usr.name"]
+  detection:
+    window: 5m
+  cases:
+    - condition: "a > 5"
+  signal:
+    keep_alive: 3h
+    max_duration: 12h
+    downgrade_non_production: true

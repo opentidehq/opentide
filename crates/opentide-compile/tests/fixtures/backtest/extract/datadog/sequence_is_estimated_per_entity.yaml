@@ -1,0 +1,23 @@
+# Source: https://docs.datadoghq.com/security/cloud_siem/detect_and_monitor/custom_detection_rules/create_rule/real_time_rule/
+# Source: RFC 0023 Appendix A.6
+# Behaviour: a sequence has the steps for labels, in order, and reads the longest step window
+block:
+  queries:
+    - name: failed
+      query: "@evt.outcome:error"
+      group_by: ["@usr.name"]
+    - name: success
+      query: "@evt.outcome:success"
+      group_by: ["@usr.name"]
+  detection:
+    method: sequence
+    steps:
+      - name: spray
+        condition: "failed > 5"
+        window: 30m
+      - name: login
+        condition: "success > 0"
+        window: 1h
+        within: 15m
+  cases:
+    - condition: "login > 0"

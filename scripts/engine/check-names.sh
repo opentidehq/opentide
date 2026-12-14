@@ -27,8 +27,10 @@ fi
 
 # Python files of other repositories that the sources cite on purpose:
 # opentidehq/specifications' reference checker for the Exabeam Query Language,
-# and its tests, whose block-code cases opentide-schema runs.
-external_py=" scripts/exabeam_language.py test_platform_exabeam.py "
+# and its tests, whose block-code cases opentide-schema runs, and the reference
+# validator of the backtest budget file, which a fixture there (copied
+# verbatim) names.
+external_py=" scripts/exabeam_language.py test_platform_exabeam.py scripts/test_rfc_0023.py "
 # Lines that name a vendor parser's oracle (Kusto's, in opentide-kql), not
 # the retired Python CLI.
 VENDOR_ORACLE="as the oracle probes|The oracle the lazy catalog is held to"

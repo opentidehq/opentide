@@ -1,0 +1,48 @@
+{
+  "append_search": null,
+  "model": {
+    "cap": null,
+    "correlation": {
+      "labels": [
+        "failures",
+        "sequence_2"
+      ],
+      "matches_required": 1,
+      "ordered": true,
+      "within": {
+        "nanos": 0,
+        "secs": 3600
+      }
+    },
+    "dedup": "None",
+    "group_by": [
+      "user"
+    ],
+    "guardrail": {
+      "outcomes": 50,
+      "per": {
+        "nanos": 0,
+        "secs": 300
+      },
+      "verified": false
+    },
+    "suppression": null,
+    "trigger": null,
+    "unit": "per_group"
+  },
+  "not_counted": null,
+  "retention_seconds": 2678400,
+  "schedule": {
+    "active": null,
+    "clock": "event",
+    "delay_seconds": 420,
+    "every_seconds": 240,
+    "kind": "interval",
+    "lookback_seconds": 240,
+    "mask": null
+  },
+  "source_note": null,
+  "unverified": [
+    "the rule is modelled as stopped past 50 triggers in 5 minutes, which is never reported as would_deactivate; 500 sequence matches in 5 minutes is not modelled (unverified, RFC 0023 question 16)"
+  ]
+}

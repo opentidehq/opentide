@@ -1,0 +1,32 @@
+{
+  "synthetic": "synthetic: an ES|QL rule whose query does not keep `_id` (the spec's `no dedup` case), as the preview index would hold two alerts; synthetic: shaped from Kibana's documented rule preview and Elasticsearch search answers, not recorded from a tenant; Elastic's `backtest` capability stays `no` until issue 18 replaces it with a recording.",
+  "status": 200,
+  "body": {
+    "hits": {
+      "hits": [
+        {
+          "_index": ".internal.preview.alerts-security.alerts-default-000001",
+          "_source": {
+            "@timestamp": "2026-12-01T10:05:00.000Z",
+            "kibana.alert.rule.execution.uuid": "run-1"
+          },
+          "sort": [
+            1,
+            "u1"
+          ]
+        },
+        {
+          "_index": ".internal.preview.alerts-security.alerts-default-000001",
+          "_source": {
+            "@timestamp": "2026-12-01T10:05:00.000Z",
+            "kibana.alert.rule.execution.uuid": "run-1"
+          },
+          "sort": [
+            1,
+            "u2"
+          ]
+        }
+      ]
+    }
+  }
+}

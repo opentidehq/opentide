@@ -1,0 +1,21 @@
+# Pinned today is 2026-12-13 (see scripts/test_rfc_0023.py).
+[backtest]
+max_exception_days = 30
+
+[[exceptions]]
+name = "DET-3001"             # expires exactly max_exception_days after today: allowed
+rule = "9f3c2a1e-0d4b-4c6e-8a2f-1b7d5e3c9a40"
+tenants = ["sentinel-prod"]
+daily_mean = 20
+daily_peak = 60
+reason = "Boundary: today + max_exception_days."
+owner = "soc-detection"
+expires = 2027-01-12
+
+[[exceptions]]
+name = "DET-3002"             # expires today: the last day it applies, so not expired
+rule = "5b8e1c70-3a64-4f0e-9d21-6c4a7e8b2f13"
+daily_mean = 6
+reason = "Boundary: expires today."
+owner = "soc-detection"
+expires = 2026-12-13

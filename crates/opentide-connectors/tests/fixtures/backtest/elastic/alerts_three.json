@@ -1,0 +1,46 @@
+{
+  "synthetic": "synthetic: shaped from Kibana's documented rule preview and Elasticsearch search answers, not recorded from a tenant; Elastic's `backtest` capability stays `no` until issue 18 replaces it with a recording.",
+  "status": 200,
+  "body": {
+    "hits": {
+      "hits": [
+        {
+          "_index": ".internal.preview.alerts-security.alerts-default-000001",
+          "_source": {
+            "@timestamp": "2026-12-01T10:05:00.000Z",
+            "kibana.alert.rule.execution.uuid": "run-1"
+          },
+          "sort": [
+            1,
+            "u1"
+          ],
+          "_id": "alert-1"
+        },
+        {
+          "_index": ".internal.preview.alerts-security.alerts-default-000001",
+          "_source": {
+            "@timestamp": "2026-12-01T10:10:00.000Z",
+            "kibana.alert.rule.execution.uuid": "run-2"
+          },
+          "sort": [
+            1,
+            "u2"
+          ],
+          "_id": "alert-2"
+        },
+        {
+          "_index": ".internal.preview.alerts-security.alerts-default-000001",
+          "_source": {
+            "@timestamp": "2026-12-01T10:25:00.250Z",
+            "kibana.alert.rule.execution.uuid": "run-3"
+          },
+          "sort": [
+            1,
+            "u3"
+          ],
+          "_id": "alert-3"
+        }
+      ]
+    }
+  }
+}

@@ -1,0 +1,10 @@
+# Source: https://go2docs.graylog.org/current/interacting_with_your_log_data/event_definitions.html
+# Source: https://github.com/Graylog2/graylog2-server/blob/master/graylog2-server/src/main/java/org/graylog/events/processor/aggregation/AggregationEventProcessorConfig.java
+# Spec: specs/backtest.md, Schedules and runs; RFC 0023 Appendix A
+# Behaviour: An aggregation raises one event per group_by bucket that meets the condition, replayed through /api/search/aggregate; event_limit is for filters only and is ignored.
+block:
+  query: "action:deny"
+  event_limit: 7
+  aggregation:
+    group_by: [src_ip, user]
+    condition: "count() > 10"
