@@ -173,10 +173,11 @@ pub const PACED_REQUESTS: usize = 60;
 pub const PACE_WINDOW: Duration = Duration::from_secs(60);
 /// The longest a job is waited for: ten minutes, as the other backtesters'.
 pub const MAX_JOB: Duration = Duration::from_secs(600);
-/// How long one exchange (a start or a poll, which answer at once) may take
-/// before the request is given up. A request's own timeout widens the
-/// transport's total deadline but cannot lengthen its per-read limit; the
-/// executor's `Limits.request_timeout` applies it to the client.
+/// How long the client waits for one exchange (a start or a poll, which answer
+/// at once): [`Limits::request_timeout`], which the executor builds the tenant's
+/// transport with ([`backtest_connection`](crate::backtest_connection)). No
+/// request sets a timeout of its own: it could not lengthen the transport's
+/// per-read limit.
 pub const REQUEST_TIMEOUT: Duration = Duration::from_secs(150);
 /// The event's own time, as PowerQuery names it.
 pub const EVENT_TIME: &str = "event.time";
@@ -201,7 +202,6 @@ pub struct SentinelOneBacktest {
     /// A pace of this backtester's own (a test's); `None` is the tenant's
     /// process-wide one ([`shared_pace`]).
     pace: Option<Arc<Pace>>,
-    timeout: Duration,
 }
 
 impl Default for SentinelOneBacktest {
@@ -213,23 +213,13 @@ impl Default for SentinelOneBacktest {
 impl SentinelOneBacktest {
     /// A backtester on each tenant's shared pace.
     pub const fn new() -> Self {
-        Self {
-            pace: None,
-            timeout: REQUEST_TIMEOUT,
-        }
+        Self { pace: None }
     }
 
     /// The same backtester on `pace` of its own.
     #[must_use]
     pub fn paced(mut self, pace: Pace) -> Self {
         self.pace = Some(Arc::new(pace));
-        self
-    }
-
-    /// The same backtester giving up on a request after `timeout`.
-    #[must_use]
-    pub const fn timeout(mut self, timeout: Duration) -> Self {
-        self.timeout = timeout;
         self
     }
 
@@ -460,8 +450,7 @@ impl SentinelOneBacktest {
                 "Authorization",
                 format!("ApiToken {}", setup.token.expose()),
             )
-            .header("Content-Type", "application/json")
-            .timeout(self.timeout);
+            .header("Content-Type", "application/json");
         if let Some(body) = &call.body {
             builder = builder.body(body.clone());
         }

@@ -1,0 +1,6 @@
+# expect: backtest_unknown_selector
+[[overrides]]
+name = "lowercase-severity"
+conditions = { severity = ["high"] }
+daily_mean = 2
+daily_peak = 10

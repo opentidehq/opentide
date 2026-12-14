@@ -392,6 +392,26 @@ mod tests {
     }
 
     #[test]
+    fn each_state_has_its_own_heading() {
+        for (state, heading) in [
+            ("inflight", "Held as an open pull request's version"),
+            ("drifted", "Changed on the tenant"),
+            ("missing", "Missing from the tenant"),
+            ("lingering", "Still on the tenant after its deletion"),
+            ("not_deployed", "Never recorded as deployed"),
+            ("unreadable", "Could not be read"),
+            ("not_reached", "Tenant not reached"),
+            ("unsupported", "Not supported yet"),
+        ] {
+            let text = render(&[finding(state, Vec::new())], "9.9.9");
+            assert!(
+                text.contains(&format!("## {heading} (1)\n")),
+                "{state}: {text}"
+            );
+        }
+    }
+
+    #[test]
     fn a_clean_run_says_so() {
         let text = render(&[finding("in_sync", Vec::new())], "9.9.9");
         assert!(text.contains("# opentide drift: tenants in sync"), "{text}");

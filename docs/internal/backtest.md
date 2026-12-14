@@ -194,7 +194,7 @@ hands one `native()` request. Elastic sets it to one UTC day so daily counts sta
 60 seconds of wall-clock per call (`PREVIEW_TIMEOUT`), so `native()` splits its window into preview calls itself:
 the first replays 6 runs, the next are sized from how long it took (`invocations_per_call`), and every internal
 boundary is a `state_reset`. A backtest tenant's client waits `Limits.request_timeout`
-(`PREVIEW_WAIT`, 75 s), which `backtest_connection` applies, because the transport gives every call the tenant's read timeout. A 502 or 504 from a proxy in front of
+(`PREVIEW_WAIT`, 75 s), which `backtest_connection` applies to the tenant's read timeout (its connect timeout stays the tenant's own). A 502 or 504 from a proxy in front of
 Kibana is `Inconclusive` (the tenant answered): the planner should shrink the call, not call the tenant
 `unreachable`. Sentinel maps its cut query to `truncated` because its chunk still holds a partial table; a cut
 Elastic preview returns no counts at all, so "cannot say" (`Inconclusive`) is the honest answer, and the executor
@@ -205,6 +205,55 @@ rule is `truncated`, a lower bound with the later days empty. A per-UTC-day `dat
 would count without a document cap; it is a follow-up (see the PR for #3650). A preview's `logs[].warnings`
 other than the maximum-alert warning make the count unknown, so `native()` returns `Inconclusive` rather than a
 complete 0; `NativeAlerts` has no `partial` flag.
+
+**Exabeam's list (11g)** names the rules API (`correlation-rules`, `RULES_PATH`, `create_rule`, `update_rule`,
+`delete_rule`, `deploy_rule`, `rule_call`), the case and outcome writes (`/threat-center`, `/cases`, `/outcomes`)
+and the verbs that are never a read. The backtester sends `Session::search` and nothing else; the sign-in is the
+connector's. `tests/backtest_exabeam.rs` checks that only `POST /auth/v1/token` and `POST /search/v2/events` reach
+the stand-in tenant.
+
+**Exabeam's replay (11g).** Every vendor field name here is unconfirmed: the fixtures are `synthetic` and the
+capability stays `no` until 18 records them.
+
+- *Rows* read `approxLogTime` and the model's columns, no `groupBy`; *bins* send `groupBy` on the clock and the
+  columns with `COUNT(*) AS opentide_count` and read the count **by that name**, then fold into epoch-aligned bins
+  client-side (05b's simulator windows the rest).
+- *Pages.* A search returns at most 3,000 rows (`PAGE`). A part that fills a page (3,000 rows, or `totalRows` past
+  the rows held) is **split in halves at a whole second** and both are read, down to one second; a part of one
+  second that is still full is `truncated`. Halves are cut at seconds because the API writes whole seconds.
+- *Windows.* Chunks are cut at epoch multiples of the chunk (the hint, else one UTC day, at most 31 days) and every
+  row is clamped to `[start, end)` of its own request, so an edge row is counted by one chunk only.
+- *Source events.* The request's `count_query` alone, summed over every returned source and over 31-day parts.
+  06b's Exabeam `source_filter` is still `None` (its file is a stub), so a request without a count query is an
+  error ("cannot say"), never 0.
+- *Query text* is read on the Exabeam syntax tree (`opentide-exabeam`): one that does not parse, or has a
+  statement or clause of its own (`SELECT`, `FROM`, `GROUP-BY`, `ORDER-BY`, `LIMIT`, a pipe), is refused, since
+  the request's own `fields` and `groupBy` would contradict it. When the Exabeam parser cannot read a rule's
+  advanced operators (06b `Unknown`), the planner replays run by run, which at 10,800 runs exceeds
+  `max_queries_per_rule` and samples: the plan table says so.
+- *Retention* is the default search span, 31 days, with no request (`MAX_SPAN`), so the planner clips the window.
+- *Timeouts.* `Limits.request_timeout` is `REQUEST_TIMEOUT` (150 s), which the client waits (`backtest_connection`
+  builds its read timeout, `exec::read_timeout`); the search sets no timeout of its own. A chunk that times out or answers `408`, `502`,
+  `503` or `504` is never sent again: the table so far is `truncated`, or, when no chunk answered,
+  `Inconclusive` (the planner shrinks the chunk), never `unreachable`. A `429` or `5xx` at the sign-in is
+  `Inconclusive` with its status; a `401` or `403` there is `Authentication`.
+- *Unreadable answers.* A `200` with no `rows` array, a row that is not an object, a time that is an integer
+  outside the millisecond range (seconds and microseconds are not told apart from a time in 1970), or a count
+  that is missing or negative is an error (`Answer`), never a complete zero. Cells that are floats, arrays or
+  objects become their JSON text, so distinct groups stay distinct. `endTime` is rounded up to a whole second
+  and the rows are clamped to the half-open window.
+- *Cap.* Exactly 500,000 rows is complete; 500,001 is `truncated` at 500,000.
+- *For the recording in #3667:* whether `groupBy` has its own bucket cap, the time unit of `approxLogTime`,
+  and the server-side wait.
+- *Retries.* There is no transport retry and no `.idempotent()`. A `429` is waited out and resent by the
+  session's own loop on `exabeam::shared_pacer()`, whose 100-a-minute window a deploy in the same process shares
+  (ten resends, then `Inconclusive` with status 429).
+- *Failures* are the class and the HTTP status in fixed words; the tenant's `errors[]` text never reaches a result,
+  and an `errors` list on a `200` makes the answer `partial`.
+
+**The least privilege an Exabeam backtest needs** (for 09 and 18 to collect): an API key whose role may search
+events (`POST /search/v2/events`) and nothing on correlation rules, cases or outcomes. A key that cannot is
+refused at the sign-in or on the search (`401` or `403`): `Authentication`, so the tenant is `unreachable`.
 
 ### Google SecOps (11h)
 
@@ -222,7 +271,7 @@ request after the first. The test rule has 3 calls a minute: a `Pace` held by th
 **Request timeout.** `Limits.request_timeout` is `REQUEST_TIMEOUT` (12 minutes: the 10-minute `SERVER_WAIT`,
 **unverified**, the API states no bound, and a margin). The transport waits for an answer's head for the tenant's
 `HttpSettings.timeout` plus its connect timeout and a request's own `.timeout()` cannot lengthen that, so the backtest
-connection is built with `exec::http_settings`, which raises the tenant's timeout to the limit; this file sets no
+connection is built with `exec::read_timeout`, which raises the client's read timeout to the limit; this file sets no
 per-request timeout. A tenant connected without it cuts a longer run and ends `incomplete`. A client timeout, a `504`
 and a stream that stops before `progressPercent` reaches 100 are a cut call: `ConnectorError::Inconclusive`, and the
 executor must end the tenant `incomplete`, never `within`.
@@ -290,8 +339,8 @@ read-only, and `tests/backtest_datadog.rs` checks every request it sent at runti
 **The least privilege a Datadog backtest needs** (for 09 and 18 to collect): an application key with
 `logs_read_data` (Logs Aggregate) and, for the retention, `logs_read_config`; without the second the retention is
 unknown (`None`): the documented 12 to 15 months is a floor of what Datadog keeps, not what the tenant's index says, so it is never reported as the retention. No Cloud
-SIEM scope: a backtest reads no rule and no signal. A backtest tenant is connected with
-`backtest::datadog::http_settings()` (90 s), because the transport gives every call the tenant's read timeout.
+SIEM scope: a backtest reads no rule and no signal. A backtest tenant's client waits `Limits.request_timeout`
+(`AGGREGATE_WAIT`, 90 s), which `backtest_connection` applies to its read timeout; no request sets a timeout of its own.
 
 **Datadog's counts (11i).** Everything is Logs Aggregate: `bins` is a `timeseries` `count` at the rule's window,
 one facet per model column; `rows` is the same at one minute, one observation per (minute, group) that matched
@@ -509,9 +558,11 @@ to the platform's, `Measurement.phase_peak` to the result's, and `compile::backt
 - **Retries and pace.** The executor paces once per request and does not count an attempt a backtester sends
   again, so a backtester that resends must do so under its own pace, which holds the resend to the vendor's
   rate (Sentinel and Elastic resend after a 429, 502, 503, 408 or 401 under their own `Pace`; the executor's pacer
-  does not resend). `backtest_connection` builds the tenant's client with `exec::http_settings(&limits, &settings)`
-  from the platform's own `limits()`, so its read timeout is at least `Limits.request_timeout`; a request's own
-  timeout cannot lengthen the client's. A caller does not call `http_settings` itself.
+  does not resend). `backtest_connection` builds the tenant's client with `HttpClient::with_read_timeout` and
+  `exec::read_timeout(&limits, &settings)` from the platform's own `limits()`, so its read timeout (the client's own;
+  `HttpSettings` is untouched) is at least `Limits.request_timeout`; the tenant's `timeout`, its connect timeout, is untouched, so an unreachable
+  tenant fails as fast as in a deploy. A request's own timeout cannot lengthen the client's, so no backtester sets one.
+  A caller does not build the client itself.
 - **Failure classes.** `Refused` on a main query is `ExecError::Rejected`; every `ExecError` is reported `unreachable` (level
   `unmeasured`) with `reason()` as its reason, `Rejected` included, never `unsupported`, which would pass at `info`; a
   credential the tenant does not accept must be `ConnectorError::Authentication` (`unreachable`, `credentials`),
@@ -869,7 +920,7 @@ the capability stays `no` until issue 18).
   own `streams` is not on `RowsRequest`/`BinsRequest`, so it is read over the tenant's (as Elastic's `index`); a shared
   type change for 07 if it matters. `stream_categories` are not read.
 - **Failures.** 401/403 `Authentication`; 408/429/502/503 resent through the pacer after `Retry-After`, then
-  `Inconclusive`; 504 or no answer in the client's wait (a request's own timeout cannot lengthen the tenant's 30 s connect + read: connect a backtest tenant with `graylog::http_settings()`, 90 s; `Limits.request_timeout` replaces this once #3698 lands) is never resent: `truncated` when
+  `Inconclusive`; 504 or no answer in the client's wait (`Limits.request_timeout`, 90 s, which `backtest_connection` applies to the tenant's read timeout; no request sets a timeout of its own) is never resent: `truncated` when
   rows were read, else `Inconclusive` (never `unreachable`). An answer with a non-empty `errors` is `partial`. Unset
   credentials are `MissingCredential`. Texts are fixed: the vendor's words never reach a result.
 - **Pacing.** A process-wide `Pacer` (120 a minute per tenant) takes every send, a retry included; the transport never
@@ -877,3 +928,26 @@ the capability stays `no` until issue 18).
 - **Read-only list** is by endpoint: event definitions (`events/definitions`, `/execute`), notifications, streams,
   views, and the verbs `PUT`, `DELETE`, `PATCH`.
 - **Least privilege:** a token that may search the streams; no write permission on definitions, notifications or streams.
+
+## 04d. Enumerating a schedule's runs
+
+Issue [#3750](https://github.com/opentidehq/opentide/issues/3750) fills `Schedule::runs` (`crates/opentide-compile/src/backtest/schedule.rs`
+and `schedule/`). It returns the runs whose time is in the window's `[from, to)`, in order, each with its read span
+`[t - delay - lookback, t - delay)`. No time zone database and no new crate: dates are integer arithmetic (`civil.rs`).
+
+| Schedule | Run times |
+|---|---|
+| `Interval` | `anchor + k * every` for every integer `k`: an anchor moves the runs by its remainder over `every` (an anchor of `every` is zero). `active` keeps `[from, to)` of it; `mask` keeps the runs a recurrence names |
+| `Cron`, 5 fields (Splunk) | Vixie: both day fields restricted is *either* (a field starting with `*`, a step on it included, makes it *both*); `0` and `7` are Sunday; a step restarts each hour (`*/7` is `:56` then `:00`) |
+| `Cron`, 6 or 7 fields (Graylog) | Quartz: seconds, `?`, `L`, `L-n`, `nL`, `n#k`, a year; Sunday is 1; both day fields set must both match |
+| `Recurrence` (Datadog) | `FREQ` `SECONDLY` to `WEEKLY` with `INTERVAL`, `UNTIL`, `WKST`, `BYSECOND`, `BYMINUTE`, `BYHOUR`, `BYDAY`, from `start`, else from the anchor (**unverified**) |
+| `Streaming` | no runs: an empty list, not an error |
+
+Exabeam's mask (`day`, `week`, `month`, `days` over `HH:MMZ-HH:MMZ`): the end is exclusive (**unverified**, as `Extracted::unverified`
+says) and an overnight span (`from` later than `to`) runs to midnight and from midnight on the day after, its days naming the day it
+starts (also **unverified**). The anchor moves nothing for a cron expression, which names its times.
+
+**Not modelled, each named** (`NotModelled`, never a guess): an interval of zero, a time zone other than UTC (#3710), an expression
+or rule it cannot read, a Quartz `W`, a recurrence rule with `COUNT`, `BYMONTH`, `BYMONTHDAY`, `BYYEARDAY`, `BYWEEKNO`, `BYSETPOS` or an
+ordinal `BYDAY`, `MONTHLY` and `YEARLY`, and more than 1,000,000 runs. A 1-minute interval over 90 days is 129,600 runs.
+
