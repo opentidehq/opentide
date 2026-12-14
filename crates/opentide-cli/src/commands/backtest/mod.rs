@@ -289,6 +289,12 @@ impl Args {
                 "--samples: a calibration reports counts only",
             );
         }
+        if self.phases.is_some() {
+            return refuse(
+                "--calibrate",
+                "--phases: it replays the deployed schedule once",
+            );
+        }
         Ok(())
     }
 

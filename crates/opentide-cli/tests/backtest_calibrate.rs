@@ -798,6 +798,10 @@ fn calibrate_refuses_what_it_does_not_mean() {
         ..calibrate()
     });
     refused(Args {
+        phases: Some("2".into()),
+        ..calibrate()
+    });
+    refused(Args {
         format: Some("sarif".into()),
         ..calibrate()
     });

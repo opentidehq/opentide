@@ -260,16 +260,37 @@ type Ids = std::collections::BTreeMap<(String, PlatformId, String), String>;
 /// The id the deployment state shard `content` records for `platform` and
 /// `tenant`, when it records one.
 fn id_in(content: &[u8], uuid: &str, platform: PlatformId, tenant: &str) -> Option<String> {
+    // A shard is named by the canonical (lower-case) UUID, as deploy names it.
+    let canonical = opentide_workspace::state::shard::canonical_uuid(uuid).ok()?;
     let files = opentide_workspace::MemoryFs::new();
     let path = std::path::Path::new("/s")
         .join(STATES)
-        .join(format!("{uuid}.json"));
+        .join(format!("{canonical}.json"));
     files.write(&path, content);
-    opentide_workspace::state::shard::Shard::from_file(&files, &path, Some(uuid))
+    opentide_workspace::state::shard::Shard::from_file(&files, &path, Some(&canonical))
         .ok()?
         .get(platform.as_str(), tenant)
         .filter(|id| !id.is_empty())
         .map(str::to_owned)
+}
+
+/// The name of a rule's shard in the state folder: its canonical UUID, as
+/// deploy writes it, whatever case `metadata.uuid` is spelled in.
+fn shard_file(uuid: &str) -> String {
+    let canonical = opentide_workspace::state::shard::canonical_uuid(uuid)
+        .unwrap_or_else(|_| uuid.to_lowercase());
+    format!("{canonical}.json")
+}
+
+/// [`store_id`] for the rule's own shard among `shards` (the state folder's
+/// histories by file name).
+fn id_for(
+    shards: &std::collections::BTreeMap<String, FileHistory>,
+    stores_ids: bool,
+    who: (&str, PlatformId, &str),
+    window: (i64, i64),
+) -> Result<String, Reason> {
+    store_id(shards.get(&shard_file(who.0)), stores_ids, who, window)
 }
 
 /// The id the platform's alert store knows the rule by on a tenant over the
@@ -485,8 +506,8 @@ pub fn run(
             excluded.push(skip(Reason::NotEnabled));
             continue;
         }
-        let id = store_id(
-            shards.get(&format!("{}.json", entry.rule.uuid.to_lowercase())),
+        let id = id_for(
+            &shards,
             opentide_workspace::state::stores_ids(entry.platform.as_str()),
             (&entry.rule.uuid, entry.platform, &entry.tenant),
             (from, to),
@@ -673,6 +694,53 @@ mod tests {
             (UUID, PlatformId::Crowdstrike, "prod"),
             (FROM, TO),
         )
+    }
+
+    /// A rule whose `metadata.uuid` is spelled with upper-case hex letters is
+    /// found in its (lower-case) shard, as deploy finds it: the lookup by file
+    /// name and the id both go through the canonical UUID.
+    #[test]
+    fn an_upper_case_uuid_finds_its_shard() {
+        let upper = "0000000A-BCDE-4F00-8047-00000000ABCD";
+        let lower = upper.to_lowercase();
+        assert_eq!(shard_file(upper), format!("{lower}.json"));
+        let text = String::from_utf8(shard_text("cs-1"))
+            .unwrap()
+            .replace(UUID, &lower);
+        let shards: std::collections::BTreeMap<String, FileHistory> = [(
+            format!("{lower}.json"),
+            FileHistory {
+                revisions: vec![Revision {
+                    commit: "c".into(),
+                    seconds: FROM - 5,
+                    content: Some(text.into_bytes()),
+                }],
+                complete: true,
+            },
+        )]
+        .into();
+        for spelled in [upper, lower.as_str()] {
+            assert_eq!(
+                id_for(
+                    &shards,
+                    true,
+                    (spelled, PlatformId::Crowdstrike, "prod"),
+                    (FROM, TO)
+                ),
+                Ok("cs-1".to_owned()),
+                "{spelled}"
+            );
+        }
+        // A rule whose shard is not in the folder is not deployed.
+        assert_eq!(
+            id_for(
+                &std::collections::BTreeMap::new(),
+                true,
+                (upper, PlatformId::Crowdstrike, "prod"),
+                (FROM, TO)
+            ),
+            Err(Reason::NotDeployed)
+        );
     }
 
     /// A platform that keeps no state is asked for the UUID, whatever the
