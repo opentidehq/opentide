@@ -109,15 +109,39 @@ fn splunk(block: &Json) -> Option<&'static str> {
     }
 }
 
+/// What one term of a search reads of the risk index.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+enum Read {
+    /// A glob that can match `risk` without starting with it (`*`, `r*`,
+    /// `*k`): unresolved only when the search also reads risk events.
+    Wildcard,
+    /// A value or a macro the tree cannot resolve.
+    Unresolved,
+    /// The risk index or data model, by name.
+    Risk,
+}
+
+/// The risk-event fields a search over risk events names (with `sourcetype`
+/// `stash`); with one of them, a wildcard `index` may be the risk index.
+const RISK_EVENT_FIELDS: [&str; 4] = [
+    "risk_object",
+    "risk_score",
+    "risk_message",
+    "risk_object_type",
+];
+
 /// What a search's syntax tree says of the risk index: `index`, `IN` and
 /// `datamodel` terms are read from the tree, so a string literal or a comment
-/// (`eval x="index=risk"`) is not a read. A literal `risk` is
-/// [`SPLUNK_RISK`]; a macro whose name has `risk` in it, and an `index` or
-/// `datamodel` that is not a literal, are [`SPLUNK_RISK_UNRESOLVED`]. `risk*`
-/// (a glob that starts with `risk`) reads the risk index; `risky` does not;
-/// `index=*` and other globs are not read as risk, which is a known hole.
+/// (`eval x="index=risk"`) is not a read. A literal `risk`, quoted or not, and
+/// a glob that starts with `risk` (`risk*`) are [`SPLUNK_RISK`]; a macro whose
+/// name has `risk` in it, and an `index` or `datamodel` that is not a literal,
+/// are [`SPLUNK_RISK_UNRESOLVED`]. `risky` is another index. A glob that can
+/// match `risk` without starting with it (`*`, `r*`, `ris*`, `*k`) is
+/// unresolved only when the search also reads risk-event fields
+/// ([`RISK_EVENT_FIELDS`]) or `sourcetype=stash`: a plain `index=*` rule is
+/// replayed, a known hole.
 fn risk_in_tree(root: &SyntaxNode) -> Option<&'static str> {
-    let mut found = None;
+    let mut found: Option<Read> = None;
     for node in root.descendants() {
         let seen = match node.kind() {
             K::FIELD_VALUE => field_value(&node),
@@ -130,13 +154,31 @@ fn risk_in_tree(root: &SyntaxNode) -> Option<&'static str> {
             K::FIELDS_COMMAND | K::TABLE_COMMAND => subsearch_field(&node),
             _ => None,
         };
-        match seen {
-            Some(SPLUNK_RISK) => return Some(SPLUNK_RISK),
-            Some(other) => found = Some(other),
-            None => {}
-        }
+        found = found.max(seen);
     }
-    found
+    match found? {
+        Read::Risk => Some(SPLUNK_RISK),
+        Read::Unresolved => Some(SPLUNK_RISK_UNRESOLVED),
+        Read::Wildcard => mentions_risk_events(root).then_some(SPLUNK_RISK_UNRESOLVED),
+    }
+}
+
+/// Whether the search names a risk-event field or `sourcetype=stash`.
+fn mentions_risk_events(root: &SyntaxNode) -> bool {
+    root.descendants().any(|node| match node.kind() {
+        K::IDENTIFIER | K::SEARCH_WORD | K::FIELD_REF => {
+            let text = unquoted(&node.text().to_string()).to_ascii_lowercase();
+            RISK_EVENT_FIELDS.contains(&text.as_str())
+        }
+        K::FIELD_VALUE => {
+            let named = |kind: K| first_child(&node, kind).map(|n| n.text().to_string());
+            named(K::FIELD_REF)
+                .is_some_and(|field| unquoted(&field).eq_ignore_ascii_case("sourcetype"))
+                && named(K::FIELD_VALUE_RHS)
+                    .is_some_and(|value| unquoted(&value).eq_ignore_ascii_case("stash"))
+        }
+        _ => false,
+    })
 }
 
 /// A node's text without the quotes of a string.
@@ -159,64 +201,93 @@ fn is_risk_model(name: &str) -> bool {
     unquoted(name).split('.').next().is_some_and(is_risk)
 }
 
+/// Whether the glob `pattern` (`*` any run, `?` any one character) matches
+/// `text`, any case.
+fn glob_matches(pattern: &str, text: &str) -> bool {
+    let pattern: Vec<char> = pattern.to_lowercase().chars().collect();
+    let text: Vec<char> = text.to_lowercase().chars().collect();
+    // `reach[j]`: the pattern so far matches the first `j` characters of text.
+    let mut reach = vec![false; text.len() + 1];
+    reach[0] = true;
+    for &p in &pattern {
+        let mut next = vec![false; text.len() + 1];
+        if p == '*' {
+            let mut open = false;
+            for j in 0..=text.len() {
+                open |= reach[j];
+                next[j] = open;
+            }
+        } else {
+            for j in 0..text.len() {
+                next[j + 1] = reach[j] && (p == '?' || p == text[j]);
+            }
+        }
+        reach = next;
+    }
+    reach[text.len()]
+}
+
+/// A name or glob, quoted or not, as the value of `index`: the risk index, a
+/// glob that starts with `risk`, a glob that can match it, or neither.
+fn named_index(text: &str) -> Option<Read> {
+    let text = unquoted(text);
+    if !text.contains(['*', '?']) {
+        return is_risk(text).then_some(Read::Risk);
+    }
+    if text.to_ascii_lowercase().starts_with("risk") {
+        Some(Read::Risk)
+    } else {
+        glob_matches(text, "risk").then_some(Read::Wildcard)
+    }
+}
+
 /// What one value of `index` reads: a literal name, a glob, or a value that
-/// is not one. `Some` only when it is risk or unresolved.
-fn index_value(value: &SyntaxNode) -> Option<&'static str> {
+/// is not one.
+fn index_value(value: &SyntaxNode) -> Option<Read> {
     match value.kind() {
         K::IDENTIFIER => {
             let first = value.first_token()?;
             if first.kind() == K::IDENT || first.kind() == K::NUMBER_TOKEN {
-                is_risk(&value.text().to_string()).then_some(SPLUNK_RISK)
+                named_index(&value.text().to_string())
             } else {
                 // A token (`$idx$`), a template or a dynamic name.
-                Some(SPLUNK_RISK_UNRESOLVED)
+                Some(Read::Unresolved)
             }
         }
-        K::SEARCH_WORD | K::STR => {
+        K::SEARCH_WORD | K::STR | K::GLOB => {
             let text = value.text().to_string();
             if text.contains('$') {
                 // A token (`$idx$`) is filled in when the search runs.
-                Some(SPLUNK_RISK_UNRESOLVED)
+                Some(Read::Unresolved)
             } else {
-                is_risk(&text).then_some(SPLUNK_RISK)
+                named_index(&text)
             }
         }
-        K::GLOB => value
-            .text()
-            .to_string()
-            .to_ascii_lowercase()
-            .starts_with("risk")
-            .then_some(SPLUNK_RISK),
         K::VALUE_LIST => values(value),
         // A macro is the macro rule's; its value is not a literal either.
-        _ => Some(SPLUNK_RISK_UNRESOLVED),
+        _ => Some(Read::Unresolved),
     }
 }
 
-/// The reads of each value a node holds, the risk one first.
-fn values(parent: &SyntaxNode) -> Option<&'static str> {
-    let mut found = None;
-    for child in parent.children() {
-        match index_value(&child) {
-            Some(SPLUNK_RISK) => return Some(SPLUNK_RISK),
-            Some(other) => found = Some(other),
-            None => {}
-        }
-    }
-    found
+/// The reads of each value a node holds, the strongest.
+fn values(parent: &SyntaxNode) -> Option<Read> {
+    parent
+        .children()
+        .filter_map(|child| index_value(&child))
+        .max()
 }
 
 fn first_child(node: &SyntaxNode, kind: K) -> Option<SyntaxNode> {
     node.children().find(|child| child.kind() == kind)
 }
 
-/// Whether `node` names the field `index`.
+/// Whether `field` names the field `index`.
 fn names_index(field: &SyntaxNode) -> bool {
     unquoted(&field.text().to_string()).eq_ignore_ascii_case("index")
 }
 
 /// `index=risk`: the field, then its value.
-fn field_value(node: &SyntaxNode) -> Option<&'static str> {
+fn field_value(node: &SyntaxNode) -> Option<Read> {
     if !names_index(&first_child(node, K::FIELD_REF)?) {
         return None;
     }
@@ -224,7 +295,7 @@ fn field_value(node: &SyntaxNode) -> Option<&'static str> {
 }
 
 /// `index IN (a, risk)`.
-fn in_clause(node: &SyntaxNode) -> Option<&'static str> {
+fn in_clause(node: &SyntaxNode) -> Option<Read> {
     if !names_index(&first_child(node, K::FIELD_REF)?) {
         return None;
     }
@@ -232,41 +303,33 @@ fn in_clause(node: &SyntaxNode) -> Option<&'static str> {
 }
 
 /// `| metadata type=hosts index=risk`: the name, then the value.
-fn command_option(node: &SyntaxNode) -> Option<&'static str> {
+fn command_option(node: &SyntaxNode) -> Option<Read> {
     let mut children = node.children();
     if !names_index(&children.next()?) {
         return None;
     }
-    let mut found = None;
-    for value in children {
-        match index_value(&value) {
-            Some(SPLUNK_RISK) => return Some(SPLUNK_RISK),
-            Some(other) => found = Some(other),
-            None => {}
-        }
-    }
-    found
+    children.filter_map(|value| index_value(&value)).max()
 }
 
 /// `| eval index="risk"`: an index built by `eval` is not a literal.
-fn assignment(node: &SyntaxNode) -> Option<&'static str> {
+fn assignment(node: &SyntaxNode) -> Option<Read> {
     let name = node.children().next()?;
     let name = unquoted(&name.text().to_string()).to_ascii_lowercase();
-    matches!(name.as_str(), "index" | "datamodel").then_some(SPLUNK_RISK_UNRESOLVED)
+    matches!(name.as_str(), "index" | "datamodel").then_some(Read::Unresolved)
 }
 
 /// A macro whose name has `risk` in it may expand to the risk index.
-fn macro_call(node: &SyntaxNode) -> Option<&'static str> {
+fn macro_call(node: &SyntaxNode) -> Option<Read> {
     let text = node.text().to_string();
     let name = text.trim_matches('`').split('(').next().unwrap_or_default();
     name.to_ascii_lowercase()
         .contains("risk")
-        .then_some(SPLUNK_RISK_UNRESOLVED)
+        .then_some(Read::Unresolved)
 }
 
 /// `| datamodel Risk All_Risk search`, `| pivot Risk ...`, `| from
 /// datamodel:Risk.All_Risk`, `| from datamodel Risk.All_Risk`.
-fn catalog_command(node: &SyntaxNode) -> Option<&'static str> {
+fn catalog_command(node: &SyntaxNode) -> Option<Read> {
     let name = first_child(node, K::CATALOG_COMMAND_NAME)?
         .text()
         .to_string()
@@ -307,20 +370,23 @@ fn catalog_command(node: &SyntaxNode) -> Option<&'static str> {
         // The data model's name is a literal here: a macro or a token stands
         // for one the tree cannot read.
         if model.starts_with('`') || model.starts_with('$') {
-            Some(SPLUNK_RISK_UNRESOLVED)
+            Some(Read::Unresolved)
         } else {
-            is_risk_model(model).then_some(SPLUNK_RISK)
+            is_risk_model(model).then_some(Read::Risk)
         }
     })
 }
 
-/// `| tstats count from datamodel=Risk.All_Risk`.
-fn tstats_datamodel(node: &SyntaxNode) -> Option<&'static str> {
+/// `| tstats count from datamodel=Risk.All_Risk`: the name that follows
+/// `datamodel`, a literal, or a macro or a token the tree cannot read.
+fn tstats_datamodel(node: &SyntaxNode) -> Option<Read> {
     let mut after = false;
     for element in node.children_with_tokens() {
         if let Some(token) = element.as_token() {
             if token.kind() == K::DATAMODEL_KW {
                 after = true;
+            } else if after && token.kind() == K::MACRO_TOKEN {
+                return Some(Read::Unresolved);
             }
             continue;
         }
@@ -328,9 +394,14 @@ fn tstats_datamodel(node: &SyntaxNode) -> Option<&'static str> {
         if after {
             return match child.kind() {
                 K::IDENTIFIER | K::STR => {
-                    is_risk_model(&child.text().to_string()).then_some(SPLUNK_RISK)
+                    let text = child.text().to_string();
+                    if text.contains('$') {
+                        Some(Read::Unresolved)
+                    } else {
+                        is_risk_model(&text).then_some(Read::Risk)
+                    }
                 }
-                _ => Some(SPLUNK_RISK_UNRESOLVED),
+                _ => Some(Read::Unresolved),
             };
         }
     }
@@ -339,17 +410,17 @@ fn tstats_datamodel(node: &SyntaxNode) -> Option<&'static str> {
 
 /// A subsearch that returns the field `index` (`| fields index`, `| table
 /// index`): the index it builds is not a literal.
-fn subsearch_field(node: &SyntaxNode) -> Option<&'static str> {
+fn subsearch_field(node: &SyntaxNode) -> Option<Read> {
     let inside = node
         .ancestors()
         .any(|ancestor| ancestor.kind() == K::SUBSEARCH);
-    (inside && node.children().any(|field| names_index(&field))).then_some(SPLUNK_RISK_UNRESOLVED)
+    (inside && node.children().any(|field| names_index(&field))).then_some(Read::Unresolved)
 }
 
 /// A search that does not parse has no tree to read, so its text is: the
 /// risk index or data model as [`reads_risk`] finds them (a string or a
 /// comment can match here, the safe side), a macro with `risk` in its name,
-/// or an `index` or `datamodel` set to a subsearch or a token.
+/// or an `index` or `datamodel` set to a subsearch, a token or a macro.
 fn risk_in_text(search: &str) -> Option<&'static str> {
     if reads_risk(search) {
         return Some(SPLUNK_RISK);
@@ -360,9 +431,16 @@ fn risk_in_text(search: &str) -> Option<&'static str> {
         .skip(1)
         .step_by(2)
         .any(|name| name.split('(').next().unwrap_or_default().contains("risk"));
-    let built = ["index=[", "index=$", "datamodel=[", "datamodel=$"]
-        .iter()
-        .any(|pattern| text.contains(pattern));
+    let built = [
+        "index=[",
+        "index=$",
+        "index=`",
+        "datamodel=[",
+        "datamodel=$",
+        "datamodel=`",
+    ]
+    .iter()
+    .any(|pattern| text.contains(pattern));
     (macro_with_risk || built).then_some(SPLUNK_RISK_UNRESOLVED)
 }
 
@@ -456,4 +534,65 @@ fn datadog(block: &Json) -> Option<&'static str> {
                 .any(|query| query.get("from").and_then(Json::as_str) == Some(SIGNALS))
         })
         .then_some(DATADOG_SIGNALS)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_glob_matches_at_each_edge() {
+        for (pattern, text, expected) in [
+            ("*", "risk", true),
+            ("*", "", true),
+            ("r*", "risk", true),
+            ("*k", "risk", true),
+            ("r*k", "risk", true),
+            ("ris*", "risk", true),
+            ("ris?", "risk", true),
+            ("?isk", "risk", true),
+            ("????", "risk", true),
+            ("RIS*", "risk", true),
+            ("risk*", "risk", true),
+            ("*risk*", "risk", true),
+            ("risk", "risk", true),
+            ("???", "risk", false),
+            ("?????", "risk", false),
+            ("risk?", "risk", false),
+            ("risks*", "risk", false),
+            ("ma*", "risk", false),
+            ("*x", "risk", false),
+            ("", "risk", false),
+            ("", "", true),
+            ("é*", "éé", true),
+            ("?", "é", true),
+            ("??", "é", false),
+            ("*東*", "risk", false),
+        ] {
+            assert_eq!(
+                glob_matches(pattern, text),
+                expected,
+                "{pattern:?} {text:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_name_is_risk_a_glob_of_it_or_neither() {
+        for (text, expected) in [
+            ("risk", Some(Read::Risk)),
+            ("\"RISK\"", Some(Read::Risk)),
+            ("risk*", Some(Read::Risk)),
+            ("\"risk?\"", Some(Read::Risk)),
+            ("*", Some(Read::Wildcard)),
+            ("ris*", Some(Read::Wildcard)),
+            ("?isk", Some(Read::Wildcard)),
+            ("risky", None),
+            ("ma*", None),
+            ("é*", None),
+            ("", None),
+        ] {
+            assert_eq!(named_index(text), expected, "{text:?}");
+        }
+    }
 }

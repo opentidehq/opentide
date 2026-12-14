@@ -544,7 +544,7 @@ fn only_the_learned_and_third_party_methods_are_unsupported() {
 fn splunk_risk_is_read_from_the_syntax_tree() {
     let risk = Some(unsupported::SPLUNK_RISK);
     let unresolved = Some(unsupported::SPLUNK_RISK_UNRESOLVED);
-    let cases: [(&str, Option<&str>); 44] = [
+    let cases: [(&str, Option<&str>); 65] = [
         // The risk index and data model, read from the tree.
         ("index=risk | stats count", risk),
         ("index = risk | stats count", risk),
@@ -583,7 +583,36 @@ fn splunk_risk_is_read_from_the_syntax_tree() {
         ("index=main | eval x=\"é index=risk 東京\"", None),
         ("```index=risk``` | stats count", None),
         ("index=main ```index = risk``` | stats count", None),
+        // A quoted glob is read as an unquoted one is.
+        ("index=\"risk*\" | stats count", risk),
+        ("index IN (\"risk*\") | stats count", risk),
+        ("index IN (main, \"risk*\") | stats count", risk),
+        ("index=\"ris*\" | stats count", None),
+        ("index IN (main, \"ris*\") | stats count", None),
+        // A glob that can match `risk` is unresolved only beside risk events.
+        ("index=* | stats sum(risk_score) by risk_object", unresolved),
+        ("index=r* sourcetype=stash | stats count", unresolved),
+        ("index=\"*k\" | where risk_message!=\"\"", unresolved),
+        ("index IN (main, *) risk_object=x | stats count", unresolved),
+        ("index=?isk | stats count by risk_object_type", unresolved),
+        ("index=ris* sourcetype=\"stash\" | stats count", unresolved),
+        ("index=* | stats count", None),
+        ("index=r* | stats count", None),
+        ("index=* risk=1 | stats count", None),
+        ("index=* sourcetype=stashed | stats count", None),
+        ("index=ma* risk_object=x | stats count", None),
+        ("index=risk? | stats count", risk),
         // What the tree cannot resolve is not replayed.
+        ("| tstats count from datamodel=`my_dm`", unresolved),
+        ("| tstats count from datamodel=$dm$", unresolved),
+        (
+            "| tstats count from datamodel=Risk.All_Risk where x=1",
+            risk,
+        ),
+        (
+            "| tstats count from datamodel=Network_Traffic.All_Traffic",
+            None,
+        ),
         ("`get_risk_data` | stats count", unresolved),
         ("`risk_rule_base(1)` | stats count", unresolved),
         ("index=main | `RISK_filter`", unresolved),
@@ -602,7 +631,7 @@ fn splunk_risk_is_read_from_the_syntax_tree() {
         ),
         ("`get_risk_data` | stats count by (", unresolved),
     ];
-    assert_eq!(cases.len(), 44);
+    assert_eq!(cases.len(), 65);
     for (query, expected) in cases {
         let block = Json::Object(
             [("query".to_owned(), Json::str(query))]
@@ -688,15 +717,18 @@ fn the_platforms_without_a_backtest_answer_for_the_platform() {
 #[test]
 fn native_candidates_and_kind_agree_on_every_platform_and_method() {
     use opentide_schema::objects::platform::datadog::METHOD_KEYS;
-    const ELASTIC_TYPES: [&str; 7] = [
-        "query",
-        "eql",
-        "esql",
-        "threshold",
-        "new_terms",
-        "threat_match",
-        "machine_learning",
-    ];
+    // The model's own list of rule types, not a copy of it.
+    let schema = serde_json::to_value(schemars::schema_for!(
+        opentide_schema::objects::platform::elastic::RuleType
+    ))
+    .unwrap();
+    let elastic_types: Vec<String> = schema["enum"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|name| name.as_str().unwrap().to_owned())
+        .collect();
+    assert!(elastic_types.contains(&"machine_learning".to_owned()));
     assert_eq!(
         METHOD_KEYS.len(),
         6,
@@ -716,7 +748,7 @@ fn native_candidates_and_kind_agree_on_every_platform_and_method() {
             method == "third_party",
         ));
     }
-    for kind in ELASTIC_TYPES {
+    for kind in &elastic_types {
         let native = (kind == "machine_learning").then_some(unsupported::ELASTIC_MACHINE_LEARNING);
         blocks.push((
             format!("type: {kind}\n"),

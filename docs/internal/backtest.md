@@ -480,13 +480,17 @@ field that says it is finding-based, so the search is what is read, #3716). A li
 with `risk` (`index=risk*`), and the data model `Risk` (`| tstats ... from datamodel=Risk.All_Risk`,
 `| from datamodel:Risk.All_Risk`, `| from datamodel Risk.All_Risk`, `| datamodel Risk ...`) are
 `SPLUNK_RISK`. A string or a comment that says `index=risk` is not a read, and `risky`, `risk_notes`, `risk-archive`
-and the globs `ris*` and `*` are decided not to be: `index=*` reads the risk index among all the others, and is
-a known hole. Where the tree cannot resolve what is read, the safe side is `splunk_risk_unresolved`: a macro whose
-name has `risk` in it, an `index` or `datamodel` that is not a literal (a `$token$`, a macro, an `eval`), a
+and the globs `ma*` and `ris*` beside no risk events are decided not to be. A glob, quoted or not, that starts
+with `risk` reads the index (`index="risk*"`, `index IN ("risk*")`). A glob that can match `risk` without starting
+with it (`*`, `r*`, `ris*`, `?isk`, `*k`) is `splunk_risk_unresolved` only when the search also names a risk-event
+field (`risk_object`, `risk_score`, `risk_message`, `risk_object_type`) or `sourcetype=stash`; a plain `index=*` rule
+is replayed, a known hole. Where the tree cannot resolve what is read, the safe side is `splunk_risk_unresolved`: a macro whose
+name has `risk` in it, an `index` or `datamodel` that is not a literal (a `$token$`, a macro such as
+``| tstats ... from datamodel=`my_dm` ``, an `eval`), a
 subsearch that returns the field `index`, and a search that does not parse, which is read as text (so a string or
 a comment can match there). Holes that remain, replayed and counted: a macro with no `risk` in its name that
 expands to the risk index, a subsearch that returns an index by another name (`rename`, `return`), and an index
-reached through a `*` glob or a lookup.
+reached through a lookup, and an `index=*` rule with no risk-event field.
 
 **The learned methods.** A Datadog `anomaly` or `impossible_travel` rule, and an Elastic `machine_learning` rule, are
 `native` only where the vendor's engine replays them (Datadog's historical job, 11j; Elastic's rule preview, 11b
