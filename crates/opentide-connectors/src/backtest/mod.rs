@@ -478,6 +478,11 @@ mod tests {
             ]
         );
         assert_eq!(by_platform["google_secops"], ["retrohunts"]);
+    }
+
+    #[test]
+    fn the_denylists_of_the_remaining_platforms_are_the_platform_files_own() {
+        let by_platform: std::collections::BTreeMap<_, _> = DENYLISTS.into_iter().collect();
         assert_eq!(
             by_platform["microsoft_defender"],
             [
