@@ -366,6 +366,18 @@ fn the_tree_is_scanned_and_the_specs_endpoints_are_forbidden() {
         assert!(defender.contains(&string.to_owned()), "{string}");
     }
     assert_eq!(
+        forbidden("carbon_black.rs"),
+        [
+            "watchlistmgr",
+            "deploy_report",
+            "held_report",
+            "watchlist_evaluation",
+            "/alerts/",
+            "workflow",
+            "dismiss",
+        ]
+    );
+    assert_eq!(
         forbidden("datadog.rs"),
         [
             "security_monitoring",

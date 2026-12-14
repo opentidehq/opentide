@@ -368,10 +368,6 @@ const UNSUPPORTED: [(&str, &str); 26] = [
         "schedule.cron \"*/5 * * * *\" is not a Quartz expression of 6 or 7 fields",
     ),
     (
-        "graylog/unknown_timezone_is_unsupported",
-        "schedule.timezone \"Mars/Phobos\" is not an IANA time zone",
-    ),
-    (
         "graylog/stream_categories_alone_are_unsupported",
         "stream_categories [network] are searched by the deployed definition and are not read by \
          the replay, so its count would not be the definition's",
@@ -380,6 +376,10 @@ const UNSUPPORTED: [(&str, &str); 26] = [
         "graylog/streams_beside_categories_are_unsupported",
         "stream_categories [network, dns] are searched by the deployed definition and are not \
          read by the replay, so its count would not be the definition's",
+    ),
+    (
+        "graylog/unknown_timezone_is_unsupported",
+        "schedule.timezone \"Mars/Phobos\" is not an IANA time zone",
     ),
 ];
 
