@@ -87,10 +87,15 @@ impl Window {
         }
     }
 
-    /// The UTC days the window touches: from `from` to `to`, a partial first
-    /// day counted as a day, 0 when `to` is not after `from`. It is the length
-    /// of the `daily` series of a measurement over this window, and what the
-    /// report prints as `days`; for a window of whole days it is their number.
+    /// The length of the window in days, rounded up: 0 when `to` is not after
+    /// `from`. For a window of whole days it is their number, and for one
+    /// clipped at the start (`to` a midnight) it is the UTC days it touches,
+    /// which is the length of the `daily` series and what the report prints as
+    /// `days`. A window whose `to` is not a midnight, and falls no later in
+    /// the day than its `from` does, touches one calendar day more than this
+    /// (06:00 to 06:00 two days on touches three): the simulator's `daily`
+    /// then has one more entry than `days()`. No window here is like that (the effective
+    /// window keeps `to` at a midnight), so it is stated, not handled.
     pub fn days(&self) -> u32 {
         let seconds = self.to.as_second() - self.from.as_second();
         u32::try_from(u64::try_from(seconds).unwrap_or(0).div_ceil(86_400)).unwrap_or(u32::MAX)

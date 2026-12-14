@@ -269,6 +269,7 @@ fn bare(item: &Item, state: &'static str, reason: Option<String>) -> Finding {
         reason,
         info: Vec::new(),
         inflight: None,
+        held: None,
     }
 }
 
@@ -398,5 +399,6 @@ fn finding_of(item: &Item, found: KindFinding, identifiers: &[&str]) -> Finding 
         reason: None,
         info: found.notes,
         inflight: None,
+        held: found.audit.held,
     }
 }

@@ -1,0 +1,14 @@
+# Source: https://docs.datadoghq.com/security/cloud_siem/historical_jobs/
+# Source: RFC 0023 Appendix A.6
+# Behaviour: without schedule.start the recurrence has no first run
+block:
+  queries:
+    - query: "@evt.name:authentication @evt.outcome:error"
+      group_by: ["@usr.name"]
+  detection:
+    window: 6h
+  cases:
+    - condition: "a > 5"
+  schedule:
+    rrule: "FREQ=HOURLY;INTERVAL=6"
+    timezone: UTC

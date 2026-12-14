@@ -8,10 +8,10 @@
 //! tree, never its text. One file per language (`kql`, `spl`, `cql`,
 //! `exabeam`, `lucene`) holds that language's three functions and [`source`]
 //! the shared type; the functions below dispatch on [`LanguageId`]. Issues 06a
-//! (KQL, SPL) and 06b (CQL, Exabeam, Lucene; the source filter for all) replace
-//! the bodies of their own files and touch no other. Until then every function
-//! answers the cautious thing: a query of unknown shape, text that cannot be
-//! rebased, no source filter.
+//! (KQL, SPL) and 06b (CQL, Exabeam, Lucene; the source filter for all) filled
+//! the bodies of their own files. Where a function cannot tell, it answers the
+//! cautious thing: a query of unknown shape, text that cannot be rebased, no
+//! source filter.
 //!
 //! A language with no file here (the rest of [`LanguageId`]) has no analysis:
 //! [`QueryShape::Unknown`], never rebased, no source filter. SentinelOne's
@@ -164,9 +164,7 @@ mod tests {
         NOW.parse().unwrap()
     }
 
-    /// The languages with a file whose body 06b has not filled yet.
-    const WITH_FILES: [LanguageId; 3] = [LanguageId::Cql, LanguageId::Exabeam, LanguageId::Lucene];
-
+    /// The languages with no file here, which have no analysis.
     const WITHOUT_FILES: [LanguageId; 6] = [
         LanguageId::Esql,
         LanguageId::Eql,
@@ -177,8 +175,8 @@ mod tests {
     ];
 
     #[test]
-    fn the_shape_of_a_query_is_unknown_until_its_language_is_filled() {
-        for language in WITH_FILES.into_iter().chain(WITHOUT_FILES) {
+    fn the_shape_of_a_query_is_unknown_in_a_language_with_no_file() {
+        for language in WITHOUT_FILES {
             assert_eq!(
                 classify(language, "SecurityEvent | where EventID == 4625"),
                 QueryShape::Unknown,
@@ -188,8 +186,8 @@ mod tests {
     }
 
     #[test]
-    fn no_query_is_time_relative_until_its_language_is_filled() {
-        for language in WITH_FILES.into_iter().chain(WITHOUT_FILES) {
+    fn no_query_is_time_relative_in_a_language_with_no_file() {
+        for language in WITHOUT_FILES {
             assert!(
                 !time_relative(language, "T | where Time > ago(1h)"),
                 "{language:?}"
@@ -198,8 +196,8 @@ mod tests {
     }
 
     #[test]
-    fn no_query_is_rebased_until_its_language_is_filled() {
-        for language in WITH_FILES.into_iter().chain(WITHOUT_FILES) {
+    fn no_query_is_rebased_in_a_language_with_no_file() {
+        for language in WITHOUT_FILES {
             assert_eq!(
                 rebase(language, "T | where Time > ago(1h)", now()),
                 Err(NotRebasable::Unsupported),
@@ -209,14 +207,79 @@ mod tests {
     }
 
     #[test]
-    fn no_query_has_a_source_filter_until_its_language_is_filled() {
-        for language in WITH_FILES.into_iter().chain(WITHOUT_FILES) {
+    fn no_query_has_a_source_filter_in_a_language_with_no_file() {
+        for language in WITHOUT_FILES {
             assert_eq!(
                 source_filter(language, "SecurityEvent | take 1"),
                 None,
                 "{language:?}"
             );
         }
+    }
+
+    #[test]
+    fn cql_is_dispatched_to_its_file() {
+        assert_eq!(
+            classify(LanguageId::Cql, "#repo=x a=1"),
+            QueryShape::RowWise
+        );
+        assert_eq!(
+            classify(LanguageId::Cql, "#repo=x | count()"),
+            QueryShape::Aggregating
+        );
+        assert!(time_relative(LanguageId::Cql, "eval(t = now())"));
+        assert_eq!(
+            rebase(LanguageId::Cql, "eval(t = now())", now()),
+            Ok(Rebase::Rewritten {
+                text: "eval(t = 1796346000000)".to_owned(),
+                substitutions: 1
+            })
+        );
+        assert_eq!(
+            source_filter(LanguageId::Cql, "#repo=x a=1"),
+            Some(SourceFilter::new(["#repo=x"], "#repo=x | count()"))
+        );
+    }
+
+    #[test]
+    fn exabeam_is_dispatched_to_its_file() {
+        assert_eq!(classify(LanguageId::Exabeam, "a:1"), QueryShape::RowWise);
+        assert_eq!(
+            classify(LanguageId::Exabeam, "a:1 GROUP-BY b"),
+            QueryShape::Aggregating
+        );
+        assert!(!time_relative(LanguageId::Exabeam, "a:1"));
+        assert_eq!(
+            rebase(LanguageId::Exabeam, "a:1", now()),
+            Ok(Rebase::Rewritten {
+                text: "a:1".to_owned(),
+                substitutions: 0
+            })
+        );
+        assert_eq!(
+            source_filter(LanguageId::Exabeam, "product:Okta a:1"),
+            Some(SourceFilter::new(["Okta"], "product:Okta"))
+        );
+        assert_eq!(source_filter(LanguageId::Exabeam, "a:1"), None);
+    }
+
+    #[test]
+    fn lucene_is_dispatched_to_its_file() {
+        assert_eq!(classify(LanguageId::Lucene, "a:b"), QueryShape::RowWise);
+        assert_eq!(
+            classify(LanguageId::Lucene, "a:b AND ("),
+            QueryShape::Unknown
+        );
+        assert!(!time_relative(LanguageId::Lucene, "a:b"));
+        assert_eq!(
+            rebase(LanguageId::Lucene, "a:b", now()),
+            Ok(Rebase::Rewritten {
+                text: "a:b".to_owned(),
+                substitutions: 0
+            })
+        );
+        // The query is the detection logic: there is no source to count from the text.
+        assert_eq!(source_filter(LanguageId::Lucene, "a:b"), None);
     }
 
     #[test]

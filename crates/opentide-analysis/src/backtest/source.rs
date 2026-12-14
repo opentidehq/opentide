@@ -1,7 +1,8 @@
 //! The sources a rule reads, for the data presence of a result
 //! (`specs/backtest.md`, Completeness: data presence): zero alerts means quiet
-//! only if the rule's source had data. Issue 06b fills the extraction for each
-//! language.
+//! only if the rule's source had data. Each language's file reads the filter
+//! off its parse tree (`kql`, `spl`, `cql`, `exabeam`, `lucene`); where one query
+//! cannot count every source, or the query names none, the answer is `None`.
 
 /// The sources a query reads, and a query that counts their events.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
@@ -11,7 +12,8 @@ pub struct SourceFilter {
     /// each; the result's `source_events` is their sum.
     pub sources: Vec<String>,
     /// A query in the same language that counts the events of those sources
-    /// with the rule's source filter alone, before its detection logic.
+    /// with the rule's source filter alone, before its detection logic. One
+    /// query counts every source: its result is their sum.
     pub count_query: String,
 }
 

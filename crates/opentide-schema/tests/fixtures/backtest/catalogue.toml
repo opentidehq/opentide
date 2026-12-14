@@ -1,0 +1,47 @@
+# A small fake catalogue: the context `validate` and budget resolution read
+# (known platforms, their tenants, and the rules each deploys to). Shared by
+# every fixture of this directory. Not part of the specification.
+
+statuses = ["DEVELOPMENT", "TESTING", "PRODUCTION", "DEPRECATED"]
+
+# platform = its tenants
+[platforms]
+sentinel = ["sentinel-prod", "sentinel-dev"]
+splunk = ["splunk-soc-emea", "splunk-soc-us"]
+elastic = ["elastic-prod"]
+
+[[rules]]
+uuid = "9f3c2a1e-0d4b-4c6e-8a2f-1b7d5e3c9a40"
+name = "Rare parent of rundll32"
+platform = "sentinel"
+severity = "High"
+status = "PRODUCTION"
+flags = []
+tenants = ["sentinel-prod", "sentinel-dev"]
+
+[[rules]]
+uuid = "5b8e1c70-3a64-4f0e-9d21-6c4a7e8b2f13"
+name = "Suspicious LSASS access"
+platform = "splunk"
+severity = "High"
+status = "PRODUCTION"
+flags = []
+tenants = ["splunk-soc-emea", "splunk-soc-us"]
+
+[[rules]]
+uuid = "c1d2e3f4-0a5b-4c7d-8e9f-a0b1c2d3e4f5"
+name = "New service installed"
+platform = "elastic"
+severity = "Informational"
+status = "PRODUCTION"
+flags = ["experimental"]
+tenants = ["elastic-prod"]
+
+[[rules]]
+uuid = "7a6b5c4d-3e2f-4a1b-9c8d-0e1f2a3b4c5d"
+name = "Brute force against Entra ID"
+platform = "sentinel"
+severity = "Low"
+status = "DEVELOPMENT"
+flags = ["noisy"]
+tenants = ["sentinel-dev"]

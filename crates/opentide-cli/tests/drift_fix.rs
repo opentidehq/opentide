@@ -78,19 +78,13 @@ impl Auditor for Scripted {
         } else {
             match request.rule_id.as_str() {
                 // Disabled by hand on eu: two fields differ.
-                "abc-123-eu" => Ok(Audit {
-                    state: AuditState::Drifted,
-                    differences: vec![changed("isEnabled"), changed("message")],
-                }),
-                "abc-456-eu" => Ok(Audit {
-                    state: AuditState::InSync,
-                    differences: Vec::new(),
-                }),
+                "abc-123-eu" => Ok(Audit::without_held(
+                    AuditState::Drifted,
+                    vec![changed("isEnabled"), changed("message")],
+                )),
+                "abc-456-eu" => Ok(Audit::without_held(AuditState::InSync, Vec::new())),
                 // Still on us although its status deletes it.
-                "abc-456-us" => Ok(Audit {
-                    state: AuditState::Lingering,
-                    differences: Vec::new(),
-                }),
+                "abc-456-us" => Ok(Audit::without_held(AuditState::Lingering, Vec::new())),
                 _ => Err(AuditError::answered(404)),
             }
         };

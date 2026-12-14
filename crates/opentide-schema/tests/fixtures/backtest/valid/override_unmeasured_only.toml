@@ -1,0 +1,8 @@
+# An override may set a single key: here only `unmeasured`.
+[budget]
+breach = "error"
+
+[[overrides]]
+name = "elastic-lenient-unmeasured"
+conditions = { platforms = ["elastic"] }
+unmeasured = "warning"

@@ -1,0 +1,8 @@
+# Source: https://www.sentinelone.com/platform/singularity-complete/
+# Source: RFC 0023 Appendix A.7
+# Behaviour: a Single Event rule is streaming: one alert for each matching event
+block:
+  condition:
+    type: Single Event
+    single_event:
+      query: "event.type = 'Process Creation' AND tgt.process.name = 'mimikatz.exe'"

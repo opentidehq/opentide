@@ -42,7 +42,9 @@ use crate::error::ConnectorError;
 
 pub mod cache;
 pub mod exec;
+pub mod kql;
 pub mod plan;
+pub mod slots;
 
 pub mod carbon_black;
 pub mod crowdstrike;
@@ -64,8 +66,12 @@ pub struct Limits {
     pub max_span: Duration,
     /// The most rows or bins one answer holds before it is `truncated`.
     pub max_rows: u64,
-    /// The longest window one native call replays (Elastic's 60 seconds, SecOps'
-    /// 14 days); `None` for a platform with no native plan.
+    /// The longest data window the planner hands one [`Backtester::native`]
+    /// request (Elastic's UTC day, SecOps' 14 days); `None` for a platform with
+    /// no native plan. The backtester chunks inside it where the vendor's call
+    /// is shorter (Elastic's preview has 60 seconds of wall-clock per call and
+    /// splits its window into calls itself, reporting each boundary in
+    /// `state_resets`).
     pub native_chunk: Option<Duration>,
     /// The most queries in flight at once, below the vendor's limit and shared
     /// with production.
@@ -424,10 +430,23 @@ mod tests {
     fn the_denylists_are_the_platform_files_own() {
         let by_platform: std::collections::BTreeMap<_, _> = DENYLISTS.into_iter().collect();
         assert_eq!(by_platform.len(), 11);
-        assert_eq!(by_platform["elastic"], ["_bulk_action"]);
-        assert_eq!(by_platform["graylog"], ["events/definitions"]);
+        assert_eq!(
+            by_platform["graylog"],
+            [
+                "events/definitions",
+                "/execute",
+                "create_path",
+                "update_path",
+                "delete_path",
+                "events/notifications",
+                "api/streams",
+                "api/views",
+                "Method::PUT",
+                "Method::DELETE",
+                "Method::PATCH",
+            ]
+        );
         assert_eq!(by_platform["google_secops"], ["retrohunts"]);
-        assert_eq!(by_platform["microsoft_defender"], ["detectionRules"]);
         assert_eq!(by_platform["datadog"], ["siem-historical-detections"]);
         assert_eq!(
             by_platform["sentinel"],
@@ -458,9 +477,92 @@ mod tests {
             ]
         );
         assert_eq!(by_platform["carbon_black_cloud"], ["watchlistmgr"]);
-        for id in ["sentinel_one", "crowdstrike", "exabeam"] {
+        assert_eq!(
+            by_platform["crowdstrike"],
+            [
+                "correlation-rules",
+                "create_detection_rule",
+                "update_detection_rule",
+                "delete_detection_rule",
+                "get_rules",
+                "/detects/",
+                "/incidents/",
+                "/alerts/",
+                "lookupfiles",
+                "/ngsiem-content/",
+            ]
+        );
+        for id in ["sentinel_one", "exabeam"] {
             assert!(by_platform[id].is_empty(), "{id}");
         }
+    }
+
+    #[test]
+    fn the_elastic_denylist_is_its_own() {
+        let by_platform: std::collections::BTreeMap<_, _> = DENYLISTS.into_iter().collect();
+        assert_eq!(
+            by_platform["elastic"],
+            [
+                "_bulk_action",
+                "fill_gaps",
+                "create_rule",
+                "update_rule",
+                "delete_rule",
+                "rule_query",
+                ".rules()",
+                "Method::PUT",
+                "Method::DELETE",
+                "Method::PATCH",
+                "_bulk",
+                "rules/_import",
+                "/api/detection_engine/signals",
+                "/api/exception_lists",
+                "/api/lists",
+                "/api/cases",
+                "saved_objects",
+                "/api/actions",
+                "/api/alerting",
+                "_run_soon",
+                "_ml/",
+                "/_doc",
+                "/_create",
+                "_reindex",
+                "_update_by_query",
+                "_delete_by_query",
+            ]
+        );
+    }
+
+    #[test]
+    fn the_defender_denylist_is_its_own() {
+        let by_platform: std::collections::BTreeMap<_, _> = DENYLISTS.into_iter().collect();
+        assert_eq!(
+            by_platform["microsoft_defender"],
+            [
+                "detectionRules",
+                "DETECTION_RULES_ENDPOINT",
+                "microsoft_defender::ENDPOINT",
+                "rule_url",
+                "create_body",
+                "GRAPH_API_ENDPOINT",
+                "security/rules",
+                "security/alerts",
+                "alerts_v2",
+                "security/incidents",
+                "security/cases",
+                "security/triggers",
+                "security/labels",
+                "security/collaboration",
+                "security/attackSimulation",
+                "tiIndicators",
+                "threatSubmission",
+                "securityActions",
+                "subjectRightsRequests",
+                "api.securitycenter.microsoft.com",
+                "api.security.microsoft.com",
+                "machineactions",
+            ]
+        );
     }
 
     /// The platforms of the table: eleven have a backtest, and the registry
