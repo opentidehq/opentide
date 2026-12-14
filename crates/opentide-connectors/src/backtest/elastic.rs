@@ -1303,11 +1303,19 @@ async fn source_events(
     request: &SourceRequest,
 ) -> Result<SourceEvents, ConnectorError> {
     let tenant = cx.tenant.label.tenant.as_str();
+    // The tenant's default is the tenant's: a request that also names a scope
+    // is not one the planner makes.
+    if request.origin == SourceOrigin::TenantDefault && !request.scope.is_empty() {
+        return Err(unsupported(
+            tenant,
+            "a count of the tenant's default names no scope of its own",
+        ));
+    }
     let client = client(cx)?;
     match request.language {
         // ES|QL names its index in its `FROM`, never in the block: a count of a
         // block's scope has no query to run.
-        LanguageId::Esql if request.origin == SourceOrigin::Scope => Err(unsupported(
+        LanguageId::Esql if request.origin != SourceOrigin::Query => Err(unsupported(
             tenant,
             "an ES|QL rule has no scope to count: its FROM names its source",
         )),
@@ -1340,7 +1348,9 @@ async fn source_events(
         // The rule's own `index` is counted whatever language its query is
         // in: only the span filters it (and a Lucene query's own source
         // filter, above).
-        _ if request.origin == SourceOrigin::Scope && !request.scope.is_empty() => {
+        _ if (request.origin == SourceOrigin::Scope && !request.scope.is_empty())
+            || (request.origin == SourceOrigin::TenantDefault && request.scope.is_empty()) =>
+        {
             // A data view's indices are Kibana's: refused, not counted.
             let target = indices(cx, tenant, &request.scope)?;
             count_indices(&client, cx, tenant, &target, request, false).await

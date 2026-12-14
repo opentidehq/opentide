@@ -21,19 +21,28 @@ use std::time::Duration;
 
 use jiff::Timestamp;
 use opentide_compile::backtest::extract::{self, Extracted, Unsupported};
-use opentide_compile::backtest::{NotModelled, Window};
+use opentide_compile::backtest::{NotModelled, PlanKind, Window};
 use opentide_compile::modifiers::{self, Modifiers};
 use opentide_compile::{CompileError, Json, Rule, RuleQueryError, rule_queries};
 use opentide_core::LanguageId;
 use opentide_schema::platforms::{PlatformId, PlatformKey};
 
+use super::Backtester;
 use super::plan::{self, LabeledText, Plan, PlanInput, shape_of};
 
 /// What [`plan_rule`] needs besides the rule.
-#[derive(Debug, Clone)]
+#[derive(Clone, Copy)]
 pub struct RuleInput<'a> {
     /// The rule document.
     pub rule: &'a Rule,
+    /// The platform's backtester, whose [`Limits`](super::Limits) the plan
+    /// keeps within: the registry's own, the same the executor runs
+    /// ([`backtester_of`]).
+    pub backtester: &'a dyn Backtester,
+    /// The uuid the sample's seed is taken from: the head's, for a rule and
+    /// its base alike, so both sample the same runs past the cost bound even
+    /// when a change edits `metadata.uuid`.
+    pub rule_uuid: &'a str,
     /// The platform (`sentinel`, `elastic`).
     pub platform: &'a str,
     /// The tenant's name, which the modifiers and the exclusions are keyed on.
@@ -122,28 +131,89 @@ pub fn native_allowed(platform: &str, held: &crate::tenant::Backtest) -> bool {
     }
 }
 
-/// The language a platform's queries are in when the rule does not say.
+/// The language a platform's queries are in: Elastic's follows the rule's own
+/// (`language`), the others' is fixed. `None` for a platform whose rules hold
+/// no query a backtest replays (HarfangLab, Sysdig, Bitdefender), and for an
+/// Elastic language the engine has no parser for.
 ///
-/// SentinelOne's PowerQuery has no language of its own here: its rules are
-/// streaming, so their shape is never read, and `Kql` stands for it (the
-/// command line's choice too). The platforms without a backtest answer
-/// `TideYaml`, which no plan reads.
-fn default_language(platform: PlatformId) -> LanguageId {
+/// SentinelOne's PowerQuery has no language of the engine's, and its
+/// backtester reads none: a streaming rule is an estimate whatever the shape
+/// of its query, and `Kql` stands for it.
+#[must_use]
+pub fn language_of(platform: PlatformId, language: Option<&str>) -> Option<LanguageId> {
     match platform {
         PlatformId::Sentinel | PlatformId::MicrosoftDefender | PlatformId::SentinelOne => {
-            LanguageId::Kql
+            Some(LanguageId::Kql)
         }
-        PlatformId::Splunk => LanguageId::Spl,
-        PlatformId::Crowdstrike => LanguageId::Cql,
-        PlatformId::CarbonBlackCloud | PlatformId::Graylog => LanguageId::Lucene,
-        PlatformId::Elastic => LanguageId::Esql,
-        PlatformId::Exabeam => LanguageId::Exabeam,
-        PlatformId::GoogleSecops => LanguageId::Yaral,
-        PlatformId::Datadog => LanguageId::Datadog,
-        PlatformId::Harfanglab | PlatformId::Sysdig | PlatformId::Bitdefender => {
-            LanguageId::TideYaml
-        }
+        PlatformId::Splunk => Some(LanguageId::Spl),
+        PlatformId::Crowdstrike => Some(LanguageId::Cql),
+        PlatformId::CarbonBlackCloud | PlatformId::Graylog => Some(LanguageId::Lucene),
+        PlatformId::Exabeam => Some(LanguageId::Exabeam),
+        PlatformId::GoogleSecops => Some(LanguageId::Yaral),
+        PlatformId::Datadog => Some(LanguageId::Datadog),
+        PlatformId::Elastic => match language {
+            Some("esql") => Some(LanguageId::Esql),
+            Some("eql") => Some(LanguageId::Eql),
+            Some("lucene") => Some(LanguageId::Lucene),
+            Some("kuery" | "kql") | None => Some(LanguageId::Kuery),
+            Some(_) => None,
+        },
+        PlatformId::Harfanglab | PlatformId::Sysdig | PlatformId::Bitdefender => None,
     }
+}
+
+/// The schedule and alert model of `sent`'s block for `platform` (the rule as a
+/// deploy sends it to the tenant); a rule with no block extracts from
+/// `null`, which the extraction refuses in its own words.
+///
+/// # Errors
+///
+/// [`Unsupported`]: the rule is not one a backtest models.
+pub fn extract_sent(
+    platform: PlatformId,
+    sent: &Rule,
+    setup: &Json,
+) -> Result<Extracted, Unsupported> {
+    let block = sent.block(platform.as_str()).cloned().unwrap_or(Json::Null);
+    extract::extract(platform, &block, setup)
+}
+
+/// The schedule and alert model of `rule` on `tenant`, after the platform's
+/// `[[modifiers]]`: the outer error is a modifier that cannot apply, the inner
+/// one a rule the backtest does not model. What the command's routing and
+/// [`plan_rule`] both start from.
+///
+/// # Errors
+///
+/// [`CompileError`]: a modifier of the tenant cannot apply to the rule.
+pub fn extract_for_tenant(
+    platform: PlatformId,
+    modifiers: &Modifiers,
+    rule: &Rule,
+    tenant: &str,
+    setup: &Json,
+) -> Result<Result<Extracted, Unsupported>, CompileError> {
+    let key = PlatformKey::from(platform);
+    let sent = modifiers::rule_for_tenant(modifiers, &key, rule, tenant)?;
+    Ok(extract_sent(platform, &sent, setup))
+}
+
+/// The backtester of `platform` in `registry`: a platform without one is
+/// [`PlanRuleError::Unsupported`].
+///
+/// # Errors
+///
+/// [`PlanRuleError`]: the platform is not built in or has no backtest.
+pub fn backtester_of<'r>(
+    registry: &'r crate::Registry,
+    platform: &str,
+) -> Result<&'r dyn Backtester, PlanRuleError> {
+    let id = PlatformId::parse(platform)
+        .ok_or_else(|| PlanRuleError::UnknownPlatform(platform.to_owned()))?;
+    registry
+        .get(platform)
+        .and_then(|found| found.backtester())
+        .ok_or_else(|| PlanRuleError::Unsupported(format!("{id} has no backtest")))
 }
 
 /// Plans `input.rule` on `input.platform`.
@@ -156,36 +226,35 @@ fn default_language(platform: PlatformId) -> LanguageId {
 pub fn plan_rule(input: &RuleInput<'_>) -> Result<RulePlan, PlanRuleError> {
     let platform = PlatformId::parse(input.platform)
         .ok_or_else(|| PlanRuleError::UnknownPlatform(input.platform.to_owned()))?;
-    let registry = crate::builtin();
-    let backtester = registry
-        .get(input.platform)
-        .and_then(|found| found.backtester())
-        .ok_or_else(|| PlanRuleError::Unsupported(format!("{platform} has no backtest")))?;
-
     let key = PlatformKey::from(platform);
     let sent = modifiers::rule_for_tenant(input.modifiers, &key, input.rule, input.tenant)
         .map_err(PlanRuleError::Modifiers)?;
-    let Some(block) = sent.block(input.platform).cloned() else {
+    if sent.block(input.platform).is_none() {
         return Err(RuleQueryError::NoBlock {
             rule: input.rule.name.clone(),
             platform: input.platform.to_owned(),
         }
         .into());
-    };
-    let extracted =
-        extract::extract(platform, &block, input.setup).map_err(|error| match error {
-            Unsupported::NotModelled(not_modelled) => PlanRuleError::NotModelled(not_modelled),
-            other => PlanRuleError::Unsupported(other.to_string()),
-        })?;
+    }
+    let extracted = extract_sent(platform, &sent, input.setup).map_err(|error| match error {
+        Unsupported::NotModelled(not_modelled) => PlanRuleError::NotModelled(not_modelled),
+        other => PlanRuleError::Unsupported(other.to_string()),
+    })?;
 
     // A rule the platform's own engine replays (Google SecOps' YARA-L) holds
     // no search: its plan is native, from the compiled rule.
+    let no_language = || {
+        PlanRuleError::Unsupported(format!(
+            "{platform} has no query language a backtest replays yet"
+        ))
+    };
+    let mut detection = false;
     let (queries, language) = match rule_queries(&sent, input.platform) {
         Ok(found) => {
             let language = found
-                .iter()
-                .find_map(|query| query.language.as_deref().and_then(LanguageId::parse))
-                .unwrap_or_else(|| default_language(platform));
+                .first()
+                .and_then(|query| language_of(platform, query.language.as_deref()))
+                .ok_or_else(no_language)?;
             let texts = found
                 .iter()
                 .map(|query| LabeledText {
@@ -195,29 +264,43 @@ pub fn plan_rule(input: &RuleInput<'_>) -> Result<RulePlan, PlanRuleError> {
                 .collect();
             (texts, language)
         }
-        Err(RuleQueryError::DetectionRule { .. }) => (Vec::new(), default_language(platform)),
+        Err(RuleQueryError::DetectionRule { .. }) => {
+            detection = true;
+            (
+                Vec::new(),
+                language_of(platform, None).ok_or_else(no_language)?,
+            )
+        }
         Err(error) => return Err(error.into()),
     };
 
     let texts: Vec<String> = queries.iter().map(|query| query.text.clone()).collect();
     let shape = shape_of(language, &texts);
-    let rule_uuid = input.rule.uuid.as_str();
     let planned = plan::plan(&PlanInput {
         extracted: &extracted,
         queries: &queries,
         language,
         shape,
         compiled: input.compiled,
-        rule_uuid,
+        rule_uuid: input.rule_uuid,
         window: input.window,
         now: input.now,
-        limits: backtester.limits(),
+        limits: input.backtester.limits(),
         max_queries_per_rule: input.max_queries_per_rule,
         phases: input.phases,
         retention: input.retention,
         native_allowed: input.native_allowed,
     })
     .map_err(planning_error)?;
+    // A rule that holds no search is measured by the platform's own engine or
+    // not at all: any other plan has nothing to replay, and would grade
+    // `within` with no alert and nothing sent.
+    if detection && planned.kind != PlanKind::Native {
+        return Err(PlanRuleError::Unsupported(format!(
+            "a {platform} detection rule is replayed by the platform's own engine, which \
+             needs the compiled rule and a credential that may run it"
+        )));
+    }
     Ok(RulePlan {
         extracted,
         plan: planned,
@@ -343,8 +426,12 @@ mod tests {
     fn plan_on(yaml: &str, platform: &str) -> Result<RulePlan, PlanRuleError> {
         let rule = rule(yaml);
         let window = window();
+        let registry = crate::builtin();
+        let backtester = backtester_of(&registry, platform)?;
         plan_rule(&RuleInput {
             rule: &rule,
+            backtester,
+            rule_uuid: &rule.uuid,
             platform,
             tenant: "lab",
             setup: &Json::Null,
@@ -389,8 +476,11 @@ mod tests {
         // 2026-10-25 03:00 CEST goes back to 02:00 CET, inside the window
         let rule = rule(&yaml);
         let window = Window::ending_before("2026-11-01T00:00:00Z".parse().unwrap(), 14);
+        let registry = crate::builtin();
         let error = plan_rule(&RuleInput {
             rule: &rule,
+            backtester: backtester_of(&registry, "datadog").unwrap(),
+            rule_uuid: &rule.uuid,
             platform: "datadog",
             tenant: "lab",
             setup: &Json::Null,
@@ -466,8 +556,11 @@ mod tests {
     fn queries_with(modifiers: &Modifiers, tenant: &str) -> Vec<String> {
         let rule = rule(&format!("{HEAD}{SENTINEL_RULE}"));
         let window = window();
+        let registry = crate::builtin();
         plan_rule(&RuleInput {
             rule: &rule,
+            backtester: backtester_of(&registry, "sentinel").unwrap(),
+            rule_uuid: &rule.uuid,
             platform: "sentinel",
             tenant,
             setup: &Json::Null,
@@ -561,8 +654,10 @@ mod tests {
         assert_eq!(words[7], "streaming_reads_the_clock");
     }
 
+    /// Every platform with a backtest has a language a replay reads, Elastic's
+    /// by the rule's own; the three with none have not.
     #[test]
-    fn the_default_language_of_each_platform_is_its_query_language() {
+    fn each_platform_has_the_language_of_its_queries() {
         let cases = [
             (PlatformId::Sentinel, LanguageId::Kql),
             (PlatformId::MicrosoftDefender, LanguageId::Kql),
@@ -571,13 +666,119 @@ mod tests {
             (PlatformId::Crowdstrike, LanguageId::Cql),
             (PlatformId::CarbonBlackCloud, LanguageId::Lucene),
             (PlatformId::Graylog, LanguageId::Lucene),
-            (PlatformId::Elastic, LanguageId::Esql),
             (PlatformId::Exabeam, LanguageId::Exabeam),
             (PlatformId::GoogleSecops, LanguageId::Yaral),
             (PlatformId::Datadog, LanguageId::Datadog),
         ];
         for (platform, language) in cases {
-            assert_eq!(default_language(platform), language, "{platform}");
+            assert_eq!(language_of(platform, None), Some(language), "{platform}");
         }
+        for platform in [
+            PlatformId::Harfanglab,
+            PlatformId::Sysdig,
+            PlatformId::Bitdefender,
+        ] {
+            assert_eq!(language_of(platform, None), None, "{platform}");
+        }
+    }
+
+    #[test]
+    fn elastic_follows_the_language_of_the_rule() {
+        let elastic = |own| language_of(PlatformId::Elastic, own);
+        assert_eq!(elastic(Some("esql")), Some(LanguageId::Esql));
+        assert_eq!(elastic(Some("eql")), Some(LanguageId::Eql));
+        assert_eq!(elastic(Some("lucene")), Some(LanguageId::Lucene));
+        assert_eq!(elastic(Some("kuery")), Some(LanguageId::Kuery));
+        assert_eq!(elastic(Some("kql")), Some(LanguageId::Kuery));
+        assert_eq!(elastic(None), Some(LanguageId::Kuery));
+        assert_eq!(elastic(Some("sql")), None);
+    }
+
+    /// A rule that holds no search is replayed by the platform's own engine or
+    /// not at all: without the compiled rule or a credential that may run it,
+    /// the plan has nothing to replay, and would grade `within` with nothing
+    /// sent.
+    #[test]
+    fn a_detection_rule_is_planned_natively_or_unsupported_never_an_empty_estimate() {
+        let file = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../tests/fixtures/google_secops/rule-google-secops-process-1.0.yaml");
+        let rule = rule(&std::fs::read_to_string(file).unwrap());
+        let window = window();
+        let registry = crate::builtin();
+        let backtester = backtester_of(&registry, "google_secops").unwrap();
+        let compiled = Json::Str("rule r {}".to_owned());
+        let plan = |compiled: &Json, native_allowed: bool| {
+            plan_rule(&RuleInput {
+                rule: &rule,
+                backtester,
+                rule_uuid: &rule.uuid,
+                platform: "google_secops",
+                tenant: "lab",
+                setup: &Json::Null,
+                modifiers: &Modifiers::default(),
+                compiled,
+                window: &window,
+                now: "2026-12-04T01:00:00Z".parse().unwrap(),
+                max_queries_per_rule: 200,
+                phases: 1,
+                retention: None,
+                native_allowed,
+            })
+        };
+        let native = plan(&compiled, true).unwrap();
+        assert_eq!(native.plan.kind, PlanKind::Native);
+        assert!(native.queries.is_empty());
+        for refused in [plan(&Json::Null, true), plan(&compiled, false)] {
+            let error = refused.unwrap_err();
+            let PlanRuleError::Unsupported(text) = &error else {
+                panic!("{error:?}");
+            };
+            assert!(text.contains("compiled rule"), "{text}");
+        }
+    }
+
+    /// The sample's seed is the one uuid the caller gives: a base whose change
+    /// edits `metadata.uuid` samples the same runs as its head.
+    #[test]
+    fn the_sample_is_seeded_by_the_callers_uuid_not_the_rules_own() {
+        let query = "{HEAD}configurations:\n  sentinel:\n    status: RELEASE\n    name: Example\n    \
+                     query: SecurityEvent | summarize count() by Computer\n    severity: Medium\n    \
+                     scheduling:\n      frequency: 1h\n      lookback: 1h\n    grouping:\n      \
+                     event: AlertPerResult\n";
+        let head = rule(&query.replace("{HEAD}", HEAD));
+        let edited = rule(&query.replace("{HEAD}", HEAD).replace(
+            "11111111-1111-4111-8111-111111111111",
+            "22222222-2222-4222-8222-222222222222",
+        ));
+        assert_ne!(head.uuid, edited.uuid);
+        let window = window();
+        let registry = crate::builtin();
+        let backtester = backtester_of(&registry, "sentinel").unwrap();
+        let plan = |rule: &Rule, seed: &str| {
+            plan_rule(&RuleInput {
+                rule,
+                backtester,
+                rule_uuid: seed,
+                platform: "sentinel",
+                tenant: "lab",
+                setup: &Json::Null,
+                modifiers: &Modifiers::default(),
+                compiled: &Json::Null,
+                window: &window,
+                now: "2026-12-04T01:00:00Z".parse().unwrap(),
+                max_queries_per_rule: 10,
+                phases: 1,
+                retention: None,
+                native_allowed: false,
+            })
+            .unwrap()
+            .plan
+        };
+        let seeded_by_head = plan(&head, &head.uuid);
+        assert!(seeded_by_head.sample.is_some(), "sampled past the bound");
+        // The base, edited to another uuid, seeded with the head's: same runs.
+        assert_eq!(plan(&edited, &head.uuid), seeded_by_head);
+        // Seeded by its own, another sample.
+        assert_ne!(plan(&edited, &edited.uuid), seeded_by_head);
     }
 }

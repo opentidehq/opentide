@@ -20,10 +20,11 @@
 //! `setup`.
 
 use opentide_compile::backtest::RuleRef;
-use opentide_compile::backtest::extract::{self, Extracted, Unsupported};
+use opentide_compile::backtest::extract::{Extracted, Unsupported};
 use opentide_compile::plan::{self, Tenant as PlanTenant};
 use opentide_compile::strategy::{self, StatusStrategy};
 use opentide_compile::{Json, Owned, deploy, modifiers};
+use opentide_connectors::backtest::rule;
 use opentide_schema::platforms::{PlatformId, PlatformKey};
 use opentide_workspace::Workspace;
 
@@ -160,16 +161,31 @@ pub fn route(args: &Args, workspace: &Workspace, owned: &Owned, rules: &[Candida
             name: rule.name.clone(),
             path: candidate.path.clone(),
         };
-        // A platform block the base had and the head dropped is not routed: a
-        // modified rule is measured by its head's blocks (the base comparison
-        // of the full run reads the base's).
+        // The blocks of the head, and the base's where the change edits the
+        // file: a block the head dropped retires the rule on the tenants it
+        // deployed to, and so does a tenant the head's block no longer
+        // reaches (`specs/backtest.md` 1.5, "Adopting the gate").
+        let base = candidate.head.as_ref().and(candidate.base.as_ref());
         for platform in PlatformId::ALL {
             if !args.platforms.is_empty()
                 && !args.platforms.iter().any(|name| name == platform.as_str())
             {
                 continue;
             }
+            let before = base.and_then(|base| base.block(platform.as_str()));
             let Some(block) = rule.block(platform.as_str()) else {
+                // dropped by the head (a deleted file's rule is the base's
+                // own, and every block is routed as retired)
+                if let Some(before) = before {
+                    route_dropped(
+                        args,
+                        &cx,
+                        (index, candidate),
+                        &reference,
+                        (platform, before),
+                        &mut routed,
+                    );
+                }
                 continue;
             };
             route_block(
@@ -177,7 +193,7 @@ pub fn route(args: &Args, workspace: &Workspace, owned: &Owned, rules: &[Candida
                 &cx,
                 (index, candidate),
                 &reference,
-                (platform, block),
+                (platform, block, before),
                 &mut routed,
             );
         }
@@ -191,7 +207,7 @@ fn route_block(
     cx: &opentide_compile::Context<'_>,
     (index, candidate): (usize, &Candidate),
     rule: &RuleRef,
-    (platform, block): (PlatformId, &Json),
+    (platform, block, before): (PlatformId, &Json, Option<&Json>),
     routed: &mut Routed,
 ) {
     let key = PlatformKey::from(platform);
@@ -236,6 +252,24 @@ fn route_block(
         (StatusStrategy::Release, &[StatusStrategy::Release], false)
     };
     let reached = plan::rule_tenants(&tenants, block, reached_as, runs, wide);
+    // The tenants the base's block reached and the head's no longer does (its
+    // `tenants` list changed): the change retires the rule on them.
+    if let Some(before) = before.filter(|_| !retired) {
+        let lost: Vec<&PlanTenant> = plan::rule_tenants(&tenants, before, reached_as, runs, wide)
+            .into_iter()
+            .filter(|tenant| !reached.iter().any(|kept| kept.name == tenant.name))
+            .collect();
+        let dropped = Dropped {
+            args,
+            candidate: (index, candidate),
+            rule,
+            platform,
+            status: deploy::status(before).unwrap_or_default(),
+            strategy,
+            reached_as,
+        };
+        dropped.retire(&lost, routed);
+    }
     if reached.is_empty() {
         routed.unrouted.push(Unrouted {
             rule: rule.clone(),
@@ -265,7 +299,7 @@ fn route_block(
                 .iter()
                 .find(|table| table.name == tenant.name)
                 .map_or(Json::Null, |table| table.setup.clone());
-            measured(modifiers, &key, candidate, platform, &tenant.name, &setup)
+            measured(modifiers, candidate, platform, &tenant.name, &setup)
         };
         routed.entries.push(Entry {
             candidate: index,
@@ -281,11 +315,79 @@ fn route_block(
     }
 }
 
+/// A tenant a change stops a rule from running on.
+struct Dropped<'a> {
+    args: &'a Args,
+    candidate: (usize, &'a Candidate),
+    rule: &'a RuleRef,
+    platform: PlatformId,
+    status: String,
+    strategy: StatusStrategy,
+    reached_as: StatusStrategy,
+}
+
+impl Dropped<'_> {
+    /// One `retired` entry for each of `tenants` the run selects.
+    fn retire(&self, tenants: &[&PlanTenant], routed: &mut Routed) {
+        for tenant in tenants {
+            if !self.args.tenants.is_empty() && !self.args.tenants.contains(&tenant.name) {
+                continue;
+            }
+            routed.entries.push(Entry {
+                candidate: self.candidate.0,
+                rule: self.rule.clone(),
+                platform: self.platform,
+                tenant: tenant.name.clone(),
+                status: self.status.clone(),
+                strategy: self.strategy,
+                reached_as: self.reached_as,
+                change: self.candidate.1.change,
+                disposition: Disposition::Retired,
+            });
+        }
+    }
+}
+
+/// Routes a block the head dropped: the tenants the base deployed it to are
+/// retired (`skipped`, `retired`), measured nothing.
+fn route_dropped(
+    args: &Args,
+    cx: &opentide_compile::Context<'_>,
+    (index, candidate): (usize, &Candidate),
+    rule: &RuleRef,
+    (platform, block): (PlatformId, &Json),
+    routed: &mut Routed,
+) {
+    let key = PlatformKey::from(platform);
+    let status = deploy::status(block).unwrap_or_default();
+    // A block that deployed nowhere (an inert or unreadable status) is no
+    // tenant's loss.
+    let Ok(strategy) = cx.statuses.strategy(&status) else {
+        return;
+    };
+    if strategy == StatusStrategy::Inert {
+        return;
+    }
+    let tables = plan::tenants(cx.config, &key);
+    let tenants: Vec<PlanTenant> = tables.iter().map(PlanTenant::from_config).collect();
+    // As a retired block is routed: the tenants its own status deployed to.
+    let reached = plan::rule_tenants(&tenants, block, strategy, &RUNS, true);
+    Dropped {
+        args,
+        candidate: (index, candidate),
+        rule,
+        platform,
+        status,
+        strategy,
+        reached_as: strategy,
+    }
+    .retire(&reached, routed);
+}
+
 /// The schedule and alert model of the candidate's block as the deploy sends
 /// it to `tenant`.
 fn measured(
     modifiers: &modifiers::Modifiers,
-    key: &PlatformKey,
     candidate: &Candidate,
     platform: PlatformId,
     tenant: &str,
@@ -294,11 +396,9 @@ fn measured(
     let Some(rule) = candidate.head.as_ref() else {
         return Disposition::Retired;
     };
-    match modifiers::rule_for_tenant(modifiers, key, rule, tenant) {
+    // The one extraction the SDK and the measurement share.
+    match rule::extract_for_tenant(platform, modifiers, rule, tenant, setup) {
         Err(error) => Disposition::Invalid(error.reason),
-        Ok(sent) => {
-            let block = sent.block(platform.as_str()).cloned().unwrap_or(Json::Null);
-            Disposition::Measure(Box::new(extract::extract(platform, &block, setup)))
-        }
+        Ok(extracted) => Disposition::Measure(Box::new(extracted)),
     }
 }

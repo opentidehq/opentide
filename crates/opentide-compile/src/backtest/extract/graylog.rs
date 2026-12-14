@@ -165,6 +165,7 @@ pub(super) fn extract(block: &Json, tenant_setup: &Json) -> Result<Extracted, Un
     });
 
     let source_note = source_note(block, tenant_setup, &schedule);
+    let scope = list(block.get("streams"));
     Ok(Extracted {
         schedule,
         model,
@@ -175,7 +176,9 @@ pub(super) fn extract(block: &Json, tenant_setup: &Json) -> Result<Extracted, Un
         append_search: None,
         // The block's own streams, as deploy sends them; the tenant's default
         // is the backtester's when this is empty.
-        scope: list(block.get("streams")),
+        scope: scope.clone(),
+        // No stream named: deploy sends the tenant's default streams.
+        reads_tenant_default: scope.is_empty(),
     })
 }
 
@@ -306,6 +309,19 @@ mod tests {
             }
             other => panic!("{other:?}"),
         }
+    }
+
+    #[test]
+    fn a_rule_reads_the_tenants_default_streams_exactly_when_it_names_none() {
+        let reads = |block: &str| {
+            extract(&Json::parse(block).unwrap(), &Json::parse("{}").unwrap())
+                .unwrap()
+                .reads_tenant_default
+        };
+        assert!(reads(r#"{"query":"x"}"#));
+        assert!(reads(r#"{"query":"x","streams":[]}"#));
+        assert!(!reads(r#"{"query":"x","streams":["a"]}"#));
+        assert!(!reads(r#"{"query":"x","streams":"a"}"#));
     }
 
     #[test]

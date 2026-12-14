@@ -8,9 +8,11 @@
 //!
 //! Every tool ([`TOOLS`]) and every resource runs here, on the workspace
 //! crates: no Python is needed.
-//! The tools that reach a tenant (`validate_query` and `run_query` with
-//! `live`, `deploy_rule` without `dry_run`) run the command line's own
-//! commands in this process.
+//! The tools that reach a tenant (`validate_query`, `run_query` and
+//! `backtest_rule` with `live`, `deploy_rule` without `dry_run`) run the
+//! command line's own commands in this process. `backtest_rule` is not in
+//! [`TOOLS`] or the manifest: it is listed only once a backtest has shipped
+//! (`backtest::advertised`) and answers `operation_unsupported` until then.
 //!
 //! stdout carries JSON-RPC alone: the server writes its frames to a duplicate
 //! of descriptor 1, and descriptor 1 itself points at stderr while it serves
@@ -19,6 +21,7 @@
 //! everything with `--debug`.
 
 mod args;
+mod backtest;
 mod catalog;
 mod deploy;
 #[cfg(any(target_os = "wasi", test))]

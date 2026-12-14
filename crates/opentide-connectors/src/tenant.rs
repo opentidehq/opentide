@@ -216,6 +216,23 @@ impl Tenant {
         self.lists.get(key).map_or(&[], Vec::as_slice)
     }
 
+    /// The setup's *key* as a list of strings, for a setting the platform's
+    /// schema allows as a string or a list (Graylog's `streams`): a string is a
+    /// list of one, as compile reads it (`setup_list`), and the key left out is
+    /// empty. [`Tenant::list`] reads a list only, so a string is no list at all
+    /// there: use this for a setting the schema allows as one string, and
+    /// [`Tenant::list`] for one that is a list alone (Elastic's `index`).
+    pub fn strings(&self, key: &str) -> Vec<String> {
+        if let Some(list) = self.lists.get(key) {
+            return list.clone();
+        }
+        self.setup
+            .get(key)
+            .and_then(Credential::secret)
+            .map(|one| vec![one.expose().to_owned()])
+            .unwrap_or_default()
+    }
+
     /// The setup's table *key* (`stream_ids`), empty when it has none.
     pub fn table(&self, key: &str) -> &[(String, String)] {
         self.tables.get(key).map_or(&[], Vec::as_slice)
@@ -764,6 +781,40 @@ mod tests {
         assert_eq!(
             tenant.table("stream_ids"),
             [("a".to_owned(), "1".to_owned())]
+        );
+    }
+
+    /// A setting the schema allows as a string or a list (Graylog's `streams`)
+    /// is a list of one when it is a string, and `list` reads a list alone
+    /// (#3782): the key left out, an empty list, and a `$NAME` that resolves
+    /// are each what they say.
+    #[test]
+    fn a_string_setting_is_a_list_of_one_for_strings_and_none_for_list() {
+        let tenant = |text: &str| {
+            let setup: Object = toml::from_str(text).unwrap();
+            Tenant::from_setup(
+                "graylog",
+                "lab",
+                &setup,
+                &Environment::from_pairs([("STREAM", "from-env")]),
+                Mode::Required,
+                &HttpSettings::default(),
+            )
+            .unwrap()
+        };
+        let one = tenant("url = \"https://g\"\nstreams = \"sysmon\"\n");
+        assert_eq!(one.strings("streams"), ["sysmon"]);
+        assert!(one.list("streams").is_empty());
+        let many = tenant("url = \"https://g\"\nstreams = [\"a\", \"b\"]\n");
+        assert_eq!(many.strings("streams"), ["a", "b"]);
+        assert_eq!(many.list("streams"), ["a", "b"]);
+        let none = tenant("url = \"https://g\"\n");
+        assert!(none.strings("streams").is_empty());
+        let empty = tenant("url = \"https://g\"\nstreams = []\n");
+        assert!(empty.strings("streams").is_empty());
+        assert_eq!(
+            tenant("url = \"https://g\"\nstreams = \"$STREAM\"\n").strings("streams"),
+            ["from-env"]
         );
     }
 

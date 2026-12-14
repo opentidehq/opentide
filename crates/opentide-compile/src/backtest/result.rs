@@ -228,6 +228,25 @@ pub struct Measurement {
     /// anchors. `None` for a single anchor.
     #[serde(default)]
     pub phase_peak: Option<Peak>,
+    /// The noisiest grouping keys, the most alerts first, when the run asked
+    /// for them (`--samples N`) and the measurement could tell: never an empty
+    /// list standing for "no values" (a native or sampled measurement has no
+    /// keys, and an alert model with no group column has none). The cache
+    /// keeps them with `samples_asked`.
+    #[serde(default)]
+    pub samples: Vec<Sample>,
+    /// How many keys the run that took this measurement asked for: `0` when
+    /// it asked for none. A cached measurement answers a request for at most
+    /// this many, or for any number when it held fewer keys than that (the
+    /// list was complete); a request for more is otherwise a miss, never an
+    /// empty list.
+    #[serde(default)]
+    pub samples_asked: u32,
+    /// Whether the alert model groups its alerts by a column: without one a
+    /// measurement has no keys to give, and a grouped one that raised no alert
+    /// has an empty list for it.
+    #[serde(default)]
+    pub grouped: bool,
 }
 
 impl Measurement {
@@ -247,6 +266,9 @@ impl Measurement {
             schedule_summary: None,
             would_deactivate: false,
             phase_peak: None,
+            samples: Vec::new(),
+            samples_asked: 0,
+            grouped: false,
         }
     }
 
@@ -370,7 +392,7 @@ impl Sample {
 }
 
 /// One grouping key of `--samples`, and the alerts it raised.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct Sample {
     /// The key: the values of [`AlertModel::columns`](super::AlertModel::columns).
     pub key: Vec<String>,

@@ -183,7 +183,7 @@ pub mod backtest;
 pub mod connectors;
 
 pub use document::Document;
-pub use error::{DeployFailed, Error, FailureScope};
+pub use error::{BacktestFailed, DeployFailed, Error, FailureScope};
 
 #[cfg(feature = "workspace")]
 pub use opentide_workspace::{Diagnostic, Fix, Severity, TextEdit};

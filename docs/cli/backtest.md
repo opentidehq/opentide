@@ -28,11 +28,11 @@ The idea, the budget and how to adopt the gate are in [Alert budgets and backtes
 | `--no-base` | Do not measure a changed rule's base version |
 | `--as-deployed` | Measure each rule where and as its own status deploys it |
 | `--plan` | Print what would be measured and how. No tenant, no credential, no network |
-| `--samples` | Add up to this many grouping keys to the JSON and the table |
+| `--samples` | Add the top N grouping values (1 to 20) to the JSON and the table |
 | `--format`, `--output` | `table` (the default), `json`, `markdown` or `sarif`, and where to write it. `--plan` prints a table or JSON |
-| `--calibrate` | Not available yet: a usage error |
+| `--calibrate` | Compare the backtest of each deployed, unchanged rule with the alerts the platform really raised: [a report](#calibration), never a gate |
 
-Name what to measure with exactly one of `--changed`, `--all` or `--file`/`--uuid`. `--changed` with `--file` or `--uuid`, `--all` with any other selector, and no selector at all, are usage errors (exit `2`).
+Name what to measure with exactly one of `--changed`, `--all` or `--file`/`--uuid`; `--calibrate` takes the whole catalogue unless `--file` or `--uuid` name rules. `--changed` with `--file` or `--uuid`, `--all` with any other selector, and no selector at all, are usage errors (exit `2`).
 
 ## Which rules and tenants
 
@@ -43,12 +43,13 @@ Each rule is measured where its release would deploy it. The budget protects the
 | `PREVIEW`, `RELEASE`, `UNIVERSAL` | Measured on the tenants its `RELEASE` deploy reaches, as released |
 | `INERT` | No result |
 | `DISABLEMENT`, `DELETION`, or the file is deleted | `skipped` with the reason `retired` |
+| The change drops the block | `skipped` with the reason `retired`, on each tenant the dropped block deployed to |
 
 A tenant is reached as a deploy reaches it: a rule's `tenants` list names it, or the rule lists none and the tenant is not `manual`, and the tenant accepts the strategy. A rule with no tenant says why, in the words of `deploy --dry-run`. Each reached tenant gets the block as the deploy sends it, after the platform's `[[modifiers]]`.
 
 `--as-deployed` asks a different question: it measures each rule on the tenants where, and as, its current status deploys it, so a `DEVELOPMENT` rule is measured on its staging tenant.
 
-With `--changed`, a deleted rule file is retired: its blocks come from the base, and it is reported on the tenants they reach.
+With `--changed`, a deleted rule file is retired: its blocks come from the base, and it is reported on the tenants they reach. A change that drops a platform block, or stops a block's `tenants` list from reaching a tenant, retires the rule on the tenants it no longer runs on: each is reported `skipped` (`retired`) at level `off`, never left out, and nothing is sent to it.
 
 ## Measuring a rule
 
@@ -61,11 +62,11 @@ Without `--plan`, a run measures each rule on each tenant it reaches: it builds 
 - **A change to `.opentide/configurations/`** is noted on every result as `config_changed`: budgets, exceptions and platform settings are read from the base's copy in CI, so the change's own effect is not measured until it merges (with `--changed`, the whole folder is read from the base commit through git, so a change cannot edit its own budget or tenants; a symlink there is a changed entry, never followed, and a link or submodule committed in the base's folder is refused with exit 2). With no base to read (a branch's first push, a root commit) the working tree's configuration applies and the report says so; a base without a configuration folder defines no tenants, so nothing is measured, and the report says so. When the change adds an exception that would cover an over-budget result, the result is still `over` and carries `exception_pending`.
 - **A renamed rule is one rule.** A deleted and an added file with the same `metadata.uuid` are paired as a modification of the old file: a pure rename is `unchanged`, a rename with edits is measured against the old file's text on the base.
 - **The data retention** is read once per tenant, never once per rule, and only when a rule has to be measured: a run whose measurements are all cached sends nothing. A tenant that refuses it leaves the retention unknown for the run; the rule is still measured.
-- **`--samples`** is accepted; the grouping keys it adds to the table and the JSON are added with the platforms that report them.
+- **`--samples N`** (1 to 20; more is a usage error, exit 2, the MCP tool's cap) adds the top `N` grouping values of each measured result: the values of the alert model's grouping columns that raised the most alerts, with their exact counts and nothing else (never a row). Most alerts first, ties by value. Only the table and the JSON carry them, so a run for `markdown` or `sarif` does not tally them. A result that has none to give (a platform's own backtest, a result extrapolated from a sample of runs, a rule whose alerts are not grouped by a column) has no `samples`, never an empty list, and the report carries a warning that says why; a grouped rule that raised no alert has no `samples` and no warning. A cached measurement taken for fewer values than asked is not reused (the tenant is asked again), unless it held fewer values than it was taken for, which is the whole list. In the table, control characters and bidirectional overrides in a value are dropped.
 
 ## The cache
 
-A measurement is kept in `.opentide/cache/backtest/`, one file per compiled rule, alert model, tenant (its platform, name and non-secret settings with each `$NAME` read from the environment: pointing a name, or the variable it reads, at another workspace is a miss; a secret (a key the platform's models list as a credential) is never hashed, so tenants that differ only in a credential share entries) and window, so a re-run of the same rule on the same UTC day sends no query. The folder holds a `.gitignore` of `*`, and `opentide setup` adds `.opentide/cache/` to the repository's own. A file that cannot be read is a miss, and a cache that cannot be written loses the cache, never the run. Delete the folder to measure again.
+A measurement is kept in `.opentide/cache/backtest/`, one file per compiled rule, alert model, tenant (its platform, name and non-secret settings with each `$NAME` read from the environment: pointing a name, or the variable it reads, at another workspace is a miss; a secret (a key the platform's models list as a credential) is never hashed, so tenants that differ only in a credential share entries) and window, so a re-run of the same rule on the same UTC day sends no query. The folder holds a `.gitignore` of `*`, and `opentide setup` adds `.opentide/cache/` to the repository's own. A file that cannot be read is a miss, and a cache that cannot be written loses the cache, never the run. A measurement taken with `--samples` keeps the grouping values (entity names) in its file, so the files are readable by their owner only (mode 0600 on Unix); delete the folder to measure again.
 
 ## `--plan`
 
@@ -104,6 +105,8 @@ The fidelity each platform targets, and what it reads today. Every platform's `b
 | `1` | A result at level `error`: `backtest_over_budget` for an `over` or `would_deactivate` result, `backtest_unmeasured` when only an `incomplete` or `unreachable` one is |
 | `2` | A usage error, a `backtest.toml` that fails validation, a checkout `--changed` cannot read, or a report that cannot be written. Never a pass |
 
+[`--calibrate`](#calibration) is a report: `0` when it was produced, `2` for a usage error or a checkout it cannot read, never `1`.
+
 A tenant whose credential variables are unset, or whose credentials are refused, is `unreachable` at the `unmeasured` level, never exit `2`: with the bundled configuration nothing fails, and `breach = "error"` turns the whole gate on.
 
 ## Output
@@ -138,13 +141,13 @@ Brute force against Entra ID  sentinel-prod  no_data         0.0     0  5 / 25  
 - `new` is a rule with no base on the tenant. A result nothing was measured for (`unsupported`, `unreachable`) has `-` for the numbers, the base and the fidelity.
 - A result at level `off` is not a row. A table of nothing above `off` says so in one line.
 
-`--samples N` adds, under the table, the N noisiest grouping keys of each result that has them: the entities that raised the most alerts, the values of the alert model's grouping columns, joined by ` / `.
+`--samples N` adds, under the table, the top N grouping values of each result that has them (most alerts first, ties by value), the values of the alert model's grouping columns joined by ` / `, with the number of alerts each raised.
 
 ### JSON
 
 The report is `{window, results, summary}`; each result is the document of [the backtest document](./json-output.md#the-backtest-document). Results at every level are listed, `off` included. `summary` counts every status, zeros included, in the order `within`, `over`, `grandfathered`, `excepted`, `incomplete`, `no_data`, `unsupported`, `unreachable`, `would_deactivate`, `skipped`. Durations are written as in `backtest.toml` (`5m`, `2h`, `1d`) and instants in RFC 3339. The document validates against the `BacktestReport` schema of `opentide --json commands`.
 
-`--samples N` adds a `samples` list to a result, `[{"key": ["host-1", "alice"], "alerts": 212}]`. Without it the key is absent.
+`--samples N` adds a `samples` list to a result, `[{"key": ["host-1", "alice"], "alerts": 212}]`, the top N values, most alerts first. Without it, and for a result that has no keys, the key is absent.
 
 ### Markdown
 
@@ -183,3 +186,38 @@ SARIF 2.1.0 for code scanning. One result for each result at level `info` or abo
 - **Rows.** A result has counts. The grouping keys of `--samples` are in the table and the JSON only, because a pull-request comment is readable by everyone with access to the repository.
 - **Secrets.** Every text a report prints from a rule file, a tenant's data or an error passes through the same masking as the logs: the credentials the run used become `***`. A tenant's name is not masked.
 - **Vendor text.** A result that could not be measured names the class of the failure and the variables to set, never what the platform answered.
+
+## Calibration
+
+A backtest is only as good as its number. For a rule that is deployed and unchanged across a window, the platform's alert store holds the true count, and `opentide backtest --calibrate` compares the two:
+
+```bash
+opentide backtest --calibrate --platform elastic --window 30d
+```
+
+It is **a report, never a gate**: it exits `0` when it was produced and `2` for a usage or configuration error (`--calibrate` with `--changed`, `--plan`, `--no-base`, `--phases` or `--samples`, a `--format` of `sarif`, no git checkout), and a poor calibration is never exit `1` and changes no level. Run it on the default branch's checkout: the history it reads is the checked-out branch's.
+
+**Which rules.** Each rule file is read at the version in force at the window's start, on the history of the checked-out branch (the newest revision at or before the window's first instant):
+
+- **Changed** (`changed`): a commit changed the rule file after the window started and before it ended. A commit at the start instant is the version the window starts with; one at the end instant is after the window. Any change to the file counts, a rename included (the old path is deleted and the new one added). Commit times are taken as deploy times: a branch updated by a local fast-forward keeps its commits' own dates, so a merge made that way can be misread; a merge, squash or rebase made on the default branch stamps the merge time. For a platform that keeps deployment state (`.opentide/states/deployment/`), a change to the rule's shard during the window is a redeploy and leaves the rule out as well.
+- **Not deployed** (`not_deployed`): the file was added after the window started, the revision in force deleted it, or the platform's state has no binding for the rule on the tenant.
+- **Not enabled** (`not_enabled`): the block's status does not deploy from the default branch (`RELEASE`, `UNIVERSAL`): a `DEVELOPMENT`, `STAGING` or other `PREVIEW` status, `DISABLEMENT` or `DELETION`.
+- **History unavailable** (`history_unavailable`): a shallow clone ends before the revision in force (its oldest commit is later than the window's start), so whether the rule changed is unknown. A clone whose oldest commit is at or before the start is enough. Check out the full history (`fetch-depth: 0`). This is per rule, never an error.
+
+Each rule left out is listed under `excluded` with its reason. The rules that remain are backtested **as deployed** (the version in force, on the tenants a deploy of it reaches), by the same measurement as the gate: the plan, the cache and its key are the gate's, so a calibration reuses a gate run's measurements, and the alerts are counted by the same alert model.
+
+**The real count.** The platform's alert store is asked for the rule over the measurement's effective window: by the vendor id the deployment state held at the window's start (read from the shard's history, never today's file) for a platform that keeps one, by the rule's UUID otherwise. A platform with no alert store is `unsupported` (`no_alert_store`) and is not measured at all, so no query is sent for it; a store that cannot be read is `unreachable` (`alert_store_unreachable`, never the vendor's words), a backtest that is incomplete or found no data is not compared. Rules whose alerts were closed in bulk, or whose platform suppression was edited by hand, are excluded when the store shows it; a store that cannot show it counts them.
+
+**What it reports**, per platform and fidelity (`data.calibration[]`):
+
+| Key | Meaning |
+|-----|---------|
+| `rules` | How many rules were compared |
+| `ratio` | The backtest's total over the real total (above 1: the backtest over-counts); `null` when the store raised nothing |
+| `median_abs_error`, `p90_abs_error` | The median and the 90th percentile of `\|backtest - real\| / max(real, 1)` over the rules, as fractions (`0.1` is 10%), interpolated linearly between the two nearest ranks. A rule with no real alert has the denominator 1, is counted in `real_zero_rules` and listed in `real_zero[]` |
+| `furthest[]` | The rules furthest off (at most five): the rule's UUID, the tenant, both counts and the error |
+| `indicative` | `true` below 20 rules: the report then says "fewer than 20 rules: indicative only" |
+
+`data.rules[]` lists every rule on every tenant that was measured, with its `status` (`calibrated`, `unsupported`, `unreachable`, `incomplete`, `no_data`), both counts and a fixed `cause`; `data.summary` counts them. Counts only: no entity, row or query text is in a calibration report. `--format` is `table`, `json` or `markdown`.
+
+**The bar.** Turn `breach = "error"` on for a platform (see the budget file's `breach` key above) once its report shows a **median absolute error of 10% or less and a p90 of 25% or less over at least 20 rules**. A smaller catalogue can show a platform is badly off but cannot show it is good: below 20 rules the report is indicative only, and one rule that is far off moves the p90 as much as the median. Re-run it as the catalogue grows.

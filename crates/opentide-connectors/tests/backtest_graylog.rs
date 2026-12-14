@@ -1393,6 +1393,31 @@ async fn source_events_are_counted_on_the_rules_streams() {
     );
 }
 
+/// A default `streams` written as one string is the one stream, as compile reads
+/// it (#3782): a replay's rows and the data-presence count name its id, never
+/// `[]`, which Graylog reads as every stream.
+#[tokio::test]
+async fn a_default_stream_written_as_one_string_is_replayed_and_counted_as_one_stream() {
+    let stand = Stand::with_streams(true, "streams = \"sysmon\"\n").await;
+    stand.serve(MESSAGES, "rows_empty").await;
+    backtester(Caps::default())
+        .rows(
+            stand.cx(),
+            &rows_request("action:deny", &["source"], span()),
+        )
+        .await
+        .unwrap();
+    assert_eq!(stand.bodies().await[0]["streams"], json!([STREAM_ID]));
+
+    let stand = Stand::with_streams(true, "streams = \"sysmon\"\n").await;
+    stand.serve(AGGREGATE, "agg_grouped").await;
+    backtester(Caps::default())
+        .source_events(stand.cx(), &default_request(&[]))
+        .await
+        .unwrap();
+    assert_eq!(stand.bodies().await[0]["streams"], json!([STREAM_ID]));
+}
+
 #[tokio::test]
 async fn a_source_count_without_sources_is_on_the_tenants_streams() {
     let stand = Stand::new().await;
@@ -1472,6 +1497,55 @@ async fn a_rule_with_no_stream_and_a_tenant_with_none_cannot_be_counted_and_is_n
         "the rule names no stream and the tenant has none, so its source cannot be counted \
          (graylog 'graylog-prod')"
     );
+    assert!(stand.received().await.is_empty());
+}
+
+fn default_request(filter_sources: &[&str]) -> SourceRequest {
+    let mut request = source_request(filter_sources, span());
+    request.origin = opentide_connectors::backtest::SourceOrigin::TenantDefault;
+    request.scope = Vec::new();
+    // What the query adds: the planner sends none, and the default is the
+    // tenant's whatever sources a filter names.
+    request.filter = SourceFilter::new(filter_sources.iter().copied(), "");
+    request
+}
+
+#[tokio::test]
+async fn a_rule_that_reads_the_tenants_default_is_counted_over_the_tenants_streams() {
+    let stand = Stand::new().await;
+    stand.serve(AGGREGATE, "agg_grouped").await;
+    let backtest = backtester(Caps::default());
+    backtest
+        .source_events(stand.cx(), &default_request(&[]))
+        .await
+        .unwrap();
+    let bodies = stand.bodies().await;
+    assert_eq!(bodies.len(), 1);
+    // The tenant's default (`sysmon`), never a filter and never a stream the
+    // rule did not name.
+    assert_eq!(bodies[0]["streams"], json!([STREAM_ID]));
+    assert_eq!(bodies[0]["query"], json!("*"));
+}
+
+#[tokio::test]
+async fn the_tenants_default_is_read_even_if_the_filter_names_other_sources() {
+    let stand = Stand::new().await;
+    stand.serve(AGGREGATE, "agg_grouped").await;
+    backtester(Caps::default())
+        .source_events(stand.cx(), &default_request(&["winlogs"]))
+        .await
+        .unwrap();
+    assert_eq!(stand.bodies().await[0]["streams"], json!([STREAM_ID]));
+}
+
+#[tokio::test]
+async fn a_tenant_with_no_default_streams_leaves_the_default_count_unanswered_and_unsent() {
+    let stand = Stand::without_streams().await;
+    let error = backtester(Caps::default())
+        .source_events(stand.cx(), &default_request(&[]))
+        .await
+        .unwrap_err();
+    assert!(matches!(error, ConnectorError::Refused { .. }), "{error:?}");
     assert!(stand.received().await.is_empty());
 }
 

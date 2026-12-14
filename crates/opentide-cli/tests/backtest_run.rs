@@ -324,7 +324,12 @@ impl Backtester for Scripted {
             Ok(Rows {
                 observations: events(per_day, &request.span)
                     .into_iter()
-                    .map(Observation::new)
+                    .map(|at| {
+                        // One value per requested column: the hour's user.
+                        let user = format!("user-{}", at.as_second().div_euclid(3_600) % 24 % 3);
+                        Observation::new(at)
+                            .with_group(request.columns.iter().map(|_| user.clone()))
+                    })
                     .collect(),
                 truncated: false,
                 partial: false,
@@ -635,6 +640,10 @@ fn a_job_that_may_remain_is_noted_on_an_unreachable_result() {
         ..all()
     };
     let report = run(ws.path(), &scripted, &args);
+    // The job's name is on standard error and on the SDK's error, never in the
+    // report: not in any key or value of the document.
+    let document = format!("{:?}", report.outcome);
+    assert!(!document.contains("job-1"), "{document}");
     assert_eq!(
         rows(&report),
         vec![row(1, "prod", "unreachable", "warning")]
@@ -749,50 +758,267 @@ api_key = "$DD_API_KEY"
 app_key = "$DD_APP_KEY"
 "#;
 
-/// A schedule the backtest refuses (an `INTERVAL` over 1 across a change of the
-/// clock, backtest 1.7) is `unsupported` with the refusal's own words, at
-/// `info`, exit 0, and the tenant is asked nothing: neither a search nor the
-/// retention.
-#[test]
-fn a_refused_schedule_is_unsupported_with_its_words_and_sends_nothing() {
+const GRAYLOG: &str = r#"[platform]
+enabled = true
+name = "Graylog"
+
+[[tenants]]
+name = "lab"
+strategies = ["RELEASE"]
+[tenants.setup]
+url = "https://graylog.invalid"
+token = "$GRAYLOG_TOKEN"
+"#;
+
+/// A Datadog rule scheduled by `rrule` in Europe/Paris from 2026-10-01.
+fn datadog_rule(rrule: &str) -> String {
+    rule(
+        1,
+        &format!(
+            "  datadog:\n    schema: platform::datadog::1.0\n    status: PRODUCTION\n    queries:\n      - query: \"@evt.name:authentication\"\n        group_by: [\"@usr.name\"]\n    detection:\n      window: 1d\n    cases:\n      - condition: \"a > 5\"\n    schedule:\n      rrule: \"{rrule}\"\n      timezone: Europe/Paris\n      start: \"2026-10-01T00:00:00\"\n"
+        ),
+    )
+}
+
+/// The result of the one rule on `platform`'s tenant, which must be
+/// `unsupported` at `info` (exit 0) with `cause`, and ask the tenant for
+/// nothing: neither a search nor the retention.
+fn assert_unsupported_unasked(
+    platform: (&'static str, &str, &str),
+    config: &str,
+    rule_text: &str,
+    env: &[(&str, &str)],
+    cause: &str,
+) {
+    let (platform, tenant, file) = platform;
     let ws = workspace(&[], "[budget]\nbreach = \"error\"\n");
     write(
         ws.path(),
-        ".opentide/configurations/platforms/datadog.toml",
-        DATADOG,
+        &format!(".opentide/configurations/platforms/{file}.toml"),
+        config,
     );
-    write(
-        ws.path(),
-        "objects/rules/a.yaml",
-        &rule(
-            1,
-            "  datadog:\n    schema: platform::datadog::1.0\n    status: PRODUCTION\n    queries:\n      - query: \"@evt.name:authentication\"\n        group_by: [\"@usr.name\"]\n    detection:\n      window: 1d\n    cases:\n      - condition: \"a > 5\"\n    schedule:\n      rrule: \"FREQ=HOURLY;INTERVAL=2\"\n      timezone: Europe/Paris\n      start: \"2026-10-01T00:00:00\"\n",
-        ),
-    );
-    let scripted = Scripted::new(&[]).on("datadog");
-    let report = run_in(
-        ws.path(),
-        &scripted,
-        &all(),
-        &[("DD_API_KEY", "api"), ("DD_APP_KEY", "app")],
-        false,
-    );
+    write(ws.path(), "objects/rules/a.yaml", rule_text);
+    let scripted = Scripted::new(&[]).on(platform);
+    let report = run_in(ws.path(), &scripted, &all(), env, false);
     assert_eq!(
         rows(&report),
-        vec![row(1, "eu", "unsupported", "info")],
+        vec![row(1, tenant, "unsupported", "info")],
         "{:?}",
         results(&report)
     );
     assert_eq!(report.outcome.exit_code, ExitCode::Success);
-    // the 2026-10-25 change is inside [start - 1 day, the window's end)
-    assert_eq!(
-        text(&results(&report)[0], "cause"),
-        "schedule::runs (an HOURLY recurrence with INTERVAL=2 cannot place its runs across \
-         Europe/Paris's clock change on 2026-10-25 03:00, when the clock goes back; use \
-         INTERVAL=1 or a cron schedule)"
-    );
+    assert_eq!(text(&results(&report)[0], "cause"), cause);
     assert_eq!(scripted.total(), 0);
     assert_eq!(scripted.retention_calls(), 0);
+}
+
+const DATADOG_ENV: [(&str, &str); 2] = [("DD_API_KEY", "api"), ("DD_APP_KEY", "app")];
+
+/// A schedule the backtest refuses (an `INTERVAL` over 1 across a change of the
+/// clock, backtest 1.7) is `unsupported` with the refusal's own words.
+#[test]
+fn a_refused_schedule_is_unsupported_with_its_words_and_sends_nothing() {
+    assert_unsupported_unasked(
+        ("datadog", "eu", "datadog"),
+        DATADOG,
+        &datadog_rule("FREQ=HOURLY;INTERVAL=2"),
+        &DATADOG_ENV,
+        "schedule::runs (an HOURLY recurrence with INTERVAL=2 cannot place its runs across \
+         Europe/Paris's clock change on 2026-10-25 03:00, when the clock goes back; use \
+         INTERVAL=1 or a cron schedule)",
+    );
+}
+
+/// A schedule the backtest has no model for is `unsupported` at `info`, not
+/// `unreachable` (which fails the gate for a tenant that was never asked): a
+/// monthly Datadog recurrence, and a Quartz `W` day of the month.
+#[test]
+fn a_schedule_the_backtest_has_no_model_for_is_unsupported_not_unreachable() {
+    assert_unsupported_unasked(
+        ("datadog", "eu", "datadog"),
+        DATADOG,
+        &datadog_rule("FREQ=MONTHLY"),
+        &DATADOG_ENV,
+        "schedule::runs (a monthly or yearly recurrence rule)",
+    );
+    assert_unsupported_unasked(
+        ("graylog", "lab", "graylog"),
+        GRAYLOG,
+        &rule(
+            1,
+            "  graylog:\n    schema: platform::graylog::1.0\n    status: PRODUCTION\n    query: 'EventID:1'\n    schedule:\n      cron: \"0 0 12 15W * ?\"\n      window: 1h\n      timezone: UTC\n",
+        ),
+        &[("GRAYLOG_TOKEN", "graylog-secret-value")],
+        "schedule::runs (a Quartz W day of the month)",
+    );
+}
+
+// ---- a change that stops a rule running on a tenant ---------------------
+
+/// A rule on Sentinel and Splunk, both in PRODUCTION.
+fn two_platforms(sentinel: &str, splunk: Option<&str>) -> String {
+    let splunk_block = splunk.map_or(String::new(), |query| {
+        format!(
+            "  splunk:\n    status: PRODUCTION\n    query: {query}\n    scheduling:\n      schedule:\n        cron: '*/15 * * * *'\n      timerange:\n        lookback: 1h\n    trigger:\n      type: once\n"
+        )
+    });
+    rule(1, &format!("{sentinel}{splunk_block}"))
+}
+
+/// A change that drops a platform block (the rule's Splunk block) retires the
+/// rule on the tenants that block deployed to: `soc` is `skipped` (`retired`) at
+/// `off`, never left out of the report, the Sentinel block is measured, and no
+/// request reaches `soc` (backtest 1.5, #3765).
+#[test]
+fn a_dropped_platform_block_reports_its_tenants_retired_and_sends_them_nothing() {
+    let ws = workspace(
+        &[(
+            "a",
+            two_platforms(
+                &sentinel_block("PRODUCTION", 4688),
+                Some("index=risk | stats count by host"),
+            ),
+        )],
+        "",
+    );
+    pushed(ws.path(), |ws| {
+        write(
+            ws,
+            "objects/rules/a.yaml",
+            &two_platforms(&sentinel_block("PRODUCTION", 4689), None),
+        );
+    });
+    let scripted = Scripted::new(&[(4689, 1)]);
+    let report = run(ws.path(), &scripted, &changed());
+    assert_eq!(report.outcome.exit_code, ExitCode::Success);
+    let mut found = rows(&report);
+    found.sort();
+    assert_eq!(
+        found,
+        vec![
+            row(1, "both", "within", "off"),
+            row(1, "prod", "within", "off"),
+            row(1, "soc", "skipped", "off"),
+        ]
+    );
+    let retired = results(&report)
+        .iter()
+        .find(|result| text(result, "tenant") == "soc")
+        .unwrap();
+    assert_eq!(text(retired, "platform"), "splunk");
+    assert_eq!(text(retired, "reason"), "retired");
+    // the Sentinel block was asked, the retired tenant never
+    assert!(scripted.total() > 0);
+    assert!(
+        scripted
+            .asked
+            .lock()
+            .unwrap()
+            .iter()
+            .all(|(tenant, _, _)| tenant != "soc")
+    );
+}
+
+/// A tenant the head's block no longer lists is retired too: the rule stops
+/// running on it.
+#[test]
+fn a_tenant_the_head_no_longer_reaches_is_reported_retired() {
+    let listing = |tenants: &[&str]| {
+        let list: String = tenants.iter().fold(String::new(), |mut list, tenant| {
+            use std::fmt::Write as _;
+            writeln!(list, "      - {tenant}").unwrap();
+            list
+        });
+        rule(
+            1,
+            &format!("{}    tenants:\n{list}", sentinel_block("PRODUCTION", 4688)),
+        )
+    };
+    let ws = workspace(&[("a", listing(&["prod", "both"]))], "");
+    pushed(ws.path(), |ws| {
+        write(ws, "objects/rules/a.yaml", &listing(&["prod"]));
+    });
+    let scripted = Scripted::new(&[(4688, 1)]);
+    let report = run(ws.path(), &scripted, &changed());
+    assert_eq!(report.outcome.exit_code, ExitCode::Success);
+    let mut found = rows(&report);
+    found.sort();
+    // `prod` is measured; `both`, no longer listed, is retired
+    assert_eq!(
+        found,
+        vec![
+            row(1, "both", "skipped", "off"),
+            row(1, "prod", "within", "off"),
+        ]
+    );
+    assert!(
+        scripted
+            .asked
+            .lock()
+            .unwrap()
+            .iter()
+            .all(|(tenant, _, _)| tenant != "both")
+    );
+}
+
+/// `--tenant` narrows what is retired as it narrows what is measured, and a
+/// rule that keeps its blocks adds no retired result.
+#[test]
+fn tenant_narrows_the_retired_results_and_an_unchanged_set_of_blocks_adds_none() {
+    let ws = workspace(
+        &[(
+            "a",
+            two_platforms(
+                &sentinel_block("PRODUCTION", 4688),
+                Some("index=risk | stats count by host"),
+            ),
+        )],
+        "",
+    );
+    pushed(ws.path(), |ws| {
+        write(
+            ws,
+            "objects/rules/a.yaml",
+            &two_platforms(&sentinel_block("PRODUCTION", 4689), None),
+        );
+    });
+    let scripted = Scripted::new(&[(4689, 1)]);
+    let report = run(
+        ws.path(),
+        &scripted,
+        &Args {
+            tenants: vec!["prod".into()],
+            ..changed()
+        },
+    );
+    assert_eq!(rows(&report), vec![row(1, "prod", "within", "off")]);
+    // both blocks kept: only the Sentinel query changed
+    let ws = workspace(
+        &[(
+            "a",
+            two_platforms(
+                &sentinel_block("PRODUCTION", 4688),
+                Some("index=risk | stats count by host"),
+            ),
+        )],
+        "",
+    );
+    pushed(ws.path(), |ws| {
+        write(
+            ws,
+            "objects/rules/a.yaml",
+            &two_platforms(
+                &sentinel_block("PRODUCTION", 4689),
+                Some("index=risk | stats count by host"),
+            ),
+        );
+    });
+    let report = run(ws.path(), &scripted, &changed());
+    assert!(
+        rows(&report)
+            .iter()
+            .all(|(_, _, status, _)| status != "skipped")
+    );
 }
 
 // ---- the base, unchanged and grandfathering ------------------------------
@@ -1788,4 +2014,411 @@ fn a_link_in_the_base_configuration_is_refused() {
         "{message}"
     );
     assert_eq!(scripted.total(), 0);
+}
+
+// ---- the SDK's planning ---------------------------------------------------
+
+/// The command and the SDK plan through one function (`plan_rule`): for one
+/// rule and tenant under a workspace's `[[modifiers]]`, the query the command
+/// sends the tenant is, byte for byte, the query `plan_rule` plans.
+#[test]
+fn the_command_sends_the_query_plan_rule_plans_for_a_rule_with_a_modifier() {
+    use opentide_compile::backtest::Window;
+    use opentide_compile::{Json as CompileJson, Rule as CompileRule, modifiers};
+    use opentide_connectors::backtest::rule::{RuleInput, plan_rule};
+    use opentide_schema::platforms::PlatformKey;
+
+    let ws = workspace(
+        &[("a", rule(1, &sentinel_block("PRODUCTION", 4688)))],
+        TIGHT,
+    );
+    let platform_file = ws
+        .path()
+        .join(".opentide/configurations/platforms/sentinel.toml");
+    let mut text = std::fs::read_to_string(&platform_file).unwrap();
+    text.push_str(
+        "\n[[modifiers]]\nname = \"Cap\"\n[modifiers.conditions]\ndefault = true\n[modifiers.suffix]\nquery = \"\\n| take 5\"\n",
+    );
+    std::fs::write(&platform_file, text).unwrap();
+
+    let scripted = Scripted::new(&[(4688, 2)]);
+    let report = run(
+        ws.path(),
+        &scripted,
+        &Args {
+            tenants: vec!["prod".into()],
+            ..all()
+        },
+    );
+    // A query that ends in a `take` is not row-wise: it is replayed run by run.
+    assert_eq!(rows(&report).len(), 1);
+    let sent = scripted.texts("rows");
+    assert!(!sent.is_empty());
+
+    // The same inputs, through the shared function.
+    let workspace = opentide_workspace::Workspace::open_os(Some(ws.path().to_path_buf())).unwrap();
+    let owned = opentide_compile::Owned::new(
+        &opentide_schema::vocab::Vocabularies::bundled(),
+        &workspace.configuration().resolved,
+    )
+    .unwrap();
+    let source = std::fs::read_to_string(ws.path().join("objects/rules/a.yaml")).unwrap();
+    let document = opentide_schema::node::load(&source).unwrap();
+    let rule = CompileRule::new(document.root_node().unwrap(), None);
+    let key = PlatformKey::from(opentide_schema::platforms::PlatformId::Sentinel);
+    let now = NOW.parse().unwrap();
+    let window = Window::ending_before(now, 14);
+    let registry = opentide_connectors::builtin();
+    let planned = plan_rule(&RuleInput {
+        rule: &rule,
+        backtester: opentide_connectors::backtest::rule::backtester_of(&registry, "sentinel")
+            .unwrap(),
+        rule_uuid: &rule.uuid,
+        platform: "sentinel",
+        tenant: "prod",
+        setup: &CompileJson::Null,
+        modifiers: modifiers::of_platform(&owned.config, &key),
+        compiled: &CompileJson::Null,
+        window: &window,
+        now,
+        max_queries_per_rule: 200,
+        phases: 1,
+        retention: None,
+        native_allowed: false,
+    })
+    .unwrap();
+    let planned_text = &planned.queries[0].text;
+    assert!(planned_text.ends_with("| take 5"), "{planned_text:?}");
+    assert!(
+        sent.iter().all(|query| query == planned_text),
+        "sent {sent:?}, planned {planned_text:?}"
+    );
+}
+
+/// The planner keeps to the limits of the registry's own backtester, the ones
+/// the executor runs: a tenant that answers at most 7 days at a time is asked
+/// for a 14-day window in two reads, not in the one the built-in platform's
+/// larger limit would allow.
+#[test]
+fn the_registrys_limits_reach_the_planner() {
+    let ws = workspace(
+        &[("a", rule(1, &sentinel_block("PRODUCTION", 4688)))],
+        TIGHT,
+    );
+    let scripted = Scripted::new(&[(4688, 2)]);
+    let report = run(
+        ws.path(),
+        &scripted,
+        &Args {
+            tenants: vec!["prod".into()],
+            ..all()
+        },
+    );
+    assert_eq!(rows(&report), vec![row(1, "prod", "within", "off")]);
+    // Six reads at the 7-day limit the registry gives; the built-in Sentinel's
+    // 30 days would take five.
+    assert_eq!(scripted.texts("rows").len(), 6);
+}
+
+// ---- --samples ---------------------------------------------------------
+
+fn sampled_args(samples: &str) -> Args {
+    Args {
+        samples: Some(samples.into()),
+        ..all()
+    }
+}
+
+/// A grouped rule (a Datadog `group_by`) with `--samples 2` returns the two
+/// busiest grouping values, counts only, most alerts first and ties by value.
+#[test]
+fn samples_returns_the_top_grouping_values_with_counts_only() {
+    let ws = workspace(&[], "[budget]\nbreach = \"error\"\n");
+    write(
+        ws.path(),
+        ".opentide/configurations/platforms/datadog.toml",
+        DATADOG,
+    );
+    write(
+        ws.path(),
+        "objects/rules/a.yaml",
+        &datadog_rule("FREQ=DAILY"),
+    );
+    let scripted = Scripted::new(&[(0, 24)]).on("datadog");
+    let report = run_in(
+        ws.path(),
+        &scripted,
+        &sampled_args("2"),
+        &DATADOG_ENV,
+        false,
+    );
+    let result = &results(&report)[0];
+    // Three users share the 24 events a day; two fit, the tie going by value.
+    assert_eq!(
+        result.get("samples"),
+        Some(&Json::Array(vec![
+            Json::Object(
+                [
+                    (
+                        "key".to_owned(),
+                        Json::Array(vec![Json::Str("user-0".into())])
+                    ),
+                    ("alerts".to_owned(), Json::Int(14)),
+                ]
+                .into_iter()
+                .collect()
+            ),
+            Json::Object(
+                [
+                    (
+                        "key".to_owned(),
+                        Json::Array(vec![Json::Str("user-1".into())])
+                    ),
+                    ("alerts".to_owned(), Json::Int(14)),
+                ]
+                .into_iter()
+                .collect()
+            ),
+        ]))
+    );
+    assert_eq!(report.warnings, Vec::<String>::new());
+}
+
+/// Without `--samples` the result has no `samples` key, and a run that asked
+/// for them does not reuse a cached measurement taken without.
+#[test]
+fn a_cached_run_without_samples_is_not_reused_for_a_samples_request() {
+    let ws = workspace(&[], "[budget]\nbreach = \"error\"\n");
+    write(
+        ws.path(),
+        ".opentide/configurations/platforms/datadog.toml",
+        DATADOG,
+    );
+    write(
+        ws.path(),
+        "objects/rules/a.yaml",
+        &datadog_rule("FREQ=DAILY"),
+    );
+    let scripted = Scripted::new(&[(0, 24)]).on("datadog");
+    let plain = run_in(ws.path(), &scripted, &all(), &DATADOG_ENV, false);
+    assert!(results(&plain)[0].get("samples").is_none());
+    let sent = scripted.total();
+    let asked = run_in(
+        ws.path(),
+        &scripted,
+        &sampled_args("1"),
+        &DATADOG_ENV,
+        false,
+    );
+    assert!(
+        scripted.total() > sent,
+        "the cached measurement had no keys"
+    );
+    assert!(results(&asked)[0].get("samples").is_some());
+    // The same request again is served from the cache.
+    let again = scripted.total();
+    let cached = run_in(
+        ws.path(),
+        &scripted,
+        &sampled_args("1"),
+        &DATADOG_ENV,
+        false,
+    );
+    assert_eq!(scripted.total(), again);
+    assert_eq!(
+        results(&cached)[0].get("samples"),
+        results(&asked)[0].get("samples")
+    );
+}
+
+/// A result extrapolated from a sample of runs has no exact tally: `samples`
+/// stays absent (never an empty list) and the report says why.
+#[test]
+fn an_extrapolated_result_has_no_samples_and_the_report_says_why() {
+    let ws = workspace(&[], "[budget]\nbreach = \"error\"\n");
+    write(
+        ws.path(),
+        ".opentide/configurations/platforms/datadog.toml",
+        DATADOG,
+    );
+    write(
+        ws.path(),
+        "objects/rules/a.yaml",
+        &datadog_rule("FREQ=HOURLY;INTERVAL=1"),
+    );
+    let scripted = Scripted::new(&[(0, 24)]).on("datadog");
+    let report = run_in(
+        ws.path(),
+        &scripted,
+        &sampled_args("2"),
+        &DATADOG_ENV,
+        false,
+    );
+    assert!(results(&report)[0].get("samples").is_none());
+    assert_eq!(report.warnings.len(), 1, "{:?}", report.warnings);
+    assert!(
+        report.warnings[0].starts_with("--samples: no grouping keys for Rule 1 on eu: "),
+        "{:?}",
+        report.warnings
+    );
+}
+
+/// A rule that does not group its alerts has no keys to count, whatever is asked.
+#[test]
+fn an_ungrouped_rule_has_no_samples_and_the_report_says_why() {
+    let ws = workspace(
+        &[("a", rule(1, &sentinel_block("PRODUCTION", 4688)))],
+        TIGHT,
+    );
+    let scripted = Scripted::new(&[(4688, 2)]);
+    let report = run(
+        ws.path(),
+        &scripted,
+        &Args {
+            tenants: vec!["prod".into()],
+            samples: Some("3".into()),
+            ..all()
+        },
+    );
+    assert!(results(&report)[0].get("samples").is_none());
+    assert_eq!(
+        report.warnings,
+        [
+            "--samples: no grouping keys for Rule 1 on prod: the rule's alerts are not grouped by a column"
+        ]
+    );
+}
+
+fn datadog_workspace() -> tempfile::TempDir {
+    let ws = workspace(&[], "[budget]\nbreach = \"error\"\n");
+    write(
+        ws.path(),
+        ".opentide/configurations/platforms/datadog.toml",
+        DATADOG,
+    );
+    write(
+        ws.path(),
+        "objects/rules/a.yaml",
+        &datadog_rule("FREQ=DAILY"),
+    );
+    ws
+}
+
+/// A grouped rule that raised no alert has no value to list: no `samples` and
+/// no claim that the rule is ungrouped.
+#[test]
+fn a_grouped_rule_with_no_alert_has_no_samples_and_no_warning() {
+    let ws = datadog_workspace();
+    let scripted = Scripted::new(&[]).on("datadog");
+    let report = run_in(
+        ws.path(),
+        &scripted,
+        &sampled_args("2"),
+        &DATADOG_ENV,
+        false,
+    );
+    assert_eq!(results(&report)[0].get("alerts"), Some(&Json::Int(0)));
+    assert!(results(&report)[0].get("samples").is_none());
+    assert_eq!(report.warnings, Vec::<String>::new());
+}
+
+/// A rule that is not measured (here, a rule type with no backtest) has no
+/// keys to give and the report does not say it should have.
+#[test]
+fn an_unsupported_rule_with_samples_has_no_warning() {
+    let ws = workspace(
+        &[(
+            "a",
+            rule(
+                1,
+                "  splunk:\n    status: PRODUCTION\n    query: index=risk | stats sum(risk_score) by risk_object\n    scheduling:\n      schedule:\n        cron: '*/15 * * * *'\n      timerange:\n        lookback: 1h\n    trigger:\n      type: once\n",
+            ),
+        )],
+        "[budget]\nbreach = \"error\"\n",
+    );
+    let scripted = Scripted::new(&[]);
+    let report = run(ws.path(), &scripted, &sampled_args("3"));
+    assert_eq!(rows(&report), vec![row(1, "soc", "unsupported", "info")]);
+    assert_eq!(report.warnings, Vec::<String>::new());
+}
+
+/// A run that did not ask for samples has no warning about them.
+#[test]
+fn a_plain_run_has_no_samples_warning() {
+    let ws = workspace(
+        &[("a", rule(1, &sentinel_block("PRODUCTION", 4688)))],
+        TIGHT,
+    );
+    let scripted = Scripted::new(&[(4688, 2)]);
+    let report = run(ws.path(), &scripted, &all());
+    assert_eq!(report.warnings, Vec::<String>::new());
+}
+
+/// The most `--samples` takes is the MCP tool's cap; one more, or none, is a
+/// usage error (exit 2) before anything is read.
+#[test]
+fn samples_above_the_cap_or_below_one_is_a_usage_error() {
+    let ws = datadog_workspace();
+    let scripted = Scripted::new(&[(0, 24)]).on("datadog");
+    for bad in ["21", "0", "-1", "many"] {
+        let report = run_in(
+            ws.path(),
+            &scripted,
+            &sampled_args(bad),
+            &DATADOG_ENV,
+            false,
+        );
+        assert_eq!(report.outcome.exit_code, ExitCode::Usage, "{bad}");
+        assert_eq!(failure_code(&report), Some("usage_invalid_value"), "{bad}");
+    }
+    let report = run_in(
+        ws.path(),
+        &scripted,
+        &sampled_args("21"),
+        &DATADOG_ENV,
+        false,
+    );
+    assert_eq!(
+        report.outcome.failure.as_ref().unwrap().message,
+        "--samples must be at most 20, not 21"
+    );
+    assert_eq!(scripted.total(), 0);
+    let ok = run_in(
+        ws.path(),
+        &scripted,
+        &sampled_args("20"),
+        &DATADOG_ENV,
+        false,
+    );
+    assert_eq!(ok.outcome.exit_code, ExitCode::Success);
+}
+
+/// Markdown and SARIF never carry the keys, so a run for them does not tally
+/// them: what it caches holds none, and a later run for the table asks again.
+#[test]
+fn a_markdown_run_does_not_tally_samples() {
+    let ws = datadog_workspace();
+    let scripted = Scripted::new(&[(0, 24)]).on("datadog");
+    let markdown = run_in(
+        ws.path(),
+        &scripted,
+        &Args {
+            format: Some("markdown".into()),
+            ..sampled_args("2")
+        },
+        &DATADOG_ENV,
+        false,
+    );
+    assert_eq!(markdown.warnings, Vec::<String>::new());
+    assert!(results(&markdown)[0].get("samples").is_none());
+    let sent = scripted.total();
+    let table = run_in(
+        ws.path(),
+        &scripted,
+        &sampled_args("2"),
+        &DATADOG_ENV,
+        false,
+    );
+    assert!(scripted.total() > sent, "the cached run had no keys");
+    assert!(results(&table)[0].get("samples").is_some());
 }

@@ -61,6 +61,7 @@ fn extracted() -> Extracted {
         not_counted: None,
         append_search: None,
         scope: Vec::new(),
+        reads_tenant_default: false,
     }
 }
 
@@ -172,6 +173,7 @@ fn measure(plan: &Plan, extracted: &Extracted, fake: &Fake) -> Measurement {
         window: &window,
         budget: None,
         cache: &NoCache,
+        samples: 0,
     };
     tokio::runtime::Builder::new_current_thread()
         .enable_time()

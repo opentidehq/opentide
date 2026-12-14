@@ -197,6 +197,35 @@ impl TenantConfig {
         self
     }
 
+    /// Sets `native_jobs` of its `[tenants.backtest]` table (Datadog only:
+    /// whether a backtest may start the platform's historical job, which
+    /// writes). `with_backtest` takes strings, and the table refuses the
+    /// string `"true"`, so a Datadog tenant built in code sets it here; one
+    /// from a workspace carries the file's own boolean. Another platform's
+    /// table with `native_jobs` is refused when a backtest opens it.
+    ///
+    /// ```
+    /// let tenant = opentide::connectors::TenantConfig::new(
+    ///     "datadog",
+    ///     "prod",
+    ///     [("api_key", "$DD_WRITE"), ("app_key", "$DD_APP")],
+    /// )
+    /// .with_backtest([("api_key", "$DD_READ"), ("app_key", "$DD_READ_APP")])
+    /// .with_native_jobs(true);
+    /// assert_eq!(
+    ///     tenant.backtest_keys().collect::<Vec<_>>(),
+    ///     ["api_key", "app_key", "native_jobs"]
+    /// );
+    /// ```
+    #[must_use]
+    pub fn with_native_jobs(mut self, allowed: bool) -> Self {
+        self.backtest.get_or_insert_with(Default::default).insert(
+            "native_jobs".to_owned(),
+            opentide_compile::Json::Bool(allowed),
+        );
+        self
+    }
+
     /// The keys of its `[tenants.backtest]` table, in name order; empty when
     /// it has none. Never their values.
     pub fn backtest_keys(&self) -> impl Iterator<Item = &str> {
@@ -1198,5 +1227,38 @@ mod tests {
             options.environment.as_ref().and_then(|vars| vars.get("A")),
             Some(&"1".to_owned())
         );
+    }
+
+    /// `native_jobs` set in code reaches the backtest connection's held
+    /// credential, which the planner and the executor read (a Datadog job).
+    #[test]
+    fn native_jobs_set_in_code_reaches_the_connection_the_backtest_holds() {
+        use opentide_connectors::tenant::{Native, NativeWrite};
+        let env = ConnectOptions::default().environment([("DD_R", "r"), ("DD_RA", "ra")]);
+        let held = |tenant: TenantConfig| {
+            Connection::open(&tenant, &env)
+                .unwrap()
+                .backtest_tenant()
+                .unwrap()
+                .2
+        };
+        let datadog = || {
+            TenantConfig::new(
+                "datadog",
+                "prod",
+                [("api_key", "$DD_W"), ("app_key", "$DD_WA")],
+            )
+            .with_backtest([("api_key", "$DD_R"), ("app_key", "$DD_RA")])
+        };
+        let on = held(datadog().with_native_jobs(true));
+        let off = held(datadog().with_native_jobs(false));
+        let unset = held(datadog());
+        assert!(on.native_jobs);
+        assert!(!off.native_jobs);
+        assert!(!unset.native_jobs);
+        // A read-only credential never writes: the job falls back either way,
+        // and without `native_jobs` it is not even asked for.
+        assert_eq!(on.native(NativeWrite::Job), Native::FallBack);
+        assert_eq!(off.native(NativeWrite::Job), Native::NotRequested);
     }
 }

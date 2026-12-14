@@ -2127,6 +2127,7 @@ fn extracted() -> Extracted {
         not_counted: None,
         append_search: None,
         scope: Vec::new(),
+        reads_tenant_default: false,
     }
 }
 
@@ -2179,6 +2180,7 @@ async fn executed(
         window: &window,
         budget,
         cache: &NoCache,
+        samples: 0,
     };
     let cx = TenantContext {
         cancel,
@@ -2248,6 +2250,18 @@ async fn cancel_on_seeing(stand: &Stand, line: String) {
     stand.cancel.cancel();
 }
 
+/// What the stand-in received, with the retention read (`GET` indexes) taken out of the list
+/// and counted. The executor sends that read (request 0) and the search's first request at
+/// once, so which the tenant sees first is not part of the contract (#3774); the job's own
+/// requests, each caused by the one before, are.
+async fn received_apart_from_the_retention_read(stand: &Stand) -> (usize, Vec<String>) {
+    let indexes = format!("GET {INDEXES}");
+    let seen = stand.received().await;
+    let reads = seen.iter().filter(|line| **line == indexes).count();
+    let rest = seen.into_iter().filter(|line| *line != indexes).collect();
+    (reads, rest)
+}
+
 async fn with_indexes(stand: &Stand) {
     stand.get_indexes("indexes").await;
 }
@@ -2261,14 +2275,16 @@ async fn execute_on_a_native_plan_reads_the_retention_then_runs_the_job_and_dele
     assert_eq!(measured.plan, Some(PlanKind::Native));
     assert_eq!(measured.fidelity, Some(Fidelity::Native));
     assert_eq!(
-        stand.received().await,
-        [
-            format!("GET {INDEXES}"),
-            format!("POST {JOBS}"),
-            format!("GET {JOB}"),
-            format!("GET {SIGNALS}"),
-            format!("DELETE {JOB}"),
-        ]
+        received_apart_from_the_retention_read(&stand).await,
+        (
+            1,
+            vec![
+                format!("POST {JOBS}"),
+                format!("GET {JOB}"),
+                format!("GET {SIGNALS}"),
+                format!("DELETE {JOB}"),
+            ]
+        )
     );
 }
 
@@ -2279,9 +2295,10 @@ async fn execute_cancelled_during_a_poll_cancels_and_deletes_before_it_returns()
     let token = stand.cancel.clone();
     let canceller = cancel_on_seeing(&stand, format!("GET {JOB}"));
     let (_, ()) = tokio::join!(executed(&stand, &token, None), canceller);
-    let seen = stand.received().await;
-    assert_eq!(seen[0], format!("GET {INDEXES}"));
-    assert_eq!(&seen[1..], the_four().as_slice());
+    assert_eq!(
+        received_apart_from_the_retention_read(&stand).await,
+        (1, the_four())
+    );
 }
 
 #[tokio::test]
@@ -2294,9 +2311,10 @@ async fn execute_past_its_deadline_during_a_poll_cancels_and_deletes_before_it_r
         Some(Duration::from_millis(1_500)),
     )
     .await;
-    let seen = stand.received().await;
-    assert_eq!(seen[0], format!("GET {INDEXES}"));
-    assert_eq!(&seen[1..], the_four().as_slice());
+    assert_eq!(
+        received_apart_from_the_retention_read(&stand).await,
+        (1, the_four())
+    );
 }
 
 #[tokio::test]
@@ -2597,10 +2615,22 @@ async fn a_refused_rule_whose_job_cannot_be_deleted_still_carries_the_note() {
     assert!(matches!(error.cause(), ExecError::Rejected(_)), "{error:?}");
     assert_eq!(error.reason(), "query_rejected");
     assert_eq!(stand.count(&format!("DELETE {JOB}")).await, 1);
-    // The report holds neither the job's name nor its id.
-    let shown = format!("{error:?} {error}");
+    // The message holds neither the job's name nor its id; the error names
+    // the job (backtest 1.4), for a caller with no report to carry the note.
+    let shown = error.to_string();
     assert!(!shown.contains(NAME), "{shown}");
     assert!(!shown.contains("job-1"), "{shown}");
+    assert_eq!(error.jobs(), [format!("{NAME} (job job-1)")]);
+}
+
+#[tokio::test]
+async fn a_failure_with_no_job_to_name_has_no_jobs() {
+    let stand = failing_job("error_forbidden", 204, 204).await;
+    let error = executed(&stand, &stand.cancel.clone(), None)
+        .await
+        .expect_err("a forbidden poll is no count");
+    assert!(!error.job_may_remain(), "{error:?}");
+    assert!(error.jobs().is_empty());
 }
 
 #[tokio::test]

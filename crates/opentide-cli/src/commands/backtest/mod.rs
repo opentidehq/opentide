@@ -31,6 +31,7 @@ use crate::envelope::{Failure, code};
 
 pub mod base;
 pub mod cache;
+pub mod calibrate;
 pub mod config;
 pub mod measure;
 pub mod plan;
@@ -159,6 +160,23 @@ fn count(argument: &str, value: &str) -> Result<u32, Box<Report>> {
     }
 }
 
+/// The most grouping values `--samples` returns: the MCP tool's cap, so that
+/// the command and the tool agree.
+pub const MAX_SAMPLES: u32 = 20;
+
+/// `value` as `--samples`: a count from 1 to [`MAX_SAMPLES`].
+fn samples_count(value: &str) -> Result<u32, Box<Report>> {
+    let samples = count("--samples", value)?;
+    if samples > MAX_SAMPLES {
+        return Err(Box::new(usage(
+            "--samples",
+            format!("--samples must be at most {MAX_SAMPLES}, not {value}"),
+            code::USAGE_INVALID_VALUE,
+        )));
+    }
+    Ok(samples)
+}
+
 /// `value` as a calendar day.
 fn day(argument: &str, value: &str) -> Result<jiff::civil::Date, Box<Report>> {
     value.parse::<jiff::civil::Date>().map_err(|_| {
@@ -178,13 +196,6 @@ impl Args {
     ///
     /// The report of the usage error (exit 2).
     pub fn check(&self) -> Result<Request, Box<Report>> {
-        if self.calibrate {
-            return Err(Box::new(usage(
-                "--calibrate",
-                "--calibrate is not available yet",
-                code::USAGE_ERROR,
-            )));
-        }
         let named = !self.files.is_empty() || !self.uuids.is_empty();
         if self.changed && named {
             return Err(Box::new(usage(
@@ -200,9 +211,12 @@ impl Args {
                 code::USAGE_ERROR,
             )));
         }
+        if self.calibrate {
+            self.check_calibrate()?;
+        }
         let scope = if self.changed {
             Scope::Changed
-        } else if self.all {
+        } else if self.all || (self.calibrate && !named) {
             Scope::All
         } else if named {
             Scope::Named
@@ -226,6 +240,21 @@ impl Args {
                 ))
             })?,
         };
+        if self.calibrate
+            && !matches!(
+                format,
+                render::Format::Table | render::Format::Json | render::Format::Markdown
+            )
+        {
+            return Err(Box::new(usage(
+                "--format",
+                format!(
+                    "--calibrate prints a table, json or markdown, not {}",
+                    format.name()
+                ),
+                code::USAGE_INVALID_CHOICE,
+            )));
+        }
         if self.plan && !matches!(format, render::Format::Table | render::Format::Json) {
             return Err(Box::new(usage(
                 "--format",
@@ -233,6 +262,9 @@ impl Args {
                 code::USAGE_INVALID_CHOICE,
             )));
         }
+        // Markdown and SARIF never carry the keys, so the run does not tally
+        // them for those formats.
+        let samples = self.samples.as_deref().map_or(Ok(0), samples_count)?;
         Ok(Request {
             scope,
             window: self.window_spec()?,
@@ -240,12 +272,51 @@ impl Args {
                 .phases
                 .as_deref()
                 .map_or(Ok(1), |value| count("--phases", value))?,
-            samples: self
-                .samples
-                .as_deref()
-                .map_or(Ok(0), |value| count("--samples", value))?,
+            samples: if matches!(format, render::Format::Markdown | render::Format::Sarif) {
+                0
+            } else {
+                samples
+            },
             format,
         })
+    }
+
+    /// The usage errors of `--calibrate` with the other arguments: it is a
+    /// report over the catalogue (or the rules named), so a change, a plan,
+    /// a base, entity samples and a phase count have no meaning with it.
+    fn check_calibrate(&self) -> Result<(), Box<Report>> {
+        let refuse = |option: &str, with: &str| {
+            Err(Box::new(usage(
+                option,
+                format!("{option} cannot be combined with {with}"),
+                code::USAGE_ERROR,
+            )))
+        };
+        if self.changed {
+            return refuse(
+                "--calibrate",
+                "--changed: it reads the deployed rules, not a change",
+            );
+        }
+        if self.plan {
+            return refuse("--calibrate", "--plan");
+        }
+        if self.no_base {
+            return refuse("--calibrate", "--no-base: it measures no base");
+        }
+        if self.samples.is_some() {
+            return refuse(
+                "--calibrate",
+                "--samples: a calibration reports counts only",
+            );
+        }
+        if self.phases.is_some() {
+            return refuse(
+                "--calibrate",
+                "--phases: it replays the deployed schedule once",
+            );
+        }
+        Ok(())
     }
 
     /// `--window`, or `--from` with `--to`.
@@ -335,6 +406,13 @@ fn run_inner(
             .window(cx.now, config.backtest.window_days)
             .map_err(|message| Box::new(usage("--from", message, code::USAGE_INVALID_VALUE)))?;
         route::check_tenants(args, &owned)?;
+        if args.calibrate {
+            let mut report = calibrate::run(
+                args, &request, &window, &config, &workspace, &owned, &selected, registry, cx,
+            )?;
+            report.warnings.splice(0..0, selected.warnings.clone());
+            return Ok(Box::new(report));
+        }
         let routed = route::route(args, &workspace, &owned, &selected.rules);
         if args.plan {
             let mut report = plan::report(args, &request, &window, &selected, &routed, cx);
@@ -429,7 +507,8 @@ fn run_measure(
         }
         Err(error) => return Err(Box::new(Report::error(COMMAND, error.to_string()))),
     };
-    Ok(report::report(
+    let missing = samples_missing(request.samples, &results);
+    let mut report = report::report(
         args,
         request,
         window,
@@ -437,7 +516,45 @@ fn run_measure(
         secrets(owned, routed, &environment),
         config.backtest.max_exception_days,
         cx,
-    ))
+    );
+    report.warnings.extend(missing);
+    Ok(report)
+}
+
+/// The warnings of a run that asked for grouping keys (`--samples N`) and
+/// measured a result that has none: `samples` stays absent from it, never an
+/// empty list that reads as "no values", and this says why. A result that was
+/// not measured (skipped, unsupported, unreachable) has no keys to give and
+/// says nothing here.
+pub fn samples_missing(
+    samples: u32,
+    results: &[opentide_compile::backtest::BacktestResult],
+) -> Vec<String> {
+    if samples == 0 {
+        return Vec::new();
+    }
+    results
+        .iter()
+        .filter(|result| result.measurement.fidelity.is_some() && result.samples.is_empty())
+        .filter_map(|result| {
+            let why = match result.measurement.plan {
+                Some(opentide_compile::backtest::PlanKind::Native) => {
+                    "the platform's own backtest returns no grouping keys"
+                }
+                _ if result.measurement.interval.is_some() => {
+                    "the result is extrapolated from a sample of runs"
+                }
+                _ if !result.measurement.grouped => "the rule's alerts are not grouped by a column",
+                // A grouped rule that raised no alert has no value to list:
+                // an empty list, which is the answer.
+                _ => return None,
+            };
+            Some(format!(
+                "--samples: no grouping keys for {} on {}: {why}",
+                result.rule.name, result.tenant
+            ))
+        })
+        .collect()
 }
 
 /// The values of the variables the measured tenants' setups name, which no

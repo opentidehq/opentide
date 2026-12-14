@@ -66,6 +66,7 @@ fn extracted() -> Extracted {
         not_counted: None,
         append_search: None,
         scope: Vec::new(),
+        reads_tenant_default: false,
     }
 }
 
@@ -218,6 +219,7 @@ fn run_with(
         window: &window,
         budget,
         cache,
+        samples: 0,
     };
     tokio::runtime::Builder::new_current_thread()
         .enable_time()
@@ -855,6 +857,7 @@ fn a_cancelled_run_sends_nothing_and_a_cancelled_search_in_flight_is_dropped() {
         window: &window,
         budget: None,
         cache: &NoCache,
+        samples: 0,
     };
     let result = tokio::runtime::Builder::new_current_thread()
         .enable_time()
@@ -1048,6 +1051,7 @@ fn a_window_longer_than_the_retention_is_clipped_to_where_the_data_begins() {
         window: &long,
         budget: None,
         cache: &NoCache,
+        samples: 0,
     };
     let measured = tokio::runtime::Builder::new_current_thread()
         .enable_time()
@@ -1163,6 +1167,7 @@ fn the_key_holds_the_alert_model() {
         window: &window,
         budget: None,
         cache: &cache,
+        samples: 0,
     };
     tokio::runtime::Builder::new_current_thread()
         .enable_time()
@@ -1543,6 +1548,7 @@ fn execute_runs_the_real_simulator() {
         window: &window,
         budget: None,
         cache: &NoCache,
+        samples: 0,
     };
     let measured = tokio::runtime::Builder::new_current_thread()
         .enable_time()
@@ -2086,6 +2092,7 @@ fn a_sampled_guardrail_is_crossed_when_the_busiest_days_upper_bound_is() {
             window: &window,
             budget: None,
             cache: &NoCache,
+            samples: 0,
         };
         tokio::runtime::Builder::new_current_thread()
             .enable_time()
@@ -2127,6 +2134,7 @@ fn misses(
         window: &window,
         budget: None,
         cache,
+        samples: 0,
     };
     tokio::runtime::Builder::new_current_thread()
         .enable_time()
@@ -2320,6 +2328,7 @@ fn a_sampled_window_starts_at_the_first_run_of_the_population_that_has_data() {
         window: &long,
         budget: None,
         cache: &NoCache,
+        samples: 0,
     };
     let measured = tokio::runtime::Builder::new_current_thread()
         .enable_time()
@@ -2458,6 +2467,69 @@ fn a_search_that_times_out_is_still_a_lower_bound_beside_a_presence_count() {
     assert_eq!(measured.lower_bound, [LowerBound::TimedOut]);
     // The presence count that answered is still read.
     assert_eq!(measured.source_events, Some(5));
+}
+
+/// A count of the tenant's default sources, as the planner asks it for a rule
+/// that names none.
+fn default_source_query() -> PlannedQuery {
+    let mut query = scope_source_query();
+    let PlannedRequest::Source(request) = &mut query.request else {
+        unreachable!("a source query");
+    };
+    request.origin = opentide_connectors::backtest::SourceOrigin::TenantDefault;
+    request.scope = Vec::new();
+    query
+}
+
+fn with_default_source() -> Plan {
+    let mut folded = folded_one(14);
+    folded.queries.push(default_source_query());
+    folded
+}
+
+#[test]
+fn a_default_count_of_zero_is_zero_and_of_some_is_their_sum_for_a_backtester_that_reads_it() {
+    for (answer, expected) in [((0, false), 0), ((9, false), 9)] {
+        let mut fake = fake_of(THREE_DAYS);
+        fake.counts_scope = true;
+        fake.source = Box::new(move |_, request| {
+            assert_eq!(
+                request.origin,
+                opentide_connectors::backtest::SourceOrigin::TenantDefault
+            );
+            Ok(SourceEvents {
+                events: answer.0,
+                partial: answer.1,
+            })
+        });
+        let measured = run_all(
+            &fake,
+            &Rig::new("default-count"),
+            &with_default_source(),
+            None,
+            &NoCache,
+        )
+        .unwrap();
+        assert_eq!(measured.source_events, Some(expected));
+        assert_eq!(fake.calls().2, 1);
+    }
+}
+
+#[test]
+fn a_default_count_is_not_sent_to_a_backtester_that_reads_no_default_and_stays_unknown() {
+    let fake = source_fake(&[(0, false)]);
+    assert!(!fake.counts_scope);
+    let measured = run_all(
+        &fake,
+        &Rig::new("default-unserved"),
+        &with_default_source(),
+        None,
+        &NoCache,
+    )
+    .unwrap();
+    assert_eq!(measured.source_events, None);
+    assert_eq!(fake.calls().2, 0);
+    assert_eq!(measured.alerts, 3);
 }
 
 #[test]
@@ -2777,6 +2849,7 @@ fn run_retention(name: &str, error: fn() -> ConnectorError) -> Result<Measuremen
         window: &window,
         budget: None,
         cache: &NoCache,
+        samples: 0,
     };
     let rig = Rig::new(name);
     tokio::runtime::Builder::new_current_thread()
@@ -2881,6 +2954,7 @@ fn run_scoped_with(
         window: &window,
         budget: None,
         cache: &NoCache,
+        samples: 0,
     };
     tokio::runtime::Builder::new_current_thread()
         .enable_time()
@@ -3172,7 +3246,10 @@ fn a_failed_scope_read_is_never_a_job_that_may_remain() {
 #[test]
 fn the_cause_of_a_wrapped_unsupported_scope_is_the_scope() {
     let why = UnsupportedScope::DataViewUnreadable;
-    let wrapped = ExecError::JobMayRemain(Box::new(ExecError::Unsupported(why)));
+    let wrapped = ExecError::JobMayRemain {
+        error: Box::new(ExecError::Unsupported(why)),
+        jobs: vec!["a job".to_owned()],
+    };
     assert!(wrapped.job_may_remain());
     assert!(matches!(wrapped.cause(), ExecError::Unsupported(found) if *found == why));
     assert_eq!(wrapped.reason(), why.as_str());
@@ -3254,6 +3331,7 @@ fn an_execution_given_the_retention_does_not_ask_again() {
         window: &window,
         budget: None,
         cache: &NoCache,
+        samples: 0,
     };
     let asked = fake_of(THREE_DAYS);
     let rig = Rig::new("known-asked");
@@ -3294,4 +3372,202 @@ fn an_execution_given_the_retention_does_not_ask_again() {
     .unwrap();
     assert_eq!(known.retention_calls.load(Ordering::SeqCst), 0);
     assert_ne!(clipped.window, window, "clipped to where the data begins");
+}
+
+// ---- --samples: the top grouping values ---------------------------------
+
+/// One alert per row, keyed by the row's hour of the day: `h10`, `h11`.
+fn keyed(
+    model: &AlertModel,
+    runs: &[Run],
+    rows: &[Observation],
+    window: &Window,
+) -> Result<Simulated, SimError> {
+    let mut simulated = per_row(model, runs, rows, window)?;
+    for alert in &mut simulated.alerts {
+        alert.key = vec![format!(
+            "h{:02}",
+            alert.at.as_second().div_euclid(3_600) % 24
+        )];
+    }
+    Ok(simulated)
+}
+
+fn run_samples(
+    fake: &Fake,
+    rig: &Rig,
+    plan: &Plan,
+    cache: &dyn Cache,
+    samples: u32,
+) -> Measurement {
+    let extracted = extracted();
+    let window = window();
+    let input = ExecInput {
+        extracted: &extracted,
+        window: &window,
+        budget: None,
+        cache,
+        samples,
+    };
+    tokio::runtime::Builder::new_current_thread()
+        .enable_time()
+        .start_paused(true)
+        .build()
+        .unwrap()
+        .block_on(execute_with(fake, rig.cx(), plan, input, &keyed))
+        .unwrap()
+}
+
+fn pairs(measured: &Measurement) -> Vec<(String, u64)> {
+    measured
+        .samples
+        .iter()
+        .map(|sample| (sample.key.join("/"), sample.alerts))
+        .collect()
+}
+
+const GROUPED: &[&str] = &[
+    "2026-11-21T10:00:00Z",
+    "2026-11-22T10:00:00Z",
+    "2026-11-23T10:00:00Z",
+    "2026-11-21T09:00:00Z",
+    "2026-11-22T09:00:00Z",
+    "2026-11-21T11:00:00Z",
+    "2026-11-21T08:00:00Z",
+];
+
+#[test]
+fn the_folded_replay_returns_the_top_grouping_values_with_ties_broken_by_value() {
+    let fake = fake_of(GROUPED);
+    let rig = Rig::new("samples-folded");
+    let measured = run_samples(&fake, &rig, &folded_one(14), &NoCache, 3);
+    // h10 three alerts, h09 two, then h08 and h11 tie on one: h08 sorts first.
+    assert_eq!(
+        pairs(&measured),
+        [("h10".into(), 3), ("h09".into(), 2), ("h08".into(), 1)]
+    );
+    assert_eq!(measured.samples_asked, 3);
+    assert_eq!(measured.alerts, 7);
+}
+
+#[test]
+fn a_run_by_run_plan_returns_the_same_tallies() {
+    let mut fake = Fake::new(limits(5, None, 500_000));
+    fake.rows = Box::new(|n, _| {
+        Ok(match n {
+            0 => ok_rows(&["2026-11-20T10:00:00Z", "2026-11-20T09:00:00Z"]),
+            _ => ok_rows(&["2026-11-21T10:00:00Z", "2026-11-21T11:00:00Z"]),
+        })
+    });
+    let rig = Rig::new("samples-per-run");
+    let mut per_run = plan(
+        PlanKind::RunByRun,
+        Fidelity::Replayed,
+        vec![
+            rows_query("2026-11-20T00:00:00Z", "2026-11-21T00:00:00Z", Some((0, 0))),
+            rows_query("2026-11-21T00:00:00Z", "2026-11-22T00:00:00Z", Some((0, 1))),
+        ],
+    );
+    per_run.phases[0].runs = daily_runs(2);
+    let measured = run_samples(&fake, &rig, &per_run, &NoCache, 10);
+    assert_eq!(
+        pairs(&measured),
+        [("h10".into(), 2), ("h09".into(), 1), ("h11".into(), 1)]
+    );
+}
+
+#[test]
+fn no_samples_asked_means_none_kept() {
+    let fake = fake_of(GROUPED);
+    let rig = Rig::new("samples-none");
+    let measured = run_samples(&fake, &rig, &folded_one(14), &NoCache, 0);
+    assert_eq!(measured.samples, []);
+    assert_eq!(measured.samples_asked, 0);
+}
+
+#[test]
+fn a_cached_measurement_taken_without_samples_does_not_answer_a_samples_request() {
+    let fake = fake_of(GROUPED);
+    let cache = MemoryCache::new();
+    let rig = Rig::new("samples-cache-miss");
+    let folded = folded_one(14);
+    let first = run_samples(&fake, &rig, &folded, &cache, 0);
+    assert_eq!(first.samples, []);
+    // A miss, not an empty list: the backtester is asked again.
+    let second = run_samples(&fake, &rig, &folded, &cache, 2);
+    assert_eq!(fake.total(), 2);
+    assert_eq!(second.queries_sent, 1);
+    assert_eq!(pairs(&second), [("h10".into(), 3), ("h09".into(), 2)]);
+}
+
+#[test]
+fn a_cached_measurement_with_enough_samples_answers_a_smaller_request() {
+    let fake = fake_of(GROUPED);
+    let cache = MemoryCache::new();
+    let rig = Rig::new("samples-cache-hit");
+    let folded = folded_one(14);
+    run_samples(&fake, &rig, &folded, &cache, 3);
+    let smaller = run_samples(&fake, &rig, &folded, &cache, 1);
+    assert_eq!(fake.total(), 1);
+    assert_eq!(smaller.queries_sent, 0);
+    assert_eq!(pairs(&smaller), [("h10".into(), 3)]);
+    assert_eq!(smaller.samples_asked, 1);
+    // And a request for more than was kept is a miss again.
+    run_samples(&fake, &rig, &folded, &cache, 5);
+    assert_eq!(fake.total(), 2);
+    // A request for none drops the list.
+    let none = run_samples(&fake, &rig, &folded, &cache, 0);
+    assert_eq!(none.samples, []);
+}
+
+#[test]
+fn a_complete_list_answers_a_larger_request_and_a_cut_one_does_not() {
+    let fake = fake_of(GROUPED);
+    let cache = MemoryCache::new();
+    let rig = Rig::new("samples-complete");
+    let folded = folded_one(14);
+    // Asked for 10, the rows hold 4 keys: the list is complete.
+    let first = run_samples(&fake, &rig, &folded, &cache, 10);
+    assert_eq!(first.samples.len(), 4);
+    let larger = run_samples(&fake, &rig, &folded, &cache, 20);
+    assert_eq!(fake.total(), 1);
+    assert_eq!(larger.queries_sent, 0);
+    assert_eq!(larger.samples.len(), 4);
+    // Asked for 2 of 4, the list was cut: it does not answer 3.
+    let cut = MemoryCache::new();
+    run_samples(&fake, &rig, &folded, &cut, 2);
+    assert_eq!(fake.total(), 2);
+    run_samples(&fake, &rig, &folded, &cut, 3);
+    assert_eq!(fake.total(), 3);
+}
+
+#[test]
+fn a_measurement_knows_whether_the_alert_model_groups() {
+    let fake = fake_of(GROUPED);
+    let rig = Rig::new("samples-grouped");
+    assert!(!run_samples(&fake, &rig, &folded_one(14), &NoCache, 1).grouped);
+    let mut grouped = extracted();
+    grouped.model.group_by = vec!["Account".into()];
+    let window = window();
+    let input = ExecInput {
+        extracted: &grouped,
+        window: &window,
+        budget: None,
+        cache: &NoCache,
+        samples: 1,
+    };
+    let measured = tokio::runtime::Builder::new_current_thread()
+        .enable_time()
+        .start_paused(true)
+        .build()
+        .unwrap()
+        .block_on(execute_with(
+            &fake,
+            rig.cx(),
+            &folded_one(14),
+            input,
+            &keyed,
+        ))
+        .unwrap();
+    assert!(measured.grouped);
 }

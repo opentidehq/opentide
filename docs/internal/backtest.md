@@ -728,8 +728,10 @@ deploy, and the query adds only its source filter. A rule that names none gets n
 rules too (the span alone filters it); ES|QL names its index in its `FROM`. A replay of a rule on a data view (the
 `#data_view:` scope marker) asks for its count like any other: the executor resolves the marker to the view's
 indices on every request. A native plan resolves nothing, so it asks for none. A rule that names no scope but reads
-the tenant's default (a Graylog rule with no `streams`, an Elastic KQL, EQL or Lucene rule with no `index`) gets no
-count: its presence reads `unknown` (follow-up).
+the tenant's default (`Extracted::reads_tenant_default`: a Graylog rule with no `streams`, an Elastic KQL, EQL or
+Lucene rule with no `index`) asks for a count of that default (`SourceOrigin::TenantDefault`), served by the
+backtesters that count a scope; a tenant that sets no default leaves it unanswered (`None`), and an ES|QL rule,
+which names its source in its `FROM`, never asks. A query that names a source keeps its own `Query` count.
 
 **Time-relative text.** A text that reads the clock is rebased per run (`Rebase::Rewritten`), left to the
 platform (`Rebase::JobParameter`), or replayed as written with `time_relative_query` and `estimated`.
@@ -1021,9 +1023,8 @@ tenant's default otherwise. Every other platform names its sources in the query 
   A rule with `stream_categories` is `Unsupported` at extraction: the deployed definition searches every stream of each
   category, and the search API is not recorded to take them, so the replay would read the listed streams or, with none,
   every stream.
-- **Data presence is not wired here.** No production plan sends a `SourceRequest` for Elastic or Graylog yet (#3763), so the
-  scope precedence in `source_events` is reached from tests only. When #3763 wires it, a native data-view plan's count
-  carries the marker and is dropped as auxiliary, which is safe and wants a test there.
+- **Data presence.** The planner asks for the count of a block's scope, a data view's resolved indices and the tenant's
+  default (`SourceOrigin::{Scope, TenantDefault}`, below). A native data-view plan asks for none, because it resolves nothing.
 - **Tests.** `crates/opentide-compile/tests/backtest_scope.rs` (extraction agrees with the compiler's body and
   `stream_aliases`), the extraction unit tests and fixtures, the planner's scope test, the executor tests of `scope`
   (`backtest_exec.rs`), and `backtest_elastic.rs`/`backtest_graylog.rs` (a block-named index or stream is the one queried; each
@@ -1050,6 +1051,10 @@ starts (also **unverified**). The anchor moves nothing for a cron expression, wh
 **Not modelled, each named** (`NotModelled`, never a guess): an interval of zero, a time zone the database does not have, an expression
 or rule it cannot read, a Quartz `W`, a recurrence rule with `COUNT`, `BYMONTH`, `BYMONTHDAY`, `BYYEARDAY`, `BYWEEKNO`, `BYSETPOS` or an
 ordinal `BYDAY`, `MONTHLY` and `YEARLY`, and more than 1,000,000 runs. A 1-minute interval over 90 days is 129,600 runs.
+The command reports each as the rule being `unsupported` at `info` (exit 0 when nothing else fails), with the part's own words as the
+cause and nothing sent to the tenant, backtest 1.7's "no backtest for the platform, the rule's type, or its schedule"; never `unreachable`,
+which is for a tenant that cannot be reached and fails the gate. (The SDK's `plan` still raises `not_modelled` for a part that is not
+filled in yet and `operation_unsupported` for a refusal.)
 
 ## 04e. Zones
 
@@ -1075,7 +1080,7 @@ the clock of its zone (`schedule/zone.rs`); the refusal of a Datadog rule in a z
   its second), so a half-hour change keeps its minute; a `MINUTELY` or `SECONDLY` rule steps in elapsed time and reads a gap's nominal
   times for a `BYHOUR`. **`INTERVAL` over 1** (`HOURLY`, `MINUTELY`, `SECONDLY`, with or without `BYHOUR`) steps in elapsed time where RFC 5545 steps on the local
   clock, and the two differ after any change of the clock, so it is not modelled whenever the zone changes its offset anywhere from the
-  start to the window's end, gap or fold: the refusal names the schedule, the zone and the first change, and is a result of `unsupported` for the rule (`NotModelled::refusal`, `PlanRuleError::Unsupported`, `operation_unsupported` in the SDK), never a stub (`not_modelled`). In UTC, or in a window with no change since
+  start to the window's end, gap or fold: the refusal names the schedule, the zone and the first change, and is `unsupported` for the rule (`NotModelled::refusal`, `PlanRuleError::Unsupported`, `operation_unsupported` in the SDK, as every planning `NotModelled` is in the command). In UTC, or in a window with no change since
   the start, it runs; the search begins a day before the start, since a start the clock skips resolves to after its change. A run whose time on the clock is before the start's own is not in the series (RFC 5545 reads `DTSTART` on the clock), so a start inside a fold or just after a gap keeps none of the earlier local times. The fixed-hour rule is `jiff`'s `compatible` and RFC 5545's for a
   `DTSTART`. **Unverified**: no vendor states any of it (Splunk, Graylog's Quartz, Datadog), and RFC 5545 section 3.3.10 would drop a
   recurrence instance in the gap. The plan says so (Datadog and Graylog add a note when the zone is not UTC). A Datadog `start` is a

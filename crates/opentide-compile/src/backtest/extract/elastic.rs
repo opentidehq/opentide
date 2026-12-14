@@ -76,6 +76,9 @@ pub(super) fn extract(block: &Json, tenant_setup: &Json) -> Result<Extracted, Un
         .unwrap_or(false);
 
     let scope = scope(block, kind);
+    // An ES|QL rule names its sources in its `FROM`; any other falls back on the
+    // tenant's `index` list when the block names none (and no data view).
+    let default = scope.is_empty() && kind != "esql";
     Ok(Extracted {
         schedule,
         model,
@@ -89,6 +92,7 @@ pub(super) fn extract(block: &Json, tenant_setup: &Json) -> Result<Extracted, Un
         }),
         append_search: None,
         scope,
+        reads_tenant_default: default,
     })
 }
 
@@ -1058,6 +1062,33 @@ mod tests {
             note(&with("query", r#""index":["a"]"#), r#"{"index":["t"]}"#).as_deref(),
             Some("the rule reads a")
         );
+    }
+
+    fn reads_default(block: &str, setup: &str) -> bool {
+        extract(&Json::parse(block).unwrap(), &Json::parse(setup).unwrap())
+            .unwrap()
+            .reads_tenant_default
+    }
+
+    #[test]
+    fn a_rule_reads_the_tenants_default_index_exactly_when_it_names_no_source() {
+        let setup = r#"{"index":["t"]}"#;
+        // Kibana KQL, Lucene and EQL rules with no index read the tenant's.
+        assert!(reads_default(&query("query"), setup));
+        assert!(reads_default(&query("eql"), setup));
+        assert!(reads_default(&with("query", r#""index":[]"#), setup));
+        // An index, a data view (which wins over an index) or an ES|QL `FROM`
+        // names the source: nothing is the tenant's default.
+        assert!(!reads_default(&with("query", r#""index":["a"]"#), setup));
+        assert!(!reads_default(
+            &with("query", r#""data_view_id":"dv-1""#),
+            setup
+        ));
+        assert!(!reads_default(
+            &with("query", r#""index":["a"],"data_view_id":"dv-1""#),
+            setup
+        ));
+        assert!(!reads_default(&query("esql"), setup));
     }
 
     fn scope_of(block: &str, setup: &str) -> Vec<String> {

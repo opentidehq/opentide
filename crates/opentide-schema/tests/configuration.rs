@@ -1435,6 +1435,20 @@ fn read_model<T: opentide_schema::FromNode>(text: &str) -> T {
     value.unwrap()
 }
 
+/// Elastic's tenant `index` is a list (`specs/platforms/elastic-1.0.md`, Tenant
+/// setup): one string is not a list of one, so the connectors read it as a
+/// list and the file that writes a string is refused at load.
+#[test]
+fn elastic_tenant_index_is_a_list_and_a_string_is_refused() {
+    use opentide_schema::configuration::models::ElasticSetup;
+    let base = "url = \"u\"\nelasticsearch_url = \"e\"\napi_key = \"$ELASTIC_KEY\"\n";
+    let listed: ElasticSetup = read_model(&format!("{base}index = [\"logs-*\"]\n"));
+    assert_eq!(listed.index, Some(vec!["logs-*".to_owned()]));
+    let (value, errors) = model_of::<ElasticSetup>(&format!("{base}index = \"logs-*\"\n"));
+    assert!(value.is_none(), "{value:?}");
+    assert!(!errors.is_empty());
+}
+
 #[test]
 fn the_models_defaults_are_their_documented_values() {
     // #1614: the defaults a file that leaves the key out gets.

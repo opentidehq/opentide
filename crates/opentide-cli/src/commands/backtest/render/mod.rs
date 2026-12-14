@@ -211,10 +211,13 @@ pub fn reproduce(result: &BacktestResult) -> String {
     format!("opentide backtest --uuid {uuid} --tenant {tenant} --samples 5")
 }
 
-/// `text` on one line, with control characters as spaces: a tenant chooses its
-/// keys and its values.
+/// `text` on one line, with control characters as spaces and the bidirectional
+/// overrides and isolates (U+202A to U+202E, U+2066 to U+2069) dropped: a
+/// tenant chooses its keys and its values, and an override would reorder what
+/// follows it in a terminal.
 pub fn flat(text: &str) -> String {
     text.chars()
+        .filter(|character| !matches!(character, '\u{202A}'..='\u{202E}' | '\u{2066}'..='\u{2069}'))
         .map(|character| {
             if character.is_control() {
                 ' '
@@ -254,6 +257,17 @@ pub fn key_text(sample: &Sample) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn flat_turns_control_characters_into_spaces_and_drops_bidi_overrides() {
+        assert_eq!(flat("a\nb\tc\u{1b}[31md\r"), "a b c [31md ");
+        assert_eq!(
+            flat("host\u{202E}evil\u{202C}\u{2066}x\u{2069}"),
+            "hostevilx"
+        );
+        // Other text, accents and right-to-left letters included, is kept.
+        assert_eq!(flat("é שלום"), "é שלום");
+    }
 
     #[test]
     fn a_format_parses_from_its_exact_name_only() {

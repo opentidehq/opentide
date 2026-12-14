@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import re
 import threading
 import time
 from collections.abc import Coroutine, Iterator
@@ -391,8 +392,10 @@ def test_half_a_budget_is_a_usage_error() -> None:
 
 
 def test_a_timeout_that_passes_is_an_incomplete_result_not_an_error() -> None:
-    with console(THREE_DAYS) as url:
-        result = run(connect(url).backtest(RULE, window="3d", now=NOW, timeout=0.0))
+    # A tenant that never answers: the deadline, not a race with a fast
+    # answer, ends the run.
+    with console(THREE_DAYS, stall=True) as url:
+        result = run(connect(url).backtest(RULE, window="3d", now=NOW, timeout=0.3))
     assert result.status == "incomplete"
     assert result.lower_bound == ["timed_out"]
     assert result.is_lower_bound is True
@@ -668,6 +671,43 @@ def test_a_budget_the_command_would_refuse_is_a_usage_error_and_nothing_is_sent(
         assert Console.asked == []
 
 
+def test_a_number_past_the_machines_width_is_a_usage_error_never_an_overflow_error() -> None:
+    for options in (
+        {"max_queries_per_rule": 2**70},
+        {"max_queries_per_rule": 2**33},
+        {"phases": 2**64},
+        {"phases": 2**2000},
+    ):
+        with pytest.raises(OpentideError) as raised:
+            plan(RULE, "sentinel_one", now=NOW, **options)
+        assert raised.value.code == "usage_invalid_value", options
+        # A positive count is not "from 0 up": the message names its range.
+        assert "from 1 to 4294967295" in str(raised.value), options
+    with console(THREE_DAYS) as url:
+        connection = connect(url)
+        for options in (
+            {"budget_daily_mean": 1.0, "budget_daily_peak": 2**70},
+            {"budget_daily_mean": 2**2000, "budget_daily_peak": 1},
+            {"timeout": 2**2000},
+            {"max_queries_per_rule": 2**70},
+        ):
+            with pytest.raises(OpentideError) as raised:
+                run(connection.backtest(RULE, window="3d", now=NOW, **options))
+            assert raised.value.code == "usage_invalid_value", options
+        assert Console.asked == []
+
+
+def test_each_half_of_a_budget_pair_names_the_one_that_is_missing() -> None:
+    with console(THREE_DAYS) as url:
+        connection = connect(url)
+        with pytest.raises(OpentideError) as raised:
+            run(connection.backtest(RULE, now=NOW, budget_daily_mean=1.0))
+        assert "budget_daily_mean: needs budget_daily_peak" in str(raised.value)
+        with pytest.raises(OpentideError) as raised:
+            run(connection.backtest(RULE, now=NOW, budget_daily_peak=1))
+        assert "budget_daily_peak: needs budget_daily_mean" in str(raised.value)
+
+
 def test_a_window_between_two_days_that_is_too_long_says_it_without_the_commands_flags() -> None:
     with pytest.raises(OpentideError) as raised:
         plan(RULE, "sentinel_one", from_date="2026-01-01", to_date="2026-04-02", now=NOW)
@@ -691,3 +731,161 @@ def test_a_rule_from_a_file_names_its_path_in_the_document(tmp_path: Path) -> No
         from_text = run(connect(url).backtest(RULE, window="3d", now=NOW))
     assert from_file.document["rule"]["path"] == str(file)
     assert from_text.document["rule"]["path"] == ""
+
+
+class _LeftAJob:
+    """A native connection whose backtest failed and left a job on the tenant."""
+
+    async def backtest(self, *_args: object, **_kwargs: object) -> str:
+        from opentide._native.sdk import SdkError
+
+        raise SdkError(
+            "tenant_unreachable",
+            "datadog: tenant prod is unreachable",
+            None,
+            None,
+            None,
+            [],
+            None,
+            [],
+            ["opentide backtest: Rule [run-1] (job j-1)"],
+        )
+
+
+def test_a_failed_backtest_that_left_a_job_names_it_on_the_error() -> None:
+    """Backtest 1.4: the job's name is on the error, never in a report."""
+    connection = Connection(_LeftAJob())  # ty: ignore[invalid-argument-type]  # a stand-in for the native connection
+    with pytest.raises(OpentideError) as raised:
+        run(connection.backtest(RULE))
+    error = raised.value
+    assert error.code == "tenant_unreachable"
+    assert error.jobs == ["opentide backtest: Rule [run-1] (job j-1)"]
+    assert error.job_may_remain is True
+    assert "run-1" not in str(error)
+    plain = OpentideError("tenant_unreachable", "down")
+    assert (plain.jobs, plain.job_may_remain) == ([], False)
+
+
+# --------------------------------------------------------------------------
+# A Datadog historical job under native_jobs (backtest 1.4)
+# --------------------------------------------------------------------------
+
+DATADOG_RULE = """name: Datadog jobs
+metadata:
+  uuid: 00000000-0000-4000-8051-000000000001
+  schema: rule::1.0
+configurations:
+  datadog:
+    schema: platform::datadog::1.0
+    status: PRODUCTION
+    queries:
+      - query: source:cloudtrail @evt.name:ConsoleLogin @evt.outcome:Failure
+    cases:
+      - condition: a > 5
+        notify: [soc]
+"""
+#: The rule as a deploy sends it to Datadog: what a historical job is made from.
+DATADOG_COMPILED = json.dumps(
+    {
+        "name": "Datadog jobs",
+        "queries": [{"name": "a", "query": "source:cloudtrail", "aggregation": "count"}],
+        "cases": [{"name": "", "status": "high", "condition": "a > 5", "notifications": ["@soc"]}],
+    }
+)
+JOBS = "/api/v2/siem-historical-detections/jobs"
+
+
+class DatadogRefusingToDelete(BaseHTTPRequestHandler):
+    """A Datadog tenant whose job fails the rule and cannot be cancelled or
+    deleted: it records each request."""
+
+    seen: list[str] = []
+    protocol_version = "HTTP/1.1"
+
+    def log_message(self, format: str, *args: Any) -> None:
+        return
+
+    def _answer(self) -> None:
+        path = self.path.split("?")[0]
+        type(self).seen.append(f"{self.command} {path}")
+        length = int(self.headers.get("Content-Length") or 0)
+        if length:
+            self.rfile.read(length)
+        status, body = 404, {}
+        if self.command == "GET" and path == "/api/v1/logs/config/indexes":
+            status, body = 200, {"indexes": [{"name": "main", "num_retention_days": 15}]}
+        elif self.command == "POST" and path == JOBS:
+            status, body = 201, {"data": {"id": "job-1", "type": "historicalDetectionsJob"}}
+        elif self.command == "GET" and path == f"{JOBS}/job-1":
+            status = 200
+            body = {
+                "data": {
+                    "id": "job-1",
+                    "type": "historicalDetectionsJob",
+                    "attributes": {
+                        "jobName": "x",
+                        "jobStatus": "failed",
+                        "failure": {"reason": "rule_configuration", "hint": "vendor-words"},
+                    },
+                }
+            }
+        elif self.command == "PATCH" and path == f"{JOBS}/job-1/cancel":
+            status = 409
+        elif self.command == "DELETE" and path == f"{JOBS}/job-1":
+            status = 403
+        payload = json.dumps(body).encode()
+        self.send_response(status)
+        self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Length", str(len(payload)))
+        self.end_headers()
+        self.wfile.write(payload)
+
+    do_GET = do_POST = do_PATCH = do_DELETE = _answer
+
+
+def test_a_datadog_tenant_with_native_jobs_runs_its_job_and_a_failed_one_names_itself() -> None:
+    """`native_jobs = true` reaches the backtester through the Python SDK too
+    (the connection tells it what the table allows): the job is created, and a
+    job that cannot be deleted is on the error, never in its message."""
+    from opentide import Workspace
+
+    DatadogRefusingToDelete.seen = []
+    server = ThreadingHTTPServer(("127.0.0.1", 0), DatadogRefusingToDelete)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    try:
+        url = f"http://127.0.0.1:{server.server_address[1]}"
+        workspace = Workspace.from_files(
+            "/ws",
+            {
+                ".opentide/configurations/platforms/datadog.toml": (
+                    "[platform]\nenabled = true\n\n"
+                    '[[tenants]]\nname = "prod"\n[tenants.setup]\n'
+                    f'api_url = "{url}"\napi_key = "$DD_API"\napp_key = "$DD_APP"\n'
+                    "[tenants.backtest]\nnative_jobs = true\n"
+                )
+            },
+        )
+        connection = Connection.open(
+            workspace.tenants("datadog")[0],
+            environment={"DD_API": "api-3665-secret", "DD_APP": "app-3665-secret"},
+        )
+        with pytest.raises(OpentideError) as raised:
+            run(connection.backtest(DATADOG_RULE, compiled=DATADOG_COMPILED, window="3d", now=NOW))
+    finally:
+        server.shutdown()
+        server.server_close()
+    error = raised.value
+    assert error.code == "tenant_refused"
+    assert error.job_may_remain is True
+    assert len(error.jobs) == 1
+    job = r"opentide backtest: Datadog jobs \[[0-9a-f]+\] \(job job-1\)"
+    assert re.fullmatch(job, error.jobs[0])
+    seen = DatadogRefusingToDelete.seen
+    assert seen.count(f"POST {JOBS}") == 1
+    assert seen.count(f"PATCH {JOBS}/job-1/cancel") == 1
+    assert seen.count(f"DELETE {JOBS}/job-1") == 1
+    assert "job-1" not in str(error)
+    assert "Datadog jobs [" not in str(error)
+    assert "vendor-words" not in str(error)
+    assert "secret" not in str(error)
