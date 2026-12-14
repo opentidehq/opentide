@@ -2063,8 +2063,12 @@ fn the_command_sends_the_query_plan_rule_plans_for_a_rule_with_a_modifier() {
     let key = PlatformKey::from(opentide_schema::platforms::PlatformId::Sentinel);
     let now = NOW.parse().unwrap();
     let window = Window::ending_before(now, 14);
+    let registry = opentide_connectors::builtin();
     let planned = plan_rule(&RuleInput {
         rule: &rule,
+        backtester: opentide_connectors::backtest::rule::backtester_of(&registry, "sentinel")
+            .unwrap(),
+        rule_uuid: &rule.uuid,
         platform: "sentinel",
         tenant: "prod",
         setup: &CompileJson::Null,
@@ -2084,4 +2088,29 @@ fn the_command_sends_the_query_plan_rule_plans_for_a_rule_with_a_modifier() {
         sent.iter().all(|query| query == planned_text),
         "sent {sent:?}, planned {planned_text:?}"
     );
+}
+
+/// The planner keeps to the limits of the registry's own backtester, the ones
+/// the executor runs: a tenant that answers at most 7 days at a time is asked
+/// for a 14-day window in two reads, not in the one the built-in platform's
+/// larger limit would allow.
+#[test]
+fn the_registrys_limits_reach_the_planner() {
+    let ws = workspace(
+        &[("a", rule(1, &sentinel_block("PRODUCTION", 4688)))],
+        TIGHT,
+    );
+    let scripted = Scripted::new(&[(4688, 2)]);
+    let report = run(
+        ws.path(),
+        &scripted,
+        &Args {
+            tenants: vec!["prod".into()],
+            ..all()
+        },
+    );
+    assert_eq!(rows(&report), vec![row(1, "prod", "within", "off")]);
+    // Six reads at the 7-day limit the registry gives; the built-in Sentinel's
+    // 30 days would take five.
+    assert_eq!(scripted.texts("rows").len(), 6);
 }

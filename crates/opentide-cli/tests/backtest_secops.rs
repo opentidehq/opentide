@@ -121,8 +121,11 @@ fn a_yara_l_rule_is_planned_natively_and_measured_through_the_test_rule_only() {
         result.get("fidelity").and_then(Json::as_str),
         Some("native")
     );
-    assert!(
-        result.get("alerts").and_then(Json::as_i64).unwrap() >= 1,
+    // The one detection the tenant answered, in one call of the test rule.
+    assert_eq!(result.get("alerts"), Some(&Json::Int(1)), "{result:?}");
+    assert_eq!(
+        result.get("queries_sent"),
+        Some(&Json::Int(1)),
         "{result:?}"
     );
 

@@ -28,7 +28,7 @@ print(planned.plan, planned.fidelity, planned.window.days, planned.queries)
 
 `plan` is the command's `--plan`: `native` (the vendor's engine replays the rule), `folded` (one query, the simulator assigns rows to runs), `per_run` (one query per run) or `estimate` (a streaming rule, one search and client-side grouping), the fidelity it is expected to reach (`native`, `replayed`, `estimated`), and the `notes` and `warnings` that explain it. `planned.document` holds the whole document.
 
-A platform without a backtest raises `operation_unsupported`; a platform that is not built in, a rule with no block for it, or an invalid window raises `usage_invalid_value`. A part of the backtest that is not filled in yet raises `not_modelled`, never a made-up plan.
+A rule that holds no search (a Google SecOps YARA-L detection) is replayed by the platform's own engine or not at all: it needs `compiled`, or `plan` and `backtest` raise `operation_unsupported` rather than plan an empty estimate. A platform without a backtest raises `operation_unsupported`; a platform that is not built in, a rule with no block for it, or an invalid window raises `usage_invalid_value`. A part of the backtest that is not filled in yet raises `not_modelled`, never a made-up plan.
 
 ## Measure a rule
 

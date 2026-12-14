@@ -665,6 +665,11 @@ async fn measure_rule(
     let planning = |retention| {
         plan_rule(&RuleInput {
             rule,
+            // The registry's own backtester, whose limits the executor runs.
+            backtester,
+            // The head's uuid seeds the sample of the head and of its base
+            // alike, though a change edits `metadata.uuid`.
+            rule_uuid: &entry.rule.uuid,
             platform: entry.platform.as_str(),
             tenant: &entry.tenant,
             setup: &setup,
