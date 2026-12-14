@@ -4,7 +4,8 @@
 //!
 //! A folder's files are read this way: each `.toml` file at
 //! the top (but `sharing.toml`, which merges block by block,
-//! [`super::sharing`]) under its name without `.toml`, and each folder at the
+//! [`super::sharing`], and `backtest.toml`, whose arrays merge by name and
+//! whole, [`super::backtest`]) under its name without `.toml`, and each folder at the
 //! top that is not hidden (`.x`) or private (`__x`) as a table of its
 //! `.toml` files by stem. `systems`, the name 0.x used, is read as an alias
 //! of `platforms`: a layer's `systems` table merges into `platforms`, and the
@@ -293,7 +294,7 @@ fn fetch(folder: &Folder, parsed: &mut usize) -> Result<NodeRef, ResolveError> {
     };
     for name in names {
         if let Some((_, text)) = folder.files.iter().find(|(path, _)| path == name) {
-            if !checks::is_toml(name) || name == "sharing.toml" {
+            if !checks::is_toml(name) || checks::READ_BY_OWN_LAYERING.contains(&name) {
                 continue;
             }
             let key = name.strip_suffix(".toml").unwrap_or(name);
@@ -433,7 +434,12 @@ mod tests {
         assert!(json.get("systems").is_none());
         assert!(json["platforms"]["splunk"].is_object());
         assert!(json.get("sharing").is_none());
-        assert_eq!(resolved.parsed, bundled::FILES.len() - 1);
+        assert!(json.get("backtest").is_none());
+        // Every file but the two with a layering of their own.
+        assert_eq!(
+            resolved.parsed,
+            bundled::FILES.len() - checks::READ_BY_OWN_LAYERING.len()
+        );
     }
 
     /// The resolved configuration of a workspace folder holding `files`.
@@ -522,7 +528,10 @@ mod tests {
         assert!(json.get("systems").is_none());
         assert_eq!(json["empty"], serde_json::json!({}));
         assert!(json.get(".hidden").is_none());
-        assert_eq!(resolved.parsed, bundled::FILES.len() - 1 + 3);
+        assert_eq!(
+            resolved.parsed,
+            bundled::FILES.len() - checks::READ_BY_OWN_LAYERING.len() + 3
+        );
     }
 
     #[test]
