@@ -218,24 +218,24 @@ Releases up to 0.28.0 installed the vendors' Python SDKs (`azure-identity`, `azu
 
 These `--platform` values are built into the package:
 
-| `--platform` | Product |
-|--------------|---------|
-| `sentinel` | Microsoft Sentinel |
-| `microsoft_defender` | Microsoft Defender |
-| `elastic` | Elastic Security |
-| `splunk` | Splunk Enterprise Security |
-| `sentinel_one` | SentinelOne |
-| `carbon_black_cloud` | Carbon Black Cloud |
-| `crowdstrike` | CrowdStrike Falcon |
-| `harfanglab` | HarfangLab |
-| `sysdig` | Sysdig Secure (Falco) |
-| `bitdefender` | Bitdefender GravityZone |
-| `graylog` | Graylog |
-| `exabeam` | Exabeam New-Scale SIEM |
-| `google_secops` | Google Security Operations (YARA-L 2.0) |
-| `datadog` | Datadog Cloud SIEM (Datadog search syntax) |
+| `--platform` | Product | Backtest |
+|--------------|---------|----------|
+| `sentinel` | Microsoft Sentinel | pending (replayed) |
+| `microsoft_defender` | Microsoft Defender | pending (replayed) |
+| `elastic` | Elastic Security | pending (native) |
+| `splunk` | Splunk Enterprise Security | pending (replayed) |
+| `sentinel_one` | SentinelOne | pending (estimated) |
+| `carbon_black_cloud` | Carbon Black Cloud | pending (estimated) |
+| `crowdstrike` | CrowdStrike Falcon | pending (replayed) |
+| `harfanglab` | HarfangLab | no |
+| `sysdig` | Sysdig Secure (Falco) | no |
+| `bitdefender` | Bitdefender GravityZone | no |
+| `graylog` | Graylog | pending (replayed) |
+| `exabeam` | Exabeam New-Scale SIEM | pending (replayed) |
+| `google_secops` | Google Security Operations (YARA-L 2.0) | pending (native) |
+| `datadog` | Datadog Cloud SIEM (Datadog search syntax) | pending (estimated) |
 
-See [Platforms](./concepts/platforms.md) for deploy vs query-validation capabilities.
+See [Platforms](./concepts/platforms.md) for deploy vs query-validation capabilities. `pending` in the Backtest column is the fidelity the platform's [backtest](../cli/backtest.md) targets; no platform has shipped one yet, and `opentide backtest` stays hidden until one has.
 
 ## Contributing to opentide
 

@@ -144,6 +144,18 @@ fn extension_recommendation(recommended: &JsonValue) -> Check {
 
 const OPENTIDE_DIR: &str = ".opentide";
 
+/// What a platform's `backtest` capability reads in the checklist:
+/// `unsupported`, `pending: <fidelity>` (a backtester targeted, none shipped)
+/// or the fidelity of the one that has.
+fn backtest_note(id: &str) -> String {
+    use opentide_schema::platforms::BacktestSupport;
+    match opentide_schema::platforms::get(id).map(|platform| platform.backtest) {
+        Some(BacktestSupport::Pending(fidelity)) => format!("pending: {fidelity}"),
+        Some(BacktestSupport::Available(fidelity)) => fidelity.to_string(),
+        Some(BacktestSupport::Unsupported) | None => "unsupported".to_owned(),
+    }
+}
+
 /// One line of the checklist.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Check {
@@ -1178,7 +1190,14 @@ impl Doctor<'_> {
         Check::new(
             "platforms_enabled",
             "pass",
-            format!("Enabled: {}", enabled.join(", ")),
+            format!(
+                "Enabled: {}",
+                enabled
+                    .iter()
+                    .map(|id| format!("{id} (backtest {})", backtest_note(id)))
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            ),
         )
     }
 
@@ -2983,7 +3002,10 @@ mod tests {
             get("configuration"),
             [("pass", "1 configuration file loads")]
         );
-        assert_eq!(get("platforms_enabled"), [("pass", "Enabled: elastic")]);
+        assert_eq!(
+            get("platforms_enabled"),
+            [("pass", "Enabled: elastic (backtest pending: native)")]
+        );
         assert!(get("platform_sdk").is_empty());
         assert_eq!(
             get("credentials"),
@@ -3458,5 +3480,15 @@ mod tests {
                 .starts_with(".vscode/settings.json maps objects to .opentide/schemas/opentide.schema.json in yaml.schemas"),
             "{settings:?}"
         );
+    }
+
+    #[test]
+    fn a_platform_s_backtest_capability_reads_by_state_and_fidelity() {
+        // One per arm of the registry's three states, through real platforms.
+        assert_eq!(backtest_note("sentinel"), "pending: replayed");
+        assert_eq!(backtest_note("elastic"), "pending: native");
+        assert_eq!(backtest_note("datadog"), "pending: estimated");
+        assert_eq!(backtest_note("harfanglab"), "unsupported");
+        assert_eq!(backtest_note("not-a-platform"), "unsupported");
     }
 }

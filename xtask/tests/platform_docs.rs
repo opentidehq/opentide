@@ -19,7 +19,7 @@
 use std::collections::BTreeSet;
 use std::path::PathBuf;
 
-use opentide_schema::platforms::{PLATFORMS, Platform};
+use opentide_schema::platforms::{BacktestSupport, PLATFORMS, Platform};
 
 fn read(relative: &str) -> String {
     let path = PathBuf::from(concat!(env!("CARGO_MANIFEST_DIR"), "/..")).join(relative);
@@ -197,6 +197,38 @@ fn count(keep: fn(&Platform) -> bool) -> usize {
     PLATFORMS.iter().filter(|p| keep(p)).count()
 }
 
+/// What a table's `backtest` cell says of `support`: `pending (replayed)`,
+/// `available (native)`, or `none` (`no`, or `—`) where no backtest exists.
+fn backtest_cell(support: BacktestSupport, none: &str) -> String {
+    match support {
+        BacktestSupport::Unsupported => none.to_owned(),
+        BacktestSupport::Pending(fidelity) => format!("pending ({fidelity})"),
+        BacktestSupport::Available(fidelity) => format!("available ({fidelity})"),
+    }
+}
+
+/// What is wrong with the `backtest` cell of `row`'s `column` on `page`, if
+/// anything.
+fn backtest_wrong(page: &str, row: &Row, column: usize, none: &str) -> Option<String> {
+    let want = backtest_cell(platform(&row.id).backtest, none);
+    (row.cell(column) != want).then(|| {
+        format!(
+            "{page}: `{}`'s backtest is {:?}, the registry says {want:?}",
+            row.id,
+            row.cell(column)
+        )
+    })
+}
+
+/// The registry's backtest counts as the root `AGENTS.md` words them.
+fn backtest_counts() -> String {
+    format!(
+        "{} `opentide backtest` ({} pending)",
+        count(|p| p.backtest.is_available()),
+        count(|p| matches!(p.backtest, BacktestSupport::Pending(_))),
+    )
+}
+
 #[test]
 fn agents_md_s_platforms_table_and_counts_are_the_registry_s() {
     let page = read("AGENTS.md");
@@ -245,13 +277,15 @@ fn agents_md_s_platforms_table_and_counts_are_the_registry_s() {
             "`opentide query`'s languages",
             unnamed(query, p.runner_languages).is_empty(),
         );
+        wrong.extend(backtest_wrong("AGENTS.md", row, 7, "—"));
     }
     let sentence = format!(
-        "All {} deploy; {} have a tenant check, {} an offline engine, {} `opentide query`.",
+        "All {} deploy; {} have a tenant check, {} an offline engine, {} `opentide query`, {}.",
         count(|p| p.deploys),
         count(|p| p.live_check),
         count(|p| !p.offline_languages.is_empty()),
         count(|p| p.query_runner),
+        backtest_counts(),
     );
     if !text.replace('\n', " ").contains(&sentence) {
         wrong.push(format!("AGENTS.md: the counts are not {sentence:?}"));
@@ -283,6 +317,9 @@ fn installation_s_platform_identifiers_are_every_platform() {
     let table = rows(section(&page, "### Platform identifiers"));
     let mut wrong = Vec::new();
     one_row_each("docs/usage/installation.md", &table, &mut wrong);
+    for row in &table {
+        wrong.extend(backtest_wrong("docs/usage/installation.md", row, 2, "no"));
+    }
     check(&wrong);
 }
 
@@ -381,6 +418,7 @@ fn validate_md_s_offline_and_live_tables_are_the_registry_s() {
                 row.cell(2)
             ));
         }
+        wrong.extend(backtest_wrong("docs/cli/validate.md", row, 3, "no"));
     }
     let words = |n: usize| {
         [
@@ -428,7 +466,97 @@ fn the_platforms_page_s_capability_matrix_is_the_registry_s() {
             }
         }
     }
+    for row in &table {
+        wrong.extend(backtest_wrong(
+            "docs/usage/concepts/platforms.md",
+            row,
+            7,
+            "no",
+        ));
+    }
     check(&wrong);
+}
+
+#[test]
+fn backtest_md_s_platform_table_is_the_registry_s() {
+    let page = read("docs/cli/backtest.md");
+    let table = rows(section(&page, "## Platforms"));
+    let mut wrong = Vec::new();
+    one_row_each("docs/cli/backtest.md", &table, &mut wrong);
+    for row in &table {
+        wrong.extend(backtest_wrong("docs/cli/backtest.md", row, 1, "no"));
+    }
+    check(&wrong);
+}
+
+fn row_of(id: &str, backtest: &str) -> Row {
+    Row {
+        id: id.to_owned(),
+        cells: vec![format!("`{id}`"), backtest.to_owned()],
+        columns: 2,
+    }
+}
+
+#[test]
+fn a_backtest_cell_is_held_to_the_registry_in_both_directions() {
+    // The registry's three states, each as a table words it, good and bad.
+    for (id, good, bad) in [
+        // Pending, with each fidelity the registry targets.
+        ("sentinel", "pending (replayed)", "pending (estimated)"),
+        ("sentinel_one", "pending (estimated)", "pending (replayed)"),
+        ("elastic", "pending (native)", "pending (replayed)"),
+        // Unsupported.
+        ("harfanglab", "no", "pending (replayed)"),
+    ] {
+        assert_eq!(
+            backtest_wrong("page", &row_of(id, good), 1, "no"),
+            None,
+            "{id}"
+        );
+        let wrong = backtest_wrong("page", &row_of(id, bad), 1, "no").expect(id);
+        assert!(
+            wrong.contains(id) && wrong.contains(&format!("{bad:?}")),
+            "{wrong}"
+        );
+    }
+    // A platform with a backtest that a table calls unsupported, one that has
+    // none that it calls pending, an empty cell, and another page's `none`.
+    assert!(backtest_wrong("page", &row_of("sentinel", "no"), 1, "no").is_some());
+    assert!(backtest_wrong("page", &row_of("sysdig", "pending (native)"), 1, "no").is_some());
+    assert!(backtest_wrong("page", &row_of("sentinel", ""), 1, "no").is_some());
+    assert!(backtest_wrong("page", &row_of("sysdig", "—"), 1, "no").is_some());
+    assert_eq!(backtest_wrong("page", &row_of("sysdig", "—"), 1, "—"), None);
+    // A cell that is not the column at all reads as an empty one.
+    assert!(backtest_wrong("page", &row_of("sentinel", "pending (replayed)"), 5, "no").is_some());
+}
+
+#[test]
+fn the_backtest_cell_of_each_state_is_worded_as_the_tables_word_it() {
+    assert_eq!(backtest_cell(BacktestSupport::Unsupported, "—"), "—");
+    assert_eq!(
+        backtest_cell(
+            BacktestSupport::Pending(opentide_schema::platforms::Fidelity::Native),
+            "no"
+        ),
+        "pending (native)"
+    );
+    assert_eq!(
+        backtest_cell(
+            BacktestSupport::Available(opentide_schema::platforms::Fidelity::Estimated),
+            "no"
+        ),
+        "available (estimated)"
+    );
+}
+
+#[test]
+fn the_backtest_counts_are_the_registry_s_and_a_wrong_count_is_not() {
+    let counts = backtest_counts();
+    assert_eq!(counts, "0 `opentide backtest` (11 pending)");
+    let page = "All 14 deploy; 10 have a tenant check, 13 an offline engine, 12 `opentide query`";
+    assert!(format!("{page}, {counts}.").contains(&counts));
+    assert!(!format!("{page}, 1 `opentide backtest` (10 pending).").contains(&counts));
+    assert!(!format!("{page}.").contains(&counts));
 }
 
 /// A count as English, for the prose that names how many platforms there are.

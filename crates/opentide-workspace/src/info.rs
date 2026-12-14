@@ -51,6 +51,31 @@ pub struct Tenant {
     pub variables: Vec<Variable>,
 }
 
+/// A platform's `backtest` capability (`specs/backtest.md`, Fidelity), as the
+/// registry has it.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
+#[non_exhaustive]
+pub struct BacktestInfo {
+    /// `unsupported` (no backtest exists), `pending` (it targets `fidelity`
+    /// and none has shipped) or `available`.
+    pub state: String,
+    /// The fidelity it targets or ships (`native`, `replayed`, `estimated`);
+    /// `None` where the state is `unsupported`.
+    pub fidelity: Option<String>,
+}
+
+impl BacktestInfo {
+    /// The capability `support` says.
+    pub fn of(support: opentide_schema::platforms::BacktestSupport) -> Self {
+        Self {
+            state: support.state().to_owned(),
+            fidelity: support
+                .fidelity()
+                .map(|fidelity| fidelity.name().to_owned()),
+        }
+    }
+}
+
 /// One platform's row.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
 #[expect(
@@ -69,6 +94,9 @@ pub struct PlatformInfo {
     pub can_validate: bool,
     /// Whether `opentide query` runs on it.
     pub can_query: bool,
+    /// Its `backtest` capability: the fidelity it targets and whether a
+    /// backtester has shipped.
+    pub backtest: BacktestInfo,
     /// The tenants its configuration declares.
     pub tenants: Vec<Tenant>,
 }
@@ -188,6 +216,7 @@ pub fn platforms(
                 can_deploy: platform.deploys,
                 can_validate: platform.live_check,
                 can_query: platform.query_runner,
+                backtest: BacktestInfo::of(platform.backtest),
                 tenants: tenants(config.and_then(|c| get(c, "tenants")), is_set),
             }
         })

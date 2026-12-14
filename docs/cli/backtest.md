@@ -34,6 +34,29 @@ A backtest replays a rule over a past window of whole UTC days on the tenants it
 
 Name what to measure with exactly one of `--changed`, `--all` or `--file`/`--uuid`; `--calibrate` takes the whole catalogue unless `--file` or `--uuid` name rules. `--changed` with `--file` or `--uuid`, `--all` with any other selector, and no selector at all, are usage errors (exit `2`).
 
+## Platforms
+
+The fidelity each platform targets (`specs/backtest.md`, Fidelity) and where it stands. `opentide info --json` prints the same as `platforms[].backtest`, the `opentide://platforms` MCP resource lists it, and `opentide doctor` shows it for each enabled platform.
+
+| Platform | Backtest |
+|----------|:--------:|
+| `sentinel` | pending (replayed) |
+| `microsoft_defender` | pending (replayed) |
+| `splunk` | pending (replayed) |
+| `sentinel_one` | pending (estimated) |
+| `crowdstrike` | pending (replayed) |
+| `harfanglab` | no |
+| `carbon_black_cloud` | pending (estimated) |
+| `elastic` | pending (native) |
+| `sysdig` | no |
+| `bitdefender` | no |
+| `graylog` | pending (replayed) |
+| `exabeam` | pending (replayed) |
+| `google_secops` | pending (native) |
+| `datadog` | pending (estimated) |
+
+`pending` means a backtester is built but not yet qualified on a real tenant: the capability reads `no` until it is, and the command stays hidden. `no` means the platform has no backtest, and its rules are `unsupported`.
+
 ## Which rules and tenants
 
 Each rule is measured where its release would deploy it. The budget protects the production queue, and a rule in `DEVELOPMENT` is on its way there.

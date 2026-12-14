@@ -789,6 +789,37 @@
       "title": "BacktestException",
       "type": "object"
     },
+    "BacktestInfo": {
+      "additionalProperties": true,
+      "properties": {
+        "state": {
+          "description": "unsupported (no backtest exists), pending (it targets the fidelity and none has shipped) or available",
+          "enum": [
+            "unsupported",
+            "pending",
+            "available"
+          ],
+          "title": "State",
+          "type": "string"
+        },
+        "fidelity": {
+          "description": "The fidelity the platform targets or ships; null where the state is unsupported",
+          "enum": [
+            "native",
+            "replayed",
+            "estimated",
+            null
+          ],
+          "title": "Fidelity"
+        }
+      },
+      "required": [
+        "state",
+        "fidelity"
+      ],
+      "title": "BacktestInfo",
+      "type": "object"
+    },
     "BacktestInterval": {
       "additionalProperties": false,
       "description": "The 90% intervals of a sampled result.",
@@ -6250,6 +6281,10 @@
           "description": "Whether opentide query runs on the platform",
           "title": "Can Query",
           "type": "boolean"
+        },
+        "backtest": {
+          "$ref": "#/$defs/BacktestInfo",
+          "description": "The platform's backtest capability: the fidelity it targets and whether a backtester has shipped"
         },
         "tenants": {
           "description": "The platform's configured tenants",

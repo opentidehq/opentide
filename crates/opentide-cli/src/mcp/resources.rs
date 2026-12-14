@@ -917,10 +917,29 @@ fn platforms(workspace: &Workspace) -> Json {
                         "can_query",
                         Json::Bool(super::queries::query_platforms().contains(name)),
                     ),
+                    (
+                        "backtest",
+                        opentide_schema::platforms::get(name)
+                            .map_or(Json::Null, |platform| backtest_json(platform.backtest)),
+                    ),
                 ])
             })
             .collect(),
     )
+}
+
+/// A platform's `backtest` capability: `{"state", "fidelity"}`, as
+/// `opentide info --json` prints it.
+fn backtest_json(support: opentide_schema::platforms::BacktestSupport) -> Json {
+    Json::object([
+        ("state", Json::str(support.state())),
+        (
+            "fidelity",
+            support
+                .fidelity()
+                .map_or(Json::Null, |fidelity| Json::str(fidelity.name())),
+        ),
+    ])
 }
 
 fn path_json(path: &Path) -> Json {

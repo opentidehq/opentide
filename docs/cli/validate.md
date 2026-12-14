@@ -681,22 +681,22 @@ there is nothing to check.
 
 Live query validation works on **ten platforms**; the offline engine on thirteen, nine of them the same:
 
-| Platform | `--live` | Offline |
-|----------|:--------:|:-------:|
-| `sentinel` (KQL) | ✅ | ✅ |
-| `microsoft_defender` (KQL) | ✅ | ✅ |
-| `elastic` (Kuery, Lucene, EQL, ES\|QL) | ✅ | ✅ |
-| `splunk` (SPL) | ✅ | ✅ |
-| `sentinel_one` (S1QL) | ✅ | ❌ |
-| `carbon_black_cloud` (Lucene) | ✅ | ✅ |
-| `sysdig` (Falco) | ❌ `supported: false` | ✅ |
-| `crowdstrike` (CQL) | ❌ `supported: false` | ✅ |
-| `harfanglab` (YARA) | ❌ `supported: false` | ✅ |
-| `bitdefender` (YARA) | ❌ `supported: false` | ✅ YARA |
-| `graylog` (Lucene, Graylog dialect) | ✅ | ✅ |
-| `exabeam` (Exabeam Query Language) | ✅ the filter, through Search | ✅ |
-| `google_secops` (YARA-L 2.0) | ✅ `verifyRuleText` | ✅ YARA-L |
-| `datadog` (Datadog search syntax) | ✅ the whole rule, through `rules/validation` | ✅ |
+| Platform | `--live` | Offline | Backtest |
+|----------|:--------:|:-------:|:--------:|
+| `sentinel` (KQL) | ✅ | ✅ | pending (replayed) |
+| `microsoft_defender` (KQL) | ✅ | ✅ | pending (replayed) |
+| `elastic` (Kuery, Lucene, EQL, ES\|QL) | ✅ | ✅ | pending (native) |
+| `splunk` (SPL) | ✅ | ✅ | pending (replayed) |
+| `sentinel_one` (S1QL) | ✅ | ❌ | pending (estimated) |
+| `carbon_black_cloud` (Lucene) | ✅ | ✅ | pending (estimated) |
+| `sysdig` (Falco) | ❌ `supported: false` | ✅ | no |
+| `crowdstrike` (CQL) | ❌ `supported: false` | ✅ | pending (replayed) |
+| `harfanglab` (YARA) | ❌ `supported: false` | ✅ | no |
+| `bitdefender` (YARA) | ❌ `supported: false` | ✅ YARA | no |
+| `graylog` (Lucene, Graylog dialect) | ✅ | ✅ | pending (replayed) |
+| `exabeam` (Exabeam Query Language) | ✅ the filter, through Search | ✅ | pending (replayed) |
+| `google_secops` (YARA-L 2.0) | ✅ `verifyRuleText` | ✅ YARA-L | pending (native) |
+| `datadog` (Datadog search syntax) | ✅ the whole rule, through `rules/validation` | ✅ | pending (estimated) |
 
 ### Exabeam live validation
 

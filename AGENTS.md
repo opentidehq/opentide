@@ -193,27 +193,27 @@ Configuration: `pyproject.toml` → `[tool.ruff]`, `[tool.ty]`; `Cargo.toml`, `c
 Fourteen built-in platforms. The one source of truth is the registry,
 [`crates/opentide-schema/src/platforms.rs`](crates/opentide-schema/src/platforms.rs) (`PLATFORMS`):
 `--platform`'s choices, `setup`, `info`, `doctor`, the connectors and the MCP capabilities read it, and
-`opentide info --json` (`platforms[].can_deploy`, `can_validate`, `can_query`) prints it. Change a
+`opentide info --json` (`platforms[].can_deploy`, `can_validate`, `can_query`, `backtest`) prints it. Change a
 capability there, not in a list of names.
 
-| `--platform` | Product | Deploy | Compiled without a tenant (`validate`'s compile check, the dry run's payload) | Tenant check (`validate query --live`) | Offline engine (`validate`'s `queries` check, `validate query`) | `opentide query` |
-|---|---|:-:|:-:|:-:|---|---|
-| `sentinel` | Microsoft Sentinel | ✅ | ✅ | ✅ | KQL | KQL |
-| `microsoft_defender` | Microsoft Defender | ✅ | — | ✅ | KQL | KQL |
-| `splunk` | Splunk Enterprise Security | ✅ | — | ✅ | SPL | SPL |
-| `sentinel_one` | SentinelOne | ✅ | — | ✅ | — (`--live` required) | PowerQuery |
-| `crowdstrike` | CrowdStrike Falcon | ✅ | — | `supported: false` | CQL | CQL |
-| `harfanglab` | HarfangLab | ✅ | — | `supported: false` | YARA (HarfangLab profile; `.yar`, `.yara`) | telemetry search |
-| `carbon_black_cloud` | Carbon Black Cloud | ✅ | — | ✅ | Lucene (Carbon Black dialect) | Lucene |
-| `elastic` | Elastic Security | ✅ | ✅ | ✅ | ES\|QL, EQL, Kibana KQL, Lucene | ES\|QL, EQL, Kibana KQL, Lucene |
-| `sysdig` | Sysdig Secure | ✅ | ✅ | `supported: false` | Falco | — |
-| `bitdefender` | Bitdefender GravityZone | ✅ | ✅ | `supported: false` | YARA (Bitdefender profile; `.yar`, `.yara`) | — |
-| `graylog` | Graylog | ✅ | ✅ | ✅ | Lucene (Graylog dialect) | Lucene |
-| `exabeam` | Exabeam New-Scale SIEM | ✅ | ✅ | ✅ | Exabeam Query Language (`.exabeam`) | Exabeam Query Language |
-| `google_secops` | Google Security Operations | ✅ | ✅ | ✅ | YARA-L 2.0 (`.yaral`, `.yl2`) | YARA-L 2.0 |
-| `datadog` | Datadog Cloud SIEM | ✅ | ✅ | ✅ | Datadog search syntax (`.datadog`) | Datadog search syntax (Logs Search) |
+| `--platform` | Product | Deploy | Compiled without a tenant (`validate`'s compile check, the dry run's payload) | Tenant check (`validate query --live`) | Offline engine (`validate`'s `queries` check, `validate query`) | `opentide query` | `opentide backtest` |
+|---|---|:-:|:-:|:-:|---|---|---|
+| `sentinel` | Microsoft Sentinel | ✅ | ✅ | ✅ | KQL | KQL | pending (replayed) |
+| `microsoft_defender` | Microsoft Defender | ✅ | — | ✅ | KQL | KQL | pending (replayed) |
+| `splunk` | Splunk Enterprise Security | ✅ | — | ✅ | SPL | SPL | pending (replayed) |
+| `sentinel_one` | SentinelOne | ✅ | — | ✅ | — (`--live` required) | PowerQuery | pending (estimated) |
+| `crowdstrike` | CrowdStrike Falcon | ✅ | — | `supported: false` | CQL | CQL | pending (replayed) |
+| `harfanglab` | HarfangLab | ✅ | — | `supported: false` | YARA (HarfangLab profile; `.yar`, `.yara`) | telemetry search | — |
+| `carbon_black_cloud` | Carbon Black Cloud | ✅ | — | ✅ | Lucene (Carbon Black dialect) | Lucene | pending (estimated) |
+| `elastic` | Elastic Security | ✅ | ✅ | ✅ | ES\|QL, EQL, Kibana KQL, Lucene | ES\|QL, EQL, Kibana KQL, Lucene | pending (native) |
+| `sysdig` | Sysdig Secure | ✅ | ✅ | `supported: false` | Falco | — | — |
+| `bitdefender` | Bitdefender GravityZone | ✅ | ✅ | `supported: false` | YARA (Bitdefender profile; `.yar`, `.yara`) | — | — |
+| `graylog` | Graylog | ✅ | ✅ | ✅ | Lucene (Graylog dialect) | Lucene | pending (replayed) |
+| `exabeam` | Exabeam New-Scale SIEM | ✅ | ✅ | ✅ | Exabeam Query Language (`.exabeam`) | Exabeam Query Language | pending (replayed) |
+| `google_secops` | Google Security Operations | ✅ | ✅ | ✅ | YARA-L 2.0 (`.yaral`, `.yl2`) | YARA-L 2.0 | pending (native) |
+| `datadog` | Datadog Cloud SIEM | ✅ | ✅ | ✅ | Datadog search syntax (`.datadog`) | Datadog search syntax (Logs Search) | pending (estimated) |
 
-All 14 deploy; 10 have a tenant check, 13 an offline engine, 12 `opentide query`. A check a platform
+All 14 deploy; 10 have a tenant check, 13 an offline engine, 12 `opentide query`, 0 `opentide backtest` (11 pending). A check a platform
 does not have is `supported: false` (or, offline, a usage error naming `--live`), never a fake pass.
 Every platform's block is also checked by its model (`opentide validate`'s `schema` check) and, in the
 editor, by the language server. A change to this table is a change to the registry, the user docs
