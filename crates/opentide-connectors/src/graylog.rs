@@ -1904,6 +1904,7 @@ pub fn audit_held(
         return Audit {
             state: AuditState::InSync,
             differences: Vec::new(),
+            held: None,
         };
     }
     let enabled = !request.disabled;

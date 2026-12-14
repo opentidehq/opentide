@@ -1,0 +1,12 @@
+# Source: https://help.splunk.com/en/splunk-enterprise-security-8/administer/8.3/detections/create-event-based-detections-in-splunk-enterprise-security
+# Source: RFC 0023 Appendix A.3 (opentidehq/specifications, rfcs/0023-backtesting-and-alert-budgets.md)
+# Behaviour: any trigger.type but once is one notable per result
+block:
+  query: index=main sourcetype=WinEventLog EventCode=4625
+  scheduling:
+    schedule:
+      frequency: 1h
+    timerange:
+      lookback: 1h
+  trigger:
+    type: for_each

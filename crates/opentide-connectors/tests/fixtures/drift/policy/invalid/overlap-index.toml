@@ -1,0 +1,11 @@
+# expect: drift_policy_invalid
+# A list index and any index overlap at the fields level.
+[[policy]]
+kind = "rule"
+fields = ["queries[]"]
+direction = "tenant"
+
+[[policy]]
+kind = "rule"
+fields = ["queries[0].query"]
+direction = "repository"

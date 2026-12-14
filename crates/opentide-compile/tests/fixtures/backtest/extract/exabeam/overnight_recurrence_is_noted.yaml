@@ -1,0 +1,11 @@
+# Source: https://docs.exabeam.com/en/threat-detection-management/all/threat-detection-management-guide/correlation-rules/create-correlation-rules/correlation-rule-evaluation-delay.html
+# Source: https://developers.exabeam.com/exabeam/reference/search-2
+# Spec: specs/backtest.md, Schedules and runs; RFC 0023 Appendix A
+# Behaviour: A recurrence whose from is later than its to is an overnight span: read as written, and the plan says no vendor source confirms it.
+block:
+  schedule:
+    - every: day
+      from: "22:00Z"
+      to: "06:00Z"
+  sequences:
+    - query: 'event_type = "login-failure"'

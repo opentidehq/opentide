@@ -3377,6 +3377,7 @@ configurations:
             &fs,
             &Options {
                 compile_check: Some(&Refuses),
+                drift_policy: None,
                 ..Options::default()
             },
         );
@@ -3424,6 +3425,7 @@ configurations:
                 &Options {
                     check,
                     compile_check: Some(&Refuses),
+                    drift_policy: None,
                     ..Options::default()
                 },
             );

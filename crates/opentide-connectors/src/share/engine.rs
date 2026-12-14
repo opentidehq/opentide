@@ -233,6 +233,7 @@ impl Validator {
                 platform_configurations: crate::plugin::host::configurations(),
                 // Share checks each document alone: no compile check.
                 compile_check: None,
+                drift_policy: None,
                 memo: None,
                 stop: None,
                 today: None,

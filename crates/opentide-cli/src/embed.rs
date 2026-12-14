@@ -197,6 +197,7 @@ pub fn validate_json(request: &ValidateRequest, env: &Env, cwd: &Path) -> String
         cve_check: None,
         platform_configurations: crate::plugins::configurations(),
         compile_check: Some(&opentide_compile::validate::Compilers),
+        drift_policy: Some(&opentide_connectors::drift::policy::Check),
         memo: None,
         stop: None,
         today: None,

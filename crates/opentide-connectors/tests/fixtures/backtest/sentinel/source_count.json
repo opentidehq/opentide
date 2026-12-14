@@ -1,0 +1,12 @@
+{
+  "synthetic": true,
+  "answer": {
+    "tables": [
+      {
+        "name": "PrimaryResult",
+        "columns": [{"name": "Events", "type": "long"}],
+        "rows": [[1840233]]
+      }
+    ]
+  }
+}

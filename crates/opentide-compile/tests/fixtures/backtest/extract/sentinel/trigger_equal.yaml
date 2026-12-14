@@ -1,0 +1,13 @@
+# Source: https://learn.microsoft.com/en-us/azure/sentinel/create-analytics-rules
+# Source: RFC 0023 Appendix A.1 (opentidehq/specifications, rfcs/0023-backtesting-and-alert-budgets.md)
+# Behaviour: trigger.operator Equal compares each run's result count with trigger.threshold
+block:
+  query: SecurityEvent | where EventID == 4625
+  scheduling:
+    frequency: PT1H
+    lookback: PT1H
+  grouping:
+    event: SingleAlert
+  trigger:
+    operator: Equal
+    threshold: 3

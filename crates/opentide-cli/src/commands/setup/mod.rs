@@ -91,6 +91,9 @@ pub struct CiArgs {
     pub prune: Option<bool>,
     /// `--drift/--no-drift`; `None` keeps the existing pipeline's.
     pub drift: Option<bool>,
+    /// `--drift-strategy`, `--drift-platform`, `--drift-schedule`,
+    /// `--drift-issue` and `--drift-fix-pr`.
+    pub drift_flags: DriftFlags,
     /// `--backtest/--no-backtest`; `None` is on for a new pipeline, else what
     /// the existing pipeline opentide wrote records.
     pub backtest: Option<bool>,
@@ -748,6 +751,238 @@ fn app_token(
     kept
 }
 
+/// The options of the nightly drift run as the command line gave them: what
+/// is not given keeps the existing pipeline's (its header records each).
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct DriftFlags {
+    /// `--drift-strategy`.
+    pub strategy: Option<ci::DriftStrategy>,
+    /// `--drift-strategy all`, which is refused: one job holds one
+    /// environment's credentials and one deploy lock.
+    pub strategy_all: bool,
+    /// `--drift-platform`, in order; empty keeps the existing pipeline's.
+    pub platforms: Vec<String>,
+    /// `--drift-schedule`.
+    pub schedule: Option<String>,
+    /// `--drift-issue/--no-drift-issue`.
+    pub issue: Option<bool>,
+    /// `--drift-fix-pr/--no-drift-fix-pr`.
+    pub fix_pr: Option<bool>,
+}
+
+impl DriftFlags {
+    /// The spellings of the flags that were given, for a warning.
+    fn given(&self) -> Vec<&'static str> {
+        let mut given = Vec::new();
+        if self.strategy.is_some() || self.strategy_all {
+            given.push("--drift-strategy");
+        }
+        if !self.platforms.is_empty() {
+            given.push("--drift-platform");
+        }
+        if self.schedule.is_some() {
+            given.push("--drift-schedule");
+        }
+        match self.issue {
+            Some(true) => given.push("--drift-issue"),
+            Some(false) => given.push("--no-drift-issue"),
+            None => {}
+        }
+        match self.fix_pr {
+            Some(true) => given.push("--drift-fix-pr"),
+            Some(false) => given.push("--no-drift-fix-pr"),
+            None => {}
+        }
+        given
+    }
+}
+
+const DRIFT_STRATEGY_ALL: &str = "`all` is not a drift strategy: one job holds one environment's credentials and one deploy lock, so it cannot read production and staging tenants safely. Use RELEASE or PREVIEW, and check the other strategy with `opentide drift --strategy ...`";
+
+/// The options of the nightly drift run: what the flags give over what the
+/// existing pipeline opentide wrote records (`warnings` says what is kept),
+/// or the defaults. A usage error for a `--drift-platform` the repository
+/// does not enable.
+fn drift_options(
+    args: &CiArgs,
+    pipeline: &str,
+    before: &Result<Option<String>, String>,
+    enabled: &[String],
+    on: bool,
+    warnings: &mut Vec<String>,
+) -> Result<ci::DriftOptions, Box<Report>> {
+    let flags = &args.drift_flags;
+    // With the run off its recorded options are dropped, and not validated.
+    let recorded = match before {
+        Ok(Some(old)) if on && generated(old) && ci::drift(old) => ci::drift_options(old),
+        _ => ci::DriftOptions::default(),
+    };
+    if matches!(before, Ok(Some(old)) if on && generated(old) && ci::records_drift_strategy_all(old))
+        && flags.strategy.is_none()
+    {
+        return Err(bad_parameter(
+            &format!("{pipeline} records --drift-strategy all. {DRIFT_STRATEGY_ALL}"),
+            &["--drift-strategy"],
+            Some("--drift-strategy"),
+        ));
+    }
+    let mut options = recorded.clone();
+    if let Some(strategy) = flags.strategy {
+        options.strategy = strategy;
+    }
+    if let Some(cron) = &flags.schedule {
+        options.schedule = ci::validate_cron(cron).map_err(|reason| {
+            bad_parameter(
+                &format!("{} is not a schedule: {reason}", repr(cron)),
+                &["--drift-schedule"],
+                Some("--drift-schedule"),
+            )
+        })?;
+    }
+    if let Some(issue) = flags.issue {
+        options.issue = issue;
+    }
+    if args.provider == Provider::Azure {
+        // Azure never files an issue: the run fails and publishes its reports.
+        if flags.issue == Some(false) {
+            warnings.push(
+                "--no-drift-issue has no effect on azure: the drift run never files an issue there, it fails and publishes the reports"
+                    .to_owned(),
+            );
+        }
+        options.issue = true;
+    }
+    if let Some(fix_pr) = flags.fix_pr {
+        options.fix_pr = fix_pr;
+    }
+    if flags.platforms.is_empty() {
+        // What the pipeline recorded, as far as the repository still enables it.
+        let (kept, dropped): (Vec<String>, Vec<String>) = recorded
+            .platforms
+            .into_iter()
+            .partition(|platform| enabled.contains(platform));
+        if !dropped.is_empty() {
+            warnings.push(format!(
+                "dropping --drift-platform {} from {pipeline}: the repository no longer enables {}",
+                dropped.join(", "),
+                if dropped.len() > 1 { "them" } else { "it" }
+            ));
+        }
+        options.platforms = kept;
+    } else {
+        let mut given: Vec<String> = Vec::new();
+        for platform in &flags.platforms {
+            if !enabled.contains(platform) {
+                return Err(bad_parameter(
+                    &format!(
+                        "{} is not an enabled platform of this repository (enabled: {}); enable it with `opentide setup platforms --{}`",
+                        repr(platform),
+                        if enabled.is_empty() {
+                            "none".to_owned()
+                        } else {
+                            enabled.join(", ")
+                        },
+                        platform.replace('_', "-")
+                    ),
+                    &["--drift-platform"],
+                    Some("--drift-platform"),
+                ));
+            }
+            if !given.contains(platform) {
+                given.push(platform.clone());
+            }
+        }
+        options.platforms = given;
+    }
+    Ok(options)
+}
+
+/// What the flags and the existing pipeline say, for the switches that a
+/// regenerate keeps: the variable groups, `--app-token`, `--prune` and the
+/// nightly drift run (`options.platforms` is what the repository enables).
+fn apply_existing(
+    options: &mut ci::Options,
+    args: &CiArgs,
+    pipeline: &str,
+    before: &Result<Option<String>, String>,
+    warnings: &mut Vec<String>,
+) -> Result<(), Box<Report>> {
+    options.variable_groups = variable_groups(args, pipeline, before, warnings);
+    options.app_token = app_token(args, pipeline, before, warnings);
+    options.prune = prune(args, pipeline, before, warnings);
+    options.drift = drift(args, pipeline, before, warnings);
+    options.backtest = backtest(args, pipeline, before, warnings);
+    options.drift_options = drift_options(
+        args,
+        pipeline,
+        before,
+        &options.platforms,
+        options.drift,
+        warnings,
+    )?;
+    drift_warnings(args, pipeline, options, before, warnings);
+    Ok(())
+}
+
+/// What a regenerate says about the drift options it keeps from the
+/// pipeline, and about drift flags given with the run off.
+fn drift_warnings(
+    args: &CiArgs,
+    pipeline: &str,
+    options: &ci::Options,
+    before: &Result<Option<String>, String>,
+    warnings: &mut Vec<String>,
+) {
+    let flags = args.drift_flags.given();
+    if !options.drift {
+        if !flags.is_empty() {
+            warnings.push(format!(
+                "{} {} ignored: the nightly drift run is off; pass --drift",
+                flags.join(", "),
+                if flags.len() > 1 { "were" } else { "was" }
+            ));
+        }
+        return;
+    }
+    let Ok(Some(old)) = before else { return };
+    if !generated(old) || !ci::drift(old) {
+        return;
+    }
+    let recorded = ci::drift_flags(&ci::drift_options(old));
+    let kept = ci::drift_flags(&ci::DriftOptions {
+        strategy: if args.drift_flags.strategy.is_some() {
+            ci::DriftStrategy::default()
+        } else {
+            options.drift_options.strategy
+        },
+        platforms: if args.drift_flags.platforms.is_empty() {
+            options.drift_options.platforms.clone()
+        } else {
+            Vec::new()
+        },
+        schedule: if args.drift_flags.schedule.is_some() {
+            ci::DRIFT_CRON.to_owned()
+        } else {
+            options.drift_options.schedule.clone()
+        },
+        issue: if args.drift_flags.issue.is_some() {
+            true
+        } else {
+            options.drift_options.issue
+        },
+        fix_pr: if args.drift_flags.fix_pr.is_some() {
+            false
+        } else {
+            options.drift_options.fix_pr
+        },
+    });
+    if !recorded.is_empty() && !kept.is_empty() {
+        warnings.push(format!(
+            "keeping{kept} from {pipeline}: the nightly drift run keeps these options; pass the flag again to change one, or --no-drift and then --drift to start over"
+        ));
+    }
+}
+
 /// Whether the pipeline has the nightly drift run: `--drift` or
 /// `--no-drift`, or, when neither is given, what the existing pipeline
 /// opentide wrote records (`warnings` says so when it is kept).
@@ -1107,6 +1342,7 @@ pub(crate) fn prepare(
         app_token: false,
         prune: true,
         drift: false,
+        drift_options: ci::DriftOptions::default(),
         backtest: false,
         backtest_platforms: ci::backtest_platforms()
             .into_iter()
@@ -1117,11 +1353,7 @@ pub(crate) fn prepare(
     let pipeline = args.provider.path();
     let existing = root.join(pipeline);
     let before = files::read_text(stage, &existing);
-    options.variable_groups = variable_groups(args, pipeline, &before, &mut warnings);
-    options.app_token = app_token(args, pipeline, &before, &mut warnings);
-    options.prune = prune(args, pipeline, &before, &mut warnings);
-    options.drift = drift(args, pipeline, &before, &mut warnings);
-    options.backtest = backtest(args, pipeline, &before, &mut warnings);
+    apply_existing(&mut options, args, pipeline, &before, &mut warnings)?;
     let region = user_region(&before);
     options.user_region = region.clone().unwrap_or(None);
     let text = ci::render(&options)
@@ -1200,6 +1432,22 @@ pub(crate) fn check_pipeline_values(args: &CiArgs) -> Result<(), Box<Report>> {
             ),
             &["--variable-group"],
             Some("--variable-group"),
+        ));
+    }
+    if args.drift_flags.strategy_all {
+        return Err(bad_parameter(
+            DRIFT_STRATEGY_ALL,
+            &["--drift-strategy"],
+            Some("--drift-strategy"),
+        ));
+    }
+    if let Some(cron) = &args.drift_flags.schedule
+        && let Err(reason) = ci::validate_cron(cron)
+    {
+        return Err(bad_parameter(
+            &format!("{} is not a schedule: {reason}", repr(cron)),
+            &["--drift-schedule"],
+            Some("--drift-schedule"),
         ));
     }
     if !is_supported_python(&args.python_version, args.provider) {
@@ -1655,6 +1903,7 @@ mod tests {
             app_token: None,
             prune: None,
             drift: None,
+            drift_flags: DriftFlags::default(),
             backtest: choice,
             stdout: false,
             default_branch: None,
@@ -1745,6 +1994,7 @@ name: mine
             app_token: None,
             prune: None,
             drift: None,
+            drift_flags: DriftFlags::default(),
             backtest: None,
             stdout: false,
             default_branch: None,
@@ -1813,6 +2063,7 @@ name: mine
             app_token: None,
             prune: None,
             drift: None,
+            drift_flags: DriftFlags::default(),
             backtest: None,
             stdout: false,
             default_branch: None,
@@ -1893,6 +2144,7 @@ name: mine
             app_token: None,
             prune: None,
             drift: None,
+            drift_flags: DriftFlags::default(),
             backtest: None,
             stdout: false,
             default_branch: None,

@@ -146,6 +146,9 @@ mod tests {
             model: AlertModel::default(),
             retention: None,
             source_note: None,
+            unverified: Vec::new(),
+            not_counted: None,
+            append_search: None,
         };
         let window = Window::ending_before("2026-12-04T01:00:00Z".parse().unwrap(), 14);
         let queries = [
@@ -188,6 +191,7 @@ mod tests {
                 span,
                 columns: vec!["host".into()],
                 chunk_hint: None,
+                clock: Clock::Event,
             }),
             label: Some("step-2".into()),
             run: Some((1, 7)),

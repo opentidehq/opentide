@@ -1,0 +1,12 @@
+# Source: https://learn.microsoft.com/en-us/azure/sentinel/near-real-time-rules
+# Source: RFC 0023 Appendix A.1 (opentidehq/specifications, rfcs/0023-backtesting-and-alert-budgets.md)
+# Behaviour: an NRT rule with AlertPerResult raises at most 30 alerts a run, the last a summary; its trigger is ignored
+block:
+  query: SecurityEvent | where EventID == 4625
+  scheduling:
+    nrt: true
+  grouping:
+    event: AlertPerResult
+  trigger:
+    operator: GreaterThan
+    threshold: 5

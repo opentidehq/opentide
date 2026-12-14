@@ -25,7 +25,7 @@ A value a dry run cannot know without a tenant (`<send-time:…>`, `<tenant-read
 |--------|---------|
 | `--platform` | Only this platform. Repeatable: several platforms are compared together, and one given twice counts once. Omitted: every enabled platform |
 | `--tenant` | Only this tenant. Repeatable |
-| `--strategy` | Only the tenants that accept this strategy, `PREVIEW` or `RELEASE`, as `deploy` filters them (`all` is both). Repeatable. Omitted: both. The nightly job passes `RELEASE`, so a staging tenant holding a pull request's preview is never read as drift |
+| `--strategy` | Only the tenants that accept this strategy, `PREVIEW` or `RELEASE`, as `deploy` filters them (`all` is both). Repeatable. Omitted: both. The nightly job passes `RELEASE` unless `setup ci --drift-strategy` says otherwise, so a staging tenant holding a pull request's preview is not read as drift by default |
 | `--kind` | Only this object kind. Repeatable. `rule`, and Sysdig's `sysdig_falco_definition`, `sysdig_policy_membership` and `sysdig_policy_name`, are registered; any other value is a usage error (exit `2`) that lists the registered ones |
 | `--format` | `text` (the default), `markdown` or `json`. `markdown` and `json` print the report as the whole of stdout, or write it to `--output` |
 | `--output` | Write the `markdown` or `json` report to this file; stdout keeps the command's own result |
@@ -78,6 +78,10 @@ A drifted rule lists each field that differs: its path (keys joined by `.`, an i
 | `google_secops` | ⚠️ not yet qualified: `GET rules/{id}` and `GET rules/{id}/deployment`, the latest revision only (never `revisionId`) | `holds`: `unchanged` (the rule's `text`, its scope by id, `enabled`, `alerting`, and `runFrequency` with its schedule only when the block names one), and an archived rule a `DISABLEMENT` leaves as it is. A rule expected disabled is in sync held disabled or absent; a `DELETION` is in sync archived, or absent when the tenant's `deletion` is `delete`. A `404` naming the rule is `missing`; any other `404`, a `401` and a `403` are `not_reached` for the rest of the tenant. The compared fixtures are synthetic, not recorded tenant answers |
 CrowdStrike, SentinelOne, Bitdefender and Sysdig are not yet qualified: the platform's `drift` capability in the specifications is still `no`, the read-back has parity fixtures but no recorded tenant answer, and a member name or answer form is unverified. Bitdefender's unverified forms (the list's `pagesCount`, `targets` read as `companies`, the order of `tags`, the names inside `automaticActions` settings) read `drifted` or `unreadable`, never `in_sync`.
 
+## The drift policy
+
+`.opentide/configurations/drift.toml` sets, per object kind, platform, tenant or field, the direction in which a finding is to be resolved (`tenant`, `repository` or `report`), and after how many days an inflight shard is stale (`inflight_max_age`, default 14; see [Inflight shards](#inflight-shards)). The file is read on every run, layered like every configuration file. `opentide drift` reports no fix, but each difference carries the `direction` the policy gives it (`null` for `report`, and without a file), and [`opentide drift fix`](#opentide-drift-fix) resolves each finding by it. A policy with any fault (a file that cannot be read, TOML that does not parse, an unknown key or platform, a bad value, two rules that overlap) stops the run before a tenant is read, with `drift_policy_invalid` and exit `2`, naming the file, line and column. Its keys, how the most specific rule wins and what an overlap is are in [Configuration](../usage/configuration.md#the-drift-policy).
+
 ## Inflight shards
 
 The staging job deploys each pull request with `--strategy PREVIEW`, and [`generate inflight`](./generate.md) then commits that pull request's objects to `.opentide/inflight/`. A tenant that accepts **only** `PREVIEW` therefore holds the last pull request's version of a rule, which is not the committed object and is not drift. For a rule with a shard, drift compiles the rule twice (from the committed object, and from the shard's object laid over it by the same overlay rule `generate inflight` uses: a higher `metadata.version`, or an equal one in a wrapped shard) and reads the tenant against both. A body *matches* an expectation when the platform's unchanged check accepts it.
@@ -103,13 +107,14 @@ The staging job deploys each pull request with `--strategy PREVIEW`, and [`gener
 | `1` | `issues` | `drift_found` | At least one object drifted, is missing, lingers or was not deployed. `--allow-drift` makes it exit `0` with `status: issues` (and `failure` `null`, as for every exit `0`), when every object was compared |
 | `1` | `failed` | `drift_incomplete` | No drift, but some objects could not be read. With `--allow-drift`, also when drift was found: a run that could not read a tenant is never a pass |
 | `2` | `failed` | `usage_*` | A usage error, such as `--format html` or `--kind macro` |
+| `2` | `failed` | `drift_policy_invalid` | `.opentide/configurations/drift.toml` does not read, or two of its rules overlap |
 | `2` | `failed` | the cause's own code | A run that kept the comparison from running or its report from being written: the configuration does not load, the plan fails, `output_not_written` |
 
 Without `--allow-drift`, `drift_found` takes precedence over `drift_incomplete`. Exit `1` always means a finished comparison, with its report. Anything else that is not drift exits `2`, so a pipeline can tell a drifted tenant from a broken run. A `skipped` run compared nothing, so a pipeline never reads it as "in sync".
 
 ## JSON
 
-`data.summary` counts the objects (`objects`) and each state (`inflight` counts the rules held as an open pull request's version); `data.platforms` lists each platform, whether it has a read-back, the `kinds` compared and the tenants read; `data.findings` holds every object that is not in sync, each with its `kind` (`rule`). `reason` is `null` except for `unreadable` and `not_reached`. Each finding also carries `inflight` (`null`, or the shard's `number`, `url` and `written_at`; see [Inflight shards](#inflight-shards)) and `notes`, the codes that qualify it (`no_field_identified`, `stale_inflight`). Each difference carries `direction` and `expressible`: no write-back exists yet, so `direction` is `null` and `expressible` is `false`. This finding is illustrative, not captured output: a real run needs a live tenant.
+`data.summary` counts the objects (`objects`) and each state (`inflight` counts the rules held as an open pull request's version); `data.platforms` lists each platform, whether it has a read-back, the `kinds` compared and the tenants read; `data.findings` holds every object that is not in sync, each with its `kind` (`rule`). `reason` is `null` except for `unreadable` and `not_reached`. Each finding also carries `inflight` (`null`, or the shard's `number`, `url` and `written_at`; see [Inflight shards](#inflight-shards)) and `notes`, the codes that qualify it (`no_field_identified`, `stale_inflight`). Each difference carries `direction` and `expressible`: `direction` is what the [drift policy](#the-drift-policy) gives it (`tenant`, `repository`, or `null` for `report` and when there is no policy), and `expressible` is `false` until a write-back exists. This finding is illustrative, not captured output: a real run needs a live tenant.
 
 ```json illustrative
 {
@@ -149,7 +154,7 @@ opentide --json drift fix --to tenant --only tenant --format markdown --output o
 | Option | Purpose |
 |--------|---------|
 | `--to` | `tenant`, `repository` or `report`: the direction of every finding of the run, whatever the drift policy says. `report` lists the findings and fixes none |
-| `--only` | `tenant` or `repository`: resolve only the findings whose direction is that one. The others are listed with `result: excluded`, which does not make the run `drift_unresolved` |
+| `--only` | `tenant` or `repository`: resolve only the findings whose direction is that one. The others are listed with `result: excluded`, which does not make the run `drift_unresolved`. With `--to report` it is a usage error: nothing is fixed, so there is no direction to keep |
 | `--delete` | Allow the deletions the repository did not ask for: removing a block toward the repository |
 | `--yes` | Write. Without it the run is a dry run |
 
@@ -162,7 +167,7 @@ opentide --json drift fix --to tenant --only tenant --format markdown --output o
 
 A finding's direction is `--to` when given, else the drift policy (`.opentide/configurations/drift.toml`), else none. A finding with no direction is only listed, so without `--to` and without a policy `drift fix` changes nothing and exits `1` with `drift_unresolved`. A finding whose differences resolve to both directions is a `conflict`: nothing is fixed for it, because a run never writes one object both to the tenant and to the repository. A direction a kind does not support (`tenant` for `sysdig_policy_name`, whose name opentide never changes on a tenant) leaves its findings unresolved.
 
-> The drift policy matcher and the write-back to the repository are not part of this release. Until they land, only `--to` gives a finding a direction, and a finding resolved toward the repository is `planned` in a dry run: `--yes` refuses a run that resolves anything that way, with a usage error and before anything is sent.
+> The write-back to the repository is not part of this release. Until it lands, a finding resolved toward the repository (by `--to repository` or by the policy) is `planned` in a dry run: `--yes` refuses a run that resolves anything that way, with a usage error and before anything is sent.
 
 ### Toward the tenant
 

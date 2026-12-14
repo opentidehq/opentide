@@ -426,6 +426,7 @@ pub fn semantic_run_in(
     let validation = workspace.validate(&ValidateOptions {
         query_check: Some(&opentide_analysis::queries::EngineQueries),
         compile_check: Some(&Compilers),
+        drift_policy: None,
         ..ValidateOptions::default()
     });
     let Ok(owned) = opentide_compile::Owned::new(

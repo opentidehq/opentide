@@ -76,6 +76,7 @@ fn main() -> ExitCode {
         cve_check: None,
         platform_configurations: None,
         compile_check: None,
+        drift_policy: None,
         memo: None,
         stop: None,
         today: None,
