@@ -134,12 +134,121 @@ impl Window {
     }
 }
 
+/// The window a backtest asks for: a number of days ending before now, or two
+/// days, explicitly. One definition for the command (`--window`, `--from` and
+/// `--to`), the SDKs and the MCP tool.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum WindowSpec {
+    /// A number of whole days ending before now; `None` is the caller's
+    /// default (`[backtest] window`).
+    Days(Option<u32>),
+    /// `--from` and `--to`: whole UTC days, explicitly.
+    Between(jiff::civil::Date, jiff::civil::Date),
+}
+
+impl WindowSpec {
+    /// The window, `days` being the default when the spec names none.
+    ///
+    /// # Errors
+    ///
+    /// The message of a `from`/`to` that is not a window of whole days (an
+    /// empty one, or longer than
+    /// [`MAX_WINDOW_DAYS`](opentide_schema::configuration::backtest::MAX_WINDOW_DAYS)).
+    pub fn window(self, now: Timestamp, days: u32) -> Result<Window, String> {
+        match self {
+            Self::Days(own) => Ok(Window::ending_before(now, own.unwrap_or(days))),
+            Self::Between(from, to) => {
+                let midnight = |date: jiff::civil::Date| {
+                    jiff::tz::Offset::UTC
+                        .to_timestamp(date.at(0, 0, 0, 0))
+                        .map_err(|error| error.to_string())
+                };
+                let window = Window::new(midnight(from)?, midnight(to)?)
+                    .map_err(|error| error.to_string())?;
+                if window.days() > opentide_schema::configuration::backtest::MAX_WINDOW_DAYS {
+                    return Err(format!(
+                        "--from and --to span {} days; the longest window is {}",
+                        window.days(),
+                        opentide_schema::configuration::backtest::MAX_WINDOW_DAYS
+                    ));
+                }
+                Ok(window)
+            }
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
 
     fn ts(text: &str) -> Timestamp {
         text.parse().unwrap()
+    }
+
+    fn day(text: &str) -> jiff::civil::Date {
+        text.parse().unwrap()
+    }
+
+    #[test]
+    fn a_spec_of_days_ends_before_now_and_takes_the_default_when_it_names_none() {
+        let now = ts("2026-12-04T01:00:00Z");
+        assert_eq!(
+            WindowSpec::Days(Some(7)).window(now, 14).unwrap(),
+            Window::ending_before(now, 7)
+        );
+        assert_eq!(
+            WindowSpec::Days(None).window(now, 14).unwrap(),
+            Window::ending_before(now, 14)
+        );
+    }
+
+    #[test]
+    fn a_spec_between_two_days_is_those_whole_utc_days() {
+        let window = WindowSpec::Between(day("2026-11-20"), day("2026-12-04"))
+            .window(ts("2026-12-09T00:00:00Z"), 14)
+            .unwrap();
+        assert_eq!(window.from, ts("2026-11-20T00:00:00Z"));
+        assert_eq!(window.to, ts("2026-12-04T00:00:00Z"));
+        assert_eq!(window.days(), 14);
+    }
+
+    #[test]
+    fn a_spec_between_is_refused_empty_reversed_or_longer_than_the_longest_window() {
+        let now = ts("2026-12-09T00:00:00Z");
+        let max = opentide_schema::configuration::backtest::MAX_WINDOW_DAYS;
+        let to = day("2026-12-04");
+        let exactly = to
+            .checked_sub(jiff::Span::new().days(i64::from(max)))
+            .unwrap();
+        let over = to
+            .checked_sub(jiff::Span::new().days(i64::from(max) + 1))
+            .unwrap();
+        assert_eq!(
+            WindowSpec::Between(exactly, to)
+                .window(now, 14)
+                .unwrap()
+                .days(),
+            max
+        );
+        let refused = WindowSpec::Between(over, to).window(now, 14).unwrap_err();
+        assert_eq!(
+            refused,
+            format!(
+                "--from and --to span {} days; the longest window is {max}",
+                max + 1
+            )
+        );
+        assert!(
+            WindowSpec::Between(to, to).window(now, 14).is_err(),
+            "empty"
+        );
+        assert!(
+            WindowSpec::Between(to, day("2026-11-20"))
+                .window(now, 14)
+                .is_err(),
+            "reversed"
+        );
     }
 
     fn window_text(window: &Window) -> (String, String) {
