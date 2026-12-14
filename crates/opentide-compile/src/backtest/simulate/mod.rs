@@ -592,26 +592,65 @@ mod walk_tests {
         );
     }
 
-    #[test]
-    fn a_model_that_needs_a_later_stage_says_so() {
+    fn correlated(ordered: bool, cool_off_min: Option<u64>) -> AlertModel {
         use crate::backtest::alert_model::Correlation;
-        let rows = rows_at("2026-12-01T09:55:00Z", 1);
-        let runs = [run("2026-12-01T10:00:00Z")];
-        let correlated = AlertModel {
+        AlertModel {
+            group_by: vec!["host".into()],
             correlation: Some(Correlation {
-                labels: vec!["a".into()],
-                within: Duration::from_mins(1),
+                labels: vec!["a".into(), "b".into()],
+                within: Duration::from_mins(10),
                 matches_required: 1,
-                ordered: false,
+                ordered,
             }),
-            ..per_result()
+            suppression: cool_off_min.map(|minutes| Suppression {
+                duration: Duration::from_mins(minutes),
+                group_by: vec!["host".into()],
+            }),
+            ..AlertModel::new(Unit::PerEvent)
+        }
+    }
+
+    fn step(label: &str, host: &str, at: &str) -> Observation {
+        Observation::new(ts(at))
+            .with_group([host])
+            .with_label(label)
+    }
+
+    #[test]
+    fn a_correlation_alerts_on_the_completing_row_per_entity() {
+        let rows = [
+            step("a", "h1", "2026-12-01T10:00:00Z"),
+            step("a", "h2", "2026-12-01T10:01:00Z"),
+            step("b", "h1", "2026-12-01T10:02:00Z"),
+            step("b", "h2", "2026-12-01T10:30:00Z"), // h2's a is 29 minutes old
+        ];
+        let simulated = simulate(&correlated(false, None), &[], &rows, &two_days()).unwrap();
+        let at: Vec<_> = simulated.alerts.iter().map(|alert| alert.at).collect();
+        assert_eq!(at, [ts("2026-12-01T10:02:00Z")]);
+        // Ordered b-then-a does not complete a-then-b.
+        let reversed = [
+            step("b", "h1", "2026-12-01T10:00:00Z"),
+            step("a", "h1", "2026-12-01T10:02:00Z"),
+        ];
+        assert_eq!(total(&correlated(true, None), &[], &reversed), [0, 0]);
+        assert_eq!(total(&correlated(false, None), &[], &reversed), [1, 0]);
+    }
+
+    #[test]
+    fn a_cool_off_silences_one_entity_after_a_correlation_and_ends_exactly() {
+        let pair = |host: &str, minute: u32| {
+            [
+                step("a", host, &format!("2026-12-01T10:{minute:02}:00Z")),
+                step("b", host, &format!("2026-12-01T10:{:02}:30Z", minute)),
+            ]
         };
-        assert_eq!(
-            simulate(&correlated, &runs, &rows, &two_days()),
-            Err(SimError::NotModelled(NotModelled::new(
-                "simulate::correlate"
-            )))
-        );
+        let mut rows = Vec::new();
+        rows.extend(pair("h1", 0)); // alerts at 10:00:30
+        rows.extend(pair("h1", 20)); // 19.5 minutes later: inside a 30m cool-off
+        rows.extend(pair("h2", 21)); // another entity: alerts
+        rows.extend(pair("h1", 50)); // 10:50:30, exactly 30m after: alerts
+        assert_eq!(total(&correlated(false, Some(30)), &[], &rows), [3, 0]);
+        assert_eq!(total(&correlated(false, None), &[], &rows), [4, 0]);
     }
 
     #[test]
