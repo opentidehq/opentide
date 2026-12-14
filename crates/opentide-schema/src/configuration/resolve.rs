@@ -50,19 +50,9 @@ impl Folder {
         }
         Self {
             path: "opentide/data/configurations".to_owned(),
-            // The two files with a layering of their own are never read from
-            // the folder ([`checks::READ_BY_OWN_LAYERING`]), so their text is
-            // not copied: their readers take it from [`bundled::text`].
             files: bundled::FILES
                 .iter()
-                .map(|(path, text)| {
-                    let text = if checks::READ_BY_OWN_LAYERING.contains(path) {
-                        String::new()
-                    } else {
-                        text().to_owned()
-                    };
-                    ((*path).to_owned(), text)
-                })
+                .map(|(path, text)| ((*path).to_owned(), text().to_owned()))
                 .collect(),
             folders,
         }
@@ -435,25 +425,6 @@ mod tests {
                 .collect(),
             folders: folders.iter().map(|name| (*name).to_owned()).collect(),
         }
-    }
-
-    /// The two files with a layering of their own are listed, empty: nothing
-    /// reads their text from the folder, so it is not copied.
-    #[test]
-    fn the_bundled_folder_does_not_copy_the_text_of_files_with_their_own_layering() {
-        let folder = Folder::bundled();
-        for name in checks::READ_BY_OWN_LAYERING {
-            let (_, text) = folder.files.iter().find(|(path, _)| path == name).unwrap();
-            assert_eq!(text, "", "{name}");
-            assert!(!bundled::text(name).unwrap().is_empty(), "{name}");
-        }
-        let copied = folder
-            .files
-            .iter()
-            .filter(|(path, _)| !checks::READ_BY_OWN_LAYERING.contains(&path.as_str()))
-            .filter(|(_, text)| text.is_empty())
-            .count();
-        assert_eq!(copied, 0, "every other file keeps its text");
     }
 
     #[test]
