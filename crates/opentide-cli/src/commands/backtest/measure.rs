@@ -20,7 +20,7 @@ use std::time::{Duration, Instant};
 
 use jiff::Timestamp;
 use opentide_compile::backtest::extract::{Extracted, Unsupported};
-use opentide_compile::backtest::gate::{GateContext, grade};
+use opentide_compile::backtest::gate::{GateContext, Graded, grade};
 use opentide_compile::backtest::{
     BacktestResult, Base, ExceptionRef, Measurement, ResolvedBudget, RuleFacts, SkipReason, Status,
     Window,
@@ -324,6 +324,29 @@ fn unreachable_cause(
     }
 }
 
+/// An over-budget result an exception the change adds would cover: the context
+/// then carries the exception and `exception_pending`, and the regraded
+/// verdict is returned (still `over`).
+fn regrade_pending(
+    shared: &Shared<'_>,
+    facts: Option<&RuleFacts>,
+    (measurement, base): (&Measurement, Option<&Measurement>),
+    budget: &ResolvedBudget,
+    context: &mut GateContext,
+) -> Option<Graded> {
+    let (added, covering) = pending(shared, facts)?;
+    let covered = GateContext {
+        exception: Some(added.clone()),
+        ..context.clone()
+    };
+    if grade(measurement, &covering, base, &covered).status != Status::Excepted {
+        return None;
+    }
+    context.exception_pending = true;
+    context.exception = Some(added);
+    Some(grade(measurement, budget, base, context))
+}
+
 /// One entry: its result.
 async fn one(
     shared: &Shared<'_>,
@@ -395,19 +418,15 @@ async fn one(
     // An exception the change adds that would cover this result: the result
     // stays `over` and says so.
     if graded.status == Status::Over
-        && let Some((added, covering)) = pending(shared, facts.as_ref())
+        && let Some(regraded) = regrade_pending(
+            shared,
+            facts.as_ref(),
+            (&measurement, base_measurement.as_ref()),
+            budget,
+            &mut context,
+        )
     {
-        let covered = GateContext {
-            exception: Some(added.clone()),
-            ..context.clone()
-        };
-        if grade(&measurement, &covering, base_measurement.as_ref(), &covered).status
-            == Status::Excepted
-        {
-            context.exception_pending = true;
-            context.exception = Some(added);
-            graded = grade(&measurement, budget, base_measurement.as_ref(), &context);
-        }
+        graded = regraded;
     }
     for note in &graded.notes {
         if !measurement.notes.contains(note) {
@@ -705,7 +724,7 @@ async fn retention_of(
                     shared.cache.keep_retention(&connection.identity, day, read);
                     read
                 }
-                Err(()) => None,
+                Err(_) => None,
             }
         })
         .await

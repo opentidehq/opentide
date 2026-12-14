@@ -21,7 +21,7 @@ use opentide_compile::backtest::{
 };
 use opentide_connectors::backtest::cache::{Cache, MemoryCache, NoCache};
 use opentide_connectors::backtest::exec::{
-    ExecError, ExecInput, Simulator, execute_known, execute_with, read_retention,
+    ExecError, ExecInput, RetentionUnknown, Simulator, execute_known, execute_with, read_retention,
 };
 use opentide_connectors::backtest::plan::{Phase, Plan, PlannedQuery, PlannedRequest};
 use opentide_connectors::backtest::{
@@ -2733,7 +2733,7 @@ fn a_retention_that_fails_is_unknown() {
         let rig = Rig::new(&format!("read-retention-{name}"));
         assert_eq!(
             on_paused_clock(read_retention(&backtester, rig.cx(), None)),
-            Err(()),
+            Err(RetentionUnknown),
             "{name}"
         );
     }
@@ -2745,7 +2745,7 @@ fn a_retention_read_after_the_deadline_is_not_sent() {
     let fake = fake_of(THREE_DAYS);
     let rig = Rig::new("read-retention-late");
     let read = on_paused_clock(read_retention(&fake, rig.cx(), Some(Duration::ZERO)));
-    assert_eq!(read, Err(()));
+    assert_eq!(read, Err(RetentionUnknown));
     assert_eq!(fake.retention_calls.load(Ordering::SeqCst), 0);
 }
 

@@ -1524,6 +1524,9 @@ pub fn changed_rules(
     Ok((rules, range.note))
 }
 
+/// The files of the base commit under one folder: path and bytes.
+pub type BaseFiles = Vec<(String, Vec<u8>)>;
+
 /// The files the **base** of the run's diff holds under `under` (a folder
 /// relative to `workspace`, as `/`, such as `.opentide/configurations`), each
 /// with its path relative to `workspace` and its bytes: the trusted copy of a
@@ -1543,7 +1546,7 @@ pub fn base_files(
     env: Env<'_>,
     source: DiffSource,
     under: &str,
-) -> Result<Option<Vec<(String, Vec<u8>)>>, GitError> {
+) -> Result<Option<BaseFiles>, GitError> {
     let Some(range) = diff_range(workspace, cwd, env, source)? else {
         return Ok(None);
     };

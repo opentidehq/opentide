@@ -191,7 +191,7 @@ pub fn execute_with<'a>(
             simulator,
             Timestamp::now(),
             &sent,
-            None,
+            Retention::Ask,
         )
         .await
     })
@@ -219,7 +219,7 @@ pub fn execute_known<'a>(
             &simulate,
             Timestamp::now(),
             &sent,
-            Some(retention),
+            Retention::Known(retention),
         )
         .await
     })
@@ -235,12 +235,13 @@ pub fn execute_known<'a>(
 ///
 /// # Errors
 ///
-/// `()` when the request was not sent (out of time, cancelled) or failed.
+/// [`RetentionUnknown`] when the request was not sent (out of time,
+/// cancelled) or failed.
 pub async fn read_retention(
     backtester: &dyn Backtester,
     cx: TenantContext<'_>,
     budget: Option<Duration>,
-) -> Result<Option<Duration>, ()> {
+) -> Result<Option<Duration>, RetentionUnknown> {
     let sent = AtomicU32::new(0);
     let gate = Gate::new(&sent);
     let limiter = limiter_of(&cx.tenant.label, backtester.limits());
@@ -253,14 +254,28 @@ pub async fn read_retention(
     };
     match ctx.dispatch(0, &Job::Retention, true).await {
         Ok(Answer::Retention(found)) => Ok(found),
-        _ => Err(()),
+        _ => Err(RetentionUnknown),
     }
+}
+
+/// The tenant's retention could not be read: it is unknown, not an error of the run.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct RetentionUnknown;
+
+/// Whether the retention is asked of the tenant or was read already.
+#[derive(Debug, Clone, Copy)]
+pub(crate) enum Retention {
+    /// Ask the tenant (request 0).
+    Ask,
+    /// Already read by the caller: `None` is a tenant that cannot say.
+    Known(Option<Duration>),
 }
 
 /// What [`execute`] runs, with `now` given: the effective window starts where
 /// the data does (`now` less the tenant's retention).
 #[expect(
     clippy::too_many_lines,
+    clippy::too_many_arguments,
     reason = "one execution, in the order the spec's sections give"
 )]
 pub(crate) async fn run(
@@ -271,7 +286,7 @@ pub(crate) async fn run(
     simulator: &Simulator<'_>,
     now: Timestamp,
     sent: &AtomicU32,
-    known: Option<Option<Duration>>,
+    known: Retention,
 ) -> Result<Measurement, ExecError> {
     let limits = backtester.limits();
     let key = cache_key(plan, &input, &cx.tenant.label, &limits);
@@ -303,7 +318,7 @@ pub(crate) async fn run(
         .enumerate()
         .map(|(index, job)| {
             if index == 0
-                && let Some(known) = known
+                && let Retention::Known(known) = known
             {
                 return Box::pin(async move { Ok(Answer::Retention(known)) }) as _;
             }

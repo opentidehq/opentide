@@ -222,15 +222,7 @@ fn changed(workspace: &Workspace, cx: &Context<'_>) -> Result<Selected, Box<Repo
     let mut selected = Selected {
         trusted,
         config_changed: changed.iter().any(|file| in_configurations(&file.path)),
-        head_config: changed
-            .iter()
-            .find(|file| {
-                in_configurations(&file.path)
-                    && Path::new(&file.path)
-                        .file_name()
-                        .is_some_and(|name| name == "backtest.toml")
-            })
-            .and_then(|file| file.head.clone()),
+        head_config: head_config(&changed),
         ..Selected::default()
     };
     let nested: Vec<&str> = changed
@@ -307,6 +299,19 @@ fn changed(workspace: &Workspace, cx: &Context<'_>) -> Result<Selected, Box<Repo
             }),
     );
     Ok(selected)
+}
+
+/// The head's text of `backtest.toml` when the change touches it.
+fn head_config(changed: &[git::ChangedRule]) -> Option<String> {
+    changed
+        .iter()
+        .find(|file| {
+            in_configurations(&file.path)
+                && Path::new(&file.path)
+                    .file_name()
+                    .is_some_and(|name| name == "backtest.toml")
+        })
+        .and_then(|file| file.head.clone())
 }
 
 /// A rule file the diff deleted and one it added with the same
