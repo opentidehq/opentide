@@ -667,6 +667,7 @@ fn replay(
         runs: Vec::new(),
         population: 0,
         population_by_day: Vec::new(),
+        folded_runs: Vec::new(),
     }];
     let phases = if plan.phases.is_empty() {
         &empty
@@ -765,14 +766,24 @@ fn phase_candidate(
     } else {
         spanning_rows.to_vec()
     };
-    let runs: Vec<Run> = phase
-        .runs
+    // A folded plan sends a few runs one by one (the self-check) and simulates
+    // all of them over the folded rows: they are the phase's `folded_runs`.
+    // Hand-built folded plans that hold the runs in `runs` keep working.
+    let folded = plan.kind == PlanKind::Folded && !phase.folded_runs.is_empty();
+    let held = if folded {
+        &phase.folded_runs
+    } else {
+        &phase.runs
+    };
+    let runs: Vec<Run> = held
         .iter()
         .copied()
         .filter(|run| env.data_from.is_none_or(|from| run.read_from >= from))
         .collect();
     // Runs that were sampled stand for those that were not.
-    let sampled = phase.population as usize > phase.runs.len();
+    // Only a plan that replays some of the runs extrapolates; a folded plan
+    // simulates every run, whatever it sent one by one.
+    let sampled = !folded && phase.population as usize > phase.runs.len();
     let effective = if sampled {
         // The first run of the population with all its data, not the
         // first one sampled.
@@ -783,12 +794,12 @@ fn phase_candidate(
     } else {
         match runs.first() {
             // Every run has its data: the whole window.
-            Some(_) if runs.len() == phase.runs.len() => *env.window,
+            Some(_) if runs.len() == held.len() => *env.window,
             // The first runs read before the data begins: it starts at
             // the first run that has all of its own.
             Some(first) => env.window.effective(first.t),
             // No runs (streaming): from where the data begins.
-            None if phase.runs.is_empty() => effective_start(env.window, env.data_from),
+            None if held.is_empty() => effective_start(env.window, env.data_from),
             // Runs, and none has its whole span in the data: nothing to
             // measure.
             None => env.window.effective(env.window.to),

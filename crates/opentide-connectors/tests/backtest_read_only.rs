@@ -14,7 +14,7 @@
 //! - `<platform>.rs` is checked against its own list;
 //! - the files of a directory `<platform>/` are checked against the list in
 //!   `<platform>/mod.rs`;
-//! - the shared files (`mod.rs`, `plan.rs`, `exec.rs`, `cache.rs`, `kql.rs`, `slots.rs`) are checked
+//! - the shared files (`mod.rs`, `plan/`, `exec.rs`, `cache.rs`, `kql.rs`, `slots.rs`) are checked
 //!   against every platform's list together.
 //!
 //! The text read is the file's code: its `FORBIDDEN` declaration (where the
@@ -39,8 +39,16 @@ use std::path::Path;
 const ALLOWED_WRITES: &[(&str, &str)] = &[("datadog_jobs.rs", "siem-historical-detections")];
 
 /// The shared files of `src/backtest/`: checked against every list.
-const SHARED: [&str; 6] = [
-    "mod.rs", "plan.rs", "exec.rs", "cache.rs", "kql.rs", "slots.rs",
+const SHARED: [&str; 9] = [
+    "mod.rs",
+    "plan/mod.rs",
+    "plan/chunk.rs",
+    "plan/phase.rs",
+    "plan/sample.rs",
+    "exec.rs",
+    "cache.rs",
+    "kql.rs",
+    "slots.rs",
 ];
 
 const DECLARATION: &str = "pub(crate) const FORBIDDEN: &[&str] = &[";
@@ -257,6 +265,10 @@ fn no_backtester_file_names_a_write_endpoint() {
 /// The check is not vacuous on the tree: it reads files, and the endpoints the
 /// spec names are on their platforms' lists.
 #[test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "one pin per platform: the table grows with each platform's list"
+)]
 fn the_tree_is_scanned_and_the_specs_endpoints_are_forbidden() {
     let files = tree();
     let paths: Vec<&str> = files.iter().map(|(path, _)| path.as_str()).collect();
@@ -311,7 +323,34 @@ fn the_tree_is_scanned_and_the_specs_endpoints_are_forbidden() {
             "Method::PATCH",
         ]
     );
-    assert_eq!(forbidden("google_secops.rs"), ["retrohunts"]);
+    assert_eq!(
+        forbidden("google_secops.rs"),
+        [
+            "retrohunts",
+            "legacyCreateRetrohunt",
+            "legacyUpdateAlert",
+            "/cases",
+            "/rules",
+            "legacyCreateOrUpdateRule",
+            "create_request",
+            "update_text_request",
+            "update_scope_request",
+            "deployment_request",
+            "archived_request",
+            "delete_request",
+            ".create(",
+            ".update_text(",
+            ".update_scope(",
+            ".update_deployment(",
+            ".set_archived(",
+            ".delete(",
+            "referenceLists",
+            "dataTables",
+            "Method::PUT",
+            "Method::DELETE",
+            "Method::PATCH",
+        ]
+    );
     // every write endpoint of Graph's security namespace, not only the rules'
     let defender = forbidden("microsoft_defender.rs");
     for string in [
@@ -611,7 +650,7 @@ fn the_shared_files_answer_to_every_platforms_list() {
         "pub(crate) const FORBIDDEN: &[&str] = &[\"events/definitions\"];\n",
     );
     for (shared, string) in [
-        ("plan.rs", "events/definitions"),
+        ("plan/mod.rs", "events/definitions"),
         ("exec.rs", "_bulk_action"),
     ] {
         let bad = file(shared, &format!("fn f() {{ send(\"{string}\"); }}\n"));
