@@ -181,22 +181,43 @@ pub fn execute_with<'a>(
     simulator: &'a Simulator<'a>,
 ) -> BoxFuture<'a, Result<Measurement, ExecError>> {
     Box::pin(async move {
-        let sent = AtomicU32::new(0);
-        let measured = run(
-            backtester,
-            cx,
-            plan,
-            input,
-            simulator,
-            Timestamp::now(),
-            &sent,
-        )
-        .await;
-        // What a dropped request left running (a historical job's cleanup)
-        // is waited for, bounded, before the run returns.
-        backtester.settle().await;
-        measured
+        let id = super::NEXT_RUN.fetch_add(1, std::sync::atomic::Ordering::Relaxed) + 1;
+        super::RUN
+            .scope(id, async move {
+                let sent = AtomicU32::new(0);
+                let measured = run(
+                    backtester,
+                    cx,
+                    plan,
+                    input,
+                    simulator,
+                    Timestamp::now(),
+                    &sent,
+                )
+                .await;
+                // What a dropped request left running (a historical job's
+                // cleanup) is waited for, bounded, before the run returns,
+                // and the jobs that may remain on the tenant are reported.
+                let left = backtester.settle().await;
+                with_leftovers(measured, &left)
+            })
+            .await
     })
+}
+
+/// `measured` with the jobs that may remain on a tenant reported.
+fn with_leftovers(
+    measured: Result<Measurement, ExecError>,
+    left: &[String],
+) -> Result<Measurement, ExecError> {
+    let mut measured = measured;
+    if !left.is_empty()
+        && let Ok(measurement) = &mut measured
+        && !measurement.notes.contains(&Note::JobMayRemain)
+    {
+        measurement.notes.push(Note::JobMayRemain);
+    }
+    measured
 }
 
 /// What [`execute`] runs, with `now` given: the effective window starts where

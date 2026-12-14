@@ -83,6 +83,9 @@ string_enum! {
         /// The change touches `.opentide/configurations/`, which was read from
         /// the base.
         ConfigChanged => "config_changed",
+        /// A job the backtest created (`native_jobs`) could not be confirmed
+        /// gone; its name is on stderr, never in the report (backtest 1.4).
+        JobMayRemain => "job_may_remain",
     }
 }
 
@@ -564,7 +567,8 @@ mod tests {
                 "state_reset",
                 "exception_pending",
                 "exception_expired",
-                "config_changed"
+                "config_changed",
+                "job_may_remain"
             ]
         );
     }

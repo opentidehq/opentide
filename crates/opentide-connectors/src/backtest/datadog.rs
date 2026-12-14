@@ -286,14 +286,24 @@ impl DatadogBacktest {
     }
 
     /// The same backtester with `pace` for the job endpoints (a test's).
+    #[doc(hidden)]
     #[must_use]
     pub fn with_job_pace(mut self, pace: Pace) -> Self {
         self.jobs = Arc::new(super::datadog_jobs::Jobs::new(pace));
         self
     }
 
+    /// The same backtester waiting `wait` in `settle` (a test's).
+    #[doc(hidden)]
+    #[must_use]
+    pub fn with_settle_wait(self, wait: Duration) -> Self {
+        self.jobs.set_settle_wait(wait);
+        self
+    }
+
     /// The same backtester naming its jobs with `run` (a test's): by default
     /// every job gets a unique name of its own.
+    #[doc(hidden)]
     #[must_use]
     pub fn with_run_id(self, run: &str) -> Self {
         self.jobs.set_run_id(run);
@@ -363,7 +373,7 @@ impl Backtester for DatadogBacktest {
         self.jobs.configure(&tenant.label, *settings);
     }
 
-    fn settle(&self) -> BoxFuture<'_, ()> {
+    fn settle(&self) -> BoxFuture<'_, Vec<String>> {
         Box::pin(self.settle_jobs())
     }
 }
@@ -587,6 +597,9 @@ pub(super) struct Route<'a> {
     pub(super) wait: &'a tokio_util::sync::CancellationToken,
     /// Whether it is the historical job's own write (11j).
     pub(super) writes: bool,
+    /// Set when the request never left (a connection that could not be
+    /// made): a create that did not leave made no job.
+    pub(super) unsent: Option<&'a std::sync::atomic::AtomicBool>,
 }
 
 /// What one send came to: an answer, or the limit of the server's wait.
@@ -629,6 +642,7 @@ impl DatadogBacktest {
             pace: Some(&self.pace),
             wait: cx.cancel,
             writes: false,
+            unsent: None,
         };
         self.send_with(cx, keys, method, path, body, what, route)
             .await
@@ -691,10 +705,19 @@ impl DatadogBacktest {
         let request = request_of(cx, keys, method, path, body, route.writes)?;
         let credentials = crate::answer::Credentials::of(&request);
         let started = std::time::Instant::now();
-        let response = match cx.http.send(request, cx.cancel).await {
+        let response = match cx.http.send_or_unsent(request, cx.cancel).await {
             Ok(response) => response,
-            Err(ConnectorError::Timeout { .. }) => return Ok(Sent::Done(Fetched::Cut(504))),
-            Err(error) => return Err(error),
+            Err(failed) => {
+                if failed.unsent {
+                    if let Some(flag) = route.unsent {
+                        flag.store(true, std::sync::atomic::Ordering::Relaxed);
+                    }
+                }
+                return match failed.error {
+                    ConnectorError::Timeout { .. } => Ok(Sent::Done(Fetched::Cut(504))),
+                    error => Err(error),
+                };
+            }
         };
         let header = |name: &str| {
             response

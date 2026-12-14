@@ -59,7 +59,7 @@ The names are the spec's, spelled as `--json` prints them. Every enum has `name(
 | `Status` | `skipped`, `unreachable`, `unsupported`, `would_deactivate`, `excepted`, `grandfathered`, `over`, `incomplete`, `no_data`, `within`, in the order the first that applies is taken | Statuses and levels |
 | `Level` | `off`, `info`, `warning`, `error`, in that order (`off` lowest) | Terminology |
 | `LowerBound` | `truncated`, `aborted`, `partial`, `timed_out`, `quota_exhausted` | Completeness |
-| `Note` | `clipped`, `sampled`, `streaming`, `retention_limit`, `self_check_mismatch`, `time_relative_query`, `state_reset`, `exception_pending`, `exception_expired`, `config_changed` | Completeness |
+| `Note` | `clipped`, `sampled`, `streaming`, `retention_limit`, `self_check_mismatch`, `time_relative_query`, `state_reset`, `exception_pending`, `exception_expired`, `config_changed`, `job_may_remain` | Completeness |
 | `PlanKind` | `native`, `folded`, `per_run`, `estimate` | Output |
 | `Fidelity` | `native`, `replayed`, `estimated` | Fidelity |
 | `SkipReason` | `unchanged`, `retired` | Statuses and levels |
@@ -371,7 +371,16 @@ job result into a signal, which notifies). **The promise: a job we create is alw
   awaited by `execute` before it returns, bounded) waits for what is left. The create is sent on a token of its own and
   never resent (only a `429`, which was not executed, is). A create whose outcome is unknown (cut, reset, `5xx`, an
   unreadable `2xx`) looks the job up by its unique name (`opentide backtest: <rule> [<run id>]`, `GET .../jobs`) and
-  deletes it, else the error says a job so named may remain.
+  deletes it, else the error says a job so named may remain. The lookup **pages through every job** (100 a page, until
+  an empty page, at most 50 pages), matching the exact name; "not found" is said only after a complete scan, and a scan
+  cut (an error, the page cap, a page repeated) means the job may remain. A create that never connected (not sent)
+  does not say "may remain".
+- **"May remain" does not depend on anyone listening** (backtest 1.4). When a job cannot be confirmed gone, the task
+  logs a WARN with fixed text and the job's name (stderr at the default verbosity, never stdout, so `--format json`
+  stays pure) and keeps it on a list of the run; `settle` (scoped to the `execute` call that made the job, never
+  aborting a live job's task, bounded by constants: the create's read timeout, `CLEANUP_WAIT` and a margin) returns it
+  and `execute` adds the note `job_may_remain` to the measurement (without the name). A `settle` whose bound runs out
+  puts each unfinished job on that list too.
 - **Cleanup is outside every pace.** The job's own requests (create, poll, signals) take a pace of their own, apart from
   Logs Aggregate's; cancel and delete take none (a `429` is still waited out) and count `CLEANUP_WAIT` from the first
   send. A delete that fails is reported in place of the count (`Inconclusive`, naming the job, and saying when nothing

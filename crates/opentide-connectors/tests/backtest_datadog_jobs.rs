@@ -14,10 +14,17 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use opentide_compile::Json;
+use opentide_compile::backtest::{
+    AlertModel, Clock, Extracted, Fidelity, LowerBound, Measurement, Note, PlanKind, Schedule,
+    Window,
+};
+use opentide_connectors::backtest::cache::NoCache;
 use opentide_connectors::backtest::datadog::{DatadogBacktest, Pace};
 use opentide_connectors::backtest::datadog_jobs::{
-    CLEANUP_WAIT, JOB_CHUNK, JOB_WAIT, MAX_PAGES, MAX_PARTS, POLL_FIRST, POLL_MAX,
+    CLEANUP_WAIT, JOB_CHUNK, JOB_WAIT, LOOKUP_PAGES, MAX_PAGES, MAX_PARTS, POLL_FIRST, POLL_MAX,
 };
+use opentide_connectors::backtest::exec::{ExecError, ExecInput, execute};
+use opentide_connectors::backtest::plan::{Phase, Plan, PlannedQuery, PlannedRequest};
 use opentide_connectors::backtest::{Backtester, Invocation, NativeAlerts, NativeRequest};
 use opentide_connectors::connector::{BoxFuture, TenantContext, TimeWindow};
 use opentide_connectors::credentials::{CredentialSource, Mode as Resolve};
@@ -31,6 +38,7 @@ use tokio_util::sync::CancellationToken;
 use wiremock::matchers::{method, path, query_param};
 use wiremock::{Mock, MockServer, ResponseTemplate};
 
+const INDEXES: &str = "/api/v1/logs/config/indexes";
 const JOBS: &str = "/api/v2/siem-historical-detections/jobs";
 const JOB: &str = "/api/v2/siem-historical-detections/jobs/job-1";
 const SECOND: &str = "/api/v2/siem-historical-detections/jobs/job-2";
@@ -245,21 +253,37 @@ impl Stand {
         self.on("DELETE", JOB, ResponseTemplate::new(204)).await;
     }
 
-    /// The tenant's list of jobs: `jobs` (each `(id, name)`).
+    async fn get_indexes(&self, name: &str) {
+        self.on("GET", INDEXES, answer(name)).await;
+    }
+
+    /// The tenant's list of jobs: `jobs` (each `(id, name)`), all on the first
+    /// page (number 0); every later page is empty.
     async fn list(&self, jobs: &[(&str, &str)]) {
+        self.page(0, jobs).await;
+        Mock::given(method("GET"))
+            .and(path(JOBS))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!({ "data": [] })))
+            .mount(&self.server)
+            .await;
+    }
+
+    /// Page number `number` of the tenant's list of jobs.
+    async fn page(&self, number: u32, jobs: &[(&str, &str)]) {
         let data: Vec<Value> = jobs
             .iter()
             .map(|(id, name)| {
                 json!({ "id": id, "type": "historicalDetectionsJob",
-                                       "attributes": { "jobName": name } })
+                        "attributes": { "jobName": name } })
             })
             .collect();
-        self.on(
-            "GET",
-            JOBS,
-            ResponseTemplate::new(200).set_body_json(json!({ "data": data })),
-        )
-        .await;
+        Mock::given(method("GET"))
+            .and(path(JOBS))
+            .and(query_param("page[number]", number.to_string()))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!({ "data": data })))
+            .with_priority(1)
+            .mount(&self.server)
+            .await;
     }
 
     /// Every request the tenant took, `METHOD path`.
@@ -1130,7 +1154,11 @@ async fn a_bad_request_and_a_server_error_are_refused_and_inconclusive_with_fixe
     assert_fixed(&error);
     assert_eq!(
         stand.received().await,
-        [format!("POST {JOBS}"), format!("GET {JOBS}")]
+        [
+            format!("POST {JOBS}"),
+            format!("GET {JOBS}"),
+            format!("GET {JOBS}")
+        ]
     );
 }
 
@@ -1507,10 +1535,10 @@ fn the_four() -> Vec<String> {
 async fn a_cancel_that_drops_the_request_still_cancels_and_deletes_the_job() {
     // The executor sends a request inside `select! { biased; cancelled, ... }`
     // (`exec.rs`), so a cancel drops the request wherever it is.
-    let stand = running_job(Duration::from_millis(400)).await;
+    let stand = running_job(Duration::from_millis(2_000)).await;
     let cancel = stand.cancel.clone();
     tokio::spawn(async move {
-        tokio::time::sleep(Duration::from_millis(150)).await;
+        tokio::time::sleep(Duration::from_millis(500)).await;
         cancel.cancel();
     });
     let request = day();
@@ -1527,11 +1555,11 @@ async fn a_cancel_that_drops_the_request_still_cancels_and_deletes_the_job() {
 
 #[tokio::test]
 async fn a_deadline_that_drops_the_request_still_cancels_and_deletes_the_job() {
-    let stand = running_job(Duration::from_millis(400)).await;
+    let stand = running_job(Duration::from_millis(2_000)).await;
     let request = day();
     let outcome = tokio::select! {
         biased;
-        () = tokio::time::sleep(Duration::from_millis(150)) => None,
+        () = tokio::time::sleep(Duration::from_millis(500)) => None,
         answer = stand.backtest.native(stand.cx(), &request) => Some(answer),
     };
     assert!(outcome.is_none(), "the request was dropped");
@@ -1541,10 +1569,10 @@ async fn a_deadline_that_drops_the_request_still_cancels_and_deletes_the_job() {
 
 #[tokio::test]
 async fn a_cancel_seen_by_the_request_waits_for_the_cleanup_and_is_cancelled() {
-    let stand = running_job(Duration::from_millis(400)).await;
+    let stand = running_job(Duration::from_millis(2_000)).await;
     let cancel = stand.cancel.clone();
     tokio::spawn(async move {
-        tokio::time::sleep(Duration::from_millis(150)).await;
+        tokio::time::sleep(Duration::from_millis(500)).await;
         cancel.cancel();
     });
     let error = stand.native(&day()).await.unwrap_err();
@@ -1569,7 +1597,7 @@ async fn a_cancel_while_the_create_is_on_the_wire_does_not_cut_it_and_the_job_is
         .on(
             "POST",
             JOBS,
-            answer("job_created").set_delay(Duration::from_millis(400)),
+            answer("job_created").set_delay(Duration::from_millis(2_000)),
         )
         .await;
     stand.on("PATCH", CANCEL, ResponseTemplate::new(204)).await;
@@ -1577,7 +1605,7 @@ async fn a_cancel_while_the_create_is_on_the_wire_does_not_cut_it_and_the_job_is
     stand.on("GET", JOB, answer("job_running")).await;
     let cancel = stand.cancel.clone();
     tokio::spawn(async move {
-        tokio::time::sleep(Duration::from_millis(150)).await;
+        tokio::time::sleep(Duration::from_millis(500)).await;
         cancel.cancel();
     });
     let error = stand.native(&day()).await.unwrap_err();
@@ -1653,7 +1681,7 @@ async fn a_spent_pace_does_not_leave_the_job_behind() {
     // the run is cancelled there.
     let cancel = stand.cancel.clone();
     tokio::spawn(async move {
-        tokio::time::sleep(Duration::from_millis(200)).await;
+        tokio::time::sleep(Duration::from_millis(500)).await;
         cancel.cancel();
     });
     let error = tokio::time::timeout(Duration::from_secs(10), backtest.native(stand.cx(), &day()))
@@ -1666,7 +1694,7 @@ async fn a_spent_pace_does_not_leave_the_job_behind() {
 }
 
 #[tokio::test]
-async fn a_delete_that_was_never_sent_says_so_and_does_not_give_a_status() {
+async fn a_delete_that_stays_rate_limited_says_429_it_was_answered() {
     let stand = Stand::new().await;
     stand.on("POST", JOBS, answer("job_created")).await;
     stand.on("GET", JOB, answer("job_completed")).await;
@@ -1679,10 +1707,10 @@ async fn a_delete_that_was_never_sent_says_so_and_does_not_give_a_status() {
     else {
         panic!("{error:?}");
     };
-    assert_eq!(*status, 0);
+    assert_eq!(*status, 429);
     assert_eq!(
         message,
-        "Datadog job job-1 on datadog-eu could not be deleted (the request was not sent or not answered); delete it by hand"
+        "Datadog job job-1 on datadog-eu could not be deleted (HTTP 429); delete it by hand"
     );
 }
 
@@ -1763,19 +1791,17 @@ async fn a_lookup_that_names_our_job_with_an_unusable_id_or_a_delete_that_fails_
 }
 
 #[tokio::test]
-async fn a_create_that_is_reset_or_never_connects_says_a_job_may_remain() {
-    // Nothing listens: the create and the lookup both fail to connect.
+async fn a_create_that_never_connected_made_no_job_and_is_the_connection_error() {
+    // Nothing listens: the create never left, so there is no job to look for
+    // and no "may remain".
     let stand = Stand::dead().await;
     let error = stand.native(&day()).await.unwrap_err();
-    let ConnectorError::Inconclusive { message, .. } = &error else {
-        panic!("{error:?}");
-    };
-    assert_eq!(*message, may_remain());
-    assert_fixed(&error);
+    assert!(
+        matches!(error, ConnectorError::Unreachable { .. }),
+        "{error:?}"
+    );
+    assert!(!error.to_string().contains("may remain"), "{error}");
 }
-
-// --- names, ids, registration ---------------------------------------------
-
 #[tokio::test]
 async fn every_job_gets_a_unique_name_carrying_the_run_id() {
     let stand = Stand::unregistered(true).await;
@@ -1882,4 +1908,661 @@ async fn only_the_jobs_create_cancel_and_delete_write() {
     stand.on("DELETE", JOB, ResponseTemplate::new(204)).await;
     stand.native(&day()).await.unwrap_err();
     assert_eq!(stand.http.writes_taken(), 3);
+}
+
+// --- the lookup of a job by name reads the whole list -------------------
+
+/// `count` jobs that are not ours, on a page.
+fn others(count: usize, from: usize) -> Vec<(String, String)> {
+    (from..from + count)
+        .map(|n| (format!("other-{n}"), format!("someone else's job {n}")))
+        .collect()
+}
+
+async fn page_of(stand: &Stand, number: u32, jobs: &[(String, String)]) {
+    let jobs: Vec<(&str, &str)> = jobs.iter().map(|(a, b)| (a.as_str(), b.as_str())).collect();
+    stand.page(number, &jobs).await;
+}
+
+#[tokio::test]
+async fn a_job_on_the_second_page_behind_a_hundred_others_is_found_and_deleted() {
+    let stand = Stand::new().await;
+    stand
+        .on("POST", JOBS, answer("error_gateway_timeout"))
+        .await;
+    page_of(&stand, 0, &others(100, 0)).await;
+    stand.page(1, &[("job-1", NAME)]).await;
+    stand.on("DELETE", JOB, ResponseTemplate::new(204)).await;
+    let error = stand.native(&day()).await.unwrap_err();
+    assert!(
+        matches!(error, ConnectorError::Inconclusive { status: 504, .. }),
+        "{error:?}"
+    );
+    assert_eq!(
+        stand.received().await,
+        [
+            format!("POST {JOBS}"),
+            format!("GET {JOBS}"),
+            format!("GET {JOBS}"),
+            format!("DELETE {JOB}")
+        ]
+    );
+    let requests = stand.server.received_requests().await.unwrap();
+    assert!(
+        requests[1]
+            .url
+            .query()
+            .unwrap()
+            .contains("page%5Bnumber%5D=0")
+    );
+    assert!(
+        requests[2]
+            .url
+            .query()
+            .unwrap()
+            .contains("page%5Bnumber%5D=1")
+    );
+}
+
+#[tokio::test]
+async fn a_full_page_of_other_jobs_then_an_empty_one_is_no_job() {
+    let stand = Stand::new().await;
+    stand
+        .on("POST", JOBS, answer("error_gateway_timeout"))
+        .await;
+    let all = others(100, 0);
+    let page: Vec<(&str, &str)> = all.iter().map(|(a, b)| (a.as_str(), b.as_str())).collect();
+    stand.list(&page).await;
+    let error = stand.native(&day()).await.unwrap_err();
+    // The whole list was read: the job was never made, and the answer is the cut.
+    assert!(
+        matches!(&error, ConnectorError::Inconclusive { status: 504, message, .. } if !message.contains("may remain")),
+        "{error:?}"
+    );
+    assert_eq!(
+        stand.received().await,
+        [
+            format!("POST {JOBS}"),
+            format!("GET {JOBS}"),
+            format!("GET {JOBS}")
+        ]
+    );
+}
+
+#[tokio::test]
+async fn a_scan_cut_midway_says_a_job_may_remain() {
+    let stand = Stand::new().await;
+    stand
+        .on("POST", JOBS, answer("error_gateway_timeout"))
+        .await;
+    page_of(&stand, 0, &others(100, 0)).await;
+    Mock::given(method("GET"))
+        .and(path(JOBS))
+        .and(query_param("page[number]", "1"))
+        .respond_with(ResponseTemplate::new(500))
+        .with_priority(1)
+        .mount(&stand.server)
+        .await;
+    let error = stand.native(&day()).await.unwrap_err();
+    assert!(
+        matches!(&error, ConnectorError::Inconclusive { message, .. } if *message == may_remain()),
+        "{error:?}"
+    );
+    assert_eq!(stand.count(&format!("GET {JOBS}")).await, 2);
+    assert_eq!(stand.count(&format!("DELETE {JOB}")).await, 0);
+}
+
+#[tokio::test]
+async fn a_tenant_that_ignores_the_paging_says_a_job_may_remain() {
+    // Every page is the same: the rest of the list was never seen.
+    let stand = Stand::new().await;
+    stand
+        .on("POST", JOBS, answer("error_gateway_timeout"))
+        .await;
+    let page = others(3, 0);
+    let page: Vec<(&str, &str)> = page.iter().map(|(a, b)| (a.as_str(), b.as_str())).collect();
+    let data: Vec<Value> = page
+        .iter()
+        .map(|(id, name)| json!({ "id": id, "attributes": { "jobName": name } }))
+        .collect();
+    Mock::given(method("GET"))
+        .and(path(JOBS))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({ "data": data })))
+        .mount(&stand.server)
+        .await;
+    let error = stand.native(&day()).await.unwrap_err();
+    assert!(
+        matches!(&error, ConnectorError::Inconclusive { message, .. } if *message == may_remain()),
+        "{error:?}"
+    );
+    assert_eq!(stand.count(&format!("GET {JOBS}")).await, 2);
+}
+
+/// A list whose every page brings jobs nobody has seen: it never ends.
+struct EndlessList(std::sync::atomic::AtomicUsize);
+
+impl wiremock::Respond for EndlessList {
+    fn respond(&self, _: &wiremock::Request) -> ResponseTemplate {
+        let n = self.0.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        ResponseTemplate::new(200).set_body_json(json!({
+            "data": [{ "id": format!("other-{n}"), "attributes": { "jobName": format!("job {n}") } }]
+        }))
+    }
+}
+
+#[tokio::test]
+async fn a_list_that_never_ends_is_cut_at_the_page_cap_and_a_job_may_remain() {
+    let stand = Stand::new().await;
+    stand
+        .on("POST", JOBS, answer("error_gateway_timeout"))
+        .await;
+    Mock::given(method("GET"))
+        .and(path(JOBS))
+        .respond_with(EndlessList(std::sync::atomic::AtomicUsize::new(0)))
+        .mount(&stand.server)
+        .await;
+    let error = stand.native(&day()).await.unwrap_err();
+    assert!(
+        matches!(&error, ConnectorError::Inconclusive { message, .. } if *message == may_remain()),
+        "{error:?}"
+    );
+    assert_eq!(
+        stand.count(&format!("GET {JOBS}")).await,
+        usize::try_from(LOOKUP_PAGES).unwrap()
+    );
+    assert_eq!(LOOKUP_PAGES, 50);
+}
+
+#[tokio::test]
+async fn only_the_exact_name_is_our_job() {
+    let stand = Stand::new().await;
+    stand
+        .on("POST", JOBS, answer("error_gateway_timeout"))
+        .await;
+    stand
+        .list(&[
+            ("job-7", &format!("{NAME} (copy)")),
+            ("job-8", &format!("a {NAME}")),
+            ("job-9", "opentide backtest: Impossible logins [run-2]"),
+        ])
+        .await;
+    let error = stand.native(&day()).await.unwrap_err();
+    assert!(
+        matches!(error, ConnectorError::Inconclusive { status: 504, .. }),
+        "{error:?}"
+    );
+    assert_eq!(stand.count(&format!("DELETE {JOB}")).await, 0);
+    assert_eq!(
+        stand
+            .received()
+            .await
+            .iter()
+            .filter(|r| r.starts_with("DELETE"))
+            .count(),
+        0
+    );
+}
+
+// --- through the real `execute` -------------------------------------------
+
+fn ts(text: &str) -> jiff::Timestamp {
+    text.parse().unwrap()
+}
+
+fn exec_window() -> Window {
+    Window::ending_before(ts("2026-12-04T01:00:00Z"), 14)
+}
+
+fn extracted() -> Extracted {
+    Extracted {
+        schedule: Schedule::Streaming {
+            delay: Duration::ZERO,
+            clock: Clock::Event,
+        },
+        model: AlertModel::default(),
+        retention: None,
+        source_note: None,
+        unverified: Vec::new(),
+        not_counted: None,
+        append_search: None,
+    }
+}
+
+/// A native plan of one chunk, over the day the stand-in's signals are on.
+fn native_plan() -> Plan {
+    let window = exec_window();
+    Plan {
+        kind: PlanKind::Native,
+        fidelity: Fidelity::Native,
+        phases: vec![Phase {
+            anchor: Duration::ZERO,
+            runs: Vec::new(),
+            population: 0,
+            population_by_day: Vec::new(),
+            folded_runs: Vec::new(),
+        }],
+        queries: vec![PlannedQuery {
+            request: PlannedRequest::Native(day()),
+            label: None,
+            run: None,
+        }],
+        required: TimeWindow {
+            start: window.from,
+            end: window.to,
+        },
+        notes: Vec::new(),
+        fallback: None,
+        runs: 0,
+        effective: window,
+        retention_needed: Duration::ZERO,
+        chunks: Vec::new(),
+        sample: None,
+        self_check: Vec::new(),
+        incomplete: false,
+        warnings: Vec::new(),
+    }
+}
+
+/// The real executor on a native plan, with `cancel` and `budget`.
+async fn executed(
+    stand: &Stand,
+    cancel: &CancellationToken,
+    budget: Option<Duration>,
+) -> Result<Measurement, ExecError> {
+    let plan = native_plan();
+    let extracted = extracted();
+    let window = exec_window();
+    let input = ExecInput {
+        extracted: &extracted,
+        window: &window,
+        budget,
+        cache: &NoCache,
+    };
+    let cx = TenantContext {
+        cancel,
+        ..stand.cx()
+    };
+    execute(&stand.backtest, cx, &plan, input).await
+}
+
+/// What `tracing` logged at WARN or above, by a subscriber of this thread.
+#[derive(Clone, Default)]
+struct Logged(Arc<Mutex<Vec<String>>>);
+
+impl Logged {
+    fn text(&self) -> String {
+        self.0.lock().unwrap().join("\n")
+    }
+}
+
+/// Writes an event's fields as `name=value` text.
+struct Fields(String);
+
+impl tracing::field::Visit for Fields {
+    fn record_debug(&mut self, field: &tracing::field::Field, value: &dyn std::fmt::Debug) {
+        use std::fmt::Write as _;
+        let _ = write!(self.0, " {}={value:?}", field.name());
+    }
+}
+
+impl tracing::Subscriber for Logged {
+    fn enabled(&self, metadata: &tracing::Metadata<'_>) -> bool {
+        *metadata.level() <= tracing::Level::WARN
+    }
+
+    fn new_span(&self, _: &tracing::span::Attributes<'_>) -> tracing::span::Id {
+        tracing::span::Id::from_u64(1)
+    }
+
+    fn record(&self, _: &tracing::span::Id, _: &tracing::span::Record<'_>) {}
+
+    fn record_follows_from(&self, _: &tracing::span::Id, _: &tracing::span::Id) {}
+
+    fn event(&self, event: &tracing::Event<'_>) {
+        let mut fields = Fields(String::new());
+        event.record(&mut fields);
+        self.0
+            .lock()
+            .unwrap()
+            .push(format!("{}{}", event.metadata().level(), fields.0));
+    }
+
+    fn enter(&self, _: &tracing::span::Id) {}
+
+    fn exit(&self, _: &tracing::span::Id) {}
+}
+
+fn capture() -> (Logged, tracing::subscriber::DefaultGuard) {
+    let logged = Logged::default();
+    let guard = tracing::subscriber::set_default(logged.clone());
+    (logged, guard)
+}
+
+async fn with_indexes(stand: &Stand) {
+    stand.get_indexes("indexes").await;
+}
+
+#[tokio::test]
+async fn execute_on_a_native_plan_reads_the_retention_then_runs_the_job_and_deletes_it() {
+    let stand = Stand::new().await;
+    stand.happy().await;
+    with_indexes(&stand).await;
+    let measured = executed(&stand, &stand.cancel.clone(), None).await.unwrap();
+    assert_eq!(measured.plan, Some(PlanKind::Native));
+    assert_eq!(measured.fidelity, Some(Fidelity::Native));
+    assert_eq!(
+        stand.received().await,
+        [
+            format!("GET {INDEXES}"),
+            format!("POST {JOBS}"),
+            format!("GET {JOB}"),
+            format!("GET {SIGNALS}"),
+            format!("DELETE {JOB}"),
+        ]
+    );
+}
+
+#[tokio::test]
+async fn execute_cancelled_during_a_poll_cancels_and_deletes_before_it_returns() {
+    let stand = running_job(Duration::from_millis(2_000)).await;
+    with_indexes(&stand).await;
+    let cancel = stand.cancel.clone();
+    tokio::spawn(async move {
+        tokio::time::sleep(Duration::from_millis(500)).await;
+        cancel.cancel();
+    });
+    let _ = executed(&stand, &stand.cancel.clone(), None).await;
+    let seen = stand.received().await;
+    assert_eq!(seen[0], format!("GET {INDEXES}"));
+    assert_eq!(&seen[1..], the_four().as_slice());
+}
+
+#[tokio::test]
+async fn execute_past_its_deadline_during_a_poll_cancels_and_deletes_before_it_returns() {
+    let stand = running_job(Duration::from_millis(6_000)).await;
+    with_indexes(&stand).await;
+    let _ = executed(
+        &stand,
+        &stand.cancel.clone(),
+        Some(Duration::from_millis(1_500)),
+    )
+    .await;
+    let seen = stand.received().await;
+    assert_eq!(seen[0], format!("GET {INDEXES}"));
+    assert_eq!(&seen[1..], the_four().as_slice());
+}
+
+#[tokio::test]
+async fn a_job_that_may_remain_when_the_request_was_dropped_is_logged_through_execute() {
+    // The create answers 504 after 400 ms, the lookup answers 500, and the run
+    // is cancelled at 150 ms: nobody listens when the task finds out.
+    let (logged, _guard) = capture();
+    let stand = Stand::new().await;
+    stand
+        .on(
+            "POST",
+            JOBS,
+            answer("error_gateway_timeout").set_delay(Duration::from_millis(2_000)),
+        )
+        .await;
+    stand.on("GET", JOBS, ResponseTemplate::new(500)).await;
+    with_indexes(&stand).await;
+    let cancel = stand.cancel.clone();
+    tokio::spawn(async move {
+        tokio::time::sleep(Duration::from_millis(500)).await;
+        cancel.cancel();
+    });
+    let _ = executed(&stand, &stand.cancel.clone(), None).await;
+    let text = logged.text();
+    assert!(text.contains("WARN"), "{text}");
+    assert!(text.contains("may remain on the tenant"), "{text}");
+    assert!(text.contains(NAME), "{text}");
+    assert!(!text.contains(VENDOR_WORDS), "{text}");
+}
+
+#[tokio::test]
+async fn a_run_past_its_deadline_whose_job_cannot_be_deleted_says_so_in_the_result_and_the_log() {
+    // The budget ends while the job runs; the cancel and the delete are
+    // answered 500: the answer is a lower bound and carries the note, and the
+    // job's name is on the log, not in the report (backtest 1.4).
+    let (logged, _guard) = capture();
+    let stand = Stand::new().await;
+    stand.on("POST", JOBS, answer("job_created")).await;
+    stand
+        .on(
+            "GET",
+            JOB,
+            answer("job_running").set_delay(Duration::from_millis(6_000)),
+        )
+        .await;
+    stand.on("PATCH", CANCEL, ResponseTemplate::new(204)).await;
+    stand.on("DELETE", JOB, ResponseTemplate::new(500)).await;
+    with_indexes(&stand).await;
+    let measured = executed(
+        &stand,
+        &stand.cancel.clone(),
+        Some(Duration::from_millis(1_500)),
+    )
+    .await
+    .expect("a deadline is an answer, not an error");
+    assert!(
+        measured.notes.contains(&Note::JobMayRemain),
+        "{:?}",
+        measured.notes
+    );
+    assert!(measured.lower_bound.contains(&LowerBound::TimedOut));
+    let text = logged.text();
+    assert!(text.contains("WARN"), "{text}");
+    assert!(text.contains(NAME), "{text}");
+    assert!(!format!("{measured:?}").contains(NAME));
+}
+
+#[tokio::test]
+async fn settle_returns_the_jobs_that_may_remain_and_logs_each_once() {
+    let (logged, _guard) = capture();
+    let stand = Stand::new().await;
+    stand
+        .on(
+            "POST",
+            JOBS,
+            answer("error_gateway_timeout").set_delay(Duration::from_millis(2_000)),
+        )
+        .await;
+    stand.on("GET", JOBS, ResponseTemplate::new(500)).await;
+    let request = day();
+    // The request is dropped while the create is on the wire.
+    let dropped = tokio::select! {
+        biased;
+        () = tokio::time::sleep(Duration::from_millis(500)) => None,
+        answer = stand.backtest.native(stand.cx(), &request) => Some(answer),
+    };
+    assert!(dropped.is_none());
+    let left = stand.backtest.settle().await;
+    assert_eq!(left, [NAME.to_owned()]);
+    // Taken: a second settle has nothing more to say.
+    assert_eq!(stand.backtest.settle().await, Vec::<String>::new());
+    assert_eq!(logged.text().matches("may remain on the tenant").count(), 1);
+}
+
+#[tokio::test]
+async fn a_finished_job_whose_delete_fails_after_the_request_was_dropped_is_named_with_its_id() {
+    let (logged, _guard) = capture();
+    let stand = Stand::new().await;
+    stand.on("POST", JOBS, answer("job_created")).await;
+    stand.on("GET", JOB, answer("job_completed")).await;
+    stand
+        .on(
+            "GET",
+            SIGNALS,
+            answer("signals_three").set_delay(Duration::from_millis(2_000)),
+        )
+        .await;
+    stand.on("DELETE", JOB, ResponseTemplate::new(500)).await;
+    let request = day();
+    let dropped = tokio::select! {
+        biased;
+        () = tokio::time::sleep(Duration::from_millis(500)) => None,
+        answer = stand.backtest.native(stand.cx(), &request) => Some(answer),
+    };
+    assert!(dropped.is_none());
+    let left = stand.backtest.settle().await;
+    assert_eq!(left, [format!("{NAME} (job job-1)")]);
+    assert!(logged.text().contains("may remain on the tenant"));
+}
+
+#[tokio::test]
+async fn settle_waits_for_nothing_while_a_job_is_live_and_never_aborts_it() {
+    let stand = Stand::new().await;
+    stand.on("POST", JOBS, answer("job_created")).await;
+    stand
+        .on(
+            "GET",
+            JOB,
+            answer("job_completed").set_delay(Duration::from_millis(500)),
+        )
+        .await;
+    stand.on("GET", SIGNALS, answer("signals_three")).await;
+    stand.on("DELETE", JOB, ResponseTemplate::new(204)).await;
+    let request = day();
+    let live = stand.backtest.native(stand.cx(), &request);
+    let settling = async {
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        // The live job is nobody's orphan: settle returns at once, and
+        // abandoning it (the timeout) does not touch the job.
+        let started = std::time::Instant::now();
+        let left = tokio::time::timeout(Duration::from_millis(300), stand.backtest.settle())
+            .await
+            .expect("settle waited for a live job");
+        (left, started.elapsed())
+    };
+    let (result, (left, took)) = tokio::join!(live, settling);
+    assert_eq!(result.unwrap().alerts.len(), 3);
+    assert_eq!(left, Vec::<String>::new());
+    assert!(took < Duration::from_millis(250), "{took:?}");
+    assert_eq!(stand.count(&format!("DELETE {JOB}")).await, 1);
+    assert_eq!(stand.count(&format!("PATCH {CANCEL}")).await, 0);
+}
+
+#[tokio::test]
+async fn a_settle_that_is_dropped_leaves_an_orphans_cleanup_running() {
+    let stand = Stand::new().await;
+    stand.on("POST", JOBS, answer("job_created")).await;
+    stand
+        .on(
+            "GET",
+            JOB,
+            answer("job_running").set_delay(Duration::from_millis(2_000)),
+        )
+        .await;
+    stand.on("PATCH", CANCEL, ResponseTemplate::new(204)).await;
+    stand
+        .on(
+            "DELETE",
+            JOB,
+            ResponseTemplate::new(204).set_delay(Duration::from_millis(1_500)),
+        )
+        .await;
+    let request = day();
+    let dropped = tokio::select! {
+        biased;
+        () = tokio::time::sleep(Duration::from_millis(500)) => None,
+        answer = stand.backtest.native(stand.cx(), &request) => Some(answer),
+    };
+    assert!(dropped.is_none());
+    // Waiting is abandoned (an MCP request cancelled): the cleanup goes on.
+    let _ = tokio::time::timeout(Duration::from_millis(100), stand.backtest.settle()).await;
+    tokio::time::sleep(Duration::from_millis(2_500)).await;
+    assert_eq!(stand.count(&format!("PATCH {CANCEL}")).await, 1);
+    assert_eq!(stand.count(&format!("DELETE {JOB}")).await, 1);
+    assert_eq!(stand.backtest.settle().await, Vec::<String>::new());
+}
+
+#[tokio::test]
+async fn a_settle_whose_bound_runs_out_reports_the_unfinished_job_and_leaves_it_running() {
+    let (logged, _guard) = capture();
+    let clock = Arc::new(Recorded::default());
+    let stand = Stand::unregistered(true).await;
+    let backtest = DatadogBacktest::new(clock)
+        .with_run_id("run-1")
+        .with_settle_wait(Duration::from_millis(200));
+    backtest.configure(&stand.tenant, &OPTED_IN);
+    stand.on("POST", JOBS, answer("job_created")).await;
+    stand
+        .on(
+            "GET",
+            JOB,
+            answer("job_running").set_delay(Duration::from_millis(2_000)),
+        )
+        .await;
+    stand.on("PATCH", CANCEL, ResponseTemplate::new(204)).await;
+    stand
+        .on(
+            "DELETE",
+            JOB,
+            ResponseTemplate::new(204).set_delay(Duration::from_millis(3_000)),
+        )
+        .await;
+    let request = day();
+    let dropped = tokio::select! {
+        biased;
+        () = tokio::time::sleep(Duration::from_millis(500)) => None,
+        answer = backtest.native(stand.cx(), &request) => Some(answer),
+    };
+    assert!(dropped.is_none());
+    let started = std::time::Instant::now();
+    let left = backtest.settle().await;
+    assert!(
+        started.elapsed() < Duration::from_millis(700),
+        "{:?}",
+        started.elapsed()
+    );
+    assert_eq!(left, [NAME.to_owned()]);
+    assert!(logged.text().contains("may remain on the tenant"));
+    // The task was not aborted: its delete still goes out.
+    tokio::time::sleep(Duration::from_millis(3_500)).await;
+    assert_eq!(stand.count(&format!("DELETE {JOB}")).await, 1);
+}
+
+#[tokio::test]
+async fn one_runs_settle_does_not_wait_for_or_report_another_runs_jobs() {
+    // Run A is cancelled (an orphan with a slow delete); run B starts a job
+    // after it and finishes normally. A's settle waits for A's cleanup only,
+    // B's job is never aborted and B's answer is its own.
+    let stand = Stand::new().await;
+    stand.on("POST", JOBS, answer("job_created")).await;
+    stand
+        .on(
+            "GET",
+            JOB,
+            answer("job_running").set_delay(Duration::from_millis(6_000)),
+        )
+        .await;
+    stand.on("GET", SIGNALS, answer("signals_three")).await;
+    stand.on("PATCH", CANCEL, ResponseTemplate::new(204)).await;
+    stand.on("DELETE", JOB, ResponseTemplate::new(204)).await;
+    stand.get_indexes("indexes").await;
+    let cancel_a = CancellationToken::new();
+    let cancel_b = CancellationToken::new();
+    let canceller = {
+        let cancel_a = cancel_a.clone();
+        async move {
+            tokio::time::sleep(Duration::from_millis(500)).await;
+            cancel_a.cancel();
+        }
+    };
+    let (a, b, ()) = tokio::join!(
+        executed(&stand, &cancel_a, None),
+        executed(&stand, &cancel_b, Some(Duration::from_secs(2))),
+        canceller
+    );
+    let _ = a;
+    // B ran its own job to the end or was bounded by its own budget; whatever
+    // it came to, it was not told about A's cancel and its task was not
+    // aborted: the tenant saw a delete for each job.
+    let _ = b;
+    assert!(stand.count(&format!("DELETE {JOB}")).await >= 1);
+    assert_eq!(
+        stand.count(&format!("POST {JOBS}")).await,
+        stand.count(&format!("DELETE {JOB}")).await
+    );
 }

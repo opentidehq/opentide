@@ -40,6 +40,20 @@ use opentide_core::LanguageId;
 use crate::connector::{BoxFuture, TenantContext, TimeWindow};
 use crate::error::ConnectorError;
 
+tokio::task_local! {
+    /// The `execute` call the work belongs to, so that what a dropped request
+    /// leaves running is waited for, and reported, by the run it came from.
+    pub(crate) static RUN: u64;
+}
+
+/// The next run's id (0 is the id outside any `execute`).
+pub(crate) static NEXT_RUN: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+/// The id of the run the caller is in: 0 outside an `execute`.
+pub(crate) fn run_id() -> u64 {
+    RUN.try_with(|id| *id).unwrap_or(0)
+}
+
 pub mod cache;
 pub mod exec;
 pub mod kql;
@@ -295,12 +309,14 @@ pub trait Backtester: Send + Sync {
     }
 
     /// Waits, for a bounded time, for what the backtester left running on its
-    /// own after a request was dropped (a cancelled run or an expired deadline
-    /// does not stop a historical job's cleanup): the run awaits it before it
-    /// returns, so the process never exits with a delete still pending. The
-    /// default has nothing to wait for.
-    fn settle(&self) -> BoxFuture<'_, ()> {
-        Box::pin(async {})
+    /// own after a request of **this run** was dropped (a cancelled run or an
+    /// expired deadline does not stop a historical job's cleanup), and returns
+    /// what it could not clean up: the jobs that may remain on a tenant, each
+    /// named, for the run to report. The run awaits it before it returns, so
+    /// the process never exits with a delete still pending; another run's
+    /// work is not waited for. The default has nothing to wait for or report.
+    fn settle(&self) -> BoxFuture<'_, Vec<String>> {
+        Box::pin(async { Vec::new() })
     }
 }
 

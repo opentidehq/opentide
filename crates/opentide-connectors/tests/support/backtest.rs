@@ -122,9 +122,9 @@ impl Backtester for Fake {
         self.limits
     }
 
-    fn settle(&self) -> BoxFuture<'_, ()> {
+    fn settle(&self) -> BoxFuture<'_, Vec<String>> {
         self.settled.fetch_add(1, Ordering::SeqCst);
-        Box::pin(async {})
+        Box::pin(async { Vec::new() })
     }
 
     fn retention<'a>(
