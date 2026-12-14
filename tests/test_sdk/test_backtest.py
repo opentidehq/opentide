@@ -391,8 +391,10 @@ def test_half_a_budget_is_a_usage_error() -> None:
 
 
 def test_a_timeout_that_passes_is_an_incomplete_result_not_an_error() -> None:
-    with console(THREE_DAYS) as url:
-        result = run(connect(url).backtest(RULE, window="3d", now=NOW, timeout=0.0))
+    # A tenant that never answers: the deadline, not a race with a fast
+    # answer, ends the run.
+    with console(THREE_DAYS, stall=True) as url:
+        result = run(connect(url).backtest(RULE, window="3d", now=NOW, timeout=0.3))
     assert result.status == "incomplete"
     assert result.lower_bound == ["timed_out"]
     assert result.is_lower_bound is True
@@ -668,6 +670,43 @@ def test_a_budget_the_command_would_refuse_is_a_usage_error_and_nothing_is_sent(
         assert Console.asked == []
 
 
+def test_a_number_past_the_machines_width_is_a_usage_error_never_an_overflow_error() -> None:
+    for options in (
+        {"max_queries_per_rule": 2**70},
+        {"max_queries_per_rule": 2**33},
+        {"phases": 2**64},
+        {"phases": 2**2000},
+    ):
+        with pytest.raises(OpentideError) as raised:
+            plan(RULE, "sentinel_one", now=NOW, **options)
+        assert raised.value.code == "usage_invalid_value", options
+        # A positive count is not "from 0 up": the message names its range.
+        assert "from 1 to 4294967295" in str(raised.value), options
+    with console(THREE_DAYS) as url:
+        connection = connect(url)
+        for options in (
+            {"budget_daily_mean": 1.0, "budget_daily_peak": 2**70},
+            {"budget_daily_mean": 2**2000, "budget_daily_peak": 1},
+            {"timeout": 2**2000},
+            {"max_queries_per_rule": 2**70},
+        ):
+            with pytest.raises(OpentideError) as raised:
+                run(connection.backtest(RULE, window="3d", now=NOW, **options))
+            assert raised.value.code == "usage_invalid_value", options
+        assert Console.asked == []
+
+
+def test_each_half_of_a_budget_pair_names_the_one_that_is_missing() -> None:
+    with console(THREE_DAYS) as url:
+        connection = connect(url)
+        with pytest.raises(OpentideError) as raised:
+            run(connection.backtest(RULE, now=NOW, budget_daily_mean=1.0))
+        assert "budget_daily_mean: needs budget_daily_peak" in str(raised.value)
+        with pytest.raises(OpentideError) as raised:
+            run(connection.backtest(RULE, now=NOW, budget_daily_peak=1))
+        assert "budget_daily_peak: needs budget_daily_mean" in str(raised.value)
+
+
 def test_a_window_between_two_days_that_is_too_long_says_it_without_the_commands_flags() -> None:
     with pytest.raises(OpentideError) as raised:
         plan(RULE, "sentinel_one", from_date="2026-01-01", to_date="2026-04-02", now=NOW)
@@ -691,3 +730,36 @@ def test_a_rule_from_a_file_names_its_path_in_the_document(tmp_path: Path) -> No
         from_text = run(connect(url).backtest(RULE, window="3d", now=NOW))
     assert from_file.document["rule"]["path"] == str(file)
     assert from_text.document["rule"]["path"] == ""
+
+
+class _LeftAJob:
+    """A native connection whose backtest failed and left a job on the tenant."""
+
+    async def backtest(self, *_args: object, **_kwargs: object) -> str:
+        from opentide._native.sdk import SdkError
+
+        raise SdkError(
+            "tenant_unreachable",
+            "datadog: tenant prod is unreachable",
+            None,
+            None,
+            None,
+            [],
+            None,
+            [],
+            ["opentide backtest: Rule [run-1] (job j-1)"],
+        )
+
+
+def test_a_failed_backtest_that_left_a_job_names_it_on_the_error() -> None:
+    """Backtest 1.4: the job's name is on the error, never in a report."""
+    connection = Connection(_LeftAJob())  # ty: ignore[invalid-argument-type]  # a stand-in for the native connection
+    with pytest.raises(OpentideError) as raised:
+        run(connection.backtest(RULE))
+    error = raised.value
+    assert error.code == "tenant_unreachable"
+    assert error.jobs == ["opentide backtest: Rule [run-1] (job j-1)"]
+    assert error.job_may_remain is True
+    assert "run-1" not in str(error)
+    plain = OpentideError("tenant_unreachable", "down")
+    assert (plain.jobs, plain.job_may_remain) == ([], False)
