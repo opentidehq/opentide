@@ -734,6 +734,110 @@ pub struct DriftScope {
     pub output: Option<String>,
 }
 
+/// `opentide backtest` (epic #3632, `specs/backtest.md`): hidden until the
+/// command is complete (#3667).
+#[derive(Debug, Args)]
+pub struct BacktestArgs {
+    #[arg(
+        long = "platform",
+        help = "Only this platform (repeatable)",
+        action = clap::ArgAction::Append,
+        value_name = "PLATFORM",
+        value_parser = PlatformName
+    )]
+    pub platforms: Vec<PlatformValue>,
+    #[arg(
+        long = "tenant",
+        help = "Only this tenant, by name (repeatable); never adds one a rule does not deploy to",
+        action = clap::ArgAction::Append,
+        value_name = "NAME"
+    )]
+    pub tenants: Vec<String>,
+    #[arg(
+        long = "changed",
+        help = "Measure the rules the change touches against the merge base"
+    )]
+    pub changed: bool,
+    #[arg(long = "all", help = "Measure every rule against its budget")]
+    pub all: bool,
+    #[arg(
+        long = "file",
+        help = "Measure the rule in this file (repeatable)",
+        action = clap::ArgAction::Append,
+        value_name = "FILE"
+    )]
+    pub files: Vec<String>,
+    #[arg(
+        long = "uuid",
+        help = "Measure the rule with this UUID (repeatable)",
+        action = clap::ArgAction::Append,
+        value_name = "UUID"
+    )]
+    pub uuids: Vec<String>,
+    #[arg(
+        long = "window",
+        help = "The window, whole days: 1d to 90d (default: [backtest] window)",
+        value_name = "DURATION"
+    )]
+    pub window: Option<String>,
+    #[arg(
+        long = "from",
+        help = "The window's first day (YYYY-MM-DD, UTC); with --to",
+        value_name = "DATE"
+    )]
+    pub from: Option<String>,
+    #[arg(
+        long = "to",
+        help = "The window's end, exclusive (YYYY-MM-DD, UTC); with --from",
+        value_name = "DATE"
+    )]
+    pub to: Option<String>,
+    #[arg(
+        long = "phases",
+        help = "Replay at this many evenly spaced anchors and gate on the highest (default 1)",
+        value_name = "N"
+    )]
+    pub phases: Option<String>,
+    #[arg(
+        long = "no-base",
+        help = "Do not measure the base version: no max_increase, no grandfathering, no unchanged check"
+    )]
+    pub no_base: bool,
+    #[arg(
+        long = "as-deployed",
+        help = "Measure each rule where and as its own status deploys it"
+    )]
+    pub as_deployed: bool,
+    #[arg(
+        long = "plan",
+        help = "Print what would be measured and how, with no tenant, credential or network"
+    )]
+    pub plan: bool,
+    #[arg(
+        long = "calibrate",
+        help = "Compare deployed rules' backtests with the alerts the platform raised (not available yet)"
+    )]
+    pub calibrate: bool,
+    #[arg(
+        long = "samples",
+        help = "Add up to N grouping keys (the noisiest entities) to the JSON and the table",
+        value_name = "N"
+    )]
+    pub samples: Option<String>,
+    #[arg(
+        long = "format",
+        help = "Report format: table, json, markdown or sarif",
+        value_name = "FORMAT"
+    )]
+    pub format: Option<String>,
+    #[arg(
+        long = "output",
+        help = "Write the --format report to this file instead of stdout",
+        value_name = "FILE"
+    )]
+    pub output: Option<String>,
+}
+
 /// `opentide drift`.
 #[derive(Debug, Args)]
 pub struct DriftArgs {
@@ -2066,6 +2170,14 @@ pub enum RootCommand {
         after_help = "Examples:\n  $ opentide drift\n  $ opentide drift --platform sentinel --tenant prod\n  $ opentide --json drift --format markdown --output drift.md"
     )]
     Drift(DriftArgs),
+    #[command(
+        name = "backtest",
+        hide = true,
+        about = "Count the alerts a rule would raise over a past window and hold it to its budget",
+        long_about = "Count the alerts a rule would raise over a past window and hold it to its budget\n\nReplays each rule on the tenants its release would deploy it to, over whole UTC days, and counts the alerts it would have raised, not the rows its query returns. Nothing is written to a tenant. --plan prints what would be measured with no tenant. Exits 1 when a result is at error level, and 2 on a usage error or a backtest.toml that fails validation.",
+        after_help = "Examples:\n  $ opentide backtest --changed --plan\n  $ opentide backtest --uuid 9f3c2a1e-0d4b-4c6e-8a2f-1b7d5e3c9a40 --tenant sentinel-prod"
+    )]
+    Backtest(BacktestArgs),
     #[command(
         name = "share",
         about = "Publish objects to intelligence platforms",
