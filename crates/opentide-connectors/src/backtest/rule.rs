@@ -139,7 +139,13 @@ pub fn plan_rule(input: &RuleInput<'_>) -> Result<RulePlan, PlanRuleError> {
     let key = PlatformKey::from(platform);
     let sent = modifiers::rule_for_tenant(input.modifiers, &key, input.rule, input.tenant)
         .map_err(PlanRuleError::Modifiers)?;
-    let block = sent.block(input.platform).cloned().unwrap_or(Json::Null);
+    let Some(block) = sent.block(input.platform).cloned() else {
+        return Err(RuleQueryError::NoBlock {
+            rule: input.rule.name.clone(),
+            platform: input.platform.to_owned(),
+        }
+        .into());
+    };
     let extracted =
         extract::extract(platform, &block, input.setup).map_err(|error| match error {
             Unsupported::NotModelled(not_modelled) => PlanRuleError::NotModelled(not_modelled),
@@ -346,17 +352,14 @@ mod tests {
     }
 
     #[test]
-    fn a_rule_with_no_block_for_the_platform_says_so() {
-        let error = plan_on(HEAD, "sentinel").unwrap_err();
-        assert!(
-            matches!(
-                error,
-                PlanRuleError::Query(RuleQueryError::NoBlock { .. })
-                    | PlanRuleError::Unsupported(_)
-                    | PlanRuleError::NotModelled(_)
-            ),
-            "{error:?}"
-        );
+    fn a_rule_with_no_block_for_the_platform_says_so_and_is_not_unsupported() {
+        for platform in ["sentinel", "splunk", "elastic"] {
+            let error = plan_on(HEAD, platform).unwrap_err();
+            assert!(
+                matches!(error, PlanRuleError::Query(RuleQueryError::NoBlock { .. })),
+                "{platform}: {error:?}"
+            );
+        }
     }
 
     #[test]

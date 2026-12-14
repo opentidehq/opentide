@@ -23,12 +23,13 @@ import json
 import os
 from collections.abc import Awaitable, Callable, Mapping, Sequence
 from dataclasses import dataclass, field
-from datetime import UTC, datetime
+from datetime import UTC, date, datetime
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Literal, TypeVar
 
 if TYPE_CHECKING:
     from opentide._native import sdk as _sdk
+    from opentide.backtest import BacktestResult, RuleLike
 
 __all__ = [
     "Canceller",
@@ -759,6 +760,65 @@ class Connection:
             timeout=timeout,
         )
         return _query_result(data)
+
+    async def backtest(
+        self,
+        rule: RuleLike,
+        *,
+        window: str | int | None = "14d",
+        from_date: date | str | None = None,
+        to_date: date | str | None = None,
+        max_queries_per_rule: int = 200,
+        phases: int = 1,
+        timeout: float | None = None,
+        budget_daily_mean: float | None = None,
+        budget_daily_peak: int | None = None,
+        compiled: str | None = None,
+        now: str | None = None,
+    ) -> BacktestResult:
+        """Measures *rule* on the tenant (``opentide backtest``): what it would
+        have raised over *window*, counted on the tenant's own data, and graded
+        against the budget. Read-only: it searches, previews and tests, and
+        writes nothing. The result holds counts, never rows.
+
+        *rule* is a Tide rule document: YAML text, a path to a file, or a
+        mapping. *window* is whole days (``"14d"`` or ``14``); *from_date* and
+        *to_date* are the explicit alternative (then pass ``window=None``).
+        *max_queries_per_rule* and *timeout* (seconds) are ``[backtest]``'s:
+        past the first the runs are sampled, past the second what has not
+        finished is ``incomplete`` with ``timed_out``. The budget is
+        *budget_daily_mean* and *budget_daily_peak*, both or neither (the
+        bundled 5 and 25 otherwise); the SDK never reads ``backtest.toml``.
+        *compiled* is the rule as a deploy sends it (JSON text), which lets a
+        platform's own engine replay it. The awaitable is cancellable: it stops
+        the searches where the API allows it. The connection's own credentials
+        are used, never the tenant's ``[tenants.backtest]`` table.
+
+        Raises :class:`OpentideError`: ``operation_unsupported`` for a platform
+        or a rule type with no backtest, ``tenant_unreachable``,
+        ``authentication_failed``, ``tenant_refused`` (a query the tenant
+        rejected), ``interrupted``, ``usage_invalid_value`` (a window, rule or
+        budget the command line would refuse), ``not_modelled`` for a part of
+        the backtest not filled in yet. A tenant that answers part of the way
+        is a result, ``incomplete``, with its ``lower_bound``.
+        """
+        from opentide.backtest import day_text, parse_result, rule_text, window_days
+
+        data = await _document(
+            self._inner.backtest,
+            rule_text(rule),
+            window=None if window is None else window_days(window),
+            from_date=day_text(from_date),
+            to_date=day_text(to_date),
+            max_queries_per_rule=max_queries_per_rule,
+            phases=phases,
+            timeout=timeout,
+            budget_daily_mean=budget_daily_mean,
+            budget_daily_peak=budget_daily_peak,
+            compiled=compiled,
+            now=now,
+        )
+        return parse_result(data)
 
     async def validate_query(
         self,

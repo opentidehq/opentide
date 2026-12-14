@@ -12,7 +12,7 @@ from _typeshed import SupportsGetItem
 from collections.abc import Awaitable
 from typing import Final, SupportsFloat, SupportsIndex, final
 
-__all__ = ["SdkError", "Canceller", "Connection", "TenantConfig", "Workspace", "capabilities", "platforms", "run_json"]
+__all__ = ["SdkError", "Canceller", "Connection", "TenantConfig", "Workspace", "backtest_plan", "capabilities", "platforms", "run_json"]
 
 SdkError: Final[type[Exception]]
 """
@@ -43,6 +43,18 @@ class Connection:
     credentials resolved. Secrets never reach a message or a `repr`.
     """
     def __repr__(self, /) -> str: ...
+    def backtest(self, /, rule: str, *, window: str | None = None, from_date: str | None = None, to_date: str | None = None, max_queries_per_rule: SupportsIndex = 200, phases: SupportsIndex = 1, timeout: SupportsFloat | SupportsIndex | None = None, budget_daily_mean: SupportsFloat | SupportsIndex | None = None, budget_daily_peak: SupportsIndex | None = None, compiled: str | None = None, now: str | None = None) -> Awaitable[str]:
+        """
+        Measures the rule *rule* (a rule document, YAML text) on the tenant
+        (`opentide backtest`): an awaitable of the result's document as JSON
+        (counts, never rows), graded against the budget given or the bundled
+        one. Read-only. *window* is whole days (`"14d"`); *from_date* and
+        *to_date* (`YYYY-MM-DD`) are the explicit alternative. *timeout* is
+        the seconds after which what has not finished is `incomplete`;
+        *compiled* is the rule as a deploy sends it (JSON text), which lets a
+        platform's own engine replay it. Cancelling the awaitable stops the
+        searches where the API allows it.
+        """
     def canceller(self, /) -> Canceller:
         """
         A handle that cancels this connection's operations from elsewhere.
@@ -209,6 +221,14 @@ class Workspace:
         `opentide validate`: `{checks, report, summary, failed, warned,
         exit_code}`, as JSON.
         """
+
+def backtest_plan(rule_yaml: str, platform: str, *, window: str | None = None, from_date: str | None = None, to_date: str | None = None, max_queries_per_rule: SupportsIndex = 200, phases: SupportsIndex = 1, now: str | None = None) -> str:
+    """
+    How *rule* (a rule document, YAML text) would be measured on *platform*,
+    offline: no tenant, no credential, no network. The plan's document as
+    JSON text. A platform with no backtest raises `operation_unsupported`; a
+    part of the backtest that is not filled in yet raises `not_modelled`.
+    """
 
 def capabilities(platform: str) -> tuple[bool, bool, bool] | None:
     """

@@ -1,0 +1,422 @@
+"""The SDK's backtest (#3664): ``opentide.backtest.plan`` and ``Connection.backtest``.
+
+``plan`` runs the Rust core offline. ``Connection.backtest`` runs against a
+SentinelOne stand-in on loopback that answers a PowerQuery with timed rows (the
+cassette stand-in's rows have no time), and, for cancellation, one that never
+answers. Nothing reaches a real host.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import json
+import threading
+import time
+from collections.abc import Coroutine, Iterator
+from contextlib import contextmanager
+from datetime import UTC, date, datetime
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+from typing import Any, TypeVar
+
+import pytest
+
+from opentide import Connection, OpentideError, TenantConfig
+from opentide.backtest import BacktestPlan, BacktestResult, plan
+
+_T = TypeVar("_T")
+
+RULE = """name: Example
+metadata:
+  uuid: 11111111-1111-4111-8111-111111111111
+  schema: rule::1.1
+configurations:
+  sentinel_one:
+    status: RELEASE
+    name: Example
+    severity: HIGH
+    condition:
+      type: Single Event
+      single_event:
+        query: event.type = "Process Creation"
+"""
+RULE_DOC = {
+    "name": "Example",
+    "metadata": {"uuid": "11111111-1111-4111-8111-111111111111", "schema": "rule::1.1"},
+    "configurations": {
+        "sentinel_one": {
+            "status": "RELEASE",
+            "name": "Example",
+            "severity": "HIGH",
+            "condition": {
+                "type": "Single Event",
+                "single_event": {"query": 'event.type = "Process Creation"'},
+            },
+        }
+    },
+}
+NOW = "2026-12-14T05:00:00Z"
+
+
+def run(work: Coroutine[Any, Any, _T]) -> _T:
+    return asyncio.run(work)
+
+
+def millis(day: int, hour: int) -> int:
+    return int(datetime(2026, 12, day, hour, tzinfo=UTC).timestamp() * 1000)
+
+
+class Console(BaseHTTPRequestHandler):
+    """A SentinelOne console that answers every PowerQuery with `rows`, or
+    never, when `stall` is set; it records each request."""
+
+    rows: list[list[Any]] = []
+    stall = threading.Event()
+    asked: list[str] = []
+    dropped = threading.Event()
+
+    protocol_version = "HTTP/1.1"
+
+    def log_message(self, format: str, *args: Any) -> None:
+        return
+
+    def _answer(self) -> None:
+        type(self).asked.append(f"{self.command} {self.path.split('?')[0]}")
+        length = int(self.headers.get("Content-Length") or 0)
+        if length:
+            self.rfile.read(length)
+        if type(self).stall.is_set():
+            try:
+                while not self.wfile.closed:
+                    time.sleep(0.05)
+                    self.connection.settimeout(0.05)
+                    try:
+                        if self.connection.recv(1, 2) == b"":  # MSG_PEEK
+                            break
+                    except TimeoutError:
+                        continue
+            except OSError:
+                pass
+            type(self).dropped.set()
+            return
+        body = json.dumps(
+            {
+                "data": {
+                    "status": "FINISHED",
+                    "progress": 100,
+                    "queryId": "q-1",
+                    "columns": [{"name": "event.time"}, {"name": "endpoint.name"}],
+                    "data": type(self).rows,
+                }
+            }
+        ).encode()
+        self.send_response(200)
+        self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
+    do_GET = _answer
+    do_POST = _answer
+
+
+@contextmanager
+def console(rows: list[list[Any]], *, stall: bool = False) -> Iterator[str]:
+    Console.rows = rows
+    Console.asked = []
+    Console.dropped = threading.Event()
+    Console.stall = threading.Event()
+    if stall:
+        Console.stall.set()
+    server = ThreadingHTTPServer(("127.0.0.1", 0), Console)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    try:
+        yield f"http://127.0.0.1:{server.server_address[1]}"
+    finally:
+        Console.stall.clear()
+        server.shutdown()
+        server.server_close()
+
+
+def connect(url: str) -> Connection:
+    tenant = TenantConfig(
+        "sentinel_one", "soc", {"url": url, "api_token": "$S1_API_TOKEN", "account_id": "42"}
+    )
+    return Connection.open(tenant, environment={"S1_API_TOKEN": "token"})
+
+
+THREE_DAYS = [
+    [millis(11, 10), "ws-1"],
+    [millis(12, 10), "ws-2"],
+    [millis(12, 11), "ws-3"],
+]
+
+
+# --------------------------------------------------------------------------
+# The offline plan
+# --------------------------------------------------------------------------
+
+
+def test_the_plan_of_a_streaming_rule_is_an_estimate_of_one_search() -> None:
+    planned = plan(RULE, "sentinel_one", window="14d", now=NOW)
+    assert isinstance(planned, BacktestPlan)
+    assert (planned.plan, planned.fidelity) == ("estimate", "estimated")
+    assert (planned.window.start, planned.window.end, planned.window.days) == (
+        "2026-11-30T00:00:00Z",
+        "2026-12-14T00:00:00Z",
+        14,
+    )
+    assert (planned.runs, planned.queries, planned.sampled) == (0, 1, False)
+    assert "streaming" in planned.notes
+    assert planned.document["queries"][0]["kind"] == "rows"
+    assert planned.document["queries"][0]["text"] == 'event.type = "Process Creation"'
+
+
+def test_a_rule_is_yaml_text_a_file_or_a_mapping(tmp_path: Path) -> None:
+    from_text = plan(RULE, "sentinel_one", now=NOW).document
+    file = tmp_path / "rule.yaml"
+    file.write_text(RULE, encoding="utf-8")
+    assert plan(file, "sentinel_one", now=NOW).document == from_text
+    assert plan(RULE_DOC, "sentinel_one", now=NOW).document == from_text
+
+
+def test_a_window_is_days_text_days_or_two_dates() -> None:
+    seven_text = plan(RULE, "sentinel_one", window="7d", now=NOW)
+    seven_int = plan(RULE, "sentinel_one", window=7, now=NOW)
+    assert seven_text.window == seven_int.window
+    assert seven_text.window.days == 7
+    between = plan(RULE, "sentinel_one", from_date=date(2026, 12, 1), to_date="2026-12-04", now=NOW)
+    assert (between.window.start, between.window.end, between.window.days) == (
+        "2026-12-01T00:00:00Z",
+        "2026-12-04T00:00:00Z",
+        3,
+    )
+
+
+@pytest.mark.parametrize(
+    "options",
+    [
+        {"window": "0d"},
+        {"window": "91d"},
+        {"window": "7"},
+        {"window": "7d", "from_date": "2026-12-01", "to_date": "2026-12-04"},
+        {"from_date": "2026-12-01"},
+        {"to_date": "2026-12-04"},
+        {"from_date": "2026-12-04", "to_date": "2026-12-01"},
+        {"from_date": "not a day", "to_date": "2026-12-04"},
+        {"now": "yesterday"},
+    ],
+    ids=str,
+)
+def test_a_window_the_command_would_refuse_is_a_usage_error(options: dict[str, Any]) -> None:
+    with pytest.raises(OpentideError) as raised:
+        plan(RULE, "sentinel_one", **options)
+    assert raised.value.code == "usage_invalid_value"
+
+
+def test_a_boolean_is_not_a_number_of_days() -> None:
+    with pytest.raises(TypeError, match="boolean"):
+        plan(RULE, "sentinel_one", window=True)
+
+
+def test_a_platform_without_a_backtest_is_a_typed_error_not_a_plan() -> None:
+    for platform in ("sysdig", "bitdefender", "harfanglab"):
+        with pytest.raises(OpentideError) as raised:
+            plan(RULE, platform, now=NOW)
+        assert raised.value.code == "operation_unsupported", platform
+
+
+def test_a_platform_that_is_not_built_in_and_a_rule_with_no_block_are_usage_errors() -> None:
+    with pytest.raises(OpentideError) as raised:
+        plan(RULE, "nowhere", now=NOW)
+    assert raised.value.code == "usage_invalid_value"
+    with pytest.raises(OpentideError) as raised:
+        plan(RULE, "splunk", now=NOW)
+    assert raised.value.code == "usage_invalid_value"
+    assert "no block" in str(raised.value).lower() or "splunk" in str(raised.value).lower()
+
+
+def test_text_that_is_not_a_rule_is_a_usage_error() -> None:
+    with pytest.raises(OpentideError) as raised:
+        plan("a: [", "sentinel_one")
+    assert raised.value.code == "usage_invalid_value"
+
+
+def test_the_same_rule_and_clock_plan_alike() -> None:
+    first = plan(RULE, "sentinel_one", now=NOW)
+    assert plan(RULE, "sentinel_one", now=NOW) == first
+
+
+# --------------------------------------------------------------------------
+# Connection.backtest
+# --------------------------------------------------------------------------
+
+
+def test_a_backtest_counts_what_the_tenant_returns_and_grades_it() -> None:
+    with console(THREE_DAYS) as url:
+        result = run(connect(url).backtest(RULE, window="3d", now=NOW))
+        asked = list(Console.asked)
+    assert isinstance(result, BacktestResult)
+    assert (result.status, result.level) == ("within", "off")
+    assert (result.platform, result.tenant) == ("sentinel_one", "soc")
+    assert (result.plan, result.fidelity) == ("estimate", "estimated")
+    assert result.alerts == 3
+    assert result.daily == [1, 2, 0]
+    assert result.daily_peak is not None
+    assert (result.daily_peak.date, result.daily_peak.alerts) == ("2026-12-12", 2)
+    assert result.daily_mean == 1.0
+    assert result.window.days == 3
+    assert result.lower_bound == []
+    assert "streaming" in result.notes
+    assert result.is_lower_bound is False
+    assert result.queries_sent == len(asked) >= 1
+    # Counts only: no row of the tenant is in the document.
+    text = json.dumps(result.document)
+    assert "ws-1" not in text
+    assert "ws-2" not in text
+
+
+def test_the_document_is_the_commands_and_the_fields_agree_with_it() -> None:
+    with console(THREE_DAYS) as url:
+        result = run(connect(url).backtest(json.dumps(RULE_DOC), window=3, now=NOW))
+    document = result.document
+    assert document["status"] == result.status
+    assert document["alerts"] == result.alerts
+    assert document["daily"] == result.daily
+    assert document["rule"] == {
+        "uuid": "11111111-1111-4111-8111-111111111111",
+        "name": "Example",
+        "path": "",
+    }
+    assert document["budget"]["daily_mean"] == 5.0
+    assert document["budget"]["daily_peak"] == 25
+
+
+def test_a_budget_decides_the_status_one_key_at_a_time() -> None:
+    with console(THREE_DAYS) as url:
+        connection = connect(url)
+        mean = run(
+            connection.backtest(
+                RULE, window="3d", now=NOW, budget_daily_mean=0.5, budget_daily_peak=100
+            )
+        )
+        peak = run(
+            connection.backtest(
+                RULE, window="3d", now=NOW, budget_daily_mean=100.0, budget_daily_peak=1
+            )
+        )
+        both = run(
+            connection.backtest(
+                RULE, window="3d", now=NOW, budget_daily_mean=100.0, budget_daily_peak=100
+            )
+        )
+    assert (mean.status, mean.breaches) == ("over", ["daily_mean"])
+    assert (peak.status, peak.breaches) == ("over", ["daily_peak"])
+    assert (both.status, both.breaches) == ("within", [])
+    assert mean.level == "warning"
+
+
+def test_half_a_budget_is_a_usage_error() -> None:
+    with console(THREE_DAYS) as url:
+        with pytest.raises(OpentideError) as raised:
+            run(connect(url).backtest(RULE, now=NOW, budget_daily_mean=1.0))
+        assert raised.value.code == "usage_invalid_value"
+        with pytest.raises(OpentideError) as raised:
+            run(connect(url).backtest(RULE, now=NOW, budget_daily_peak=1))
+        assert raised.value.code == "usage_invalid_value"
+        assert Console.asked == [], "nothing is sent for a refused option"
+
+
+def test_a_timeout_that_passes_is_an_incomplete_result_not_an_error() -> None:
+    with console(THREE_DAYS) as url:
+        result = run(connect(url).backtest(RULE, window="3d", now=NOW, timeout=0.0))
+    assert result.status == "incomplete"
+    assert result.lower_bound == ["timed_out"]
+    assert result.is_lower_bound is True
+    assert result.alerts == 0
+
+
+def test_a_platform_without_a_backtest_is_operation_unsupported_before_anything_is_sent() -> None:
+    tenant = TenantConfig(
+        "sysdig", "lab", {"url": "http://127.0.0.1:9", "api_token": "$SYSDIG_SECURE_API_TOKEN"}
+    )
+    connection = Connection.open(tenant, environment={"SYSDIG_SECURE_API_TOKEN": "t"})
+    with pytest.raises(OpentideError) as raised:
+        run(connection.backtest(RULE.replace("sentinel_one", "sysdig"), now=NOW))
+    assert raised.value.code == "operation_unsupported"
+
+
+def test_a_rule_with_no_block_for_the_connections_platform_is_a_usage_error() -> None:
+    with console(THREE_DAYS) as url, pytest.raises(OpentideError) as raised:
+        run(connect(url).backtest(RULE.replace("sentinel_one", "splunk"), now=NOW))
+    assert raised.value.code == "usage_invalid_value"
+    assert Console.asked == []
+
+
+def test_a_tenant_that_refuses_the_credential_is_authentication_failed() -> None:
+    class Refusing(Console):
+        def _answer(self) -> None:
+            body = b"{}"
+            self.send_response(401)
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+
+        do_GET = _answer
+        do_POST = _answer
+
+    server = ThreadingHTTPServer(("127.0.0.1", 0), Refusing)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    try:
+        connection = connect(f"http://127.0.0.1:{server.server_address[1]}")
+        with pytest.raises(OpentideError) as raised:
+            run(connection.backtest(RULE, window="3d", now=NOW))
+    finally:
+        server.shutdown()
+        server.server_close()
+    assert raised.value.code == "authentication_failed"
+
+
+# --------------------------------------------------------------------------
+# Cancellation
+# --------------------------------------------------------------------------
+
+
+def test_cancelling_the_task_stops_the_backtest_and_the_tenant_sees_it() -> None:
+    with console(THREE_DAYS, stall=True) as url:
+        connection = connect(url)
+
+        async def main() -> float:
+            task = asyncio.ensure_future(connection.backtest(RULE, window="3d", now=NOW))
+            for _ in range(100):
+                if Console.asked:
+                    break
+                await asyncio.sleep(0.05)
+            assert Console.asked, "the search was sent"
+            started = time.monotonic()
+            task.cancel()
+            with pytest.raises(asyncio.CancelledError):
+                await task
+            return time.monotonic() - started
+
+        assert run(main()) < 1.0
+        assert Console.dropped.wait(5), "the tenant saw the connection close"
+        assert len(Console.asked) == 1, "nothing more is sent after the stop"
+
+
+def test_a_cancelled_connection_is_interrupted() -> None:
+    with console(THREE_DAYS, stall=True) as url:
+        connection = connect(url)
+        canceller = connection.canceller()
+
+        async def main() -> None:
+            task = asyncio.ensure_future(connection.backtest(RULE, window="3d", now=NOW))
+            await asyncio.sleep(0.3)
+            canceller.cancel()
+            await task
+
+        with pytest.raises(OpentideError) as raised:
+            run(main())
+        assert raised.value.code == "interrupted"

@@ -268,6 +268,58 @@ impl Connection {
         })
     }
 
+    /// Measures the rule *rule* (a rule document, YAML text) on the tenant
+    /// (`opentide backtest`): an awaitable of the result's document as JSON
+    /// (counts, never rows), graded against the budget given or the bundled
+    /// one. Read-only. *window* is whole days (`"14d"`); *from_date* and
+    /// *to_date* (`YYYY-MM-DD`) are the explicit alternative. *timeout* is
+    /// the seconds after which what has not finished is `incomplete`;
+    /// *compiled* is the rule as a deploy sends it (JSON text), which lets a
+    /// platform's own engine replay it. Cancelling the awaitable stops the
+    /// searches where the API allows it.
+    #[pyo3(signature = (rule, *, window=None, from_date=None, to_date=None, max_queries_per_rule=200, phases=1, timeout=None, budget_daily_mean=None, budget_daily_peak=None, compiled=None, now=None))]
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "the options' fields, one keyword each, as the facade has them"
+    )]
+    fn backtest<'py>(
+        &self,
+        py: Python<'py>,
+        rule: &str,
+        window: Option<&str>,
+        from_date: Option<&str>,
+        to_date: Option<&str>,
+        max_queries_per_rule: u32,
+        phases: u32,
+        timeout: Option<f64>,
+        budget_daily_mean: Option<f64>,
+        budget_daily_peak: Option<u64>,
+        compiled: Option<String>,
+        now: Option<&str>,
+    ) -> PyResult<Pending<'py>> {
+        let rule = super::backtest::rule(rule)?;
+        let options = super::backtest::options(
+            window,
+            from_date,
+            to_date,
+            max_queries_per_rule,
+            phases,
+            timeout,
+            budget_daily_mean,
+            budget_daily_peak,
+            compiled,
+            now,
+        )?;
+        let connection = Arc::clone(&self.inner);
+        pending(py, async move {
+            let result = connection
+                .backtest(&rule, &options)
+                .await
+                .map_err(|error| from_facade(&error))?;
+            Ok(result.as_json().to_text())
+        })
+    }
+
     /// Checks *text* on the tenant (`opentide validate query --live`): an
     /// awaitable of `{result, errors, warnings}`, as JSON. A query the tenant
     /// refuses raises `tenant_refused`; a platform that cannot check a query
