@@ -1,0 +1,11 @@
+# Source: https://help.splunk.com/en/splunk-enterprise-security-8/administer/8.3/detections/create-event-based-detections-in-splunk-enterprise-security
+# Source: https://github.com/opentidehq/specifications/blob/main/specs/backtest.md
+# Behaviour: an index that a subsearch returns is not a literal, and a search the grammar cannot parse is read as text
+platform: splunk
+block:
+  query: "index=[ | inputlookup idx | fields index ] | stats count"
+  scheduling:
+    schedule:
+      frequency: 15m
+    timerange:
+      lookback: 1h

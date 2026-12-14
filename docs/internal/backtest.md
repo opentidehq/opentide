@@ -403,6 +403,7 @@ Sysdig and Bitdefender stay `Unsupported::Platform` in their files.
 |---|---|
 | Elastic `type: machine_learning` | an Elastic machine_learning rule depends on an anomaly job's state, which only the vendor's engine replays (RFC 0023 A.13) |
 | Splunk finding-based (risk) detection | a Splunk finding-based (risk) detection is built on other rules' alerts, which a backtest does not replay (specs/backtest.md, Scope) |
+| Splunk search that may read the risk index through a macro or a value the tree cannot resolve | splunk_risk_unresolved: a Splunk search may read the risk index through a macro or a value that cannot be resolved offline, so it is not backtested (specs/backtest.md, Scope) |
 | Datadog `queries[].from: signals` | a Datadog rule with a from: signals query is built on other rules' signals, which a backtest does not replay (specs/backtest.md, Scope) |
 | Datadog `detection.method: third_party` | a Datadog third_party rule is built on another product's findings, which a backtest does not replay (specs/backtest.md, Scope) |
 | Datadog `detection.method: anomaly` | a Datadog anomaly rule depends on a learned baseline, which only the vendor's engine replays (RFC 0023 A.13) |
@@ -415,11 +416,19 @@ Each has a near miss that is replayed: a Datadog `logs`, `audit` or `events` que
 `threshold`, `new_value` and `sequence` (the model's `SOURCES` is walked by a test), an Elastic `query` rule, a
 Splunk search of `index=risky`, and a rule that only raises risk (`actions.risk`); equal SentinelOne counts.
 
-**A Splunk risk detection is recognised by its search**, since the block has no field that says it is
-finding-based: `index=risk` (blanks around `=` and `:`, any case, `index IN (..., risk)`), `datamodel Risk`,
-`datamodel=Risk`, `datamodel:Risk.All_Risk` and the macros `` `get_risk...` ``. Known holes, which are replayed and
-counted: any other macro that expands to the risk index, a subsearch that reads the index through a lookup, and an
-index name built by `eval`. The better fix is to read the SPL syntax tree, which is a later change.
+**A Splunk risk detection is recognised on the SPL syntax tree** (`opentide_spl::syntax_tree`; the block has no
+field that says it is finding-based, so the search is what is read, #3716). A literal `risk` as the value of
+`index` (`index=risk`, `index = "risk"`, `index IN (main, risk)`, `| metadata index=risk`), a glob that starts
+with `risk` (`index=risk*`), and the data model `Risk` (`| tstats ... from datamodel=Risk.All_Risk`,
+`| from datamodel:Risk.All_Risk`, `| from datamodel Risk.All_Risk`, `| datamodel Risk ...`) are
+`SPLUNK_RISK`. A string or a comment that says `index=risk` is not a read, and `risky`, `risk_notes`, `risk-archive`
+and the globs `ris*` and `*` are decided not to be: `index=*` reads the risk index among all the others, and is
+a known hole. Where the tree cannot resolve what is read, the safe side is `splunk_risk_unresolved`: a macro whose
+name has `risk` in it, an `index` or `datamodel` that is not a literal (a `$token$`, a macro, an `eval`), a
+subsearch that returns the field `index`, and a search that does not parse, which is read as text (so a string or
+a comment can match there). Holes that remain, replayed and counted: a macro with no `risk` in its name that
+expands to the risk index, a subsearch that returns an index by another name (`rename`, `return`), and an index
+reached through a `*` glob or a lookup.
 
 **The learned methods.** A Datadog `anomaly` or `impossible_travel` rule, and an Elastic `machine_learning` rule, are
 `native` only where the vendor's engine replays them (Datadog's historical job, 11j; Elastic's rule preview, 11b
