@@ -512,11 +512,12 @@ impl GoogleSecops {
             .map_err(|error| tenant_failure(&tenant, error))?;
         let mut request = request.header("Accept", "application/json").read_only();
         for (name, value) in headers {
-            // The bearer token is a credential, marked so its echo is masked.
+            // The bearer token is a credential, marked so its echo is masked;
+            // the only other header is the quota project, an identifier.
             request = if name.eq_ignore_ascii_case("authorization") {
-                request.secret_header(name, value)
+                request.secret_header("Authorization", value)
             } else {
-                request.header(name, value)
+                request.header("x-goog-user-project", value)
             };
         }
         let built = request.build().map_err(|error| ConnectorError::Setup {

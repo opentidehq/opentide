@@ -460,7 +460,34 @@ mod tests {
             ]
         );
         assert_eq!(by_platform["graylog"], ["events/definitions"]);
-        assert_eq!(by_platform["google_secops"], ["retrohunts"]);
+        assert_eq!(
+            by_platform["google_secops"],
+            [
+                "retrohunts",
+                "legacyCreateRetrohunt",
+                "legacyUpdateAlert",
+                "/cases",
+                "/rules",
+                "legacyCreateOrUpdateRule",
+                "create_request",
+                "update_text_request",
+                "update_scope_request",
+                "deployment_request",
+                "archived_request",
+                "delete_request",
+                ".create(",
+                ".update_text(",
+                ".update_scope(",
+                ".update_deployment(",
+                ".set_archived(",
+                ".delete(",
+                "referenceLists",
+                "dataTables",
+                "Method::PUT",
+                "Method::DELETE",
+                "Method::PATCH",
+            ]
+        );
         assert_eq!(by_platform["microsoft_defender"], ["detectionRules"]);
         assert_eq!(by_platform["datadog"], ["siem-historical-detections"]);
         assert_eq!(
