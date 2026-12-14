@@ -1,0 +1,9 @@
+# Source: https://developer.crowdstrike.com/ngsiem/correlation-rules/
+# Source: https://developer.crowdstrike.com/cac/terraform/provider/next-gen-siem/resources/correlation-rule/
+# Spec: specs/backtest.md, Schedules and runs; RFC 0023 Appendix A
+# Behaviour: A block with no details cannot say its trigger or outcome: unsupported, with the reason.
+block:
+  query: "#event_simpleName=ProcessRollup2"
+  schedule:
+    frequency: 1h
+    lookback: 1h
