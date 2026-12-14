@@ -1,0 +1,28 @@
+{
+  "synthetic": true,
+  "answer": {
+    "data": {
+      "status": "FINISHED",
+      "progress": 100,
+      "queryId": "q-1",
+      "columns": [
+        {
+          "name": "event.type"
+        },
+        {
+          "name": "count"
+        }
+      ],
+      "data": [
+        [
+          "Process Creation",
+          7
+        ],
+        [
+          "File Creation",
+          3
+        ]
+      ]
+    }
+  }
+}

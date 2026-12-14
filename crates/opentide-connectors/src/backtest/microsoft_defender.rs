@@ -103,7 +103,7 @@ use opentide_core::LanguageId;
 
 use super::kql::{self, Table, chunks};
 pub use super::slots::Pace;
-use super::slots::key_of;
+use super::slots::{SharedPaces, key_of};
 use super::{
     Backtester, Bins, BinsRequest, Limits, NativeAlerts, NativeRequest, Rows, RowsRequest,
     SourceEvents, SourceRequest,
@@ -226,14 +226,8 @@ pub fn pace() -> Pace {
 /// call limit is the tenant's, not an instance's, so two backtests of one
 /// tenant (rules run side by side) share its slots and its calls a minute.
 pub fn shared_pace(tenant: &TenantLabel) -> Arc<Pace> {
-    static PACES: LazyLock<Mutex<HashMap<TenantLabel, Arc<Pace>>>> = LazyLock::new(Mutex::default);
-    Arc::clone(
-        PACES
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .entry(tenant.clone())
-            .or_insert_with(|| Arc::new(pace())),
-    )
+    static PACES: LazyLock<SharedPaces> = LazyLock::new(SharedPaces::default);
+    PACES.of(tenant, pace)
 }
 
 /// The query time a backtest has spent on each tenant: a rolling window, shared
