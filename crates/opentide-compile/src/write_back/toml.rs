@@ -723,4 +723,28 @@ mod tests {
             assert_eq!(apply(before, &[]).unwrap(), before);
         }
     }
+
+    #[test]
+    fn an_empty_commented_array_given_no_items_stays_as_it_is() {
+        let before = "items = [ # none yet\n]\n";
+        assert_eq!(
+            apply(before, &[texts(&[Seg::key("items")], &[])]).unwrap(),
+            before
+        );
+    }
+
+    #[test]
+    fn a_comment_after_the_last_item_makes_the_array_one_that_cannot_shrink() {
+        // The comment sits only after the last comma, before `]`.
+        let before = "items = [\n  \"a\",\n  \"b\",\n  # the rest\n]\n";
+        assert!(matches!(
+            apply(before, &[texts(&[Seg::key("items")], &["a"])]),
+            Err(Error::Kind(_))
+        ));
+        // Items are replaced place by place and the comment stays.
+        assert_eq!(
+            apply(before, &[texts(&[Seg::key("items")], &["x", "y"])]).unwrap(),
+            "items = [\n  \"x\",\n  \"y\",\n  # the rest\n]\n"
+        );
+    }
 }

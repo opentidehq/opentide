@@ -1476,4 +1476,24 @@ configurations:
             );
         }
     }
+
+    #[test]
+    fn an_indentation_indicator_counts_from_the_keys_column() {
+        // The key is at column 2 and the indicator says 3: the content sits at
+        // column 5, whatever the product of the two would be.
+        let before = "a:\n  b: |3\n       old\n  c: 1\n";
+        let after = "a:\n  b: |\n     new\n  c: 1\n";
+        assert_eq!(edit(before, &[text("a.b", "new\n")]), after);
+    }
+
+    #[test]
+    fn an_empty_block_takes_its_content_two_columns_in_from_the_key() {
+        // No content line gives an indent: it is the key's column plus two.
+        let before = "a:\n  b:\n    c: |\n    d: 1\n";
+        let after = "a:\n  b:\n    c: |\n      new\n    d: 1\n";
+        assert_eq!(edit(before, &[text("a.b.c", "new\n")]), after);
+        let before = "a:\n  b:\n    c: |\n    d: 1\n";
+        let after = "a:\n  b:\n    c: |-\n      new\n    d: 1\n";
+        assert_eq!(edit(before, &[text("a.b.c", "new")]), after);
+    }
 }
