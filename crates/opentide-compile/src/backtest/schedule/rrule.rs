@@ -354,11 +354,10 @@ impl Rule {
             u32::try_from(at / 60 % 60).unwrap_or(0),
             u32::try_from(at % 60).unwrap_or(0),
         );
-        // The steps are elapsed time, so a change of the clock anywhere from the
-        // start moves them against the local hours a `BYHOUR` names: refused,
-        // never a guessed run
-        if !self.by_hour.is_empty()
-            && self.interval > 1
+        // The steps are elapsed time, and RFC 5545's are local: after a change of
+        // the clock anywhere from the start they differ (and move against the
+        // local hours a `BYHOUR` names): refused, never a guessed run
+        if self.interval > 1
             && let Some(change) = zone.changes(start, to).first()
         {
             return Err(self.interval_change(zone, *change));
@@ -423,8 +422,8 @@ impl Rule {
         Ok(self.by_hour.contains(&hour) && zone.instant(local)? == t)
     }
 
-    /// The refusal of a rule with `INTERVAL` over 1 and `BYHOUR` across a
-    /// change of the clock, `(the local time it read, the jump)`: it names the
+    /// The refusal of a rule with `INTERVAL` over 1 across a change of the
+    /// clock, `(the local time it read, the jump)`: it names the
     /// rule, the zone and the change.
     fn interval_change(&self, zone: &Zone, (local, jump): (i64, i64)) -> NotModelled {
         let (year, month, day) = civil_from_days(local.div_euclid(DAY));
@@ -435,8 +434,13 @@ impl Rule {
             _ => "an HOURLY",
         };
         let how = if jump > 0 { "forward" } else { "back" };
+        let by_hour = if self.by_hour.is_empty() {
+            ""
+        } else {
+            " and BYHOUR"
+        };
         NotModelled::owned(format!(
-            "schedule::runs ({freq} recurrence with INTERVAL={} and BYHOUR cannot place its runs \
+            "schedule::runs ({freq} recurrence with INTERVAL={}{by_hour} cannot place its runs \
              across {}'s clock change on {year:04}-{month:02}-{day:02} {:02}:{:02}, when the \
              clock goes {how}; use INTERVAL=1 or a cron schedule)",
             self.interval,

@@ -2924,7 +2924,7 @@ mod tests {
     }
 
     #[test]
-    fn an_interval_over_one_with_byhour_is_not_modelled_across_any_clock_change() {
+    fn an_interval_over_one_is_not_modelled_across_any_clock_change() {
         let even: String = (0..24)
             .step_by(2)
             .map(|h| h.to_string())
@@ -2991,16 +2991,54 @@ mod tests {
              runs across Australia/Lord_Howe's clock change on 2027-10-03 02:00, when the clock \
              goes forward; use INTERVAL=1 or a cron schedule)"
         );
-        // no BYHOUR, or INTERVAL=1: modelled
+        // with no BYHOUR it is refused just the same: the Paris fold, from a start
+        // before it
+        assert_eq!(
+            refusal(
+                "FREQ=HOURLY;INTERVAL=2",
+                "Europe/Paris",
+                "2027-10-01T00:00:00",
+                "2027-10-30T00:00:00Z",
+                "2027-11-02T00:00:00Z"
+            ),
+            "schedule::runs (an HOURLY recurrence with INTERVAL=2 cannot place its runs across \
+             Europe/Paris's clock change on 2027-10-31 03:00, when the clock goes back; use \
+             INTERVAL=1 or a cron schedule)"
+        );
+        // from a start after the last change in range, it runs
         for rule in [
-            "FREQ=HOURLY;INTERVAL=3",
+            "FREQ=HOURLY;INTERVAL=2",
+            "FREQ=MINUTELY;INTERVAL=15;BYHOUR=9",
+        ] {
+            assert!(
+                zoned_rule(rule, "Europe/Paris", "2027-04-01T00:00:00")
+                    .runs(
+                        &win("2027-07-01T00:00:00Z", "2027-07-03T00:00:00Z"),
+                        Duration::ZERO
+                    )
+                    .is_ok(),
+                "{rule}"
+            );
+        }
+        // and in UTC, which never changes, from any start
+        assert!(
+            zoned_rule("FREQ=HOURLY;INTERVAL=2", "UTC", "2027-01-01T00:00:00")
+                .runs(
+                    &win("2027-10-30T00:00:00Z", "2027-11-02T00:00:00Z"),
+                    Duration::ZERO
+                )
+                .is_ok()
+        );
+        // INTERVAL=1 is modelled across the change
+        for rule in [
+            "FREQ=HOURLY",
             "FREQ=HOURLY;BYHOUR=9",
             "FREQ=MINUTELY;BYHOUR=9",
         ] {
             assert!(
                 zoned_rule(rule, "Europe/Paris", "2027-01-01T00:00:00")
                     .runs(
-                        &win("2027-07-01T00:00:00Z", "2027-07-03T00:00:00Z"),
+                        &win("2027-10-30T00:00:00Z", "2027-11-02T00:00:00Z"),
                         Duration::ZERO
                     )
                     .is_ok(),
