@@ -91,6 +91,15 @@ pub struct Phase {
     /// The runs the window holds at that anchor (empty for a streaming rule),
     /// sampled past the cost bound.
     pub runs: Vec<Run>,
+    /// How many runs the window holds at that anchor before sampling: more
+    /// than `runs.len()` when they were sampled, and then the executor
+    /// extrapolates (`0` for a phase that states none: not sampled).
+    pub population: u32,
+    /// The runs of each UTC day of the window before sampling, one entry per
+    /// day from the window's first, in order; `population` is their sum. Empty
+    /// where the planner does not give them: the executor then spreads
+    /// `population` evenly over the days, an approximation that errs high.
+    pub population_by_day: Vec<u32>,
 }
 
 /// The plan for one rule on one tenant: what `--plan` prints and the executor
@@ -110,6 +119,10 @@ pub struct Plan {
     /// The notes the plan already implies (`sampled`, `streaming`,
     /// `time_relative_query`, `retention_limit`).
     pub notes: Vec<Note>,
+    /// For a folded plan: the run-by-run plan the executor measures instead
+    /// when the self-check disagrees (sampled past the cost bound), with the
+    /// note `self_check_mismatch`.
+    pub fallback: Option<Box<Plan>>,
 }
 
 /// The plan for `input`.
@@ -133,6 +146,7 @@ mod tests {
             native_chunk: None,
             concurrency: 5,
             per_minute: None,
+            request_timeout: Duration::from_secs(60),
         }
     }
 

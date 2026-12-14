@@ -26,6 +26,7 @@ pub(crate) mod doctor_gitlab;
 pub mod doctor_network;
 pub mod drift;
 pub mod drift_fix;
+pub mod drift_fix_repository;
 pub(crate) mod explain;
 pub mod extract;
 pub(crate) mod findings;

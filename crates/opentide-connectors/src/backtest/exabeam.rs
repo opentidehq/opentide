@@ -124,10 +124,10 @@ pub const MAX_SPAN: Duration = Duration::from_hours(31 * 24);
 pub const DEFAULT_CHUNK: Duration = Duration::from_hours(24);
 /// A part this short is not split again: a full page there is `truncated`.
 pub const MIN_SPLIT: Duration = Duration::from_secs(1);
-/// The timeout a search is asked to have. The client's read timeout is the
-/// tenant's (connect plus `settings.timeout`) and a per-request timeout cannot
-/// lengthen it, so this only shortens; wiring a longer one into the tenant's
-/// settings is follow-up #3734.
+/// The longest a search may wait for its answer: `Limits::request_timeout`,
+/// which the executor builds the tenant's transport from
+/// (`exec::http_settings`), because a per-request timeout cannot lengthen the
+/// client's read timeout. The search asks for the same.
 pub const REQUEST_TIMEOUT: Duration = Duration::from_secs(150);
 /// The most searches in flight at once: below the pacer's own limit.
 pub const CONCURRENCY: u32 = 2;
@@ -488,6 +488,7 @@ impl Backtester for ExabeamBacktest {
             native_chunk: None,
             concurrency: CONCURRENCY,
             per_minute: Some(PER_MINUTE),
+            request_timeout: REQUEST_TIMEOUT,
         }
     }
 

@@ -1286,6 +1286,8 @@ async fn the_limits_and_the_retention_are_the_default_search_span() {
     assert_eq!(limits.native_chunk, None);
     assert_eq!(limits.concurrency, 2);
     assert_eq!(limits.per_minute, Some(100));
+    assert_eq!(limits.request_timeout, REQUEST_TIMEOUT);
+    assert_eq!(limits.request_timeout, Duration::from_secs(150));
     // No request: it answers even for a tenant with no credential.
     assert_eq!(
         stand.backtester().retention(stand.cx()).await.unwrap(),
