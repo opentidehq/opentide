@@ -5,7 +5,70 @@ description: Replay a rule over a past window on the tenants it deploys to, coun
 
 # opentide backtest
 
-`opentide backtest` is not available yet: the command is hidden and every platform's `backtest` capability is `no` until it ships. This page holds what a report looks like; the command's usage, the budget file and the platforms are added with the command.
+`opentide backtest` is not available yet: the command is hidden and every platform's `backtest` capability is `no` until it ships. Today it selects the rules, finds where each would be measured and prints that with `--plan`; a run that would measure refuses with exit `2` (`operation_unsupported`). The budget file and the platforms are added with the command.
+
+```bash
+opentide backtest --changed --plan
+opentide backtest --all --plan --platform sentinel
+opentide backtest --uuid 9f3c2a1e-0d4b-4c6e-8a2f-1b7d5e3c9a40 --tenant sentinel-prod --plan
+```
+
+A backtest replays a rule over a past window of whole UTC days on the tenants its release would deploy it to, and counts the **alerts** it would have raised, not the rows its query returns. It never writes to a tenant.
+
+| Option | Purpose |
+|--------|---------|
+| `--changed` | The rules whose files the change touches, against the merge base, as [`validate query --live --changed`](./validate.md) selects them |
+| `--all` | Every rule in the catalogue |
+| `--file`, `--uuid` | The rule in this file, or with this UUID. Repeatable, and combinable with each other |
+| `--platform` | Only this platform's blocks. Repeatable |
+| `--tenant` | Only this tenant. Repeatable. It narrows the tenants a rule reaches and never adds one it does not |
+| `--window` | The window in whole days, `1d` to `90d` (default: `[backtest] window`, `14d`) |
+| `--from`, `--to` | The window as two dates (`YYYY-MM-DD`, UTC), `--to` exclusive, at most 90 days. Not with `--window` |
+| `--phases` | Replay at this many evenly spaced anchors and gate on the highest (default `1`) |
+| `--no-base` | Do not measure a changed rule's base version |
+| `--as-deployed` | Measure each rule where and as its own status deploys it |
+| `--plan` | Print what would be measured and how. No tenant, no credential, no network |
+| `--samples` | Add up to this many grouping keys to the JSON and the table |
+| `--format`, `--output` | `table` (the default), `json`, `markdown` or `sarif`, and where to write it. `--plan` prints a table or JSON |
+| `--calibrate` | Not available yet: a usage error |
+
+Name what to measure with exactly one of `--changed`, `--all` or `--file`/`--uuid`. `--changed` with `--file` or `--uuid`, `--all` with any other selector, and no selector at all, are usage errors (exit `2`).
+
+## Which rules and tenants
+
+Each rule is measured where its release would deploy it. The budget protects the production queue, and a rule in `DEVELOPMENT` is on its way there.
+
+| The block's status maps to | What a run does |
+|----------------------------|-----------------|
+| `PREVIEW`, `RELEASE`, `UNIVERSAL` | Measured on the tenants its `RELEASE` deploy reaches, as released |
+| `INERT` | No result |
+| `DISABLEMENT`, `DELETION`, or the file is deleted | `skipped` with the reason `retired` |
+
+A tenant is reached as a deploy reaches it: a rule's `tenants` list names it, or the rule lists none and the tenant is not `manual`, and the tenant accepts the strategy. A rule with no tenant says why, in the words of `deploy --dry-run`. Each reached tenant gets the block as the deploy sends it, after the platform's `[[modifiers]]`.
+
+`--as-deployed` asks a different question: it measures each rule on the tenants where, and as, its current status deploys it, so a `DEVELOPMENT` rule is measured on its staging tenant.
+
+With `--changed`, a deleted rule file is retired: its blocks come from the base, and it is reported on the tenants they reach.
+
+## `--plan`
+
+`--plan` runs the selection and the routing and extracts each block's schedule and alert model, with no tenant, no credential and no network. For each rule on each tenant it reports:
+
+- the status, the strategy it maps to and the strategy the tenant is reached under;
+- the schedule (`every`, `lookback`, `delay`, the clock, or streaming) and the alert model the block extracts to, with where the source is named, behaviours the model leaves off because no vendor source confirms them, and why a rule's alerts are not counted;
+- `unsupported` with the reason for a platform or rule type with no backtest, `retired` for a retired rule, and a list of the rules that reach no tenant (with why) and of the inert ones.
+
+The runs, the plan and fidelity it expects, the queries it would send and the budget that applies with each key's source join this report with the command.
+
+## Exit codes
+
+| Code | When |
+|------|------|
+| `0` | No result at level `error` |
+| `1` | A result at level `error` |
+| `2` | A usage error, a `backtest.toml` that fails validation, a checkout `--changed` cannot read, or a report that cannot be written. Never a pass |
+
+A tenant whose credential variables are unset, or whose credentials are refused, is `unreachable` at the `unmeasured` level, never exit `2`: with the bundled configuration nothing fails, and `breach = "error"` turns the whole gate on.
 
 ## Output
 
