@@ -278,6 +278,26 @@ fn a_folded_plan_sends_one_query_and_counts_the_rows_by_day_with_data_presence()
 }
 
 #[test]
+fn the_run_waits_for_what_the_backtester_left_running_before_it_returns() {
+    // A cleanup a dropped request left (a historical job's delete) is waited
+    // for once, after the measurement, and whatever the measurement says.
+    let fake = fake_of(THREE_DAYS);
+    let rig = Rig::new("settled");
+    let mut folded = plan(
+        PlanKind::Folded,
+        Fidelity::Replayed,
+        vec![
+            rows_query("2026-11-20T00:00:00Z", "2026-12-04T00:00:00Z", None),
+            source_query(),
+        ],
+    );
+    folded.phases[0].runs = daily_runs(14);
+    assert_eq!(fake.settled(), 0);
+    run_all(&fake, &rig, &folded, None, &NoCache).unwrap();
+    assert_eq!(fake.settled(), 1);
+}
+
+#[test]
 fn a_run_by_run_plan_sends_each_runs_query_and_counts_a_row_of_overlapping_runs_once_per_run() {
     let mut fake = Fake::new(limits(5, None, 500_000));
     fake.rows = Box::new(|n, _| {
