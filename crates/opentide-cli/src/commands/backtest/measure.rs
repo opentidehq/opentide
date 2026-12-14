@@ -725,16 +725,13 @@ async fn measure_rule(
     .map_err(Failed::from)
 }
 
-/// Why a rule could not be planned: a schedule the backtest refuses (backtest
-/// 1.7: an `INTERVAL` rule across a change of the clock) is `unsupported` with
-/// the refusal's words, as the SDK reports it; a part not filled in yet is
-/// `unreachable`. Nothing was sent to the tenant either way.
+/// Why a rule could not be planned: every `NotModelled` of the planner is a
+/// schedule (or a part) the backtest has no model for, so the rule is
+/// `unsupported` at `info`, with the part named in its words (backtest 1.7), and
+/// nothing was sent to the tenant. `unreachable` is for a tenant that cannot be
+/// reached.
 fn failed_planning(error: NotModelled) -> Failed {
-    if error.is_refusal() {
-        Failed::Unsupported(error.what.into_owned())
-    } else {
-        Failed::Unreachable(error.to_string())
-    }
+    Failed::Unsupported(error.what.into_owned())
 }
 
 /// How long the tenant keeps its data, asked once for the tenant and only
@@ -793,16 +790,14 @@ mod tests {
     use super::*;
 
     #[test]
-    fn a_refused_schedule_is_unsupported_in_its_words_and_a_stub_is_unreachable() {
-        let refusal = NotModelled::refusal("schedule::runs (a zone and a change)".to_owned());
-        assert_eq!(
-            failed_planning(refusal),
-            Failed::Unsupported("schedule::runs (a zone and a change)".into())
-        );
-        assert_eq!(
-            failed_planning(NotModelled::new("schedule::runs")),
-            Failed::Unreachable("schedule::runs is not modelled yet (backtest epic #3632)".into())
-        );
+    fn every_planning_not_modelled_is_unsupported_in_the_words_of_its_part() {
+        for error in [
+            NotModelled::refusal("schedule::runs (a zone and a change)".to_owned()),
+            NotModelled::new("schedule::runs (a monthly or yearly recurrence rule)"),
+        ] {
+            let what = error.what.to_string();
+            assert_eq!(failed_planning(error), Failed::Unsupported(what));
+        }
     }
 
     /// An error of the tenant is `unreachable` with the class of the error, a
