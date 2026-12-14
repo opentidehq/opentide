@@ -99,11 +99,14 @@ pub enum PlanRuleError {
 /// The language a platform's queries are in when the rule does not say.
 ///
 /// SentinelOne's PowerQuery has no language of its own here: its rules are
-/// streaming, so their shape is never read, and a language the classifier
-/// does not know answers `Unknown`.
+/// streaming, so their shape is never read, and `Kql` stands for it (the
+/// command line's choice too). The platforms without a backtest answer
+/// `TideYaml`, which no plan reads.
 fn default_language(platform: PlatformId) -> LanguageId {
     match platform {
-        PlatformId::Sentinel | PlatformId::MicrosoftDefender => LanguageId::Kql,
+        PlatformId::Sentinel | PlatformId::MicrosoftDefender | PlatformId::SentinelOne => {
+            LanguageId::Kql
+        }
         PlatformId::Splunk => LanguageId::Spl,
         PlatformId::Crowdstrike => LanguageId::Cql,
         PlatformId::CarbonBlackCloud | PlatformId::Graylog => LanguageId::Lucene,
@@ -111,8 +114,7 @@ fn default_language(platform: PlatformId) -> LanguageId {
         PlatformId::Exabeam => LanguageId::Exabeam,
         PlatformId::GoogleSecops => LanguageId::Yaral,
         PlatformId::Datadog => LanguageId::Datadog,
-        PlatformId::SentinelOne
-        | PlatformId::Harfanglab
+        PlatformId::Harfanglab
         | PlatformId::Sysdig
         | PlatformId::Bitdefender => LanguageId::TideYaml,
     }
@@ -270,6 +272,7 @@ mod tests {
         let cases = [
             (PlatformId::Sentinel, LanguageId::Kql),
             (PlatformId::MicrosoftDefender, LanguageId::Kql),
+            (PlatformId::SentinelOne, LanguageId::Kql),
             (PlatformId::Splunk, LanguageId::Spl),
             (PlatformId::Crowdstrike, LanguageId::Cql),
             (PlatformId::CarbonBlackCloud, LanguageId::Lucene),
