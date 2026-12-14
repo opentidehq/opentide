@@ -364,7 +364,8 @@ fn recurrence(
     if !matches!(zone, "UTC" | "Etc/UTC") {
         unverified.push(format!(
             "the schedule is read on the clock of {zone}, daylight saving time included: a rule \
-             that fires every hour, minute or second runs at every real instant of a matching \
+             that fires every hour, minute or second (with no BYHOUR) runs at every real instant of a \
+             matching \
              local time (a repeated one twice, a skipped one never), and a fixed local hour runs \
              once: later by the length of the gap when the clock skips it, at its first occurrence \
              when it repeats it; schedule.start is a time on that clock; Datadog states none of \
@@ -923,8 +924,8 @@ mod tests {
             ));
             let note = format!(
                 "the schedule is read on the clock of {zone}, daylight saving time \
-                 included: a rule that fires every hour, minute or second runs at every real \
-                 instant of a matching local time (a repeated one twice, a skipped one \
+                 included: a rule that fires every hour, minute or second (with no BYHOUR) runs at \
+                 every real instant of a matching local time (a repeated one twice, a skipped one \
                  never), and a fixed local hour runs once: later by the length of the gap \
                  when the clock skips it, at its first occurrence when it repeats it; \
                  schedule.start is a time on that clock; Datadog states none of this \

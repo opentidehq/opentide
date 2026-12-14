@@ -1,4 +1,4 @@
-//! A recurrence rule's fire times in UTC (Datadog's `schedule.rrule`, RFC 5545
+//! A recurrence rule's fire times, as instants (Datadog's `schedule.rrule`, RFC 5545
 //! as the model's `rrule_problem` reads it): the subset a scheduled rule uses,
 //! from `SECONDLY` to `WEEKLY`.
 //!
@@ -26,6 +26,9 @@ const UNREADABLE: NotModelled =
 const TOO_MANY: NotModelled = NotModelled::new("schedule::runs (more than 1,000,000 runs)");
 const TOO_LONG: NotModelled =
     NotModelled::new("schedule::runs (a recurrence rule over more than 10,000,000 periods)");
+const INTERVAL_GAP: NotModelled = NotModelled::new(
+    "schedule::runs (an INTERVAL over 1 with BYHOUR across a clock change that skips a time)",
+);
 const UNKNOWN_KEY: NotModelled =
     NotModelled::new("schedule::runs (a recurrence rule key it does not model)");
 /// The keys a rule may have: the others are refused by name, never ignored.
@@ -253,12 +256,14 @@ impl Rule {
     /// The times of one period of a `SECONDLY`, `MINUTELY` or `HOURLY` rule
     /// whose time is the instant `p`: the period steps in elapsed time (a
     /// minute is a minute through a change of the clock), and `BYHOUR`,
-    /// `BYDAY` and the like read the clock `local` (the zone's at `p`, or, for
-    /// a fixed hour shifted out of a skipped one, the time it was shifted from:
-    /// see [`Self::elapsed_clocks`]). The expansions (`BYSECOND`, `BYMINUTE`)
-    /// are offsets from `p`, so a repeated hour is walked twice, each pass at
-    /// its own instants.
-    fn elapsed_period(&self, p: i64, local: i64) -> Vec<i64> {
+    /// `BYDAY` and the like read the zone's clock at `p`. A time component with
+    /// no BY part is `DTSTART`'s (RFC 5545), on `start`'s clock `(minute,
+    /// second)`: an hourly rule keeps its minute and second, a minutely rule its
+    /// second, so a zone whose offset changes by half an hour keeps the
+    /// start's minute. The expansions are offsets from `p`, so a repeated hour
+    /// is walked twice, each pass at its own instants.
+    fn elapsed_period(&self, zone: &Zone, p: i64, start: (u32, u32)) -> Vec<i64> {
+        let local = zone.local(p);
         let day = local.div_euclid(DAY);
         let into = local.rem_euclid(DAY);
         let (h, m, s) = (
@@ -280,15 +285,15 @@ impl Rule {
             }
             Freq::Minutely => {
                 if Self::allows(&self.by_minute, m) && Self::allows(&self.by_hour, h) && day_ok {
-                    for second in Self::or(&self.by_second, s) {
+                    for second in Self::or(&self.by_second, start.1) {
                         times.push(p + i64::from(second) - i64::from(s));
                     }
                 }
             }
             Freq::Hourly => {
                 if Self::allows(&self.by_hour, h) && day_ok {
-                    for minute in Self::or(&self.by_minute, m) {
-                        for second in Self::or(&self.by_second, s) {
+                    for minute in Self::or(&self.by_minute, start.0) {
+                        for second in Self::or(&self.by_second, start.1) {
                             times.push(
                                 p + (i64::from(minute) - i64::from(m)) * 60 + i64::from(second)
                                     - i64::from(s),
@@ -302,32 +307,53 @@ impl Rule {
         times
     }
 
-    /// The times of one period at the instant `p`, over every clock a filter
-    /// reads it on: the zone's, and, when `p` is in a skipped hour's shifted
-    /// place, that hour's (a `BYHOUR` is a fixed local hour and fires once,
-    /// later by the length of the gap, so `BYHOUR=2` hourly on the day Paris
-    /// skips 02:00 fires at 03:00). Without a filter every clock agrees.
-    fn elapsed_clocks(&self, zone: &Zone, p: i64) -> Vec<i64> {
-        let local = zone.local(p);
-        let mut times = self.elapsed_period(p, local);
-        let shifted = zone.skipped(p);
-        if shifted > 0 {
-            times.extend(self.elapsed_period(p, local - shifted));
-            times.sort_unstable();
-            times.dedup();
-        }
-        times
+    /// Whether the nominal local time `n` (seconds on the zone's clock) is one
+    /// the rule fires at, for the times a gap skips: `BYHOUR` names its hour.
+    fn names(&self, n: i64, start: (u32, u32)) -> bool {
+        let day = n.div_euclid(DAY);
+        let into = n.rem_euclid(DAY);
+        let (h, m, s) = (
+            u32::try_from(into / 3_600).unwrap_or(0),
+            u32::try_from(into / 60 % 60).unwrap_or(0),
+            u32::try_from(into % 60).unwrap_or(0),
+        );
+        let (minute, second) = match self.freq {
+            Freq::Hourly => (
+                Self::allows(&Self::or(&self.by_minute, start.0), m),
+                Self::allows(&Self::or(&self.by_second, start.1), s),
+            ),
+            Freq::Minutely => (
+                Self::allows(&self.by_minute, m),
+                Self::allows(&Self::or(&self.by_second, start.1), s),
+            ),
+            _ => (
+                Self::allows(&self.by_minute, m),
+                Self::allows(&self.by_second, s),
+            ),
+        };
+        self.by_hour.contains(&h) && minute && second && Self::allows(&self.by_day, weekday(day))
     }
 
     /// The fire times of a `SECONDLY`, `MINUTELY` or `HOURLY` rule.
+    ///
+    /// A `BYHOUR` is a fixed local hour (`zone.rs`): a repeated time fires once,
+    /// at its first occurrence (a candidate is kept only if its local time reads
+    /// back to it), and a time a gap skips fires once, shifted by the gap (the
+    /// gap's nominal times are read for it, whatever the elapsed steps).
     fn elapsed(
         &self,
         zone: &Zone,
-        start: i64,
+        start: (i64, i64),
         window: (i64, i64),
         cap: usize,
     ) -> Result<Vec<i64>, NotModelled> {
         let (from, to) = window;
+        let (start_wall, start) = start;
+        let at = start_wall.rem_euclid(DAY);
+        let clock = (
+            u32::try_from(at / 60 % 60).unwrap_or(0),
+            u32::try_from(at % 60).unwrap_or(0),
+        );
         let (unit, slack) = match self.freq {
             Freq::Secondly => (1, 1),
             Freq::Minutely => (60, 60),
@@ -338,6 +364,7 @@ impl Rule {
         let mut p = ((lowest - slack - start).div_euclid(step)).max(0);
         let mut fires = Vec::new();
         let mut periods = 0_usize;
+        let fixed = !self.by_hour.is_empty();
         loop {
             let time = start.saturating_add(p.saturating_mul(step));
             // every time of the period is within `slack` before it, or after
@@ -348,22 +375,60 @@ impl Rule {
             if periods > MAX_PERIODS {
                 return Err(TOO_LONG);
             }
-            for t in self.elapsed_clocks(zone, time) {
-                if t >= lowest && t < to && self.keeps_until(zone, t) {
+            for t in self.elapsed_period(zone, time, clock) {
+                if t >= lowest
+                    && t < to
+                    && self.keeps_until(zone, t)
+                    && (!fixed || self.fixed_hour(zone, t)?)
+                {
                     fires.push(t);
-                    if fires.len() > cap {
-                        // the same instant twice is one run
-                        fires.sort_unstable();
-                        fires.dedup();
-                        if fires.len() > cap {
-                            return Err(TOO_MANY);
-                        }
-                    }
+                    Self::capped(&mut fires, cap)?;
                 }
             }
             p += 1;
         }
+        if fixed {
+            let gaps = zone.gaps(lowest, to);
+            if !gaps.is_empty() && self.interval > 1 {
+                return Err(INTERVAL_GAP);
+            }
+            for (first, jump) in gaps {
+                for n in first..first + jump {
+                    if !self.names(n, clock) {
+                        continue;
+                    }
+                    let t = zone.instant(n)?;
+                    if t >= lowest && t < to && self.keeps_until(zone, t) {
+                        fires.push(t);
+                        Self::capped(&mut fires, cap)?;
+                    }
+                }
+            }
+        }
         Ok(fires)
+    }
+
+    /// Whether `t`, a candidate of a rule with `BYHOUR`, is a fixed local hour:
+    /// its local time is in an hour the rule names (a minute moved to the
+    /// start's can cross a change of the clock into another hour) and is the
+    /// first instant of that time (a repeated time fires once).
+    fn fixed_hour(&self, zone: &Zone, t: i64) -> Result<bool, NotModelled> {
+        let local = zone.local(t);
+        let hour = u32::try_from(local.rem_euclid(DAY) / 3_600).unwrap_or(0);
+        Ok(self.by_hour.contains(&hour) && zone.instant(local)? == t)
+    }
+
+    /// Fails when `fires` holds more than `cap` distinct instants.
+    fn capped(fires: &mut Vec<i64>, cap: usize) -> Result<(), NotModelled> {
+        if fires.len() > cap {
+            // the same instant twice is one run
+            fires.sort_unstable();
+            fires.dedup();
+            if fires.len() > cap {
+                return Err(TOO_MANY);
+            }
+        }
+        Ok(())
     }
 
     /// Whether `t` is not after `UNTIL`.
@@ -452,14 +517,7 @@ impl Rule {
             for t in times {
                 if t >= lowest && t < to && self.keeps_until(zone, t) {
                     fires.push(t);
-                    if fires.len() > cap {
-                        // the same instant twice is one run
-                        fires.sort_unstable();
-                        fires.dedup();
-                        if fires.len() > cap {
-                            return Err(TOO_MANY);
-                        }
-                    }
+                    Self::capped(&mut fires, cap)?;
                 }
             }
             p += 1;
@@ -482,7 +540,7 @@ impl Rule {
     ) -> Result<Vec<i64>, NotModelled> {
         let mut fires = match self.freq {
             Freq::Secondly | Freq::Minutely | Freq::Hourly => {
-                self.elapsed(zone, start.1, window, cap)?
+                self.elapsed(zone, start, window, cap)?
             }
             Freq::Daily | Freq::Weekly => self.nominal(zone, start, window, cap)?,
         };

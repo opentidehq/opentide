@@ -3,21 +3,22 @@
 //! `jiff-tzdb` embeds (read directly, never from the host), so a run's time
 //! never depends on the machine's tzdata.
 //!
-//! **Daylight saving time** (`specs/backtest.md` 1.5, Schedules and runs). One
+//! **Daylight saving time** (`specs/backtest.md` 1.5 and 1.6, Schedules and runs). One
 //! principle decides it: *a schedule that fires
 //! several times a day never loses a run to a clock change.* A local time the
 //! clock skips (the spring gap) or repeats (the autumn fold) is read by the
 //! shape of the schedule:
 //!
-//! - **a wildcard or step in the hour** (cron `*` or `*/n` in the hour field,
-//!   `FREQ=HOURLY`, `MINUTELY` or `SECONDLY`) matches every real instant whose
-//!   local time matches: a repeated time fires at both of its instants, a
-//!   skipped time has no instant and fires none;
-//! - **a fixed local hour** (a cron literal hour, `BYHOUR` with `DAILY` or
-//!   coarser, `BYHOUR` on an hourly or finer rule) fires once: a skipped time
-//!   is shifted later by the length of the gap (30 minutes at Lord Howe, 2
-//!   hours at Troll, one hour in most zones), a repeated time fires at its
-//!   first occurrence.
+//! - **several times a day** (a cron hour field that is `*`, has a step
+//!   (`*/2`, `0/2`, `0-23/2`) or selects all 24 hours; `FREQ=HOURLY`,
+//!   `MINUTELY` or `SECONDLY` without `BYHOUR`) matches every real instant
+//!   whose local time matches: a repeated time fires at both of its instants,
+//!   a skipped time has no instant and fires none;
+//! - **a fixed local hour** (a cron hour that is a single value, or a list or
+//!   range short of all 24, like `1-3` or `0,12`; `BYHOUR` on any frequency)
+//!   fires once: a skipped time is shifted later by the length of the gap (30
+//!   minutes at Lord Howe, 2 hours at Troll, one hour in most zones), a
+//!   repeated time fires at its first occurrence.
 //!
 //! The fixed-hour reading is `jiff`'s `compatible` disambiguation and RFC 5545's
 //! rule for a `DTSTART` (section 3.3.5). **No vendor states what its scheduler
@@ -82,26 +83,32 @@ impl Zone {
         t + self.offset(t)
     }
 
-    /// How far the clock jumped forward at the transition that is at most `t`,
-    /// when `t` is within that many seconds of it (so `t` is a time of the
-    /// skipped hour, shifted later); else `0`. The shifted reading of a fixed
-    /// local hour (see the module docs) is `local(t) - skipped(t)`.
-    pub(super) fn skipped(&self, t: i64) -> i64 {
+    /// The gaps (a clock jump forward) whose shifted times can fall in
+    /// `[from, to)`, as `(the first local time the gap skips, its length)` in
+    /// seconds: a fixed local hour inside one is shifted by its length.
+    pub(super) fn gaps(&self, from: i64, to: i64) -> Vec<(i64, i64)> {
         let Some(tz) = &self.tz else {
-            return 0;
+            return Vec::new();
         };
-        let Some(after) = t
-            .checked_add(1)
-            .and_then(|t| Timestamp::from_second(t).ok())
-        else {
-            return 0;
-        };
-        let Some(transition) = tz.preceding(after).next() else {
-            return 0;
-        };
-        let at = transition.timestamp().as_second();
-        let jump = self.offset(at) - self.offset(at - 1);
-        if jump > 0 && t - at < jump { jump } else { 0 }
+        // a gap's shifted times are within a day after its transition
+        let earliest = from.saturating_sub(DAY);
+        let start = Timestamp::from_second(earliest).unwrap_or(if earliest < 0 {
+            Timestamp::MIN
+        } else {
+            Timestamp::MAX
+        });
+        let mut gaps = Vec::new();
+        for transition in tz.following(start) {
+            let at = transition.timestamp().as_second();
+            if at >= to {
+                break;
+            }
+            let jump = self.offset(at) - self.offset(at - 1);
+            if jump > 0 {
+                gaps.push((self.local(at - 1) + 1, jump));
+            }
+        }
+        gaps
     }
 
     /// The date and time of `local`, for the database.

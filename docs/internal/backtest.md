@@ -962,15 +962,19 @@ the clock of its zone (`schedule/zone.rs`); the refusal of a Datadog rule in a z
   minimal stripped LTO release binary on Linux and macOS: 304,784 bytes (298 KiB, 572,624 to 877,408); about nothing on Windows, where
   `gix-date` already links it through `jiff`'s defaults, and none in `opentide-wasm`. A test checks that every one of the
   598 names the models accept (`data/catalogs/tz/zones.txt`) is in it.
-- **Skipped and repeated local times** (backtest 1.5, opentidehq/specifications#190). One principle: a schedule that fires several times a day never loses a run to a clock
-  change. A **wildcard or step in the hour** (cron `*` or `*/n` in the hour field; `FREQ=HOURLY`, `MINUTELY`, `SECONDLY`) runs at every
-  real instant whose local time matches: a repeated time at both instants, a skipped time never (it has no instant). A **fixed local
-  hour** (a cron literal hour; `BYHOUR` on any frequency) runs once: a skipped time later by the length of the gap (an hour in most
-  zones, 30 minutes at `Australia/Lord_Howe`, 2 hours at `Antarctica/Troll`), a repeated time at its first occurrence. The fixed-hour rule
-  is `jiff`'s `compatible` and RFC 5545's for a `DTSTART`. **Unverified**: no vendor states any of it (Splunk, Graylog's Quartz,
-  Datadog), and RFC 5545 section 3.3.10 would drop a recurrence instance in the gap. The plan says so (Datadog and Graylog add a
-  note when the zone is not UTC). A Datadog `start` is a wall-clock time and keeps its time of day: one inside a gap does not
-  move the later runs.
+- **Skipped and repeated local times** (backtest 1.5 and 1.6, opentidehq/specifications#190 and #191). One principle: a schedule that
+  fires several times a day never loses a run to a clock change. **Several times a day** is a cron hour field that is `*`, has a step
+  (`*/2`, `0/2`, `0-23/2`; read from the parsed hours, not the text) or selects all 24 hours (`0-23`, a full list), and
+  `FREQ=HOURLY`, `MINUTELY`, `SECONDLY` without `BYHOUR`: it runs at every real instant whose local time matches, a repeated time at
+  both instants, a skipped time never. A **fixed local hour** (any other cron hour, such as `2`, `1-3` or `0,12`; `BYHOUR` on any
+  frequency) runs once: a skipped time later by the length of the gap (an hour in most zones, 30 minutes at `Australia/Lord_Howe`, 2
+  hours at `Antarctica/Troll`), a repeated time at its first occurrence. An `HOURLY` rule with `BYHOUR` reads the gap's nominal
+  times, not its elapsed steps, so a gap that is not a whole step still shifts its hour; with `INTERVAL` over 1 that is not modelled
+  across a gap. A sub-daily rule takes its unset minute and second from the start's local clock (`HOURLY`) or its second (`MINUTELY`),
+  as RFC 5545 has `BYMINUTE` and `BYSECOND` default from `DTSTART`. The fixed-hour rule is `jiff`'s `compatible` and RFC 5545's for a
+  `DTSTART`. **Unverified**: no vendor states any of it (Splunk, Graylog's Quartz, Datadog), and RFC 5545 section 3.3.10 would drop a
+  recurrence instance in the gap. The plan says so (Datadog and Graylog add a note when the zone is not UTC). A Datadog `start` is a
+  civil time (`schedule.start`, no offset) and keeps its time of day: one inside a gap does not move the later runs.
 - **Elapsed or local.** `HOURLY`, `MINUTELY` and `SECONDLY` rules step in elapsed time (the repeated hour is walked twice, each pass at its
   own instants) and read `BYHOUR` and `BYDAY` on the zone's clock; `DAILY` and `WEEKLY` step in calendar days and weeks on the zone's clock.
   A cron expression and a mask read the zone's clock. Splunk's cron (the search head's zone, **unverified**) and Exabeam's mask stay UTC.
