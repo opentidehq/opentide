@@ -42,7 +42,9 @@ use crate::error::ConnectorError;
 
 pub mod cache;
 pub mod exec;
+pub mod kql;
 pub mod plan;
+pub mod slots;
 
 pub mod carbon_black;
 pub mod crowdstrike;
@@ -461,7 +463,33 @@ mod tests {
         );
         assert_eq!(by_platform["graylog"], ["events/definitions"]);
         assert_eq!(by_platform["google_secops"], ["retrohunts"]);
-        assert_eq!(by_platform["microsoft_defender"], ["detectionRules"]);
+        assert_eq!(
+            by_platform["microsoft_defender"],
+            [
+                "detectionRules",
+                "DETECTION_RULES_ENDPOINT",
+                "microsoft_defender::ENDPOINT",
+                "rule_url",
+                "create_body",
+                "GRAPH_API_ENDPOINT",
+                "security/rules",
+                "security/alerts",
+                "alerts_v2",
+                "security/incidents",
+                "security/cases",
+                "security/triggers",
+                "security/labels",
+                "security/collaboration",
+                "security/attackSimulation",
+                "tiIndicators",
+                "threatSubmission",
+                "securityActions",
+                "subjectRightsRequests",
+                "api.securitycenter.microsoft.com",
+                "api.security.microsoft.com",
+                "machineactions",
+            ]
+        );
         assert_eq!(by_platform["datadog"], ["siem-historical-detections"]);
         assert_eq!(
             by_platform["sentinel"],
