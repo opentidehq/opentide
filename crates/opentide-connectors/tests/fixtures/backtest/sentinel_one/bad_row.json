@@ -1,0 +1,27 @@
+{
+  "synthetic": true,
+  "answer": {
+    "data": {
+      "status": "FINISHED",
+      "columns": [
+        {
+          "name": "event.time"
+        },
+        {
+          "name": "endpoint.name"
+        },
+        {
+          "name": "src.process.user"
+        }
+      ],
+      "data": [
+        [
+          1796119200000,
+          "ws-01",
+          "alice"
+        ],
+        "not a row"
+      ]
+    }
+  }
+}

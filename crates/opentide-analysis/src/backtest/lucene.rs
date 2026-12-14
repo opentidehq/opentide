@@ -66,9 +66,29 @@ fn has_date_math(root: &SyntaxNode) -> bool {
             let text = node.text().to_string();
             let bound = text.trim_start_matches(['>', '<', '=']);
             bound.len() < text.len() && bound.trim_matches('"').starts_with("now")
+                || (bound.is_empty() && quoted_bound_follows(&node))
         }
         _ => false,
     })
+}
+
+/// Whether the comparison `node` (`t:>=`, `t:<`) is followed by a quoted bound of date math
+/// (`t:>="now-1d"`): the parser reads the quoted bound as a clause of its own after the clause.
+fn quoted_bound_follows(node: &SyntaxNode) -> bool {
+    // The bound comes after the clause the comparison is in, however many nodes that is wrapped in:
+    // `t:>="now"`, `NOT t:>=...`, `-t:>=...` (a modifier), `t:(>="now")` (a group). Go up until a
+    // node has a next sibling.
+    let mut current = node.clone();
+    loop {
+        if let Some(next) = current.next_sibling() {
+            return next.kind() == K::PhraseQuery
+                && next.text().to_string().trim_matches('"').starts_with("now");
+        }
+        match current.parent() {
+            Some(parent) => current = parent,
+            None => return false,
+        }
+    }
 }
 
 /// Whether `text` reads the clock: date math in a range. Text that does not parse, and text with
@@ -176,6 +196,17 @@ mod tests {
             "t:>=now-1d AND u:b",
             "t:<now",
             "t:<=now",
+            "t:>=\"now-1d\"",
+            "t:>\"now-1h\"",
+            "t:<\"now\"",
+            "t:<=\"now/d\" AND a:b",
+            "NOT t:>=\"now-1d\"",
+            "-t:>=\"now-1d\"",
+            "+t:>=\"now-1d\"",
+            "!t:>=\"now-1d\"",
+            "a:b AND NOT t:>=\"now-1d\"",
+            "t:(>=\"now-1d\")",
+            "a:b -t:<\"now\" c:d",
         ] {
             assert!(time_relative(text), "`{text}`");
             assert_eq!(

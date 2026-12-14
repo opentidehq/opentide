@@ -1,0 +1,43 @@
+{
+  "synthetic": true,
+  "answer": {
+    "data": {
+      "status": "FINISHED",
+      "progress": 100,
+      "queryId": "q-1",
+      "columns": [
+        {
+          "name": "event.time"
+        },
+        {
+          "name": "endpoint.name"
+        },
+        {
+          "name": "src.process.user"
+        }
+      ],
+      "data": [
+        [
+          1796119199999,
+          "before",
+          "a"
+        ],
+        [
+          1796119200000,
+          "at-from",
+          "b"
+        ],
+        [
+          1796122799999,
+          "last-ms",
+          "c"
+        ],
+        [
+          1796122800000,
+          "at-to",
+          "d"
+        ]
+      ]
+    }
+  }
+}
