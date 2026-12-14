@@ -145,8 +145,8 @@ impl Recurrence {
         }
     }
 
-    /// Whether the instant `t` (seconds since the epoch) is one the recurrence
-    /// keeps.
+    /// Whether the local time `t` (seconds since the epoch on the zone's clock) is
+    /// one the recurrence keeps.
     pub(super) fn keeps(&self, t: i64) -> bool {
         let day = t.div_euclid(DAY);
         let into = t.rem_euclid(DAY);

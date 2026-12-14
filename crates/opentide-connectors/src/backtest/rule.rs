@@ -95,6 +95,17 @@ pub enum PlanRuleError {
     NotModelled(#[from] NotModelled),
 }
 
+/// What a planning failure is: a refusal of the schedule (backtest 1.7) is the
+/// rule being `unsupported`, in its own words; anything else is a part not
+/// filled in yet.
+fn planning_error(error: NotModelled) -> PlanRuleError {
+    if error.is_refusal() {
+        PlanRuleError::Unsupported(error.what.into_owned())
+    } else {
+        PlanRuleError::NotModelled(error)
+    }
+}
+
 /// Whether the platform's own engine may replay the rule with the credential a
 /// backtest connection holds (`held`, what
 /// [`backtest_connection`](crate::backtest_connection) returns): Elastic's
@@ -205,7 +216,8 @@ pub fn plan_rule(input: &RuleInput<'_>) -> Result<RulePlan, PlanRuleError> {
         phases: input.phases,
         retention: input.retention,
         native_allowed: input.native_allowed,
-    })?;
+    })
+    .map_err(planning_error)?;
     Ok(RulePlan {
         extracted,
         plan: planned,
@@ -345,6 +357,62 @@ mod tests {
             retention: None,
             native_allowed: false,
         })
+    }
+
+    #[test]
+    fn a_refusal_of_the_schedule_is_unsupported_in_its_words_and_a_stub_is_not_modelled() {
+        let refusal = NotModelled::refusal("schedule::runs (a zone and a date)".to_owned());
+        assert!(matches!(
+            planning_error(refusal),
+            PlanRuleError::Unsupported(text) if text == "schedule::runs (a zone and a date)"
+        ));
+        let stub = NotModelled::new("schedule::runs");
+        assert!(matches!(
+            planning_error(stub.clone()),
+            PlanRuleError::NotModelled(held) if held == stub
+        ));
+    }
+
+    /// A Datadog rule on a zone's clock with an `INTERVAL` over 1 across a change
+    /// of the clock is `unsupported` for the rule, with the refusal's words
+    /// (backtest 1.7): never a stub (`not_modelled`) and never a crash.
+    #[test]
+    fn an_interval_rule_across_a_clock_change_is_unsupported_with_the_zone_and_the_change() {
+        let yaml = format!(
+            "{HEAD}configurations:\n  datadog:\n    schema: platform::datadog::1.0\n    \
+             status: PRODUCTION\n    queries:\n      - query: \"@evt.name:authentication\"\n        \
+             group_by: [\"@usr.name\"]\n    detection:\n      window: 1d\n    cases:\n      \
+             - condition: \"a > 5\"\n        status: high\n    schedule:\n      \
+             rrule: \"FREQ=HOURLY;INTERVAL=2\"\n      timezone: Europe/Paris\n      \
+             start: \"2026-10-01T00:00:00\"\n"
+        );
+        // 2026-10-25 03:00 CEST goes back to 02:00 CET, inside the window
+        let rule = rule(&yaml);
+        let window = Window::ending_before("2026-11-01T00:00:00Z".parse().unwrap(), 14);
+        let error = plan_rule(&RuleInput {
+            rule: &rule,
+            platform: "datadog",
+            tenant: "lab",
+            setup: &Json::Null,
+            modifiers: &Modifiers::default(),
+            compiled: &Json::Null,
+            window: &window,
+            now: "2026-11-01T00:00:00Z".parse().unwrap(),
+            max_queries_per_rule: 200,
+            phases: 1,
+            retention: None,
+            native_allowed: false,
+        })
+        .unwrap_err();
+        match error {
+            PlanRuleError::Unsupported(text) => assert_eq!(
+                text,
+                "schedule::runs (an HOURLY recurrence with INTERVAL=2 cannot place its runs \
+                 across Europe/Paris's clock change on 2026-10-25 03:00, when the clock goes \
+                 back; use INTERVAL=1 or a cron schedule)"
+            ),
+            other => panic!("{other:?}"),
+        }
     }
 
     #[test]

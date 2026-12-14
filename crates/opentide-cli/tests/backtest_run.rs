@@ -169,6 +169,8 @@ struct Scripted {
     retention_status: Arc<Mutex<Option<u16>>>,
     /// The jobs the tenant says may remain when a run ends.
     leftovers: Arc<Mutex<Vec<String>>>,
+    /// The platform it stands for.
+    platform: &'static str,
 }
 
 impl Scripted {
@@ -181,7 +183,14 @@ impl Scripted {
             retention_calls: Arc::default(),
             retention_status: Arc::default(),
             leftovers: Arc::default(),
+            platform: "sentinel",
         }
+    }
+
+    /// The same tenant, standing for `platform`.
+    fn on(mut self, platform: &'static str) -> Self {
+        self.platform = platform;
+        self
     }
 
     fn registry(&self) -> Registry {
@@ -260,7 +269,7 @@ fn events(per_day: u32, span: &opentide_connectors::connector::TimeWindow) -> Ve
 
 impl Platform for Scripted {
     fn id(&self) -> &'static str {
-        "sentinel"
+        self.platform
     }
 
     fn backtester(&self) -> Option<&dyn Backtester> {
@@ -725,6 +734,65 @@ fn an_unsupported_rule_is_reported_and_passes() {
     assert_eq!(report.outcome.exit_code, ExitCode::Success);
     assert_eq!(rows(&report), vec![row(1, "soc", "unsupported", "info")]);
     assert_eq!(scripted.total(), 0);
+}
+
+const DATADOG: &str = r#"[platform]
+enabled = true
+name = "Datadog"
+
+[[tenants]]
+name = "eu"
+strategies = ["RELEASE"]
+[tenants.setup]
+site = "datadoghq.eu"
+api_key = "$DD_API_KEY"
+app_key = "$DD_APP_KEY"
+"#;
+
+/// A schedule the backtest refuses (an `INTERVAL` over 1 across a change of the
+/// clock, backtest 1.7) is `unsupported` with the refusal's own words, at
+/// `info`, exit 0, and the tenant is asked nothing: neither a search nor the
+/// retention.
+#[test]
+fn a_refused_schedule_is_unsupported_with_its_words_and_sends_nothing() {
+    let ws = workspace(&[], "[budget]\nbreach = \"error\"\n");
+    write(
+        ws.path(),
+        ".opentide/configurations/platforms/datadog.toml",
+        DATADOG,
+    );
+    write(
+        ws.path(),
+        "objects/rules/a.yaml",
+        &rule(
+            1,
+            "  datadog:\n    schema: platform::datadog::1.0\n    status: PRODUCTION\n    queries:\n      - query: \"@evt.name:authentication\"\n        group_by: [\"@usr.name\"]\n    detection:\n      window: 1d\n    cases:\n      - condition: \"a > 5\"\n    schedule:\n      rrule: \"FREQ=HOURLY;INTERVAL=2\"\n      timezone: Europe/Paris\n      start: \"2026-10-01T00:00:00\"\n",
+        ),
+    );
+    let scripted = Scripted::new(&[]).on("datadog");
+    let report = run_in(
+        ws.path(),
+        &scripted,
+        &all(),
+        &[("DD_API_KEY", "api"), ("DD_APP_KEY", "app")],
+        false,
+    );
+    assert_eq!(
+        rows(&report),
+        vec![row(1, "eu", "unsupported", "info")],
+        "{:?}",
+        results(&report)
+    );
+    assert_eq!(report.outcome.exit_code, ExitCode::Success);
+    // the 2026-10-25 change is inside [start - 1 day, the window's end)
+    assert_eq!(
+        text(&results(&report)[0], "cause"),
+        "schedule::runs (an HOURLY recurrence with INTERVAL=2 cannot place its runs across \
+         Europe/Paris's clock change on 2026-10-25 03:00, when the clock goes back; use \
+         INTERVAL=1 or a cron schedule)"
+    );
+    assert_eq!(scripted.total(), 0);
+    assert_eq!(scripted.retention_calls(), 0);
 }
 
 // ---- the base, unchanged and grandfathering ------------------------------

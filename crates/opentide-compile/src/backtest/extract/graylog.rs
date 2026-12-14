@@ -52,6 +52,19 @@ const EVENT_LIMIT_RANGE: std::ops::RangeInclusive<i64> = 1..=1000;
 /// The time zone of a cron schedule that names none.
 const DEFAULT_TIMEZONE: &str = "UTC";
 
+/// The plan's note on a cron expression read in a zone other than UTC.
+fn zone_note(zone: &str) -> Option<String> {
+    (!matches!(zone, "UTC" | "Etc/UTC")).then(|| {
+        format!(
+            "the cron expression is read on the clock of {zone}, daylight saving time included: \
+             an hour of `*`, all 24 hours or a step over several runs at every real instant of a \
+             matching local time (a repeated one twice, a skipped one never), and a fixed hour \
+             runs once: later by the length of the gap when the clock skips it, at its first \
+             occurrence when it repeats it; Graylog states neither (unverified)"
+        )
+    })
+}
+
 /// The schedule and alert model of `block`, a Graylog event definition's block as
 /// `modifiers::rule_for_tenant` returns it for a tenant, with that tenant's
 /// `setup` (`streams` is its default stream aliases).
@@ -114,6 +127,9 @@ pub(super) fn extract(block: &Json, tenant_setup: &Json) -> Result<Extracted, Un
     };
 
     let mut unverified = Vec::new();
+    if let Schedule::Cron { zone, .. } = &schedule {
+        unverified.extend(zone_note(zone));
+    }
     let model = match block.get("aggregation").filter(|a| a.as_object().is_some()) {
         Some(aggregation) => {
             unverified.push(format!(
