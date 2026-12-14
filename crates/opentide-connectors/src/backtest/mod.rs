@@ -427,6 +427,10 @@ mod tests {
     }
 
     #[test]
+    #[expect(
+        clippy::too_many_lines,
+        reason = "one assertion per platform's list, written out"
+    )]
     fn the_denylists_are_the_platform_files_own() {
         let by_platform: std::collections::BTreeMap<_, _> = DENYLISTS.into_iter().collect();
         assert_eq!(by_platform.len(), 11);
@@ -520,7 +524,18 @@ mod tests {
             ]
         );
         assert_eq!(by_platform["splunk"], ["saved/searches"]);
-        assert_eq!(by_platform["carbon_black_cloud"], ["watchlistmgr"]);
+        assert_eq!(
+            by_platform["carbon_black_cloud"],
+            [
+                "watchlistmgr",
+                "deploy_report",
+                "held_report",
+                "watchlist_evaluation",
+                "/alerts/",
+                "workflow",
+                "dismiss",
+            ]
+        );
         assert_eq!(
             by_platform["crowdstrike"],
             [
