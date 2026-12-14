@@ -192,6 +192,7 @@ impl Backtester for Elastic {
             // Below the cluster's search thread pool, which production shares.
             concurrency: 2,
             per_minute: None,
+            request_timeout: PREVIEW_WAIT,
         }
     }
 
