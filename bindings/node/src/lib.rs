@@ -27,8 +27,14 @@ use serde::Serialize;
 use opentide::lint::{LintCheck, LintFinding, LintReport, LintStatus, LintSummary, NextAction};
 use opentide::validate::{Check, QueriesMode, Report, Summary};
 
+mod backtest;
 mod tenants;
 
+pub use backtest::{
+    BacktestBase, BacktestBudgetUsed, BacktestException, BacktestInterval, BacktestOptions,
+    BacktestPeak, BacktestPlan, BacktestRange, BacktestResult, BacktestRule, BacktestSample,
+    BacktestSchedule, BacktestWindow, PlanOptions, PlannedQuery, PlannedSpan, plan,
+};
 pub use tenants::{
     Canceller, Capabilities, ConnectOptions, Connection, DeployOutcome, LiveCheck, QueryColumn,
     QueryOptions, QueryResult, TenantConfig, capabilities, platforms,

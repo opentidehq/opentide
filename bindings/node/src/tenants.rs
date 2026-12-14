@@ -31,7 +31,8 @@ use opentide::connectors::{
 };
 use serde::Serialize;
 
-use crate::{Failure, throw};
+use crate::backtest::{self, BacktestOptions};
+use crate::{Failure, parse, throw};
 
 /// How far back `query` searches when it is given no `start`: the Python
 /// SDK's default (`DEFAULT_SINCE`), 24 hours.
@@ -338,6 +339,30 @@ impl Connection {
         promise(env, work, abort)
     }
 
+    /// Measures `rule` (a rule document: YAML text, or an object) on the
+    /// tenant (`opentide backtest`) and resolves to the result's document
+    /// (`BacktestResult`): counts, never rows, graded against the budget
+    /// given or the bundled one. Read-only. A tenant that answers part of the
+    /// way is a result (`incomplete`, `unreachable`), never a rejection.
+    /// Rejects with `authentication_failed`, `tenant_unreachable`,
+    /// `tenant_refused` (the vendor's words in `detail`), `interrupted`,
+    /// `operation_unsupported`, `usage_invalid_value`, ... `options.signal`
+    /// aborts it.
+    #[napi(catch_unwind, ts_return_type = "Promise<BacktestResult>")]
+    pub fn backtest<'env>(
+        &self,
+        env: &'env Env,
+        #[napi(ts_arg_type = "string | object")] rule_document: Either<String, Object<'env>>,
+        options: Option<BacktestOptions<'env>>,
+    ) -> napi::Result<Object<'env>> {
+        let (given, signal) = backtest::given(options);
+        let abort = listen(*env, signal);
+        let work = backtest::rule(*env, rule_document, given.path.as_deref())
+            .and_then(|rule| Ok((rule, given.options()?)))
+            .map(|(rule, options)| run_backtest(Arc::clone(&self.inner), rule, options));
+        promise_with(env, work, abort, |env, text: String| parse(env, &text))
+    }
+
     /// Applies `operation` to the rule `ruleId` on the tenant, sending `body`
     /// (the request `opentide deploy` compiles for this tenant) as its
     /// bytes, and resolves to the platform's identifier of the rule. Rejects
@@ -588,6 +613,18 @@ async fn run_check(
     Ok(connection.validate_query(&request).await?.into())
 }
 
+async fn run_backtest(
+    connection: Arc<connectors::Connection>,
+    rule: opentide::backtest::Rule,
+    options: opentide::backtest::BacktestOptions,
+) -> Result<String, Failure> {
+    Ok(connection
+        .backtest(&rule, &options)
+        .await?
+        .as_json()
+        .to_text())
+}
+
 async fn run_deploy(
     connection: Arc<connectors::Connection>,
     request: DeployRequest,
@@ -611,6 +648,25 @@ where
     T: Serialize + Send + 'static,
     F: Future<Output = Result<T, Failure>> + Send + 'static,
 {
+    promise_with(env, work, listening, |env, document: T| {
+        env.to_js_value(&document)
+    })
+}
+
+/// [`promise`] for a document that is not a `Serialize` value of its own: the
+/// outcome of `work` becomes the promise's value through `convert`, on
+/// Node's thread (a text through `JSON.parse`, which keeps its key order).
+fn promise_with<T, F, C>(
+    env: &Env,
+    work: Result<F, Failure>,
+    listening: Result<Listening, Failure>,
+    convert: C,
+) -> napi::Result<Object<'_>>
+where
+    T: Send + 'static,
+    F: Future<Output = Result<T, Failure>> + Send + 'static,
+    C: FnOnce(Env, T) -> napi::Result<Unknown<'static>> + Send + 'static,
+{
     let (deferred, promise) = env.create_deferred::<Unknown<'static>, Resolver>()?;
     let (abort, detach) = parts(listening);
     // Boxed: the deferred's type, whose document borrows from no `Env`, is
@@ -623,7 +679,7 @@ where
                 detach.detach(env).ok();
             }
             match outcome {
-                Ok(document) => env.to_js_value(&document),
+                Ok(document) => convert(env, document),
                 Err(failure) => Err(throw(env, failure)),
             }
         }));
@@ -970,7 +1026,7 @@ fn rows(limit: f64) -> Result<usize, Failure> {
     Ok(limit as usize)
 }
 
-fn duration(name: &str, seconds: f64) -> Result<Duration, Failure> {
+pub(crate) fn duration(name: &str, seconds: f64) -> Result<Duration, Failure> {
     Duration::try_from_secs_f64(seconds)
         .map_err(|_| Failure::invalid(format!("{name}: {seconds} is not a number of seconds")))
 }
@@ -978,7 +1034,7 @@ fn duration(name: &str, seconds: f64) -> Result<Duration, Failure> {
 /// A `Date`'s instant, from its milliseconds since the epoch (`None` when
 /// they do not read): an invalid `Date` (`new Date('x')`), or one outside
 /// the years 1 to 9999 (`Timestamp`'s range), is a usage error.
-fn date_instant(name: &str, milliseconds: Option<f64>) -> Result<Timestamp, Failure> {
+pub(crate) fn date_instant(name: &str, milliseconds: Option<f64>) -> Result<Timestamp, Failure> {
     let invalid = || Failure::invalid(format!("{name}: the Date is not a valid instant"));
     let milliseconds = milliseconds
         .filter(|ms| ms.is_finite())
@@ -993,7 +1049,7 @@ fn date_instant(name: &str, milliseconds: Option<f64>) -> Result<Timestamp, Fail
     Timestamp::from_millisecond(milliseconds).map_err(|_| invalid())
 }
 
-fn instant(name: &str, text: &str) -> Result<Timestamp, Failure> {
+pub(crate) fn instant(name: &str, text: &str) -> Result<Timestamp, Failure> {
     text.parse().map_err(|error| {
         Failure::invalid(format!(
             "{name}: `{text}` is not an RFC 3339 instant: {error}"

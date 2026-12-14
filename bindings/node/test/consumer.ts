@@ -1,7 +1,10 @@
 // A consumer of the generated declarations (index.d.ts): `npm test` type-checks
 // it with `tsc --noEmit`, so a declaration that stops describing the API fails.
-import { capabilities, Connection, main, platforms, runJson, TenantConfig, VERSION, Workspace } from '@opentide/opentide'
+import { capabilities, Connection, main, plan, platforms, runJson, TenantConfig, VERSION, Workspace } from '@opentide/opentide'
 import type {
+  BacktestOptions,
+  BacktestPlan,
+  BacktestResult,
   Canceller,
   Capabilities,
   ConnectOptions,
@@ -11,6 +14,7 @@ import type {
   DeployWarning,
   LintOptions,
   LiveCheck,
+  PlanOptions,
   QueryOptions,
   QueryResult,
   ValidateOptions,
@@ -79,16 +83,49 @@ async function read(): Promise<[string | null, string | null, string | null, Rec
   return [result.columns[0]?.type ?? null, result.vendorQueryId, outcome.remoteId, check.result?.rows ?? []]
 }
 
+// The backtest (#3665): the offline plan is synchronous, the measurement a promise of the command's document.
+const planOptions2: PlanOptions = { window: '14d', now: new Date(0), path: 'rules/a.yaml' }
+const planned2: BacktestPlan = plan('name: A\n', 'sentinel_one', planOptions2)
+const fromObject: BacktestPlan = plan({ name: 'A' }, 'sentinel', { fromDate: '2026-12-01', toDate: '2026-12-04', maxQueriesPerRule: 10, phases: 2 })
+const planKind: 'native' | 'folded' | 'per_run' | 'estimate' = planned2.plan
+const planFidelity: 'native' | 'replayed' | 'estimated' = fromObject.fidelity
+const backtestOptions: BacktestOptions = {
+  window: 14,
+  timeout: 60,
+  budgetDailyMean: 5,
+  budgetDailyPeak: 25,
+  compiled: '{}',
+  now: '2026-12-14T05:00:00Z',
+  signal: controller.signal,
+}
+const measured: Promise<BacktestResult> = connection.backtest('name: A\n', backtestOptions)
+const measuredObject: Promise<BacktestResult> = connection.backtest({ name: 'A' })
+async function graded(): Promise<[string, number, number | null, string[], string | null]> {
+  const result = await measured
+  const status: 'skipped' | 'unreachable' | 'unsupported' | 'would_deactivate' | 'excepted' | 'grandfathered' | 'over' | 'incomplete' | 'no_data' | 'within' = result.status
+  const level: 'off' | 'info' | 'warning' | 'error' = result.level
+  const lowered: Array<'truncated' | 'aborted' | 'partial' | 'timed_out' | 'quota_exhausted'> = result.lower_bound
+  const fidelity: 'native' | 'replayed' | 'estimated' | null = result.fidelity
+  return [`${status}/${level}`, result.alerts, result.daily_peak?.alerts ?? null, [...lowered, ...result.notes, ...result.breaches], fidelity]
+}
+
 // @ts-expect-error: an operation deploy does not have
 connection.deploy('id', 'upsert', '{}')
 // @ts-expect-error: a window's instant is a Date or a string, not a number
 connection.query('x', { start: 0 })
 // @ts-expect-error: a signal is an AbortSignal
 connection.query('x', { signal: true })
+// @ts-expect-error: a window is days as a number or text, not a Date
+connection.backtest('x', { window: new Date() })
+// @ts-expect-error: a status the spec does not have
+const unknownStatus: BacktestResult['status'] = 'fine'
+// @ts-expect-error: a rule is text or an object, not a number
+plan(7, 'sentinel_one')
 // @ts-expect-error: a check validate does not have
 ws.validate({ check: 'everything' })
 // @ts-expect-error: queries is error, warn or off
 ws.validate({ queries: 'loud' })
 
 export { aborted, abortable, deleted, cancelled, keys, known, live, read, sysdig, timed }
+export { graded, measuredObject, planKind, planFidelity, unknownStatus }
 export { opened, covering, code, families, rules, exitCode, failed, failure, lintStatus, ok, root, status, tree, version }

@@ -1,0 +1,4 @@
+- **`plan` and `Connection.backtest` in the Node.js SDK** ([#3665](https://github.com/opentidehq/opentide/issues/3665)). `@opentide/opentide` backtests a rule as `opentide backtest` does, with the same result document: counts, never rows.
+  - `plan(rule, platform, options)` is offline and synchronous: how the rule would be measured (`native`, `folded`, `per_run` or `estimate`), over which window, with what it would send
+  - `await connection.backtest(rule, options)` resolves to the result (`status`, `level`, the alerts per day, why a count may be too low); `signal` and `connection.canceller()` stop it, and a job it created on the tenant is cancelled and deleted
+  - `BacktestResult`, `BacktestPlan` and the options are typed; a rule is YAML text or an object
