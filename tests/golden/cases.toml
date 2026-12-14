@@ -1526,6 +1526,17 @@ args = ["drift", "fix", "--to", "tenant"]
 fixtures = ["drift-unbound"]
 env = { DATADOG_EU_API_KEY = "golden-stand-in-credential", DATADOG_EU_APP_KEY = "golden-stand-in-credential", DATADOG_US_API_KEY = "golden-stand-in-credential", DATADOG_US_APP_KEY = "golden-stand-in-credential" }
 
+# `--to repository` on the same rules: a write-back needs a rule the tenant
+# was asked for, so each is `reported` (`not_deployed`) with its `reason_code`,
+# the direction `repository` and the action `report`; no write-back is planned,
+# so the workspace is not even opened for one.
+[[case]]
+command = "drift fix"
+variant = "to-repository-reported"
+args = ["drift", "fix", "--to", "repository"]
+fixtures = ["drift-unbound"]
+env = { DATADOG_EU_API_KEY = "golden-stand-in-credential", DATADOG_EU_APP_KEY = "golden-stand-in-credential", DATADOG_US_API_KEY = "golden-stand-in-credential", DATADOG_US_APP_KEY = "golden-stand-in-credential" }
+
 # No `--to` and no policy: no finding has a direction, so every one is
 # `no_direction` and nothing is fixed.
 [[case]]

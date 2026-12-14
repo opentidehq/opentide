@@ -322,6 +322,23 @@ apply(&WriteBack, &dyn WriteFs, &Validated)             -> Result<Applied, Apply
   the caller, so a proof cannot be minted without running it. On failure `broke` names the findings that fail
   validation alone; when the workspace failed before the write-back (`baseline_failed`) no finding is blamed.
   The command maps `!valid` to `drift_fix_invalid`.
+* **The command (`commands/drift_fix_repository.rs`).** `drift fix` plans one write-back over every finding
+  that resolves toward the repository (`Audit.held` through `drift::Finding.held` is the `held`), gates it with
+  `apply_to_copy` (`query_check`, `platform_configurations` and the drift policy check), and maps each finding's
+  `WriteBack::outcome` to its row: `Resolved` is `planned` (`applied` after `apply`), `NotExpressible` is
+  `not_expressible` with the first refused field's code as `reason_code` (the first in the order of the
+  finding's differences) and a `reason` that names every refused field and only counts one whose difference
+  prints as `<redacted>`, `Reported` is `reported` with the engine's code. Every engine code is a `reason_code`
+  of a `not_expressible` row; the engine's `conflict` (two findings, one field) is a code, never the row's
+  `result: conflict`. A gate failure leaves the rows `planned` (a `failed` row would outrank
+  `drift_fix_invalid`) and the message names the findings in `Verdict.broke`. `apply` is `--yes`, before any
+  deploy: a failure is `failed` (`workspace_changed`, `write_failed`, `write_refused`) and the deploys are
+  `not_attempted` (`write_back_failed`; `write_back_invalid` for a gate failure). A deploy then starts only if
+  each object it sends besides its own is `in_sync`, `inflight`, sent by a deploy that starts, or written back
+  whole: the Falco entries of a Sysdig rule's tenant, and the same rule on the other tenants of the platform
+  (a block or shared field feeds each); else `not_attempted` with `definition_unresolved` or `not_compared`
+  (`--kind` left the Falco entries out, or an object could not be read). Holding a deploy back can hold the
+  deploys that send it, so it repeats until nothing changes.
 * `Verdict.proof` is a `Validated` token, `Some` exactly when the gate passed, issued for this write-back
   (a fingerprint of its files); `apply` takes it and refuses (`NotValidated`) any other, so a caller
   cannot write what did not pass.

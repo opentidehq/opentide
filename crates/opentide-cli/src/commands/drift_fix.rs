@@ -17,10 +17,12 @@
 //!   Falco definitions by their key on the tenant. Nothing else writes to a
 //!   tenant, so preflight, the write check, `max_changed_rules`, the
 //!   strategies and the refusals all apply.
-//! - **Toward the repository** is [`WriteBack`], the seam the write-back
-//!   engine plugs into. Until it does ([`NoWriteBack`]) a finding resolved
-//!   that way is `planned` in a dry run, and `--yes` refuses the run, before
-//!   anything is sent, with a usage error.
+//! - **Toward the repository** is the write-back engine
+//!   ([`opentide_compile::write_back`], staged by [`super::drift_fix_repository`]):
+//!   one plan over every finding that resolves that way, gated by
+//!   `opentide validate` on an overlay of the workspace, applied first. When it
+//!   is not applied, no deploy of the run starts, and a deploy that would send
+//!   an object the run does not resolve does not start either (`not_attempted`).
 //!
 //! Without `--yes` nothing is written anywhere.
 
@@ -33,6 +35,7 @@ use opentide_workspace::sysdig_falco::{Key, Kind};
 
 use super::deploy_send::{self, Lines, NOT_ATTEMPTED, Sent};
 use super::drift::{self, Finding};
+use super::drift_fix_repository as repository;
 use super::result::{ExitCode, Status};
 use super::{Block, Report};
 use crate::env::Env;
@@ -49,7 +52,6 @@ pub const DRIFT_UNRESOLVED: &str = "drift_unresolved";
 /// `failure.code` of a run in which a deploy or a write-back failed.
 pub const DRIFT_FIX_FAILED: &str = "drift_fix_failed";
 /// `failure.code` of a write-back that would fail `opentide validate`.
-/// Reserved: the write-back engine ([`WriteBack`]) raises it.
 pub const DRIFT_FIX_INVALID: &str = "drift_fix_invalid";
 
 /// The status of a dry run in which every finding has a planned action.
@@ -121,46 +123,6 @@ pub struct WrittenFile {
     pub paths: Vec<String>,
 }
 
-/// What a write-back would do for one finding.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct WriteBackPlan {
-    /// `Planned`, or `NotExpressible` for a value the repository cannot hold.
-    pub result: Resolved,
-    /// The files it would change.
-    pub files: Vec<WrittenFile>,
-}
-
-/// The seam of the write-back engine: a fix toward the repository (an
-/// in-place edit of the fields opentide manages, validated before anything is
-/// written). A separate change builds it and replaces [`NoWriteBack`].
-pub trait WriteBack {
-    /// Whether the engine can write: `--yes` refuses a run that resolves a
-    /// finding toward the repository while it cannot.
-    fn available(&self) -> bool;
-
-    /// What the engine would do for *finding*, on a copy of the workspace; a
-    /// removal of the object's block when *delete* is set.
-    fn plan(&self, finding: &Finding, delete: bool) -> WriteBackPlan;
-}
-
-/// The engine that is not there yet: it plans every finding and writes
-/// nothing.
-#[derive(Clone, Copy, Debug, Default)]
-pub struct NoWriteBack;
-
-impl WriteBack for NoWriteBack {
-    fn available(&self) -> bool {
-        false
-    }
-
-    fn plan(&self, _: &Finding, _: bool) -> WriteBackPlan {
-        WriteBackPlan {
-            result: Resolved::Planned,
-            files: Vec::new(),
-        }
-    }
-}
-
 /// What a fix does for a finding (`data.fixes[].action`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Action {
@@ -206,6 +168,9 @@ pub enum Resolved {
     Reported,
     /// `--only` leaves its direction out.
     Excluded,
+    /// Its deploy did not start: the write-back it follows was not applied,
+    /// or the deploy would send an object the run does not resolve.
+    NotAttempted,
 }
 
 impl Resolved {
@@ -221,6 +186,7 @@ impl Resolved {
             Self::Conflict => "conflict",
             Self::Reported => "reported",
             Self::Excluded => "excluded",
+            Self::NotAttempted => "not_attempted",
         }
     }
 
@@ -230,7 +196,11 @@ impl Resolved {
     pub const fn unresolved(self) -> bool {
         matches!(
             self,
-            Self::NoDirection | Self::Conflict | Self::NotExpressible | Self::Reported
+            Self::NoDirection
+                | Self::Conflict
+                | Self::NotExpressible
+                | Self::Reported
+                | Self::NotAttempted
         )
     }
 }
@@ -250,8 +220,11 @@ pub struct Fix {
     pub files: Vec<WrittenFile>,
     /// The deploy's own rows for the objects a tenant fix sent.
     pub deploy: Vec<Json>,
-    /// Why, for a failure and for a state that is only reported.
+    /// Why, in a sentence, for `not_expressible`, `reported`, `failed` and
+    /// `not_attempted`.
     pub reason: Option<String>,
+    /// The stable `snake_case` code of why, for the same results.
+    pub reason_code: Option<String>,
 }
 
 impl Fix {
@@ -264,10 +237,12 @@ impl Fix {
             files: Vec::new(),
             deploy: Vec::new(),
             reason: None,
+            reason_code: None,
         }
     }
 
-    fn with_reason(mut self, reason: &str) -> Self {
+    fn with_reason(mut self, code: &str, reason: &str) -> Self {
+        self.reason_code = Some(code.to_owned());
         self.reason = Some(reason.to_owned());
         self
     }
@@ -333,7 +308,7 @@ impl Context<'_> {
 pub fn run(args: &Args, cx: &Context<'_>) -> Report {
     let registry =
         crate::plugins::registry(&opentide_connectors::Environment::from_pairs(cx.env.iter()));
-    run_with(args, cx, &registry, None, &NoWriteBack)
+    run_with(args, cx, &registry, None)
 }
 
 /// The policy [`drift::compare`] loaded from `drift.toml`, as the seam.
@@ -353,13 +328,12 @@ impl Policy for Loaded<'_> {
 
 /// Runs `opentide drift fix`: each object read back through its platform in
 /// `registry` and deployed through it, each finding resolved as *policy* and
-/// the run say, a write-back planned by *writer*.
+/// the run say, the repository written by the write-back engine.
 pub fn run_with(
     args: &Args,
     cx: &Context<'_>,
     registry: &Registry,
     policy: Option<&dyn Policy>,
-    writer: &dyn WriteBack,
 ) -> Report {
     // `--only` picks a direction among those a run resolves to: with `--to
     // report` none is resolved, so it names nothing.
@@ -385,17 +359,28 @@ pub fn run_with(
     // A policy the caller gives (a test's) stands in for the file's.
     let from_file = Loaded(&loaded);
     let policy: &dyn Policy = policy.unwrap_or(&from_file);
-    let mut fixes = resolve(&findings, args, policy, writer);
-    if args.yes
-        && !writer.available()
-        && let Some(refusal) = write_back_refusal(&fixes)
-    {
-        return refusal;
+    let mut fixes = resolve(&findings, args, policy);
+    // The write-back first: one plan over every finding that resolves toward
+    // the repository, gated by `validate`, applied before any deploy starts.
+    let mut staged = match repository::stage(args, cx, policy, &findings, &mut fixes) {
+        Ok(staged) => staged,
+        Err(report) => return rename(*report),
+    };
+    if args.yes {
+        repository::apply_write_back(&mut staged, &mut fixes);
     }
+    repository::allow_list(args, &findings, &mut fixes, &staged);
     if args.yes {
         apply(&findings, &mut fixes, args, cx, registry);
     }
-    let mut report = report(args, cx, policy, &findings, &fixes);
+    let mut report = report(
+        args,
+        cx,
+        policy,
+        &findings,
+        &fixes,
+        staged.invalid.as_deref(),
+    );
     report.warnings.extend(warnings);
     report
 }
@@ -411,7 +396,7 @@ fn rename(mut report: Report) -> Report {
 /// The direction one difference of *finding* resolves to (`path` its path,
 /// `None` for a finding with none): `--to` when given, else the policy. A
 /// direction the finding's kind does not support is no direction.
-fn difference_direction(
+pub(super) fn difference_direction(
     args: &Args,
     policy: &dyn Policy,
     finding: &Finding,
@@ -486,27 +471,16 @@ fn resolvable(finding: &Finding) -> bool {
 /// What each finding resolves to, before anything is sent: the plan of a
 /// dry run, and of the run that follows it.
 #[must_use]
-pub fn resolve(
-    findings: &[Finding],
-    args: &Args,
-    policy: &dyn Policy,
-    writer: &dyn WriteBack,
-) -> Vec<Fix> {
+pub fn resolve(findings: &[Finding], args: &Args, policy: &dyn Policy) -> Vec<Fix> {
     findings
         .iter()
         .enumerate()
         .filter(|(_, finding)| resolvable(finding))
-        .map(|(index, finding)| resolve_one(index, finding, args, policy, writer))
+        .map(|(index, finding)| resolve_one(index, finding, args, policy))
         .collect()
 }
 
-fn resolve_one(
-    index: usize,
-    finding: &Finding,
-    args: &Args,
-    policy: &dyn Policy,
-    writer: &dyn WriteBack,
-) -> Fix {
+fn resolve_one(index: usize, finding: &Finding, args: &Args, policy: &dyn Policy) -> Fix {
     match verdict(args, policy, finding) {
         Verdict::Reported => Fix::new(index, None, Action::Report, Resolved::Reported),
         Verdict::Unset | Verdict::Unsupported => {
@@ -514,7 +488,7 @@ fn resolve_one(
         }
         Verdict::Conflict => Fix::new(index, None, Action::Report, Resolved::Conflict),
         Verdict::One(direction) => {
-            let mut fix = by_state(index, finding, direction, args, writer);
+            let mut fix = by_state(index, finding, direction, args);
             if args.only.is_some_and(|only| only != direction) {
                 fix.result = Resolved::Excluded;
             }
@@ -525,15 +499,10 @@ fn resolve_one(
 
 /// What the table of "Missing, lingering and unmanaged objects" says for a
 /// finding in *direction*.
-fn by_state(
-    index: usize,
-    finding: &Finding,
-    direction: Direction,
-    args: &Args,
-    writer: &dyn WriteBack,
-) -> Fix {
-    let only_reported = |reason: &str| {
-        Fix::new(index, Some(direction), Action::Report, Resolved::Reported).with_reason(reason)
+fn by_state(index: usize, finding: &Finding, direction: Direction, args: &Args) -> Fix {
+    let only_reported = |code: &str, reason: &str| {
+        Fix::new(index, Some(direction), Action::Report, Resolved::Reported)
+            .with_reason(code, reason)
     };
     match (direction, finding.state) {
         (Direction::Tenant, "drifted" | "missing") => {
@@ -543,6 +512,7 @@ fn by_state(
             if finding.expected.kind == sysdig_kinds::FALCO_DEFINITION =>
         {
             only_reported(
+                "full_run_needed",
                 "a lingering definition is deleted by a full run: opentide deploy --strategy RELEASE",
             )
         }
@@ -555,55 +525,33 @@ fn by_state(
             Action::WriteBack,
             Resolved::NotExpressible,
         )
-        .with_reason("no field was identified, so there is nothing to write back"),
+        .with_reason(
+            "no_field_identified",
+            "no field was identified, so there is nothing to write back",
+        ),
+        // Planned here, settled by the write-back stage.
         (Direction::Repository, "drifted") => {
-            let plan = writer.plan(finding, false);
-            let mut fix = Fix::new(index, Some(direction), Action::WriteBack, plan.result);
-            fix.files = plan.files;
-            fix
+            Fix::new(index, Some(direction), Action::WriteBack, Resolved::Planned)
         }
         (Direction::Repository, "missing") if args.delete => {
-            let plan = writer.plan(finding, true);
-            let mut fix = Fix::new(index, Some(direction), Action::WriteBack, plan.result);
-            fix.files = plan.files;
-            fix
+            Fix::new(index, Some(direction), Action::WriteBack, Resolved::Planned)
         }
-        (Direction::Repository, "missing") => {
-            only_reported("removing the object's block from the repository needs --delete")
-        }
+        (Direction::Repository, "missing") => only_reported(
+            "delete_not_given",
+            "removing the object's block from the repository needs --delete",
+        ),
         (Direction::Repository, "lingering") => only_reported(
+            "status_is_a_decision",
             "keeping a lingering object means choosing a status, which is a person's decision",
         ),
         (_, _) => only_reported(
+            "not_deployed",
             "never deployed, or its deployment state was lost: a create would leave a second copy",
         ),
     }
 }
 
 // ------------------------------------------------------------------ writing
-
-/// The refusal of `--yes` while a finding resolves toward the repository and
-/// there is no write-back engine: nothing was written.
-fn write_back_refusal(fixes: &[Fix]) -> Option<Report> {
-    let pending = fixes
-        .iter()
-        .filter(|fix| fix.action == Action::WriteBack && fix.result == Resolved::Planned)
-        .count();
-    if pending == 0 {
-        return None;
-    }
-    let mut failure = Failure::new(
-        code::USAGE_ERROR,
-        format!(
-            "Writing back to the repository is not available yet: {} resolve toward the \
-             repository. Nothing was written. Use --to tenant or --only tenant to fix the \
-             tenants, or leave out --yes for the plan",
-            crate::render::progress::plural(pending, "finding", None)
-        ),
-    );
-    failure.argument = Some("--yes".to_owned());
-    Some(Report::failed(COMMAND, ExitCode::Usage, failure))
-}
 
 /// One tenant's narrowed deploy: the objects a fix names on it.
 #[derive(Default)]
@@ -665,6 +613,7 @@ fn apply(
             let Some(key) = definition_key(finding) else {
                 fix.result = Resolved::Failed;
                 fix.reason = Some("the definition's key was not understood".to_owned());
+                fix.reason_code = Some("definition_key_unknown".to_owned());
                 continue;
             };
             group.definitions.push((expected.tenant.clone(), key));
@@ -684,6 +633,7 @@ fn apply(
             for position in group.fixes {
                 fixes[position].result = Resolved::Failed;
                 fixes[position].reason = Some(NOT_ATTEMPTED.to_owned());
+                fixes[position].reason_code = Some("stopped_after_failure".to_owned());
             }
             continue;
         }
@@ -756,6 +706,7 @@ fn settle(fix: &mut Fix, finding: &Finding, sent: &Sent, rows: &[Json]) {
             .find_map(|key| row.get(key).and_then(Json::as_str))
             .unwrap_or("the deploy did not send it");
         fix.reason = Some(why.to_owned());
+        fix.reason_code = Some("deploy_failed".to_owned());
         fix.result = Resolved::Failed;
     } else if fix.deploy.is_empty() {
         fix.reason = Some(
@@ -765,6 +716,7 @@ fn settle(fix: &mut Fix, finding: &Finding, sent: &Sent, rows: &[Json]) {
                 .filter(|_| sent.result.exit != ExitCode::Success)
                 .unwrap_or_else(|| "the deploy sent nothing for it".to_owned()),
         );
+        fix.reason_code = Some("deploy_sent_nothing".to_owned());
         fix.result = Resolved::Failed;
     } else {
         fix.result = Resolved::Applied;
@@ -788,6 +740,7 @@ pub fn outcome(
     args: &Args,
     findings: &[Finding],
     fixes: &[Fix],
+    invalid: Option<&str>,
 ) -> (Status, ExitCode, Option<Failure>, String) {
     let things = |count: usize, one: &str| crate::render::progress::plural(count, one, None);
     let unchecked = findings
@@ -826,6 +779,8 @@ pub fn outcome(
                 things(applied, "other")
             ),
         )
+    } else if let Some(message) = invalid {
+        fail(DRIFT_FIX_INVALID, message.to_owned())
     } else if unchecked > 0 {
         fail(
             drift::DRIFT_INCOMPLETE,
@@ -839,7 +794,7 @@ pub fn outcome(
             DRIFT_UNRESOLVED,
             format!(
                 "{} could not be resolved: no direction, a conflict, a value the repository \
-                 cannot express, or a state that is only reported",
+                 cannot express, a state that is only reported, or a deploy that did not start",
                 things(unresolved, "finding")
             ),
         )
@@ -931,6 +886,9 @@ fn fix_json(finding: &Finding, fix: &Fix) -> Json {
     if !fix.deploy.is_empty() {
         row.insert("deploy".into(), Json::Array(fix.deploy.clone()));
     }
+    if let Some(code) = &fix.reason_code {
+        row.insert("reason_code".into(), Json::str(code));
+    }
     if let Some(reason) = &fix.reason {
         row.insert("reason".into(), Json::str(reason));
     }
@@ -944,6 +902,7 @@ fn report(
     policy: &dyn Policy,
     findings: &[Finding],
     fixes: &[Fix],
+    invalid: Option<&str>,
 ) -> Report {
     let mut data = drift::document_with(findings, &args.compare.kinds, &|finding, difference| {
         difference_direction(args, policy, finding, Some(&difference.path)).map(Direction::as_str)
@@ -963,7 +922,7 @@ fn report(
         .and_then(Json::as_object)
         .cloned()
         .unwrap_or_default();
-    let (status, exit, failure, message) = outcome(args, findings, fixes);
+    let (status, exit, failure, message) = outcome(args, findings, fixes, invalid);
     report.outcome.status = status;
     report.outcome.exit_code = exit;
     report.outcome.failure = failure;
@@ -1013,7 +972,7 @@ fn report(
 
 /// What names a finding's object in a line: a rule's name and uuid, another
 /// kind's key.
-fn label(finding: &Finding) -> String {
+pub(super) fn label(finding: &Finding) -> String {
     let expected = &finding.expected;
     match &expected.key {
         Some(key) => format!(
@@ -1146,7 +1105,7 @@ mod tests {
     }
 
     fn one(finding: Finding, args: &Args) -> Fix {
-        let fixes = resolve(&[finding], args, &NoPolicy, &NoWriteBack);
+        let fixes = resolve(&[finding], args, &NoPolicy);
         assert_eq!(fixes.len(), 1);
         fixes.into_iter().next().unwrap()
     }
@@ -1238,40 +1197,41 @@ mod tests {
     }
 
     #[test]
-    fn the_writer_is_asked_for_a_drifted_finding_and_for_a_removal_only_with_delete() {
-        struct Asks(std::cell::RefCell<Vec<(String, bool)>>);
-        impl WriteBack for Asks {
-            fn available(&self) -> bool {
-                true
-            }
-            fn plan(&self, finding: &Finding, delete: bool) -> WriteBackPlan {
-                self.0.borrow_mut().push((finding.state.to_owned(), delete));
-                WriteBackPlan {
-                    result: Resolved::NotExpressible,
-                    files: vec![WrittenFile {
-                        path: "p".into(),
-                        paths: vec!["a".into()],
-                    }],
-                }
-            }
-        }
-        let writer = Asks(std::cell::RefCell::new(Vec::new()));
+    fn a_drifted_finding_is_planned_toward_the_repository_and_a_removal_only_with_delete() {
         let mut args = to(Direction::Repository);
-        args.delete = true;
         let findings = [
             finding(drift::RULE, "drifted", &["a"]),
             finding(drift::RULE, "missing", &[]),
             finding(drift::RULE, "lingering", &[]),
         ];
-        let fixes = resolve(&findings, &args, &NoPolicy, &writer);
+        let fixes = resolve(&findings, &args, &NoPolicy);
+        // The write-back stage settles the planned write-backs.
         assert_eq!(
-            *writer.0.borrow(),
-            vec![("drifted".to_owned(), false), ("missing".to_owned(), true)]
+            shape(&fixes[0]),
+            (
+                Some(Direction::Repository),
+                Action::WriteBack,
+                Resolved::Planned
+            )
         );
-        // What the engine says is what the fix says: its result and files.
-        assert_eq!(fixes[0].result, Resolved::NotExpressible);
-        assert_eq!(fixes[0].files[0].path, "p");
-        assert_eq!(fixes[1].result, Resolved::NotExpressible);
+        // A removal needs `--delete`; without it the object is reported.
+        assert_eq!(fixes[1].result, Resolved::Reported);
+        assert_eq!(fixes[1].reason_code.as_deref(), Some("delete_not_given"));
+        assert_eq!(fixes[2].result, Resolved::Reported);
+        assert_eq!(
+            fixes[2].reason_code.as_deref(),
+            Some("status_is_a_decision")
+        );
+        args.delete = true;
+        let fixes = resolve(&findings, &args, &NoPolicy);
+        assert_eq!(
+            shape(&fixes[1]),
+            (
+                Some(Direction::Repository),
+                Action::WriteBack,
+                Resolved::Planned
+            )
+        );
         assert_eq!(fixes[2].result, Resolved::Reported);
     }
 
@@ -1299,7 +1259,7 @@ mod tests {
         .into_iter()
         .map(|state| finding(drift::RULE, state, &[]))
         .collect();
-        assert!(resolve(&findings, &to(Direction::Tenant), &NoPolicy, &NoWriteBack).is_empty());
+        assert!(resolve(&findings, &to(Direction::Tenant), &NoPolicy).is_empty());
     }
 
     #[test]
@@ -1342,7 +1302,6 @@ mod tests {
             &[finding(drift::RULE, state, paths)],
             &Args::default(),
             &Paths,
-            &NoWriteBack,
         );
         fixes.into_iter().next().unwrap()
     }
@@ -1384,7 +1343,6 @@ mod tests {
             &[finding(drift::RULE, "drifted", &["a", "b"])],
             &to(Direction::Repository),
             &Never,
-            &NoWriteBack,
         );
         assert_eq!(fixes[0].direction, Some(Direction::Repository));
     }
@@ -1400,7 +1358,7 @@ mod tests {
             only: Some(Direction::Tenant),
             ..Args::default()
         };
-        let fixes = resolve(&findings, &args, &Paths, &NoWriteBack);
+        let fixes = resolve(&findings, &args, &Paths);
         let results: Vec<Resolved> = fixes.iter().map(|fix| fix.result).collect();
         assert_eq!(
             results,
@@ -1410,7 +1368,7 @@ mod tests {
         assert_eq!(fixes[1].direction, Some(Direction::Repository));
         assert_eq!(fixes[1].action, Action::WriteBack);
         args.only = Some(Direction::Repository);
-        let fixes = resolve(&findings, &args, &Paths, &NoWriteBack);
+        let fixes = resolve(&findings, &args, &Paths);
         assert_eq!(fixes[0].result, Resolved::Excluded);
         assert_eq!(fixes[1].result, Resolved::Planned);
     }
@@ -1422,6 +1380,7 @@ mod tests {
             (Resolved::Conflict, true),
             (Resolved::NotExpressible, true),
             (Resolved::Reported, true),
+            (Resolved::NotAttempted, true),
             (Resolved::Planned, false),
             (Resolved::Applied, false),
             (Resolved::Failed, false),
@@ -1459,6 +1418,7 @@ mod tests {
             (Resolved::Conflict, "conflict"),
             (Resolved::Reported, "reported"),
             (Resolved::Excluded, "excluded"),
+            (Resolved::NotAttempted, "not_attempted"),
         ];
         for (result, word) in results {
             assert_eq!(result.name(), word);
@@ -1479,8 +1439,47 @@ mod tests {
         results: &[Resolved],
     ) -> (Status, ExitCode, Option<String>, String) {
         let fixes: Vec<Fix> = results.iter().copied().map(fix_of).collect();
-        let (status, exit, failure, message) = outcome(args, findings, &fixes);
+        let (status, exit, failure, message) = outcome(args, findings, &fixes, None);
         (status, exit, failure.map(|failure| failure.code), message)
+    }
+
+    #[test]
+    fn a_deploy_that_did_not_start_makes_the_run_unresolved_and_the_gate_outranks_it() {
+        let drifted = [plain("drifted")];
+        let (status, exit, code, _) =
+            run_outcome(&Args::default(), &drifted, &[Resolved::NotAttempted]);
+        assert_eq!(
+            (status, exit, code.as_deref()),
+            (Status::Issues, ExitCode::Failure, Some("drift_unresolved"))
+        );
+        // `drift_fix_invalid` outranks `drift_unresolved` and `drift_incomplete`,
+        // and `drift_fix_failed` outranks it.
+        let fixes = [
+            fix_of(Resolved::NotAttempted),
+            fix_of(Resolved::NoDirection),
+        ];
+        let (status, exit, failure, message) = outcome(
+            &Args::default(),
+            &[plain("drifted"), plain("unreadable")],
+            &fixes,
+            Some("the write-back would fail validate"),
+        );
+        assert_eq!(
+            (status, exit, failure.map(|f| f.code)),
+            (
+                Status::Failed,
+                ExitCode::Failure,
+                Some("drift_fix_invalid".to_owned())
+            )
+        );
+        assert_eq!(message, "the write-back would fail validate");
+        let (.., failure, _) = outcome(
+            &Args::default(),
+            &drifted,
+            &[fix_of(Resolved::Failed)],
+            Some("invalid"),
+        );
+        assert_eq!(failure.unwrap().code, "drift_fix_failed");
     }
 
     #[test]
@@ -1770,60 +1769,7 @@ mod tests {
     }
 
     #[test]
-    fn the_write_back_that_is_not_there_refuses_yes_and_says_how_many() {
-        let planned = [
-            Fix::new(
-                0,
-                Some(Direction::Repository),
-                Action::WriteBack,
-                Resolved::Planned,
-            ),
-            Fix::new(
-                1,
-                Some(Direction::Repository),
-                Action::WriteBack,
-                Resolved::Planned,
-            ),
-        ];
-        let report = write_back_refusal(&planned).unwrap();
-        assert_eq!(report.outcome.exit_code, ExitCode::Usage);
-        let failure = report.outcome.failure.unwrap();
-        assert_eq!(failure.code, "usage_error");
-        assert_eq!(failure.argument.as_deref(), Some("--yes"));
-        assert!(
-            failure.message.contains("2 findings"),
-            "{}",
-            failure.message
-        );
-        // Not planned, or not a write-back: nothing to refuse.
-        let others = [
-            Fix::new(
-                0,
-                Some(Direction::Repository),
-                Action::WriteBack,
-                Resolved::Excluded,
-            ),
-            Fix::new(
-                1,
-                Some(Direction::Repository),
-                Action::WriteBack,
-                Resolved::NotExpressible,
-            ),
-            Fix::new(
-                2,
-                Some(Direction::Tenant),
-                Action::Deploy,
-                Resolved::Planned,
-            ),
-        ];
-        assert!(write_back_refusal(&others).is_none());
-    }
-
-    #[test]
-    fn the_engine_that_is_not_there_plans_and_is_not_available() {
-        assert!(!NoWriteBack.available());
-        let plan = NoWriteBack.plan(&plain("drifted"), true);
-        assert_eq!((plan.result, plan.files.len()), (Resolved::Planned, 0));
+    fn no_policy_gives_no_direction() {
         assert_eq!(NoPolicy.direction("rule", "sysdig", "t", Some("p")), None);
     }
 }
