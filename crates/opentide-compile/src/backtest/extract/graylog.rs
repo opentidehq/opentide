@@ -105,8 +105,10 @@ pub(super) fn extract(block: &Json, tenant_setup: &Json) -> Result<Extracted, Un
     {
         unverified.push(format!(
             "the cron expression is read on the clock of {zone}, daylight saving time included: \
-             a local time the clock skips runs once, an hour later, and one it repeats runs at \
-             its first occurrence; Graylog states neither (unverified)"
+             an hour of `*` or `*/n` runs at every real instant of a matching local time (a \
+             repeated one twice, a skipped one never), and a fixed hour runs once: later by the \
+             length of the gap when the clock skips it, at its first occurrence when it repeats \
+             it; Graylog states neither (unverified)"
         ));
     }
     let model = match block.get("aggregation").filter(|a| a.as_object().is_some()) {

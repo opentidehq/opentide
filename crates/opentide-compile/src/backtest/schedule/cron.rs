@@ -74,6 +74,10 @@ pub(super) struct Cron {
     seconds: BTreeSet<u32>,
     minutes: BTreeSet<u32>,
     hours: BTreeSet<u32>,
+    /// The hour field is a wildcard or a step (`*`, `*/n`): a run is every real
+    /// instant of a matching local time, where a fixed hour fires once (see
+    /// `zone.rs`).
+    hour_wild: bool,
     day_of_month: Field,
     months: BTreeSet<u32>,
     day_of_week: Field,
@@ -193,6 +197,7 @@ impl Cron {
                     seconds: BTreeSet::from([0]),
                     minutes: set(fields[0], (0, 59))?,
                     hours: set(fields[1], (0, 23))?,
+                    hour_wild: fields[1].starts_with('*'),
                     day_of_month: field(fields[2], (1, 31), (&[], 0), Kind::DayOfMonth, false)?,
                     months: field(fields[3], (1, 12), (&MONTHS, 1), Kind::Plain, false)?.values,
                     day_of_week,
@@ -218,6 +223,7 @@ impl Cron {
                     seconds: set(fields[0], (0, 59))?,
                     minutes: set(fields[1], (0, 59))?,
                     hours: set(fields[2], (0, 23))?,
+                    hour_wild: fields[2].starts_with('*'),
                     day_of_month,
                     months: field(fields[4], (1, 12), (&MONTHS, 1), Kind::Plain, true)?.values,
                     day_of_week,
@@ -274,7 +280,9 @@ impl Cron {
     /// in order, of the expression on the zone's clock; at most `cap` of them.
     /// It walks every day of the window (and one either side, for the zone's
     /// offset), so its work is the days plus the fire times, whatever the
-    /// expression. A time the clock skips or repeats is read as `Zone` says.
+    /// expression. A time the clock skips or repeats is read as `zone.rs` says:
+    /// every real instant for a wildcard or step in the hour, one for a fixed
+    /// hour. The cap counts distinct instants.
     pub(super) fn fires(
         &self,
         zone: &Zone,
@@ -300,12 +308,23 @@ impl Cron {
                             + i64::from(*hour) * 3_600
                             + i64::from(*minute) * 60
                             + i64::from(*second);
-                        let t = zone.instant(local);
-                        if t >= from && t < to {
-                            if fires.len() >= cap {
+                        let instants = if self.hour_wild {
+                            zone.instants(local)?
+                        } else {
+                            vec![zone.instant(local)?]
+                        };
+                        for t in instants {
+                            if t >= from && t < to {
+                                fires.push(t);
+                            }
+                        }
+                        if fires.len() > cap {
+                            // the same instant twice is one run
+                            fires.sort_unstable();
+                            fires.dedup();
+                            if fires.len() > cap {
                                 return Err(TOO_MANY);
                             }
-                            fires.push(t);
                         }
                     }
                 }
@@ -314,5 +333,21 @@ impl Cron {
         fires.sort_unstable();
         fires.dedup();
         Ok(fires)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_cap_counts_distinct_instants() {
+        // 02:30 and 03:30 are one instant on the day Paris skips 02:xx
+        let zone = Zone::get("Europe/Paris").unwrap();
+        let cron = Cron::parse("30 2,3 * * *").unwrap();
+        let day = 1_806_192_000; // 2027-03-28T00:00Z
+        let fires = cron.fires(&zone, day, day + 86_400, 1);
+        assert!(fires.is_ok(), "{fires:?}");
+        assert_eq!(fires.unwrap().len(), 1);
     }
 }

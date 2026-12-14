@@ -46,7 +46,7 @@ use opentide_schema::objects::platform::graylog::cron::timezone_ok;
 use super::{Extracted, Unsupported};
 use crate::Json;
 use crate::backtest::alert_model::{AlertModel, Comparator, Correlation, Dedup, Trigger, Unit};
-use crate::backtest::schedule::{Clock, Schedule, local_instant};
+use crate::backtest::schedule::{Clock, Schedule};
 
 /// The measures a query may compare instead of a row count.
 const MEASURES: [&str; 3] = ["count_distinct", "sum", "max"];
@@ -350,7 +350,9 @@ fn recurrence(
             "schedule.timezone {zone:?} is not a time zone"
         )));
     }
-    // `start` is a time on the zone's clock; the recurrence is read on it too.
+    // `start` is a time on the zone's clock, which the schedule keeps as written
+    // (a UTC timestamp of the same digits): a start in a skipped hour keeps its
+    // time of day for every later run.
     let start = start_text
         .map(|start| {
             let local: DateTime = start.parse().map_err(|_| {
@@ -358,17 +360,19 @@ fn recurrence(
                     "schedule.start {start:?} is not YYYY-MM-DDThh:mm:ss"
                 ))
             })?;
-            local_instant(zone, local).ok_or_else(|| {
-                Unsupported::Kind(format!("schedule.start {start:?} is out of range"))
-            })
+            jiff::tz::TimeZone::UTC
+                .to_timestamp(local)
+                .map_err(|_| Unsupported::Kind(format!("schedule.start {start:?} is out of range")))
         })
         .transpose()?;
     if !matches!(zone, "UTC" | "Etc/UTC") {
         unverified.push(format!(
-            "the schedule is read on the clock of {zone}, daylight saving time included: a local \
-             time the clock skips runs once, an hour later, and one it repeats runs at its first \
-             occurrence, and schedule.start is a time on that clock; Datadog states none of this \
-             (unverified)"
+            "the schedule is read on the clock of {zone}, daylight saving time included: a rule \
+             that fires every hour, minute or second runs at every real instant of a matching \
+             local time (a repeated one twice, a skipped one never), and a fixed local hour runs \
+             once: later by the length of the gap when the clock skips it, at its first occurrence \
+             when it repeats it; schedule.start is a time on that clock; Datadog states none of \
+             this (unverified)"
         ));
     }
     Ok(Schedule::Recurrence {
@@ -923,9 +927,12 @@ mod tests {
             ));
             let note = format!(
                 "the schedule is read on the clock of {zone}, daylight saving time \
-                 included: a local time the clock skips runs once, an hour later, and \
-                 one it repeats runs at its first occurrence, and schedule.start is a \
-                 time on that clock; Datadog states none of this (unverified)"
+                 included: a rule that fires every hour, minute or second runs at every real \
+                 instant of a matching local time (a repeated one twice, a skipped one \
+                 never), and a fixed local hour runs once: later by the length of the gap \
+                 when the clock skips it, at its first occurrence when it repeats it; \
+                 schedule.start is a time on that clock; Datadog states none of this \
+                 (unverified)"
             );
             assert_eq!(
                 extracted

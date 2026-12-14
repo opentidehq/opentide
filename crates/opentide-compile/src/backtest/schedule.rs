@@ -25,17 +25,6 @@ const MAX_RUNS: usize = 1_000_000;
 const ZERO_INTERVAL: NotModelled = NotModelled::new("schedule::runs (an interval of zero)");
 const TOO_MANY: NotModelled = NotModelled::new("schedule::runs (more than 1,000,000 runs)");
 
-/// The instant of `local`, a time on the clock of `zone` (UTC or an IANA name of
-/// the bundled database), as `Schedule::runs` reads a local time: one the clock
-/// skips is read an hour later, one it repeats at its first occurrence
-/// (**unverified**, see `zone.rs`). `None` for a zone the database does not
-/// have.
-pub(crate) fn local_instant(zone: &str, local: jiff::civil::DateTime) -> Option<Timestamp> {
-    let zone = Zone::get(zone).ok()?;
-    let as_utc = jiff::tz::TimeZone::UTC.to_timestamp(local).ok()?;
-    Timestamp::from_second(zone.instant(as_utc.as_second())).ok()
-}
-
 /// `t` in seconds since the epoch, rounded up.
 fn ceil_second(t: Timestamp) -> i64 {
     t.as_second() + i64::from(t.subsec_nanosecond() > 0)
@@ -126,7 +115,10 @@ pub enum Schedule {
         rrule: String,
         /// The zone it is in.
         zone: String,
-        /// The first instant it may fire at (`schedule.start`).
+        /// The first time it may fire at (`schedule.start`), **as the wall
+        /// clock of `zone` reads it, written as a UTC timestamp**: `start` of
+        /// `2027-03-28T02:30:00Z` in Paris is 02:30 there, a time the clock
+        /// skips, which keeps its time of day for every later run (`zone.rs`).
         start: Option<Timestamp>,
         /// How far back a run reads.
         lookback: Duration,
@@ -268,10 +260,15 @@ impl Schedule {
             } => {
                 let zone = Zone::get(zone)?;
                 let rule = rrule::Rule::parse(rrule)?;
-                let start = start.map_or_else(
-                    || i64::try_from(anchor.as_secs()).unwrap_or(0),
-                    Timestamp::as_second,
-                );
+                // the wall clock and the instant of the series' first time: an
+                // anchor is an instant, a `start` is a wall clock
+                let start = match start {
+                    Some(wall) => (wall.as_second(), zone.instant(wall.as_second())?),
+                    None => {
+                        let anchor = i64::try_from(anchor.as_secs()).unwrap_or(0);
+                        (zone.local(anchor), anchor)
+                    }
+                };
                 let fires = rule.fires(
                     &zone,
                     start,
@@ -2067,7 +2064,7 @@ mod tests {
     }
 
     #[test]
-    fn a_time_the_spring_gap_skips_runs_once_an_hour_later_never_dropped() {
+    fn a_fixed_time_the_spring_gap_skips_runs_once_later_by_the_length_of_the_gap() {
         // 02:30 does not exist on March 28: it is read with the offset before the
         // gap, 03:30 CEST, which is 01:30 UTC
         let window = win("2027-03-26T00:00:00Z", "2027-03-30T00:00:00Z");
@@ -2141,7 +2138,7 @@ mod tests {
     }
 
     #[test]
-    fn a_time_the_autumn_fold_repeats_runs_at_its_first_occurrence_only() {
+    fn a_fixed_time_the_autumn_fold_repeats_runs_at_its_first_occurrence_only() {
         // 02:30 happens twice on October 31 (CEST, then CET): the first, 00:30 UTC
         let window = win("2027-10-30T00:00:00Z", "2027-11-02T00:00:00Z");
         let expected = vec![
@@ -2203,7 +2200,8 @@ mod tests {
             ),
             vec!["2027-10-31T00:00:00Z", "2027-10-31T01:00:00Z"]
         );
-        // and through the spring gap there is no 02:00 at all
+        // through the spring gap a fixed hour fires once, shifted by the gap:
+        // 02:00 does not exist, so it is 03:00 CEST (01:00 UTC)
         let spring = win("2027-03-27T23:00:00Z", "2027-03-28T03:00:00Z");
         assert_eq!(
             times(
@@ -2215,7 +2213,7 @@ mod tests {
                 &spring,
                 Duration::ZERO
             ),
-            Vec::<String>::new()
+            vec!["2027-03-28T01:00:00Z"]
         );
         assert_eq!(
             times(
@@ -2373,6 +2371,326 @@ mod tests {
         );
     }
 
+    // --- the two shapes of a daylight saving change ----------------------------
+    //
+    // A schedule that fires several times a day never loses a run to a clock
+    // change: a wildcard or step in the hour runs at every real instant of a
+    // matching local time, a fixed local hour runs once. Every instant below was
+    // worked out apart from this code, from the zones' IANA rules.
+
+    #[test]
+    fn a_wildcard_hour_runs_at_both_instants_of_a_repeated_time_in_paris() {
+        // 2027-10-31: 03:00 CEST goes back to 02:00 CET at 01:00 UTC, so 02:00 to
+        // 02:59 is on the clock twice
+        let window = win("2027-10-30T23:00:00Z", "2027-10-31T02:00:00Z");
+        let hourly = times(
+            &zoned_cron("0 * * * *", "Europe/Paris"),
+            &window,
+            Duration::ZERO,
+        );
+        assert_eq!(
+            hourly,
+            vec![
+                "2027-10-30T23:00:00Z", // 01:00 CEST
+                "2027-10-31T00:00:00Z", // 02:00 CEST
+                "2027-10-31T01:00:00Z", // 02:00 CET
+            ]
+        );
+        // the Quartz spelling, with seconds, is the same rule
+        assert_eq!(
+            times(
+                &zoned_cron("0 0 * * * ?", "Europe/Paris"),
+                &window,
+                Duration::ZERO
+            ),
+            hourly
+        );
+        // a quarter-hour step: the three hours of elapsed time are twelve runs
+        let steps = times(
+            &zoned_cron("*/15 * * * *", "Europe/Paris"),
+            &window,
+            Duration::ZERO,
+        );
+        assert_eq!(steps.len(), 12);
+        assert_eq!(steps[3], "2027-10-30T23:45:00Z"); // 01:45 CEST
+        assert_eq!(steps[4], "2027-10-31T00:00:00Z"); // 02:00 CEST
+        assert_eq!(steps[7], "2027-10-31T00:45:00Z"); // 02:45 CEST
+        assert_eq!(steps[8], "2027-10-31T01:00:00Z"); // 02:00 CET, the repeat
+        assert_eq!(steps[11], "2027-10-31T01:45:00Z"); // 02:45 CET
+        // every hour of the series (`*/1`) and every hour of the repeated one
+        assert_eq!(
+            times(
+                &zoned_cron("0 */1 * * *", "Europe/Paris"),
+                &window,
+                Duration::ZERO
+            ),
+            hourly
+        );
+    }
+
+    #[test]
+    fn a_wildcard_hour_runs_at_every_instant_of_the_day_the_clock_skips_an_hour() {
+        // 2027-03-28 in Paris: 02:00 CET goes to 03:00 CEST at 01:00 UTC. No
+        // local time is skipped by an hourly run: 03:00 CEST is the hour after
+        // 01:00 CET, and nothing is shifted
+        let window = win("2027-03-27T23:00:00Z", "2027-03-28T03:00:00Z");
+        assert_eq!(
+            times(
+                &zoned_cron("0 * * * *", "Europe/Paris"),
+                &window,
+                Duration::ZERO
+            ),
+            vec![
+                "2027-03-27T23:00:00Z", // 00:00 CET
+                "2027-03-28T00:00:00Z", // 01:00 CET
+                "2027-03-28T01:00:00Z", // 03:00 CEST
+                "2027-03-28T02:00:00Z", // 04:00 CEST
+            ]
+        );
+    }
+
+    #[test]
+    fn a_wildcard_hour_in_sydney_and_new_york_keeps_every_instant_through_both_changes() {
+        // Sydney, 2027-04-04: 03:00 AEDT goes back to 02:00 AEST at 16:00 UTC the
+        // day before: 02:00 twice
+        assert_eq!(
+            times(
+                &zoned_cron("0 * * * *", "Australia/Sydney"),
+                &win("2027-04-03T14:00:00Z", "2027-04-03T18:00:00Z"),
+                Duration::ZERO
+            ),
+            vec![
+                "2027-04-03T14:00:00Z", // 01:00 AEDT
+                "2027-04-03T15:00:00Z", // 02:00 AEDT
+                "2027-04-03T16:00:00Z", // 02:00 AEST
+                "2027-04-03T17:00:00Z", // 03:00 AEST
+            ]
+        );
+        // Sydney, 2027-10-03: 02:00 AEST goes to 03:00 AEDT at 16:00 UTC the day
+        // before: 02:xx is skipped and nothing runs for it
+        assert_eq!(
+            times(
+                &zoned_cron("0 * * * *", "Australia/Sydney"),
+                &win("2027-10-02T15:00:00Z", "2027-10-02T18:00:00Z"),
+                Duration::ZERO
+            ),
+            vec![
+                "2027-10-02T15:00:00Z", // 01:00 AEST
+                "2027-10-02T16:00:00Z", // 03:00 AEDT
+                "2027-10-02T17:00:00Z", // 04:00 AEDT
+            ]
+        );
+        // New York, 2027-11-07: 02:00 EDT goes back to 01:00 EST at 06:00 UTC
+        assert_eq!(
+            times(
+                &zoned_cron("0 * * * *", "America/New_York"),
+                &win("2027-11-07T04:00:00Z", "2027-11-07T08:00:00Z"),
+                Duration::ZERO
+            ),
+            vec![
+                "2027-11-07T04:00:00Z", // 00:00 EDT
+                "2027-11-07T05:00:00Z", // 01:00 EDT
+                "2027-11-07T06:00:00Z", // 01:00 EST
+                "2027-11-07T07:00:00Z", // 02:00 EST
+            ]
+        );
+        // New York, 2027-03-14: 02:00 EST goes to 03:00 EDT at 07:00 UTC
+        assert_eq!(
+            times(
+                &zoned_cron("0 * * * *", "America/New_York"),
+                &win("2027-03-14T05:00:00Z", "2027-03-14T09:00:00Z"),
+                Duration::ZERO
+            ),
+            vec![
+                "2027-03-14T05:00:00Z", // 00:00 EST
+                "2027-03-14T06:00:00Z", // 01:00 EST
+                "2027-03-14T07:00:00Z", // 03:00 EDT
+                "2027-03-14T08:00:00Z", // 04:00 EDT
+            ]
+        );
+    }
+
+    #[test]
+    fn a_fixed_hour_in_sydney_is_shifted_out_of_the_gap_and_first_in_the_fold() {
+        // gap: 02:30 does not exist on 2027-10-03 (02:00 AEST goes to 03:00
+        // AEDT): it is 03:30 AEDT, 16:30 UTC the day before
+        let gap = win("2027-10-01T00:00:00Z", "2027-10-04T00:00:00Z");
+        let expected = vec![
+            "2027-10-01T16:30:00Z", // 02:30 AEST on the 2nd
+            "2027-10-02T16:30:00Z", // 03:30 AEDT on the 3rd, shifted
+            "2027-10-03T15:30:00Z", // 02:30 AEDT on the 4th
+        ];
+        assert_eq!(
+            times(
+                &zoned_cron("30 2 * * *", "Australia/Sydney"),
+                &gap,
+                Duration::ZERO
+            ),
+            expected
+        );
+        assert_eq!(
+            times(
+                &zoned_rule(
+                    "FREQ=DAILY;BYHOUR=2;BYMINUTE=30",
+                    "Australia/Sydney",
+                    "2027-10-01T00:00:00Z"
+                ),
+                &gap,
+                Duration::ZERO
+            ),
+            expected
+        );
+        // fold: 02:30 happens twice on 2027-04-04: the first is 02:30 AEDT, 15:30
+        // UTC the day before (the second is 16:30)
+        let fold = win("2027-04-02T00:00:00Z", "2027-04-05T00:00:00Z");
+        let expected = vec![
+            "2027-04-02T15:30:00Z",
+            "2027-04-03T15:30:00Z", // the first 02:30 on the 4th
+            "2027-04-04T16:30:00Z", // 02:30 AEST on the 5th
+        ];
+        assert_eq!(
+            times(
+                &zoned_cron("30 2 * * *", "Australia/Sydney"),
+                &fold,
+                Duration::ZERO
+            ),
+            expected
+        );
+        assert_eq!(
+            times(
+                &zoned_rule(
+                    "FREQ=DAILY;BYHOUR=2;BYMINUTE=30",
+                    "Australia/Sydney",
+                    "2027-04-01T00:00:00Z"
+                ),
+                &fold,
+                Duration::ZERO
+            ),
+            expected
+        );
+    }
+
+    #[test]
+    fn a_fixed_hour_on_an_hourly_rule_is_once_in_the_gap_and_once_per_instant_in_the_fold() {
+        let rule = |zone: &str, start: &str| zoned_rule("FREQ=HOURLY;BYHOUR=2", zone, start);
+        // Sydney's fold: 02:00 AEDT and 02:00 AEST are both the hour 2
+        assert_eq!(
+            times(
+                &rule("Australia/Sydney", "2027-04-01T00:00:00Z"),
+                &win("2027-04-03T13:00:00Z", "2027-04-03T18:00:00Z"),
+                Duration::ZERO
+            ),
+            vec!["2027-04-03T15:00:00Z", "2027-04-03T16:00:00Z"]
+        );
+        // Sydney's gap: hour 2 is shifted to 03:00 AEDT, once
+        assert_eq!(
+            times(
+                &rule("Australia/Sydney", "2027-10-01T00:00:00Z"),
+                &win("2027-10-02T14:00:00Z", "2027-10-02T18:00:00Z"),
+                Duration::ZERO
+            ),
+            vec!["2027-10-02T16:00:00Z"]
+        );
+        // New York's gap, 02:00 EST to 03:00 EDT at 07:00 UTC: once, at 03:00 EDT
+        assert_eq!(
+            times(
+                &rule("America/New_York", "2027-03-01T00:00:00Z"),
+                &win("2027-03-14T05:00:00Z", "2027-03-14T10:00:00Z"),
+                Duration::ZERO
+            ),
+            vec!["2027-03-14T07:00:00Z"]
+        );
+        // New York's fold, 02:00 EDT to 01:00 EST: hour 1 runs at both instants
+        assert_eq!(
+            times(
+                &zoned_rule(
+                    "FREQ=HOURLY;BYHOUR=1",
+                    "America/New_York",
+                    "2027-11-01T00:00:00Z"
+                ),
+                &win("2027-11-07T04:00:00Z", "2027-11-07T08:00:00Z"),
+                Duration::ZERO
+            ),
+            vec!["2027-11-07T05:00:00Z", "2027-11-07T06:00:00Z"]
+        );
+        // a minutely rule shifts the whole skipped hour's minutes, once each
+        let minutes = times(
+            &zoned_rule(
+                "FREQ=MINUTELY;BYHOUR=2",
+                "Europe/Paris",
+                "2027-03-01T00:00:00Z",
+            ),
+            &win("2027-03-28T00:00:00Z", "2027-03-28T03:00:00Z"),
+            Duration::ZERO,
+        );
+        assert_eq!(minutes.len(), 60);
+        assert_eq!(minutes[0], "2027-03-28T01:00:00Z");
+        assert_eq!(minutes[59], "2027-03-28T01:59:00Z");
+    }
+
+    #[test]
+    fn the_length_of_the_gap_is_what_a_fixed_time_is_shifted_by() {
+        // Lord Howe, 2027-10-03: 02:00 (+10:30) goes to 02:30 (+11), a gap of 30
+        // minutes: 02:10 is 02:40, 15:40 UTC the day before; not "an hour"
+        assert_eq!(
+            times(
+                &zoned_cron("10 2 * * *", "Australia/Lord_Howe"),
+                &win("2027-10-01T00:00:00Z", "2027-10-04T00:00:00Z"),
+                Duration::ZERO
+            ),
+            vec![
+                "2027-10-01T15:40:00Z", // 02:10 on the 2nd, +10:30
+                "2027-10-02T15:40:00Z", // 02:10 on the 3rd, shifted to 02:40 +11
+                "2027-10-03T15:10:00Z", // 02:10 on the 4th, +11
+            ]
+        );
+        assert_eq!(
+            times(
+                &zoned_rule(
+                    "FREQ=HOURLY;BYHOUR=2",
+                    "Australia/Lord_Howe",
+                    "2027-10-01T00:00:00Z"
+                ),
+                &win("2027-10-02T14:00:00Z", "2027-10-02T17:00:00Z"),
+                Duration::ZERO
+            ),
+            vec!["2027-10-02T15:30:00Z"]
+        );
+        // Troll, 2027-03-28: 01:00 (+00) goes to 03:00 (+02), a gap of 2 hours:
+        // 01:30 is 03:30, 01:30 UTC
+        assert_eq!(
+            times(
+                &zoned_cron("30 1 * * *", "Antarctica/Troll"),
+                &win("2027-03-27T00:00:00Z", "2027-03-30T00:00:00Z"),
+                Duration::ZERO
+            ),
+            vec![
+                "2027-03-27T01:30:00Z",
+                "2027-03-28T01:30:00Z", // 03:30 +02, shifted 2 hours
+                "2027-03-28T23:30:00Z", // 01:30 +02 on the 29th
+                "2027-03-29T23:30:00Z",
+            ]
+        );
+    }
+
+    #[test]
+    fn a_start_in_the_skipped_hour_does_not_move_every_later_run() {
+        // `start` is a wall clock: 02:30 in Paris on 2027-03-28 does not exist, so
+        // the first run is 03:30 CEST, and the days after are 02:30 CEST, not 03:30
+        assert_eq!(
+            times(
+                &zoned_rule("FREQ=DAILY", "Europe/Paris", "2027-03-28T02:30:00Z"),
+                &win("2027-03-28T00:00:00Z", "2027-03-31T00:00:00Z"),
+                Duration::ZERO
+            ),
+            vec![
+                "2027-03-28T01:30:00Z",
+                "2027-03-29T00:30:00Z",
+                "2027-03-30T00:30:00Z",
+            ]
+        );
+    }
+
     #[test]
     fn utc_names_and_database_zones_agree_and_an_unknown_name_is_refused() {
         let day = win("2027-03-28T00:00:00Z", "2027-03-29T00:00:00Z");
@@ -2391,6 +2709,22 @@ mod tests {
                 "{zone:?}"
             );
         }
+    }
+
+    /// The names of `data/catalogs/tz/zones.txt` (zones and links).
+    const ZONE_NAMES: usize = 598;
+
+    #[test]
+    fn the_catalogue_is_of_the_tzdata_the_bundled_database_is() {
+        // `scripts/engine/sync_tz_zones.py` writes the version into the header;
+        // a `jiff-tzdb` bump that moves the data moves the catalogue with it
+        let names = include_str!("../../../../data/catalogs/tz/zones.txt");
+        let header = format!("from tzdata {};", jiff_tzdb::VERSION);
+        assert!(
+            names.lines().take(3).any(|line| line.contains(&header)),
+            "zones.txt is not of tzdata {}: run scripts/engine/sync_tz_zones.py",
+            jiff_tzdb::VERSION
+        );
     }
 
     #[test]
@@ -2413,6 +2747,9 @@ mod tests {
             );
             checked += 1;
         }
-        assert!(checked > 400, "{checked}");
+        assert_eq!(
+            checked, ZONE_NAMES,
+            "the catalogue changed: pin the new count"
+        );
     }
 }

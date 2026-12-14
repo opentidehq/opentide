@@ -34,12 +34,12 @@
     "kind": "recurrence",
     "lookback_seconds": 86400,
     "rrule": "FREQ=DAILY;INTERVAL=1",
-    "start": "2026-12-01T05:00:00Z",
+    "start": "2026-12-01T06:00:00Z",
     "zone": "Europe/Brussels"
   },
   "source_note": "the queries read: a from logs",
   "unverified": [
-    "the schedule is read on the clock of Europe/Brussels, daylight saving time included: a local time the clock skips runs once, an hour later, and one it repeats runs at its first occurrence, and schedule.start is a time on that clock; Datadog states none of this (unverified)",
+    "the schedule is read on the clock of Europe/Brussels, daylight saving time included: a rule that fires every hour, minute or second runs at every real instant of a matching local time (a repeated one twice, a skipped one never), and a fixed local hour runs once: later by the length of the gap when the clock skips it, at its first occurrence when it repeats it; schedule.start is a time on that clock; Datadog states none of this (unverified)",
     "signal.group_by is not set: Datadog's default is no signal grouping, but the model keeps a signal open for each of the queries' groups [\"@usr.name\"], which can only count more signals"
   ]
 }

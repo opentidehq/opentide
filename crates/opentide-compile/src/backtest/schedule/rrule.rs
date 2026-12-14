@@ -253,11 +253,12 @@ impl Rule {
     /// The times of one period of a `SECONDLY`, `MINUTELY` or `HOURLY` rule
     /// whose time is the instant `p`: the period steps in elapsed time (a
     /// minute is a minute through a change of the clock), and `BYHOUR`,
-    /// `BYDAY` and the like read the zone's clock at `p`. The expansions
-    /// (`BYSECOND`, `BYMINUTE`) are offsets from `p`, so a repeated hour is
-    /// walked twice, each pass at its own instants.
-    fn elapsed_period(&self, zone: &Zone, p: i64) -> Vec<i64> {
-        let local = zone.local(p);
+    /// `BYDAY` and the like read the clock `local` (the zone's at `p`, or, for
+    /// a fixed hour shifted out of a skipped one, the time it was shifted from:
+    /// see [`Self::elapsed_clocks`]). The expansions (`BYSECOND`, `BYMINUTE`)
+    /// are offsets from `p`, so a repeated hour is walked twice, each pass at
+    /// its own instants.
+    fn elapsed_period(&self, p: i64, local: i64) -> Vec<i64> {
         let day = local.div_euclid(DAY);
         let into = local.rem_euclid(DAY);
         let (h, m, s) = (
@@ -301,6 +302,23 @@ impl Rule {
         times
     }
 
+    /// The times of one period at the instant `p`, over every clock a filter
+    /// reads it on: the zone's, and, when `p` is in a skipped hour's shifted
+    /// place, that hour's (a `BYHOUR` is a fixed local hour and fires once,
+    /// later by the length of the gap, so `BYHOUR=2` hourly on the day Paris
+    /// skips 02:00 fires at 03:00). Without a filter every clock agrees.
+    fn elapsed_clocks(&self, zone: &Zone, p: i64) -> Vec<i64> {
+        let local = zone.local(p);
+        let mut times = self.elapsed_period(p, local);
+        let shifted = zone.skipped(p);
+        if shifted > 0 {
+            times.extend(self.elapsed_period(p, local - shifted));
+            times.sort_unstable();
+            times.dedup();
+        }
+        times
+    }
+
     /// The fire times of a `SECONDLY`, `MINUTELY` or `HOURLY` rule.
     fn elapsed(
         &self,
@@ -330,12 +348,17 @@ impl Rule {
             if periods > MAX_PERIODS {
                 return Err(TOO_LONG);
             }
-            for t in self.elapsed_period(zone, time) {
+            for t in self.elapsed_clocks(zone, time) {
                 if t >= lowest && t < to && self.keeps_until(zone, t) {
-                    if fires.len() >= cap {
-                        return Err(TOO_MANY);
-                    }
                     fires.push(t);
+                    if fires.len() > cap {
+                        // the same instant twice is one run
+                        fires.sort_unstable();
+                        fires.dedup();
+                        if fires.len() > cap {
+                            return Err(TOO_MANY);
+                        }
+                    }
                 }
             }
             p += 1;
@@ -355,17 +378,18 @@ impl Rule {
 
     /// The fire times of a `DAILY` or `WEEKLY` rule: the periods are calendar
     /// days or weeks on the zone's clock (a day is a day through a change of
-    /// the clock), and each time is a local time read by the zone's rule for a
-    /// skipped or repeated one (see [`Zone`]).
+    /// the clock), and each time is a fixed local time read by the zone's rule
+    /// for a skipped or repeated one (see `zone.rs`). `start` is the series'
+    /// wall clock and the instant of it.
     fn nominal(
         &self,
         zone: &Zone,
-        start: i64,
+        start: (i64, i64),
         window: (i64, i64),
         cap: usize,
     ) -> Result<Vec<i64>, NotModelled> {
         let (from, to) = window;
-        let local_start = zone.local(start);
+        let (local_start, start) = start;
         let start_day = local_start.div_euclid(DAY);
         let into = local_start.rem_euclid(DAY);
         let (h, m, s) = (
@@ -420,17 +444,22 @@ impl Rule {
                                 + i64::from(hour) * 3_600
                                 + i64::from(minute) * 60
                                 + i64::from(second);
-                            times.push(zone.instant(local));
+                            times.push(zone.instant(local)?);
                         }
                     }
                 }
             }
             for t in times {
                 if t >= lowest && t < to && self.keeps_until(zone, t) {
-                    if fires.len() >= cap {
-                        return Err(TOO_MANY);
-                    }
                     fires.push(t);
+                    if fires.len() > cap {
+                        // the same instant twice is one run
+                        fires.sort_unstable();
+                        fires.dedup();
+                        if fires.len() > cap {
+                            return Err(TOO_MANY);
+                        }
+                    }
                 }
             }
             p += 1;
@@ -438,19 +467,22 @@ impl Rule {
         Ok(fires)
     }
 
-    /// The fire times in `[from, to)` of the series that starts at the instant
-    /// `start` (seconds since the epoch), in order, on the zone's clock; at
-    /// most `cap` of them.
+    /// The fire times in `[from, to)` of the series that starts at `start`, in
+    /// order, on the zone's clock; at most `cap` of them. `start` is the series'
+    /// first time as `(wall clock, instant)`, both in seconds since the epoch:
+    /// the wall clock is the time as written (a start in a skipped hour keeps
+    /// its time of day for every later run), the instant is where that clock
+    /// reads in the zone.
     pub(super) fn fires(
         &self,
         zone: &Zone,
-        start: i64,
+        start: (i64, i64),
         window: (i64, i64),
         cap: usize,
     ) -> Result<Vec<i64>, NotModelled> {
         let mut fires = match self.freq {
             Freq::Secondly | Freq::Minutely | Freq::Hourly => {
-                self.elapsed(zone, start, window, cap)?
+                self.elapsed(zone, start.1, window, cap)?
             }
             Freq::Daily | Freq::Weekly => self.nominal(zone, start, window, cap)?,
         };
