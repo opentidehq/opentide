@@ -1258,6 +1258,11 @@ impl Platform for Sentinel {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn sentinel_can_be_read_back_for_drift() {
+        assert!(Sentinel::new().auditor().is_some());
+    }
     use crate::answer::{TEST_BEARER, answer_to_bearer};
 
     #[test]
