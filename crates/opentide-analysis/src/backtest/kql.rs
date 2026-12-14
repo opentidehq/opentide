@@ -546,7 +546,8 @@ fn stands_alone(call: &SyntaxNode) -> bool {
 /// `None` when the query reads no table (`print`, `datatable`); when a name holds a wildcard (`*`,
 /// `Sign*`, as in `search *` or `union Sign*`), which a quoted name would read as a table literally so
 /// called and count as empty (including a wildcard leg that the shape does not list); when it also
-/// reads a table of another database, a stored function or `table(...)`, whose sources a count of
+/// reads a table of another database, a stored function or `table(...)`, a `let` function called with
+/// an argument (which may be a table), an `as` alias or a piped `find`, whose sources a count of
 /// the listed ones would miss; when a name cannot be written back (a quote, a backslash or a newline
 /// in it); and when the text does not parse.
 pub(super) fn source_filter(text: &str) -> Option<SourceFilter> {
@@ -581,13 +582,39 @@ pub(super) fn source_filter(text: &str) -> Option<SourceFilter> {
 /// table of another database or cluster (`database("d").T`), a stored function, and `table("T")`.
 fn reads_unlisted_source(root: &SyntaxNode) -> bool {
     let bound = let_names(root);
+    let functions = let_function_names(root);
     root.descendants().any(|node| match node.kind() {
         K::TABLE_PATTERN | K::QUALIFIED_TABLE => true,
+        // `T | as t1 | union t1`: the shape lists `t1` as a table, and it is a name the query binds.
+        // `T | find in (U) where ...`: the tables `find` reads are not in the shape.
+        K::AS_OPERATOR | K::FIND_OPERATOR => true,
         K::FUNCTION_CALL => {
-            hidden_body(&node, &bound) || function_name(&node).as_deref() == Some("table")
+            hidden_body(&node, &bound)
+                || function_name(&node).as_deref() == Some("table")
+                // `let f = (t:(a:int)) { t | where a == 1 }; f(U)`: an argument may be a table, which
+                // the shape does not list.
+                || (node.children().next().is_some()
+                    && function_name(&node).is_some_and(|name| functions.contains(&name)))
         }
         _ => false,
     })
+}
+
+/// The names of the `let` statements that bind a function.
+fn let_function_names(root: &SyntaxNode) -> Vec<String> {
+    root.descendants()
+        .filter(|node| node.kind() == K::LET_STATEMENT)
+        .filter(|node| {
+            node.first_child()
+                .is_some_and(|value| value.kind() == K::FUNCTION_DEFINITION)
+        })
+        .filter_map(|node| {
+            node.children_with_tokens()
+                .filter_map(|element| element.into_token())
+                .find(|token| token.kind() == K::IDENT)
+                .map(|token| token.text().to_owned())
+        })
+        .collect()
 }
 
 /// `name` as a query writes a table: in brackets and quotes, which is valid for any name. `None`
@@ -1556,5 +1583,39 @@ mod tests {
         assert_eq!(sources("// nothing"), None);
         assert_eq!(sources("T | where (a"), None);
         assert_eq!(sources("let x = 1;"), None);
+    }
+
+    #[test]
+    fn a_let_function_called_with_an_argument_may_read_a_table_the_shape_does_not_list() {
+        for text in [
+            "let f = (t:(a:int)) { t | where a == 1 }; f(U) | union T",
+            "let f = (t:(a:int)) { t | where a == 1 }; T | join (f(U)) on a",
+            "let f = (n:int) { T | where a == n }; union T, f(1)",
+        ] {
+            assert_eq!(sources(text), None, "`{text}`");
+        }
+        // A function with no argument reads the tables its body shows, which the shape lists.
+        assert_eq!(
+            sources("let f = () { T | where a == 1 }; f() | union U"),
+            found(&["T", "U"], "union ['T'], ['U']\n| count")
+        );
+        // A `let` that is not a function does not make a call one.
+        assert_eq!(
+            sources("let n = 5; T | where a == n"),
+            found(&["T"], "['T']\n| count")
+        );
+    }
+
+    #[test]
+    fn an_as_alias_is_not_a_table_and_a_piped_find_reads_tables_the_shape_does_not_list() {
+        for text in [
+            "T | as t1 | union t1",
+            "T | as t1 | where a == 1",
+            "T | join (U | as u1 | where a == 1) on a",
+            "T | find in (U) where x == 1",
+            "T | where a == 1 | find in (U, V) where x == 1",
+        ] {
+            assert_eq!(sources(text), None, "`{text}`");
+        }
     }
 }

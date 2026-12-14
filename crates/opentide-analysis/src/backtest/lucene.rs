@@ -66,9 +66,19 @@ fn has_date_math(root: &SyntaxNode) -> bool {
             let text = node.text().to_string();
             let bound = text.trim_start_matches(['>', '<', '=']);
             bound.len() < text.len() && bound.trim_matches('"').starts_with("now")
+                || (bound.is_empty() && quoted_bound_follows(&node))
         }
         _ => false,
     })
+}
+
+/// Whether the comparison `node` (`t:>=`, `t:<`) is followed by a quoted bound of date math
+/// (`t:>="now-1d"`): the parser reads the quoted bound as a clause of its own after the clause.
+fn quoted_bound_follows(node: &SyntaxNode) -> bool {
+    node.parent()
+        .and_then(|clause| clause.next_sibling())
+        .filter(|next| next.kind() == K::PhraseQuery)
+        .is_some_and(|next| next.text().to_string().trim_matches('"').starts_with("now"))
 }
 
 /// Whether `text` reads the clock: date math in a range. Text that does not parse, and text with
@@ -176,6 +186,10 @@ mod tests {
             "t:>=now-1d AND u:b",
             "t:<now",
             "t:<=now",
+            "t:>=\"now-1d\"",
+            "t:>\"now-1h\"",
+            "t:<\"now\"",
+            "t:<=\"now/d\" AND a:b",
         ] {
             assert!(time_relative(text), "`{text}`");
             assert_eq!(
