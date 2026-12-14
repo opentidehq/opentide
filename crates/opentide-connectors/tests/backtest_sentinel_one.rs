@@ -363,7 +363,6 @@ async fn a_name_that_is_not_plain_leaves_the_text_as_it_is() {
     let stand = Stand::new().await;
     stand.start("rows").await;
     let request = RowsRequest {
-        scope: Vec::new(),
         columns: vec!["endpoint.name".into(), "src process".into()],
         ..one_hour()
     };
@@ -424,7 +423,6 @@ async fn a_query_that_matches_nothing_is_empty_not_truncated() {
 async fn an_empty_text_and_another_clock_are_refused_and_nothing_is_sent() {
     let stand = Stand::new().await;
     let blank = RowsRequest {
-        scope: Vec::new(),
         text: "  \n ".into(),
         ..one_hour()
     };
@@ -438,7 +436,6 @@ async fn an_empty_text_and_another_clock_are_refused_and_nothing_is_sent() {
         "the backtest has no PowerQuery to send on soc"
     );
     let ingest = RowsRequest {
-        scope: Vec::new(),
         clock: Clock::Ingest,
         ..one_hour()
     };
@@ -654,7 +651,6 @@ async fn a_row_at_the_end_of_the_window_is_not_in_it_and_one_at_its_start_is() {
     let stand = Stand::new().await;
     stand.start("boundary").await;
     let request = RowsRequest {
-        scope: Vec::new(),
         columns: vec!["endpoint.name".into()],
         ..one_hour()
     };
@@ -678,7 +674,6 @@ async fn a_row_on_the_edge_between_two_chunks_is_counted_once() {
     stand.start_once("at_next_chunk").await;
     stand.start_once("at_next_chunk").await;
     let request = RowsRequest {
-        scope: Vec::new(),
         columns: vec!["endpoint.name".into()],
         chunk_hint: Some(Duration::from_hours(1)),
         span: span("2026-12-01T10:00:00Z", "2026-12-01T12:00:00Z"),
@@ -695,7 +690,6 @@ async fn a_long_span_is_cut_at_multiples_of_the_chunk_one_job_each() {
     let stand = Stand::new().await;
     stand.start("empty").await;
     let request = RowsRequest {
-        scope: Vec::new(),
         chunk_hint: Some(Duration::from_hours(24)),
         ..rows_request("2026-12-01T10:00:00Z", "2026-12-03T10:00:00Z")
     };
@@ -735,7 +729,6 @@ async fn a_span_of_exactly_one_chunk_is_one_job() {
     let stand = Stand::new().await;
     stand.start("empty").await;
     let request = RowsRequest {
-        scope: Vec::new(),
         chunk_hint: Some(Duration::from_hours(24)),
         ..rows_request("2026-12-01T00:00:00Z", "2026-12-02T00:00:00Z")
     };
@@ -824,7 +817,6 @@ async fn a_chunk_asks_for_the_rows_the_cap_leaves_and_one_more() {
     }});
     stand.start_with(200, &second).await;
     let request = RowsRequest {
-        scope: Vec::new(),
         chunk_hint: Some(Duration::from_hours(1)),
         span: span("2026-12-01T10:00:00Z", "2026-12-01T12:00:00Z"),
         ..no_columns()
@@ -840,7 +832,6 @@ async fn a_chunk_asks_for_the_rows_the_cap_leaves_and_one_more() {
 
 fn no_columns() -> RowsRequest {
     RowsRequest {
-        scope: Vec::new(),
         columns: Vec::new(),
         ..one_hour()
     }
@@ -865,7 +856,6 @@ async fn the_cap_held_across_chunks_asks_for_one_and_one_row_more_is_truncated()
     }});
     stand.start_with(200, &second).await;
     let request = RowsRequest {
-        scope: Vec::new(),
         chunk_hint: Some(Duration::from_hours(1)),
         span: span("2026-12-01T10:00:00Z", "2026-12-01T12:00:00Z"),
         ..no_columns()
@@ -897,7 +887,6 @@ async fn a_row_clamped_out_at_the_windows_end_still_shows_the_overflow() {
     }});
     stand.start_with(200, &at_end).await;
     let request = RowsRequest {
-        scope: Vec::new(),
         chunk_hint: Some(Duration::from_hours(1)),
         span: span("2026-12-01T10:00:00Z", "2026-12-01T12:00:00Z"),
         ..no_columns()
@@ -912,7 +901,6 @@ async fn the_consoles_own_count_finds_a_cap_the_rows_do_not_show() {
     let stand = Stand::new().await;
     stand.start("match_count").await;
     let request = RowsRequest {
-        scope: Vec::new(),
         columns: vec!["endpoint.name".into()],
         ..one_hour()
     };
@@ -1138,7 +1126,6 @@ async fn a_504_on_one_chunk_keeps_the_rows_of_the_others() {
         .await;
     stand.start("rows").await;
     let request = RowsRequest {
-        scope: Vec::new(),
         chunk_hint: Some(Duration::from_hours(24)),
         ..rows_request("2026-12-01T10:00:00Z", "2026-12-02T10:00:00Z")
     };
@@ -1286,7 +1273,6 @@ async fn requests_beyond_the_window_wait_for_it() {
         5,
     ));
     let request = RowsRequest {
-        scope: Vec::new(),
         chunk_hint: Some(Duration::from_hours(24)),
         ..rows_request("2026-12-01T10:00:00Z", "2026-12-05T10:00:00Z")
     };
@@ -1303,7 +1289,6 @@ async fn requests_within_the_window_do_not_wait() {
     let stand = Stand::new().await;
     stand.start("empty").await;
     let request = RowsRequest {
-        scope: Vec::new(),
         chunk_hint: Some(Duration::from_hours(24)),
         ..rows_request("2026-12-01T10:00:00Z", "2026-12-05T00:00:00Z")
     };

@@ -230,6 +230,51 @@ pub struct NativeAlerts {
     pub state_resets: Vec<Timestamp>,
 }
 
+/// Why the sources a rule names cannot be replayed ([`Backtester::scope`]): the
+/// result is `unsupported` with this reason, never `unreachable`, and nothing is
+/// searched. Fixed words, never the vendor's.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum UnsupportedScope {
+    /// The data view the rule reads could not be read (an error status, an
+    /// answer that is not a data view, no answer in time).
+    DataViewUnreadable,
+    /// The data view defines runtime fields, which a plain search of its
+    /// index pattern cannot reproduce.
+    DataViewRuntimeFields,
+}
+
+impl UnsupportedScope {
+    /// The fixed word a result reports as its `reason`.
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::DataViewUnreadable => "data_view_unreadable",
+            Self::DataViewRuntimeFields => "data_view_runtime_fields",
+        }
+    }
+
+    /// The fixed text that says why.
+    #[must_use]
+    pub const fn text(self) -> &'static str {
+        match self {
+            Self::DataViewUnreadable => {
+                "the data view the rule reads could not be read, so its indices are not known \
+                 and the rule cannot be replayed"
+            }
+            Self::DataViewRuntimeFields => {
+                "the data view the rule reads defines runtime fields, which a search of its \
+                 index pattern cannot reproduce, so the rule cannot be replayed"
+            }
+        }
+    }
+}
+
+impl std::fmt::Display for UnsupportedScope {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(self.text())
+    }
+}
+
 /// A platform's read-only backtester: only search, preview and test endpoints
 /// (see the module docs). Every method sends to the tenant `cx` names and
 /// returns what the platform answered; none counts alerts, which is the
@@ -285,6 +330,24 @@ pub trait Backtester: Send + Sync {
         cx: TenantContext<'a>,
         request: &'a SourceRequest,
     ) -> BoxFuture<'a, Result<SourceEvents, ConnectorError>>;
+
+    /// The sources a replay of a rule reads, from the `scope` its block names
+    /// ([`Extracted::scope`](opentide_compile::backtest::Extracted::scope)):
+    /// the executor calls it once for each execution that is not native, before
+    /// any search, through the same pace, deadline and cancellation, and sends
+    /// the requests with what it returns. A platform that names its sources in
+    /// the query text, or whose scope is read as written, returns `scope`
+    /// unchanged (the default). An `Err(UnsupportedScope)` is a rule this
+    /// platform cannot replay: nothing is sent and the result is `unsupported`;
+    /// a [`ConnectorError`] is the tenant's (a credential, a cancelled run).
+    fn scope<'a>(
+        &'a self,
+        cx: TenantContext<'a>,
+        scope: &'a [String],
+    ) -> BoxFuture<'a, Result<Result<Vec<String>, UnsupportedScope>, ConnectorError>> {
+        let _ = cx;
+        Box::pin(async move { Ok(Ok(scope.to_vec())) })
+    }
 
     /// One chunk of the vendor's own replay (Elastic's rule preview, SecOps'
     /// test rule, Datadog's historical job under `native_jobs`).

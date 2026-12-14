@@ -463,7 +463,6 @@ async fn a_rule_on_the_ingest_clock_is_filtered_on_ingestion_time_a_day_wider() 
     let stand = Stand::new().await;
     stand.answer("rows").await;
     let request = RowsRequest {
-        scope: Vec::new(),
         text: "DeviceEvents | project Account, Computer | where Account != ''".into(),
         clock: Clock::Ingest,
         ..one_hour()
@@ -491,7 +490,6 @@ async fn an_ingest_clock_rule_whose_query_does_not_parse_is_refused_and_nothing_
     stand.answer("rows").await;
     for text in ["DeviceEvents | where (", "", "let x = 1;"] {
         let request = RowsRequest {
-            scope: Vec::new(),
             text: text.into(),
             clock: Clock::Ingest,
             ..one_hour()
@@ -552,7 +550,6 @@ async fn the_lags_day_of_an_ingest_clock_is_clipped_without_saying_partial() {
     let stand = Stand::new().await;
     stand.answer("empty").await;
     let request = RowsRequest {
-        scope: Vec::new(),
         clock: Clock::Ingest,
         ..rows_request("2026-11-14T00:00:00Z", "2026-11-15T00:00:00Z")
     };
@@ -642,7 +639,6 @@ fn records(count: usize) -> serde_json::Value {
 
 fn no_columns() -> RowsRequest {
     RowsRequest {
-        scope: Vec::new(),
         columns: Vec::new(),
         ..one_hour()
     }
@@ -650,7 +646,6 @@ fn no_columns() -> RowsRequest {
 
 fn two_chunks() -> RowsRequest {
     RowsRequest {
-        scope: Vec::new(),
         chunk_hint: Some(Duration::from_hours(1)),
         span: span("2026-12-01T10:00:00Z", "2026-12-01T12:00:00Z"),
         ..no_columns()
@@ -731,7 +726,6 @@ async fn a_partial_result_keeps_its_rows_and_says_partial() {
     let stand = Stand::new().await;
     stand.answer("partial").await;
     let request = RowsRequest {
-        scope: Vec::new(),
         columns: vec!["Account".into()],
         ..one_hour()
     };
@@ -746,7 +740,6 @@ async fn a_partial_result_that_ran_out_of_time_is_also_truncated_by_its_code() {
     let stand = Stand::new().await;
     stand.answer("partial_timeout").await;
     let request = RowsRequest {
-        scope: Vec::new(),
         columns: vec!["Account".into()],
         ..one_hour()
     };
@@ -761,7 +754,6 @@ async fn the_words_of_a_partial_message_do_not_truncate_it() {
     let stand = Stand::new().await;
     stand.answer("partial_with_limit_words").await;
     let request = RowsRequest {
-        scope: Vec::new(),
         columns: vec!["Account".into()],
         ..one_hour()
     };
@@ -1179,7 +1171,6 @@ async fn four_seconds_a_query(stand: &Stand, meter: Arc<Meter>) -> DefenderBackt
 
 fn three_chunks() -> RowsRequest {
     RowsRequest {
-        scope: Vec::new(),
         chunk_hint: Some(Duration::from_hours(1)),
         span: span("2026-12-01T10:00:00Z", "2026-12-01T13:00:00Z"),
         ..no_columns()
@@ -1914,7 +1905,6 @@ async fn every_request_is_a_hunting_query_or_the_sign_in_and_nothing_else() {
 #[test]
 fn the_texts_of_a_row_and_a_count_query_are_exact() {
     let rows = RowsRequest {
-        scope: Vec::new(),
         text: "  T | where x == 1 ;; \n".into(),
         columns: vec!["a".into(), "Tàble".into(), "it's".into(), "by".into()],
         ..one_hour()
@@ -1927,7 +1917,6 @@ fn the_texts_of_a_row_and_a_count_query_are_exact() {
          | project opentide_at, ['a'], ['Tàble'], ['it\\'s'], ['by']"
     );
     let bins = BinsRequest {
-        scope: Vec::new(),
         text: "T".into(),
         columns: Vec::new(),
         bin: Duration::from_millis(1500),
@@ -1941,7 +1930,6 @@ fn the_texts_of_a_row_and_a_count_query_are_exact() {
     );
     assert!(rows_text(&rows, Clock::Ingest, part).is_some());
     let broken = RowsRequest {
-        scope: Vec::new(),
         text: "T | where (".into(),
         ..rows
     };

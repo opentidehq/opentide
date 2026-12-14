@@ -58,7 +58,7 @@ use super::cache::{Cache, CacheKey, NoCache};
 use super::plan::{Phase, Plan, PlannedQuery, PlannedRequest};
 use super::{
     Backtester, Bins, BinsRequest, Limits, NativeAlerts, NativeRequest, Rows, RowsRequest,
-    SourceEvents, SourceRequest,
+    SourceEvents, SourceRequest, UnsupportedScope,
 };
 use crate::TenantLabel;
 use crate::connector::{BoxFuture, TenantContext, TimeWindow};
@@ -95,6 +95,13 @@ pub enum ExecError {
     /// reason `query_rejected`.
     #[error("the tenant rejected the query: {0}")]
     Rejected(ConnectorError),
+    /// The sources the rule names cannot be replayed (a data view that cannot
+    /// be read, or has runtime fields): the result is `unsupported`, with this
+    /// reason ([`UnsupportedScope::as_str`]), and nothing was searched. Never
+    /// `unreachable`: a rule on a data view must not fail the gate under a
+    /// read-only credential.
+    #[error("{0}")]
+    Unsupported(UnsupportedScope),
     /// The simulator could not answer.
     #[error(transparent)]
     Simulator(#[from] SimError),
@@ -110,6 +117,7 @@ impl ExecError {
         match self {
             Self::NotModelled(_) => "not_modelled",
             Self::Rejected(_) => "query_rejected",
+            Self::Unsupported(why) => why.as_str(),
             Self::Simulator(_) => "simulator",
             Self::Cancelled => "interrupted",
             Self::Connector(error) => match error {
@@ -233,8 +241,35 @@ pub(crate) async fn run(
     // Request 0 asks how long the tenant keeps its data (the block's own
     // word, or the tenant's, the shorter); it goes through the same places,
     // pace, deadline and cancellation as a search, and is not counted as one.
+    //
+    // A replay first resolves the sources the block names (a data view's
+    // indices): one request before every search, through the same places, and
+    // a rule the platform cannot replay is `unsupported` with nothing searched.
+    let mut resolved: Option<Vec<String>> = None;
+    if plan.kind != PlanKind::Native && !input.extracted.scope.is_empty() {
+        let job = Job::Scope(&input.extracted.scope);
+        match ctx.dispatch(0, &job, false).await {
+            Ok(Answer::Scope(Ok(scope))) => resolved = Some(scope),
+            Ok(Answer::Scope(Err(why))) => return Err(ExecError::Unsupported(why)),
+            // Halted (cancelled, out of time) or lost: the gate says why, and
+            // no search is sent.
+            _ => {}
+        }
+    }
+    let patched: Vec<PlannedRequest> = match &resolved {
+        Some(scope) => plan
+            .queries
+            .iter()
+            .map(|query| with_scope(&query.request, scope))
+            .collect(),
+        None => Vec::new(),
+    };
     let mut jobs: Vec<Job<'_>> = vec![Job::Retention];
-    jobs.extend(plan.queries.iter().map(|query| Job::of(&query.request)));
+    if resolved.is_some() {
+        jobs.extend(patched.iter().map(Job::of));
+    } else {
+        jobs.extend(plan.queries.iter().map(|query| Job::of(&query.request)));
+    }
     let futures: Vec<BoxFuture<'_, Result<Answer, Lost>>> = jobs
         .iter()
         .enumerate()
@@ -917,11 +952,14 @@ enum Answer {
     Bins(Bins),
     Source(SourceEvents),
     Native(NativeAlerts),
+    Scope(Result<Vec<String>, UnsupportedScope>),
 }
 
 /// A request to send.
 enum Job<'a> {
     Retention,
+    /// The sources the rule names, to resolve before any search.
+    Scope(&'a [String]),
     Rows(&'a RowsRequest),
     Bins(&'a BinsRequest),
     Source(&'a SourceRequest),
@@ -940,7 +978,7 @@ impl<'a> Job<'a> {
 
     /// Whether it is a search, which `queries_sent` counts.
     fn counts(&self) -> bool {
-        !matches!(self, Self::Retention)
+        !matches!(self, Self::Retention | Self::Scope(_))
     }
 
     fn send(
@@ -951,6 +989,9 @@ impl<'a> Job<'a> {
         match *self {
             Self::Retention => {
                 Box::pin(async move { backtester.retention(cx).await.map(Answer::Retention) })
+            }
+            Self::Scope(scope) => {
+                Box::pin(async move { backtester.scope(cx, scope).await.map(Answer::Scope) })
             }
             Self::Rows(request) => {
                 Box::pin(async move { backtester.rows(cx, request).await.map(Answer::Rows) })
@@ -969,6 +1010,18 @@ impl<'a> Job<'a> {
             }
         }
     }
+}
+
+/// `request` with its sources `scope`: what a replay searches.
+fn with_scope(request: &PlannedRequest, scope: &[String]) -> PlannedRequest {
+    let mut request = request.clone();
+    match &mut request {
+        PlannedRequest::Rows(rows) => rows.scope = scope.to_vec(),
+        PlannedRequest::Bins(bins) => bins.scope = scope.to_vec(),
+        PlannedRequest::Source(source) => source.scope = scope.to_vec(),
+        PlannedRequest::Native(_) => {}
+    }
+    request
 }
 
 /// Why a request has no answer to read.

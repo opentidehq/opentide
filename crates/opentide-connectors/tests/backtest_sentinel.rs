@@ -307,7 +307,6 @@ async fn an_nrt_rule_is_read_on_the_ingest_time() {
     let stand = Stand::new().await;
     stand.answer("rows").await;
     let request = RowsRequest {
-        scope: Vec::new(),
         clock: Clock::Ingest,
         ..rows_request("2026-12-01T10:00:00Z", "2026-12-01T10:01:00Z")
     };
@@ -334,7 +333,6 @@ async fn an_nrt_rule_that_projects_is_filtered_before_the_projection() {
     let stand = Stand::new().await;
     stand.answer("rows").await;
     let request = RowsRequest {
-        scope: Vec::new(),
         text: "SecurityEvent | project Account, Computer".into(),
         clock: Clock::Ingest,
         ..rows_request("2026-12-01T10:00:00Z", "2026-12-01T10:01:00Z")
@@ -360,7 +358,6 @@ async fn an_nrt_rule_that_drops_the_clock_column_is_an_error_not_a_zero() {
         )
         .await;
     let request = RowsRequest {
-        scope: Vec::new(),
         clock: Clock::Ingest,
         ..rows_request("2026-12-01T10:00:00Z", "2026-12-01T10:01:00Z")
     };
@@ -377,7 +374,6 @@ async fn an_nrt_count_is_binned_on_the_ingest_time() {
     let stand = Stand::new().await;
     stand.answer("bins").await;
     let request = BinsRequest {
-        scope: Vec::new(),
         clock: Clock::Ingest,
         ..bins_request("2026-12-01T10:00:00Z", "2026-12-01T10:15:00Z")
     };
@@ -402,7 +398,6 @@ async fn an_nrt_rule_whose_query_does_not_parse_is_refused_and_nothing_is_sent()
     stand.answer("rows").await;
     for text in ["SecurityEvent | where (", "", "let x = 1;"] {
         let request = RowsRequest {
-            scope: Vec::new(),
             text: text.into(),
             clock: Clock::Ingest,
             ..rows_request("2026-12-01T10:00:00Z", "2026-12-01T10:01:00Z")
@@ -418,7 +413,6 @@ async fn an_nrt_rule_whose_query_does_not_parse_is_refused_and_nothing_is_sent()
             "{text:?}"
         );
         let bins = BinsRequest {
-            scope: Vec::new(),
             text: text.into(),
             clock: Clock::Ingest,
             ..bins_request("2026-12-01T10:00:00Z", "2026-12-01T10:15:00Z")
@@ -513,7 +507,6 @@ fn records(count: usize) -> serde_json::Value {
 
 fn no_columns() -> RowsRequest {
     RowsRequest {
-        scope: Vec::new(),
         columns: Vec::new(),
         ..rows_request("2026-12-01T10:00:00Z", "2026-12-01T11:00:00Z")
     }
@@ -554,7 +547,6 @@ async fn a_partial_result_keeps_its_rows_and_says_partial() {
     stand.answer("partial").await;
     let request = rows_request("2026-12-01T10:00:00Z", "2026-12-01T11:00:00Z");
     let request = RowsRequest {
-        scope: Vec::new(),
         columns: vec!["Account".into()],
         ..request
     };
@@ -575,7 +567,6 @@ async fn a_partial_result_that_ran_out_of_time_is_also_truncated() {
     let stand = Stand::new().await;
     stand.answer("timeout").await;
     let request = RowsRequest {
-        scope: Vec::new(),
         columns: vec!["Account".into()],
         ..rows_request("2026-12-01T10:00:00Z", "2026-12-01T11:00:00Z")
     };
@@ -601,7 +592,6 @@ async fn a_partial_chunk_makes_the_whole_answer_partial() {
     let stand = Stand::new().await;
     stand.answer("partial").await;
     let mut request = RowsRequest {
-        scope: Vec::new(),
         columns: vec!["Account".into()],
         ..rows_request("2026-12-01T10:00:00Z", "2026-12-02T10:00:00Z")
     };
@@ -616,7 +606,6 @@ async fn a_row_with_no_readable_time_is_refused_not_dropped() {
     let stand = Stand::new().await;
     stand.answer("no_time").await;
     let request = RowsRequest {
-        scope: Vec::new(),
         columns: vec!["Account".into()],
         ..rows_request("2026-12-01T10:00:00Z", "2026-12-01T11:00:00Z")
     };
@@ -1078,7 +1067,6 @@ async fn a_response_too_large_is_truncated_by_its_code() {
     let stand = Stand::new().await;
     stand.answer("response_size").await;
     let request = RowsRequest {
-        scope: Vec::new(),
         columns: vec!["Account".into()],
         ..rows_request("2026-12-01T10:00:00Z", "2026-12-01T11:00:00Z")
     };
@@ -1093,7 +1081,6 @@ async fn the_words_of_a_partial_message_do_not_truncate_it() {
     let stand = Stand::new().await;
     stand.answer("partial_with_limit_words").await;
     let request = RowsRequest {
-        scope: Vec::new(),
         columns: vec!["Account".into()],
         ..rows_request("2026-12-01T10:00:00Z", "2026-12-01T11:00:00Z")
     };
@@ -1563,7 +1550,6 @@ async fn every_request_is_a_query_or_the_sign_in_and_nothing_else() {
 #[test]
 fn the_texts_of_a_row_and_a_count_query_are_exact() {
     let rows = RowsRequest {
-        scope: Vec::new(),
         text: "  T | where x == 1 ;; \n".into(),
         columns: vec!["a".into(), "Tàble".into(), "it's".into(), "by".into()],
         ..rows_request("2026-12-01T10:00:00Z", "2026-12-01T11:00:00Z")
@@ -1576,7 +1562,6 @@ fn the_texts_of_a_row_and_a_count_query_are_exact() {
          | project opentide_at, ['a'], ['Tàble'], ['it\\'s'], ['by']"
     );
     let bins = BinsRequest {
-        scope: Vec::new(),
         text: "T".into(),
         columns: Vec::new(),
         bin: Duration::from_millis(1500),

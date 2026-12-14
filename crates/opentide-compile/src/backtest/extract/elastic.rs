@@ -93,10 +93,12 @@ pub(super) fn extract(block: &Json, tenant_setup: &Json) -> Result<Extracted, Un
 }
 
 /// The marker a rule on a data view has in its [`Extracted::scope`]: deploy
-/// sends the view's id, and its indices are Kibana's, so opentide cannot say
-/// what the rule reads. The native preview, which runs the rule as deployed,
-/// ignores it; the replay refuses it as unsupported. `#` is not valid in an
-/// index name, so the marker is no pattern.
+/// sends the view's id, and its indices are Kibana's. The native preview, which
+/// runs the rule as deployed, ignores it. A replay resolves it before any
+/// search (`Backtester::scope`, Elastic's `resolve_scope`: the one place that
+/// reads it, beside the guard in `indices()` that refuses an unresolved one):
+/// the view's title, or the rule is `unsupported`. `#` is not valid in an index
+/// name, so the marker is no pattern.
 pub const DATA_VIEW_SCOPE_PREFIX: &str = "#data_view:";
 
 /// The sources the block names, as deploy sends them: none for an ES|QL rule

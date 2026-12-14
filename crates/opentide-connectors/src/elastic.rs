@@ -695,7 +695,11 @@ impl Client {
     }
 
     /// The data view *id* from Kibana.
-    async fn data_view(&self, cx: TenantContext<'_>, id: &str) -> Result<Answer, ConnectorError> {
+    pub(crate) async fn data_view(
+        &self,
+        cx: TenantContext<'_>,
+        id: &str,
+    ) -> Result<Answer, ConnectorError> {
         let url = format!(
             "{}/api/data_views/data_view/{}",
             self.kibana_base,

@@ -283,7 +283,6 @@ fn bins_request(from: &str, to: &str) -> BinsRequest {
 
 fn grouped(from: &str, to: &str) -> BinsRequest {
     BinsRequest {
-        scope: Vec::new(),
         columns: vec!["@usr.name".into()],
         ..bins_request(from, to)
     }
@@ -428,7 +427,6 @@ async fn the_interval_is_the_bin_in_the_largest_whole_unit() {
         let stand = Stand::new().await;
         stand.post("bins_ungrouped").await;
         let request = BinsRequest {
-            scope: Vec::new(),
             bin,
             ..bins_request("2026-12-01T00:00:00Z", "2026-12-01T01:00:00Z")
         };
@@ -446,7 +444,6 @@ async fn a_bin_of_zero_or_of_fractions_of_a_second_is_refused_and_nothing_is_sen
     for bin in [Duration::ZERO, Duration::from_millis(1_500)] {
         let stand = Stand::new().await;
         let request = BinsRequest {
-            scope: Vec::new(),
             bin,
             ..bins_request("2026-12-01T10:00:00Z", "2026-12-01T10:15:00Z")
         };
@@ -460,14 +457,12 @@ async fn a_bin_of_zero_or_of_fractions_of_a_second_is_refused_and_nothing_is_sen
 async fn the_ingestion_clock_is_refused_and_nothing_is_sent() {
     let stand = Stand::new().await;
     let request = BinsRequest {
-        scope: Vec::new(),
         clock: Clock::Ingest,
         ..bins_request("2026-12-01T10:00:00Z", "2026-12-01T10:15:00Z")
     };
     let error = stand.bins(&request).await.unwrap_err();
     assert!(matches!(error, ConnectorError::Refused { .. }), "{error:?}");
     let rows = RowsRequest {
-        scope: Vec::new(),
         clock: Clock::Ingest,
         ..rows_request("2026-12-01T10:00:00Z", "2026-12-01T10:15:00Z", &[])
     };
@@ -716,7 +711,6 @@ async fn a_chunk_hint_is_rounded_down_to_a_whole_number_of_bins() {
     let stand = Stand::new().await;
     stand.post("bins_ungrouped").await;
     let request = BinsRequest {
-        scope: Vec::new(),
         chunk_hint: Some(Duration::from_mins(7)),
         ..bins_request("2026-12-01T10:00:00Z", "2026-12-01T10:15:00Z")
     };
@@ -743,7 +737,6 @@ async fn a_hint_shorter_than_a_bin_is_one_bin() {
     let stand = Stand::new().await;
     stand.post("bins_ungrouped").await;
     let request = BinsRequest {
-        scope: Vec::new(),
         chunk_hint: Some(Duration::from_mins(1)),
         ..bins_request("2026-12-01T10:00:00Z", "2026-12-01T10:10:00Z")
     };
@@ -761,7 +754,6 @@ async fn adjacent_chunks_count_a_bucket_at_their_boundary_once() {
         .post_from("2026-12-01T10:10:00.000Z", "bins_edge_second")
         .await;
     let request = BinsRequest {
-        scope: Vec::new(),
         chunk_hint: Some(Duration::from_mins(10)),
         ..bins_request("2026-12-01T10:00:00Z", "2026-12-01T10:20:00Z")
     };
@@ -835,7 +827,6 @@ async fn the_cap_holds_across_chunks_and_stops_reading() {
     // Chunks of two bins: the first holds one point (10:00), the second one
     // more (10:10), which takes the total past one; the third is not read.
     let request = BinsRequest {
-        scope: Vec::new(),
         chunk_hint: Some(Duration::from_mins(10)),
         ..bins_request("2026-12-01T10:00:00Z", "2026-12-01T10:30:00Z")
     };
@@ -868,7 +859,6 @@ async fn a_facet_that_comes_back_full_may_have_lost_values_and_is_truncated() {
             .mount(&stand.server)
             .await;
         let request = BinsRequest {
-            scope: Vec::new(),
             columns: vec!["@usr.name".into(), "host".into()],
             ..bins_request("2026-12-01T10:00:00Z", "2026-12-01T10:05:00Z")
         };
@@ -937,7 +927,6 @@ async fn a_partial_chunk_makes_the_whole_answer_partial() {
         .post_from("2026-12-01T10:10:00.000Z", "bins_timeout_status")
         .await;
     let request = BinsRequest {
-        scope: Vec::new(),
         chunk_hint: Some(Duration::from_mins(10)),
         ..bins_request("2026-12-01T10:00:00Z", "2026-12-01T10:20:00Z")
     };
@@ -989,7 +978,6 @@ async fn a_chunk_that_times_out_is_truncated_and_the_others_are_kept() {
         .mount(&stand.server)
         .await;
     let request = BinsRequest {
-        scope: Vec::new(),
         chunk_hint: Some(Duration::from_mins(10)),
         ..bins_request("2026-12-01T10:00:00Z", "2026-12-01T10:20:00Z")
     };
@@ -1035,7 +1023,6 @@ async fn a_gateway_error_is_a_cut_chunk_never_sent_again_and_never_unreachable()
             .await;
         stand.post_from("2026-12-01T10:10:00.000Z", name).await;
         let request = BinsRequest {
-            scope: Vec::new(),
             chunk_hint: Some(Duration::from_mins(10)),
             ..bins_request("2026-12-01T10:00:00Z", "2026-12-01T10:20:00Z")
         };
@@ -1374,7 +1361,6 @@ async fn a_resend_takes_a_place_in_the_window_like_the_first_send() {
     server_stand.post("bins_ungrouped").await;
     // Three chunks: two sends fit the window, the third waits for it.
     let request = BinsRequest {
-        scope: Vec::new(),
         chunk_hint: Some(Duration::from_mins(5)),
         ..bins_request("2026-12-01T10:00:00Z", "2026-12-01T10:15:00Z")
     };
@@ -1566,7 +1552,6 @@ async fn a_source_count_with_no_query_or_in_another_language_is_refused_and_noth
         );
     }
     let request = SourceRequest {
-        scope: Vec::new(),
         language: LanguageId::Kql,
         ..source_request(
             "source:okta",
@@ -1901,7 +1886,6 @@ async fn a_span_one_millisecond_wide_is_still_asked() {
     let stand = Stand::new().await;
     stand.post("bins_ungrouped").await;
     let request = BinsRequest {
-        scope: Vec::new(),
         span: TimeWindow {
             start: at("2026-12-01T10:00:00Z"),
             end: at("2026-12-01T10:00:00.001Z"),

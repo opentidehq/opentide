@@ -23,10 +23,11 @@
 //!   Whether the text is valid is Graylog's answer (a `400` is
 //!   [`ConnectorError::Refused`]).
 //! - **Streams** are the request's `scope`, the aliases the rule's block
-//!   names, resolved to ids as deploy resolves them ([`resolve_streams`]), and
+//!   names, resolved to ids as deploy resolves them ([`stream_ids`]), and
 //!   the tenant's `streams` when the block names none (as deploy does). A
 //!   source count with no `scope` uses its `SourceFilter::sources`, then the
-//!   tenant's. `stream_categories` are not read.
+//!   tenant's. A rule with `stream_categories` is unsupported at extraction: the
+//!   search API is not recorded to take them.
 //! - **A window is half-open, `[start, end)`.** Graylog's absolute range
 //!   includes its `to`, so the request's `to` is `end` less a millisecond (the
 //!   resolution of a Graylog timestamp), and the rows read are clamped to the
@@ -98,7 +99,7 @@ use super::{
 use crate::answer::{Answer, Credentials};
 use crate::connector::{BoxFuture, TenantContext, TimeWindow, utc_z};
 use crate::error::{ConnectorError, is_inconclusive};
-use crate::graylog::{MESSAGES_PATH, PLATFORM, REQUESTED_BY, resolve_streams};
+use crate::graylog::{MESSAGES_PATH, PLATFORM, REQUESTED_BY};
 use crate::pace::Pacer;
 use crate::retry::Attempt;
 
@@ -381,6 +382,42 @@ enum Reply {
     Body { body: Value, partial: bool },
 }
 
+/// The ids of the stream aliases a rule reads: `aliases`, else the tenant's
+/// `streams`, each through the tenant's `stream_ids` table, **and only through
+/// it**: deploy refuses an alias the table lacks, a 24-hex id included, so the
+/// replay of a rule deploy refuses is refused too (the query runner's
+/// `resolve_streams` accepts a raw id for `--index`).
+fn stream_ids(cx: TenantContext<'_>, aliases: &[String]) -> Result<Vec<String>, ConnectorError> {
+    let names: Vec<String> = if aliases.is_empty() {
+        cx.tenant.list("streams").to_vec()
+    } else {
+        aliases.to_vec()
+    };
+    let table = cx.tenant.table("stream_ids");
+    let mut ids = Vec::new();
+    let mut unknown = Vec::new();
+    for name in &names {
+        match table.iter().find(|(alias, _)| alias == name) {
+            Some((_, id)) => ids.push(id.clone()),
+            None => unknown.push(name.as_str()),
+        }
+    }
+    if unknown.is_empty() {
+        return Ok(ids);
+    }
+    let tenant = &cx.tenant.label.tenant;
+    Err(ConnectorError::refused(
+        PLATFORM,
+        tenant,
+        format!(
+            "graylog_alias_unknown: stream alias(es) {} are not in tenant {tenant}'s stream_ids \
+             table",
+            unknown.join(", ")
+        ),
+        None,
+    ))
+}
+
 /// `to` of an absolute range that includes it: `end` less a millisecond.
 fn last_instant(window: TimeWindow) -> Option<Timestamp> {
     window
@@ -608,7 +645,7 @@ impl GraylogBacktest {
                 "Graylog's backtest reads on the message's timestamp only",
             ));
         }
-        let streams = resolve_streams(cx, &request.scope)?;
+        let streams = stream_ids(cx, &request.scope)?;
         let mut fields = vec!["timestamp".to_owned()];
         for column in &request.columns {
             if !fields.contains(column) {
@@ -778,7 +815,7 @@ impl GraylogBacktest {
             .ok()
             .filter(|width| width.as_secs() > 0)
             .ok_or_else(|| unsupported(&tenant, "a bin must be at least a second"))?;
-        let streams = resolve_streams(cx, &request.scope)?;
+        let streams = stream_ids(cx, &request.scope)?;
         let mut out = Bins::default();
         let mut sent = 0_usize;
         let mut start = request.span.start;
@@ -832,13 +869,13 @@ impl GraylogBacktest {
         let tenant = cx.tenant.label.tenant.clone();
         Self::only_lucene(&tenant, request.language)?;
         // The rule's own streams, else those its source filter names, else
-        // the tenant's (`resolve_streams` falls back on an empty list).
+        // the tenant's (`stream_ids` falls back on an empty list).
         let named = if request.scope.is_empty() {
             &request.filter.sources
         } else {
             &request.scope
         };
-        let streams = resolve_streams(cx, named)?;
+        let streams = stream_ids(cx, named)?;
         // Data presence counts the rule's source only, never its detection
         // logic (spec, "Data presence"): the messages of its streams, with no
         // query filter. With no stream there is no source to count, and the

@@ -1261,7 +1261,6 @@ mod tests {
             "x=1\n| bucket(span=300s, field=[user, aid], function=count(as=opentide_count))\n| head(limit=8)"
         );
         let whole = BinsRequest {
-            scope: Vec::new(),
             columns: Vec::new(),
             ..request.clone()
         };
@@ -1270,19 +1269,16 @@ mod tests {
             "x=1\n| bucket(span=300s, function=count(as=opentide_count))\n| head(limit=8)"
         );
         let odd = BinsRequest {
-            scope: Vec::new(),
             columns: vec!["a b".into()],
             ..request.clone()
         };
         assert_eq!(bins_text(&odd, 7), None);
         let none = BinsRequest {
-            scope: Vec::new(),
             bin: Duration::ZERO,
             ..request.clone()
         };
         assert_eq!(bins_text(&none, 7), None);
         let fine = BinsRequest {
-            scope: Vec::new(),
             bin: Duration::from_millis(1500),
             columns: Vec::new(),
             ..request

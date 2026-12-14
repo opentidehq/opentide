@@ -1596,3 +1596,32 @@ async fn an_alias_the_block_names_that_the_tenant_does_not_define_is_refused_uns
     ));
     assert!(stand.received().await.is_empty());
 }
+
+#[tokio::test]
+async fn a_raw_stream_id_is_refused_as_deploy_refuses_it() {
+    let stand = Stand::new().await;
+    let backtest = backtester(Caps::default());
+    // 24 hex digits: the query runner takes it as an id, deploy refuses it.
+    let raw = "65f0c0ffee0123456789ffff";
+    let mut rows = rows_request("x", &[], span());
+    rows.scope = scoped(&[raw]);
+    let error = backtest.rows(stand.cx(), &rows).await.unwrap_err();
+    assert_eq!(
+        error.to_string(),
+        format!(
+            "graylog_alias_unknown: stream alias(es) {raw} are not in tenant graylog-prod's \
+             stream_ids table"
+        )
+    );
+    // The id of a table entry named by its id is not its alias either.
+    let mut source = source_request(&[], span());
+    source.scope = scoped(&[STREAM_ID]);
+    assert!(matches!(
+        backtest
+            .source_events(stand.cx(), &source)
+            .await
+            .unwrap_err(),
+        ConnectorError::Refused { .. }
+    ));
+    assert!(stand.received().await.is_empty());
+}
