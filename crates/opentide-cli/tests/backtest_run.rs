@@ -749,50 +749,99 @@ api_key = "$DD_API_KEY"
 app_key = "$DD_APP_KEY"
 "#;
 
-/// A schedule the backtest refuses (an `INTERVAL` over 1 across a change of the
-/// clock, backtest 1.7) is `unsupported` with the refusal's own words, at
-/// `info`, exit 0, and the tenant is asked nothing: neither a search nor the
-/// retention.
-#[test]
-fn a_refused_schedule_is_unsupported_with_its_words_and_sends_nothing() {
+const GRAYLOG: &str = r#"[platform]
+enabled = true
+name = "Graylog"
+
+[[tenants]]
+name = "lab"
+strategies = ["RELEASE"]
+[tenants.setup]
+url = "https://graylog.invalid"
+token = "$GRAYLOG_TOKEN"
+"#;
+
+/// A Datadog rule scheduled by `rrule` in Europe/Paris from 2026-10-01.
+fn datadog_rule(rrule: &str) -> String {
+    rule(
+        1,
+        &format!(
+            "  datadog:\n    schema: platform::datadog::1.0\n    status: PRODUCTION\n    queries:\n      - query: \"@evt.name:authentication\"\n        group_by: [\"@usr.name\"]\n    detection:\n      window: 1d\n    cases:\n      - condition: \"a > 5\"\n    schedule:\n      rrule: \"{rrule}\"\n      timezone: Europe/Paris\n      start: \"2026-10-01T00:00:00\"\n"
+        ),
+    )
+}
+
+/// The result of the one rule on `platform`'s tenant, which must be
+/// `unsupported` at `info` (exit 0) with `cause`, and ask the tenant for
+/// nothing: neither a search nor the retention.
+fn assert_unsupported_unasked(
+    platform: (&'static str, &str, &str),
+    config: &str,
+    rule_text: &str,
+    env: &[(&str, &str)],
+    cause: &str,
+) {
+    let (platform, tenant, file) = platform;
     let ws = workspace(&[], "[budget]\nbreach = \"error\"\n");
     write(
         ws.path(),
-        ".opentide/configurations/platforms/datadog.toml",
-        DATADOG,
+        &format!(".opentide/configurations/platforms/{file}.toml"),
+        config,
     );
-    write(
-        ws.path(),
-        "objects/rules/a.yaml",
-        &rule(
-            1,
-            "  datadog:\n    schema: platform::datadog::1.0\n    status: PRODUCTION\n    queries:\n      - query: \"@evt.name:authentication\"\n        group_by: [\"@usr.name\"]\n    detection:\n      window: 1d\n    cases:\n      - condition: \"a > 5\"\n    schedule:\n      rrule: \"FREQ=HOURLY;INTERVAL=2\"\n      timezone: Europe/Paris\n      start: \"2026-10-01T00:00:00\"\n",
-        ),
-    );
-    let scripted = Scripted::new(&[]).on("datadog");
-    let report = run_in(
-        ws.path(),
-        &scripted,
-        &all(),
-        &[("DD_API_KEY", "api"), ("DD_APP_KEY", "app")],
-        false,
-    );
+    write(ws.path(), "objects/rules/a.yaml", rule_text);
+    let scripted = Scripted::new(&[]).on(platform);
+    let report = run_in(ws.path(), &scripted, &all(), env, false);
     assert_eq!(
         rows(&report),
-        vec![row(1, "eu", "unsupported", "info")],
+        vec![row(1, tenant, "unsupported", "info")],
         "{:?}",
         results(&report)
     );
     assert_eq!(report.outcome.exit_code, ExitCode::Success);
-    // the 2026-10-25 change is inside [start - 1 day, the window's end)
-    assert_eq!(
-        text(&results(&report)[0], "cause"),
-        "schedule::runs (an HOURLY recurrence with INTERVAL=2 cannot place its runs across \
-         Europe/Paris's clock change on 2026-10-25 03:00, when the clock goes back; use \
-         INTERVAL=1 or a cron schedule)"
-    );
+    assert_eq!(text(&results(&report)[0], "cause"), cause);
     assert_eq!(scripted.total(), 0);
     assert_eq!(scripted.retention_calls(), 0);
+}
+
+const DATADOG_ENV: [(&str, &str); 2] = [("DD_API_KEY", "api"), ("DD_APP_KEY", "app")];
+
+/// A schedule the backtest refuses (an `INTERVAL` over 1 across a change of the
+/// clock, backtest 1.7) is `unsupported` with the refusal's own words.
+#[test]
+fn a_refused_schedule_is_unsupported_with_its_words_and_sends_nothing() {
+    assert_unsupported_unasked(
+        ("datadog", "eu", "datadog"),
+        DATADOG,
+        &datadog_rule("FREQ=HOURLY;INTERVAL=2"),
+        &DATADOG_ENV,
+        "schedule::runs (an HOURLY recurrence with INTERVAL=2 cannot place its runs across \
+         Europe/Paris's clock change on 2026-10-25 03:00, when the clock goes back; use \
+         INTERVAL=1 or a cron schedule)",
+    );
+}
+
+/// A schedule the backtest has no model for is `unsupported` at `info`, not
+/// `unreachable` (which fails the gate for a tenant that was never asked): a
+/// monthly Datadog recurrence, and a Quartz `W` day of the month.
+#[test]
+fn a_schedule_the_backtest_has_no_model_for_is_unsupported_not_unreachable() {
+    assert_unsupported_unasked(
+        ("datadog", "eu", "datadog"),
+        DATADOG,
+        &datadog_rule("FREQ=MONTHLY"),
+        &DATADOG_ENV,
+        "schedule::runs (a monthly or yearly recurrence rule)",
+    );
+    assert_unsupported_unasked(
+        ("graylog", "lab", "graylog"),
+        GRAYLOG,
+        &rule(
+            1,
+            "  graylog:\n    schema: platform::graylog::1.0\n    status: PRODUCTION\n    query: 'EventID:1'\n    schedule:\n      cron: \"0 0 12 15W * ?\"\n      window: 1h\n      timezone: UTC\n",
+        ),
+        &[("GRAYLOG_TOKEN", "graylog-secret-value")],
+        "schedule::runs (a Quartz W day of the month)",
+    );
 }
 
 // ---- the base, unchanged and grandfathering ------------------------------
