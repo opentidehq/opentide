@@ -2373,6 +2373,65 @@ fn a_scope_count_with_no_events_is_zero_for_a_backtester_that_reads_scope() {
     assert_eq!(fake.calls().2, 1);
 }
 
+fn timeout() -> ConnectorError {
+    ConnectorError::Timeout {
+        platform: "elastic".into(),
+        tenant: "t".into(),
+        address: "https://x".into(),
+        seconds: 30,
+    }
+}
+
+#[test]
+fn a_presence_count_that_times_out_leaves_the_alert_count_whole_and_the_presence_unknown() {
+    let mut fake = source_fake(&[(5, false)]);
+    fake.counts_scope = true;
+    fake.source = Box::new(|_, _| Err(timeout()));
+    let measured = run_all(
+        &fake,
+        &Rig::new("scope-timeout"),
+        &with_scope_source(),
+        None,
+        &NoCache,
+    )
+    .unwrap();
+    assert_eq!(measured.source_events, None);
+    // The searches all answered: the alerts are counted in full.
+    assert_eq!(measured.lower_bound, []);
+    assert_eq!(measured.alerts, 3);
+    // The same for a count of the query's own source.
+    let mut fake = source_fake(&[(5, false)]);
+    fake.source = Box::new(|_, _| Err(timeout()));
+    let measured = run_all(
+        &fake,
+        &Rig::new("query-source-timeout"),
+        &with_sources(1),
+        None,
+        &NoCache,
+    )
+    .unwrap();
+    assert_eq!(measured.source_events, None);
+    assert_eq!(measured.lower_bound, []);
+}
+
+#[test]
+fn a_search_that_times_out_is_still_a_lower_bound_beside_a_presence_count() {
+    let mut fake = source_fake(&[(5, false)]);
+    fake.counts_scope = true;
+    fake.rows = Box::new(|_, _| Err(timeout()));
+    let measured = run_all(
+        &fake,
+        &Rig::new("rows-timeout-with-scope"),
+        &with_scope_source(),
+        None,
+        &NoCache,
+    )
+    .unwrap();
+    assert_eq!(measured.lower_bound, [LowerBound::TimedOut]);
+    // The presence count that answered is still read.
+    assert_eq!(measured.source_events, Some(5));
+}
+
 #[test]
 fn a_scope_count_with_events_is_their_sum() {
     let mut fake = source_fake(&[(12, false)]);

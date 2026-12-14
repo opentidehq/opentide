@@ -895,6 +895,14 @@ fn request_partial(value: &Value) -> bool {
             .pointer("/_shards/failed")
             .and_then(Value::as_u64)
             .is_some_and(|failed| failed > 0)
+        // A remote cluster that was skipped (`skip_unavailable`) or failed took
+        // its documents out of the answer, with no failed shard to say so.
+        || ["skipped", "failed"].iter().any(|key| {
+            value
+                .pointer(&format!("/_clusters/{key}"))
+                .and_then(Value::as_u64)
+                .is_some_and(|count| count > 0)
+        })
 }
 
 /// The rows of `hits`, at most `limit`.
@@ -1191,6 +1199,12 @@ async fn source_events(
     let tenant = cx.tenant.label.tenant.as_str();
     let client = client(cx)?;
     match request.language {
+        // ES|QL names its index in its `FROM`, never in the block: a count of a
+        // block's scope has no query to run.
+        LanguageId::Esql if request.origin == SourceOrigin::Scope => Err(unsupported(
+            tenant,
+            "an ES|QL rule has no scope to count: its FROM names its source",
+        )),
         LanguageId::Esql => {
             let query = format!(
                 "{}\n| STATS events = COUNT(*)",

@@ -266,9 +266,12 @@ pub(crate) async fn run(
                     source_unknown = true;
                 }
                 match lost {
-                    Lost::QueryTimeout => {
+                    // A presence count that timed out says nothing about the
+                    // alerts: its answer stays unknown, and the count is whole.
+                    Lost::QueryTimeout if !matches!(query.request, PlannedRequest::Source(_)) => {
                         tally.lower.insert(LowerBound::TimedOut);
                     }
+                    Lost::QueryTimeout => {}
                     // One answer that could not be read: what the rest says
                     // is a lower bound.
                     Lost::Unreadable if !matches!(query.request, PlannedRequest::Source(_)) => {
