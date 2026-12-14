@@ -1393,6 +1393,31 @@ async fn source_events_are_counted_on_the_rules_streams() {
     );
 }
 
+/// A default `streams` written as one string is the one stream, as compile reads
+/// it (#3782): a replay's rows and the data-presence count name its id, never
+/// `[]`, which Graylog reads as every stream.
+#[tokio::test]
+async fn a_default_stream_written_as_one_string_is_replayed_and_counted_as_one_stream() {
+    let stand = Stand::with_streams(true, "streams = \"sysmon\"\n").await;
+    stand.serve(MESSAGES, "rows_empty").await;
+    backtester(Caps::default())
+        .rows(
+            stand.cx(),
+            &rows_request("action:deny", &["source"], span()),
+        )
+        .await
+        .unwrap();
+    assert_eq!(stand.bodies().await[0]["streams"], json!([STREAM_ID]));
+
+    let stand = Stand::with_streams(true, "streams = \"sysmon\"\n").await;
+    stand.serve(AGGREGATE, "agg_grouped").await;
+    backtester(Caps::default())
+        .source_events(stand.cx(), &default_request(&[]))
+        .await
+        .unwrap();
+    assert_eq!(stand.bodies().await[0]["streams"], json!([STREAM_ID]));
+}
+
 #[tokio::test]
 async fn a_source_count_without_sources_is_on_the_tenants_streams() {
     let stand = Stand::new().await;

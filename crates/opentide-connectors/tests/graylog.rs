@@ -24,7 +24,7 @@ use opentide_connectors::{ConnectorError, Environment, HttpClient, Tenant};
 use opentide_schema::vocab::Vocabularies;
 use opentide_workspace::{FileSystem, MemoryFs, Options, RootOptions, Workspace};
 use tokio_util::sync::CancellationToken;
-use wiremock::matchers::{body_json, method, path, query_param};
+use wiremock::matchers::{body_json, body_partial_json, method, path, query_param};
 use wiremock::{Mock, MockServer, ResponseTemplate};
 
 const TOKEN: &str = "GRAYLOG_TOKEN";
@@ -54,12 +54,21 @@ fn tenant(url: &str) -> (Tenant, HttpClient) {
 
 /// The fixture tenant, pointed at `url`, reached with `settings`.
 fn tenant_with(url: &str, settings: &opentide_connectors::HttpSettings) -> (Tenant, HttpClient) {
+    tenant_streams(url, settings, "[\"sysmon\"]")
+}
+
+/// The fixture tenant whose default `streams` is the TOML value `streams`.
+fn tenant_streams(
+    url: &str,
+    settings: &opentide_connectors::HttpSettings,
+    streams: &str,
+) -> (Tenant, HttpClient) {
     let setup: opentide_core::json::Object = toml::from_str(&format!(
         r#"
 ssl = true
 url = "{url}"
 token = "${TOKEN}"
-streams = ["sysmon"]
+streams = {streams}
 tags = ["managed-by-opentide"]
 
 [stream_ids]
@@ -721,6 +730,59 @@ fn the_query_runner_searches_messages() {
         ["timestamp", "source"]
     );
     assert_eq!(outcome.rows[0]["source"], Json::Str("host-1".to_owned()));
+}
+
+/// A tenant's default `streams` written as one string is the one stream, as
+/// compile reads it: the search names its id and never `[]`, which Graylog reads
+/// as every stream (#3782). Both the search `opentide query` runs and the check
+/// `validate query --live` sends.
+#[test]
+fn a_default_stream_written_as_one_string_is_searched_and_checked_as_one_stream() {
+    let (runtime, server) = server();
+    runtime.block_on(async {
+        Mock::given(method("GET"))
+            .and(path("/api/system"))
+            .respond_with(
+                ResponseTemplate::new(200).set_body_json(serde_json::json!({"version": "7.2.2"})),
+            )
+            .mount(&server)
+            .await;
+        // only a request that names the stream is answered: `[]` is a 404
+        Mock::given(method("POST"))
+            .and(path("/api/search/messages"))
+            .and(body_partial_json(
+                serde_json::json!({"streams": [STREAM_ID]}),
+            ))
+            .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+                "schema": [{"field": "timestamp", "type": "date"}],
+                "datarows": [["2026-10-26T08:10:00Z"]],
+            })))
+            .mount(&server)
+            .await;
+        Mock::given(method("POST"))
+            .and(path("/api/search/validate"))
+            .and(body_partial_json(
+                serde_json::json!({"streams": [STREAM_ID]}),
+            ))
+            .respond_with(ok_verdict())
+            .mount(&server)
+            .await;
+    });
+    let (tenant, http) = tenant_streams(&server.uri(), &http_defaults(), "\"sysmon\"");
+    let cancel = CancellationToken::new();
+    let cx = TenantContext {
+        tenant: &tenant,
+        http: &http,
+        cancel: &cancel,
+    };
+    let request = QueryRequest::new("EventID:1", "lucene", window());
+    let outcome = runtime.block_on(Graylog::new().run(cx, &request)).unwrap();
+    assert_eq!(outcome.rows.len(), 1);
+    runtime
+        .block_on(Graylog::new().validate(cx, &request))
+        .unwrap();
+    // the list and the string are the same setting
+    assert_eq!(tenant.strings("streams"), ["sysmon"]);
 }
 
 /// A search only reads, so Graylog's 503 to it is sent again, and the next
