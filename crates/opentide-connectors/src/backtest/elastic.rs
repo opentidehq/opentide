@@ -66,8 +66,8 @@
 //! and ES|QL (and EQL events for rows). A rule on a data view is resolved
 //! before any search ([`Backtester::scope`]): over the view's `title` when it
 //! defines no runtime fields, else `unsupported` (see `resolve_scope`); the
-//! native preview runs it as deployed. Kibana
-//! KQL runs only inside Kibana, so it is not replayed. A search that answers
+//! native preview runs it as deployed. Kibana KQL runs only inside Kibana, so
+//! it is not replayed. A search that answers
 //! `is_partial`, `is_running`, `timed_out` or with a failed shard is `partial`.
 //! The transport does not retry these reads: the executor's pacer owns the
 //! retries of a 429 or a 5xx, so `Limits` bounds the real load.
@@ -254,11 +254,13 @@ impl Backtester for Elastic {
 /// alias, a cross-cluster pattern, one whose indices Kibana filters).
 ///
 /// A view with runtime fields cannot be replayed by a plain search, and a view
-/// that cannot be read (any status, no answer in time, a body that is not a
-/// view) is not known: both are [`UnsupportedScope`], never an error of the
-/// tenant, so that a read-only credential, which Kibana may refuse the view,
-/// does not fail the gate. Only a credential that is not set, a tenant that
-/// cannot be reached and a cancelled run are the tenant's.
+/// that is refused (`403` or `404`, which a read-only credential may get) or is
+/// not a view is not known: both are [`UnsupportedScope`], so that a read-only
+/// credential does not fail the gate. A `401`, a credential that is not set, a
+/// tenant that cannot be reached and a cancelled run are the tenant's, and a
+/// rate limit, a gateway answer, a server error and no answer in time did not
+/// answer: they are errors the executor maps as it maps a search's (the quota,
+/// a timeout). The read is sent once: the transport does not resend it.
 async fn resolve_scope(
     cx: TenantContext<'_>,
     scope: &[String],
@@ -270,19 +272,45 @@ async fn resolve_scope(
         return Ok(Ok(scope.to_vec()));
     };
     let client = client(cx)?;
-    let answer = match client.data_view(cx, view).await {
-        Ok(answer) => answer,
-        Err(
-            error @ (ConnectorError::Cancelled
-            | ConnectorError::MissingCredential { .. }
-            | ConnectorError::Setup { .. }
-            | ConnectorError::Unreachable { .. }
-            | ConnectorError::NetworkUnavailable { .. }),
-        ) => return Err(error),
-        Err(_) => return Ok(Err(UnsupportedScope::DataViewUnreadable)),
-    };
-    if answer.status != 200 {
-        return Ok(Err(UnsupportedScope::DataViewUnreadable));
+    // Sent once (`data_view_once`): a resend would not pass the executor's
+    // pacer. Any failure to get an answer is the tenant's or the read's as for
+    // a search (a cancelled run, a credential, a timeout), which the executor
+    // maps.
+    let answer = client.data_view_once(cx, view).await?;
+    match answer.status {
+        200 => {}
+        // A key that is wrong or revoked is a credential, as for every other
+        // read: not an unsupported rule.
+        401 => {
+            return Err(ConnectorError::authentication(
+                PLATFORM,
+                &cx.tenant.label.tenant,
+                format!(
+                    "Elastic refused the credential for the data view read on {} (HTTP 401)",
+                    cx.tenant.label.tenant
+                ),
+            ));
+        }
+        // A read-only credential Kibana does not let see the view (403), or a
+        // view that is not there (404), is a rule this replay cannot read the
+        // indices of.
+        403 | 404 => return Ok(Err(UnsupportedScope::DataViewUnreadable)),
+        // A rate limit, a gateway, a server error: the read did not answer,
+        // which is not a verdict on the rule. The executor maps the class as it
+        // does for a search (a 429 is the quota, a gateway answer a timeout).
+        status if is_inconclusive(status) => {
+            return Err(ConnectorError::inconclusive(
+                PLATFORM,
+                &cx.tenant.label.tenant,
+                status,
+                format!(
+                    "Elastic answered the data view read on {} with HTTP {status}",
+                    cx.tenant.label.tenant
+                ),
+                None,
+            ));
+        }
+        _ => return Ok(Err(UnsupportedScope::DataViewUnreadable)),
     }
     let Ok(body) = serde_json::from_slice::<Value>(&answer.body) else {
         return Ok(Err(UnsupportedScope::DataViewUnreadable));

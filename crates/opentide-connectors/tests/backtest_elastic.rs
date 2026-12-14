@@ -2197,12 +2197,11 @@ async fn a_view_with_runtime_fields_is_unsupported_and_nothing_is_searched() {
 }
 
 #[tokio::test]
-async fn a_view_that_cannot_be_read_is_unsupported_whatever_the_get_answers() {
+async fn a_view_refused_or_not_a_view_is_unsupported_and_read_once() {
     for name in [
         "data_view_forbidden",
         "data_view_not_found",
-        "data_view_server_error",
-        "data_view_rate_limited",
+        "data_view_bad_request",
         "data_view_no_title",
         "data_view_not_a_view",
     ] {
@@ -2213,21 +2212,77 @@ async fn a_view_that_cannot_be_read_is_unsupported_whatever_the_get_answers() {
             Err(UnsupportedScope::DataViewUnreadable),
             "{name}"
         );
+        assert_eq!(stand.received().await.len(), 1, "{name}");
+    }
+}
+
+/// A rate limit, a gateway answer and a server error did not answer: they are
+/// the errors a search's would be, and the transport does not resend the read
+/// (the executor's pacer owns the resends), so each is one `GET`.
+#[tokio::test]
+async fn a_view_the_tenant_did_not_answer_is_sent_once_and_is_an_inconclusive_error() {
+    for (name, status) in [
+        ("data_view_rate_limited", 429),
+        ("data_view_unavailable", 503),
+        ("data_view_bad_gateway", 502),
+        ("data_view_request_timeout", 408),
+        ("data_view_gateway_timeout", 504),
+        ("data_view_server_error", 500),
+    ] {
+        let stand = Stand::new().await;
+        get_view(&stand, name).await;
+        let error = resolved(&stand, &["#data_view:dv-1"]).await.unwrap_err();
+        assert!(
+            matches!(&error, ConnectorError::Inconclusive { status: found, .. } if *found == status),
+            "{name}: {error:?}"
+        );
+        assert_eq!(
+            error.to_string(),
+            format!("Elastic answered the data view read on elastic-soc with HTTP {status}"),
+            "{name}"
+        );
+        assert!(!format!("{error:?}").contains(VENDOR_WORDS), "{name}");
+        assert_eq!(stand.received().await.len(), 1, "{name}: sent again");
     }
 }
 
 #[tokio::test]
-async fn a_view_that_is_not_answered_in_time_is_unsupported_not_unreachable() {
+async fn a_refused_key_is_a_credential_not_an_unsupported_rule() {
+    let stand = Stand::new().await;
+    get_view(&stand, "data_view_unauthorized").await;
+    let error = resolved(&stand, &["#data_view:dv-1"]).await.unwrap_err();
+    assert!(
+        matches!(error, ConnectorError::Authentication { .. }),
+        "{error:?}"
+    );
+    assert_eq!(
+        error.to_string(),
+        "Elastic refused the credential for the data view read on elastic-soc (HTTP 401)"
+    );
+    assert!(!format!("{error:?}").contains(VENDOR_WORDS));
+    assert_eq!(stand.received().await.len(), 1);
+}
+
+#[tokio::test]
+async fn a_view_that_is_not_answered_in_time_is_the_reads_timeout_sent_once() {
     let stand = Stand::timed(1).await;
     Mock::given(method("GET"))
         .and(path(VIEW_GET))
         .respond_with(answer("data_view_ok").set_delay(Duration::from_secs(4)))
         .mount(&stand.server)
         .await;
-    assert_eq!(
-        resolved(&stand, &["#data_view:dv-1"]).await.unwrap(),
-        Err(UnsupportedScope::DataViewUnreadable)
-    );
+    let error = resolved(&stand, &["#data_view:dv-1"]).await.unwrap_err();
+    assert!(matches!(error, ConnectorError::Timeout { .. }), "{error:?}");
+    assert_eq!(stand.received().await.len(), 1);
+}
+
+#[tokio::test]
+async fn a_cancelled_run_passes_through_resolving_a_view_and_sends_nothing() {
+    let stand = Stand::new().await;
+    stand.cancel.cancel();
+    let error = resolved(&stand, &["#data_view:dv-1"]).await.unwrap_err();
+    assert!(matches!(error, ConnectorError::Cancelled), "{error:?}");
+    assert!(stand.received().await.is_empty());
 }
 
 #[tokio::test]
@@ -2381,4 +2436,44 @@ async fn a_data_view_without_runtime_fields_is_searched_over_its_title_through_t
             "POST /sysmon-*,audit-*/_search".to_owned()
         ]
     );
+}
+
+/// The read of the view that did not answer is mapped as a search that did not:
+/// a rate limit is the quota and a gateway answer a timeout, each an
+/// `incomplete` measurement with nothing searched, and one `GET`; a refused key
+/// is the credential (`unreachable`, `credentials`), never an unsupported rule.
+#[tokio::test]
+async fn a_view_the_tenant_did_not_answer_ends_the_execution_as_a_search_would() {
+    use opentide_compile::backtest::LowerBound;
+    for (name, bound) in [
+        ("data_view_rate_limited", LowerBound::QuotaExhausted),
+        ("data_view_unavailable", LowerBound::TimedOut),
+        ("data_view_bad_gateway", LowerBound::TimedOut),
+    ] {
+        let stand = Stand::new().await;
+        get_view(&stand, name).await;
+        let measured = run_replay(&stand).await.unwrap();
+        assert!(
+            measured.lower_bound.contains(&bound),
+            "{name}: {measured:?}"
+        );
+        assert_eq!(measured.queries_sent, 0, "{name}");
+        assert_eq!(
+            stand.received().await,
+            [format!("GET {VIEW_GET}")],
+            "{name}"
+        );
+    }
+    let stand = Stand::new().await;
+    get_view(&stand, "data_view_unauthorized").await;
+    let error = run_replay(&stand).await.unwrap_err();
+    assert!(
+        matches!(
+            &error,
+            ExecError::Connector(ConnectorError::Authentication { .. })
+        ),
+        "{error:?}"
+    );
+    assert_eq!(error.reason(), "credentials");
+    assert_eq!(stand.received().await, [format!("GET {VIEW_GET}")]);
 }

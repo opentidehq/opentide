@@ -23,7 +23,7 @@
 //!   Whether the text is valid is Graylog's answer (a `400` is
 //!   [`ConnectorError::Refused`]).
 //! - **Streams** are the request's `scope`, the aliases the rule's block
-//!   names, resolved to ids as deploy resolves them ([`stream_ids`]), and
+//!   names, resolved to ids as deploy resolves them (`stream_ids`), and
 //!   the tenant's `streams` when the block names none (as deploy does). A
 //!   source count with no `scope` uses its `SourceFilter::sources`, then the
 //!   tenant's. A rule with `stream_categories` is unsupported at extraction: the

@@ -418,6 +418,19 @@ mod tests {
         assert!(!text.contains("## "), "{text}");
     }
 
+    /// A rule the tenant holds as an open pull request's version is under its
+    /// own heading, with the advice that it is not drift, and is not counted
+    /// as an object out of step.
+    #[test]
+    fn an_inflight_rule_is_explained_as_not_drift() {
+        let text = render(&[finding("inflight", Vec::new())], "9.9.9");
+        assert!(
+            text.contains("## Held as an open pull request's version (1)\n\nThe tenant holds the version an open pull request deployed with PREVIEW, not the committed one. It is not drift: the rule settles when the pull request merges.\n\n"),
+            "{text}"
+        );
+        assert!(text.contains("# opentide drift: tenants in sync"), "{text}");
+    }
+
     #[test]
     fn unread_rules_are_never_called_in_sync() {
         let text = render(

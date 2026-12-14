@@ -1969,6 +1969,63 @@ mod tests {
         assert!(!deploy_writes(&deployed, Some(&held)).unwrap());
     }
 
+    /// What the tenant leaves out is `null`, `""`, `[]` and `{}`: each is
+    /// dropped from an IOC, and nothing else is (`false` and `0` are values).
+    #[test]
+    fn an_ioc_keeps_only_the_members_the_tenant_does_not_leave_out() {
+        let report = serde_json::from_value::<Json>(serde_json::json!({
+            "title": "t",
+            "iocs_v2": [{
+                "id": "a", "match_type": "query", "values": ["x"],
+                "field": null, "link": "", "extra": [], "nested": {},
+                "flag": false, "count": 0
+            }]
+        }))
+        .unwrap();
+        let held = explainable(&report);
+        let ioc = held.get("iocs_v2").and_then(|iocs| iocs.get("a")).unwrap();
+        assert_eq!(
+            ioc.to_compact(),
+            r#"{"count":0,"flag":false,"id":"a","match_type":"query","values":["x"]}"#
+        );
+        for empty in [
+            Json::Null,
+            Json::Str(String::new()),
+            Json::Array(Vec::new()),
+        ] {
+            assert!(left_out(&empty), "{empty:?}");
+        }
+        assert!(left_out(&Json::Object(
+            opentide_compile::json::Object::new()
+        )));
+        assert!(!left_out(&Json::Int(0)));
+    }
+
+    /// Lists are compared item by item with [`same`]'s own rules: `8` is
+    /// `8.0` inside a list, and a list of another length is not the same.
+    #[test]
+    fn lists_are_the_same_item_by_item_by_value() {
+        let eight = serde_json::json!([8]);
+        let eight_float = serde_json::json!([8.0]);
+        assert!(same(Some(&eight), Some(&eight_float)));
+        assert!(same(
+            Some(&serde_json::json!([{"a": null}])),
+            Some(&serde_json::json!([{}]))
+        ));
+        assert!(!same(
+            Some(&serde_json::json!([1])),
+            Some(&serde_json::json!([1, 2]))
+        ));
+        assert!(!same(
+            Some(&serde_json::json!([1, 2])),
+            Some(&serde_json::json!([2, 1]))
+        ));
+        assert!(unchanged(
+            &serde_json::json!({"values": [8]}),
+            &serde_json::json!({"values": [8.0]})
+        ));
+    }
+
     /// Drift asks the auditor whether it wants the compiled body: this one
     /// does, and the trait's default is no.
     #[test]
