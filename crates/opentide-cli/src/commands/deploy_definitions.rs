@@ -1069,6 +1069,26 @@ mod tests {
         (dir, workspace)
     }
 
+    #[test]
+    fn a_rule_deploy_sends_the_entries_the_rule_names_and_no_others() {
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../tests/golden/fixtures/deploy-falco-definitions");
+        let workspace = Workspace::open_os(Some(root)).unwrap();
+        let owned = Owned::new(
+            &opentide_schema::vocab::Vocabularies::bundled(),
+            &workspace.configuration().resolved,
+        )
+        .unwrap();
+        let tune = "00000000-0000-4000-8099-000000000310";
+        // The rule's condition names `ci_runners`: that list is sent with it,
+        // and neither the macro it appends to nor the switched-off list is.
+        let sent = entries_sent_with_rule(&workspace, &owned, "eu3", tune).unwrap();
+        assert_eq!(sent.into_iter().collect::<Vec<_>>(), ["ci_runners"]);
+        // A rule the workspace does not hold names nothing.
+        let none = entries_sent_with_rule(&workspace, &owned, "eu3", "no-such-rule").unwrap();
+        assert!(none.is_empty());
+    }
+
     fn recorded_item(name: &str, kind: Kind, append: bool, text: &str, id: &str) -> Item {
         let mut item = writes(name, kind, append, text);
         item.recorded = Some(StateEntry::new(&item.key, id, Some(1)));
