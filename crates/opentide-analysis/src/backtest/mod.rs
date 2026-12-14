@@ -20,6 +20,7 @@
 
 use opentide_core::LanguageId;
 
+mod classify;
 pub mod cql;
 pub mod exabeam;
 pub mod kql;
@@ -35,6 +36,12 @@ pub enum QueryShape {
     /// Filters and projections only: no aggregation, join, `take`, `top` or
     /// `sample`. Its result over the whole span is the union of what each run
     /// sees, so one query over the span replaces one per run.
+    ///
+    /// **Planner contract:** this says nothing about the clock. A row-wise query for which
+    /// [`time_relative`] is `true` must not be folded: its `ago(1h)` or `earliest=` is part of
+    /// what it selects, so one query over the whole span would not return what each run sees. The
+    /// planner sends it run by run, rebased ([`rebase`]), or as written with the note
+    /// `time_relative_query`.
     RowWise,
     /// An aggregation, join, `take`, `top` or `sample`: it is sent once per
     /// run.
@@ -84,6 +91,13 @@ pub enum NotRebasable {
 }
 
 /// How `text`, a query in `language`, relates to the rows each run sees.
+///
+/// Text that does not parse, text with no query in it (the empty text) and a query that uses
+/// what the tree does not show (a macro, a stored function) is never [`QueryShape::RowWise`].
+///
+/// **A [`QueryShape::RowWise`] query for which [`time_relative`] is `true` must not be folded**
+/// into one query over the span: its time functions are part of what it selects. Read both
+/// before choosing a plan.
 pub fn classify(language: LanguageId, text: &str) -> QueryShape {
     match language {
         LanguageId::Kql => kql::classify(text),
@@ -150,13 +164,8 @@ mod tests {
         NOW.parse().unwrap()
     }
 
-    const WITH_FILES: [LanguageId; 5] = [
-        LanguageId::Kql,
-        LanguageId::Spl,
-        LanguageId::Cql,
-        LanguageId::Exabeam,
-        LanguageId::Lucene,
-    ];
+    /// The languages with a file whose body 06b has not filled yet.
+    const WITH_FILES: [LanguageId; 3] = [LanguageId::Cql, LanguageId::Exabeam, LanguageId::Lucene];
 
     const WITHOUT_FILES: [LanguageId; 6] = [
         LanguageId::Esql,
@@ -208,6 +217,72 @@ mod tests {
                 "{language:?}"
             );
         }
+    }
+
+    #[test]
+    fn kql_is_dispatched_to_its_file() {
+        assert_eq!(
+            classify(LanguageId::Kql, "T | where a == 1"),
+            QueryShape::RowWise
+        );
+        assert_eq!(
+            classify(LanguageId::Kql, "T | summarize count()"),
+            QueryShape::Aggregating
+        );
+        assert!(time_relative(LanguageId::Kql, "T | where t > ago(1h)"));
+        assert_eq!(
+            rebase(LanguageId::Kql, "T | where t > ago(1h)", now()),
+            Ok(Rebase::Rewritten {
+                text: "T | where t > datetime(2026-12-04T01:00:00Z) - 1h".to_owned(),
+                substitutions: 1
+            })
+        );
+    }
+
+    #[test]
+    fn spl_is_dispatched_to_its_file() {
+        assert_eq!(
+            classify(LanguageId::Spl, "index=main | where a=1"),
+            QueryShape::RowWise
+        );
+        assert_eq!(
+            classify(LanguageId::Spl, "index=main | stats count"),
+            QueryShape::Aggregating
+        );
+        assert!(time_relative(LanguageId::Spl, "index=main earliest=-1h"));
+        assert_eq!(
+            rebase(LanguageId::Spl, "index=main earliest=-1h", now()),
+            Ok(Rebase::JobParameter)
+        );
+    }
+
+    #[test]
+    fn a_query_is_read_by_the_language_it_is_told_to_be_in() {
+        // `take 10` is a KQL operator; to SPL it is no command of the catalog, to Falco no query.
+        assert_eq!(
+            classify(LanguageId::Kql, "T | take 10"),
+            QueryShape::Aggregating
+        );
+        assert_eq!(
+            classify(LanguageId::Falco, "T | take 10"),
+            QueryShape::Unknown
+        );
+    }
+
+    #[test]
+    fn each_reason_says_what_blocks_the_rebase() {
+        assert_eq!(
+            NotRebasable::Shadowed.to_string(),
+            "a name the query binds shadows a function that reads the clock"
+        );
+        assert_eq!(
+            NotRebasable::Malformed.to_string(),
+            "the query is malformed where it reads the clock"
+        );
+        assert_eq!(
+            NotRebasable::Generator.to_string(),
+            "the query generates events by the real clock"
+        );
     }
 
     #[test]

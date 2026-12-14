@@ -14,7 +14,7 @@
 //! - `<platform>.rs` is checked against its own list;
 //! - the files of a directory `<platform>/` are checked against the list in
 //!   `<platform>/mod.rs`;
-//! - the shared files (`mod.rs`, `plan.rs`, `exec.rs`, `cache.rs`) are checked
+//! - the shared files (`mod.rs`, `plan/`, `exec.rs`, `cache.rs`) are checked
 //!   against every platform's list together.
 //!
 //! The text read is the file's code: its `FORBIDDEN` declaration (where the
@@ -40,7 +40,14 @@ use std::path::Path;
 const ALLOWED_WRITES: &[(&str, &str)] = &[];
 
 /// The shared files of `src/backtest/`: checked against every list.
-const SHARED: [&str; 4] = ["mod.rs", "plan.rs", "exec.rs", "cache.rs"];
+const SHARED: [&str; 6] = [
+    "mod.rs",
+    "plan/mod.rs",
+    "plan/chunk.rs",
+    "plan/phase.rs",
+    "exec.rs",
+    "cache.rs",
+];
 
 const DECLARATION: &str = "pub(crate) const FORBIDDEN: &[&str] = &[";
 
@@ -398,7 +405,7 @@ fn the_shared_files_answer_to_every_platforms_list() {
         "pub(crate) const FORBIDDEN: &[&str] = &[\"events/definitions\"];\n",
     );
     for (shared, string) in [
-        ("plan.rs", "events/definitions"),
+        ("plan/mod.rs", "events/definitions"),
         ("exec.rs", "_bulk_action"),
     ] {
         let bad = file(shared, &format!("fn f() {{ send(\"{string}\"); }}\n"));

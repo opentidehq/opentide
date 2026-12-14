@@ -1,0 +1,8 @@
+{
+  "field": "query",
+  "held": "activity_type:\"app-login\" AND outcome:\"fail\" AND NOT src_ip:[10.0.0.0/8]",
+  "text": "activity_type:\"app-login\" AND outcome:\"fail\" AND NOT src_ip:[10.0.0.0/8]",
+  "index": [
+    1
+  ]
+}

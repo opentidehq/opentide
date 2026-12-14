@@ -105,19 +105,16 @@ pub fn extract(
 mod tests {
     use super::*;
 
-    /// Each platform's file answers for itself: the eleven that have a
-    /// backtest are not modelled yet, and say which function; the three that
-    /// have none are unsupported.
+    /// Each platform's file answers for itself: the seven that are not filled
+    /// in yet say which function; the three that have no backtest are
+    /// unsupported. (Sentinel, Defender, Splunk and Elastic are filled in by
+    /// 04a and tested in their own files and `tests/backtest_extract_a.rs`.)
     #[test]
     fn each_platform_dispatches_to_its_own_file() {
         let not_modelled = [
-            (PlatformId::Sentinel, "extract::sentinel"),
-            (PlatformId::MicrosoftDefender, "extract::microsoft_defender"),
-            (PlatformId::Splunk, "extract::splunk"),
             (PlatformId::SentinelOne, "extract::sentinel_one"),
             (PlatformId::Crowdstrike, "extract::crowdstrike"),
             (PlatformId::CarbonBlackCloud, "extract::carbon_black"),
-            (PlatformId::Elastic, "extract::elastic"),
             (PlatformId::Graylog, "extract::graylog"),
             (PlatformId::Exabeam, "extract::exabeam"),
             (PlatformId::GoogleSecops, "extract::google_secops"),
@@ -141,7 +138,7 @@ mod tests {
                 "{platform}"
             );
         }
-        assert_eq!(not_modelled.len() + 3, PlatformId::ALL.len());
+        assert_eq!(not_modelled.len() + 3 + 4, PlatformId::ALL.len());
     }
 
     /// What `--plan` and the platforms table read is the registry: a platform

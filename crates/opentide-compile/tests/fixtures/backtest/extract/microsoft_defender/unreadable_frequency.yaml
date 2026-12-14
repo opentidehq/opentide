@@ -1,0 +1,6 @@
+# Source: https://learn.microsoft.com/en-us/defender-xdr/custom-detection-rules
+# Behaviour: a frequency that is not NRT, <n>H or <n>D is unsupported, naming the field
+block:
+  query: DeviceProcessEvents | where FileName =~ 'powershell.exe'
+  schedule:
+    frequency: PT1H

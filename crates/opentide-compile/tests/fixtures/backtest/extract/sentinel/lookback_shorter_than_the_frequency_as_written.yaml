@@ -1,0 +1,9 @@
+# Source: https://learn.microsoft.com/en-us/azure/sentinel/create-analytics-rules
+# Behaviour: validate rejects a lookback shorter than the frequency; extraction returns the schedule as written
+block:
+  query: SecurityEvent | where EventID == 4625
+  scheduling:
+    frequency: PT2H
+    lookback: PT1H
+  grouping:
+    event: SingleAlert

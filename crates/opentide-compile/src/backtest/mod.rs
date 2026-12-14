@@ -15,6 +15,7 @@
 //! | Module | Holds | Filled by |
 //! |---|---|---|
 //! | [`window`] | [`Window`] (whole UTC days) | 00 |
+//! | [`sample`] | the cost bound's stratified sample and its estimator | 07 |
 //! | [`schedule`] | [`Schedule`], [`Run`], [`Runs`] | 04 (the runs) |
 //! | [`alert_model`] | [`AlertModel`] and its parts | 00 |
 //! | [`observation`] | [`Observation`], [`Alert`], [`Daily`], [`Peak`] | 00 |
@@ -102,6 +103,7 @@ pub mod extract;
 pub mod gate;
 pub mod observation;
 pub mod result;
+pub mod sample;
 pub mod schedule;
 pub mod simulate;
 pub mod window;

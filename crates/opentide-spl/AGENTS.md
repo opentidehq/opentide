@@ -7,7 +7,7 @@ The files are the roles of ADR 0017's layout
 ([`docs/internal/adr/0017-language-crate-layout.md`](../../docs/internal/adr/0017-language-crate-layout.md)),
 and `cargo xtask check-languages` holds them there. `lib.rs` is the API and its dispatch;
 `syntax.rs` the kinds, the rowan language and the `T!` macro (it re-exports `lex`, `parse`,
-`GRAMMAR`, `MAX_DEPTH` and `analyze`, where the tests find them); `lexer.rs` the lexer;
+`GRAMMAR`, `MAX_DEPTH` and `analyze`, where the tests find them; `syntax_tree` is the tree of a query that parses clean, which `opentide-analysis`'s `backtest` reads, #3642); `lexer.rs` the lexer;
 `parser.rs` the grammar's entry point and pipeline, with a module per family in `parser/`
 (`search.rs`, `expr.rs`, `stats.rs`, `table.rs`, `rest.rs`); `check.rs` the analysis and its
 one walk of the tree (the `TreeIndex`), which hands each token to `highlight.rs` for its

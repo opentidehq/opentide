@@ -1,0 +1,8 @@
+{
+  "field": "query",
+  "held": "source:okta @evt.name:user.session.start @evt.outcome:FAILURE @usr.email:*@example.com",
+  "text": "source:okta @evt.name:user.session.start @evt.outcome:FAILURE @usr.email:*@example.com",
+  "index": [
+    0
+  ]
+}

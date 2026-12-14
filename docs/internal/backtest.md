@@ -101,10 +101,27 @@ replacement of one function body inside one file.
 | `correlate::correlate` | `(&AlertModel, &[Observation]) -> Result<Vec<Observation>, SimError>` | `simulate/correlate.rs` | 05b |
 | `budget::resolve` | `(&BacktestConfig, &RuleFacts, today: Date) -> Result<ResolvedBudget, NotModelled>` | `budget.rs` | 02 |
 | `gate::grade` | `(&Measurement, &ResolvedBudget, Option<&Measurement>, &GateContext) -> Result<Graded, NotModelled>` | `gate.rs` | 03 |
-| `analysis::backtest::classify` and the rest | `(LanguageId, &str) -> QueryShape`, `time_relative`, `rebase`, `source_filter`, each dispatching to a language's file | `backtest/{kql,spl,cql,exabeam,lucene}.rs` | 06a, 06b |
+| `analysis::backtest::classify` and the rest | `(LanguageId, &str) -> QueryShape`, `time_relative`, `rebase` (`-> Result<Rebase, NotRebasable>`, below), `source_filter`, each dispatching to a language's file | `backtest/{kql,spl,cql,exabeam,lucene}.rs` | 06a, 06b |
 | `plan::plan` | `(&PlanInput) -> Result<Plan, NotModelled>`; a `PlannedQuery` holds its `PlannedRequest` (rows, bins, source or native, with text and language), its label and its `(phase, run)` | `plan/mod.rs` | 07 |
 | `exec::execute` | `(&dyn Backtester, TenantContext, &Plan, ExecInput) -> BoxFuture<Result<Measurement, ExecError>>`; `ExecInput` holds the window, the time budget left of `timeout`, and the cache | `exec.rs` | 08 |
 | `CacheKey::of` | `(&Json, &AlertModel, &str, &Window) -> Result<CacheKey, NotModelled>` | `cache.rs` | 08 |
+
+`rebase` returns `Result<Rebase, NotRebasable>` (changed in 06a, #3642, with the orchestrator's approval; nothing
+called it before):
+
+| | Meaning | What the caller does |
+|---|---|---|
+| `Rebase::Rewritten { text, substitutions }` | The time functions were moved to the run's instant (KQL: `now()` to `datetime(<t>)`, `ago(d)` to `datetime(<t>) - d`); `substitutions` counts them, 0 when the query reads no clock | Send `text` |
+| `Rebase::JobParameter` | The platform takes the instant as a job parameter (Splunk's `now`, `earliest_time`, `latest_time`) | Send the query as it is, and the instant as the job's parameter (11c) |
+| `NotRebasable::Unsupported` | No rebasing for this language (yet), or the text hides what it reads (a Splunk macro, a KQL stored function) | Replay as written, `estimated`, note `time_relative_query` |
+| `NotRebasable::Shadowed` | The query binds `now` or `ago` itself (`let ago = ...`, a parameter) | The same |
+| `NotRebasable::Malformed` | The text does not parse, has no query (the empty text), or a clock call has arguments the language does not give it (`ago()`) | The same; `validate` reports the text |
+| `NotRebasable::Generator` | The query generates rows by the real clock (`makeresults`, `gentimes`, `reltime`, `time()`) | The same |
+
+A `QueryShape::RowWise` query for which `time_relative` is `true` is not folded: its time functions are part of what it
+selects, so one query over the span would not return what each run sees (the planner's contract, stated on `classify`
+and on `QueryShape::RowWise`). Text that does not parse or holds no query is `QueryShape::Unknown`, `time_relative`
+`true` and `Malformed`, in every language.
 
 Three signatures differ from the epic's first sketch because a stub cannot return a value it does not have:
 `budget::resolve` and `gate::grade` return `Result<_, NotModelled>` (the fills keep the `Result`, which gives
@@ -212,6 +229,34 @@ for the implementation.
    **semantics** fixtures (alert models, platforms) originate here and are copied to the specifications
    repository later, as drift's were.
 
+## 6a. What the simulator decides (issue 05a)
+
+Where the spec leaves a choice, `simulate::simulate` takes this one; each is held by a test or a fixture
+(`crates/opentide-compile/tests/fixtures/backtest/simulate/`, which the specifications repository copies).
+
+- **Order of a run:** the unit makes candidates of the rows not seen before, the trigger judged on the **raw**
+  result count (per group: the group's raw count) before deduplication and throttling; the previous run's fold
+  joins them; suppression; the per-run cap. Alerts are raised at the run time and counted in the UTC calendar
+  day of it (so a clipped window that starts mid-day still buckets at midnight). A run outside the window by its
+  run time is not walked.
+- **State is opened by an alert.** A document or entity is seen, and a suppression window opens, only for an
+  alert the run raised: a candidate the cap dropped has raised none, so Elastic's `max_alerts` leaves the
+  document to a later overlapping run. A summary alert marks the rows it summarises seen and opens no group.
+- **Trigger.** Per run, a count of the results of the read span. A trigger met by zero results raises one alert
+  for a per-run unit and none for a per-result unit. For a per-group unit it is judged on each group's rows.
+- **Cap.** `Summary`: `n - 1` alerts and a summary, `n` in all, none for `n = 0`. `Fold`: the rest are raised
+  in the next run, ahead of its own; what is left after the last run is lost.
+- **Suppression** runs from the alert and ends at `start + duration` exactly (an alert there is raised);
+  suppressed results do not extend it. Whole rule: the rule stops (Sentinel), so a run raises all its alerts and
+  the window opens at the run. Per group: the first alert of a group in a run wins (Splunk, SecOps). A result
+  without the field is one group of the empty value (Splunk's page is silent: **unverified**). Because the
+  whole-rule window is per run, a longer duration can raise the count of a run with several alerts, so the
+  monotone property is stated for one alert per run or per group.
+- **Per event** has no runs: each row in the window is a run of its own at its own time, without trigger or cap.
+- **Guardrail:** more than `outcomes` in a UTC day when `per` is a day, else in any span of `per`; never when
+  not verified.
+- **Not here:** open signals (`dedup = OpenSignal`) and correlation return `NotModelled` until 05b.
+
 ## 7. Verus
 
 Rule 1 of `.agents/skills/verus/SKILL.md` (exact arithmetic) puts `Window::ending_before` in scope: its
@@ -272,3 +317,43 @@ sub-query whose source filter is known.
 **Verus.** The chunk tiling is rule 1; it is held by the property test `chunk::tests::the_chunks_tile_the_span`
 and the planner's tiling test, not proved: the loop's bounds are timestamp arithmetic in 128-bit nanoseconds,
 and a proof is a follow-up if the maintainers want one.
+
+## 04a. Schedule and alert model: Sentinel, Defender, Splunk, Elastic
+
+Issue [#3637](https://github.com/opentidehq/opentide/issues/3637) fills `extract/{sentinel,microsoft_defender,splunk,elastic}.rs`.
+Each reads the block as `rule_for_tenant` yields it (an ordered `Json`), never the typed model, so that a field a
+block lacks is a typed `Unsupported::Kind` naming it, not a default made up here.
+
+**Three additions to `Extracted`** (the scaffold had no place for what the spec asks the plan to print):
+
+| Field | Holds | Used by |
+|---|---|---|
+| `unverified: Vec<String>` | One sentence for each behaviour the model leaves off or takes as stated until a probe or calibration settles it (the spec's **(unverified)**), which `--plan` prints | Sentinel's 5 m delay and 150/30 cap; Defender's 150 cap and entity dedup (modelled off, RFC question 13); Splunk's snaps, cron zone and unset `trigger.type`; Elastic's timestamp override, threshold repeat and `doNotSuppress` |
+| `not_counted: Option<String>` | Why the rule's alerts are reported beside the budget, not counted | Elastic `building_block` |
+| `append_search: Option<String>` | SPL the planner appends to the replayed search | Splunk `trigger.condition = custom` |
+
+**What each platform reads.**
+
+- **Sentinel.** Durations through `opentide_core::duration::SENTINEL`, the grammar `validate` and deploy share.
+  Scheduled: every `frequency`, `lookback`, 5 m delay, event clock. NRT: 1 m, 1 m, 2 m, ingest clock, `trigger`
+  ignored. `AlertPerResult` caps at 150 (NRT 30), past it a summary. `alert.suppression` is the whole rule.
+  Bounds (5 m, 14 d, lookback at least the frequency) are `validate`'s: the schedule is returned as written.
+- **Defender.** `Duration::parse` and the `DEFENDER_XDR_LOOKBACKS` table deploy uses; `reads_defender_xdr` places a
+  query on the Defender XDR tables. A query that does not parse falls to one frequency back and says so. The
+  retention is 30 days when the query reads a Defender XDR table, else unstated.
+- **Splunk.** Every path read is in `splunk::read` (RFC 0030 renames them). A `lookback` goes through
+  `splunk::splunk_timerange`, so the tenant's `allow_skew` and `schedule_offset` stretch and move it exactly as
+  deploy writes `dispatch.earliest_time`; an explicit `earliest` is the block's own and wins. A frequency is an
+  interval (the minute deploy draws is the run's anchor, which `--phases` varies); a cron is a `Cron` schedule in
+  UTC. A time modifier with no fixed length (`-1mon`), an absolute time, `number of hosts` and `drops by` /
+  `rises by` are `Unsupported::Kind`.
+- **Elastic.** `elastic_seconds` for `interval`, `lookback` and `suppression.duration`; the window is
+  `interval + lookback`, as deploy sends `from`. Documents deduplicate by document except an ES|QL query
+  without `METADATA _id`. `machine_learning` is `Unsupported` until the Elastic backtester (11b) settles what the
+  vendor's engine replays (RFC 0023 A.13).
+
+**Fixtures.** `crates/opentide-compile/tests/fixtures/backtest/extract/<platform>/<case>.yaml` with the expected
+`<case>.json` beside it; the header comment names a vendor source (a URL from RFC 0023's references) and the
+behaviour. `tests/backtest_extract_a.rs` runs every file as a case and refuses a header with no URL source or an
+expected file with no case. `BACKTEST_BLESS=1` rewrites expected files for the reviewer to read in the diff.
+The URLs are the RFC's references; the cases were not re-verified against the live pages in this issue.

@@ -1,0 +1,60 @@
+{
+  "behaviour": "Graylog hopping window (window > every): one event per message per hop; event_limit caps a run",
+  "source": "RFC 0023 Appendix A.9: 'a longer window gives hopping windows, and Graylog raises an event per message per hop'; event_limit 1 to 1,000 (filters only). Graylog docs, 'Event Definitions'.",
+  "verified": true,
+  "window": {
+    "from": "2026-12-01T00:00:00Z",
+    "to": "2026-12-03T00:00:00Z"
+  },
+  "model": {
+    "unit": "per_result",
+    "cap": {
+      "n": 2,
+      "past": "drop"
+    }
+  },
+  "read": {
+    "lookback": "15m",
+    "delay": "0s"
+  },
+  "cases": [
+    {
+      "name": "message_read_by_three_hops",
+      "runs": {
+        "first": "2026-12-01T10:05:00Z",
+        "every": "5m",
+        "count": 6
+      },
+      "observations": [
+        {
+          "at": "2026-12-01T10:01:00Z",
+          "count": 1
+        }
+      ],
+      "expected": {
+        "daily": [
+          3,
+          0
+        ]
+      }
+    },
+    {
+      "name": "event_limit_drops_the_rest",
+      "runs": [
+        "2026-12-01T10:05:00Z"
+      ],
+      "observations": [
+        {
+          "at": "2026-12-01T10:01:00Z",
+          "count": 5
+        }
+      ],
+      "expected": {
+        "daily": [
+          2,
+          0
+        ]
+      }
+    }
+  ]
+}

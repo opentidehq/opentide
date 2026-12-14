@@ -1,0 +1,26 @@
+{
+  "append_search": null,
+  "model": {
+    "cap": null,
+    "correlation": null,
+    "dedup": "None",
+    "group_by": [],
+    "guardrail": null,
+    "suppression": null,
+    "trigger": null,
+    "unit": "per_run"
+  },
+  "not_counted": null,
+  "retention_seconds": null,
+  "schedule": {
+    "clock": "event",
+    "delay_seconds": 0,
+    "every_seconds": 3600,
+    "kind": "interval",
+    "lookback_seconds": 86400
+  },
+  "source_note": null,
+  "unverified": [
+    "scheduling.timerange.earliest snaps to @h: the snap is ignored, and a run reads up to a unit of it more or less than the span states"
+  ]
+}

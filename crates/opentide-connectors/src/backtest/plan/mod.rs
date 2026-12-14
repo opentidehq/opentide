@@ -29,9 +29,8 @@ use crate::connector::TimeWindow;
 
 mod chunk;
 mod phase;
-mod sample;
-
-pub use sample::{Interval, Sample, Stratum};
+use opentide_compile::backtest::sample;
+pub use opentide_compile::backtest::sample::{Interval, Sample, Stratum};
 
 use chunk::{DAY_NANOS, back, instant, nanos, since, tile};
 
@@ -123,6 +122,9 @@ pub struct Phase {
     /// run-by-run replay, the sampled ones past the cost bound, the self-check's
     /// for a folded one, none for the rest.
     pub runs: Vec<Run>,
+    /// How many runs the window holds at this anchor, before sampling: what a
+    /// sample of [`Phase::runs`] is extrapolated to. 0 for a streaming rule.
+    pub population: u32,
 }
 
 /// Something a reader of `--plan` should know that is not a note of the result.
@@ -186,6 +188,10 @@ pub struct Plan {
     pub notes: Vec<Note>,
     /// What a reader should know beyond the notes.
     pub warnings: Vec<Warning>,
+    /// For a folded plan, the run-by-run plan (itself sampled past the cost
+    /// bound) that the executor runs when the self-check disagrees with the
+    /// fold (`specs/backtest.md`, Self-check). `None` for every other plan.
+    pub fallback: Option<Box<Plan>>,
 }
 
 /// The shape of a rule's queries together: row-wise only when every one is,
@@ -249,6 +255,8 @@ struct Context<'a> {
     cap: usize,
     labels: usize,
     columns: Vec<String>,
+    /// How many runs the effective window holds at the first anchor.
+    runs: u32,
 }
 
 /// A partly built plan: what each kind fills in.
@@ -262,8 +270,14 @@ struct Parts {
     notes: Vec<Note>,
 }
 
-#[allow(clippy::too_many_lines, reason = "one pass that reads top to bottom")]
 fn plan_with(input: &PlanInput<'_>, env: &Env<'_>) -> Result<Plan, NotModelled> {
+    build(input, env, false)
+}
+
+/// The plan; `per_run_only` builds the run-by-run plan whatever the rule is, for
+/// a folded plan's fallback.
+#[expect(clippy::too_many_lines, reason = "one pass that reads top to bottom")]
+fn build(input: &PlanInput<'_>, env: &Env<'_>, per_run_only: bool) -> Result<Plan, NotModelled> {
     let extracted = input.extracted;
     let schedule = &extracted.schedule;
     let lead = schedule.delay() + schedule.lookback();
@@ -320,7 +334,9 @@ fn plan_with(input: &PlanInput<'_>, env: &Env<'_>) -> Result<Plan, NotModelled> 
         .any(|query| (env.time_relative)(input.language, &replayed_text(extracted, &query.text)));
     let row_wise = input.shape == QueryShape::RowWise && !time_relative_any;
 
-    let mut kind = if native {
+    let mut kind = if per_run_only {
+        PlanKind::RunByRun
+    } else if native {
         PlanKind::Native
     } else if schedule.is_streaming() {
         PlanKind::Estimate
@@ -347,6 +363,7 @@ fn plan_with(input: &PlanInput<'_>, env: &Env<'_>) -> Result<Plan, NotModelled> 
         cap: usize::try_from(input.max_queries_per_rule).unwrap_or(usize::MAX),
         labels: input.queries.len().max(1),
         columns: extracted.model.columns(),
+        runs: 0,
     };
 
     let runs = if schedule.is_streaming() {
@@ -355,6 +372,10 @@ fn plan_with(input: &PlanInput<'_>, env: &Env<'_>) -> Result<Plan, NotModelled> 
         (env.runs)(&effective, Duration::ZERO)?.len()
     };
 
+    let context = Context {
+        runs: u32::try_from(runs).unwrap_or(u32::MAX),
+        ..context
+    };
     let mut parts = match kind {
         PlanKind::Native => native_parts(&context),
         PlanKind::Estimate => estimate_parts(&context),
@@ -392,6 +413,12 @@ fn plan_with(input: &PlanInput<'_>, env: &Env<'_>) -> Result<Plan, NotModelled> 
     notes.sort_unstable();
     notes.dedup();
 
+    let fallback = if kind == PlanKind::Folded {
+        Some(Box::new(build(input, env, true)?))
+    } else {
+        None
+    };
+
     Ok(Plan {
         kind,
         fidelity,
@@ -407,6 +434,7 @@ fn plan_with(input: &PlanInput<'_>, env: &Env<'_>) -> Result<Plan, NotModelled> 
         incomplete,
         notes,
         warnings,
+        fallback,
     })
 }
 
@@ -521,6 +549,7 @@ fn folded_parts(
     parts.phases = vec![Phase {
         anchor: Duration::ZERO,
         runs: phase_runs,
+        population: context.runs,
     }];
     Ok(Some(parts))
 }
@@ -578,9 +607,11 @@ fn run_by_run_parts(
     // The phases hold the replayed runs only, so a query's index is into them.
     let mut phases: Vec<Phase> = anchors
         .iter()
-        .map(|anchor| Phase {
+        .zip(&all)
+        .map(|(anchor, runs)| Phase {
             anchor: *anchor,
             runs: Vec::new(),
+            population: u32::try_from(runs.len()).unwrap_or(u32::MAX),
         })
         .collect();
     let mut time_relative_unrebased = false;
@@ -630,6 +661,7 @@ fn estimate_parts(context: &Context<'_>) -> Parts {
     parts.phases = vec![Phase {
         anchor: Duration::ZERO,
         runs: Vec::new(),
+        population: context.runs,
     }];
     let budget = (context.cap / context.labels).max(1);
     let taken = if chunks.len() > budget {
@@ -665,6 +697,7 @@ fn native_parts(context: &Context<'_>) -> Parts {
         phases: vec![Phase {
             anchor: Duration::ZERO,
             runs: Vec::new(),
+            population: context.runs,
         }],
         ..Parts::default()
     };
@@ -1450,7 +1483,8 @@ mod tests {
             plan.phases,
             [Phase {
                 anchor: Duration::ZERO,
-                runs: vec![]
+                runs: vec![],
+                population: 0
             }]
         );
     }
@@ -1946,11 +1980,88 @@ mod tests {
 
     #[test]
     fn the_shape_of_several_queries_is_the_least_row_wise_of_them() {
-        // Classification is filled in by issue 06: until then every query is
-        // unknown, and so is the rule.
-        let texts = ["T | where X".to_owned(), "T | where Y".to_owned()];
-        assert_eq!(shape_of(LanguageId::Kql, &texts), QueryShape::Unknown);
+        let row = "T | where a == 1".to_owned();
+        let agg = "T | summarize count() by a".to_owned();
+        assert_eq!(
+            shape_of(LanguageId::Kql, std::slice::from_ref(&row)),
+            QueryShape::RowWise
+        );
+        assert_eq!(
+            shape_of(LanguageId::Kql, &[row.clone(), agg.clone()]),
+            QueryShape::Aggregating
+        );
+        assert_eq!(
+            shape_of(LanguageId::Kql, &[agg, row.clone()]),
+            QueryShape::Aggregating
+        );
+        // A language with no classification is unknown, which is not row-wise.
+        assert_eq!(
+            shape_of(LanguageId::Yara, std::slice::from_ref(&row)),
+            QueryShape::Unknown
+        );
         assert_eq!(shape_of(LanguageId::Kql, &[]), QueryShape::RowWise);
+    }
+
+    // ---- population and the fallback ----------------------------------------
+
+    #[test]
+    fn each_phase_holds_its_population_before_sampling() {
+        let plan = folded_case().plan();
+        assert_eq!(plan.phases[0].population, 4032);
+        assert_eq!(plan.phases[0].runs.len(), 3);
+        let mut case = per_run_case(5 * MIN);
+        case.cap = 100;
+        let plan = case.plan();
+        assert_eq!(plan.phases[0].population, 4032);
+        assert_eq!(plan.phases[0].runs.len(), 100);
+        let mut case = per_run_case(6 * HOUR);
+        case.phases = 3;
+        let plan = case.plan();
+        assert!(plan.phases.iter().all(|phase| phase.population == 56));
+        let plan = Case::new(streaming(), QueryShape::RowWise).plan();
+        assert_eq!(plan.phases[0].population, 0);
+        assert_eq!(native_case().plan().phases[0].population, 4032);
+    }
+
+    #[test]
+    fn a_folded_plan_carries_the_run_by_run_plan_it_falls_back_to() {
+        let plan = folded_case().plan();
+        let fallback = plan.fallback.as_ref().unwrap();
+        assert_eq!(fallback.kind, PlanKind::RunByRun);
+        assert_eq!(fallback.fallback, None);
+        assert_eq!(fallback.runs, 4032);
+        // 4032 runs under a cap of 200: sampled.
+        assert_eq!(fallback.notes, [Note::Sampled]);
+        assert_eq!(fallback.queries.len(), 200);
+        assert!(fallback.queries.iter().all(|query| query.run.is_some()));
+        assert_eq!(fallback.phases[0].population, 4032);
+        // The folded plan itself is unchanged by it.
+        assert_eq!(plan.kind, PlanKind::Folded);
+        assert_eq!(plan.fidelity, Fidelity::Replayed);
+    }
+
+    #[test]
+    fn the_fallback_is_not_sampled_when_the_runs_fit_the_cost_bound() {
+        let mut case = Case::new(interval(HOUR, HOUR, Duration::ZERO), QueryShape::RowWise);
+        case.cap = 1_000;
+        let plan = case.plan();
+        let fallback = plan.fallback.unwrap();
+        assert_eq!(fallback.notes, []);
+        assert_eq!(fallback.queries.len(), 336);
+        assert_eq!(fallback.fidelity, Fidelity::Replayed);
+    }
+
+    #[test]
+    fn only_a_folded_plan_has_a_fallback() {
+        assert_eq!(per_run_case(HOUR).plan().fallback, None);
+        assert_eq!(
+            Case::new(streaming(), QueryShape::RowWise).plan().fallback,
+            None
+        );
+        assert_eq!(native_case().plan().fallback, None);
+        let mut case = folded_case();
+        case.cap = 14;
+        assert_eq!(case.plan().fallback, None);
     }
 
     /// A planned query carries what the executor sends, the sub-query it is and
