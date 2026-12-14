@@ -846,15 +846,22 @@ Severity: error. Reported by `opentide validate` (its `configuration` check) and
 
 **In `backtest.toml`**: a level is `"error"`, `"warning"`, `"info"` or `"off"` (lower case); `window` is whole days from `"1d"` to `"90d"`; `timeout` is a positive whole number and `m`, `h` or `d`; `max_queries_per_rule` is a whole number from 1; `max_exception_days` from 1 to 365; `daily_mean` and `max_increase` are numbers from 0; `daily_peak` is a whole number from 0; `grandfather` is `true` or `false`; `expires` is a date (`2027-01-15`); `rule` is a lower-case canonical UUID; `name`, `reason` and `owner` are not empty or blank. A value of the wrong type is not converted: `daily_peak = 2.5` and `grandfather = "true"` are both refused.
 
-**In `[tenants.backtest]`**: `native_jobs` is `true` or `false`; every credential is a `$NAME` or `${NAME}` placeholder naming an environment variable. The message names the key and never the value.
+**In `[tenants.backtest]`**: `native_jobs` is `true` or `false`; every credential is a `$NAME` or `${NAME}` placeholder naming an environment variable. The message names the key and never the value, since these are credentials.
 
 ### Example
 
+In `backtest.toml` (the message names the key and shows the value: the file holds no credential):
+
 ```toml
-# .opentide/configurations/backtest.toml
 [budget]
 breach = "fail"
 ```
+
+```text illustrative
+backtest_invalid_value: [budget] breach = "fail": expected one of "error", "warning", "info" or "off".
+```
+
+In a tenant's `[tenants.backtest]` table (the message never shows the value):
 
 ```text illustrative
 backtest_invalid_value: the value is not a $NAME placeholder
@@ -894,11 +901,18 @@ Severity: error. Reported by `opentide validate` (its `configuration` check) and
 
 ### Example
 
+In `backtest.toml`:
+
 ```toml
-# .opentide/configurations/backtest.toml
 [budget]
 alerts_per_day = 5
 ```
+
+```text illustrative
+backtest_unknown_key: [budget]: unknown key "alerts_per_day".
+```
+
+In a tenant's `[tenants.backtest]` table:
 
 ```text illustrative
 backtest_unknown_key: native_jobs is Datadog-only: sentinel has no historical job a backtest could run

@@ -506,7 +506,7 @@ pub type MaxQueries = Bounded<1, { u32::MAX }>;
 pub type ExceptionDays = Bounded<1, 365>;
 
 /// A number from 0 (`daily_mean`, `max_increase`): an integer or a float,
-/// never below 0 and never NaN.
+/// finite (never `nan` or `inf`) and never below 0.
 #[derive(Debug, Clone, Copy, PartialEq, Serialize)]
 #[serde(transparent)]
 pub struct NonNegativeNumber(pub f64);
@@ -514,12 +514,15 @@ pub struct NonNegativeNumber(pub f64);
 impl FromNode for NonNegativeNumber {
     fn from_node(node: Node<'_>, cx: &mut Context) -> Option<Self> {
         let number = f64::from_node(node, cx)?;
-        if number >= 0.0 {
+        // `specs/backtest.md` 1.3: a limit is a finite number. `nan` is below
+        // nothing and above nothing, `inf` never breaches and has no JSON
+        // Schema form: both are `backtest_invalid_value`.
+        if number.is_finite() && number >= 0.0 {
             return Some(Self(number));
         }
         cx.error(
             ErrorKind::InvalidValue(ValueRule::BelowMinimum),
-            crate::from_node::messages::ZERO_OR_MORE,
+            "must be a finite number from 0",
             node,
         );
         None
@@ -776,6 +779,7 @@ pub struct BudgetTable {
 /// with at least one value.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, FromNode, JsonSchema)]
 #[serde(deny_unknown_fields)]
+#[schemars(extend("minProperties" = 1))]
 pub struct ConditionsTable {
     /// Platform ids.
     #[serde(default)]
@@ -798,6 +802,15 @@ pub struct ConditionsTable {
 /// match, applied in file order.
 #[derive(Debug, Clone, PartialEq, Serialize, FromNode, JsonSchema)]
 #[serde(deny_unknown_fields)]
+#[schemars(extend("anyOf" = [
+    {"required": ["daily_mean"]},
+    {"required": ["daily_peak"]},
+    {"required": ["max_increase"]},
+    {"required": ["breach"]},
+    {"required": ["unmeasured"]},
+    {"required": ["estimated_breach"]},
+    {"required": ["grandfather"]}
+]))]
 pub struct OverrideEntry {
     /// Unique in the file; names the override in reports and replaces the
     /// entry of the same name in an earlier layer, whole.
@@ -830,6 +843,15 @@ pub struct OverrideEntry {
 /// One `[[exceptions]]` entry: a reviewed, expiring budget for one rule.
 #[derive(Debug, Clone, PartialEq, Serialize, FromNode, JsonSchema)]
 #[serde(deny_unknown_fields)]
+#[schemars(extend("anyOf" = [
+    {"required": ["daily_mean"]},
+    {"required": ["daily_peak"]},
+    {"required": ["max_increase"]},
+    {"required": ["breach"]},
+    {"required": ["unmeasured"]},
+    {"required": ["estimated_breach"]},
+    {"required": ["grandfather"]}
+]))]
 pub struct ExceptionEntry {
     /// Unique in the file; a ticket id works well. Replaces the entry of the
     /// same name in an earlier layer, whole.
@@ -1024,7 +1046,7 @@ pub struct BacktestIssue {
 pub struct Read {
     /// The layers folded into one file; `None` when a finding is an error.
     pub config: Option<BacktestConfig>,
-    /// The findings, layer by layer in file order, the date checks last.
+    /// The findings, layer by layer: each layer's, then its date findings.
     pub issues: Vec<BacktestIssue>,
 }
 
@@ -1064,6 +1086,91 @@ fn place(path: &[String]) -> String {
             }
         }
         [table, ..] => format!("[{table}]"),
+    }
+}
+
+/// The part of `path` inside its table or entry, as TOML names it:
+/// `breach`, `conditions.severity[0]`; empty for the table or entry itself.
+fn key_path(path: &[String]) -> String {
+    let inside = match path {
+        [array, index, rest @ ..]
+            if matches!(array.as_str(), "overrides" | "exceptions")
+                && index.parse::<usize>().is_ok() =>
+        {
+            rest
+        }
+        [_, rest @ ..] => rest,
+        [] => &[],
+    };
+    let mut text = String::new();
+    for part in inside {
+        if part.parse::<usize>().is_ok() {
+            text.push_str(&format!("[{part}]"));
+        } else {
+            if !text.is_empty() {
+                text.push('.');
+            }
+            text.push_str(part);
+        }
+    }
+    text
+}
+
+/// The node at `path` (keys, and list indexes as decimal strings).
+fn node_at<'n>(document: Node<'n>, path: &[String]) -> Option<Node<'n>> {
+    let mut node = document;
+    for part in path {
+        node = match (part.parse::<usize>(), node.value()) {
+            (Ok(index), Value::Seq(items)) => items.get(index)?,
+            _ => node.get(part)?,
+        };
+    }
+    Some(node)
+}
+
+/// The value at `path` as a message shows it, cut at 60 characters: nothing
+/// in `backtest.toml` is a secret, so a message may repeat what is wrong.
+fn shown_value(document: Node<'_>, path: &[String]) -> Option<String> {
+    let node = node_at(document, path)?;
+    let text = match node.value() {
+        // TOML's spelling, not YAML's `.inf`.
+        Value::Float(number) if number.is_nan() => "nan".to_owned(),
+        Value::Float(number) if number.is_infinite() => {
+            if number > 0.0 { "inf" } else { "-inf" }.to_owned()
+        }
+        _ => repr::node(node),
+    };
+    Some(if text.chars().count() > 60 {
+        let cut: String = text.chars().take(57).collect();
+        format!("{cut}...")
+    } else {
+        text
+    })
+}
+
+/// What a model error says, naming the key and the value it is about:
+/// `[budget] breach = "fail": expected one of ...`.
+fn model_message(document: Node<'_>, error: &ModelError) -> String {
+    let place = place(&error.path);
+    let Some(key) = error.path.last() else {
+        return format!("{place}: {}.", describe_error(error.kind, &error.message));
+    };
+    match error.kind {
+        ErrorKind::UnknownKey => format!("{place}: unknown key {}.", repr::quote(key)),
+        ErrorKind::Missing => format!("{place}: missing {key}."),
+        _ => {
+            let at = key_path(&error.path);
+            let at = if at.is_empty() {
+                place
+            } else {
+                format!("{place} {at}")
+            };
+            let detail = describe_error(error.kind, &error.message);
+            match shown_value(document, &error.path) {
+                Some(value) => format!("{at} = {value}: {detail}."),
+                None => format!("{at}: {detail}."),
+            }
+        }
     }
 }
 
@@ -1173,17 +1280,10 @@ fn read_layer(
     let errors = cx.into_errors();
     if !errors.is_empty() {
         for error in model_errors(&errors) {
-            let detail = match (error.kind, error.path.last()) {
-                (ErrorKind::UnknownKey, Some(key)) => {
-                    format!("unknown key {}", repr::quote(key))
-                }
-                (ErrorKind::Missing, Some(key)) => format!("missing {key}"),
-                _ => describe_error(error.kind, &error.message),
-            };
             out.push(BacktestIssue {
                 code: code_of(&error),
                 severity: Severity::Error,
-                message: format!("{}: {detail}.", place(&error.path)),
+                message: model_message(document, &error),
                 layer,
                 field_path: error.path,
             });
@@ -1196,117 +1296,154 @@ fn read_layer(
     model.filter(|_| clean)
 }
 
-/// Where an entry of the fold was written: `(layer, index in that layer)`.
-type Origin = (usize, usize);
-
 /// `entries` with `entry` put in: it replaces the entry of its name in
 /// place, or is appended (`specs/backtest.md`, Layers and trust).
-fn put_by_name<T>(entries: &mut Vec<(T, Origin)>, name: fn(&T) -> &str, entry: T, origin: Origin) {
-    match entries
-        .iter_mut()
-        .find(|(known, _)| name(known) == name(&entry))
-    {
-        Some(slot) => *slot = (entry, origin),
-        None => entries.push((entry, origin)),
+fn put_by_name<T>(entries: &mut Vec<T>, name: fn(&T) -> &str, entry: T) {
+    match entries.iter_mut().find(|known| name(known) == name(&entry)) {
+        Some(slot) => *slot = entry,
+        None => entries.push(entry),
     }
 }
 
 /// Reads `layers`, the parsed `backtest.toml` documents in order (the
 /// bundled default first, then the workspace's, then a parent instance's),
-/// checks each with every code a file decides on its own, folds them, and
-/// checks the folded exceptions against `today` (UTC) and the folded
-/// `max_exception_days`.
+/// checks each with every code a file decides on its own, and folds the ones
+/// that hold no error. A layer's own faults never hide another's, nor its
+/// own date findings: those are read from its nodes, against `today` (UTC)
+/// and the layers' last valid `max_exception_days`.
 pub fn read_layers(layers: &[Node<'_>], today: jiff::civil::Date) -> Read {
     let mut issues = Vec::new();
     let mut settings = Settings::default();
     let mut budget = Budget::default();
-    let mut overrides: Vec<(Override, Origin)> = Vec::new();
-    let mut exceptions: Vec<(Exception, Origin)> = Vec::new();
+    let mut overrides: Vec<Override> = Vec::new();
+    let mut exceptions: Vec<Exception> = Vec::new();
+    let max_days = max_exception_days(layers);
     for (layer, document) in layers.iter().enumerate() {
-        let Some(model) = read_layer(*document, layer, &mut issues) else {
+        let model = read_layer(*document, layer, &mut issues);
+        date_issues(layers, layer, max_days, today, &mut issues);
+        let Some(model) = model else {
             continue;
         };
         settings = model.backtest.over(settings);
         budget = budget.over(model.budget.budget());
-        for (index, entry) in model.overrides.iter().enumerate() {
-            put_by_name(
-                &mut overrides,
-                |entry| &entry.name,
-                entry.to_override(),
-                (layer, index),
-            );
+        for entry in &model.overrides {
+            put_by_name(&mut overrides, |entry| &entry.name, entry.to_override());
         }
-        for (index, entry) in model.exceptions.iter().enumerate() {
-            put_by_name(
-                &mut exceptions,
-                |entry| &entry.name,
-                entry.to_exception(),
-                (layer, index),
-            );
+        for entry in &model.exceptions {
+            put_by_name(&mut exceptions, |entry| &entry.name, entry.to_exception());
         }
-    }
-    for (exception, (layer, index)) in &exceptions {
-        issues.extend(date_issues(
-            exception,
-            *layer,
-            *index,
-            settings.max_exception_days,
-            today,
-        ));
     }
     let failed = issues.iter().any(|found| found.severity == Severity::Error);
     Read {
-        config: (!failed).then(|| BacktestConfig {
+        config: (!failed).then_some(BacktestConfig {
             backtest: settings,
             budget,
-            overrides: overrides.into_iter().map(|(entry, _)| entry).collect(),
-            exceptions: exceptions.into_iter().map(|(entry, _)| entry).collect(),
+            overrides,
+            exceptions,
         }),
         issues,
     }
 }
 
-/// The findings about `expires` of one exception: at most one. `expires` is
-/// the last day it applies, so the day it names is neither expired nor too
-/// far, and `max_exception_days` days from `today` is allowed.
+/// The `max_exception_days` the layers leave, read from their nodes: the last
+/// value that is a whole number from 1 to 365 (a layer with another fault
+/// still sets it), else the bundled 90.
+fn max_exception_days(layers: &[Node<'_>]) -> u32 {
+    layers
+        .iter()
+        .filter_map(|layer| {
+            let Value::Int(days) = layer.get("backtest")?.get("max_exception_days")?.value() else {
+                return None;
+            };
+            u32::try_from(days)
+                .ok()
+                .filter(|days| (1..=365).contains(days))
+        })
+        .next_back()
+        .unwrap_or_else(|| Settings::default().max_exception_days)
+}
+
+/// Whether a layer after `layer` has an exception named `name`: it replaces
+/// that of `layer`, which then applies to nothing.
+fn replaced_later(layers: &[Node<'_>], layer: usize, name: &str) -> bool {
+    layers.get(layer + 1..).is_some_and(|later| {
+        later.iter().any(|document| {
+            document
+                .get("exceptions")
+                .and_then(Node::items)
+                .is_some_and(|items| {
+                    items
+                        .iter()
+                        .any(|item| item.get("name").and_then(Node::as_str) == Some(name))
+                })
+        })
+    })
+}
+
+/// The findings about `expires` of the exceptions of `layers[layer]` that
+/// stand (no later layer replaces them): at most one each. `expires` is the
+/// last day an exception applies, so the day it names is neither expired nor
+/// too far, and `max_days` days from `today` is allowed. An `expires` that is
+/// not a date is the model's finding, not this check's.
 fn date_issues(
-    exception: &Exception,
+    layers: &[Node<'_>],
     layer: usize,
-    index: usize,
     max_days: u32,
     today: jiff::civil::Date,
-) -> Option<BacktestIssue> {
-    let at = index.to_string();
-    let path = ["exceptions", at.as_str(), "expires"];
-    let name = repr::quote(&exception.name);
-    if exception.expires < today {
-        return Some(issue(
-            codes::BACKTEST_EXCEPTION_EXPIRED,
-            Severity::Warning,
-            layer,
-            &path,
-            format!(
-                "[[exceptions]] #{}: exception {name} expired on {}, so it no longer applies.",
-                index + 1,
-                exception.expires
-            ),
-        ));
+    out: &mut Vec<BacktestIssue>,
+) {
+    let Some(entries) = layers
+        .get(layer)
+        .and_then(|document| document.get("exceptions"))
+        .and_then(Node::items)
+    else {
+        return;
+    };
+    for (index, entry) in entries.iter().enumerate() {
+        let name = entry.get("name").and_then(Node::as_str);
+        if name.is_some_and(|name| replaced_later(layers, layer, name)) {
+            continue;
+        }
+        let Some(Value::Datetime(text)) = entry.get("expires").map(Node::value) else {
+            continue;
+        };
+        let Ok(expires) = text.parse::<jiff::civil::Date>() else {
+            continue;
+        };
+        if text.len() != 10 {
+            continue;
+        }
+        let at = index.to_string();
+        let path = ["exceptions", at.as_str(), "expires"];
+        let place = format!("[[exceptions]] #{}", index + 1);
+        let which = name.map_or_else(
+            || "exception".to_owned(),
+            |name| format!("exception {}", repr::quote(name)),
+        );
+        if expires < today {
+            out.push(issue(
+                codes::BACKTEST_EXCEPTION_EXPIRED,
+                Severity::Warning,
+                layer,
+                &path,
+                format!("{place}: {which} expired on {expires}, so it no longer applies."),
+            ));
+        } else if expires
+            .since(today)
+            .is_ok_and(|away| i64::from(away.get_days()) > i64::from(max_days))
+        {
+            out.push(issue(
+                codes::BACKTEST_EXCEPTION_TOO_LONG,
+                Severity::Error,
+                layer,
+                &path,
+                format!(
+                    "{place}: {which} expires on {expires}, more than max_exception_days \
+                     ({max_days}) after today ({today})."
+                ),
+            ));
+        }
     }
-    let days_away = exception.expires.since(today).ok()?.get_days();
-    (i64::from(days_away) > i64::from(max_days)).then(|| {
-        issue(
-            codes::BACKTEST_EXCEPTION_TOO_LONG,
-            Severity::Error,
-            layer,
-            &path,
-            format!(
-                "[[exceptions]] #{}: exception {name} expires on {}, more than \
-                 max_exception_days ({max_days}) after today ({today}).",
-                index + 1,
-                exception.expires
-            ),
-        )
-    })
 }
 
 #[cfg(test)]

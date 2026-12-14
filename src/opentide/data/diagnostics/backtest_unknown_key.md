@@ -10,11 +10,18 @@ Severity: error. Reported by `opentide validate` (its `configuration` check) and
 
 ## Example
 
+In `backtest.toml`:
+
 ```toml
-# .opentide/configurations/backtest.toml
 [budget]
 alerts_per_day = 5
 ```
+
+```text
+backtest_unknown_key: [budget]: unknown key "alerts_per_day".
+```
+
+In a tenant's `[tenants.backtest]` table:
 
 ```text
 backtest_unknown_key: native_jobs is Datadog-only: sentinel has no historical job a backtest could run

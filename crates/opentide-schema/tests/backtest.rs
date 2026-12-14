@@ -13,13 +13,13 @@
 )]
 
 use std::collections::BTreeSet;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::time::Duration;
 
 use jiff::civil::{Date, date};
 use opentide_schema::configuration::backtest::{
-    BUDGET_KEYS, BacktestConfig, BacktestIssue, Budget, Conditions, Level, Read, Settings,
-    parse_duration, read_layers,
+    BUDGET_KEYS, BacktestConfig, Budget, Conditions, Level, Read, Settings, parse_duration,
+    read_layers,
 };
 use opentide_schema::configuration::checks::{self, Layers};
 use opentide_schema::configuration::resolve::{Folder, Instance, resolve};
@@ -308,8 +308,6 @@ fn budget_value(key: &str, value: &str) -> Result<Budget, Vec<&'static str>> {
     }
 }
 
-const BAD: Result<Settings, Vec<&str>> = Err(Vec::new());
-
 #[test]
 fn window_is_whole_days_from_1_to_90() {
     for (text, days) in [
@@ -330,7 +328,6 @@ fn window_is_whole_days_from_1_to_90() {
             "{bad}"
         );
     }
-    let _ = BAD;
 }
 
 #[test]
@@ -415,6 +412,8 @@ fn max_exception_days_is_1_to_365() {
 }
 
 #[test]
+/// `specs/backtest.md` 1.3: `daily_mean` and `max_increase` are finite, so
+/// `inf`, `-inf` and `nan` are `backtest_invalid_value`.
 fn daily_peak_is_an_integer_and_daily_mean_a_number() {
     assert_eq!(
         budget_value("daily_mean", "2.5").unwrap().daily_mean,
@@ -448,6 +447,11 @@ fn daily_peak_is_an_integer_and_daily_mean_a_number() {
         ("daily_mean", "-0.5"),
         ("daily_mean", "-1"),
         ("daily_mean", "nan"),
+        ("daily_mean", "inf"),
+        ("daily_mean", "+inf"),
+        ("daily_mean", "-inf"),
+        ("max_increase", "inf"),
+        ("max_increase", "nan"),
         ("daily_mean", "\"5\""),
         ("max_increase", "-2"),
         ("max_increase", "true"),
@@ -1481,15 +1485,223 @@ fn the_window_pattern_agrees_with_the_check_on_every_whole_day_count() {
     }
 }
 
+// --- review: every fault at once, messages, finite limits, the schema --------------------------
+
 #[test]
-fn an_issue_is_a_plain_value() {
-    let issue = BacktestIssue {
-        code: "backtest_unknown_key",
-        severity: Severity::Error,
-        message: "m".to_owned(),
-        layer: 0,
-        field_path: Vec::new(),
-    };
-    assert_eq!(issue.clone(), issue);
-    let _ = Path::new("");
+fn a_layers_date_findings_are_reported_beside_its_other_faults() {
+    // `breach = "fail"` drops the layer from the fold; its exception that
+    // expires too far ahead is still reported, as the reference does.
+    let read = read(&[&exception_expiring(
+        "2028-01-01",
+        "[budget]\nbreach = \"fail\"\n",
+    )]);
+    assert_eq!(
+        found(&read),
+        [
+            (
+                "backtest_invalid_value",
+                Severity::Error,
+                1,
+                path(&["budget", "breach"])
+            ),
+            (
+                "backtest_exception_too_long",
+                Severity::Error,
+                1,
+                path(&["exceptions", "0", "expires"])
+            ),
+        ]
+    );
+    assert_eq!(read.config, None);
+    // An expired exception beside a fault warns too.
+    let expired = self::read(&[&exception_expiring(
+        "2026-12-12",
+        "[budget]\nbreach = \"fail\"\n",
+    )]);
+    assert_eq!(
+        codes_of(&expired),
+        ["backtest_invalid_value", "backtest_exception_expired"]
+    );
+    assert_eq!(expired.issues[1].severity, Severity::Warning);
+}
+
+#[test]
+fn a_faulty_layers_max_exception_days_still_bounds_a_later_layers_exceptions() {
+    // Layer 1 sets 30 days and has a fault; layer 2's exception, 31 days
+    // out, is too long under 30 and not under the bundled 90.
+    let layers = [
+        "[backtest]\nmax_exception_days = 30\n[budget]\nbreach = \"fail\"\n",
+        &exception_expiring("2027-01-13", ""),
+    ];
+    let read = read(&layers);
+    assert_eq!(
+        found(&read),
+        [
+            (
+                "backtest_invalid_value",
+                Severity::Error,
+                1,
+                path(&["budget", "breach"])
+            ),
+            (
+                "backtest_exception_too_long",
+                Severity::Error,
+                2,
+                path(&["exceptions", "0", "expires"])
+            ),
+        ]
+    );
+    // A bound that is itself invalid is ignored: the bundled 90 stands, and
+    // the bad value is the model's finding.
+    let ignored = self::read(&[
+        "[backtest]\nmax_exception_days = 0\n",
+        &exception_expiring("2027-03-13", ""),
+    ]);
+    assert_eq!(found(&ignored).len(), 1);
+    assert_eq!(ignored.issues[0].code, "backtest_invalid_value");
+    // A skipped layer's own bound does not leak: a later layer's value wins.
+    let later = self::read(&[
+        "[backtest]\nmax_exception_days = 30\n[budget]\nbreach = \"fail\"\n",
+        "[backtest]\nmax_exception_days = 120\n",
+        &exception_expiring("2027-04-12", ""),
+    ]);
+    assert_eq!(codes_of(&later), ["backtest_invalid_value"]);
+}
+
+#[test]
+fn a_replaced_exceptions_dates_are_not_reported_only_the_one_that_stands() {
+    // Layer 1's DET expired; layer 2 replaces it with one that has not.
+    let expired = exception_expiring("2026-12-01", "");
+    let renewed = exception_expiring("2027-02-01", "");
+    assert_eq!(read(&[&expired, &renewed]).issues, []);
+    // The other way round, the earlier one stands as the replacement and the
+    // expired later one is the one reported, in its own layer.
+    let swapped = read(&[&renewed, &expired]);
+    assert_eq!(
+        found(&swapped),
+        [(
+            "backtest_exception_expired",
+            Severity::Warning,
+            2,
+            path(&["exceptions", "0", "expires"])
+        )]
+    );
+    // A different name is not a replacement: both are reported.
+    let other = expired.replace("name = \"E\"", "name = \"F\"");
+    let both = read(&[&expired, &other]);
+    assert_eq!(codes_of(&both), ["backtest_exception_expired"; 2]);
+}
+
+#[test]
+fn every_fault_of_a_file_includes_the_date_codes() {
+    let read = read(&[concat!(
+        "[budget]\nbreach = \"fail\"\nalerts = 1\n",
+        "[[overrides]]\nname = \"a\"\nconditions = {}\n",
+        "[[exceptions]]\nname = \"E\"\nrule = \"9f3c2a1e-0d4b-4c6e-8a2f-1b7d5e3c9a40\"\n",
+        "reason = \"r\"\nexpires = 2028-01-01\n",
+        "[[exceptions]]\nname = \"F\"\nrule = \"9f3c2a1e-0d4b-4c6e-8a2f-1b7d5e3c9a40\"\n",
+        "breach = \"off\"\nreason = \"r\"\nowner = \"o\"\nexpires = 2026-01-01\n",
+    )]);
+    let codes: BTreeSet<&str> = codes_of(&read).into_iter().collect();
+    assert_eq!(
+        codes,
+        BTreeSet::from([
+            "backtest_invalid_value",
+            "backtest_unknown_key",
+            "backtest_empty_conditions",
+            "backtest_exception_incomplete",
+            "backtest_exception_too_long",
+            "backtest_exception_expired",
+        ])
+    );
+}
+
+/// The message of the only finding of `text`.
+fn only_message(text: &str) -> String {
+    let read = read(&[text]);
+    assert_eq!(read.issues.len(), 1, "{:?}", read.issues);
+    read.issues[0].message.clone()
+}
+
+#[test]
+fn a_model_error_names_the_key_and_shows_the_value() {
+    assert_eq!(
+        only_message("[budget]\nbreach = \"fail\"\n"),
+        "[budget] breach = \"fail\": expected one of \"error\", \"warning\", \"info\" or \"off\"."
+    );
+    assert_eq!(
+        only_message("[backtest]\nmax_queries_per_rule = 0\n"),
+        "[backtest] max_queries_per_rule = 0: must be a whole number from 1 to 4294967295."
+    );
+    assert_eq!(
+        only_message("[backtest]\nmax_exception_days = 0\n"),
+        "[backtest] max_exception_days = 0: must be a whole number from 1 to 365."
+    );
+    assert_eq!(
+        only_message("[backtest]\nwindow = \"91d\"\n"),
+        "[backtest] window = \"91d\": expected whole days from \"1d\" to \"90d\"."
+    );
+    assert_eq!(
+        only_message("[budget]\ndaily_peak = 2.5\n"),
+        "[budget] daily_peak = 2.5: expected an integer."
+    );
+    for (written, shown) in [
+        ("inf", "inf"),
+        ("+inf", "inf"),
+        ("-inf", "-inf"),
+        ("nan", "nan"),
+    ] {
+        assert_eq!(
+            only_message(&format!("[budget]\ndaily_mean = {written}\n")),
+            format!("[budget] daily_mean = {shown}: must be a finite number from 0.")
+        );
+    }
+    assert_eq!(
+        only_message("[budget]\ngrandfather = \"true\"\n"),
+        "[budget] grandfather = \"true\": expected a boolean."
+    );
+    assert_eq!(
+        only_message("[budget]\nalerts_per_day = 5\n"),
+        "[budget]: unknown key \"alerts_per_day\"."
+    );
+    assert_eq!(
+        only_message(
+            "[[overrides]]\nname = \"a\"\nconditions = { severity = [1] }\nbreach = \"off\"\n"
+        ),
+        "[[overrides]] #1 conditions.severity[0] = 1: expected a string."
+    );
+    assert_eq!(
+        only_message("[[overrides]]\nconditions = { severity = [\"High\"] }\nbreach = \"off\"\n"),
+        "[[overrides]] #1: missing name."
+    );
+    // Two keys of one table never read alike.
+    assert_ne!(
+        only_message("[backtest]\nmax_queries_per_rule = 0\n"),
+        only_message("[backtest]\nmax_exception_days = 0\n")
+    );
+    // A long value is cut.
+    let long = "x".repeat(100);
+    let message = only_message(&format!("[budget]\nbreach = \"{long}\"\n"));
+    assert!(
+        message.starts_with("[budget] breach = \"xxxxxxxx"),
+        "{message}"
+    );
+    assert!(message.contains("...: expected one of"), "{message}");
+    assert!(message.len() < 140, "{message}");
+}
+
+#[test]
+fn the_schema_says_a_condition_and_a_budget_key_are_needed() {
+    let schema = configuration_schema("backtest.toml").unwrap();
+    assert_eq!(schema["$defs"]["ConditionsTable"]["minProperties"], 1);
+    for entry in ["OverrideEntry", "ExceptionEntry"] {
+        let any_of: Vec<String> = schema["$defs"][entry]["anyOf"]
+            .as_array()
+            .unwrap_or_else(|| panic!("{entry}: {schema}"))
+            .iter()
+            .map(|branch| branch["required"][0].as_str().unwrap().to_owned())
+            .collect();
+        assert_eq!(any_of, BUDGET_KEYS, "{entry}");
+    }
+    assert!(schema["$defs"]["BudgetTable"].get("anyOf").is_none());
 }
