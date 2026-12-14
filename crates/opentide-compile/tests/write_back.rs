@@ -400,25 +400,38 @@ fn a_drifted_rule_that_names_no_field_is_not_expressible() {
 }
 
 #[test]
-fn two_findings_that_write_one_field_differently_conflict() {
+fn two_findings_that_write_one_field_differently_write_neither_in_any_order() {
     let (ws, _) = workspace();
-    let a = sentinel(
-        r#"{"properties":{"query":"A | take 1"}}"#,
-        &["properties.query"],
-    );
-    let b = sentinel(
-        r#"{"properties":{"query":"B | take 1"}}"#,
-        &["properties.query"],
-    );
-    let same = sentinel(
-        r#"{"properties":{"query":"A | take 1"}}"#,
-        &["properties.query"],
-    );
-    let write_back = plan(&ws, &[a.clone(), b, same], &options());
-    assert_eq!(write_back.not_expressible.len(), 1);
-    assert_eq!(write_back.not_expressible[0].finding, 1);
-    assert_eq!(write_back.not_expressible[0].code, "conflict");
-    assert_eq!(write_back.files()[0].findings, [0, 2]);
+    let held = |query: &str| {
+        sentinel(
+            &format!(r#"{{"properties":{{"query":"{query} | take 1"}}}}"#),
+            &["properties.query"],
+        )
+    };
+    // The same value twice and another once: all three are contested.
+    for order in [["A", "B", "A"], ["B", "A", "A"], ["A", "A", "B"]] {
+        let findings: Vec<_> = order.iter().map(|q| held(q)).collect();
+        let write_back = plan(&ws, &findings, &options());
+        let mut refused: Vec<usize> = write_back
+            .not_expressible
+            .iter()
+            .map(|n| n.finding)
+            .collect();
+        refused.sort_unstable();
+        assert_eq!(refused, [0, 1, 2], "{order:?}");
+        assert!(
+            write_back
+                .not_expressible
+                .iter()
+                .all(|n| n.code == "two_findings_one_field"),
+            "{order:?}"
+        );
+        assert!(write_back.files().is_empty(), "{order:?}");
+    }
+    // Two findings with one value are still one edit.
+    let write_back = plan(&ws, &[held("A"), held("A")], &options());
+    assert!(write_back.not_expressible.is_empty());
+    assert_eq!(write_back.files()[0].findings, [0, 1]);
 }
 
 #[test]

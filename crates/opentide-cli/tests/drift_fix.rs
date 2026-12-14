@@ -1449,10 +1449,32 @@ fn two_tenant_findings() -> Vec<Finding> {
 }
 
 #[test]
-fn two_findings_writing_one_field_differently_conflict_and_a_shared_block_is_refused_whole() {
+fn two_findings_writing_one_field_differently_are_both_not_expressible_in_either_order() {
     let ws = single_tenant_workspace();
     let mut findings = two_tenant_findings();
     findings[1].expected.tenant = "eu".into();
+    // Both also agree on the query, which each still writes.
+    for finding in &mut findings {
+        finding.differences.push(diff("queries[0].query"));
+        finding.held = Some(Held::new(Json::object([
+            (
+                "queries",
+                Json::Array(vec![Json::object([(
+                    "query",
+                    Json::str("source:cloudtrail @evt.name:Other"),
+                )])]),
+            ),
+            (
+                "cases",
+                finding
+                    .held
+                    .as_ref()
+                    .and_then(|held| held.json().get("cases"))
+                    .cloned()
+                    .unwrap_or(Json::Null),
+            ),
+        ])));
+    }
     let (fixes, _) = staged_run(
         ws.path(),
         &findings,
@@ -1460,13 +1482,34 @@ fn two_findings_writing_one_field_differently_conflict_and_a_shared_block_is_ref
         &QueryAndConditionHome,
         &opentide_workspace::OsFs,
     );
-    // The first finding's value is written; the second writes the same field
-    // differently and is refused as a conflict.
-    assert_eq!(fixes[0].result, Resolved::Planned, "{:?}", fixes[0]);
-    assert!(!fixes[0].files.is_empty());
-    assert_eq!(fixes[1].result, Resolved::NotExpressible, "{:?}", fixes[1]);
-    assert_eq!(fixes[1].reason_code.as_deref(), Some("conflict"));
-    assert!(fixes[1].files.is_empty());
+    // Neither finding writes the field they disagree on, in either order.
+    for fixes in [
+        &fixes,
+        &staged_run(
+            ws.path(),
+            &findings.iter().rev().cloned().collect::<Vec<_>>(),
+            false,
+            &QueryAndConditionHome,
+            &opentide_workspace::OsFs,
+        )
+        .0,
+    ] {
+        for fix in fixes {
+            assert_eq!(fix.result, Resolved::NotExpressible, "{fix:?}");
+            assert_eq!(fix.reason_code.as_deref(), Some("two_findings_one_field"));
+            // Partly expressible: the query is still written.
+            assert_eq!(fix.files.len(), 1, "{fix:?}");
+            let paths = &fix.files[0].paths;
+            assert!(
+                paths.iter().any(|p| p.ends_with("queries[0].query")),
+                "{paths:?}"
+            );
+            assert!(
+                !paths.iter().any(|p| p.ends_with("cases[0].condition")),
+                "{paths:?}"
+            );
+        }
+    }
     // Two tenants of one block holding different values: neither is written.
     let ws = workspace();
     let (fixes, _) = staged_run(
@@ -1479,10 +1522,7 @@ fn two_findings_writing_one_field_differently_conflict_and_a_shared_block_is_ref
     for fix in &fixes {
         assert_eq!(fix.result, Resolved::NotExpressible, "{fix:?}");
         assert!(
-            matches!(
-                fix.reason_code.as_deref(),
-                Some("shared_block" | "conflict")
-            ),
+            matches!(fix.reason_code.as_deref(), Some("shared_block")),
             "{fix:?}"
         );
         assert!(fix.files.is_empty());

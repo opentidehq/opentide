@@ -73,8 +73,8 @@ pub const CODES: &[(&str, &str)] = &[
         "the platform's configuration, or a modifier of it, cannot be read or applied",
     ),
     (
-        "conflict",
-        "two findings write one field with different values",
+        "two_findings_one_field",
+        "findings write one field with different values, so none of them is written",
     ),
     (
         "derived_field",
@@ -608,14 +608,19 @@ fn account_for_every_finding(out: &mut WriteBack, count: usize) {
     }
 }
 
-/// Two findings that write one path: the same value is one edit for both,
-/// another value is a conflict, and the later finding is not expressible.
+/// Two findings that write one path: the same value is one edit for both.
+/// Another value is nobody's to write: every finding that writes the path is
+/// not expressible (`shared_block` when they are different tenants' values of
+/// one block, `two_findings_one_field` otherwise), whatever their order, and
+/// each still writes its other fields.
 fn dedupe(out: &mut WriteBack) {
     let mut kept: Vec<Intent> = Vec::new();
+    let mut contested: Vec<(PathBuf, String, Vec<usize>)> = Vec::new();
     for intent in std::mem::take(&mut out.intents) {
+        let path = intent.op.path();
         let same = kept
             .iter_mut()
-            .find(|held| held.file == intent.file && held.op.path() == intent.op.path());
+            .find(|held| held.file == intent.file && held.op.path() == path);
         match same {
             None => kept.push(intent),
             Some(held) if held.op == intent.op => {
@@ -627,19 +632,49 @@ fn dedupe(out: &mut WriteBack) {
                 }
             }
             Some(held) => {
-                let path = intent.op.path();
-                for finding in intent.findings {
-                    out.not_expressible.push(not_expressible(
-                        finding,
-                        Some(&path),
-                        "conflict",
-                        format!(
-                            "another finding writes {path} with another value (finding {})",
-                            held.findings.first().copied().unwrap_or_default()
-                        ),
-                    ));
+                let file = held.file.clone();
+                let mut findings = intent.findings;
+                findings.extend(held.findings.iter().copied());
+                match contested
+                    .iter_mut()
+                    .find(|(f, p, _)| *f == file && *p == path)
+                {
+                    Some((_, _, all)) => all.extend(findings),
+                    None => contested.push((file, path, findings)),
                 }
             }
+        }
+    }
+    for (file, path, mut findings) in contested {
+        // Whatever merged into the held edit before the disagreement was seen
+        // is contested too.
+        for held in kept
+            .iter()
+            .filter(|held| held.file == file && held.op.path() == path)
+        {
+            findings.extend(held.findings.iter().copied());
+        }
+        kept.retain(|held| !(held.file == file && held.op.path() == path));
+        findings.sort_unstable();
+        findings.dedup();
+        let tenants: BTreeSet<&str> = findings
+            .iter()
+            .filter_map(|finding| out.tenants.get(*finding).map(String::as_str))
+            .collect();
+        let (code, why) = if tenants.len() == findings.len() && findings.len() > 1 {
+            (
+                "shared_block",
+                "the block is read by several tenants that hold different values here, and a deploy would send the written one to the others; only a value every tenant holds is written",
+            )
+        } else {
+            (
+                "two_findings_one_field",
+                "findings write this field with different values, so none of them is written",
+            )
+        };
+        for finding in findings {
+            out.not_expressible
+                .push(not_expressible(finding, Some(&path), code, why.to_owned()));
         }
     }
     out.intents = kept;
@@ -1498,8 +1533,7 @@ mod tests {
                 let word = !literal.is_empty()
                     && literal.bytes().all(|b| b.is_ascii_lowercase() || b == b'_')
                     && (literal.contains('_')
-                        || ["conflict", "lingering", "missing", "unplanned", "unsettled"]
-                            .contains(&literal));
+                        || ["lingering", "missing", "unplanned", "unsettled"].contains(&literal));
                 if word && !literal.starts_with('_') {
                     seen.insert(literal.to_owned());
                 }
