@@ -380,8 +380,11 @@ pub trait CompileCheck: Sync {
     /// The findings of `backtest.toml` that need the catalogue
     /// (`backtest_unknown_selector`, `backtest_peak_below_mean`,
     /// `backtest_exception_overlap`, `backtest_exception_stale`): `config` is
-    /// the folded file, which holds no error. A host that resolves no budget
-    /// reports none.
+    /// the folded file, which holds no error. Only a host that passes a
+    /// `CompileCheck` to `validate` runs it: the command line's `validate`
+    /// (`opentide_compile::validate::Compilers`) does, the language server
+    /// does not (it calls `validate` without one), so the editor does not show
+    /// these codes. A host that resolves no budget reports none.
     fn backtest(
         &self,
         ws: &Workspace,

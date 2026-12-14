@@ -824,7 +824,7 @@ Add the missing `reason`, `owner` or `expires`, or the budget key the exception 
 
 Two `[[exceptions]]` entries for one rule both list a tenant, or both list none.
 
-Severity: error. Reported by `opentide validate` (its `configuration` check) and in an editor running `opentide lsp start`, at the later entry. Overlap is checked whatever the expiry dates. An exception for every tenant and one that lists tenants do not overlap: the one that lists the tenant applies, and, if it has expired, the one for every tenant does.
+Severity: error. Reported by `opentide validate` (its `configuration` check) only (the editor does not read the rules for this check), at the later entry. Overlap is checked whatever the expiry dates. An exception for every tenant and one that lists tenants do not overlap: the one that lists the tenant applies, and, if it has expired, the one for every tenant does.
 
 ### Example
 
@@ -858,7 +858,7 @@ Keep one exception for the rule and tenant, or give each a disjoint `tenants` li
 
 An `[[exceptions]]` entry names a rule the catalogue does not have, or a tenant the rule does not deploy to.
 
-Severity: warning. Reported by `opentide validate` (its `configuration` check) and in an editor running `opentide lsp start`, at the entry (or at the listed tenant). The exception applies to nothing, so a change that deletes the rule, or drops the tenant from its routing, is never blocked by the exception that names it.
+Severity: warning. Reported by `opentide validate` (its `configuration` check) only (the editor does not read the rules for this check), at the entry (or at the listed tenant). A rule is measured only where its release would deploy it, so an exception on a rule whose status does not deploy (a `DEVELOPMENT` rule, say) is stale too until the rule is promoted. The exception applies to nothing, so a change that deletes the rule, or drops the tenant from its routing, is never blocked by the exception that names it.
 
 ### Example
 
@@ -955,7 +955,7 @@ Add the missing key: a unique `name`, and for an override the `conditions` it ap
 
 A budget of `backtest.toml`, resolved for some rule and tenant of the catalogue, has `daily_peak` below `daily_mean`.
 
-Severity: error. Reported by `opentide validate` (its `configuration` check) and in an editor running `opentide lsp start`, at the `daily_mean` of the override or exception that set the larger mean (or of `[budget]`). A busiest day cannot average less than the mean, so `daily_peak` must be at least `daily_mean` once every override and exception is applied. The check resolves the budget of every rule and tenant of the catalogue, so it catches an override that raises only the mean, and the exception that lowers nothing under the bundled `daily_peak` of 25. The message names the rule and the tenant it was found for, and where the mean and the peak came from.
+Severity: error. Reported by `opentide validate` (its `configuration` check) only (the editor does not read the rules for this check), at the `daily_mean` of the override or exception that set the larger mean (or of `[budget]`). A busiest day cannot average less than the mean, so `daily_peak` must be at least `daily_mean` once every override and exception is applied. The check resolves the budget of every rule and tenant of the catalogue, so it catches an override that raises only the mean, and an exception whose mean is above the bundled `daily_peak` of 25 when it sets no peak of its own. The message names the rule and the tenant it was found for, and where the mean and the peak came from.
 
 ### Example
 
@@ -1012,7 +1012,7 @@ In `backtest.toml`, use the key the table has: `daily_mean`, `daily_peak`, `max_
 
 A `[[overrides]]` entry's `conditions` names a platform, tenant, status or severity that does not exist.
 
-Severity: error. Reported by `opentide validate` (its `configuration` check) and in an editor running `opentide lsp start`, at the value. Platforms are checked against the built-in platforms, tenants against the tenants of the platform files, statuses against `deployment.toml`'s `[[statuses]]`, and severities against `Informational`, `Low`, `Medium`, `High` and `Critical`, in exactly that case. `flags` are free text and are not checked. A selector that matches nothing would leave the override silently unused, and `backtest` refuses to run on a file that fails.
+Severity: error. Reported by `opentide validate` (its `configuration` check) only (the editor does not read the rules for this check), at the value. Platforms are checked against the built-in platforms, tenants against the tenants of the platform files, statuses against `deployment.toml`'s `[[statuses]]`, and severities against `Informational`, `Low`, `Medium`, `High` and `Critical`, in exactly that case. `flags` are free text and are not checked. A selector that matches nothing would leave the override silently unused, and `backtest` refuses to run on a file that fails.
 
 ### Example
 

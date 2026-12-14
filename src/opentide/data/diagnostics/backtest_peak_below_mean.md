@@ -2,7 +2,7 @@
 
 A budget of `backtest.toml`, resolved for some rule and tenant of the catalogue, has `daily_peak` below `daily_mean`.
 
-Severity: error. Reported by `opentide validate` (its `configuration` check) and in an editor running `opentide lsp start`, at the `daily_mean` of the override or exception that set the larger mean (or of `[budget]`). A busiest day cannot average less than the mean, so `daily_peak` must be at least `daily_mean` once every override and exception is applied. The check resolves the budget of every rule and tenant of the catalogue, so it catches an override that raises only the mean, and the exception that lowers nothing under the bundled `daily_peak` of 25. The message names the rule and the tenant it was found for, and where the mean and the peak came from.
+Severity: error. Reported by `opentide validate` (its `configuration` check) only (the editor does not read the rules for this check), at the `daily_mean` of the override or exception that set the larger mean (or of `[budget]`). A busiest day cannot average less than the mean, so `daily_peak` must be at least `daily_mean` once every override and exception is applied. The check resolves the budget of every rule and tenant of the catalogue, so it catches an override that raises only the mean, and an exception whose mean is above the bundled `daily_peak` of 25 when it sets no peak of its own. The message names the rule and the tenant it was found for, and where the mean and the peak came from.
 
 ## Example
 

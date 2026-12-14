@@ -2,7 +2,7 @@
 
 Two `[[exceptions]]` entries for one rule both list a tenant, or both list none.
 
-Severity: error. Reported by `opentide validate` (its `configuration` check) and in an editor running `opentide lsp start`, at the later entry. Overlap is checked whatever the expiry dates. An exception for every tenant and one that lists tenants do not overlap: the one that lists the tenant applies, and, if it has expired, the one for every tenant does.
+Severity: error. Reported by `opentide validate` (its `configuration` check) only (the editor does not read the rules for this check), at the later entry. Overlap is checked whatever the expiry dates. An exception for every tenant and one that lists tenants do not overlap: the one that lists the tenant applies, and, if it has expired, the one for every tenant does.
 
 ## Example
 

@@ -111,8 +111,10 @@ impl Compilers {
             return Vec::new();
         };
         let cx = owned.context(ws.index());
-        let catalogue = crate::backtest::catalogue::Catalogue::of_workspace(&cx);
-        crate::backtest::catalogue::check(config, &catalogue, today).findings
+        crate::backtest::catalogue::check_with(config, today, || {
+            crate::backtest::catalogue::Catalogue::of_workspace(&cx)
+        })
+        .findings
     }
 }
 

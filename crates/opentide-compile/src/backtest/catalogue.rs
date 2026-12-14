@@ -70,6 +70,41 @@ pub fn check(config: &BacktestConfig, catalogue: &Catalogue, today: jiff::civil:
     }
 }
 
+/// [`check`], reading the catalogue with `build` only when something needs it:
+/// a file with no override, no exception and a `[budget]` whose peak is not
+/// below its mean has nothing to check against the rules, so no rule is read
+/// (reading every rule's blocks is the cost of the catalogue).
+pub fn check_with(
+    config: &BacktestConfig,
+    today: jiff::civil::Date,
+    build: impl FnOnce() -> Catalogue,
+) -> Checked {
+    if !needs_catalogue(config) {
+        return Checked {
+            findings: Vec::new(),
+            resolutions: 0,
+        };
+    }
+    check(config, &build(), today)
+}
+
+/// Whether any check reads the catalogue: an override (selectors), an
+/// exception (stale, overlap, a resolved mean), or a `[budget]` that may
+/// already have its peak below its mean.
+fn needs_catalogue(config: &BacktestConfig) -> bool {
+    #[expect(
+        clippy::cast_precision_loss,
+        reason = "a peak is compared with a mean, which is a float"
+    )]
+    let bundled_peak_below_mean = {
+        let budget = ResolvedBudget::bundled();
+        let mean = config.budget.daily_mean.unwrap_or(budget.daily_mean);
+        let peak = config.budget.daily_peak.unwrap_or(budget.daily_peak);
+        (peak as f64) < mean
+    };
+    !config.overrides.is_empty() || !config.exceptions.is_empty() || bundled_peak_below_mean
+}
+
 fn finding(code: &'static str, severity: Severity, message: String) -> BacktestFinding {
     BacktestFinding {
         code,
@@ -451,6 +486,7 @@ mod tests {
     use super::*;
     use jiff::civil::{Date, date};
     use opentide_schema::configuration::backtest::{Exception, Override};
+    use std::cell::Cell;
 
     const TODAY: Date = date(2026, 12, 13);
     const A: &str = "9f3c2a1e-0d4b-4c6e-8a2f-1b7d5e3c9a40";
@@ -913,5 +949,48 @@ mod tests {
                 "backtest_peak_below_mean",
             ]
         );
+    }
+
+    // --- the catalogue is read only when something needs it --------------------------------
+
+    fn builds(config: &BacktestConfig) -> (usize, Checked) {
+        let count = Cell::new(0);
+        let checked = check_with(config, TODAY, || {
+            count.set(count.get() + 1);
+            catalogue()
+        });
+        (count.get(), checked)
+    }
+
+    #[test]
+    fn a_file_with_nothing_to_check_reads_no_catalogue() {
+        let (count, checked) = builds(&BacktestConfig::bundled());
+        assert_eq!(count, 0);
+        assert_eq!(checked.findings, vec![]);
+        assert_eq!(checked.resolutions, 0);
+    }
+
+    #[test]
+    fn an_override_an_exception_or_a_budget_peak_below_its_mean_reads_the_catalogue() {
+        let high = Conditions {
+            severity: strings(&["High"]),
+            ..Conditions::default()
+        };
+        assert_eq!(builds(&config(vec![override_with("o", high)], vec![])).0, 1);
+        assert_eq!(builds(&config(vec![], vec![exception("X", A, None)])).0, 1);
+        let mut low_peak = BacktestConfig::bundled();
+        low_peak.budget.daily_mean = Some(30.0);
+        let (count, checked) = builds(&low_peak);
+        assert_eq!(count, 1);
+        assert_eq!(checked.findings.len(), 1);
+        // A peak equal to the mean needs nothing.
+        let mut equal = BacktestConfig::bundled();
+        equal.budget.daily_mean = Some(25.0);
+        assert_eq!(builds(&equal).0, 0);
+        // Nor does a peak raised with the mean.
+        let mut both = BacktestConfig::bundled();
+        both.budget.daily_mean = Some(30.0);
+        both.budget.daily_peak = Some(90);
+        assert_eq!(builds(&both).0, 0);
     }
 }

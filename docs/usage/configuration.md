@@ -618,7 +618,7 @@ The source of each key is `[budget]`, `override <name>`, `exception <name>` or `
 
 An exception with `expires` before today does not apply, and the result carries the note `exception_expired`; on its `expires` day it still applies.
 
-**What `validate` checks.** The first table needs only the file; the second needs the workspace's rules and tenants. Both appear in `opentide validate`'s `configuration` check and in the editor:
+**What `validate` checks.** The first table needs only the file; the second needs the workspace's rules and tenants. The first appears in `opentide validate`'s `configuration` check and in the editor; the second in `opentide validate` only:
 
 | Code | When |
 |------|------|
