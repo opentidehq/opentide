@@ -9,7 +9,7 @@
 
 use std::path::Path;
 
-use opentide_cli::commands::backtest::{Args, Context, run};
+use opentide_cli::commands::backtest::{Args, Context, Scope, run};
 use opentide_cli::commands::result::{ExitCode, Status};
 use opentide_cli::env::Env;
 use opentide_cli::json::Json;
@@ -1021,19 +1021,67 @@ fn phases_and_samples_are_counts_of_at_least_one() {
     );
 }
 
+/// `--calibrate` takes the catalogue by itself, and refuses what it does not
+/// mean: a change, a plan, a base, entity samples, a SARIF report.
 #[test]
-fn calibrate_is_refused_until_it_exists() {
-    assert_eq!(
-        usage(&Args {
-            calibrate: true,
-            ..base()
-        }),
+fn calibrate_is_a_report_over_the_catalogue() {
+    let alone = Args {
+        calibrate: true,
+        ..Args::default()
+    };
+    assert_eq!(alone.check().unwrap().scope, Scope::All);
+    let named = Args {
+        calibrate: true,
+        uuids: vec![uuid(1)],
+        ..Args::default()
+    };
+    assert_eq!(named.check().unwrap().scope, Scope::Named);
+    for (args, option) in [
         (
-            "usage_error".into(),
-            "--calibrate is not available yet".into(),
-            Some("--calibrate".into())
-        )
-    );
+            Args {
+                changed: true,
+                ..alone.clone()
+            },
+            "--calibrate",
+        ),
+        (
+            Args {
+                plan: true,
+                ..alone.clone()
+            },
+            "--calibrate",
+        ),
+        (
+            Args {
+                no_base: true,
+                ..alone.clone()
+            },
+            "--calibrate",
+        ),
+        (
+            Args {
+                samples: Some("3".into()),
+                ..alone.clone()
+            },
+            "--calibrate",
+        ),
+        (
+            Args {
+                format: Some("sarif".into()),
+                ..alone.clone()
+            },
+            "--format",
+        ),
+    ] {
+        let found = usage(&args);
+        let code = if option == "--format" {
+            "usage_invalid_choice"
+        } else {
+            "usage_error"
+        };
+        assert_eq!(found.0, code, "{args:?}");
+        assert_eq!(found.2, Some(option.into()), "{args:?}");
+    }
 }
 
 /// A `backtest.toml` that fails validation stops the run with exit 2, never a

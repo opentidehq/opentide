@@ -233,6 +233,332 @@ exit: 0
       "title": "BacktestBudget",
       "type": "object"
     },
+    "BacktestCalibrationExcluded": {
+      "additionalProperties": true,
+      "description": "A rule, or a rule on a tenant, left out of the comparison. `reason` is `changed`, `not_deployed`, `not_enabled`, `history_unavailable` or `version_unreadable`.",
+      "properties": {
+        "platform": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Platform"
+        },
+        "reason": {
+          "enum": [
+            "changed",
+            "not_deployed",
+            "not_enabled",
+            "history_unavailable",
+            "version_unreadable"
+          ],
+          "title": "Reason",
+          "type": "string"
+        },
+        "rule": {
+          "additionalProperties": true,
+          "title": "Rule",
+          "type": "object"
+        },
+        "tenant": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Tenant"
+        }
+      },
+      "required": [
+        "rule",
+        "reason"
+      ],
+      "title": "BacktestCalibrationExcluded",
+      "type": "object"
+    },
+    "BacktestCalibrationFurthest": {
+      "additionalProperties": true,
+      "description": "A rule furthest off: its UUID, the tenant, the backtest's and the store's alert counts and the error `|backtest - real| / max(real, 1)`.",
+      "properties": {
+        "backtest": {
+          "title": "Backtest",
+          "type": "integer"
+        },
+        "error": {
+          "title": "Error",
+          "type": "number"
+        },
+        "real": {
+          "title": "Real",
+          "type": "integer"
+        },
+        "rule": {
+          "title": "Rule",
+          "type": "string"
+        },
+        "tenant": {
+          "title": "Tenant",
+          "type": "string"
+        }
+      },
+      "required": [
+        "rule",
+        "tenant",
+        "backtest",
+        "real",
+        "error"
+      ],
+      "title": "BacktestCalibrationFurthest",
+      "type": "object"
+    },
+    "BacktestCalibrationGroup": {
+      "additionalProperties": true,
+      "description": "The calibration of one platform at one fidelity. Errors and the ratio are fractions rounded to four decimals (`0.1` is 10%).",
+      "properties": {
+        "fidelity": {
+          "enum": [
+            "native",
+            "replayed",
+            "estimated"
+          ],
+          "title": "Fidelity",
+          "type": "string"
+        },
+        "furthest": {
+          "description": "The rules furthest off, the largest error first, at most five",
+          "items": {
+            "$ref": "#/$defs/BacktestCalibrationFurthest"
+          },
+          "title": "Furthest",
+          "type": "array"
+        },
+        "indicative": {
+          "description": "Fewer than 20 rules: indicative only",
+          "title": "Indicative",
+          "type": "boolean"
+        },
+        "median_abs_error": {
+          "description": "Median of |backtest - real| / max(real, 1)",
+          "title": "Median Abs Error",
+          "type": "number"
+        },
+        "p90_abs_error": {
+          "description": "p90 of the same, interpolated between the two nearest ranks",
+          "title": "P90 Abs Error",
+          "type": "number"
+        },
+        "platform": {
+          "title": "Platform",
+          "type": "string"
+        },
+        "ratio": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Total backtest over total real; null when the store raised nothing",
+          "title": "Ratio"
+        },
+        "real_zero": {
+          "description": "Those rules, listed apart: the rule's UUID, the tenant and the backtest's count",
+          "items": {
+            "additionalProperties": true,
+            "properties": {
+              "backtest": {
+                "type": "integer"
+              },
+              "rule": {
+                "type": "string"
+              },
+              "tenant": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "rule",
+              "tenant",
+              "backtest"
+            ],
+            "type": "object"
+          },
+          "title": "Real Zero",
+          "type": "array"
+        },
+        "real_zero_rules": {
+          "description": "Rules whose store count was 0 (counted with the denominator 1)",
+          "title": "Real Zero Rules",
+          "type": "integer"
+        },
+        "rules": {
+          "description": "Rules compared",
+          "title": "Rules",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "platform",
+        "fidelity",
+        "rules",
+        "ratio",
+        "median_abs_error",
+        "p90_abs_error",
+        "furthest"
+      ],
+      "title": "BacktestCalibrationGroup",
+      "type": "object"
+    },
+    "BacktestCalibrationReport": {
+      "additionalProperties": true,
+      "description": "`opentide backtest --calibrate`: the window, one entry per platform and fidelity, every rule that was measured, what was left out and the count of each. A report, never a gate: exit 0.",
+      "properties": {
+        "calibration": {
+          "items": {
+            "$ref": "#/$defs/BacktestCalibrationGroup"
+          },
+          "title": "Calibration",
+          "type": "array"
+        },
+        "excluded": {
+          "items": {
+            "$ref": "#/$defs/BacktestCalibrationExcluded"
+          },
+          "title": "Excluded",
+          "type": "array"
+        },
+        "rules": {
+          "items": {
+            "$ref": "#/$defs/BacktestCalibrationRow"
+          },
+          "title": "Rules",
+          "type": "array"
+        },
+        "summary": {
+          "additionalProperties": {
+            "type": "integer"
+          },
+          "description": "Rules by status (calibrated, unsupported, unreachable, incomplete, no_data) and `excluded`",
+          "title": "Summary",
+          "type": "object"
+        },
+        "window": {
+          "$ref": "#/$defs/BacktestWindow",
+          "title": "Window"
+        }
+      },
+      "required": [
+        "window",
+        "calibration",
+        "rules",
+        "excluded",
+        "summary"
+      ],
+      "title": "BacktestCalibrationReport",
+      "type": "object"
+    },
+    "BacktestCalibrationRow": {
+      "additionalProperties": true,
+      "description": "A rule on a tenant that was measured, compared or not. `status` is `calibrated`, `unsupported`, `unreachable`, `incomplete` or `no_data`; `cause` is a fixed word, never the vendor's text.",
+      "properties": {
+        "backtest": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Backtest"
+        },
+        "cause": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Cause"
+        },
+        "error": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Error"
+        },
+        "fidelity": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Fidelity"
+        },
+        "platform": {
+          "title": "Platform",
+          "type": "string"
+        },
+        "real": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Real"
+        },
+        "rule": {
+          "additionalProperties": true,
+          "title": "Rule",
+          "type": "object"
+        },
+        "status": {
+          "enum": [
+            "calibrated",
+            "unsupported",
+            "unreachable",
+            "incomplete",
+            "no_data"
+          ],
+          "title": "Status",
+          "type": "string"
+        },
+        "tenant": {
+          "title": "Tenant",
+          "type": "string"
+        }
+      },
+      "required": [
+        "rule",
+        "platform",
+        "tenant",
+        "status"
+      ],
+      "title": "BacktestCalibrationRow",
+      "type": "object"
+    },
     "BacktestException": {
       "additionalProperties": false,
       "description": "The exception that applies to a result or is noted on it.",
