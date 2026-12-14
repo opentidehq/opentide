@@ -546,9 +546,10 @@ fn stands_alone(call: &SyntaxNode) -> bool {
 /// `None` when the query reads no table (`print`, `datatable`); when a name holds a wildcard (`*`,
 /// `Sign*`, as in `search *` or `union Sign*`), which a quoted name would read as a table literally so
 /// called and count as empty (including a wildcard leg that the shape does not list); when it also
-/// reads a table of another database, a stored function or `table(...)`, a `let` function called with
-/// an argument (which may be a table), an `as` alias or a piped `find`, whose sources a count of
-/// the listed ones would miss; when a name cannot be written back (a quote, a backslash or a newline
+/// reads a table of another database, a stored function, `table(...)`, `external_table(...)`,
+/// `materialized_view(...)`, a `let` function (or an alias of one) called with an argument (which
+/// may be a table), an `as` alias in any case, a piped `find`, or a subquery of `partition` or
+/// `mv-apply`, whose sources a count of the listed ones would miss; when a name cannot be written back (a quote, a backslash or a newline
 /// in it); and when the text does not parse.
 pub(super) fn source_filter(text: &str) -> Option<SourceFilter> {
     let root = tree(text)?;
@@ -582,40 +583,41 @@ pub(super) fn source_filter(text: &str) -> Option<SourceFilter> {
 /// table of another database or cluster (`database("d").T`), a stored function, and `table("T")`.
 fn reads_unlisted_source(root: &SyntaxNode) -> bool {
     let bound = let_names(root);
-    let functions = let_function_names(root);
     root.descendants().any(|node| match node.kind() {
         K::TABLE_PATTERN | K::QUALIFIED_TABLE => true,
         // `T | as t1 | union t1`: the shape lists `t1` as a table, and it is a name the query binds.
         // `T | find in (U) where ...`: the tables `find` reads are not in the shape.
         K::AS_OPERATOR | K::FIND_OPERATOR => true,
+        // An operator the parser does not know, in any case (`AS t1`), or the source of a subquery of
+        // `partition by ... ( U | ... )` and `mv-apply ... on ( U | ... )`, which reads as one: its
+        // tables are not in the shape.
+        K::UNKNOWN_OPERATOR => true,
         K::FUNCTION_CALL => {
             hidden_body(&node, &bound)
-                || function_name(&node).as_deref() == Some("table")
-                // `let f = (t:(a:int)) { t | where a == 1 }; f(U)`: an argument may be a table, which
-                // the shape does not list.
-                || (node.children().next().is_some()
-                    && function_name(&node).is_some_and(|name| functions.contains(&name)))
+                || function_name(&node).is_some_and(|name| {
+                    SOURCE_FUNCTIONS
+                        .iter()
+                        .any(|source| source.eq_ignore_ascii_case(&name))
+                        // `let f = (t:(a:int)) { t | where a == 1 }; f(U)`, or `let g = f; g(U)`: an
+                        // argument of a call of a name the query binds may be a table, which the
+                        // shape does not list.
+                        || (node.children().next().is_some() && bound.contains(&name))
+                })
         }
         _ => false,
     })
 }
 
-/// The names of the `let` statements that bind a function.
-fn let_function_names(root: &SyntaxNode) -> Vec<String> {
-    root.descendants()
-        .filter(|node| node.kind() == K::LET_STATEMENT)
-        .filter(|node| {
-            node.first_child()
-                .is_some_and(|value| value.kind() == K::FUNCTION_DEFINITION)
-        })
-        .filter_map(|node| {
-            node.children_with_tokens()
-                .filter_map(|element| element.into_token())
-                .find(|token| token.kind() == K::IDENT)
-                .map(|token| token.text().to_owned())
-        })
-        .collect()
-}
+/// The functions that read a table the shape does not list: by name, from another source, or from a
+/// stored definition.
+const SOURCE_FUNCTIONS: &[&str] = &[
+    "cluster",
+    "database",
+    "external_table",
+    "externaldata",
+    "materialized_view",
+    "table",
+];
 
 /// `name` as a query writes a table: in brackets and quotes, which is valid for any name. `None`
 /// for a name that is a wildcard, or that cannot be written back.
@@ -1614,8 +1616,52 @@ mod tests {
             "T | join (U | as u1 | where a == 1) on a",
             "T | find in (U) where x == 1",
             "T | where a == 1 | find in (U, V) where x == 1",
+            "T | AS t1 | union t1",
+            "T | As t1 | union t1",
+            "T | aS t1 | where a == 1",
         ] {
             assert_eq!(sources(text), None, "`{text}`");
         }
+    }
+
+    #[test]
+    fn a_source_that_is_read_by_name_or_inside_a_subquery_the_shape_does_not_list_names_none() {
+        for text in [
+            "T | where a == 1 | union external_table(\"x\")",
+            "T | union materialized_view(\"x\")",
+            "T | join kind=inner (external_table(\"x\")) on k",
+            "T | join (MATERIALIZED_VIEW(\"x\")) on k",
+            "T | partition by a ( U | where b == 1 )",
+            "T | mv-apply x = a on ( U | where y == x )",
+            "let f = (t:(a:int)) { t | where a == 1 }; let g = f; g(U) | union T",
+            "let f = (t:(a:int)) { t | where a == 1 }; let g = f; let h = g; h(U) | union T",
+        ] {
+            assert_eq!(sources(text), None, "`{text}`");
+        }
+        // The shapes they are mistaken for stay: a partition with braces lists its tables, an alias
+        // of a function called with no argument reads what its body shows.
+        assert_eq!(
+            sources("T | partition by a { U | where b == 1 }"),
+            found(&["T", "U"], "union ['T'], ['U']\n| count")
+        );
+        assert_eq!(
+            sources("let f = () { T | where a == 1 }; let g = f; g() | union U"),
+            found(&["T", "U"], "union ['T'], ['U']\n| count")
+        );
+    }
+
+    #[test]
+    fn every_function_that_reads_a_source_by_name_is_in_the_list() {
+        for name in [
+            "cluster",
+            "database",
+            "external_table",
+            "externaldata",
+            "materialized_view",
+            "table",
+        ] {
+            assert!(SOURCE_FUNCTIONS.contains(&name), "{name}");
+        }
+        assert_eq!(SOURCE_FUNCTIONS.len(), 6);
     }
 }
