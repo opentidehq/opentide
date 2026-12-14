@@ -151,7 +151,7 @@ fn token_refusal(cx: TenantContext<'_>, status: u16) -> ConnectorError {
 }
 
 /// [`sign_in`], with the refusal told by [`token_refusal`] when *probing*.
-async fn sign_in_as(
+pub(crate) async fn sign_in_as(
     cx: TenantContext<'_>,
     base: &str,
     probing: bool,
@@ -999,9 +999,17 @@ pub fn cql_with_limit(query: &str, limit: usize) -> String {
 
 /// The platform: a deployer and the CQL runner, which share each tenant's
 /// token until it is due for renewal. No live validator.
-#[derive(Debug, Default)]
+#[derive(Debug)]
 pub struct Crowdstrike {
     tokens: Arc<TokenCache>,
+    /// The read-only backtester (`Platform::backtester`), on the same tokens.
+    backtest: crate::backtest::crowdstrike::CrowdstrikeBacktest,
+}
+
+impl Default for Crowdstrike {
+    fn default() -> Self {
+        Self::with_tokens(Arc::default())
+    }
 }
 
 impl Crowdstrike {
@@ -1012,7 +1020,10 @@ impl Crowdstrike {
 
     /// A platform whose tokens are kept in *tokens*.
     pub fn with_tokens(tokens: Arc<TokenCache>) -> Self {
-        Self { tokens }
+        Self {
+            backtest: crate::backtest::crowdstrike::CrowdstrikeBacktest::new(Arc::clone(&tokens)),
+            tokens,
+        }
     }
 
     /// Signs in to the tenant now, unless a token is kept, so a tenant that
@@ -1208,6 +1219,10 @@ impl Platform for Crowdstrike {
 
     fn auditor(&self) -> Option<&dyn crate::connector::Auditor> {
         Some(self)
+    }
+
+    fn backtester(&self) -> Option<&dyn crate::backtest::Backtester> {
+        Some(&self.backtest)
     }
 }
 

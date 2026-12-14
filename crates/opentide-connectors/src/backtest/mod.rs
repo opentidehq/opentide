@@ -444,7 +444,22 @@ mod tests {
         );
         assert_eq!(by_platform["splunk"], ["saved/searches"]);
         assert_eq!(by_platform["carbon_black_cloud"], ["watchlistmgr"]);
-        for id in ["sentinel_one", "crowdstrike", "exabeam"] {
+        assert_eq!(
+            by_platform["crowdstrike"],
+            [
+                "correlation-rules",
+                "create_detection_rule",
+                "update_detection_rule",
+                "delete_detection_rule",
+                "get_rules",
+                "/detects/",
+                "/incidents/",
+                "/alerts/",
+                "lookupfiles",
+                "/ngsiem-content/",
+            ]
+        );
+        for id in ["sentinel_one", "exabeam"] {
             assert!(by_platform[id].is_empty(), "{id}");
         }
     }

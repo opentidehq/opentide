@@ -268,6 +268,21 @@ fn the_tree_is_scanned_and_the_specs_endpoints_are_forbidden() {
     assert_eq!(forbidden("google_secops.rs"), ["retrohunts"]);
     assert_eq!(forbidden("microsoft_defender.rs"), ["detectionRules"]);
     assert_eq!(forbidden("datadog.rs"), ["siem-historical-detections"]);
+    assert_eq!(
+        forbidden("crowdstrike.rs"),
+        [
+            "correlation-rules",
+            "create_detection_rule",
+            "update_detection_rule",
+            "delete_detection_rule",
+            "get_rules",
+            "/detects/",
+            "/incidents/",
+            "/alerts/",
+            "lookupfiles",
+            "/ngsiem-content/",
+        ]
+    );
     // The shared files answer to all of them together.
     let shared = forbidden("exec.rs");
     for string in ["_bulk_action", "retrohunts", "alertRules", "watchlistmgr"] {
