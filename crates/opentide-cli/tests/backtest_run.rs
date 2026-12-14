@@ -635,6 +635,10 @@ fn a_job_that_may_remain_is_noted_on_an_unreachable_result() {
         ..all()
     };
     let report = run(ws.path(), &scripted, &args);
+    // The job's name is on standard error and on the SDK's error, never in the
+    // report: not in any key or value of the document.
+    let document = format!("{:?}", report.outcome);
+    assert!(!document.contains("job-1"), "{document}");
     assert_eq!(
         rows(&report),
         vec![row(1, "prod", "unreachable", "warning")]
@@ -2005,4 +2009,108 @@ fn a_link_in_the_base_configuration_is_refused() {
         "{message}"
     );
     assert_eq!(scripted.total(), 0);
+}
+
+// ---- the SDK's planning ---------------------------------------------------
+
+/// The command and the SDK plan through one function (`plan_rule`): for one
+/// rule and tenant under a workspace's `[[modifiers]]`, the query the command
+/// sends the tenant is, byte for byte, the query `plan_rule` plans.
+#[test]
+fn the_command_sends_the_query_plan_rule_plans_for_a_rule_with_a_modifier() {
+    use opentide_compile::backtest::Window;
+    use opentide_compile::{Json as CompileJson, Rule as CompileRule, modifiers};
+    use opentide_connectors::backtest::rule::{RuleInput, plan_rule};
+    use opentide_schema::platforms::PlatformKey;
+
+    let ws = workspace(
+        &[("a", rule(1, &sentinel_block("PRODUCTION", 4688)))],
+        TIGHT,
+    );
+    let platform_file = ws
+        .path()
+        .join(".opentide/configurations/platforms/sentinel.toml");
+    let mut text = std::fs::read_to_string(&platform_file).unwrap();
+    text.push_str(
+        "\n[[modifiers]]\nname = \"Cap\"\n[modifiers.conditions]\ndefault = true\n[modifiers.suffix]\nquery = \"\\n| take 5\"\n",
+    );
+    std::fs::write(&platform_file, text).unwrap();
+
+    let scripted = Scripted::new(&[(4688, 2)]);
+    let report = run(
+        ws.path(),
+        &scripted,
+        &Args {
+            tenants: vec!["prod".into()],
+            ..all()
+        },
+    );
+    // A query that ends in a `take` is not row-wise: it is replayed run by run.
+    assert_eq!(rows(&report).len(), 1);
+    let sent = scripted.texts("rows");
+    assert!(!sent.is_empty());
+
+    // The same inputs, through the shared function.
+    let workspace = opentide_workspace::Workspace::open_os(Some(ws.path().to_path_buf())).unwrap();
+    let owned = opentide_compile::Owned::new(
+        &opentide_schema::vocab::Vocabularies::bundled(),
+        &workspace.configuration().resolved,
+    )
+    .unwrap();
+    let source = std::fs::read_to_string(ws.path().join("objects/rules/a.yaml")).unwrap();
+    let document = opentide_schema::node::load(&source).unwrap();
+    let rule = CompileRule::new(document.root_node().unwrap(), None);
+    let key = PlatformKey::from(opentide_schema::platforms::PlatformId::Sentinel);
+    let now = NOW.parse().unwrap();
+    let window = Window::ending_before(now, 14);
+    let registry = opentide_connectors::builtin();
+    let planned = plan_rule(&RuleInput {
+        rule: &rule,
+        backtester: opentide_connectors::backtest::rule::backtester_of(&registry, "sentinel")
+            .unwrap(),
+        rule_uuid: &rule.uuid,
+        platform: "sentinel",
+        tenant: "prod",
+        setup: &CompileJson::Null,
+        modifiers: modifiers::of_platform(&owned.config, &key),
+        compiled: &CompileJson::Null,
+        window: &window,
+        now,
+        max_queries_per_rule: 200,
+        phases: 1,
+        retention: None,
+        native_allowed: false,
+    })
+    .unwrap();
+    let planned_text = &planned.queries[0].text;
+    assert!(planned_text.ends_with("| take 5"), "{planned_text:?}");
+    assert!(
+        sent.iter().all(|query| query == planned_text),
+        "sent {sent:?}, planned {planned_text:?}"
+    );
+}
+
+/// The planner keeps to the limits of the registry's own backtester, the ones
+/// the executor runs: a tenant that answers at most 7 days at a time is asked
+/// for a 14-day window in two reads, not in the one the built-in platform's
+/// larger limit would allow.
+#[test]
+fn the_registrys_limits_reach_the_planner() {
+    let ws = workspace(
+        &[("a", rule(1, &sentinel_block("PRODUCTION", 4688)))],
+        TIGHT,
+    );
+    let scripted = Scripted::new(&[(4688, 2)]);
+    let report = run(
+        ws.path(),
+        &scripted,
+        &Args {
+            tenants: vec!["prod".into()],
+            ..all()
+        },
+    );
+    assert_eq!(rows(&report), vec![row(1, "prod", "within", "off")]);
+    // Six reads at the 7-day limit the registry gives; the built-in Sentinel's
+    // 30 days would take five.
+    assert_eq!(scripted.texts("rows").len(), 6);
 }
