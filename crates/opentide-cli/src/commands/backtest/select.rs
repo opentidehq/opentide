@@ -387,7 +387,9 @@ fn refused_by_git(error: &git::GitError) -> Box<Report> {
             ),
             code::USAGE_ERROR,
         ),
-        git::GitError::PushBase(message) => (message.clone(), code::USAGE_ERROR),
+        git::GitError::PushBase(message) | git::GitError::Refused(message) => {
+            (message.clone(), code::USAGE_ERROR)
+        }
         git::GitError::Failed(message) => (message.clone(), crate::commands::COMMAND_FAILED),
     };
     let mut failure = Failure::new(failure_code, message);

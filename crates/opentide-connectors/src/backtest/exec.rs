@@ -225,6 +225,23 @@ pub fn execute_known<'a>(
     })
 }
 
+/// The measurement the cache holds for `plan`, if any, with no query sent: a
+/// run that is fully cached asks the tenant for nothing, its retention
+/// included. The key does not depend on the tenant's retention unless it
+/// clipped the plan, so a plan made while the retention is unknown (`None`)
+/// finds what an earlier run kept.
+pub fn cached(
+    backtester: &dyn Backtester,
+    cx: TenantContext<'_>,
+    plan: &Plan,
+    input: &ExecInput<'_>,
+) -> Option<Measurement> {
+    let key = cache_key(plan, input, &cx.tenant.label, &backtester.limits());
+    let mut kept = input.cache.get(&key)?;
+    kept.queries_sent = 0;
+    Some(kept)
+}
+
 /// How long the tenant keeps its data, asked through the same places as a
 /// search: the tenant's concurrency limit and pace (shared with every rule of
 /// the process), `budget` and the cancellation. An answer the tenant could not

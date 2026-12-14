@@ -30,7 +30,9 @@ use opentide_compile::strategy::{StatusStrategy, Statuses};
 use opentide_compile::{Json, Owned, Rule, modifiers, preview};
 use opentide_connectors::backtest::Backtester;
 use opentide_connectors::backtest::cache::{Cache, CacheKey};
-use opentide_connectors::backtest::exec::{ExecError, ExecInput, execute_known, read_retention};
+use opentide_connectors::backtest::exec::{
+    ExecError, ExecInput, cached, execute_known, read_retention,
+};
 use opentide_connectors::backtest::plan::{LabeledText, PlanInput, plan, shape_of};
 use opentide_connectors::connector::TenantContext;
 use opentide_connectors::tenant::{Native, NativeWrite};
@@ -279,8 +281,12 @@ fn connect(shared: &Shared<'_>, platform: PlatformId, name: &str) -> Result<Conn
             http,
             native_jobs: backtest.native_jobs,
             credential_read_only: backtest.native(NativeWrite::Preview) != Native::Allowed,
-            identity: opentide_core::text::sha256_hex(
-                format!("{platform}|{name}|{}", table.setup.to_text()).as_bytes(),
+            identity: identity_of(
+                platform,
+                name,
+                &setup,
+                table.backtest.as_object(),
+                shared.environment,
             ),
             retention: tokio::sync::OnceCell::new(),
         }),
@@ -293,6 +299,63 @@ fn connect(shared: &Shared<'_>, platform: PlatformId, name: &str) -> Result<Conn
             shared.environment,
         )),
     }
+}
+
+/// Whether a setup key holds a credential: its value is never hashed or kept.
+fn is_credential_key(key: &str) -> bool {
+    let key = key.to_ascii_lowercase();
+    [
+        "secret",
+        "token",
+        "password",
+        "passwd",
+        "private_key",
+        "api_key",
+        "app_key",
+    ]
+    .iter()
+    .any(|word| key.contains(word))
+}
+
+/// Who a tenant is, as a digest the cache is keyed on: the platform, the name
+/// and each **non-secret** setting with its `$NAME` reference resolved (a
+/// workspace id from the environment is the workspace, not the variable's
+/// name). A credential key contributes its name only, so a rotated secret
+/// keeps the cache and no digest of a secret is ever written.
+fn identity_of(
+    platform: PlatformId,
+    name: &str,
+    setup: &opentide_core::json::Object,
+    table: Option<&opentide_core::json::Object>,
+    environment: &Environment,
+) -> String {
+    let merged = table
+        .and_then(|table| {
+            opentide_connectors::tenant::backtest_setup(platform.as_str(), name, setup, table).ok()
+        })
+        .map_or_else(|| setup.clone(), |(merged, _)| merged);
+    let settings: std::collections::BTreeMap<&str, String> = merged
+        .iter()
+        .map(|(key, value)| {
+            let shown = if is_credential_key(key) {
+                String::new()
+            } else {
+                match value
+                    .as_str()
+                    .and_then(opentide_workspace::info::env_reference)
+                {
+                    Some(variable) => environment.raw(variable).unwrap_or_default().to_owned(),
+                    None => value.to_compact(),
+                }
+            };
+            (key.as_str(), shown)
+        })
+        .collect();
+    let mut text = format!("{platform}|{name}");
+    for (key, value) in settings {
+        text.push_str(&format!("|{key}={value}"));
+    }
+    opentide_core::text::sha256_hex(text.as_bytes())
 }
 
 /// What an unreachable result says: the class, and for a credential the
@@ -651,7 +714,6 @@ async fn measure_rule(
         http: &connection.http,
         cancel,
     };
-    let retention = retention_of(shared, backtester, cx, connection).await;
     let shape = shape_of(
         language,
         &texts
@@ -659,7 +721,7 @@ async fn measure_rule(
             .map(|text| text.text.clone())
             .collect::<Vec<_>>(),
     );
-    let input = PlanInput {
+    let planning = |retention| PlanInput {
         extracted,
         queries: &texts,
         language,
@@ -674,35 +736,39 @@ async fn measure_rule(
         retention,
         native_allowed: native_allowed(entry.platform, connection),
     };
-    let planned = plan(&input).map_err(|error| Failed::Unreachable(error.to_string()))?;
-    let budget = shared
-        .deadline
-        .map(|deadline| deadline.saturating_duration_since(Instant::now()));
     let scoped = Scoped {
         inner: shared.cache,
         identity: &connection.identity,
     };
-    execute_known(
-        backtester,
-        cx,
-        &planned,
-        ExecInput {
-            extracted,
-            window: shared.window,
-            budget,
-            cache: &scoped,
-        },
-        retention,
-    )
-    .await
-    .map_err(Failed::from)
+    let exec_input = |budget| ExecInput {
+        extracted,
+        window: shared.window,
+        budget,
+        cache: &scoped,
+    };
+    // The cache first: a measurement that is kept asks the tenant for nothing,
+    // its retention included. The retention is read only for a rule that has
+    // to be measured.
+    let first = plan(&planning(None)).map_err(|error| Failed::Unreachable(error.to_string()))?;
+    if let Some(kept) = cached(backtester, cx, &first, &exec_input(None)) {
+        return Ok(kept);
+    }
+    let retention = retention_of(shared, backtester, cx, connection).await;
+    let planned =
+        plan(&planning(retention)).map_err(|error| Failed::Unreachable(error.to_string()))?;
+    let budget = shared
+        .deadline
+        .map(|deadline| deadline.saturating_duration_since(Instant::now()));
+    execute_known(backtester, cx, &planned, exec_input(budget), retention)
+        .await
+        .map_err(Failed::from)
 }
 
-/// How long the tenant keeps its data, asked once for the tenant (the answer
-/// is kept for a week, so a fully cached run sends nothing), through the
-/// tenant's concurrency limit and pace, `[backtest] timeout` and Ctrl-C like
-/// any search. A retention the tenant could not give is unknown (`None`), not
-/// a failure: the rule is measured all the same, and an unknown is not kept.
+/// How long the tenant keeps its data, asked once for the tenant and only
+/// when a rule has to be measured, through the tenant's concurrency limit and
+/// pace, `[backtest] timeout` and Ctrl-C like any search. A retention the
+/// tenant could not give is unknown (`None`) for the rest of the run, not a
+/// failure: the rule is measured all the same.
 async fn retention_of(
     shared: &Shared<'_>,
     backtester: &dyn Backtester,
@@ -712,20 +778,10 @@ async fn retention_of(
     *connection
         .retention
         .get_or_init(|| async {
-            let day = jiff::tz::Offset::UTC.to_datetime(shared.now).date();
-            if let Some(kept) = shared.cache.retention(&connection.identity, day) {
-                return kept;
-            }
             let budget = shared
                 .deadline
                 .map(|deadline| deadline.saturating_duration_since(Instant::now()));
-            match read_retention(backtester, cx, budget).await {
-                Ok(read) => {
-                    shared.cache.keep_retention(&connection.identity, day, read);
-                    read
-                }
-                Err(_) => None,
-            }
+            read_retention(backtester, cx, budget).await.unwrap_or(None)
         })
         .await
 }
@@ -909,5 +965,34 @@ mod tests {
             ),
             None
         );
+    }
+
+    /// A key that holds a credential is never hashed; the ones that say which
+    /// tenant this is are.
+    #[test]
+    fn credential_keys_are_told_from_identifying_ones() {
+        for key in [
+            "client_secret",
+            "azure_client_secret",
+            "token",
+            "api_token",
+            "password",
+            "api_key",
+            "app_key",
+            "private_key",
+            "API_KEY",
+        ] {
+            assert!(is_credential_key(key), "{key}");
+        }
+        for key in [
+            "workspace_id",
+            "azure_client_id",
+            "url",
+            "org_key",
+            "region",
+            "azure_subscription_id",
+        ] {
+            assert!(!is_credential_key(key), "{key}");
+        }
     }
 }

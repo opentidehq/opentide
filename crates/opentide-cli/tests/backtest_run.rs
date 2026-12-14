@@ -202,6 +202,11 @@ impl Scripted {
         self.asked.lock().unwrap().len()
     }
 
+    fn retention_calls(&self) -> usize {
+        self.retention_calls
+            .load(std::sync::atomic::Ordering::SeqCst)
+    }
+
     /// Records the request, or the refusal.
     fn serve(
         &self,
@@ -1562,4 +1567,120 @@ fn a_base_without_configurations_says_nothing_was_measured() {
         "{:?}",
         report.warnings
     );
+}
+
+// ---- who a tenant is: the cache follows the resolved settings ----------------
+
+/// A tenant whose workspace comes from the environment is that workspace, not
+/// the variable's name: another value is a miss (fresh requests), the first
+/// value again is a hit, and a rotated secret keeps the cache.
+#[test]
+fn a_tenant_is_the_workspace_its_variables_name_not_the_variables_name() {
+    let ws = workspace(&[("a", rule(1, &sentinel_block("PRODUCTION", 4688)))], "");
+    write(
+        ws.path(),
+        ".opentide/configurations/platforms/sentinel.toml",
+        &SENTINEL.replace(
+            "workspace_id = \"11111111-2222-4333-8444-555555555555\"",
+            "workspace_id = \"$WS_ID\"",
+        ),
+    );
+    let scripted = Scripted::new(&[(4688, 2)]);
+    let args = Args {
+        tenants: vec!["prod".into()],
+        ..all()
+    };
+    let with = |ws_id: &str, secret: &str| {
+        run_in(
+            ws.path(),
+            &scripted,
+            &args,
+            &[("AZURE_CLIENT_SECRET", secret), ("WS_ID", ws_id)],
+            false,
+        )
+    };
+    let a = "11111111-2222-4333-8444-5555555555aa";
+    let b = "11111111-2222-4333-8444-5555555555bb";
+    with(a, SECRET);
+    let first = scripted.total();
+    assert!(first > 0);
+    with(b, SECRET);
+    let second = scripted.total();
+    assert!(second > first, "another workspace is measured, not served");
+    assert!(
+        scripted.retention_calls() >= 2,
+        "and asked its own retention"
+    );
+    with(a, SECRET);
+    assert_eq!(
+        scripted.total(),
+        second,
+        "the first workspace is a hit again"
+    );
+    with(a, "rotated-secret");
+    assert_eq!(scripted.total(), second, "a rotated secret keeps the cache");
+}
+
+// ---- retention is read only for a rule that is measured ------------------------
+
+/// A fully cached run asks nothing, retention included, on every run; a run
+/// with one rule that misses reads the retention once.
+#[test]
+fn retention_is_read_only_when_a_rule_misses_the_cache() {
+    let ws = workspace(
+        &[
+            ("a", rule(1, &sentinel_block("PRODUCTION", 4688))),
+            ("b", rule(2, &sentinel_block("PRODUCTION", 4689))),
+        ],
+        "",
+    );
+    let scripted = Scripted::new(&[(4688, 2), (4689, 2)]);
+    let args = Args {
+        tenants: vec!["prod".into()],
+        ..all()
+    };
+    run(ws.path(), &scripted, &args);
+    assert_eq!(scripted.retention_calls(), 1);
+    let sent = scripted.total();
+    run(ws.path(), &scripted, &args);
+    assert_eq!(
+        scripted.total(),
+        sent,
+        "nothing is sent, retention included"
+    );
+    // One rule changes: it misses, the other is a hit, and the retention is
+    // read once more.
+    write(
+        ws.path(),
+        "objects/rules/b.yaml",
+        &rule(2, &sentinel_block("PRODUCTION", 4690)),
+    );
+    run(ws.path(), &scripted, &args);
+    assert_eq!(scripted.retention_calls(), 2);
+}
+
+// ---- a link in the base is refused ----------------------------------------------
+
+/// A base that holds a link under `.opentide/configurations` is refused with
+/// exit 2 naming the path: the link's target text is never parsed as a file.
+#[cfg(unix)]
+#[test]
+fn a_link_in_the_base_configuration_is_refused() {
+    let ws = linked_workspace();
+    std::fs::remove_file(ws.path().join(".opentide/configurations/backtest.toml")).unwrap();
+    link(
+        "../../objects/loose.toml",
+        &ws.path().join(".opentide/configurations/backtest.toml"),
+    );
+    pushed(ws.path(), edit_rule);
+    let scripted = Scripted::new(&[(4688, 6), (4689, 2)]);
+    let report = run(ws.path(), &scripted, &changed());
+    assert_eq!(report.outcome.exit_code, ExitCode::Usage);
+    let message = report.outcome.message.clone();
+    assert!(
+        message.contains(".opentide/configurations/backtest.toml")
+            && message.contains("not read from the base"),
+        "{message}"
+    );
+    assert_eq!(scripted.total(), 0);
 }

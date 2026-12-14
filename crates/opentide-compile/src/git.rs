@@ -200,6 +200,9 @@ pub enum GitError {
     Failed(String),
     /// `OPENTIDE_PUSH_BASE` names no usable commit: a usage error (exit 2).
     PushBase(String),
+    /// The base holds something the run does not read (a link, a submodule
+    /// in a trusted folder): a usage error (exit 2).
+    Refused(String),
 }
 
 impl GitError {
@@ -212,7 +215,9 @@ impl GitError {
                  repository, or pass --all to read every rule file.",
                 dunce::simplified(searched).display()
             ),
-            Self::Failed(message) | Self::PushBase(message) => message.clone(),
+            Self::Failed(message) | Self::PushBase(message) | Self::Refused(message) => {
+                message.clone()
+            }
         }
     }
 
@@ -221,7 +226,7 @@ impl GitError {
     #[must_use]
     pub fn exit_code(&self) -> i32 {
         match self {
-            Self::PushBase(_) => 2,
+            Self::PushBase(_) | Self::Refused(_) => 2,
             Self::MissingCheckout(_) | Self::Failed(_) => 1,
         }
     }
@@ -1583,6 +1588,13 @@ pub fn base_files(
         let path = String::from_utf8_lossy(&path).into_owned();
         if entry_mode.is_tree() || !path.starts_with(&wanted) {
             continue;
+        }
+        if !entry_mode.is_blob() {
+            return Err(GitError::Refused(format!(
+                "{path} is a link or a submodule in the base: links and submodules under \
+                 {folder} are not read from the base, so the configuration cannot be trusted. \
+                 Commit it as a regular file."
+            )));
         }
         let mut buf = Vec::new();
         let blob = range
