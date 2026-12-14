@@ -213,6 +213,10 @@ pub fn execute_with<'a>(
     clippy::too_many_lines,
     reason = "one execution, in the order the spec's sections give"
 )]
+#[expect(
+    clippy::too_many_arguments,
+    reason = "the execution's inputs, which the fallback passes on as they are"
+)]
 pub(crate) async fn run(
     backtester: &dyn Backtester,
     cx: TenantContext<'_>,
