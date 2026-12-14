@@ -1240,7 +1240,13 @@ pub fn window_ms(block: &GraylogConfig) -> Result<i64, CompileError> {
 
 /// The block's `streams`, else the tenant's (`stream_aliases`).
 pub fn stream_aliases(block: &GraylogConfig, setup: Option<&Json>) -> Vec<String> {
-    let own = list(block.streams.as_ref());
+    default_streams(list(block.streams.as_ref()), setup)
+}
+
+/// `own`, the aliases a block lists, or, when it lists none, the tenant's
+/// `setup.streams`: the one fallback deploy ([`stream_aliases`]) and the
+/// backtest's extraction share.
+pub fn default_streams(own: Vec<String>, setup: Option<&Json>) -> Vec<String> {
     if !own.is_empty() {
         return own;
     }
