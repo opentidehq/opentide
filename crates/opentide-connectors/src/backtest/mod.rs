@@ -435,37 +435,6 @@ mod tests {
         let by_platform: std::collections::BTreeMap<_, _> = DENYLISTS.into_iter().collect();
         assert_eq!(by_platform.len(), 11);
         assert_eq!(
-            by_platform["elastic"],
-            [
-                "_bulk_action",
-                "fill_gaps",
-                "create_rule",
-                "update_rule",
-                "delete_rule",
-                "rule_query",
-                ".rules()",
-                "Method::PUT",
-                "Method::DELETE",
-                "Method::PATCH",
-                "_bulk",
-                "rules/_import",
-                "/api/detection_engine/signals",
-                "/api/exception_lists",
-                "/api/lists",
-                "/api/cases",
-                "saved_objects",
-                "/api/actions",
-                "/api/alerting",
-                "_run_soon",
-                "_ml/",
-                "/_doc",
-                "/_create",
-                "_reindex",
-                "_update_by_query",
-                "_delete_by_query",
-            ]
-        );
-        assert_eq!(
             by_platform["graylog"],
             [
                 "events/definitions",
@@ -482,33 +451,6 @@ mod tests {
             ]
         );
         assert_eq!(by_platform["google_secops"], ["retrohunts"]);
-        assert_eq!(
-            by_platform["microsoft_defender"],
-            [
-                "detectionRules",
-                "DETECTION_RULES_ENDPOINT",
-                "microsoft_defender::ENDPOINT",
-                "rule_url",
-                "create_body",
-                "GRAPH_API_ENDPOINT",
-                "security/rules",
-                "security/alerts",
-                "alerts_v2",
-                "security/incidents",
-                "security/cases",
-                "security/triggers",
-                "security/labels",
-                "security/collaboration",
-                "security/attackSimulation",
-                "tiIndicators",
-                "threatSubmission",
-                "securityActions",
-                "subjectRightsRequests",
-                "api.securitycenter.microsoft.com",
-                "api.security.microsoft.com",
-                "machineactions",
-            ]
-        );
         assert_eq!(by_platform["datadog"], ["siem-historical-detections"]);
         assert_eq!(
             by_platform["sentinel"],
@@ -554,6 +496,74 @@ mod tests {
         for id in ["sentinel_one", "exabeam"] {
             assert!(by_platform[id].is_empty(), "{id}");
         }
+    }
+
+    #[test]
+    fn the_elastic_denylist_is_its_own() {
+        let by_platform: std::collections::BTreeMap<_, _> = DENYLISTS.into_iter().collect();
+        assert_eq!(
+            by_platform["elastic"],
+            [
+                "_bulk_action",
+                "fill_gaps",
+                "create_rule",
+                "update_rule",
+                "delete_rule",
+                "rule_query",
+                ".rules()",
+                "Method::PUT",
+                "Method::DELETE",
+                "Method::PATCH",
+                "_bulk",
+                "rules/_import",
+                "/api/detection_engine/signals",
+                "/api/exception_lists",
+                "/api/lists",
+                "/api/cases",
+                "saved_objects",
+                "/api/actions",
+                "/api/alerting",
+                "_run_soon",
+                "_ml/",
+                "/_doc",
+                "/_create",
+                "_reindex",
+                "_update_by_query",
+                "_delete_by_query",
+            ]
+        );
+    }
+
+    #[test]
+    fn the_defender_denylist_is_its_own() {
+        let by_platform: std::collections::BTreeMap<_, _> = DENYLISTS.into_iter().collect();
+        assert_eq!(
+            by_platform["microsoft_defender"],
+            [
+                "detectionRules",
+                "DETECTION_RULES_ENDPOINT",
+                "microsoft_defender::ENDPOINT",
+                "rule_url",
+                "create_body",
+                "GRAPH_API_ENDPOINT",
+                "security/rules",
+                "security/alerts",
+                "alerts_v2",
+                "security/incidents",
+                "security/cases",
+                "security/triggers",
+                "security/labels",
+                "security/collaboration",
+                "security/attackSimulation",
+                "tiIndicators",
+                "threatSubmission",
+                "securityActions",
+                "subjectRightsRequests",
+                "api.securitycenter.microsoft.com",
+                "api.security.microsoft.com",
+                "machineactions",
+            ]
+        );
     }
 
     /// The platforms of the table: eleven have a backtest, and the registry
