@@ -213,26 +213,27 @@ mod tests {
 
     #[test]
     fn memory_is_bounded_and_the_heavy_keys_survive_the_eviction() {
-        // Capacity 3: `big` and `mid` are far over the rest, and 50 keys that
-        // raise one alert each pass by.
-        let mut tally = TopKeys::new(3);
-        for _ in 0..20 {
+        // Capacity 4: `big` and `mid` each raise over a quarter of the 200
+        // alerts, so the tally must keep them (Space-Saving keeps every key
+        // over N / capacity); 40 keys that raise one alert each pass by.
+        let mut tally = TopKeys::new(4);
+        for _ in 0..100 {
             tally.add(&key(&["big"]));
         }
-        for _ in 0..10 {
+        for _ in 0..60 {
             tally.add(&key(&["mid"]));
         }
-        for n in 0..50 {
+        for n in 0..40 {
             tally.add(&key(&[&format!("once-{n:02}")]));
         }
-        assert_eq!(tally.len(), 3);
+        assert_eq!(tally.len(), 4);
         assert!(!tally.exact());
         let top = tally.top(2);
         assert_eq!(top[0].key, key(&["big"]));
         assert_eq!(top[1].key, key(&["mid"]));
         // A count past the capacity is an upper bound: never below the truth.
-        assert!(top[0].alerts >= 20);
-        assert!(top[1].alerts >= 10);
+        assert!(top[0].alerts >= 100);
+        assert!(top[1].alerts >= 60);
     }
 
     #[test]
@@ -257,13 +258,14 @@ mod tests {
         tally.add(&key(&["c"]));
         // `b` (one alert) went, and `c` took its place with 1 + 1.
         assert_eq!(tally.top(5), vec![sample(&["a"], 2), sample(&["c"], 2)]);
-        // With equal counts `z` goes before `m`.
+        // With equal counts `z` goes before `m`; `q` inherits `z`'s one alert
+        // and so is the noisier of the two that stay.
         let mut tally = TopKeys::new(2);
         tally.add(&key(&["m"]));
         tally.add(&key(&["z"]));
         tally.add(&key(&["q"]));
         let kept: Vec<Vec<String>> = tally.top(5).into_iter().map(|s| s.key).collect();
-        assert_eq!(kept, vec![key(&["m"]), key(&["q"])]);
+        assert_eq!(kept, vec![key(&["q"]), key(&["m"])]);
     }
 
     #[test]
