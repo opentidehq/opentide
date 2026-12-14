@@ -125,7 +125,7 @@ pub use result::{
 };
 pub use schedule::{Active, Clock, Mask, Run, Runs, Schedule, ScheduleSummary};
 pub use simulate::{SimError, Simulated};
-pub use window::{Window, WindowError};
+pub use window::{Window, WindowError, WindowSpec};
 
 /// What a function that a later issue fills answers until it is filled: a
 /// typed "not modelled yet", never a panic.

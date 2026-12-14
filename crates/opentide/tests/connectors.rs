@@ -82,6 +82,35 @@ fn a_workspace_lists_its_tenants_in_file_order() {
 }
 
 #[test]
+fn a_workspace_tenant_carries_its_backtest_table_and_one_without_has_none() {
+    let ws = opentide::Workspace::from_files(
+        "/ws",
+        [(
+            ".opentide/configurations/platforms/datadog.toml",
+            "[platform]\nenabled = true\n\n[[tenants]]\nname = \"eu\"\n[tenants.setup]\n\
+             api_key = \"$DD_KEY\"\n[tenants.backtest]\napp_key = \"$RO_APP\"\n\
+             api_key = \"$RO_KEY\"\n\n[[tenants]]\nname = \"us\"\n[tenants.setup]\n\
+             api_key = \"$DD_KEY\"\n",
+        )],
+    )
+    .unwrap();
+    let tenants = ws.tenants("datadog").unwrap();
+    assert_eq!(
+        tenants[0].backtest_keys().collect::<Vec<_>>(),
+        ["api_key", "app_key"]
+    );
+    assert_eq!(tenants[1].backtest_keys().count(), 0);
+    // A tenant built in code has none until it is given one, and a Debug names
+    // keys, never values.
+    let built = TenantConfig::new("datadog", "x", [("api_key", "$A")]);
+    assert_eq!(built.backtest_keys().count(), 0);
+    let with = built.with_backtest([("api_key", "$SECRET_READ_ONLY")]);
+    assert_eq!(with.backtest_keys().collect::<Vec<_>>(), ["api_key"]);
+    assert!(!format!("{with:?}").contains("SECRET_READ_ONLY"));
+    assert!(format!("{with:?}").contains("backtest"));
+}
+
+#[test]
 fn the_platforms_and_what_each_can_do() {
     let platforms = connectors::platforms();
     assert_eq!(platforms.len(), 14);
