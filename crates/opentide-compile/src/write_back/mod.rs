@@ -44,6 +44,17 @@ use crate::Json;
 
 pub use gate::{Applied, ApplyError, GateOptions, Validated, Verdict, apply, apply_to_copy};
 
+/// The workspace as the write-back would leave it: `ws` with the files written
+/// over it on an overlay, the one the validate gate reads. What a deploy of
+/// the same run would compile from.
+///
+/// # Errors
+///
+/// The overlaid workspace does not open.
+pub fn overlay(ws: &Workspace, write_back: &WriteBack) -> Result<Workspace, String> {
+    gate::overlay_workspace(ws, write_back.files())
+}
+
 /// Every code the engine gives a finding it does not write or only reports,
 /// with what it says: the `reason_code` of a `drift fix` row.
 pub const CODES: &[(&str, &str)] = &[

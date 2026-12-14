@@ -1015,20 +1015,15 @@ impl Field {
             (Shape::Name(names), Json::Str(held)) => names
                 .iter()
                 .find(|name| **name == held)
-                .map_or_else(|| Err(outside(&format!("`{held}`"))), |name| text(name)),
-            (Shape::Table(table), Json::Str(held)) => {
-                table.iter().find(|(from, _)| from == held).map_or_else(
-                    || Err(outside(&format!("`{held}`"))),
-                    |(_, name)| text(name),
-                )
-            }
+                .map_or_else(|| Err(outside("a name")), |name| text(name)),
+            (Shape::Table(table), Json::Str(held)) => table
+                .iter()
+                .find(|(from, _)| from == held)
+                .map_or_else(|| Err(outside("a name")), |(_, name)| text(name)),
             (Shape::FoldedTable(table), Json::Str(held)) => table
                 .iter()
                 .find(|(from, _)| from.eq_ignore_ascii_case(held.trim()))
-                .map_or_else(
-                    || Err(outside(&format!("`{held}`"))),
-                    |(_, name)| text(name),
-                ),
+                .map_or_else(|| Err(outside("a name")), |(_, name)| text(name)),
             (Shape::Number(table), _) if whole_number.is_some() => {
                 let number = whole_number.unwrap_or_default();
                 table
@@ -1492,5 +1487,15 @@ mod tests {
             "outside_schema"
         );
         assert!(priority.text(&Json::Str("war ning".into())).is_err());
+    }
+
+    #[test]
+    fn a_refusal_never_echoes_the_held_text() {
+        let held = Json::Str("s3cr3t-tenant-text-that-is-long-enough-to-be-cut-by-nobody".into());
+        for field in [&SENTINEL[1], &DEFENDER[1], &SYSDIG[0]] {
+            let refusal = field.text(&held).unwrap_err();
+            assert_eq!(refusal.code, "outside_schema");
+            assert!(!refusal.reason.contains("s3cr3t"), "{}", refusal.reason);
+        }
     }
 }

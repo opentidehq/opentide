@@ -87,6 +87,10 @@ pub const REASON_CODES: &[(&str, &str)] = &[
         "the deploy would send an object that was not compared: `--kind` left its kind out, or it could not be read",
     ),
     (
+        "interrupted",
+        "the run was interrupted before this deploy started",
+    ),
+    (
         "status_is_a_decision",
         "keeping a lingering object means choosing a status, which is a person's decision",
     ),
@@ -397,6 +401,18 @@ pub fn run_with(
     registry: &Registry,
     policy: Option<&dyn Policy>,
 ) -> Report {
+    run_with_fs(args, cx, registry, policy, &opentide_workspace::OsFs)
+}
+
+/// [`run_with`] writing the repository through *fs*: the disk, in the command;
+/// a test's, to see a write that fails to land.
+pub fn run_with_fs(
+    args: &Args,
+    cx: &Context<'_>,
+    registry: &Registry,
+    policy: Option<&dyn Policy>,
+    fs: &dyn opentide_workspace::WriteFs,
+) -> Report {
     // `--only` picks a direction among those a run resolves to: with `--to
     // report` none is resolved, so it names nothing.
     if args.to == Some(To::Report) && args.only.is_some() {
@@ -429,9 +445,9 @@ pub fn run_with(
         Err(report) => return rename(*report),
     };
     if args.yes {
-        repository::apply_write_back(&mut staged, &mut fixes);
+        repository::apply_write_back(&mut staged, &mut fixes, fs);
     }
-    let sent = match repository::sent_with(cx, &findings, &fixes) {
+    let sent = match repository::sent_with(cx, &findings, &fixes, &staged) {
         Ok(sent) => sent,
         Err(report) => return rename(*report),
     };
@@ -694,12 +710,23 @@ fn apply(
         if group.fixes.is_empty() {
             continue;
         }
-        if stopped || (cx.interrupted)() {
-            stopped = true;
+        // A deploy that did not start is `not_attempted`, not `failed`: only
+        // one that ran and failed is. A stop for a failure and a stop for
+        // Ctrl-C say which.
+        let interrupted = (cx.interrupted)();
+        if stopped || interrupted {
+            let (code, reason) = if stopped {
+                ("stopped_after_failure", NOT_ATTEMPTED)
+            } else {
+                (
+                    "interrupted",
+                    "the run was interrupted before this deploy started",
+                )
+            };
             for position in group.fixes {
-                fixes[position].result = Resolved::Failed;
-                fixes[position].reason = Some(NOT_ATTEMPTED.to_owned());
-                fixes[position].reason_code = Some("stopped_after_failure".to_owned());
+                fixes[position].result = Resolved::NotAttempted;
+                fixes[position].reason = Some(reason.to_owned());
+                fixes[position].reason_code = Some(code.to_owned());
             }
             continue;
         }
@@ -1873,6 +1900,7 @@ mod tests {
             "sysdig_falco_definition",
             "sysdig_policy_membership",
             "sysdig_policy_name",
+            "policy_id",
             "no_field_identified",
             "not_deployed",
         ];

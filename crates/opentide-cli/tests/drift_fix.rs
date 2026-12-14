@@ -16,6 +16,7 @@ use opentide_cli::commands::drift::Args as DriftArgs;
 use opentide_cli::commands::drift::{Expected, Finding};
 use opentide_cli::commands::drift_fix::{
     Args, Context, Direction, NoPolicy, Policy, Resolved, To, outcome, resolve, run_with,
+    run_with_fs,
 };
 use opentide_cli::commands::drift_fix_repository::{
     Sent as Falco, allow_list, apply_write_back, stage,
@@ -47,6 +48,11 @@ struct Scripted {
     /// The query the disabled rule's tenant holds, which differs at
     /// `queries[0].query`, instead of the two fields of `changed`.
     query: Option<&'static str>,
+    /// The lingering rule's tenant holds it with a difference: a tenant fix.
+    c_drifts: bool,
+    /// Ctrl-C comes once the third read has been answered.
+    interrupt: Option<Arc<std::sync::atomic::AtomicBool>>,
+    answered: std::sync::atomic::AtomicUsize,
 }
 
 impl Scripted {
@@ -58,6 +64,9 @@ impl Scripted {
                 fail: None,
                 unreadable: false,
                 query: None,
+                c_drifts: false,
+                interrupt: None,
+                answered: std::sync::atomic::AtomicUsize::new(0),
             },
             sent,
         )
@@ -79,6 +88,15 @@ impl Auditor for Scripted {
         _: TenantContext<'a>,
         request: &'a AuditRequest,
     ) -> BoxFuture<'a, Result<Audit, AuditError>> {
+        if let Some(flag) = &self.interrupt
+            && self
+                .answered
+                .fetch_add(1, std::sync::atomic::Ordering::SeqCst)
+                + 1
+                >= 3
+        {
+            flag.store(true, std::sync::atomic::Ordering::SeqCst);
+        }
         let audit = if self.unreadable {
             Err(AuditError::answered(403))
         } else {
@@ -107,6 +125,10 @@ impl Auditor for Scripted {
                         ("message", Json::str("held message")),
                     ]))),
                 },
+                "abc-456-eu" if self.c_drifts => Ok(Audit::without_held(
+                    AuditState::Drifted,
+                    vec![changed("message")],
+                )),
                 "abc-456-eu" => Ok(Audit::without_held(AuditState::InSync, Vec::new())),
                 // Still on us although its status deletes it.
                 "abc-456-us" => Ok(Audit::without_held(AuditState::Lingering, Vec::new())),
@@ -264,6 +286,48 @@ fn fix_with(
     )
 }
 
+/// [`fix`] with Ctrl-C pressed once the scripted tenant has answered its reads.
+fn fix_interrupted(
+    ws: &Path,
+    args: &Args,
+    mut platform: Scripted,
+) -> opentide_cli::commands::Report {
+    let flag = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    platform.interrupt = Some(Arc::clone(&flag));
+    let env = env();
+    let pressed = || flag.load(std::sync::atomic::Ordering::SeqCst);
+    let repo = ws.to_string_lossy().into_owned();
+    let lines = Lines {
+        sink: Arc::new(Mutex::new(std::io::sink())),
+        console: Console {
+            colour: Colour::None,
+            width: None,
+        },
+        silent: true,
+        quiet: true,
+        progress: false,
+        terminal: false,
+        live: None,
+    };
+    run_with(
+        args,
+        &Context {
+            repo: Some(&repo),
+            env: &env,
+            cwd: ws,
+            proxy: None,
+            version: "9.9.9",
+            interrupted: &pressed,
+            now: jiff::Timestamp::from_second(0).unwrap(),
+            lines,
+            json: true,
+            debug: false,
+        },
+        &registry(platform),
+        Some(&NoPolicy),
+    )
+}
+
 fn args(to: Option<To>) -> Args {
     Args {
         to,
@@ -399,13 +463,18 @@ fn a_failed_deploy_fails_the_run_and_leaves_the_tenants_after_it_alone() {
         fixes(&report),
         vec![
             row("eu", DISABLED, "tenant", "deploy", "failed"),
-            row("us", REMOVED, "tenant", "delete", "failed"),
+            row("us", REMOVED, "tenant", "delete", "not_attempted"),
         ]
     );
     let rows = &report.outcome.data["fixes"];
+    // A deploy that never started is not a failure: it says why.
     assert_eq!(
         at(rows, "1/reason"),
         &Json::str("not attempted after a failure")
+    );
+    assert_eq!(
+        at(rows, "1/reason_code"),
+        &Json::str("stopped_after_failure")
     );
     assert!(
         at(rows, "0/reason").as_str().unwrap().contains("HTTP 400"),
@@ -531,8 +600,15 @@ fn a_field_the_repository_cannot_hold_is_not_expressible_with_its_code_and_names
     assert_eq!(at(row, "result"), &Json::str("not_expressible"));
     assert_eq!(at(row, "reason_code"), &Json::str("enabled_state"));
     let reason = at(row, "reason").as_str().unwrap();
+    // `message` is at a path Datadog's profile marks secret: counted, never
+    // named, and nothing of the tenant's text is echoed.
+    assert!(reason.contains("`isEnabled`"), "{reason}");
     assert!(
-        reason.contains("`isEnabled`") && reason.contains("`message`"),
+        !reason.contains("`message`") && !reason.contains("held message"),
+        "{reason}"
+    );
+    assert!(
+        reason.contains("1 field at a path that holds a secret"),
         "{reason}"
     );
     assert_eq!(at(row, "files"), &Json::Array(Vec::new()));
@@ -974,10 +1050,20 @@ fn eu_finding(
     differences: Vec<Difference>,
     held: Option<Json>,
 ) -> Finding {
+    tenant_finding("eu", uuid, state, differences, held)
+}
+
+fn tenant_finding(
+    tenant: &str,
+    uuid: &str,
+    state: &'static str,
+    differences: Vec<Difference>,
+    held: Option<Json>,
+) -> Finding {
     Finding {
         expected: Expected {
             platform: "datadog".into(),
-            tenant: "eu".into(),
+            tenant: tenant.into(),
             uuid: uuid.into(),
             name: "r".into(),
             status: String::new(),
@@ -1054,7 +1140,7 @@ fn a_write_back_that_fails_to_land_is_failed_and_holds_every_deploy_back() {
     // Someone edits the rule between the plan and the write.
     let text = std::fs::read_to_string(&file).unwrap();
     std::fs::write(&file, format!("{text}# edited meanwhile\n")).unwrap();
-    apply_write_back(&mut staged, &mut fixes);
+    apply_write_back(&mut staged, &mut fixes, &opentide_workspace::OsFs);
     allow_list(&run, &findings, &mut fixes, &staged, &Falco::default());
     let write = &fixes[0];
     assert_eq!(write.result, Resolved::Failed);
@@ -1134,4 +1220,324 @@ fn a_partly_expressible_finding_the_gate_refuses_is_not_attempted_and_names_what
     assert_eq!(fix.reason_code.as_deref(), Some("write_back_invalid"));
     assert!(fix.reason.as_deref().unwrap().contains("`isEnabled`"));
     assert_eq!(fix.files[0].path, DISABLED_FILE);
+}
+
+#[test]
+fn ctrl_c_before_a_deploy_starts_is_not_attempted_and_the_run_is_unresolved_not_failed() {
+    let ws = workspace();
+    let (platform, sent) = Scripted::new();
+    let mut yes = args(to_tenant());
+    yes.yes = true;
+    let report = fix_interrupted(ws.path(), &yes, platform);
+    let rows = &report.outcome.data["fixes"];
+    for index in ["0", "1"] {
+        assert_eq!(
+            at(rows, &format!("{index}/result")),
+            &Json::str("not_attempted")
+        );
+        assert_eq!(
+            at(rows, &format!("{index}/reason_code")),
+            &Json::str("interrupted")
+        );
+    }
+    assert_eq!(code(&report), Some("drift_unresolved"));
+    assert!(sent.lock().unwrap().is_empty());
+}
+
+/// The disk, except that a write fails: a write-back that does not land.
+struct FailingDisk;
+
+impl opentide_workspace::FileSystem for FailingDisk {
+    fn read(&self, path: &Path) -> std::io::Result<Vec<u8>> {
+        opentide_workspace::OsFs.read(path)
+    }
+    fn kind(&self, path: &Path) -> std::io::Result<opentide_workspace::fs::EntryKind> {
+        opentide_workspace::OsFs.kind(path)
+    }
+    fn read_dir(&self, path: &Path) -> std::io::Result<Vec<opentide_workspace::fs::DirEntry>> {
+        opentide_workspace::OsFs.read_dir(path)
+    }
+    fn resolve(&self, path: &Path) -> std::path::PathBuf {
+        opentide_workspace::OsFs.resolve(path)
+    }
+}
+
+impl opentide_workspace::WriteFs for FailingDisk {
+    fn replace(&self, _: &Path, _: &[u8], _: &[u8]) -> Result<(), opentide_workspace::WriteError> {
+        Err(opentide_workspace::WriteError::Io(std::io::Error::other(
+            "disk full",
+        )))
+    }
+    fn rename_file(&self, from: &Path, to: &Path) -> std::io::Result<()> {
+        opentide_workspace::OsFs.rename_file(from, to)
+    }
+    fn same_file(&self, a: &Path, b: &Path) -> bool {
+        opentide_workspace::OsFs.same_file(a, b)
+    }
+    fn write_durable(&self, path: &Path, bytes: &[u8]) -> std::io::Result<()> {
+        opentide_workspace::OsFs.write_durable(path, bytes)
+    }
+    fn remove_durable(&self, path: &Path) -> std::io::Result<()> {
+        opentide_workspace::OsFs.remove_durable(path)
+    }
+}
+
+/// `run_with_fs` over the single-tenant workspace: the disabled rule's query
+/// goes to the repository, and the lingering rule's tenant fix deploys.
+fn mixed_run(
+    ws: &Path,
+    platform: Scripted,
+    fs: &dyn opentide_workspace::WriteFs,
+) -> opentide_cli::commands::Report {
+    let env = env();
+    let never = || false;
+    let repo = ws.to_string_lossy().into_owned();
+    let mut yes = args(None);
+    yes.yes = true;
+    run_with_fs(
+        &yes,
+        &Context {
+            repo: Some(&repo),
+            env: &env,
+            cwd: ws,
+            proxy: None,
+            version: "9.9.9",
+            interrupted: &never,
+            now: jiff::Timestamp::from_second(0).unwrap(),
+            lines: Lines {
+                sink: Arc::new(Mutex::new(std::io::sink())),
+                console: Console {
+                    colour: Colour::None,
+                    width: None,
+                },
+                silent: true,
+                quiet: true,
+                progress: false,
+                terminal: false,
+                live: None,
+            },
+            json: true,
+            debug: false,
+        },
+        &registry(platform),
+        Some(&QueryHome),
+        fs,
+    )
+}
+
+#[test]
+fn the_write_back_comes_first_and_one_that_fails_to_land_holds_every_deploy_back() {
+    let ws = single_tenant_workspace();
+    let file = ws.path().join(DISABLED_FILE);
+    let before = std::fs::read_to_string(&file).unwrap();
+    // The write fails: the tenant fix that follows it never starts, and the
+    // scripted tenant receives nothing.
+    let (mut platform, sent) = Scripted::new();
+    platform.query = Some("source:cloudtrail @evt.name:Other");
+    platform.c_drifts = true;
+    let report = mixed_run(ws.path(), platform, &FailingDisk);
+    let rows = report.outcome.data["fixes"].as_array().unwrap();
+    let write = rows
+        .iter()
+        .find(|row| at(row, "action") == &Json::str("write_back"))
+        .unwrap();
+    assert_eq!(at(write, "result"), &Json::str("failed"));
+    assert_eq!(at(write, "reason_code"), &Json::str("write_failed"));
+    let deploy = rows
+        .iter()
+        .find(|row| at(row, "action") != &Json::str("write_back"))
+        .unwrap();
+    assert_eq!(
+        at(deploy, "result"),
+        &Json::str("not_attempted"),
+        "{rows:?}"
+    );
+    assert_eq!(at(deploy, "reason_code"), &Json::str("write_back_failed"));
+    assert_eq!(code(&report), Some("drift_fix_failed"));
+    assert!(sent.lock().unwrap().is_empty(), "no deploy started");
+    assert_eq!(std::fs::read_to_string(&file).unwrap(), before);
+    // The same run on the disk: written, then deployed.
+    let (mut platform, sent) = Scripted::new();
+    platform.query = Some("source:cloudtrail @evt.name:Other");
+    platform.c_drifts = true;
+    let report = mixed_run(ws.path(), platform, &opentide_workspace::OsFs);
+    assert_eq!(code(&report), None, "{:?}", report.outcome.failure);
+    assert!(
+        std::fs::read_to_string(&file)
+            .unwrap()
+            .contains("@evt.name:Other")
+    );
+    assert_eq!(sent.lock().unwrap().len(), 1, "the deploy started");
+}
+
+/// The steps of a run on *findings* by hand: resolve, stage the write-back
+/// and, when *yes*, apply it through *fs*.
+fn staged_run(
+    ws: &Path,
+    findings: &[Finding],
+    yes: bool,
+    policy: &dyn Policy,
+    fs: &dyn opentide_workspace::WriteFs,
+) -> (
+    Vec<opentide_cli::commands::drift_fix::Fix>,
+    opentide_cli::commands::drift_fix_repository::Staged,
+) {
+    let mut run = args(None);
+    run.yes = yes;
+    let mut fixes = resolve(findings, &run, policy);
+    let env = env();
+    let never = || false;
+    let repo = ws.to_string_lossy().into_owned();
+    let cx = Context {
+        repo: Some(&repo),
+        env: &env,
+        cwd: ws,
+        proxy: None,
+        version: "9.9.9",
+        interrupted: &never,
+        now: jiff::Timestamp::from_second(0).unwrap(),
+        lines: Lines {
+            sink: Arc::new(Mutex::new(std::io::sink())),
+            console: Console {
+                colour: Colour::None,
+                width: None,
+            },
+            silent: true,
+            quiet: true,
+            progress: false,
+            terminal: false,
+            live: None,
+        },
+        json: true,
+        debug: false,
+    };
+    let mut staged = stage(&run, &cx, policy, findings, &mut fixes).unwrap();
+    if yes {
+        apply_write_back(&mut staged, &mut fixes, fs);
+    }
+    (fixes, staged)
+}
+
+fn diff(path: &str) -> Difference {
+    Difference {
+        path: path.into(),
+        kind: Kind::Changed,
+        expected: None,
+        observed: None,
+    }
+}
+
+/// Two tenants of one block, both held at `cases[0].condition` as `a > 9` and
+/// at the query as two different texts.
+fn two_tenant_findings() -> Vec<Finding> {
+    ["a > 8", "a > 9"]
+        .into_iter()
+        .zip(["eu", "us"])
+        .map(|(condition, tenant)| {
+            tenant_finding(
+                tenant,
+                DISABLED,
+                "drifted",
+                vec![diff("cases[0].condition")],
+                Some(Json::object([(
+                    "cases",
+                    Json::Array(vec![Json::object([("condition", Json::str(condition))])]),
+                )])),
+            )
+        })
+        .collect()
+}
+
+#[test]
+fn two_findings_writing_one_field_differently_conflict_and_a_shared_block_is_refused_whole() {
+    let ws = single_tenant_workspace();
+    let mut findings = two_tenant_findings();
+    findings[1].expected.tenant = "eu".into();
+    let (fixes, _) = staged_run(
+        ws.path(),
+        &findings,
+        false,
+        &QueryAndConditionHome,
+        &opentide_workspace::OsFs,
+    );
+    // The first finding's value is written; the second writes the same field
+    // differently and is refused as a conflict.
+    assert_eq!(fixes[0].result, Resolved::Planned, "{:?}", fixes[0]);
+    assert!(!fixes[0].files.is_empty());
+    assert_eq!(fixes[1].result, Resolved::NotExpressible, "{:?}", fixes[1]);
+    assert_eq!(fixes[1].reason_code.as_deref(), Some("conflict"));
+    assert!(fixes[1].files.is_empty());
+    // Two tenants of one block holding different values: neither is written.
+    let ws = workspace();
+    let (fixes, _) = staged_run(
+        ws.path(),
+        &two_tenant_findings(),
+        false,
+        &QueryAndConditionHome,
+        &opentide_workspace::OsFs,
+    );
+    for fix in &fixes {
+        assert_eq!(fix.result, Resolved::NotExpressible, "{fix:?}");
+        assert!(
+            matches!(
+                fix.reason_code.as_deref(),
+                Some("shared_block" | "conflict")
+            ),
+            "{fix:?}"
+        );
+        assert!(fix.files.is_empty());
+    }
+}
+
+/// Sends every difference to the repository.
+struct QueryAndConditionHome;
+
+impl Policy for QueryAndConditionHome {
+    fn direction(&self, _: &str, _: &str, _: &str, _: Option<&str>) -> Option<Direction> {
+        Some(Direction::Repository)
+    }
+}
+
+#[test]
+fn a_failed_write_wins_over_not_expressible_and_a_partly_expressible_finding_lists_its_files() {
+    let ws = single_tenant_workspace();
+    let finding = eu_finding(
+        DISABLED,
+        "drifted",
+        vec![diff("queries[0].query"), diff("isEnabled")],
+        Some(Json::object([
+            (
+                "queries",
+                Json::Array(vec![Json::object([(
+                    "query",
+                    Json::str("source:cloudtrail @evt.name:Other"),
+                )])]),
+            ),
+            ("isEnabled", Json::Bool(true)),
+        ])),
+    );
+    // Planned: the query is written, `isEnabled` never is; the finding is
+    // `not_expressible` and lists what it writes.
+    let (fixes, _) = staged_run(
+        ws.path(),
+        std::slice::from_ref(&finding),
+        false,
+        &QueryAndConditionHome,
+        &opentide_workspace::OsFs,
+    );
+    assert_eq!(fixes[0].result, Resolved::NotExpressible);
+    assert_eq!(fixes[0].reason_code.as_deref(), Some("enabled_state"));
+    assert_eq!(fixes[0].files[0].path, DISABLED_FILE);
+    // The write fails: `failed` wins, with the failure's own code, and
+    // nothing is listed as written.
+    let (fixes, _) = staged_run(
+        ws.path(),
+        &[finding],
+        true,
+        &QueryAndConditionHome,
+        &FailingDisk,
+    );
+    assert_eq!(fixes[0].result, Resolved::Failed);
+    assert_eq!(fixes[0].reason_code.as_deref(), Some("write_failed"));
+    assert!(fixes[0].files.is_empty());
 }

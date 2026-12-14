@@ -184,6 +184,11 @@ fn text<'a>(row: &'a Json, key: &str) -> &'a str {
     row.get(key).and_then(Json::as_str).unwrap_or_default()
 }
 
+/// The `fixes` array as pretty JSON text, in the command's own order.
+fn fixes_text(document: &Json) -> String {
+    Json::Array(fix_rows(document).into_iter().cloned().collect()).to_pretty(2)
+}
+
 const FIX: [&str; 5] = ["--json", "drift", "fix", "--platform", "sysdig"];
 
 fn run_fix(ws: &Path, extra: &[&str]) -> (i32, Json, String) {
@@ -216,6 +221,7 @@ fn a_falco_list_and_a_policy_name_are_written_back_to_sysdig_toml_and_nothing_el
     // A dry run plans both and writes nothing.
     let (code, document, err) = run_fix(ws.path(), &kinds);
     assert_eq!(code, 0, "{document:?}\n{err}");
+    let dry_rows = fixes_text(&document);
     let rows = fix_rows(&document);
     for kind in ["sysdig_falco_definition", "sysdig_policy_name"] {
         let row = row_of(&rows, kind);
@@ -233,6 +239,10 @@ fn a_falco_list_and_a_policy_name_are_written_back_to_sysdig_toml_and_nothing_el
     for kind in ["sysdig_falco_definition", "sysdig_policy_name"] {
         assert_eq!(text(row_of(&rows, kind), "result"), "applied");
     }
+    // The dry run showed what `--yes` then did, row for row.
+    let applied = fixes_text(&document);
+    assert_eq!(dry_rows.replace("planned", "applied"), applied);
+    insta::assert_snapshot!("an_applied_write_back_to_sysdig_toml", applied);
     let after = std::fs::read_to_string(&file).unwrap();
     let expected = before
         .replace(
@@ -297,6 +307,8 @@ fn a_rule_deploy_that_would_send_an_unresolved_entry_does_not_start_even_under_o
             "rule",
             "--kind",
             "sysdig_falco_definition",
+            "--kind",
+            "sysdig_policy_membership",
             "--yes",
         ],
     );
@@ -334,4 +346,102 @@ fn a_rule_deploy_that_would_send_an_unresolved_entry_does_not_start_even_under_o
         requests.iter().all(|line| line.starts_with("GET ")),
         "{requests:?}"
     );
+}
+
+#[test]
+fn a_deploy_sends_the_entry_as_the_write_back_left_it() {
+    use wiremock::matchers::{method, path};
+    let (rt, server) = tenant_holding(&["gitlab-runner", "buildkite-agent"], "Managed detections");
+    let ws = drift_workspace(&server.uri());
+    // The rule is deployed (id 4242) and held otherwise; the list drifted. The
+    // list goes to the repository, the rule to the tenant: the rule's deploy
+    // sends the list it names, which must be the list as just written back.
+    std::fs::create_dir_all(ws.path().join(".opentide/states/deployment")).unwrap();
+    std::fs::write(
+        ws.path().join(format!(".opentide/states/deployment/{TUNE}.json")),
+        serde_json::to_string_pretty(&json!({
+            "object_uuid": TUNE,
+            "platforms": {"sysdig": {"eu3": {"id": "4242", "name": "Netcat Spawned", "policies": [7]}}},
+            "schema": "deployment.state::1.0"
+        }))
+        .unwrap(),
+    )
+    .unwrap();
+    std::fs::write(
+        ws.path().join(".opentide/configurations/drift.toml"),
+        "[[policy]]\nkind = \"sysdig_falco_definition\"\ndirection = \"repository\"\n\n\
+         [[policy]]\nkind = \"rule\"\ndirection = \"tenant\"\n",
+    )
+    .unwrap();
+    let held = serde_json::from_str::<Value>(
+        &std::fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join(
+            "../opentide-connectors/tests/fixtures/drift/sysdig/held/as_sysdig_answers.json",
+        ))
+        .unwrap(),
+    )
+    .unwrap();
+    rt.block_on(async {
+        Mock::given(method("GET"))
+            .and(path("/api/secure/rules/4242"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(held["rule"].clone()))
+            .mount(&server)
+            .await;
+        Mock::given(method("GET"))
+            .and(path("/api/v2/policies"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!([
+                {"id": POLICY_ID, "name": "Managed detections", "type": "falco",
+                 "ruleNames": ["Netcat Spawned"]}
+            ])))
+            .mount(&server)
+            .await;
+        Mock::given(method("PUT"))
+            .and(path("/api/secure/rules/4242"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(held["rule"].clone()))
+            .mount(&server)
+            .await;
+        Mock::given(method("POST"))
+            .and(path("/api/secure/rules"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(held["rule"].clone()))
+            .mount(&server)
+            .await;
+        Mock::given(method("PUT"))
+            .and(path(format!("/api/secure/falco/lists/{LIST_ID}")))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+                "id": LIST_ID, "name": "ci_runners", "append": false, "version": 4,
+                "items": {"items": ["gitlab-runner", "buildkite-agent"]}
+            })))
+            .mount(&server)
+            .await;
+    });
+    let (code, document, err) = run_fix(ws.path(), &["--yes"]);
+    let toml = std::fs::read_to_string(
+        ws.path()
+            .join(".opentide/configurations/platforms/sysdig.toml"),
+    )
+    .unwrap();
+    assert!(
+        toml.contains("\"buildkite-agent\""),
+        "written back first: {toml}"
+    );
+    let rows = fix_rows(&document);
+    assert_eq!(
+        text(row_of(&rows, "sysdig_falco_definition"), "result"),
+        "applied"
+    );
+    // The rule's deploy started (its entry is written back whole) and read
+    // the list as the write-back left it: the tenant already holds that, so
+    // no list is sent; a deploy before the write would have sent the old
+    // items over what the tenant holds.
+    let requests = sent(&rt, &server);
+    assert!(
+        requests.iter().any(|line| line == "POST /api/secure/rules"),
+        "the rule's deploy did not start: {requests:?}\n{document:?}\n{err}"
+    );
+    assert!(
+        !requests
+            .iter()
+            .any(|line| line.starts_with("PUT /api/secure/falco/lists")),
+        "a list was sent over what the tenant holds: {requests:?}"
+    );
+    assert!(code == 0 || code == 1, "{code}");
 }

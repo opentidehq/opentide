@@ -13,15 +13,13 @@
 //!   write-back was not applied, or a deploy would send an object besides its
 //!   own that the run does not settle.
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use opentide_compile::write_back::{
     self, ApplyError, GateOptions, Kind as WbKind, Outcome, State as WbState, Validated, Verdict,
     WriteBack,
 };
-use opentide_connectors::drift::REDACTED;
 use opentide_connectors::sysdig::kinds as sysdig_kinds;
-use opentide_workspace::OsFs;
 
 use super::drift::{self, Finding};
 use super::drift_fix::{
@@ -56,6 +54,7 @@ pub fn sent_with(
     cx: &Context<'_>,
     findings: &[Finding],
     fixes: &[Fix],
+    staged: &Staged,
 ) -> Result<Sent, Box<Report>> {
     let mut sent = Sent::default();
     let wanted: Vec<usize> = fixes
@@ -72,7 +71,14 @@ pub fn sent_with(
         return Ok(sent);
     }
     let (_, options) = placement(cx.repo, cx.env, cx.cwd);
-    let ws = super::open(options).map_err(|message| Box::new(Report::error(COMMAND, message)))?;
+    let mut ws =
+        super::open(options).map_err(|message| Box::new(Report::error(COMMAND, message)))?;
+    // A dry run plans the deploys on the workspace as the write-back would
+    // leave it (the gate's overlay), as a run that applied it reads the disk.
+    if let Some(pending) = &staged.pending {
+        ws = write_back::overlay(&ws, &pending.write_back)
+            .map_err(|message| Box::new(Report::error(COMMAND, message)))?;
+    }
     let owned = opentide_compile::Owned::new(
         &opentide_schema::vocab::Vocabularies::bundled(),
         &ws.configuration().resolved,
@@ -366,31 +372,26 @@ fn settle(fix: &mut Fix, finding: &Finding, write_back: &WriteBack, index: usize
     }
 }
 
-/// Whether the difference of *finding* at *path* is one the profile marks
-/// `secrets`: its values print as the redaction.
-fn is_secret(finding: &Finding, path: &str) -> bool {
-    finding
-        .differences
-        .iter()
-        .filter(|difference| difference.path == path)
-        .any(|difference| {
-            [&difference.expected, &difference.observed]
-                .into_iter()
-                .flatten()
-                .any(|value| value.as_str() == Some(REDACTED))
-        })
-}
-
-/// A sentence naming every refused field, except that a field at a secret
-/// path is counted, never named.
+/// A sentence naming every refused field, except that a field at a path the
+/// platform's profile marks `secrets` is counted, never named. A refusal with
+/// no field says what its code says, never the engine's own words, which may
+/// carry a path.
 fn refusal_sentence(finding: &Finding, refused: &[&write_back::NotExpressible]) -> String {
+    let platform = finding.expected.platform.as_str();
     let mut named = Vec::new();
     let mut secret = 0_usize;
     for entry in refused {
         match &entry.field {
-            Some(field) if is_secret(finding, field) => secret += 1,
+            Some(field) if opentide_connectors::drift::is_secret_path(platform, field) => {
+                secret += 1;
+            }
             Some(field) => named.push(format!("`{field}`: {}", entry.reason)),
-            None => named.push(entry.reason.clone()),
+            None => named.push(
+                write_back::CODES
+                    .iter()
+                    .find(|(code, _)| *code == entry.code)
+                    .map_or_else(|| entry.code.to_owned(), |(_, what)| (*what).to_owned()),
+            ),
         }
     }
     if secret > 0 {
@@ -404,11 +405,15 @@ fn refusal_sentence(finding: &Finding, refused: &[&write_back::NotExpressible]) 
 
 /// Applies the write-back (`--yes`): what is written is `applied`; a failure
 /// is `failed` with its code, and no deploy starts.
-pub fn apply_write_back(staged: &mut Staged, fixes: &mut [Fix]) {
+pub fn apply_write_back(
+    staged: &mut Staged,
+    fixes: &mut [Fix],
+    fs: &dyn opentide_workspace::WriteFs,
+) {
     let Some(pending) = staged.pending.take() else {
         return;
     };
-    let result = write_back::apply(&pending.write_back, &OsFs, &pending.proof);
+    let result = write_back::apply(&pending.write_back, fs, &pending.proof);
     match result {
         Ok(_) => {
             for (index, position) in pending.fixes.iter().enumerate() {
@@ -427,7 +432,13 @@ pub fn apply_write_back(staged: &mut Staged, fixes: &mut [Fix]) {
                 // Only what was written is listed: nothing was, or it was put back.
                 let wrote = !pending.write_back.files_of(index).is_empty();
                 if wrote {
-                    fix.files.clear();
+                    // `files` lists what was written: nothing, or what could
+                    // not be put back, which holds the new text.
+                    let kept: &[PathBuf] = match &error {
+                        ApplyError::Io { not_restored, .. } => not_restored,
+                        _ => &[],
+                    };
+                    fix.files = still_written(std::mem::take(&mut fix.files), kept);
                     fix.result = Resolved::Failed;
                     fix.reason_code = Some(
                         match error {
@@ -445,6 +456,22 @@ pub fn apply_write_back(staged: &mut Staged, fixes: &mut [Fix]) {
             staged.blocked = Some(("write_back_failed", reason));
         }
     }
+}
+
+/// The files of *files* that hold the new text after a failed write: those
+/// that could not be put back (`ApplyError::Io`'s `not_restored`), by their
+/// path in the workspace.
+fn still_written(files: Vec<WrittenFile>, not_restored: &[PathBuf]) -> Vec<WrittenFile> {
+    files
+        .into_iter()
+        .filter(|file| {
+            not_restored.iter().any(|path| {
+                path.to_string_lossy()
+                    .replace('\\', "/")
+                    .ends_with(&format!("/{}", file.path))
+            })
+        })
+        .collect()
 }
 
 /// Holds back the deploys that must not start. A deploy starts only if the
@@ -474,6 +501,10 @@ pub fn allow_list(
         let mut changed = false;
         for position in 0..fixes.len() {
             if !deploying(&fixes[position]) || fixes[position].result != Resolved::Planned {
+                continue;
+            }
+            // A delete sends nothing besides its own object.
+            if fixes[position].action == Action::Delete {
                 continue;
             }
             if let Some((code, reason)) = unsettled(args, findings, fixes, position, sent) {
@@ -513,18 +544,54 @@ fn unsettled(
     let names = sent.0.get(&finding_index)?;
     let is_sent = |other: &Finding| {
         let theirs = &other.expected;
-        theirs.kind == sysdig_kinds::FALCO_DEFINITION
-            && theirs.platform == expected.platform
-            && theirs.tenant == expected.tenant
-            && names.as_ref().is_none_or(|names| {
+        if theirs.platform != expected.platform || theirs.tenant != expected.tenant {
+            return false;
+        }
+        match theirs.kind {
+            sysdig_kinds::FALCO_DEFINITION => names.as_ref().is_none_or(|names| {
                 theirs
                     .key
                     .as_ref()
                     .and_then(|key| key.get("name"))
                     .and_then(Json::as_str)
                     .is_some_and(|name| names.contains(name))
-            })
+            }),
+            // The rule's memberships are reconciled with it, and the names of
+            // the policies it joins are set (a rule that names none is one
+            // the tenant chose the policies of: any may be).
+            sysdig_kinds::POLICY_MEMBERSHIP | drift::RULE => {
+                !theirs.uuid.is_empty() && theirs.uuid == expected.uuid
+            }
+            sysdig_kinds::POLICY_NAME => {
+                let id = theirs
+                    .key
+                    .as_ref()
+                    .and_then(|key| key.get("policy_id"))
+                    .and_then(Json::as_str)
+                    .and_then(|id| id.parse::<i64>().ok());
+                match (&expected.policies, id) {
+                    (Some(policies), Some(id)) => policies.contains(&id),
+                    _ => true,
+                }
+            }
+            _ => false,
+        }
     };
+    // The rule's memberships, with `--kind` leaving them out of the
+    // comparison: refused unless the rule joins no policy.
+    if expected
+        .policies
+        .as_ref()
+        .is_none_or(|policies| !policies.is_empty())
+        && !compared(sysdig_kinds::POLICY_MEMBERSHIP)
+    {
+        return Some((
+            "not_compared",
+            "the deploy would reconcile the rule's policy memberships, which `--kind` left out \
+             of the comparison"
+                .to_owned(),
+        ));
+    }
     // Entries the file holds that the deploy sends, with `--kind` leaving
     // Falco definitions out of the comparison: refused, not guessed at.
     let sends_any = names.as_ref().is_none_or(|names| !names.is_empty());
@@ -600,14 +667,19 @@ mod tests {
                 body: Json::Null,
                 compiled: None,
                 kind,
-                key: (kind == sysdig_kinds::FALCO_DEFINITION).then(|| {
-                    Json::object([
+                key: match kind {
+                    sysdig_kinds::FALCO_DEFINITION => Some(Json::object([
                         ("kind", Json::str("list")),
                         ("name", Json::str("ci")),
                         ("append", Json::Bool(false)),
-                    ])
-                }),
-                policies: None,
+                    ])),
+                    sysdig_kinds::POLICY_NAME => {
+                        Some(Json::object([("policy_id", Json::str("7"))]))
+                    }
+                    _ => None,
+                },
+                // A rule that joins no policy, unless a test says otherwise.
+                policies: (kind == drift::RULE).then(Vec::new),
             },
             remote_id: None,
             state,
@@ -841,5 +913,128 @@ mod tests {
         let mut fixes = vec![fix(0, Action::Deploy, Resolved::Planned)];
         run(&kinds(&["rule"]), &findings, &mut fixes, &Sent::default());
         assert_eq!(fixes[0].result, Resolved::Planned);
+    }
+
+    #[test]
+    fn a_rule_deploy_waits_for_the_memberships_and_the_policy_names_it_reconciles() {
+        let mut findings = vec![
+            finding(drift::RULE, "sysdig", "eu3", RULE_A, "drifted"),
+            finding(
+                sysdig_kinds::POLICY_MEMBERSHIP,
+                "sysdig",
+                "eu3",
+                RULE_A,
+                "drifted",
+            ),
+            finding(sysdig_kinds::POLICY_NAME, "sysdig", "eu3", "", "drifted"),
+        ];
+        findings[0].expected.policies = Some(vec![7]);
+        // A fix that is planned is a deploy; one left alone is a report.
+        let action_of = |result: Resolved| {
+            if result == Resolved::Planned {
+                Action::Deploy
+            } else {
+                Action::Report
+            }
+        };
+        let unresolved = |findings: &[Finding], membership: Resolved, name: Resolved| {
+            let mut fixes = vec![
+                fix(0, Action::Deploy, Resolved::Planned),
+                fix(1, action_of(membership), membership),
+                fix(2, action_of(name), name),
+            ];
+            run(&Args::default(), findings, &mut fixes, &sent(Some(&[])));
+            fixes[0].result
+        };
+        // Its membership, deployed with it, settles itself; one the run leaves
+        // alone, or the name of a policy it joins, holds the deploy back.
+        assert_eq!(
+            unresolved(&findings, Resolved::NoDirection, Resolved::Planned),
+            Resolved::NotAttempted
+        );
+        assert_eq!(
+            unresolved(&findings, Resolved::Planned, Resolved::NoDirection),
+            Resolved::NotAttempted
+        );
+        assert_eq!(
+            unresolved(&findings, Resolved::Planned, Resolved::Planned),
+            Resolved::Planned
+        );
+        // The name of a policy it does not join is not sent.
+        findings[2].expected.key = Some(Json::object([("policy_id", Json::str("9"))]));
+        assert_eq!(
+            unresolved(&findings, Resolved::Planned, Resolved::NoDirection),
+            Resolved::Planned
+        );
+        // A rule that names no policies is one the tenant chose them for: any
+        // policy's name may be sent.
+        findings[0].expected.policies = None;
+        assert_eq!(
+            unresolved(&findings, Resolved::Planned, Resolved::NoDirection),
+            Resolved::NotAttempted
+        );
+        // `--kind rule` leaves the memberships out: refused, unless the rule
+        // joins no policy.
+        let mut fixes = vec![fix(0, Action::Deploy, Resolved::Planned)];
+        run(
+            &kinds(&["rule", sysdig_kinds::FALCO_DEFINITION]),
+            &findings,
+            &mut fixes,
+            &sent(Some(&[])),
+        );
+        assert_eq!(
+            results(&fixes)[0],
+            (Resolved::NotAttempted, Some("not_compared"))
+        );
+        findings[0].expected.policies = Some(Vec::new());
+        findings.truncate(1);
+        let mut fixes = vec![fix(0, Action::Deploy, Resolved::Planned)];
+        run(
+            &kinds(&["rule", sysdig_kinds::FALCO_DEFINITION]),
+            &findings,
+            &mut fixes,
+            &sent(Some(&[])),
+        );
+        assert_eq!(fixes[0].result, Resolved::Planned);
+    }
+
+    #[test]
+    fn a_delete_sends_nothing_besides_its_own_object_so_other_drift_never_holds_it_back() {
+        let findings = rule_and_definition("drifted");
+        let mut fixes = vec![
+            fix(0, Action::Delete, Resolved::Planned),
+            fix(1, Action::Report, Resolved::NoDirection),
+        ];
+        run(
+            &Args::default(),
+            &findings,
+            &mut fixes,
+            &sent(Some(&["ci"])),
+        );
+        assert_eq!(fixes[0].result, Resolved::Planned);
+        // A deploy of the same rule is held back by it.
+        fixes[0].action = Action::Deploy;
+        run(
+            &Args::default(),
+            &findings,
+            &mut fixes,
+            &sent(Some(&["ci"])),
+        );
+        assert_eq!(fixes[0].result, Resolved::NotAttempted);
+    }
+
+    #[test]
+    fn after_a_failed_write_the_files_that_could_not_be_put_back_stay_listed() {
+        let file = |path: &str| WrittenFile {
+            path: path.to_owned(),
+            paths: vec!["a".to_owned()],
+        };
+        let files = vec![file("objects/rules/a.yaml"), file("objects/rules/b.yaml")];
+        let kept = still_written(files.clone(), &[PathBuf::from("/ws/objects/rules/b.yaml")]);
+        assert_eq!(kept, vec![file("objects/rules/b.yaml")]);
+        // Everything was put back: nothing was written. A file whose name only
+        // ends the same is not the file.
+        assert!(still_written(files.clone(), &[]).is_empty());
+        assert!(still_written(files, &[PathBuf::from("/ws/xobjects/rules/a.yaml")]).is_empty());
     }
 }
