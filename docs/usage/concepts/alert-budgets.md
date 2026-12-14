@@ -85,17 +85,17 @@ Each rule on each tenant gets one status, the first that applies. Each status ha
 | `skipped` | Nothing to measure: the rule is byte-identical on the base and the head (`unchanged`), or the change retires it (`retired`). No query is sent. | `off` |
 | `unreachable` | The tenant could not be queried: a credential is unset or refused, the network, the platform. | `unmeasured` |
 | `unsupported` | The platform, this type of rule, or this schedule has no backtest. See [what cannot be backtested](#what-cannot-be-backtested). | `info` |
-| `would_deactivate` | The platform would have disabled the rule: a volume guardrail was crossed. It cannot be excepted. | `breach`, at least `warning` |
+| `would_deactivate` | The platform would have disabled the rule: a volume guardrail was crossed. It cannot be excepted. | `breach` (`estimated_breach` for an estimate), but at least `warning` |
 | `excepted` | Over budget, but a reviewed exception applies and covers it. | `info` |
 | `grandfathered` | Over budget, but already over on the base branch and no worse. | as `over`, at most `warning` |
 | `over` | A limit is breached: `daily_mean`, `daily_peak` or `max_increase`. | `breach` (`estimated_breach` for an estimate) |
 | `incomplete` | A lower bound within budget, or fewer than 3 days of data. | `unmeasured` |
-| `no_data` | The rule's source had no events in the window, so zero proves nothing. | `warning` |
+| `no_data` | The rule's source had no events in the window, so zero proves nothing. | `warning`, or `breach` when that is lower |
 | `within` | Within budget. | `off` |
 
 Two statuses are worth reading twice. `no_data` exists because "zero alerts" means quiet only when the source had data: every result also counts the source's events over the window, before the detection logic. And `unsupported` and `no_data` never fail a build, because there is nothing to count; the report says so rather than passing silently.
 
-Notes say what else a reader should know and never make a count a lower bound: `clipped` (the data starts after the window does, so the rate is over fewer days), `sampled`, `streaming`, `retention_limit`, `time_relative_query`, `state_reset` (a chunked native backtest lost suppression state at a boundary, so the count may be a little high), `exception_pending`, `exception_expired`, `config_changed` and `job_may_remain` (a Datadog historical job could not be confirmed deleted: [safety](#what-a-backtest-never-does)).
+Notes say what else a reader should know and never make a count a lower bound: `clipped` (the data starts after the window does, so the rate is over fewer days), `sampled`, `streaming`, `retention_limit`, `time_relative_query`, `self_check_mismatch` (a folded replay disagreed with its own check and the rule was measured run by run instead: a bug to report), `state_reset` (a chunked native backtest lost suppression state at a boundary, so the count may be a little high), `exception_pending`, `exception_expired`, `config_changed` and `job_may_remain` (a Datadog historical job could not be confirmed deleted: [safety](#what-a-backtest-never-does)).
 
 ## Budgets, overrides and exceptions
 
@@ -151,10 +151,10 @@ Every result records where each key came from (`[budget]`, `override <name>`, `e
 Rare parent of rundll32 on splunk-soc-emea
   daily_mean        10       override emea-splunk  (precise-high set 2, overridden)
   daily_peak        40       override emea-splunk
-  max_increase      2        [budget]
+  max_increase      not set
   breach            error    [budget]
   unmeasured        error    as breach
-  estimated_breach  warning  [budget]
+  estimated_breach  error    as breach
 ```
 
 An override's `conditions` can match on `platforms`, `tenants`, `severity` (exact case), `status` and `flags`. There is no condition for one rule: a budget for one rule is an exception, because it needs a reason, an owner and an end.
@@ -190,7 +190,7 @@ A `CODEOWNERS` rule is what turns "someone can add an exception" into "the peopl
 
 ### Which configuration a pull request is measured with
 
-A pull request cannot loosen the budget it is measured against, and it cannot change the tenants either. With `--changed`, the whole `.opentide/configurations/` folder (the budget, the exceptions, the platform files with their tenants, modifiers and exclusions) is read from the base commit through git, not from the checkout. A pull request that edits a tenant's modifiers or routing is therefore measured with the base's, so the change's own effect on volume is not measured until it merges, and every result of such a pull request carries the note `config_changed`. A symlink in the folder is a changed entry, never followed. With no base to read (a branch's first push, a root commit) the checkout's configuration applies and the report says so; a base without a configuration folder defines no tenants, so nothing is measured, and the report says that too. The severity, status and flags of a rule are the rule's own and are read from the head.
+A pull request cannot loosen the budget it is measured against, and it cannot change the tenants either. With `--changed`, the whole `.opentide/configurations/` folder (the budget, the exceptions, the platform files with their tenants, modifiers and exclusions) is read from the base commit through git, not from the checkout. A pull request that edits a tenant's modifiers or routing is therefore measured with the base's, so the change's own effect on volume is not measured until it merges, and every result of such a pull request carries the note `config_changed`. A symlink in the folder is a changed entry, never followed, and a link or a submodule committed in the base's folder is refused with exit `2`. With no base to read (a branch's first push, a root commit) the checkout's configuration applies and the report says so; a base without a configuration folder defines no tenants, so nothing is measured, and the report says that too. The severity, status and flags of a rule are the rule's own and are read from the head.
 
 ### Grandfathering and unchanged rules
 
@@ -248,15 +248,15 @@ Nothing on this page promises an accuracy. The calibration bar is per platform, 
 
 ## What a backtest never does
 
-- It creates, changes or removes no rule, alert, detection, event, job or notification on a tenant. The only exception is Datadog's historical job, on a tenant whose `[tenants.backtest]` sets `native_jobs = true`: the job is a write, it notifies no one, and it needs a credential that may write. A backtest cancels and deletes every job it creates, whatever ends the run: an error, the timeout, an interrupt or a cut request. It never resends a create that may have reached the tenant, except after a `429`. When it cannot confirm a job is gone, the result carries the note `job_may_remain` and the job is named on standard error, so an operator can delete it. A job's name is never written to a report.
+- It creates, changes or removes no rule, alert, detection, event, job or notification on a tenant. The only exception is Datadog's historical job, on a tenant whose `[tenants.backtest]` sets `native_jobs = true`: the job is a write, it notifies no one, and it needs a credential that may write. A backtest cancels and deletes every job it creates, whatever ends the run: an error, the timeout, an interrupt or a cut request. It never resends a create that may have reached the tenant, except after a `429`. When it cannot confirm a job is gone, the result carries the note `job_may_remain` and the job is named on standard error, so an operator can delete it. A job's name is never written to a report. An interrupted run (Ctrl-C) ends with exit `130` and no report, so a job that could not be confirmed deleted is named on standard error only.
 - It does not use the endpoints that raise real alerts: Graylog's event-definition execute, Elastic's rule run and gap fill, Google SecOps's retrohunt, a Microsoft Defender detection rule save, a SIEM job outside the opt-in. A test in the repository fails if a backtest module names one.
 - It shares the tenant's query capacity with the SOC's own hunting, so it folds queries where it can, stops at a cost bound, keeps concurrency below the vendor's limits, and meters Microsoft Defender's query time so that it stops before Defender blocks the tenant's own hunting.
 - It never prints rows, never prints a secret, and never prints what a platform answered: a result that could not be measured names the class of the failure and the variables to set.
-- It never uses a deploy credential unless you give it one. Give each tenant a read-only credential for backtests.
+- Without a `[tenants.backtest]` table, a backtest signs in with the tenant's `setup` credential, which is usually the deploy credential. Give each tenant a read-only credential for backtests so that CI never holds a write scope for one (below).
 
 ### A read-only credential
 
-A tenant may carry a `[tenants.backtest]` table holding a credential that replaces the tenant's `setup` credentials for backtests, and for backtests alone. A deploy, a query and a drift run never read it, and a backtest never reads the `setup`'s secret, so a deploy token cannot sign in a read-only run. The table supplies the credential and is not merged with the `setup`'s: its keys are the platform's own credential keys, each a `$NAME` placeholder (a literal is refused), and an unset variable is reported by name, with the tenant not measured and the result `unreachable`. The settings (URLs, workspace ids, region) stay the `setup`'s. A read-only credential is recommended, not required. With one, a plan that needs to write (Elastic's rule preview, Datadog's job) falls back to a replay or an estimate, and the result's fidelity says so. The SDK's `Connection.backtest` uses the same table. [Configuration](../configuration.md#a-read-only-credential-for-backtests) has the keys.
+A tenant may carry a `[tenants.backtest]` table holding a credential that replaces the tenant's `setup` credentials for backtests, and for backtests alone. A deploy, a query and a drift run never read it, and a backtest never reads the `setup`'s secret, so a deploy token cannot sign in a read-only run. The table supplies the credential and is not merged with the `setup`'s: its keys are the platform's own credential keys, each a `$NAME` placeholder (a literal is refused), and an unset variable is reported by name, with the tenant not measured and the result `unreachable`. The settings (URLs, workspace ids, region) stay the `setup`'s. A tenant with no table signs in with its `setup` credential, usually the deploy one, so a read-only table is what keeps a write scope out of a backtest: it is recommended, not required. With one, a plan that needs to write (Elastic's rule preview, Datadog's job) falls back to a replay or an estimate, and the result's fidelity says so. The SDK's `Connection.backtest` uses the same table. [Configuration](../configuration.md#a-read-only-credential-for-backtests) has the keys.
 
 ## Platforms
 
@@ -278,7 +278,7 @@ Fidelity, method, the main limit and the least privilege a backtest needs, for e
 
 How the alert model reaches each platform's count, in one line each:
 
-- **Sentinel** applies the trigger per run, `AlertPerResult` capped at 150 (30 for near-real-time rules), suppression for the whole rule, and no deduplication across runs: overlapping lookbacks raise duplicates, as Microsoft documents.
+- **Sentinel** applies the trigger per run, `AlertPerResult` capped at 150 (30 for near-real-time rules; both caps unverified), suppression for the whole rule, and no deduplication across runs: overlapping lookbacks raise duplicates, as Microsoft documents.
 - **Microsoft Defender** counts one alert per result, or one per run for `single_alert`. A cap of 150 per run and entity deduplication are unverified and left off.
 - **Splunk** applies the trigger, one notable per run (`trigger.type = once`) or per result, and throttling per group, statefully. A relative time modifier is reproduced exactly because each run sets `now`.
 - **Elastic** is Elastic's own: the per-run cap, thresholds, new terms, sequences, suppression and document deduplication.
@@ -298,10 +298,10 @@ A platform or a rule type with no backtest is `unsupported` with a reason, never
 | `bitdefender` | Raw events need a paid retention add-on, and YARA rules scan files. |
 | Splunk finding-based (risk) detections | They are built on other rules' alerts. |
 | Datadog rules with a `from: signals` query, and `third_party` rules | They are built on other rules' or products' findings. |
-| Datadog `anomaly` and `impossible_travel`; Elastic `machine_learning` | They depend on a learned baseline. They are `native` only where the vendor's engine replays them (Datadog's historical job, Elastic's rule preview) and `unsupported` otherwise. |
+| Datadog `anomaly` and `impossible_travel`; Elastic `machine_learning` | They depend on a learned baseline, and they are `unsupported` today. A later release may replay them natively where the vendor's engine can (Datadog's historical job, Elastic's rule preview). |
 | A Datadog scheduled rule in a time zone other than UTC | Its runs follow the zone's daylight saving time, which is not read yet: zone-aware schedules are a later release. |
 | An `HOURLY`, `MINUTELY` or `SECONDLY` recurrence with `INTERVAL` above 1, where the zone changes its offset in the window | Its steps are counted in local time, which no arithmetic on instants reproduces ([clock changes](#schedules-time-zones-and-clock-changes)). |
-| An Elastic rule whose data view defines runtime fields, or that Kibana refuses to this credential or does not have | The replay cannot read the view's index pattern faithfully. The result is `unsupported`, never `unreachable`, because a read-only credential, which is recommended, may be refused the view. |
+| An Elastic rule whose data view defines runtime fields, or that Kibana refuses to this credential or does not have | Only a replay reads the view's index pattern, and it cannot do so faithfully (the native preview runs the rule as deployed and is not affected). The result is `unsupported`, never `unreachable`, because a read-only credential, which is recommended, may be refused the view. |
 | A Graylog rule with `stream_categories` | The deployed definition searches every stream of each category, and the search API does not take categories. |
 | A SentinelOne correlation whose sub-queries need different match counts | The alert model holds one count for the correlation. |
 | Plugin platforms | Until the plugin API gains a backtest hook. |

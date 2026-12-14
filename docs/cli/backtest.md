@@ -94,7 +94,7 @@ The fidelity each platform targets, and what it reads today. Every platform's `b
 | `exabeam` | `replayed` | written | `no` |
 | `sentinel_one` | `estimated` | written | `no` |
 | `carbon_black_cloud` | `estimated` | written | `no` |
-| `harfanglab`, `sysdig`, `bitdefender` | `unsupported` | none: no queryable history | `unsupported` |
+| `harfanglab`, `sysdig`, `bitdefender` | `unsupported` | none: no queryable history | `no` |
 
 ## Exit codes
 
