@@ -122,23 +122,7 @@ pub(super) fn extract(block: &Json, tenant_setup: &Json) -> Result<Extracted, Un
         keep_alive,
         max_duration,
     };
-    // Open signals are keyed on the model's `group_by`, so `signal.group_by`
-    // is the model's when the block sets it.
-    let signal_by = strings(signal.and_then(|signal| signal.get("group_by")));
-    if !signal_by.is_empty() {
-        let finer = model
-            .group_by
-            .iter()
-            .any(|field| !signal_by.contains(field));
-        if finer {
-            unverified.push(format!(
-                "signal.group_by {signal_by:?} is coarser than the queries' group_by {:?}: the \
-                 model counts and keeps one open signal for each of signal.group_by",
-                model.group_by
-            ));
-        }
-        model.group_by = signal_by;
-    }
+    signal_group_by(signal, &mut model, &mut unverified);
 
     Ok(Extracted {
         schedule,
@@ -149,6 +133,27 @@ pub(super) fn extract(block: &Json, tenant_setup: &Json) -> Result<Extracted, Un
         not_counted: None,
         append_search: None,
     })
+}
+
+/// Open signals are keyed on the model's `group_by`, so `signal.group_by` is the
+/// model's when the block sets it.
+fn signal_group_by(signal: Option<&Json>, model: &mut AlertModel, unverified: &mut Vec<String>) {
+    let signal_by = strings(signal.and_then(|signal| signal.get("group_by")));
+    if signal_by.is_empty() {
+        return;
+    }
+    if model
+        .group_by
+        .iter()
+        .any(|field| !signal_by.contains(field))
+    {
+        unverified.push(format!(
+            "signal.group_by {signal_by:?} is coarser than the queries' group_by {:?}: the \
+             model counts and keeps one open signal for each of signal.group_by",
+            model.group_by
+        ));
+    }
+    model.group_by = signal_by;
 }
 
 /// The strings of a list, as written; none when it is not a list.
