@@ -88,12 +88,12 @@ The fidelity each platform targets, and what it reads today. Every platform's `b
 | `splunk` | `replayed`, `estimated` for `Real Time` | written | `no` |
 | `elastic` | `native` | written | `no` |
 | `google_secops` | `native` | written | `no` |
-| `datadog` | `estimated`, `native` with `native_jobs` | written, without the historical job | `no` |
+| `datadog` | `estimated`, `native` with `native_jobs` | written, with the historical job behind `native_jobs` | `no` |
 | `crowdstrike` | `replayed` | written | `no` |
 | `graylog` | `replayed` | written | `no` |
-| `exabeam` | `replayed` | not written yet | `no` |
+| `exabeam` | `replayed` | written | `no` |
 | `sentinel_one` | `estimated` | written | `no` |
-| `carbon_black_cloud` | `estimated` | not written yet | `no` |
+| `carbon_black_cloud` | `estimated` | written | `no` |
 | `harfanglab`, `sysdig`, `bitdefender` | `unsupported` | none: no queryable history | `unsupported` |
 
 ## Exit codes
