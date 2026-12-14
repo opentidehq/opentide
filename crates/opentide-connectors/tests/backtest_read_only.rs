@@ -268,7 +268,19 @@ fn the_tree_is_scanned_and_the_specs_endpoints_are_forbidden() {
     assert_eq!(forbidden("elastic.rs"), ["_bulk_action"]);
     assert_eq!(forbidden("graylog.rs"), ["events/definitions"]);
     assert_eq!(forbidden("google_secops.rs"), ["retrohunts"]);
-    assert_eq!(forbidden("microsoft_defender.rs"), ["detectionRules"]);
+    // every write endpoint of Graph's security namespace, not only the rules'
+    let defender = forbidden("microsoft_defender.rs");
+    for string in [
+        "detectionRules",
+        "security/alerts",
+        "alerts_v2",
+        "security/incidents",
+        "security/rules",
+        "tiIndicators",
+        "api.securitycenter.microsoft.com",
+    ] {
+        assert!(defender.contains(&string.to_owned()), "{string}");
+    }
     assert_eq!(forbidden("datadog.rs"), ["siem-historical-detections"]);
     // The shared files answer to all of them together.
     let shared = forbidden("exec.rs");

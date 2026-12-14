@@ -185,10 +185,10 @@ impl Default for Endpoints {
 
 pub use super::slots::Pace;
 
-impl Default for Pace {
-    fn default() -> Self {
-        Self::new(PACED_REQUESTS, PACE_WINDOW, CONCURRENCY as usize)
-    }
+/// The pace of the vendor's limits ([`PACED_REQUESTS`] in [`PACE_WINDOW`],
+/// [`CONCURRENCY`] at once).
+pub fn pace() -> Pace {
+    Pace::new(PACED_REQUESTS, PACE_WINDOW, CONCURRENCY as usize)
 }
 
 /// The Sentinel backtester: sends to the tenant's Log Analytics workspace.
@@ -205,7 +205,7 @@ impl Default for SentinelBacktest {
         Self {
             tokens: Arc::default(),
             endpoints: Endpoints::default(),
-            pace: Pace::default(),
+            pace: pace(),
             timeout: MAX_WAIT + REQUEST_MARGIN,
         }
     }
