@@ -232,8 +232,8 @@ capability stays `no` until 18 records them.
   advanced operators (06b `Unknown`), the planner replays run by run, which at 10,800 runs exceeds
   `max_queries_per_rule` and samples: the plan table says so.
 - *Retention* is the default search span, 31 days, with no request (`MAX_SPAN`), so the planner clips the window.
-- *Timeouts.* `Limits.request_timeout` is `REQUEST_TIMEOUT` (150 s), which the executor builds the tenant's
-  transport from (`exec::http_settings`); the search asks for the same. A chunk that times out or answers `408`, `502`,
+- *Timeouts.* `Limits.request_timeout` is `REQUEST_TIMEOUT` (150 s), which the client waits (`backtest_connection`
+  builds its read timeout, `exec::read_timeout`); the search sets no timeout of its own. A chunk that times out or answers `408`, `502`,
   `503` or `504` is never sent again: the table so far is `truncated`, or, when no chunk answered,
   `Inconclusive` (the planner shrinks the chunk), never `unreachable`. A `429` or `5xx` at the sign-in is
   `Inconclusive` with its status; a `401` or `403` there is `Authentication`.
@@ -271,7 +271,7 @@ request after the first. The test rule has 3 calls a minute: a `Pace` held by th
 **Request timeout.** `Limits.request_timeout` is `REQUEST_TIMEOUT` (12 minutes: the 10-minute `SERVER_WAIT`,
 **unverified**, the API states no bound, and a margin). The transport waits for an answer's head for the tenant's
 `HttpSettings.timeout` plus its connect timeout and a request's own `.timeout()` cannot lengthen that, so the backtest
-connection is built with `exec::http_settings`, which raises the tenant's timeout to the limit; this file sets no
+connection is built with `exec::read_timeout`, which raises the client's read timeout to the limit; this file sets no
 per-request timeout. A tenant connected without it cuts a longer run and ends `incomplete`. A client timeout, a `504`
 and a stream that stops before `progressPercent` reaches 100 are a cut call: `ConnectorError::Inconclusive`, and the
 executor must end the tenant `incomplete`, never `within`.
@@ -558,11 +558,11 @@ to the platform's, `Measurement.phase_peak` to the result's, and `compile::backt
 - **Retries and pace.** The executor paces once per request and does not count an attempt a backtester sends
   again, so a backtester that resends must do so under its own pace, which holds the resend to the vendor's
   rate (Sentinel and Elastic resend after a 429, 502, 503, 408 or 401 under their own `Pace`; the executor's pacer
-  does not resend). `backtest_connection` builds the tenant's client with `exec::http_settings(&limits, &settings)`
-  from the platform's own `limits()`, so its read timeout (`HttpSettings.read_timeout`, `None` for every other caller)
-  is at least `Limits.request_timeout`; the tenant's `timeout`, its connect timeout, is untouched, so an unreachable
+  does not resend). `backtest_connection` builds the tenant's client with `HttpClient::with_read_timeout` and
+  `exec::read_timeout(&limits, &settings)` from the platform's own `limits()`, so its read timeout (the client's own;
+  `HttpSettings` is untouched) is at least `Limits.request_timeout`; the tenant's `timeout`, its connect timeout, is untouched, so an unreachable
   tenant fails as fast as in a deploy. A request's own timeout cannot lengthen the client's, so no backtester sets one.
-  A caller does not call `http_settings` itself.
+  A caller does not build the client itself.
 - **Failure classes.** `Refused` on a main query is `ExecError::Rejected`; every `ExecError` is reported `unreachable` (level
   `unmeasured`) with `reason()` as its reason, `Rejected` included, never `unsupported`, which would pass at `info`; a
   credential the tenant does not accept must be `ConnectorError::Authentication` (`unreachable`, `credentials`),
