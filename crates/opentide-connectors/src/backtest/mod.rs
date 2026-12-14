@@ -473,7 +473,6 @@ mod tests {
             ]
         );
         assert_eq!(by_platform["google_secops"], ["retrohunts"]);
-        assert_eq!(by_platform["datadog"], ["siem-historical-detections"]);
         assert_eq!(
             by_platform["sentinel"],
             [
@@ -573,6 +572,25 @@ mod tests {
                 "_reindex",
                 "_update_by_query",
                 "_delete_by_query",
+            ]
+        );
+    }
+
+    #[test]
+    fn the_datadog_denylist_is_its_own() {
+        let by_platform: std::collections::BTreeMap<_, _> = DENYLISTS.into_iter().collect();
+        assert_eq!(
+            by_platform["datadog"],
+            [
+                "security_monitoring",
+                "deploy_rule",
+                "RuleDeploy",
+                "RULES_PATH",
+                "VALIDATION_PATH",
+                "siem-historical-detections",
+                "Method::PUT",
+                "Method::DELETE",
+                "Method::PATCH",
             ]
         );
     }

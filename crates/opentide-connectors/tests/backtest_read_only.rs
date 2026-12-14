@@ -334,7 +334,20 @@ fn the_tree_is_scanned_and_the_specs_endpoints_are_forbidden() {
     ] {
         assert!(defender.contains(&string.to_owned()), "{string}");
     }
-    assert_eq!(forbidden("datadog.rs"), ["siem-historical-detections"]);
+    assert_eq!(
+        forbidden("datadog.rs"),
+        [
+            "security_monitoring",
+            "deploy_rule",
+            "RuleDeploy",
+            "RULES_PATH",
+            "VALIDATION_PATH",
+            "siem-historical-detections",
+            "Method::PUT",
+            "Method::DELETE",
+            "Method::PATCH",
+        ]
+    );
     assert_eq!(
         forbidden("crowdstrike.rs"),
         [

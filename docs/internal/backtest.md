@@ -101,7 +101,7 @@ replacement of one function body inside one file.
 | `correlate::correlate` | `(&AlertModel, &[Observation]) -> Result<Vec<Observation>, SimError>` | `simulate/correlate.rs` | 05b |
 | `budget::resolve` | `(&BacktestConfig, &RuleFacts, today: Date) -> Result<ResolvedBudget, NotModelled>` | `budget.rs` | 02 |
 | `gate::grade` | `(&Measurement, &ResolvedBudget, Option<&Measurement>, &GateContext) -> Result<Graded, NotModelled>` | `gate.rs` | 03 |
-| `analysis::backtest::classify` and the rest | `(LanguageId, &str) -> QueryShape`, `time_relative`, `rebase` (`-> Result<Rebase, NotRebasable>`, below), `source_filter`, each dispatching to a language's file | `backtest/{kql,spl,cql,exabeam,lucene}.rs` | 06a, 06b |
+| `analysis::backtest::classify` and the rest | `(LanguageId, &str) -> QueryShape`, `time_relative`, `rebase` (`-> Result<Rebase, NotRebasable>`, below), `source_filter`, each dispatching to a language's file | `backtest/{kql,spl,cql,exabeam,lucene}.rs` (and `datadog.rs`, its `source_filter` alone) | 06a, 06b, 11i |
 | `plan::plan` | `(&PlanInput) -> Result<Plan, NotModelled>`; a `PlannedQuery` holds its `PlannedRequest` (rows, bins, source or native, with text and language), its label and its `(phase, run)` | `plan/mod.rs` | 07 |
 | `exec::execute` | `(&dyn Backtester, TenantContext, &Plan, ExecInput) -> BoxFuture<Result<Measurement, ExecError>>`; `ExecInput` holds the window, the time budget left of `timeout`, and the cache | `exec.rs` | 08 |
 | `CacheKey::of` | `(&Json, &AlertModel, &str, &Window) -> CacheKey` (infallible: a SHA-256 of the four, each length-prefixed); `exec` puts everything else that changes an answer in the first (below) | `cache.rs` | 08 |
@@ -205,6 +205,32 @@ rule is `truncated`, a lower bound with the later days empty. A per-UTC-day `dat
 would count without a document cap; it is a follow-up (see the PR for #3650). A preview's `logs[].warnings`
 other than the maximum-alert warning make the count unknown, so `native()` returns `Inconclusive` rather than a
 complete 0; `NativeAlerts` has no `partial` flag.
+
+**Datadog's list (11i)** names the Cloud SIEM API as a whole (`security_monitoring`: rule create, update and
+delete, validation, signal state and assignees), the connector's helpers that send a rule (`deploy_rule`,
+`RuleDeploy`, `RULES_PATH`, `VALIDATION_PATH`), the historical job (`siem-historical-detections`, 11j's file
+only) and the verbs that are never a read (`Method::PUT`, `Method::DELETE`, `Method::PATCH`). The file's own
+requests are `POST /api/v2/logs/analytics/aggregate` and `GET /api/v1/logs/config/indexes`, both marked
+read-only, and `tests/backtest_datadog.rs` checks every request it sent at runtime.
+
+**The least privilege a Datadog backtest needs** (for 09 and 18 to collect): an application key with
+`logs_read_data` (Logs Aggregate) and, for the retention, `logs_read_config`; without the second the retention is
+unknown (`None`): the documented 12 to 15 months is a floor of what Datadog keeps, not what the tenant's index says, so it is never reported as the retention. No Cloud
+SIEM scope: a backtest reads no rule and no signal. A backtest tenant is connected with
+`backtest::datadog::http_settings()` (90 s), because the transport gives every call the tenant's read timeout.
+
+**Datadog's counts (11i).** Everything is Logs Aggregate: `bins` is a `timeseries` `count` at the rule's window,
+one facet per model column; `rows` is the same at one minute, one observation per (minute, group) that matched
+(Datadog's aggregate carries counts, not events); `source_events` is a `total` over the rule's `index:` and
+`source:` clauses alone, cut out of the Datadog search syntax tree by `opentide_analysis::backtest::source_filter` (the
+planner's count query; `source_events` sends it as given). The count is read from the compute `c0`, by name. A `meta.status` that is not
+`done`, or any `meta.warnings`, is `partial`; `timeout` is also `truncated`. A cut chunk (`408`, `502`, `503`,
+`504`, no answer in 90 s) is never sent again and is `truncated`; with no chunk answered it is `Inconclusive`.
+Only a `429` is sent again, on the pacer, after its `Retry-After` or `X-RateLimit-Reset`. A condition on `sum`,
+`max` or `count_distinct` is the extractor's (04c), not this file's. **Unverified until issue 18 records them:**
+the aggregate's `to` is taken as inclusive (a request asks `end` less a millisecond), buckets are anchored at
+`from`, a facet's limit is 1,000 (100 with several), and Logs Aggregate allows a few hundred requests an hour
+(the pace is 250). The capability stays `no`.
 
 ### The capability column
 
