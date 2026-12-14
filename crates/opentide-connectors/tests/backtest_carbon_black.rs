@@ -78,6 +78,10 @@ struct Data {
     done_after: usize,
     /// The most rows a page holds, whatever is asked.
     page_cap: usize,
+    /// The totals the answers leave out (`num_found`, `num_available`).
+    omit: &'static [&'static str],
+    /// A server that ignores `start` and serves the first page every time.
+    ignore_start: bool,
 }
 
 impl Data {
@@ -89,6 +93,8 @@ impl Data {
             available: total,
             done_after: 1,
             page_cap: usize::MAX,
+            omit: &[],
+            ignore_start: false,
         }
     }
 }
@@ -143,15 +149,27 @@ impl Respond for Results {
                 running["num_available"] = data.available.into();
                 running
             };
-            return ResponseTemplate::new(200).set_body_json(body);
+            return ResponseTemplate::new(200).set_body_json(without(body, data.omit));
         }
+        let start = if data.ignore_start { 0 } else { start };
         let end = start
             .saturating_add(rows.min(data.page_cap))
             .min(data.docs.len());
         let page: Vec<_> = data.docs.get(start..end).unwrap_or_default().to_vec();
-        ResponseTemplate::new(200).set_body_json(serde_json::json!({
-            "num_found": data.found, "num_available": data.available, "results": page}))
+        ResponseTemplate::new(200).set_body_json(without(
+            serde_json::json!({
+                "num_found": data.found, "num_available": data.available, "results": page}),
+            data.omit,
+        ))
     }
+}
+
+/// `body` without the members `omit` names.
+fn without(mut body: serde_json::Value, omit: &[&str]) -> serde_json::Value {
+    for key in omit {
+        body.as_object_mut().unwrap().remove(*key);
+    }
+    body
 }
 
 struct Stand {
@@ -369,7 +387,10 @@ async fn a_search_sends_the_query_the_span_and_the_token_and_nothing_spliced() {
         [serde_json::json!({
             "query": QUERY,
             "rows": 10000,
-            "sort": null,
+            "sort": [
+                {"field": "device_timestamp", "order": "asc"},
+                {"field": "process_guid", "order": "asc"},
+            ],
             "time_range": {"end": "2026-12-01T11:00:00.000Z", "start": "2026-12-01T10:00:00.000Z"},
         })]
     );
@@ -649,6 +670,177 @@ async fn a_vendor_that_holds_what_it_matched_is_not_truncated() {
             .await
             .unwrap()
             .truncated
+    );
+}
+
+#[tokio::test]
+async fn without_a_total_pages_are_read_until_an_empty_one_and_the_chunk_is_partial() {
+    let stand = Stand::new().await;
+    stand
+        .serve(vec![Data {
+            omit: &["num_available"],
+            ..Data::of(many(1200))
+        }])
+        .await;
+    let rows = stand.backtester().rows(stand.cx(), &day()).await.unwrap();
+    assert_eq!(rows.observations.len(), 1200);
+    assert!(
+        rows.partial,
+        "no vendor total: completeness cannot be judged"
+    );
+    assert!(!rows.truncated);
+    // 500, 500, 200 and then an empty page ends the loop
+    assert_eq!(
+        stand.gets().await[1..],
+        [
+            "start=0&rows=500",
+            "start=500&rows=500",
+            "start=1000&rows=500",
+            "start=1200&rows=500"
+        ]
+    );
+}
+
+#[tokio::test]
+async fn without_a_total_a_single_short_page_is_read_and_an_empty_one_ends_it() {
+    let stand = Stand::new().await;
+    stand
+        .serve(vec![Data {
+            omit: &["num_available"],
+            ..Data::of(many(3))
+        }])
+        .await;
+    let rows = stand.backtester().rows(stand.cx(), &day()).await.unwrap();
+    assert_eq!(rows.observations.len(), 3);
+    assert!(rows.partial);
+    assert!(!rows.truncated);
+    assert_eq!(stand.pages().await, 2);
+}
+
+#[tokio::test]
+async fn without_num_found_the_vendors_cap_cannot_be_compared_so_it_is_partial() {
+    let stand = Stand::new().await;
+    stand
+        .serve(vec![Data {
+            omit: &["num_found"],
+            ..Data::of(many(3))
+        }])
+        .await;
+    let rows = stand.backtester().rows(stand.cx(), &day()).await.unwrap();
+    assert_eq!(rows.observations.len(), 3);
+    assert!(rows.partial);
+    assert!(!rows.truncated);
+    assert_eq!(
+        stand.pages().await,
+        1,
+        "the total is known, so one page is all"
+    );
+}
+
+#[tokio::test]
+async fn without_a_total_a_server_that_ignores_start_ends_on_the_repeated_page() {
+    let stand = Stand::new().await;
+    stand
+        .serve(vec![Data {
+            omit: &["num_available"],
+            ignore_start: true,
+            ..Data::of(many(600))
+        }])
+        .await;
+    let rows = stand.backtester().rows(stand.cx(), &day()).await.unwrap();
+    // 500 are served each time: the second page brings nothing new
+    assert_eq!(rows.observations.len(), 500);
+    assert!(rows.partial);
+    assert_eq!(stand.pages().await, 2);
+}
+
+#[tokio::test]
+async fn with_both_totals_a_full_result_is_not_partial() {
+    let stand = Stand::new().await;
+    stand.serve(vec![Data::of(many(3))]).await;
+    let rows = stand.backtester().rows(stand.cx(), &day()).await.unwrap();
+    assert!(!rows.partial);
+}
+
+// --- an empty window ---------------------------------------------------------------
+
+#[tokio::test]
+async fn an_empty_window_settles_at_once_as_zero_rows() {
+    let stand = Stand::new().await;
+    stand
+        .polled_with(ResponseTemplate::new(200).set_body_json(fixture("no_data")))
+        .await;
+    let started = Instant::now();
+    let rows = stand.backtester().rows(stand.cx(), &day()).await.unwrap();
+    assert_eq!(rows, Rows::default());
+    assert_eq!(stand.gets().await, ["start=0&rows=0"], "one poll, no page");
+    assert!(started.elapsed() < Duration::from_secs(5));
+}
+
+#[tokio::test]
+async fn an_empty_source_count_is_zero_and_not_partial() {
+    let stand = Stand::new().await;
+    stand
+        .polled_with(ResponseTemplate::new(200).set_body_json(fixture("no_data")))
+        .await;
+    let events = stand
+        .backtester()
+        .source_events(stand.cx(), &source_request("*"))
+        .await
+        .unwrap();
+    assert_eq!(
+        events,
+        SourceEvents {
+            events: 0,
+            partial: false
+        }
+    );
+}
+
+#[tokio::test]
+async fn the_no_data_message_settles_only_with_nothing_contacted_and_nothing_completed() {
+    // each answer says it, and each is one condition short of settling
+    for body in [
+        serde_json::json!({"contacted": 4, "completed": 1, "message": "No data available", "results": []}),
+        serde_json::json!({"contacted": 0, "completed": 1, "message": "No data available", "results": []}),
+        serde_json::json!({"contacted": 0, "completed": 0, "message": "Searching", "results": []}),
+        serde_json::json!({"contacted": 0, "completed": 0, "results": []}),
+    ] {
+        let stand = Stand::new().await;
+        stand
+            .polled_with(ResponseTemplate::new(200).set_body_json(&body))
+            .await;
+        let rows = stand
+            .backtester()
+            .job_timeout(Duration::from_millis(50))
+            .rows(stand.cx(), &day())
+            .await
+            .unwrap();
+        assert_eq!(rows.observations.len(), 0, "{body}");
+        assert!(rows.truncated, "{body}: polled until its time ran out");
+    }
+}
+
+// --- device_timestamp ----------------------------------------------------------------
+
+#[tokio::test]
+async fn a_row_without_device_timestamp_refuses_the_call_so_the_clamp_never_guesses() {
+    let stand = Stand::new().await;
+    // one good row and one with no time: the call is refused, not the row dropped
+    stand
+        .serve(vec![Data::of(vec![
+            doc("good", "2026-12-01T10:00:00.000Z"),
+            serde_json::json!({"process_guid": "bad"}),
+        ])])
+        .await;
+    let error = stand
+        .backtester()
+        .rows(stand.cx(), &day())
+        .await
+        .unwrap_err();
+    assert_eq!(
+        error.to_string(),
+        "Carbon Black Cloud answered the backtest's search on cbc-soc with a row that has no readable time"
     );
 }
 

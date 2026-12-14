@@ -21,19 +21,30 @@
 //! a query deploy already checked, and a query the tenant refuses is refused at
 //! the start.
 //!
+//! The search is sorted by `device_timestamp` and then `process_guid` (ascending),
+//! so a page cannot shift under the next. The sort's field names and shape are
+//! **unverified**.
+//!
 //! A search is asynchronous: `POST .../search_jobs` starts it, `GET .../results`
 //! with `rows=0` is polled until the processes it `completed` reach those it
 //! `contacted` (nothing is read from the `message`), and the results are paged
 //! `rows` at a time until the vendor's own total (`num_available`) is read,
-//! never because a page came back short. A search has no stop call: a
+//! never because a page came back short; with no total it is read until a page is
+//! empty, and the chunk is `partial`, since completeness cannot be judged. An
+//! empty window (nothing contacted or completed, and the vendor's "no data"
+//! message) settles at once as zero rows. A search has no stop call: a
 //! cancelled run stops asking, which also stops spending the POST budget.
 //!
 //! One row per process: a document whose `process_guid` is already held is the
 //! server repeating itself and is dropped, across pages and chunks. A row's
 //! time is its `device_timestamp` and its group is read by the column's name;
 //! its identity is the `process_guid`. A row that has no readable time is
-//! refused, never dropped. Rows are clamped to each chunk's half-open
-//! `[start, end)`, after the completeness of the chunk is decided.
+//! refused (the whole call, with fixed text), never dropped and never kept.
+//! Rows are clamped to each chunk's half-open `[start, end)`, after the
+//! completeness of the chunk is decided. The clamp and the dedupe across chunks
+//! both rest on `device_timestamp` (**unverified**): a process whose time falls
+//! outside the `time_range` it was found in is dropped by the clamp, and may not
+//! be found in another chunk.
 //!
 //! # Completeness
 //!
@@ -145,9 +156,11 @@ pub const PACE_WINDOW: Duration = Duration::from_secs(300);
 /// is `truncated`.
 pub const MAX_JOB: Duration = Duration::from_secs(600);
 /// How long one request is held. Every call here answers at once (a start, a
-/// poll, a page), so it is short; the executor's `Limits.request_timeout` will
-/// set it. The request's own timeout cannot lengthen the client's per-read
-/// limit.
+/// poll, a page), so it is short. The request's own timeout cannot lengthen the
+/// client's per-read limit.
+///
+/// TODO(#3734): moves to the executor's `Limits.request_timeout` (#3698), applied
+/// through `backtest_connection`, as it does for the other backtesters.
 pub const REQUEST_TIMEOUT: Duration = Duration::from_secs(60);
 /// The wait between two polls.
 pub const POLL_DELAY: Duration = crate::carbon_black::POLL_DELAY;
@@ -400,7 +413,10 @@ impl CarbonBlackBacktest {
         let body = serde_json::to_vec(&serde_json::json!({
             "query": text,
             "rows": JOB_ROWS,
-            "sort": null,
+            "sort": [
+                {"field": TIME, "order": "asc"},
+                {"field": GUID, "order": "asc"},
+            ],
             "time_range": {"end": utc_z(span.end), "start": utc_z(span.start)},
         }))
         .map_err(|_| ConnectorError::Setup {
@@ -448,7 +464,7 @@ impl CarbonBlackBacktest {
         let polled = self.poll(cx, &org, &results, &mut found).await?;
         // A search cut by the server has nothing to read; one out of time has
         // what it found so far.
-        if polled == Polled::Cut || !pages {
+        if matches!(polled, Polled::Cut | Polled::Empty) || !pages {
             return Ok(found);
         }
         self.read_pages(cx, &org, &results, &mut found).await?;
@@ -498,6 +514,15 @@ impl CarbonBlackBacktest {
             if contacted != 0 && completed >= contacted {
                 return Ok(Polled::Complete);
             }
+            // An empty window answers no process contacted and says so: the
+            // vendor's own "no data" signal (as the connector's `run` reads it),
+            // used only here and only with nothing contacted or completed. It is
+            // zero rows, not a search to poll until its time runs out.
+            if contacted == 0 && completed == 0 && says_no_data(page.message.as_ref()) {
+                found.matched = Some(0);
+                found.available = Some(0);
+                return Ok(Polled::Empty);
+            }
             if tokio::time::Instant::now() >= deadline {
                 found.truncated = true;
                 return Ok(Polled::Late);
@@ -510,8 +535,25 @@ impl CarbonBlackBacktest {
         }
     }
 
-    /// Reads the results page by page until the vendor's total is read.
+    /// Reads the results page by page until the vendor's total is read, or,
+    /// when it names none, until a page is empty. Completeness that the vendor's
+    /// counts cannot judge (no `num_available`, or no `num_found` to compare it
+    /// with) is `partial`.
     async fn read_pages(
+        &self,
+        cx: TenantContext<'_>,
+        org: &Org,
+        results: &str,
+        found: &mut Found,
+    ) -> Result<(), ConnectorError> {
+        let read = self.read_all_pages(cx, org, results, found).await;
+        if read.is_ok() && (found.matched.is_none() || found.available.is_none()) {
+            found.partial = true;
+        }
+        read
+    }
+
+    async fn read_all_pages(
         &self,
         cx: TenantContext<'_>,
         org: &Org,
@@ -546,12 +588,14 @@ impl CarbonBlackBacktest {
             let total = count(page.num_available.as_ref()).or(found.available);
             found.available = total;
             let received = page.results.len();
+            let mut brought = 0_usize;
             for item in page.results {
                 let fresh = match item.get(GUID).and_then(Json::as_str) {
                     Some(guid) => seen.insert(guid.to_owned()),
                     None => true,
                 };
                 if fresh {
+                    brought += 1;
                     found.items.push(item);
                 }
             }
@@ -561,7 +605,20 @@ impl CarbonBlackBacktest {
                 return Ok(());
             }
             start = start.saturating_add(received);
-            let total = total.map_or(0, |total| usize::try_from(total).unwrap_or(usize::MAX));
+            let Some(total) = total else {
+                // No vendor total: read on until a page is empty (or repeats
+                // the ones before it, a server that ignores `start`); the cap
+                // above ends it at the latest.
+                if received == 0 {
+                    break;
+                }
+                if brought == 0 {
+                    found.partial = true;
+                    break;
+                }
+                continue;
+            };
+            let total = usize::try_from(total).unwrap_or(usize::MAX);
             if start >= total {
                 break;
             }
@@ -672,6 +729,8 @@ enum Sent {
 enum Polled {
     /// Every process was contacted and has completed.
     Complete,
+    /// The window holds no data: nothing was contacted and the vendor says so.
+    Empty,
     /// The search outlived its time.
     Late,
     /// The server's own limit cut the request.
@@ -718,7 +777,17 @@ struct Page {
     #[serde(default)]
     num_available: Option<Json>,
     #[serde(default)]
+    message: Option<Json>,
+    #[serde(default)]
     results: Vec<Json>,
+}
+
+/// Whether a poll's `message` is the vendor's "no data" signal for an empty
+/// window.
+fn says_no_data(message: Option<&Json>) -> bool {
+    message
+        .and_then(Json::as_str)
+        .is_some_and(|text| text.contains("No data available"))
 }
 
 /// A whole number: a number, or a string of digits.
@@ -886,6 +955,9 @@ impl Backtester for CarbonBlackBacktest {
                 ));
             }
             search_text(&request.filter.count_query, request.language, &tenant)?;
+            // `num_found` counts processes, not events: the planner builds no
+            // count query for Lucene today (06b gives none, so data presence is
+            // "cannot say"), and this is reached only when it is given one.
             let mut events = 0_u64;
             let mut partial = false;
             for part in chunks(request.span, MAX_SPAN) {
