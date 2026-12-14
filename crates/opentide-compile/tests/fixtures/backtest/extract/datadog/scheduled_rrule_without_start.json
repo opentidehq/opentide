@@ -1,0 +1,42 @@
+{
+  "append_search": null,
+  "model": {
+    "cap": null,
+    "correlation": null,
+    "dedup": {
+      "OpenSignal": {
+        "keep_alive": {
+          "nanos": 0,
+          "secs": 3600
+        },
+        "max_duration": {
+          "nanos": 0,
+          "secs": 86400
+        }
+      }
+    },
+    "group_by": [
+      "@usr.name"
+    ],
+    "guardrail": null,
+    "suppression": null,
+    "trigger": {
+      "comparator": "gt",
+      "threshold": 5
+    },
+    "unit": "per_group"
+  },
+  "not_counted": null,
+  "retention_seconds": null,
+  "schedule": {
+    "clock": "event",
+    "delay_seconds": 0,
+    "kind": "recurrence",
+    "lookback_seconds": 21600,
+    "rrule": "FREQ=HOURLY;INTERVAL=6",
+    "start": null,
+    "zone": "UTC"
+  },
+  "source_note": "the queries read: a from logs",
+  "unverified": []
+}

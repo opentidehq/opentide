@@ -1,0 +1,42 @@
+{
+  "append_search": null,
+  "model": {
+    "cap": null,
+    "correlation": null,
+    "dedup": {
+      "OpenSignal": {
+        "keep_alive": {
+          "nanos": 0,
+          "secs": 10800
+        },
+        "max_duration": {
+          "nanos": 0,
+          "secs": 43200
+        }
+      }
+    },
+    "group_by": [
+      "@usr.name"
+    ],
+    "guardrail": null,
+    "suppression": null,
+    "trigger": {
+      "comparator": "gt",
+      "threshold": 5
+    },
+    "unit": "per_group"
+  },
+  "not_counted": null,
+  "retention_seconds": null,
+  "schedule": {
+    "clock": "event",
+    "delay_seconds": 0,
+    "every_seconds": 300,
+    "kind": "interval",
+    "lookback_seconds": 300
+  },
+  "source_note": "the queries read: a from logs",
+  "unverified": [
+    "a real-time rule slides its 300-second window continuously; the model reads consecutive windows of that length"
+  ]
+}

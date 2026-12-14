@@ -282,11 +282,60 @@ block lacks is a typed `Unsupported::Kind` naming it, not a default made up here
   `rises by` are `Unsupported::Kind`.
 - **Elastic.** `elastic_seconds` for `interval`, `lookback` and `suppression.duration`; the window is
   `interval + lookback`, as deploy sends `from`. Documents deduplicate by document except an ES|QL query
-  without `METADATA _id`. `machine_learning` is `Unsupported` until the Elastic backtester (11b) settles what the
-  vendor's engine replays (RFC 0023 A.13).
+  without `METADATA _id`. `machine_learning` is `Unsupported` (04c's `extract/unsupported.rs` says so before this
+  file reads the block) until the Elastic backtester (11b) settles what the vendor's engine replays (RFC 0023 A.13).
 
 **Fixtures.** `crates/opentide-compile/tests/fixtures/backtest/extract/<platform>/<case>.yaml` with the expected
 `<case>.json` beside it; the header comment names a vendor source (a URL from RFC 0023's references) and the
 behaviour. `tests/backtest_extract_a.rs` runs every file as a case and refuses a header with no URL source or an
 expected file with no case. `BACKTEST_BLESS=1` rewrites expected files for the reviewer to read in the diff.
 The URLs are the RFC's references; the cases were not re-verified against the live pages in this issue.
+
+## 04c. Schedule and alert model: Datadog, SentinelOne, Carbon Black; what is unsupported
+
+Issue [#3639](https://github.com/opentidehq/opentide/issues/3639) fills `extract/{datadog,sentinel_one,carbon_black}.rs`
+and `extract/unsupported.rs`, and `extract::extract` calls `unsupported::kind(platform, block)` before it
+dispatches, so what no backtest replays is decided in one place and no platform's file reads it again. HarfangLab,
+Sysdig and Bitdefender stay `Unsupported::Platform` in their files.
+
+**Why a rule is `unsupported`.** The text of a reason is its stable name: `--plan` and `--json` print it, and
+`backtest_extract_c` holds each string against this table, so rewording one is a change here.
+
+| Platform and kind | Reason |
+|---|---|
+| Elastic `type: machine_learning` | an Elastic machine_learning rule depends on an anomaly job's state, which only the vendor's engine replays (RFC 0023 A.13) |
+| Splunk finding-based (risk) detection | a Splunk finding-based (risk) detection is built on other rules' alerts, which a backtest does not replay (specs/backtest.md, Scope) |
+| Datadog `queries[].from: signals` | a Datadog rule with a from: signals query is built on other rules' signals, which a backtest does not replay (specs/backtest.md, Scope) |
+| Datadog `detection.method: third_party` | a Datadog third_party rule is built on another product's findings, which a backtest does not replay (specs/backtest.md, Scope) |
+| Datadog `detection.method: anomaly` | a Datadog anomaly rule depends on a learned baseline, which only the vendor's engine replays (RFC 0023 A.13) |
+| Datadog `detection.method: impossible_travel` | a Datadog impossible_travel rule depends on a learned baseline, which only the vendor's engine replays (RFC 0023 A.13) |
+| HarfangLab, Sysdig, Bitdefender | `<platform> has no backtest` (`Unsupported::Platform`) |
+
+Each has a near miss that is replayed: a Datadog `logs`, `audit` or `events` query (only `signals` is not),
+`threshold`, `new_value` and `sequence` (the model's `SOURCES` and `METHOD_KEYS` are walked by a test), an
+Elastic `query` rule, and a Splunk search of `index=risky` or a rule that only raises risk (`actions.risk`).
+A Splunk search is finding-based when it reads `index=risk` or the `Risk` data model at a word boundary: the
+block has no field that says so, so this is the search's text.
+
+A Datadog `anomaly` or `impossible_travel` rule is `native` only through the historical job (11j). `Extracted` has
+no `requires_native`, so the extraction answers `unsupported` and the planner cannot yet lift it; a field would be
+a change to the scaffold's type, which the orchestrator owns.
+
+**What each platform reads.**
+
+- **Datadog.** Windows through `window_seconds`, the model's list (`0`, `1m` to `1d`), and the defaults
+  `5m`, `1h` and `1d`. A real-time rule is the model's *sliding* window taken as consecutive windows of that
+  length (`Interval { every: window, lookback: window }`, said in `unverified`); window `0` and `new_value`
+  are streaming. A `sequence` reads its longest step window and has a `Correlation` over the step names with the
+  steps' `within` summed. A scheduled rule is `Schedule::Recurrence` over `detection.window`; its `start` is read
+  in UTC only, since the workspace's `jiff` has no time-zone database: another zone is said, not converted.
+  One case with one whole-number comparison of one query is the `Trigger`; several cases or a compound condition
+  leave it to the replay (said). Every rule dedups by `OpenSignal { keep_alive, max_duration }`;
+  `signal.group_by` narrower than the queries' is said. `downgrade_non_production` is never read.
+- **SentinelOne.** Streaming on the event clock. `Single Event` is one alert per event; `Correlation` is a
+  `Correlation` over `sub_queries` (labels `sub_query_<n>`), `time_window` and `match_in_order`, with
+  the largest `matches_required` (the type holds one count; different counts are said). `cool_off` is read from the
+  block's own `cool_off` key, never from the console's `coolOffSetting` or `coolOffSettings` (opentide#3599), and
+  is whole-rule for `Single Event`, per entity for a `Correlation`, both said.
+- **Carbon Black.** Streaming on the event clock, `Dedup::ByColumns(["threat_id"])` (unverified, RFC question 14),
+  30 days of events. The rolling hour has no place in the model and is said.

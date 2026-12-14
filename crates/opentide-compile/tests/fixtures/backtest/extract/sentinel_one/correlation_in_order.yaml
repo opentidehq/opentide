@@ -1,0 +1,15 @@
+# Source: https://www.sentinelone.com/platform/singularity-complete/
+# Source: RFC 0023 Appendix A.7
+# Behaviour: a Correlation needs each sub-query's matches within time_window per entity, in list order
+block:
+  condition:
+    type: Correlation
+    correlation:
+      entity: host
+      match_in_order: true
+      time_window: 1h
+      sub_queries:
+        - query: "event.type = 'Login' AND event.login.loginIsSuccessful = false"
+          matches_required: 5
+        - query: "event.type = 'Login' AND event.login.loginIsSuccessful = true"
+          matches_required: 5

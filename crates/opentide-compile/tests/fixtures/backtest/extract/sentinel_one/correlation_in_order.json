@@ -1,0 +1,33 @@
+{
+  "append_search": null,
+  "model": {
+    "cap": null,
+    "correlation": {
+      "labels": [
+        "sub_query_1",
+        "sub_query_2"
+      ],
+      "matches_required": 5,
+      "ordered": true,
+      "within": {
+        "nanos": 0,
+        "secs": 3600
+      }
+    },
+    "dedup": "None",
+    "group_by": [],
+    "guardrail": null,
+    "suppression": null,
+    "trigger": null,
+    "unit": "per_event"
+  },
+  "not_counted": null,
+  "retention_seconds": null,
+  "schedule": {
+    "clock": "event",
+    "delay_seconds": 0,
+    "kind": "streaming"
+  },
+  "source_note": null,
+  "unverified": []
+}

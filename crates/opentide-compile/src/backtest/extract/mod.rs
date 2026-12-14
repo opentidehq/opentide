@@ -5,7 +5,8 @@
 //! `extract(block, tenant_setup)` that [`extract`] dispatches to: issues 04a to
 //! 04c replace the body of their own files and touch no other. Harfanglab,
 //! Sysdig and Bitdefender have no backtest, and answer
-//! [`Unsupported::Platform`] for good.
+//! [`Unsupported::Platform`] for good. What no backtest replays on a platform
+//! that has one (a rule's kind) is [`unsupported`]'s, checked before dispatch.
 
 use std::time::Duration;
 
@@ -30,6 +31,7 @@ mod sentinel;
 mod sentinel_one;
 mod splunk;
 mod sysdig;
+pub mod unsupported;
 
 /// What a block says about when its rule runs and what it raises.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -83,6 +85,11 @@ pub fn extract(
     block: &Json,
     tenant_setup: &Json,
 ) -> Result<Extracted, Unsupported> {
+    // What no backtest replays is decided in one place, before any platform's
+    // file reads the block.
+    if let Some(reason) = unsupported::kind(platform, block) {
+        return Err(reason);
+    }
     match platform {
         PlatformId::Bitdefender => bitdefender::extract(block, tenant_setup),
         PlatformId::CarbonBlackCloud => carbon_black::extract(block, tenant_setup),
@@ -105,20 +112,18 @@ pub fn extract(
 mod tests {
     use super::*;
 
-    /// Each platform's file answers for itself: the seven that are not filled
-    /// in yet say which function; the three that have no backtest are
+    /// Each platform's file answers for itself: the four that 04b has not
+    /// filled in say which function; the three that have no backtest are
     /// unsupported. (Sentinel, Defender, Splunk and Elastic are filled in by
-    /// 04a and tested in their own files and `tests/backtest_extract_a.rs`.)
+    /// 04a, Datadog, SentinelOne and Carbon Black by 04c, and tested in their
+    /// own files and `tests/backtest_extract_{a,c}.rs`.)
     #[test]
     fn each_platform_dispatches_to_its_own_file() {
         let not_modelled = [
-            (PlatformId::SentinelOne, "extract::sentinel_one"),
             (PlatformId::Crowdstrike, "extract::crowdstrike"),
-            (PlatformId::CarbonBlackCloud, "extract::carbon_black"),
             (PlatformId::Graylog, "extract::graylog"),
             (PlatformId::Exabeam, "extract::exabeam"),
             (PlatformId::GoogleSecops, "extract::google_secops"),
-            (PlatformId::Datadog, "extract::datadog"),
         ];
         for (platform, what) in not_modelled {
             assert_eq!(
@@ -138,7 +143,22 @@ mod tests {
                 "{platform}"
             );
         }
-        assert_eq!(not_modelled.len() + 3 + 4, PlatformId::ALL.len());
+        // The three of 04c answer for their own block: an empty one is missing
+        // what each needs, which is not "not modelled".
+        for platform in [
+            PlatformId::Datadog,
+            PlatformId::SentinelOne,
+            PlatformId::CarbonBlackCloud,
+        ] {
+            assert!(
+                !matches!(
+                    extract(platform, &Json::Null, &Json::Null),
+                    Err(Unsupported::NotModelled(_))
+                ),
+                "{platform}"
+            );
+        }
+        assert_eq!(not_modelled.len() + 3 + 3 + 4, PlatformId::ALL.len());
     }
 
     /// What `--plan` and the platforms table read is the registry: a platform
