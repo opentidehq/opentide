@@ -169,13 +169,7 @@ pub fn plan_rule(input: &RuleInput<'_>) -> Result<RulePlan, PlanRuleError> {
 
     let texts: Vec<String> = queries.iter().map(|query| query.text.clone()).collect();
     let shape = shape_of(language, &texts);
-    let rule_uuid = input
-        .rule
-        .data
-        .get("metadata")
-        .and_then(|metadata| metadata.get("uuid"))
-        .and_then(Json::as_str)
-        .unwrap_or_default();
+    let rule_uuid = input.rule.uuid.as_str();
     let planned = plan::plan(&PlanInput {
         extracted: &extracted,
         queries: &queries,
@@ -197,6 +191,104 @@ pub fn plan_rule(input: &RuleInput<'_>) -> Result<RulePlan, PlanRuleError> {
         queries,
         language,
     })
+}
+
+impl RulePlan {
+    /// The plan as a document: what `--plan` prints of the planner's part and
+    /// what the SDKs return. Counts, spans and fixed words, never a row; a
+    /// query's text is the rule's own. The key order is the one here.
+    pub fn to_json(&self) -> Json {
+        use opentide_compile::json::Object;
+        let plan = &self.plan;
+        let mut object = Object::new();
+        let seconds =
+            |duration: Duration| Json::Int(i64::try_from(duration.as_secs()).unwrap_or(i64::MAX));
+        let span = |window: &crate::connector::TimeWindow| {
+            let mut span = Object::new();
+            span.insert("from".into(), Json::str(window.start.to_string()));
+            span.insert("to".into(), Json::str(window.end.to_string()));
+            Json::Object(span)
+        };
+        object.insert("plan".into(), Json::str(plan.kind.name()));
+        object.insert("fidelity".into(), Json::str(plan.fidelity.name()));
+        object.insert("language".into(), Json::str(self.language.as_str()));
+        object.insert("window".into(), plan.effective.to_json());
+        object.insert(
+            "runs".into(),
+            Json::Int(i64::try_from(plan.runs).unwrap_or(i64::MAX)),
+        );
+        object.insert(
+            "phases".into(),
+            Json::Int(i64::try_from(plan.phases.len()).unwrap_or(i64::MAX)),
+        );
+        object.insert("required".into(), span(&plan.required));
+        object.insert("retention_needed".into(), seconds(plan.retention_needed));
+        object.insert(
+            "chunks".into(),
+            Json::Int(i64::try_from(plan.chunks.len()).unwrap_or(i64::MAX)),
+        );
+        let queries = plan.queries.iter().map(|query| {
+            let mut one = Object::new();
+            let (kind, text, window) = match &query.request {
+                plan::PlannedRequest::Rows(request) => {
+                    ("rows", Some(&request.text), Some(request.span))
+                }
+                plan::PlannedRequest::Bins(request) => {
+                    ("bins", Some(&request.text), Some(request.span))
+                }
+                plan::PlannedRequest::Source(request) => (
+                    "source",
+                    Some(&request.filter.count_query),
+                    Some(request.span),
+                ),
+                plan::PlannedRequest::Native(request) => ("native", None, Some(request.window)),
+            };
+            one.insert("kind".into(), Json::str(kind));
+            one.insert(
+                "label".into(),
+                query.label.as_deref().map_or(Json::Null, Json::str),
+            );
+            one.insert("text".into(), text.map_or(Json::Null, Json::str));
+            one.insert("span".into(), window.as_ref().map_or(Json::Null, span));
+            one.insert(
+                "run".into(),
+                query.run.map_or(Json::Null, |(phase, run)| {
+                    Json::Array(vec![
+                        Json::Int(i64::try_from(phase).unwrap_or(i64::MAX)),
+                        Json::Int(i64::try_from(run).unwrap_or(i64::MAX)),
+                    ])
+                }),
+            );
+            Json::Object(one)
+        });
+        object.insert("queries".into(), Json::Array(queries.collect()));
+        object.insert("sampled".into(), Json::Bool(plan.sample.is_some()));
+        object.insert(
+            "self_check".into(),
+            Json::Int(i64::try_from(plan.self_check.len()).unwrap_or(i64::MAX)),
+        );
+        object.insert("incomplete".into(), Json::Bool(plan.incomplete));
+        object.insert("fallback".into(), Json::Bool(plan.fallback.is_some()));
+        object.insert(
+            "notes".into(),
+            Json::Array(
+                plan.notes
+                    .iter()
+                    .map(|note| Json::str(note.name()))
+                    .collect(),
+            ),
+        );
+        object.insert(
+            "warnings".into(),
+            Json::Array(
+                plan.warnings
+                    .iter()
+                    .map(|warning| Json::str(warning.code()))
+                    .collect(),
+            ),
+        );
+        Json::Object(object)
+    }
 }
 
 #[cfg(test)]
@@ -265,6 +357,31 @@ mod tests {
             ),
             "{error:?}"
         );
+    }
+
+    #[test]
+    fn each_warning_has_its_own_fixed_word() {
+        use plan::Warning;
+        let words = [
+            Warning::RetentionExceeded {
+                needed: Duration::from_secs(2),
+                kept: Duration::from_secs(1),
+            },
+            Warning::EveryOverAnHour,
+            Warning::PhasesIgnored,
+            Warning::NativeNotAllowed,
+            Warning::PhasesLimited,
+            Warning::CostBoundTooLow,
+            Warning::SpanTooFine,
+            Warning::StreamingReadsTheClock,
+        ]
+        .map(Warning::code);
+        let mut sorted = words.to_vec();
+        sorted.sort_unstable();
+        sorted.dedup();
+        assert_eq!(sorted.len(), 8);
+        assert_eq!(words[0], "retention_exceeded");
+        assert_eq!(words[7], "streaming_reads_the_clock");
     }
 
     #[test]

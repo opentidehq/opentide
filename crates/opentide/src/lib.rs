@@ -176,6 +176,8 @@ pub mod cli;
 pub mod lsp;
 
 #[cfg(feature = "connectors")]
+pub mod backtest;
+#[cfg(feature = "connectors")]
 pub mod connectors;
 
 pub use document::Document;

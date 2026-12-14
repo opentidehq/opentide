@@ -346,6 +346,17 @@ pub struct Connection {
     begun: tokio::sync::Mutex<Option<(std::time::Instant, TenantState)>>,
     registry: Registry,
     cancel: CancellationToken,
+    /// What a backtest's client is built from: the environment and proxy the
+    /// connection opened with, and the tenant's `setup` as configured (what a
+    /// rule's schedule is extracted with).
+    backtest: BacktestSource,
+}
+
+/// See [`Connection`]'s `backtest` field.
+struct BacktestSource {
+    environment: Environment,
+    proxy: Option<String>,
+    setup: opentide_compile::Json,
 }
 
 impl std::fmt::Debug for Connection {
@@ -419,6 +430,11 @@ impl Connection {
             begun: tokio::sync::Mutex::new(None),
             registry,
             cancel: CancellationToken::new(),
+            backtest: BacktestSource {
+                environment,
+                proxy: options.proxy.clone(),
+                setup: opentide_compile::Json::Object(tenant.setup.clone()),
+            },
         })
     }
 
@@ -462,6 +478,38 @@ impl Connection {
         }
     }
 
+    pub(crate) fn backtester(&self) -> Option<&dyn opentide_connectors::backtest::Backtester> {
+        self.connector().and_then(Platform::backtester)
+    }
+
+    pub(crate) fn unsupported_error(&self, what: &str) -> Error {
+        self.unsupported(what)
+    }
+
+    pub(crate) fn setup_json(&self) -> &opentide_compile::Json {
+        &self.backtest.setup
+    }
+
+    pub(crate) fn tenant_ref(&self) -> &Tenant {
+        &self.tenant
+    }
+
+    pub(crate) fn cancel_ref(&self) -> &CancellationToken {
+        &self.cancel
+    }
+
+    /// A client for the tenant on `settings`, through the proxy and
+    /// environment the connection opened with.
+    pub(crate) fn backtest_client(&self, settings: &HttpSettings) -> Result<HttpClient, Error> {
+        HttpClient::new(
+            &self.tenant.label,
+            settings,
+            &self.backtest.environment,
+            self.backtest.proxy.as_deref(),
+        )
+        .map_err(Error::from)
+    }
+
     fn unsupported(&self, what: &str) -> Error {
         Error::Connector {
             code: OPERATION_UNSUPPORTED,
@@ -494,6 +542,34 @@ impl Connection {
             .and_then(Platform::query_runner)
             .ok_or_else(|| self.unsupported("has no query runner"))?;
         Ok(runner.run(self.context(), request).await?)
+    }
+
+    /// Measures `rule` on the tenant (`opentide backtest`): what it would have
+    /// raised over `options`' window, counted on the tenant's own data, and
+    /// graded against `options`' budget. Read-only: it searches, previews and
+    /// tests, and writes nothing on the tenant. The connection's bounds are
+    /// the command's: `max_queries_per_rule`, `timeout`, the platform's
+    /// concurrency and pace (shared by every backtest of the process). A
+    /// backtest this stops waiting for (cancelled, dropped) stops its searches
+    /// where the API allows. It reads the connection's own credentials, never
+    /// the tenant's `[tenants.backtest]` table.
+    ///
+    /// # Errors
+    ///
+    /// [`Error::Connector`]: `operation_unsupported` on a platform or a rule
+    /// type with no backtest, `not_modelled` for a part not filled in yet,
+    /// `tenant_unreachable`, `authentication_failed`, `tenant_refused` (a
+    /// query the tenant rejected), `interrupted`, ... (the table on
+    /// [`Error`]). [`Error::Usage`] (`usage_invalid_value`) for an invalid
+    /// window or a rule with nothing to search. A tenant that answers part of
+    /// the way is not an error: the result is `incomplete`, with its
+    /// `lower_bound`.
+    pub async fn backtest(
+        &self,
+        rule: &crate::backtest::Rule,
+        options: &crate::backtest::BacktestOptions,
+    ) -> Result<crate::backtest::BacktestResult, Error> {
+        crate::backtest::measure(self, rule, options).await
     }
 
     /// Checks `request` on the tenant (`opentide validate query --live`): by
