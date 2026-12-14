@@ -1,0 +1,7 @@
+{
+  "synthetic": true,
+  "answer": {
+    "schema": [{"name": "Count", "type": "Long"}],
+    "results": [{"Count": 1840233}]
+  }
+}
