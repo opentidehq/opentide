@@ -111,6 +111,22 @@ fn group_json(platform: &str, fidelity: &str, summary: &Summary) -> Json {
         ("median_abs_error", number(summary.median)),
         ("p90_abs_error", number(summary.p90)),
         ("real_zero_rules", count(summary.real_zero)),
+        (
+            "real_zero",
+            Json::Array(
+                summary
+                    .zero
+                    .iter()
+                    .map(|rule| {
+                        Json::object([
+                            ("rule", Json::str(&rule.key.0)),
+                            ("tenant", Json::str(&rule.key.1)),
+                            ("backtest", optional(Some(rule.backtest))),
+                        ])
+                    })
+                    .collect(),
+            ),
+        ),
         ("indicative", Json::Bool(summary.rules < ENOUGH_RULES)),
         ("furthest", Json::Array(furthest)),
     ])
@@ -245,6 +261,15 @@ pub fn table(calibration: &Calibration) -> String {
                 percent(rule.error()),
             );
         }
+        for rule in &summary.zero {
+            let _ = writeln!(
+                text,
+                "  no real alert: {} on {} (backtest {})",
+                name_of(calibration, &rule.key.0),
+                rule.key.1,
+                rule.backtest,
+            );
+        }
     }
     for line in left_out(calibration) {
         text.push_str(&line);
@@ -302,6 +327,25 @@ pub fn markdown(calibration: &Calibration) -> String {
                     rule.backtest,
                     rule.real,
                     percent(rule.error()),
+                );
+            }
+        }
+    }
+    for ((platform, fidelity), summary) in &groups {
+        if !summary.zero.is_empty() {
+            let _ = write!(
+                text,
+                "\nNo real alert on {} ({}):\n\n",
+                platform.as_str(),
+                fidelity.name()
+            );
+            for rule in &summary.zero {
+                let _ = writeln!(
+                    text,
+                    "- {} on {} (backtest {})",
+                    name_of(calibration, &rule.key.0),
+                    rule.key.1,
+                    rule.backtest,
                 );
             }
         }

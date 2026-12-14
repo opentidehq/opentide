@@ -1739,8 +1739,8 @@ args = ["backtest", "--changed"]
 fixtures = ["backtest-plan-push"]
 
 # `--calibrate` (#3661), a report, never a gate: on a checkout whose rules were
-# committed long before the window, the deployed Splunk rule is backtested (no
-# backtester has shipped, so it is `unsupported`: the report says so, exit 0),
+# committed long before the window, the deployed Splunk rule has no alert store
+# to compare with, so it is `unsupported` and nothing is sent for it (exit 0),
 # and the Sentinel rule in DEVELOPMENT, which no tenant of `prod` runs, is left
 # out as not enabled.
 [[case]]

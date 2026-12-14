@@ -2627,6 +2627,17 @@ fn a_shallow_clone_leaves_the_history_incomplete() {
     let found = history_of(&clone, 1500);
     assert_eq!(texts(&found["r1.yaml"]), [(3000, Some("c\n".into()))]);
     assert!(!found["r1.yaml"].complete);
+    // The clone's oldest commit (2000) is at or before this floor: it holds
+    // what was in force, for a file the clone's commits changed and one they
+    // did not.
+    let found = history_of(&clone, 2500);
+    assert_eq!(
+        texts(&found["r1.yaml"]),
+        [(3000, Some("c\n".into())), (2000, Some("b\n".into()))]
+    );
+    assert!(found["r1.yaml"].complete);
+    assert_eq!(texts(&found["r2.yaml"]), [(2000, Some("n\n".into()))]);
+    assert!(found["r2.yaml"].complete);
     // A floor the held revision is at or before ends the walk there.
     let found = history_of(&clone, 3000);
     assert_eq!(texts(&found["r1.yaml"]), [(3000, Some("c\n".into()))]);

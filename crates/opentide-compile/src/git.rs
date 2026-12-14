@@ -1570,8 +1570,9 @@ pub struct FileHistory {
 /// epoch), the revision that was in force then. One walk serves every file,
 /// and a commit that leaves the folder as it was costs one comparison.
 ///
-/// `None` when the checkout has no commit. A file whose walk ends at a
-/// shallow clone's edge before a revision at the floor is not `complete`.
+/// `None` when the checkout has no commit. A shallow clone's oldest commit is
+/// the revision in force for what it holds when it is at or before the floor;
+/// a file whose walk ends at the edge before that is not `complete`.
 ///
 /// # Errors
 ///
@@ -1646,9 +1647,20 @@ pub fn folder_history(
             }
             break;
         };
-        // A shallow clone names a parent it does not hold: the walk ends, and
-        // what is still pending is unknown.
+        // A shallow clone names a parent it does not hold: the walk ends. A
+        // file's version in force at the floor is the one this oldest held
+        // commit has when the commit is at or before the floor (every later
+        // change is already a revision); otherwise it is unknown.
         if repo.commit(parent).is_none() {
+            if seconds <= floor {
+                for name in std::mem::take(&mut pending) {
+                    let history = found.entry(name.clone()).or_default();
+                    if let Some(oid) = here.get(&name) {
+                        history.revisions.push(revision(Some(oid))?);
+                    }
+                    history.complete = true;
+                }
+            }
             break;
         }
         let before = entries(parent)?;

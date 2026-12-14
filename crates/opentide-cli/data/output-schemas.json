@@ -12246,6 +12246,31 @@
           "title": "Real Zero Rules",
           "type": "integer"
         },
+        "real_zero": {
+          "description": "Those rules, listed apart: the rule's UUID, the tenant and the backtest's count",
+          "items": {
+            "additionalProperties": true,
+            "properties": {
+              "rule": {
+                "type": "string"
+              },
+              "tenant": {
+                "type": "string"
+              },
+              "backtest": {
+                "type": "integer"
+              }
+            },
+            "required": [
+              "rule",
+              "tenant",
+              "backtest"
+            ],
+            "type": "object"
+          },
+          "title": "Real Zero",
+          "type": "array"
+        },
         "indicative": {
           "description": "Fewer than 20 rules: indicative only",
           "title": "Indicative",

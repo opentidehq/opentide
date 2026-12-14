@@ -505,6 +505,12 @@ fn a_store_returning_zero_is_compared_and_counted_apart() {
     assert_eq!(group.get("real_zero_rules").unwrap(), &Json::Int(1));
     // |28 - 0| / max(0, 1).
     assert!(close(number(group, "median_abs_error"), 28.0));
+    // The rule is listed apart, with the backtest's count.
+    let zero = group.get("real_zero").unwrap().as_array().unwrap();
+    assert_eq!(zero.len(), 1);
+    assert_eq!(text(&zero[0], "rule"), uuid(1));
+    assert_eq!(text(&zero[0], "tenant"), "prod");
+    assert_eq!(zero[0].get("backtest").unwrap(), &Json::Int(28));
 }
 
 // ---- which rules were deployed unchanged ------------------------------------------
@@ -622,43 +628,57 @@ fn a_rule_that_is_not_enabled_is_left_out() {
     );
 }
 
-/// A shallow clone that ends before the revision in force cannot say whether
-/// the rule changed: `history_unavailable` for the rule, exit 0.
+/// A shallow clone whose oldest commit is after the window starts cannot say
+/// whether the rule changed: `history_unavailable` per rule, exit 0, nothing
+/// sent. One whose oldest commit is at or before the start holds what was in
+/// force, and the rules are compared.
 #[test]
-fn a_shallow_clone_is_history_unavailable_per_rule() {
-    let ws = repo(&[("a", rule(1, &block("PRODUCTION", 4688)))]);
-    write(
-        ws.path(),
-        "objects/rules/b.yaml",
-        &rule(2, &block("PRODUCTION", 4689)),
-    );
-    commit(ws.path(), "2026-11-10T00:00:00Z");
-    let clone_dir = tempfile::tempdir().unwrap();
-    let clone = clone_dir.path().join("c");
-    git(
-        clone_dir.path(),
-        &[
-            "clone",
-            "-q",
-            "--depth",
-            "1",
-            &format!("file://{}", ws.path().display()),
-            clone.to_str().unwrap(),
-        ],
-        None,
-    );
-    let scripted = Scripted::new(&[(4688, 2), (4689, 2)], true);
-    let report = run_in(&clone, &scripted, &calibrate());
-    assert_eq!(report.outcome.exit_code, ExitCode::Success);
+fn a_shallow_clone_is_history_unavailable_only_when_it_ends_too_late() {
+    let shallow = |committed: &str| {
+        let ws = repo(&[("a", rule(1, &block("PRODUCTION", 4688)))]);
+        write(
+            ws.path(),
+            "objects/rules/b.yaml",
+            &rule(2, &block("PRODUCTION", 4689)),
+        );
+        commit(ws.path(), committed);
+        let clone_dir = tempfile::tempdir().unwrap();
+        let clone = clone_dir.path().join("c");
+        git(
+            clone_dir.path(),
+            &[
+                "clone",
+                "-q",
+                "--depth",
+                "1",
+                &format!("file://{}", ws.path().display()),
+                clone.to_str().unwrap(),
+            ],
+            None,
+        );
+        let scripted = Scripted::new(&[(4688, 2), (4689, 2)], true);
+        scripted.real(1, Ok(28));
+        scripted.real(2, Ok(28));
+        let report = run_in(&clone, &scripted, &calibrate());
+        (report, scripted, clone_dir)
+    };
+    let (late, scripted, _keep) = shallow("2026-11-25T00:00:00Z");
+    assert_eq!(late.outcome.exit_code, ExitCode::Success);
     assert_eq!(
-        left_out(&report),
+        left_out(&late),
         vec![
             (1, "history_unavailable".into()),
             (2, "history_unavailable".into())
         ]
     );
-    assert!(statuses(&report).is_empty());
+    assert!(statuses(&late).is_empty());
     assert_eq!(scripted.searches(), 0);
+    let (early, _, _keep) = shallow("2026-11-10T00:00:00Z");
+    assert_eq!(
+        statuses(&early),
+        vec![row(1, "prod", "calibrated"), row(2, "prod", "calibrated")]
+    );
+    assert_eq!(left_out(&early), vec![]);
 }
 
 // ---- the platform and its store ----------------------------------------------------
@@ -674,6 +694,9 @@ fn a_platform_with_no_alert_store_is_unsupported() {
     assert_eq!(statuses(&report), vec![row(1, "prod", "unsupported")]);
     assert_eq!(text(&list(&report, "rules")[0], "cause"), "no_alert_store");
     assert!(list(&report, "calibration").is_empty());
+    // Nothing to compare with, so nothing was sent: the tenant's query
+    // capacity is not spent on a rule that cannot be calibrated.
+    assert_eq!(scripted.searches(), 0);
 }
 
 /// A store that cannot be read is `unreachable` with a fixed cause and none of
@@ -900,4 +923,52 @@ fn the_markdown_report_is_printed_or_written() {
         std::fs::read_to_string(ws.path().join("out/calibration.md")).unwrap(),
         printed
     );
+}
+
+/// A calibrated report, an unsupported one and an empty one validate against
+/// the published output schema; a document with the wrong shape does not.
+#[test]
+fn the_report_validates_against_the_published_output_schema() {
+    let schemas = opentide_cli::schemas::Schemas::load();
+    let mut schema: serde_json::Value =
+        serde_json::from_str(&schemas.output_schema("backtest").to_pretty(2)).unwrap();
+    schema["$defs"] = serde_json::from_str(&schemas.defs().to_pretty(2)).unwrap();
+    let validator = jsonschema::validator_for(&schema).expect("a valid schema");
+    let document = |report: &opentide_cli::commands::Report| -> serde_json::Value {
+        serde_json::from_str(&opentide_cli::json::document_text(
+            &Json::Object(report.outcome.data.clone()),
+            false,
+        ))
+        .unwrap()
+    };
+    let ws = repo(&[
+        ("a", rule(1, &block("PRODUCTION", 4688))),
+        ("b", rule(2, &block("PRODUCTION", 4689))),
+    ]);
+    write(
+        ws.path(),
+        "objects/rules/a.yaml",
+        &rule(1, &block("PRODUCTION", 4690)),
+    );
+    commit(ws.path(), "2026-11-25T00:00:00Z");
+    let scripted = Scripted::new(&[(4688, 2), (4689, 2), (4690, 2)], true);
+    scripted.real(2, Ok(0));
+    let calibrated = run_in(ws.path(), &scripted, &calibrate());
+    let nothing = run_in(ws.path(), &Scripted::new(&[], false), &calibrate());
+    for report in [&calibrated, &nothing] {
+        let found = document(report);
+        let errors: Vec<String> = validator
+            .iter_errors(&found)
+            .map(|error| format!("{error} at {}", error.instance_path()))
+            .collect();
+        assert!(errors.is_empty(), "{errors:?}\n{found}");
+    }
+    // The calibrated one has a group and a rule left out, so the branches
+    // that matter were exercised.
+    assert_eq!(list(&calibrated, "calibration").len(), 1);
+    assert_eq!(list(&calibrated, "excluded").len(), 1);
+    // A calibration document that lacks its groups is not valid.
+    let mut broken = document(&calibrated);
+    broken.as_object_mut().unwrap().remove("calibration");
+    assert!(!validator.is_valid(&broken));
 }

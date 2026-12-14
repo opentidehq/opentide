@@ -40,7 +40,7 @@ exit: 0
   "rules": [
     {
       "backtest": null,
-      "cause": "credentials: set SPLUNK_TOKEN",
+      "cause": "no_alert_store",
       "error": null,
       "fidelity": null,
       "platform": "splunk",
@@ -50,7 +50,7 @@ exit: 0
         "path": "objects/rules/splunk-production.yaml",
         "uuid": "00000000-0000-4000-8047-000000000002"
       },
-      "status": "unreachable",
+      "status": "unsupported",
       "tenant": "soc"
     }
   ],
@@ -61,8 +61,8 @@ exit: 0
     "excluded": 2,
     "incomplete": 0,
     "no_data": 0,
-    "unreachable": 1,
-    "unsupported": 0
+    "unreachable": 0,
+    "unsupported": 1
   },
   "window": {
     "days": 14,

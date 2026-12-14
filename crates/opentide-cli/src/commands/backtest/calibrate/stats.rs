@@ -78,6 +78,9 @@ pub struct Summary {
     pub p90: f64,
     /// How many of the rules had no real alert.
     pub real_zero: usize,
+    /// Those rules, listed apart (their error reads strangest: every backtest
+    /// alert is a miss), by key.
+    pub zero: Vec<Compared>,
     /// The rules furthest off, most first: at most [`FURTHEST`], ties by key.
     pub furthest: Vec<Compared>,
 }
@@ -104,6 +107,12 @@ pub fn summarise(rules: &[Compared]) -> Option<Summary> {
         reason = "alert counts stay far below 2^53"
     )]
     let ratio = (real > 0).then(|| backtest as f64 / real as f64);
+    let mut zero: Vec<Compared> = rules
+        .iter()
+        .filter(|rule| rule.real == 0)
+        .cloned()
+        .collect();
+    zero.sort_by(|a, b| a.key.cmp(&b.key));
     let mut furthest = rules.to_vec();
     furthest.sort_by(|a, b| {
         b.error()
@@ -117,6 +126,7 @@ pub fn summarise(rules: &[Compared]) -> Option<Summary> {
         median: percentile(&errors, 50)?,
         p90: percentile(&errors, 90)?,
         real_zero: rules.iter().filter(|rule| rule.real == 0).count(),
+        zero,
         furthest,
     })
 }
@@ -216,11 +226,20 @@ mod tests {
         let zero = summarise(&[compared("a", 0, 0), compared("b", 2, 0)]).unwrap();
         assert_eq!(zero.ratio, None);
         assert_eq!(zero.real_zero, 2);
+        assert_eq!(
+            zero.zero
+                .iter()
+                .map(|rule| rule.key.0.as_str())
+                .collect::<Vec<_>>(),
+            ["a", "b"]
+        );
         // The errors 0 and 2 (the denominator is 1): median 1, p90 1.8.
         assert!(close(zero.median, 1.0));
         assert!(close(zero.p90, 1.8));
         let one_zero = summarise(&[compared("a", 5, 5), compared("b", 3, 0)]).unwrap();
         assert_eq!(one_zero.real_zero, 1);
+        assert_eq!(one_zero.zero.len(), 1);
+        assert_eq!(one_zero.zero[0].key.0, "b");
     }
 
     /// The furthest are the largest errors first, ties by rule, at most five.

@@ -370,6 +370,31 @@ exit: 0
           "description": "Total backtest over total real; null when the store raised nothing",
           "title": "Ratio"
         },
+        "real_zero": {
+          "description": "Those rules, listed apart: the rule's UUID, the tenant and the backtest's count",
+          "items": {
+            "additionalProperties": true,
+            "properties": {
+              "backtest": {
+                "type": "integer"
+              },
+              "rule": {
+                "type": "string"
+              },
+              "tenant": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "rule",
+              "tenant",
+              "backtest"
+            ],
+            "type": "object"
+          },
+          "title": "Real Zero",
+          "type": "array"
+        },
         "real_zero_rules": {
           "description": "Rules whose store count was 0 (counted with the denominator 1)",
           "title": "Real Zero Rules",

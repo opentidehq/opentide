@@ -39,7 +39,7 @@ use opentide_compile::{Owned, dry_run};
 use opentide_connectors::connector::{BoxFuture, TenantContext, TimeWindow};
 use opentide_schema::configuration::backtest::BacktestConfig;
 use opentide_schema::platforms::{Fidelity, PlatformId};
-use opentide_workspace::{FileSystem as _, OsFs, Workspace};
+use opentide_workspace::{FileSystem as _, Workspace};
 use std::collections::BTreeMap;
 
 use super::route::{Disposition, Entry};
@@ -254,52 +254,56 @@ fn versions(
     Ok((kept, excluded))
 }
 
-/// What decides whether a rule's block on a tenant is compared.
-struct Block<'a> {
-    /// Its status deploys from the default branch and a backtest reads it.
-    enabled: bool,
-    /// The platform keeps deployment state (a shard per rule).
+/// The ids the alert store is asked for, by rule, platform and tenant.
+type Ids = std::collections::BTreeMap<(String, PlatformId, String), String>;
+
+/// The id the deployment state shard `content` records for `platform` and
+/// `tenant`, when it records one.
+fn id_in(content: &[u8], uuid: &str, platform: PlatformId, tenant: &str) -> Option<String> {
+    let files = opentide_workspace::MemoryFs::new();
+    let path = std::path::Path::new("/s")
+        .join(STATES)
+        .join(format!("{uuid}.json"));
+    files.write(&path, content);
+    opentide_workspace::state::shard::Shard::from_file(&files, &path, Some(uuid))
+        .ok()?
+        .get(platform.as_str(), tenant)
+        .filter(|id| !id.is_empty())
+        .map(str::to_owned)
+}
+
+/// The id the platform's alert store knows the rule by on a tenant over the
+/// window `[from, to)`, or why the block is left out.
+///
+/// A platform that keeps deployment state is read from the shard's history,
+/// as the rule file is: a shard that changed in the window is a redeploy
+/// (`changed`), one created after its start (or not holding the tenant when it
+/// started) was not deployed, a shallow clone that ends before the revision in
+/// force is `history_unavailable`, and the id is the one the revision in force
+/// at the start holds, never today's. Any other platform is asked for the
+/// rule's UUID.
+fn store_id(
+    shard: Option<&FileHistory>,
     stores_ids: bool,
-    /// The rule's shard history, when the branch holds one.
-    shard: Option<&'a FileHistory>,
-    /// The platform's alert store has an id to ask for.
-    deployed: bool,
-}
-
-/// Why the block is left out of the window `[from, to)`, or `None` when it is
-/// compared: it is not enabled; deployment state changed during the window (a
-/// redeploy: the vendor id or the version may have changed); or there is no
-/// id to ask the store for (never deployed there).
-fn left_out_of(block: &Block<'_>, from: i64, to: i64) -> Option<Reason> {
-    if !block.enabled {
-        Some(Reason::NotEnabled)
-    } else if block.stores_ids
-        && block
-            .shard
-            .is_some_and(|shard| history::changed_in(shard, from, to))
-    {
-        Some(Reason::Changed)
-    } else if !block.deployed {
-        Some(Reason::NotDeployed)
-    } else {
-        None
+    (uuid, platform, tenant): (&str, PlatformId, &str),
+    (from, to): (i64, i64),
+) -> Result<String, Reason> {
+    if !stores_ids {
+        return Ok(uuid.to_owned());
     }
-}
-
-/// The id the platform's alert store knows the rule by on a tenant: the vendor
-/// id deployment state records for a platform that keeps one, the rule's UUID
-/// otherwise. `None` when state records none (the rule was never deployed
-/// there).
-fn remote_id(
-    root: &std::path::Path,
-    uuid: &str,
-    platform: PlatformId,
-    tenant: &str,
-) -> Option<String> {
-    if opentide_workspace::state::stores_ids(platform.as_str()) {
-        opentide_compile::plan::state_id(&OsFs, root, uuid, platform.as_str(), tenant)
-    } else {
-        Some(uuid.to_owned())
+    let none = FileHistory {
+        revisions: Vec::new(),
+        complete: true,
+    };
+    match history::verdict(shard.unwrap_or(&none), from, to) {
+        history::Verdict::Changed => Err(Reason::Changed),
+        history::Verdict::NotDeployed => Err(Reason::NotDeployed),
+        history::Verdict::Unavailable => Err(Reason::HistoryUnavailable),
+        history::Verdict::Unchanged(revision) => revision
+            .content
+            .as_deref()
+            .and_then(|content| id_in(content, uuid, platform, tenant))
+            .ok_or(Reason::NotDeployed),
     }
 }
 
@@ -317,11 +321,26 @@ fn row_of(entry: &Entry, result: &BacktestResult, outcome: Outcome, cause: Optio
     }
 }
 
+/// A row for an entry that was never measured: its platform has no alert
+/// store, so nothing was sent for it.
+fn unmeasured(entry: &Entry, outcome: Outcome, cause: &str) -> Row {
+    Row {
+        rule: entry.rule.clone(),
+        platform: entry.platform,
+        tenant: entry.tenant.clone(),
+        outcome,
+        fidelity: None,
+        backtest: None,
+        real: None,
+        cause: Some(cause.to_owned()),
+    }
+}
+
 /// The alerts the platform really raised for each measured entry of one
 /// tenant, one after the other (the store's own limits are the tenant's).
 async fn count_tenant(
     shared: &measure::Shared<'_>,
-    root: &std::path::Path,
+    ids: &Ids,
     mine: Vec<(&Entry, &BacktestResult)>,
 ) -> Vec<(String, String, Row)> {
     let Some((first, _)) = mine.first() else {
@@ -357,7 +376,7 @@ async fn count_tenant(
                     row_of(entry, result, Outcome::Unreachable, Some(cause.as_str()))
                 }
                 (Some(store), Ok(connection)) => {
-                    compared(shared, root, store, connection, entry, result).await
+                    compared(shared, ids, store, connection, entry, result).await
                 }
             },
         };
@@ -369,13 +388,18 @@ async fn count_tenant(
 /// One rule's alerts counted in the store, over the measurement's window.
 async fn compared(
     shared: &measure::Shared<'_>,
-    root: &std::path::Path,
+    ids: &Ids,
     store: &dyn opentide_connectors::backtest::AlertStore,
     connection: &measure::Connection,
     entry: &Entry,
     result: &BacktestResult,
 ) -> Row {
-    let Some(id) = remote_id(root, &entry.rule.uuid, entry.platform, &entry.tenant) else {
+    let key = (
+        entry.rule.uuid.clone(),
+        entry.platform,
+        entry.tenant.clone(),
+    );
+    let Some(id) = ids.get(&key) else {
         return row_of(
             entry,
             result,
@@ -392,7 +416,7 @@ async fn compared(
         start: result.measurement.window.from,
         end: result.measurement.window.to,
     };
-    match store.count(cx, &id, &window).await {
+    match store.count(cx, id, &window).await {
         Ok(real) => Row {
             outcome: Outcome::Calibrated,
             backtest: Some(result.measurement.alerts),
@@ -444,6 +468,8 @@ pub fn run(
         .map_err(|error| select::refused_by_git(&error, "--calibrate"))?
         .unwrap_or_default();
     let mut entries: Vec<Entry> = Vec::new();
+    let mut ids = Ids::new();
+    let mut rows: Vec<Row> = Vec::new();
     for entry in routed.entries {
         let skip = |reason: Reason| Excluded {
             rule: entry.rule.clone(),
@@ -451,23 +477,51 @@ pub fn run(
             tenant: Some(entry.tenant.clone()),
             reason,
         };
-        let facts = Block {
-            enabled: matches!(
-                entry.strategy,
-                StatusStrategy::Release | StatusStrategy::Universal
-            ) && matches!(entry.disposition, Disposition::Measure(_)),
-            stores_ids: opentide_workspace::state::stores_ids(entry.platform.as_str()),
-            shard: shards.get(&format!("{}.json", entry.rule.uuid.to_lowercase())),
-            deployed: remote_id(&root, &entry.rule.uuid, entry.platform, &entry.tenant).is_some(),
-        };
-        match left_out_of(&facts, from, to) {
-            Some(reason) => excluded.push(skip(reason)),
-            None => entries.push(entry),
+        let enabled = matches!(
+            entry.strategy,
+            StatusStrategy::Release | StatusStrategy::Universal
+        ) && matches!(entry.disposition, Disposition::Measure(_));
+        if !enabled {
+            excluded.push(skip(Reason::NotEnabled));
+            continue;
+        }
+        let id = store_id(
+            shards.get(&format!("{}.json", entry.rule.uuid.to_lowercase())),
+            opentide_workspace::state::stores_ids(entry.platform.as_str()),
+            (&entry.rule.uuid, entry.platform, &entry.tenant),
+            (from, to),
+        );
+        match id {
+            Err(reason) => excluded.push(skip(reason)),
+            // No alert store: nothing to compare with, so nothing is measured
+            // (the backtest's queries are the tenant's capacity).
+            Ok(_)
+                if registry
+                    .get(entry.platform.as_str())
+                    .and_then(|found| found.alert_store())
+                    .is_none() =>
+            {
+                rows.push(unmeasured(&entry, Outcome::Unsupported, "no_alert_store"));
+            }
+            Ok(id) => {
+                ids.insert(
+                    (
+                        entry.rule.uuid.clone(),
+                        entry.platform,
+                        entry.tenant.clone(),
+                    ),
+                    id,
+                );
+                entries.push(entry);
+            }
         }
     }
-    let rows = measured(
-        args, request, window, config, workspace, owned, &versions, &entries, registry, cx, &root,
-    )?;
+    rows.extend(measured(
+        args, request, window, config, workspace, owned, &versions, &entries, registry, cx, &ids,
+    )?);
+    rows.sort_by(|a, b| {
+        (a.platform, &a.rule.uuid, &a.tenant).cmp(&(b.platform, &b.rule.uuid, &b.tenant))
+    });
     excluded.sort_by(|a, b| {
         (&a.rule.uuid, a.platform, &a.tenant, a.reason).cmp(&(
             &b.rule.uuid,
@@ -500,7 +554,7 @@ fn measured(
     entries: &[Entry],
     registry: &opentide_connectors::Registry,
     cx: &Context<'_>,
-    root: &std::path::Path,
+    ids: &Ids,
 ) -> Result<Vec<Row>, Box<Report>> {
     use opentide_compile::backtest::budget::resolve;
     let today = jiff::tz::Offset::UTC.to_datetime(cx.now).date();
@@ -549,7 +603,7 @@ fn measured(
                     .zip(&results)
                     .filter(|(entry, _)| entry.platform == *platform && entry.tenant == *tenant)
                     .collect();
-                Box::pin(count_tenant(&shared, root, mine)) as _
+                Box::pin(count_tenant(&shared, ids, mine)) as _
             })
             .collect();
         Ok::<_, opentide_connectors::ConnectorError>(
@@ -592,116 +646,117 @@ mod tests {
     const FROM: i64 = 1_000_000;
     const TO: i64 = 2_000_000;
 
-    fn shard(seconds: i64) -> FileHistory {
+    fn shard(seconds: i64, id: &str) -> FileHistory {
         FileHistory {
             revisions: vec![Revision {
                 commit: "c".into(),
                 seconds,
-                content: Some(b"{}".to_vec()),
+                content: Some(shard_text(id)),
             }],
             complete: true,
         }
     }
 
-    fn block(shard: Option<&FileHistory>) -> Block<'_> {
-        Block {
-            enabled: true,
-            stores_ids: true,
-            shard,
-            deployed: true,
-        }
-    }
+    const UUID: &str = "00000000-0000-4000-8047-000000000001";
 
-    /// Enabled, deployed, state unchanged: compared.
-    #[test]
-    fn an_enabled_deployed_block_with_quiet_state_is_compared() {
-        assert_eq!(left_out_of(&block(None), FROM, TO), None);
-        let before = shard(FROM);
-        assert_eq!(left_out_of(&block(Some(&before)), FROM, TO), None);
-        let after = shard(TO);
-        assert_eq!(left_out_of(&block(Some(&after)), FROM, TO), None);
-    }
-
-    /// A shard that changed during the window is a redeploy: `changed`, for
-    /// a platform that keeps state, and only for one.
-    #[test]
-    fn a_shard_changed_in_the_window_is_a_redeploy() {
-        let inside = shard(FROM + 1);
-        assert_eq!(
-            left_out_of(&block(Some(&inside)), FROM, TO),
-            Some(Reason::Changed)
-        );
-        let last = shard(TO - 1);
-        assert_eq!(
-            left_out_of(&block(Some(&last)), FROM, TO),
-            Some(Reason::Changed)
-        );
-        // A platform that stores no ids has no shard to read.
-        let mut other = block(Some(&inside));
-        other.stores_ids = false;
-        assert_eq!(left_out_of(&other, FROM, TO), None);
-    }
-
-    /// Each other reason on its own, and the order they are told in.
-    #[test]
-    fn not_enabled_and_not_deployed_are_told_apart() {
-        let mut not_enabled = block(None);
-        not_enabled.enabled = false;
-        assert_eq!(
-            left_out_of(&not_enabled, FROM, TO),
-            Some(Reason::NotEnabled)
-        );
-        let mut not_deployed = block(None);
-        not_deployed.deployed = false;
-        assert_eq!(
-            left_out_of(&not_deployed, FROM, TO),
-            Some(Reason::NotDeployed)
-        );
-        // Not enabled wins over a changed shard; a changed shard over no id.
-        let inside = shard(FROM + 1);
-        let mut both = block(Some(&inside));
-        both.enabled = false;
-        assert_eq!(left_out_of(&both, FROM, TO), Some(Reason::NotEnabled));
-        let mut changed_and_undeployed = block(Some(&inside));
-        changed_and_undeployed.deployed = false;
-        assert_eq!(
-            left_out_of(&changed_and_undeployed, FROM, TO),
-            Some(Reason::Changed)
-        );
-    }
-
-    /// A stored vendor id is the store's id for a platform that keeps state, the
-    /// rule's UUID for one that does not, and none when state has no binding.
-    #[test]
-    fn the_store_is_asked_for_the_vendor_id_or_the_uuid() {
-        let dir = tempfile::tempdir().unwrap();
-        let uuid = "00000000-0000-4000-8047-000000000001";
-        // Sentinel keeps no state: the UUID, whatever the folder holds.
-        assert_eq!(
-            remote_id(dir.path(), uuid, PlatformId::Sentinel, "prod").as_deref(),
-            Some(uuid)
-        );
-        // CrowdStrike keeps state: none until a shard names the rule.
-        assert_eq!(
-            remote_id(dir.path(), uuid, PlatformId::Crowdstrike, "prod"),
-            None
-        );
-        let states = dir.path().join(STATES);
-        std::fs::create_dir_all(&states).unwrap();
-        std::fs::write(
-            states.join(format!("{uuid}.json")),
-            format!(
-                "{{\n  \"schema\": \"deployment.state::1.0\",\n  \"object_uuid\": \"{uuid}\",\n  \"platforms\": {{\"crowdstrike\": {{\"prod\": \"cs-1234\"}}}}\n}}\n"
-            ),
+    fn shard_text(id: &str) -> Vec<u8> {
+        format!(
+            "{{\n  \"schema\": \"deployment.state::1.0\",\n  \"object_uuid\": \"{UUID}\",\n  \"platforms\": {{\"crowdstrike\": {{\"prod\": \"{id}\"}}}}\n}}\n"
         )
-        .unwrap();
+        .into_bytes()
+    }
+
+    fn id_of(history: Option<&FileHistory>) -> Result<String, Reason> {
+        store_id(
+            history,
+            true,
+            (UUID, PlatformId::Crowdstrike, "prod"),
+            (FROM, TO),
+        )
+    }
+
+    /// A platform that keeps no state is asked for the UUID, whatever the
+    /// history holds.
+    #[test]
+    fn a_platform_without_state_is_asked_for_the_uuid() {
         assert_eq!(
-            remote_id(dir.path(), uuid, PlatformId::Crowdstrike, "prod").as_deref(),
-            Some("cs-1234")
+            store_id(
+                None,
+                false,
+                (UUID, PlatformId::Sentinel, "prod"),
+                (FROM, TO)
+            ),
+            Ok(UUID.to_owned())
         );
-        assert_eq!(
-            remote_id(dir.path(), uuid, PlatformId::Crowdstrike, "other"),
-            None
-        );
+    }
+
+    /// The id is the one the shard held at the window's start: a binding
+    /// re-created after the window is read under its old id.
+    #[test]
+    fn the_id_is_the_shards_at_the_start_of_the_window() {
+        let created = shard(FROM - 5, "cs-old");
+        assert_eq!(id_of(Some(&created)), Ok("cs-old".to_owned()));
+        // At the start instant: in force.
+        let at_start = shard(FROM, "cs-old");
+        assert_eq!(id_of(Some(&at_start)), Ok("cs-old".to_owned()));
+        // Re-created at the end instant and after the window: the old one.
+        let recreated = FileHistory {
+            revisions: vec![
+                Revision {
+                    commit: "n".into(),
+                    seconds: TO,
+                    content: Some(shard_text("cs-new")),
+                },
+                Revision {
+                    commit: "o".into(),
+                    seconds: FROM - 5,
+                    content: Some(shard_text("cs-old")),
+                },
+            ],
+            complete: true,
+        };
+        assert_eq!(id_of(Some(&recreated)), Ok("cs-old".to_owned()));
+    }
+
+    /// A shard changed during the window is a redeploy; one created after the
+    /// window or never, or deleted at the start, or without the tenant, was not
+    /// deployed; a shallow history that ends first is unavailable.
+    #[test]
+    fn the_shard_says_changed_not_deployed_or_unavailable() {
+        assert_eq!(id_of(Some(&shard(FROM + 1, "x"))), Err(Reason::Changed));
+        assert_eq!(id_of(Some(&shard(TO - 1, "x"))), Err(Reason::Changed));
+        assert_eq!(id_of(Some(&shard(TO, "x"))), Err(Reason::NotDeployed));
+        assert_eq!(id_of(Some(&shard(TO + 9, "x"))), Err(Reason::NotDeployed));
+        assert_eq!(id_of(None), Err(Reason::NotDeployed));
+        let deleted = FileHistory {
+            revisions: vec![Revision {
+                commit: "d".into(),
+                seconds: FROM - 1,
+                content: None,
+            }],
+            complete: true,
+        };
+        assert_eq!(id_of(Some(&deleted)), Err(Reason::NotDeployed));
+        // A shard without this tenant's binding.
+        let other = FileHistory {
+            revisions: vec![Revision {
+                commit: "o".into(),
+                seconds: FROM - 1,
+                content: Some(
+                    String::from_utf8(shard_text("x"))
+                        .unwrap()
+                        .replace("\"prod\"", "\"other\"")
+                        .into_bytes(),
+                ),
+            }],
+            complete: true,
+        };
+        assert_eq!(id_of(Some(&other)), Err(Reason::NotDeployed));
+        // A shallow clone that ends before the revision in force.
+        let shallow = FileHistory {
+            revisions: Vec::new(),
+            complete: false,
+        };
+        assert_eq!(id_of(Some(&shallow)), Err(Reason::HistoryUnavailable));
     }
 }
