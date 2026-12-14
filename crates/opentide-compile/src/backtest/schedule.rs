@@ -236,8 +236,8 @@ impl Schedule {
     ///
     /// A zone is UTC or one of the IANA database's (bundled, so no run depends on
     /// the host). A schedule that fires several times a day never loses a run to
-    /// a clock change (`specs/backtest.md` 1.5 and 1.6): a cron hour of `*`, a
-    /// step or all 24 hours, and `FREQ=HOURLY`, `MINUTELY`, `SECONDLY` without
+    /// a clock change (`specs/backtest.md` 1.5 to 1.7): a cron hour of `*`, all 24
+    /// hours or a step that selects more than one, and `FREQ=HOURLY`, `MINUTELY`, `SECONDLY` without
     /// `BYHOUR`, run at every real instant that matches (a repeated time twice,
     /// a skipped one never); a fixed local hour (any other cron hour, `BYHOUR`)
     /// runs once, a skipped time later by the length of the gap and a repeated
@@ -3117,6 +3117,102 @@ mod tests {
             let times = at("FREQ=HOURLY;BYHOUR=2", start, october.0, october.1);
             assert_eq!(times.len(), 1, "{start}");
         }
+    }
+
+    #[test]
+    fn an_interval_over_one_from_a_start_in_or_just_after_a_gap_is_refused() {
+        // Paris skips 02:00 to 03:00 on 2027-03-28: a start inside the gap
+        // resolves to after it, and a start just after it still has the gap a
+        // step behind; the refusal looks from a day before the start
+        let refusal = |rule: &str, start: &str, from: &str, to: &str| {
+            not_modelled(&zoned_rule(rule, "Europe/Paris", start), &win(from, to))
+        };
+        assert_eq!(
+            refusal(
+                "FREQ=HOURLY;INTERVAL=3;BYHOUR=9",
+                "2027-03-28T02:30:00",
+                "2027-03-28T00:00:00Z",
+                "2027-04-01T00:00:00Z"
+            ),
+            "schedule::runs (an HOURLY recurrence with INTERVAL=3 and BYHOUR cannot place its \
+             runs across Europe/Paris's clock change on 2027-03-28 02:00, when the clock goes \
+             forward; use INTERVAL=1 or a cron schedule)"
+        );
+        assert_eq!(
+            refusal(
+                "FREQ=HOURLY;INTERVAL=2",
+                "2027-03-28T02:30:00",
+                "2027-03-28T00:00:00Z",
+                "2027-03-28T08:00:00Z"
+            ),
+            "schedule::runs (an HOURLY recurrence with INTERVAL=2 cannot place its runs across \
+             Europe/Paris's clock change on 2027-03-28 02:00, when the clock goes forward; use \
+             INTERVAL=1 or a cron schedule)"
+        );
+        assert_eq!(
+            refusal(
+                "FREQ=MINUTELY;INTERVAL=15;BYHOUR=2",
+                "2027-03-28T03:10:00",
+                "2027-03-28T00:00:00Z",
+                "2027-03-28T03:00:00Z"
+            ),
+            "schedule::runs (a MINUTELY recurrence with INTERVAL=15 and BYHOUR cannot place its \
+             runs across Europe/Paris's clock change on 2027-03-28 02:00, when the clock goes \
+             forward; use INTERVAL=1 or a cron schedule)"
+        );
+    }
+
+    #[test]
+    fn a_start_inside_a_change_keeps_no_run_before_its_own_time_on_the_clock() {
+        // DAILY at hour 2 from 03:10 on the day Paris skips 02:xx: the skipped
+        // 02:10 shifts onto the start's instant, but it is before 03:10 on the
+        // clock, so the first run is the next day's
+        assert_eq!(
+            times(
+                &zoned_rule("FREQ=DAILY;BYHOUR=2", "Europe/Paris", "2027-03-28T03:10:00"),
+                &win("2027-03-28T00:00:00Z", "2027-03-30T00:00:00Z"),
+                Duration::ZERO
+            ),
+            vec!["2027-03-29T00:10:00Z"]
+        );
+        // MINUTELY from the repeated 02:30 (00:30 UTC the first, 01:30 UTC the
+        // second): 02:00 to 02:29 CET, before the start on the clock, is out
+        let minutes = times(
+            &zoned_rule("FREQ=MINUTELY", "Europe/Paris", "2027-10-31T02:30:00"),
+            &win("2027-10-31T00:00:00Z", "2027-10-31T03:00:00Z"),
+            Duration::ZERO,
+        );
+        assert_eq!(minutes.len(), 120);
+        assert_eq!(minutes[0], "2027-10-31T00:30:00Z");
+        assert_eq!(minutes[29], "2027-10-31T00:59:00Z");
+        assert_eq!(minutes[30], "2027-10-31T01:30:00Z");
+        // MINUTELY at hour 2 from 03:10 just after the gap: none
+        assert!(
+            times(
+                &zoned_rule(
+                    "FREQ=MINUTELY;BYHOUR=2",
+                    "Europe/Paris",
+                    "2027-03-28T03:10:00"
+                ),
+                &win("2027-03-28T00:00:00Z", "2027-03-28T03:00:00Z"),
+                Duration::ZERO
+            )
+            .is_empty()
+        );
+        // HOURLY at Troll from the repeated 02:00: not the first 01:00
+        assert_eq!(
+            times(
+                &zoned_rule("FREQ=HOURLY", "Antarctica/Troll", "2027-10-31T02:00:00"),
+                &win("2027-10-30T22:00:00Z", "2027-10-31T05:00:00Z"),
+                Duration::ZERO
+            ),
+            vec![
+                "2027-10-31T00:00:00Z",
+                "2027-10-31T02:00:00Z",
+                "2027-10-31T03:00:00Z",
+                "2027-10-31T04:00:00Z"
+            ]
+        );
     }
 
     #[test]

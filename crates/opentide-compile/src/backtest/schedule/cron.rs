@@ -184,7 +184,7 @@ fn field(
     Ok(read)
 }
 
-/// Whether the hour field fires several times a day (`specs/backtest.md` 1.6),
+/// Whether the hour field fires several times a day (`specs/backtest.md` 1.6, and 1.7 for `2/24`),
 /// decided from the hours it selects: all 24 (`*`, `0-23`, a full list), or a
 /// step that selects more than one (`*/2`, `0/2`, `0-23/2`). A single hour, a
 /// step that selects one (`2/24`), and a list or range short of 24 (`1-3`,

@@ -356,9 +356,11 @@ impl Rule {
         );
         // The steps are elapsed time, and RFC 5545's are local: after a change of
         // the clock anywhere from the start they differ (and move against the
-        // local hours a `BYHOUR` names): refused, never a guessed run
+        // local hours a `BYHOUR` names): refused, never a guessed run. A start
+        // that the clock skips resolves to after its change, so the search
+        // begins a day before it (backtest 1.7).
         if self.interval > 1
-            && let Some(change) = zone.changes(start, to).first()
+            && let Some(change) = zone.changes(start.saturating_sub(DAY), to).first()
         {
             return Err(self.interval_change(zone, *change));
         }
@@ -386,6 +388,7 @@ impl Rule {
             for t in self.elapsed_period(zone, time, clock) {
                 if t >= lowest
                     && t < to
+                    && zone.local(t) >= start_wall
                     && self.keeps_until(zone, t)
                     && (!fixed || self.fixed_hour(zone, t)?)
                 {
@@ -395,14 +398,15 @@ impl Rule {
             }
             p += 1;
         }
-        if fixed {
+        if fixed && self.interval == 1 {
             for (first, jump) in zone.gaps(lowest, to) {
                 for n in first..first + jump {
                     if !self.names(n, clock) {
                         continue;
                     }
                     let t = zone.instant(n)?;
-                    if t >= lowest && t < to && self.keeps_until(zone, t) {
+                    // a time before the start's own on the clock is not in the series
+                    if n >= start_wall && t >= from && t < to && self.keeps_until(zone, t) {
                         fires.push(t);
                         Self::capped(&mut fires, cap)?;
                     }
@@ -423,7 +427,7 @@ impl Rule {
     }
 
     /// The refusal of a rule with `INTERVAL` over 1 across a change of the
-    /// clock, `(the local time it read, the jump)`: it names the
+    /// clock (backtest 1.7), `(the local time it read, the jump)`: it names the
     /// rule, the zone and the change.
     fn interval_change(&self, zone: &Zone, (local, jump): (i64, i64)) -> NotModelled {
         let (year, month, day) = civil_from_days(local.div_euclid(DAY));
@@ -498,7 +502,8 @@ impl Rule {
                         vec![zone.instant(n)?]
                     };
                     for t in instants {
-                        if t >= lowest && t < to && self.keeps_until(zone, t) {
+                        // a time before the start's own on the clock is not in the series
+                        if n >= start_wall && t >= from && t < to && self.keeps_until(zone, t) {
                             fires.push(t);
                             Self::capped(&mut fires, cap)?;
                         }
@@ -600,13 +605,14 @@ impl Rule {
                                 + i64::from(hour) * 3_600
                                 + i64::from(minute) * 60
                                 + i64::from(second);
-                            times.push(zone.instant(local)?);
+                            times.push((local, zone.instant(local)?));
                         }
                     }
                 }
             }
-            for t in times {
-                if t >= lowest && t < to && self.keeps_until(zone, t) {
+            for (local, t) in times {
+                // a time before the start's own on the clock is not in the series
+                if local >= local_start && t >= from && t < to && self.keeps_until(zone, t) {
                     fires.push(t);
                     Self::capped(&mut fires, cap)?;
                 }

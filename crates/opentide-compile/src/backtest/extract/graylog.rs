@@ -105,7 +105,7 @@ pub(super) fn extract(block: &Json, tenant_setup: &Json) -> Result<Extracted, Un
     {
         unverified.push(format!(
             "the cron expression is read on the clock of {zone}, daylight saving time included: \
-             an hour of `*`, a step or all 24 hours runs at every real instant of a matching local time (a \
+             an hour that is `*`, all 24 hours or a step that selects more than one runs at every real instant of a matching local time (a \
              repeated one twice, a skipped one never), and a fixed hour runs once: later by the \
              length of the gap when the clock skips it, at its first occurrence when it repeats \
              it; Graylog states neither (unverified)"

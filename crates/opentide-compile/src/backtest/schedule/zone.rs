@@ -3,7 +3,7 @@
 //! `jiff-tzdb` embeds (read directly, never from the host), so a run's time
 //! never depends on the machine's tzdata.
 //!
-//! **Daylight saving time** (`specs/backtest.md` 1.5 and 1.6, Schedules and runs). One
+//! **Daylight saving time** (`specs/backtest.md` 1.5 to 1.7, Schedules and runs). One
 //! principle decides it: *a schedule that fires
 //! several times a day never loses a run to a clock change.* A local time the
 //! clock skips (the spring gap) or repeats (the autumn fold) is read by the

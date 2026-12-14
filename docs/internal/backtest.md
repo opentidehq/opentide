@@ -1014,7 +1014,7 @@ the clock of its zone (`schedule/zone.rs`); the refusal of a Datadog rule in a z
   minimal stripped LTO release binary on Linux and macOS: 304,784 bytes (298 KiB, 572,624 to 877,408); about nothing on Windows, where
   `gix-date` already links it through `jiff`'s defaults, and none in `opentide-wasm`. A test checks that every one of the
   598 names the models accept (`data/catalogs/tz/zones.txt`) is in it.
-- **Skipped and repeated local times** (backtest 1.5 and 1.6, opentidehq/specifications#190 and #191). One principle: a schedule that
+- **Skipped and repeated local times** (backtest 1.5 to 1.7, opentidehq/specifications#190, #191 and the 1.7 clarification of `2/24` and the `INTERVAL` refusal). One principle: a schedule that
   fires several times a day never loses a run to a clock change. **Several times a day** is a cron hour field that is `*`, has a step
   that selects more than one hour (`*/2`, `0/2`, `0-23/2`; `2/24` selects one, so it is fixed) or selects all 24 hours (`0-23`, a full list), and
   `FREQ=HOURLY`, `MINUTELY`, `SECONDLY` without `BYHOUR`: it runs at every real instant whose local time matches, a repeated time at
@@ -1026,7 +1026,7 @@ the clock of its zone (`schedule/zone.rs`); the refusal of a Datadog rule in a z
   times for a `BYHOUR`. **`INTERVAL` over 1** (`HOURLY`, `MINUTELY`, `SECONDLY`, with or without `BYHOUR`) steps in elapsed time where RFC 5545 steps on the local
   clock, and the two differ after any change of the clock, so it is not modelled whenever the zone changes its offset anywhere from the
   start to the window's end, gap or fold: the refusal names the zone and the first change. In UTC, or in a window with no change since
-  the start, it runs. The fixed-hour rule is `jiff`'s `compatible` and RFC 5545's for a
+  the start, it runs; the search begins a day before the start, since a start the clock skips resolves to after its change. A run whose time on the clock is before the start's own is not in the series (RFC 5545 reads `DTSTART` on the clock), so a start inside a fold or just after a gap keeps none of the earlier local times. The fixed-hour rule is `jiff`'s `compatible` and RFC 5545's for a
   `DTSTART`. **Unverified**: no vendor states any of it (Splunk, Graylog's Quartz, Datadog), and RFC 5545 section 3.3.10 would drop a
   recurrence instance in the gap. The plan says so (Datadog and Graylog add a note when the zone is not UTC). A Datadog `start` is a
   civil time (`schedule.start`, no offset) and keeps its time of day: one inside a gap does not move the later runs.
