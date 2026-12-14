@@ -150,6 +150,8 @@ pub enum ReportChange {
 /// however many rules it compares (`Reads`); a deploy keeps nothing.
 #[derive(Debug, Default)]
 pub struct CarbonBlack {
+    /// The read-only backtester (`Platform::backtester`).
+    backtest: crate::backtest::carbon_black::CarbonBlackBacktest,
     reads: std::sync::Mutex<std::collections::BTreeMap<String, std::sync::Arc<Reads>>>,
 }
 
@@ -1753,6 +1755,10 @@ impl Platform for CarbonBlack {
 
     fn auditor(&self) -> Option<&dyn crate::connector::Auditor> {
         Some(self)
+    }
+
+    fn backtester(&self) -> Option<&dyn crate::backtest::Backtester> {
+        Some(&self.backtest)
     }
 }
 
