@@ -801,7 +801,8 @@ jobs:
                     set -- "$@" --platform "$platform"
                   done
                   set +f
-                else for platform in splunk; do set -- "$@" --platform "$platform"; done; fi
+                fi
+                if [ "$#" -eq 2 ]; then for platform in splunk; do set -- "$@" --platform "$platform"; done; fi
                 if [ -n "${OPENTIDE_DRIFT_TENANT:-}" ]; then set -- "$@" --tenant "$OPENTIDE_DRIFT_TENANT"; fi
                 opentide generate inflight prune || exit $?
                 opentide --json drift "$@" --format markdown --output opentide-reports/drift.md > opentide-reports/drift.json
@@ -838,7 +839,8 @@ jobs:
                       set -- "$@" --platform "$platform"
                     done
                     set +f
-                  else for platform in splunk; do set -- "$@" --platform "$platform"; done; fi
+                  fi
+                  if [ "$#" -eq 2 ]; then for platform in splunk; do set -- "$@" --platform "$platform"; done; fi
                   if [ -n "${OPENTIDE_DRIFT_TENANT:-}" ]; then set -- "$@" --tenant "$OPENTIDE_DRIFT_TENANT"; fi
                   branch="$(python3 -c "$helper" find)"
                   # opentide drift fix needs an opentide release that has it.

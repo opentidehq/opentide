@@ -2090,3 +2090,88 @@ fn a_manual_platform_that_is_no_registry_id_is_refused_before_anything_runs() {
         );
     }
 }
+
+/// A manual platform value of white space names no platform, so it narrows
+/// nothing: the generated platforms stand (every enabled platform when none
+/// were generated), whichever provider's script runs.
+#[test]
+fn a_blank_manual_platform_leaves_the_generated_scope() {
+    for provider in [Provider::GitHub, Provider::GitLab, Provider::Azure] {
+        for blank in [" ", "   ", "\t", "\n", " \t\n \t "] {
+            let generated = with(provider, |drift| {
+                drift.platforms = vec!["sentinel".into(), "splunk".into()];
+            });
+            let argv = run_with_stub(
+                &drift_run(&generated),
+                &[("OPENTIDE_DRIFT_PLATFORM", blank)],
+            );
+            assert_eq!(
+                argv,
+                "--json drift --strategy RELEASE --platform sentinel --platform splunk --format markdown --output opentide-reports/drift.md\n",
+                "{provider:?} {blank:?}"
+            );
+            // None generated: the default stands, which is every platform.
+            let argv = run_with_stub(
+                &drift_run(&options(provider, true)),
+                &[("OPENTIDE_DRIFT_PLATFORM", blank)],
+            );
+            assert_eq!(
+                argv,
+                "--json drift --strategy RELEASE --format markdown --output opentide-reports/drift.md\n",
+                "{provider:?} {blank:?}"
+            );
+        }
+        // A named platform still replaces the generated ones.
+        let generated = with(provider, |drift| {
+            drift.platforms = vec!["sentinel".into()];
+        });
+        let argv = run_with_stub(
+            &drift_run(&generated),
+            &[("OPENTIDE_DRIFT_PLATFORM", " \t elastic \n")],
+        );
+        assert!(
+            argv.contains("--platform elastic ") && !argv.contains("sentinel"),
+            "{argv}"
+        );
+    }
+}
+
+/// A GitLab pipeline with both drift and backtest: a drift pipeline, a
+/// schedule or one run by hand, never runs a backtest job.
+#[test]
+fn a_drift_pipeline_never_runs_a_backtest_job() {
+    let mut options = options(Provider::GitLab, true);
+    options.backtest = true;
+    options.backtest_platforms = vec!["sentinel".into()];
+    let document = data(&render(&options).unwrap());
+    let backtest: Vec<(&String, &Json)> = document
+        .as_object()
+        .unwrap()
+        .iter()
+        .filter(|(name, _)| name.contains("backtest"))
+        .collect();
+    assert!(!backtest.is_empty(), "no backtest job rendered");
+    let base = [("CI_DEFAULT_BRANCH", "main"), ("CI_COMMIT_BRANCH", "main")];
+    for (name, job) in backtest {
+        let rules = job.get("rules").unwrap();
+        let first = &rules.as_array().unwrap()[0];
+        assert_eq!(
+            first.get("if").and_then(Json::as_str),
+            Some("$CI_PIPELINE_SOURCE == \"schedule\" || $OPENTIDE_DRIFT == \"true\""),
+            "{name}"
+        );
+        assert_eq!(
+            first.get("when").and_then(Json::as_str),
+            Some("never"),
+            "{name}"
+        );
+        for source in ["schedule", "web"] {
+            let mut vars = vec![("CI_PIPELINE_SOURCE", source), ("OPENTIDE_DRIFT", "true")];
+            vars.extend(base);
+            assert!(
+                !runs(rules, &vars),
+                "{name} runs in a {source} drift pipeline"
+            );
+        }
+    }
+}

@@ -384,7 +384,8 @@ pub fn validate_cron(cron: &str) -> Result<String, String> {
 /// `opentide drift` and `opentide drift fix` share: the strategy the pipeline
 /// was written with (fixed at generation: the job's environment and lock follow
 /// it), the platforms (`$OPENTIDE_DRIFT_PLATFORM` for one or several, split on
-/// white space with no globbing and each checked to be a platform id, else one
+/// white space with no globbing and each checked to be a platform id; none
+/// named, one
 /// `--platform` per `--drift-platform`, else every enabled platform) and
 /// optionally one tenant (`$OPENTIDE_DRIFT_TENANT`), each passed as one
 /// argument.
@@ -398,12 +399,13 @@ if [ -n \"${{OPENTIDE_DRIFT_PLATFORM:-}}\" ]; then
     case \"$platform\" in *[!a-z0-9_]*) echo \"not a platform id: $platform\" >&2; exit 2 ;; esac
     set -- \"$@\" --platform \"$platform\"
   done
-  set +f",
+  set +f
+fi",
         drift.strategy.name()
     );
-    if drift.platforms.is_empty() {
-        shell.push_str("; fi");
-    } else {
+    if !drift.platforms.is_empty() {
+        // A value of white space only names no platform: the generated ones
+        // stand (the strategy is the two arguments so far).
         let names: Vec<String> = drift
             .platforms
             .iter()
@@ -411,7 +413,7 @@ if [ -n \"${{OPENTIDE_DRIFT_PLATFORM:-}}\" ]; then
             .collect();
         shell.push_str(&format!(
             "
-else for platform in {}; do set -- \"$@\" --platform \"$platform\"; done; fi",
+if [ \"$#\" -eq 2 ]; then for platform in {}; do set -- \"$@\" --platform \"$platform\"; done; fi",
             names.join(" ")
         ));
     }
