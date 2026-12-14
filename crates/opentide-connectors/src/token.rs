@@ -207,7 +207,8 @@ impl TokenCache {
 
     /// Whether a token is asked for again before it expires: `true` unless
     /// [`TokenCache::without_refresh`].
-    pub fn refreshes(&self) -> bool {
+    #[cfg(test)]
+    pub(crate) fn refreshes(&self) -> bool {
         self.refresh
     }
 
