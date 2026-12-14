@@ -281,6 +281,26 @@ fn a_folded_plan_sends_one_query_and_counts_the_rows_by_day_with_data_presence()
 }
 
 #[test]
+fn the_run_waits_for_what_the_backtester_left_running_before_it_returns() {
+    // A cleanup a dropped request left (a historical job's delete) is waited
+    // for once, after the measurement, and whatever the measurement says.
+    let fake = fake_of(THREE_DAYS);
+    let rig = Rig::new("settled");
+    let mut folded = plan(
+        PlanKind::Folded,
+        Fidelity::Replayed,
+        vec![
+            rows_query("2026-11-20T00:00:00Z", "2026-12-04T00:00:00Z", None),
+            source_query(),
+        ],
+    );
+    folded.phases[0].runs = daily_runs(14);
+    assert_eq!(fake.settled(), 0);
+    run_all(&fake, &rig, &folded, None, &NoCache).unwrap();
+    assert_eq!(fake.settled(), 1);
+}
+
+#[test]
 fn a_run_by_run_plan_sends_each_runs_query_and_counts_a_row_of_overlapping_runs_once_per_run() {
     let mut fake = Fake::new(limits(5, None, 500_000));
     fake.rows = Box::new(|n, _| {
@@ -2979,4 +2999,36 @@ fn the_fallback_reuses_the_resolved_scope_and_reads_it_once() {
     let seen = seen.lock().unwrap();
     assert_eq!(seen.len(), 6, "{seen:?}");
     assert!(seen.iter().all(|scope| *scope == ["logs-*"]), "{seen:?}");
+}
+
+/// A scope read creates no job, so the executor's wait for what a backtester
+/// left running finds nothing, and a failure of the read is never wrapped as
+/// `JobMayRemain`.
+#[test]
+fn a_failed_scope_read_is_never_a_job_that_may_remain() {
+    let mut fake = fake_of(THREE_DAYS);
+    fake.scope = Box::new(|_| Err(inconclusive(500)));
+    let rig = Rig::new("scope-no-job");
+    let error = run_all_scoped(&fake, &rig, &[VIEW]).unwrap_err();
+    assert!(!error.job_may_remain(), "{error:?}");
+    assert!(matches!(error, ExecError::Connector(_)), "{error:?}");
+    assert_eq!(fake.settled(), 1, "the run settled and found nothing");
+
+    let mut fake = fake_of(THREE_DAYS);
+    fake.scope = Box::new(|_| Ok(Err(UnsupportedScope::DataViewRuntimeFields)));
+    let rig = Rig::new("scope-no-job-unsupported");
+    let error = run_all_scoped(&fake, &rig, &[VIEW]).unwrap_err();
+    assert!(!error.job_may_remain(), "{error:?}");
+    assert!(matches!(error, ExecError::Unsupported(_)), "{error:?}");
+}
+
+/// Were a job's wrapper ever to form around it, the cause is still the
+/// unsupported scope, and the reason the fixed word.
+#[test]
+fn the_cause_of_a_wrapped_unsupported_scope_is_the_scope() {
+    let why = UnsupportedScope::DataViewUnreadable;
+    let wrapped = ExecError::JobMayRemain(Box::new(ExecError::Unsupported(why)));
+    assert!(wrapped.job_may_remain());
+    assert!(matches!(wrapped.cause(), ExecError::Unsupported(found) if *found == why));
+    assert_eq!(wrapped.reason(), why.as_str());
 }

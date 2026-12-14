@@ -508,6 +508,9 @@ fn exec_error(error: opentide_connectors::backtest::exec::ExecError, platform: &
             message: why.to_string(),
             detail: None,
         },
+        // The failure itself; the job's name is on standard error (backtest 1.4),
+        // and this error has no result to carry the note.
+        ExecError::JobMayRemain(inner) => exec_error(*inner, platform),
         other @ (ExecError::NotModelled(_) | ExecError::Simulator(_)) => Error::Connector {
             code: NOT_MODELLED,
             platform: platform.to_owned(),
@@ -611,6 +614,13 @@ mod tests {
             let error = exec_error(ExecError::Unsupported(why), "elastic");
             assert_eq!(error.code(), "operation_unsupported", "{why:?}");
             assert_eq!(error.to_string(), why.text(), "{why:?}");
+            // Under a job's wrapper it is the same error.
+            let wrapped = exec_error(
+                ExecError::JobMayRemain(Box::new(ExecError::Unsupported(why))),
+                "elastic",
+            );
+            assert_eq!(wrapped.code(), "operation_unsupported", "{why:?}");
+            assert_eq!(wrapped.to_string(), why.text(), "{why:?}");
         }
     }
 
