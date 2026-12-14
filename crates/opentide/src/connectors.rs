@@ -129,6 +129,10 @@ pub struct TenantConfig {
     platform: String,
     name: String,
     setup: opentide_compile::json::Object,
+    /// `[tenants.backtest]`: the credentials a backtest reads in place of
+    /// `setup`'s (`None`: the tenant has none, or was configured in code
+    /// without one).
+    backtest: Option<opentide_compile::json::Object>,
 }
 
 impl TenantConfig {
@@ -155,7 +159,50 @@ impl TenantConfig {
                 .into_iter()
                 .map(|(key, value)| (key.into(), opentide_compile::Json::Str(value.into())))
                 .collect(),
+            backtest: None,
         }
+    }
+
+    /// The same tenant with `[tenants.backtest]`'s `credentials`: for a
+    /// backtest, they replace the `setup`'s credential keys (a read-only
+    /// credential, so that CI holds no write scope for a backtest), as
+    /// `opentide backtest` reads the tenant's table. A tenant of
+    /// [`Workspace::tenants`] carries its table already; a tenant built from
+    /// raw credentials backtests with those.
+    ///
+    /// ```
+    /// let tenant = opentide::connectors::TenantConfig::new(
+    ///     "sentinel_one",
+    ///     "soc",
+    ///     [("url", "https://s1.example"), ("api_token", "$S1_WRITE")],
+    /// )
+    /// .with_backtest([("api_token", "$S1_READ")]);
+    /// assert_eq!(tenant.backtest_keys().collect::<Vec<_>>(), ["api_token"]);
+    /// ```
+    #[must_use]
+    pub fn with_backtest<K: Into<String>, V: Into<String>>(
+        mut self,
+        credentials: impl IntoIterator<Item = (K, V)>,
+    ) -> Self {
+        self.backtest = Some(
+            credentials
+                .into_iter()
+                .map(|(key, value)| (key.into(), opentide_compile::Json::Str(value.into())))
+                .collect(),
+        );
+        self
+    }
+
+    /// The keys of its `[tenants.backtest]` table, in name order; empty when
+    /// it has none. Never their values.
+    pub fn backtest_keys(&self) -> impl Iterator<Item = &str> {
+        let mut keys: Vec<&str> = self
+            .backtest
+            .iter()
+            .flat_map(|table| table.keys().map(String::as_str))
+            .collect();
+        keys.sort_unstable();
+        keys.into_iter()
     }
 
     /// The platform's identifier (`splunk`, `sentinel`).
@@ -182,6 +229,7 @@ impl std::fmt::Debug for TenantConfig {
             .field("platform", &self.platform)
             .field("name", &self.name)
             .field("setup", &self.setup_keys().collect::<Vec<_>>())
+            .field("backtest", &self.backtest_keys().collect::<Vec<_>>())
             .finish()
     }
 }
@@ -234,10 +282,12 @@ impl Workspace {
                 })?;
         Ok(opentide_connectors::tenant::configured(&config, platform)
             .into_iter()
-            .map(|(name, setup)| TenantConfig {
+            .zip(config.tenants(platform))
+            .map(|((name, setup), listed)| TenantConfig {
                 platform: platform.to_owned(),
                 name,
                 setup,
+                backtest: listed.backtest.as_object().cloned(),
             })
             .collect())
     }
@@ -357,6 +407,8 @@ struct BacktestSource {
     environment: Environment,
     proxy: Option<String>,
     setup: opentide_compile::Json,
+    /// The tenant's `[tenants.backtest]` table, when it has one.
+    table: Option<opentide_compile::json::Object>,
 }
 
 impl std::fmt::Debug for Connection {
@@ -434,6 +486,7 @@ impl Connection {
                 environment,
                 proxy: options.proxy.clone(),
                 setup: opentide_compile::Json::Object(tenant.setup.clone()),
+                table: tenant.backtest.clone(),
             },
         })
     }
@@ -508,7 +561,7 @@ impl Connection {
             &self.platform,
             &self.tenant.label.tenant,
             setup,
-            None,
+            self.backtest.table.as_ref(),
             &self.backtest.environment,
             &self.tenant.http,
             self.backtest.proxy.as_deref(),
@@ -558,8 +611,11 @@ impl Connection {
     /// the command's: `max_queries_per_rule`, `timeout`, the platform's
     /// concurrency and pace (shared by every backtest of the process). A
     /// backtest this stops waiting for (cancelled, dropped) stops its searches
-    /// where the API allows. It reads the connection's own credentials, never
-    /// the tenant's `[tenants.backtest]` table.
+    /// where the API allows. A tenant from a workspace backtests with its
+    /// `[tenants.backtest]` credentials when it has them (they replace the
+    /// `setup`'s credential keys for backtests only), as the command does; a
+    /// tenant built from raw credentials uses those. An unset variable of the
+    /// table is `credential_unset`, naming it.
     ///
     /// # Errors
     ///

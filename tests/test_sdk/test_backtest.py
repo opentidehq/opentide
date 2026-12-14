@@ -92,6 +92,8 @@ class Console(BaseHTTPRequestHandler):
     rows: list[list[Any]] = []
     stall = threading.Event()
     asked: list[str] = []
+    #: The `Authorization` header of each request, in order.
+    tokens: list[str] = []
     dropped = threading.Event()
 
     protocol_version = "HTTP/1.1"
@@ -101,6 +103,7 @@ class Console(BaseHTTPRequestHandler):
 
     def _answer(self) -> None:
         type(self).asked.append(f"{self.command} {self.path.split('?')[0]}")
+        type(self).tokens.append(self.headers.get("Authorization", ""))
         length = int(self.headers.get("Content-Length") or 0)
         if length:
             self.rfile.read(length)
@@ -143,6 +146,7 @@ class Console(BaseHTTPRequestHandler):
 def console(rows: list[list[Any]], *, stall: bool = False) -> Iterator[str]:
     Console.rows = rows
     Console.asked = []
+    Console.tokens = []
     Console.dropped = threading.Event()
     Console.stall = threading.Event()
     if stall:
@@ -475,3 +479,98 @@ def test_a_cancelled_connection_is_interrupted() -> None:
         with pytest.raises(OpentideError) as raised:
             run(main())
         assert raised.value.code == "interrupted"
+
+
+# --------------------------------------------------------------------------
+# [tenants.backtest]: a read-only credential for backtests only
+# --------------------------------------------------------------------------
+
+PLATFORM_TOML = (
+    "[platform]\nenabled = true\n\n"
+    '[[tenants]]\nname = "soc"\n[tenants.setup]\n'
+    'url = "{url}"\napi_token = "$S1_WRITE"\naccount_id = "42"\n'
+    "{table}"
+)
+RO_TABLE = '[tenants.backtest]\napi_token = "$S1_READ"\n'
+ENV = {"S1_WRITE": "write-token", "S1_READ": "read-token"}
+
+
+def workspace_tenant(url: str, table: str) -> TenantConfig:
+    from opentide import Workspace
+
+    workspace = Workspace.from_files(
+        "/ws",
+        {
+            ".opentide/configurations/platforms/sentinel_one.toml": PLATFORM_TOML.format(
+                url=url, table=table
+            )
+        },
+    )
+    return workspace.tenants("sentinel_one")[0]
+
+
+def test_a_workspace_tenant_backtests_with_its_read_only_credential() -> None:
+    with console(THREE_DAYS) as url:
+        tenant = workspace_tenant(url, RO_TABLE)
+        assert tenant.backtest_keys == ["api_token"]
+        connection = Connection.open(tenant, environment=ENV)
+        run(connection.backtest(RULE, window="3d", now=NOW))
+        backtest_tokens = list(Console.tokens)
+        Console.tokens.clear()
+        run(connection.query("x"))
+        query_tokens = list(Console.tokens)
+    assert backtest_tokens
+    assert all(token.endswith("read-token") for token in backtest_tokens), backtest_tokens
+    assert query_tokens
+    assert all(token.endswith("write-token") for token in query_tokens), query_tokens
+
+
+def test_a_workspace_tenant_without_the_table_and_a_raw_tenant_backtest_with_the_setups() -> None:
+    with console(THREE_DAYS) as url:
+        run(
+            Connection.open(workspace_tenant(url, ""), environment=ENV).backtest(
+                RULE, window="3d", now=NOW
+            )
+        )
+        from_workspace = list(Console.tokens)
+        Console.tokens.clear()
+        raw = TenantConfig(
+            "sentinel_one",
+            "soc",
+            {"url": url, "api_token": "$S1_WRITE", "account_id": "42"},
+        )
+        assert raw.backtest_keys == []
+        run(Connection.open(raw, environment=ENV).backtest(RULE, window="3d", now=NOW))
+        from_raw = list(Console.tokens)
+    assert from_workspace
+    assert all(token.endswith("write-token") for token in from_workspace)
+    assert from_raw
+    assert all(token.endswith("write-token") for token in from_raw)
+
+
+def test_a_tenant_built_in_code_can_carry_a_table() -> None:
+    with console(THREE_DAYS) as url:
+        tenant = TenantConfig(
+            "sentinel_one",
+            "soc",
+            {"url": url, "api_token": "$S1_WRITE", "account_id": "42"},
+            backtest={"api_token": "$S1_READ"},
+        )
+        assert tenant.backtest_keys == ["api_token"]
+        run(Connection.open(tenant, environment=ENV).backtest(RULE, window="3d", now=NOW))
+        tokens = list(Console.tokens)
+    assert tokens
+    assert all(token.endswith("read-token") for token in tokens)
+
+
+def test_an_unset_variable_of_the_table_is_named_and_nothing_is_sent() -> None:
+    with console(THREE_DAYS) as url:
+        connection = Connection.open(
+            workspace_tenant(url, RO_TABLE), environment={"S1_WRITE": "write-token"}
+        )
+        with pytest.raises(OpentideError) as raised:
+            run(connection.backtest(RULE, window="3d", now=NOW))
+        assert Console.asked == []
+    assert raised.value.code == "credential_unset"
+    assert "S1_READ" in str(raised.value)
+    assert "read-token" not in repr(connection) and "write-token" not in repr(connection)

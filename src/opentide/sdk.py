@@ -593,13 +593,28 @@ class TenantConfig:
 
     __slots__ = ("_inner",)
 
-    def __init__(self, platform: str, name: str, setup: Mapping[str, str]) -> None:
+    def __init__(
+        self,
+        platform: str,
+        name: str,
+        setup: Mapping[str, str],
+        *,
+        backtest: Mapping[str, str] | None = None,
+    ) -> None:
         """The tenant *name* of *platform*; each value of *setup* is a string, a
-        ``$NAME`` one read from the environment when it connects."""
+        ``$NAME`` one read from the environment when it connects. *backtest* is
+        the tenant's ``[tenants.backtest]`` credentials, which replace the
+        *setup*'s credential keys for a backtest only (a read-only credential);
+        without it a backtest uses the *setup*'s."""
         _load()
         from opentide._native.sdk import TenantConfig as NativeTenantConfig
 
-        self._inner = NativeTenantConfig(platform, name, list(setup.items()))
+        self._inner = NativeTenantConfig(
+            platform,
+            name,
+            list(setup.items()),
+            backtest=None if backtest is None else list(backtest.items()),
+        )
 
     @classmethod
     def _wrap(cls, inner: _sdk.TenantConfig) -> TenantConfig:
@@ -621,6 +636,12 @@ class TenantConfig:
     def setup_keys(self) -> list[str]:
         """The keys of its ``setup``, in name order; never their values."""
         return self._inner.setup_keys
+
+    @property
+    def backtest_keys(self) -> list[str]:
+        """The keys of its ``[tenants.backtest]`` table, in name order; never
+        their values. Empty when it has none."""
+        return self._inner.backtest_keys
 
     def __repr__(self) -> str:
         return f"TenantConfig({self.platform!r}, {self.name!r})"
@@ -792,7 +813,9 @@ class Connection:
         *compiled* is the rule as a deploy sends it (JSON text), which lets a
         platform's own engine replay it. The awaitable is cancellable: it stops
         the searches where the API allows it. The connection's own credentials
-        are used, never the tenant's ``[tenants.backtest]`` table.
+        are used, or the tenant's ``[tenants.backtest]`` credentials when it has them (a
+        workspace tenant; they replace the ``setup``'s credential keys for
+        backtests only, as the command reads them).
 
         Raises :class:`OpentideError`: ``operation_unsupported`` for a platform
         or a rule type with no backtest, ``tenant_unreachable``,

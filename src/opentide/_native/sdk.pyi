@@ -120,12 +120,22 @@ class TenantConfig:
     A tenant as the workspace configures it, or as code configures it: its
     platform, its name and its `setup` (`$NAME` credentials unresolved).
     """
-    def __new__(cls, /, platform: str, name: str, setup: SupportsGetItem[int, tuple[str, str]]) -> TenantConfig:
+    def __new__(cls, /, platform: str, name: str, setup: SupportsGetItem[int, tuple[str, str]], *, backtest: SupportsGetItem[int, tuple[str, str]] | None = None) -> TenantConfig:
         """
         The tenant *name* of *platform* with its *setup*: each key and its
         value, a `$NAME` value read from the environment when it connects.
+
+        *backtest* is the tenant's `[tenants.backtest]` credentials, which
+        replace the *setup*'s credential keys for a backtest only (a read-only
+        credential); `None` backtests with the *setup*'s.
         """
     def __repr__(self, /) -> str: ...
+    @property
+    def backtest_keys(self, /) -> list[str]:
+        """
+        The keys of its `[tenants.backtest]` table, in name order; empty when
+        it has none. Never their values.
+        """
     @property
     def name(self, /) -> str:
         """

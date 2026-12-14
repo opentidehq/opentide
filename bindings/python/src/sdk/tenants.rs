@@ -84,10 +84,24 @@ impl From<connectors::TenantConfig> for TenantConfig {
 impl TenantConfig {
     /// The tenant *name* of *platform* with its *setup*: each key and its
     /// value, a `$NAME` value read from the environment when it connects.
+    ///
+    /// *backtest* is the tenant's `[tenants.backtest]` credentials, which
+    /// replace the *setup*'s credential keys for a backtest only (a read-only
+    /// credential); `None` backtests with the *setup*'s.
     #[new]
-    fn new(platform: String, name: String, setup: Vec<(String, String)>) -> Self {
+    #[pyo3(signature = (platform, name, setup, *, backtest=None))]
+    fn new(
+        platform: String,
+        name: String,
+        setup: Vec<(String, String)>,
+        backtest: Option<Vec<(String, String)>>,
+    ) -> Self {
+        let inner = connectors::TenantConfig::new(platform, name, setup);
         Self {
-            inner: connectors::TenantConfig::new(platform, name, setup),
+            inner: match backtest {
+                Some(table) => inner.with_backtest(table),
+                None => inner,
+            },
         }
     }
 
@@ -107,6 +121,13 @@ impl TenantConfig {
     #[getter]
     fn setup_keys(&self) -> Vec<String> {
         self.inner.setup_keys().map(str::to_owned).collect()
+    }
+
+    /// The keys of its `[tenants.backtest]` table, in name order; empty when
+    /// it has none. Never their values.
+    #[getter]
+    fn backtest_keys(&self) -> Vec<String> {
+        self.inner.backtest_keys().map(str::to_owned).collect()
     }
 
     fn __repr__(&self) -> String {

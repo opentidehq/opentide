@@ -56,7 +56,7 @@ The call is async, runs on the Rust core's runtime without the GIL, and is cance
 | `compiled` | The rule as a deploy sends it (JSON text): lets a platform's own engine replay it (Elastic's preview, Google SecOps' test rule) |
 | `now` | An RFC 3339 instant replacing the clock (tests) |
 
-The SDK never reads `backtest.toml`: budgets, overrides and exceptions are the command's. A caller that wants a rule's budget passes it. The connection's own credentials are used, never the tenant's `[tenants.backtest]` table.
+The SDK never reads `backtest.toml`: budgets, overrides and exceptions are the command's. A caller that wants a rule's budget passes it. A tenant from a workspace (`Workspace.tenants`) backtests with its `[tenants.backtest]` credentials when it has them: they replace the `setup`'s credential keys for backtests only, so CI can hold a read-only credential, as the command does. A tenant built from raw credentials (`TenantConfig(platform, name, setup)`) uses those; `TenantConfig(..., backtest={...})` gives one a table in code. An unset variable of the table is `credential_unset`, naming it.
 
 ### The result
 
