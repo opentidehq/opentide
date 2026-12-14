@@ -1,0 +1,9 @@
+# Source: https://docs.exabeam.com/en/threat-detection-management/all/threat-detection-management-guide/correlation-rules/create-correlation-rules/correlation-rule-evaluation-delay.html
+# Source: https://developers.exabeam.com/exabeam/reference/search-2
+# Spec: specs/backtest.md, Schedules and runs; RFC 0023 Appendix A
+# Behaviour: test_mode unset follows the tenant's test_mode (read from the tenant's setup): on, so the triggers are not counted.
+setup:
+  test_mode: true
+block:
+  sequences:
+    - query: 'event_type = "login-failure"'

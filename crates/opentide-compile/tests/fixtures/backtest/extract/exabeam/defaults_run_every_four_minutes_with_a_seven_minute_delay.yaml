@@ -1,0 +1,7 @@
+# Source: https://docs.exabeam.com/en/threat-detection-management/all/threat-detection-management-guide/correlation-rules/create-correlation-rules/correlation-rule-evaluation-delay.html
+# Source: https://developers.exabeam.com/exabeam/reference/search-2
+# Spec: specs/backtest.md, Schedules and runs; RFC 0023 Appendix A
+# Behaviour: A null delay is Exabeam's 7 minutes: every 4m over 4m, ending 7m before the run, on approxLogTime (event time); a sequence without a threshold triggers on every event; the guardrail is unverified.
+block:
+  sequences:
+    - query: 'event_type = "login-failure"'
