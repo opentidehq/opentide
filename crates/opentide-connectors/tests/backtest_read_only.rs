@@ -297,7 +297,20 @@ fn the_tree_is_scanned_and_the_specs_endpoints_are_forbidden() {
     assert_eq!(forbidden("graylog.rs"), ["events/definitions"]);
     assert_eq!(forbidden("google_secops.rs"), ["retrohunts"]);
     assert_eq!(forbidden("microsoft_defender.rs"), ["detectionRules"]);
-    assert_eq!(forbidden("datadog.rs"), ["siem-historical-detections"]);
+    assert_eq!(
+        forbidden("datadog.rs"),
+        [
+            "security_monitoring",
+            "deploy_rule",
+            "RuleDeploy",
+            "RULES_PATH",
+            "VALIDATION_PATH",
+            "siem-historical-detections",
+            "Method::PUT",
+            "Method::DELETE",
+            "Method::PATCH",
+        ]
+    );
     // The shared files answer to all of them together.
     let shared = forbidden("exec.rs");
     for string in ["_bulk_action", "retrohunts", "alertRules", "watchlistmgr"] {

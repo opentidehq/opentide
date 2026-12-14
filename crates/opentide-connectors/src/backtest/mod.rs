@@ -462,7 +462,20 @@ mod tests {
         assert_eq!(by_platform["graylog"], ["events/definitions"]);
         assert_eq!(by_platform["google_secops"], ["retrohunts"]);
         assert_eq!(by_platform["microsoft_defender"], ["detectionRules"]);
-        assert_eq!(by_platform["datadog"], ["siem-historical-detections"]);
+        assert_eq!(
+            by_platform["datadog"],
+            [
+                "security_monitoring",
+                "deploy_rule",
+                "RuleDeploy",
+                "RULES_PATH",
+                "VALIDATION_PATH",
+                "siem-historical-detections",
+                "Method::PUT",
+                "Method::DELETE",
+                "Method::PATCH",
+            ]
+        );
         assert_eq!(
             by_platform["sentinel"],
             [
