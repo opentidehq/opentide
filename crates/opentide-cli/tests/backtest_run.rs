@@ -1391,6 +1391,7 @@ fn a_change_cannot_edit_the_configuration_it_is_judged_by() {
 
 /// A rule at 6 a day against `TIGHT`, changed in the head, with a loose budget
 /// and a tenant file the head keeps outside the trusted folder.
+#[cfg(unix)]
 fn linked_workspace() -> tempfile::TempDir {
     let ws = workspace(
         &[("a", rule(1, &sentinel_block("PRODUCTION", 4689)))],
@@ -1411,6 +1412,7 @@ fn linked_workspace() -> tempfile::TempDir {
     ws
 }
 
+#[cfg(unix)]
 fn edit_rule(ws: &Path) {
     write(
         ws,
