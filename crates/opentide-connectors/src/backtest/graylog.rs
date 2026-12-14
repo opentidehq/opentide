@@ -1,14 +1,1004 @@
-//! Graylog's backtester (`specs/backtest.md`, Platforms). Issue 11f fills it.
+//! Graylog's backtester (`specs/backtest.md`, Platforms; issue 11f of epic
+//! #3632): **replayed**. opentide never runs the event definition (its
+//! `execute` stores real events and notifies); it reads the messages the
+//! definition's query matches with the search APIs and the simulator applies
+//! the alert model.
 //!
-//! Read-only: search, preview and test endpoints only. `FORBIDDEN` lists
-//! what this file must never name, and `tests/backtest_read_only.rs` holds it
-//! to that. Add to the list as the backtester learns what its platform's
-//! write endpoints are called; the list is this file's own.
+//! - [`Backtester::rows`]: `POST /api/search/messages`, the Lucene query on
+//!   the tenant's streams, a page at a time, in time order.
+//! - [`Backtester::bins`] and [`Backtester::source_events`]:
+//!   `POST /api/search/aggregate` with a `count` metric (and the rule's
+//!   `group_by` fields as groupings).
+//! - A source count (data presence) is the messages of the rule's streams with
+//!   no query filter: `SourceFilter::count_query` is not read, and with no
+//!   stream at all it is an error ("cannot say"), never 0.
+//! - Retention, a native plan and an alert store are not read here
+//!   ([`Backtester::retention`] is `None`, [`Backtester::native`] is refused).
+//!
+//! # What a request says
+//!
+//! - **The query is sent as the rule wrote it.** Graylog's time range is the
+//!   request's `timerange`, so no query text is rewritten: there is no clock
+//!   in a Lucene query to rebase and no edit to make to its syntax tree.
+//!   Whether the text is valid is Graylog's answer (a `400` is
+//!   [`ConnectorError::Refused`]).
+//! - **Streams** are the tenant's `streams` aliases, resolved to ids as deploy
+//!   resolves them ([`resolve_streams`]); a source count names its own
+//!   (`SourceFilter::sources`). A rule's own `streams` is not on the request
+//!   types, so a rule that overrides the tenant's streams is read over the
+//!   tenant's: the same limit as Elastic's `index`.
+//! - **A window is half-open, `[start, end)`.** Graylog's absolute range
+//!   includes its `to`, so the request's `to` is `end` less a millisecond (the
+//!   resolution of a Graylog timestamp), and the rows read are clamped to the
+//!   window besides: a message at a boundary is in one chunk, never two.
+//! - **Every matching message is returned**, not `event_limit` of them: that
+//!   cap is the simulator's, per run.
+//!
+//! # Paging and cluster load
+//!
+//! A page is [`Caps::page`] rows, read until an empty page (the answer has no
+//! total, and a vendor cap on `size` would cut a short page silently), sorted
+//! by message id ([`TIEBREAK_SORT`]) so the offsets are stable. OpenSearch answers at most
+//! [`Caps::result_window`] rows of one query (`from + size`): a window whose
+//! pages fill it is split in two at its middle and each half read, down to one
+//! millisecond, where what the window holds is kept and the result is
+//! `truncated`. More than [`Caps::max_rows`] rows in all is `truncated`.
+//! Every send takes a place on a [`Pacer`] (a tenant's requests per minute,
+//! [`PER_MINUTE`]), a retry included: the transport never resends these
+//! `POST`s, the loop here does, through the pacer.
+//!
+//! # Completeness
+//!
+//! - A `504`, or no answer within the client's wait (see [`REQUEST_TIMEOUT`]:
+//!   the tenant's timeout, which [`http_settings`] sets past
+//!   [`SERVER_WAIT`], what Graylog gives a search), is **not** `unreachable`
+//!   and is never sent again: what was read before is `truncated` (a partial
+//!   table), and with nothing read it is [`ConnectorError::Inconclusive`].
+//! - A `429`, `408`, `502` or `503` is sent again after its `Retry-After`, up
+//!   to the tenant's retry policy, then is `Inconclusive`.
+//! - An answer with an `errors` member that is not empty is `partial`: the
+//!   count is a lower bound, never complete. The error kinds are read from the
+//!   HTTP status and from members, never from the vendor's words.
+//! - A message without a group-by field is in no group: Graylog's own
+//!   aggregation leaves it out, so the rows of a `group_by` rule drop it.
+//! - A count is read from the `count()` column of the schema by name, an
+//!   integer or the answer is refused. A group of 0 buckets is no bin.
+//!
+//! A failure's text is the error class and the HTTP status, fixed: the
+//! tenant's own words never reach a result (drift's rule). An unset or a
+//! refused credential is [`ConnectorError::MissingCredential`] or
+//! [`ConnectorError::Authentication`], which the executor reports as
+//! `unreachable`.
+//!
+//! # Least privilege
+//!
+//! A token of a user who may search the streams: `Read` on them and the
+//! permission to run searches (`search:create`-free: nothing is saved; the
+//! `/api/search/messages` and `/api/search/aggregate` endpoints store no
+//! search). No write permission on event definitions, notifications or
+//! streams is needed, and none is used.
+//!
+//! Every fixture is `synthetic` (shaped from the vendor's documentation, not
+//! recorded from a tenant), so Graylog's `backtest` capability stays `no`
+//! until issue 18 records them.
+
+use std::collections::VecDeque;
+use std::sync::OnceLock;
+use std::time::Duration;
+
+use jiff::{SignedDuration, Timestamp};
+use opentide_compile::backtest::{Clock, Observation};
+use opentide_core::LanguageId;
+use serde_json::{Value, json};
+
+use super::{
+    Backtester, Bin, Bins, BinsRequest, Limits, NativeAlerts, NativeRequest, Rows, RowsRequest,
+    SourceEvents, SourceRequest,
+};
+use crate::answer::{Answer, Credentials};
+use crate::connector::{BoxFuture, TenantContext, TimeWindow, utc_z};
+use crate::error::{ConnectorError, is_inconclusive};
+use crate::graylog::{MESSAGES_PATH, PLATFORM, REQUESTED_BY, resolve_streams};
+use crate::pace::Pacer;
+use crate::retry::Attempt;
 
 /// What this file's code must not contain: the names of the platform's write
 /// endpoints. Read by `tests/backtest_read_only.rs`; the strings inside this
 /// constant are not checked against themselves.
 pub(crate) const FORBIDDEN: &[&str] = &[
-    // Graylog `POST /api/events/definitions/{id}/execute`.
+    // Event definitions: `POST .../{id}/execute` stores real events and
+    // notifies; create, update, delete and schedule change the tenant.
     "events/definitions",
+    "/execute",
+    // The helpers of the deploy client that send those.
+    "create_path",
+    "update_path",
+    "delete_path",
+    // Notifications: create, update, delete and the test endpoint, which
+    // sends a real one.
+    "events/notifications",
+    // Streams: create, update, delete, pause, resume.
+    "api/streams",
+    // Saved searches and views are written by `POST /api/views`.
+    "api/views",
+    // A read is a `POST` or a `GET`; these verbs are never one.
+    "Method::PUT",
+    "Method::DELETE",
+    "Method::PATCH",
 ];
+
+/// How long Graylog works on one search before it gives up: its default
+/// `search` timeout.
+pub const SERVER_WAIT: Duration = Duration::from_secs(60);
+
+/// How long a backtest wants to wait for an answer: [`SERVER_WAIT`] and a margin
+/// for the answer to arrive. **A request's own timeout cannot lengthen the
+/// client's**: the transport waits at most the tenant's connect and read
+/// timeouts together (60 s at Graylog's usual 30 s), so a tenant meant to
+/// outlast a slow search is connected with [`http_settings`], whose read
+/// timeout is this. Until then a search that takes between 60 s and
+/// [`SERVER_WAIT`] is cut by the client, which is the same cut as Graylog's
+/// own `504`: `truncated` or `Inconclusive`, never `unreachable`.
+pub const REQUEST_TIMEOUT: Duration = Duration::from_secs(90);
+
+/// The sort of a message read: Graylog's unique message id, so that
+/// `from`-offset paging is a total order and two messages in one millisecond
+/// are never skipped or repeated across a page boundary. The rows are put in
+/// time order after they are read.
+pub const TIEBREAK_SORT: &str = "gl2_message_id";
+
+/// The client settings a backtest tenant is connected with: a read timeout of
+/// [`REQUEST_TIMEOUT`], and the connectors' retries.
+#[must_use]
+pub fn http_settings() -> crate::HttpSettings {
+    crate::HttpSettings {
+        timeout: REQUEST_TIMEOUT,
+        ..crate::graylog::http_defaults()
+    }
+}
+
+/// The most rows one answer holds before it is `truncated`.
+pub const MAX_ROWS: u64 = 500_000;
+
+/// The rows of one page of `/api/search/messages`.
+pub const PAGE: usize = 1_000;
+
+/// The most rows OpenSearch gives one query: its `index.max_result_window`,
+/// `from + size`.
+pub const RESULT_WINDOW: usize = 10_000;
+
+/// The buckets a grouping may hold; a count that reaches it is `truncated`.
+pub const GROUP_LIMIT: usize = 10_000;
+
+/// The aggregate requests one `bins` call sends: a longer span is `truncated`
+/// past its last bin.
+pub const MAX_BINS: usize = 1_500;
+
+/// The longest span one query may cover: the planner chunks beyond it, which
+/// keeps a `bins` call (one request per bin) bounded.
+pub const MAX_SPAN: Duration = Duration::from_hours(24);
+
+/// The requests a minute to one tenant, below what a cluster shares with its
+/// users.
+pub const PER_MINUTE: u32 = 120;
+
+/// The queries in flight at once.
+pub const CONCURRENCY: u32 = 2;
+
+/// The query that matches every message of a stream.
+const MATCH_ALL: &str = "*";
+
+/// The aggregation's count column, as Graylog names a metric.
+const COUNT_FUNCTIONS: [&str; 2] = ["count()", "count"];
+
+/// The bounds of one read, set from the constants above; a test sets smaller.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Caps {
+    /// Rows a page asks for.
+    pub page: usize,
+    /// Rows one query may give (`from + size`).
+    pub result_window: usize,
+    /// Rows in all before `truncated`.
+    pub max_rows: usize,
+    /// Buckets a grouping holds before `truncated`.
+    pub group_limit: usize,
+    /// Aggregate requests one `bins` call sends.
+    pub max_bins: usize,
+    /// How long the client waits for an answer.
+    pub timeout: Duration,
+}
+
+impl Default for Caps {
+    fn default() -> Self {
+        Self {
+            page: PAGE,
+            result_window: RESULT_WINDOW,
+            max_rows: usize::try_from(MAX_ROWS).unwrap_or(usize::MAX),
+            group_limit: GROUP_LIMIT,
+            max_bins: MAX_BINS,
+            timeout: REQUEST_TIMEOUT,
+        }
+    }
+}
+
+/// The Graylog backtester: sends to the tenant's search APIs through a
+/// [`Pacer`] shared by every request.
+#[derive(Debug)]
+pub struct GraylogBacktest {
+    pacer: Pacer,
+    caps: Caps,
+}
+
+impl Default for GraylogBacktest {
+    fn default() -> Self {
+        Self::on(
+            Pacer::new(PER_MINUTE as usize, Duration::from_mins(1)),
+            Caps::default(),
+        )
+    }
+}
+
+impl GraylogBacktest {
+    /// The backtester over `pacer`, within `caps`.
+    pub fn on(pacer: Pacer, caps: Caps) -> Self {
+        Self { pacer, caps }
+    }
+}
+
+/// The platform's backtester, shared: its pacer counts a tenant's requests
+/// across every rule.
+pub(crate) fn shared() -> &'static GraylogBacktest {
+    static SHARED: OnceLock<GraylogBacktest> = OnceLock::new();
+    SHARED.get_or_init(GraylogBacktest::default)
+}
+
+impl Backtester for GraylogBacktest {
+    fn limits(&self) -> Limits {
+        Limits {
+            max_span: MAX_SPAN,
+            max_rows: MAX_ROWS,
+            native_chunk: None,
+            concurrency: CONCURRENCY,
+            per_minute: Some(PER_MINUTE),
+        }
+    }
+
+    /// An index set's rotation and retention are not read: not known.
+    fn retention<'a>(
+        &'a self,
+        _cx: TenantContext<'a>,
+    ) -> BoxFuture<'a, Result<Option<Duration>, ConnectorError>> {
+        Box::pin(async { Ok(None) })
+    }
+
+    fn rows<'a>(
+        &'a self,
+        cx: TenantContext<'a>,
+        request: &'a RowsRequest,
+    ) -> BoxFuture<'a, Result<Rows, ConnectorError>> {
+        Box::pin(self.read_rows(cx, request))
+    }
+
+    fn bins<'a>(
+        &'a self,
+        cx: TenantContext<'a>,
+        request: &'a BinsRequest,
+    ) -> BoxFuture<'a, Result<Bins, ConnectorError>> {
+        Box::pin(self.read_bins(cx, request))
+    }
+
+    fn source_events<'a>(
+        &'a self,
+        cx: TenantContext<'a>,
+        request: &'a SourceRequest,
+    ) -> BoxFuture<'a, Result<SourceEvents, ConnectorError>> {
+        Box::pin(self.read_source(cx, request))
+    }
+
+    /// Graylog has no replay of its own that stores nothing.
+    fn native<'a>(
+        &'a self,
+        cx: TenantContext<'a>,
+        _request: &'a NativeRequest,
+    ) -> BoxFuture<'a, Result<NativeAlerts, ConnectorError>> {
+        let tenant = cx.tenant.label.tenant.clone();
+        Box::pin(async move {
+            Err(unsupported(
+                &tenant,
+                "Graylog has no native backtest: its definitions are replayed from the search API",
+            ))
+        })
+    }
+}
+
+// ---- failures ----
+
+/// What went wrong with an answer, in fixed words: the class and the status,
+/// never the tenant's text.
+fn failure(tenant: &str, what: &str, status: u16) -> ConnectorError {
+    match status {
+        401 | 403 => ConnectorError::authentication(
+            PLATFORM,
+            tenant,
+            format!("Graylog refused the credential for the {what} on {tenant} (HTTP {status})"),
+        ),
+        status if is_inconclusive(status) => ConnectorError::inconclusive(
+            PLATFORM,
+            tenant,
+            status,
+            format!("Graylog answered the {what} on {tenant} with HTTP {status}"),
+            None,
+        ),
+        status => ConnectorError::refused(
+            PLATFORM,
+            tenant,
+            format!("Graylog refused the {what} on {tenant} (HTTP {status})"),
+            None,
+        ),
+    }
+}
+
+/// A search that got no answer in time: the tenant is there, the query took
+/// longer than it gives a search.
+fn timed_out(tenant: &str, what: &str) -> ConnectorError {
+    ConnectorError::inconclusive(
+        PLATFORM,
+        tenant,
+        504,
+        format!("Graylog did not answer the {what} on {tenant} in time"),
+        None,
+    )
+}
+
+/// A refusal of the backtester's own, in fixed words.
+fn unsupported(tenant: &str, message: &str) -> ConnectorError {
+    ConnectorError::refused(
+        PLATFORM,
+        tenant,
+        format!("{message} (graylog '{tenant}')"),
+        None,
+    )
+}
+
+/// An answer that is not the shape its API has.
+fn unreadable(tenant: &str, what: &str) -> ConnectorError {
+    ConnectorError::refused(
+        PLATFORM,
+        tenant,
+        format!("Graylog answered the {what} on {tenant} with a body that cannot be read"),
+        None,
+    )
+}
+
+// ---- sending ----
+
+/// What one send came to: an answer, or the server's own limit (a `504`, or
+/// the request's timeout).
+enum Fetched {
+    Answer(Answer),
+    Cut,
+}
+
+/// What one attempt came to.
+enum Sent {
+    Done(Fetched),
+    /// Refused for a rate or a gateway: the status and its `Retry-After`.
+    Limited(u16, Option<String>),
+}
+
+/// An answer's JSON and whether it is `partial`, or that the search was cut.
+enum Reply {
+    Cut,
+    Body { body: Value, partial: bool },
+}
+
+/// `to` of an absolute range that includes it: `end` less a millisecond.
+fn last_instant(window: TimeWindow) -> Option<Timestamp> {
+    window
+        .end
+        .checked_sub(SignedDuration::from_millis(1))
+        .ok()
+        .filter(|last| *last >= window.start)
+}
+
+fn timerange(window: TimeWindow, last: Timestamp) -> Value {
+    json!({"type": "absolute", "from": utc_z(window.start), "to": utc_z(last)})
+}
+
+/// A digest of the tenant's name, so the pacer holds no name.
+fn key_of(tenant: &str) -> u64 {
+    use std::hash::{DefaultHasher, Hash, Hasher};
+    let mut hasher = DefaultHasher::new();
+    tenant.hash(&mut hasher);
+    hasher.finish()
+}
+
+impl GraylogBacktest {
+    /// `body` posted to `path`, through the pacer. The loop is ours: the
+    /// transport sends these `POST`s once, and each resend of a rate limit's
+    /// refusal takes its own place in the window.
+    async fn post(
+        &self,
+        cx: TenantContext<'_>,
+        path: &str,
+        body: &Value,
+        what: &str,
+    ) -> Result<Reply, ConnectorError> {
+        let tenant = cx.tenant.label.tenant.clone();
+        let base = cx
+            .tenant
+            .secret("url")?
+            .expose()
+            .trim_end_matches('/')
+            .to_owned();
+        cx.tenant.secret("token")?;
+        let bytes = serde_json::to_vec(body).map_err(|_| ConnectorError::Setup {
+            platform: PLATFORM.into(),
+            tenant: tenant.clone(),
+            message: "the backtest's request cannot be written".into(),
+        })?;
+        let url = format!("{base}{path}");
+        let last = std::sync::atomic::AtomicU16::new(0);
+        let fetched = cx
+            .tenant
+            .http
+            .retry
+            .wait_out(self.pacer.clock(), cx.cancel, || async {
+                match self.send_once(cx, &url, &bytes).await? {
+                    Sent::Done(fetched) => Ok::<_, ConnectorError>(Attempt::Done(fetched)),
+                    Sent::Limited(status, retry_after) => {
+                        last.store(status, std::sync::atomic::Ordering::Relaxed);
+                        Ok(Attempt::RateLimited(retry_after))
+                    }
+                }
+            })
+            .await?;
+        let answer = match fetched {
+            Some(Fetched::Answer(answer)) => answer,
+            Some(Fetched::Cut) => return Ok(Reply::Cut),
+            None => {
+                return Err(failure(
+                    &tenant,
+                    what,
+                    last.load(std::sync::atomic::Ordering::Relaxed),
+                ));
+            }
+        };
+        if !(200..300).contains(&answer.status) {
+            return Err(failure(&tenant, what, answer.status));
+        }
+        let body: Value =
+            serde_json::from_slice(&answer.body).map_err(|_| unreadable(&tenant, what))?;
+        let partial = body
+            .get("errors")
+            .and_then(Value::as_array)
+            .is_some_and(|errors| !errors.is_empty());
+        Ok(Reply::Body { body, partial })
+    }
+
+    /// One send: a place in the window, then the request.
+    async fn send_once(
+        &self,
+        cx: TenantContext<'_>,
+        url: &str,
+        bytes: &[u8],
+    ) -> Result<Sent, ConnectorError> {
+        let tenant = cx.tenant.label.tenant.clone();
+        self.pacer.wait(key_of(&tenant), cx.cancel).await?;
+        let token = cx.tenant.secret("token")?;
+        let request = cx
+            .http
+            .request(crate::transport::Method::POST, url)
+            .header("Accept", "application/json")
+            .header("Content-Type", "application/json")
+            .header("X-Requested-By", REQUESTED_BY)
+            .basic_auth(token.expose(), Some("token"))
+            // A query only reads, so it is not a write the tenant took; and
+            // it is never `.idempotent()`: the transport sends it once.
+            .read_only()
+            .body(bytes.to_vec())
+            .timeout(self.caps.timeout)
+            .build()
+            .map_err(|error| ConnectorError::Setup {
+                platform: PLATFORM.into(),
+                tenant: tenant.clone(),
+                message: error.describe(),
+            })?;
+        let credentials = Credentials::of(&request);
+        let started = std::time::Instant::now();
+        let response = match cx.http.send(request, cx.cancel).await {
+            Ok(response) => response,
+            Err(ConnectorError::Timeout { .. }) => return Ok(Sent::Done(Fetched::Cut)),
+            Err(error) => return Err(error),
+        };
+        let header = |name: &str| {
+            response
+                .headers()
+                .get(name)
+                .and_then(|value| value.to_str().ok())
+                .map(str::to_owned)
+        };
+        let (retry_after, content_type) = (header("retry-after"), header("content-type"));
+        let status = response.status().as_u16();
+        let body = match cx.http.bytes(response, cx.cancel).await {
+            Ok(body) => body,
+            Err(ConnectorError::Timeout { .. }) => return Ok(Sent::Done(Fetched::Cut)),
+            Err(error) => return Err(error),
+        };
+        Ok(match status {
+            504 => Sent::Done(Fetched::Cut),
+            408 | 429 | 502 | 503 => Sent::Limited(status, retry_after),
+            _ => Sent::Done(Fetched::Answer(Answer::new(
+                status,
+                content_type,
+                body,
+                started.elapsed(),
+                &credentials,
+            ))),
+        })
+    }
+}
+
+// ---- reading answers ----
+
+/// One cell of a row as the text a group key holds: strings as they are,
+/// other scalars as written; `None` for a value Graylog left out (`-`) or null.
+fn cell(value: &Value) -> Option<String> {
+    match value {
+        Value::Null => None,
+        Value::String(text) if text == "-" => None,
+        Value::String(text) => Some(text.clone()),
+        other => Some(other.to_string()),
+    }
+}
+
+/// The schema of an answer: each entry's `field` and `function`.
+fn schema(body: &Value) -> Vec<(Option<String>, Option<String>)> {
+    body.get("schema")
+        .and_then(Value::as_array)
+        .map(|entries| {
+            entries
+                .iter()
+                .map(|entry| {
+                    let text =
+                        |key: &str| entry.get(key).and_then(Value::as_str).map(str::to_owned);
+                    (text("field"), text("function"))
+                })
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+/// The data rows of an answer, each a list of cells; `None` when `datarows`
+/// is not a list of lists.
+fn datarows(body: &Value) -> Option<Vec<&Vec<Value>>> {
+    match body.get("datarows") {
+        None => Some(Vec::new()),
+        Some(Value::Array(rows)) => rows.iter().map(Value::as_array).collect(),
+        Some(_) => None,
+    }
+}
+
+/// What one page of a window came to.
+enum Page {
+    /// The window's rows, all of them (and whether the answer was partial).
+    Done {
+        rows: Vec<Observation>,
+        partial: bool,
+    },
+    /// Its pages filled the result window: more may follow.
+    Full {
+        rows: Vec<Observation>,
+        partial: bool,
+    },
+    /// The search was cut short.
+    Cut,
+}
+
+impl GraylogBacktest {
+    fn only_lucene(tenant: &str, language: LanguageId) -> Result<(), ConnectorError> {
+        if language == LanguageId::Lucene {
+            Ok(())
+        } else {
+            Err(unsupported(
+                tenant,
+                "Graylog's backtest replays Lucene queries only",
+            ))
+        }
+    }
+
+    async fn read_rows(
+        &self,
+        cx: TenantContext<'_>,
+        request: &RowsRequest,
+    ) -> Result<Rows, ConnectorError> {
+        let tenant = cx.tenant.label.tenant.clone();
+        Self::only_lucene(&tenant, request.language)?;
+        if request.clock != Clock::Event {
+            return Err(unsupported(
+                &tenant,
+                "Graylog's backtest reads on the message's timestamp only",
+            ));
+        }
+        let streams = resolve_streams(cx, &[])?;
+        let mut fields = vec!["timestamp".to_owned()];
+        for column in &request.columns {
+            if !fields.contains(column) {
+                fields.push(column.clone());
+            }
+        }
+        let mut out = Rows::default();
+        let mut queue = VecDeque::from([request.span]);
+        let mut read_any = false;
+        while let Some(window) = queue.pop_front() {
+            let Some(last) = last_instant(window) else {
+                continue;
+            };
+            let page = self
+                .window_rows(cx, request, &streams, &fields, window, last)
+                .await?;
+            let (rows, partial, full) = match page {
+                Page::Done { rows, partial } => (rows, partial, false),
+                Page::Full { rows, partial } => (rows, partial, true),
+                Page::Cut if read_any => {
+                    out.truncated = true;
+                    break;
+                }
+                Page::Cut => return Err(timed_out(&tenant, "message search")),
+            };
+            if full {
+                // One millisecond is the resolution of a timestamp: what it
+                // holds past the window is lost, and said so.
+                let width = window.end.duration_since(window.start);
+                if width > SignedDuration::from_millis(1) {
+                    let middle = window.start + width / 2;
+                    let middle =
+                        Timestamp::from_millisecond(middle.as_millisecond()).unwrap_or(middle);
+                    let middle = middle.max(window.start + SignedDuration::from_millis(1));
+                    queue.push_front(TimeWindow {
+                        start: middle,
+                        end: window.end,
+                    });
+                    queue.push_front(TimeWindow {
+                        start: window.start,
+                        end: middle,
+                    });
+                    continue;
+                }
+                out.truncated = true;
+            }
+            read_any = true;
+            out.partial |= partial;
+            out.observations.extend(rows);
+            if out.observations.len() > self.caps.max_rows {
+                out.observations.truncate(self.caps.max_rows);
+                out.truncated = true;
+                break;
+            }
+        }
+        Ok(out)
+    }
+
+    /// The pages of one window, until a short page, or until the result
+    /// window is full.
+    async fn window_rows(
+        &self,
+        cx: TenantContext<'_>,
+        request: &RowsRequest,
+        streams: &[String],
+        fields: &[String],
+        window: TimeWindow,
+        last: Timestamp,
+    ) -> Result<Page, ConnectorError> {
+        let tenant = cx.tenant.label.tenant.clone();
+        let mut rows = Vec::new();
+        let mut partial = false;
+        let mut offset = 0_usize;
+        loop {
+            let size = self.caps.page.min(self.caps.result_window - offset).max(1);
+            let body = json!({
+                "query": request.text,
+                "streams": streams,
+                "timerange": timerange(window, last),
+                "fields": fields,
+                "sort": TIEBREAK_SORT,
+                "sort_order": "asc",
+                "from": offset,
+                "size": size,
+            });
+            let (body, page_partial) = match self
+                .post(cx, MESSAGES_PATH, &body, "message search")
+                .await?
+            {
+                Reply::Cut => return Ok(Page::Cut),
+                Reply::Body { body, partial } => (body, partial),
+            };
+            partial |= page_partial;
+            let raw = datarows(&body).ok_or_else(|| unreadable(&tenant, "message search"))?;
+            let names: Vec<Option<String>> =
+                schema(&body).into_iter().map(|(field, _)| field).collect();
+            let position = |name: &str| {
+                names
+                    .iter()
+                    .position(|field| field.as_deref() == Some(name))
+            };
+            if !raw.is_empty() {
+                for name in fields {
+                    if position(name).is_none() {
+                        return Err(unsupported(
+                            &tenant,
+                            &format!("Graylog did not return the field {name:?}"),
+                        ));
+                    }
+                }
+            }
+            let at = position("timestamp");
+            for row in &raw {
+                let time: Timestamp = at
+                    .and_then(|index| row.get(index))
+                    .and_then(Value::as_str)
+                    .and_then(|text| text.parse().ok())
+                    .ok_or_else(|| unreadable(&tenant, "message search"))?;
+                // The window is half-open: a message at `end` (or before
+                // `start`) belongs to the neighbour's.
+                if time < window.start || time >= window.end {
+                    continue;
+                }
+                // A message without a group-by field is in no group: Graylog's
+                // own aggregation leaves it out, so the rows do too.
+                let group: Option<Vec<String>> = request
+                    .columns
+                    .iter()
+                    .map(|column| {
+                        position(column)
+                            .and_then(|index| row.get(index))
+                            .and_then(cell)
+                    })
+                    .collect();
+                if let Some(group) = group {
+                    rows.push(Observation::new(time).with_group(group));
+                }
+            }
+            offset += raw.len();
+            // A short page is not the last: the answer has no total, and a
+            // vendor cap on `size` would cut it silently. Only an empty page is.
+            if raw.is_empty() {
+                rows.sort_by_key(|row| row.at);
+                return Ok(Page::Done { rows, partial });
+            }
+            if offset >= self.caps.result_window {
+                rows.sort_by_key(|row| row.at);
+                return Ok(Page::Full { rows, partial });
+            }
+        }
+    }
+
+    async fn read_bins(
+        &self,
+        cx: TenantContext<'_>,
+        request: &BinsRequest,
+    ) -> Result<Bins, ConnectorError> {
+        let tenant = cx.tenant.label.tenant.clone();
+        Self::only_lucene(&tenant, request.language)?;
+        if request.clock != Clock::Event {
+            return Err(unsupported(
+                &tenant,
+                "Graylog's backtest reads on the message's timestamp only",
+            ));
+        }
+        let width = SignedDuration::try_from(request.bin)
+            .ok()
+            .filter(|width| width.as_secs() > 0)
+            .ok_or_else(|| unsupported(&tenant, "a bin must be at least a second"))?;
+        let streams = resolve_streams(cx, &[])?;
+        let mut out = Bins::default();
+        let mut sent = 0_usize;
+        let mut start = request.span.start;
+        while start < request.span.end {
+            let end = start
+                .checked_add(width)
+                .map_or(request.span.end, |end| end.min(request.span.end));
+            if sent >= self.caps.max_bins {
+                out.truncated = true;
+                break;
+            }
+            let window = TimeWindow { start, end };
+            start = end;
+            let Some(last) = last_instant(window) else {
+                continue;
+            };
+            sent += 1;
+            let counted = self
+                .aggregate(cx, &request.text, &streams, &request.columns, window, last)
+                .await?;
+            let Some(counted) = counted else {
+                if sent == 1 {
+                    return Err(timed_out(&tenant, "aggregation"));
+                }
+                out.truncated = true;
+                break;
+            };
+            out.partial |= counted.partial;
+            out.truncated |= counted.truncated;
+            out.bins
+                .extend(counted.rows.into_iter().map(|(group, count)| Bin {
+                    start: window.start,
+                    count,
+                    group,
+                }));
+            // The answer holds at most `max_rows` bins, as a rows answer does.
+            if out.bins.len() > self.caps.max_rows {
+                out.bins.truncate(self.caps.max_rows);
+                out.truncated = true;
+                break;
+            }
+        }
+        Ok(out)
+    }
+
+    async fn read_source(
+        &self,
+        cx: TenantContext<'_>,
+        request: &SourceRequest,
+    ) -> Result<SourceEvents, ConnectorError> {
+        let tenant = cx.tenant.label.tenant.clone();
+        Self::only_lucene(&tenant, request.language)?;
+        let streams = resolve_streams(cx, &request.filter.sources)?;
+        // Data presence counts the rule's source only, never its detection
+        // logic (spec, "Data presence"): the messages of its streams, with no
+        // query filter. With no stream there is no source to count, and the
+        // answer is "cannot say", never 0 (an unfiltered count would read
+        // every stream the token may search).
+        if streams.is_empty() {
+            return Err(unsupported(
+                &tenant,
+                "the rule names no stream and the tenant has none, so its source cannot be counted",
+            ));
+        }
+        let Some(last) = last_instant(request.span) else {
+            return Ok(SourceEvents::default());
+        };
+        let Some(counted) = self
+            .aggregate(cx, MATCH_ALL, &streams, &[], request.span, last)
+            .await?
+        else {
+            return Err(timed_out(&tenant, "source count"));
+        };
+        Ok(SourceEvents {
+            events: counted.rows.iter().map(|(_, count)| count).sum(),
+            partial: counted.partial || counted.truncated,
+        })
+    }
+
+    /// One `POST /api/search/aggregate`: the count per group over `window`.
+    /// `None` when the search was cut short.
+    async fn aggregate(
+        &self,
+        cx: TenantContext<'_>,
+        text: &str,
+        streams: &[String],
+        columns: &[String],
+        window: TimeWindow,
+        last: Timestamp,
+    ) -> Result<Option<Counted>, ConnectorError> {
+        let tenant = cx.tenant.label.tenant.clone();
+        let groups: Vec<Value> = columns
+            .iter()
+            .map(|field| json!({"field": field, "limit": self.caps.group_limit}))
+            .collect();
+        let body = json!({
+            "query": text,
+            "streams": streams,
+            "timerange": timerange(window, last),
+            "group_by": groups,
+            "metrics": [{"function": "count"}],
+        });
+        let (body, partial) = match self
+            .post(cx, "/api/search/aggregate", &body, "aggregation")
+            .await?
+        {
+            Reply::Cut => return Ok(None),
+            Reply::Body { body, partial } => (body, partial),
+        };
+        let entries = schema(&body);
+        let count_at = entries
+            .iter()
+            .position(|(_, function)| {
+                function
+                    .as_deref()
+                    .is_some_and(|function| COUNT_FUNCTIONS.contains(&function))
+            })
+            .ok_or_else(|| unreadable(&tenant, "aggregation"))?;
+        let mut group_at = Vec::new();
+        for column in columns {
+            group_at.push(
+                entries
+                    .iter()
+                    .position(|(field, function)| {
+                        function.is_none() && field.as_deref() == Some(column.as_str())
+                    })
+                    .ok_or_else(|| unreadable(&tenant, "aggregation"))?,
+            );
+        }
+        let raw = datarows(&body).ok_or_else(|| unreadable(&tenant, "aggregation"))?;
+        let mut rows = Vec::new();
+        for row in &raw {
+            let count = row
+                .get(count_at)
+                .and_then(Value::as_u64)
+                .ok_or_else(|| unreadable(&tenant, "aggregation"))?;
+            let group = group_at
+                .iter()
+                .map(|index| row.get(*index).and_then(cell).unwrap_or_default())
+                .collect();
+            rows.push((group, count));
+        }
+        // A grouping holds `group_limit` buckets: as many rows as that may be
+        // a cut one.
+        let truncated = !columns.is_empty() && raw.len() >= self.caps.group_limit;
+        Ok(Some(Counted {
+            rows,
+            partial,
+            truncated,
+        }))
+    }
+}
+
+/// What one aggregation counted.
+struct Counted {
+    /// The count of each group (an empty group for a count of the whole).
+    rows: Vec<(Vec<String>, u64)>,
+    partial: bool,
+    truncated: bool,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn at(text: &str) -> Timestamp {
+        text.parse().unwrap()
+    }
+
+    #[test]
+    fn the_request_waits_longer_than_the_server_does() {
+        assert!(REQUEST_TIMEOUT > SERVER_WAIT);
+        assert_eq!(Caps::default().timeout, REQUEST_TIMEOUT);
+    }
+
+    #[test]
+    fn the_last_instant_of_a_window_is_a_millisecond_before_its_end() {
+        let window = TimeWindow {
+            start: at("2026-12-01T00:00:00Z"),
+            end: at("2026-12-01T00:05:00Z"),
+        };
+        assert_eq!(last_instant(window), Some(at("2026-12-01T00:04:59.999Z")));
+    }
+
+    #[test]
+    fn a_window_of_one_millisecond_is_its_start_and_one_of_none_is_nothing() {
+        let start = at("2026-12-01T00:00:00Z");
+        let one = TimeWindow {
+            start,
+            end: at("2026-12-01T00:00:00.001Z"),
+        };
+        assert_eq!(last_instant(one), Some(start));
+        let none = TimeWindow { start, end: start };
+        assert_eq!(last_instant(none), None);
+    }
+
+    #[test]
+    fn a_cell_left_out_is_not_a_value() {
+        assert_eq!(cell(&json!("-")), None);
+        assert_eq!(cell(&Value::Null), None);
+        assert_eq!(cell(&json!("host-1")), Some("host-1".to_owned()));
+        assert_eq!(cell(&json!(4624)), Some("4624".to_owned()));
+        assert_eq!(cell(&json!("")), Some(String::new()));
+    }
+
+    #[test]
+    fn the_pacer_key_is_a_stable_digest_of_the_tenant() {
+        assert_eq!(key_of("graylog-prod"), key_of("graylog-prod"));
+        assert_ne!(key_of("graylog-prod"), key_of("graylog-dev"));
+    }
+}
