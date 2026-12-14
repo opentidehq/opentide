@@ -81,7 +81,7 @@ Types that go beyond the spec's text, on purpose, which a reviewer should look a
 
 - `AlertModel` has a `correlation` part (`Correlation { labels, within, matches_required, ordered }`). The spec's
   alert-model table names sequences and correlation (Exabeam, SentinelOne, Datadog, EQL); without a place for
-  them 04 and 05b would have edited this file to agree. 05b fills the semantics.
+  them 04 and 05b would have edited this file to agree. Its semantics are in "05b" below.
 - `BacktestResult` has `samples` (`--samples` grouping keys) and `cause` (why a tenant was `unreachable`), printed after `exception` only when set. The spec puts the keys in the JSON without naming them: the names are provisional until it does.
 - `duration_text` writes the file's grammar (`m`, `h`, `d`); sub-minute values round up to a minute and zero is `"0m"`, which 10b prints for a streaming rule's lookback.
 - `Guardrail` has `verified: bool`. The spec says a guardrail marked **(unverified)** MUST NOT produce
@@ -172,8 +172,39 @@ It is a test by **endpoint, not by verb**, unlike `tests/drift_read_only.rs`: ev
 a `POST`, so a list of verbs would forbid the backtest itself. The scaffold seeds each file with the endpoints
 the spec names (and the obvious rule writes of Sentinel, Splunk and Carbon Black): Graylog `events/definitions`, Elastic `_bulk_action`, Google SecOps `retrohunts`, Microsoft
 Defender `detectionRules`, Datadog `siem-historical-detections`. Elastic's rule preview is a `POST` that writes
-into the preview index (`elastic.rs` calls it "the one write"): it is not on the list, and 11b says so in its
-own file.
+into the preview index: it is not on the list.
+
+**Elastic's list (11b)** is wider, because the file can reach `Client::call_for` and `es()`: `_bulk_action`,
+`fill_gaps`, the helpers that send a rule's create, replace and delete (`create_rule`, `update_rule`,
+`delete_rule`, `rule_query`, `.rules()`: the rules endpoint is the prefix of the preview's path, so it cannot be
+named by path), the verbs that are never a read (`Method::PUT`, `Method::DELETE`, `Method::PATCH`), `_bulk`,
+`rules/_import`, `/api/detection_engine/signals`, `/api/exception_lists`, `/api/lists`, `/api/cases`,
+`saved_objects`, `/api/actions`, `/api/alerting`, `_run_soon`, `_ml/`, `/_doc`, `/_create`, `_reindex`,
+`_update_by_query`, `_delete_by_query`. `POST` is not on it: every query is one. `tests/backtest_elastic.rs`
+also checks every request a backtest sent at runtime.
+
+**The least privilege an Elastic backtest needs** (for 09 and 18 to collect): native: the Kibana read feature
+for Security (detection rules), `read` on the rule's indices, and `create_index`, `write` and `read` on
+`.preview.alerts-security.alerts-<space>`, which a read-only credential lacks (its `403`, or the preview log's
+security error, is `Authentication`, and the executor falls back to a replay). Replay: `read` and
+`view_index_metadata` on the rule's indices, nothing else.
+
+**`Limits.native_chunk` is a data window.** It keeps the scaffold's meaning: the longest window the planner
+hands one `native()` request. Elastic sets it to one UTC day so daily counts stay whole. Kibana's preview has
+60 seconds of wall-clock per call (`PREVIEW_TIMEOUT`), so `native()` splits its window into preview calls itself:
+the first replays 6 runs, the next are sized from how long it took (`invocations_per_call`), and every internal
+boundary is a `state_reset`. A backtest tenant must be connected with `backtest::elastic::http_settings()`
+(75 s), because the transport gives every call the tenant's read timeout. A 502 or 504 from a proxy in front of
+Kibana is `Inconclusive` (the tenant answered): the planner should shrink the call, not call the tenant
+`unreachable`. Sentinel maps its cut query to `truncated` because its chunk still holds a partial table; a cut
+Elastic preview returns no counts at all, so "cannot say" (`Inconclusive`) is the honest answer, and the executor
+(#3698) must end such a tenant as `incomplete`, never `within`.
+
+**Counting.** A preview's alerts are read from the preview index, at most 1,000 documents per call, so a noisy
+rule is `truncated`, a lower bound with the later days empty. A per-UTC-day `date_histogram` on `@timestamp`
+would count without a document cap; it is a follow-up (see the PR for #3650). A preview's `logs[].warnings`
+other than the maximum-alert warning make the count unknown, so `native()` returns `Inconclusive` rather than a
+complete 0; `NativeAlerts` has no `partial` flag.
 
 ### The capability column
 
@@ -255,7 +286,55 @@ Where the spec leaves a choice, `simulate::simulate` takes this one; each is hel
 - **Per event** has no runs: each row in the window is a run of its own at its own time, without trigger or cap.
 - **Guardrail:** more than `outcomes` in a UTC day when `per` is a day, else in any span of `per`; never when
   not verified.
-- **Not here:** open signals (`dedup = OpenSignal`) and correlation return `NotModelled` until 05b.
+- **Not here:** open signals and correlation are 05b's (below).
+
+## 05b. The stateful stages: open signals and correlation
+
+Issue [#3641](https://github.com/opentidehq/opentide/issues/3641) fills `simulate/signal.rs` and
+`simulate/correlate.rs`. `simulate` runs `correlate` on the rows before the walk and `open_signals` on the
+alerts the walk raised.
+
+- **Signal end.** A signal starts at its first match, `start`, and has a latest match, `last`. It ends at
+  `min(last + keep_alive, start + max_duration)`: `keep_alive` extends it from the last match, `max_duration` caps
+  it from the first. A sum past the clock saturates (the signal never closes). A match at `t < end` is absorbed
+  and becomes `last`; a match at `end` or after opens a new signal. A zero `keep_alive` or `max_duration`
+  absorbs nothing.
+- **Ends are exclusive (unverified).** Datadog, SentinelOne and Exabeam document the durations and not the
+  instant a window or signal closes at. Every window here ends exactly at its end, as a suppression's does, so a
+  match at the end is outside it. The fixtures that sit on a boundary are `verified: false`.
+- **Signals are counted on the day they open.** The alert of a signal is the match that opened it, at that
+  match's time; what it absorbs raises nothing on a later day.
+- **The group of a signal** is the alert's `key`, the values of the model's `group_by`. For Datadog the extractor
+  (04c, and the backtester 11i) puts `signal.group_by` there. A cap's summary alert has an empty key and falls in
+  the whole rule's group.
+- **A completion consumes the entity's matches.** Per entity (`group_by`; none means one entity), the matches
+  within `within` of the arriving row (`row.at - match.at < within`) satisfy an unordered correlation when every
+  label has `matches_required`, an ordered one when a greedy scan finds `matches_required` of the first label,
+  then of the second after them, to the last. The completing row goes on to the walk and the entity's matches are
+  cleared, so alerts are disjoint completions. A rule's repeats are the cool-off's or suppression's to limit
+  (SentinelOne `condition.cool_off` and Exabeam `suppression` are the walk's per-group suppression).
+- **Ordered completion is a greedy scan**, made only when the arriving row is of the last label and every label
+  has its count (kept as matches enter and leave the window), so a push is not a rescan.
+- **Rows.** Only rows whose label is named take part; an unlabelled row is the only label's when there is one and
+  is ignored when there are several. No label named: the rows pass through. `matches_required` of 0 is 1. One
+  `matches_required` serves every label because 04b makes any other Exabeam shape unsupported; a rule that counts
+  nothing (`outcome` none, `test_mode`) is `Extracted.not_counted` and never reaches the simulator.
+- **Datadog `sequence`.** `within` is the sum of the `within` of every step but the first (the longest a whole
+  sequence can take); a step's `window` is what its condition is tested over, which the backtester applies when
+  it makes the step's matches. That can only over-count, and Datadog is `estimated`.
+- **A fold is marked seen at carry.** A folded candidate raises its alert in a later run, so its documents (or
+  entities) are seen when it is carried: an overlapping run does not raise a fresh candidate beside it. The fold
+  counts as raised for deduplication, also if the next run's suppression then silences it (the same window would
+  silence its fresh re-detection).
+- **Per-group pass.** The first candidate of a group is kept, not the first raised alert; the two never differ in
+  what a run raises, because the cap keeps a prefix in order. A group whose first candidate the cap dropped opens
+  no window.
+- **The daily series** is sized from the calendar-day span of the window (`calendar_days`), so a window whose `to`
+  is not a midnight keeps its last day.
+- **No state crosses `simulate` calls.** Each call starts with no window, seen document, signal or carry; a
+  chunked or fallback replay that splits a window loses them, which is `state_reset`.
+- **Guardrails** for Exabeam (50 triggers in 5 minutes) and SentinelOne (2,000,000 entities) are unverified
+  (RFC question 16): the model's `verified` is false and the simulator never sets `would_deactivate` for them.
 
 ## 6b. What the executor decides (issue 08)
 
@@ -316,7 +395,9 @@ result has an exact specification (`to % 86400 == 0` and `now - 3600 - 86400 < t
 saturation at the ends of time), and a failure would be quiet. The scaffold holds it by boundary tests
 (00:59:59 and 01:00:00, 0, 1 and 90 days, a year end, before the epoch, the ends of time); its proof is a
 follow-up issue under #2587, linked from #3632. `Window::effective` (a clamp) and `days()` are small enough
-to go with it. The other proved module the scaffold touches is `platforms.rs`: its new `backtest` column and
+to go with it. 05b's day buckets and the saturating signal and window ends (`calendar_days`, `bucket`,
+`Open::end`, `Entity::expire`) pass rules 1 and 4 too: their proof is #3704, a sub-issue of #2587, also linked
+from #3632; the PR holds them by boundary tests at -1 s, exact and +1 s. The other proved module the scaffold touches is `platforms.rs`: its new `backtest` column and
 the `Fidelity` and `BacktestSupport` enums sit inside the `verus!` block, so `cargo xtask verify` still
 proves the registry's table lemmas with them.
 
@@ -359,3 +440,62 @@ block lacks is a typed `Unsupported::Kind` naming it, not a default made up here
 behaviour. `tests/backtest_extract_a.rs` runs every file as a case and refuses a header with no URL source or an
 expected file with no case. `BACKTEST_BLESS=1` rewrites expected files for the reviewer to read in the diff.
 The URLs are the RFC's references; the cases were not re-verified against the live pages in this issue.
+
+## 04b. Schedule and alert model: CrowdStrike, Graylog, Exabeam, Google SecOps
+
+Issue [#3638](https://github.com/opentidehq/opentide/issues/3638) fills `extract/{crowdstrike,graylog,exabeam,google_secops}.rs`.
+`Extracted` and `Schedule` are unchanged: CrowdStrike's span is `Interval.active`, Exabeam's recurrences are
+`Interval.mask`. Like 04a, each reads the block as `rule_for_tenant` yields it. A span past 9,223,372,036,854,775
+seconds (Graylog's `MAX_DURATION_SECONDS`, which deploy refuses) is `Unsupported::Kind` on all four, never a panic.
+
+**What each platform reads from the tenant's `setup`, and through which function.** Where deploy has a read, extraction
+calls the same function, so the two cannot drift:
+
+| Platform | Setting | Shared function |
+|---|---|---|
+| Graylog | `streams`, the default when a block lists none | `compile::graylog::default_streams` (used by deploy's `stream_aliases`) |
+| Exabeam | `test_mode`, the default when a block sets none | `compile::exabeam::setup_test_mode` (used by `tenant_test_mode`) |
+| Google SecOps | `alerting`, on unless the strategy is `PREVIEW` | `compile::google_secops::alerting_on` (used by `run_state`); extraction calls it with `RELEASE`, since it is called with the released block |
+| CrowdStrike | none | `compile::crowdstrike::fix_datetime` reads `start` and `end` |
+
+**Per platform.**
+
+- **CrowdStrike.** `frequency` and `lookback` through `opentide_core::duration`, event clock, no delay. `start` and `end`
+  become an `Active` span; a `start` that is not before the `end` is `Unsupported` (an empty rule would measure 0 alerts
+  and pass the gate). `summary` is one outcome per run, `verbose` one per row capped at 50, past it dropped. The
+  guardrail (50 outcomes a day, 100 at 24 h or longer) is `verified: false`, and a frequency under 5 m or a lookback over
+  168 h is extracted with a line naming the rule's own value.
+- **Graylog.** `every` (5 m), `window` (= `every`), or `cron` with `timezone` (UTC) and a required `window`; the cron
+  goes through `cron_ok` and the zone through `timezone_ok`. A window longer than `every` hops, and **the hop count is
+  `ceil(window / every)`**: the model is `Dedup::None`, so each run raises its own events, and the plan's
+  `source_note` says how many runs read a message. A filter is `PerResult` capped at `event_limit` (1 to 1,000, 100
+  when unset, past it dropped; 0 or more than 1,000 is `Unsupported`). An aggregation is `PerGroup` or, with no
+  `group_by`, `PerRun`; its `condition` is the backtester's to evaluate and is named in `unverified`. `alert: false` is
+  `not_counted`.
+- **Exabeam.** 4 m over 4 m, `delay` as written (7 m when absent, null or empty; a delay that is not a string, not `m` or
+  `h`, or too long is `Unsupported`), event clock. `schedule` recurrences are a `Mask`, one expression each, all UTC.
+  Each is read into a typed value and written in one form:
+
+  | `every` | expression |
+  |---|---|
+  | `day` | `day 08:00Z-17:00Z` (times padded to `HH:MMZ`) |
+  | `week` | `week monday,friday 08:00Z-17:00Z` |
+  | `month` | `month 1,15,last 08:00Z-17:00Z` (`last` for `last_day: true`) |
+  | `days` | `days monday-friday 08:00Z-17:00Z` |
+
+  A time the model's pattern refuses (`recurrence_time_ok`), a `week` or `month` with no days, a day that is not a
+  weekday name or a whole number from 1 to 31, and a missing key are `Unsupported` with the path. The end's
+  inclusiveness and an overnight span (`from` later than `to`) are `unverified`. Only `count more_than N` is modelled,
+  on a rule with one sequence: a `Correlation` of N + 1 matches within the threshold's `within`, `PerGroup` with a
+  `group_by`, else `PerRun`. Any other threshold, and any threshold beside a correlation, is `Unsupported`: a
+  per-group alert without its condition over-counts, which fails a pull request for alerts never raised. Two or more
+  sequences are an ordered `Correlation` over `correlation.within`. `outcome = none` and `test_mode` are `not_counted`.
+  The guardrail is `verified: false`.
+- **Google SecOps.** Each `run_frequency` and what it records: `LIVE` streaming; `LIVE_CUSTOMIZABLE` streaming delayed
+  by `late_arriving_data_adjustment`; `HOURLY_CUSTOMIZABLE` every hour over `match.window`, delayed likewise (a window
+  under an hour names the gap); `DAILY` every 24 h. The late-data and enrichment settings are read and noted for the two
+  customizable frequencies only. Unset follows the rule's shape and says it is unverified. `alerting` off is
+  `not_counted`. The 10,000-a-day guardrail is verified, as the RFC states it. A retrohunt is never named.
+
+**Fixtures.** Same layout and rules as 04a, run by `tests/backtest_extract_b.rs`; every `# Source:` host is the vendor's
+and every fixture that does not extract has its exact reason pinned in `the_unsupported_fixtures_say_exactly_why`.

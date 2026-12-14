@@ -1,0 +1,29 @@
+{
+  "append_search": null,
+  "model": {
+    "cap": {
+      "n": 100,
+      "past": "drop"
+    },
+    "correlation": null,
+    "dedup": "None",
+    "group_by": [],
+    "guardrail": null,
+    "suppression": null,
+    "trigger": null,
+    "unit": "per_result"
+  },
+  "not_counted": null,
+  "retention_seconds": null,
+  "schedule": {
+    "active": null,
+    "clock": "event",
+    "delay_seconds": 0,
+    "every_seconds": 600,
+    "kind": "interval",
+    "lookback_seconds": 1800,
+    "mask": null
+  },
+  "source_note": "each message is read by 3 runs, and Graylog raises an event per message per hop",
+  "unverified": []
+}

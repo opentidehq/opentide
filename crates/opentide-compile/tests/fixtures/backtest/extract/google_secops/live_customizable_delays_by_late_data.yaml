@@ -1,0 +1,14 @@
+# Source: https://docs.cloud.google.com/chronicle/docs/detection/detection-delays
+# Source: https://docs.cloud.google.com/chronicle/docs/detection/rule-execution-frequency
+# Spec: specs/backtest.md, Schedules and runs; RFC 0023 Appendix A
+# Behaviour: run_frequency LIVE_CUSTOMIZABLE: streaming, delayed by schedule.late_arriving_data_adjustment; the plan records the adjustment and enrichment completeness.
+block:
+  events: |
+    $e.metadata.event_type = "USER_LOGIN"
+    $user = $e.principal.user.userid
+    $host = $e.principal.hostname
+  condition: $e
+  run_frequency: LIVE_CUSTOMIZABLE
+  schedule:
+    late_arriving_data_adjustment: 30m
+    ensure_enrichment_completeness: true

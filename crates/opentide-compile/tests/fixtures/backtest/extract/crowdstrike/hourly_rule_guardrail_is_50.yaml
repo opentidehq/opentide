@@ -1,0 +1,12 @@
+# Source: https://developer.crowdstrike.com/ngsiem/correlation-rules/
+# Source: https://developer.crowdstrike.com/cac/terraform/provider/next-gen-siem/resources/correlation-rule/
+# Spec: specs/backtest.md, Schedules and runs; RFC 0023 Appendix A
+# Behaviour: A rule that runs more than once a day has the unverified guardrail of 50 outcomes a day (23h59m is the longest such frequency).
+block:
+  query: "#event_simpleName=ProcessRollup2"
+  schedule:
+    frequency: 23h59m
+    lookback: 24h
+  details:
+    trigger: summary
+    outcome: detection

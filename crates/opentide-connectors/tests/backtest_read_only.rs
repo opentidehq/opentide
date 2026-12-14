@@ -263,7 +263,37 @@ fn the_tree_is_scanned_and_the_specs_endpoints_are_forbidden() {
         assert!(paths.contains(&shared), "{shared}");
     }
     let forbidden = |name: &str| list_for(name, &files).unwrap();
-    assert_eq!(forbidden("elastic.rs"), ["_bulk_action"]);
+    assert_eq!(
+        forbidden("elastic.rs"),
+        [
+            "_bulk_action",
+            "fill_gaps",
+            "create_rule",
+            "update_rule",
+            "delete_rule",
+            "rule_query",
+            ".rules()",
+            "Method::PUT",
+            "Method::DELETE",
+            "Method::PATCH",
+            "_bulk",
+            "rules/_import",
+            "/api/detection_engine/signals",
+            "/api/exception_lists",
+            "/api/lists",
+            "/api/cases",
+            "saved_objects",
+            "/api/actions",
+            "/api/alerting",
+            "_run_soon",
+            "_ml/",
+            "/_doc",
+            "/_create",
+            "_reindex",
+            "_update_by_query",
+            "_delete_by_query",
+        ]
+    );
     assert_eq!(forbidden("graylog.rs"), ["events/definitions"]);
     assert_eq!(forbidden("google_secops.rs"), ["retrohunts"]);
     assert_eq!(forbidden("microsoft_defender.rs"), ["detectionRules"]);

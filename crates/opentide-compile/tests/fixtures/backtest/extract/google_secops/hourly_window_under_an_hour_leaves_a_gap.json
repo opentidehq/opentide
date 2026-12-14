@@ -1,0 +1,38 @@
+{
+  "append_search": null,
+  "model": {
+    "cap": null,
+    "correlation": null,
+    "dedup": "None",
+    "group_by": [
+      "$user",
+      "$host"
+    ],
+    "guardrail": {
+      "outcomes": 10000,
+      "per": {
+        "nanos": 0,
+        "secs": 86400
+      },
+      "verified": true
+    },
+    "suppression": null,
+    "trigger": null,
+    "unit": "per_group"
+  },
+  "not_counted": null,
+  "retention_seconds": 31536000,
+  "schedule": {
+    "active": null,
+    "clock": "event",
+    "delay_seconds": 0,
+    "every_seconds": 3600,
+    "kind": "interval",
+    "lookback_seconds": 1800,
+    "mask": null
+  },
+  "source_note": "the test rule runs at run_frequency HOURLY_CUSTOMIZABLE",
+  "unverified": [
+    "match.window 30m is shorter than the hour between runs, so each run leaves a gap of 30m unread"
+  ]
+}
