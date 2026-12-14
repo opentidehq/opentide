@@ -478,9 +478,7 @@ mod tests {
                 "/ngsiem-content/",
             ]
         );
-        for id in ["sentinel_one"] {
-            assert!(by_platform[id].is_empty(), "{id}");
-        }
+        assert!(by_platform["sentinel_one"].is_empty());
     }
 
     #[test]
