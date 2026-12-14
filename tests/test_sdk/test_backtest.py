@@ -391,8 +391,10 @@ def test_half_a_budget_is_a_usage_error() -> None:
 
 
 def test_a_timeout_that_passes_is_an_incomplete_result_not_an_error() -> None:
-    with console(THREE_DAYS) as url:
-        result = run(connect(url).backtest(RULE, window="3d", now=NOW, timeout=0.0))
+    # A tenant that never answers: the deadline, not a race with a fast
+    # answer, ends the run.
+    with console(THREE_DAYS, stall=True) as url:
+        result = run(connect(url).backtest(RULE, window="3d", now=NOW, timeout=0.3))
     assert result.status == "incomplete"
     assert result.lower_bound == ["timed_out"]
     assert result.is_lower_bound is True
