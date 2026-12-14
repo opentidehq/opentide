@@ -4,9 +4,7 @@
     "cap": null,
     "correlation": null,
     "dedup": "None",
-    "group_by": [
-      "user"
-    ],
+    "group_by": [],
     "guardrail": {
       "outcomes": 50,
       "per": {
@@ -17,7 +15,7 @@
     },
     "suppression": null,
     "trigger": null,
-    "unit": "per_group"
+    "unit": "per_event"
   },
   "not_counted": null,
   "retention_seconds": 2678400,
@@ -28,11 +26,16 @@
     "every_seconds": 240,
     "kind": "interval",
     "lookback_seconds": 240,
-    "mask": null
+    "mask": {
+      "expressions": [
+        "days monday-friday 22:00Z-23:00Z"
+      ],
+      "zone": "UTC"
+    }
   },
   "source_note": null,
   "unverified": [
-    "the rule is modelled as stopped past 50 triggers in 5 minutes, which is never reported as would_deactivate; 500 sequence matches in 5 minutes is not modelled (unverified, RFC 0023 question 16)",
-    "the threshold of sequence volume (sum bytes more_than 1000000 within 1h) is not modelled: only a count of more than a whole number is"
+    "whether a recurrence's end is inclusive is not confirmed by a vendor source",
+    "the rule is modelled as stopped past 50 triggers in 5 minutes, which is never reported as would_deactivate; 500 sequence matches in 5 minutes is not modelled (unverified, RFC 0023 question 16)"
   ]
 }

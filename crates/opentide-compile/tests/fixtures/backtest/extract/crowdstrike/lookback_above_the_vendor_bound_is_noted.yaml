@@ -1,0 +1,12 @@
+# Source: https://developer.crowdstrike.com/ngsiem/correlation-rules/
+# Source: https://developer.crowdstrike.com/cac/terraform/provider/next-gen-siem/resources/correlation-rule/
+# Spec: specs/backtest.md, Schedules and runs; RFC 0023 Appendix A
+# Behaviour: schedule.lookback of 169h is above the vendor's 168h bound (unverified): extracted, and the plan names this rule's value.
+block:
+  query: "#event_simpleName=ProcessRollup2"
+  schedule:
+    frequency: 1h
+    lookback: 169h
+  details:
+    trigger: summary
+    outcome: detection

@@ -1,0 +1,8 @@
+# Source: https://docs.exabeam.com/en/threat-detection-management/all/threat-detection-management-guide/correlation-rules/create-correlation-rules/correlation-rule-evaluation-delay.html
+# Source: https://developers.exabeam.com/exabeam/reference/search-2
+# Spec: specs/backtest.md, Schedules and runs; RFC 0023 Appendix A
+# Behaviour: A delay that is a number is unsupported, not read as the 7-minute default.
+block:
+  delay: 30
+  sequences:
+    - query: 'event_type = "login-failure"'

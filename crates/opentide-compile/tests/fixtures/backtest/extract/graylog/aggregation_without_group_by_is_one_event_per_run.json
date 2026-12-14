@@ -22,5 +22,7 @@
     "mask": null
   },
   "source_note": null,
-  "unverified": []
+  "unverified": [
+    "aggregation.condition (count() > 10) is not in the model: the backtester evaluates it per bucket"
+  ]
 }

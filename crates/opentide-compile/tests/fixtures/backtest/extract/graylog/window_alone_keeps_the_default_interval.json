@@ -24,6 +24,6 @@
     "lookback_seconds": 3600,
     "mask": null
   },
-  "source_note": null,
+  "source_note": "each message is read by 12 runs, and Graylog raises an event per message per hop",
   "unverified": []
 }

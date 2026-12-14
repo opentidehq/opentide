@@ -16,14 +16,18 @@
 //! An interval's lookback is `match.window` when the rule has one, else its
 //! frequency. `schedule.late_arriving_data_adjustment` and
 //! `schedule.ensure_enrichment_completeness` are kept in
-//! [`Extracted::source_note`] for the plan, where the frequency allows them.
+//! [`Extracted::source_note`] for the plan, for `LIVE_CUSTOMIZABLE` and
+//! `HOURLY_CUSTOMIZABLE` only: the other frequencies ignore them. A
+//! `match.window` shorter than the hour of `HOURLY_CUSTOMIZABLE` leaves a gap
+//! between runs, which the plan says.
 //!
 //! A rule with a `match` section raises one detection per match group per
 //! window; one without raises one per matching event. `options.suppression_window`
 //! suppresses repeats per match group and is applied by the test rule.
 //! Detections count only when the block's `alerting` is on **as released**
-//! (the extraction is called with the released block, where an unset
-//! `alerting` is on); with it off they are reported as detections beside the
+//! (the extraction is called with the released block, never a preview one,
+//! and reads the default through deploy's `alerting_on` with `RELEASE`); with
+//! it off they are reported as detections beside the
 //! budget ([`Extracted::not_counted`]). A rule version is limited to 10,000
 //! detections a day, a guardrail the RFC states without an unverified mark.
 
@@ -31,10 +35,12 @@ use std::time::Duration;
 
 use opentide_schema::objects::platform::google_secops::duration_seconds;
 
-use super::{Extracted, Unsupported};
+use super::{Extracted, Unsupported, bounded};
 use crate::Json;
 use crate::backtest::alert_model::{AlertModel, Guardrail, Suppression, Unit};
-use crate::backtest::schedule::{Clock, Schedule};
+use crate::backtest::schedule::{Clock, Schedule, duration_text};
+use crate::google_secops::alerting_on;
+use opentide_schema::configuration::types::StatusStrategy;
 
 /// How long SecOps keeps the data a rule reads (RFC 0023 A.5: 12 months).
 const RETENTION: Duration = Duration::from_hours(365 * 24);
@@ -57,9 +63,11 @@ pub(super) fn extract(block: &Json, tenant_setup: &Json) -> Result<Extracted, Un
         },
         None => None,
     };
+    let frequency = text(block, "run_frequency");
+    let customizable = matches!(frequency, Some("LIVE_CUSTOMIZABLE" | "HOURLY_CUSTOMIZABLE"));
     let schedule_block = block
         .get("schedule")
-        .filter(|schedule| schedule.as_object().is_some());
+        .filter(|schedule| schedule.as_object().is_some() && customizable);
     let late =
         match schedule_block.and_then(|schedule| text(schedule, "late_arriving_data_adjustment")) {
             Some(written) => Some(span("schedule.late_arriving_data_adjustment", written)?),
@@ -70,9 +78,18 @@ pub(super) fn extract(block: &Json, tenant_setup: &Json) -> Result<Extracted, Un
         .and_then(Json::as_bool);
     let has_match = block.get("match").is_some_and(|m| m.as_object().is_some());
 
-    let frequency = text(block, "run_frequency");
     let mut unverified = Vec::new();
     let schedule = schedule_of(frequency, window, late, has_match, &mut unverified)?;
+    if frequency == Some("HOURLY_CUSTOMIZABLE")
+        && let Some(window) = window.filter(|window| *window < HOUR)
+    {
+        unverified.push(format!(
+            "match.window {} is shorter than the hour between runs, so each run leaves a gap \
+             of {} unread",
+            duration_text(window),
+            duration_text(HOUR.saturating_sub(window))
+        ));
+    }
     if late.is_some() {
         unverified.push(
             "whether the test rule applies late_arriving_data_adjustment re-runs or counts each \
@@ -117,7 +134,11 @@ pub(super) fn extract(block: &Json, tenant_setup: &Json) -> Result<Extracted, Un
         verified: true,
     });
 
-    let not_counted = (block.get("alerting").and_then(Json::as_bool) == Some(false)).then(|| {
+    let alerting = alerting_on(
+        block.get("alerting").and_then(Json::as_bool),
+        StatusStrategy::Release,
+    );
+    let not_counted = (!alerting).then(|| {
         "alerting is off: the rule's detections are reported as detections, beside the budget"
             .to_owned()
     });
@@ -196,7 +217,7 @@ fn text<'a>(object: &'a Json, key: &str) -> Option<&'a str> {
 /// `written`, a duration (`30m`, `2h`, `1d`), as a span, for `path`.
 fn span(path: &str, written: &str) -> Result<Duration, Unsupported> {
     duration_seconds(written)
-        .map(Duration::from_secs)
+        .and_then(|seconds| bounded(u128::from(seconds)))
         .ok_or_else(|| Unsupported::Kind(format!("{path} {written:?} is not a duration (30m, 2h)")))
 }
 
@@ -209,7 +230,7 @@ fn note(frequency: Option<&str>, late: Option<Duration>, enrichment: Option<bool
     if let Some(late) = late {
         parts.push(format!(
             "late_arriving_data_adjustment {}",
-            crate::backtest::schedule::duration_text(late)
+            duration_text(late)
         ));
     }
     if let Some(enrichment) = enrichment {
@@ -535,5 +556,103 @@ mod tests {
         let everything = format!("{extracted:?}").to_lowercase();
         assert!(!everything.contains("retrohunt"));
         assert_eq!(extracted.append_search, None);
+    }
+
+    #[test]
+    fn the_run_settings_of_a_frequency_that_ignores_them_are_not_recorded() {
+        let customization = r#","schedule":{"late_arriving_data_adjustment":"30m","ensure_enrichment_completeness":true}"#;
+        for frequency in ["LIVE", "DAILY"] {
+            let extracted = single(&format!(r#","run_frequency":"{frequency}"{customization}"#));
+            assert_eq!(
+                extracted.source_note,
+                Some(format!("the test rule runs at run_frequency {frequency}")),
+                "{frequency}"
+            );
+            assert!(extracted.unverified.is_empty(), "{frequency}");
+            assert_eq!(extracted.schedule.delay(), Duration::ZERO, "{frequency}");
+        }
+        // Unset: nothing says the settings apply.
+        let unset = single(customization);
+        assert_eq!(
+            unset.source_note.as_deref(),
+            Some("the test rule runs at run_frequency (not set)")
+        );
+    }
+
+    #[test]
+    fn an_hourly_rule_with_a_window_under_an_hour_leaves_a_gap_the_plan_names() {
+        let gap =
+            |window: &str| matched(window, r#","run_frequency":"HOURLY_CUSTOMIZABLE""#).unverified;
+        assert_eq!(
+            gap("5m"),
+            [
+                "match.window 5m is shorter than the hour between runs, so each run leaves a gap of 55m unread"
+            ]
+        );
+        assert_eq!(
+            gap("59m"),
+            [
+                "match.window 59m is shorter than the hour between runs, so each run leaves a gap of 1m unread"
+            ]
+        );
+        // An hour, and longer, leave none; nor does a daily rule.
+        assert!(gap("60m").is_empty());
+        assert!(gap("2h").is_empty());
+        assert!(
+            matched("5m", r#","run_frequency":"DAILY""#)
+                .unverified
+                .is_empty()
+        );
+    }
+
+    #[test]
+    fn a_span_past_the_longest_deploy_sends_is_unsupported() {
+        for block in [
+            r#"{"events":"x","match":{"group_by":["$u"],"window":"99999999999999999999d"},"run_frequency":"DAILY"}"#,
+            r#"{"events":"x","run_frequency":"LIVE_CUSTOMIZABLE","schedule":{"late_arriving_data_adjustment":"9223372036854776s"}}"#,
+            r#"{"events":"x","options":{"suppression_window":"99999999999999999999h"}}"#,
+        ] {
+            assert!(kind(run(block)).contains("is not a duration"), "{block}");
+        }
+        let longest = ok(
+            r#"{"events":"x","run_frequency":"LIVE_CUSTOMIZABLE","schedule":{"late_arriving_data_adjustment":"9223372036854775s"}}"#,
+        );
+        assert_eq!(
+            longest.schedule.delay(),
+            Duration::from_secs(9_223_372_036_854_775)
+        );
+    }
+
+    #[test]
+    fn alerting_is_read_as_deploy_defaults_it_for_a_released_block() {
+        // The same function deploy uses: on unless the strategy is PREVIEW.
+        assert!(alerting_on(None, StatusStrategy::Release));
+        assert!(!alerting_on(None, StatusStrategy::Preview));
+        assert!(!alerting_on(Some(false), StatusStrategy::Release));
+        assert!(alerting_on(Some(true), StatusStrategy::Preview));
+        assert_eq!(single("").not_counted, None);
+        assert!(single(r#","alerting":false"#).not_counted.is_some());
+    }
+
+    #[test]
+    fn multi_byte_group_by_and_durations_are_kept_or_refused_exactly() {
+        let extracted = ok(
+            r#"{"events":"x","match":{"group_by":["$ユーザー","$хост"],"window":"2h"},"run_frequency":"DAILY","options":{"suppression_window":"1h"}}"#,
+        );
+        assert_eq!(extracted.model.group_by, ["$ユーザー", "$хост"]);
+        assert_eq!(
+            extracted.model.suppression.map(|s| s.group_by),
+            Some(vec!["$ユーザー".to_owned(), "$хост".to_owned()])
+        );
+        assert_eq!(
+            kind(run(
+                r#"{"events":"x","match":{"group_by":["$u"],"window":"２h"},"run_frequency":"DAILY"}"#
+            )),
+            "match.window \"２h\" is not a duration (30m, 2h)"
+        );
+        assert_eq!(
+            kind(run(r#"{"events":"x","run_frequency":"毎日"}"#)),
+            "run_frequency \"毎日\" is not LIVE, LIVE_CUSTOMIZABLE, HOURLY_CUSTOMIZABLE or DAILY"
+        );
     }
 }

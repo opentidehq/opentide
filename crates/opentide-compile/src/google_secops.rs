@@ -299,6 +299,13 @@ impl RunState {
     }
 }
 
+/// Whether a rule alerts under `strategy`: the block's `alerting`, else on
+/// unless the strategy is `PREVIEW`. The one default deploy ([`run_state`]) and
+/// the backtest's extraction (called with `RELEASE`) share.
+pub fn alerting_on(alerting: Option<bool>, strategy: StatusStrategy) -> bool {
+    alerting.unwrap_or(strategy != StatusStrategy::Preview)
+}
+
 /// The deployment update for `strategy` (google-secops-1.0, Run state by
 /// strategy).
 ///
@@ -312,9 +319,7 @@ pub fn run_state(block: &RunSettings, strategy: StatusStrategy) -> RunState {
     ) {
         return RunState::disabled();
     }
-    let alerting = block
-        .alerting
-        .unwrap_or(strategy != StatusStrategy::Preview);
+    let alerting = alerting_on(block.alerting, strategy);
     let mut body = Object::new();
     body.insert("enabled".into(), Json::Bool(true));
     body.insert("alerting".into(), Json::Bool(alerting));

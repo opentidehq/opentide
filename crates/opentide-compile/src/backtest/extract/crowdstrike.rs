@@ -4,15 +4,17 @@
 //! `schedule.frequency` is how often the correlation rule's search runs and
 //! `schedule.lookback` how far back each run reads, on event time. A rule runs
 //! only between `schedule.start` and `schedule.end` when they are set
-//! ([`Active`]); a `start` after the `end` is taken as written and leaves no
-//! run, as the platform would.
+//! ([`Active`]); a `start` that is not before the `end` leaves no run at all,
+//! which is unsupported: an empty rule would measure 0 alerts and pass the
+//! gate.
 //!
 //! `details.trigger = summary` raises one outcome per non-empty run;
 //! `verbose` one per row, capped at 50 a run (the rest are dropped).
 //! `details.outcome` is `detection` or `incident` and both count. Thresholds
 //! and grouping are in the CQL, so the model has no trigger.
 //!
-//! The vendor's bounds on frequency and lookback (5m, 168h) and the guardrail
+//! The vendor's bounds on frequency and lookback (5m, 168h; a rule outside them
+//! is extracted and the plan names the value) and the guardrail
 //! (the rule is deactivated past 50 outcomes a day, 100 for a rule that runs
 //! at most once a day) are unverified (RFC 0023 question 16): the guardrail is
 //! carried with `verified: false`, so the gate never reports
@@ -23,10 +25,10 @@ use std::time::Duration;
 use jiff::Timestamp;
 use opentide_core::duration::duration_seconds;
 
-use super::{Extracted, Unsupported};
+use super::{Extracted, Unsupported, bounded};
 use crate::Json;
 use crate::backtest::alert_model::{AlertModel, Cap, Guardrail, Past, Unit};
-use crate::backtest::schedule::{Active, Clock, Schedule};
+use crate::backtest::schedule::{Active, Clock, Schedule, duration_text};
 use crate::crowdstrike::fix_datetime;
 
 /// The most outcomes one run of a `verbose` rule raises.
@@ -41,6 +43,10 @@ const GUARDRAIL_DAILY: u32 = 100;
 /// waits between runs.
 const DAY: Duration = Duration::from_hours(24);
 
+/// The vendor's shortest frequency and longest lookback (unverified).
+const MIN_FREQUENCY: Duration = Duration::from_mins(5);
+const MAX_LOOKBACK: Duration = Duration::from_hours(168);
+
 /// The schedule and alert model of `block`, a CrowdStrike Falcon rule's block as
 /// `modifiers::rule_for_tenant` returns it for a tenant, with that tenant's
 /// `setup` (not read: the schedule is the block's).
@@ -54,6 +60,13 @@ pub(super) fn extract(block: &Json, tenant_setup: &Json) -> Result<Extracted, Un
     let lookback = span(schedule, "lookback")?;
     let from = instant(schedule, "start")?;
     let to = instant(schedule, "end")?;
+    if let (Some(from), Some(to)) = (from, to)
+        && from >= to
+    {
+        return Err(Unsupported::Kind(format!(
+            "schedule.start {from} is not before schedule.end {to}: the rule never runs"
+        )));
+    }
     let active = (from.is_some() || to.is_some()).then_some(Active { from, to });
 
     let details = block
@@ -92,6 +105,28 @@ pub(super) fn extract(block: &Json, tenant_setup: &Json) -> Result<Extracted, Un
         verified: false,
     });
 
+    let mut unverified = vec![
+        "the vendor's bounds on schedule.frequency (5m) and schedule.lookback (168h) are \
+         not checked (unverified, RFC 0023 A.8 and question 16)"
+            .to_owned(),
+    ];
+    if every < MIN_FREQUENCY {
+        unverified.push(format!(
+            "this rule's schedule.frequency {} is below the vendor's 5m bound",
+            duration_text(every)
+        ));
+    }
+    if lookback > MAX_LOOKBACK {
+        unverified.push(format!(
+            "this rule's schedule.lookback {} is above the vendor's 168h bound",
+            duration_text(lookback)
+        ));
+    }
+    unverified.push(format!(
+        "the rule is modelled as deactivated past {outcomes} outcomes a day, which is never \
+         reported as would_deactivate (unverified, RFC 0023 question 16)"
+    ));
+
     Ok(Extracted {
         schedule: Schedule::Interval {
             every,
@@ -104,15 +139,7 @@ pub(super) fn extract(block: &Json, tenant_setup: &Json) -> Result<Extracted, Un
         model,
         retention: None,
         source_note: None,
-        unverified: vec![
-            "the vendor's bounds on schedule.frequency (5m) and schedule.lookback (168h) are \
-             not checked (unverified, RFC 0023 A.8 and question 16)"
-                .to_owned(),
-            format!(
-                "the rule is modelled as deactivated past {outcomes} outcomes a day, which is \
-                 never reported as would_deactivate (unverified, RFC 0023 question 16)"
-            ),
-        ],
+        unverified,
         not_counted: None,
         append_search: None,
     })
@@ -139,8 +166,7 @@ fn span(schedule: &Json, key: &str) -> Result<Duration, Unsupported> {
         .ok_or_else(|| Unsupported::Kind(format!("schedule.{key} is required")))?;
     duration_seconds(written, false)
         .ok()
-        .and_then(|seconds| u64::try_from(seconds).ok())
-        .map(Duration::from_secs)
+        .and_then(bounded)
         .ok_or_else(|| {
             Unsupported::Kind(format!(
                 "schedule.{key} {written:?} is not a duration (30m, 1h, 7d)"
@@ -302,18 +328,81 @@ mod tests {
     }
 
     #[test]
-    fn a_start_after_the_end_is_taken_as_written() {
-        let extracted = ok(
+    fn a_start_after_the_end_leaves_no_run_and_is_unsupported() {
+        let reason = kind(run(
             r#"{"frequency":"1h","lookback":"2h","start":"2026-03-05T00:00:00Z","end":"2026-03-01T00:00:00Z"}"#,
+            "summary",
+            "detection",
+        ));
+        assert_eq!(
+            reason,
+            "schedule.start 2026-03-05T00:00:00Z is not before schedule.end \
+             2026-03-01T00:00:00Z: the rule never runs"
+        );
+    }
+
+    #[test]
+    fn a_start_equal_to_the_end_is_unsupported_and_one_second_before_is_not() {
+        let equal = kind(run(
+            r#"{"frequency":"1h","lookback":"2h","start":"2026-03-01T00:00:00Z","end":"2026-03-01T00:00:00Z"}"#,
+            "summary",
+            "detection",
+        ));
+        assert!(equal.contains("is not before"), "{equal}");
+        let before = ok(
+            r#"{"frequency":"1h","lookback":"2h","start":"2026-03-01T00:00:00Z","end":"2026-03-01T00:00:01Z"}"#,
+            "summary",
+            "detection",
+        );
+        assert!(active(&before).is_some());
+    }
+
+    #[test]
+    fn a_start_and_end_in_different_offsets_are_compared_as_instants() {
+        // 10:00+02:00 is 08:00Z: after an end of 07:30Z, before one of 08:30Z.
+        let after = kind(run(
+            r#"{"frequency":"1h","lookback":"2h","start":"2026-03-01T10:00:00+02:00","end":"2026-03-01T07:30:00Z"}"#,
+            "summary",
+            "detection",
+        ));
+        assert!(after.contains("is not before"), "{after}");
+        let extracted = ok(
+            r#"{"frequency":"1h","lookback":"2h","start":"2026-03-01T10:00:00+02:00","end":"2026-03-01T08:30:00Z"}"#,
             "summary",
             "detection",
         );
         assert_eq!(
             active(&extracted),
             Some(Active {
-                from: Some(ts("2026-03-05T00:00:00Z")),
-                to: Some(ts("2026-03-01T00:00:00Z"))
+                from: Some(ts("2026-03-01T08:00:00Z")),
+                to: Some(ts("2026-03-01T08:30:00Z"))
             })
+        );
+    }
+
+    #[test]
+    fn an_end_with_an_offset_is_moved_to_utc() {
+        let extracted = ok(
+            r#"{"frequency":"1h","lookback":"2h","end":"2026-03-01T08:00:00-05:00"}"#,
+            "summary",
+            "detection",
+        );
+        assert_eq!(
+            active(&extracted).and_then(|span| span.to),
+            Some(ts("2026-03-01T13:00:00Z"))
+        );
+    }
+
+    #[test]
+    fn a_date_only_start_is_midnight_utc_as_deploy_sends_it() {
+        let extracted = ok(
+            r#"{"frequency":"1h","lookback":"2h","start":"2026-03-01"}"#,
+            "summary",
+            "detection",
+        );
+        assert_eq!(
+            active(&extracted).and_then(|span| span.from),
+            Some(ts("2026-03-01T00:00:00Z"))
         );
     }
 
@@ -524,5 +613,82 @@ mod tests {
                 "{schedule}: {reason}"
             );
         }
+    }
+
+    #[test]
+    fn a_frequency_below_5m_and_a_lookback_above_168h_are_named_in_the_plan() {
+        let extracted = ok(
+            r#"{"frequency":"4m","lookback":"169h"}"#,
+            "summary",
+            "detection",
+        );
+        assert_eq!(extracted.unverified.len(), 4);
+        assert_eq!(
+            extracted.unverified[1],
+            "this rule's schedule.frequency 4m is below the vendor's 5m bound"
+        );
+        assert_eq!(
+            extracted.unverified[2],
+            "this rule's schedule.lookback 169h is above the vendor's 168h bound"
+        );
+    }
+
+    #[test]
+    fn a_frequency_of_5m_and_a_lookback_of_168h_are_inside_the_bounds() {
+        let extracted = ok(
+            r#"{"frequency":"5m","lookback":"168h"}"#,
+            "summary",
+            "detection",
+        );
+        assert_eq!(extracted.unverified.len(), 2);
+        // One past each edge.
+        let extracted = ok(
+            r#"{"frequency":"299s","lookback":"10081m"}"#,
+            "summary",
+            "detection",
+        );
+        assert_eq!(extracted.unverified.len(), 4);
+    }
+
+    #[test]
+    fn a_span_past_the_longest_deploy_sends_is_unsupported() {
+        // 9_223_372_036_854_775 s is the longest; one more second is not.
+        let longest = ok(
+            r#"{"frequency":"9223372036854775s","lookback":"1h"}"#,
+            "summary",
+            "detection",
+        );
+        assert_eq!(
+            longest.schedule.every(),
+            Some(Duration::from_secs(9_223_372_036_854_775))
+        );
+        for schedule in [
+            r#"{"frequency":"9223372036854776s","lookback":"1h"}"#,
+            r#"{"frequency":"1h","lookback":"99999999999999999999999d"}"#,
+        ] {
+            let reason = kind(run(schedule, "summary", "detection"));
+            assert!(reason.contains("is not a duration"), "{schedule}: {reason}");
+        }
+    }
+
+    #[test]
+    fn multi_byte_text_is_refused_not_read() {
+        for schedule in [
+            r#"{"frequency":"１h","lookback":"1h"}"#,
+            r#"{"frequency":"1h","lookback":"2時間"}"#,
+            r#"{"frequency":"1h","lookback":"1h","start":"２０２６-03-01T00:00:00Z"}"#,
+            r#"{"frequency":"1h","lookback":"1h","end":"終わり"}"#,
+        ] {
+            let reason = kind(run(schedule, "summary", "detection"));
+            assert!(reason.contains("schedule."), "{schedule}: {reason}");
+        }
+        assert_eq!(
+            kind(run(HOURLY, "概要", "detection")),
+            "details.trigger \"概要\" is neither summary nor verbose"
+        );
+        assert_eq!(
+            kind(run(HOURLY, "summary", "検知")),
+            "details.outcome \"検知\" is neither detection nor incident"
+        );
     }
 }

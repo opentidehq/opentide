@@ -10,7 +10,12 @@
 //! written.
 //!
 //! The mask's expressions are the block's recurrences, one string each, in
-//! the order written, all in UTC (the block's times are UTC):
+//! the order written, all in UTC (the block's times are UTC). Each is read
+//! into a typed value first and written in one canonical form, times as
+//! `HH:MMZ` (`8:00Z` becomes `08:00Z`), weekday names in lowercase and month
+//! days as numbers; a recurrence that does not read (a `week` or `month`
+//! with no days, a time the model refuses, a day that is not a weekday name
+//! or a number from 1 to 31) is unsupported, with its path:
 //!
 //! | `every` | expression |
 //! |---------|------------|
@@ -29,20 +34,28 @@
 //! is the **tenant's** (`tenant_setup.test_mode`); those are reported beside
 //! the budget ([`Extracted::not_counted`]).
 //!
-//! What no vendor source confirms is left off and listed in
-//! [`Extracted::unverified`]: the guardrail (50 triggers or 500 sequence
-//! matches in 5 minutes stops the rule, carried with `verified: false`, so the
-//! gate never reports `would_deactivate` for it), and the thresholds that are
-//! not a `count` of more than a number.
+//! A threshold that is not a `count` of more than a whole number, or any
+//! threshold beside a correlation, is **unsupported**: a per-group alert with
+//! no condition would over-count, which fails a pull request for alerts the
+//! rule never raises.
+//!
+//! What no vendor source confirms is listed in [`Extracted::unverified`]: the
+//! guardrail (50 triggers or 500 sequence matches in 5 minutes stops the rule,
+//! carried with `verified: false`, so the gate never reports `would_deactivate`
+//! for it), and what a recurrence's end and an overnight span (a `from` later
+//! than its `to`) mean.
 
 use std::time::Duration;
 
-use opentide_schema::objects::platform::exabeam::{delay_minutes, duration};
+use opentide_schema::objects::platform::exabeam::{
+    WEEKDAYS, delay_minutes, duration, recurrence_time_ok,
+};
 
-use super::{Extracted, Unsupported};
+use super::{Extracted, Unsupported, bounded};
 use crate::Json;
 use crate::backtest::alert_model::{AlertModel, Correlation, Guardrail, Suppression, Unit};
 use crate::backtest::schedule::{Clock, Mask, Schedule};
+use crate::exabeam::setup_test_mode;
 
 /// How often a rule runs, and how much each run reads.
 const RUN: Duration = Duration::from_mins(4);
@@ -67,16 +80,8 @@ const GUARDRAIL_PER: Duration = Duration::from_mins(5);
 /// `modifiers::rule_for_tenant` returns it for a tenant, with that tenant's
 /// `setup` (`test_mode` is read from it).
 pub(super) fn extract(block: &Json, tenant_setup: &Json) -> Result<Extracted, Unsupported> {
-    let delay = match block.get("delay").and_then(Json::as_str) {
-        Some(written) if !written.is_empty() => {
-            let minutes = delay_minutes(written).ok_or_else(|| {
-                Unsupported::Kind(format!("delay {written:?} is not a duration in m or h"))
-            })?;
-            Duration::from_mins(minutes)
-        }
-        _ => DEFAULT_DELAY,
-    };
-    let expressions = recurrences(block)?;
+    let delay = delay(block)?;
+    let (expressions, overnight) = recurrences(block)?;
     let mask = (!expressions.is_empty()).then(|| Mask {
         expressions,
         zone: "UTC".to_owned(),
@@ -91,15 +96,29 @@ pub(super) fn extract(block: &Json, tenant_setup: &Json) -> Result<Extracted, Un
         return Err(Unsupported::Kind("sequences is required".to_owned()));
     }
 
-    let mut unverified = vec![format!(
+    let mut unverified = Vec::new();
+    if mask.is_some() {
+        unverified.push(
+            "whether a recurrence's end is inclusive is not confirmed by a vendor source"
+                .to_owned(),
+        );
+    }
+    if overnight {
+        unverified.push(
+            "a recurrence whose from is later than its to is read as written (an overnight \
+             span); no vendor source confirms it"
+                .to_owned(),
+        );
+    }
+    unverified.push(format!(
         "the rule is modelled as stopped past {GUARDRAIL_TRIGGERS} triggers in 5 minutes, which \
          is never reported as would_deactivate; {GUARDRAIL_MATCHES} sequence matches in 5 \
          minutes is not modelled (unverified, RFC 0023 question 16)"
-    )];
+    ));
     let mut model = if sequences.len() == 1 {
-        single(sequences[0], &mut unverified)?
+        single(sequences[0])?
     } else {
-        correlated(block, &sequences, &mut unverified)?
+        correlated(block, &sequences)?
     };
     model.suppression = suppression(block)?;
     model.guardrail = Some(Guardrail {
@@ -139,15 +158,13 @@ fn span(path: &str, written: &str, units: &str) -> Result<Duration, Unsupported>
     let (count, unit) = duration(written, units).ok_or_else(|| {
         Unsupported::Kind(format!("{path} {written:?} is not a duration in {units}"))
     })?;
-    let unit_seconds: u64 = match unit {
+    let unit_seconds: u128 = match unit {
         'm' => 60,
         'h' => 3_600,
         'd' => 86_400,
         _ => 604_800,
     };
-    count
-        .checked_mul(unit_seconds)
-        .map(Duration::from_secs)
+    bounded(u128::from(count) * unit_seconds)
         .ok_or_else(|| Unsupported::Kind(format!("{path} {written:?} is too long")))
 }
 
@@ -167,48 +184,144 @@ fn fields(object: &Json, key: &str) -> Vec<String> {
         .unwrap_or_default()
 }
 
-/// The block's `schedule` recurrences as mask expressions (the module's table).
-fn recurrences(block: &Json) -> Result<Vec<String>, Unsupported> {
-    let Some(items) = block.get("schedule").and_then(Json::as_array) else {
-        return Ok(Vec::new());
+/// The block's `delay`: 7 minutes when it is absent, null or empty, else the
+/// value as written (an out-of-range one is `validate`'s to report). A value that
+/// is not a string, not minutes or hours, or too long to subtract from a time
+/// is unsupported.
+fn delay(block: &Json) -> Result<Duration, Unsupported> {
+    let written = match block.get("delay") {
+        None | Some(Json::Null) => return Ok(DEFAULT_DELAY),
+        Some(Json::Str(written)) if written.is_empty() => return Ok(DEFAULT_DELAY),
+        Some(Json::Str(written)) => written,
+        Some(other) => {
+            return Err(Unsupported::Kind(format!(
+                "delay {} is not a duration in m or h",
+                other.to_compact()
+            )));
+        }
     };
-    items
+    let minutes = delay_minutes(written).ok_or_else(|| {
+        Unsupported::Kind(format!("delay {written:?} is not a duration in m or h"))
+    })?;
+    bounded(u128::from(minutes) * 60)
+        .ok_or_else(|| Unsupported::Kind(format!("delay {written:?} is too long")))
+}
+
+/// One recurrence time, `H:MMZ` or `HH:MMZ`, in its canonical form `HH:MMZ`.
+fn time(index: usize, key: &str, item: &Json) -> Result<String, Unsupported> {
+    let written = text(item, key)
+        .ok_or_else(|| Unsupported::Kind(format!("schedule[{index}].{key} is required")))?;
+    if !recurrence_time_ok(written) {
+        return Err(Unsupported::Kind(format!(
+            "schedule[{index}].{key} {written:?} is not a time of day in UTC (08:00Z)"
+        )));
+    }
+    Ok(if written.len() == 5 {
+        format!("0{written}")
+    } else {
+        written.to_owned()
+    })
+}
+
+/// A weekday name at `key` of a recurrence.
+fn weekday<'a>(index: usize, key: &str, item: &'a Json) -> Result<&'a str, Unsupported> {
+    let written = text(item, key)
+        .ok_or_else(|| Unsupported::Kind(format!("schedule[{index}].{key} is required")))?;
+    WEEKDAYS
         .iter()
+        .copied()
+        .find(|day| *day == written)
+        .ok_or_else(|| {
+            Unsupported::Kind(format!(
+                "schedule[{index}].{key} {written:?} is not a weekday name (monday to sunday)"
+            ))
+        })
+}
+
+/// The `days` of a recurrence: a list of items `read` accepts, or an error
+/// naming the item.
+fn day_list<T>(
+    index: usize,
+    item: &Json,
+    what: &str,
+    read: impl Fn(&Json) -> Option<T>,
+) -> Result<Vec<T>, Unsupported> {
+    let days = item
+        .get("days")
+        .and_then(Json::as_array)
+        .filter(|days| !days.is_empty())
+        .ok_or_else(|| Unsupported::Kind(format!("schedule[{index}].days is required")))?;
+    days.iter()
         .enumerate()
-        .map(|(index, item)| {
-            let at = |key: &str| {
-                text(item, key).ok_or_else(|| {
-                    Unsupported::Kind(format!("schedule[{index}].{key} is required"))
-                })
-            };
-            let every = at("every")?;
-            let times = format!("{}-{}", at("from")?, at("to")?);
-            let names = |key: &str| -> Vec<String> {
-                match item.get(key) {
-                    Some(Json::Array(days)) => days
-                        .iter()
-                        .map(|day| day.as_str().map_or_else(|| day.to_text(), str::to_owned))
-                        .collect(),
-                    _ => Vec::new(),
-                }
-            };
-            match every {
-                "day" => Ok(format!("day {times}")),
-                "week" => Ok(format!("week {} {times}", names("days").join(","))),
-                "month" => {
-                    let mut days = names("days");
-                    if item.get("last_day").is_some_and(Json::is_true) {
-                        days.push("last".to_owned());
-                    }
-                    Ok(format!("month {} {times}", days.join(",")))
-                }
-                "days" => Ok(format!("days {}-{} {times}", at("first")?, at("last")?)),
-                other => Err(Unsupported::Kind(format!(
-                    "schedule[{index}].every {other:?} is not day, week, month or days"
-                ))),
-            }
+        .map(|(at, day)| {
+            read(day).ok_or_else(|| {
+                Unsupported::Kind(format!(
+                    "schedule[{index}].days[{at}] {} is not {what}",
+                    day.to_compact()
+                ))
+            })
         })
         .collect()
+}
+
+/// The block's `schedule` recurrences as mask expressions (the module's table),
+/// and whether any is overnight (`from` later than `to`).
+fn recurrences(block: &Json) -> Result<(Vec<String>, bool), Unsupported> {
+    let Some(items) = block.get("schedule").and_then(Json::as_array) else {
+        return Ok((Vec::new(), false));
+    };
+    let mut expressions = Vec::new();
+    let mut overnight = false;
+    for (index, item) in items.iter().enumerate() {
+        let from = time(index, "from", item)?;
+        let to = time(index, "to", item)?;
+        overnight |= from > to;
+        let times = format!("{from}-{to}");
+        let every = text(item, "every")
+            .ok_or_else(|| Unsupported::Kind(format!("schedule[{index}].every is required")))?;
+        expressions.push(match every {
+            "day" => format!("day {times}"),
+            "week" => {
+                let days = day_list(index, item, "a weekday name", |day| {
+                    let name = day.as_str()?;
+                    WEEKDAYS.iter().copied().find(|known| *known == name)
+                })?;
+                format!("week {} {times}", days.join(","))
+            }
+            "month" => {
+                let last = item.get("last_day").is_some_and(Json::is_true);
+                let mut days: Vec<String> = if item.get("days").is_some_and(|d| !d.is_null()) {
+                    day_list(index, item, "a day of the month from 1 to 31", |day| {
+                        day.as_i64().filter(|day| (1..=31).contains(day))
+                    })?
+                    .iter()
+                    .map(i64::to_string)
+                    .collect()
+                } else if last {
+                    Vec::new()
+                } else {
+                    return Err(Unsupported::Kind(format!(
+                        "schedule[{index}].days is required"
+                    )));
+                };
+                if last {
+                    days.push("last".to_owned());
+                }
+                format!("month {} {times}", days.join(","))
+            }
+            "days" => format!(
+                "days {}-{} {times}",
+                weekday(index, "first", item)?,
+                weekday(index, "last", item)?
+            ),
+            other => {
+                return Err(Unsupported::Kind(format!(
+                    "schedule[{index}].every {other:?} is not day, week, month or days"
+                )));
+            }
+        });
+    }
+    Ok((expressions, overnight))
 }
 
 /// The label of the `index`th sequence: its `name`, else `sequence_<n>`.
@@ -230,7 +343,7 @@ fn count_threshold(threshold: &Json) -> Option<(u32, &str)> {
     Some((needed, within))
 }
 
-/// What a threshold says, for the plan, when the model leaves it off.
+/// What a threshold says, for a refusal.
 fn threshold_text(threshold: &Json) -> String {
     let word = |key: &str| text(threshold, key).unwrap_or("?").to_owned();
     let value = threshold
@@ -245,8 +358,16 @@ fn threshold_text(threshold: &Json) -> String {
     )
 }
 
+/// The refusal of a threshold the model cannot carry.
+fn unmodelled(index: usize, name: &str, threshold: &Json, why: &str) -> Unsupported {
+    Unsupported::Kind(format!(
+        "sequences[{index}] {name}: threshold ({}) is not modelled, {why}",
+        threshold_text(threshold)
+    ))
+}
+
 /// The model of a rule with one sequence.
-fn single(sequence: &Json, unverified: &mut Vec<String>) -> Result<AlertModel, Unsupported> {
+fn single(sequence: &Json) -> Result<AlertModel, Unsupported> {
     let Some(threshold) = sequence
         .get("threshold")
         .filter(|threshold| threshold.as_object().is_some())
@@ -255,35 +376,38 @@ fn single(sequence: &Json, unverified: &mut Vec<String>) -> Result<AlertModel, U
         // `group_by` or not.
         return Ok(AlertModel::new(Unit::PerEvent));
     };
-    let mut model = AlertModel {
-        group_by: fields(sequence, "group_by"),
-        ..AlertModel::new(Unit::PerGroup)
+    let name = label(sequence, 0);
+    let Some((needed, within)) = count_threshold(threshold) else {
+        return Err(unmodelled(
+            0,
+            &name,
+            threshold,
+            "only a count of more than a whole number is, and a per-group alert without its \
+             condition would over-count",
+        ));
     };
-    match count_threshold(threshold) {
-        Some((needed, within)) => {
-            model.correlation = Some(Correlation {
-                labels: vec![label(sequence, 0)],
-                within: span("sequences[0].threshold.within", within, "mhd")?,
-                matches_required: needed,
-                ordered: false,
-            });
-        }
-        None => unverified.push(format!(
-            "the threshold of sequence {} ({}) is not modelled: only a count of more than a \
-             whole number is",
-            label(sequence, 0),
-            threshold_text(threshold)
-        )),
-    }
-    Ok(model)
+    let group_by = fields(sequence, "group_by");
+    // A threshold per group alerts per group; without a `group_by` the whole
+    // rule is the one group and it alerts per run.
+    let unit = if group_by.is_empty() {
+        Unit::PerRun
+    } else {
+        Unit::PerGroup
+    };
+    Ok(AlertModel {
+        group_by,
+        correlation: Some(Correlation {
+            labels: vec![name],
+            within: span("sequences[0].threshold.within", within, "mhd")?,
+            matches_required: needed,
+            ordered: false,
+        }),
+        ..AlertModel::new(unit)
+    })
 }
 
 /// The model of a rule with two or more sequences: an ordered correlation.
-fn correlated(
-    block: &Json,
-    sequences: &[&Json],
-    unverified: &mut Vec<String>,
-) -> Result<AlertModel, Unsupported> {
+fn correlated(block: &Json, sequences: &[&Json]) -> Result<AlertModel, Unsupported> {
     let correlation = block
         .get("correlation")
         .filter(|correlation| correlation.as_object().is_some())
@@ -297,14 +421,16 @@ fn correlated(
         .enumerate()
         .map(|(index, sequence)| label(sequence, index))
         .collect();
-    for (sequence, name) in sequences.iter().zip(&labels) {
+    for (index, (sequence, name)) in sequences.iter().zip(&labels).enumerate() {
         if let Some(threshold) = sequence
             .get("threshold")
             .filter(|threshold| threshold.as_object().is_some())
         {
-            unverified.push(format!(
-                "the threshold of sequence {name} ({}) is not modelled across a correlation",
-                threshold_text(threshold)
+            return Err(unmodelled(
+                index,
+                name,
+                threshold,
+                "not beside a correlation, where the sequence would alert without its condition",
             ));
         }
     }
@@ -351,7 +477,7 @@ fn not_counted(block: &Json, tenant_setup: &Json) -> Result<Option<String>, Unsu
     }
     let test_mode = match block.get("test_mode").and_then(Json::as_bool) {
         Some(test_mode) => test_mode,
-        None => tenant_setup.get("test_mode").is_some_and(Json::is_true),
+        None => setup_test_mode(tenant_setup),
     };
     if test_mode {
         reasons.push("test_mode is on: the rule triggers with no outcome");
@@ -488,31 +614,6 @@ mod tests {
     }
 
     #[test]
-    fn each_kind_of_recurrence_has_its_expression_in_the_order_written() {
-        let extracted = one(r#""schedule":[
-                {"every":"week","from":"8:00Z","to":"18:00Z","days":["monday","friday"]},
-                {"every":"month","from":"00:00Z","to":"06:00Z","days":[1,15]},
-                {"every":"month","from":"00:00Z","to":"06:00Z","last_day":true},
-                {"every":"month","from":"00:00Z","to":"06:00Z","days":[28],"last_day":true},
-                {"every":"month","from":"00:00Z","to":"06:00Z","days":[3],"last_day":false},
-                {"every":"days","from":"09:00Z","to":"10:00Z","first":"monday","last":"friday"},
-                {"every":"day","from":"22:00Z","to":"23:00Z"}
-            ]"#);
-        assert_eq!(
-            mask(&extracted).map(|mask| mask.expressions),
-            Some(vec![
-                "week monday,friday 8:00Z-18:00Z".to_owned(),
-                "month 1,15 00:00Z-06:00Z".to_owned(),
-                "month last 00:00Z-06:00Z".to_owned(),
-                "month 28,last 00:00Z-06:00Z".to_owned(),
-                "month 3 00:00Z-06:00Z".to_owned(),
-                "days monday-friday 09:00Z-10:00Z".to_owned(),
-                "day 22:00Z-23:00Z".to_owned(),
-            ])
-        );
-    }
-
-    #[test]
     fn a_recurrence_missing_a_part_or_of_an_unknown_kind_is_unsupported() {
         for (item, reason) in [
             (
@@ -614,31 +715,6 @@ mod tests {
     }
 
     #[test]
-    fn a_threshold_that_is_not_a_count_of_more_than_a_whole_number_is_listed_not_modelled() {
-        for (function, operator, value) in [
-            ("count", "less_than", "5"),
-            ("count", "more_than", "4.5"),
-            ("unique_count", "more_than", "5"),
-            ("sum", "more_than", "100"),
-            ("count", "in", r#"[1,2]"#),
-        ] {
-            let extracted = threshold(function, operator, value, "10m");
-            let case = format!("{function} {operator} {value}");
-            assert_eq!(extracted.model.correlation, None, "{case}");
-            // The unit and the grouping stay: the rule still alerts per group.
-            assert_eq!(extracted.model.unit, Unit::PerGroup, "{case}");
-            assert_eq!(extracted.model.group_by, ["user", "host"], "{case}");
-            assert_eq!(extracted.unverified.len(), 2, "{case}");
-            assert!(
-                extracted.unverified[1].starts_with("the threshold of sequence burst ("),
-                "{case}: {}",
-                extracted.unverified[1]
-            );
-            assert!(extracted.unverified[1].contains(&format!("{operator} {value} within 10m")));
-        }
-    }
-
-    #[test]
     fn a_nameless_sequence_is_labelled_by_its_position() {
         let extracted = ok(
             r#"{"sequences":[{"query":"a","threshold":{"function":"count","operator":"more_than","value":2,"within":"5m"}}]}"#,
@@ -683,20 +759,6 @@ mod tests {
         assert_eq!(correlation.labels, ["sequence_1", "sequence_2", "last"]);
         assert_eq!(correlation.within, 90 * MINUTE);
         assert!(extracted.model.group_by.is_empty());
-    }
-
-    #[test]
-    fn a_threshold_inside_a_correlation_is_listed_not_modelled() {
-        let extracted = ok(
-            r#"{"sequences":[{"query":"a","name":"x","threshold":{"function":"count","operator":"more_than","value":9,"within":"5m"}},{"query":"b"}],"correlation":{"within":"1h"}}"#,
-        );
-        assert_eq!(extracted.model.correlation.unwrap().matches_required, 1);
-        assert_eq!(extracted.unverified.len(), 2);
-        assert_eq!(
-            extracted.unverified[1],
-            "the threshold of sequence x (count events more_than 9 within 5m) is not modelled \
-             across a correlation"
-        );
     }
 
     #[test]
@@ -879,6 +941,373 @@ mod tests {
                 "outcome is none: the rule raises no alert or case and test_mode is on: the \
                  rule triggers with no outcome, so its triggers are reported beside the budget"
             )
+        );
+    }
+
+    fn masked(item: &str) -> Result<Extracted, Unsupported> {
+        run(
+            &format!(r#"{{"sequences":[{{"query":"a"}}],"schedule":[{item}]}}"#),
+            "null",
+        )
+    }
+
+    fn expression(item: &str) -> String {
+        mask(&masked(item).unwrap()).unwrap().expressions.remove(0)
+    }
+
+    #[test]
+    fn a_day_recurrence_is_written_in_the_canonical_form() {
+        // `8:00Z` is padded; `08:00Z` is kept; the edges of the clock are taken.
+        assert_eq!(
+            expression(r#"{"every":"day","from":"8:00Z","to":"17:00Z"}"#),
+            "day 08:00Z-17:00Z"
+        );
+        assert_eq!(
+            expression(r#"{"every":"day","from":"00:00Z","to":"23:59Z"}"#),
+            "day 00:00Z-23:59Z"
+        );
+    }
+
+    #[test]
+    fn a_week_recurrence_lists_its_weekdays_in_the_order_written() {
+        assert_eq!(
+            expression(
+                r#"{"every":"week","from":"9:30Z","to":"18:00Z","days":["friday","monday"]}"#
+            ),
+            "week friday,monday 09:30Z-18:00Z"
+        );
+    }
+
+    #[test]
+    fn a_month_recurrence_lists_its_days_and_the_last_day() {
+        let month = |extra: &str| {
+            expression(&format!(
+                r#"{{"every":"month","from":"00:00Z","to":"06:00Z"{extra}}}"#
+            ))
+        };
+        assert_eq!(month(r#","days":[1,15]"#), "month 1,15 00:00Z-06:00Z");
+        assert_eq!(month(r#","last_day":true"#), "month last 00:00Z-06:00Z");
+        assert_eq!(
+            month(r#","days":[28],"last_day":true"#),
+            "month 28,last 00:00Z-06:00Z"
+        );
+        assert_eq!(
+            month(r#","days":[3],"last_day":false"#),
+            "month 3 00:00Z-06:00Z"
+        );
+        // The first and the last day of a month.
+        assert_eq!(month(r#","days":[1,31]"#), "month 1,31 00:00Z-06:00Z");
+    }
+
+    #[test]
+    fn a_days_recurrence_is_a_range_of_weekdays() {
+        assert_eq!(
+            expression(
+                r#"{"every":"days","from":"09:00Z","to":"10:00Z","first":"monday","last":"friday"}"#
+            ),
+            "days monday-friday 09:00Z-10:00Z"
+        );
+    }
+
+    #[test]
+    fn recurrences_keep_the_order_written() {
+        let extracted = masked(
+            r#"{"every":"day","from":"22:00Z","to":"23:00Z"},{"every":"day","from":"01:00Z","to":"02:00Z"}"#,
+        )
+        .unwrap();
+        assert_eq!(
+            mask(&extracted).map(|mask| mask.expressions),
+            Some(vec![
+                "day 22:00Z-23:00Z".to_owned(),
+                "day 01:00Z-02:00Z".to_owned()
+            ])
+        );
+    }
+
+    #[test]
+    fn a_week_or_month_without_days_is_unsupported() {
+        for (item, reason) in [
+            (
+                r#"{"every":"week","from":"08:00Z","to":"17:00Z"}"#,
+                "schedule[0].days is required",
+            ),
+            (
+                r#"{"every":"week","from":"08:00Z","to":"17:00Z","days":[]}"#,
+                "schedule[0].days is required",
+            ),
+            (
+                r#"{"every":"month","from":"08:00Z","to":"17:00Z"}"#,
+                "schedule[0].days is required",
+            ),
+            (
+                r#"{"every":"month","from":"08:00Z","to":"17:00Z","days":[],"last_day":false}"#,
+                "schedule[0].days is required",
+            ),
+        ] {
+            assert_eq!(kind(masked(item)), reason, "{item}");
+        }
+    }
+
+    #[test]
+    fn a_time_the_model_refuses_is_unsupported() {
+        for written in [
+            "banana",
+            "25:00Z",
+            "8:00",
+            "08:60Z",
+            "8:00-9:00Z",
+            "08:00 Z",
+            "",
+            "０８:00Z",
+            "朝8:00Z",
+        ] {
+            let item = format!(r#"{{"every":"day","from":"{written}","to":"17:00Z"}}"#);
+            let reason = kind(masked(&item));
+            let expected = if written.is_empty() {
+                "schedule[0].from is required".to_owned()
+            } else {
+                format!("schedule[0].from {written:?} is not a time of day in UTC (08:00Z)")
+            };
+            assert_eq!(reason, expected, "{written:?}");
+        }
+        assert_eq!(
+            kind(masked(r#"{"every":"day","from":"08:00Z","to":"24:00Z"}"#)),
+            "schedule[0].to \"24:00Z\" is not a time of day in UTC (08:00Z)"
+        );
+    }
+
+    #[test]
+    fn a_day_that_is_not_what_its_kind_takes_is_unsupported_not_stringified() {
+        for (item, reason) in [
+            (
+                r#"{"every":"week","from":"08:00Z","to":"17:00Z","days":[5]}"#,
+                "schedule[0].days[0] 5 is not a weekday name",
+            ),
+            (
+                r#"{"every":"week","from":"08:00Z","to":"17:00Z","days":["monday","Tuesday"]}"#,
+                "schedule[0].days[1] \"Tuesday\" is not a weekday name",
+            ),
+            (
+                r#"{"every":"week","from":"08:00Z","to":"17:00Z","days":["月曜"]}"#,
+                "schedule[0].days[0] \"月曜\" is not a weekday name",
+            ),
+            (
+                r#"{"every":"month","from":"08:00Z","to":"17:00Z","days":["1"]}"#,
+                "schedule[0].days[0] \"1\" is not a day of the month from 1 to 31",
+            ),
+            (
+                r#"{"every":"month","from":"08:00Z","to":"17:00Z","days":[0]}"#,
+                "schedule[0].days[0] 0 is not a day of the month from 1 to 31",
+            ),
+            (
+                r#"{"every":"month","from":"08:00Z","to":"17:00Z","days":[1,32]}"#,
+                "schedule[0].days[1] 32 is not a day of the month from 1 to 31",
+            ),
+            (
+                r#"{"every":"month","from":"08:00Z","to":"17:00Z","days":[1.5]}"#,
+                "schedule[0].days[0] 1.5 is not a day of the month from 1 to 31",
+            ),
+            (
+                r#"{"every":"days","from":"08:00Z","to":"17:00Z","first":"monday","last":"noday"}"#,
+                "schedule[0].last \"noday\" is not a weekday name (monday to sunday)",
+            ),
+        ] {
+            assert_eq!(kind(masked(item)), reason, "{item}");
+        }
+    }
+
+    #[test]
+    fn a_recurrence_names_its_index_in_the_reason() {
+        let result = run(
+            r#"{"sequences":[{"query":"a"}],"schedule":[{"every":"day","from":"08:00Z","to":"17:00Z"},{"every":"day","from":"x","to":"17:00Z"}]}"#,
+            "null",
+        );
+        assert_eq!(
+            kind(result),
+            "schedule[1].from \"x\" is not a time of day in UTC (08:00Z)"
+        );
+    }
+
+    #[test]
+    fn a_recurrence_says_what_is_unconfirmed_and_an_overnight_span_says_so_too() {
+        assert_eq!(one("").unverified.len(), 1);
+        let daytime = masked(r#"{"every":"day","from":"08:00Z","to":"17:00Z"}"#).unwrap();
+        assert_eq!(daytime.unverified.len(), 2);
+        assert_eq!(
+            daytime.unverified[0],
+            "whether a recurrence's end is inclusive is not confirmed by a vendor source"
+        );
+        // from == to is not overnight; from later than to is.
+        let equal = masked(r#"{"every":"day","from":"08:00Z","to":"08:00Z"}"#).unwrap();
+        assert_eq!(equal.unverified.len(), 2);
+        let overnight = masked(r#"{"every":"day","from":"22:00Z","to":"06:00Z"}"#).unwrap();
+        assert_eq!(overnight.unverified.len(), 3);
+        assert!(
+            overnight.unverified[1].starts_with("a recurrence whose from is later than its to")
+        );
+        // Overnight is judged on the padded time: 9:00 is before 10:00.
+        let padded = masked(r#"{"every":"day","from":"9:00Z","to":"10:00Z"}"#).unwrap();
+        assert_eq!(padded.unverified.len(), 2);
+    }
+
+    #[test]
+    fn a_huge_delay_is_unsupported_not_a_panic() {
+        for written in [
+            "99999999999999999999m",
+            "99999999999999999999h",
+            "18446744073709551615m",
+        ] {
+            assert_eq!(
+                kind(with_delay(&format!("\"{written}\""))),
+                format!("delay \"{written}\" is too long"),
+                "{written}"
+            );
+        }
+        // The longest span is fine, one minute more is not.
+        assert!(with_delay("\"153722867280912m\"").is_ok());
+        assert!(with_delay("\"153722867280913m\"").is_err());
+    }
+
+    #[test]
+    fn a_delay_that_is_not_a_string_is_unsupported_not_the_default() {
+        for (written, shown) in [
+            ("30", "30"),
+            ("true", "true"),
+            ("[\"7m\"]", "[\"7m\"]"),
+            ("7.5", "7.5"),
+        ] {
+            assert_eq!(
+                kind(with_delay(written)),
+                format!("delay {shown} is not a duration in m or h"),
+                "{written}"
+            );
+        }
+    }
+
+    fn sequence_with(threshold: &str, group_by: &str) -> Result<Extracted, Unsupported> {
+        run(
+            &format!(
+                r#"{{"sequences":[{{"query":"a","name":"s",{group_by}"threshold":{threshold}}}]}}"#
+            ),
+            "null",
+        )
+    }
+
+    #[test]
+    fn a_threshold_that_is_not_a_count_of_more_than_a_whole_number_is_unsupported() {
+        for (function, operator, value, shown) in [
+            (
+                "count",
+                "less_than",
+                "5",
+                "count events less_than 5 within 10m",
+            ),
+            (
+                "count",
+                "more_than",
+                "4.5",
+                "count events more_than 4.5 within 10m",
+            ),
+            (
+                "count",
+                "more_than",
+                "-1",
+                "count events more_than -1 within 10m",
+            ),
+            (
+                "unique_count",
+                "more_than",
+                "5",
+                "unique_count events more_than 5 within 10m",
+            ),
+            (
+                "sum",
+                "more_than",
+                "100",
+                "sum events more_than 100 within 10m",
+            ),
+            ("count", "in", "[1,2]", "count events in [1,2] within 10m"),
+        ] {
+            let threshold = format!(
+                r#"{{"function":"{function}","operator":"{operator}","value":{value},"within":"10m"}}"#
+            );
+            assert_eq!(
+                kind(sequence_with(&threshold, r#""group_by":["user"],"#)),
+                format!(
+                    "sequences[0] s: threshold ({shown}) is not modelled, only a count of more \
+                     than a whole number is, and a per-group alert without its condition would \
+                     over-count"
+                ),
+                "{function} {operator} {value}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_threshold_beside_a_correlation_is_unsupported() {
+        let result = run(
+            r#"{"sequences":[{"query":"a","name":"x","threshold":{"function":"count","operator":"more_than","value":9,"within":"5m"}},{"query":"b"}],"correlation":{"within":"1h"}}"#,
+            "null",
+        );
+        assert_eq!(
+            kind(result),
+            "sequences[0] x: threshold (count events more_than 9 within 5m) is not modelled, not \
+             beside a correlation, where the sequence would alert without its condition"
+        );
+        // The second sequence's threshold names index 1 and its position label.
+        let result = run(
+            r#"{"sequences":[{"query":"a"},{"query":"b","threshold":{"function":"sum","field":"bytes","operator":"more_than","value":1,"within":"5m"}}],"correlation":{"within":"1h"}}"#,
+            "null",
+        );
+        assert!(
+            kind(result).starts_with("sequences[1] sequence_2: threshold (sum bytes more_than 1")
+        );
+    }
+
+    #[test]
+    fn a_count_threshold_with_a_group_by_is_per_group_and_without_one_is_per_run() {
+        let threshold = r#"{"function":"count","operator":"more_than","value":4,"within":"10m"}"#;
+        let grouped = sequence_with(threshold, r#""group_by":["user"],"#)
+            .unwrap()
+            .model;
+        assert_eq!(grouped.unit, Unit::PerGroup);
+        assert_eq!(grouped.group_by, ["user"]);
+        let ungrouped = sequence_with(threshold, "").unwrap().model;
+        assert_eq!(ungrouped.unit, Unit::PerRun);
+        assert!(ungrouped.group_by.is_empty());
+        assert_eq!(ungrouped.correlation.map(|c| c.matches_required), Some(5));
+        let empty = sequence_with(threshold, r#""group_by":[],"#).unwrap().model;
+        assert_eq!(empty.unit, Unit::PerRun);
+    }
+
+    #[test]
+    fn multi_byte_names_fields_and_setup_are_kept_exactly() {
+        let extracted = run(
+            r#"{"sequences":[{"query":"a","name":"ブルート","group_by":["ユーザー"],"threshold":{"function":"count","operator":"more_than","value":2,"within":"5m"}}],"suppression":{"for":"1h","group_by":["ホスト"]}}"#,
+            r#"{"test_mode":true,"テスト":"あ"}"#,
+        )
+        .unwrap();
+        assert_eq!(extracted.model.group_by, ["ユーザー"]);
+        assert_eq!(
+            extracted.model.correlation.map(|c| c.labels),
+            Some(vec!["ブルート".to_owned()])
+        );
+        assert_eq!(
+            extracted.model.suppression.map(|s| s.group_by),
+            Some(vec!["ホスト".to_owned()])
+        );
+        assert!(extracted.not_counted.is_some());
+        // A multi-byte unit or digit is refused, never sliced.
+        assert_eq!(
+            kind(with_delay("\"７m\"")),
+            "delay \"７m\" is not a duration in m or h"
+        );
+        assert_eq!(
+            kind(run(
+                r#"{"sequences":[{"query":"a"}],"suppression":{"for":"1時間"}}"#,
+                "null"
+            )),
+            "suppression.for \"1時間\" is not a duration in mhdw"
         );
     }
 }

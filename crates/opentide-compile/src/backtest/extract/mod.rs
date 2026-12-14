@@ -75,6 +75,21 @@ pub enum Unsupported {
     Kind(String),
 }
 
+/// The longest span, in seconds, a block's duration may name: the longest
+/// Graylog accepts (`MAX_DURATION_SECONDS`, whose milliseconds fit an `i64`),
+/// which is far past any vendor's own maximum. Past it deploy refuses the rule,
+/// and a run time less than it could not be subtracted from a timestamp.
+pub(super) const MAX_SPAN_SECONDS: u128 =
+    opentide_schema::objects::platform::graylog::MAX_DURATION_SECONDS;
+
+/// `seconds` as a span, or `None` past [`MAX_SPAN_SECONDS`].
+pub(super) fn bounded(seconds: u128) -> Option<Duration> {
+    if seconds > MAX_SPAN_SECONDS {
+        return None;
+    }
+    u64::try_from(seconds).ok().map(Duration::from_secs)
+}
+
 /// The schedule and alert model of `block`, a rule's `platform` block as
 /// `modifiers::rule_for_tenant` returns it for a tenant, with that tenant's
 /// `setup` (`tenant_setup`).

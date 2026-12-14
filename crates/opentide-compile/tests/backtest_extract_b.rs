@@ -218,22 +218,22 @@ fn run_directory(directory: &str, platform: PlatformId) -> usize {
 
 #[test]
 fn every_crowdstrike_fixture_extracts_to_its_expected_file() {
-    assert_eq!(run_directory("crowdstrike", PlatformId::Crowdstrike), 13);
+    assert_eq!(run_directory("crowdstrike", PlatformId::Crowdstrike), 18);
 }
 
 #[test]
 fn every_graylog_fixture_extracts_to_its_expected_file() {
-    assert_eq!(run_directory("graylog", PlatformId::Graylog), 15);
+    assert_eq!(run_directory("graylog", PlatformId::Graylog), 21);
 }
 
 #[test]
 fn every_exabeam_fixture_extracts_to_its_expected_file() {
-    assert_eq!(run_directory("exabeam", PlatformId::Exabeam), 18);
+    assert_eq!(run_directory("exabeam", PlatformId::Exabeam), 34);
 }
 
 #[test]
 fn every_google_secops_fixture_extracts_to_its_expected_file() {
-    assert_eq!(run_directory("google_secops", PlatformId::GoogleSecops), 13);
+    assert_eq!(run_directory("google_secops", PlatformId::GoogleSecops), 15);
 }
 
 /// The directories include exactly the four platforms this issue fills (other
@@ -276,48 +276,130 @@ fn every_url_source_is_the_vendors() {
     }
 }
 
-/// A known-bad input beside the good ones: a fixture that does not extract is
-/// in the expected set, with the reason, so a rule that fails is reported, not
-/// swallowed. Counted per platform.
+/// Every fixture that does not extract, with the reason it says.
+const UNSUPPORTED: [(&str, &str); 24] = [
+    ("crowdstrike/details_is_required", "details is required"),
+    (
+        "crowdstrike/frequency_that_is_not_a_duration_is_unsupported",
+        "schedule.frequency \"hourly\" is not a duration (30m, 1h, 7d)",
+    ),
+    (
+        "crowdstrike/start_after_end_is_unsupported",
+        "schedule.start 2026-03-05T00:00:00Z is not before schedule.end 2026-03-01T00:00:00Z: the rule never runs",
+    ),
+    (
+        "crowdstrike/start_equal_to_end_is_unsupported",
+        "schedule.start 2026-03-01T00:00:00Z is not before schedule.end 2026-03-01T00:00:00Z: the rule never runs",
+    ),
+    (
+        "crowdstrike/unknown_trigger_is_unsupported",
+        "details.trigger \"burst\" is neither summary nor verbose",
+    ),
+    (
+        "exabeam/delay_huge_in_hours_is_unsupported",
+        "delay \"99999999999999999999h\" is too long",
+    ),
+    (
+        "exabeam/delay_huge_in_minutes_is_unsupported",
+        "delay \"99999999999999999999m\" is too long",
+    ),
+    (
+        "exabeam/delay_that_is_not_a_duration_is_unsupported",
+        "delay \"1d\" is not a duration in m or h",
+    ),
+    (
+        "exabeam/delay_that_is_not_a_string_is_unsupported",
+        "delay 30 is not a duration in m or h",
+    ),
+    (
+        "exabeam/month_day_out_of_range_is_unsupported",
+        "schedule[0].days[0] 32 is not a day of the month from 1 to 31",
+    ),
+    (
+        "exabeam/month_without_days_or_last_day_is_unsupported",
+        "schedule[0].days is required",
+    ),
+    (
+        "exabeam/non_string_weekday_is_unsupported",
+        "schedule[0].days[0] 5 is not a weekday name",
+    ),
+    (
+        "exabeam/threshold_beside_a_correlation_is_unsupported",
+        "sequences[0] failures: threshold (count events more_than 9 within 5m) is not modelled, not beside a correlation, where the sequence would alert without its condition",
+    ),
+    (
+        "exabeam/threshold_that_is_not_a_count_is_unsupported",
+        "sequences[0] volume: threshold (sum bytes more_than 1000000 within 1h) is not modelled, only a count of more than a whole number is, and a per-group alert without its condition would over-count",
+    ),
+    (
+        "exabeam/time_the_model_refuses_is_unsupported",
+        "schedule[0].from \"25:00Z\" is not a time of day in UTC (08:00Z)",
+    ),
+    (
+        "exabeam/two_sequences_without_a_correlation_is_unsupported",
+        "correlation is required with two or more sequences",
+    ),
+    (
+        "exabeam/week_without_days_is_unsupported",
+        "schedule[0].days is required",
+    ),
+    (
+        "google_secops/unknown_run_frequency_is_unsupported",
+        "run_frequency \"WEEKLY\" is not LIVE, LIVE_CUSTOMIZABLE, HOURLY_CUSTOMIZABLE or DAILY",
+    ),
+    (
+        "google_secops/window_that_is_not_a_duration_is_unsupported",
+        "match.window \"soon\" is not a duration (30m, 2h)",
+    ),
+    (
+        "graylog/cron_without_window_is_unsupported",
+        "schedule.window is required with schedule.cron",
+    ),
+    (
+        "graylog/event_limit_zero_is_unsupported",
+        "event_limit 0 is not a whole number from 1 to 1000",
+    ),
+    (
+        "graylog/every_that_is_not_a_duration_is_unsupported",
+        "schedule.every \"often\" is not a duration (5m, 1h)",
+    ),
+    (
+        "graylog/invalid_cron_is_unsupported",
+        "schedule.cron \"*/5 * * * *\" is not a Quartz expression of 6 or 7 fields",
+    ),
+    (
+        "graylog/unknown_timezone_is_unsupported",
+        "schedule.timezone \"Mars/Phobos\" is not an IANA time zone",
+    ),
+];
+
+/// A known-bad input beside the good ones: every fixture that does not extract
+/// is in this table with its exact reason, so a wrong reason fails and a
+/// fixture that starts to extract (or stops) is noticed.
 #[test]
-fn the_unsupported_fixtures_say_why() {
-    let expected = [
-        ("crowdstrike", 3),
-        ("graylog", 2),
-        ("exabeam", 2),
-        ("google_secops", 2),
-    ];
-    for (directory, count) in expected {
-        let mut unsupported = 0;
+fn the_unsupported_fixtures_say_exactly_why() {
+    let mut found = Vec::new();
+    for (directory, _, _) in PLATFORMS {
         for path in cases(directory) {
             if !has_extension(&path, "json") {
                 continue;
             }
             let value: Value = serde_json::from_str(&fs::read_to_string(&path).unwrap()).unwrap();
             if let Some(reason) = value.get("unsupported") {
-                assert!(
-                    reason.as_str().is_some_and(|reason| reason.len() > 10),
-                    "{}",
-                    path.display()
-                );
-                assert!(
-                    path.file_name()
-                        .unwrap()
-                        .to_string_lossy()
-                        .contains("unsupported")
-                        || path
-                            .file_name()
-                            .unwrap()
-                            .to_string_lossy()
-                            .contains("required"),
-                    "{}: an unsupported case is named for it",
-                    path.display()
-                );
-                unsupported += 1;
+                let name = path.file_stem().unwrap().to_string_lossy();
+                found.push((
+                    format!("{directory}/{name}"),
+                    reason.as_str().unwrap().to_owned(),
+                ));
             }
         }
-        assert_eq!(unsupported, count, "{directory}");
     }
+    let expected: Vec<(String, String)> = UNSUPPORTED
+        .iter()
+        .map(|(name, reason)| ((*name).to_owned(), (*reason).to_owned()))
+        .collect();
+    found.sort();
+    assert_eq!(found, expected);
 }
 
 /// Every guardrail extraction carries is unverified except SecOps's, and the

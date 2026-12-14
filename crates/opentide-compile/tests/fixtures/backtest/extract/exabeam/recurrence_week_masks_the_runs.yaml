@@ -1,25 +1,12 @@
 # Source: https://docs.exabeam.com/en/threat-detection-management/all/threat-detection-management-guide/correlation-rules/create-correlation-rules/correlation-rule-evaluation-delay.html
 # Source: https://developers.exabeam.com/exabeam/reference/search-2
 # Spec: specs/backtest.md, Schedules and runs; RFC 0023 Appendix A
-# Behaviour: schedule recurrences are a mask over the 4-minute runs, not a schedule of their own: a daily window, weekdays, a monthly window and a range of weekdays, all in UTC.
+# Behaviour: A week recurrence lists its weekdays in the order written.
 block:
   schedule:
-    - every: day
-      from: "08:00Z"
-      to: "17:00Z"
     - every: week
-      from: "8:00Z"
+      from: "08:00Z"
       to: "18:00Z"
       days: [saturday, sunday]
-    - every: month
-      from: "00:00Z"
-      to: "06:00Z"
-      days: [1, 15]
-      last_day: true
-    - every: days
-      from: "22:00Z"
-      to: "23:00Z"
-      first: monday
-      last: friday
   sequences:
     - query: 'event_type = "login-failure"'

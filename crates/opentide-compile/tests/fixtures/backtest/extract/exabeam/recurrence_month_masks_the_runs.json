@@ -28,16 +28,14 @@
     "lookback_seconds": 240,
     "mask": {
       "expressions": [
-        "day 08:00Z-17:00Z",
-        "week saturday,sunday 8:00Z-18:00Z",
-        "month 1,15,last 00:00Z-06:00Z",
-        "days monday-friday 22:00Z-23:00Z"
+        "month 1,15 00:00Z-06:00Z"
       ],
       "zone": "UTC"
     }
   },
   "source_note": null,
   "unverified": [
+    "whether a recurrence's end is inclusive is not confirmed by a vendor source",
     "the rule is modelled as stopped past 50 triggers in 5 minutes, which is never reported as would_deactivate; 500 sequence matches in 5 minutes is not modelled (unverified, RFC 0023 question 16)"
   ]
 }

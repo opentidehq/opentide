@@ -1,14 +1,13 @@
 # Source: https://developer.crowdstrike.com/ngsiem/correlation-rules/
 # Source: https://developer.crowdstrike.com/cac/terraform/provider/next-gen-siem/resources/correlation-rule/
 # Spec: specs/backtest.md, Schedules and runs; RFC 0023 Appendix A
-# Behaviour: schedule.start after schedule.end is taken as written (validate reports it): the Active span holds no instant, so no run falls in it.
+# Behaviour: schedule.start with a date only: deploy's fix_datetime reads it as midnight UTC.
 block:
   query: "#event_simpleName=ProcessRollup2"
   schedule:
     frequency: 1h
     lookback: 1h
-    start: "2026-03-05T00:00:00Z"
-    end: "2026-03-01T00:00:00Z"
+    start: "2026-03-01"
   details:
     trigger: summary
     outcome: detection
