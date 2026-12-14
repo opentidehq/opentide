@@ -349,7 +349,7 @@ a lookup file, a context table) is `Unknown`, and `Unsupported` to rebase where 
 |---|---|---|---|---|
 | CQL | filters, `case`/`match`, `:=`, calls of per-event functions | an aggregating function, `[count()]`, `join`, `selfJoinFilter`, `sample`, `defineTable`, `remoteTable`, `head`/`tail`/`sort`/`top` | `now()` becomes epoch milliseconds; `start()`/`end()` are time-relative and `Unsupported` | every function of `data/catalogs/cql/functions.toml` is in `FUNCTIONS` |
 | Exabeam | a filter, `FROM`, `WHERE`, `SELECT` of fields and `RGX_EXTRACT`, `ORDER-BY` | `GROUP-BY`, `COUNT`/`MIN`/`MAX`/`SUM`/`AVG`, `SELECT DISTINCT`, `LIMIT`, `FOREACH` | none: absolute ranges only, so the text is its own rebase | the five aggregates and `RGX_EXTRACT` are in `COLUMN_FUNCTIONS` |
-| Lucene (Graylog, Carbon Black) | every query that parses (one grammar serves both dialects) | none: a Graylog aggregation is the block's `series`/`group_by`, which the alert model reads | no function; date math in a range bound, quoted or not, or after a comparison (`[now-1h TO now]`, `t:>now-1h`) is time-relative and `Unsupported` | the corpus (`tests/backtest_classify.rs`) |
+| Lucene (Graylog, Carbon Black) | every query that parses (one grammar serves both dialects) | none: a Graylog aggregation is the block's `series`/`group_by`, which the alert model reads | no function; date math in a range bound, quoted or not, or after a comparison, quoted or not, behind any modifier or group (`[now-1h TO now]`, `t:>now-1h`, `NOT t:>="now-1d"`, `t:(>="now-1d")`) is time-relative and `Unsupported` | the corpus (`tests/backtest_classify.rs`) |
 
 SentinelOne's PowerQuery and Datadog's search syntax need no classification: their plan is always `Estimate`
 (streaming), and neither is a language of this crate. This issue adds none.
@@ -369,10 +369,10 @@ names no useful source: never a partial filter.
 
 | Language | Sources | `count_query` | `None` when |
 |---|---|---|---|
-| KQL | `Shape.tables`, once each (a `let`-bound name is not one) | `['T'] \| count`, or `union ['A'], ['B'] \| count`; names are always bracket-quoted | no table (`print`, `datatable`); a wildcard (`*`, `Sign*`, a `union` or `search` leg), a table of another database, a stored function or `table()` (a quoted wildcard would count 0, and the others are sources the shape does not list); no parse |
+| KQL | `Shape.tables`, once each (a `let`-bound name is not one) | `['T'] \| count`, or `union ['A'], ['B'] \| count`; names are always bracket-quoted | no table (`print`, `datatable`); a wildcard (`*`, `Sign*`, a `union` or `search` leg), a table of another database, a stored function, `table()`, `external_table()`, `materialized_view()`, a `let` function or an alias of one called with an argument (which may be a table), an `as` alias in any case, a piped `find`, or the subquery of a `partition` or `mv-apply` (which the parser reads as an unknown operator) (a quoted wildcard would count 0, and the others are sources the shape does not list or names it takes for tables); no parse |
 | SPL | the `index=` (or `index IN (...)`) values of the first search, else `sourcetype=`, else `source=`; `(index=a OR index=b)` is two | those terms with the narrowing ones, `\| stats count` | `index=*`; a negated or non-equality term; two of the primary field; a top-level `OR`; a first stage that is not a search; a subsearch, `join`, `append`, `appendcols`, `union`, `multisearch`, `tstats`, `from`, a lookup or a macro anywhere (another source) |
-| CQL | the leading `#repo=` / `#type=` tags, as one entry | `<tags> \| count()` | the query starts with a free-text term, a field or another tag; `#repo=*`; a repeated tag; `join`, `selfJoin`, `selfJoinFilter`, `correlate`, `defineTable`, `readFile`, a saved query, a parameter or an unknown function anywhere |
-| Exabeam | the `product` values of the first statement (else `vendor`) | the `product` and `vendor` terms, joined with `AND` | no top-level conjunct on either field; two of the primary field; a comparison, range or negated term |
+| CQL | the leading `#repo=` / `#type=` tags, as one entry | `<tags> \| count()` | the query starts with a free-text term, a field or another tag; `#repo=*`; a repeated tag; `join`, `selfJoin`, `selfJoinFilter`, `correlate`, `defineTable`, `readFile`, `readPersistedAggregation`, a saved query, a parameter or an unknown function anywhere |
+| Exabeam | the `product` values of the first filter of the first statement (else `vendor`) | the `product` and `vendor` terms of that filter, joined with `AND` | no top-level conjunct on either field; two of the primary field; a comparison, range or negated term; the filter follows a `GROUP-BY`, `LIMIT`, aggregate or `DISTINCT`; a column is aliased as `product` or `vendor` |
 | Lucene (Graylog, Carbon Black) | none | none: the query is the detection logic | always. The Graylog backtester counts its streams; Carbon Black's reports that it cannot say |
 
 **Exabeam's `|`.** Between statements it is a pipeline, not a union: each statement works on the output of the one
@@ -573,6 +573,7 @@ Sysdig and Bitdefender stay `Unsupported::Platform` in their files.
 |---|---|
 | Elastic `type: machine_learning` | an Elastic machine_learning rule depends on an anomaly job's state, which only the vendor's engine replays (RFC 0023 A.13) |
 | Splunk finding-based (risk) detection | a Splunk finding-based (risk) detection is built on other rules' alerts, which a backtest does not replay (specs/backtest.md, Scope) |
+| Splunk search that may read the risk index through a macro or a value the tree cannot resolve | splunk_risk_unresolved: a Splunk search may read the risk index through a macro or a value that cannot be resolved offline, so it is not backtested (specs/backtest.md, Scope) |
 | Datadog `queries[].from: signals` | a Datadog rule with a from: signals query is built on other rules' signals, which a backtest does not replay (specs/backtest.md, Scope) |
 | Datadog `detection.method: third_party` | a Datadog third_party rule is built on another product's findings, which a backtest does not replay (specs/backtest.md, Scope) |
 | Datadog `detection.method: anomaly` | a Datadog anomaly rule depends on a learned baseline, which only the vendor's engine replays (RFC 0023 A.13) |
@@ -585,11 +586,31 @@ Each has a near miss that is replayed: a Datadog `logs`, `audit` or `events` que
 `threshold`, `new_value` and `sequence` (the model's `SOURCES` is walked by a test), an Elastic `query` rule, a
 Splunk search of `index=risky`, and a rule that only raises risk (`actions.risk`); equal SentinelOne counts.
 
-**A Splunk risk detection is recognised by its search**, since the block has no field that says it is
-finding-based: `index=risk` (blanks around `=` and `:`, any case, `index IN (..., risk)`), `datamodel Risk`,
-`datamodel=Risk`, `datamodel:Risk.All_Risk` and the macros `` `get_risk...` ``. Known holes, which are replayed and
-counted: any other macro that expands to the risk index, a subsearch that reads the index through a lookup, and an
-index name built by `eval`. The better fix is to read the SPL syntax tree, which is a later change.
+**A Splunk risk detection is recognised on the SPL syntax tree** (`opentide_spl::syntax_tree`; the block has no
+field that says it is finding-based, so the search is what is read, #3716). A literal `risk` as the value of
+`index` (`index=risk`, `index = "risk"`, `index IN (main, risk)`, `| metadata index=risk`) and the data model
+`Risk` (`| tstats ... from datamodel=Risk.All_Risk`, `| from datamodel:Risk.All_Risk`,
+`| from datamodel = Risk.All_Risk`, `| datamodel Risk ...`) are `SPLUNK_RISK`. So is any glob, quoted or not, that
+matches `risk` and has at least one literal character in it: `risk*`, `ri*k`, `ri?k`, `?isk`, `*isk`, `ri*`, `r*`.
+The price is an over-refusal on purpose: `index=r*` meant for `router` is refused, because the other side of the
+choice is replaying a risk read. `risky`, `riskless`, `risk-archive`, `risk?` and `ma*` are other indexes and are
+replayed. A string or a comment that says `index=risk` is not a read.
+
+Where the tree cannot resolve what is read, the safe side is `splunk_risk_unresolved`: a macro whose name has `risk`
+in it, an `index` or `datamodel` that is not a literal (a `$token$`, a macro such as
+``| tstats ... from datamodel=`my_dm` `` or the quoted ``datamodel="`m`"``, an `eval`), a subsearch that returns the
+field `index`, and a search that does not parse, which is read as text (so a string or a comment can match there).
+A glob with no literal character (`*`, `????`) matches every index, so it is `splunk_risk_unresolved` only when the
+search also reads risk events: a field whose last dotted segment is `risk_object`, `risk_score`, `risk_message` or
+`risk_object_type`, or whose name ends in `risk_score` (`All_Risk.risk_score`, `calculated_risk_score`), or a
+`sourcetype` given as a glob with a literal character or in an `IN` list that matches `stash` (`stash*`,
+`IN (stash)`). A plain `index=*` rule is replayed: a known hole.
+
+Holes that remain, replayed and counted: a macro with no `risk` in its name that expands to the risk index, a
+subsearch that returns an index by another name (`rename`, `return`), an index reached through a lookup, an
+`index=*` rule with no risk-event field, and a search that names the risk index only inside a string handed to
+`map` (``| map search="search index=risk"``): the Splunk backtester's writing guard refuses `map` at replay, so
+that search is never run.
 
 **The learned methods.** A Datadog `anomaly` or `impossible_travel` rule, and an Elastic `machine_learning` rule, are
 `native` only where the vendor's engine replays them (Datadog's historical job, 11j; Elastic's rule preview, 11b
