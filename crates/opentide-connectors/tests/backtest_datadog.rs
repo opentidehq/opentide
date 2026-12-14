@@ -1655,6 +1655,8 @@ fn the_platform_hands_out_this_backtester_with_the_vendors_limits() {
     assert_eq!(limits.native_chunk, None);
     assert_eq!(limits.concurrency, 2);
     assert_eq!(limits.per_minute, Some(4));
+    assert_eq!(limits.request_timeout, Duration::from_secs(90));
+    assert_eq!(limits.request_timeout, AGGREGATE_WAIT);
     assert!(platform.alert_store().is_none());
 }
 

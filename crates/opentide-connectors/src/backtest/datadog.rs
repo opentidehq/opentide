@@ -273,6 +273,7 @@ impl Backtester for DatadogBacktest {
             native_chunk: None,
             concurrency: CONCURRENCY,
             per_minute: Some(4),
+            request_timeout: AGGREGATE_WAIT,
         }
     }
 
