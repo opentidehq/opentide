@@ -33,6 +33,9 @@ opentide-analysis.workspace = true
 opentide-cql.workspace = true
 opentide-esql.workspace = true
 opentide-spl.workspace = true
+# Google SecOps' backtest reads the rule's own `events` block off the YARA-L tree
+# for its data-presence count (06b leaves YARA-L with no source filter).
+opentide-yaral.workspace = true
 # `kql_with_limit` reads a control command off the query's parse tree (#2798).
 opentide-kql.workspace = true
 # The request and answer types under the transport (src/transport.rs): reqwest's own.

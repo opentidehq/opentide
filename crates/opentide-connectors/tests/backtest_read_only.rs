@@ -295,7 +295,34 @@ fn the_tree_is_scanned_and_the_specs_endpoints_are_forbidden() {
         ]
     );
     assert_eq!(forbidden("graylog.rs"), ["events/definitions"]);
-    assert_eq!(forbidden("google_secops.rs"), ["retrohunts"]);
+    assert_eq!(
+        forbidden("google_secops.rs"),
+        [
+            "retrohunts",
+            "legacyCreateRetrohunt",
+            "legacyUpdateAlert",
+            "/cases",
+            "/rules",
+            "legacyCreateOrUpdateRule",
+            "create_request",
+            "update_text_request",
+            "update_scope_request",
+            "deployment_request",
+            "archived_request",
+            "delete_request",
+            ".create(",
+            ".update_text(",
+            ".update_scope(",
+            ".update_deployment(",
+            ".set_archived(",
+            ".delete(",
+            "referenceLists",
+            "dataTables",
+            "Method::PUT",
+            "Method::DELETE",
+            "Method::PATCH",
+        ]
+    );
     assert_eq!(forbidden("microsoft_defender.rs"), ["detectionRules"]);
     assert_eq!(forbidden("datadog.rs"), ["siem-historical-detections"]);
     // The shared files answer to all of them together.
