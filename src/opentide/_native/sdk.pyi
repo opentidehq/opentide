@@ -10,7 +10,7 @@ operations, and [`SdkError`].
 
 from _typeshed import SupportsGetItem
 from collections.abc import Awaitable
-from typing import Final, SupportsFloat, SupportsIndex, final
+from typing import Any, Final, SupportsFloat, SupportsIndex, final
 
 __all__ = ["SdkError", "Canceller", "Connection", "TenantConfig", "Workspace", "backtest_plan", "capabilities", "platforms", "run_json"]
 
@@ -43,7 +43,7 @@ class Connection:
     credentials resolved. Secrets never reach a message or a `repr`.
     """
     def __repr__(self, /) -> str: ...
-    def backtest(self, /, rule: str, *, window: str | None = None, from_date: str | None = None, to_date: str | None = None, max_queries_per_rule: SupportsIndex = 200, phases: SupportsIndex = 1, timeout: SupportsFloat | SupportsIndex | None = None, budget_daily_mean: SupportsFloat | SupportsIndex | None = None, budget_daily_peak: SupportsIndex | None = None, compiled: str | None = None, now: str | None = None, path: str | None = None) -> Awaitable[str]:
+    def backtest(self, /, rule: str, *, window: str | None = None, from_date: str | None = None, to_date: str | None = None, max_queries_per_rule: Any | None = None, phases: Any | None = None, timeout: Any | None = None, budget_daily_mean: Any | None = None, budget_daily_peak: Any | None = None, compiled: str | None = None, now: str | None = None, path: str | None = None) -> Awaitable[str]:
         """
         Measures the rule *rule* (a rule document, YAML text) on the tenant
         (`opentide backtest`): an awaitable of the result's document as JSON
@@ -232,7 +232,7 @@ class Workspace:
         exit_code}`, as JSON.
         """
 
-def backtest_plan(rule_yaml: str, platform: str, *, window: str | None = None, from_date: str | None = None, to_date: str | None = None, max_queries_per_rule: SupportsIndex = 200, phases: SupportsIndex = 1, now: str | None = None, path: str | None = None) -> str:
+def backtest_plan(rule_yaml: str, platform: str, *, window: str | None = None, from_date: str | None = None, to_date: str | None = None, max_queries_per_rule: Any | None = None, phases: Any | None = None, now: str | None = None, path: str | None = None) -> str:
     """
     How *rule* (a rule document, YAML text) would be measured on *platform*,
     offline: no tenant, no credential, no network. The plan's document as

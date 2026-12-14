@@ -349,6 +349,7 @@ class _PartlyDoneDeployer:
             [("platform", "sysdig"), ("tenant", "soc")],
             json.dumps(partial),
             [("sysdig_policy_missing", "policy p is missing", None, [("detail", "p")])],
+            [],
         )
 
 
