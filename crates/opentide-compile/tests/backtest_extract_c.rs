@@ -397,32 +397,87 @@ fn the_reasons_are_listed_in_the_internal_docs() {
     }
 }
 
-/// A known-bad input beside the good ones: a fixture that does not extract
-/// says why, so a rule that fails is reported, not swallowed.
+/// Every fixture that does not extract, with its exact reason: a rewording or
+/// a rule that stops being refused is a change here.
 #[test]
-fn the_unsupported_fixtures_say_why() {
-    let mut unsupported = 0;
-    for (directory, _) in PLATFORMS
-        .iter()
-        .map(|(d, p)| (*d, *p))
-        .chain([(MIXED, PlatformId::Sysdig)])
-    {
+fn the_unsupported_fixtures_say_exactly_why() {
+    let mut found = Vec::new();
+    for directory in ["datadog", "sentinel_one", "carbon_black", MIXED] {
         for path in cases(directory) {
             if path.extension().is_none_or(|extension| extension != "json") {
                 continue;
             }
             let value: Value = serde_json::from_str(&fs::read_to_string(&path).unwrap()).unwrap();
             if let Some(reason) = value.get("unsupported") {
-                assert!(
-                    reason.as_str().is_some_and(|reason| reason.len() > 10),
-                    "{}",
-                    path.display()
-                );
-                unsupported += 1;
+                let name = path.file_stem().unwrap().to_string_lossy();
+                found.push((
+                    format!("{directory}/{name}"),
+                    reason.as_str().unwrap().to_owned(),
+                ));
             }
         }
     }
-    assert_eq!(unsupported, 14);
+    found.sort();
+    let expected: Vec<(String, String)> = [
+        ("datadog/anomaly_is_unsupported", anomaly("anomaly")),
+        (
+            "datadog/from_signals_is_unsupported",
+            unsupported::DATADOG_SIGNALS.to_owned(),
+        ),
+        (
+            "datadog/impossible_travel_is_unsupported",
+            anomaly("impossible_travel"),
+        ),
+        (
+            "datadog/scheduled_new_value_has_no_window",
+            "a scheduled new_value rule has no detection.window to read".to_owned(),
+        ),
+        (
+            "datadog/third_party_is_unsupported",
+            unsupported::DATADOG_THIRD_PARTY.to_owned(),
+        ),
+        (
+            "datadog/window_is_not_a_datadog_window",
+            "detection.window \"7m\" is not a Datadog window".to_owned(),
+        ),
+        (
+            "sentinel_one/cool_off_that_is_not_minutes_or_hours",
+            "condition.cool_off \"30s\" is not a duration in minutes (30m) or hours (2h)"
+                .to_owned(),
+        ),
+        (
+            "sentinel_one/correlation_without_sub_queries",
+            "condition.correlation.sub_queries is required".to_owned(),
+        ),
+        (
+            "sentinel_one/unknown_condition_type",
+            "condition.type \"Behavioral\" is not Single Event or Correlation".to_owned(),
+        ),
+        (
+            "unsupported/bitdefender_has_no_backtest",
+            "bitdefender has no backtest".to_owned(),
+        ),
+        (
+            "unsupported/harfanglab_has_no_backtest",
+            "harfanglab has no backtest".to_owned(),
+        ),
+        (
+            "unsupported/splunk_risk_data_model",
+            unsupported::SPLUNK_RISK.to_owned(),
+        ),
+        (
+            "unsupported/splunk_risk_index",
+            unsupported::SPLUNK_RISK.to_owned(),
+        ),
+        (
+            "unsupported/sysdig_has_no_backtest",
+            "sysdig has no backtest".to_owned(),
+        ),
+    ]
+    .into_iter()
+    .map(|(name, reason)| (name.to_owned(), reason))
+    .collect();
+    assert_eq!(found, expected);
 }
 
 // ---------------------------------------------------------------------------

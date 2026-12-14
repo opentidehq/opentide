@@ -348,7 +348,9 @@ a change to the scaffold's type, which the orchestrator owns.
   in UTC only, since the workspace's `jiff` has no time-zone database: another zone is said, not converted.
   One case with one whole-number comparison of one query is the `Trigger`; several cases or a compound condition
   leave it to the replay (said). Every rule dedups by `OpenSignal { keep_alive, max_duration }`;
-  `signal.group_by` narrower than the queries' is said. `downgrade_non_production` is never read.
+  `signal.group_by`, when set, is the model's `group_by` (open signals are keyed on it, 05b); one coarser than the
+  queries' is said, since the trigger is then counted per signal group. A `sequence`'s single `within` is the sum of
+  the steps' `within` (a step with none counts its own `window`), checked, and its lookback is the longest step `window`. `downgrade_non_production` is never read.
 - **SentinelOne.** Streaming on the event clock. `Single Event` is one alert per event; `Correlation` is a
   `Correlation` over `sub_queries` (labels `sub_query_<n>`), `time_window` and `match_in_order`, with
   the largest `matches_required` (the type holds one count; different counts are said). `cool_off` is read from the
@@ -356,3 +358,62 @@ a change to the scaffold's type, which the orchestrator owns.
   is whole-rule for `Single Event`, per entity for a `Correlation`, both said.
 - **Carbon Black.** Streaming on the event clock, `Dedup::ByColumns(["threat_id"])` (unverified, RFC question 14),
   30 days of events. The rolling hour has no place in the model and is said.
+
+## 04b. Schedule and alert model: CrowdStrike, Graylog, Exabeam, Google SecOps
+
+Issue [#3638](https://github.com/opentidehq/opentide/issues/3638) fills `extract/{crowdstrike,graylog,exabeam,google_secops}.rs`.
+`Extracted` and `Schedule` are unchanged: CrowdStrike's span is `Interval.active`, Exabeam's recurrences are
+`Interval.mask`. Like 04a, each reads the block as `rule_for_tenant` yields it. A span past 9,223,372,036,854,775
+seconds (Graylog's `MAX_DURATION_SECONDS`, which deploy refuses) is `Unsupported::Kind` on all four, never a panic.
+
+**What each platform reads from the tenant's `setup`, and through which function.** Where deploy has a read, extraction
+calls the same function, so the two cannot drift:
+
+| Platform | Setting | Shared function |
+|---|---|---|
+| Graylog | `streams`, the default when a block lists none | `compile::graylog::default_streams` (used by deploy's `stream_aliases`) |
+| Exabeam | `test_mode`, the default when a block sets none | `compile::exabeam::setup_test_mode` (used by `tenant_test_mode`) |
+| Google SecOps | `alerting`, on unless the strategy is `PREVIEW` | `compile::google_secops::alerting_on` (used by `run_state`); extraction calls it with `RELEASE`, since it is called with the released block |
+| CrowdStrike | none | `compile::crowdstrike::fix_datetime` reads `start` and `end` |
+
+**Per platform.**
+
+- **CrowdStrike.** `frequency` and `lookback` through `opentide_core::duration`, event clock, no delay. `start` and `end`
+  become an `Active` span; a `start` that is not before the `end` is `Unsupported` (an empty rule would measure 0 alerts
+  and pass the gate). `summary` is one outcome per run, `verbose` one per row capped at 50, past it dropped. The
+  guardrail (50 outcomes a day, 100 at 24 h or longer) is `verified: false`, and a frequency under 5 m or a lookback over
+  168 h is extracted with a line naming the rule's own value.
+- **Graylog.** `every` (5 m), `window` (= `every`), or `cron` with `timezone` (UTC) and a required `window`; the cron
+  goes through `cron_ok` and the zone through `timezone_ok`. A window longer than `every` hops, and **the hop count is
+  `ceil(window / every)`**: the model is `Dedup::None`, so each run raises its own events, and the plan's
+  `source_note` says how many runs read a message. A filter is `PerResult` capped at `event_limit` (1 to 1,000, 100
+  when unset, past it dropped; 0 or more than 1,000 is `Unsupported`). An aggregation is `PerGroup` or, with no
+  `group_by`, `PerRun`; its `condition` is the backtester's to evaluate and is named in `unverified`. `alert: false` is
+  `not_counted`.
+- **Exabeam.** 4 m over 4 m, `delay` as written (7 m when absent, null or empty; a delay that is not a string, not `m` or
+  `h`, or too long is `Unsupported`), event clock. `schedule` recurrences are a `Mask`, one expression each, all UTC.
+  Each is read into a typed value and written in one form:
+
+  | `every` | expression |
+  |---|---|
+  | `day` | `day 08:00Z-17:00Z` (times padded to `HH:MMZ`) |
+  | `week` | `week monday,friday 08:00Z-17:00Z` |
+  | `month` | `month 1,15,last 08:00Z-17:00Z` (`last` for `last_day: true`) |
+  | `days` | `days monday-friday 08:00Z-17:00Z` |
+
+  A time the model's pattern refuses (`recurrence_time_ok`), a `week` or `month` with no days, a day that is not a
+  weekday name or a whole number from 1 to 31, and a missing key are `Unsupported` with the path. The end's
+  inclusiveness and an overnight span (`from` later than `to`) are `unverified`. Only `count more_than N` is modelled,
+  on a rule with one sequence: a `Correlation` of N + 1 matches within the threshold's `within`, `PerGroup` with a
+  `group_by`, else `PerRun`. Any other threshold, and any threshold beside a correlation, is `Unsupported`: a
+  per-group alert without its condition over-counts, which fails a pull request for alerts never raised. Two or more
+  sequences are an ordered `Correlation` over `correlation.within`. `outcome = none` and `test_mode` are `not_counted`.
+  The guardrail is `verified: false`.
+- **Google SecOps.** Each `run_frequency` and what it records: `LIVE` streaming; `LIVE_CUSTOMIZABLE` streaming delayed
+  by `late_arriving_data_adjustment`; `HOURLY_CUSTOMIZABLE` every hour over `match.window`, delayed likewise (a window
+  under an hour names the gap); `DAILY` every 24 h. The late-data and enrichment settings are read and noted for the two
+  customizable frequencies only. Unset follows the rule's shape and says it is unverified. `alerting` off is
+  `not_counted`. The 10,000-a-day guardrail is verified, as the RFC states it. A retrohunt is never named.
+
+**Fixtures.** Same layout and rules as 04a, run by `tests/backtest_extract_b.rs`; every `# Source:` host is the vendor's
+and every fixture that does not extract has its exact reason pinned in `the_unsupported_fixtures_say_exactly_why`.

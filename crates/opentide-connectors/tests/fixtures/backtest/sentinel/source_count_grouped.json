@@ -1,0 +1,30 @@
+{
+  "synthetic": true,
+  "answer": {
+    "tables": [
+      {
+        "name": "PrimaryResult",
+        "columns": [
+          {
+            "name": "EventID",
+            "type": "long"
+          },
+          {
+            "name": "count_",
+            "type": "long"
+          }
+        ],
+        "rows": [
+          [
+            4625,
+            1200000
+          ],
+          [
+            4624,
+            640233
+          ]
+        ]
+      }
+    ]
+  }
+}

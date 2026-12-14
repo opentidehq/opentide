@@ -16,8 +16,7 @@
       }
     },
     "group_by": [
-      "@usr.name",
-      "@network.client.ip"
+      "@usr.name"
     ],
     "guardrail": null,
     "suppression": null,
@@ -39,6 +38,6 @@
   "source_note": "the queries read: a from logs",
   "unverified": [
     "a real-time rule slides its 300-second window continuously; the model reads consecutive windows of that length",
-    "signal.group_by [\"@usr.name\"] narrows the signal beyond the queries' group_by [\"@usr.name\", \"@network.client.ip\"]: the model keeps one open signal for each of the queries' groups"
+    "signal.group_by [\"@usr.name\"] is coarser than the queries' group_by [\"@usr.name\", \"@network.client.ip\"]: the model counts and keeps one open signal for each of signal.group_by"
   ]
 }

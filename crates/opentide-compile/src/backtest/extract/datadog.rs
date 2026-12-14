@@ -122,17 +122,22 @@ pub(super) fn extract(block: &Json, tenant_setup: &Json) -> Result<Extracted, Un
         keep_alive,
         max_duration,
     };
+    // Open signals are keyed on the model's `group_by`, so `signal.group_by`
+    // is the model's when the block sets it.
     let signal_by = strings(signal.and_then(|signal| signal.get("group_by")));
-    if signal_by
-        .iter()
-        .any(|field| !model.group_by.contains(field))
-        || (!signal_by.is_empty() && signal_by.len() != model.group_by.len())
-    {
-        unverified.push(format!(
-            "signal.group_by {signal_by:?} narrows the signal beyond the queries' group_by \
-             {:?}: the model keeps one open signal for each of the queries' groups",
-            model.group_by
-        ));
+    if !signal_by.is_empty() {
+        let finer = model
+            .group_by
+            .iter()
+            .any(|field| !signal_by.contains(field));
+        if finer {
+            unverified.push(format!(
+                "signal.group_by {signal_by:?} is coarser than the queries' group_by {:?}: the \
+                 model counts and keeps one open signal for each of signal.group_by",
+                model.group_by
+            ));
+        }
+        model.group_by = signal_by;
     }
 
     Ok(Extracted {
@@ -228,10 +233,13 @@ fn sequence(
         // Each later step follows the one before within `within`, else within
         // its own window.
         if index > 0 {
-            within += match step.get("within").filter(|value| !value.is_null()) {
+            let span = match step.get("within").filter(|value| !value.is_null()) {
                 Some(value) => window_text(value, &format!("detection.steps[{index}].within"))?,
                 None => window,
             };
+            within = within.checked_add(span).ok_or_else(|| {
+                Unsupported::Kind("detection.steps[].within add up to a span too long".to_owned())
+            })?;
         }
     }
     model.correlation = Some(Correlation {
@@ -564,21 +572,36 @@ mod tests {
     }
 
     #[test]
-    fn a_signal_group_by_that_is_a_subset_or_a_superset_is_said_and_an_equal_one_is_not() {
-        let said = |signal: &str| {
-            run(&format!(
+    fn the_signal_group_by_is_the_models_and_a_coarser_one_is_said() {
+        let read = |signal: &str| {
+            let extracted = run(&format!(
                 "queries:\n  - query: x\n    group_by: [u, ip]\ncases:\n  - condition: a > 1\nsignal:\n  group_by: {signal}\n"
             ))
-            .unwrap()
-            .unverified
-            .iter()
-            .any(|line| line.starts_with("signal.group_by"))
+            .unwrap();
+            let said = extracted
+                .unverified
+                .iter()
+                .any(|line| line.starts_with("signal.group_by"));
+            (extracted.model.group_by, said)
         };
-        assert!(said("[u]"), "a subset");
-        assert!(said("[u, ip, host]"), "a superset");
-        assert!(said("[u, host]"), "a different field");
-        assert!(!said("[ip, u]"), "the same fields");
-        assert!(!said("[]"), "none");
+        let names = |fields: &[&str]| fields.iter().map(|f| (*f).to_owned()).collect::<Vec<_>>();
+        assert_eq!(read("[u]"), (names(&["u"]), true), "a subset");
+        assert_eq!(
+            read("[u, host]"),
+            (names(&["u", "host"]), true),
+            "a different field"
+        );
+        assert_eq!(
+            read("[ip, u]"),
+            (names(&["ip", "u"]), false),
+            "the same fields"
+        );
+        assert_eq!(
+            read("[u, ip, host]"),
+            (names(&["u", "ip", "host"]), false),
+            "a superset"
+        );
+        assert_eq!(read("[]"), (names(&["u", "ip"]), false), "none");
     }
 
     #[test]
