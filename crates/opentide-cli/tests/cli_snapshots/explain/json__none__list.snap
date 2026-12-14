@@ -29,12 +29,36 @@ exit: 0
       "meaning": "A tenant refused the check itself, not a query: its credentials, or the account's rights on it."
     },
     {
+      "code": "backtest_duplicate_name",
+      "meaning": "Two `[[overrides]]` entries, or two `[[exceptions]]` entries, of one `backtest.toml` have the same `name`."
+    },
+    {
+      "code": "backtest_empty_conditions",
+      "meaning": "An `[[overrides]]` entry of `backtest.toml` has empty `conditions`, or an empty list in them, or sets no budget key."
+    },
+    {
+      "code": "backtest_exception_expired",
+      "meaning": "An `[[exceptions]]` entry's `expires` is before today (UTC): the exception no longer applies."
+    },
+    {
+      "code": "backtest_exception_incomplete",
+      "meaning": "An `[[exceptions]]` entry of `backtest.toml` has no `reason`, `owner` or `expires`, or sets no budget key."
+    },
+    {
+      "code": "backtest_exception_too_long",
+      "meaning": "An `[[exceptions]]` entry's `expires` is more than `max_exception_days` after today (UTC)."
+    },
+    {
       "code": "backtest_invalid_value",
-      "meaning": "A tenant's `[tenants.backtest]` value is of the wrong type or is a literal secret."
+      "meaning": "A value of `backtest.toml`, or of a tenant's `[tenants.backtest]` table, that is of the wrong type, out of range, or a literal secret; or a `backtest.toml` that is not valid TOML."
+    },
+    {
+      "code": "backtest_missing_key",
+      "meaning": "An `[[overrides]]` entry of `backtest.toml` has no `name` or no `conditions`, or an `[[exceptions]]` entry has no `name` or no `rule`."
     },
     {
       "code": "backtest_unknown_key",
-      "meaning": "A tenant's `[tenants.backtest]` table has a key it does not take."
+      "meaning": "A key that `backtest.toml`, or a tenant's `[tenants.backtest]` table, does not take."
     },
     {
       "code": "bitdefender_action_scope",
@@ -2477,13 +2501,13 @@ exit: 0
   "duration_ms": 0,
   "exit_code": 0,
   "failure": null,
-  "message": "616 diagnostic codes",
+  "message": "622 diagnostic codes",
   "next_actions": [],
   "ok": true,
   "schema_version": 1,
   "status": "completed",
   "summary": {
-    "codes": 616
+    "codes": 622
   }
 }
 

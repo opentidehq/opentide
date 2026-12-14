@@ -545,6 +545,7 @@ impl Validate for WorkspaceValidate<'_> {
             drift_policy: self.drift_policy,
             memo: None,
             stop: None,
+            today: None,
         });
         let objects = validation.summary.objects;
         let mut found = validation.report.issues;

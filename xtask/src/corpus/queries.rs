@@ -232,6 +232,7 @@ pub fn rust_report(dir: &Path, command: &[String]) -> Result<(Json, usize, usize
         drift_policy: None,
         memo: None,
         stop: None,
+        today: None,
     });
     Ok((
         serde_json::to_value(&validation.report)?,

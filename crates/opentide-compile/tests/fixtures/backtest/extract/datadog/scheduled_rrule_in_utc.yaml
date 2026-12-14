@@ -1,0 +1,15 @@
+# Source: https://docs.datadoghq.com/security/cloud_siem/historical_jobs/
+# Source: RFC 0023 Appendix A.6
+# Behaviour: schedule.rrule runs the rule at its recurrences, each over detection.window, from schedule.start
+block:
+  queries:
+    - query: "@evt.name:authentication @evt.outcome:error"
+      group_by: ["@usr.name"]
+  detection:
+    window: 1h
+  cases:
+    - condition: "a > 5"
+  schedule:
+    rrule: "FREQ=HOURLY;INTERVAL=1"
+    timezone: UTC
+    start: "2026-12-01T08:30:00"
