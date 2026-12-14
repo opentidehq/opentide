@@ -82,6 +82,24 @@ pub struct Selected {
     pub rules: Vec<Candidate>,
     /// Lines for the report's warnings.
     pub warnings: Vec<String>,
+    /// The change touches `.opentide/configurations/` (`--changed` only): every
+    /// result carries the note `config_changed`, because the configuration was
+    /// read from the base.
+    pub config_changed: bool,
+    /// What the head's `backtest.toml` holds, when the change touches it and
+    /// does not delete it: where a run reads the exceptions the change adds.
+    pub head_config: Option<String>,
+    /// The files the base holds in `.opentide/configurations/` (`--changed`
+    /// with a base): the configuration a run reads, so a change never judges
+    /// itself ([`super::trusted`]). `None` without a base, or off `--changed`.
+    pub trusted: Option<Vec<(String, Vec<u8>)>>,
+}
+
+/// Whether `path` (relative to the git top level) is in a workspace's
+/// `.opentide/configurations/` folder.
+fn in_configurations(path: &str) -> bool {
+    const FOLDER: &str = ".opentide/configurations/";
+    path.starts_with(FOLDER) || path.contains(&format!("/{FOLDER}"))
 }
 
 /// The rule `text` holds, as the file at `path`; `None` when it is not a rule
@@ -196,13 +214,20 @@ fn changed(workspace: &Workspace, cx: &Context<'_>) -> Result<Selected, Box<Repo
             .is_empty()
     };
     let (changed, note) = git::changed_rules(&root, cx.cwd, &lookup, source, &|path| {
-        is_rule(path) || path_is_nested(path, &folder)
+        is_rule(path) || path_is_nested(path, &folder) || in_configurations(path)
     })
     .map_err(|error| refused_by_git(&error))?;
-    let mut selected = Selected::default();
+    let trusted = git::base_files(&root, cx.cwd, &lookup, source, super::trusted::FOLDER)
+        .map_err(|error| refused_by_git(&error))?;
+    let mut selected = Selected {
+        trusted,
+        config_changed: changed.iter().any(|file| in_configurations(&file.path)),
+        head_config: head_config(&changed),
+        ..Selected::default()
+    };
     let nested: Vec<&str> = changed
         .iter()
-        .filter(|rule| !is_rule(&rule.path))
+        .filter(|rule| !is_rule(&rule.path) && !in_configurations(&rule.path))
         .map(|rule| rule.path.as_str())
         .collect();
     if !nested.is_empty() {
@@ -241,6 +266,8 @@ fn changed(workspace: &Workspace, cx: &Context<'_>) -> Result<Selected, Box<Repo
             base,
         });
     }
+    trust_warnings(&mut selected);
+    pair_renames(&mut selected.rules);
     selected.rules.sort_by(|a, b| a.path.cmp(&b.path));
     tracing::info!(rules = selected.rules.len(), "backtest_scope_changed");
     let uncommitted: Vec<std::path::PathBuf> = selected
@@ -268,6 +295,77 @@ fn changed(workspace: &Workspace, cx: &Context<'_>) -> Result<Selected, Box<Repo
     Ok(selected)
 }
 
+/// What a run says about the configuration it reads: from the base, from the
+/// working tree for lack of a base, or from a base that defines nothing.
+fn trust_warnings(selected: &mut Selected) {
+    match &selected.trusted {
+        None => selected.warnings.push(
+            "the diff has no base to read the configuration from (a new branch or a root \
+             commit): the working tree's .opentide/configurations/ applies, including the \
+             change's own budgets and tenants"
+                .to_owned(),
+        ),
+        Some(files) if files.is_empty() => selected.warnings.push(
+            "the base has no .opentide/configurations/, so it defines no tenants: nothing was \
+             measured"
+                .to_owned(),
+        ),
+        Some(_) => {}
+    }
+    if selected.config_changed && selected.trusted.is_some() {
+        selected.warnings.push(
+            "the change touches .opentide/configurations/, which is read from the base: its \
+             budgets, exceptions, tenants and modifiers apply once it merges"
+                .to_owned(),
+        );
+    }
+}
+
+/// The head's text of `backtest.toml` when the change touches it.
+fn head_config(changed: &[git::ChangedRule]) -> Option<String> {
+    changed
+        .iter()
+        .find(|file| {
+            in_configurations(&file.path)
+                && Path::new(&file.path)
+                    .file_name()
+                    .is_some_and(|name| name == "backtest.toml")
+        })
+        .and_then(|file| file.head.clone())
+}
+
+/// A rule file the diff deleted and one it added with the same
+/// `metadata.uuid` are one rule that moved (the diff tracks no renames): the
+/// new path is a **modified** rule, whose base is the old path's text. A
+/// rename that changes no byte is then `skipped` (`unchanged`), and one with
+/// edits is measured against its base. A deleted file and an added one of
+/// different rules stay retired and new.
+fn pair_renames(rules: &mut Vec<Candidate>) {
+    let mut at = 0;
+    while at < rules.len() {
+        if rules[at].change != Change::Deleted {
+            at += 1;
+            continue;
+        }
+        let Some(uuid) = rules[at].base.as_ref().map(|rule| rule.uuid.clone()) else {
+            at += 1;
+            continue;
+        };
+        let Some(added) = rules.iter().position(|other| {
+            other.change == Change::Added
+                && other.head.as_ref().is_some_and(|rule| rule.uuid == uuid)
+        }) else {
+            at += 1;
+            continue;
+        };
+        let deleted = rules.remove(at);
+        // Removing the deleted file may have moved the added one down.
+        let added = if added > at { added - 1 } else { added };
+        rules[added].change = Change::Modified;
+        rules[added].base = deleted.base;
+    }
+}
+
 /// What to do when HEAD names no commit.
 const NO_COMMITS_ADVICE: &str = "commit the rules, or use --all to measure every rule";
 
@@ -289,7 +387,9 @@ fn refused_by_git(error: &git::GitError) -> Box<Report> {
             ),
             code::USAGE_ERROR,
         ),
-        git::GitError::PushBase(message) => (message.clone(), code::USAGE_ERROR),
+        git::GitError::PushBase(message) | git::GitError::Refused(message) => {
+            (message.clone(), code::USAGE_ERROR)
+        }
         git::GitError::Failed(message) => (message.clone(), crate::commands::COMMAND_FAILED),
     };
     let mut failure = Failure::new(failure_code, message);

@@ -504,6 +504,16 @@ fn exec_error(error: opentide_connectors::backtest::exec::ExecError, platform: &
     match error {
         ExecError::Connector(error) | ExecError::Rejected(error) => Error::from(error),
         ExecError::Cancelled => Error::from(opentide_connectors::ConnectorError::Cancelled),
+        // A rule the platform cannot replay (a data view it cannot read): the
+        // same `operation_unsupported` a rule type with no backtest is, in the
+        // reason's fixed words.
+        ExecError::Unsupported(why) => Error::Connector {
+            code: crate::connectors::OPERATION_UNSUPPORTED,
+            platform: platform.to_owned(),
+            tenant: String::new(),
+            message: why.to_string(),
+            detail: None,
+        },
         // The failure itself, with the job's name (backtest 1.4: on the
         // error, never in a report; the command also writes it to standard
         // error).
@@ -601,6 +611,32 @@ mod tests {
 
     fn options() -> BacktestOptions {
         BacktestOptions::default().now(now())
+    }
+
+    /// A rule the platform cannot replay is `operation_unsupported`, as a rule
+    /// type with no backtest is, in the reason's fixed words.
+    #[test]
+    fn an_unsupported_scope_is_operation_unsupported_in_fixed_words() {
+        use opentide_connectors::backtest::UnsupportedScope;
+        use opentide_connectors::backtest::exec::ExecError;
+        for why in [
+            UnsupportedScope::DataViewUnreadable,
+            UnsupportedScope::DataViewRuntimeFields,
+        ] {
+            let error = exec_error(ExecError::Unsupported(why), "elastic");
+            assert_eq!(error.code(), "operation_unsupported", "{why:?}");
+            assert_eq!(error.to_string(), why.text(), "{why:?}");
+            // Under a job's wrapper it is the same error.
+            let wrapped = exec_error(
+                ExecError::JobMayRemain {
+                    error: Box::new(ExecError::Unsupported(why)),
+                    jobs: vec!["opentide backtest: Rule [run-1]".to_owned()],
+                },
+                "elastic",
+            );
+            assert_eq!(wrapped.code(), "operation_unsupported", "{why:?}");
+            assert_eq!(wrapped.to_string(), why.text(), "{why:?}");
+        }
     }
 
     #[test]

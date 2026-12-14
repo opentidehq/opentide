@@ -1136,6 +1136,7 @@ mod tests {
 
     fn rows(text: &str, columns: &[&str]) -> RowsRequest {
         RowsRequest {
+            scope: Vec::new(),
             text: text.into(),
             language: LanguageId::Cql,
             span: TimeWindow {
@@ -1246,6 +1247,7 @@ mod tests {
     #[test]
     fn bins_are_a_bucket_of_every_by_the_columns() {
         let request = BinsRequest {
+            scope: Vec::new(),
             text: "x=1".into(),
             language: LanguageId::Cql,
             span: rows("x", &[]).span,

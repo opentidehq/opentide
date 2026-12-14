@@ -1,0 +1,8 @@
+{
+  "synthetic": "synthetic: shaped from Kibana's documented data view API, not recorded from a tenant; Elastic's `backtest` capability stays `no` until issue 18 replaces it with a recording.",
+  "status": 503,
+  "body": {
+    "statusCode": 503,
+    "message": "vendor-words-must-not-reach-a-result"
+  }
+}

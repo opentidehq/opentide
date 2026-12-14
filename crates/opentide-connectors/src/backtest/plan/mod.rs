@@ -571,6 +571,7 @@ fn chunk_len(limits: Limits, bin: Option<Duration>) -> Duration {
 
 fn rows_request(context: &Context<'_>, text: String, span: TimeWindow) -> PlannedRequest {
     PlannedRequest::Rows(RowsRequest {
+        scope: context.input.extracted.scope.clone(),
         text,
         language: context.input.language,
         span,
@@ -607,6 +608,7 @@ fn folded_parts(
             let text = replayed_text(input.extracted, &query.text);
             let request = match bin {
                 Some(every) => PlannedRequest::Bins(BinsRequest {
+                    scope: input.extracted.scope.clone(),
                     text,
                     language: input.language,
                     span: *chunk,
@@ -883,6 +885,7 @@ fn sources(context: &Context<'_>, queries: &mut Vec<PlannedQuery>) {
         };
         queries.push(PlannedQuery {
             request: PlannedRequest::Source(SourceRequest {
+                scope: input.extracted.scope.clone(),
                 language: input.language,
                 filter,
                 span: TimeWindow {
@@ -919,6 +922,7 @@ mod tests {
             unverified: Vec::new(),
             not_counted: None,
             append_search: None,
+            scope: Vec::new(),
         }
     }
 
@@ -1690,6 +1694,23 @@ mod tests {
         case
     }
 
+    /// A rule on a data view carries a scope marker only the replay refuses
+    /// (`DATA_VIEW_SCOPE_PREFIX`): where the tenant allows the preview the plan
+    /// is native, and the marker is on no request.
+    #[test]
+    fn a_rule_on_a_data_view_still_plans_native_where_the_preview_is_allowed() {
+        let mut case = native_case();
+        case.extracted.scope = vec!["#data_view:dv-1".to_owned()];
+        let plan = case.plan();
+        assert_eq!(plan.kind, PlanKind::Native);
+        assert_eq!(plan.fidelity, Fidelity::Native);
+        assert!(
+            plan.queries
+                .iter()
+                .all(|query| matches!(query.request, PlannedRequest::Native(_)))
+        );
+    }
+
     #[test]
     fn a_platform_with_a_native_plan_is_measured_natively_in_chunks() {
         let plan = native_case().plan();
@@ -2068,6 +2089,49 @@ mod tests {
         assert_eq!(request.span.end, plan.effective.to);
         assert_eq!(request.language, LanguageId::Kql);
         assert!(sources[0].run.is_none());
+    }
+
+    /// The sources the block names reach every request the plan sends: the
+    /// bins, the rows of the self-check and the data-presence count.
+    #[test]
+    fn the_blocks_scope_is_on_every_request_and_empty_when_it_names_none() {
+        let scopes = |plan: &Plan| -> Vec<Vec<String>> {
+            plan.queries
+                .iter()
+                .map(|query| match &query.request {
+                    PlannedRequest::Rows(rows) => rows.scope.clone(),
+                    PlannedRequest::Bins(bins) => bins.scope.clone(),
+                    PlannedRequest::Source(source) => source.scope.clone(),
+                    PlannedRequest::Native(_) => panic!("no native plan"),
+                })
+                .collect()
+        };
+        let source: fn(&str) -> Option<SourceFilter> =
+            |_| Some(SourceFilter::new(["a"], "a | count"));
+        let mut named = folded_case();
+        named.source = source;
+        named.extracted.scope = vec!["logs-*".to_owned(), "b-*".to_owned()];
+        let plan = named.plan();
+        let kinds: Vec<&str> = plan
+            .queries
+            .iter()
+            .map(|query| match &query.request {
+                PlannedRequest::Rows(_) => "rows",
+                PlannedRequest::Bins(_) => "bins",
+                PlannedRequest::Source(_) => "source",
+                PlannedRequest::Native(_) => "native",
+            })
+            .collect();
+        assert!(
+            ["rows", "bins", "source"]
+                .iter()
+                .all(|kind| kinds.contains(kind))
+        );
+        let want = vec!["logs-*".to_owned(), "b-*".to_owned()];
+        assert!(scopes(&plan).iter().all(|scope| *scope == want));
+        let mut none = folded_case();
+        none.source = source;
+        assert!(scopes(&none.plan()).iter().all(Vec::is_empty));
     }
 
     #[test]
@@ -2493,6 +2557,7 @@ mod tests {
         };
         let query = PlannedQuery {
             request: PlannedRequest::Rows(RowsRequest {
+                scope: Vec::new(),
                 text: "T | where X".into(),
                 language: LanguageId::Kql,
                 span,

@@ -172,6 +172,7 @@ impl Stand {
 
 fn rows_request(from: &str, to: &str) -> RowsRequest {
     RowsRequest {
+        scope: Vec::new(),
         text: "SecurityEvent | where EventID == 4625".into(),
         language: LanguageId::Kql,
         span: span(from, to),
@@ -183,6 +184,7 @@ fn rows_request(from: &str, to: &str) -> RowsRequest {
 
 fn bins_request(from: &str, to: &str) -> BinsRequest {
     BinsRequest {
+        scope: Vec::new(),
         text: "SecurityEvent | where EventID == 4625".into(),
         language: LanguageId::Kql,
         span: span(from, to),
@@ -1282,6 +1284,7 @@ async fn two_chunks_one_short_of_the_cap_are_not_truncated() {
 
 fn source_request(count_query: &str) -> SourceRequest {
     SourceRequest {
+        scope: Vec::new(),
         language: LanguageId::Kql,
         filter: SourceFilter::new(["SecurityEvent"], count_query),
         span: span("2026-12-01T00:00:00Z", "2026-12-02T00:00:00Z"),
