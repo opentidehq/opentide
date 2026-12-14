@@ -398,7 +398,7 @@ fn deployed_rule(ws: &Path, rt: &tokio::runtime::Runtime, server: &MockServer) {
         Mock::given(method("GET"))
             .and(path("/api/secure/rules/4242"))
             .respond_with(ResponseTemplate::new(200).set_body_json(held["rule"].clone()))
-            .mount(&server)
+            .mount(server)
             .await;
         Mock::given(method("GET"))
             .and(path("/api/v2/policies"))
@@ -406,17 +406,17 @@ fn deployed_rule(ws: &Path, rt: &tokio::runtime::Runtime, server: &MockServer) {
                 {"id": POLICY_ID, "name": "Managed detections", "type": "falco",
                  "ruleNames": ["Netcat Spawned"]}
             ])))
-            .mount(&server)
+            .mount(server)
             .await;
         Mock::given(method("PUT"))
             .and(path("/api/secure/rules/4242"))
             .respond_with(ResponseTemplate::new(200).set_body_json(held["rule"].clone()))
-            .mount(&server)
+            .mount(server)
             .await;
         Mock::given(method("POST"))
             .and(path("/api/secure/rules"))
             .respond_with(ResponseTemplate::new(200).set_body_json(held["rule"].clone()))
-            .mount(&server)
+            .mount(server)
             .await;
         Mock::given(method("PUT"))
             .and(path(format!("/api/secure/falco/lists/{LIST_ID}")))
@@ -424,7 +424,7 @@ fn deployed_rule(ws: &Path, rt: &tokio::runtime::Runtime, server: &MockServer) {
                 "id": LIST_ID, "name": "ci_runners", "append": false, "version": 4,
                 "items": {"items": ["gitlab-runner", "buildkite-agent"]}
             })))
-            .mount(&server)
+            .mount(server)
             .await;
     });
 }
