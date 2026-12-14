@@ -20,10 +20,11 @@
 //! `setup`.
 
 use opentide_compile::backtest::RuleRef;
-use opentide_compile::backtest::extract::{self, Extracted, Unsupported};
+use opentide_compile::backtest::extract::{Extracted, Unsupported};
 use opentide_compile::plan::{self, Tenant as PlanTenant};
 use opentide_compile::strategy::{self, StatusStrategy};
 use opentide_compile::{Json, Owned, deploy, modifiers};
+use opentide_connectors::backtest::rule;
 use opentide_schema::platforms::{PlatformId, PlatformKey};
 use opentide_workspace::Workspace;
 
@@ -265,7 +266,7 @@ fn route_block(
                 .iter()
                 .find(|table| table.name == tenant.name)
                 .map_or(Json::Null, |table| table.setup.clone());
-            measured(modifiers, &key, candidate, platform, &tenant.name, &setup)
+            measured(modifiers, candidate, platform, &tenant.name, &setup)
         };
         routed.entries.push(Entry {
             candidate: index,
@@ -285,7 +286,6 @@ fn route_block(
 /// it to `tenant`.
 fn measured(
     modifiers: &modifiers::Modifiers,
-    key: &PlatformKey,
     candidate: &Candidate,
     platform: PlatformId,
     tenant: &str,
@@ -294,11 +294,9 @@ fn measured(
     let Some(rule) = candidate.head.as_ref() else {
         return Disposition::Retired;
     };
-    match modifiers::rule_for_tenant(modifiers, key, rule, tenant) {
+    // The one extraction the SDK and the measurement share.
+    match rule::extract_for_tenant(platform, modifiers, rule, tenant, setup) {
         Err(error) => Disposition::Invalid(error.reason),
-        Ok(sent) => {
-            let block = sent.block(platform.as_str()).cloned().unwrap_or(Json::Null);
-            Disposition::Measure(Box::new(extract::extract(platform, &block, setup)))
-        }
+        Ok(extracted) => Disposition::Measure(Box::new(extracted)),
     }
 }

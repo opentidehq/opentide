@@ -59,6 +59,11 @@ pub struct RuleInput<'a> {
     pub retention: Option<Duration>,
     /// Whether the credential can run the vendor's own replay.
     pub native_allowed: bool,
+    /// Whether a rule that holds no search (a Google SecOps detection) is
+    /// planned for the platform's own replay. When `false` it is
+    /// [`RuleQueryError::DetectionRule`], as the command line reports it
+    /// today; the SDKs pass `true`.
+    pub replay_detections: bool,
 }
 
 /// A rule, planned.
@@ -122,28 +127,71 @@ pub fn native_allowed(platform: &str, held: &crate::tenant::Backtest) -> bool {
     }
 }
 
-/// The language a platform's queries are in when the rule does not say.
+/// The language a platform's queries are in: Elastic's follows the rule's own
+/// (`language`), the others' is fixed. `None` for a platform whose rules hold
+/// no query a backtest replays (HarfangLab, Sysdig, Bitdefender), and for an
+/// Elastic language the engine has no parser for.
 ///
-/// SentinelOne's PowerQuery has no language of its own here: its rules are
-/// streaming, so their shape is never read, and `Kql` stands for it (the
-/// command line's choice too). The platforms without a backtest answer
-/// `TideYaml`, which no plan reads.
-fn default_language(platform: PlatformId) -> LanguageId {
+/// SentinelOne's PowerQuery has no language of the engine's, and its
+/// backtester reads none: a streaming rule is an estimate whatever the shape
+/// of its query, and `Kql` stands for it.
+#[must_use]
+pub fn language_of(platform: PlatformId, language: Option<&str>) -> Option<LanguageId> {
     match platform {
         PlatformId::Sentinel | PlatformId::MicrosoftDefender | PlatformId::SentinelOne => {
-            LanguageId::Kql
+            Some(LanguageId::Kql)
         }
-        PlatformId::Splunk => LanguageId::Spl,
-        PlatformId::Crowdstrike => LanguageId::Cql,
-        PlatformId::CarbonBlackCloud | PlatformId::Graylog => LanguageId::Lucene,
-        PlatformId::Elastic => LanguageId::Esql,
-        PlatformId::Exabeam => LanguageId::Exabeam,
-        PlatformId::GoogleSecops => LanguageId::Yaral,
-        PlatformId::Datadog => LanguageId::Datadog,
-        PlatformId::Harfanglab | PlatformId::Sysdig | PlatformId::Bitdefender => {
-            LanguageId::TideYaml
-        }
+        PlatformId::Splunk => Some(LanguageId::Spl),
+        PlatformId::Crowdstrike => Some(LanguageId::Cql),
+        PlatformId::CarbonBlackCloud | PlatformId::Graylog => Some(LanguageId::Lucene),
+        PlatformId::Exabeam => Some(LanguageId::Exabeam),
+        PlatformId::GoogleSecops => Some(LanguageId::Yaral),
+        PlatformId::Datadog => Some(LanguageId::Datadog),
+        PlatformId::Elastic => match language {
+            Some("esql") => Some(LanguageId::Esql),
+            Some("eql") => Some(LanguageId::Eql),
+            Some("lucene") => Some(LanguageId::Lucene),
+            Some("kuery" | "kql") | None => Some(LanguageId::Kuery),
+            Some(_) => None,
+        },
+        PlatformId::Harfanglab | PlatformId::Sysdig | PlatformId::Bitdefender => None,
     }
+}
+
+/// The schedule and alert model of `sent`'s block for `platform` (the rule as a
+/// deploy sends it to the tenant); a rule with no block extracts from
+/// `null`, which the extraction refuses in its own words.
+///
+/// # Errors
+///
+/// [`Unsupported`]: the rule is not one a backtest models.
+pub fn extract_sent(
+    platform: PlatformId,
+    sent: &Rule,
+    setup: &Json,
+) -> Result<Extracted, Unsupported> {
+    let block = sent.block(platform.as_str()).cloned().unwrap_or(Json::Null);
+    extract::extract(platform, &block, setup)
+}
+
+/// The schedule and alert model of `rule` on `tenant`, after the platform's
+/// `[[modifiers]]`: the outer error is a modifier that cannot apply, the inner
+/// one a rule the backtest does not model. What the command's routing and
+/// [`plan_rule`] both start from.
+///
+/// # Errors
+///
+/// [`CompileError`]: a modifier of the tenant cannot apply to the rule.
+pub fn extract_for_tenant(
+    platform: PlatformId,
+    modifiers: &Modifiers,
+    rule: &Rule,
+    tenant: &str,
+    setup: &Json,
+) -> Result<Result<Extracted, Unsupported>, CompileError> {
+    let key = PlatformKey::from(platform);
+    let sent = modifiers::rule_for_tenant(modifiers, &key, rule, tenant)?;
+    Ok(extract_sent(platform, &sent, setup))
 }
 
 /// Plans `input.rule` on `input.platform`.
@@ -165,27 +213,31 @@ pub fn plan_rule(input: &RuleInput<'_>) -> Result<RulePlan, PlanRuleError> {
     let key = PlatformKey::from(platform);
     let sent = modifiers::rule_for_tenant(input.modifiers, &key, input.rule, input.tenant)
         .map_err(PlanRuleError::Modifiers)?;
-    let Some(block) = sent.block(input.platform).cloned() else {
+    if sent.block(input.platform).is_none() {
         return Err(RuleQueryError::NoBlock {
             rule: input.rule.name.clone(),
             platform: input.platform.to_owned(),
         }
         .into());
-    };
-    let extracted =
-        extract::extract(platform, &block, input.setup).map_err(|error| match error {
-            Unsupported::NotModelled(not_modelled) => PlanRuleError::NotModelled(not_modelled),
-            other => PlanRuleError::Unsupported(other.to_string()),
-        })?;
+    }
+    let extracted = extract_sent(platform, &sent, input.setup).map_err(|error| match error {
+        Unsupported::NotModelled(not_modelled) => PlanRuleError::NotModelled(not_modelled),
+        other => PlanRuleError::Unsupported(other.to_string()),
+    })?;
 
     // A rule the platform's own engine replays (Google SecOps' YARA-L) holds
     // no search: its plan is native, from the compiled rule.
+    let no_language = || {
+        PlanRuleError::Unsupported(format!(
+            "{platform} has no query language a backtest replays yet"
+        ))
+    };
     let (queries, language) = match rule_queries(&sent, input.platform) {
         Ok(found) => {
             let language = found
-                .iter()
-                .find_map(|query| query.language.as_deref().and_then(LanguageId::parse))
-                .unwrap_or_else(|| default_language(platform));
+                .first()
+                .and_then(|query| language_of(platform, query.language.as_deref()))
+                .ok_or_else(no_language)?;
             let texts = found
                 .iter()
                 .map(|query| LabeledText {
@@ -195,7 +247,10 @@ pub fn plan_rule(input: &RuleInput<'_>) -> Result<RulePlan, PlanRuleError> {
                 .collect();
             (texts, language)
         }
-        Err(RuleQueryError::DetectionRule { .. }) => (Vec::new(), default_language(platform)),
+        Err(RuleQueryError::DetectionRule { .. }) if input.replay_detections => (
+            Vec::new(),
+            language_of(platform, None).ok_or_else(no_language)?,
+        ),
         Err(error) => return Err(error.into()),
     };
 
@@ -356,6 +411,7 @@ mod tests {
             phases: 1,
             retention: None,
             native_allowed: false,
+            replay_detections: true,
         })
     }
 
@@ -402,6 +458,7 @@ mod tests {
             phases: 1,
             retention: None,
             native_allowed: false,
+            replay_detections: true,
         })
         .unwrap_err();
         match error {
@@ -479,6 +536,7 @@ mod tests {
             phases: 1,
             retention: None,
             native_allowed: false,
+            replay_detections: true,
         })
         .unwrap()
         .queries
@@ -561,8 +619,10 @@ mod tests {
         assert_eq!(words[7], "streaming_reads_the_clock");
     }
 
+    /// Every platform with a backtest has a language a replay reads, Elastic's
+    /// by the rule's own; the three with none have not.
     #[test]
-    fn the_default_language_of_each_platform_is_its_query_language() {
+    fn each_platform_has_the_language_of_its_queries() {
         let cases = [
             (PlatformId::Sentinel, LanguageId::Kql),
             (PlatformId::MicrosoftDefender, LanguageId::Kql),
@@ -571,13 +631,31 @@ mod tests {
             (PlatformId::Crowdstrike, LanguageId::Cql),
             (PlatformId::CarbonBlackCloud, LanguageId::Lucene),
             (PlatformId::Graylog, LanguageId::Lucene),
-            (PlatformId::Elastic, LanguageId::Esql),
             (PlatformId::Exabeam, LanguageId::Exabeam),
             (PlatformId::GoogleSecops, LanguageId::Yaral),
             (PlatformId::Datadog, LanguageId::Datadog),
         ];
         for (platform, language) in cases {
-            assert_eq!(default_language(platform), language, "{platform}");
+            assert_eq!(language_of(platform, None), Some(language), "{platform}");
         }
+        for platform in [
+            PlatformId::Harfanglab,
+            PlatformId::Sysdig,
+            PlatformId::Bitdefender,
+        ] {
+            assert_eq!(language_of(platform, None), None, "{platform}");
+        }
+    }
+
+    #[test]
+    fn elastic_follows_the_language_of_the_rule() {
+        let elastic = |own| language_of(PlatformId::Elastic, own);
+        assert_eq!(elastic(Some("esql")), Some(LanguageId::Esql));
+        assert_eq!(elastic(Some("eql")), Some(LanguageId::Eql));
+        assert_eq!(elastic(Some("lucene")), Some(LanguageId::Lucene));
+        assert_eq!(elastic(Some("kuery")), Some(LanguageId::Kuery));
+        assert_eq!(elastic(Some("kql")), Some(LanguageId::Kuery));
+        assert_eq!(elastic(None), Some(LanguageId::Kuery));
+        assert_eq!(elastic(Some("sql")), None);
     }
 }

@@ -19,13 +19,12 @@
 use std::time::{Duration, Instant};
 
 use jiff::Timestamp;
-use opentide_compile::backtest::extract::{Extracted, Unsupported};
+use opentide_compile::backtest::extract::Unsupported;
 use opentide_compile::backtest::gate::{GateContext, Graded, grade};
 use opentide_compile::backtest::{
     BacktestResult, Base, ExceptionRef, Measurement, NotModelled, Note, ResolvedBudget, RuleFacts,
     SkipReason, Status, Window,
 };
-use opentide_compile::rule_query::rule_queries;
 use opentide_compile::strategy::{StatusStrategy, Statuses};
 use opentide_compile::{Json, Owned, Rule, modifiers, preview};
 use opentide_connectors::backtest::Backtester;
@@ -33,11 +32,10 @@ use opentide_connectors::backtest::cache::{Cache, CacheKey};
 use opentide_connectors::backtest::exec::{
     ExecError, ExecInput, cached, execute_known, read_retention,
 };
-use opentide_connectors::backtest::plan::{LabeledText, PlanInput, plan, shape_of};
+use opentide_connectors::backtest::rule::{PlanRuleError, RuleInput, native_allowed, plan_rule};
 use opentide_connectors::connector::TenantContext;
-use opentide_connectors::tenant::{Native, NativeWrite};
+use opentide_connectors::tenant::Backtest;
 use opentide_connectors::{Environment, HttpClient, Registry, Tenant};
-use opentide_core::LanguageId;
 use opentide_schema::configuration::backtest::BacktestConfig;
 use opentide_schema::platforms::{PlatformId, PlatformKey};
 use opentide_workspace::Workspace;
@@ -87,9 +85,9 @@ pub struct Shared<'a> {
 struct Connection {
     tenant: Tenant,
     http: HttpClient,
-    native_jobs: bool,
-    /// Whether the credential may run a native plan that writes.
-    credential_read_only: bool,
+    /// The credential the backtest holds and whether `native_jobs` is set:
+    /// what decides whether a vendor's own replay may run.
+    held: Backtest,
     /// What identifies the tenant's endpoint, never a secret: a digest of its
     /// name and non-secret `setup` as the file writes it. A measurement is kept
     /// under it, so a tenant re-pointed under the same name is not served the
@@ -177,31 +175,6 @@ impl From<ExecError> for Failed {
             _ if error.job_may_remain() => Self::JobMayRemain(error.reason().to_owned()),
             _ => Self::Unreachable(error.reason().to_owned()),
         }
-    }
-}
-
-/// The query language of a platform's rule query, when a replay reads one.
-pub fn language_of(platform: PlatformId, language: Option<&str>) -> Option<LanguageId> {
-    match platform {
-        PlatformId::Sentinel | PlatformId::MicrosoftDefender => Some(LanguageId::Kql),
-        PlatformId::Splunk => Some(LanguageId::Spl),
-        PlatformId::Crowdstrike => Some(LanguageId::Cql),
-        PlatformId::CarbonBlackCloud | PlatformId::Graylog => Some(LanguageId::Lucene),
-        PlatformId::Exabeam => Some(LanguageId::Exabeam),
-        PlatformId::GoogleSecops => Some(LanguageId::Yaral),
-        PlatformId::Datadog => Some(LanguageId::Datadog),
-        PlatformId::Elastic => match language {
-            Some("esql") => Some(LanguageId::Esql),
-            Some("eql") => Some(LanguageId::Eql),
-            Some("lucene") => Some(LanguageId::Lucene),
-            Some("kuery" | "kql") | None => Some(LanguageId::Kuery),
-            Some(_) => None,
-        },
-        // SentinelOne's PowerQuery has no language of the engine's, and its
-        // backtester reads none: a streaming rule is an estimate whatever the
-        // shape of its query.
-        PlatformId::SentinelOne => Some(LanguageId::Kql),
-        PlatformId::Harfanglab | PlatformId::Sysdig | PlatformId::Bitdefender => None,
     }
 }
 
@@ -315,8 +288,7 @@ fn connect(shared: &Shared<'_>, platform: PlatformId, name: &str) -> Result<Conn
         Ok((tenant, http, backtest)) => Ok(Connection {
             tenant,
             http,
-            native_jobs: backtest.native_jobs,
-            credential_read_only: backtest.native(NativeWrite::Preview) != Native::Allowed,
+            held: backtest,
             identity: identity_of(
                 platform,
                 name,
@@ -459,11 +431,11 @@ async fn one(
                 context.unsupported = true;
                 cause = Some(reason.to_string());
             }
-            Ok(extracted) => {
+            Ok(_) => {
                 if is_unchanged(shared, entry, candidate) {
                     context.skip = Some(SkipReason::Unchanged);
                 } else {
-                    match measure_head(shared, entry, candidate, extracted, connection).await {
+                    match measure_head(shared, entry, candidate, connection).await {
                         Ok(head) => {
                             measurement = head;
                             measured = true;
@@ -582,7 +554,6 @@ async fn measure_head(
     shared: &Shared<'_>,
     entry: &Entry,
     candidate: &Candidate,
-    extracted: &Extracted,
     connection: &Result<Connection, String>,
 ) -> Result<Measurement, Failed> {
     let connection = connection
@@ -597,7 +568,7 @@ async fn measure_head(
         .get(entry.platform.as_str())
         .and_then(|platform| platform.backtester())
         .ok_or_else(|| Failed::Unsupported(format!("{} has no backtest yet", entry.platform)))?;
-    measure_rule(shared, entry, head, extracted, backtester, connection).await
+    measure_rule(shared, entry, head, backtester, connection).await
 }
 
 /// The base measured over the same window, when it can be: a base that cannot
@@ -615,18 +586,9 @@ async fn measure_base(
         .registry
         .get(entry.platform.as_str())
         .and_then(|platform| platform.backtester())?;
-    // The base's own schedule and alert model, from the block the deploy sent.
-    let key = PlatformKey::from(entry.platform);
-    let setup = connection_setup(shared, entry);
-    let block = base::sent_block(
-        modifiers::of_platform(&shared.owned.config, &key),
-        &key,
-        base_rule,
-        &entry.tenant,
-    )?;
-    let extracted =
-        opentide_compile::backtest::extract::extract(entry.platform, &block, &setup).ok()?;
-    measure_rule(shared, entry, base_rule, &extracted, backtester, connection)
+    // The base's own schedule and alert model come from its own block, as the
+    // deploy sent it: a base that cannot be planned is no base.
+    measure_rule(shared, entry, base_rule, backtester, connection)
         .await
         .ok()
 }
@@ -640,16 +602,8 @@ fn connection_setup(shared: &Shared<'_>, entry: &Entry) -> Json {
         .map_or(Json::Null, |table| table.setup.clone())
 }
 
-/// What a rule version is planned from: the rule as the deploy sends it to the
-/// tenant, compiled as released, and its query texts.
-struct Prepared {
-    compiled: Json,
-    texts: Vec<LabeledText>,
-    language: LanguageId,
-}
-
-/// `rule` as the tenant is sent it, compiled as released, with its queries.
-fn prepare(shared: &Shared<'_>, entry: &Entry, rule: &Rule) -> Result<Prepared, Failed> {
+/// `rule` as the tenant is sent it, compiled as released.
+fn compiled_for(shared: &Shared<'_>, entry: &Entry, rule: &Rule) -> Result<Json, Failed> {
     let key = PlatformKey::from(entry.platform);
     let compile_cx = shared.owned.context(shared.workspace.index());
     let sent = modifiers::rule_for_tenant(
@@ -668,7 +622,7 @@ fn prepare(shared: &Shared<'_>, entry: &Entry, rule: &Rule) -> Result<Prepared, 
         Some(status) => modifiers::with_status(&sent, &key, status),
         None => sent.clone().into_owned(),
     };
-    let compiled = preview::compile_tenant(
+    preview::compile_tenant(
         &compile_cx,
         entry.platform,
         &released,
@@ -680,80 +634,64 @@ fn prepare(shared: &Shared<'_>, entry: &Entry, rule: &Rule) -> Result<Prepared, 
             "the rule does not compile for the tenant: {}",
             error.reason
         ))
-    })?;
-    let queries = rule_queries(&sent, entry.platform.as_str())
-        .map_err(|error| Failed::Unsupported(error.to_string()))?;
-    let language = queries
-        .first()
-        .and_then(|query| language_of(entry.platform, query.language.as_deref()))
-        .ok_or_else(|| {
-            Failed::Unsupported(format!(
-                "{} has no query language a backtest replays yet",
-                entry.platform
-            ))
-        })?;
-    let texts = queries
-        .iter()
-        .map(|query| LabeledText {
-            label: query.label.clone(),
-            text: query.text_for(&entry.tenant),
-        })
-        .collect();
-    Ok(Prepared {
-        compiled,
-        texts,
-        language,
     })
 }
 
-/// One rule version measured on the tenant: compiled as released, planned and
-/// executed.
+/// Why a rule could not be planned, in the command's own failures: what the
+/// SDK and `--plan` call [`PlanRuleError`].
+fn failed_rule_plan(error: PlanRuleError) -> Failed {
+    match error {
+        PlanRuleError::Modifiers(error) => Failed::Unreachable(format!(
+            "the tenant's modifiers cannot apply: {}",
+            error.reason
+        )),
+        PlanRuleError::NotModelled(error) => failed_planning(error),
+        other => Failed::Unsupported(other.to_string()),
+    }
+}
+
+/// One rule version measured on the tenant: compiled as released, planned
+/// (through [`plan_rule`], the planning the SDK shares) and executed.
 async fn measure_rule(
     shared: &Shared<'_>,
     entry: &Entry,
     rule: &Rule,
-    extracted: &Extracted,
     backtester: &dyn Backtester,
     connection: &Connection,
 ) -> Result<Measurement, Failed> {
-    let Prepared {
-        compiled,
-        texts,
-        language,
-    } = prepare(shared, entry, rule)?;
+    let compiled = compiled_for(shared, entry, rule)?;
+    let setup = connection_setup(shared, entry);
+    let key = PlatformKey::from(entry.platform);
+    let planning = |retention| {
+        plan_rule(&RuleInput {
+            rule,
+            platform: entry.platform.as_str(),
+            tenant: &entry.tenant,
+            setup: &setup,
+            modifiers: modifiers::of_platform(&shared.owned.config, &key),
+            compiled: &compiled,
+            window: shared.window,
+            now: shared.now,
+            max_queries_per_rule: shared.config.backtest.max_queries_per_rule,
+            phases: shared.request.phases,
+            retention,
+            native_allowed: native_allowed(entry.platform.as_str(), &connection.held),
+            // The command reports a rule that holds no search as unsupported.
+            replay_detections: false,
+        })
+        .map_err(failed_rule_plan)
+    };
     let cancel = shared.cancel;
     let cx = TenantContext {
         tenant: &connection.tenant,
         http: &connection.http,
         cancel,
     };
-    let shape = shape_of(
-        language,
-        &texts
-            .iter()
-            .map(|text| text.text.clone())
-            .collect::<Vec<_>>(),
-    );
-    let planning = |retention| PlanInput {
-        extracted,
-        queries: &texts,
-        language,
-        shape,
-        compiled: &compiled,
-        rule_uuid: &entry.rule.uuid,
-        window: shared.window,
-        now: shared.now,
-        limits: backtester.limits(),
-        max_queries_per_rule: shared.config.backtest.max_queries_per_rule,
-        phases: shared.request.phases,
-        retention,
-        native_allowed: native_allowed(entry.platform, connection),
-    };
     let scoped = Scoped {
         inner: shared.cache,
         identity: &connection.identity,
     };
-    let exec_input = |budget| ExecInput {
+    let exec_input = |extracted, budget| ExecInput {
         extracted,
         window: shared.window,
         budget,
@@ -762,18 +700,29 @@ async fn measure_rule(
     // The cache first: a measurement that is kept asks the tenant for nothing,
     // its retention included. The retention is read only for a rule that has
     // to be measured.
-    let first = plan(&planning(None)).map_err(failed_planning)?;
-    if let Some(kept) = cached(backtester, cx, &first, &exec_input(None)) {
+    let first = planning(None)?;
+    if let Some(kept) = cached(
+        backtester,
+        cx,
+        &first.plan,
+        &exec_input(&first.extracted, None),
+    ) {
         return Ok(kept);
     }
     let retention = retention_of(shared, backtester, cx, connection).await;
-    let planned = plan(&planning(retention)).map_err(failed_planning)?;
+    let planned = planning(retention)?;
     let budget = shared
         .deadline
         .map(|deadline| deadline.saturating_duration_since(Instant::now()));
-    execute_known(backtester, cx, &planned, exec_input(budget), retention)
-        .await
-        .map_err(Failed::from)
+    execute_known(
+        backtester,
+        cx,
+        &planned.plan,
+        exec_input(&planned.extracted, budget),
+        retention,
+    )
+    .await
+    .map_err(Failed::from)
 }
 
 /// Why a rule could not be planned: a schedule the backtest refuses (backtest
@@ -834,17 +783,6 @@ fn released_status(statuses: &Statuses) -> Option<&str> {
         .map(|(name, _)| name.as_str())
 }
 
-/// Whether the vendor's own replay may run with this credential: Elastic's
-/// preview writes, a Datadog job needs `native_jobs`; every other platform's
-/// native replay is a read.
-fn native_allowed(platform: PlatformId, connection: &Connection) -> bool {
-    match platform {
-        PlatformId::Elastic => !connection.credential_read_only,
-        PlatformId::Datadog => connection.native_jobs && !connection.credential_read_only,
-        _ => true,
-    }
-}
-
 /// What [`Unsupported`] says in a plan's words.
 pub fn unsupported_text(reason: &Unsupported) -> String {
     reason.to_string()
@@ -853,54 +791,6 @@ pub fn unsupported_text(reason: &Unsupported) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    /// Every platform with a backtest has a language a replay reads, Elastic's
-    /// by the rule's own; the three with none have not.
-    #[test]
-    fn each_platform_has_the_language_of_its_queries() {
-        let language = |platform, own| language_of(platform, own);
-        assert_eq!(language(PlatformId::Sentinel, None), Some(LanguageId::Kql));
-        assert_eq!(
-            language(PlatformId::MicrosoftDefender, None),
-            Some(LanguageId::Kql)
-        );
-        assert_eq!(language(PlatformId::Splunk, None), Some(LanguageId::Spl));
-        assert_eq!(
-            language(PlatformId::Crowdstrike, None),
-            Some(LanguageId::Cql)
-        );
-        assert_eq!(
-            language(PlatformId::CarbonBlackCloud, None),
-            Some(LanguageId::Lucene)
-        );
-        assert_eq!(
-            language(PlatformId::Graylog, None),
-            Some(LanguageId::Lucene)
-        );
-        assert_eq!(
-            language(PlatformId::Exabeam, None),
-            Some(LanguageId::Exabeam)
-        );
-        assert_eq!(
-            language(PlatformId::GoogleSecops, None),
-            Some(LanguageId::Yaral)
-        );
-        assert_eq!(
-            language(PlatformId::Datadog, None),
-            Some(LanguageId::Datadog)
-        );
-        assert_eq!(
-            language(PlatformId::SentinelOne, None),
-            Some(LanguageId::Kql)
-        );
-        for platform in [
-            PlatformId::Harfanglab,
-            PlatformId::Sysdig,
-            PlatformId::Bitdefender,
-        ] {
-            assert_eq!(language(platform, None), None, "{platform}");
-        }
-    }
 
     #[test]
     fn a_refused_schedule_is_unsupported_in_its_words_and_a_stub_is_unreachable() {
@@ -913,18 +803,6 @@ mod tests {
             failed_planning(NotModelled::new("schedule::runs")),
             Failed::Unreachable("schedule::runs is not modelled yet (backtest epic #3632)".into())
         );
-    }
-
-    #[test]
-    fn elastic_follows_the_language_of_the_rule() {
-        let elastic = |own| language_of(PlatformId::Elastic, own);
-        assert_eq!(elastic(Some("esql")), Some(LanguageId::Esql));
-        assert_eq!(elastic(Some("eql")), Some(LanguageId::Eql));
-        assert_eq!(elastic(Some("lucene")), Some(LanguageId::Lucene));
-        assert_eq!(elastic(Some("kuery")), Some(LanguageId::Kuery));
-        assert_eq!(elastic(Some("kql")), Some(LanguageId::Kuery));
-        assert_eq!(elastic(None), Some(LanguageId::Kuery));
-        assert_eq!(elastic(Some("sql")), None);
     }
 
     /// An error of the tenant is `unreachable` with the class of the error, a
