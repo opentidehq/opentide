@@ -12,7 +12,8 @@
 //! vendor source (**unverified**, as `Extracted::unverified` says). A span whose
 //! `from` is later than its `to` is overnight: it runs from `from` to midnight
 //! on a day the expression names and from midnight to `to` on the day after, so
-//! its days name the day it starts. A span of equal ends is empty.
+//! its days name the day it starts (**unverified** too: the reading is the
+//! spec's, no vendor source states it). A span of equal ends is empty.
 
 use super::civil::{DAY, civil_from_days, days_in_month, weekday};
 use crate::backtest::NotModelled;

@@ -653,7 +653,7 @@ and `schedule/`). It returns the runs whose time is in the window's `[from, to)`
 
 Exabeam's mask (`day`, `week`, `month`, `days` over `HH:MMZ-HH:MMZ`): the end is exclusive (**unverified**, as `Extracted::unverified`
 says) and an overnight span (`from` later than `to`) runs to midnight and from midnight on the day after, its days naming the day it
-starts. The anchor moves nothing for a cron expression, which names its times.
+starts (also **unverified**). The anchor moves nothing for a cron expression, which names its times.
 
 **Not modelled, each named** (`NotModelled`, never a guess): an interval of zero, a time zone other than UTC (#3710), an expression
 or rule it cannot read, a Quartz `W`, a recurrence rule with `COUNT`, `BYMONTH`, `BYMONTHDAY`, `BYYEARDAY`, `BYWEEKNO`, `BYSETPOS` or an
