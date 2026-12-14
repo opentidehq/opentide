@@ -1,0 +1,10 @@
+# Source: https://www.elastic.co/docs/solutions/security/detect-and-alert/suppress-detection-alerts
+# Source: RFC 0023 Appendix A.4 (opentidehq/specifications, rfcs/0023-backtesting-and-alert-budgets.md)
+# Behaviour: missing_fields_strategy doNotSuppress raises an alert for each document missing a group field: not modelled, and the plan says so
+block:
+  type: query
+  query: "event.code: 4625"
+  suppression:
+    group_by: [host.name]
+    duration: 30m
+    missing_fields_strategy: doNotSuppress

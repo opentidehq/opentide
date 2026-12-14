@@ -1,0 +1,8 @@
+# Source: https://www.elastic.co/docs/solutions/security/detect-and-alert/common-rule-settings
+# Source: RFC 0023 Appendix A.13
+# Behaviour: a machine_learning rule depends on a job's state: unsupported until the vendor's engine replays it
+block:
+  type: machine_learning
+  machine_learning:
+    job_id: rare_process
+    anomaly_threshold: 50

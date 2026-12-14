@@ -1,0 +1,20 @@
+default = "report"                 # report | tenant | repository
+
+[[policy]]
+kind = "rule"                      # the repository wins for every rule …
+direction = "tenant"
+
+[[policy]]
+kind = "rule"                      # … except a Splunk search tuned by hand in production
+platform = "splunk"
+tenant = "splunk-prod"
+fields = ["search"]
+direction = "repository"
+
+[[policy]]
+kind = "sysdig_falco_definition"   # the Sysdig console is where the macros are tuned
+direction = "repository"
+
+[[policy]]
+kind = "sysdig_policy_name"
+direction = "repository"
