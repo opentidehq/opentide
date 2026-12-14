@@ -17,6 +17,7 @@ use jiff::Timestamp;
 use opentide_analysis::backtest::SourceFilter;
 use opentide_compile::Json;
 use opentide_compile::backtest::Clock;
+use opentide_connectors::backtest::exec::read_timeout;
 use opentide_connectors::backtest::microsoft_defender::{
     self, DefenderBacktest, Endpoints, Meter, Pace, bins_text, rows_text, shared_pace,
 };
@@ -31,7 +32,7 @@ use opentide_connectors::pace::{Clock as PaceClock, Pacer};
 use opentide_connectors::retry::RetryPolicy;
 use opentide_connectors::token::TokenCache;
 use opentide_connectors::{
-    ConnectorError, Environment, HttpClient, HttpSettings, Platform, Tenant,
+    ConnectorError, Environment, HttpClient, HttpSettings, Platform, Tenant, backtest_connection,
 };
 use opentide_core::LanguageId;
 use tokio_util::sync::CancellationToken;
@@ -139,7 +140,18 @@ impl Stand {
         Self::build("soc", settings).await
     }
 
+    /// A tenant connected as the executor connects one: `backtest_connection`
+    /// on the settings [`http_settings`] makes of `base` and the backtester's
+    /// own limits, so a request may wait [`Limits::request_timeout`].
+    async fn through_backtest_connection(base: HttpSettings) -> Self {
+        Self::connect("soc", base, true).await
+    }
+
     async fn build(name: &str, settings: HttpSettings) -> Self {
+        Self::connect(name, settings, false).await
+    }
+
+    async fn connect(name: &str, settings: HttpSettings, through: bool) -> Self {
         let server = MockServer::start().await;
         Mock::given(method("POST"))
             .and(path(TOKEN_PATH))
@@ -154,16 +166,31 @@ impl Stand {
         ))
         .unwrap();
         let env = Environment::default().with("DEFENDER_CLIENT_SECRET", SECRET);
-        let tenant = Tenant::from_setup(
-            "microsoft_defender",
-            name,
-            &setup,
-            &env,
-            Mode::Required,
-            &settings,
-        )
-        .unwrap();
-        let http = HttpClient::new(&tenant.label, &tenant.http, &env, None).unwrap();
+        let (tenant, http) = if through {
+            let (tenant, http, _) = backtest_connection(
+                "microsoft_defender",
+                name,
+                &setup,
+                None,
+                &env,
+                &settings,
+                None,
+            )
+            .unwrap();
+            (tenant, http)
+        } else {
+            let tenant = Tenant::from_setup(
+                "microsoft_defender",
+                name,
+                &setup,
+                &env,
+                Mode::Required,
+                &settings,
+            )
+            .unwrap();
+            let http = HttpClient::new(&tenant.label, &tenant.http, &env, None).unwrap();
+            (tenant, http)
+        };
         Self {
             server,
             tenant,
@@ -1449,11 +1476,15 @@ async fn a_cancelled_run_does_not_wait_for_a_slot() {
 
 // --- the server's limits, the timeout, the 401 --------------------------------
 
-#[tokio::test]
-async fn a_query_longer_than_the_tenants_timeout_is_waited_for() {
-    // the tenant's read timeout is 1 s; the server answers after 1.5 s
-    let stand = Stand::with_settings(HttpSettings {
-        timeout: Duration::from_secs(1),
+/// A tenant whose own timeout is 300 ms (so its client reads for at most
+/// 600 ms: the connect limit and the timeout), and a server that answers
+/// `rows` after one second.
+async fn a_slow_answer(
+    connect: fn(HttpSettings) -> std::pin::Pin<Box<dyn std::future::Future<Output = Stand>>>,
+) -> Stand {
+    let stand = connect(HttpSettings {
+        timeout: Duration::from_millis(300),
+        retry: RetryPolicy::none(),
         ..HttpSettings::default()
     })
     .await;
@@ -1462,10 +1493,19 @@ async fn a_query_longer_than_the_tenants_timeout_is_waited_for() {
         .respond_with(
             ResponseTemplate::new(200)
                 .set_body_json(fixture("rows"))
-                .set_delay(Duration::from_millis(1500)),
+                .set_delay(Duration::from_secs(1)),
         )
         .mount(&stand.server)
         .await;
+    stand
+}
+
+#[tokio::test]
+async fn a_query_longer_than_the_tenants_timeout_is_waited_for_through_the_executors_connection() {
+    // the tenant's own timeout is 300 ms; the server answers after 1 s, past
+    // the client's 600 ms read, and well under the request timeout
+    let stand =
+        a_slow_answer(|settings| Box::pin(Stand::through_backtest_connection(settings))).await;
     let rows = stand
         .backtester()
         .rows(stand.cx(), &one_hour())
@@ -1476,13 +1516,26 @@ async fn a_query_longer_than_the_tenants_timeout_is_waited_for() {
     assert!(!rows.partial);
 }
 
+#[tokio::test]
+async fn the_same_answer_on_a_connection_that_was_not_raised_is_cut_and_truncated() {
+    // what the wiring is for: the plain connection reads 600 ms and gives up
+    let stand = a_slow_answer(|settings| Box::pin(Stand::with_settings(settings))).await;
+    let rows = stand
+        .backtester()
+        .rows(stand.cx(), &one_hour())
+        .await
+        .unwrap();
+    assert_eq!(rows, rows_of("truncated"));
+    assert_eq!(stand.queries().await.len(), 1);
+}
+
 #[test]
-fn the_requests_own_timeout_is_longer_than_the_servers() {
-    assert_eq!(microsoft_defender::QUERY_TIMEOUT, Duration::from_secs(600));
-    assert!(microsoft_defender::REQUEST_MARGIN > Duration::ZERO);
-    assert!(
-        microsoft_defender::QUERY_TIMEOUT + microsoft_defender::REQUEST_MARGIN
-            > HttpSettings::default().timeout
+fn the_backtesters_request_timeout_is_the_servers_limit_and_a_margin() {
+    let limits = DefenderBacktest::default().limits();
+    assert_eq!(limits.request_timeout, Duration::from_secs(630));
+    assert_eq!(
+        read_timeout(&limits, &HttpSettings::default()),
+        Duration::from_secs(630),
     );
 }
 
@@ -1492,7 +1545,12 @@ async fn a_request_that_times_out_is_truncated_and_not_sent_again() {
         max_retries: 2,
         base_delay: Duration::from_millis(1),
     };
-    let stand = Stand::with_retry(retry).await;
+    let stand = Stand::with_settings(HttpSettings {
+        retry,
+        timeout: Duration::from_millis(300),
+        ..HttpSettings::default()
+    })
+    .await;
     Mock::given(method("POST"))
         .and(path(HUNT_PATH))
         .respond_with(
@@ -1502,8 +1560,11 @@ async fn a_request_that_times_out_is_truncated_and_not_sent_again() {
         )
         .mount(&stand.server)
         .await;
-    let backtester = stand.backtester().timeout(Duration::from_millis(300));
-    let rows = backtester.rows(stand.cx(), &one_hour()).await.unwrap();
+    let rows = stand
+        .backtester()
+        .rows(stand.cx(), &one_hour())
+        .await
+        .unwrap();
     assert_eq!(rows, rows_of("truncated"));
     assert_eq!(stand.queries().await.len(), 1);
 }
