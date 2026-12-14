@@ -22,7 +22,7 @@
 //!
 //! ```text
 //! <rule search>
-//! | eval opentide_at = coalesce(_time, now())
+//! | eval opentide_at = coalesce(_time, <last second of the span>)
 //! | table opentide_at, "<column>", ...
 //! ```
 //!
@@ -34,9 +34,11 @@
 //! | stats count AS opentide_count BY opentide_at, "<column>", ...
 //! ```
 //!
-//! A result with no `_time` (an aggregation dropped it) is read at the run's
-//! `now`: where a notable of a correlation search is dated. `fillnull` keeps a
-//! row with a missing group column in its bin, which `stats ... BY` would drop.
+//! A result with no `_time` (an aggregation dropped it) is read at a literal: the
+//! last second inside the span (`span.end - 1 s`, no earlier than its start), so
+//! it stays in the half-open window and in its last bin; the text does not
+//! depend on `now()`. `fillnull` keeps a row with a missing group column in its
+//! bin, which `stats ... BY` would drop.
 //!
 //! # Built on the syntax tree
 //!
@@ -44,7 +46,9 @@
 //! result is parsed again (`opentide_spl::syntax_tree`) and must end in exactly
 //! the stages this file wrote. A text that does not parse, holds no search, or
 //! has a command that writes ([`WRITING`]: `outputlookup`, `collect`,
-//! `sendalert`, `delete`, ...) is refused with fixed text and nothing is sent.
+//! `sendalert`, `delete`, `map`, ...) or a `rest` that is not a `GET`, in any
+//! pipeline at any depth (subsearches and the sub-pipelines of `append`,
+//! `join`, `foreach`, ...), is refused with fixed text and nothing is sent.
 //! A macro is expanded by the server, where this file cannot see: the role the
 //! backtest's token has must not be able to write either (the least privilege
 //! is in the pull request that adds this file).
@@ -65,7 +69,9 @@
 //!
 //! - `truncated`: the job was finalized (`isFinalized`, the `max_time` above),
 //!   a gateway's `504` or the request's own timeout cut a call, the job did not
-//!   finish within the wait, or [`MAX_ROWS`] rows are held. Rows read before the
+//!   finish within the wait, more than [`MAX_ROWS`] rows arrive (exactly
+//!   [`MAX_ROWS`] is complete), or fewer arrive than the job's own `resultCount`
+//!   reports (a cap of the tenant's `limits.conf`). Rows read before the
 //!   cut are kept, the chunks after it are still read, and **a cut is never
 //!   sent again** (a long search would run again).
 //! - `partial`: the job or a page carries a message of type `WARN`, `ERROR` or
@@ -73,8 +79,8 @@
 //!   read.
 //! - a job that failed (`isFailed`, `dispatchState`) or was cancelled is an
 //!   error of the tenant, never a count.
-//! - the job asks for [`MAX_ROWS`] + 1 rows (`max_count`); a tenant whose
-//!   `limits.conf` caps it lower stops there **(unverified)**.
+//! - the job asks for [`MAX_ROWS`] + 1 rows (`max_count`), so one more than the
+//!   cap shows it was cut.
 //!
 //! A poll or a page read that the gateway cut is asked again (reads run
 //! nothing twice); only the creation of a job, and a page that was cut, are
@@ -82,8 +88,13 @@
 //!
 //! # Retention
 //!
-//! Per index: `| rest /services/data/indexes`, `frozenTimePeriodInSecs`
-//! ([`SplunkBacktest::retention_by_index`]). [`Backtester::retention`], which
+//! Per index: `| rest /services/data/indexes splunk_server=*`,
+//! `frozenTimePeriodInSecs`, the shortest over the servers that hold an index; a
+//! period of 0 or less is unknown for that index, never a retention of nothing
+//! ([`SplunkBacktest::retention_by_index`], and
+//! [`SplunkBacktest::retention_for`]: exactly the indexes a rule names, an
+//! internal one included, else every enabled non-internal one).
+//! [`Backtester::retention`], which
 //! has no index to ask for (the trait takes none; a follow-up would feed it
 //! the rule's sources), answers the **shortest** of the enabled indexes: the
 //! conservative minimum. A rule that reads a short-retention index never
@@ -108,7 +119,8 @@
 //! The error class and the HTTP status with fixed text, never the vendor's
 //! message (which can quote the search or a credential): drift's rule
 //! (`docs/cli/drift.md`, "What a report prints"). A token that is not set or
-//! was refused is [`ConnectorError::MissingCredential`] or
+//! was refused (`401`, and `403`: the role lacks a capability) is
+//! [`ConnectorError::MissingCredential`] or
 //! [`ConnectorError::Authentication`], which the executor makes `unreachable`.
 //!
 //! Read-only: `FORBIDDEN` lists what this file must never name and
@@ -165,21 +177,36 @@ pub(crate) const FORBIDDEN: &[&str] = &[
 
 /// The commands of a search that write, or run what writes, on the tenant: a
 /// text that has one is refused and never sent. Lower case; compared with the
-/// first token of each stage, in a subsearch too.
+/// first token of each stage of every pipeline of the tree, a subsearch or a
+/// command's own sub-pipeline (`append`, `join`, `foreach`, `union`, ...) at
+/// any depth included. `map` and `savedsearch` run another search by its text
+/// or its name, which this file cannot read: they are refused whole. `rest` is
+/// allowed only as a `GET` (see [`TextError::Rest`]).
 pub const WRITING: &[&str] = &[
     "collect",
     "createrss",
     "dbxoutput",
     "delete",
     "input",
+    "localop",
+    "map",
     "mcollect",
     "meventcollect",
     "outputcsv",
     "outputlookup",
+    "outputtext",
     "run",
+    "runshellscript",
+    "savedsearch",
     "script",
     "sendalert",
     "sendemail",
+    "sichart",
+    "sirare",
+    "sistats",
+    "sitimechart",
+    "sitop",
+    "summaryindex",
     "tscollect",
 ];
 
@@ -224,7 +251,7 @@ const COUNT_COLUMNS: [&str; 2] = [COUNT, "count"];
 /// read back as no value.
 const NULL_GROUP: &str = "(opentide-null)";
 /// The search that lists the indexes and how long each keeps its data.
-const INDEXES: &str = "| rest /services/data/indexes count=0\n| table title, frozenTimePeriodInSecs, disabled, isInternal";
+const INDEXES: &str = "| rest /services/data/indexes splunk_server=* count=0\n| table title, frozenTimePeriodInSecs, disabled, isInternal";
 
 /// How fast a backtest may search: jobs in flight, and requests per window.
 #[derive(Debug)]
@@ -397,7 +424,7 @@ impl SplunkBacktest {
             joined.partial |= results.partial;
             joined.truncated |= results.truncated;
             joined.rows.append(&mut results.rows);
-            if joined.rows.len() >= MAX_LEN {
+            if joined.rows.len() > MAX_LEN {
                 joined.rows.truncate(MAX_LEN);
                 joined.truncated = true;
                 break;
@@ -422,7 +449,8 @@ impl SplunkBacktest {
             () = cx.cancel.cancelled() => return Err(ConnectorError::Cancelled),
         };
         let namespace = Splunk::namespace(cx)?;
-        let max_time = self.wait.as_secs().to_string();
+        // 0 would be unlimited: at least a second.
+        let max_time = self.wait.as_secs().max(1).to_string();
         let form = url::form_urlencoded::Serializer::new(String::new())
             .extend_pairs([
                 ("search", text),
@@ -526,7 +554,8 @@ impl SplunkBacktest {
             usize::try_from(count).unwrap_or(usize::MAX)
         });
         while results.rows.len() < total {
-            let count = PAGE.min(MAX_LEN - results.rows.len());
+            // one row past the cap says the result was cut there
+            let count = PAGE.min(MAX_LEN + 1 - results.rows.len());
             let page = self
                 .call(
                     cx,
@@ -550,7 +579,7 @@ impl SplunkBacktest {
             };
             let read = rows.len();
             results.rows.extend(rows);
-            if results.rows.len() >= MAX_LEN {
+            if results.rows.len() > MAX_LEN {
                 results.rows.truncate(MAX_LEN);
                 results.truncated = true;
                 break;
@@ -558,6 +587,14 @@ impl SplunkBacktest {
             if read < count {
                 break;
             }
+        }
+        // Fewer rows than the job reports: a cap of the tenant's (limits.conf)
+        // or a page that came short. The count is a lower bound.
+        if progress
+            .count
+            .is_some_and(|reported| (results.rows.len() as u64) < reported)
+        {
+            results.truncated = true;
         }
         Ok(results)
     }
@@ -659,10 +696,12 @@ impl SplunkBacktest {
         match status {
             // The tenant's token is refused: a static token has no new one to
             // try.
-            401 => Err(ConnectorError::authentication(
+            // A `403` is the token's role lacking a capability: the credential
+            // is refused as well, `unreachable`, not a rate or a gateway.
+            401 | 403 => Err(ConnectorError::authentication(
                 PLATFORM,
                 &tenant,
-                format!("Splunk refused the backtest's token for {tenant} with HTTP 401"),
+                format!("Splunk refused the backtest's token for {tenant} with HTTP {status}"),
             )),
             // The gateway's own limit.
             504 => Ok(Sent::Done(Called::Cut)),
@@ -677,17 +716,12 @@ impl SplunkBacktest {
         }
     }
 
-    /// How long each enabled index keeps its data
-    /// (`frozenTimePeriodInSecs`): the shortest of an index's servers.
-    /// `None` when the answer is partial or cut, or lists no index.
-    ///
-    /// # Errors
-    ///
-    /// The tenant's: a credential not set or refused, a search it refused.
-    pub async fn retention_by_index(
+    /// Every index the tenant lists, one row for each server that holds it
+    /// (`splunk_server=*`). `None` when the answer is partial or cut.
+    async fn index_rows(
         &self,
         cx: TenantContext<'_>,
-    ) -> Result<Option<BTreeMap<String, Duration>>, ConnectorError> {
+    ) -> Result<Option<Vec<IndexRow>>, ConnectorError> {
         let tenant = cx.tenant.label.tenant.clone();
         let now = Timestamp::now();
         // `rest` reads no time: the span is only the job's.
@@ -702,27 +736,97 @@ impl SplunkBacktest {
         if results.partial || results.truncated {
             return Ok(None);
         }
+        results
+            .rows
+            .iter()
+            .map(|row| {
+                let title = cell_text(row.get("title"));
+                if title.is_empty() {
+                    return Err(unreadable(&tenant));
+                }
+                let seconds = cell_text(row.get("frozenTimePeriodInSecs"))
+                    .trim()
+                    .parse::<i64>()
+                    .map_err(|_| unreadable(&tenant))?;
+                Ok(IndexRow {
+                    title,
+                    // 0 or less is no time limit Splunk states: unknown for
+                    // this index, never a retention of nothing.
+                    age: u64::try_from(seconds)
+                        .ok()
+                        .filter(|seconds| *seconds > 0)
+                        .map(Duration::from_secs),
+                    disabled: truthy(row.get("disabled")),
+                    internal: truthy(row.get("isInternal")),
+                })
+            })
+            .collect::<Result<Vec<_>, _>>()
+            .map(Some)
+    }
+
+    /// How long each enabled, non-internal index keeps its data
+    /// (`frozenTimePeriodInSecs`): the shortest over the servers that hold it,
+    /// an index with no stated period left out. `None` when the answer is
+    /// partial or cut, or holds no index with one.
+    ///
+    /// # Errors
+    ///
+    /// The tenant's: a credential not set or refused, a search it refused.
+    pub async fn retention_by_index(
+        &self,
+        cx: TenantContext<'_>,
+    ) -> Result<Option<BTreeMap<String, Duration>>, ConnectorError> {
+        let Some(rows) = self.index_rows(cx).await? else {
+            return Ok(None);
+        };
         let mut kept: BTreeMap<String, Duration> = BTreeMap::new();
-        for row in &results.rows {
-            if row.get("disabled").is_some_and(|cell| truthy(Some(cell)))
-                || row.get("isInternal").is_some_and(|cell| truthy(Some(cell)))
-            {
-                continue;
+        for row in rows.iter().filter(|row| !row.disabled && !row.internal) {
+            if let Some(age) = row.age {
+                kept.entry(row.title.clone())
+                    .and_modify(|held| *held = (*held).min(age))
+                    .or_insert(age);
             }
-            let title = cell_text(row.get("title"));
-            let seconds = cell_text(row.get("frozenTimePeriodInSecs"))
-                .parse::<u64>()
-                .map_err(|_| unreadable(&tenant))?;
-            if title.is_empty() {
-                return Err(unreadable(&tenant));
-            }
-            let age = Duration::from_secs(seconds);
-            kept.entry(title)
-                .and_modify(|held| *held = (*held).min(age))
-                .or_insert(age);
         }
         Ok((!kept.is_empty()).then_some(kept))
     }
+
+    /// How long the data of a rule is kept: the shortest period over exactly
+    /// the `indexes` it names (an internal index included, a disabled one
+    /// not), or, when it names none, over every enabled non-internal index. An
+    /// index with no stated period is left out. `None` when it cannot say.
+    ///
+    /// # Errors
+    ///
+    /// The tenant's: a credential not set or refused, a search it refused.
+    pub async fn retention_for(
+        &self,
+        cx: TenantContext<'_>,
+        indexes: &[String],
+    ) -> Result<Option<Duration>, ConnectorError> {
+        if indexes.is_empty() {
+            return Ok(self
+                .retention_by_index(cx)
+                .await?
+                .and_then(|held| held.into_values().min()));
+        }
+        let Some(rows) = self.index_rows(cx).await? else {
+            return Ok(None);
+        };
+        Ok(rows
+            .iter()
+            .filter(|row| !row.disabled && indexes.contains(&row.title))
+            .filter_map(|row| row.age)
+            .min())
+    }
+}
+
+/// One index on one server, as `| rest /services/data/indexes` lists it.
+struct IndexRow {
+    title: String,
+    /// `frozenTimePeriodInSecs`; `None` when it is not above zero.
+    age: Option<Duration>,
+    disabled: bool,
+    internal: bool,
 }
 
 /// The pacer's key for a tenant: a digest, so the pacer holds no name.
@@ -826,6 +930,9 @@ pub enum TextError {
     /// A command of the text writes on the tenant ([`WRITING`]).
     #[error("it has the command {0}, which writes")]
     Writes(&'static str),
+    /// A `rest` command with a `method` that is not `GET`.
+    #[error("its rest command is not a GET")]
+    Rest,
     /// A column the search cannot name.
     #[error("a column name cannot be written into a search")]
     Column,
@@ -860,16 +967,39 @@ fn stage_name(stage: &SyntaxNode) -> String {
         .unwrap_or_default()
 }
 
+/// The stages of `root`, of every pipeline at any depth.
+fn all_stages(root: &SyntaxNode) -> impl Iterator<Item = SyntaxNode> {
+    root.descendants().filter(|node| {
+        node.parent()
+            .is_some_and(|parent| parent.kind() == K::PIPELINE)
+    })
+}
+
 /// The command of `root`, at any depth, that is one of [`WRITING`].
 fn writing(root: &SyntaxNode) -> Option<&'static str> {
-    root.descendants()
-        .filter(|node| {
-            node.parent()
-                .is_some_and(|parent| parent.kind() == K::PIPELINE)
-        })
-        .find_map(|stage| {
-            let name = stage_name(&stage);
-            WRITING.iter().find(|writes| **writes == name).copied()
+    all_stages(root).find_map(|stage| {
+        let name = stage_name(&stage);
+        WRITING.iter().find(|writes| **writes == name).copied()
+    })
+}
+
+/// Whether a `rest` stage of `root` names a `method` other than `get`: read
+/// off the stage's tokens, as `method`, `=` and its value.
+fn rest_writes(root: &SyntaxNode) -> bool {
+    all_stages(root)
+        .filter(|stage| stage_name(stage) == "rest")
+        .any(|stage| {
+            let tokens: Vec<String> = stage
+                .descendants_with_tokens()
+                .filter_map(|element| element.into_token())
+                .filter(|token| !matches!(token.kind(), K::WHITESPACE | K::COMMENT))
+                .map(|token| token.text().to_ascii_lowercase())
+                .collect();
+            tokens.windows(3).any(|window| {
+                window[0] == "method"
+                    && window[1] == "="
+                    && window[2].trim_matches(['"', '\'']) != "get"
+            })
         })
 }
 
@@ -904,6 +1034,9 @@ fn assemble(text: &str, tail: &[(&str, String)]) -> Result<String, TextError> {
     if let Some(command) = writing(&root) {
         return Err(TextError::Writes(command));
     }
+    if rest_writes(&root) {
+        return Err(TextError::Rest);
+    }
     let before = top_stages(&root).map_or(0, |stages| stages.len());
     let mut whole = sent;
     for (_, stage) in tail {
@@ -936,8 +1069,20 @@ fn after_comma(names: &[String]) -> String {
 }
 
 /// The stage that reads the clock into [`AT`].
-fn clock_stage() -> (&'static str, String) {
-    ("eval", format!("eval {AT} = coalesce(_time, now())"))
+///
+/// A row with no `_time` (an aggregation dropped it) is read at the last second
+/// inside `span`, a literal, so it stays in the half-open window and in the last
+/// bin; the text does not depend on `now()`.
+fn clock_stage(span: TimeWindow) -> (&'static str, String) {
+    let last = span
+        .end
+        .checked_sub(Duration::from_secs(1))
+        .unwrap_or(span.start)
+        .max(span.start);
+    (
+        "eval",
+        format!("eval {AT} = coalesce(_time, {})", epoch(last)),
+    )
 }
 
 /// The row search for `request`'s text over `span`.
@@ -945,12 +1090,12 @@ fn clock_stage() -> (&'static str, String) {
 /// # Errors
 ///
 /// Why the text is not sent ([`TextError`]).
-pub fn rows_text(request: &RowsRequest, _span: TimeWindow) -> Result<String, TextError> {
+pub fn rows_text(request: &RowsRequest, span: TimeWindow) -> Result<String, TextError> {
     let columns = columns_of(&request.columns)?;
     assemble(
         &request.text,
         &[
-            clock_stage(),
+            clock_stage(span),
             ("table", format!("table {AT}{}", after_comma(&columns))),
         ],
     )
@@ -962,10 +1107,13 @@ pub fn rows_text(request: &RowsRequest, _span: TimeWindow) -> Result<String, Tex
 /// # Errors
 ///
 /// Why the text is not sent ([`TextError`]).
-pub fn bins_text(request: &BinsRequest, _span: TimeWindow) -> Result<String, TextError> {
+pub fn bins_text(request: &BinsRequest, span: TimeWindow) -> Result<String, TextError> {
     let columns = columns_of(&request.columns)?;
     let seconds = request.bin.as_secs().max(1);
-    let mut tail = vec![clock_stage(), ("bin", format!("bin {AT} span={seconds}s"))];
+    let mut tail = vec![
+        clock_stage(span),
+        ("bin", format!("bin {AT} span={seconds}s")),
+    ];
     if !request.columns.is_empty() {
         tail.push((
             "fillnull",
@@ -1543,6 +1691,11 @@ mod tests {
             "run" | "script" => " x",
             "sendalert" => " notable",
             "sendemail" => " to=x",
+            "map" => " search=\"search index=b\"",
+            "savedsearch" => " x",
+            "runshellscript" => " x.sh",
+            "summaryindex" => " index=x",
+            "sichart" | "sistats" | "sitimechart" | "sitop" | "sirare" => " count by x",
             "tscollect" => " namespace=x",
             _ => "",
         }
@@ -1565,6 +1718,71 @@ mod tests {
             assemble("index=a | OutputLookup x.csv", &[]),
             Err(TextError::Writes("outputlookup"))
         );
+    }
+
+    #[test]
+    fn a_writer_hidden_in_a_map_or_deep_in_subsearches_is_refused() {
+        // the search of a map is a string this file cannot read: map is refused
+        assert_eq!(
+            assemble(
+                r#"index=a | map search="search index=b | outputlookup x.csv""#,
+                &[]
+            ),
+            Err(TextError::Writes("map"))
+        );
+        // a writer three levels deep
+        assert_eq!(
+            assemble(
+                "index=a [ search index=b [ search index=c [ search index=d | outputlookup x.csv ] ] ]",
+                &[]
+            ),
+            Err(TextError::Writes("outputlookup"))
+        );
+        // in the sub-pipeline of a command's own argument
+        for text in [
+            "index=a | append [ search index=b | outputlookup x.csv ]",
+            "index=a | appendcols [ search index=b | collect index=x ]",
+            "index=a | appendpipe [ outputlookup x.csv ]",
+            "index=a | join host [ search index=b | sendalert notable ]",
+            "index=a | foreach x [ outputlookup y.csv ]",
+            "index=a | union [ search index=b | delete ]",
+            "| multisearch [ search index=a ] [ search index=b | outputlookup x.csv ]",
+        ] {
+            assert!(
+                matches!(assemble(text, &[]), Err(TextError::Writes(_))),
+                "{text}: {:?}",
+                assemble(text, &[])
+            );
+        }
+        // and the same text without the writer is read
+        assert!(assemble("index=a | append [ search index=b ]", &[]).is_ok());
+    }
+
+    #[test]
+    fn a_rest_command_is_a_get_or_refused() {
+        for method in ["post", "POST", "delete", "put", "\"post\"", "'post'"] {
+            let text = format!("| rest /services/x method={method}");
+            assert_eq!(assemble(&text, &[]), Err(TextError::Rest), "{text}");
+        }
+        for text in [
+            "| rest /services/x",
+            "| rest /services/x method=get",
+            "| rest /services/x method=GET",
+            "| rest /services/x method=\"get\"",
+            "| rest /services/data/indexes splunk_server=* count=0",
+        ] {
+            assert!(assemble(text, &[]).is_ok(), "{text}");
+        }
+        // in a subsearch too
+        assert_eq!(
+            assemble(
+                "index=a [ | rest /services/x method=post | fields title ]",
+                &[]
+            ),
+            Err(TextError::Rest)
+        );
+        // a field called method is not the option
+        assert!(assemble("index=a method=post", &[]).is_ok());
     }
 
     #[test]

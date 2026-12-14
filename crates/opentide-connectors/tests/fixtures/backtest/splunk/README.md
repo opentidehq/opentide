@@ -35,9 +35,11 @@ by field name: `isDone`, `isFailed`, `isFinalized`, `dispatchState`,
 | `empty.json` | a page with no row |
 | `indexes.json` | `| rest /services/data/indexes`: `main` on two servers (two retentions), a disabled index and an internal one |
 | `indexes_partial.json` | the same search with a `WARN` (a peer did not answer) |
+| `indexes_unbounded.json` | an index with a period, one with `0` and one with `-1` (no stated period) |
+| `indexes_all_unbounded.json` | the only index has no stated period |
 | `indexes_unreadable.json` | an index whose `frozenTimePeriodInSecs` is not a number |
 
-Not fixtures, built in the tests: the pages of 25,000, 499,999, 500,000 and 2 x
+Not fixtures, built in the tests: the pages of 25,000, 499,999, 500,000, 500,001, 700,000 and 2 x
 300,000 rows, and the failures (`401`, `403`, `429`, `503`, `504`, a request that
 times out). The shapes are the documented ones, not recorded: **unverified**,
 in particular `isFinalized` after `max_time`, the type codes of `messages`, and

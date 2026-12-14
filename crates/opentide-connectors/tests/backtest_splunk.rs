@@ -264,7 +264,7 @@ async fn a_row_search_is_one_job_with_the_span_and_now_as_parameters() {
             (
                 "search",
                 "search index=win EventCode=4625\n\
-                 | eval opentide_at = coalesce(_time, now())\n\
+                 | eval opentide_at = coalesce(_time, 1796122799.000)\n\
                  | table opentide_at, \"user\", \"src_ip\""
             ),
             ("exec_mode", "normal"),
@@ -358,7 +358,7 @@ async fn a_count_search_is_a_stats_by_bin_of_every_and_the_marker_reads_back_emp
         (
             "search".to_owned(),
             "search index=win EventCode=4625\n\
-             | eval opentide_at = coalesce(_time, now())\n\
+             | eval opentide_at = coalesce(_time, 1796120099.000)\n\
              | bin opentide_at span=300s\n\
              | fillnull value=\"(opentide-null)\" \"user\"\n\
              | stats count AS opentide_count BY opentide_at, \"user\""
@@ -395,7 +395,7 @@ async fn a_count_search_with_no_group_has_no_fillnull() {
     assert_eq!(
         form(&posts[0])[0].1,
         "search index=win EventCode=4625\n\
-         | eval opentide_at = coalesce(_time, now())\n\
+         | eval opentide_at = coalesce(_time, 1796120099.000)\n\
          | bin opentide_at span=300s\n\
          | stats count AS opentide_count BY opentide_at"
     );
@@ -574,8 +574,9 @@ async fn a_result_one_row_under_the_cap_is_complete() {
 }
 
 #[tokio::test]
-async fn a_result_at_the_cap_is_truncated_and_a_larger_one_is_cut_at_it() {
-    for total in [500_000, 700_000] {
+async fn exactly_the_cap_is_complete_and_one_more_is_truncated() {
+    // (rows the job holds, complete)
+    for (total, complete) in [(500_000, true), (500_001, false), (700_000, false)] {
         let stand = Stand::new().await;
         stand
             .mount("POST", JOBS, 201, &fixture("job_created"))
@@ -589,17 +590,39 @@ async fn a_result_at_the_cap_is_truncated_and_a_larger_one_is_cut_at_it() {
         let request = rows_request("2026-12-01T10:00:00Z", "2026-12-01T11:00:00Z");
         let rows = stand.backtester().rows(stand.cx(), &request).await.unwrap();
         assert_eq!(rows.observations.len(), 500_000, "{total}");
-        assert!(rows.truncated, "{total}");
+        assert_eq!(rows.truncated, !complete, "{total}");
         assert!(!rows.partial, "{total}");
-        // never asked for a row past the cap
+        // never asked for more than the one row that shows the cut
         let last = stand
             .seen()
             .await
             .into_iter()
             .rfind(|seen| seen.path == RESULTS)
             .unwrap();
-        assert_eq!(last.query, "output_mode=json&count=10000&offset=490000");
+        let expected = if complete {
+            "output_mode=json&count=10000&offset=490000"
+        } else {
+            "output_mode=json&count=1&offset=500000"
+        };
+        assert_eq!(last.query, expected, "{total}");
     }
+}
+
+#[tokio::test]
+async fn fewer_rows_than_the_job_reports_is_truncated() {
+    // the job says 5, the page holds 3 (a cap of the tenant's limits.conf)
+    let stand = Stand::new().await;
+    stand.job(&job_of(5), &fixture("rows")).await;
+    let request = rows_request("2026-12-01T10:00:00Z", "2026-12-01T11:00:00Z");
+    let rows = stand.backtester().rows(stand.cx(), &request).await.unwrap();
+    assert_eq!(rows.observations.len(), 3);
+    assert!(rows.truncated);
+    assert!(!rows.partial);
+    // as many as it reports is complete
+    let stand = Stand::new().await;
+    stand.job(&job_of(3), &fixture("rows")).await;
+    let rows = stand.backtester().rows(stand.cx(), &request).await.unwrap();
+    assert!(!rows.truncated);
 }
 
 #[tokio::test]
@@ -654,9 +677,7 @@ async fn a_warning_on_the_job_makes_it_partial_in_either_shape() {
 #[tokio::test]
 async fn a_warning_on_a_page_makes_it_partial() {
     let stand = Stand::new().await;
-    stand
-        .job(&fixture("job_done"), &fixture("rows_warned"))
-        .await;
+    stand.job(&job_of(1), &fixture("rows_warned")).await;
     let request = rows_request("2026-12-01T10:00:00Z", "2026-12-01T11:00:00Z");
     let rows = stand.backtester().rows(stand.cx(), &request).await.unwrap();
     assert!(rows.partial);
@@ -911,7 +932,7 @@ async fn a_refused_token_is_an_authentication_error_with_fixed_text() {
 }
 
 #[tokio::test]
-async fn a_forbidden_answer_is_refused_with_fixed_text_and_no_vendor_text() {
+async fn a_forbidden_answer_is_a_refused_credential_with_fixed_text_and_no_vendor_text() {
     let stand = Stand::new().await;
     stand.mount("POST", JOBS, 403, &vendor_body()).await;
     let request = rows_request("2026-12-01T10:00:00Z", "2026-12-01T11:00:00Z");
@@ -920,15 +941,21 @@ async fn a_forbidden_answer_is_refused_with_fixed_text_and_no_vendor_text() {
         .rows(stand.cx(), &request)
         .await
         .unwrap_err();
+    // the role lacks a capability: the credential is refused (`unreachable`),
+    // not a rate or a gateway
+    assert!(
+        matches!(error, ConnectorError::Authentication { .. }),
+        "{error:?}"
+    );
     assert_eq!(
         error.to_string(),
-        "Splunk refused the backtest's search with HTTP 403 on soc"
+        "Splunk refused the backtest's token for soc with HTTP 403"
     );
-    assert!(matches!(error, ConnectorError::Refused { .. }));
     let shown = format!("{error:?}");
     for leak in [SECRET, "ceo", "index=win"] {
         assert!(!shown.contains(leak), "{leak} in {shown}");
     }
+    assert_eq!(stand.seen().await.len(), 1);
 }
 
 #[tokio::test]
@@ -1445,7 +1472,7 @@ async fn retention_is_read_per_index_the_shortest_of_each_ones_servers() {
         form(post)[0],
         (
             "search".to_owned(),
-            "| rest /services/data/indexes count=0\n| table title, frozenTimePeriodInSecs, disabled, isInternal"
+            "| rest /services/data/indexes splunk_server=* count=0\n| table title, frozenTimePeriodInSecs, disabled, isInternal"
                 .to_owned()
         )
     );
@@ -1569,4 +1596,126 @@ async fn a_whole_replay_sends_only_search_jobs_and_reads() {
             "{seen:?}"
         );
     }
+}
+
+#[tokio::test]
+async fn a_zero_wait_asks_the_server_for_a_second_not_for_no_limit() {
+    let stand = Stand::new().await;
+    stand.job(&fixture("job_empty"), &fixture("empty")).await;
+    let request = rows_request("2026-12-01T10:00:00Z", "2026-12-01T11:00:00Z");
+    stand
+        .backtester()
+        .waiting(Duration::ZERO)
+        .rows(stand.cx(), &request)
+        .await
+        .unwrap();
+    let sent = form(&stand.posts().await[0]);
+    let max_time = &sent.iter().find(|(key, _)| key == "max_time").unwrap().1;
+    assert_eq!(max_time, "1");
+}
+
+#[tokio::test]
+async fn a_row_with_no_time_is_read_inside_the_last_bin_of_the_span() {
+    let stand = Stand::new().await;
+    stand.job(&job_of(4), &fixture("bins")).await;
+    let request = bins_request("2026-12-01T10:00:00Z", "2026-12-01T10:15:00Z");
+    stand.backtester().bins(stand.cx(), &request).await.unwrap();
+    let search = form(&stand.posts().await[0])[0].1.clone();
+    // the literal is the last second of [10:00, 10:15): the bin of 10:10
+    assert!(
+        search.contains("| eval opentide_at = coalesce(_time, 1796120099.000)\n"),
+        "{search}"
+    );
+    assert!(!search.contains("now()"), "{search}");
+    let literal = 1_796_120_099_i64;
+    assert_eq!(literal / 300 * 300, 1_796_119_800); // the bin of 10:10
+    assert!(literal < 1_796_120_100); // before the end of the span
+    // a span shorter than a second keeps the literal inside it
+    let short = rows_request("2026-12-01T10:00:00Z", "2026-12-01T10:00:00.5Z");
+    let stand = Stand::new().await;
+    stand.job(&fixture("job_empty"), &fixture("empty")).await;
+    stand.backtester().rows(stand.cx(), &short).await.unwrap();
+    let search = form(&stand.posts().await[0])[0].1.clone();
+    assert!(
+        search.contains("coalesce(_time, 1796119200.000)"),
+        "{search}"
+    );
+}
+
+#[tokio::test]
+async fn a_rule_naming_its_indexes_is_read_on_exactly_those_internal_ones_included() {
+    let named = |names: &[&str]| -> Vec<String> { names.iter().map(|n| (*n).to_owned()).collect() };
+    let cases: [(Vec<String>, Option<u64>); 6] = [
+        // `main` keeps 90 days on its shortest server
+        (named(&["main"]), Some(90 * DAY)),
+        (named(&["main", "web"]), Some(30 * DAY)),
+        // an internal index named by the rule is read
+        (named(&["_internal"]), Some(30 * DAY)),
+        (named(&["main", "win", "_internal"]), Some(30 * DAY)),
+        // a disabled index holds no data, an unknown one is not listed
+        (named(&["old"]), None),
+        (named(&["nowhere"]), None),
+    ];
+    for (indexes, expected) in cases {
+        let stand = Stand::new().await;
+        stand.job(&job_of(6), &fixture("indexes")).await;
+        let held = stand
+            .backtester()
+            .retention_for(stand.cx(), &indexes)
+            .await
+            .unwrap();
+        assert_eq!(held, expected.map(Duration::from_secs), "{indexes:?}");
+    }
+    // none named: every enabled non-internal index, the shortest
+    let stand = Stand::new().await;
+    stand.job(&job_of(6), &fixture("indexes")).await;
+    let held = stand
+        .backtester()
+        .retention_for(stand.cx(), &[])
+        .await
+        .unwrap();
+    assert_eq!(held, Some(Duration::from_secs(30 * DAY)));
+    // `win` alone is the longest of them
+    let stand = Stand::new().await;
+    stand.job(&job_of(6), &fixture("indexes")).await;
+    let held = stand
+        .backtester()
+        .retention_for(stand.cx(), &named(&["win"]))
+        .await
+        .unwrap();
+    assert_eq!(held, Some(Duration::from_secs(365 * DAY)));
+}
+
+#[tokio::test]
+async fn a_period_of_zero_or_less_is_unknown_for_that_index_not_a_retention_of_nothing() {
+    let stand = Stand::new().await;
+    stand.job(&job_of(3), &fixture("indexes_unbounded")).await;
+    let held = stand
+        .backtester()
+        .retention_by_index(stand.cx())
+        .await
+        .unwrap()
+        .unwrap();
+    // `zero` and `negative` are left out
+    assert_eq!(
+        held.into_iter().collect::<Vec<_>>(),
+        vec![("kept".to_owned(), Duration::from_secs(10 * DAY))]
+    );
+    let stand = Stand::new().await;
+    stand.job(&job_of(3), &fixture("indexes_unbounded")).await;
+    let one = stand
+        .backtester()
+        .retention_for(stand.cx(), &["zero".to_owned()])
+        .await
+        .unwrap();
+    assert_eq!(one, None);
+    // all of them unknown: cannot say
+    let stand = Stand::new().await;
+    stand
+        .job(&job_of(1), &fixture("indexes_all_unbounded"))
+        .await;
+    assert_eq!(
+        stand.backtester().retention(stand.cx()).await.unwrap(),
+        None
+    );
 }
