@@ -2155,7 +2155,7 @@ mod tests {
         assert_eq!(plan.phases[0].population_by_day, vec![288; 14]);
         // A window clipped to the middle of a day starts with a partial one.
         let mut case = per_run_case(HOUR);
-        case.retention = Some(Duration::from_secs(3 * 86_400 + 9 * 3_600 + 3_600));
+        case.retention = Some(Duration::from_hours(3 * 24 + 10));
         let plan = case.plan();
         let days = &plan.phases[0].population_by_day;
         assert_eq!(days.len(), plan.effective.days() as usize);
