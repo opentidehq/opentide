@@ -199,7 +199,6 @@ fn deploy(ws: &Path, args: &Args, registry: &Registry) -> (Sent, String) {
             now: jiff::Timestamp::from_second(0).unwrap(),
             registry,
             lines,
-            json: false,
             debug: false,
         },
     );
