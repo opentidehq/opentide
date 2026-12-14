@@ -19,6 +19,7 @@ use opentide_analysis::backtest::{
     NotRebasable, QueryShape, Rebase, SourceFilter, classify, rebase, source_filter, time_relative,
 };
 use opentide_compile::Json;
+use opentide_compile::backtest::extract::DATA_VIEW_SCOPE_PREFIX;
 use opentide_compile::backtest::{
     Dedup, Extracted, Fidelity, NotModelled, Note, PlanKind, Run, Runs, Schedule, Window,
 };
@@ -872,6 +873,13 @@ fn native_parts(context: &Context<'_>, warnings: &mut Vec<Warning>) -> Parts {
 fn sources(context: &Context<'_>, queries: &mut Vec<PlannedQuery>) {
     let input = context.input;
     let scope = &input.extracted.scope;
+    // A data view's indices are Kibana's: nothing can be counted for it.
+    if scope
+        .iter()
+        .any(|entry| entry.starts_with(DATA_VIEW_SCOPE_PREFIX))
+    {
+        return;
+    }
     for query in input.queries {
         let filter = (context.env.source_filter)(input.language, &query.text);
         let (origin, filter) = match filter {
@@ -2202,6 +2210,17 @@ mod tests {
         };
         case.queries[1].text.push_str(" longer");
         assert_eq!(source_requests(&case.plan()).len(), 2);
+    }
+
+    #[test]
+    fn a_rule_on_a_data_view_asks_for_no_count() {
+        let mut case = per_run_case(HOUR).days(1);
+        case.source = |_| Some(SourceFilter::new(["x"], "x | count"));
+        case.extracted.scope = vec!["#data_view:dv-1".to_owned()];
+        assert_eq!(source_requests(&case.plan()), []);
+        // A pattern with a `#` elsewhere is not the marker.
+        case.extracted.scope = vec!["a#data_view:b".to_owned()];
+        assert_eq!(source_requests(&case.plan()).len(), 1);
     }
 
     #[test]

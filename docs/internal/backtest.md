@@ -671,7 +671,8 @@ run-by-run and a sampled rule.
 deploy, and the query adds only its source filter. A rule that names none gets no count: its presence reads
 `unknown` (`None`), never 0. A backtester that reads no scope keeps `Backtester::counts_scope_source` at
 `false`, and the executor does not send it a `Scope` request. Elastic counts a scope for Kibana KQL and EQL
-rules too (the span alone filters it); ES|QL names its index in its `FROM`.
+rules too (the span alone filters it); ES|QL names its index in its `FROM`. A rule on a data view (the
+`#data_view:` scope marker) asks for no count: the view's indices are Kibana's.
 
 **Time-relative text.** A text that reads the clock is rebased per run (`Rebase::Rewritten`), left to the
 platform (`Rebase::JobParameter`), or replayed as written with `time_relative_query` and `estimated`.

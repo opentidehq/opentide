@@ -1938,6 +1938,22 @@ async fn a_rules_index_is_counted_whatever_language_its_query_is_in() {
 }
 
 #[tokio::test]
+async fn a_scope_count_of_a_rule_on_a_data_view_is_refused_and_nothing_is_sent() {
+    // The view's indices are Kibana's: the presence stays unknown, never 0.
+    for language in [LanguageId::Kuery, LanguageId::Eql, LanguageId::Lucene] {
+        let stand = Stand::new().await;
+        let mut request = source_request(language, &[], "");
+        request.origin = opentide_connectors::backtest::SourceOrigin::Scope;
+        request.scope = scoped(&["#data_view:dv-1"]);
+        assert!(
+            source_events(&stand, &request).await.is_err(),
+            "{language:?}"
+        );
+        assert_eq!(stand.received().await, Vec::<String>::new(), "{language:?}");
+    }
+}
+
+#[tokio::test]
 async fn a_scope_count_for_es_ql_is_still_refused_and_a_query_one_for_kql_too() {
     // ES|QL names its index in its FROM, never in the block's scope.
     let stand = Stand::new().await;

@@ -1221,15 +1221,9 @@ async fn source_events(
         // in: only the span filters it (and a Lucene query's own source
         // filter, above).
         _ if request.origin == SourceOrigin::Scope && !request.scope.is_empty() => {
-            count_indices(
-                &client,
-                cx,
-                tenant,
-                &request.scope.join(","),
-                request,
-                false,
-            )
-            .await
+            // A data view's indices are Kibana's: refused, not counted.
+            let target = indices(cx, tenant, &request.scope)?;
+            count_indices(&client, cx, tenant, &target, request, false).await
         }
         other => {
             if other != LanguageId::Eql {
