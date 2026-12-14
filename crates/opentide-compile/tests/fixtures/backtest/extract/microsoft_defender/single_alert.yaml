@@ -1,0 +1,9 @@
+# Source: https://learn.microsoft.com/en-us/defender-xdr/custom-detection-rules
+# Source: RFC 0023 Appendix A.2 (opentidehq/specifications, rfcs/0023-backtesting-and-alert-budgets.md)
+# Behaviour: alert.grouping single_alert is one alert per run; it does not merge alerts across runs
+block:
+  query: DeviceProcessEvents | where FileName =~ 'powershell.exe'
+  schedule:
+    frequency: 1H
+  alert:
+    grouping: single_alert

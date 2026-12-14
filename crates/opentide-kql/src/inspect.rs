@@ -217,6 +217,18 @@ pub fn error_kinds(source: &str) -> Vec<Vec<String>> {
         .collect()
 }
 
+/// The tree of `source` when it parses without a syntax error, `None` otherwise: a broken
+/// tree's parts are not certain (as [`crate::shape::shape`]). For `opentide-analysis`'s
+/// backtest classification, which reads the typed tree and never the text.
+#[must_use]
+pub fn syntax_tree(source: &str) -> Option<SyntaxNode> {
+    let parsed = parse(source);
+    parsed
+        .errors
+        .is_empty()
+        .then(|| SyntaxNode::new_root(parsed.green))
+}
+
 /// The tree of `source`, for the tests of the typed AST (`tests/ast_accessors.rs`).
 #[must_use]
 pub fn tree(source: &str) -> SyntaxNode {

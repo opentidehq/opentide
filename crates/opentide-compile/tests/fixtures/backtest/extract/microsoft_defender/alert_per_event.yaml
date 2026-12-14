@@ -1,0 +1,9 @@
+# Source: https://learn.microsoft.com/en-us/defender-xdr/custom-detection-rules
+# Source: RFC 0023 Appendix A.2 (opentidehq/specifications, rfcs/0023-backtesting-and-alert-budgets.md)
+# Behaviour: alert.grouping alert_per_event is one alert per result; the 150 cap and entity dedup are unverified and modelled off
+block:
+  query: DeviceProcessEvents | where FileName =~ 'powershell.exe'
+  schedule:
+    frequency: 1H
+  alert:
+    grouping: alert_per_event

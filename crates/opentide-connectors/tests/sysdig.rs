@@ -1013,8 +1013,10 @@ fn sysdig_a_create_that_never_left_is_the_tenant_unreachable() {
     let url = format!("http://{}", listener.local_addr().unwrap());
     let served = std::thread::spawn(move || {
         // The policy listing, then the name check.
-        for _ in 0..2 {
-            let (mut stream, _) = listener.accept().unwrap();
+        let mut listener = Some(listener);
+        for answered in 0..2 {
+            let Some(open) = listener.as_ref() else { break };
+            let (mut stream, _) = open.accept().unwrap();
             let mut reader = BufReader::new(stream.try_clone().unwrap());
             let mut request = String::new();
             reader.read_line(&mut request).unwrap();
@@ -1025,9 +1027,15 @@ fn sysdig_a_create_that_never_left_is_the_tenant_unreachable() {
                     break;
                 }
             }
+            // The listener closes before the name check is answered, so the
+            // create that follows that answer is always refused. Closed any
+            // later, the create's connection can land in the backlog first
+            // and be reset instead, which may have carried the request.
+            if answered == 1 {
+                listener = None;
+            }
             stream.write_all(&raw_answer(&request)).unwrap();
         }
-        // The listener closes with this thread: the create is refused.
     });
     let env = opentide_connectors::Environment::from_pairs([(TOKEN.0, TOKEN.1)]);
     let setup: opentide_core::json::Object = toml::from_str(&format!(

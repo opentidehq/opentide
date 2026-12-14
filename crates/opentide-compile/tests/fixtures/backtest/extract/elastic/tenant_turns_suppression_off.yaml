@@ -1,0 +1,11 @@
+# Source: https://www.elastic.co/docs/solutions/security/detect-and-alert/suppress-detection-alerts
+# Source: crates/opentide-compile/src/elastic.rs Setup::from_tenant (setup.suppression: false deploys no alert_suppression)
+# Behaviour: the tenant's setup.suppression false means the rule's suppression is not deployed, so none is modelled
+block:
+  type: query
+  query: "event.code: 4625"
+  suppression:
+    group_by: [host.name]
+    duration: 1h
+setup:
+  suppression: false

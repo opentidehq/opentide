@@ -1,0 +1,14 @@
+# Source: https://learn.microsoft.com/en-us/azure/sentinel/create-analytics-rules
+# Source: RFC 0023 Appendix A.1 (opentidehq/specifications, rfcs/0023-backtesting-and-alert-budgets.md)
+# Behaviour: grouping.alert (incident grouping) is reported, not budgeted: the model does not change
+block:
+  query: SecurityEvent | where EventID == 4625
+  scheduling:
+    frequency: PT1H
+    lookback: PT1H
+  grouping:
+    event: SingleAlert
+    alert:
+      enabled: true
+      grouping_lookback: PT5H
+      matching: AllEntities
