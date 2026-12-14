@@ -1669,13 +1669,11 @@ fn no_drift_with_stdout_removes_nothing() {
     let (code, stdout, stderr) = opentide(&ws, &["setup", "ci", "github", "--drift", "--yes"]);
     assert_eq!(code, 0, "{stdout}{stderr}");
     assert!(drift_file.exists());
-    let (code, stdout, stderr) = opentide(
-        &ws,
-        &["--json", "setup", "ci", "github", "--no-drift", "--stdout"],
-    );
+    let (code, stdout, stderr) =
+        opentide(&ws, &["setup", "ci", "github", "--no-drift", "--stdout"]);
     assert_eq!(code, 0, "{stdout}{stderr}");
     assert!(drift_file.exists(), "{stdout}");
-    assert!(!stdout.contains("\"removed\""), "{stdout}");
+    assert!(!stdout.contains("Removed"), "{stdout}");
 }
 
 /// A run whose only change is the removal of the drift file says `Removed
