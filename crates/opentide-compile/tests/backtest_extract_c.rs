@@ -555,7 +555,7 @@ enum Expect {
 }
 
 /// Each search and what it reads, in the groups of the test below.
-const SPLUNK_RISK_CASES: [(&str, Expect); 97] = [
+const SPLUNK_RISK_CASES: [(&str, Expect); 101] = [
     // The risk index and data model, read from the tree.
     ("index=risk | stats count", Expect::Risk),
     ("index = risk | stats count", Expect::Risk),
@@ -675,6 +675,11 @@ const SPLUNK_RISK_CASES: [(&str, Expect); 97] = [
     // A quoted macro as the data model, and blanks around `=`.
     ("| tstats count from datamodel=\"`m`\"", Expect::Unresolved),
     ("| from datamodel = Risk.All_Risk", Expect::Risk),
+    // A macro or a token that stands for the data model's name, each alone.
+    ("| from datamodel=`my_dm`", Expect::Unresolved),
+    ("| from datamodel=$dm$", Expect::Unresolved),
+    ("| datamodel `my_dm` All_Risk search", Expect::Unresolved),
+    ("| datamodel $dm$ All_Risk search", Expect::Unresolved),
     ("| from datamodel= Risk.All_Risk", Expect::Risk),
     (
         "| from datamodel =Network_Traffic.All_Traffic",

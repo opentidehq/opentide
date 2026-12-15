@@ -188,14 +188,21 @@ fn dump_class(recorded: &str, mine: &str) -> Option<&'static str> {
 /// The `[[writes]] search` class: Splunk's writes as the recording's probe
 /// recorded them, without the `search` each update of the saved search
 /// carries first, which must be the create's: the first update without it,
-/// the last with it at its end. `None` when an update does not start with
-/// it.
+/// the last with it at its end; a delete is left as it is. `None` when an
+/// update does not start with it.
 fn without_update_search(writes: &Json) -> Option<Json> {
     let Json::Array(writes) = writes else {
         return Some(writes.clone());
     };
     if writes.is_empty() {
         return Some(Json::Array(Vec::new()));
+    }
+    // A rule to delete is the one DELETE: it carries no search.
+    if writes
+        .iter()
+        .all(|write| write.get("method").and_then(Json::as_str) == Some("DELETE"))
+    {
+        return Some(Json::Array(writes.clone()));
     }
     let search = writes.first()?.get("body")?.get("search")?.clone();
     let mut out = Vec::new();
@@ -287,7 +294,13 @@ fn recorded_urls(
         let recorded = if platform == "splunk" {
             let searches = splunk::saved_searches(tenant).ok()?;
             let name = url.strip_prefix(&searches)?;
-            let name = percent_encoding::percent_decode_str(name)
+            // A delete's name is form-encoded (a space is `+`), as a read's.
+            let name = if write.get("method").and_then(Json::as_str) == Some("DELETE") {
+                name.replace('+', " ")
+            } else {
+                name.to_owned()
+            };
+            let name = percent_encoding::percent_decode_str(&name)
                 .decode_utf8()
                 .ok()?;
             if name.is_empty() {
