@@ -865,6 +865,134 @@ fn a_schedule_the_backtest_has_no_model_for_is_unsupported_not_unreachable() {
     );
 }
 
+/// The result of the one rule on `platform`'s tenant, whose whole output a
+/// budget does not count (backtest 1.10): `skipped` with the reason
+/// `not_counted`, at `off`, no fidelity, exit 0, and the tenant is asked for
+/// nothing: neither a search nor the retention.
+fn assert_not_counted_unasked(
+    platform: (&'static str, &str, &str),
+    config: &str,
+    rule_text: &str,
+    env: &[(&str, &str)],
+) {
+    let (platform, tenant, file) = platform;
+    let ws = workspace(&[], "[budget]\nbreach = \"error\"\n");
+    write(
+        ws.path(),
+        &format!(".opentide/configurations/platforms/{file}.toml"),
+        config,
+    );
+    write(ws.path(), "objects/rules/a.yaml", rule_text);
+    let scripted = Scripted::new(&[]).on(platform);
+    let report = run_in(ws.path(), &scripted, &all(), env, false);
+    assert_eq!(
+        rows(&report),
+        vec![row(1, tenant, "skipped", "off")],
+        "{platform}: {:?}",
+        results(&report)
+    );
+    assert_eq!(report.outcome.exit_code, ExitCode::Success, "{platform}");
+    let result = &results(&report)[0];
+    assert_eq!(text(result, "reason"), "not_counted", "{platform}");
+    assert_eq!(result.get("fidelity"), Some(&Json::Null), "{platform}");
+    assert_eq!(scripted.total(), 0, "{platform}");
+    assert_eq!(scripted.retention_calls(), 0, "{platform}");
+}
+
+const ELASTIC: &str = r#"[platform]
+enabled = true
+name = "Elastic"
+
+[[tenants]]
+name = "soc"
+strategies = ["RELEASE"]
+[tenants.setup]
+url = "https://kibana.invalid"
+api_key = "$ELASTIC_API_KEY"
+"#;
+
+const SECOPS: &str = r#"[platform]
+enabled = true
+name = "Google SecOps"
+
+[[tenants]]
+name = "eu"
+strategies = ["RELEASE"]
+[tenants.setup]
+project = "p"
+location = "eu"
+instance = "3f0ac524-5ae1-4bfd-b86d-53afc953e7e6"
+credentials = "$GOOGLE_SECOPS_CREDENTIALS"
+"#;
+
+const EXABEAM: &str = r#"[platform]
+enabled = true
+name = "Exabeam"
+
+[[tenants]]
+name = "eu"
+strategies = ["RELEASE"]
+[tenants.setup]
+region = "eu"
+client_id = "$EXABEAM_CLIENT_ID"
+client_secret = "$EXABEAM_CLIENT_SECRET"
+"#;
+
+/// A rule whose whole output is not counted is `skipped` (`not_counted`) on
+/// every platform that has such a rule, and nothing is sent for it (#3809).
+#[test]
+fn a_rule_whose_output_is_not_counted_is_skipped_and_sends_nothing() {
+    assert_not_counted_unasked(
+        ("graylog", "lab", "graylog"),
+        GRAYLOG,
+        &rule(
+            1,
+            "  graylog:\n    schema: platform::graylog::1.0\n    status: PRODUCTION\n    query: 'EventID:1'\n    alert: false\n",
+        ),
+        &[("GRAYLOG_TOKEN", "graylog-secret-value")],
+    );
+    // Its condition is one the replay cannot judge: skipped all the same.
+    assert_not_counted_unasked(
+        ("graylog", "lab", "graylog"),
+        GRAYLOG,
+        &rule(
+            1,
+            "  graylog:\n    schema: platform::graylog::1.0\n    status: PRODUCTION\n    query: 'EventID:1'\n    alert: false\n    aggregation:\n      group_by: user\n      condition: avg(bytes) > 3\n",
+        ),
+        &[("GRAYLOG_TOKEN", "graylog-secret-value")],
+    );
+    assert_not_counted_unasked(
+        ("elastic", "soc", "elastic"),
+        ELASTIC,
+        &rule(
+            1,
+            "  elastic:\n    schema: platform::elastic::1.0\n    status: PRODUCTION\n    type: query\n    query: 'event.code:4625'\n    building_block: true\n",
+        ),
+        &[("ELASTIC_API_KEY", "elastic-secret-value")],
+    );
+    assert_not_counted_unasked(
+        ("google_secops", "eu", "google_secops"),
+        SECOPS,
+        &rule(
+            1,
+            "  google_secops:\n    schema: platform::google_secops::1.0\n    status: PRODUCTION\n    events: '$e.x = 1'\n    alerting: false\n",
+        ),
+        &[("GOOGLE_SECOPS_CREDENTIALS", "{}")],
+    );
+    assert_not_counted_unasked(
+        ("exabeam", "eu", "exabeam"),
+        EXABEAM,
+        &rule(
+            1,
+            "  exabeam:\n    schema: platform::exabeam::1.0\n    status: PRODUCTION\n    sequences:\n      - query: 'a'\n    outcome: none\n",
+        ),
+        &[
+            ("EXABEAM_CLIENT_ID", "id"),
+            ("EXABEAM_CLIENT_SECRET", "secret"),
+        ],
+    );
+}
+
 // ---- a change that stops a rule running on a tenant ---------------------
 
 /// A rule on Sentinel and Splunk, both in PRODUCTION.

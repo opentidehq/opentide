@@ -16,12 +16,22 @@ mod unit;
 use std::time::Duration;
 
 use jiff::Timestamp;
+#[cfg(verus_keep_ghost)]
+use vstd::arithmetic::div_mod::{
+    lemma_div_is_ordered, lemma_fundamental_div_mod, lemma_fundamental_div_mod_converse,
+};
+use vstd::prelude::*;
 
 use super::NotModelled;
 use super::alert_model::{AlertModel, Dedup, Guardrail, Unit};
 use super::observation::{Alert, Daily, Observation};
 use super::schedule::Run;
 use super::window::Window;
+#[cfg(verus_keep_ghost)]
+use super::window::{MAX_NANOS, MIN_NANOS};
+use super::window::{calendar_days_of, day_nanos};
+#[cfg(verus_keep_ghost)]
+use super::window::{day_of, spec_calendar_days};
 
 /// What the simulator says the platform would have done.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
@@ -184,43 +194,155 @@ fn plan(
     walk
 }
 
-/// The UTC calendar days `window` touches, from the day of `from` to the day
-/// of its last instant. It is [`Window::days`] for a window of whole days, and
-/// for one clipped at the start; a window whose `to` is not a midnight touches
-/// one more day than its length rounded up when `from` is not one either.
-fn calendar_days(window: &Window) -> usize {
-    if window.to <= window.from {
-        return 0;
+verus! {
+
+/// How many of `keys` (instants, in nanoseconds since the epoch) fall on the
+/// day `first + i` (the alerts of one UTC day of the series).
+pub(crate) open spec fn count_day(keys: Seq<i128>, first: int, i: int) -> nat
+    decreases keys.len(),
+{
+    if keys.len() == 0 {
+        0
+    } else {
+        count_day(keys.drop_last(), first, i) + if day_of(keys.last() as int) - first == i {
+            1nat
+        } else {
+            0nat
+        }
     }
-    let first = window
-        .from
-        .as_second()
-        .div_euclid(super::window::DAY_SECONDS);
-    let last = (window.to.as_second() - 1).div_euclid(super::window::DAY_SECONDS);
-    usize::try_from(last - first + 1).unwrap_or(usize::MAX)
+}
+
+/// The alerts per UTC day of the window `[from, to)` from its first day: the
+/// alert at `key` is counted on day `day(key) - day(from)` when that is one
+/// of the window's calendar days, and nowhere else. Proved: the series has
+/// `spec_calendar_days` entries, each is the number of alerts on that day
+/// (saturating at `u32::MAX`, as before), and every alert inside `[from, to)`
+/// is on one of the series' days, so none is dropped.
+#[expect(
+    clippy::cast_possible_truncation,
+    clippy::cast_sign_loss,
+    reason = "Verus reasons about `as`; a day tested below the series' length is a valid index"
+)]
+pub(crate) fn bucket_counts(keys: &[i128], from: i128, to: i128) -> (days: Vec<u32>)
+    requires
+        MIN_NANOS <= from <= MAX_NANOS,
+        MIN_NANOS <= to <= MAX_NANOS,
+        forall|j: int| 0 <= j < keys.len() ==> MIN_NANOS <= #[trigger] keys[j] <= MAX_NANOS,
+    ensures
+        days.len() == spec_calendar_days(from as int, to as int),
+        forall|i: int|
+            0 <= i < days.len() ==> #[trigger] days[i] as int == vstd::math::min(
+                count_day(keys@, day_of(from as int), i) as int,
+                u32::MAX as int,
+            ),
+        forall|j: int|
+            0 <= j < keys.len() && from <= #[trigger] keys[j] < to ==> 0 <= day_of(keys[j] as int)
+                - day_of(from as int) < days.len(),
+{
+    let n = calendar_days_of(from, to) as usize;
+    let first = day_nanos(from);
+    let mut days = vec![0u32;n];
+    let mut idx = 0usize;
+    while idx < keys.len()
+        invariant
+            idx <= keys.len(),
+            days.len() == n,
+            first as int == day_of(from as int),
+            -4_400_000 <= first <= 3_000_000,
+            forall|j: int| 0 <= j < keys.len() ==> MIN_NANOS <= #[trigger] keys[j] <= MAX_NANOS,
+            forall|i: int|
+                0 <= i < n ==> #[trigger] days[i] as int == vstd::math::min(
+                    count_day(keys@.take(idx as int), first as int, i) as int,
+                    u32::MAX as int,
+                ),
+        decreases keys.len() - idx,
+    {
+        let day = day_nanos(keys[idx]) - first;
+        let ghost before = days@;
+        if day >= 0 && (day as usize) < n {
+            let slot = day as usize;
+            let count = days[slot];
+            days.set(slot, if count < u32::MAX {
+                count + 1
+            } else {
+                count
+            });
+        }
+        proof {
+            let prefix = keys@.take(idx as int + 1);
+            assert(prefix.drop_last() =~= keys@.take(idx as int));
+            assert(prefix.last() == keys[idx as int]);
+            assert forall|i: int| 0 <= i < n implies #[trigger] days[i] as int == vstd::math::min(
+                count_day(prefix, first as int, i) as int,
+                u32::MAX as int,
+            ) by {
+                let hit = day_of(keys[idx as int] as int) - first as int == i;
+                assert(day as int == day_of(keys[idx as int] as int) - first as int);
+                if day >= 0 && (day as usize) < n {
+                    assert(days@ == before.update(day as int, days@[day as int]));
+                    if i == day as int {
+                        assert(hit);
+                    } else {
+                        assert(!hit);
+                    }
+                } else {
+                    assert(days@ == before);
+                    assert(!hit);
+                }
+                assert(count_day(prefix, first as int, i) == count_day(
+                    keys@.take(idx as int),
+                    first as int,
+                    i,
+                ) + if hit {
+                    1nat
+                } else {
+                    0nat
+                });
+            }
+        }
+        idx += 1;
+    }
+    proof {
+        assert(keys@.take(keys.len() as int) =~= keys@);
+        assert forall|j: int| 0 <= j < keys.len() && from <= #[trigger] keys[j] < to implies 0
+            <= day_of(keys[j] as int) - day_of(from as int) < days.len() by {
+            lemma_div_is_ordered(from as int, keys[j] as int, 86_400_000_000_000);
+            lemma_div_is_ordered(keys[j] as int, (to - 1) as int, 86_400_000_000_000);
+        }
+    }
+    days
+}
+
+} // verus!
+
+/// The UTC calendar days `window` touches: [`Window::days`].
+#[cfg_attr(
+    not(test),
+    expect(
+        dead_code,
+        reason = "`bucket_counts` takes the same count; the tests read it alone"
+    )
+)]
+fn calendar_days(window: &Window) -> usize {
+    window.days() as usize
 }
 
 /// The alerts per UTC day of `window`, from its first day, by the alert's
 /// time: the day is the UTC calendar day, so a window that does not start at
 /// midnight (a clipped one) still buckets at midnight, and one that does not
 /// end at midnight keeps its last calendar day ([`calendar_days`]). An alert
-/// outside the window's days has none.
+/// outside the window's days has none. Proved (`bucket_counts`): each day's
+/// count is the alerts on it, and every alert inside `[from, to)` is counted.
 fn bucket(alerts: &[Alert], window: &Window) -> Daily {
-    let mut days = vec![0u32; calendar_days(window)];
-    let first = window
-        .from
-        .as_second()
-        .div_euclid(super::window::DAY_SECONDS);
-    for alert in alerts {
-        let day = alert.at.as_second().div_euclid(super::window::DAY_SECONDS) - first;
-        let Ok(day) = usize::try_from(day) else {
-            continue;
-        };
-        if let Some(count) = days.get_mut(day) {
-            *count = count.saturating_add(1);
-        }
-    }
-    Daily::new(days)
+    let keys: Vec<i128> = alerts
+        .iter()
+        .map(|alert| alert.at.as_nanosecond())
+        .collect();
+    Daily::new(bucket_counts(
+        &keys,
+        window.from.as_nanosecond(),
+        window.to.as_nanosecond(),
+    ))
 }
 
 /// Whether the alerts cross a verified guardrail: more than `outcomes` in a
@@ -1013,9 +1135,12 @@ mod state_tests {
             from: ts("2026-12-01T06:00:00Z"),
             to: ts("2026-12-03T06:00:00Z"),
         };
-        assert_eq!(window.days(), 2);
+        // Three UTC days touched: `days()` is the length of the series (it
+        // read 2, a day short of `daily`, before it counted calendar days).
+        assert_eq!(window.days(), 3);
         let simulated = simulate(&model, &[], &rows, &window).unwrap();
         assert_eq!(simulated.daily.as_slice(), [1, 1, 2]);
+        assert_eq!(simulated.daily.as_slice().len(), window.days() as usize);
         assert_eq!(simulated.alerts.len(), 4);
     }
 
@@ -1256,5 +1381,228 @@ mod state_tests {
             run("2026-12-01T12:00:00Z"),
         ];
         assert_eq!(daily(&model, &runs, &rows), [1, 0]);
+    }
+}
+
+/// The day kernels against the bodies they replaced, across the ends of time
+/// (the proofs, `cargo xtask verify`, are over integers; these hold what they
+/// take from `jiff` and what they changed).
+#[cfg(test)]
+mod proof_tests {
+    use super::*;
+
+    const DAY: i64 = 86_400;
+
+    fn ts(text: &str) -> Timestamp {
+        text.parse().unwrap()
+    }
+
+    /// Instants at the ends of time, around the epoch and around midnights,
+    /// whole seconds and not, and fractions of a second before the epoch too
+    /// (which take their second's sign).
+    fn instants() -> Vec<Timestamp> {
+        let mut out = vec![Timestamp::MIN, Timestamp::MAX, Timestamp::UNIX_EPOCH];
+        for mark in [
+            Timestamp::MIN.as_second(),
+            0,
+            1_764_806_400, // 2025-12-04T00:00:00Z
+            Timestamp::MAX.as_second(),
+        ] {
+            for offset in [-DAY - 1, -1, 0, DAY] {
+                for nanos in [0, 1, 500_000_000, -500_000_000] {
+                    if let Ok(t) = Timestamp::new(mark.saturating_add(offset), nanos) {
+                        out.push(t);
+                    }
+                }
+            }
+        }
+        out.sort();
+        out.dedup();
+        out
+    }
+
+    /// The body `calendar_days` had: the days through `as_second` (which
+    /// truncates toward zero), the last instant read as the second before
+    /// `to`'s whole second.
+    fn old_calendar_days(window: &Window) -> usize {
+        if window.to <= window.from {
+            return 0;
+        }
+        let first = window.from.as_second().div_euclid(DAY);
+        let last = (window.to.as_second() - 1).div_euclid(DAY);
+        usize::try_from(last - first + 1).unwrap_or(usize::MAX)
+    }
+
+    /// The body `bucket` had.
+    fn old_bucket(alerts: &[Alert], window: &Window) -> Vec<u32> {
+        let mut days = vec![0u32; old_calendar_days(window)];
+        let first = window.from.as_second().div_euclid(DAY);
+        for alert in alerts {
+            let day = alert.at.as_second().div_euclid(DAY) - first;
+            let Ok(day) = usize::try_from(day) else {
+                continue;
+            };
+            if let Some(count) = days.get_mut(day) {
+                *count = count.saturating_add(1);
+            }
+        }
+        days
+    }
+
+    /// The series by the floor of each instant's nanoseconds over a day: the
+    /// reference the proved `bucket_counts` is held to, written without it.
+    fn floor_series(alerts: &[Alert], window: &Window) -> Vec<u32> {
+        let day = |t: Timestamp| t.as_nanosecond().div_euclid(86_400_000_000_000);
+        if window.to <= window.from {
+            return Vec::new();
+        }
+        let first = day(window.from);
+        let last = (window.to.as_nanosecond() - 1).div_euclid(86_400_000_000_000);
+        let mut days = vec![0u32; usize::try_from(last - first + 1).unwrap()];
+        for alert in alerts {
+            if let Ok(at) = usize::try_from(day(alert.at) - first)
+                && let Some(count) = days.get_mut(at)
+            {
+                *count += 1;
+            }
+        }
+        days
+    }
+
+    /// An instant the old bodies read as the proved ones do: a whole second,
+    /// or after the epoch (`as_second` truncates toward zero, so a fraction of
+    /// a second before it was read as the next second's day).
+    fn plain(t: Timestamp) -> bool {
+        t.subsec_nanosecond() >= 0
+    }
+
+    /// Whether `window` ends a fraction of a second past a midnight: where the
+    /// old bodies lost the last day.
+    fn ends_just_past_a_midnight(window: &Window) -> bool {
+        window.to.subsec_nanosecond() > 0 && window.to.as_second().rem_euclid(DAY) == 0
+    }
+
+    #[test]
+    fn the_series_is_the_floor_days_and_the_old_bodies_in_every_case_but_the_two_they_got_wrong() {
+        let all = instants();
+        let alerts: Vec<Alert> = all.iter().map(|at| Alert::new(*at)).collect();
+        let plain_alerts: Vec<Alert> = alerts.iter().filter(|a| plain(a.at)).cloned().collect();
+        for from in &all {
+            for to in &all {
+                let window = Window {
+                    from: *from,
+                    to: *to,
+                };
+                let want = floor_series(&alerts, &window);
+                let (new, new_series) = (calendar_days(&window), bucket(&alerts, &window));
+                assert_eq!(new, want.len(), "{from} {to}");
+                assert!(new_series.as_slice() == want.as_slice(), "{from} {to}");
+                // The old bodies agree wherever they read every instant as the
+                // proved ones do: a plain `from`, a plain `to` and plain alerts
+                // (the grid's alerts are the instants, so a window with a
+                // fractional pre-1970 instant anywhere in the grid is not
+                // compared by series, only by its days), and not an end just past
+                // a midnight.
+                let old = old_calendar_days(&window);
+                if plain(*from) && plain(*to) && !ends_just_past_a_midnight(&window) {
+                    assert_eq!(new, old, "{from} {to}");
+                    assert!(
+                        bucket(&plain_alerts, &window).as_slice()
+                            == old_bucket(&plain_alerts, &window).as_slice(),
+                        "{from} {to}"
+                    );
+                }
+                if ends_just_past_a_midnight(&window) && to > from && plain(*from) {
+                    // Only the last day was lost, and its alerts with it.
+                    assert_eq!(new, old + 1, "{from} {to}");
+                    let (new_plain, old_plain) = (
+                        bucket(&plain_alerts, &window),
+                        old_bucket(&plain_alerts, &window),
+                    );
+                    assert!(
+                        new_plain.as_slice()[..old].to_vec() == old_plain,
+                        "{from} {to}"
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn a_fractional_instant_before_the_epoch_is_on_the_day_it_floors_to() {
+        // Half a second before 1970 is on 1969-12-31 (it was read as the 1st).
+        let window = Window {
+            from: ts("1969-12-31T00:00:00Z"),
+            to: ts("1970-01-02T00:00:00Z"),
+        };
+        let before = Timestamp::new(0, 0).unwrap() - Duration::from_millis(500);
+        assert_eq!(before.subsec_nanosecond(), -500_000_000);
+        let alerts = [Alert::new(before), Alert::new(ts("1970-01-01T00:00:00Z"))];
+        assert_eq!(bucket(&alerts, &window).as_slice(), [1, 1]);
+        assert_eq!(old_bucket(&alerts, &window), [0, 2]);
+        // A `from` just before the epoch starts its series on the day before it.
+        let from = Window {
+            from: before,
+            to: ts("1970-01-02T00:00:00Z"),
+        };
+        assert_eq!(calendar_days(&from), 3 - 1);
+        assert_eq!(old_calendar_days(&from), 2 - 1);
+    }
+
+    #[test]
+    fn an_alert_in_the_last_fraction_of_a_second_before_a_midnight_end_is_counted() {
+        // `to` is half a second past midnight: an alert in `[00:00:00, 00:00:00.5)`
+        // is in the window, on its last day, and was dropped.
+        let window = Window {
+            from: ts("2026-12-01T00:00:00Z"),
+            to: ts("2026-12-02T00:00:00.5Z"),
+        };
+        assert_eq!(calendar_days(&window), 2);
+        let alerts = [
+            Alert::new(ts("2026-12-01T12:00:00Z")),
+            Alert::new(ts("2026-12-02T00:00:00.2Z")),
+        ];
+        assert_eq!(bucket(&alerts, &window).as_slice(), [1, 1]);
+        // A window that is shorter than a second still has its one day.
+        let short = Window {
+            from: ts("2026-12-02T00:00:00.1Z"),
+            to: ts("2026-12-02T00:00:00.9Z"),
+        };
+        assert_eq!(calendar_days(&short), 1);
+    }
+
+    #[test]
+    fn every_alert_in_the_window_is_on_a_day_of_the_series() {
+        let all = instants();
+        let alerts: Vec<Alert> = all.iter().map(|at| Alert::new(*at)).collect();
+        for from in &all {
+            for to in all.iter().filter(|to| *to > from) {
+                let window = Window {
+                    from: *from,
+                    to: *to,
+                };
+                if window.days() > 5_000 {
+                    // The ends of time are the other test's; a series of millions of
+                    // days per pair is slow.
+                    continue;
+                }
+                let series = bucket(&alerts, &window);
+                let inside = alerts.iter().filter(|a| window.contains(a.at)).count();
+                let counted: u64 = series.as_slice().iter().map(|n| u64::from(*n)).sum();
+                // The series counts the alerts on the window's days, which include
+                // every alert in `[from, to)`.
+                assert!(counted >= inside as u64, "{from} {to}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_day_counts_each_alert_on_it() {
+        let window = Window {
+            from: ts("2026-12-01T00:00:00Z"),
+            to: ts("2026-12-02T00:00:00Z"),
+        };
+        let alerts = vec![Alert::new(ts("2026-12-01T01:00:00Z")); 5];
+        assert_eq!(bucket(&alerts, &window).as_slice(), [5]);
     }
 }
