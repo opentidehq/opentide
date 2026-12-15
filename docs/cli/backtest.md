@@ -36,7 +36,7 @@ Name what to measure with exactly one of `--changed`, `--all` or `--file`/`--uui
 
 ## Platforms
 
-The fidelity each platform targets (`specs/backtest.md`, Fidelity) and where it stands. `opentide info --json` prints the same as `platforms[].backtest`, the `opentide://platforms` MCP resource lists it, and `opentide doctor` shows it for each enabled platform.
+The fidelity each platform targets (`specs/backtest.md`, Fidelity) and where it stands. `opentide info --json` prints the same as `platforms[].backtest`, the `opentide://platforms` MCP resource lists it, and `opentide doctor` shows it for each enabled platform. The methods, limits and least privilege of each platform are on [Alert budgets and backtesting](../usage/concepts/alert-budgets.md#platforms).
 
 | Platform | Backtest |
 |----------|:--------:|
@@ -100,25 +100,6 @@ A measurement is kept in `.opentide/cache/backtest/`, one file per compiled rule
 - `unsupported` with the reason for a platform or rule type with no backtest, `retired` for a retired rule, and a list of the rules that reach no tenant (with why) and of the inert ones.
 
 The runs, the plan and fidelity it expects, the queries it would send and the budget that applies with each key's source join this report with the command.
-
-## Platforms
-
-The fidelity each platform targets, and what it reads today. Every platform's `backtest` capability is `no` until the command is released, and the table changes in one place when it is: the capability column. The methods, limits and least privilege are on [Alert budgets and backtesting](../usage/concepts/alert-budgets.md#platforms).
-
-| `--platform` | Targets | Backtester | `backtest` capability |
-|--------------|---------|------------|-----------------------|
-| `sentinel` | `replayed` | written | `no` |
-| `microsoft_defender` | `replayed`, `estimated` past retention | written | `no` |
-| `splunk` | `replayed`, `estimated` for `Real Time` | written | `no` |
-| `elastic` | `native` | written | `no` |
-| `google_secops` | `native` | written | `no` |
-| `datadog` | `estimated`, `native` with `native_jobs` | written, with the historical job behind `native_jobs` | `no` |
-| `crowdstrike` | `replayed` | written | `no` |
-| `graylog` | `replayed` | written | `no` |
-| `exabeam` | `replayed` | written | `no` |
-| `sentinel_one` | `estimated` | written | `no` |
-| `carbon_black_cloud` | `estimated` | written | `no` |
-| `harfanglab`, `sysdig`, `bitdefender` | `unsupported` | none: no queryable history | `no` |
 
 ## Exit codes
 

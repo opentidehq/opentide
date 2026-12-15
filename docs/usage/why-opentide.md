@@ -26,7 +26,7 @@ opentide treats detection content as **typed, versioned objects in a git reposit
 - **One source, many platforms.** A rule carries per-platform configuration blocks. opentide deploys to each platform and, where the platform allows it, validates query syntax — [honestly reporting](./concepts/platforms.md) where it cannot.
 - **Generated, not hand-maintained, scaffolding.** JSON Schemas, templates, IDE routing, and documentation are generated from the specs and your objects with `opentide generate` and `opentide generate docs`.
 - **Package, not submodule.** opentide ships as a PyPI package. You depend on a version, not on someone else's repository layout.
-- **A budget for the alerts a rule raises (preview).** A rule can be valid and still flood a SOC. `backtest.toml` sets how many alerts a rule may raise a day, and `opentide backtest` will replay a changed rule over a past window and count them, as alerts and not rows, before the pull request merges. The budget file is checked today; the command is not released yet. See [alert budgets and backtesting](./concepts/alert-budgets.md).
+- **A budget for the alerts a rule raises.** A rule can be valid and still flood a SOC. `backtest.toml` sets how many alerts a rule may raise a day, and `opentide backtest` replays a changed rule over a past window and counts them, as alerts and not rows, before the pull request merges. See [alert budgets and backtesting](./concepts/alert-budgets.md).
 - **Automation as a first-class citizen.** The same engine is exposed as a [CLI](../cli/index.md), a Python [SDK](../sdk/index.md), and an [MCP server](../mcp/index.md) for agents — with capability reporting that never fakes a result.
 
 ## Design principles

@@ -7,10 +7,6 @@ description: Why a rule that passes validate can still flood a SOC, how opentide
 
 A rule can be valid, correct and still unusable: it fires four hundred times a day. `opentide validate` checks that a rule is well formed and that its query parses. It cannot tell you how many alerts the rule will put in front of an analyst. **A backtest** replays the rule over a past window and counts them. **An alert budget** is the limit a rule has to stay within, and the gate that fails a pull request when it does not.
 
-<Callout type="warning">
-**Preview.** The `opentide backtest` command is hidden and every platform's `backtest` capability is `no` until the command ships ([`opentide backtest`](../../cli/backtest.md)). The budget file (`backtest.toml`) is real today: `opentide validate` checks it. The flags, the output and the per-platform numbers on this page follow the specification and the backtesters that are written; anything that may still change when the command's flags and output are final is marked *(may change)*. Do not build a pipeline on this page before the command is released.
-</Callout>
-
 ## Alerts, not rows
 
 A query that returns 40,000 rows does not raise 40,000 alerts. The platform runs the rule on a schedule, compares the result count with a threshold, groups, caps, deduplicates across runs and suppresses repeats, and only then raises alerts. A rule that reads the same hour twice can raise the same alert twice (Sentinel does), or not (Elastic deduplicates by document).
@@ -149,7 +145,7 @@ breach = "off"
 
 A High-severity Splunk rule on `splunk-soc-emea` gets a mean of 10 and a peak of 40, because `emea-splunk` comes after `precise-high`. Put `precise-high` last to make severity win instead. Put broad overrides first and specific ones last, and put the override that switches a class of rules off last, so that no later entry can turn it back on.
 
-Every result records where each key came from (`[budget]`, `override <name>`, `exception <name>`, or `as breach`), so a reader never has to work out which entry won. `opentide backtest --plan` prints it without a tenant *(may change)*:
+Every result records where each key came from (`[budget]`, `override <name>`, `exception <name>`, or `as breach`), so a reader never has to work out which entry won. `opentide backtest --plan` prints it without a tenant:
 
 ```text illustrative
 Rare parent of rundll32 on splunk-soc-emea
@@ -271,7 +267,7 @@ A tenant may carry a `[tenants.backtest]` table holding a credential that replac
 
 ## Platforms
 
-Fidelity, method, the main limit and the least privilege a backtest needs, for each built-in platform. The research and its sources are in [RFC 0023, Appendix A](https://github.com/opentidehq/specifications/blob/main/rfcs/0023-backtesting-and-alert-budgets.md); the behaviour is the specification's ([`specs/backtest.md`](https://github.com/opentidehq/specifications/blob/main/specs/backtest.md)). Every backtester is written; none has been recorded against a real tenant, so each platform's capability stays `no` until it is. A cell marked *(not yet recorded)* or *(unverified)* comes from the vendor's documentation and is confirmed before the capability leaves `no`.
+Fidelity, method, the main limit and the least privilege a backtest needs, for each built-in platform. The research and its sources are in [RFC 0023, Appendix A](https://github.com/opentidehq/specifications/blob/main/rfcs/0023-backtesting-and-alert-budgets.md); the behaviour is the specification's ([`specs/backtest.md`](https://github.com/opentidehq/specifications/blob/main/specs/backtest.md)). Every backtester is written; a cell marked *(not yet recorded)* or *(unverified)* comes from the vendor's documentation and has not yet been recorded from a tenant.
 
 | Platform | Fidelity | Method | Main limit | Least privilege |
 |----------|----------|--------|------------|-----------------|
@@ -321,7 +317,7 @@ A Splunk rule is recognised as risk-based from its search, because the block has
 
 ## See also
 
-- [`opentide backtest`](../../cli/backtest.md): the command, its flags and its output *(may change)*.
+- [`opentide backtest`](../../cli/backtest.md): the command, its flags and its output.
 - [Configuration: backtest budget](../configuration.md#backtest-budget): every key of `backtest.toml` and its validation codes.
 - [CI/CD: backtest on pull requests](../workflows/ci-cd.md#backtest-on-pull-requests): the generated step.
 - [Statuses, strategies and tenants](./statuses-and-strategies.md): why a rule is measured where its release deploys it.
