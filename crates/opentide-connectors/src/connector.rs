@@ -1686,6 +1686,48 @@ impl AuditError {
         }
     }
 
+    /// This failure with the status of the last answer the tenant sent during
+    /// the read (`answered`: [`HttpClient::last_status`]), when the failure
+    /// carries none. `ConnectorError`'s `Authentication` and `Refused` hold no
+    /// status, and a sign-in, a rate-limit wait or a platform's own client
+    /// turns the answer into the error before the read sees it, so the status
+    /// is taken from the client, once for every platform:
+    ///
+    /// - a refused credential keeps its class and gains the status
+    ///   (`credentials refused (HTTP 400)`: a token endpoint's `invalid_client`),
+    ///   unless the answer is a `408`, a `429` or a 5xx: a sign-in that is rate
+    ///   limited or failing is `tenant unavailable`, never bad credentials;
+    /// - a refusal, an answer not readable or a setup failure that followed a
+    ///   non-success answer is classed by it ([`AuditError::answered`]): a
+    ///   sign-in the tenant answered `503` is `tenant unavailable (HTTP 503)`;
+    /// - an answer not readable that followed a success keeps its class and
+    ///   gains the status;
+    /// - any other failure (unreachable, no answer in time, no credential,
+    ///   interrupted, a route or a status already known) is left as it is.
+    #[must_use]
+    pub fn with_answer(self, answered: Option<u16>) -> Self {
+        let Some(status) = answered.filter(|_| self.status.is_none()) else {
+            return self;
+        };
+        let succeeded = (200..300).contains(&status);
+        match self.class {
+            // A rate-limited or failing sign-in is never bad credentials.
+            AuditFailure::Authentication
+                if !succeeded && !crate::error::is_inconclusive(status) =>
+            {
+                Self::with_status(AuditFailure::Authentication, status)
+            }
+            AuditFailure::Authentication if !succeeded => Self::answered(status),
+            AuditFailure::Refused | AuditFailure::Unreadable | AuditFailure::Setup
+                if !succeeded =>
+            {
+                Self::answered(status)
+            }
+            AuditFailure::Unreadable => Self::with_status(AuditFailure::Unreadable, status),
+            _ => self,
+        }
+    }
+
     /// The failure a [`ConnectorError`] is, by its class alone: its text
     /// can carry the tenant's own words.
     pub fn of(error: &ConnectorError) -> Self {
@@ -1729,16 +1771,48 @@ impl AuditError {
     }
 
     /// A tenant's answer of `status` to the read: a `2xx` that could not be
-    /// read, `401` and `403` are refused credentials, a 5xx an unavailable tenant, anything else a
-    /// refusal.
+    /// read, `401` and `403` are refused credentials, a 5xx, a `408` or a `429`
+    /// (the answers [`crate::error::is_inconclusive`] names) an unavailable
+    /// tenant, anything else a refusal.
     pub const fn answered(status: u16) -> Self {
         match status {
             200..=299 => Self::with_status(AuditFailure::Unreadable, status),
             401 | 403 => Self::with_status(AuditFailure::Authentication, status),
-            500..=599 => Self::with_status(AuditFailure::Unavailable, status),
+            500..=599 | 408 | 429 => Self::with_status(AuditFailure::Unavailable, status),
             _ => Self::with_status(AuditFailure::Refused, status),
         }
     }
+}
+
+/// Reads *request* through *auditor*, the failure carrying the HTTP status
+/// the tenant answered ([`AuditError::with_answer`]). Every read-back goes
+/// through it, so a platform, a sign-in layer or a client added later cannot
+/// lose the status the report prints (`credentials refused (HTTP 403)`).
+///
+/// # Errors
+///
+/// Why the read failed.
+pub async fn audit_with_status(
+    auditor: &dyn Auditor,
+    cx: TenantContext<'_>,
+    request: &AuditRequest,
+) -> Result<Audit, AuditError> {
+    with_status(cx.http, auditor.audit(cx, request)).await
+}
+
+/// *read*, a read-back of a tenant served by *http*, its failure carrying the
+/// HTTP status the tenant answered ([`AuditError::with_answer`]).
+///
+/// # Errors
+///
+/// Why the read failed.
+pub async fn with_status<T>(
+    http: &HttpClient,
+    read: impl Future<Output = Result<T, AuditError>>,
+) -> Result<T, AuditError> {
+    http.forget_status();
+    read.await
+        .map_err(|error| error.with_answer(http.last_status()))
 }
 
 impl From<ConnectorError> for AuditError {
@@ -2570,7 +2644,8 @@ mod tests {
             (403, AuditFailure::Authentication),
             (400, AuditFailure::Refused),
             (404, AuditFailure::Refused),
-            (429, AuditFailure::Refused),
+            (408, AuditFailure::Unavailable),
+            (429, AuditFailure::Unavailable),
             (499, AuditFailure::Refused),
             (500, AuditFailure::Unavailable),
             (503, AuditFailure::Unavailable),

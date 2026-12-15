@@ -180,14 +180,16 @@ pub(crate) async fn sign_in_as(
         if probing {
             return Err(token_refusal(cx, answer.status));
         }
-        return Err(refused(
-            cx,
-            format!(
-                "Cannot authenticate against {tenant} (HTTP {})",
-                answer.status
-            ),
-            None,
-        ));
+        let message = format!(
+            "Cannot authenticate against {tenant} (HTTP {})",
+            answer.status
+        );
+        // The token endpoint refusing the credentials (400, 401, 403) is the
+        // tenant's credentials refused, not one request's refusal.
+        if matches!(answer.status, 400 | 401 | 403) {
+            return Err(ConnectorError::authentication(PLATFORM, tenant, message));
+        }
+        return Err(refused(cx, message, None));
     }
     // The answer is a bearer credential: never logged nor quoted.
     match issued_of(&answer) {
@@ -1286,7 +1288,7 @@ mod tests {
         let status = |status| held_rule(status, None, "r1").unwrap_err();
         assert_eq!(status(401).class, AuditFailure::Authentication);
         assert_eq!(status(403).class, AuditFailure::Authentication);
-        assert_eq!(status(429).class, AuditFailure::Refused);
+        assert_eq!(status(429).class, AuditFailure::Unavailable);
         assert_eq!(status(503).class, AuditFailure::Unavailable);
     }
 
