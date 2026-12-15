@@ -187,7 +187,9 @@ also checks every request a backtest sent at runtime.
 **The least privilege an Elastic backtest needs** (for 09 and 18 to collect): native: the Kibana read feature
 for Security (detection rules), `read` on the rule's indices, and `create_index`, `write` and `read` on
 `.preview.alerts-security.alerts-<space>`, which a read-only credential lacks (its `403`, or the preview log's
-security error, is `Authentication`, and the executor falls back to a replay). Replay: `read` and
+security error, is `ConnectorError::Forbidden`, and the executor falls back to the replay the planner attached to
+the native plan, `specs/backtest.md` 1.9; a rule with none, Kibana KQL and EQL sequences, is `unsupported`, and a
+`401` stays `Authentication`, `unreachable`). Replay: `read` and
 `view_index_metadata` on the rule's indices, nothing else.
 
 **`Limits.native_chunk` is a data window.** It keeps the scaffold's meaning: the longest window the planner

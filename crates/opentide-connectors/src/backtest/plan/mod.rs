@@ -512,10 +512,20 @@ fn build(input: &PlanInput<'_>, env: &Env<'_>, per_run_only: bool) -> Result<Pla
             .iter()
             .any(|warning| matches!(warning, Warning::CostBoundTooLow | Warning::SpanTooFine));
 
-    let fallback = if kind == PlanKind::Folded {
-        Some(Box::new(build(input, env, true)?))
-    } else {
-        None
+    let fallback = match kind {
+        PlanKind::Folded => Some(Box::new(build(input, env, true)?)),
+        // The tenant may refuse the platform's own replay for what the
+        // credential may do (Elastic's preview, `403`): the rule is then measured
+        // by the plan it would have had without it. A rule that plan cannot
+        // model has no fallback, and the refusal stands.
+        PlanKind::Native => {
+            let replay = PlanInput {
+                native_allowed: false,
+                ..input.clone()
+            };
+            build(&replay, env, false).ok().map(Box::new)
+        }
+        _ => None,
     };
 
     Ok(Plan {
@@ -2532,13 +2542,19 @@ mod tests {
     }
 
     #[test]
-    fn only_a_folded_plan_has_a_fallback() {
+    fn only_a_folded_or_a_native_plan_has_a_fallback() {
         assert_eq!(per_run_case(HOUR).plan().fallback, None);
         assert_eq!(
             Case::new(streaming(), QueryShape::RowWise).plan().fallback,
             None
         );
-        assert_eq!(native_case().plan().fallback, None);
+        // A native plan's is the replay the rule would have had without the
+        // platform's own engine, for a tenant that refuses it for privilege.
+        let native = native_case().plan();
+        let replay = native.fallback.as_ref().expect("a native plan's replay");
+        assert_ne!(replay.kind, PlanKind::Native);
+        assert_ne!(replay.fidelity, Fidelity::Native);
+        assert_eq!(replay.effective, native.effective);
         let mut case = folded_case();
         case.cap = 14;
         assert_eq!(case.plan().fallback, None);
