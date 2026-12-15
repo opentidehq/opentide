@@ -307,6 +307,17 @@ fn source_term(node: &SyntaxNode) -> Option<(&'static str, String, Vec<String>)>
 mod tests {
     use super::*;
 
+    #[test]
+    fn a_text_whose_tree_is_only_an_error_holds_no_query() {
+        // `/* c */` parses, to a tree of one `Error` node: it is no filter and no statement.
+        for text in ["/* c */", "/* a */ /* b */"] {
+            assert_eq!(classify(text), Unknown, "{text:?}");
+            assert!(time_relative(text), "{text:?}");
+            assert_eq!(rebase(text, at()), Err(NotRebasable::Malformed), "{text:?}");
+        }
+        assert_eq!(classify("a:b"), RowWise);
+    }
+
     fn at() -> Timestamp {
         "2026-12-04T01:00:00Z".parse().unwrap()
     }

@@ -123,6 +123,28 @@ pub(super) fn source_filter(text: &str) -> Option<SourceFilter> {
 mod tests {
     use super::*;
 
+    #[test]
+    fn a_comparison_followed_by_a_quoted_bound_is_date_math_only_when_the_bound_starts_with_now() {
+        // The quoted bound is a clause of its own after the comparison: a phrase that is not
+        // date math, and a word that starts with `now` but is no phrase, are neither the clock.
+        assert!(time_relative("t:>=\"now-1d\""));
+        assert!(time_relative("t:<\"now\""));
+        assert!(!time_relative("t:>=\"2020-01-01\""));
+        assert!(!time_relative("t:<\"yesterday\" AND x:y"));
+        assert!(!time_relative("t:>= nowhere"));
+        assert_eq!(
+            rebase("t:>=\"2020-01-01\"", at()),
+            Ok(Rebase::Rewritten {
+                text: "t:>=\"2020-01-01\"".to_owned(),
+                substitutions: 0
+            })
+        );
+        assert_eq!(
+            rebase("t:>=\"now-1d\"", at()),
+            Err(NotRebasable::Unsupported)
+        );
+    }
+
     fn at() -> Timestamp {
         "2026-12-04T01:00:00Z".parse().unwrap()
     }
