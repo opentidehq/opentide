@@ -146,6 +146,10 @@ fn shape_of(root: &SyntaxNode) -> QueryShape {
                 queries += 1;
                 RowWise
             }
+            // A control command parses only alone, and the text that holds one has no query; the
+            // arm stays so that a grammar that lets one stand beside a query cannot make it
+            // row-wise.
+            K::CONTROL_COMMAND => Unknown,
             K::LET_STATEMENT => let_shape(&node),
             K::TABULAR_SOURCE if is_scalar_reference(&node, &scalars) => RowWise,
             K::TABULAR_SOURCE => source_shape(&node, &bound),
@@ -153,8 +157,7 @@ fn shape_of(root: &SyntaxNode) -> QueryShape {
                 // A query's own expression is read through its source and operators; any other
                 // is a query inside an expression (`x in (T | project x)`, `(T | where y)`,
                 // the body of a `toscalar` or a `materialize`), but for the name of a constant
-                // `let` (`x in (list)`). A subquery (of `mv-apply`, `fork`, `partition`, ...) is
-                // read through its operator, which is not row-wise.
+                // `let` (`x in (list)`).
                 if node
                     .parent()
                     .is_some_and(|p| matches!(p.kind(), K::QUERY | K::LET_STATEMENT))
@@ -167,6 +170,11 @@ fn shape_of(root: &SyntaxNode) -> QueryShape {
                     Aggregating
                 }
             }
+            // A subquery (of `mv-apply`, `fork`, `facet`, `partition`, ...) and the body of a
+            // `toscalar` or a `materialize` run a query of their own: not row-wise. Each is read
+            // through its operator or the arm above today; the arm stays so that a grammar that
+            // lets one stand somewhere new cannot fall through to `_ => RowWise`.
+            K::SUBQUERY | K::TOSCALAR_EXPR | K::MATERIALIZE_EXPRESSION => Aggregating,
             K::FUNCTION_CALL => call_shape(&node, &bound),
             kind if is_operator(&node, kind) => operator_shape(&node),
             _ => RowWise,
