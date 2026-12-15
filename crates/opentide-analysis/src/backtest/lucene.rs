@@ -32,7 +32,7 @@
 use jiff::Timestamp;
 use opentide_lucene::{SyntaxKind as K, SyntaxNode};
 
-use super::{NotRebasable, QueryShape, Rebase, SourceFilter};
+use super::{NotRebasable, QueryShape, Rebase};
 
 /// How `text` relates to the rows each run sees.
 pub(super) fn classify(text: &str) -> QueryShape {
@@ -111,17 +111,11 @@ pub(super) fn rebase(text: &str, now: Timestamp) -> Result<Rebase, NotRebasable>
     })
 }
 
-/// No source filter: the query is the rule's detection logic, so counting it would report a rule that
-/// is correctly quiet as `no_data`. The stream (Graylog) or watchlist (Carbon Black) is the block's
-/// setting, which each backtester counts on its own, or says it cannot.
-pub(super) fn source_filter(text: &str) -> Option<SourceFilter> {
-    let _ = text;
-    None
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::backtest::source_filter;
+    use opentide_core::LanguageId;
 
     fn at() -> Timestamp {
         "2026-12-04T01:00:00Z".parse().unwrap()
@@ -157,7 +151,7 @@ mod tests {
             assert_eq!(classify(text), QueryShape::Unknown, "`{text}`");
             assert!(time_relative(text), "`{text}`");
             assert_eq!(rebase(text, at()), Err(NotRebasable::Malformed), "`{text}`");
-            assert_eq!(source_filter(text), None, "`{text}`");
+            assert_eq!(source_filter(LanguageId::Lucene, text), None, "`{text}`");
         }
     }
 
@@ -242,7 +236,7 @@ mod tests {
             "t:[now-1h TO now]",
             "",
         ] {
-            assert_eq!(source_filter(text), None, "`{text}`");
+            assert_eq!(source_filter(LanguageId::Lucene, text), None, "`{text}`");
         }
     }
 }

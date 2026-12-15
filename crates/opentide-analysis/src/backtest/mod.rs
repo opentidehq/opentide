@@ -145,13 +145,17 @@ pub fn rebase(
 /// The sources `text` reads, and a query that counts their events with the
 /// rule's source filter alone, before the detection logic; `None` when they
 /// cannot be told.
+///
+/// Lucene has none, and so has every language with no arm here: a Lucene query is the rule's
+/// detection logic, so counting it would report a rule that is correctly quiet as `no_data`. The
+/// stream (Graylog) or watchlist (Carbon Black) is the block's setting, which each backtester
+/// counts on its own, or says it cannot.
 pub fn source_filter(language: LanguageId, text: &str) -> Option<SourceFilter> {
     match language {
         LanguageId::Kql => kql::source_filter(text),
         LanguageId::Spl => spl::source_filter(text),
         LanguageId::Cql => cql::source_filter(text),
         LanguageId::Exabeam => exabeam::source_filter(text),
-        LanguageId::Lucene => lucene::source_filter(text),
         LanguageId::Datadog => datadog::source_filter(text),
         LanguageId::Yaral => yaral::source_filter(text),
         _ => None,
@@ -317,6 +321,10 @@ mod tests {
                 substitutions: 1
             })
         );
+        assert_eq!(
+            source_filter(LanguageId::Kql, "T | where EventID == 1102"),
+            Some(SourceFilter::new(["T"], "['T']\n| count"))
+        );
     }
 
     #[test]
@@ -333,6 +341,16 @@ mod tests {
         assert_eq!(
             rebase(LanguageId::Spl, "index=main earliest=-1h", now()),
             Ok(Rebase::JobParameter)
+        );
+        assert_eq!(
+            source_filter(
+                LanguageId::Spl,
+                "index=wineventlog EventCode=1102 | stats count by host"
+            ),
+            Some(SourceFilter::new(
+                ["wineventlog"],
+                "index=wineventlog | stats count"
+            ))
         );
     }
 
