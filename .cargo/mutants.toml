@@ -57,9 +57,16 @@ exclude_globs = [
 # - `chomped` (opentide-analysis, tide/yara.rs:137), `start > last` -> `>=`: `start` is
 #   a line start and `last` the source byte of the text's last byte, which sits on an
 #   indented content line, so a line start never equals it (#3488).
+#
+# The `x-goog-user-project` guard of `GoogleSecops::send_once` set to `true` is equivalent:
+# the arm before it takes `authorization` and the guard's own header is the quota project,
+# and the authorizer (`google_secops/auth.rs`) adds no third header, so a guard that takes
+# every remaining header sends what it sent (#3807). The mutant that sets it to `false`
+# is killed by `the_quota_project_is_sent_as_x_goog_user_project_when_the_credentials_have_one`.
 exclude_re = [
     "replace prefix_of -> ",
     "in prefix_of$",
     "opentide-fuzz-engine/src/engine\\.rs:205:\\d+: replace < with <= in gaps$",
     "opentide-analysis/src/tide/yara\\.rs:137:\\d+: replace > with >= in chomped$",
+    "google_secops\\.rs:\\d+:\\d+: replace match guard n\\.eq_ignore_ascii_case\\(\"x-goog-user-project\"\\) with true in GoogleSecops::send_once$",
 ]

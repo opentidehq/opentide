@@ -277,6 +277,73 @@ mod tests {
         assert!(sample.strata.iter().all(|s| s.sampled == 2));
     }
 
+    /// `big` Mondays at 00:00 and `small` Mondays at 01:00, from 2026-11-30:
+    /// two strata at every width of one hour.
+    fn two_strata(big: usize, small: usize) -> Vec<Timestamp> {
+        let monday = ts("2026-11-30T00:00:00Z");
+        let weekly = |offset: u64, n: usize| -> Vec<Timestamp> {
+            (0..n)
+                .map(|i| {
+                    monday
+                        + Duration::from_hours(offset)
+                        + Duration::from_hours(24 * 7 * u64::try_from(i).unwrap())
+                })
+                .collect()
+        };
+        let mut times = weekly(0, big);
+        times.extend(weekly(1, small));
+        times
+    }
+
+    fn sampled_of(sample: &Sample) -> Vec<(usize, usize)> {
+        sample
+            .strata
+            .iter()
+            .map(|s| (s.population, s.sampled))
+            .collect()
+    }
+
+    #[test]
+    fn every_stratum_gets_two_before_the_rest_follow_the_population() {
+        // 4 of 20 and 4: two each, though the big one is five times the size
+        let sample = draw(&two_strata(20, 4), 4, 1);
+        assert_eq!(sampled_of(&sample), [(20, 2), (4, 2)]);
+        // a stratum of one holds one, and the other takes the rest of the two
+        let sample = draw(&two_strata(20, 1), 4, 1);
+        assert_eq!(sampled_of(&sample), [(20, 3), (1, 1)]);
+    }
+
+    #[test]
+    fn what_is_left_goes_to_the_largest_population_per_sampled_unit() {
+        // 2 + 2, then six more: the 30 runs gain until 30 / (n + 1) falls to the
+        // 10 runs' 10 / 3
+        let sample = draw(&two_strata(30, 10), 10, 1);
+        assert_eq!(sampled_of(&sample), [(30, 8), (10, 2)]);
+        // equal populations: the tie goes to the earlier stratum
+        let sample = draw(&two_strata(10, 10), 5, 1);
+        assert_eq!(sampled_of(&sample), [(10, 3), (10, 2)]);
+        // a stratum with fewer than its share keeps its two
+        let sample = draw(&two_strata(30, 3), 20, 1);
+        assert_eq!(sampled_of(&sample), [(30, 18), (3, 2)]);
+        // a budget of the whole population takes every unit
+        let sample = draw(&two_strata(30, 3), 33, 1);
+        assert_eq!(sampled_of(&sample), [(30, 30), (3, 3)]);
+    }
+
+    #[test]
+    fn each_stratum_draws_from_a_stream_of_its_own() {
+        let times = two_strata(30, 10);
+        let sample = draw(&times, 10, 42);
+        // Units 0..30 are the first stratum's, 30..40 the second's: eight and two
+        // of them, each stratum's draw seeded by its own index (a seed that
+        // took the same stream for two strata would pick the same offsets).
+        assert_eq!(sample.picked, [5, 10, 16, 18, 19, 21, 25, 28, 31, 32]);
+        assert_eq!(sample.stratum_of, [0, 0, 0, 0, 0, 0, 0, 0, 1, 1]);
+        // the same seed picks the same units; another seed other ones
+        assert_eq!(draw(&times, 10, 42), sample);
+        assert_ne!(draw(&times, 10, 43).picked, sample.picked);
+    }
+
     #[test]
     fn a_tiny_budget_merges_days_too() {
         let times = hourly(24 * 14);

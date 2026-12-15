@@ -11,7 +11,7 @@ pub(super) const DAY_NANOS: i128 = 86_400_000_000_000;
 
 /// `nanos` since the epoch as a timestamp, the nearest bound when out of range.
 pub(super) fn instant(nanos: i128) -> Timestamp {
-    Timestamp::from_nanosecond(nanos).unwrap_or(if nanos < 0 {
+    Timestamp::from_nanosecond(nanos).unwrap_or(if nanos.is_negative() {
         Timestamp::MIN
     } else {
         Timestamp::MAX
@@ -120,6 +120,18 @@ mod tests {
 
     fn ts(text: &str) -> Timestamp {
         text.parse().unwrap()
+    }
+
+    #[test]
+    fn an_instant_is_the_nanosecond_and_the_nearest_bound_when_out_of_range() {
+        assert_eq!(instant(0), Timestamp::UNIX_EPOCH);
+        assert_eq!(instant(-1).as_nanosecond(), -1);
+        assert_eq!(instant(DAY_NANOS), ts("1970-01-02T00:00:00Z"));
+        assert_eq!(instant(i128::MAX), Timestamp::MAX);
+        assert_eq!(instant(i128::MIN), Timestamp::MIN);
+        // one nanosecond past either bound
+        assert_eq!(instant(Timestamp::MAX.as_nanosecond() + 1), Timestamp::MAX);
+        assert_eq!(instant(Timestamp::MIN.as_nanosecond() - 1), Timestamp::MIN);
     }
 
     fn bounds(chunks: &[TimeWindow]) -> Vec<(String, String)> {
