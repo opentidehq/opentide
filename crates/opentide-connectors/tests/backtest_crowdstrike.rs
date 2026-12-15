@@ -643,6 +643,25 @@ async fn a_job_is_polled_until_it_is_done() {
     assert_eq!(stand.stops().await, 0, "a job that answered is not stopped");
 }
 
+/// A job timeout too long to add to the clock is no deadline at all in the
+/// past: the job is polled until it is done, as with any long timeout.
+#[tokio::test]
+async fn a_job_timeout_too_long_for_the_clock_still_polls_until_the_job_is_done() {
+    let stand = Stand::new().await;
+    stand.jobs(4, fixture("rows")).await;
+    let request = rows_request("2026-12-01T10:00:00Z", "2026-12-01T11:00:00Z");
+    let rows = stand
+        .backtester()
+        .job_timeout(Duration::MAX)
+        .rows(stand.cx(), &request)
+        .await
+        .unwrap();
+    assert_eq!(rows.observations.len(), 3);
+    assert!(!rows.truncated && !rows.partial, "{rows:?}");
+    assert_eq!(stand.gets().await, 4);
+    assert_eq!(stand.stops().await, 0, "a job that answered is not stopped");
+}
+
 // --- the cap ------------------------------------------------------------------
 
 /// A done job of `count` events at `TEN`.

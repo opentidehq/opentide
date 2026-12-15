@@ -200,3 +200,80 @@ pub fn plan(
 pub fn pending_jobs() -> Vec<String> {
     backtest::pending_jobs()
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The code and the message of the `SdkError` *error* is.
+    fn code_and_message(py: Python<'_>, error: &PyErr) -> (String, String) {
+        let args = error.value(py).getattr("args").unwrap();
+        let item = |index: usize| -> String { args.get_item(index).unwrap().extract().unwrap() };
+        (item(0), item(1))
+    }
+
+    /// A number from a Python int of any size is a count in its range, or
+    /// `usage_invalid_value` naming the range: never the `OverflowError` of an
+    /// int too big for the machine.
+    #[test]
+    fn a_whole_number_is_read_from_an_int_of_any_size_within_its_range() {
+        Python::initialize();
+        Python::attach(|py| {
+            let int = |code: &std::ffi::CStr| py.eval(code, None, None).unwrap();
+            let read = |value: Option<&Bound<'_, PyAny>>| whole("phases", value, 7, 2, 10);
+            // Unset is the default, whatever the range.
+            assert_eq!(read(None).unwrap(), 7);
+            // The range's own ends are in it; one past each is not.
+            assert_eq!(read(Some(&int(c"2"))).unwrap(), 2);
+            assert_eq!(read(Some(&int(c"6"))).unwrap(), 6);
+            assert_eq!(read(Some(&int(c"10"))).unwrap(), 10);
+            for outside in [c"1", c"0", c"-1", c"11", c"2**63", c"2**64", c"-(2**63)"] {
+                let error = read(Some(&int(outside))).unwrap_err();
+                assert_eq!(
+                    code_and_message(py, &error),
+                    (
+                        "usage_invalid_value".to_owned(),
+                        "phases: not a whole number from 2 to 10".to_owned()
+                    ),
+                    "{outside:?}"
+                );
+            }
+            // An int past i128 (and so past every machine integer) raises
+            // `OverflowError` in Python's conversion: it is the same refusal.
+            for huge in [c"2**200", c"-(2**200)", c"2**2000"] {
+                let error = read(Some(&int(huge))).unwrap_err();
+                assert!(
+                    !error.is_instance_of::<pyo3::exceptions::PyOverflowError>(py),
+                    "{huge:?}: {error}"
+                );
+                assert_eq!(
+                    code_and_message(py, &error),
+                    (
+                        "usage_invalid_value".to_owned(),
+                        "phases: not a whole number from 2 to 10".to_owned()
+                    ),
+                    "{huge:?}"
+                );
+            }
+            // A value that is no number is Python's own error, not a range's.
+            let text = py.eval(c"'x'", None, None).unwrap();
+            let error = read(Some(&text)).unwrap_err();
+            assert!(
+                error.is_instance_of::<pyo3::exceptions::PyTypeError>(py),
+                "{error}"
+            );
+        });
+    }
+
+    /// The count a range-checked `u64` narrows to is itself, up to `u32`'s
+    /// largest, and that largest past it.
+    #[test]
+    fn a_count_narrows_to_itself_up_to_u32_max() {
+        assert_eq!(narrow(0), 0);
+        assert_eq!(narrow(7), 7);
+        assert_eq!(narrow(u64::from(u32::MAX) - 1), u32::MAX - 1);
+        assert_eq!(narrow(u64::from(u32::MAX)), u32::MAX);
+        assert_eq!(narrow(u64::from(u32::MAX) + 1), u32::MAX);
+        assert_eq!(narrow(u64::MAX), u32::MAX);
+    }
+}

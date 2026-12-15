@@ -1135,6 +1135,20 @@ impl Backtester for CrowdstrikeBacktest {
 mod tests {
     use super::*;
 
+    /// A tenant's pacer key is its own: two tenants never share a pacer's
+    /// window, the same tenant always finds its own, and the key is a digest
+    /// (the pacer holds no name).
+    #[test]
+    fn a_tenants_pacer_key_is_its_own_and_stable() {
+        assert_eq!(key_of("prod"), key_of("prod"));
+        assert_ne!(key_of("prod"), key_of("lab"));
+        assert_ne!(key_of("lab"), key_of(""));
+        // Neither of the constants a stubbed key would be.
+        for tenant in ["prod", "lab", "", "eu-1"] {
+            assert!(![0, 1].contains(&key_of(tenant)), "{tenant}");
+        }
+    }
+
     fn rows(text: &str, columns: &[&str]) -> RowsRequest {
         RowsRequest {
             scope: Vec::new(),
