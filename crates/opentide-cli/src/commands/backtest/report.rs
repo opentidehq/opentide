@@ -68,7 +68,7 @@ pub fn report(
         report.outcome.message.clone_from(&message);
         report.outcome.failure = Some(Failure::new(code, message));
     } else {
-        report.outcome.message = format!("{} measured, none at error", results.len());
+        report.outcome.message = passed_message(results.iter().map(|result| result.status));
     }
     let text = render::emit(request.format, &shown);
     match (args.format.is_some(), args.output.as_deref()) {
@@ -97,6 +97,25 @@ pub fn report(
         (false, None) => report.body = lines(&text),
     }
     report
+}
+
+/// The message of a run with no result at level `error`: how many results were
+/// measured, and how many were not (`skipped`, `unreachable`, `unsupported`:
+/// nothing was counted for them), so that a run of tenants that could not be
+/// queried does not say it measured them.
+fn passed_message(statuses: impl Iterator<Item = Status>) -> String {
+    let (mut measured, mut not_measured) = (0_usize, 0_usize);
+    for status in statuses {
+        match status {
+            Status::Skipped | Status::Unreachable | Status::Unsupported => not_measured += 1,
+            _ => measured += 1,
+        }
+    }
+    if not_measured == 0 {
+        format!("{measured} measured, none at error")
+    } else {
+        format!("{measured} measured, {not_measured} not measured, none at error")
+    }
 }
 
 /// The results as the `--json` document lists them (the renderer's own order
@@ -230,6 +249,37 @@ mod tests {
         assert_eq!(
             failure(&[result(Status::Unreachable, Level::Error)]).1,
             "1 result could not be measured"
+        );
+    }
+
+    #[test]
+    fn a_result_nothing_was_counted_for_is_not_a_measured_one() {
+        assert_eq!(
+            passed_message([Status::Within, Status::NoData, Status::Over].into_iter()),
+            "3 measured, none at error"
+        );
+        assert_eq!(
+            passed_message([Status::Unreachable, Status::Unreachable].into_iter()),
+            "0 measured, 2 not measured, none at error"
+        );
+        assert_eq!(
+            passed_message(
+                [
+                    Status::Within,
+                    Status::Skipped,
+                    Status::Unsupported,
+                    Status::Unreachable
+                ]
+                .into_iter()
+            ),
+            "1 measured, 3 not measured, none at error"
+        );
+        // Not counted for want of data is still a measurement: the platform answered.
+        assert_eq!(
+            passed_message(
+                [Status::Incomplete, Status::Excepted, Status::Grandfathered].into_iter()
+            ),
+            "3 measured, none at error"
         );
     }
 }
