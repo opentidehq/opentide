@@ -82,6 +82,12 @@ fn span() -> TimeWindow {
     window("2026-12-01T10:00:00Z", "2026-12-01T10:10:00Z")
 }
 
+/// A span that starts off the grid of a 10-minute bin, so that each bin is a
+/// request of its own.
+fn off_grid_span() -> TimeWindow {
+    window("2026-12-01T10:03:00Z", "2026-12-01T10:13:00Z")
+}
+
 struct Stand {
     server: MockServer,
     tenant: Tenant,
@@ -1202,13 +1208,13 @@ async fn a_count_of_the_whole_query_is_a_bin_even_at_zero() {
     let stand = Stand::new().await;
     stand.serve(AGGREGATE, "count_zero").await;
     let bins = backtester(Caps::default())
-        .bins(stand.cx(), &bins_request(&[], span(), 10))
+        .bins(stand.cx(), &bins_request(&[], off_grid_span(), 10))
         .await
         .unwrap();
     assert_eq!(
         bins.bins,
         [Bin {
-            start: at("2026-12-01T10:00:00Z"),
+            start: at("2026-12-01T10:03:00Z"),
             count: 0,
             group: Vec::new(),
         }]
@@ -1231,13 +1237,13 @@ async fn no_count_is_asked_with_an_empty_grouping_and_its_day_buckets_are_summed
     let stand = Stand::new().await;
     stand.serve(AGGREGATE, "count_two_rows").await;
     let bins = backtester(Caps::default())
-        .bins(stand.cx(), &bins_request(&[], span(), 10))
+        .bins(stand.cx(), &bins_request(&[], off_grid_span(), 10))
         .await
         .unwrap();
     assert_eq!(
         bins.bins,
         [Bin {
-            start: at("2026-12-01T10:00:00Z"),
+            start: at("2026-12-01T10:03:00Z"),
             count: 12,
             group: Vec::new(),
         }]
@@ -1254,6 +1260,122 @@ async fn no_count_is_asked_with_an_empty_grouping_and_its_day_buckets_are_summed
             body["group_by"],
             json!([{"field": "timestamp", "timeunit": "1d"}]),
             "{body}"
+        );
+    }
+}
+
+/// One request counts every bin of a span when the bin's width divides a day
+/// and the span starts on a multiple of it from a UTC midnight (#3811): the
+/// buckets Graylog keys on multiples of `timeunit` are the bins, across a
+/// midnight too, and a bucket with no message is no bin.
+#[tokio::test]
+async fn an_aligned_span_is_one_request_and_its_buckets_are_the_bins_across_a_midnight() {
+    let stand = Stand::new().await;
+    stand.serve(AGGREGATE, "buckets_midnight").await;
+    let bins = backtester(Caps::default())
+        .bins(
+            stand.cx(),
+            &bins_request(
+                &[],
+                window("2026-12-01T23:30:00Z", "2026-12-02T00:30:00Z"),
+                5,
+            ),
+        )
+        .await
+        .unwrap();
+    let bin = |start: &str, count: u64| Bin {
+        start: at(start),
+        count,
+        group: Vec::new(),
+    };
+    assert_eq!(
+        bins.bins,
+        [
+            bin("2026-12-01T23:55:00Z", 3),
+            bin("2026-12-02T00:00:00Z", 5),
+            bin("2026-12-02T00:10:00Z", 2),
+        ]
+    );
+    assert!(!bins.truncated && !bins.partial);
+    assert_eq!(
+        stand.bodies().await,
+        [json!({
+            "query": "action:deny",
+            "streams": [STREAM_ID],
+            "timerange": {"type": "absolute", "from": "2026-12-01T23:30:00.000Z",
+                          "to": "2026-12-02T00:29:59.999Z"},
+            "group_by": [{"field": "timestamp", "timeunit": "5m"}],
+            "metrics": [{"function": "count"}],
+        })]
+    );
+}
+
+/// A 14-day window of 5-minute bins is 4,032 bins; with the five minutes of
+/// lookback that start the span before a midnight it is 15 chunks of a day:
+/// 15 requests, not one per bin.
+#[tokio::test]
+async fn fourteen_days_of_five_minute_bins_and_a_lookback_are_fifteen_requests() {
+    let stand = Stand::new().await;
+    stand.serve(AGGREGATE, "buckets_empty").await;
+    let bins = backtester(Caps::default())
+        .bins(
+            stand.cx(),
+            &bins_request(
+                &[],
+                window("2026-11-30T23:55:00Z", "2026-12-15T00:00:00Z"),
+                5,
+            ),
+        )
+        .await;
+    let bins = bins.unwrap();
+    assert!(bins.bins.is_empty() && !bins.truncated);
+    let bodies = stand.bodies().await;
+    assert_eq!(bodies.len(), 15, "{bodies:?}");
+    assert!(
+        bodies
+            .iter()
+            .all(|body| body["group_by"] == json!([{"field": "timestamp", "timeunit": "5m"}]))
+    );
+}
+
+/// A width that does not divide a day, a span that does not start on the grid
+/// and a bin with columns each keep a request per bin.
+#[tokio::test]
+async fn a_bin_off_the_days_grid_is_one_request_per_bin() {
+    // 7 minutes does not divide a day.
+    let stand = Stand::new().await;
+    stand.serve(AGGREGATE, "buckets_empty").await;
+    backtester(Caps::default())
+        .bins(
+            stand.cx(),
+            &bins_request(
+                &[],
+                window("2026-12-01T10:00:00Z", "2026-12-01T10:21:00Z"),
+                7,
+            ),
+        )
+        .await
+        .unwrap();
+    assert_eq!(stand.bodies().await.len(), 3);
+    // A span that starts between two 5-minute bins.
+    let stand = Stand::new().await;
+    stand.serve(AGGREGATE, "buckets_empty").await;
+    backtester(Caps::default())
+        .bins(
+            stand.cx(),
+            &bins_request(
+                &[],
+                window("2026-12-01T10:02:00Z", "2026-12-01T10:17:00Z"),
+                5,
+            ),
+        )
+        .await
+        .unwrap();
+    assert_eq!(stand.bodies().await.len(), 3);
+    for body in stand.bodies().await {
+        assert_eq!(
+            body["group_by"],
+            json!([{"field": "timestamp", "timeunit": "1d"}])
         );
     }
 }
@@ -1955,4 +2077,310 @@ async fn the_age_is_rounded_up_to_the_hour_never_down() {
             .unwrap();
         assert_eq!(kept, Duration::from_hours(hours), "{age:?}");
     }
+}
+
+// ---- the bucketed count of bins (#3811) ----------------------------------
+
+fn bins_over(bin_seconds: u64, span: TimeWindow) -> BinsRequest {
+    BinsRequest {
+        bin: Duration::from_secs(bin_seconds),
+        ..bins_request(&[], span, 5)
+    }
+}
+
+fn bin_at(start: &str, count: u64) -> Bin {
+    Bin {
+        start: at(start),
+        count,
+        group: Vec::new(),
+    }
+}
+
+/// A width that divides a day but a start that is not a multiple of it, and
+/// the reverse: a width that does not divide a day on a start that is.
+/// Either alone is a request per bin.
+#[tokio::test]
+async fn each_condition_of_the_grid_alone_keeps_a_request_per_bin() {
+    // 7 minutes, from 1796083200 + 420 - (1796083200 % 420): a multiple of
+    // 420 seconds, which does not divide a day.
+    let on_grid = jiff::Timestamp::from_second(1_796_083_200 + 420 - 1_796_083_200 % 420).unwrap();
+    assert_eq!(on_grid.as_second() % 420, 0);
+    let stand = Stand::new().await;
+    stand.serve(AGGREGATE, "buckets_empty").await;
+    backtester(Caps::default())
+        .bins(
+            stand.cx(),
+            &bins_over(
+                420,
+                TimeWindow {
+                    start: on_grid,
+                    end: on_grid + jiff::SignedDuration::from_secs(21 * 60),
+                },
+            ),
+        )
+        .await
+        .unwrap();
+    let bodies = stand.bodies().await;
+    assert_eq!(bodies.len(), 3);
+    assert!(
+        bodies
+            .iter()
+            .all(|body| body["group_by"][0]["timeunit"] == "1d")
+    );
+    // 5 minutes divides a day; the start is a minute past the grid.
+    let stand = Stand::new().await;
+    stand.serve(AGGREGATE, "buckets_empty").await;
+    backtester(Caps::default())
+        .bins(
+            stand.cx(),
+            &bins_over(300, window("2026-12-01T10:01:00Z", "2026-12-01T10:16:00Z")),
+        )
+        .await
+        .unwrap();
+    assert_eq!(stand.bodies().await.len(), 3);
+}
+
+/// The half-open chunk: a bucket at the chunk's first instant and one at its
+/// last bin are in it; one at its end, or before its start, is another clock's
+/// and sends the chunk's bins a request each.
+#[tokio::test]
+async fn a_bucket_at_the_chunks_start_and_last_bin_is_in_one_at_its_end_or_before_it_is_not() {
+    let day = window("2026-12-01T00:00:00Z", "2026-12-02T00:00:00Z");
+    let stand = Stand::new().await;
+    stand
+        .serve(AGGREGATE, "buckets_at_chunk_start_and_last")
+        .await;
+    let bins = backtester(Caps::default())
+        .bins(stand.cx(), &bins_over(300, day))
+        .await
+        .unwrap();
+    assert_eq!(
+        bins.bins,
+        [
+            bin_at("2026-12-01T00:00:00Z", 3),
+            bin_at("2026-12-01T23:55:00Z", 2)
+        ]
+    );
+    assert_eq!(stand.bodies().await.len(), 1);
+    for name in ["buckets_at_chunk_end", "buckets_before_chunk"] {
+        let stand = Stand::new().await;
+        // The bucketed request is the one with a `5m` grouping; every per-bin
+        // request counts 5 and none is dropped.
+        stand
+            .serve_when(AGGREGATE, json!({"group_by": [{"timeunit": "5m"}]}), name)
+            .await;
+        stand.serve(AGGREGATE, "count_events").await;
+        let bins = backtester(Caps::default())
+            .bins(stand.cx(), &bins_over(300, day))
+            .await
+            .unwrap();
+        // One bucketed request, then a request for each of the day's 288 bins.
+        assert_eq!(stand.bodies().await.len(), 1 + 288, "{name}");
+        assert_eq!(bins.bins.len(), 288, "{name}");
+        assert!(bins.bins.iter().all(|bin| bin.count == 1_840_233), "{name}");
+    }
+}
+
+/// Graylog's buckets on another clock (+05:30: the half hours) are not
+/// dropped: the chunk is read a request per bin, whose counts are the answer.
+#[tokio::test]
+async fn buckets_on_another_clock_send_the_chunk_to_a_request_per_bin_and_are_never_dropped() {
+    let stand = Stand::new().await;
+    stand
+        .serve_when(
+            AGGREGATE,
+            json!({"group_by": [{"timeunit": "1h"}]}),
+            "buckets_kolkata",
+        )
+        .await;
+    stand.serve(AGGREGATE, "count_two_rows").await;
+    let bins = backtester(Caps::default())
+        .bins(
+            stand.cx(),
+            &bins_over(3600, window("2026-12-01T10:00:00Z", "2026-12-01T12:00:00Z")),
+        )
+        .await
+        .unwrap();
+    assert_eq!(
+        bins.bins,
+        [
+            bin_at("2026-12-01T10:00:00Z", 12),
+            bin_at("2026-12-01T11:00:00Z", 12)
+        ]
+    );
+    assert_eq!(stand.bodies().await.len(), 3);
+}
+
+/// An off-grid bucket with no message (at 10:15 of a half-hour grid, and at the
+/// window's own end) is nothing to drop: no fallback, one request.
+#[tokio::test]
+async fn an_off_grid_bucket_with_no_message_is_ignored() {
+    let stand = Stand::new().await;
+    stand.serve(AGGREGATE, "buckets_zero_off_grid").await;
+    let bins = backtester(Caps::default())
+        .bins(
+            stand.cx(),
+            &bins_over(1800, window("2026-12-01T10:00:00Z", "2026-12-01T11:00:00Z")),
+        )
+        .await
+        .unwrap();
+    assert_eq!(bins.bins, [bin_at("2026-12-01T10:00:00Z", 5)]);
+    assert_eq!(stand.bodies().await.len(), 1);
+}
+
+/// A key with a fraction of a second is not on the grid, whatever the second.
+#[tokio::test]
+async fn a_bucket_keyed_at_a_fraction_of_a_second_is_off_the_grid() {
+    let stand = Stand::new().await;
+    stand
+        .serve_when(
+            AGGREGATE,
+            json!({"group_by": [{"timeunit": "30m"}]}),
+            "buckets_fractional_second",
+        )
+        .await;
+    stand.serve(AGGREGATE, "count_events").await;
+    let bins = backtester(Caps::default())
+        .bins(
+            stand.cx(),
+            &bins_over(1800, window("2026-12-01T10:00:00Z", "2026-12-01T11:00:00Z")),
+        )
+        .await
+        .unwrap();
+    // The bucketed request, then a request for each of the two bins.
+    assert_eq!(stand.bodies().await.len(), 3);
+    assert_eq!(bins.bins.len(), 2);
+}
+
+/// Buckets across a chunk boundary of a 14-day span are each mapped to the
+/// bin they start, and each chunk is asked for its own day.
+#[tokio::test]
+async fn buckets_across_a_chunk_boundary_are_mapped_to_their_bins() {
+    let stand = Stand::new().await;
+    stand
+        .serve_when(
+            AGGREGATE,
+            json!({"timerange": {"from": "2026-12-01T00:00:00.000Z"}}),
+            "buckets_day_one",
+        )
+        .await;
+    stand
+        .serve_when(
+            AGGREGATE,
+            json!({"timerange": {"from": "2026-12-02T00:00:00.000Z"}}),
+            "buckets_day_two",
+        )
+        .await;
+    stand.serve(AGGREGATE, "buckets_empty").await;
+    let bins = backtester(Caps::default())
+        .bins(
+            stand.cx(),
+            &bins_over(300, window("2026-12-01T00:00:00Z", "2026-12-15T00:00:00Z")),
+        )
+        .await
+        .unwrap();
+    assert_eq!(
+        bins.bins,
+        [
+            bin_at("2026-12-01T23:55:00Z", 6),
+            bin_at("2026-12-02T00:00:00Z", 7),
+            bin_at("2026-12-02T00:05:00Z", 8),
+        ]
+    );
+    let bodies = stand.bodies().await;
+    assert_eq!(bodies.len(), 14);
+    assert_eq!(bodies[0]["timerange"]["to"], "2026-12-01T23:59:59.999Z");
+}
+
+/// The bucketed path says when its read was cut or partial, as a per-bin one
+/// does: partial is kept, a cut after a read is `truncated`, and a cut first
+/// is no answer.
+#[tokio::test]
+async fn a_partial_or_cut_bucketed_read_says_so() {
+    let two_days = window("2026-12-01T00:00:00Z", "2026-12-03T00:00:00Z");
+    let stand = Stand::new().await;
+    stand.serve(AGGREGATE, "buckets_partial").await;
+    let bins = backtester(Caps::default())
+        .bins(stand.cx(), &bins_over(300, two_days))
+        .await
+        .unwrap();
+    assert!(bins.partial);
+    // A partial answer in the window of its only chunk: one request, partial,
+    // its bucket kept (not a per-bin read that says it for it).
+    let stand = Stand::new().await;
+    stand.serve(AGGREGATE, "buckets_partial_in_window").await;
+    let bins = backtester(Caps::default())
+        .bins(
+            stand.cx(),
+            &bins_over(300, window("2026-12-01T00:00:00Z", "2026-12-02T00:00:00Z")),
+        )
+        .await
+        .unwrap();
+    assert!(bins.partial && !bins.truncated);
+    assert_eq!(bins.bins, [bin_at("2026-12-01T10:00:00Z", 5)]);
+    assert_eq!(stand.bodies().await.len(), 1);
+    // The second chunk is cut by the gateway: what was read is kept.
+    let stand = Stand::new().await;
+    stand
+        .serve_when(
+            AGGREGATE,
+            json!({"timerange": {"from": "2026-12-02T00:00:00.000Z"}}),
+            "gateway_timeout",
+        )
+        .await;
+    stand.serve(AGGREGATE, "buckets_day_one").await;
+    let bins = backtester(Caps::default())
+        .bins(stand.cx(), &bins_over(300, two_days))
+        .await
+        .unwrap();
+    assert!(bins.truncated);
+    assert_eq!(bins.bins, [bin_at("2026-12-01T23:55:00Z", 6)]);
+    // The first chunk is cut: nothing was read.
+    let stand = Stand::new().await;
+    stand.serve(AGGREGATE, "gateway_timeout").await;
+    let error = backtester(Caps::default())
+        .bins(stand.cx(), &bins_over(300, two_days))
+        .await
+        .unwrap_err();
+    assert!(
+        opentide_connectors::error::is_inconclusive(504)
+            && matches!(error, ConnectorError::Inconclusive { .. }),
+        "{error:?}"
+    );
+    // More chunks than the cap are `truncated` after the last one sent.
+    let stand = Stand::new().await;
+    stand.serve(AGGREGATE, "buckets_empty").await;
+    let capped = Caps {
+        max_bins: 1,
+        ..Caps::default()
+    };
+    let bins = backtester(capped)
+        .bins(stand.cx(), &bins_over(300, two_days))
+        .await
+        .unwrap();
+    assert!(bins.truncated);
+    assert_eq!(stand.bodies().await.len(), 1);
+}
+
+/// A bin so narrow that a day of it would be more buckets than a grouping
+/// holds asks for fewer whole bins a request: 9,000 one-second buckets.
+#[tokio::test]
+async fn a_chunk_never_asks_for_more_buckets_than_a_grouping_holds() {
+    let stand = Stand::new().await;
+    stand.serve(AGGREGATE, "buckets_empty").await;
+    backtester(Caps::default())
+        .bins(
+            stand.cx(),
+            &bins_over(1, window("2026-12-01T00:00:00Z", "2026-12-01T05:00:00Z")),
+        )
+        .await
+        .unwrap();
+    let bodies = stand.bodies().await;
+    // 5 hours are 18,000 seconds: two chunks of 9,000.
+    assert_eq!(bodies.len(), 2);
+    assert_eq!(bodies[0]["timerange"]["to"], "2026-12-01T02:29:59.999Z");
+    assert_eq!(
+        bodies[0]["group_by"],
+        json!([{"field": "timestamp", "timeunit": "1s"}])
+    );
 }
