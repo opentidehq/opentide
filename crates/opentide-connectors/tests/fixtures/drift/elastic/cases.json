@@ -68,5 +68,8 @@
   },
   "recorded_action_frequency_set_by_hand": {
     "compiled": "recorded-extras_action_without_frequency"
+  },
+  "recorded_notify_action_frequency_reset_to_default": {
+    "compiled": "recorded-full_with_notify_action"
   }
 }

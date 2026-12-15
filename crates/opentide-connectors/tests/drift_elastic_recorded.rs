@@ -136,3 +136,16 @@ fn an_action_copied_back_from_the_tenant_keeps_its_uuid_and_is_unchanged() {
     payload.as_object_mut().unwrap().shift_remove("actions");
     assert!(elastic::unchanged(&held, &payload, false, &block));
 }
+
+#[test]
+fn a_frequency_the_block_sends_is_changed_when_the_tenant_holds_kibanas_default() {
+    // The block sends `summary: false`; the tenant holds the default Kibana
+    // gives an action sent without one. The default is excused only for an
+    // action that sends none.
+    let (sent, mut held) = recorded("full_with_notify_action");
+    let Some(Json::Object(frequency)) = first_action(&mut held).get_mut("frequency") else {
+        panic!("no frequency")
+    };
+    frequency.insert("summary".into(), Json::Bool(true));
+    assert!(!unchanged(&sent, &held));
+}
