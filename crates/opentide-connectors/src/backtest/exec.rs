@@ -596,8 +596,22 @@ pub(crate) async fn run(
                 &error,
                 ExecError::Connector(ConnectorError::Forbidden { .. })
             )
-            && let Some(replay) = &plan.fallback
         {
+            let no_replay = |why: &str| {
+                ExecError::NoReplay(ConnectorError::unsupported(
+                    &cx.tenant.label.platform,
+                    &cx.tenant.label.tenant,
+                    format!(
+                        "the tenant refused the platform's own replay for this credential, \
+                         and the rule has no replay: {why}"
+                    ),
+                ))
+            };
+            // A rule the planner could not model without the platform's engine has
+            // no fallback: `unsupported` with fixed words, never `unreachable`.
+            let Some(replay) = &plan.fallback else {
+                return Err(no_replay("its schedule or query cannot be replayed"));
+            };
             let rest = ExecInput {
                 budget: input
                     .budget
@@ -609,16 +623,7 @@ pub(crate) async fn run(
             ))
             .await
             {
-                Err(ExecError::NoReplay(refusal)) => {
-                    Err(ExecError::NoReplay(ConnectorError::unsupported(
-                        &cx.tenant.label.platform,
-                        &cx.tenant.label.tenant,
-                        format!(
-                            "the tenant refused the platform's own replay for this credential, \
-                             and the rule has no replay: {refusal}"
-                        ),
-                    )))
-                }
+                Err(ExecError::NoReplay(refusal)) => Err(no_replay(&refusal.to_string())),
                 other => other,
             };
         }
@@ -1661,6 +1666,12 @@ impl<'a> Ctx<'a> {
             ConnectorError::Refused { .. } | ConnectorError::Unsupported { .. } if auxiliary => {
                 return Lost::Dropped;
             }
+            // A privilege the credential lacks for the retention or a source
+            // count is nothing the rule's plan depends on: the retention is
+            // unknown (`retention_unknown`) and the rule is still measured. Only
+            // the platform's own replay, which is no auxiliary request, falls
+            // back on it (`run`, spec 1.9).
+            ConnectorError::Forbidden { .. } if auxiliary => return Lost::Dropped,
             ConnectorError::Unsupported { .. } => self.gate.halt(index, Halt::NoReplay(error)),
             ConnectorError::Refused { .. } => self.gate.halt(index, Halt::Rejected(error)),
             ConnectorError::Inconclusive { status: 429, .. } => {

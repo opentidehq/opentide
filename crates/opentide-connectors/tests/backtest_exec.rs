@@ -4274,11 +4274,43 @@ fn a_credential_the_tenant_does_not_accept_is_not_replayed() {
 }
 
 #[test]
-fn a_forbidden_preview_of_a_rule_the_planner_could_not_replay_stays_forbidden() {
+fn a_forbidden_preview_of_a_rule_the_planner_could_not_replay_is_unsupported_not_unreachable() {
+    // The planner models no replay of the rule (`plan.fallback` is `None`): a
+    // credential refused the preview has nothing to fall back on (spec 1.9).
     let mut fake = Fake::new(limits(5, None, 500_000));
     forbidding(&mut fake);
     let rig = Rig::new("forbidden-no-fallback");
     let error = run_all(&fake, &rig, &native_with_replay(None), None, &NoCache).unwrap_err();
+    assert!(matches!(error, ExecError::NoReplay(_)), "{error:?}");
+    assert_eq!(error.reason(), "no_replay");
+    assert!(
+        error.to_string().contains("the rule has no replay"),
+        "{error}"
+    );
+}
+
+#[test]
+fn a_403_on_the_replay_itself_is_unreachable_and_the_replay_is_tried_once() {
+    // The preview is refused and the replay is refused too: the credential is
+    // the problem, not the rule. The fallback is tried once, never again.
+    let mut fake = fake_of(THREE_DAYS);
+    forbidding(&mut fake);
+    fake.rows = Box::new(|_, _| {
+        Err(ConnectorError::forbidden(
+            "elastic",
+            "prod",
+            "Elastic refused the credential for the Lucene replay on prod (HTTP 403)",
+        ))
+    });
+    let rig = Rig::new("forbidden-replay-forbidden");
+    let error = run_all(
+        &fake,
+        &rig,
+        &native_with_replay(Some(folded_one(14))),
+        None,
+        &NoCache,
+    )
+    .unwrap_err();
     assert!(
         matches!(
             error,
@@ -4287,4 +4319,42 @@ fn a_forbidden_preview_of_a_rule_the_planner_could_not_replay_stays_forbidden() 
         "{error:?}"
     );
     assert_eq!(error.reason(), "credentials");
+    let (rows, _, _, native) = fake.calls();
+    assert_eq!((rows, native), (1, 1), "the replay was tried once");
+}
+
+#[test]
+fn a_403_on_the_retention_request_is_no_reason_to_replay() {
+    // Only the preview's refusal falls back. The retention is asked with the
+    // same credential and may be refused alone: the preview then runs, the
+    // retention is unknown, and the rule is measured natively all the same.
+    let mut fake = native_fake(|_| NativeAlerts {
+        alerts: vec![Alert::new(ts("2026-11-21T10:00:00Z"))],
+        ..NativeAlerts::default()
+    });
+    fake.retention_error = Some(|| {
+        ConnectorError::forbidden(
+            "elastic",
+            "prod",
+            "Elastic refused the credential for the data start on prod (HTTP 403)",
+        )
+    });
+    let rig = Rig::new("forbidden-retention");
+    let measured = run_all(
+        &fake,
+        &rig,
+        &native_with_replay(Some(folded_one(14))),
+        None,
+        &NoCache,
+    )
+    .unwrap();
+    assert_eq!(measured.plan, Some(PlanKind::Native));
+    assert_eq!(measured.fidelity, Some(Fidelity::Native));
+    assert!(
+        measured.notes.contains(&Note::RetentionUnknown),
+        "{:?}",
+        measured.notes
+    );
+    let (rows, _, _, native) = fake.calls();
+    assert_eq!((rows, native), (0, 1), "no replay was tried");
 }

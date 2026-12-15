@@ -37,6 +37,8 @@ pub struct Fake {
     /// ([`Backtester::counts_scope_source`]).
     pub counts_scope: bool,
     pub retention: Option<Duration>,
+    /// An error the retention request answers instead, when set.
+    pub retention_error: Option<fn() -> ConnectorError>,
     /// How long each source keeps its data: what a retention request that names
     /// sources answers (the shortest of the ones it names), else `retention`.
     pub retention_by_source: Vec<(String, Duration)>,
@@ -82,6 +84,7 @@ impl Fake {
             // Ten years: a tenant whose retention clips nothing, so a test that is
             // not about retention is not told it was unknown (`retention_unknown`).
             retention: Some(Duration::from_hours(10 * 365 * 24)),
+            retention_error: None,
             retention_by_source: Vec::new(),
             delay: Duration::ZERO,
             rows: nothing("rows"),
@@ -167,6 +170,9 @@ impl Backtester for Fake {
         Box::pin(async move {
             self.retention_calls.fetch_add(1, Ordering::SeqCst);
             self.retention_asked.lock().unwrap().push(sources.to_vec());
+            if let Some(error) = self.retention_error {
+                return Err(error());
+            }
             let named = self
                 .retention_by_source
                 .iter()
