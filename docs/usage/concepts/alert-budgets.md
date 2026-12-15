@@ -82,7 +82,7 @@ Each rule on each tenant gets one status, the first that applies. Each status ha
 
 | Status | Meaning | Level |
 |--------|---------|-------|
-| `skipped` | Nothing to measure: the rule is byte-identical on the base and the head (`unchanged`), or the change retires it (`retired`): the rule's file is deleted, the change drops a platform's block, or a block's `tenants` list no longer names a tenant it reached. Each such tenant is listed as `skipped`, never left out of the report. No query is sent. | `off` |
+| `skipped` | Nothing to measure: the rule is byte-identical on the base and the head (`unchanged`), or the change retires it (`retired`): the rule's file is deleted, the change drops a platform's block, or a block's `tenants` list no longer names a tenant it reached; or all the rule's output is what a budget does not count (`not_counted`: a Graylog definition with `alert: false`, an Elastic `building_block` rule, a Google SecOps rule with alerting off, an Exabeam rule whose outcome is `none` or that runs in test mode). Each such tenant is listed as `skipped`, never left out of the report. No query is sent. | `off` |
 | `unreachable` | The tenant could not be queried: a credential is unset or refused, the network, the platform. | `unmeasured` |
 | `unsupported` | The platform, this type of rule, or this schedule has no backtest. See [what cannot be backtested](#what-cannot-be-backtested). | `info` |
 | `would_deactivate` | The platform would have disabled the rule: a volume guardrail was crossed. It cannot be excepted. | `breach` (`estimated_breach` for an estimate), but at least `warning` |
@@ -320,6 +320,8 @@ A platform or a rule type with no backtest is `unsupported` with a reason, never
 | An Elastic rule whose data view defines runtime fields, or that Kibana refuses to this credential or does not have | Only a replay reads the view's index pattern, and it cannot do so faithfully (the native preview runs the rule as deployed and is not affected). The result is `unsupported`, never `unreachable`, because a read-only credential, which is recommended, may be refused the view. |
 | A Google SecOps detection rule the test rule cannot be planned for | A rule that holds no search is measured by the platform's own engine or not at all: it is never given an empty estimate. |
 | A Graylog rule with `stream_categories` | The deployed definition searches every stream of each category, and the search API does not take categories. |
+| A Graylog aggregation whose `condition` is anything but one comparison of `count()` with a whole number (`AND`, `OR`, `NOT`, another function, `count(field)`, a fraction or negative number) | The replay reads messages and counts them per bucket, so it can judge no other condition; counting without it would count every bucket that has a message. The result names the condition. |
+| A Graylog aggregation with no `group_by` whose condition holds for a run that matched no message (`count() < 5`, `count() <= 5`, `count() == 0`, `count() >= 0`) | Graylog's documentation does not say whether such a run raises an event. With a `group_by` a bucket exists only where a message does, and the condition is judged. |
 | A SentinelOne correlation whose sub-queries need different match counts | The alert model holds one count for the correlation. |
 | Plugin platforms | Until the plugin API gains a backtest hook. |
 
