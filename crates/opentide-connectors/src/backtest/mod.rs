@@ -257,11 +257,24 @@ pub struct NativeRequest {
     pub invocation: Invocation,
 }
 
+/// The alerts a vendor counted in one UTC day, without listing them. A day with
+/// none is `0`, a quiet day, never an unknown one.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct DayCount {
+    /// The day's first instant (00:00:00 UTC).
+    pub day: Timestamp,
+    /// The alerts counted in it.
+    pub alerts: u64,
+}
+
 /// What a native backtest answers.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct NativeAlerts {
-    /// The alerts the vendor's engine raised.
+    /// The alerts the vendor's engine raised, each at its own time.
     pub alerts: Vec<Alert>,
+    /// The alerts the vendor counted per UTC day without listing them (Elastic's
+    /// `date_histogram`), beside `alerts`: a count has no document cap.
+    pub counted: Vec<DayCount>,
     /// The preview stopped early (`lower_bound: aborted`).
     pub aborted: bool,
     /// A detection cap was hit (`lower_bound: truncated`).

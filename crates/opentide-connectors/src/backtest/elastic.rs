@@ -11,7 +11,8 @@
 //! One call is `POST /api/detection_engine/rules/preview` with the compiled
 //! rule, `timeframeEnd` and `invocationCount`, then the alerts of that preview
 //! read from `.preview.alerts-security.alerts-<space>` by
-//! `kibana.alert.rule.uuid = previewId`. An alert counts at its `@timestamp`.
+//! `kibana.alert.rule.uuid = previewId`. An alert counts in the UTC day of its
+//! `@timestamp`.
 //!
 //! - **The grid.** The window holds a run at every `interval` from its start
 //!   (`n = ceil(length / interval)` runs). Kibana's preview runs at
@@ -39,16 +40,18 @@
 //!   spec A.13): the preview would not say whether the job is running.
 //! - **Lower bounds.** `isAborted` is `aborted` and stops the calls, keeping
 //!   what was counted. A run at the rule's `max_signals`, Kibana's own
-//!   "maximum alert limit" warning, or more than [`MAX_PREVIEW_ALERTS`] preview
-//!   documents is `truncated`: the count is a lower bound, never complete. Any
+//!   "maximum alert limit" warning is `truncated`: the count is a lower bound,
+//!   never complete. A noisy preview is not: a count has no document cap
+//!   (a `terms` aggregation of one bucket gives the busiest run's alerts for
+//!   the per-run cap). Any
 //!   other warning in a preview's log (an index pattern that matches nothing,
 //!   a shard failure) is [`ConnectorError::Inconclusive`] in fixed words, so a
 //!   count of 0 over a source that does not exist is not a complete 0.
 //!   `NativeAlerts` has no `partial` flag; see the PR for #3650.
-//! - **Deduplication.** An alert read twice (one `_id`) is one; an alert with
-//!   no `_id` is itself. Kibana writes an ES|QL alert's `_id` from the source
-//!   document's, so an ES|QL query that does not keep `_id` raises an alert per
-//!   run for the same document, and the preview reproduces it.
+//! - **Deduplication.** One preview index holds one document per `_id`, so a
+//!   count needs no deduplication. Kibana writes an ES|QL alert's `_id` from
+//!   the source document's, so an ES|QL query that does not keep `_id` raises
+//!   an alert per run for the same document, and the preview reproduces it.
 //!
 //! The preview is the one `POST` that writes, into the preview index; the
 //! credential needs the `.preview.alerts-security.alerts-<space>` index
@@ -83,24 +86,23 @@
 //! A failure's text is the error class and the HTTP status, fixed: the
 //! tenant's own words never reach a result (drift's rule).
 
-use std::collections::HashSet;
 use std::time::Duration;
 
 use jiff::Timestamp;
 use opentide_compile::Json;
-use opentide_compile::backtest::{Alert, Clock, Observation};
+use opentide_compile::backtest::{Clock, Observation};
 use opentide_core::LanguageId;
 use serde_json::{Value, json};
 
 use super::{
-    Backtester, Bin, Bins, BinsRequest, Invocation, Limits, NativeAlerts, NativeRequest, Rows,
-    RowsRequest, SourceEvents, SourceOrigin, SourceRequest, UnsupportedScope,
+    Backtester, Bin, Bins, BinsRequest, DayCount, Invocation, Limits, NativeAlerts, NativeRequest,
+    Rows, RowsRequest, SourceEvents, SourceOrigin, SourceRequest, UnsupportedScope,
 };
 use opentide_compile::backtest::extract::DATA_VIEW_SCOPE_PREFIX;
 
 use crate::answer::Answer;
 use crate::connector::{BoxFuture, TenantContext, TimeWindow, utc_z};
-use crate::elastic::{Client, Elastic, MAX_PREVIEW_ALERTS, PLATFORM, client, utc_ms};
+use crate::elastic::{Client, Elastic, PLATFORM, client, utc_ms};
 use crate::error::{ConnectorError, is_inconclusive};
 use crate::segment::seg;
 
@@ -568,7 +570,7 @@ async fn native(
         if done > 0 {
             out.state_resets.push(from);
         }
-        out.alerts.extend(read.alerts);
+        out.counted.extend(read.days);
         out.truncated |= read.truncated || found.max_alerts;
         if preview.get("isAborted").and_then(Value::as_bool) == Some(true) {
             out.aborted = true;
@@ -696,14 +698,28 @@ fn scan_logs(preview: &Value) -> Logs {
     found
 }
 
-/// The alerts of a preview, as read.
+/// The alerts of a preview, as counted.
 struct Read {
-    alerts: Vec<Alert>,
+    /// Per UTC day, the alerts that are not building blocks.
+    days: Vec<DayCount>,
+    /// Some run reached the rule's per-run cap.
     truncated: bool,
 }
 
-/// The alerts of preview `id` raised in `span` (`[start, end)`), from the
-/// preview index.
+/// The execution a run's alert belongs to, for an alert that names none: they
+/// share one, so a false `truncated` at the cap and never a missed one.
+const NO_EXECUTION: &str = "(none)";
+
+/// The alerts of preview `id` raised in `span` (`[start, end)`), counted per
+/// UTC day by Elasticsearch, from the preview index.
+///
+/// One search, no documents (`size: 0`): a `date_histogram` on `@timestamp`
+/// (`calendar_interval: day`, `time_zone: UTC`) whose `counted` filter leaves
+/// building-block alerts out, and a `terms` aggregation of one bucket on the
+/// execution id, whose count is the busiest run's: building blocks count
+/// toward a run's cap (as Kibana's `max_signals` counts them), so it is not
+/// filtered. A count has no document cap, so a noisy preview is counted
+/// complete; only a run at the cap is a lower bound.
 async fn read_alerts(
     client: &Client,
     cx: TenantContext<'_>,
@@ -714,23 +730,7 @@ async fn read_alerts(
     let tenant = cx.tenant.label.tenant.as_str();
     let index = format!(".preview.alerts-security.alerts-{}", client.space);
     let url = client.es(&format!("/{}/_search", seg(&cx.tenant.label, &index)?));
-    let wanted = MAX_PREVIEW_ALERTS + 1;
-    let body = json(json!({
-        "size": wanted,
-        "track_total_hits": false,
-        "_source": [
-            "@timestamp",
-            "kibana.alert.rule.execution.uuid",
-            "kibana.alert.building_block_type",
-        ],
-        // Building-block alerts are read: they count toward the rule's per-run
-        // cap, and are left out of the count in `count`.
-        "query": {"bool": {"filter": [
-            {"term": {"kibana.alert.rule.uuid": id}},
-            span_filter(span),
-        ]}},
-        "sort": [{"@timestamp": "asc"}, {"kibana.alert.uuid": "asc"}],
-    }));
+    let body = json(alerts_search(id, span));
     let answer = client
         .call_for(
             cx,
@@ -746,16 +746,59 @@ async fn read_alerts(
     // has no index: no alerts.
     if answer.status == 404 && is_missing_index(&answer) {
         return Ok(Read {
-            alerts: Vec::new(),
+            days: Vec::new(),
             truncated: false,
         });
     }
     let value = read(&answer, tenant, "preview alerts")?;
-    let hits = value
-        .pointer("/hits/hits")
-        .and_then(Value::as_array)
-        .ok_or_else(|| unreadable(tenant, "preview alerts"))?;
-    count(hits, wanted, per_run_cap, span, tenant)
+    // A search that timed out or lost a shard or a remote cluster counted part
+    // of the alerts: not a count at all, and `NativeAlerts` has no `partial`.
+    if request_partial(&value) {
+        return Err(ConnectorError::inconclusive(
+            PLATFORM,
+            tenant,
+            answer.status,
+            format!(
+                "Elastic's search of the preview alerts on {tenant} timed out or lost a shard, \
+                 so its count is not known"
+            ),
+            None,
+        ));
+    }
+    count(&value, per_run_cap, tenant)
+}
+
+/// The body of the preview alerts' search: see [`read_alerts`].
+fn alerts_search(id: &str, span: &TimeWindow) -> Value {
+    json!({
+        "size": 0,
+        "track_total_hits": false,
+        "query": {"bool": {"filter": [
+            {"term": {"kibana.alert.rule.uuid": id}},
+            span_filter(span),
+        ]}},
+        "aggs": {
+            "days": {
+                "date_histogram": {
+                    "field": "@timestamp",
+                    "calendar_interval": "day",
+                    "time_zone": "UTC",
+                },
+                "aggs": {"counted": {"filter": {"bool": {"must_not": [
+                    {"exists": {"field": "kibana.alert.building_block_type"}},
+                ]}}}},
+            },
+            "busiest_run": {"terms": {
+                "field": "kibana.alert.rule.execution.uuid",
+                "size": 1,
+                // every shard reports its 1,000 busiest runs, not only its
+                // first: the busiest run's count is exact on one shard, and on
+                // several while a call has fewer alert-raising runs than that
+                "shard_size": 1000,
+                "missing": NO_EXECUTION,
+            }},
+        },
+    })
 }
 
 /// Whether a `404` is the missing preview index (a `index_not_found_exception`).
@@ -770,52 +813,39 @@ fn is_missing_index(answer: &Answer) -> bool {
         .unwrap_or(false)
 }
 
-/// The alerts of `hits`: one per `_id` (an alert with none is its own), a
-/// building block counted toward its run's cap and not as an alert, within
-/// `span` (`[start, end)`), at most
-/// `wanted - 1` hits; truncated when there were more, or when a run reached
-/// the cap. An alert with no `kibana.alert.rule.execution.uuid` falls in one
-/// run with every other such alert: a false `truncated` at the cap, never a
-/// missed one.
-fn count(
-    hits: &[Value],
-    wanted: usize,
-    per_run_cap: u64,
-    span: &TimeWindow,
-    tenant: &str,
-) -> Result<Read, ConnectorError> {
-    let cap = wanted - 1;
-    let mut seen: HashSet<&str> = HashSet::new();
-    let mut alerts = Vec::new();
-    let mut per_run: Vec<(String, u64)> = Vec::new();
-    for hit in hits.iter().take(cap) {
-        if let Some(id) = hit.get("_id").and_then(Value::as_str)
-            && !seen.insert(id)
-        {
-            continue;
-        }
-        let source = hit.get("_source").unwrap_or(&Value::Null);
-        let Some(at) = parse_time(field(source, "@timestamp")) else {
-            return Err(unreadable(tenant, "preview alerts"));
-        };
-        // The query asks for `[start, end)` already; an alert outside it is
-        // another call's, never this one's.
-        if at < span.start || at >= span.end {
-            continue;
-        }
-        let execution = text(field(source, "kibana.alert.rule.execution.uuid"));
-        match per_run.iter_mut().find(|(run, _)| *run == execution) {
-            Some((_, alerts)) => *alerts += 1,
-            None => per_run.push((execution, 1)),
-        }
-        if text(field(source, "kibana.alert.building_block_type")).is_empty() {
-            alerts.push(Alert::new(at));
-        }
+/// The days and the busiest run of `answer`: a bucket with no readable day or
+/// count is an error, never a dropped day; a day with none is `0`.
+fn count(answer: &Value, per_run_cap: u64, tenant: &str) -> Result<Read, ConnectorError> {
+    let unreadable = || unreadable(tenant, "preview alerts");
+    let buckets = |name: &str| {
+        answer
+            .pointer(&format!("/aggregations/{name}/buckets"))
+            .and_then(Value::as_array)
+            .ok_or_else(unreadable)
+    };
+    let mut days = Vec::new();
+    for bucket in buckets("days")? {
+        let day = bucket
+            .get("key")
+            .and_then(Value::as_i64)
+            .and_then(|millis| Timestamp::from_millisecond(millis).ok())
+            .ok_or_else(unreadable)?;
+        let alerts = bucket
+            .pointer("/counted/doc_count")
+            .and_then(Value::as_u64)
+            .ok_or_else(unreadable)?;
+        days.push(DayCount { day, alerts });
     }
-    let at_run_cap = per_run.iter().any(|(_, alerts)| *alerts >= per_run_cap);
+    // `size: 1`, most documents first: the one bucket is the busiest run's.
+    let busiest = buckets("busiest_run")?
+        .first()
+        .map_or(Some(0), |bucket| {
+            bucket.get("doc_count").and_then(Value::as_u64)
+        })
+        .ok_or_else(unreadable)?;
     Ok(Read {
-        alerts,
-        truncated: hits.len() > cap || at_run_cap,
+        days,
+        truncated: busiest >= per_run_cap,
     })
 }
 

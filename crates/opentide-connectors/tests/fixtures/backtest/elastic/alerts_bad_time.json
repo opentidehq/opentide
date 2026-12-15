@@ -1,16 +1,31 @@
 {
-  "synthetic": "synthetic: shaped from Kibana's documented rule preview and Elasticsearch search answers, not recorded from a tenant; Elastic's `backtest` capability stays `no` until issue 18 replaces it with a recording.",
+  "synthetic": "a day's bucket with no key, so no readable day; synthetic: shaped from Elasticsearch's documented search answers, not recorded from a tenant; Elastic's `backtest` capability stays `no` until issue 18 replaces it with a recording.",
   "status": 200,
   "body": {
+    "took": 3,
+    "timed_out": false,
     "hits": {
-      "hits": [
-        {
-          "_id": "a",
-          "_source": {
-            "@timestamp": "yesterday"
+      "hits": []
+    },
+    "aggregations": {
+      "days": {
+        "buckets": [
+          {
+            "doc_count": 1,
+            "counted": {
+              "doc_count": 1
+            }
           }
-        }
-      ]
+        ]
+      },
+      "busiest_run": {
+        "buckets": [
+          {
+            "key": "run-1",
+            "doc_count": 1
+          }
+        ]
+      }
     }
   }
 }
