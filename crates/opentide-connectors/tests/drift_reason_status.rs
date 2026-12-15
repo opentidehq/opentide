@@ -52,7 +52,7 @@ struct Wire {
     token: Option<(&'static str, &'static str, serde_json::Value)>,
     rule_id: &'static str,
     /// Keeps a temporary file or directory alive.
-    _keep: Option<tempfile::TempDir>,
+    keep: Option<tempfile::TempDir>,
 }
 
 fn compiled(platform: &str) -> Json {
@@ -85,16 +85,13 @@ fn reason(id: &str, make: fn(&str) -> Wire, endpoint: Endpoint, status: u16) -> 
         "error": "invalid_client", "error_description": CANARY,
     }));
     runtime.block_on(async {
-        match (&wire.token, endpoint) {
-            (Some((verb, at, body)), Endpoint::Data) => {
-                Mock::given(method(*verb))
-                    .and(path(*at))
-                    .respond_with(ResponseTemplate::new(200).set_body_json(body))
-                    .with_priority(1)
-                    .mount(&server)
-                    .await;
-            }
-            _ => {}
+        if let (Some((verb, at, body)), Endpoint::Data) = (&wire.token, endpoint) {
+            Mock::given(method(*verb))
+                .and(path(*at))
+                .respond_with(ResponseTemplate::new(200).set_body_json(body))
+                .with_priority(1)
+                .mount(&server)
+                .await;
         }
         Mock::given(any())
             .respond_with(refusal)
@@ -159,7 +156,7 @@ fn plain(setup: String, env: Vec<(&'static str, String)>, id: &str, rule_id: &'s
         settings: http_defaults_for(id),
         token: None,
         rule_id,
-        _keep: None,
+        keep: None,
     }
 }
 
@@ -292,7 +289,7 @@ fn google_secops(uri: &str) -> Wire {
         "/token",
         serde_json::json!({"access_token": "ya29.test", "expires_in": 3600}),
     ));
-    wire._keep = Some(directory);
+    wire.keep = Some(directory);
     wire
 }
 
@@ -301,9 +298,9 @@ struct Row {
     id: &'static str,
     make: fn(&str) -> Wire,
     signs_in: bool,
-    /// Whether a `429` is tried: Bitdefender and Exabeam wait their own rate
-    /// limits out on the real clock (minutes), so theirs is left to their
-    /// own tests.
+    /// Whether a `429` is tried: Bitdefender, Exabeam and Google SecOps wait
+    /// their own rate limits out on the real clock (minutes), so theirs is
+    /// left to their own tests.
     rate_limit: bool,
 }
 
@@ -354,7 +351,7 @@ const ROWS: &[Row] = &[
         id: "google_secops",
         make: google_secops,
         signs_in: true,
-        rate_limit: true,
+        rate_limit: false,
     },
     Row {
         id: "exabeam",
@@ -370,7 +367,9 @@ fn every_platform_has_a_row() {
     let missing: Vec<&str> = opentide_schema::platforms::PLATFORMS
         .iter()
         .map(|platform| platform.id)
-        .filter(|id| *id != "splunk" && !ROWS.iter().any(|row| row.id == *id))
+        .filter(|id| {
+            !ROWS.iter().any(|row| row.id == *id) && !support::SCRIPTED_STATUS_ROWS.contains(id)
+        })
         .collect();
     assert_eq!(missing, Vec::<&str>::new(), "add a row for each");
 }

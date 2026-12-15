@@ -1671,7 +1671,9 @@ impl AuditError {
     /// is taken from the client, once for every platform:
     ///
     /// - a refused credential keeps its class and gains the status
-    ///   (`credentials refused (HTTP 400)`: a token endpoint's `invalid_client`);
+    ///   (`credentials refused (HTTP 400)`: a token endpoint's `invalid_client`),
+    ///   unless the answer is a `408`, a `429` or a 5xx: a sign-in that is rate
+    ///   limited or failing is `tenant unavailable`, never bad credentials;
     /// - a refusal, an answer not readable or a setup failure that followed a
     ///   non-success answer is classed by it ([`AuditError::answered`]): a
     ///   sign-in the tenant answered `503` is `tenant unavailable (HTTP 503)`;
@@ -1686,9 +1688,13 @@ impl AuditError {
         };
         let succeeded = (200..300).contains(&status);
         match self.class {
-            AuditFailure::Authentication if !succeeded => {
+            // A rate-limited or failing sign-in is never bad credentials.
+            AuditFailure::Authentication
+                if !succeeded && !crate::error::is_inconclusive(status) =>
+            {
                 Self::with_status(AuditFailure::Authentication, status)
             }
+            AuditFailure::Authentication if !succeeded => Self::answered(status),
             AuditFailure::Refused | AuditFailure::Unreadable | AuditFailure::Setup
                 if !succeeded =>
             {
