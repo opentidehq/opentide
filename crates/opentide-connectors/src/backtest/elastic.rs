@@ -358,16 +358,46 @@ async fn resolve_scope(
 /// agree on where the data starts.
 const AGE_STEP_SECS: u64 = 3600;
 
+/// How far back the search for where the data starts looks, as Graylog's does
+/// (`OLDEST_HORIZON`): the longest window is 90 days, so data older than this
+/// adds nothing, and the search stays cheap on an index that holds years.
+const START_HORIZON: Duration = Duration::from_hours(91 * 24);
+
+/// A hit's `@timestamp`: the `fields` the search asked for (the date as
+/// Elasticsearch formats it), else the `_source`, as text or as epoch
+/// milliseconds.
+fn hit_time(hit: &Value) -> Option<Timestamp> {
+    let value = hit
+        .pointer("/fields/@timestamp/0")
+        .or_else(|| {
+            hit.get("fields")
+                .and_then(|fields| fields.get("@timestamp"))
+        })
+        .filter(|value| !value.is_array())
+        .or_else(|| {
+            hit.get("_source")
+                .and_then(|source| field(source, "@timestamp"))
+        })?;
+    match value {
+        Value::String(text) => text.parse().ok(),
+        Value::Number(millis) => Timestamp::from_millisecond(millis.as_i64()?).ok(),
+        _ => None,
+    }
+}
+
 /// How far back the data of `sources` starts: the oldest `@timestamp` of each
-/// index pattern (a size-1 search sorted ascending), the youngest of those
-/// starts winning, rounded up to the hour. A rule that names no source reads
-/// the tenant's `index` list; a data view is its index pattern. `None` when
-/// none of the patterns holds an event, or none can be named.
+/// index pattern within [`START_HORIZON`] (a size-1 search sorted ascending),
+/// the youngest of those starts winning, rounded up to the hour. A rule that
+/// names no source reads the tenant's `index` list; a data view is its index
+/// pattern. `None`, the retention unknown (`retention_unknown`, and the rule
+/// is measured all the same), when no pattern holds an event, none can be
+/// named, a start is in the future, or a search is refused, cut, partial or
+/// unreadable.
 ///
 /// # Errors
 ///
-/// A refused, cut or partial search: the retention is then unknown, and the
-/// rule is measured all the same.
+/// What stops the whole run: no answer at all (the tenant is unreachable), or a
+/// cancel.
 async fn data_age(
     cx: TenantContext<'_>,
     sources: &[String],
@@ -386,6 +416,7 @@ async fn data_age(
     };
     let client = client(cx)?;
     let now = Timestamp::now();
+    let horizon = now.checked_sub(START_HORIZON).unwrap_or(now);
     let mut starts = Vec::new();
     for pattern in &patterns {
         // A pattern that matches nothing is not an error here: it holds no data.
@@ -398,29 +429,31 @@ async fn data_age(
                 "size": 1,
                 "track_total_hits": false,
                 "_source": ["@timestamp"],
+                "fields": [{"field": "@timestamp", "format": "strict_date_optional_time"}],
                 "sort": [{"@timestamp": {"order": "asc", "unmapped_type": "date"}}],
-                "query": {"match_all": {}},
+                "query": {"range": {"@timestamp": {
+                    "gte": utc_z(horizon),
+                    "lte": utc_z(now),
+                    "format": "strict_date_optional_time",
+                }}},
             }),
         )
         .await?;
-        let value = read(&answer, tenant, "data start")?;
+        // A refused, partial or unreadable answer says nothing of where the data
+        // starts: the retention is unknown, never a guess from the others.
+        let Ok(value) = read(&answer, tenant, "data start") else {
+            return Ok(None);
+        };
         if request_partial(&value) {
-            return Err(ConnectorError::inconclusive(
-                PLATFORM,
-                tenant,
-                answer.status,
-                format!("Elastic answered the data start search on {tenant} in part"),
-                None,
-            ));
+            return Ok(None);
         }
-        let hits = value
-            .pointer("/hits/hits")
-            .and_then(Value::as_array)
-            .ok_or_else(|| unreadable(tenant, "data start"))?;
+        let Some(hits) = value.pointer("/hits/hits").and_then(Value::as_array) else {
+            return Ok(None);
+        };
         if let Some(hit) = hits.first() {
-            let source = hit.get("_source").unwrap_or(&Value::Null);
-            let start = parse_time(field(source, "@timestamp"))
-                .ok_or_else(|| unreadable(tenant, "data start"))?;
+            let Some(start) = hit_time(hit).filter(|start| *start <= now) else {
+                return Ok(None);
+            };
             starts.push(start);
         }
     }

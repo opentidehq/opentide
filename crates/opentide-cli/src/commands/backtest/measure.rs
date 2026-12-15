@@ -774,13 +774,12 @@ async fn measure_rule(
     ) {
         return Ok(kept);
     }
-    let mut sources = retention_sources(&first.plan);
-    // A plan with no request per source (a native one over a data view) names
-    // none, though the rule's block does: a platform that keeps its data per
-    // source is asked for those.
-    if sources.is_empty() && backtester.retention_reads_sources() {
-        sources.clone_from(&first.extracted.scope);
-    }
+    let sources = retention_names(
+        retention_sources(&first.plan),
+        first.plan.kind,
+        &first.extracted.scope,
+        backtester.retention_reads_sources(),
+    );
     let retention = retention_of(shared, backtester, cx, connection, &sources).await;
     let planned = planning(retention)?;
     let budget = shared
@@ -795,6 +794,26 @@ async fn measure_rule(
     )
     .await
     .map_err(Failed::from)
+}
+
+/// The sources the retention is asked for: the plan's own (`names`), and, for a
+/// native plan that names none (a native one has no request per source over a
+/// data view) on a platform that keeps its data per source, the sources the
+/// rule's block names (`scope`). Every other plan, and a platform that keeps
+/// its data for the tenant, is asked as the plan says: for no source, the
+/// tenant's whole.
+fn retention_names(
+    names: Vec<String>,
+    kind: opentide_compile::backtest::PlanKind,
+    scope: &[String],
+    reads_sources: bool,
+) -> Vec<String> {
+    use opentide_compile::backtest::PlanKind;
+    if names.is_empty() && reads_sources && kind == PlanKind::Native {
+        scope.to_vec()
+    } else {
+        names
+    }
 }
 
 /// Why a rule could not be planned: every `NotModelled` of the planner is a
@@ -881,6 +900,39 @@ pub fn unsupported_text(reason: &Unsupported) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The retention of a native plan that names no source is asked for the
+    /// block's own sources (a data view), and for nothing else: not for a plan
+    /// that names its own, not for an empty scope, not where the platform keeps
+    /// its data for the tenant, and not for a plan that is not native (a Graylog
+    /// or Splunk rule's names are the plan's own).
+    #[test]
+    fn a_native_plan_with_no_source_of_its_own_is_asked_for_the_rules_scope() {
+        use opentide_compile::backtest::PlanKind;
+        let scope = vec!["#data_view:dv-1".to_owned()];
+        let own = vec!["logs-*".to_owned()];
+        // The one case that takes the scope.
+        assert_eq!(
+            retention_names(Vec::new(), PlanKind::Native, &scope, true),
+            scope
+        );
+        // The plan's own names are kept.
+        assert_eq!(
+            retention_names(own.clone(), PlanKind::Native, &scope, true),
+            own
+        );
+        // An empty scope leaves the tenant's whole.
+        assert!(retention_names(Vec::new(), PlanKind::Native, &[], true).is_empty());
+        // A platform that keeps its data for the tenant is asked for the tenant.
+        assert!(retention_names(Vec::new(), PlanKind::Native, &scope, false).is_empty());
+        // A replay or an estimate is asked as its plan says.
+        for kind in [PlanKind::Folded, PlanKind::RunByRun, PlanKind::Estimate] {
+            assert!(
+                retention_names(Vec::new(), kind, &scope, true).is_empty(),
+                "{kind:?}"
+            );
+        }
+    }
 
     #[test]
     fn a_cut_base_under_a_non_monotone_trigger_is_not_shown_but_a_lower_bound_is() {

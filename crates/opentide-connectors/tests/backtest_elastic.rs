@@ -1653,20 +1653,26 @@ async fn data_age(stand: &Stand, sources: &[&str]) -> Result<Option<Duration>, C
 
 #[tokio::test]
 async fn the_data_starts_where_the_youngest_patterns_oldest_event_is_rounded_up_to_the_hour() {
+    // In either order of the patterns.
+    for sources in [["old-*", "young-*"], ["young-*", "old-*"]] {
+        let stand = Stand::new().await;
+        stand.post_body("/old-*/_search", oldest(20)).await;
+        stand.post_body("/young-*/_search", oldest(5)).await;
+        let got = data_age(&stand, &sources).await.unwrap();
+        // The rule's data starts where the last pattern's does, and the hour above.
+        assert_eq!(got, Some(Duration::from_hours(5 * 24 + 1)), "{sources:?}");
+        // One size-1 search sorted ascending on `@timestamp` for each pattern, and
+        // nothing else is asked.
+        let mut asked = stand.received().await;
+        asked.sort();
+        assert_eq!(
+            asked,
+            ["POST /old-*/_search", "POST /young-*/_search"].map(str::to_owned)
+        );
+    }
     let stand = Stand::new().await;
     stand.post_body("/old-*/_search", oldest(20)).await;
-    stand.post_body("/young-*/_search", oldest(5)).await;
-    let got = data_age(&stand, &["old-*", "young-*"]).await.unwrap();
-    // The rule's data starts where the last pattern's does, and the hour above.
-    assert_eq!(got, Some(Duration::from_hours(5 * 24 + 1)));
-    // One size-1 search sorted ascending on `@timestamp` for each pattern, and
-    // nothing else is asked.
-    let mut asked = stand.received().await;
-    asked.sort();
-    assert_eq!(
-        asked,
-        ["POST /old-*/_search", "POST /young-*/_search"].map(str::to_owned)
-    );
+    let _ = data_age(&stand, &["old-*"]).await;
     let body = stand.body_of("/old-*/_search").await;
     assert_eq!(body["size"], 1);
     assert_eq!(
@@ -1674,6 +1680,12 @@ async fn the_data_starts_where_the_youngest_patterns_oldest_event_is_rounded_up_
         json!([{"@timestamp": {"order": "asc", "unmapped_type": "date"}}])
     );
     assert_eq!(body["_source"], json!(["@timestamp"]));
+    // Bounded by a horizon of 91 days back from now, and no further than now.
+    let range = &body["query"]["range"]["@timestamp"];
+    let gte: jiff::Timestamp = range["gte"].as_str().unwrap().parse().unwrap();
+    let lte: jiff::Timestamp = range["lte"].as_str().unwrap().parse().unwrap();
+    let horizon = lte.duration_since(gte).as_secs();
+    assert_eq!(horizon, 91 * 86_400, "{range}");
 }
 
 #[tokio::test]
@@ -1690,33 +1702,49 @@ async fn a_pattern_with_no_event_does_not_move_the_start_and_a_rule_naming_none_
 }
 
 #[tokio::test]
-async fn a_search_that_is_partial_or_refused_leaves_the_data_start_unknown() {
-    let stand = Stand::new().await;
-    stand
-        .post_body(
-            "/logs-*/_search",
-            json!({"timed_out": true, "hits": {"hits": []}}),
-        )
-        .await;
-    let error = data_age(&stand, &["logs-*"]).await.unwrap_err();
-    assert!(
-        matches!(error, ConnectorError::Inconclusive { .. }),
-        "{error:?}"
-    );
-
-    let stand = Stand::new().await;
-    stand
-        .post(
-            LOGS_SEARCH
-                .replace("logs-*,winlogbeat-*", "logs-*")
-                .as_str(),
-            "preview_forbidden",
-        )
-        .await;
-    // Whatever class a refusal is, the start is unknown and nothing is guessed.
-    assert!(data_age(&stand, &["logs-*"]).await.is_err());
+async fn a_search_that_is_partial_refused_or_unreadable_leaves_the_data_start_unknown() {
+    // Never an error that halts the run (`execute` reads the retention as part of
+    // the run), and never a start guessed from another pattern's answer.
+    let answers: [(u16, Value); 5] = [
+        (200, json!({"timed_out": true, "hits": {"hits": []}})),
+        (200, json!({"_shards": {"failed": 1}, "hits": {"hits": []}})),
+        (200, json!({"nothing": "of a search"})),
+        (403, json!({"statusCode": 403, "message": "vendor-words"})),
+        (503, json!({"message": "vendor-words"})),
+    ];
+    for (status, body) in answers {
+        let stand = Stand::new().await;
+        stand.post_body("/ok-*/_search", oldest(5)).await;
+        Mock::given(method("POST"))
+            .and(path("/bad-*/_search"))
+            .respond_with(ResponseTemplate::new(status).set_body_json(body))
+            .mount(&stand.server)
+            .await;
+        let got = data_age(&stand, &["ok-*", "bad-*"]).await;
+        assert!(matches!(got, Ok(None)), "{status}: {got:?}");
+    }
 }
 
+#[tokio::test]
+async fn the_start_is_read_from_fields_or_from_an_epoch_and_a_future_start_is_unknown() {
+    let now = jiff::Timestamp::now();
+    let ago = |seconds: u64| now - Duration::from_secs(seconds);
+    let fields = |at: jiff::Timestamp| json!({"hits": {"hits": [{"fields": {"@timestamp": [at.to_string()]}}]}});
+    let millis = |at: jiff::Timestamp| json!({"hits": {"hits": [{"_source": {"@timestamp": at.as_millisecond()}}]}});
+    for (name, body, expected) in [
+        // `fields`, an array as Elasticsearch writes it, with no `_source`.
+        ("fields", fields(ago(2 * 86_400 + 1_800)), Some(2 * 24 + 1)),
+        // an epoch in milliseconds.
+        ("millis", millis(ago(3 * 86_400 + 1_800)), Some(3 * 24 + 1)),
+        // a start after now cannot be where the data begins.
+        ("future", millis(now + Duration::from_secs(3_600)), None),
+    ] {
+        let stand = Stand::new().await;
+        stand.post_body("/p-*/_search", body).await;
+        let got = data_age(&stand, &["p-*"]).await.unwrap();
+        assert_eq!(got, expected.map(Duration::from_hours), "{name}");
+    }
+}
 // ---- native: a preview's logs, all of them ----
 
 #[tokio::test]
@@ -2741,8 +2769,41 @@ async fn run_replay_over(
     execute(&elastic::Elastic, stand.cx(), &plan, input).await
 }
 
-/// The window is clipped to where the data starts: the youngest of the patterns'
-/// oldest events, through the executor, with the note `clipped`.
+/// A data start that cannot be read is `retention_unknown`, and the rule is
+/// still measured, through the executor as through the command (as Graylog's is).
+#[tokio::test]
+async fn a_refused_or_partial_data_start_is_retention_unknown_and_the_rule_is_measured() {
+    use opentide_compile::backtest::{Note, Window};
+    for (status, body) in [
+        (403, json!({"statusCode": 403, "message": "vendor-words"})),
+        (200, json!({"timed_out": true, "hits": {"hits": []}})),
+    ] {
+        let stand = Stand::new().await;
+        get_view(&stand, "data_view_ok").await;
+        stand.post("/sysmon-*,audit-*/_search", "lucene_rows").await;
+        Mock::given(method("POST"))
+            .and(path("/logs-*/_search"))
+            .respond_with(ResponseTemplate::new(status).set_body_json(body))
+            .mount(&stand.server)
+            .await;
+        let measured = run_replay_over(&stand, Window::ending_before(jiff::Timestamp::now(), 14))
+            .await
+            .unwrap();
+        assert!(
+            measured.notes.contains(&Note::RetentionUnknown),
+            "{status}: {:?}",
+            measured.notes
+        );
+        assert!(!measured.notes.contains(&Note::Clipped), "{status}");
+        assert_eq!(measured.window.days(), 14, "{status}");
+    }
+}
+
+/// The window is clipped to where the data starts: the youngest of the tenant's
+/// index patterns' oldest events, through the executor, with the note `clipped`.
+/// (The plan here is built by hand with no source of its own, so the rule reads
+/// the tenant's `index` list: a rule's own scope and a data view are the
+/// command's, `retention_names` of `measure.rs`.)
 #[tokio::test]
 async fn a_window_longer_than_the_data_is_clipped_and_says_so() {
     use opentide_compile::backtest::{Note, Window};
