@@ -103,6 +103,19 @@ impl Reply {
         !(200..300).contains(&self.answer.status)
     }
 
+    /// Whether this is Splunk's own "no such saved search": HTTP 404 and the
+    /// message `Could not find object id=<name>`. Any other `404` is the
+    /// route's (a wrong app answers `Action forbidden.`, a wrong path `Not
+    /// Found`) and says nothing of the saved search. Recorded on Splunk
+    /// Enterprise 10.6.1.1.
+    fn object_missing(&self) -> bool {
+        self.answer.status == 404
+            && matches!(
+                xml_message(self.answer.text().as_bytes()),
+                XmlDetail::Message(text) if text.starts_with(NOT_FOUND)
+            )
+    }
+
     /// Logs an error status as a warning: deploy reads the answer on. A
     /// `404` for a saved search that is not there is no failure, and its
     /// caller logs it at debug instead.
@@ -331,6 +344,10 @@ fn entity_path(link: &str) -> String {
 fn entity_name(name: &str) -> String {
     byte_serialize(name.as_bytes()).collect()
 }
+
+/// What Splunk says of an object it does not hold (`Could not find object
+/// id=<name>`).
+const NOT_FOUND: &str = "Could not find object";
 
 /// The path of the saved searches under a namespace.
 const SAVED_SEARCHES: &str = "saved/searches/";
@@ -1039,8 +1056,10 @@ impl Splunk {
             entity_name(name)
         );
         let reply = Self::send(cx, crate::transport::Method::GET, &path, None).await?;
-        // Not there yet: the normal path to creating it, no failure.
-        if reply.answer.status == 404 {
+        // Not there yet: the normal path to creating it, no failure. Only
+        // Splunk's own "no such saved search" is that: any other `404` (a
+        // wrong app, a wrong path) is the route's, and fails.
+        if reply.object_missing() {
             tracing::debug!(status = reply.answer.status, "{}", reply.http_error());
             return Ok(None);
         }
@@ -1330,6 +1349,10 @@ impl Splunk {
             entity_name(name)
         );
         let reply = Self::send(cx, crate::transport::Method::DELETE, &path, None).await?;
+        // Gone between the read and the delete: nothing left to delete.
+        if reply.object_missing() {
+            return Ok(());
+        }
         reply.log_failure();
         if reply.failed() {
             return Err(refused_call(cx, &reply));
@@ -1365,11 +1388,17 @@ impl Splunk {
         let name = &request.rule_id;
         let mut warnings = Vec::new();
         let mut unchanged = false;
+        // A delete of a saved search the tenant does not hold deleted
+        // nothing ([`RULE_GONE`]); any other failure (a refused credential,
+        // a server error, a route that is not found) fails the rule.
+        let mut gone = false;
         if request.operation == Operation::Delete {
             if self.saved_search(cx, name).await?.is_some() {
                 self.delete_saved_search(cx, name).await?;
                 // Said, not raised: the run's warnings are for what to check.
                 warnings.push(DeployWarning::new("splunk_alert_deleted", name.clone()).unraised());
+            } else {
+                gone = true;
             }
         } else {
             // The tenant already having it as sent (`Some(false)`) is
@@ -1425,6 +1454,16 @@ impl Splunk {
         if unchanged {
             done = done.with_events(vec![
                 DeployEvent::new(RULE_UNCHANGED).with_field("name", name.as_str()),
+            ]);
+        } else if gone
+            && !done
+                .warnings
+                .iter()
+                .any(|warning| warning.code == RENAMED_DELETED)
+        {
+            // Nothing was deleted, a renamed copy included.
+            done = done.with_events(vec![
+                DeployEvent::new(crate::connector::RULE_GONE).with_field("name", name.as_str()),
             ]);
         }
         Ok(done)

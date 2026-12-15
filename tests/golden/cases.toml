@@ -2822,6 +2822,17 @@ normalise = ["live-frames"]
 env = { SPLUNK_TOKEN = "golden-stand-in-credential" }
 cassette = "golden/deploy-splunk"
 
+# #3849: a rule to retire that Splunk no longer holds (its read answers `Could
+# not find object`) is skipped as already gone, not deployed.
+[[case]]
+command = "deploy"
+variant = "send-splunk-gone"
+args = ["deploy", "--platform", "splunk", "--strategy", "PREVIEW", "--strategy", "RELEASE", "--all", "--keep-deprecated"]
+fixtures = ["deploy-tenants"]
+normalise = ["live-frames"]
+env = { SPLUNK_TOKEN = "golden-stand-in-credential" }
+cassette = "golden/deploy-splunk-gone"
+
 # #3509: a Sysdig rule whose name differs from its binding's is replaced by
 # a deploy; the dry run's row says so, with the rule it retires (`replaces`,
 # `replaces_name`), for an update and for a disable.

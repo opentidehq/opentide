@@ -67,6 +67,9 @@ impl Transport for Scripted {
                         "access_token": "token", "token_type": "Bearer", "expires_in": 3600
                     }),
                 )
+            } else if self.endpoint == "missing" {
+                // Splunk's own "no such saved search".
+                (404, serde_json::Value::Null)
             } else {
                 (
                     self.status,
@@ -80,12 +83,19 @@ impl Transport for Scripted {
             headers.insert("content-type", "application/json".parse().unwrap());
             // No test waits on the real clock: a retry waits no time.
             headers.insert("retry-after", "0".parse().unwrap());
+            let body = if body.is_null() {
+                "<response><messages><msg type=\"ERROR\">Could not find object id=Rule</msg>\
+                 </messages></response>"
+                    .to_owned()
+            } else {
+                body.to_string()
+            };
             Ok(Response::new(
                 StatusCode::from_u16(status).unwrap(),
                 headers,
                 url,
                 (Duration::ZERO, Duration::ZERO),
-                Ok(body.to_string().into_bytes()),
+                Ok(body.into_bytes()),
             ))
         })
     }
@@ -290,4 +300,19 @@ platforms! {
     a_failed_crowdstrike_read_is_its_class_and_status: "crowdstrike",
     a_failed_sentinel_one_read_is_its_class_and_status: "sentinel_one",
     a_failed_splunk_read_is_its_class_and_status: "splunk",
+}
+
+/// A `404` the platform does not take for the rule's own "no such rule" is
+/// the read's route (a wrong app answers `Action forbidden.`), not a
+/// missing rule: `not_reached`, `tenant route not found (HTTP 404)`; Splunk's
+/// own `Could not find object` is a missing saved search.
+#[test]
+fn a_splunk_404_is_a_missing_saved_search_only_when_splunk_says_so() {
+    let rows = rows();
+    let row = rows.iter().find(|row| row.id == "splunk").unwrap();
+    assert_eq!(
+        reason(row, "data", 404),
+        "tenant route not found (HTTP 404)"
+    );
+    assert_eq!(reason(row, "missing", 404), "read: Missing");
 }
