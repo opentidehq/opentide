@@ -96,7 +96,7 @@ A measurement is kept in `.opentide/cache/backtest/`, one file per compiled rule
 `--plan` runs the selection and the routing and extracts each block's schedule and alert model, with no tenant, no credential and no network. For each rule on each tenant it reports:
 
 - the status, the strategy it maps to and the strategy the tenant is reached under;
-- the schedule (`every`, `lookback`, `delay`, the clock, or streaming) and the alert model the block extracts to, with where the source is named, behaviours the model leaves off because no vendor source confirms them, and why a rule's alerts are not counted;
+- the schedule (`every`, or the cron expression or recurrence rule and its zone, then `lookback`, `delay`, the clock, or streaming) and the alert model the block extracts to, with where the source is named, behaviours the model leaves off because no vendor source confirms them, and why a rule's alerts are not counted;
 - `unsupported` with the reason for a platform or rule type with no backtest, `retired` for a retired rule, and a list of the rules that reach no tenant (with why) and of the inert ones.
 
 The runs, the plan and fidelity it expects, the queries it would send and the budget that applies with each key's source join this report with the command.

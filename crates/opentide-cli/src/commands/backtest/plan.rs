@@ -134,6 +134,26 @@ fn entry_json(entry: &Entry) -> Json {
                                 .every()
                                 .map_or(Json::Null, |every| Json::Str(duration_text(every))),
                         ),
+                        (
+                            "cron",
+                            schedule
+                                .pattern()
+                                .filter(|(kind, _, _)| *kind == "cron")
+                                .map_or(Json::Null, |(_, expression, _)| Json::str(expression)),
+                        ),
+                        (
+                            "rrule",
+                            schedule
+                                .pattern()
+                                .filter(|(kind, _, _)| *kind == "rrule")
+                                .map_or(Json::Null, |(_, expression, _)| Json::str(expression)),
+                        ),
+                        (
+                            "zone",
+                            schedule
+                                .pattern()
+                                .map_or(Json::Null, |(_, _, zone)| Json::str(zone)),
+                        ),
                         ("lookback", Json::Str(duration_text(schedule.lookback()))),
                         ("delay", Json::Str(duration_text(schedule.delay()))),
                         ("clock", Json::str(schedule.clock().name())),
@@ -274,11 +294,15 @@ fn lines(routed: &Routed) -> Vec<String> {
                     if schedule.is_streaming() {
                         format!("streaming, delay {}", duration_text(schedule.delay()))
                     } else {
+                        let when = match (schedule.every(), schedule.pattern()) {
+                            (Some(every), _) => format!("every {}", duration_text(every)),
+                            (None, Some((kind, expression, zone))) => {
+                                format!("{kind} {expression} ({zone})")
+                            }
+                            (None, None) => "no fixed times".to_owned(),
+                        };
                         format!(
-                            "every {}, lookback {}, delay {}",
-                            schedule
-                                .every()
-                                .map_or_else(|| "cron".to_owned(), duration_text),
+                            "{when}, lookback {}, delay {}",
                             duration_text(schedule.lookback()),
                             duration_text(schedule.delay())
                         )
