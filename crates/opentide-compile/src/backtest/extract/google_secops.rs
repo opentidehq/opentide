@@ -320,7 +320,8 @@ mod tests {
                 delay: 2 * HOUR,
                 clock: Clock::Event,
                 active: None,
-                mask: None
+                mask: None,
+                end_inclusive: false,
             }
         );
     }

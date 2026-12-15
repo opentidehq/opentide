@@ -52,6 +52,7 @@ fn schedule(schedule: &Schedule) -> Value {
             clock,
             active,
             mask,
+            ..
         } => {
             assert_eq!((active, mask), (&None, &None), "no platform here has them");
             json!({
