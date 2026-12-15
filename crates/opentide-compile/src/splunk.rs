@@ -890,7 +890,7 @@ fn actions_config(
 /// does not exist yet: the create (`POST .../saved/searches/`, name and
 /// search), then the two updates of its settings
 /// (`POST .../saved/searches/<name>`), each with the `search` first; for a
-/// DELETION status, the `DELETE` of the saved search ([`delete_writes`]). Without a `clock` (a dry run), a schedule read
+/// DELETION status, the `DELETE` of the saved search (`delete_writes`). Without a `clock` (a dry run), a schedule read
 /// at send time (`current`) is written with placeholders
 /// ([`cron_to_timeframe`]), and a drawn one (`random`) with the rule's own
 /// minute and hour ([`rule_minute_and_hour`]), as a deploy writes it.
