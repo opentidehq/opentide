@@ -834,28 +834,18 @@ mod tests {
     /// Parentheses round one comparison, and no spaces, change nothing.
     #[test]
     fn parentheses_and_spacing_do_not_change_the_trigger() {
-        for condition in [
-            "(count() > 3)",
-            "count()>3",
-            "((count() > 3))",
-            "count( ) > 3",
-        ] {
-            let extracted = run(&format!(
+        for condition in ["(count() > 3)", "count()>3", "((count() > 3))"] {
+            let extracted = ok(&format!(
                 r#"{{"query":"x","aggregation":{{"group_by":"u","condition":"{condition}"}}}}"#
             ));
-            if let Ok(extracted) = extracted {
-                assert_eq!(
-                    extracted.model.trigger,
-                    Some(Trigger {
-                        comparator: Comparator::Gt,
-                        threshold: 3
-                    }),
-                    "{condition}"
-                );
-            } else {
-                // `count( )` is not Graylog's grammar; the others are.
-                assert_eq!(condition, "count( ) > 3");
-            }
+            assert_eq!(
+                extracted.model.trigger,
+                Some(Trigger {
+                    comparator: Comparator::Gt,
+                    threshold: 3
+                }),
+                "{condition}"
+            );
         }
     }
 
