@@ -186,7 +186,7 @@ The step fails on any non-zero exit code: `1` when a result is at `error`, `2` f
 
 The one run that exits `0` without measuring is a default branch with no `.opentide/configurations` yet: the restore finds no reviewed tenant and stops before any credential is used.
 
-Generated pipelines add no scheduled backtest job: `--calibrate` and `--all` are commands a team schedules itself. `--no-backtest` removes the steps; the flag is recorded in the header's `regenerate with` line once a pipeline has a step, so a regenerate keeps it. No platform can backtest yet, so nothing is written today.
+Generated pipelines add no scheduled backtest job: `--calibrate` and `--all` are commands a team schedules itself. `--no-backtest` removes the steps; the flag is recorded in the header's `regenerate with` line once a pipeline has a step, so a regenerate keeps it. A platform with no backtest (HarfangLab, Sysdig, Bitdefender) gets no step.
 
 ### Nightly drift
 

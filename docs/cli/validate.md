@@ -683,20 +683,20 @@ Live query validation works on **ten platforms**; the offline engine on thirteen
 
 | Platform | `--live` | Offline | Backtest |
 |----------|:--------:|:-------:|:--------:|
-| `sentinel` (KQL) | ✅ | ✅ | no (target: replayed) |
-| `microsoft_defender` (KQL) | ✅ | ✅ | no (target: replayed) |
-| `elastic` (Kuery, Lucene, EQL, ES\|QL) | ✅ | ✅ | no (target: native) |
-| `splunk` (SPL) | ✅ | ✅ | no (target: replayed) |
-| `sentinel_one` (S1QL) | ✅ | ❌ | no (target: estimated) |
-| `carbon_black_cloud` (Lucene) | ✅ | ✅ | no (target: estimated) |
+| `sentinel` (KQL) | ✅ | ✅ | available (replayed) |
+| `microsoft_defender` (KQL) | ✅ | ✅ | available (replayed) |
+| `elastic` (Kuery, Lucene, EQL, ES\|QL) | ✅ | ✅ | available (native) |
+| `splunk` (SPL) | ✅ | ✅ | available (replayed) |
+| `sentinel_one` (S1QL) | ✅ | ❌ | available (estimated) |
+| `carbon_black_cloud` (Lucene) | ✅ | ✅ | available (estimated) |
 | `sysdig` (Falco) | ❌ `supported: false` | ✅ | no |
-| `crowdstrike` (CQL) | ❌ `supported: false` | ✅ | no (target: replayed) |
+| `crowdstrike` (CQL) | ❌ `supported: false` | ✅ | available (replayed) |
 | `harfanglab` (YARA) | ❌ `supported: false` | ✅ | no |
 | `bitdefender` (YARA) | ❌ `supported: false` | ✅ YARA | no |
-| `graylog` (Lucene, Graylog dialect) | ✅ | ✅ | no (target: replayed) |
-| `exabeam` (Exabeam Query Language) | ✅ the filter, through Search | ✅ | no (target: replayed) |
-| `google_secops` (YARA-L 2.0) | ✅ `verifyRuleText` | ✅ YARA-L | no (target: native) |
-| `datadog` (Datadog search syntax) | ✅ the whole rule, through `rules/validation` | ✅ | no (target: estimated) |
+| `graylog` (Lucene, Graylog dialect) | ✅ | ✅ | available (replayed) |
+| `exabeam` (Exabeam Query Language) | ✅ the filter, through Search | ✅ | available (replayed) |
+| `google_secops` (YARA-L 2.0) | ✅ `verifyRuleText` | ✅ YARA-L | available (native) |
+| `datadog` (Datadog search syntax) | ✅ the whole rule, through `rules/validation` | ✅ | available (estimated) |
 
 ### Exabeam live validation
 

@@ -95,9 +95,9 @@ impl From<opentide_schema::platforms::Fidelity> for BacktestFidelity {
 /// A platform's `backtest` capability (`specs/backtest.md`, Fidelity), as the
 /// registry has it.
 ///
-/// The values change as platforms qualify: every `state` is `pending` or
-/// `unsupported` until the backtest epic (#3632) flips platforms to
-/// `available`. The shape does not change.
+/// The values change as platforms qualify: eleven platforms are `available`
+/// and three `unsupported`; a platform whose backtester has not shipped reads
+/// `pending`. The shape does not change.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
 #[non_exhaustive]
 pub struct BacktestInfo {

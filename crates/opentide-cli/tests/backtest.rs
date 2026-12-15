@@ -1257,19 +1257,16 @@ fn cli(ws: &Path, args: &[&str]) -> (i32, String) {
     (code, String::from_utf8(out).unwrap())
 }
 
-/// The command stays hidden until #3667: it is in neither `--help` nor
-/// `commands`, and still runs by name; no platform's `backtest` capability is
-/// available.
+/// The command is listed in `--help` and in `commands`, and eleven platforms'
+/// `backtest` capability is available.
 #[test]
-fn the_command_stays_hidden_and_every_capability_stays_off() {
+fn the_command_is_listed_and_eleven_capabilities_are_available() {
     let ws = workspace(&[]);
     for args in [&["--help"][..], &["commands"]] {
         let (code, out) = cli(ws.path(), args);
         assert_eq!(code, 0, "{args:?}");
-        assert!(!out.contains("backtest"), "{args:?}: {out}");
+        assert!(out.contains("backtest"), "{args:?}: {out}");
     }
-    // `--json commands` also holds the report schemas (`$defs`), which name
-    // the document; the commands it lists do not.
     let (code, out) = cli(ws.path(), &["--json", "commands"]);
     assert_eq!(code, 0);
     let document = Json::parse(&out).unwrap();
@@ -1281,22 +1278,13 @@ fn the_command_stays_hidden_and_every_capability_stays_off() {
         .iter()
         .map(|command| text(command, "path"))
         .collect();
-    assert!(listed.len() > 20, "{listed:?}");
-    assert!(
-        listed.iter().all(|path| !path.contains("backtest")),
-        "{listed:?}"
-    );
+    assert!(listed.contains(&"backtest"), "{listed:?}");
     let (code, out) = cli(ws.path(), &["backtest", "--help"]);
     assert_eq!(code, 0);
     assert!(out.contains("--plan"), "{out}");
-    for row in opentide_schema::platforms::PLATFORMS {
-        assert!(
-            !matches!(
-                row.backtest,
-                opentide_schema::platforms::BacktestSupport::Available(_)
-            ),
-            "{}",
-            row.id
-        );
-    }
+    let available = opentide_schema::platforms::PLATFORMS
+        .iter()
+        .filter(|row| row.backtest.is_available())
+        .count();
+    assert_eq!(available, 11);
 }

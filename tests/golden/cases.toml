@@ -1631,7 +1631,7 @@ fixtures = ["deploy-bodies"]
 
 # ---- backtest ----
 
-# #3647: `backtest` (epic #3632), hidden until #3667. No network: every case
+# #3647: `backtest` (epic #3632). No network: every case
 # stops before a tenant (`--plan` reads nothing from one, a usage error or an
 # invalid backtest.toml stops the run, a run that would measure is refused), so
 # what is held is the `--json` contract and the exit code of each outcome. What
@@ -3158,7 +3158,7 @@ fixtures = ["tide-corpus"]
 [[case]]
 command = "setup ci"
 variant = "azure"
-args = ["setup", "ci", "azure", "--default-branch", "development", "--yes"]
+args = ["setup", "ci", "azure", "--default-branch", "development", "--no-backtest", "--yes"]
 fixtures = ["tide-corpus"]
 
 # #1713: --no-prune writes the production deploy without --prune and
@@ -3223,7 +3223,7 @@ fixtures = ["tenants"]
 [[case]]
 command = "setup ci"
 variant = "tenant-variables-azure"
-args = ["setup", "ci", "azure", "--default-branch", "main", "--yes"]
+args = ["setup", "ci", "azure", "--default-branch", "main", "--no-backtest", "--yes"]
 fixtures = ["tenants"]
 
 # sharing.toml's destinations read ${MISP_API_KEY}: the share job maps it
@@ -3237,7 +3237,7 @@ fixtures = ["share-misp"]
 [[case]]
 command = "setup ci"
 variant = "sharing-variables-azure"
-args = ["setup", "ci", "azure", "--default-branch", "main", "--sharing", "--yes"]
+args = ["setup", "ci", "azure", "--default-branch", "main", "--sharing", "--no-backtest", "--yes"]
 fixtures = ["share-misp"]
 
 # A pipeline the user wrote is kept, in a plan and in a run, by the command
@@ -3285,7 +3285,7 @@ fixtures = ["tenants"]
 [[case]]
 command = "setup ci"
 variant = "drift-options-azure"
-args = ["setup", "ci", "azure", "--default-branch", "main", "--drift", "--drift-strategy", "PREVIEW", "--drift-platform", "splunk", "--drift-schedule", "*/30 2-4 * * MON-FRI", "--drift-fix-pr", "--yes"]
+args = ["setup", "ci", "azure", "--default-branch", "main", "--drift", "--drift-strategy", "PREVIEW", "--drift-platform", "splunk", "--drift-schedule", "*/30 2-4 * * MON-FRI", "--drift-fix-pr", "--no-backtest", "--yes"]
 fixtures = ["tenants"]
 
 # A schedule that is no cron and a platform the repository does not enable
@@ -3314,7 +3314,7 @@ fixtures = ["tenants"]
 [[case]]
 command = "setup ci"
 variant = "drift-no-issue-azure"
-args = ["setup", "ci", "azure", "--default-branch", "main", "--drift", "--no-drift-issue", "--yes"]
+args = ["setup", "ci", "azure", "--default-branch", "main", "--drift", "--no-drift-issue", "--no-backtest", "--yes"]
 fixtures = ["tenants"]
 
 # Drift options without --drift are ignored, with a warning.

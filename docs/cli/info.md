@@ -77,7 +77,7 @@ Each platform's `backtest` is its [backtest](./backtest.md) capability: `state` 
   "counts": { "rules": 1, "threats": 1, "objectives": 1 },
   "parse_error_count": 0,
   "platforms": [
-    { "name": "sentinel", "enabled": true, "can_deploy": true, "can_validate": true, "can_query": true, "backtest": { "state": "pending", "fidelity": "replayed" }, "tenants": [] }
+    { "name": "sentinel", "enabled": true, "can_deploy": true, "can_validate": true, "can_query": true, "backtest": { "state": "available", "fidelity": "replayed" }, "tenants": [] }
   ],
   "ok": true,
   "status": "completed",

@@ -240,7 +240,7 @@ fn every_resource_answers_on_the_corpus() {
     };
     assert_eq!(
         backtest("sentinel"),
-        serde_json::json!({"state": "pending", "fidelity": "replayed"})
+        serde_json::json!({"state": "available", "fidelity": "replayed"})
     );
     assert_eq!(
         backtest("harfanglab"),
@@ -2178,34 +2178,26 @@ fn frames_a_closed_client_did_not_read_are_logged_below_warn() {
     );
 }
 
-/// `backtest_rule` is hidden until a backtest ships: no call reaches the
-/// command or a tenant, and each answers `operation_unsupported` as data.
+/// `backtest_rule` is advertised: a call without `live` refuses as data
+/// (`usage_missing_option`, naming `live`) and reaches no tenant, and a call
+/// that names no rule is a usage error.
 #[test]
-fn backtest_rule_answers_operation_unsupported_until_a_backtest_ships() {
+fn backtest_rule_is_answered_and_refuses_without_live() {
     let root = tempfile::tempdir().unwrap();
     let ws = corpus(root.path());
     let server = server(&ws);
     for arguments in [
         json!({"uuid": SENTINEL_RULE}),
         json!({"uuid": SENTINEL_RULE, "live": false}),
-        json!({"uuid": SENTINEL_RULE, "live": true}),
-        json!({"uuid": SENTINEL_RULE, "plan": true}),
-        json!({"uuid": SENTINEL_RULE, "plan": true, "live": true}),
-        // Even a call that names no rule: the tool is not there yet.
-        json!({}),
     ] {
         let payload = failed_call(&server, "backtest_rule", arguments.clone());
-        assert_eq!(payload["code"], "operation_unsupported", "{arguments}");
+        assert_eq!(payload["code"], "usage_missing_option", "{arguments}");
         assert_eq!(payload["status"], "failed", "{arguments}");
-        assert_eq!(payload["supported"], false, "{arguments}");
-        assert!(
-            payload["message"]
-                .as_str()
-                .unwrap()
-                .starts_with("backtest_rule is not available yet"),
-            "{arguments}"
-        );
+        assert_eq!(payload["argument"], "live", "{arguments}");
     }
+    let payload = failed_call(&server, "backtest_rule", json!({}));
+    assert_ne!(payload["code"], "operation_unsupported", "{payload}");
+    assert_eq!(payload["status"], "failed", "{payload}");
 }
 
 /// An argument of the wrong type is the call's own error, in opentide's

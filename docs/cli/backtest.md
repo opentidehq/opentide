@@ -5,7 +5,7 @@ description: Replay a rule over a past window on the tenants it deploys to, coun
 
 # opentide backtest
 
-`opentide backtest` is not available yet: the command is hidden and every platform's `backtest` capability is `no` until it ships, and the tables below say which platforms target which fidelity. The budget file and the platforms are added with the command.
+`opentide backtest` replays a rule over a past window on the tenants it deploys to and counts the alerts it would have raised. The tables below say which platforms have a backtest and at which fidelity.
 
 ```bash
 opentide backtest --changed --plan
@@ -36,26 +36,26 @@ Name what to measure with exactly one of `--changed`, `--all` or `--file`/`--uui
 
 ## Platforms
 
-The fidelity each platform targets (`specs/backtest.md`, Fidelity) and where it stands. `opentide info --json` prints the same as `platforms[].backtest`, the `opentide://platforms` MCP resource lists it, and `opentide doctor` shows it for each enabled platform. The methods, limits and least privilege of each platform are on [Alert budgets and backtesting](../usage/concepts/alert-budgets.md#platforms).
+The fidelity each platform's backtest has (`specs/backtest.md`, Fidelity). `opentide info --json` prints the same as `platforms[].backtest`, the `opentide://platforms` MCP resource lists it, and `opentide doctor` shows it for each enabled platform. The methods, limits and least privilege of each platform are on [Alert budgets and backtesting](../usage/concepts/alert-budgets.md#platforms).
 
 | Platform | Backtest |
 |----------|:--------:|
-| `sentinel` | no (target: replayed) |
-| `microsoft_defender` | no (target: replayed) |
-| `splunk` | no (target: replayed) |
-| `sentinel_one` | no (target: estimated) |
-| `crowdstrike` | no (target: replayed) |
+| `sentinel` | available (replayed) |
+| `microsoft_defender` | available (replayed) |
+| `splunk` | available (replayed) |
+| `sentinel_one` | available (estimated) |
+| `crowdstrike` | available (replayed) |
 | `harfanglab` | no |
-| `carbon_black_cloud` | no (target: estimated) |
-| `elastic` | no (target: native) |
+| `carbon_black_cloud` | available (estimated) |
+| `elastic` | available (native) |
 | `sysdig` | no |
 | `bitdefender` | no |
-| `graylog` | no (target: replayed) |
-| `exabeam` | no (target: replayed) |
-| `google_secops` | no (target: native) |
-| `datadog` | no (target: estimated) |
+| `graylog` | available (replayed) |
+| `exabeam` | available (replayed) |
+| `google_secops` | available (native) |
+| `datadog` | available (estimated) |
 
-`no (target: <fidelity>)` means a backtest is planned at that fidelity but none has been qualified on a real tenant: the capability is `no` until it is, and the command stays hidden (`info --json` prints `state: "pending"`). Plain `no` means the platform has no backtest, and its rules are `unsupported` (`state: "unsupported"`).
+`available (<fidelity>)` is a platform with a backtest at that fidelity (`info --json` prints `state: "available"`). Plain `no` means the platform has no backtest, and its rules are `unsupported` (`state: "unsupported"`). `state: "pending"` is a fidelity a platform targets before its backtester has shipped; no platform is there now.
 
 ## Which rules and tenants
 
