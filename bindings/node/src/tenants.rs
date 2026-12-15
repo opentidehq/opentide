@@ -1648,7 +1648,11 @@ configurations:
         let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
         let url = format!("http://{}", listener.local_addr().unwrap());
         // 2026-12-11T10:00Z, 2026-12-12T10:00Z and 2026-12-12T11:00Z, in milliseconds.
-        let (first, second, third) = (1796983200000_i64, 1797069600000_i64, 1797073200000_i64);
+        let (first, second, third) = (
+            1_796_983_200_000_i64,
+            1_797_069_600_000_i64,
+            1_797_073_200_000_i64,
+        );
         let body = serde_json::json!({ "data": {
             "status": "FINISHED",
             "progress": 100,
