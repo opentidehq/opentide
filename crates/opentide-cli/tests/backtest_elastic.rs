@@ -159,9 +159,20 @@ fn an_unaccepted_credential_is_unreachable_whatever_the_rule() {
         let (result, asked) = measure(block, 401);
         assert_eq!(text(&result, "status"), Some("unreachable"), "{result:?}");
         assert_eq!(text(&result, "cause"), Some("credentials"), "{result:?}");
-        // Nothing falls back from a credential the tenant does not accept.
+        // Nothing falls back from a credential the tenant does not accept: the preview
+        // is the last request (the data-start search before it is not a replay).
         assert!(
-            asked.iter().all(|path| path.ends_with("rules/preview")),
+            asked
+                .last()
+                .is_some_and(|path| path.ends_with("rules/preview")),
+            "{asked:?}"
+        );
+        assert!(
+            asked
+                .iter()
+                .filter(|path| path.ends_with("/_search"))
+                .count()
+                <= 1,
             "{asked:?}"
         );
     }
