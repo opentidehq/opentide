@@ -68,7 +68,7 @@ pub fn report(
         report.outcome.message.clone_from(&message);
         report.outcome.failure = Some(Failure::new(code, message));
     } else {
-        report.outcome.message = format!("{} measured, none at error", results.len());
+        report.outcome.message = format!("{} measured, none at error", measured(&results));
     }
     let text = render::emit(request.format, &shown);
     match (args.format.is_some(), args.output.as_deref()) {
@@ -107,6 +107,20 @@ fn shown_results(report: &render::Report) -> Vec<BacktestResult> {
         (a.platform, &a.tenant, &a.rule.uuid).cmp(&(b.platform, &b.tenant, &b.rule.uuid))
     });
     render::redacted(&sorted, &report.secrets)
+}
+
+/// How many results were measured: every one but those nothing was counted
+/// for (`skipped`, `unsupported`, `unreachable`).
+fn measured(results: &[BacktestResult]) -> usize {
+    results
+        .iter()
+        .filter(|result| {
+            !matches!(
+                result.status,
+                Status::Skipped | Status::Unsupported | Status::Unreachable
+            )
+        })
+        .count()
 }
 
 /// The failure code and message of a run with a result at `error`.
@@ -180,6 +194,37 @@ mod tests {
             samples: Vec::new(),
             cause: None,
         }
+    }
+
+    /// Each status that something was counted for is measured, and each of
+    /// the three that nothing was counted for is not, alone and in a mix.
+    #[test]
+    fn only_a_result_something_was_counted_for_is_measured() {
+        for status in [
+            Status::Within,
+            Status::Over,
+            Status::Grandfathered,
+            Status::Excepted,
+            Status::Incomplete,
+            Status::NoData,
+            Status::WouldDeactivate,
+        ] {
+            assert_eq!(measured(&[result(status, Level::Off)]), 1, "{status:?}");
+        }
+        for status in [Status::Skipped, Status::Unsupported, Status::Unreachable] {
+            assert_eq!(measured(&[result(status, Level::Off)]), 0, "{status:?}");
+        }
+        assert_eq!(
+            measured(&[
+                result(Status::Within, Level::Off),
+                result(Status::Unreachable, Level::Warning),
+                result(Status::Skipped, Level::Off),
+                result(Status::Unsupported, Level::Info),
+                result(Status::Over, Level::Error),
+            ]),
+            2
+        );
+        assert_eq!(measured(&[]), 0);
     }
 
     /// The code says what failed: a result over its budget (or that would
