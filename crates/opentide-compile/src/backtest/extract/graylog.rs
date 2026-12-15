@@ -394,6 +394,7 @@ mod tests {
                 clock,
                 active,
                 mask,
+                ..
             } => {
                 assert_eq!(
                     (*delay, *clock, *active, mask.as_ref()),

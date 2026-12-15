@@ -142,6 +142,7 @@ pub(super) fn extract(block: &Json, tenant_setup: &Json) -> Result<Extracted, Un
             clock: Clock::Event,
             active,
             mask: None,
+            end_inclusive: false,
         },
         model,
         retention: None,
@@ -246,6 +247,7 @@ mod tests {
                 clock: Clock::Event,
                 active: None,
                 mask: None,
+                end_inclusive: false,
             }
         );
         assert_eq!(extracted.retention, None);

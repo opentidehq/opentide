@@ -135,6 +135,7 @@ pub(super) fn extract(block: &Json, tenant_setup: &Json) -> Result<Extracted, Un
             clock: Clock::Event,
             active: None,
             mask,
+            end_inclusive: false,
         },
         model,
         retention: Some(RETENTION),
@@ -553,6 +554,7 @@ mod tests {
                 clock: Clock::Event,
                 active: None,
                 mask: None,
+                end_inclusive: false,
             }
         );
         assert_eq!(extracted.retention, Some(Duration::from_hours(31 * 24)));
