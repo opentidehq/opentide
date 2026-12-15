@@ -1497,6 +1497,14 @@ variant = "unknown-kind"
 args = ["drift", "--kind", "macro"]
 fixtures = ["deploy-bodies"]
 
+# A tenant no platform in scope configures is a usage error, exit 2, naming the
+# configured ones and the closest (a typo must not compare nothing and pass).
+[[case]]
+command = "drift"
+variant = "unknown-tenant"
+args = ["drift", "--tenant", "us-west"]
+fixtures = ["deploy-bodies"]
+
 # A usage error: `--format`.
 [[case]]
 command = "drift"
@@ -1632,6 +1640,13 @@ fixtures = ["deploy-bodies"]
 command = "drift fix"
 variant = "unknown-kind"
 args = ["drift", "fix", "--kind", "macro"]
+fixtures = ["deploy-bodies"]
+
+# So does a tenant that is not configured.
+[[case]]
+command = "drift fix"
+variant = "unknown-tenant"
+args = ["drift", "fix", "--tenant", "us-west"]
 fixtures = ["deploy-bodies"]
 
 # ---- backtest ----

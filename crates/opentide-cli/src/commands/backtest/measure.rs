@@ -535,15 +535,7 @@ async fn one(
         rule: entry.rule.clone(),
         platform: entry.platform,
         tenant: entry.tenant.clone(),
-        base: base_measurement
-            .as_ref()
-            .filter(|base| base.fidelity.is_some())
-            .and_then(|base| {
-                Some(Base {
-                    daily_mean: base.daily_mean(),
-                    daily_peak: base.peak()?,
-                })
-            }),
+        base: shown_base(base_measurement.as_ref()),
         measurement,
         status: graded.status,
         level: graded.level,
@@ -554,6 +546,17 @@ async fn one(
         samples,
         cause,
     }
+}
+
+/// The base a result shows: its mean and busiest day, when it counted
+/// something and is a figure the gate stands on (a cut read under a `<`, `<=`,
+/// `==` or `!=` trigger is no bound, so it is no base).
+fn shown_base(base: Option<&Measurement>) -> Option<Base> {
+    let base = base.filter(|base| base.fidelity.is_some() && !base.is_no_bound())?;
+    Some(Base {
+        daily_mean: base.daily_mean(),
+        daily_peak: base.peak()?,
+    })
 }
 
 /// Whether the base is worth measuring: a modified rule, not `--no-base`,
@@ -878,6 +881,30 @@ pub fn unsupported_text(reason: &Unsupported) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_cut_base_under_a_non_monotone_trigger_is_not_shown_but_a_lower_bound_is() {
+        let window = Window::ending_before("2026-12-04T05:00:00Z".parse().unwrap(), 3);
+        let mut base = Measurement::empty(window);
+        base.daily = opentide_compile::backtest::Daily::new(vec![2, 2, 2]);
+        base.alerts = 6;
+        assert_eq!(
+            shown_base(Some(&base)),
+            None,
+            "no fidelity: nothing counted"
+        );
+        base.fidelity = Some(opentide_compile::backtest::Fidelity::Replayed);
+        assert_eq!(shown_base(Some(&base)).map(|b| b.daily_mean), Some(2.0));
+        base.lower_bound = vec![opentide_compile::backtest::LowerBound::Truncated];
+        assert_eq!(
+            shown_base(Some(&base)).map(|b| b.daily_mean),
+            Some(2.0),
+            "a lower bound under `>` is shown"
+        );
+        base.non_monotone = true;
+        assert_eq!(shown_base(Some(&base)), None, "no bound: no base");
+        assert_eq!(shown_base(None), None);
+    }
 
     #[test]
     fn every_planning_not_modelled_is_unsupported_in_the_words_of_its_part() {

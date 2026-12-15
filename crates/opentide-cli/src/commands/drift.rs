@@ -425,6 +425,54 @@ fn usage_error(args: &Args) -> Option<Report> {
     None
 }
 
+/// `--tenant` names that no platform in scope configures: a typo would
+/// otherwise compare nothing and pass, as `opentide query` and `backtest`
+/// refuse it.
+///
+/// # Errors
+///
+/// The usage error (exit 2, `--tenant`) naming the first unknown tenant, the
+/// closest configured one when there is one, and the configured ones.
+fn check_tenants(args: &Args, owned: &Owned, registry: &Registry) -> Result<(), Box<Report>> {
+    let mut ids: Vec<&str> = opentide_schema::platforms::PlatformId::ALL
+        .into_iter()
+        .map(opentide_schema::platforms::PlatformId::as_str)
+        .collect();
+    ids.extend(registry.ids());
+    ids.sort_unstable();
+    ids.dedup();
+    let mut configured: Vec<&str> = ids
+        .into_iter()
+        .filter(|id| args.platforms.is_empty() || args.platforms.iter().any(|name| name == id))
+        .flat_map(|id| owned.config.tenants(id))
+        .map(|tenant| tenant.name.as_str())
+        .collect();
+    configured.sort_unstable();
+    configured.dedup();
+    let Some(unknown) = args
+        .tenants
+        .iter()
+        .find(|name| !configured.contains(&name.as_str()))
+    else {
+        return Ok(());
+    };
+    Err(Box::new(Report::usage(
+        COMMAND,
+        format!(
+            "no tenant named {unknown:?} on the platforms in scope; configured: {}",
+            if configured.is_empty() {
+                "none".to_owned()
+            } else {
+                configured.join(", ")
+            }
+        ),
+        "usage_invalid_value",
+        "--tenant",
+        Some(unknown),
+        &configured,
+    )))
+}
+
 /// What *workspace* owns (its vocabularies and configuration), or the report of
 /// why it cannot be read.
 fn owned_of(workspace: &Workspace) -> Result<Owned, Box<Report>> {
@@ -578,6 +626,7 @@ pub fn compare(
     let policy = load_policy(&workspace)?;
     let owned = owned_of(&workspace)?;
     let platforms = distinct(&args.platforms);
+    check_tenants(args, &owned, registry)?;
     let request = Request {
         strategies: run_strategies(args),
         all: true,
@@ -994,7 +1043,8 @@ fn audit_tenant(
         if let Some(reason) = &halted {
             findings.push(Finding {
                 expected: (*rule).clone(),
-                remote_id: None,
+                // What deployment state records, as for a rule that was read.
+                remote_id: Some(id),
                 state: "not_reached",
                 differences: Vec::new(),
                 info: Vec::new(),

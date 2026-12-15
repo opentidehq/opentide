@@ -397,6 +397,11 @@ fn a_dry_run_toward_the_tenant_plans_each_drifted_object_and_sends_nothing() {
             row("us", REMOVED, "tenant", "delete", "planned"),
         ]
     );
+    // The plural of `fix` is `fixes`.
+    assert_eq!(
+        report.outcome.message,
+        "2 fixes planned; nothing was written (pass --yes to apply)"
+    );
     assert!(sent.lock().unwrap().is_empty(), "a dry run sends nothing");
     // The comparison's own document is there, with the direction of each
     // difference.
@@ -438,6 +443,10 @@ fn yes_sends_exactly_the_drifted_objects_of_each_tenant_through_the_deploy() {
             row("eu", DISABLED, "tenant", "deploy", "applied"),
             row("us", REMOVED, "tenant", "delete", "applied"),
         ]
+    );
+    assert_eq!(
+        report.outcome.message,
+        "2 fixes applied, 0 findings left out"
     );
     // A tenant fix carries the deploy's own rows.
     let deploy = at(&report.outcome.data["fixes"], "0/deploy/0");
@@ -662,6 +671,7 @@ fn a_dry_run_plans_the_write_back_and_writes_nothing_and_yes_writes_it_first() {
         fixes(&report),
         vec![row("eu", DISABLED, "repository", "write_back", "applied")]
     );
+    assert_eq!(report.outcome.message, "1 fix applied, 0 findings left out");
     let after = std::fs::read_to_string(&file).unwrap();
     assert!(
         after.contains("query: source:cloudtrail @evt.name:Other"),
@@ -1675,4 +1685,28 @@ fn a_file_that_cannot_be_put_back_stays_in_the_row_and_the_reason_names_no_path(
     assert!(fixes[1].files.is_empty(), "{:?}", fixes[1]);
     let first = std::fs::read_to_string(ws.path().join(DISABLED_FILE)).unwrap();
     assert!(first.contains("evt.name:One"), "{first}");
+}
+
+/// `drift fix` refuses a `--tenant` no platform in scope configures, as
+/// `drift` does: it would otherwise fix nothing and exit 0.
+#[test]
+fn a_tenant_no_platform_in_scope_configures_is_a_usage_error() {
+    let ws = workspace();
+    for to in [to_tenant(), to_repository()] {
+        let (platform, sent) = Scripted::new();
+        let args = Args {
+            compare: DriftArgs {
+                tenants: vec!["usa".to_owned()],
+                ..DriftArgs::default()
+            },
+            ..args(to)
+        };
+        let report = fix(ws.path(), &args, &registry(platform), &NoPolicy);
+        assert_eq!(report.outcome.exit_code, ExitCode::Usage);
+        let failure = report.outcome.failure.as_ref().unwrap();
+        assert_eq!(failure.code, "usage_invalid_value");
+        assert_eq!(failure.argument.as_deref(), Some("--tenant"));
+        assert_eq!(failure.suggestion.as_deref(), Some("us"));
+        assert!(sent.lock().unwrap().is_empty(), "nothing was sent");
+    }
 }

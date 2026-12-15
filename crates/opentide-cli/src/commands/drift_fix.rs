@@ -820,6 +820,13 @@ fn count(fixes: &[Fix], result: Resolved) -> usize {
     fixes.iter().filter(|fix| fix.result == result).count()
 }
 
+/// `1 fix`, `2 fixes`, `3 findings`: `fix` is the one noun here that an `s`
+/// does not make plural.
+fn things(count: usize, one: &str) -> String {
+    let plural = (one == "fix").then_some("fixes");
+    crate::render::progress::plural(count, one, plural)
+}
+
 /// The run's status, exit code, failure and message (specifications
 /// `specs/drift.md`, "Fix mode"). When several apply, the first of
 /// `drift_fix_failed`, `drift_fix_invalid`, `drift_incomplete`,
@@ -832,7 +839,6 @@ pub fn outcome(
     fixes: &[Fix],
     invalid: Option<&str>,
 ) -> (Status, ExitCode, Option<Failure>, String) {
-    let things = |count: usize, one: &str| crate::render::progress::plural(count, one, None);
     let unchecked = findings
         .iter()
         .filter(|finding| finding.is_unchecked())

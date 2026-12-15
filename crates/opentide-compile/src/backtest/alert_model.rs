@@ -174,7 +174,26 @@ pub struct AlertModel {
     pub correlation: Option<Correlation>,
 }
 
+impl Comparator {
+    /// Whether more rows can only help a run meet the trigger: `>` and `>=`.
+    /// Under `<`, `<=`, `==` and `!=` a run that reads fewer rows can meet it
+    /// as well as miss it.
+    #[must_use]
+    pub fn is_monotone(self) -> bool {
+        matches!(self, Self::Gt | Self::Ge)
+    }
+}
+
 impl AlertModel {
+    /// Whether a count from a cut read is a lower bound under this model: its
+    /// trigger can only be met by more rows (`>`, `>=`, or none). Under `<`,
+    /// `<=`, `==` or `!=` a cut read can add an alert as well as drop one.
+    #[must_use]
+    pub fn cut_is_a_bound(&self) -> bool {
+        self.trigger
+            .is_none_or(|trigger| trigger.comparator.is_monotone())
+    }
+
     /// A model of `unit` with nothing else: no group, trigger, cap, dedup,
     /// suppression, guardrail or correlation.
     pub fn new(unit: Unit) -> Self {
@@ -209,6 +228,32 @@ impl AlertModel {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn only_gt_and_ge_are_met_by_more_rows() {
+        let monotone: Vec<_> = Comparator::ALL
+            .iter()
+            .filter(|comparator| comparator.is_monotone())
+            .collect();
+        assert_eq!(monotone, [&Comparator::Gt, &Comparator::Ge]);
+    }
+
+    #[test]
+    fn a_cut_read_is_a_bound_with_no_trigger_gt_or_ge_and_not_otherwise() {
+        let mut model = AlertModel::default();
+        assert!(model.cut_is_a_bound(), "no trigger");
+        for comparator in Comparator::ALL {
+            model.trigger = Some(Trigger {
+                comparator: *comparator,
+                threshold: 1,
+            });
+            assert_eq!(
+                model.cut_is_a_bound(),
+                matches!(comparator, Comparator::Gt | Comparator::Ge),
+                "{comparator:?}"
+            );
+        }
+    }
+
     use super::*;
 
     #[test]

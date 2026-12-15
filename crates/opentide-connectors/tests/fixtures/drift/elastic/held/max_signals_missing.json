@@ -44,7 +44,6 @@
   "rule_source": {
     "type": "internal"
   },
-  "execution_summary": {},
   "actions": [],
   "exceptions_list": [],
   "required_fields": [],
@@ -52,6 +51,5 @@
   "author": [],
   "false_positives": [],
   "references": [],
-  "license": "",
   "setup": ""
 }

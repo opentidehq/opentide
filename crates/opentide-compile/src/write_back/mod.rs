@@ -125,7 +125,7 @@ pub const CODES: &[(&str, &str)] = &[
     ("no_policy", "the tenant has no such policy table"),
     (
         "no_reverse_mapping",
-        "the field is the platform's own, or a value opentide does not send",
+        "no 1:1 mapping writes this field back to the repository",
     ),
     ("no_tenant", "the tenant is not configured"),
     (
@@ -455,6 +455,24 @@ fn bind(path: &[&str], indexes: &[usize]) -> Option<Vec<yaml::Seg>> {
             key => Some(yaml::Seg::key(key)),
         })
         .collect()
+}
+
+/// Why no alert level reproduces the severity and risk score a tenant holds
+/// for a block that sets no `risk`.
+fn elastic_pair_reason(severity: Option<&str>, risk: Option<i64>) -> String {
+    let derived =
+        "the block sets no `risk`, so Kibana's `risk_score` is derived from the alert level";
+    match (severity, risk) {
+        (Some(severity), Some(risk)) => match reverse::elastic_derived_risk(severity) {
+            Some(score) => format!(
+                "{derived}: the tenant holds severity `{severity}` with risk_score {risk}, and no alert level derives that pair (`{severity}` derives {score})"
+            ),
+            None => format!(
+                "{derived}: the tenant holds severity `{severity}`, which no alert level derives"
+            ),
+        },
+        _ => format!("{derived}, and the tenant's severity or risk_score cannot be read"),
+    }
 }
 
 /// The member of `json` at `path`.
@@ -1073,7 +1091,16 @@ impl Planner<'_> {
                 "the comparison found the rule drifted and names no field",
             );
         }
-        for path in &finding.paths {
+        let level_paths = if platform == "elastic" {
+            self.elastic_level(index, finding, (&file, &data, block))
+        } else {
+            Vec::new()
+        };
+        for path in finding
+            .paths
+            .iter()
+            .filter(|path| !level_paths.contains(path))
+        {
             // Only a field that reads another part of the block needs it as
             // the deploy sends it: any other is written without reading the
             // configuration.
@@ -1086,6 +1113,121 @@ impl Planner<'_> {
             };
             self.rule_field(index, finding, (&file, &data, block), &effective, path);
         }
+    }
+
+    /// Elastic's `severity` and `risk_score` of a block that sets no `risk`:
+    /// Kibana keeps them independent, but the compiler derives the score from
+    /// the alert level, so one edit of the level writes both, and only when
+    /// the tenant holds the pair that level derives. Returns the paths it
+    /// handled (written or refused); a block that sets `risk` has both as
+    /// fields of their own, handled one by one.
+    fn elastic_level(
+        &mut self,
+        index: usize,
+        finding: &Finding,
+        (file, data, block): (&Path, &Json, Option<&Json>),
+    ) -> Vec<String> {
+        let Some(block) = block else {
+            return Vec::new();
+        };
+        let sets_risk = ["risk", "risk.score"].iter().any(|path| {
+            let at: Vec<yaml::Seg> = path.split('.').map(yaml::Seg::key).collect();
+            walk(block, &at).and_then(Json::as_i64).is_some()
+        });
+        let differs = |name: &str| finding.paths.iter().any(|path| path == name);
+        let (severity, risk) = (differs("severity"), differs("risk_score"));
+        if sets_risk || !(severity || risk) {
+            return Vec::new();
+        }
+        let handled: Vec<String> = ["severity", "risk_score"]
+            .into_iter()
+            .filter(|name| differs(name))
+            .map(str::to_owned)
+            .collect();
+        let held_at = |name: &str| {
+            reverse::split(name, false).and_then(|segs| reverse::json_at(&finding.held, &segs))
+        };
+        let (held_severity, held_risk) = (held_at("severity"), held_at("risk_score"));
+        let level = match (
+            held_severity.and_then(Json::as_str),
+            held_risk.and_then(Json::as_i64),
+        ) {
+            (Some(severity), Some(risk)) => reverse::elastic_level(severity, risk),
+            _ => None,
+        };
+        let refuse_all = |this: &mut Self, reason: String| {
+            for name in &handled {
+                this.refuse(index, Some(name), "derived_field", reason.clone());
+            }
+        };
+        if !severity {
+            refuse_all(
+                self,
+                "the block sets no `risk`, so Kibana's `risk_score` is derived from the alert level, and the tenant's severity is the one the rule compiles to: writing the score back would mean adding a `risk` key, which write-back never does".to_owned(),
+            );
+            return handled;
+        }
+        let Some(level) = level else {
+            let reason = elastic_pair_reason(
+                held_severity.and_then(Json::as_str),
+                held_risk.and_then(Json::as_i64),
+            );
+            refuse_all(self, reason);
+            return handled;
+        };
+        let (Some(field), Some(risk_field)) = (
+            reverse::fields("elastic")
+                .iter()
+                .find(|f| f.id == "severity"),
+            reverse::fields("elastic")
+                .iter()
+                .find(|f| f.id == "risk_score"),
+        ) else {
+            return Vec::new();
+        };
+        // The level the pair derives, in the block's schema's own names.
+        let named = reverse::Field {
+            shape: reverse::Shape::Name(reverse::ELASTIC_LEVELS),
+            ..*field
+        };
+        let (target, value) = match Self::target(
+            "elastic",
+            (&named, &[]),
+            (data, block),
+            &Json::Str(level.to_owned()),
+        ) {
+            Ok(written) => written,
+            Err((code, reason)) => {
+                for name in &handled {
+                    self.refuse(index, Some(name), code, reason.clone());
+                }
+                return handled;
+            }
+        };
+        let check = |field: &reverse::Field, held: &Json| check::Check {
+            platform: "elastic".to_owned(),
+            tenant: finding.tenant.clone(),
+            uuid: finding.uuid.clone().unwrap_or_default(),
+            field: field.id,
+            compiled: field.compiled,
+            indexes: Vec::new(),
+            held: held.clone(),
+            canon: field.canon,
+        };
+        let (Some(held_severity), Some(held_risk)) = (held_severity, held_risk) else {
+            return Vec::new();
+        };
+        self.out.intents.push(Intent {
+            id: 0,
+            findings: vec![index],
+            file: file.to_path_buf(),
+            op: FileOp::Yaml(yaml::Op::Set {
+                path: target,
+                value,
+            }),
+            checks: vec![check(field, held_severity), check(risk_field, held_risk)],
+        });
+        handled
     }
 
     fn rule_field(
@@ -1126,7 +1268,7 @@ impl Planner<'_> {
             (
                 "no_reverse_mapping",
                 format!(
-                    "`{path}` has no reverse mapping on {platform}: the platform's own field, or a value opentide does not send"
+                    "`{path}` has no reverse mapping on {platform}: write-back writes only the fields with a 1:1 mapping, and this field has none"
                 ),
             )
         })?;
@@ -1209,11 +1351,20 @@ impl Planner<'_> {
         held: &Json,
     ) -> Result<(Vec<yaml::Seg>, yaml::Value), (&'static str, String)> {
         let refuse = |refusal: reverse::Refusal| (refusal.code, refusal.reason);
-        let own = bind(field.block, indexes).filter(|at| {
-            walk(block, at).is_some_and(|value| {
-                !value.is_null() && value.as_str().is_none_or(|text| !text.is_empty())
-            })
-        });
+        // The block's own field, in the first form the block writes it in:
+        // a table or a list there is never written over (`severity: {default:
+        // High}` is written at `severity.default`).
+        let own = std::iter::once(field.block)
+            .chain(field.alt.iter().copied())
+            .filter_map(|form| bind(form, indexes))
+            .find(|at| {
+                walk(block, at).is_some_and(|value| {
+                    !value.is_null()
+                        && value.as_object().is_none()
+                        && value.as_array().is_none()
+                        && value.as_str().is_none_or(|text| !text.is_empty())
+                })
+            });
         if let Some(own) = own {
             let mut target = vec![yaml::Seg::key("configurations"), yaml::Seg::key(platform)];
             target.extend(own);
