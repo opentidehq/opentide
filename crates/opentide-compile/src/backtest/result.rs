@@ -110,6 +110,11 @@ string_enum! {
         Unchanged => "unchanged",
         /// The change retires the rule.
         Retired => "retired",
+        /// All the rule's output is what a budget does not count (Graylog
+        /// `alert: false`, an Elastic `building_block` rule, a Google SecOps
+        /// rule with alerting off, an Exabeam rule whose outcome is none or
+        /// that is in test mode): nothing is sent, nothing is gated.
+        NotCounted => "not_counted",
     }
 }
 
@@ -607,7 +612,7 @@ mod tests {
     fn skip_reasons_and_breaches_have_the_specs_names() {
         assert_eq!(
             names_of(SkipReason::ALL, SkipReason::name),
-            ["unchanged", "retired"]
+            ["unchanged", "retired", "not_counted"]
         );
         assert_eq!(
             names_of(Breach::ALL, Breach::name),

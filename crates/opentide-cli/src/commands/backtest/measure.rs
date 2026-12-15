@@ -455,8 +455,12 @@ async fn one(
                 context.unsupported = true;
                 cause = Some(reason.to_string());
             }
-            Ok(_) => {
-                if is_unchanged(shared, entry, candidate) {
+            Ok(extracted) => {
+                if extracted.not_counted.is_some() {
+                    // Everything the rule raises is what a budget does not
+                    // count (backtest 1.10): nothing is sent, nothing is gated.
+                    context.skip = Some(SkipReason::NotCounted);
+                } else if is_unchanged(shared, entry, candidate) {
                     context.skip = Some(SkipReason::Unchanged);
                 } else {
                     match measure_head(shared, entry, candidate, connection).await {
