@@ -611,8 +611,10 @@ fn action_requested(settings: &Object, name: &str) -> bool {
 /// An action's *parameters* (`action.email.subject`,
 /// `action.notable.param.*`) are not here: they are inherited from
 /// `alert_actions.conf`, which an organisation customises and Enterprise
-/// Security ships its own values for, so an omitted one is the tenant's,
-/// whether the action is on or off.
+/// Security ships its own values for. A parameter of [`EMITTED_PARAMETERS`]
+/// of an action the rule turns on is the tenant's configured default, read
+/// from `alert_actions` once per run; any other omitted one, and every one of
+/// an action left off, is the tenant's.
 ///
 /// Check each line against the version of the tenant before relying on it.
 /// Left out, so the tenant's when omitted and not written: an action's
