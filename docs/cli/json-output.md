@@ -249,7 +249,7 @@ opentide writes UTF-8 on every stream (the Windows console through its wide API)
 | `interval` | object or null | A sampled result: `daily_mean` and `daily_peak`, each `{low, high}`, the 90% interval |
 | `source_events` | int or null | Events in the rule's source over the window |
 | `lower_bound` | list[str] | Why the count may be too low: `truncated`, `aborted`, `partial`, `timed_out`, `quota_exhausted`. Empty when it is exact |
-| `notes` | list[str] | What else a reader should know: `clipped`, `sampled`, `streaming`, `retention_limit`, `self_check_mismatch`, `time_relative_query`, `state_reset`, `exception_pending`, `exception_expired`, `config_changed`, `job_may_remain` |
+| `notes` | list[str] | What else a reader should know: `clipped`, `retention_unknown`, `sampled`, `streaming`, `retention_limit`, `self_check_mismatch`, `time_relative_query`, `state_reset`, `exception_pending`, `exception_expired`, `config_changed`, `job_may_remain` |
 | `queries_sent` | int | Queries sent to the tenant for it |
 | `base` | object or null | The base version's `daily_mean` and `daily_peak`, when it was measured |
 | `budget` | object | The limits it was held to: `daily_mean`, `daily_peak`, `max_increase` (`null` when not checked), `breach`, `unmeasured`, `estimated_breach`, `grandfather`, and `from`, the source of each key: `[budget]`, `override <name>`, `exception <name>` or `as breach` |

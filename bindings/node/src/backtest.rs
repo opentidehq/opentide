@@ -229,7 +229,7 @@ pub struct BacktestResult {
     pub lower_bound: Vec<String>,
     /// What else a reader should know.
     #[napi(
-        ts_type = "Array<'clipped' | 'sampled' | 'streaming' | 'retention_limit' | 'self_check_mismatch' | 'time_relative_query' | 'state_reset' | 'exception_pending' | 'exception_expired' | 'config_changed' | 'job_may_remain'>"
+        ts_type = "Array<'clipped' | 'retention_unknown' | 'sampled' | 'streaming' | 'retention_limit' | 'self_check_mismatch' | 'time_relative_query' | 'state_reset' | 'exception_pending' | 'exception_expired' | 'config_changed' | 'job_may_remain'>"
     )]
     pub notes: Vec<String>,
     /// How many queries were sent.

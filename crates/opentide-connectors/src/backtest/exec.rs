@@ -588,6 +588,12 @@ pub(crate) async fn run(
     let data_from = retention.and_then(|kept| now.checked_sub(kept).ok());
 
     let mut tally = Tally::default();
+    // A retention that was asked for and not read (no permission, a partial or
+    // lost answer, a tenant that cannot say) clips nothing, and a day before
+    // the data begins counts as quiet: the report says so (specs/backtest.md 1.10).
+    if retention.is_none() {
+        tally.notes.insert(Note::RetentionUnknown);
+    }
     let mut room = MAX_EXPANDED_ROWS;
     let (mut sets, mut natives, mut source) = (Vec::new(), Vec::new(), None::<u64>);
     let mut source_unknown = false;

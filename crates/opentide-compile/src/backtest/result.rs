@@ -63,6 +63,9 @@ string_enum! {
     pub enum Note {
         /// The effective window is shorter than `window`.
         Clipped => "clipped",
+        /// The platform's retention was asked for and could not be read, so the
+        /// window is not clipped.
+        RetentionUnknown => "retention_unknown",
         /// Runs were sampled under the cost bound.
         Sampled => "sampled",
         /// A streaming rule approximated by a search and client-side grouping.
@@ -586,6 +589,7 @@ mod tests {
             names_of(Note::ALL, Note::name),
             [
                 "clipped",
+                "retention_unknown",
                 "sampled",
                 "streaming",
                 "retention_limit",

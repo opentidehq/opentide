@@ -79,7 +79,9 @@ impl Fake {
         Self {
             limits,
             counts_scope: false,
-            retention: None,
+            // Ten years: a tenant whose retention clips nothing, so a test that is
+            // not about retention is not told it was unknown (`retention_unknown`).
+            retention: Some(Duration::from_hours(10 * 365 * 24)),
             retention_by_source: Vec::new(),
             delay: Duration::ZERO,
             rows: nothing("rows"),

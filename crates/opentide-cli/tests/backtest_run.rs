@@ -1379,7 +1379,10 @@ fn a_change_to_the_configuration_is_noted_on_every_result() {
         .collect();
     assert_eq!(notes.len(), 2);
     assert!(
-        notes.iter().all(|notes| notes == &["config_changed"]),
+        // The stand-in tenant keeps no retention to read: said, with the change.
+        notes
+            .iter()
+            .all(|notes| notes == &["retention_unknown", "config_changed"]),
         "{notes:?}"
     );
 }
@@ -1770,7 +1773,10 @@ fn an_exception_the_change_adds_does_not_apply_to_itself() {
     let result = &results(&report)[0];
     let mut notes = notes_of(result);
     notes.sort_unstable();
-    assert_eq!(notes, vec!["config_changed", "exception_pending"]);
+    assert_eq!(
+        notes,
+        vec!["config_changed", "exception_pending", "retention_unknown"]
+    );
     assert_eq!(
         text(result.get("exception").unwrap(), "name"),
         "DET-1",

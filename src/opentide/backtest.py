@@ -59,6 +59,7 @@ LowerBound = Literal["truncated", "aborted", "partial", "timed_out", "quota_exha
 #: What else a reader should know.
 Note = Literal[
     "clipped",
+    "retention_unknown",
     "sampled",
     "streaming",
     "retention_limit",
