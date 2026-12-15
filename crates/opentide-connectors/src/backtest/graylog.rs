@@ -886,8 +886,7 @@ impl GraylogBacktest {
                     &request.text,
                     &streams,
                     &request.columns,
-                    window,
-                    last,
+                    (window, last),
                     None,
                 )
                 .await?;
@@ -952,8 +951,7 @@ impl GraylogBacktest {
                     &request.text,
                     streams,
                     &request.columns,
-                    window,
-                    last,
+                    (window, last),
                     Some(timeunit),
                 )
                 .await?;
@@ -1020,7 +1018,7 @@ impl GraylogBacktest {
             return Ok(SourceEvents::default());
         };
         let Some(counted) = self
-            .aggregate(cx, MATCH_ALL, &streams, &[], request.span, last, None)
+            .aggregate(cx, MATCH_ALL, &streams, &[], (request.span, last), None)
             .await?
         else {
             return Err(timed_out(&tenant, "source count"));
@@ -1039,8 +1037,7 @@ impl GraylogBacktest {
         text: &str,
         streams: &[String],
         columns: &[String],
-        window: TimeWindow,
-        last: Timestamp,
+        (window, last): (TimeWindow, Timestamp),
         bucket: Option<&str>,
     ) -> Result<Option<Counted>, ConnectorError> {
         let tenant = cx.tenant.label.tenant.clone();
@@ -1092,25 +1089,7 @@ impl GraylogBacktest {
         }
         let raw = datarows(&body).ok_or_else(|| unreadable(&tenant, "aggregation"))?;
         if bucket.is_some() && columns.is_empty() {
-            let stamp_at = entries
-                .iter()
-                .position(|(field, function)| {
-                    function.is_none() && field.as_deref() == Some(WHOLE_COUNT_GROUP.0)
-                })
-                .ok_or_else(|| unreadable(&tenant, "aggregation"))?;
-            let mut buckets = Vec::new();
-            for row in &raw {
-                let count = row
-                    .get(count_at)
-                    .and_then(Value::as_u64)
-                    .ok_or_else(|| unreadable(&tenant, "aggregation"))?;
-                let start = row
-                    .get(stamp_at)
-                    .and_then(Value::as_str)
-                    .and_then(|text| text.parse::<Timestamp>().ok())
-                    .ok_or_else(|| unreadable(&tenant, "aggregation"))?;
-                buckets.push((start, count));
-            }
+            let buckets = bucket_counts(&tenant, &entries, &raw, count_at)?;
             return Ok(Some(Counted {
                 rows: Vec::new(),
                 buckets,
@@ -1148,6 +1127,35 @@ impl GraylogBacktest {
             truncated,
         }))
     }
+}
+
+/// The count of each bucket of a `timestamp` grouping, by the bucket's start.
+fn bucket_counts(
+    tenant: &str,
+    entries: &[(Option<String>, Option<String>)],
+    raw: &[&Vec<Value>],
+    count_at: usize,
+) -> Result<Vec<(Timestamp, u64)>, ConnectorError> {
+    let stamp_at = entries
+        .iter()
+        .position(|(field, function)| {
+            function.is_none() && field.as_deref() == Some(WHOLE_COUNT_GROUP.0)
+        })
+        .ok_or_else(|| unreadable(tenant, "aggregation"))?;
+    let mut buckets = Vec::new();
+    for row in raw {
+        let count = row
+            .get(count_at)
+            .and_then(Value::as_u64)
+            .ok_or_else(|| unreadable(tenant, "aggregation"))?;
+        let start = row
+            .get(stamp_at)
+            .and_then(Value::as_str)
+            .and_then(|text| text.parse::<Timestamp>().ok())
+            .ok_or_else(|| unreadable(tenant, "aggregation"))?;
+        buckets.push((start, count));
+    }
+    Ok(buckets)
 }
 
 /// What one aggregation counted.
