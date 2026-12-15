@@ -262,7 +262,7 @@ pub enum Native {
     /// plan is the ordinary one, not a fallback.
     NotRequested,
     /// The native plan needs more than read and the credential is read-only:
-    /// replay or estimate instead, and the result carries `native_fallback`.
+    /// replay or estimate instead, and the result's fidelity says so.
     FallBack,
 }
 

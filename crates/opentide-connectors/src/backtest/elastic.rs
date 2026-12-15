@@ -56,8 +56,10 @@
 //! The preview is the one `POST` that writes, into the preview index; the
 //! credential needs the `.preview.alerts-security.alerts-<space>` index
 //! privilege, which a read-only credential lacks: its `403`, or the log error
-//! Kibana returns for the privilege, is [`ConnectorError::Authentication`], so
-//! the executor falls back to the replay below with fidelity `replayed`.
+//! Kibana returns for the privilege, is [`ConnectorError::Authentication`] (the
+//! result is `unreachable`, `credentials`). The replay below is the plan of a
+//! tenant with a `[tenants.backtest]` table, chosen before any request
+//! ([`crate::tenant::Backtest::native`]), never after a refusal.
 //! Kibana's log has no error code, so the log error is told by its text: it
 //! must say `security_exception` or `unauthorized` and name the preview index.
 //!
