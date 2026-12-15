@@ -11,14 +11,20 @@
 //! other.
 
 use std::collections::{BTreeMap, VecDeque};
+#[cfg(test)]
 use std::time::Duration;
 
+#[cfg(test)]
 use jiff::Timestamp;
+use vstd::prelude::*;
 
 use super::SimError;
 use super::unit::{positions, values};
 use crate::backtest::alert_model::{AlertModel, Correlation};
 use crate::backtest::observation::Observation;
+use crate::backtest::window::MAX_NANOS;
+#[cfg(verus_keep_ghost)]
+use crate::backtest::window::MIN_NANOS;
 
 /// The observations that complete `model`'s correlation, in order of time: the
 /// row that completes a sequence for an entity, not the rows that led to it.
@@ -98,8 +104,9 @@ pub fn correlate(
         let entity = entities
             .entry(values(row, &entity_at))
             .or_insert_with(|| Entity::new(sub_queries.count()));
-        entity.expire(row.at, correlation.within);
-        entity.push(row, slot);
+        let at = row.at.as_nanosecond();
+        entity.expire(at, correlation.within.as_nanos());
+        entity.push(at, slot);
         if entity.satisfied(correlation, &sub_queries, required, slot) {
             completed.push(row.clone());
             entity.clear();
@@ -156,44 +163,309 @@ impl<'a> SubQueries<'a> {
     }
 }
 
+verus! {
+
+/// How many of the matches in view (`recent`: each a time in nanoseconds and
+/// a slot) are of `slot`.
+spec fn slot_count(recent: Seq<(i128, usize)>, slot: int) -> nat
+    decreases recent.len(),
+{
+    if recent.len() == 0 {
+        0
+    } else {
+        slot_count(recent.drop_last(), slot) + if recent.last().1 as int == slot {
+            1nat
+        } else {
+            0nat
+        }
+    }
+}
+
+/// The matches in view are in order of time.
+spec fn in_order(recent: Seq<(i128, usize)>) -> bool {
+    forall|a: int, b: int| 0 <= a < b < recent.len() ==> (#[trigger] recent[a]).0 <= (
+    #[trigger] recent[b]).0
+}
+
+/// What an entity holds at rest: every match is of a slot below the number of
+/// places and at an instant `jiff` holds, they are in order of time, and each
+/// slot's count is the number of matches in view of it.
+spec fn consistent(recent: Seq<(i128, usize)>, counts: Seq<usize>) -> bool {
+    &&& forall|k: int|
+        0 <= k < recent.len() ==> (#[trigger] recent[k]).1 < counts.len() && MIN_NANOS <= recent[k].0
+            <= MAX_NANOS
+    &&& in_order(recent)
+    &&& forall|s: int| 0 <= s < counts.len() ==> #[trigger] counts[s] == slot_count(recent, s)
+}
+
+/// Whether the match at `old` has left a window of `within` nanoseconds when
+/// a match arrives at `now`: it is `within` or more before it. A window that
+/// overflows the clock never ends.
+spec fn left_window(old: int, now: int, within: int) -> bool {
+    old + within <= MAX_NANOS as int && now >= old + within
+}
+
+proof fn lemma_slot_count_at_most_len(recent: Seq<(i128, usize)>, slot: int)
+    ensures
+        slot_count(recent, slot) <= recent.len(),
+    decreases recent.len(),
+{
+    if recent.len() > 0 {
+        lemma_slot_count_at_most_len(recent.drop_last(), slot);
+    }
+}
+
+/// The count of a sequence is that of what follows its first match, plus one
+/// when the first is of the slot.
+proof fn lemma_slot_count_without_first(recent: Seq<(i128, usize)>, slot: int)
+    requires
+        recent.len() > 0,
+    ensures
+        slot_count(recent, slot) == slot_count(recent.skip(1), slot) + if recent[0].1 as int
+            == slot {
+            1nat
+        } else {
+            0nat
+        },
+    decreases recent.len(),
+{
+    if recent.len() > 1 {
+        lemma_slot_count_without_first(recent.drop_last(), slot);
+        assert(recent.skip(1).drop_last() =~= recent.drop_last().skip(1));
+        assert(recent.drop_last()[0] == recent[0]);
+        assert(recent.skip(1).last() == recent.last());
+    } else {
+        assert(recent.skip(1) =~= Seq::<(i128, usize)>::empty());
+        assert(recent.drop_last() =~= Seq::<(i128, usize)>::empty());
+    }
+}
+
+/// Whether the match at `old` has left the window (`left_window`).
+#[expect(
+    clippy::cast_possible_wrap,
+    clippy::cast_sign_loss,
+    reason = "Verus reasons about `as`; each cast is proved to keep its value"
+)]
+fn has_left(old: i128, now: i128, within: u128) -> (b: bool)
+    requires
+        MIN_NANOS <= old <= MAX_NANOS,
+        MIN_NANOS <= now <= MAX_NANOS,
+    ensures
+        b == left_window(old as int, now as int, within as int),
+{
+    if within > (MAX_NANOS - old) as u128 {
+        false
+    } else {
+        now >= old + within as i128
+    }
+}
+
 /// What one entity has matched that is still in view.
-struct Entity<'a> {
-    /// The matches in view, oldest first, with their slots.
-    recent: VecDeque<(&'a Observation, usize)>,
+struct Entity {
+    /// The matches in view, oldest first, each as its time in nanoseconds
+    /// since the epoch and its slot.
+    recent: VecDeque<(i128, usize)>,
     /// How many of them each slot has.
     counts: Vec<usize>,
 }
 
-impl<'a> Entity<'a> {
-    fn new(places: usize) -> Self {
-        Self {
-            recent: VecDeque::new(),
-            counts: vec![0; places],
+impl Entity {
+    /// What every method keeps and expects (a contract on each, not a type
+    /// invariant: `VecDeque`'s own `pop_front` may unwind).
+    spec fn well_formed(&self) -> bool {
+        consistent(self.recent@, self.counts@)
+    }
+
+    fn new(places: usize) -> (entity: Self)
+        ensures
+            entity.well_formed(),
+            entity.counts@.len() == places,
+    {
+        let entity = Self { recent: VecDeque::new(), counts: vec![0;places] };
+        proof {
+            assert(entity.recent@ =~= Seq::<(i128, usize)>::empty());
         }
+        entity
     }
 
     /// Drops the matches that are `within` or more before `now`. A window that
-    /// overflows the clock never ends.
-    fn expire(&mut self, now: Timestamp, within: Duration) {
-        while let Some((old, slot)) = self.recent.front().copied() {
-            if old.at.checked_add(within).map_or(true, |end| now < end) {
-                break;
+    /// overflows the clock never ends. Proved: what is left is a suffix of
+    /// what was in view, and none of it has left the window (the matches are
+    /// in order of time); the counts follow, none underflowing.
+    #[expect(clippy::len_zero, reason = "vstd specifies `len`, not `is_empty`")]
+    fn expire(&mut self, now: i128, within: u128)
+        requires
+            old(self).well_formed(),
+            MIN_NANOS <= now <= MAX_NANOS,
+        ensures
+            final(self).well_formed(),
+            forall|k: int|
+                0 <= k < final(self).recent@.len() ==> !left_window(
+                    (#[trigger] final(self).recent@[k]).0 as int,
+                    now as int,
+                    within as int,
+                ),
+            exists|n: int|
+                0 <= n <= old(self).recent@.len() && final(self).recent@ =~= old(
+                    self,
+                ).recent@.skip(n),
+    {
+        let ghost orig = self.recent@;
+        let ghost mut dropped = 0int;
+        let mut stopped = false;
+        while !stopped && self.recent.len() > 0
+            invariant
+                consistent(self.recent@, self.counts@),
+                0 <= dropped <= orig.len(),
+                self.recent@ =~= orig.skip(dropped),
+                MIN_NANOS <= now <= MAX_NANOS,
+                self.counts@.len() == old(self).counts@.len(),
+                stopped ==> self.recent@.len() > 0 && !left_window(
+                    self.recent@[0].0 as int,
+                    now as int,
+                    within as int,
+                ),
+            decreases self.recent@.len() + if stopped { 0int } else { 1int },
+        {
+            let (old, slot) = self.recent[0];
+            if has_left(old, now, within) {
+            proof {
+                lemma_slot_count_without_first(self.recent@, slot as int);
+                lemma_slot_count_at_most_len(self.recent@.skip(1), slot as int);
+                assert(self.recent@[0].1 == slot);
+                assert(self.counts@[slot as int] == slot_count(self.recent@, slot as int));
             }
+            let ghost before = self.recent@;
             self.recent.pop_front();
-            self.counts[slot] -= 1;
+            let count = self.counts[slot];
+            self.counts.set(slot, count - 1);
+            proof {
+                dropped = dropped + 1;
+                assert(self.recent@ =~= orig.skip(dropped));
+                assert forall|s: int| 0 <= s < self.counts@.len() implies #[trigger] self.counts@[s]
+                    == slot_count(self.recent@, s) by {
+                    lemma_slot_count_without_first(before, s);
+                }
+                assert forall|k: int| 0 <= k < self.recent@.len() implies (
+                #[trigger] self.recent@[k]).1 < self.counts@.len() && MIN_NANOS <= self.recent@[k].0
+                    <= MAX_NANOS by {
+                    assert(self.recent@[k] == before[k + 1]);
+                }
+                assert(in_order(self.recent@)) by {
+                    assert forall|a: int, b: int| 0 <= a < b < self.recent@.len() implies (
+                    #[trigger] self.recent@[a]).0 <= (#[trigger] self.recent@[b]).0 by {
+                        assert(self.recent@[a] == before[a + 1]);
+                        assert(self.recent@[b] == before[b + 1]);
+                    }
+                }
+            };
+            } else {
+                proof {
+                    assert(self.recent@[0].0 == old);
+                };
+                stopped = true;
+            }
         }
+        proof {
+            // Out of the loop either nothing is left, or the first match
+            // has not left the window, and the rest are no earlier.
+            assert forall|k: int| 0 <= k < self.recent@.len() implies !left_window(
+                (#[trigger] self.recent@[k]).0 as int,
+                now as int,
+                within as int,
+            ) by {
+                if k > 0 {
+                    assert(self.recent@[0].0 <= self.recent@[k].0);
+                }
+            }
+            assert(0 <= dropped <= orig.len());
+        };
     }
 
-    fn push(&mut self, row: &'a Observation, slot: usize) {
-        self.recent.push_back((row, slot));
-        self.counts[slot] += 1;
+    /// Adds a match at `at` of `slot`, no earlier than those in view. Proved:
+    /// the slot's count is one more, no other changes, and none overflows.
+    fn push(&mut self, at: i128, slot: usize)
+        requires
+            old(self).well_formed(),
+            slot < old(self).counts@.len(),
+            MIN_NANOS <= at <= MAX_NANOS,
+            old(self).recent@.len() == 0 || old(self).recent@.last().0 <= at,
+        ensures
+            final(self).well_formed(),
+            final(self).counts@.len() == old(self).counts@.len(),
+    {
+        proof {
+            lemma_slot_count_at_most_len(self.recent@, slot as int);
+        }
+        let ghost before = self.recent@;
+        self.recent.push_back((at, slot));
+        let _in_view = self.recent.len();
+        let count = self.counts[slot];
+        proof {
+            // A count never passes the matches in view, which fit a `usize`.
+            assert(count as int == slot_count(before, slot as int));
+            assert(count < _in_view);
+        }
+        self.counts.set(slot, count + 1);
+        proof {
+            assert(self.recent@.drop_last() =~= before);
+            assert forall|s: int| 0 <= s < self.counts@.len() implies #[trigger] self.counts@[s]
+                == slot_count(self.recent@, s) by {}
+            assert forall|k: int| 0 <= k < self.recent@.len() implies (
+            #[trigger] self.recent@[k]).1 < self.counts@.len() && MIN_NANOS <= self.recent@[k].0
+                <= MAX_NANOS by {
+                if k < before.len() {
+                    assert(self.recent@[k] == before[k]);
+                }
+            }
+            assert(in_order(self.recent@)) by {
+                assert forall|a: int, b: int| 0 <= a < b < self.recent@.len() implies (
+                #[trigger] self.recent@[a]).0 <= (#[trigger] self.recent@[b]).0 by {
+                    if b < before.len() {
+                        assert(self.recent@[a] == before[a]);
+                        assert(self.recent@[b] == before[b]);
+                    } else {
+                        assert(self.recent@[b] == (at, slot));
+                        if a < before.len() {
+                            assert(self.recent@[a] == before[a]);
+                            assert(before[a].0 <= before.last().0);
+                        }
+                    }
+                }
+            }
+        };
     }
 
-    fn clear(&mut self) {
+    /// Forgets every match.
+    fn clear(&mut self)
+        requires
+            old(self).well_formed(),
+        ensures
+            final(self).well_formed(),
+    {
         self.recent.clear();
-        self.counts.fill(0);
+        let mut slot = 0usize;
+        while slot < self.counts.len()
+            invariant
+                self.recent@ =~= Seq::<(i128, usize)>::empty(),
+                slot <= self.counts@.len(),
+                self.counts@.len() == old(self).counts@.len(),
+                forall|s: int| 0 <= s < slot ==> #[trigger] self.counts@[s] == 0,
+            decreases self.counts@.len() - slot,
+        {
+            self.counts.set(slot, 0);
+            slot += 1;
+        }
+        proof {
+            assert forall|s: int| 0 <= s < self.counts@.len() implies #[trigger] self.counts@[s]
+                == slot_count(self.recent@, s) by {}
+        };
     }
+}
 
+} // verus!
+
+impl Entity {
     /// Whether the matches in view satisfy the correlation, the new one being
     /// of `slot`.
     fn satisfied(
@@ -657,5 +929,124 @@ mod tests {
                 .collect::<Vec<_>>(),
             ["y", "x"]
         );
+    }
+
+    // ---- The entity, against the body it had before the proof ----
+
+    /// What the entity had: the matches in view and a count per slot, expired
+    /// with `Timestamp::checked_add`.
+    struct Old {
+        recent: VecDeque<(Timestamp, usize)>,
+        counts: Vec<usize>,
+    }
+
+    impl Old {
+        fn expire(&mut self, now: Timestamp, within: Duration) {
+            while let Some((old, slot)) = self.recent.front().copied() {
+                if old.checked_add(within).map_or(true, |end| now < end) {
+                    break;
+                }
+                self.recent.pop_front();
+                self.counts[slot] -= 1;
+            }
+        }
+
+        fn push(&mut self, at: Timestamp, slot: usize) {
+            self.recent.push_back((at, slot));
+            self.counts[slot] += 1;
+        }
+    }
+
+    #[test]
+    fn an_entity_expires_and_counts_as_it_did_before_the_proof() {
+        let times = {
+            let mut all = vec![Timestamp::MIN, Timestamp::MAX, Timestamp::UNIX_EPOCH];
+            for mark in [
+                Timestamp::MIN.as_second(),
+                0,
+                1_764_806_400,
+                Timestamp::MAX.as_second(),
+            ] {
+                for offset in [-61, -60, -59, -1, 0, 1, 59, 60, 61] {
+                    let second = mark.saturating_add(offset);
+                    if let Ok(t) = Timestamp::new(second, 0) {
+                        all.push(t);
+                    }
+                    if let Ok(t) = Timestamp::new(second.max(0), 7) {
+                        all.push(t);
+                    }
+                }
+            }
+            all.sort();
+            all.dedup();
+            all
+        };
+        for within in [
+            Duration::ZERO,
+            Duration::from_nanos(1),
+            Duration::from_secs(60),
+            Duration::from_secs(u64::MAX),
+            Duration::MAX,
+        ] {
+            let mut old = Old {
+                recent: VecDeque::new(),
+                counts: vec![0; 3],
+            };
+            let mut new = Entity::new(3);
+            for (n, at) in times.iter().enumerate() {
+                let slot = n % 3;
+                let key = at.as_nanosecond();
+                old.expire(*at, within);
+                new.expire(key, within.as_nanos());
+                // What is in view, and each slot's count, are the same; a count
+                // is the matches of its slot in view.
+                let view: Vec<(i128, usize)> = old
+                    .recent
+                    .iter()
+                    .map(|(t, s)| (t.as_nanosecond(), *s))
+                    .collect();
+                assert_eq!(
+                    new.recent.iter().copied().collect::<Vec<_>>(),
+                    view,
+                    "{at} {within:?}"
+                );
+                assert_eq!(new.counts, old.counts, "{at} {within:?}");
+                for (s, count) in new.counts.iter().enumerate() {
+                    assert_eq!(*count, view.iter().filter(|(_, slot)| *slot == s).count());
+                }
+                // Nothing left in view has passed its window.
+                for (seen, _) in &view {
+                    let end = Timestamp::from_nanosecond(*seen)
+                        .unwrap()
+                        .checked_add(within);
+                    assert!(end.is_err() || *at < end.unwrap());
+                }
+                old.push(*at, slot);
+                new.push(key, slot);
+                if n % 7 == 6 {
+                    // A completion clears the entity.
+                    new.clear();
+                    old.recent.clear();
+                    old.counts.fill(0);
+                    assert!(new.recent.is_empty() && new.counts.iter().all(|c| *c == 0));
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn a_match_exactly_within_before_is_out_and_one_nanosecond_inside_is_in() {
+        let mut entity = Entity::new(1);
+        let start = at(0).as_nanosecond();
+        entity.push(start, 0);
+        let within = Duration::from_secs(MIN);
+        entity.expire(
+            start + within.as_nanos().cast_signed() - 1,
+            within.as_nanos(),
+        );
+        assert_eq!(entity.counts, [1]);
+        entity.expire(start + within.as_nanos().cast_signed(), within.as_nanos());
+        assert_eq!(entity.counts, [0]);
+        assert!(entity.recent.is_empty());
     }
 }

@@ -26,10 +26,6 @@ pub(crate) const MAX_SECONDS: i64 = 253_402_207_200;
 /// `Timestamp::MIN` in nanoseconds since the epoch.
 pub(crate) const MIN_NANOS: i128 = -377_705_023_201_000_000_000;
 /// `Timestamp::MAX` in nanoseconds since the epoch.
-#[cfg_attr(
-    not(any(verus_keep_ghost, test)),
-    expect(dead_code, reason = "read by `back_nanos`' `requires`, which a normal build erases")
-)]
 pub(crate) const MAX_NANOS: i128 = 253_402_207_200_999_999_999;
 
 /// A multiple of a day above the earliest instant, added so the division
