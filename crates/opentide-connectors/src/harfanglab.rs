@@ -434,14 +434,20 @@ impl<'a> Client<'a> {
             .await
     }
 
-    /// Deletes the rule *rule_id* of *kind*: 200 or 204 is deleted.
-    pub async fn delete_rule(&self, kind: Kind, rule_id: &str) -> Result<(), ConnectorError> {
+    /// Deletes the rule *rule_id* of *kind*: `true` for a 200 or 204 (it was
+    /// deleted), `false` for the vendor's own 404 (the tenant does not hold it).
+    pub async fn delete_rule(&self, kind: Kind, rule_id: &str) -> Result<bool, ConnectorError> {
         let url = self.rule_url(kind, rule_id)?;
         let answer = self
             .send(self.request(crate::transport::Method::DELETE, &url)?)
             .await?;
         if matches!(answer.status, 200 | 204) {
-            return Ok(());
+            return Ok(true);
+        }
+        // Only the vendor's own "no such rule" is already gone; any other 404
+        // (a page, an empty answer) is the route's.
+        if answer.status == 404 && is_rule_not_found(&answer) {
+            return Ok(false);
         }
         Err(self.http_error(&answer, &format!("Could not delete rule {rule_id}")))
     }
@@ -683,15 +689,26 @@ impl Deployer for HarfangLab {
         Box::pin(async move {
             let client = Client::new(cx);
             let (kind, rule) = read_request(request)?;
+            // A delete of a rule the tenant does not hold wrote nothing:
+            // `unchanged`, not a delete.
+            let mut gone = false;
             match (request.operation, kind) {
-                (Operation::Delete, kind) => client.delete_rule(kind, &request.rule_id).await?,
+                (Operation::Delete, kind) => {
+                    gone = !client.delete_rule(kind, &request.rule_id).await?;
+                }
                 (_, Kind::Sigma) => client.put_sigma_rule(&request.rule_id, &rule).await?,
                 (_, Kind::Yara) => client.put_yara_rule(&request.rule_id, &rule).await?,
             }
             Ok(DeployOutcome {
                 id_change: None,
                 sysdig: None,
-                events: Vec::new(),
+                events: if gone {
+                    vec![crate::connector::DeployEvent::new(
+                        crate::connector::RULE_UNCHANGED,
+                    )]
+                } else {
+                    Vec::new()
+                },
                 remote_id: None,
                 operation: request.operation,
                 warnings: Vec::new(),
