@@ -10,7 +10,7 @@
 //! reqwest's.
 
 use std::sync::Arc;
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicU16, AtomicUsize, Ordering};
 use std::time::Duration;
 
 use tokio::sync::Semaphore;
@@ -209,6 +209,26 @@ impl HttpClient {
         self.reached.taken.load(Ordering::Relaxed)
     }
 
+    /// The HTTP status of the last answer the tenant sent through this client
+    /// and its clones since [`HttpClient::forget_status`] (the last attempt of
+    /// a retried request), `None` when none came. A read-back whose failure
+    /// does not carry the status ([`crate::connector::AuditError`]) takes it
+    /// from here, whichever layer (a sign-in, a rate-limit wait, the
+    /// platform's own client) turned the answer into the error. Reads of one
+    /// tenant run one at a time.
+    pub fn last_status(&self) -> Option<u16> {
+        match self.reached.answered.load(Ordering::Relaxed) {
+            0 => None,
+            status => Some(status),
+        }
+    }
+
+    /// Forgets the status [`HttpClient::last_status`] holds: a read starts
+    /// from none, so an answer of an earlier read is never taken for its own.
+    pub fn forget_status(&self) {
+        self.reached.answered.store(0, Ordering::Relaxed);
+    }
+
     /// A request to *url*, to finish and pass to [`HttpClient::send`].
     pub fn request(&self, method: Method, url: &str) -> RequestBuilder {
         RequestBuilder::new(method, url)
@@ -361,6 +381,11 @@ impl HttpClient {
             Err(TransportFailure::Connect { .. } | TransportFailure::CertificateRefused { .. })
         );
         let refused = matches!(&outcome, Ok(response) if response.status().is_client_error());
+        if let Ok(response) = &outcome {
+            self.reached
+                .answered
+                .store(response.status().as_u16(), Ordering::Relaxed);
+        }
         self.reached.note(write, sent, !refused);
         Ok(outcome)
     }
@@ -406,6 +431,8 @@ struct Reached {
     sent: AtomicUsize,
     /// Writes that left and were not refused.
     taken: AtomicUsize,
+    /// The status of the last answer, `0` when none came.
+    answered: AtomicU16,
 }
 
 impl Reached {
