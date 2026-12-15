@@ -714,6 +714,7 @@ impl Backtester for SentinelBacktest {
     fn retention<'a>(
         &'a self,
         cx: TenantContext<'a>,
+        _sources: &'a [String],
     ) -> BoxFuture<'a, Result<Option<Duration>, ConnectorError>> {
         Box::pin(async move {
             let now = Timestamp::now();

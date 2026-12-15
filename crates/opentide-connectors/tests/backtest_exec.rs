@@ -2892,6 +2892,7 @@ impl opentide_connectors::backtest::Backtester for RetentionFails {
     fn retention<'a>(
         &'a self,
         _cx: opentide_connectors::connector::TenantContext<'a>,
+        _sources: &'a [String],
     ) -> opentide_connectors::connector::BoxFuture<'a, Result<Option<Duration>, ConnectorError>>
     {
         Box::pin(async move { Err((self.error)()) })
@@ -3362,13 +3363,13 @@ fn retention_is_read_with_one_request() {
     let mut fake = fake_of(THREE_DAYS);
     fake.retention = Some(Duration::from_hours(24 * 5));
     let rig = Rig::new("read-retention");
-    let read = on_paused_clock(read_retention(&fake, rig.cx(), None));
+    let read = on_paused_clock(read_retention(&fake, rig.cx(), None, &[]));
     assert_eq!(read, Ok(Some(Duration::from_hours(24 * 5))));
     assert_eq!(fake.retention_calls.load(Ordering::SeqCst), 1);
     let silent = fake_of(THREE_DAYS);
     let rig = Rig::new("read-retention-none");
     assert_eq!(
-        on_paused_clock(read_retention(&silent, rig.cx(), None)),
+        on_paused_clock(read_retention(&silent, rig.cx(), None, &[])),
         Ok(None)
     );
 }
@@ -3391,7 +3392,7 @@ fn a_retention_that_fails_is_unknown() {
         };
         let rig = Rig::new(&format!("read-retention-{name}"));
         assert_eq!(
-            on_paused_clock(read_retention(&backtester, rig.cx(), None)),
+            on_paused_clock(read_retention(&backtester, rig.cx(), None, &[])),
             Err(RetentionUnknown),
             "{name}"
         );
@@ -3403,7 +3404,7 @@ fn a_retention_that_fails_is_unknown() {
 fn a_retention_read_after_the_deadline_is_not_sent() {
     let fake = fake_of(THREE_DAYS);
     let rig = Rig::new("read-retention-late");
-    let read = on_paused_clock(read_retention(&fake, rig.cx(), Some(Duration::ZERO)));
+    let read = on_paused_clock(read_retention(&fake, rig.cx(), Some(Duration::ZERO), &[]));
     assert_eq!(read, Err(RetentionUnknown));
     assert_eq!(fake.retention_calls.load(Ordering::SeqCst), 0);
 }
@@ -3659,4 +3660,110 @@ fn a_measurement_knows_whether_the_alert_model_groups() {
         ))
         .unwrap();
     assert!(measured.grouped);
+}
+
+// ---- retention is asked for the rule's own sources ----------------------------
+
+/// A source count over `names`.
+fn source_over(names: &[&str]) -> PlannedQuery {
+    let mut query = source_query();
+    let PlannedRequest::Source(request) = &mut query.request else {
+        unreachable!("a source query");
+    };
+    request.filter = SourceFilter::new(names.iter().copied(), "x | stats count");
+    query
+}
+
+#[test]
+fn the_retention_sources_are_the_plans_own_each_once_in_order() {
+    use opentide_connectors::backtest::exec::retention_sources;
+    // none: the plan reads no source the backtest can name
+    assert!(retention_sources(&folded_one(14)).is_empty());
+    let mut plan = folded_one(14);
+    plan.queries.push(source_over(&["main", "web"]));
+    plan.queries.push(source_over(&["web", "win"]));
+    assert_eq!(retention_sources(&plan), ["main", "web", "win"]);
+}
+
+#[test]
+fn a_query_with_no_retention_name_leaves_the_whole_tenants_retention() {
+    use opentide_connectors::backtest::exec::retention_sources;
+    let mut plan = folded_one(14);
+    plan.queries.push(source_over(&["main"]));
+    let mut by_sourcetype = source_over(&["syslog"]);
+    let PlannedRequest::Source(request) = &mut by_sourcetype.request else {
+        unreachable!("a source query");
+    };
+    request.filter = request.filter.clone().with_retention(None);
+    plan.queries.push(by_sourcetype);
+    // one query of two names no index: no index narrows the answer
+    assert!(retention_sources(&plan).is_empty());
+}
+
+/// The executor asks the tenant's retention for the sources of the plan, not
+/// for the whole tenant.
+#[test]
+fn the_executor_asks_retention_for_the_plans_sources() {
+    let mut plan = folded_one(14);
+    plan.queries.push(source_over(&["main", "web"]));
+    let mut fake = source_fake(&[(5, false)]);
+    fake.retention = Some(Duration::from_hours(24 * 30));
+    run_all(&fake, &Rig::new("retention-sources"), &plan, None, &NoCache).unwrap();
+    assert_eq!(
+        *fake.retention_asked.lock().unwrap(),
+        vec![vec!["main".to_owned(), "web".to_owned()]]
+    );
+}
+
+/// The notes of a 14-day folded run whose source count names `sources`, on a
+/// tenant that keeps 5 days of everything but `long` (90 days).
+fn notes_of_a_run_reading(sources: &[&str]) -> Vec<Note> {
+    let now = Timestamp::now();
+    let window = Window::ending_before(now, 14);
+    let mut fake = source_fake(&[(5, false)]);
+    fake.retention = Some(Duration::from_hours(24 * 5));
+    fake.retention_by_source = vec![
+        ("long".to_owned(), Duration::from_hours(24 * 90)),
+        ("short".to_owned(), Duration::from_hours(24 * 5)),
+    ];
+    let mut folded = folded_one(14);
+    if !sources.is_empty() {
+        folded.queries.push(source_over(sources));
+    }
+    folded.phases[0].runs = (0..14)
+        .map(|day| {
+            let from = window
+                .from
+                .checked_add(Duration::from_hours(24 * day))
+                .unwrap();
+            Run {
+                t: from.checked_add(Duration::from_hours(24)).unwrap(),
+                read_from: from,
+                read_to: from.checked_add(Duration::from_hours(24)).unwrap(),
+            }
+        })
+        .collect();
+    let extracted = extracted();
+    let rig = Rig::new("clipped-by-sources");
+    let input = ExecInput {
+        extracted: &extracted,
+        window: &window,
+        budget: None,
+        cache: &NoCache,
+        samples: 0,
+    };
+    on_paused_clock(execute_with(&fake, rig.cx(), &folded, input, &per_row))
+        .unwrap()
+        .notes
+}
+
+/// A rule that reads only a long-retention source is not `clipped` by a short
+/// one; one that reads the short one, or none it can name, is.
+#[test]
+fn a_rule_reading_only_a_long_retention_source_is_not_clipped_by_a_short_one() {
+    assert_eq!(notes_of_a_run_reading(&["long"]), []);
+    assert_eq!(notes_of_a_run_reading(&["short"]), [Note::Clipped]);
+    assert_eq!(notes_of_a_run_reading(&["long", "short"]), [Note::Clipped]);
+    // no source it can name: the tenant's own (the shortest), as before
+    assert_eq!(notes_of_a_run_reading(&[]), [Note::Clipped]);
 }

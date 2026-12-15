@@ -1601,7 +1601,7 @@ async fn the_platform_hands_out_this_backtester_with_its_limits() {
 #[tokio::test]
 async fn the_retention_is_fourteen_days_and_asks_no_one() {
     let stand = Stand::new().await;
-    let kept = stand.backtester().retention(stand.cx()).await.unwrap();
+    let kept = stand.backtester().retention(stand.cx(), &[]).await.unwrap();
     assert_eq!(kept, Some(Duration::from_hours(24 * 14)));
     assert_eq!(stand.total().await, 0);
 }

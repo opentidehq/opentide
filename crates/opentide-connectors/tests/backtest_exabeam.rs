@@ -1333,7 +1333,7 @@ async fn the_limits_and_the_retention_are_the_default_search_span() {
     assert_eq!(limits.request_timeout, Duration::from_secs(150));
     // No request: it answers even for a tenant with no credential.
     assert_eq!(
-        stand.backtester().retention(stand.cx()).await.unwrap(),
+        stand.backtester().retention(stand.cx(), &[]).await.unwrap(),
         Some(Duration::from_hours(31 * 24))
     );
     assert!(stand.requests().await.is_empty());

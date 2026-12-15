@@ -440,10 +440,14 @@ pub(super) fn source_filter(text: &str) -> Option<SourceFilter> {
         return None;
     }
     let terms: Vec<&str> = pieces.iter().map(|piece| piece.text.as_str()).collect();
-    Some(SourceFilter::new(
-        first.values.clone(),
-        format!("{} | stats count", terms.join(" ")),
-    ))
+    let indexes = (*field == "index").then(|| first.values.clone());
+    Some(
+        SourceFilter::new(
+            first.values.clone(),
+            format!("{} | stats count", terms.join(" ")),
+        )
+        .with_retention(indexes),
+    )
 }
 
 /// A term of a search that names a source: its field, its text and the values it tests.
@@ -990,6 +994,27 @@ mod tests {
             sources("source=/a sourcetype=s"),
             found(&["s"], "source=/a sourcetype=s | stats count")
         );
+    }
+
+    #[test]
+    fn only_an_index_is_a_retention_name() {
+        let held = |text: &str| source_filter(text).map(|filter| filter.retention);
+        assert_eq!(
+            held("index=main sourcetype=foo"),
+            Some(Some(vec!["main".to_owned()]))
+        );
+        assert_eq!(
+            held("(index=a OR index=b) sourcetype=s"),
+            Some(Some(vec!["a".to_owned(), "b".to_owned()]))
+        );
+        assert_eq!(
+            held("index IN (a, web*)"),
+            Some(Some(vec!["a".to_owned(), "web*".to_owned()]))
+        );
+        // a sourcetype or a source is no index
+        assert_eq!(held("sourcetype=syslog host=x"), Some(None));
+        assert_eq!(held("source=/a sourcetype=s"), Some(None));
+        assert_eq!(held("index=* sourcetype=x"), Some(None));
     }
 
     #[test]

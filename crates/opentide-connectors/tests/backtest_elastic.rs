@@ -1577,7 +1577,7 @@ async fn the_limits_and_retention_are_elastics() {
     assert_eq!(limits.concurrency, 2);
     assert_eq!(limits.per_minute, None);
     let stand = Stand::new().await;
-    assert_eq!(backtester.retention(stand.cx()).await.unwrap(), None);
+    assert_eq!(backtester.retention(stand.cx(), &[]).await.unwrap(), None);
 }
 
 // ---- native: a preview's logs, all of them ----

@@ -365,11 +365,27 @@ pub trait Backtester: Send + Sync {
     fn limits(&self) -> Limits;
 
     /// How long the tenant keeps the data a rule reads; `None` when it cannot
-    /// say.
+    /// say. `sources` are the tables, indexes, data views or streams the rule's
+    /// query reads ([`SourceFilter::sources`](opentide_analysis::backtest::SourceFilter::sources)),
+    /// empty when it names none the backtest can read. A platform that keeps
+    /// data per source and can read it (Splunk's indexes) answers for exactly
+    /// those, so a rule that reads only a long-retention source is not
+    /// `clipped` by a short one; every other ignores `sources`, and
+    /// [`retention_reads_sources`](Backtester::retention_reads_sources) says
+    /// `false`.
     fn retention<'a>(
         &'a self,
         cx: TenantContext<'a>,
+        sources: &'a [String],
     ) -> BoxFuture<'a, Result<Option<Duration>, ConnectorError>>;
+
+    /// Whether [`retention`](Backtester::retention) answers differently for
+    /// different `sources`. A caller that asks once per tenant (the command's
+    /// cache) asks once per set of sources when it does, and once per tenant
+    /// when it does not.
+    fn retention_reads_sources(&self) -> bool {
+        false
+    }
 
     /// The rows of a query over a span.
     fn rows<'a>(
@@ -514,6 +530,7 @@ mod tests {
         fn retention<'a>(
             &'a self,
             _cx: TenantContext<'a>,
+            _sources: &'a [String],
         ) -> BoxFuture<'a, Result<Option<Duration>, ConnectorError>> {
             Box::pin(async { Ok(Some(Duration::from_hours(720))) })
         }

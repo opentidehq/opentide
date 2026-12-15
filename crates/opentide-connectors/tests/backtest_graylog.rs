@@ -313,7 +313,7 @@ fn a_backtest_tenant_keeps_its_connect_timeout_and_reads_past_the_servers_wait()
 async fn retention_is_not_known_and_there_is_no_native_plan() {
     let stand = Stand::new().await;
     let backtest = backtester(Caps::default());
-    assert_eq!(backtest.retention(stand.cx()).await.unwrap(), None);
+    assert_eq!(backtest.retention(stand.cx(), &[]).await.unwrap(), None);
     let request = NativeRequest {
         compiled: opentide_compile::Json::Null,
         window: span(),

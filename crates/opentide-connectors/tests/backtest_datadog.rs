@@ -264,7 +264,7 @@ impl Stand {
     }
 
     async fn retention(&self) -> Result<Option<Duration>, ConnectorError> {
-        self.backtest.retention(self.cx()).await
+        self.backtest.retention(self.cx(), &[]).await
     }
 }
 

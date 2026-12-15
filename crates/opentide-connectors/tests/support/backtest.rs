@@ -37,6 +37,9 @@ pub struct Fake {
     /// ([`Backtester::counts_scope_source`]).
     pub counts_scope: bool,
     pub retention: Option<Duration>,
+    /// How long each source keeps its data: what a retention request that names
+    /// sources answers (the shortest of the ones it names), else `retention`.
+    pub retention_by_source: Vec<(String, Duration)>,
     pub delay: Duration,
     pub rows: Reply<RowsRequest, Rows>,
     pub bins: Reply<BinsRequest, Bins>,
@@ -52,6 +55,8 @@ pub struct Fake {
     pub began: Mutex<Vec<tokio::time::Instant>>,
     /// How many retention requests were asked.
     pub retention_calls: AtomicUsize,
+    /// The sources each retention request was asked for.
+    pub retention_asked: Mutex<Vec<Vec<String>>>,
     rows_calls: AtomicUsize,
     bins_calls: AtomicUsize,
     source_calls: AtomicUsize,
@@ -75,6 +80,7 @@ impl Fake {
             limits,
             counts_scope: false,
             retention: None,
+            retention_by_source: Vec::new(),
             delay: Duration::ZERO,
             rows: nothing("rows"),
             bins: nothing("bins"),
@@ -84,6 +90,7 @@ impl Fake {
             asked: Mutex::new(Vec::new()),
             began: Mutex::new(Vec::new()),
             retention_calls: AtomicUsize::new(0),
+            retention_asked: Mutex::new(Vec::new()),
             rows_calls: AtomicUsize::new(0),
             bins_calls: AtomicUsize::new(0),
             source_calls: AtomicUsize::new(0),
@@ -153,10 +160,18 @@ impl Backtester for Fake {
     fn retention<'a>(
         &'a self,
         _cx: TenantContext<'a>,
+        sources: &'a [String],
     ) -> BoxFuture<'a, Result<Option<Duration>, ConnectorError>> {
         Box::pin(async move {
             self.retention_calls.fetch_add(1, Ordering::SeqCst);
-            Ok(self.retention)
+            self.retention_asked.lock().unwrap().push(sources.to_vec());
+            let named = self
+                .retention_by_source
+                .iter()
+                .filter(|(name, _)| sources.contains(name))
+                .map(|(_, kept)| *kept)
+                .min();
+            Ok(named.or(self.retention))
         })
     }
 
