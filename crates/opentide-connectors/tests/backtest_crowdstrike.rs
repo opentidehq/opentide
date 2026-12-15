@@ -643,6 +643,32 @@ async fn a_job_is_polled_until_it_is_done() {
     assert_eq!(stand.stops().await, 0, "a job that answered is not stopped");
 }
 
+/// The wait between two polls doubles, up to the longest: four polls of a job
+/// that is done on the fourth wait 20, 40 and 80 ms (a floor: a loaded runner
+/// only waits longer), and with a longest of 30 ms, 20, 30 and 30.
+#[tokio::test]
+async fn the_wait_between_polls_doubles_up_to_the_longest() {
+    let waited = |first: u64, longest: u64| async move {
+        let stand = Stand::new().await;
+        stand.jobs(4, fixture("rows")).await;
+        let backtester = stand
+            .backtester()
+            .polling(Duration::from_millis(first), Duration::from_millis(longest));
+        let started = std::time::Instant::now();
+        backtester
+            .rows(
+                stand.cx(),
+                &rows_request("2026-12-01T10:00:00Z", "2026-12-01T11:00:00Z"),
+            )
+            .await
+            .unwrap();
+        assert_eq!(stand.gets().await, 4);
+        started.elapsed()
+    };
+    assert!(waited(20, 1_000).await >= Duration::from_millis(140));
+    assert!(waited(20, 30).await >= Duration::from_millis(80));
+}
+
 /// A job timeout too long to add to the clock is no deadline at all in the
 /// past: the job is polled until it is done, as with any long timeout.
 #[tokio::test]

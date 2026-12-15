@@ -165,6 +165,9 @@ pub const REQUEST_MARGIN: Duration = Duration::from_secs(30);
 /// answer is waited for; no request sets a timeout of its own, which could not
 /// lengthen the transport's per-read limit.
 pub const REQUEST_TIMEOUT: Duration = Duration::from_secs(630);
+/// A year in hours: the deadline of a job timeout too long to add to the clock.
+const YEAR_HOURS: u64 = 8_760;
+
 /// The wait before the first poll, doubled up to [`MAX_POLL_DELAY`].
 pub const FIRST_POLL_DELAY: Duration = Duration::from_millis(500);
 /// The longest wait between two polls.
@@ -540,7 +543,7 @@ impl CrowdstrikeBacktest {
         let tenant = cx.tenant.label.tenant.clone();
         let deadline = tokio::time::Instant::now()
             .checked_add(self.job)
-            .unwrap_or_else(|| tokio::time::Instant::now() + Duration::from_hours(24 * 365));
+            .unwrap_or_else(|| tokio::time::Instant::now() + Duration::from_hours(YEAR_HOURS));
         let mut delay = self.polling.0;
         let mut seen = Vec::new();
         loop {
