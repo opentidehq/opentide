@@ -8380,7 +8380,10 @@ fn a_crowdstrike_dry_run_shows_the_requests_the_tenant_receives() {
 
 #[test]
 fn a_splunk_dry_run_shows_the_requests_the_tenant_receives() {
-    let (planned, received) = golden_send("splunk", "golden/deploy-splunk", "SPLUNK_TOKEN");
+    let (planned, received) = golden_send("splunk", "golden/deploy-splunk-gone", "SPLUNK_TOKEN");
+    // The retired rule is the one the tenant no longer holds (the "gone"
+    // cassette): a delete is decided at send time, from the read, so the
+    // dry run plans none.
     // The saved search created, then its settings, each update with the
     // search first, as Splunk receives them.
     assert_eq!(planned.len(), 3);
