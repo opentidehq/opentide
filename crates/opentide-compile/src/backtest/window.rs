@@ -4,13 +4,255 @@
 
 use jiff::Timestamp;
 use std::time::Duration;
+#[cfg(verus_keep_ghost)]
+use vstd::arithmetic::div_mod::{lemma_fundamental_div_mod, lemma_mod_multiples_basic};
+use vstd::prelude::*;
 
 use crate::json::{Json, Object};
+
+verus! {
 
 /// Seconds in a UTC day.
 pub const DAY_SECONDS: i64 = 86_400;
 /// How long before now a day must have ended for its late data to have landed.
 pub const SETTLE_SECONDS: i64 = 3_600;
+
+/// The earliest instant `jiff` holds, in whole seconds since the epoch
+/// (`Timestamp::MIN`, 9999 BC, within a day of its first midnight): pinned to `jiff` by a test.
+pub(crate) const MIN_SECONDS: i64 = -377_705_023_201;
+/// The latest instant `jiff` holds, in whole seconds (`Timestamp::MAX` is the
+/// last nanosecond of it, 9999-12-30T22:00:00.999999999Z).
+pub(crate) const MAX_SECONDS: i64 = 253_402_207_200;
+/// `Timestamp::MIN` in nanoseconds since the epoch.
+pub(crate) const MIN_NANOS: i128 = -377_705_023_201_000_000_000;
+/// `Timestamp::MAX` in nanoseconds since the epoch.
+#[cfg_attr(
+    not(any(verus_keep_ghost, test)),
+    expect(dead_code, reason = "read by `back_nanos`' `requires`, which a normal build erases")
+)]
+pub(crate) const MAX_NANOS: i128 = 253_402_207_200_999_999_999;
+
+/// A multiple of a day above the earliest instant, added so the division
+/// below runs on a non-negative number, where Rust's `/` is the floor.
+const MIDNIGHT_SHIFT: i64 = 432_000_000_000;
+
+/// Whether `t` is the last UTC midnight at least [`SETTLE_SECONDS`] before
+/// `now` (all in seconds): a midnight, and in the day's width ending there.
+pub(crate) open spec fn is_settled_midnight(now: int, t: int) -> bool {
+    &&& t % 86_400 == 0
+    &&& now - 3_600 - 86_400 < t
+    &&& t <= now - 3_600
+}
+
+/// The last UTC midnight at least one hour before `now`, in seconds
+/// (`Window::ending_before`'s `to`, before it is held to `jiff`'s range).
+/// Proved: a midnight, and the last one that is at least `SETTLE_SECONDS`
+/// before `now`, for every instant `jiff` holds, read as its whole seconds
+/// (`Timestamp::as_second`, truncated toward zero).
+pub(crate) fn settled_midnight(now: i64) -> (to: i64)
+    requires
+        MIN_SECONDS <= now <= MAX_SECONDS,
+    ensures
+        is_settled_midnight(now as int, to as int),
+{
+    let shifted = now - SETTLE_SECONDS + MIDNIGHT_SHIFT;
+    let days = shifted / DAY_SECONDS;
+    proof {
+        lemma_fundamental_div_mod(shifted as int, 86_400);
+        let whole = days as int - 5_000_000;
+        lemma_mod_multiples_basic(whole, 86_400);
+        assert(days * 86_400 - MIDNIGHT_SHIFT == whole * 86_400) by (nonlinear_arith)
+            requires
+                MIDNIGHT_SHIFT == 5_000_000 * 86_400,
+                whole == days as int - 5_000_000,
+        ;
+    }
+    days * DAY_SECONDS - MIDNIGHT_SHIFT
+}
+
+/// The window `[from, to)` of `days` whole days ending at the settled
+/// midnight before `now`, as unsaturated seconds. Proved: `to` is that
+/// midnight and `from == to - days * 86400`, with no overflow for any `days`.
+#[expect(
+    clippy::cast_lossless,
+    reason = "Verus reasons about `as`, not `From`; each cast is proved to keep its value"
+)]
+pub(crate) fn ending_before_seconds(now: i64, days: u32) -> (r: (i64, i64))
+    requires
+        MIN_SECONDS <= now <= MAX_SECONDS,
+    ensures
+        is_settled_midnight(now as int, r.1 as int),
+        r.0 as int == r.1 as int - days as int * 86_400,
+{
+    let to = settled_midnight(now);
+    proof {
+        assert(days as int * 86_400 <= 4_294_967_295 * 86_400) by (nonlinear_arith)
+            requires
+                days <= 4_294_967_295u32,
+        ;
+    }
+    let span = days as i64 * DAY_SECONDS;
+    (to - span, to)
+}
+
+/// Where a number of seconds falls against `jiff`'s range.
+pub(crate) enum Reach {
+    /// Before the earliest instant.
+    Early,
+    /// Inside the range.
+    Within,
+    /// After the latest instant.
+    Late,
+}
+
+/// Where `seconds` falls: what [`at`] saturates on.
+pub(crate) fn reach(seconds: i64) -> (r: Reach)
+    ensures
+        r is Early <==> seconds < MIN_SECONDS,
+        r is Late <==> seconds > MAX_SECONDS,
+        r is Within <==> MIN_SECONDS <= seconds <= MAX_SECONDS,
+{
+    if seconds < MIN_SECONDS {
+        Reach::Early
+    } else if seconds > MAX_SECONDS {
+        Reach::Late
+    } else {
+        Reach::Within
+    }
+}
+
+/// `t` moved back by `by` nanoseconds, the earliest instant when that is out
+/// of range (`back`). Proved: `max(t - by, MIN)` in exact arithmetic, never
+/// after `t`, and inside `jiff`'s range, with no overflow for any `by`.
+#[expect(
+    clippy::cast_sign_loss,
+    clippy::cast_possible_wrap,
+    reason = "Verus reasons about `as`, not `From`; each cast is proved to keep its value"
+)]
+pub(crate) fn back_nanos(t: i128, by: u128) -> (r: i128)
+    requires
+        MIN_NANOS <= t <= MAX_NANOS,
+    ensures
+        r == if t - (by as int) < MIN_NANOS as int { MIN_NANOS as int } else { t - (by as int) },
+        MIN_NANOS <= r <= t,
+{
+    if by > (t - MIN_NANOS) as u128 {
+        MIN_NANOS
+    } else {
+        t - by as i128
+    }
+}
+
+/// Which of three instants [`clamp_pick`] chose.
+pub(crate) enum Pick {
+    /// The first run with data.
+    First,
+    /// The window's start.
+    From,
+    /// The window's end.
+    To,
+}
+
+/// The instant `Window::effective` keeps: `first` held between `from` and
+/// `to` (`first.max(from).min(to)`), each as nanoseconds since the epoch.
+/// Proved: it is that clamp, never after `to`, and, for a window that is not
+/// backwards, never before `from`.
+pub(crate) fn clamp_pick(first: i128, from: i128, to: i128) -> (r: Pick)
+    ensures
+        ({
+            let kept = match r {
+                Pick::First => first,
+                Pick::From => from,
+                Pick::To => to,
+            };
+            &&& kept == if (if first > from { first } else { from }) < to {
+                if first > from { first } else { from }
+            } else {
+                to
+            }
+            &&& kept <= to
+            &&& from <= to ==> from <= kept
+            &&& from <= to ==> (first <= from ==> kept == from)
+            &&& (from <= first <= to) ==> kept == first
+        }),
+{
+    if first > from {
+        if first < to { Pick::First } else { Pick::To }
+    } else if from < to {
+        Pick::From
+    } else {
+        Pick::To
+    }
+}
+
+/// `to - from` in whole days, rounded up, 0 when `to` is not after `from`
+/// (`Window::days`), from the ends in seconds. Proved: the least `n` with
+/// `n * 86400 >= to - from`, and it fits `u32` for every pair of instants
+/// `jiff` holds, so the saturation the caller once had never fires.
+#[expect(
+    clippy::cast_possible_truncation,
+    clippy::cast_sign_loss,
+    reason = "Verus reasons about `as`, not `From`; each cast is proved to keep its value"
+)]
+pub(crate) fn days_between(from: i64, to: i64) -> (n: u32)
+    requires
+        MIN_SECONDS <= from <= MAX_SECONDS,
+        MIN_SECONDS <= to <= MAX_SECONDS,
+    ensures
+        to <= from ==> n == 0,
+        to > from ==> (n as int - 1) * 86_400 < to - from <= n as int * 86_400,
+{
+    let seconds = to - from;
+    if seconds <= 0 {
+        0
+    } else {
+        let n = (seconds + (DAY_SECONDS - 1)) / DAY_SECONDS;
+        proof {
+            lemma_fundamental_div_mod((seconds + 86_399) as int, 86_400);
+            assert(n <= u32::MAX) by (nonlinear_arith)
+                requires
+                    n == (seconds + 86_399) / 86_400,
+                    seconds <= MAX_SECONDS - MIN_SECONDS,
+            ;
+        }
+        n as u32
+    }
+}
+
+/// `to - from` in whole days, rounded down, 0 when `to` is not after `from`
+/// (`Window::whole_days`). Proved: the greatest `n` with `n * 86400 <= to -
+/// from`.
+#[expect(
+    clippy::cast_possible_truncation,
+    clippy::cast_sign_loss,
+    reason = "Verus reasons about `as`, not `From`; each cast is proved to keep its value"
+)]
+pub(crate) fn whole_days_between(from: i64, to: i64) -> (n: u32)
+    requires
+        MIN_SECONDS <= from <= MAX_SECONDS,
+        MIN_SECONDS <= to <= MAX_SECONDS,
+    ensures
+        to <= from ==> n == 0,
+        to > from ==> n as int * 86_400 <= to - from < (n as int + 1) * 86_400,
+{
+    let seconds = to - from;
+    if seconds <= 0 {
+        0
+    } else {
+        let n = seconds / DAY_SECONDS;
+        proof {
+            lemma_fundamental_div_mod(seconds as int, 86_400);
+            assert(n <= u32::MAX) by (nonlinear_arith)
+                requires
+                    n == seconds / 86_400,
+                    seconds <= MAX_SECONDS - MIN_SECONDS,
+            ;
+        }
+        n as u32
+    }
+}
+
+} // verus!
 
 /// A UTC interval `[from, to)`. A run belongs to it when its run time falls
 /// inside ([`Window::contains`]).
@@ -46,18 +288,21 @@ pub enum WindowError {
 }
 
 /// `seconds` since the epoch as a timestamp, the nearest bound when it is out
-/// of range.
+/// of range (`reach` decides which, and is proved to).
 fn at(seconds: i64) -> Timestamp {
-    Timestamp::from_second(seconds).unwrap_or(if seconds < 0 {
-        Timestamp::MIN
-    } else {
-        Timestamp::MAX
-    })
+    match reach(seconds) {
+        Reach::Early => Timestamp::MIN,
+        Reach::Late => Timestamp::MAX,
+        Reach::Within => Timestamp::from_second(seconds).unwrap_or(Timestamp::MIN),
+    }
 }
 
-/// `t` moved back by `by`, the earliest instant when that is out of range.
+/// `t` moved back by `by`, the earliest instant when that is out of range
+/// (`back_nanos` does the arithmetic, and is proved to).
 pub(crate) fn back(t: Timestamp, by: Duration) -> Timestamp {
-    t.checked_sub(by).unwrap_or(Timestamp::MIN)
+    // A `u128` of nanoseconds is far inside what `back_nanos` holds.
+    Timestamp::from_nanosecond(back_nanos(t.as_nanosecond(), by.as_nanos()))
+        .unwrap_or(Timestamp::MIN)
 }
 
 impl Window {
@@ -77,12 +322,13 @@ impl Window {
     /// The default window: `to` is the last UTC midnight at least one hour
     /// before `now`, so the last day's late data has landed, and `from` is
     /// `to` minus `days` whole days. `days` is not checked here: the file's
-    /// `window` is held to 1 to 90 days where it is read (issue 01).
+    /// `window` is held to 1 to 90 days where it is read (issue 01). A window
+    /// that would pass the earliest instant `jiff` holds is saturated there,
+    /// and an end saturated at `Timestamp::MIN` is not a midnight.
     pub fn ending_before(now: Timestamp, days: u32) -> Self {
-        let settled = now.as_second() - SETTLE_SECONDS;
-        let to = settled.div_euclid(DAY_SECONDS) * DAY_SECONDS;
+        let (from, to) = ending_before_seconds(now.as_second(), days);
         Self {
-            from: at(to - i64::from(days) * DAY_SECONDS),
+            from: at(from),
             to: at(to),
         }
     }
@@ -97,16 +343,14 @@ impl Window {
     /// then has one more entry than `days()`. No window here is like that (the effective
     /// window keeps `to` at a midnight), so it is stated, not handled.
     pub fn days(&self) -> u32 {
-        let seconds = self.to.as_second() - self.from.as_second();
-        u32::try_from(u64::try_from(seconds).unwrap_or(0).div_ceil(86_400)).unwrap_or(u32::MAX)
+        days_between(self.from.as_second(), self.to.as_second())
     }
 
     /// The whole days from `from` to `to`, rounded down: what "an effective
     /// window under 3 days" reads. Less than [`Window::days`] when `from` is
     /// not a midnight.
     pub fn whole_days(&self) -> u32 {
-        let seconds = self.to.as_second() - self.from.as_second();
-        u32::try_from(seconds.max(0).div_euclid(DAY_SECONDS)).unwrap_or(u32::MAX)
+        whole_days_between(self.from.as_second(), self.to.as_second())
     }
 
     /// Whether `t` falls in `[from, to)`.
@@ -118,10 +362,16 @@ impl Window {
     /// has data on the tenant (`first_run_with_data`), when that is later than
     /// `from`. Never before `from` and never after `to`.
     pub fn effective(&self, first_run_with_data: Timestamp) -> Self {
-        Self {
-            from: first_run_with_data.max(self.from).min(self.to),
-            to: self.to,
-        }
+        let from = match clamp_pick(
+            first_run_with_data.as_nanosecond(),
+            self.from.as_nanosecond(),
+            self.to.as_nanosecond(),
+        ) {
+            Pick::First => first_run_with_data,
+            Pick::From => self.from,
+            Pick::To => self.to,
+        };
+        Self { from, to: self.to }
     }
 
     /// `{"from", "to", "days"}`, the timestamps in RFC 3339.
@@ -477,5 +727,221 @@ mod tests {
             ts("2026-12-04T00:00:00Z")
         );
         assert_eq!(back(Timestamp::MIN, Duration::from_secs(1)), Timestamp::MIN);
+    }
+
+    // ---- What the proofs take from `jiff`, and the bodies they replaced ----
+    //
+    // The proofs (`cargo xtask verify`) are over integers; these tests pin the
+    // two facts they take from `jiff` (its range, and that a timestamp's
+    // nanoseconds order as its instant does) and hold each proved kernel equal
+    // to the body it replaced, at the ends of time as well as in the middle.
+
+    /// The instants the grid below walks: the ends, the epoch, midnights and
+    /// the seconds around them, with and without a fraction.
+    fn instants() -> Vec<Timestamp> {
+        let mut out = vec![Timestamp::MIN, Timestamp::MAX, Timestamp::UNIX_EPOCH];
+        let marks = [
+            Timestamp::MIN.as_second(),
+            -86_400,
+            0,
+            1_764_806_400, // 2025-12-04T00:00:00Z
+            Timestamp::MAX.as_second(),
+        ];
+        for mark in marks {
+            for offset in [-90_000, -86_401, -86_400, -3_601, -3_600, -3_599, -1, 0, 1] {
+                let second = mark.saturating_add(offset);
+                for nanos in [0, 1, 999_999_999] {
+                    if let Ok(t) = Timestamp::new(second, nanos) {
+                        out.push(t);
+                    }
+                }
+            }
+        }
+        out.sort();
+        out.dedup();
+        out
+    }
+
+    #[test]
+    fn the_proofs_range_is_jiffs() {
+        assert_eq!(MIN_SECONDS, Timestamp::MIN.as_second());
+        assert_eq!(MAX_SECONDS, Timestamp::MAX.as_second());
+        assert_eq!(MIN_NANOS, Timestamp::MIN.as_nanosecond());
+        assert_eq!(MAX_NANOS, Timestamp::MAX.as_nanosecond());
+        // Every second inside is a timestamp, one outside either end is not.
+        assert!(Timestamp::from_second(MIN_SECONDS).is_ok());
+        assert!(Timestamp::from_second(MAX_SECONDS).is_ok());
+        assert!(Timestamp::from_second(MIN_SECONDS - 1).is_err());
+        assert!(Timestamp::from_second(MAX_SECONDS + 1).is_err());
+    }
+
+    #[test]
+    fn a_timestamps_nanoseconds_order_as_the_timestamp_does() {
+        let all = instants();
+        for a in &all {
+            for b in &all {
+                assert_eq!(
+                    a.cmp(b),
+                    a.as_nanosecond().cmp(&b.as_nanosecond()),
+                    "{a} {b}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn at_saturates_on_the_side_it_overshoots() {
+        assert_eq!(at(MIN_SECONDS), Timestamp::MIN);
+        assert_eq!(at(MIN_SECONDS - 1), Timestamp::MIN);
+        assert_eq!(at(i64::MIN), Timestamp::MIN);
+        assert_eq!(
+            at(MAX_SECONDS),
+            Timestamp::from_second(MAX_SECONDS).unwrap()
+        );
+        assert_eq!(at(MAX_SECONDS + 1), Timestamp::MAX);
+        assert_eq!(at(i64::MAX), Timestamp::MAX);
+        assert_eq!(at(0), Timestamp::UNIX_EPOCH);
+    }
+
+    #[test]
+    fn ending_before_is_what_it_was_before_the_proof() {
+        // The body it had: `div_euclid` and a saturating `Timestamp::from_second`.
+        let reference = |now: Timestamp, days: u32| {
+            let settled = now.as_second() - SETTLE_SECONDS;
+            let to = settled.div_euclid(DAY_SECONDS) * DAY_SECONDS;
+            let at = |seconds: i64| {
+                Timestamp::from_second(seconds).unwrap_or(if seconds < 0 {
+                    Timestamp::MIN
+                } else {
+                    Timestamp::MAX
+                })
+            };
+            Window {
+                from: at(to - i64::from(days) * DAY_SECONDS),
+                to: at(to),
+            }
+        };
+        for now in instants() {
+            for days in [0, 1, 2, 90, 3_650, u32::MAX] {
+                assert_eq!(
+                    Window::ending_before(now, days),
+                    reference(now, days),
+                    "{now} {days}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn ending_before_keeps_the_proved_shape_of_its_ends() {
+        let mut saturated = 0;
+        for now in instants() {
+            let window = Window::ending_before(now, 90);
+            let to = window.to.as_second();
+            // Saturated at the earliest instant, which is not a midnight, the
+            // end is that instant; anywhere else it is the proved midnight.
+            if window.to == Timestamp::MIN {
+                // Saturation happened: the earliest instant is not a midnight.
+                assert_ne!(to.rem_euclid(DAY_SECONDS), 0);
+                assert!(now.as_second() - SETTLE_SECONDS - DAY_SECONDS < MIN_SECONDS);
+                saturated += 1;
+            } else {
+                assert_eq!(to.rem_euclid(DAY_SECONDS), 0, "{now}");
+            }
+            assert!(
+                to <= now.as_second() - SETTLE_SECONDS || window.to == Timestamp::MIN,
+                "{now}"
+            );
+            assert!(
+                to > now.as_second() - SETTLE_SECONDS - DAY_SECONDS || window.to == Timestamp::MIN,
+                "{now}"
+            );
+            if window.from != Timestamp::MIN {
+                assert_eq!(window.from.as_second(), to - 90 * DAY_SECONDS, "{now}");
+            }
+        }
+        assert!(saturated > 0, "the grid reaches the earliest instant");
+    }
+
+    #[test]
+    fn the_days_are_what_they_were_before_the_proof() {
+        // The bodies they had: `div_ceil` and `div_euclid` of the span, held to `u32`.
+        let all = instants();
+        for from in &all {
+            for to in &all {
+                let seconds = to.as_second() - from.as_second();
+                let window = Window {
+                    from: *from,
+                    to: *to,
+                };
+                assert_eq!(
+                    window.days(),
+                    u32::try_from(u64::try_from(seconds).unwrap_or(0).div_ceil(86_400))
+                        .unwrap_or(u32::MAX),
+                    "{from} {to}"
+                );
+                assert_eq!(
+                    window.whole_days(),
+                    u32::try_from(seconds.max(0).div_euclid(DAY_SECONDS)).unwrap_or(u32::MAX),
+                    "{from} {to}"
+                );
+            }
+        }
+        // The whole range fits `u32`, so the saturation those bodies kept is not reached.
+        let widest = Window {
+            from: Timestamp::MIN,
+            to: Timestamp::MAX,
+        };
+        assert_eq!(
+            i64::from(widest.days()),
+            (MAX_SECONDS - MIN_SECONDS + DAY_SECONDS - 1) / DAY_SECONDS
+        );
+        assert!(widest.days() < u32::MAX);
+    }
+
+    #[test]
+    fn effective_is_the_clamp_it_was_before_the_proof() {
+        let all = instants();
+        for first in &all {
+            for (from, to) in [
+                (all[3], all[all.len() - 4]),
+                (Timestamp::MIN, Timestamp::MAX),
+                (all[10], all[10]),
+                (all[20], all[10]), // backwards: still `max` then `min`
+            ] {
+                let window = Window { from, to };
+                let kept = window.effective(*first);
+                assert_eq!(
+                    kept.from,
+                    first.max(&from).min(&to).to_owned(),
+                    "{first} {from} {to}"
+                );
+                assert_eq!(kept.to, to);
+                assert!(kept.from <= to);
+                if from <= to {
+                    assert!(kept.from >= from);
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn back_is_checked_sub_with_the_earliest_instant_for_an_underflow() {
+        let by = [
+            Duration::ZERO,
+            Duration::from_nanos(1),
+            Duration::from_secs(1),
+            Duration::from_hours(24),
+            Duration::from_secs(400_000_000_000),
+            Duration::from_secs(u64::MAX),
+            Duration::MAX,
+        ];
+        for t in instants() {
+            for by in by {
+                let want = t.checked_sub(by).unwrap_or(Timestamp::MIN);
+                assert_eq!(back(t, by), want, "{t} {by:?}");
+                assert!(back(t, by) <= t);
+            }
+        }
     }
 }

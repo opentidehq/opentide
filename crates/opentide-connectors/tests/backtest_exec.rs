@@ -25,8 +25,8 @@ use opentide_connectors::backtest::exec::{
 };
 use opentide_connectors::backtest::plan::{Phase, Plan, PlannedQuery, PlannedRequest};
 use opentide_connectors::backtest::{
-    Bin, Bins, BinsRequest, Invocation, Limits, NativeAlerts, NativeRequest, Rows, RowsRequest,
-    SourceEvents, SourceRequest, UnsupportedScope,
+    Bin, Bins, BinsRequest, DayCount, Invocation, Limits, NativeAlerts, NativeRequest, Rows,
+    RowsRequest, SourceEvents, SourceRequest, UnsupportedScope,
 };
 use opentide_connectors::connector::TimeWindow;
 use opentide_connectors::error::ConnectorError;
@@ -461,6 +461,95 @@ fn a_native_plan_buckets_the_vendors_alerts_by_utc_day_and_drops_those_outside_t
     assert_eq!(measured.plan, Some(PlanKind::Native));
     assert_eq!(measured.fidelity, Some(Fidelity::Native));
     assert_eq!(measured.lower_bound, []);
+}
+
+/// A vendor that counts per UTC day (Elastic's `date_histogram`, #3703) adds its
+/// counts to the days of the window: a count has no document cap, a day with 0
+/// is a quiet day and adds nothing, and a day outside the window is not read.
+#[test]
+fn a_native_plan_adds_the_vendors_daily_counts_to_the_days_of_the_window() {
+    let fake = native_fake(|_| NativeAlerts {
+        counted: vec![
+            DayCount {
+                day: ts("2026-11-19T00:00:00Z"),
+                alerts: 7,
+            },
+            DayCount {
+                day: ts("2026-11-20T00:00:00Z"),
+                alerts: 25_000,
+            },
+            DayCount {
+                day: ts("2026-11-21T00:00:00Z"),
+                alerts: 0,
+            },
+            DayCount {
+                day: ts("2026-12-03T00:00:00Z"),
+                alerts: 5,
+            },
+            DayCount {
+                day: ts("2026-12-04T00:00:00Z"),
+                alerts: 9,
+            },
+        ],
+        ..NativeAlerts::default()
+    });
+    let rig = Rig::new("native-counted");
+    let measured = run_all(&fake, &rig, &native_plan(1), None, &NoCache).unwrap();
+    assert_eq!(measured.alerts, 25_005);
+    assert_eq!(measured.daily.len(), 14);
+    assert_eq!(measured.daily.as_slice()[0], 25_000);
+    assert_eq!(measured.daily.as_slice()[1], 0);
+    assert_eq!(measured.daily.as_slice()[13], 5);
+    // counted complete: no lower bound
+    assert_eq!(measured.lower_bound, []);
+}
+
+/// Elastic answers one `DayCount` per call, and a day spans several calls (the
+/// first takes six runs, and chunks cut at midnights): the counts of one day
+/// add up, within an answer and across the chunks' answers.
+#[test]
+fn a_native_plan_adds_the_counts_of_one_day_across_answers_and_chunks() {
+    let fake = native_fake(|_| NativeAlerts {
+        counted: vec![
+            DayCount {
+                day: ts("2026-11-22T00:00:00Z"),
+                alerts: 3,
+            },
+            DayCount {
+                day: ts("2026-11-22T00:00:00Z"),
+                alerts: 4,
+            },
+        ],
+        ..NativeAlerts::default()
+    });
+    let rig = Rig::new("native-counted-sum");
+    let measured = run_all(&fake, &rig, &two_native_chunks(), None, &NoCache).unwrap();
+    // two chunks, each answering 3 and 4 for the day
+    assert_eq!(measured.daily.as_slice()[2], 14);
+    assert_eq!(measured.alerts, 14);
+}
+
+/// A count past what a day's `u32` holds saturates, and adds to the total only
+/// what the day kept.
+#[test]
+fn a_native_days_count_saturates_at_what_a_day_can_hold() {
+    let fake = native_fake(|_| NativeAlerts {
+        counted: vec![
+            DayCount {
+                day: ts("2026-11-20T00:00:00Z"),
+                alerts: u64::from(u32::MAX) + 10,
+            },
+            DayCount {
+                day: ts("2026-11-20T00:00:00Z"),
+                alerts: 5,
+            },
+        ],
+        ..NativeAlerts::default()
+    });
+    let rig = Rig::new("native-counted-saturate");
+    let measured = run_all(&fake, &rig, &native_plan(1), None, &NoCache).unwrap();
+    assert_eq!(measured.daily.as_slice()[0], u32::MAX);
+    assert_eq!(measured.alerts, u64::from(u32::MAX));
 }
 
 #[test]
