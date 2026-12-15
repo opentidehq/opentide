@@ -82,7 +82,7 @@ Each rule on each tenant gets one status, the first that applies. Each status ha
 
 | Status | Meaning | Level |
 |--------|---------|-------|
-| `skipped` | Nothing to measure: the rule is byte-identical on the base and the head (`unchanged`), or the change retires it (`retired`): the rule's file is deleted, the change drops a platform's block, or a block's `tenants` list no longer names a tenant it reached. Each such tenant is listed as `skipped`, never left out of the report. No query is sent. | `off` |
+| `skipped` | Nothing to measure: the rule is byte-identical on the base and the head (`unchanged`), or the change retires it (`retired`): the rule's file is deleted, the change drops a platform's block, or a block's `tenants` list no longer names a tenant it reached; or all the rule's output is what a budget does not count (`not_counted`: a Graylog definition with `alert: false`, an Elastic `building_block` rule, a Google SecOps rule with alerting off, an Exabeam rule whose outcome is `none` or that runs in test mode). Each such tenant is listed as `skipped`, never left out of the report. No query is sent. | `off` |
 | `unreachable` | The tenant could not be queried: a credential is unset or refused, the network, the platform. | `unmeasured` |
 | `unsupported` | The platform, this type of rule, or this schedule has no backtest. See [what cannot be backtested](#what-cannot-be-backtested). | `info` |
 | `would_deactivate` | The platform would have disabled the rule: a volume guardrail was crossed. It cannot be excepted. | `breach` (`estimated_breach` for an estimate), but at least `warning` |
