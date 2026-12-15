@@ -320,6 +320,8 @@ A platform or a rule type with no backtest is `unsupported` with a reason, never
 | An Elastic rule whose data view defines runtime fields, or that Kibana refuses to this credential or does not have | Only a replay reads the view's index pattern, and it cannot do so faithfully (the native preview runs the rule as deployed and is not affected). The result is `unsupported`, never `unreachable`, because a read-only credential, which is recommended, may be refused the view. |
 | A Google SecOps detection rule the test rule cannot be planned for | A rule that holds no search is measured by the platform's own engine or not at all: it is never given an empty estimate. |
 | A Graylog rule with `stream_categories` | The deployed definition searches every stream of each category, and the search API does not take categories. |
+| A Graylog aggregation whose `condition` is anything but one comparison of `count()` with a whole number (`AND`, `OR`, `NOT`, another function, `count(field)`, a fraction or negative number) | The replay reads messages and counts them per bucket, so it can judge no other condition; counting without it would count every bucket that has a message. The result names the condition. |
+| A Graylog aggregation with no `group_by` whose condition holds for a run that matched no message (`count() < 5`, `count() <= 5`, `count() == 0`, `count() >= 0`) | Graylog's documentation does not say whether such a run raises an event. With a `group_by` a bucket exists only where a message does, and the condition is judged. |
 | A SentinelOne correlation whose sub-queries need different match counts | The alert model holds one count for the correlation. |
 | Plugin platforms | Until the plugin API gains a backtest hook. |
 

@@ -215,10 +215,20 @@ fn trigger(condition: Option<&str>, unit: Unit) -> Result<Trigger, Unsupported> 
             "only count() is, not another function or the count of a field",
         ));
     }
-    let threshold = value
-        .0
-        .parse::<u64>()
-        .map_err(|_| not_modelled("its number is not a whole number of messages"))?;
+    let threshold = match value.0.parse::<u64>() {
+        Ok(threshold) => threshold,
+        Err(_) if value.0.bytes().all(|b| b.is_ascii_digit()) => {
+            return Err(not_modelled(
+                "its number is more than 18446744073709551615, which no count reaches",
+            ));
+        }
+        Err(_) => {
+            return Err(not_modelled(
+                "its number is not written as the digits of a whole number (a fraction such \
+                 as 3.0, or a negative number)",
+            ));
+        }
+    };
     let comparator = match *op {
         ">" => Comparator::Gt,
         ">=" => Comparator::Ge,
@@ -821,6 +831,67 @@ mod tests {
         assert_eq!(ok(r#"{"query":"x"}"#).model.trigger, None);
     }
 
+    /// Parentheses round one comparison, and no spaces, change nothing.
+    #[test]
+    fn parentheses_and_spacing_do_not_change_the_trigger() {
+        for condition in [
+            "(count() > 3)",
+            "count()>3",
+            "((count() > 3))",
+            "count( ) > 3",
+        ] {
+            let extracted = run(&format!(
+                r#"{{"query":"x","aggregation":{{"group_by":"u","condition":"{condition}"}}}}"#
+            ));
+            if let Ok(extracted) = extracted {
+                assert_eq!(
+                    extracted.model.trigger,
+                    Some(Trigger {
+                        comparator: Comparator::Gt,
+                        threshold: 3
+                    }),
+                    "{condition}"
+                );
+            } else {
+                // `count( )` is not Graylog's grammar; the others are.
+                assert_eq!(condition, "count( ) > 3");
+            }
+        }
+    }
+
+    /// The live case that found it: a grouped aggregation `count() > 3` over
+    /// an hour with u1 x5, u2 x3 and u3 x4 raises 2 alerts (u1 and u3), not
+    /// one per group that sent a message (3).
+    #[test]
+    fn the_extracted_condition_makes_the_simulator_alert_only_on_the_groups_over_it() {
+        use crate::backtest::Window;
+        use crate::backtest::observation::Observation;
+        use crate::backtest::schedule::Run;
+        use crate::backtest::simulate::simulate;
+
+        let extracted = ok(
+            r#"{"query":"x","schedule":{"every":"1h","window":"1h"},"aggregation":{"group_by":"user","condition":"count() > 3"}}"#,
+        );
+        let t = |text: &str| text.parse::<jiff::Timestamp>().unwrap();
+        let rows: Vec<Observation> = [("u1", 5), ("u2", 3), ("u3", 4)]
+            .into_iter()
+            .flat_map(|(user, n)| {
+                (0..n).map(move |i| {
+                    Observation::new(t(&format!("2026-12-11T10:{:02}:00Z", 10 + i)))
+                        .with_group([user])
+                })
+            })
+            .collect();
+        let runs = [Run::at(
+            t("2026-12-11T11:00:00Z"),
+            std::time::Duration::from_hours(1),
+            std::time::Duration::ZERO,
+        )];
+        let window = Window::new(t("2026-12-11T00:00:00Z"), t("2026-12-12T00:00:00Z")).unwrap();
+        let simulated = simulate(&extracted.model, &runs, &rows, &window).unwrap();
+        assert_eq!(simulated.daily.as_slice(), [2]);
+    }
+
     #[test]
     fn the_threshold_is_the_whole_number_written() {
         let threshold = |written: &str| {
@@ -861,12 +932,22 @@ mod tests {
             ),
             (
                 "count() > 2.5",
-                "its number is not a whole number of messages",
+                "its number is not written as the digits of a whole number",
+            ),
+            (
+                "count() > 3.0",
+                "its number is not written as the digits of a whole number",
             ),
             (
                 "count() > -1",
-                "its number is not a whole number of messages",
+                "its number is not written as the digits of a whole number",
             ),
+            (
+                "count() > 18446744073709551616",
+                "its number is more than 18446744073709551615",
+            ),
+            ("3 < count()", "it does not parse"),
+            ("count() != 3", "it does not parse"),
             (
                 "count() >",
                 "it does not parse (expected more, got end of input)",
