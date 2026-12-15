@@ -180,7 +180,9 @@ impl From<ExecError> for Failed {
             ExecError::Cancelled => Self::Interrupted,
             ExecError::Unsupported(why) => Self::Unsupported(why.text().to_owned()),
             _ if error.job_may_remain() => Self::JobMayRemain(error.reason().to_owned()),
-            _ => Self::Unreachable(error.reason().to_owned()),
+            _ => Self::Unreachable(
+                denied_streams_cause(&error).unwrap_or_else(|| error.reason().to_owned()),
+            ),
         }
     }
 }
@@ -376,6 +378,21 @@ fn identity_of(
     opentide_core::text::sha256_hex(text.as_bytes())
 }
 
+/// The cause of a Graylog credential that may not read a stream: the ids,
+/// never what else the tenant answered. `None` for any other error.
+fn denied_streams_cause(error: &ExecError) -> Option<String> {
+    let ExecError::Connector(refused) = error.cause() else {
+        return None;
+    };
+    let denied = opentide_connectors::backtest::graylog::denied_streams(refused);
+    (!denied.is_empty()).then(|| {
+        format!(
+            "credentials: no read permission on stream {}",
+            denied.join(", ")
+        )
+    })
+}
+
 /// What an unreachable result says: the class, and for a credential the
 /// variables to set. Never the vendor's text.
 fn unreachable_cause(
@@ -390,16 +407,8 @@ fn unreachable_cause(
     if reason != "credentials" {
         return reason.to_owned();
     }
-    // A Graylog credential that may not read a stream says which: the ids,
-    // never what else the tenant answered.
-    if let ExecError::Connector(refused) = error.cause() {
-        let denied = opentide_connectors::backtest::graylog::denied_streams(refused);
-        if !denied.is_empty() {
-            return format!(
-                "credentials: no read permission on stream {}",
-                denied.join(", ")
-            );
-        }
+    if let Some(denied) = denied_streams_cause(error) {
+        return denied;
     }
     let merged = match table {
         Some(table) => {
@@ -908,6 +917,19 @@ mod tests {
              65f0c0ffee0123456789abcd"
         );
         assert_eq!(cause(None), "credentials");
+        // The path of a refused search is `Failed::from`, which says the same.
+        let refused = ExecError::Connector(opentide_connectors::ConnectorError::Authentication {
+            platform: "graylog".into(),
+            tenant: "lab".into(),
+            message: "vendor words".into(),
+            detail: Some("stream_permission:65f0c0ffee0123456789abce".into()),
+        });
+        assert_eq!(
+            Failed::from(refused),
+            Failed::Unreachable(
+                "credentials: no read permission on stream 65f0c0ffee0123456789abce".into()
+            )
+        );
         assert_eq!(cause(Some("something else")), "credentials");
     }
 
