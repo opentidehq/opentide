@@ -254,6 +254,12 @@ pub struct BacktestResult {
     #[napi(ts_type = "string | undefined")]
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub cause: String,
+    /// The names of the jobs that may remain on the tenant after this
+    /// backtest (a Datadog historical job whose delete failed): delete them
+    /// there, or they run on. Never in the command's document (backtest 1.4),
+    /// which carries the note `job_may_remain`; empty when none may remain.
+    #[serde(default)]
+    pub jobs: Vec<String>,
 }
 
 /// One query a plan would send.
@@ -388,11 +394,11 @@ pub struct BacktestOptions<'a> {
     /// The file the rule came from, which the document's `rule.path` names.
     pub path: Option<String>,
     /// Aborts this backtest alone: the promise rejects with `interrupted` and
-    /// the searches stop where the API allows it. The abort stops waiting at
-    /// once: a Datadog historical job the backtest created is cancelled and
-    /// deleted in the background, which finishes only while the process lives
-    /// (`Connection.canceller` waits for that before it rejects; #3783). A
-    /// signal already aborted rejects at once.
+    /// the searches stop where the API allows it. The abort cancels the
+    /// backtest instead of dropping it: a Datadog historical job it created is
+    /// cancelled and deleted on the tenant **before** the promise rejects, as
+    /// `Connection.canceller` does; a job the cleanup could not delete is named
+    /// on the error (`jobs`). A signal already aborted rejects at once.
     #[napi(ts_type = "AbortSignal")]
     pub signal: Option<Object<'a>>,
 }
@@ -836,9 +842,10 @@ mod tests {
     const PLAN: &str = r#"{"plan":"per_run","fidelity":"replayed","language":"kql","window":{"from":"2026-11-01T00:00:00Z","to":"2026-11-15T00:00:00Z","days":14},"runs":336,"phases":1,"required":{"from":"2026-10-31T23:00:00Z","to":"2026-11-15T00:00:00Z"},"retention_needed":1213200,"chunks":14,"queries":[{"kind":"rows","label":null,"text":"T | take 1","span":{"from":"2026-11-01T00:00:00Z","to":"2026-11-02T00:00:00Z"},"run":[0,0]}],"sampled":false,"self_check":0,"incomplete":false,"fallback":false,"notes":[],"warnings":[]}"#;
 
     /// A result document as `opentide backtest --format json` prints it,
-    /// with every nullable key set.
-    const RESULT: &str = r#"{"rule":{"uuid":"00000000-0000-4000-8000-000000000001","name":"A rule","path":"rules/a.yaml"},"platform":"sentinel","tenant":"prod","status":"over","level":"error","reason":null,"fidelity":"replayed","plan":"per_run","window":{"from":"2026-11-01T00:00:00Z","to":"2026-11-15T00:00:00Z","days":14},"schedule":{"every":"1h","lookback":"1h","delay":"0s","runs":336},"alerts":812,"daily_mean":58,"daily_peak":{"date":"2026-11-03","alerts":120},"daily":[1,2],"interval":{"daily_mean":{"low":50,"high":66},"daily_peak":{"low":100,"high":140}},"source_events":9000,"lower_bound":["truncated"],"notes":["sampled"],"queries_sent":14,"base":{"daily_mean":41.2,"daily_peak":{"date":"2026-11-02","alerts":90}},"budget":{"daily_mean":5,"daily_peak":25,"max_increase":0.5,"breach":"error","unmeasured":"warning","estimated_breach":"warning","grandfather":true,"from":{"daily_mean":"default","daily_peak":"default"}},"breaches":["daily_mean","daily_peak"],"exception":{"name":"known noisy","owner":"soc","expires":"2027-01-01"}}"#;
+    /// with every nullable key set, and the SDK's last key, `jobs`, which the
+    /// command's document never has.
+    const RESULT: &str = r#"{"rule":{"uuid":"00000000-0000-4000-8000-000000000001","name":"A rule","path":"rules/a.yaml"},"platform":"sentinel","tenant":"prod","status":"over","level":"error","reason":null,"fidelity":"replayed","plan":"per_run","window":{"from":"2026-11-01T00:00:00Z","to":"2026-11-15T00:00:00Z","days":14},"schedule":{"every":"1h","lookback":"1h","delay":"0s","runs":336},"alerts":812,"daily_mean":58,"daily_peak":{"date":"2026-11-03","alerts":120},"daily":[1,2],"interval":{"daily_mean":{"low":50,"high":66},"daily_peak":{"low":100,"high":140}},"source_events":9000,"lower_bound":["truncated"],"notes":["sampled"],"queries_sent":14,"base":{"daily_mean":41.2,"daily_peak":{"date":"2026-11-02","alerts":90}},"budget":{"daily_mean":5,"daily_peak":25,"max_increase":0.5,"breach":"error","unmeasured":"warning","estimated_breach":"warning","grandfather":true,"from":{"daily_mean":"default","daily_peak":"default"}},"breaches":["daily_mean","daily_peak"],"exception":{"name":"known noisy","owner":"soc","expires":"2027-01-01"},"jobs":[]}"#;
 
     /// The same with `samples` and `cause`, and nothing in the nullable keys.
-    const RESULT_WITH_EXTRAS: &str = r#"{"rule":{"uuid":"00000000-0000-4000-8000-000000000001","name":"A rule","path":""},"platform":"sentinel","tenant":"prod","status":"unreachable","level":"error","reason":null,"fidelity":null,"plan":null,"window":{"from":"2026-11-01T00:00:00Z","to":"2026-11-15T00:00:00Z","days":14},"schedule":null,"alerts":0,"daily_mean":0,"daily_peak":null,"daily":[],"interval":null,"source_events":null,"lower_bound":[],"notes":[],"queries_sent":0,"base":null,"budget":{"daily_mean":5,"daily_peak":25,"max_increase":null,"breach":"error","unmeasured":"warning","estimated_breach":"warning","grandfather":true,"from":{}},"breaches":[],"exception":null,"samples":[{"key":["a"],"alerts":3}],"cause":"authentication_failed"}"#;
+    const RESULT_WITH_EXTRAS: &str = r#"{"rule":{"uuid":"00000000-0000-4000-8000-000000000001","name":"A rule","path":""},"platform":"sentinel","tenant":"prod","status":"unreachable","level":"error","reason":null,"fidelity":null,"plan":null,"window":{"from":"2026-11-01T00:00:00Z","to":"2026-11-15T00:00:00Z","days":14},"schedule":null,"alerts":0,"daily_mean":0,"daily_peak":null,"daily":[],"interval":null,"source_events":null,"lower_bound":[],"notes":[],"queries_sent":0,"base":null,"budget":{"daily_mean":5,"daily_peak":25,"max_increase":null,"breach":"error","unmeasured":"warning","estimated_breach":"warning","grandfather":true,"from":{}},"breaches":[],"exception":null,"samples":[{"key":["a"],"alerts":3}],"cause":"authentication_failed","jobs":[]}"#;
 }

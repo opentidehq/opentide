@@ -482,7 +482,9 @@ fn run_measure(
             measure::all(&shared, &routed.entries, &budgets).await,
         )
     };
-    let ran = opentide_connectors::runtime::block_on(super::interrupt::watched(
+    // Not dropped on a press: the executors see the cancel and each runs its
+    // platform's cleanup (a Datadog job's cancel and delete) before it answers.
+    let ran = opentide_connectors::runtime::block_on(super::interrupt::watched_to_settle(
         work,
         &cancel,
         cx.interrupted,

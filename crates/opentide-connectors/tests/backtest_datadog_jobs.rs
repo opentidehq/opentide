@@ -2634,9 +2634,10 @@ async fn a_failure_with_no_job_to_name_has_no_jobs() {
 }
 
 #[tokio::test]
-async fn a_cancelled_run_whose_job_may_remain_is_cancelled_not_wrapped() {
-    // Cancel during the poll, the delete answers 500: a job may remain, but a
-    // cancelled run reports nothing for the tenant.
+async fn a_cancelled_run_whose_job_may_remain_is_cancelled_and_names_the_job() {
+    // Cancel during the poll, the delete answers 500: a job may remain. The
+    // run is cancelled (it reports nothing for the tenant), and its error
+    // names the job for a caller with no report.
     let stand = Stand::new().await;
     stand.on("POST", JOBS, answer("job_created")).await;
     stand
@@ -2652,7 +2653,11 @@ async fn a_cancelled_run_whose_job_may_remain_is_cancelled_not_wrapped() {
     let canceller = cancel_on_seeing(&stand, format!("GET {JOB}"));
     let token = stand.cancel.clone();
     let (result, ()) = tokio::join!(executed(&stand, &token, None), canceller);
-    assert!(matches!(result, Err(ExecError::Cancelled)), "{result:?}");
+    let error = result.expect_err("a cancelled run is no count");
+    assert!(matches!(error.cause(), ExecError::Cancelled), "{error:?}");
+    assert!(error.job_may_remain(), "{error:?}");
+    assert_eq!(error.jobs(), [format!("{NAME} (job job-1)")]);
+    assert_eq!(error.reason(), "interrupted");
     assert_eq!(stand.count(&format!("DELETE {JOB}")).await, 1);
 }
 

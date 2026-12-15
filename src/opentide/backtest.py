@@ -124,6 +124,10 @@ class BacktestResult:
     breaches: list[str]
     #: The whole document, as ``opentide backtest --format json`` prints it.
     document: dict[str, Any] = field(repr=False, default_factory=dict)
+    #: The names of the jobs that may remain on the tenant (a Datadog historical
+    #: job whose delete failed): delete them there, or they run on. Never in
+    #: :attr:`document`, which carries the note ``job_may_remain``.
+    jobs: list[str] = field(default_factory=list)
 
     @property
     def is_lower_bound(self) -> bool:
@@ -161,8 +165,9 @@ def _peak(data: Mapping[str, Any] | None) -> Peak | None:
     return None if data is None else Peak(date=data["date"], alerts=int(data["alerts"]))
 
 
-def parse_result(data: dict[str, Any]) -> BacktestResult:
-    """The typed result of *data*, a result document."""
+def parse_result(data: dict[str, Any], *, jobs: list[str] | None = None) -> BacktestResult:
+    """The typed result of *data*, a result document, and the *jobs* that may
+    remain on the tenant."""
     return BacktestResult(
         status=data["status"],
         level=data["level"],
@@ -181,6 +186,7 @@ def parse_result(data: dict[str, Any]) -> BacktestResult:
         queries_sent=int(data["queries_sent"]),
         breaches=list(data["breaches"]),
         document=data,
+        jobs=list(jobs or []),
     )
 
 

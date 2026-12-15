@@ -87,22 +87,26 @@ impl TenantConfig {
     ///
     /// *backtest* is the tenant's `[tenants.backtest]` credentials, which
     /// replace the *setup*'s credential keys for a backtest only (a read-only
-    /// credential); `None` backtests with the *setup*'s.
+    /// credential); `None` backtests with the *setup*'s. *native_jobs* sets
+    /// `[tenants.backtest]`'s `native_jobs` (Datadog: a backtest may start the
+    /// platform's historical job, which writes); `None` leaves it unset.
     #[new]
-    #[pyo3(signature = (platform, name, setup, *, backtest=None))]
+    #[pyo3(signature = (platform, name, setup, *, backtest=None, native_jobs=None))]
     fn new(
         platform: String,
         name: String,
         setup: Vec<(String, String)>,
         backtest: Option<Vec<(String, String)>>,
+        native_jobs: Option<bool>,
     ) -> Self {
-        let inner = connectors::TenantConfig::new(platform, name, setup);
-        Self {
-            inner: match backtest {
-                Some(table) => inner.with_backtest(table),
-                None => inner,
-            },
+        let mut inner = connectors::TenantConfig::new(platform, name, setup);
+        if let Some(table) = backtest {
+            inner = inner.with_backtest(table);
         }
+        if let Some(allowed) = native_jobs {
+            inner = inner.with_native_jobs(allowed);
+        }
+        Self { inner }
     }
 
     /// The platform's identifier (`splunk`, `sentinel_one`).
@@ -170,6 +174,35 @@ pub struct Canceller {
 #[pymethods]
 impl Canceller {
     /// Cancels.
+    fn cancel(&self) {
+        self.inner.cancel();
+    }
+
+    /// Whether `cancel` was called.
+    #[getter]
+    fn is_cancelled(&self) -> bool {
+        self.inner.is_cancelled()
+    }
+}
+
+/// Cancels one backtest (`Connection.backtest(..., cancel=...)`): the run
+/// stops its searches, runs the platform's cleanup (a Datadog job's cancel and
+/// delete) and settles with `interrupted`, naming a job it could not delete.
+#[pyclass(frozen, module = "opentide._native.sdk")]
+pub struct BacktestCancel {
+    inner: opentide::backtest::BacktestCancel,
+}
+
+#[pymethods]
+impl BacktestCancel {
+    #[new]
+    fn new() -> Self {
+        Self {
+            inner: opentide::backtest::BacktestCancel::new(),
+        }
+    }
+
+    /// Cancels the backtest this was given to.
     fn cancel(&self) {
         self.inner.cancel();
     }
@@ -297,8 +330,10 @@ impl Connection {
     /// the seconds after which what has not finished is `incomplete`;
     /// *compiled* is the rule as a deploy sends it (JSON text), which lets a
     /// platform's own engine replay it. Cancelling the awaitable stops the
-    /// searches where the API allows it.
-    #[pyo3(signature = (rule, *, window=None, from_date=None, to_date=None, max_queries_per_rule=None, phases=None, timeout=None, budget_daily_mean=None, budget_daily_peak=None, compiled=None, now=None, path=None))]
+    /// searches where the API allows it. *cancel* (a `BacktestCancel`) stops
+    /// this backtest alone and waits for the platform's cleanup before the
+    /// awaitable settles.
+    #[pyo3(signature = (rule, *, window=None, from_date=None, to_date=None, max_queries_per_rule=None, phases=None, timeout=None, budget_daily_mean=None, budget_daily_peak=None, compiled=None, now=None, path=None, cancel=None))]
     #[expect(
         clippy::too_many_arguments,
         reason = "the options' fields, one keyword each, as the facade has them"
@@ -318,8 +353,12 @@ impl Connection {
         compiled: Option<String>,
         now: Option<&str>,
         path: Option<&str>,
+        cancel: Option<&Bound<'py, BacktestCancel>>,
     ) -> PyResult<Pending<'py>> {
         let rule = super::backtest::rule(rule, path)?;
+        let cancel = cancel
+            .map(|handle| handle.get().inner.clone())
+            .unwrap_or_default();
         let options = super::backtest::options(
             window,
             from_date,
@@ -335,10 +374,10 @@ impl Connection {
         let connection = Arc::clone(&self.inner);
         pending(py, async move {
             let result = connection
-                .backtest(&rule, &options)
+                .backtest_until(&rule, &options, &cancel)
                 .await
                 .map_err(|error| from_facade(&error))?;
-            Ok(result.as_json().to_text())
+            Ok(result.to_text_with_jobs())
         })
     }
 

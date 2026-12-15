@@ -723,7 +723,30 @@ impl Connection {
         rule: &crate::backtest::Rule,
         options: &crate::backtest::BacktestOptions,
     ) -> Result<crate::backtest::BacktestResult, Error> {
-        crate::backtest::measure(self, rule, options).await
+        crate::backtest::measure(self, rule, options, None).await
+    }
+
+    /// [`Connection::backtest`] that `cancel` stops, this backtest alone (the
+    /// connection's other operations run on; [`Connection::canceller`] stops
+    /// them all). Cancelling does not drop the backtest: it stops its
+    /// searches where the API allows and **runs the platform's cleanup before
+    /// it settles** (a Datadog historical job is cancelled and deleted), then
+    /// fails with `interrupted`. A job the cleanup could not delete in its
+    /// bound is named: the error is [`Error::Backtest`], whose `jobs` the
+    /// caller must tell its user about. Await the call after cancelling, or
+    /// the cleanup is left to the background (`opentide_connectors`' pending
+    /// jobs, which a hard exit prints).
+    ///
+    /// # Errors
+    ///
+    /// As [`Connection::backtest`].
+    pub async fn backtest_until(
+        &self,
+        rule: &crate::backtest::Rule,
+        options: &crate::backtest::BacktestOptions,
+        cancel: &crate::backtest::BacktestCancel,
+    ) -> Result<crate::backtest::BacktestResult, Error> {
+        crate::backtest::measure(self, rule, options, Some(cancel)).await
     }
 
     /// Checks `request` on the tenant (`opentide validate query --live`): by
