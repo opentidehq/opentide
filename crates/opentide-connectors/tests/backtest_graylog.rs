@@ -2059,6 +2059,51 @@ async fn a_partial_cut_or_unreadable_answer_leaves_the_retention_unknown() {
     }
 }
 
+/// What the command reads the start of the data through (`read_retention`)
+/// says `RetentionUnknown` for each answer Graylog cannot be read a start
+/// from, so the executor measures the rule with the note `retention_unknown`
+/// and no clip (specs/backtest.md 1.10); a good answer is the age.
+#[tokio::test]
+async fn each_start_of_data_that_cannot_be_read_is_retention_unknown_to_the_command() {
+    use opentide_connectors::backtest::exec::{RetentionUnknown, read_retention};
+    let in_part = ResponseTemplate::new(200).set_body_json(json!({
+        "schema": [{"column_type": "field", "field": "timestamp"}],
+        "datarows": [["2026-12-01T10:00:00.000Z"]],
+        "errors": [{"description": VENDOR_WORDS}],
+    }));
+    let no_column = ResponseTemplate::new(200).set_body_json(json!({
+        "schema": [{"column_type": "field", "field": "source"}],
+        "datarows": [["a"]],
+    }));
+    let no_time = ResponseTemplate::new(200).set_body_json(json!({
+        "schema": [{"column_type": "field", "field": "timestamp"}],
+        "datarows": [["yesterday"]],
+    }));
+    let not_json = ResponseTemplate::new(200).set_body_string("not json");
+    let sources = ["sysmon".to_owned()];
+    for (name, template) in [
+        ("partial", in_part),
+        ("cut", ResponseTemplate::new(504)),
+        ("refused", ResponseTemplate::new(403)),
+        ("failed", ResponseTemplate::new(500)),
+        ("no timestamp column", no_column),
+        ("a time that is not one", no_time),
+        ("not json", not_json),
+    ] {
+        let stand = Stand::new().await;
+        mount_oldest(&stand, template).await;
+        let read = read_retention(&backtester(Caps::default()), stand.cx(), None, &sources).await;
+        assert_eq!(read, Err(RetentionUnknown), "{name}");
+    }
+    let stand = Stand::new().await;
+    mount_oldest(&stand, oldest_answered(Duration::from_hours(5 * 24))).await;
+    let kept = read_retention(&backtester(Caps::default()), stand.cx(), None, &sources)
+        .await
+        .unwrap()
+        .unwrap();
+    assert!(kept >= Duration::from_hours(5 * 24), "{kept:?}");
+}
+
 /// The age is rounded up to the hour, never down: 10 minutes is an hour, an
 /// exact hour stays, an hour and a second is two.
 #[tokio::test]
