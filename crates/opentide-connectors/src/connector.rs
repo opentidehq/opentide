@@ -1700,6 +1700,9 @@ impl AuditError {
     /// - a refusal, an answer not readable or a setup failure that followed a
     ///   non-success answer is classed by it ([`AuditError::answered`]): a
     ///   sign-in the tenant answered `503` is `tenant unavailable (HTTP 503)`;
+    /// - a refusal after a `404` is the read's route (`tenant route not found
+    ///   (HTTP 404)`): a platform that takes a `404` for its own "no such rule"
+    ///   answers that before it fails;
     /// - an answer not readable that followed a success keeps its class and
     ///   gains the status;
     /// - any other failure (unreachable, no answer in time, no credential,
@@ -1718,6 +1721,10 @@ impl AuditError {
                 Self::with_status(AuditFailure::Authentication, status)
             }
             AuditFailure::Authentication if !succeeded => Self::answered(status),
+            // A refusal after a `404` the platform did not take for the
+            // rule's own "not found": the read's route (a space, an app, a
+            // path that does not exist).
+            AuditFailure::Refused if status == 404 => Self::with_status(AuditFailure::Route, 404),
             AuditFailure::Refused | AuditFailure::Unreadable | AuditFailure::Setup
                 if !succeeded =>
             {
