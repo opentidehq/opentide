@@ -2158,6 +2158,7 @@ fn native_plan() -> Plan {
         runs: 0,
         effective: window,
         retention_needed: Duration::ZERO,
+        retention: None,
         chunks: Vec::new(),
         sample: None,
         self_check: Vec::new(),

@@ -681,9 +681,7 @@ to the platform's, `Measurement.phase_peak` to the result's, and `compile::backt
   bounded by the rule of three. `daily_mean` and `daily_peak` are checked on the upper bounds. `would_deactivate` of a
   sampled phase also holds when a verified one-day guardrail is under the peak's upper bound. `schedule.runs` is the
   population, not the sample.
-- **The effective window** starts at the first run whose whole read span is in the data (`now` less the
-  shorter of the block's and the tenant's retention): for a sampled phase, the first run of the population, which is
-  `data_from + lookback + delay`.
+- **The effective window** comes from the plan, in every arm (`Plan.effective`, and `Plan.retention`, the retention the plan was made with). The planner starts it at the **first run whose whole read span is in the data** (that run's time, `now` less the shorter of the block's and the tenant's retention, plus the lead, taken to the next run), so its first day is partial and `daily_mean` is over the days of `daily`; a native or streaming plan, which has no runs, starts it at where the data begins plus the lead. A plan made with the retention is executed over its own window and its own runs, never clipped again by the executor's later clock; a plan made without (the SDK's `execute`, which asks the tenant itself) is clipped by the executor from the same rule. A cached measurement carries its window, so `CACHE_SCHEMA` is 2.
 - **The cache key** is `CacheKey::of` over: the plan (every request, the kind, phases, fallback, notes), the
   schedule and retention, the row cap, a schema number and the build's version, the platform and tenant, the alert
   model and the window. A result cut short (`timed_out`, `quota_exhausted`, `partial`, `aborted`) is not cached;

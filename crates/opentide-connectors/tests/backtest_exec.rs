@@ -166,6 +166,7 @@ fn plan(kind: PlanKind, fidelity: Fidelity, queries: Vec<PlannedQuery>) -> Plan 
         runs: 0,
         effective: window(),
         retention_needed: Duration::ZERO,
+        retention: None,
         chunks: Vec::new(),
         sample: None,
         self_check: Vec::new(),
@@ -1182,6 +1183,7 @@ fn measure_clipped(skipped: u64, rows: &'static [&'static str]) -> (Measurement,
     // The tenant keeps the data from an hour before the first run's read.
     let kept = Timestamp::now().as_second() - begins.as_second() + 3600;
     let kept = Duration::from_secs(u64::try_from(kept).unwrap());
+    clipped.retention = Some(kept);
     let fake = fake_of(rows);
     let extracted = extracted();
     let measured = on_paused_clock(execute_known(
@@ -1236,6 +1238,48 @@ fn a_plan_clipped_to_two_days_is_incomplete_at_the_gate_not_within() {
         &GateContext::default(),
     );
     assert_eq!(graded.status, Status::Incomplete);
+}
+
+#[test]
+fn a_native_plan_is_measured_over_the_planners_window_not_the_executors_clock() {
+    // A native plan has no runs: the planner starts its window at where the
+    // data begins plus the lead (`plan.effective`). The executor used to start
+    // the days where the data begins, so a lead that crosses a midnight gave a
+    // leading zero day and a mean over one day too many.
+    let requested = window();
+    let begins = ts("2026-11-22T23:30:00Z");
+    let mut native = native_plan(1);
+    native.effective = requested.effective(ts("2026-11-23T00:30:00Z"));
+    native.notes = vec![Note::Clipped];
+    let kept = Timestamp::now().as_second() - begins.as_second();
+    native.retention = Some(Duration::from_secs(u64::try_from(kept).unwrap()));
+    let mut fake = Fake::new(limits(5, None, 500_000));
+    fake.native = Box::new(|_, _| {
+        Ok(NativeAlerts {
+            alerts: vec![Alert::new(ts("2026-11-23T10:00:00Z"))],
+            ..NativeAlerts::default()
+        })
+    });
+    let extracted = extracted();
+    let measured = on_paused_clock(execute_known(
+        &fake,
+        Rig::new("native-planned").cx(),
+        &native,
+        ExecInput {
+            extracted: &extracted,
+            window: &requested,
+            budget: None,
+            cache: &NoCache,
+            samples: 0,
+        },
+        native.retention,
+    ))
+    .unwrap();
+    assert_eq!(measured.window, native.effective);
+    assert_eq!(measured.window.days(), 11, "11-23 to 12-03");
+    assert_eq!(measured.daily.len(), 11);
+    assert_eq!(measured.daily.as_slice()[0], 1, "no leading zero day");
+    assert_eq!(measured.alerts, 1);
 }
 
 // ---- the cache ---------------------------------------------------------
