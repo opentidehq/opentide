@@ -299,6 +299,7 @@ impl Entity {
             MIN_NANOS <= now <= MAX_NANOS,
         ensures
             final(self).well_formed(),
+            final(self).counts@.len() == old(self).counts@.len(),
             forall|k: int|
                 0 <= k < final(self).recent@.len() ==> !left_window(
                     (#[trigger] final(self).recent@[k]).0 as int,
@@ -308,7 +309,12 @@ impl Entity {
             exists|n: int|
                 0 <= n <= old(self).recent@.len() && final(self).recent@ =~= old(
                     self,
-                ).recent@.skip(n),
+                ).recent@.skip(n) && forall|k: int|
+                    0 <= k < n ==> left_window(
+                        (#[trigger] old(self).recent@[k]).0 as int,
+                        now as int,
+                        within as int,
+                    ),
     {
         let ghost orig = self.recent@;
         let ghost mut dropped = 0int;
@@ -318,6 +324,12 @@ impl Entity {
                 consistent(self.recent@, self.counts@),
                 0 <= dropped <= orig.len(),
                 self.recent@ =~= orig.skip(dropped),
+                forall|k: int|
+                    0 <= k < dropped ==> left_window(
+                        (#[trigger] orig[k]).0 as int,
+                        now as int,
+                        within as int,
+                    ),
                 MIN_NANOS <= now <= MAX_NANOS,
                 self.counts@.len() == old(self).counts@.len(),
                 stopped ==> self.recent@.len() > 0 && !left_window(
@@ -330,6 +342,7 @@ impl Entity {
             let (old, slot) = self.recent[0];
             if has_left(old, now, within) {
             proof {
+                assert(self.recent@[0] == orig[dropped]);
                 lemma_slot_count_without_first(self.recent@, slot as int);
                 lemma_slot_count_at_most_len(self.recent@.skip(1), slot as int);
                 assert(self.recent@[0].1 == slot);
@@ -340,8 +353,10 @@ impl Entity {
             let count = self.counts[slot];
             self.counts.set(slot, count - 1);
             proof {
+                let ghost gone = dropped;
                 dropped = dropped + 1;
                 assert(self.recent@ =~= orig.skip(dropped));
+                assert(left_window(orig[gone].0 as int, now as int, within as int));
                 assert forall|s: int| 0 <= s < self.counts@.len() implies #[trigger] self.counts@[s]
                     == slot_count(self.recent@, s) by {
                     lemma_slot_count_without_first(before, s);
@@ -392,7 +407,12 @@ impl Entity {
             old(self).recent@.len() == 0 || old(self).recent@.last().0 <= at,
         ensures
             final(self).well_formed(),
+            final(self).recent@ =~= old(self).recent@.push((at, slot)),
             final(self).counts@.len() == old(self).counts@.len(),
+            final(self).counts@[slot as int] == old(self).counts@[slot as int] + 1,
+            forall|s: int|
+                0 <= s < old(self).counts@.len() && s != slot as int ==> final(self).counts@[s]
+                    == old(self).counts@[s],
     {
         proof {
             lemma_slot_count_at_most_len(self.recent@, slot as int);
@@ -442,6 +462,9 @@ impl Entity {
             old(self).well_formed(),
         ensures
             final(self).well_formed(),
+            final(self).recent@.len() == 0,
+            final(self).counts@.len() == old(self).counts@.len(),
+            forall|s: int| 0 <= s < final(self).counts@.len() ==> final(self).counts@[s] == 0,
     {
         self.recent.clear();
         let mut slot = 0usize;
