@@ -28,7 +28,7 @@ A backtest replays a rule over a past window of whole UTC days on the tenants it
 | `--no-base` | Do not measure a changed rule's base version |
 | `--as-deployed` | Measure each rule where and as its own status deploys it |
 | `--plan` | Print what would be measured and how. No tenant, no credential, no network |
-| `--samples` | Add up to this many grouping keys to the JSON and the table |
+| `--samples` | Add the top N grouping values (1 to 20) to the JSON and the table |
 | `--format`, `--output` | `table` (the default), `json`, `markdown` or `sarif`, and where to write it. `--plan` prints a table or JSON |
 | `--calibrate` | Compare the backtest of each deployed, unchanged rule with the alerts the platform really raised: [a report](#calibration), never a gate |
 
@@ -85,11 +85,11 @@ Without `--plan`, a run measures each rule on each tenant it reaches: it builds 
 - **A change to `.opentide/configurations/`** is noted on every result as `config_changed`: budgets, exceptions and platform settings are read from the base's copy in CI, so the change's own effect is not measured until it merges (with `--changed`, the whole folder is read from the base commit through git, so a change cannot edit its own budget or tenants; a symlink there is a changed entry, never followed, and a link or submodule committed in the base's folder is refused with exit 2). With no base to read (a branch's first push, a root commit) the working tree's configuration applies and the report says so; a base without a configuration folder defines no tenants, so nothing is measured, and the report says so. When the change adds an exception that would cover an over-budget result, the result is still `over` and carries `exception_pending`.
 - **A renamed rule is one rule.** A deleted and an added file with the same `metadata.uuid` are paired as a modification of the old file: a pure rename is `unchanged`, a rename with edits is measured against the old file's text on the base.
 - **The data retention** is read once per tenant, never once per rule, and only when a rule has to be measured: a run whose measurements are all cached sends nothing. A tenant that refuses it leaves the retention unknown for the run; the rule is still measured.
-- **`--samples`** is accepted; the grouping keys it adds to the table and the JSON are added with the platforms that report them.
+- **`--samples N`** (1 to 20; more is a usage error, exit 2, the MCP tool's cap) adds the top `N` grouping values of each measured result: the values of the alert model's grouping columns that raised the most alerts, with their exact counts and nothing else (never a row). Most alerts first, ties by value. Only the table and the JSON carry them, so a run for `markdown` or `sarif` does not tally them. A result that has none to give (a platform's own backtest, a result extrapolated from a sample of runs, a rule whose alerts are not grouped by a column) has no `samples`, never an empty list, and the report carries a warning that says why; a grouped rule that raised no alert has no `samples` and no warning. A cached measurement taken for fewer values than asked is not reused (the tenant is asked again), unless it held fewer values than it was taken for, which is the whole list. In the table, control characters and bidirectional overrides in a value are dropped.
 
 ## The cache
 
-A measurement is kept in `.opentide/cache/backtest/`, one file per compiled rule, alert model, tenant (its platform, name and non-secret settings with each `$NAME` read from the environment: pointing a name, or the variable it reads, at another workspace is a miss; a secret (a key the platform's models list as a credential) is never hashed, so tenants that differ only in a credential share entries) and window, so a re-run of the same rule on the same UTC day sends no query. The folder holds a `.gitignore` of `*`, and `opentide setup` adds `.opentide/cache/` to the repository's own. A file that cannot be read is a miss, and a cache that cannot be written loses the cache, never the run. Delete the folder to measure again.
+A measurement is kept in `.opentide/cache/backtest/`, one file per compiled rule, alert model, tenant (its platform, name and non-secret settings with each `$NAME` read from the environment: pointing a name, or the variable it reads, at another workspace is a miss; a secret (a key the platform's models list as a credential) is never hashed, so tenants that differ only in a credential share entries) and window, so a re-run of the same rule on the same UTC day sends no query. The folder holds a `.gitignore` of `*`, and `opentide setup` adds `.opentide/cache/` to the repository's own. A file that cannot be read is a miss, and a cache that cannot be written loses the cache, never the run. A measurement taken with `--samples` keeps the grouping values (entity names) in its file, so the files are readable by their owner only (mode 0600 on Unix); delete the folder to measure again.
 
 ## `--plan`
 
@@ -145,13 +145,13 @@ Brute force against Entra ID  sentinel-prod  no_data         0.0     0  5 / 25  
 - `new` is a rule with no base on the tenant. A result nothing was measured for (`unsupported`, `unreachable`) has `-` for the numbers, the base and the fidelity.
 - A result at level `off` is not a row. A table of nothing above `off` says so in one line.
 
-`--samples N` adds, under the table, the N noisiest grouping keys of each result that has them: the entities that raised the most alerts, the values of the alert model's grouping columns, joined by ` / `.
+`--samples N` adds, under the table, the top N grouping values of each result that has them (most alerts first, ties by value), the values of the alert model's grouping columns joined by ` / `, with the number of alerts each raised.
 
 ### JSON
 
 The report is `{window, results, summary}`; each result is the document of [the backtest document](./json-output.md#the-backtest-document). Results at every level are listed, `off` included. `summary` counts every status, zeros included, in the order `within`, `over`, `grandfathered`, `excepted`, `incomplete`, `no_data`, `unsupported`, `unreachable`, `would_deactivate`, `skipped`. Durations are written as in `backtest.toml` (`5m`, `2h`, `1d`) and instants in RFC 3339. The document validates against the `BacktestReport` schema of `opentide --json commands`.
 
-`--samples N` adds a `samples` list to a result, `[{"key": ["host-1", "alice"], "alerts": 212}]`. Without it the key is absent.
+`--samples N` adds a `samples` list to a result, `[{"key": ["host-1", "alice"], "alerts": 212}]`, the top N values, most alerts first. Without it, and for a result that has no keys, the key is absent.
 
 ### Markdown
 

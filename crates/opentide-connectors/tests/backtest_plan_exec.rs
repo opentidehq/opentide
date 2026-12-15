@@ -173,6 +173,7 @@ fn measure(plan: &Plan, extracted: &Extracted, fake: &Fake) -> Measurement {
         window: &window,
         budget: None,
         cache: &NoCache,
+        samples: 0,
     };
     tokio::runtime::Builder::new_current_thread()
         .enable_time()
