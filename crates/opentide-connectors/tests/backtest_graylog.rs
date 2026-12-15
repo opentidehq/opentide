@@ -2057,7 +2057,8 @@ async fn buckets_on_another_clock_send_the_chunk_to_a_request_per_bin_and_are_ne
     assert_eq!(stand.bodies().await.len(), 3);
 }
 
-/// An off-grid bucket with no message is nothing to drop: no fallback.
+/// An off-grid bucket with no message (at 10:15 of a half-hour grid, and at the
+/// window's own end) is nothing to drop: no fallback, one request.
 #[tokio::test]
 async fn an_off_grid_bucket_with_no_message_is_ignored() {
     let stand = Stand::new().await;
@@ -2071,6 +2072,30 @@ async fn an_off_grid_bucket_with_no_message_is_ignored() {
         .unwrap();
     assert_eq!(bins.bins, [bin_at("2026-12-01T10:00:00Z", 5)]);
     assert_eq!(stand.bodies().await.len(), 1);
+}
+
+/// A key with a fraction of a second is not on the grid, whatever the second.
+#[tokio::test]
+async fn a_bucket_keyed_at_a_fraction_of_a_second_is_off_the_grid() {
+    let stand = Stand::new().await;
+    stand
+        .serve_when(
+            AGGREGATE,
+            json!({"group_by": [{"timeunit": "30m"}]}),
+            "buckets_fractional_second",
+        )
+        .await;
+    stand.serve(AGGREGATE, "count_events").await;
+    let bins = backtester(Caps::default())
+        .bins(
+            stand.cx(),
+            &bins_over(1800, window("2026-12-01T10:00:00Z", "2026-12-01T11:00:00Z")),
+        )
+        .await
+        .unwrap();
+    // The bucketed request, then a request for each of the two bins.
+    assert_eq!(stand.bodies().await.len(), 3);
+    assert_eq!(bins.bins.len(), 2);
 }
 
 /// Buckets across a chunk boundary of a 14-day span are each mapped to the
@@ -2126,6 +2151,20 @@ async fn a_partial_or_cut_bucketed_read_says_so() {
         .await
         .unwrap();
     assert!(bins.partial);
+    // A partial answer in the window of its only chunk: one request, partial,
+    // its bucket kept (not a per-bin read that says it for it).
+    let stand = Stand::new().await;
+    stand.serve(AGGREGATE, "buckets_partial_in_window").await;
+    let bins = backtester(Caps::default())
+        .bins(
+            stand.cx(),
+            &bins_over(300, window("2026-12-01T00:00:00Z", "2026-12-02T00:00:00Z")),
+        )
+        .await
+        .unwrap();
+    assert!(bins.partial && !bins.truncated);
+    assert_eq!(bins.bins, [bin_at("2026-12-01T10:00:00Z", 5)]);
+    assert_eq!(stand.bodies().await.len(), 1);
     // The second chunk is cut by the gateway: what was read is kept.
     let stand = Stand::new().await;
     stand

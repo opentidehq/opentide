@@ -1000,7 +1000,11 @@ impl GraylogBacktest {
             return Ok(Flow::Stop);
         };
         let seconds = run.width.as_secs();
-        let on_grid = |at: Timestamp| at.as_second().checked_rem(seconds) == Some(0);
+        // A bucket is on the grid at a whole second that is a multiple of the
+        // width: a key with a fraction of a second is another clock's.
+        let on_grid = |at: Timestamp| {
+            at.subsec_nanosecond() == 0 && at.as_second().checked_rem(seconds) == Some(0)
+        };
         let misplaced = counted.rows.iter().any(|(at, _, count)| {
             *count > 0 && at.is_none_or(|at| !on_grid(at) || at < window.start || at >= window.end)
         });
