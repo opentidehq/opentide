@@ -109,7 +109,6 @@ fn shown_results(report: &render::Report) -> Vec<BacktestResult> {
     render::redacted(&sorted, &report.secrets)
 }
 
-/// The failure code and message of a run with a result at `error`.
 /// How many results were measured: every one but those nothing was counted
 /// for (`skipped`, `unsupported`, `unreachable`).
 fn measured(results: &[BacktestResult]) -> usize {
@@ -124,6 +123,7 @@ fn measured(results: &[BacktestResult]) -> usize {
         .count()
 }
 
+/// The failure code and message of a run with a result at `error`.
 fn failure(results: &[BacktestResult]) -> (&'static str, String) {
     let at_error: Vec<&BacktestResult> = results
         .iter()
@@ -196,12 +196,11 @@ mod tests {
         }
     }
 
-    /// The code says what failed: a result over its budget (or that would
-    /// deactivate the rule) is `backtest_over_budget`, and only results that
-    /// could not be measured are `backtest_unmeasured`.
+    /// Each status that something was counted for is measured, and each of
+    /// the three that nothing was counted for is not, alone and in a mix.
     #[test]
     fn only_a_result_something_was_counted_for_is_measured() {
-        let all = [
+        for status in [
             Status::Within,
             Status::Over,
             Status::Grandfathered,
@@ -209,17 +208,28 @@ mod tests {
             Status::Incomplete,
             Status::NoData,
             Status::WouldDeactivate,
-        ];
-        let measured_all: Vec<_> = all.iter().map(|s| result(*s, Level::Off)).collect();
-        assert_eq!(measured(&measured_all), 7);
-        let not: Vec<_> = [Status::Skipped, Status::Unsupported, Status::Unreachable]
-            .iter()
-            .map(|s| result(*s, Level::Off))
-            .collect();
-        assert_eq!(measured(&not), 0);
+        ] {
+            assert_eq!(measured(&[result(status, Level::Off)]), 1, "{status:?}");
+        }
+        for status in [Status::Skipped, Status::Unsupported, Status::Unreachable] {
+            assert_eq!(measured(&[result(status, Level::Off)]), 0, "{status:?}");
+        }
+        assert_eq!(
+            measured(&[
+                result(Status::Within, Level::Off),
+                result(Status::Unreachable, Level::Warning),
+                result(Status::Skipped, Level::Off),
+                result(Status::Unsupported, Level::Info),
+                result(Status::Over, Level::Error),
+            ]),
+            2
+        );
         assert_eq!(measured(&[]), 0);
     }
 
+    /// The code says what failed: a result over its budget (or that would
+    /// deactivate the rule) is `backtest_over_budget`, and only results that
+    /// could not be measured are `backtest_unmeasured`.
     #[test]
     fn the_failure_code_names_what_failed() {
         let code = |results: Vec<BacktestResult>| failure(&results).0;
