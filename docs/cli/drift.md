@@ -239,7 +239,7 @@ When more than one applies, the first of `drift_fix_failed`, `drift_fix_invalid`
 | `no_file` | the file the object lives in is not there |
 | `no_object` | the repository has no such object |
 | `no_policy` | the tenant has no such policy table |
-| `no_reverse_mapping` | the field is the platform's own, or a value opentide does not send |
+| `no_reverse_mapping` | no 1:1 mapping writes this field back to the repository |
 | `no_tenant` | the tenant is not configured |
 | `interrupted` | the run was interrupted before this deploy started |
 | `not_compared` | the deploy would send an object that was not compared: `--kind` left its kind out, or it could not be read |
