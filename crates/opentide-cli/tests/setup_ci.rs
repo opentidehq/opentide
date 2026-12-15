@@ -1723,3 +1723,118 @@ fn a_run_that_only_removes_the_drift_file_says_so() {
         "{stdout}"
     );
 }
+
+/// The text of `text` from the first `start` to the next `end` after it.
+fn between<'a>(text: &'a str, start: &str, end: &str) -> &'a str {
+    let from = text
+        .find(start)
+        .unwrap_or_else(|| panic!("{start}\n{text}"));
+    let rest = &text[from..];
+    &rest[..rest[start.len()..]
+        .find(end)
+        .map_or(rest.len(), |at| at + start.len())]
+}
+
+/// The lines of the job that starts at the line `header`, up to the next line
+/// indented as little as it is.
+fn job_of<'a>(text: &'a str, header: &str) -> &'a str {
+    let from = text
+        .find(header)
+        .unwrap_or_else(|| panic!("{header}\n{text}"));
+    let indent = header.len() - header.trim_start().len();
+    let rest = &text[from..];
+    let mut end = rest.len();
+    let mut offset = 0;
+    for (number, line) in rest.split_inclusive('\n').enumerate() {
+        let leading = line.len() - line.trim_start().len();
+        if number > 0 && !line.trim().is_empty() && leading <= indent {
+            end = offset;
+            break;
+        }
+        offset += line.len();
+    }
+    &rest[..end]
+}
+
+/// The CrowdStrike tenant `falcon`, with `table` after its `setup`.
+fn falcon_workspace(table: &str) -> (tempfile::TempDir, std::path::PathBuf) {
+    let (scratch, ws) = tide_corpus();
+    std::fs::write(
+        ws.join(".opentide/configurations/platforms/crowdstrike.toml"),
+        format!("[platform]\nenabled = true\n\n[[tenants]]\nname = \"falcon\"\n[tenants.setup]\napi = \"https://api.crowdstrike.invalid\"\ncustomer_id = \"cid\"\nclient_id = \"$FALCON_ID\"\nclient_secret = \"$FALCON_SECRET\"\n{table}"),
+    )
+    .unwrap();
+    (scratch, ws)
+}
+
+/// A tenant's `[tenants.backtest]` credential is the one the backtest step
+/// maps and the header lists; the deploy steps keep the `setup`'s, and a
+/// tenant with no table falls back to its `setup`'s, on every provider.
+#[test]
+fn the_backtest_step_maps_the_tenants_backtest_credential() {
+    let table = "[tenants.backtest]\nclient_id = \"$FALCON_RO_ID\"\nclient_secret = \"$FALCON_RO_SECRET\"\n";
+    for (with_table, step_names, other_names) in [
+        (
+            true,
+            ["FALCON_RO_ID", "FALCON_RO_SECRET"],
+            ["FALCON_ID", "FALCON_SECRET"],
+        ),
+        (
+            false,
+            ["FALCON_ID", "FALCON_SECRET"],
+            ["FALCON_RO_ID", "FALCON_RO_SECRET"],
+        ),
+    ] {
+        let (_scratch, ws) = falcon_workspace(if with_table { table } else { "" });
+        for provider in ["github", "gitlab", "azure"] {
+            let words = ["setup", "ci", provider, "--default-branch", "main", "--yes"];
+            let (code, stdout, stderr) = opentide(&ws, &words);
+            assert_eq!(code, 0, "{provider}: {stdout}{stderr}");
+            let path = match provider {
+                "github" => ".github/workflows/opentide.yml",
+                "gitlab" => ".gitlab-ci.yml",
+                _ => "azure-pipelines.yml",
+            };
+            let text = std::fs::read_to_string(ws.join(path)).unwrap();
+            // The header lists the backtest credential, and the deploy
+            // credential the deploy steps still map.
+            for name in ["FALCON_ID", "FALCON_SECRET"] {
+                assert!(text.contains(&format!("#   {name}\n")), "{provider} {name}");
+            }
+            assert_eq!(
+                text.contains("#   FALCON_RO_ID\n"),
+                with_table,
+                "{provider}"
+            );
+            let step = match provider {
+                "github" => between(
+                    &text,
+                    "- name: Backtest crowdstrike rules",
+                    "- name: Summarise",
+                ),
+                "gitlab" => between(&text, "\nvalidate_backtest_crowdstrike:", "\n\n"),
+                _ => between(&text, "- job: validate_backtest_crowdstrike", "- job:"),
+            };
+            let deploy = match provider {
+                "github" => job_of(&text, "  deploy_production:"),
+                "gitlab" => "",
+                _ => job_of(&text, "      - deployment: deploy_production"),
+            };
+            if provider == "gitlab" {
+                // GitLab maps no variable: its CI/CD variables are the
+                // environment, and the header tells which to set.
+                assert!(!step.contains("FALCON"), "{step}");
+                continue;
+            }
+            for name in step_names {
+                assert!(step.contains(name), "{provider} {name}\n{step}");
+            }
+            for name in other_names {
+                assert!(!step.contains(name), "{provider} {name}\n{step}");
+            }
+            // The deploy keeps the `setup`'s credential, table or not.
+            assert!(deploy.contains("FALCON_SECRET"), "{provider}");
+            assert!(!deploy.contains("FALCON_RO_SECRET"), "{provider}");
+        }
+    }
+}

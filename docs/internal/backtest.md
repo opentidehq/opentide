@@ -159,7 +159,7 @@ backtester returns rows.
 
 ### What the facade promises
 
-Nothing, until issue 18 reveals the feature. `Platform::backtester()`, `Platform::alert_store()` and the `backtest` modules of `opentide-compile`, `opentide-analysis` and `opentide-connectors` are `#[doc(hidden)]`. The `Platform` trait is re-exported by the facade and its `Backtester` types name `opentide-compile`'s, so `scripts/ci/changes.py` still lists `opentide-compile` in `FACADE_SOURCES` (the facade's semver check needs it while the types are reachable); remove it with the hiding if 18 does not need it.
+Nothing yet: the reveal (#3667) unhid the command, the MCP tool and the SDKs, not these extension points. `Platform::backtester()`, `Platform::alert_store()` and the `backtest` modules of `opentide-compile`, `opentide-analysis` and `opentide-connectors` are `#[doc(hidden)]`. The `Platform` trait is re-exported by the facade and its `Backtester` types name `opentide-compile`'s, so `scripts/ci/changes.py` still lists `opentide-compile` in `FACADE_SOURCES` (the facade's semver check needs it while the types are reachable).
 
 ### Read-only by construction
 
@@ -366,7 +366,7 @@ planner's count query; `source_events` sends it as given). The count is read fro
 `done`, or any `meta.warnings`, is `partial`; `timeout` is also `truncated`. A cut chunk (`408`, `502`, `503`,
 `504`, no answer in 90 s) is never sent again and is `truncated`; with no chunk answered it is `Inconclusive`.
 Only a `429` is sent again, on the pacer, after its `Retry-After` or `X-RateLimit-Reset`. A condition on `sum`,
-`max` or `count_distinct` is the extractor's (04c), not this file's. **Unverified until issue 18 records them:**
+`max` or `count_distinct` is the extractor's (04c), not this file's. **Unverified until a tenant records them:**
 the aggregate's `to` is taken as inclusive (a request asks `end` less a millisecond), buckets are anchored at
 `from`, a facet's limit is 1,000 (100 with several), and Logs Aggregate allows a few hundred requests an hour
 (the pace is 250). The capability stays `no`.
@@ -1010,8 +1010,8 @@ exactly those stages. A text that does not parse, or has a command that writes (
 ## 11f. The Graylog backtester
 
 Issue [#3654](https://github.com/opentidehq/opentide/issues/3654) fills `crates/opentide-connectors/src/backtest/graylog.rs`;
-its stand-in tests are `tests/backtest_graylog.rs`, its fixtures `tests/fixtures/backtest/graylog/` (all `synthetic`, so
-the capability stays `no` until issue 18).
+its stand-in tests are `tests/backtest_graylog.rs`, its fixtures `tests/fixtures/backtest/graylog/` (all `synthetic`; the
+flip to `Available` rests on them, and tenant calibration is the maintainer's, after release).
 
 - **Rows** are `POST /api/search/messages`, sorted by `gl2_message_id` (a total order, so `from` offsets never skip or repeat messages of one millisecond; rows are put in time order after), `Caps::page` (1,000) at a time with `from`/`size`, until an empty page (a short page is not proof of the last: the answer has no total). A message missing a `group_by` field is dropped, as Graylog's own aggregation does. OpenSearch
   answers at most `result_window` (10,000) rows of one query, so a window whose pages fill it is split at its middle and

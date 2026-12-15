@@ -60,9 +60,10 @@ impl Manifest {
     }
 }
 
-/// The tools the server lists: the manifest's, and `backtest_rule` once a
-/// backtest has shipped (`advertised`). Until then the tool answers
-/// `operation_unsupported` and is not listed, so no client plans around it.
+/// The tools the server lists: the manifest's, and `backtest_rule` while a
+/// platform's backtest is available (`advertised`). If none were, the tool
+/// would answer `operation_unsupported` and not be listed, so no client plans
+/// around it.
 fn listed_tools(manifest: &ListToolsResult, advertised: bool) -> ListToolsResult {
     let mut listed = manifest.clone();
     if advertised && let Ok(tool) = from_value(super::backtest::definition()) {

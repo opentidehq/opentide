@@ -48,6 +48,7 @@ fn options(provider: Provider, drift: bool) -> Options {
         drift_options: DriftOptions::default(),
         backtest: false,
         backtest_platforms: Vec::new(),
+        backtest_credentials: IndexMap::new(),
         user_region: None,
     }
 }

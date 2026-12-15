@@ -82,6 +82,7 @@ fn options(inputs: &toml::Table) -> Options {
         // recorded pipelines are today's, byte for byte (#3662).
         backtest: true,
         backtest_platforms: Vec::new(),
+        backtest_credentials: IndexMap::new(),
         user_region: None,
     }
 }

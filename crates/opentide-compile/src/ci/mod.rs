@@ -200,6 +200,12 @@ pub struct Options {
     /// platform outside it gets no step, so with none the pipeline is the
     /// one written before the step existed.
     pub backtest_platforms: Vec<String>,
+    /// For each enabled platform that has tenants, the variables a backtest
+    /// of those tenants needs: each tenant's `[tenants.backtest]` credential
+    /// where it has one, else its `setup`'s (the connectors' `backtest_setup`
+    /// merge), so the backtest step maps a read-only credential and not the
+    /// deploy one. A platform with no entry uses [`Options::credentials`].
+    pub backtest_credentials: IndexMap<String, Vec<String>>,
     /// What sits between the markers of the pipeline's user-owned region
     /// ([`USER_BEGIN`], [`USER_END`]), as [`user_region`] read it from the
     /// file being replaced; `None` for an empty region.
@@ -1115,6 +1121,28 @@ pub fn platform_secret_names(options: &Options, platform: &str) -> Vec<String> {
     )
 }
 
+/// The variables the backtest step of `platform` maps, sorted: the tenants'
+/// backtest credentials ([`Options::backtest_credentials`]), else
+/// [`platform_secret_names`]. Deploy and query steps keep the `setup`'s.
+pub fn backtest_secret_names(options: &Options, platform: &str) -> Vec<String> {
+    match options.backtest_credentials.get(platform) {
+        Some(names) => mappable(names.clone()),
+        None => platform_secret_names(options, platform),
+    }
+}
+
+/// Every variable the pipeline's header lists: [`secret_names`] and the
+/// backtest steps' ([`backtest_secret_names`]) of the platforms that get one.
+pub fn header_secret_names(options: &Options) -> Vec<String> {
+    let mut names = secret_names(options);
+    for platform in backtest_steps(options) {
+        names.extend(backtest_secret_names(options, platform));
+    }
+    names.sort();
+    names.dedup();
+    names
+}
+
 /// The variables the deploy steps map, sorted: [`platform_secret_names`] of
 /// every platform the repository enables, as a deploy reaches each of them.
 /// A platform it does not enable contributes nothing.
@@ -1265,8 +1293,9 @@ fn references(text: &str) -> Vec<String> {
     found
 }
 
-/// The tenants a platform file configures. A file that is not TOML has none.
-fn tenants_of(text: &str) -> Vec<toml::Value> {
+/// The tenants a platform file configures, as written. A file that is not
+/// TOML has none.
+pub fn tenants_of(text: &str) -> Vec<toml::Value> {
     let text = text.strip_prefix('\u{feff}').unwrap_or(text);
     let Ok(document) = text.parse::<toml::Table>() else {
         return Vec::new();
@@ -1840,7 +1869,7 @@ fn backtest_values(options: &Options) -> Vec<Value> {
                 report => backtest_report(platform),
                 gitlab_script => gitlab_backtest_script(platform),
                 azure_script => azure_backtest_script(platform),
-                secrets => platform_secret_names(options, platform),
+                secrets => backtest_secret_names(options, platform),
             }
         })
         .collect()
@@ -1854,7 +1883,8 @@ fn backtest_values(options: &Options) -> Vec<Value> {
 fn values(options: &Options) -> Value {
     let branch = options.default_branch.as_str();
     let quoted_branch = shell_word(branch).into_owned();
-    let header_names = secret_names(options);
+    let header_names = header_secret_names(options);
+    let deploy_names = secret_names(options);
     let drift_names = drift_secret_names(options);
     let header = header(options, &header_names);
     let restore = match options.provider {
@@ -1891,7 +1921,7 @@ fn values(options: &Options) -> Value {
     };
     context! {
         header => header,
-        credentials => header_names,
+        credentials => deploy_names,
         sharing_credentials => sharing_names(options),
         branch => branch,
         quoted_branch => quoted_branch,
@@ -2120,6 +2150,7 @@ mod tests {
             drift_options: DriftOptions::default(),
             backtest: false,
             backtest_platforms: Vec::new(),
+            backtest_credentials: IndexMap::new(),
             user_region: None,
         }
     }

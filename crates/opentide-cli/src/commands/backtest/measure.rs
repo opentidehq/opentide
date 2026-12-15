@@ -593,7 +593,7 @@ async fn measure_head(
         .registry
         .get(entry.platform.as_str())
         .and_then(|platform| platform.backtester())
-        .ok_or_else(|| Failed::Unsupported(format!("{} has no backtest yet", entry.platform)))?;
+        .ok_or_else(|| Failed::Unsupported(format!("{} has no backtest", entry.platform)))?;
     measure_rule(
         shared,
         entry,

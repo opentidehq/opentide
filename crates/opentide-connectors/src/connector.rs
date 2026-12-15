@@ -1838,12 +1838,17 @@ pub trait Platform: Send + Sync {
         None
     }
     /// Its read-only backtester (`opentide backtest`); `None` where no
-    /// backtester is implemented (`unsupported`, never a count).
+    /// backtester is implemented (`unsupported`, never a count). An extension
+    /// point the facade does not yet promise: its types live in modules that
+    /// are hidden from the documentation.
+    #[doc(hidden)]
     fn backtester(&self) -> Option<&dyn crate::backtest::Backtester> {
         None
     }
     /// Its alert store, which `opentide backtest --calibrate` counts the real
-    /// alerts of a deployed rule in; `None` where none is read.
+    /// alerts of a deployed rule in; `None` where none is read. An extension
+    /// point the facade does not yet promise, as [`Platform::backtester`] is.
+    #[doc(hidden)]
     fn alert_store(&self) -> Option<&dyn crate::backtest::AlertStore> {
         None
     }
