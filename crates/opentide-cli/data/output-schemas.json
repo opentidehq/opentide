@@ -1105,6 +1105,7 @@
           "items": {
             "enum": [
               "clipped",
+              "retention_unknown",
               "sampled",
               "streaming",
               "retention_limit",

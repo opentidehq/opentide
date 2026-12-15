@@ -390,7 +390,7 @@ export interface BacktestResult {
   /** Why the count may be too low. */
   lower_bound: Array<'truncated' | 'aborted' | 'partial' | 'timed_out' | 'quota_exhausted'>
   /** What else a reader should know. */
-  notes: Array<'clipped' | 'sampled' | 'streaming' | 'retention_limit' | 'self_check_mismatch' | 'time_relative_query' | 'state_reset' | 'exception_pending' | 'exception_expired' | 'config_changed' | 'job_may_remain'>
+  notes: Array<'clipped' | 'retention_unknown' | 'sampled' | 'streaming' | 'retention_limit' | 'self_check_mismatch' | 'time_relative_query' | 'state_reset' | 'exception_pending' | 'exception_expired' | 'config_changed' | 'job_may_remain'>
   /** How many queries were sent. */
   queries_sent: number
   /** The base version's measurement, when compared with one. */

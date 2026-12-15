@@ -3052,6 +3052,8 @@ fn a_refused_or_lost_retention_request_means_no_clip_and_not_a_failed_run() {
         assert_eq!(measured.alerts, 3, "{name}");
         assert_eq!(measured.window, window(), "{name}: not clipped");
         assert_eq!(measured.lower_bound, [], "{name}");
+        // Said, not silent: a day before the data begins counts as quiet.
+        assert_eq!(measured.notes, [Note::RetentionUnknown], "{name}");
         assert_eq!(
             measured.queries_sent, 1,
             "{name}: the retention request is not a search"
@@ -3447,7 +3449,8 @@ fn retention_is_read_with_one_request() {
     let read = on_paused_clock(read_retention(&fake, rig.cx(), None, &[]));
     assert_eq!(read, Ok(Some(Duration::from_hours(24 * 5))));
     assert_eq!(fake.retention_calls.load(Ordering::SeqCst), 1);
-    let silent = fake_of(THREE_DAYS);
+    let mut silent = fake_of(THREE_DAYS);
+    silent.retention = None;
     let rig = Rig::new("read-retention-none");
     assert_eq!(
         on_paused_clock(read_retention(&silent, rig.cx(), None, &[])),
@@ -3543,6 +3546,60 @@ fn an_execution_given_the_retention_does_not_ask_again() {
     .unwrap();
     assert_eq!(known.retention_calls.load(Ordering::SeqCst), 0);
     assert_ne!(clipped.window, window, "clipped to where the data begins");
+}
+
+/// `execute_known` of the folded plan with `retention` as the command reads it.
+fn run_known(name: &str, retention: Option<Duration>) -> Measurement {
+    let extracted = extracted();
+    let window = window();
+    let fake = fake_of(THREE_DAYS);
+    on_paused_clock(execute_known(
+        &fake,
+        Rig::new(name).cx(),
+        &folded_one(14),
+        ExecInput {
+            extracted: &extracted,
+            window: &window,
+            budget: None,
+            cache: &NoCache,
+            samples: 0,
+        },
+        retention,
+    ))
+    .unwrap()
+}
+
+#[test]
+fn a_retention_that_could_not_be_read_is_a_note_and_a_known_one_is_not() {
+    // The command reads the retention before it executes: an unknown one is
+    // `None`, whether the tenant refused it, answered it partly (Splunk's
+    // `WARN` that `rest` ran on the local instance only) or cannot say.
+    let unknown = run_known("retention-unknown", None);
+    assert_eq!(unknown.notes, [Note::RetentionUnknown]);
+    assert_eq!(unknown.window, window(), "nothing was clipped");
+    assert_eq!(unknown.lower_bound, [], "a note, never a lower bound");
+    let known = run_known("retention-known", Some(Duration::from_hours(24 * 3650)));
+    assert_eq!(known.notes, []);
+    // A tenant that is asked and says nothing is unknown too.
+    let mut silent = fake_of(THREE_DAYS);
+    silent.retention = None;
+    let extracted = extracted();
+    let window = window();
+    let asked = on_paused_clock(execute_with(
+        &silent,
+        Rig::new("retention-silent").cx(),
+        &folded_one(14),
+        ExecInput {
+            extracted: &extracted,
+            window: &window,
+            budget: None,
+            cache: &NoCache,
+            samples: 0,
+        },
+        &per_row,
+    ))
+    .unwrap();
+    assert_eq!(asked.notes, [Note::RetentionUnknown]);
 }
 
 // ---- --samples: the top grouping values ---------------------------------
