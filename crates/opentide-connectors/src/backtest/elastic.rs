@@ -441,10 +441,14 @@ async fn data_age(
             }),
         )
         .await?;
-        // A refused, partial or unreadable answer says nothing of where the data
-        // starts: the retention is unknown, never a guess from the others.
-        let Ok(value) = read(&answer, tenant, "data start") else {
-            return Ok(None);
+        // A credential the tenant does not accept is the tenant's, not this
+        // search's: it halts the tenant at once, as every other request does.
+        // A refused (403), partial or unreadable answer says nothing of where
+        // the data starts: the retention is unknown, never a guess from the others.
+        let value = match read(&answer, tenant, "data start") {
+            Ok(value) => value,
+            Err(error @ ConnectorError::Authentication { .. }) => return Err(error),
+            Err(_) => return Ok(None),
         };
         if request_partial(&value) {
             return Ok(None);

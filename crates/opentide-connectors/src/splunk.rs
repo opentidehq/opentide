@@ -526,6 +526,8 @@ impl SavedSearch {
             sent == held
                 || normal(key, &sent) == normal(key, held)
                 || matches!((flag(&sent), flag(held)), (Some(sent), Some(held)) if sent == held)
+                // A word Splunk stored as `1` or `0` (`Yes` as a title).
+                || coerced(&sent) == Some(held)
         })
     }
 }
@@ -609,8 +611,10 @@ fn action_requested(settings: &Object, name: &str) -> bool {
 /// An action's *parameters* (`action.email.subject`,
 /// `action.notable.param.*`) are not here: they are inherited from
 /// `alert_actions.conf`, which an organisation customises and Enterprise
-/// Security ships its own values for, so an omitted one is the tenant's,
-/// whether the action is on or off.
+/// Security ships its own values for. A parameter of [`EMITTED_PARAMETERS`]
+/// of an action the rule turns on is the tenant's configured default, read
+/// from `alert_actions` once per run; any other omitted one, and every one of
+/// an action left off, is the tenant's.
 ///
 /// Check each line against the version of the tenant before relying on it.
 /// Left out, so the tenant's when omitted and not written: an action's
@@ -694,6 +698,20 @@ fn is_send_time(field: &str) -> bool {
         .strip_prefix(SEND_TIME)
         .and_then(|rest| rest.strip_suffix('>'))
         .is_some_and(|name| !name.is_empty() && name.chars().all(|c| c.is_ascii_lowercase()))
+}
+
+/// What Splunk stores for a text setting whose value is one of the words it
+/// reads as a boolean: `t`, `true` and `yes` (any case) are stored as `1`,
+/// `f`, `false` and `no` as `0`, in every text setting (a title, a
+/// description, a subject, the `search`), not only in the flags. Exact, with
+/// no trimming; `y`, `n`, `on`, `off` and any other text are kept as sent.
+/// Recorded on Splunk Enterprise 10.6.1.1 (`tests/fixtures/splunk/README.md`).
+fn coerced(sent: &str) -> Option<&'static str> {
+    match sent.to_ascii_lowercase().as_str() {
+        "t" | "true" | "yes" => Some("1"),
+        "f" | "false" | "no" => Some("0"),
+        _ => None,
+    }
 }
 
 /// A Splunk boolean as text (`1`, `true`, `0`, `false`, any case), for
@@ -2021,6 +2039,14 @@ pub fn explain_with(
                 .iter()
                 .map(|(key, value)| {
                     let mut shown = text(value);
+                    // A word Splunk stored as `1` or `0` is shown as the tenant
+                    // holds it, not as a difference.
+                    if let (Some(coerced), Some(Json::Str(there))) =
+                        (coerced(&shown), other.get(key))
+                        && there == coerced
+                    {
+                        shown = coerced.to_owned();
+                    }
                     // The send's own minute is not the repository's.
                     if let (SEND_TIME_KEY, Some(Json::Str(there))) = (key.as_str(), other.get(key))
                         && shown.contains(SEND_TIME)
@@ -2203,6 +2229,58 @@ mod tests {
         let mut listed = sent;
         listed.insert("alert.severity".into(), Json::Array(vec![Json::Int(5)]));
         assert!(!saved.holds(&listed));
+    }
+
+    /// Splunk stores the words it reads as booleans in any text setting as `1`
+    /// or `0` (a description `Yes` comes back `1`), so a deploy of it is held
+    /// and drift sees no difference. Recorded on Splunk Enterprise 10.6.1.1;
+    /// every other word is kept as sent, so it differs from `1` and `0`.
+    #[test]
+    fn a_word_splunk_stored_as_a_boolean_is_held() {
+        let held = |value: &str| SavedSearch {
+            path: "saved/searches/r".into(),
+            search: Some("index=main".into()),
+            content: vec![
+                ("search".into(), "index=main".into()),
+                ("description".into(), value.into()),
+            ],
+        };
+        let sent = |word: &str| -> Object {
+            [
+                ("search".to_owned(), Json::Str("index=main".into())),
+                ("description".to_owned(), Json::Str(word.into())),
+            ]
+            .into_iter()
+            .collect()
+        };
+        let on = ["t", "T", "true", "True", "TRUE", "yes", "Yes", "YES"];
+        let off = ["f", "F", "false", "False", "FALSE", "no", "No", "NO"];
+        for word in on {
+            assert!(held("1").holds(&sent(word)), "{word} is stored as 1");
+            assert!(!held("0").holds(&sent(word)), "{word} is not 0");
+            assert!(
+                explain(&held("1"), &sent(word)).is_empty(),
+                "{word} explained"
+            );
+        }
+        for word in off {
+            assert!(held("0").holds(&sent(word)), "{word} is stored as 0");
+            assert!(!held("1").holds(&sent(word)), "{word} is not 1");
+            assert!(
+                explain(&held("0"), &sent(word)).is_empty(),
+                "{word} explained"
+            );
+        }
+        // Kept as sent by Splunk: not a boolean, so not `1` or `0`.
+        for word in [
+            "y", "Y", "on", "On", "ON", "n", "N", "off", "Off", "OFF", " yes", "yes ", "truee",
+            "2", "enabled",
+        ] {
+            assert!(!held("1").holds(&sent(word)), "{word} stays as sent");
+            assert!(!held("0").holds(&sent(word)), "{word} stays as sent");
+            assert!(held(word).holds(&sent(word)), "{word} is held as sent");
+        }
+        assert!(!explain(&held("1"), &sent("on")).is_empty());
     }
 
     /// The tenant answers a saved search as disabled when its `disabled` is

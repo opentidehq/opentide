@@ -2802,6 +2802,42 @@ async fn a_refused_or_partial_data_start_is_retention_unknown_and_the_rule_is_me
     }
 }
 
+/// A credential the tenant does not accept on the data-start search halts the
+/// tenant: `unreachable`, `credentials`, never `retention_unknown` with the rule
+/// measured as if the credential were fine.
+#[tokio::test]
+async fn an_unaccepted_credential_on_the_data_start_halts_the_tenant() {
+    use opentide_compile::backtest::Window;
+    let stand = Stand::new().await;
+    get_view(&stand, "data_view_ok").await;
+    stand.post("/sysmon-*,audit-*/_search", "lucene_rows").await;
+    Mock::given(method("POST"))
+        .and(path("/logs-*/_search"))
+        .respond_with(ResponseTemplate::new(401).set_body_json(json!({"error": "vendor-words"})))
+        .mount(&stand.server)
+        .await;
+    let error = run_replay_over(&stand, Window::ending_before(jiff::Timestamp::now(), 14))
+        .await
+        .unwrap_err();
+    assert!(
+        matches!(
+            &error,
+            ExecError::Connector(ConnectorError::Authentication { .. })
+        ),
+        "{error:?}"
+    );
+    assert_eq!(error.reason(), "credentials");
+    // The data-start search was sent once and its 401 was the answer of the run
+    // (not `retention_unknown`); the rule's search goes beside it, as the source
+    // count's does, and nothing is sent again after the halt.
+    let received = stand.received().await;
+    let starts = received
+        .iter()
+        .filter(|request| request.ends_with("/logs-*/_search"))
+        .count();
+    assert_eq!(starts, 1, "{received:?}");
+}
+
 /// The window is clipped to where the data starts: the youngest of the tenant's
 /// index patterns' oldest events, through the executor, with the note `clipped`.
 /// (The plan here is built by hand with no source of its own, so the rule reads
