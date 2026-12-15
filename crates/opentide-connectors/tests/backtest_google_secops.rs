@@ -88,6 +88,8 @@ struct Opts {
     token: Option<(u16, serde_json::Value)>,
     project: &'static str,
     mode: Mode,
+    /// The quota project of the credentials file (`quota_project_id`).
+    quota: Option<&'static str>,
 }
 
 impl Default for Opts {
@@ -105,6 +107,7 @@ impl Default for Opts {
             )),
             project: "acme-secops",
             mode: Mode::Required,
+            quota: None,
         }
     }
 }
@@ -134,15 +137,14 @@ impl Stand {
                     .respond_with(ResponseTemplate::new(*status).set_body_json(body))
                     .mount(&server)
                     .await;
-                std::fs::write(
-                    &adc,
-                    serde_json::json!({
-                        "type": "authorized_user", "client_id": "cid", "client_secret": "cs",
-                        "refresh_token": "rt", "token_uri": format!("{}/token", server.uri()),
-                    })
-                    .to_string(),
-                )
-                .unwrap();
+                let mut credentials = serde_json::json!({
+                    "type": "authorized_user", "client_id": "cid", "client_secret": "cs",
+                    "refresh_token": "rt", "token_uri": format!("{}/token", server.uri()),
+                });
+                if let Some(quota) = opts.quota {
+                    credentials["quota_project_id"] = quota.into();
+                }
+                std::fs::write(&adc, credentials.to_string()).unwrap();
                 adc.to_str().unwrap().to_owned()
             }
             None => directory
@@ -552,6 +554,78 @@ async fn a_detection_seen_twice_is_one_and_one_with_no_id_is_itself() {
         .unwrap();
     // `de_0001` twice is one; the two with no id are two.
     assert_eq!(out.alerts.len(), 3);
+}
+
+/// The ids of detections `ids` (`""` for none) at one time each, as an answer.
+fn answer_of(ids: &[&str]) -> serde_json::Value {
+    let detections: Vec<serde_json::Value> = ids
+        .iter()
+        .map(|id| {
+            let mut detection = serde_json::json!({"detectionTime": "2026-12-01T10:00:00Z"});
+            if !id.is_empty() {
+                detection["id"] = (*id).into();
+            }
+            detection
+        })
+        .collect();
+    serde_json::json!([{"detections": detections, "progressPercent": 100}])
+}
+
+/// A detection id seen again is the same detection: with nothing else in the
+/// answer, `d1` twice and `d2` once are two alerts, not three.
+#[tokio::test]
+async fn an_id_seen_again_is_counted_once_when_no_detection_lacks_one() {
+    let stand = Stand::new().await;
+    stand.run_answers(200, answer_of(&["d1", "d1", "d2"])).await;
+    let out = stand
+        .native(window("2026-12-01T00:00:00Z", "2026-12-02T00:00:00Z"))
+        .await
+        .unwrap();
+    assert_eq!(out.alerts.len(), 2);
+}
+
+/// A detection with no id is itself: three of them are three alerts.
+#[tokio::test]
+async fn detections_with_no_id_are_each_counted_when_every_one_lacks_an_id() {
+    let stand = Stand::new().await;
+    stand.run_answers(200, answer_of(&["", "", ""])).await;
+    let out = stand
+        .native(window("2026-12-01T00:00:00Z", "2026-12-02T00:00:00Z"))
+        .await
+        .unwrap();
+    assert_eq!(out.alerts.len(), 3);
+}
+
+/// The credentials' quota project is sent as `x-goog-user-project`, and a
+/// tenant with none sends no such header.
+#[tokio::test]
+async fn the_quota_project_is_sent_as_x_goog_user_project_when_the_credentials_have_one() {
+    for (quota, expected) in [
+        (Some("billing-project"), Some("billing-project")),
+        (None, None),
+    ] {
+        let stand = Stand::with(Opts {
+            quota,
+            ..Opts::default()
+        })
+        .await;
+        stand.serve("test_rule_empty").await;
+        stand
+            .native(window("2026-12-01T00:00:00Z", "2026-12-02T00:00:00Z"))
+            .await
+            .unwrap();
+        let requests = stand.server.received_requests().await.unwrap();
+        let call = requests
+            .iter()
+            .find(|request| request.url.path() == RUN)
+            .unwrap();
+        assert_eq!(
+            call.headers
+                .get("x-goog-user-project")
+                .map(|value| value.to_str().unwrap()),
+            expected
+        );
+    }
 }
 
 // ---- the cap ----

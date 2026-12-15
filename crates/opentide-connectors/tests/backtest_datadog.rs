@@ -1898,3 +1898,10 @@ async fn a_span_one_millisecond_wide_is_still_asked() {
     stand.bins(&request).await.unwrap();
     assert_eq!(stand.received().await.len(), 1);
 }
+
+/// A pace prints its name and nothing of its pacer or clock.
+#[test]
+fn a_pace_prints_its_name_only() {
+    let pace = Pace::new(2, Duration::from_secs(60), 2, Arc::new(Recorded::default()));
+    assert_eq!(format!("{pace:?}"), "Pace { .. }");
+}
