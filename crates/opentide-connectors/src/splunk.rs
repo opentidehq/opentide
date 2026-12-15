@@ -819,18 +819,6 @@ impl Splunk {
         cx: TenantContext<'_>,
         name: &str,
     ) -> Result<Option<SavedSearch>, ConnectorError> {
-        self.read_saved_search(cx, name)
-            .await
-            .map_err(|refusal| refusal.error)
-    }
-
-    /// [`Splunk::saved_search`], the failure keeping the HTTP status the
-    /// tenant answered ([`Refusal`]), for the audit's reason.
-    async fn read_saved_search(
-        &self,
-        cx: TenantContext<'_>,
-        name: &str,
-    ) -> Result<Option<SavedSearch>, Refusal> {
         let path = format!(
             "{}saved/searches/{}",
             Self::namespace(cx)?,
@@ -844,17 +832,16 @@ impl Splunk {
         }
         reply.log_failure();
         if reply.failed() {
-            return Err(Refusal::answered(cx, &reply));
+            return Err(refused_call(cx, &reply));
         }
         let found = entries(&reply.answer.body);
         if found.len() > 1 {
-            return Err(Refusal::from(ConnectorError::refused(
+            return Err(ConnectorError::refused(
                 PLATFORM,
                 &cx.tenant.label.tenant,
                 format!("Found multiple entities named {name:?}; please specify a namespace."),
                 None,
-            ))
-            .with_status(reply.answer.status));
+            ));
         }
         Ok(found.first().and_then(SavedSearch::from_entry))
     }
@@ -1009,19 +996,6 @@ impl Splunk {
         uuid: &str,
         keep: &str,
     ) -> Result<Vec<String>, ConnectorError> {
-        self.read_other_saved_searches(cx, uuid, keep)
-            .await
-            .map_err(|refusal| refusal.error)
-    }
-
-    /// [`Splunk::other_saved_searches`], the failure keeping the HTTP status
-    /// the tenant answered ([`Refusal`]).
-    async fn read_other_saved_searches(
-        &self,
-        cx: TenantContext<'_>,
-        uuid: &str,
-        keep: &str,
-    ) -> Result<Vec<String>, Refusal> {
         let query = url::form_urlencoded::Serializer::new(String::new())
             .extend_pairs([("search", uuid), ("count", "0")])
             .finish();
@@ -1029,7 +1003,7 @@ impl Splunk {
         let reply = Self::send(cx, crate::transport::Method::GET, &path, None).await?;
         reply.log_failure();
         if reply.failed() {
-            return Err(Refusal::answered(cx, &reply));
+            return Err(refused_call(cx, &reply));
         }
         let app = Self::app(cx)?;
         // (name, owner) of the marked copies of this app under another name.
@@ -1399,43 +1373,6 @@ fn epoch(at: jiff::Timestamp) -> String {
     )]
     let seconds = at.as_second() as f64 + f64::from(at.subsec_nanosecond()) / 1e9;
     format!("{seconds:.3}")
-}
-
-/// A refused call as the audit reads it: the error, and the HTTP status the
-/// tenant answered when it did. `ConnectorError`'s `Authentication` and
-/// `Refused` carry no status, so the report's reason (`credentials refused
-/// (HTTP 403)`) would lose it.
-struct Refusal {
-    error: ConnectorError,
-    status: Option<u16>,
-}
-
-impl From<ConnectorError> for Refusal {
-    fn from(error: ConnectorError) -> Self {
-        Self {
-            error,
-            status: None,
-        }
-    }
-}
-
-impl Refusal {
-    /// The refusal [`refused_call`] is, with the status of *reply*.
-    fn answered(cx: TenantContext<'_>, reply: &Reply) -> Self {
-        Self::from(refused_call(cx, reply)).with_status(reply.answer.status)
-    }
-
-    fn with_status(mut self, status: u16) -> Self {
-        self.status = Some(status);
-        self
-    }
-
-    /// The failure a report prints: the status the tenant answered sorts it
-    /// ([`AuditError::answered`]), else the error's class alone.
-    fn audit(&self) -> AuditError {
-        self.status
-            .map_or_else(|| AuditError::of(&self.error), AuditError::answered)
-    }
 }
 
 /// A saved search call the tenant refused: a 401 refuses the token, so the
@@ -1904,17 +1841,13 @@ impl crate::connector::Auditor for Splunk {
     ) -> BoxFuture<'a, Result<Audit, AuditError>> {
         Box::pin(async move {
             let held = if request.expect == crate::connector::Expect::Absent {
-                let left = self
-                    .read_other_saved_searches(cx, &request.rule_id, "")
-                    .await
-                    .map_err(|refusal| refusal.audit())?;
+                let left = self.other_saved_searches(cx, &request.rule_id, "").await?;
                 (!left.is_empty()).then(|| Json::Object(Object::new()))
             } else {
                 let (name, _) = expected_settings(&request.body)
                     .ok_or(AuditError::new(AuditFailure::Unreadable))?;
-                self.read_saved_search(cx, &name)
-                    .await
-                    .map_err(|refusal| refusal.audit())?
+                self.saved_search(cx, &name)
+                    .await?
                     .map(|saved| saved.to_json())
             };
             Ok(audit_held(request, held.as_ref()))

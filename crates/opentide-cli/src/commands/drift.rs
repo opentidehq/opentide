@@ -1254,7 +1254,13 @@ fn read_one(
 ) -> Result<Audit, AuditError> {
     let ran = opentide_connectors::runtime::sync_call(|| {
         opentide_connectors::runtime::block_on(watched(
-            async { Ok(auditor.audit_recorded(context, request, recorded).await) },
+            async {
+                Ok(opentide_connectors::connector::with_status(
+                    context.http,
+                    auditor.audit_recorded(context, request, recorded),
+                )
+                .await)
+            },
             cancel,
             cx.interrupted,
         ))
@@ -1269,6 +1275,7 @@ fn read_one(
 /// One read of any kind, on the shared runtime, Ctrl-C watched: *start*
 /// begins the auditor's future.
 fn read_with<'a, T: Send + 'a>(
+    http: &'a opentide_connectors::HttpClient,
     start: impl FnOnce(
         &CancellationToken,
     ) -> opentide_connectors::connector::BoxFuture<'a, Result<T, AuditError>>,
@@ -1278,7 +1285,7 @@ fn read_with<'a, T: Send + 'a>(
     let read = start(cancel);
     let ran = opentide_connectors::runtime::sync_call(|| {
         opentide_connectors::runtime::block_on(watched(
-            async { Ok(read.await) },
+            async { Ok(opentide_connectors::connector::with_status(http, read).await) },
             cancel,
             cx.interrupted,
         ))
