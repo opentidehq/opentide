@@ -313,6 +313,9 @@ fn printable(text: &str) -> String {
         .collect()
 }
 
+/// Printed under an entry whose trigger a cut read can also meet.
+const CUT_READ_NOTE: &str = "  a cut read is no bound under this `<`, `<=`, `==` or `!=` trigger: such a result is incomplete, never over";
+
 /// The plan as lines.
 fn lines(routed: &Routed) -> Vec<String> {
     let mut lines = Vec::new();
@@ -333,6 +336,12 @@ fn lines(routed: &Routed) -> Vec<String> {
             entry.status,
             entry.reached_as.name()
         ));
+        if let Disposition::Measure(extracted) = &entry.disposition
+            && let Ok(extracted) = extracted.as_ref()
+            && !extracted.model.cut_is_a_bound()
+        {
+            lines.push(CUT_READ_NOTE.to_owned());
+        }
     }
     for block in &routed.unrouted {
         lines.push(format!(
