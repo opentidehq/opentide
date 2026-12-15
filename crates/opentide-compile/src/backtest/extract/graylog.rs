@@ -12,9 +12,14 @@
 //! A filter-only definition raises one event per message, at most
 //! `event_limit` a run (1 to 1,000, 100 when unset; the rest are dropped). An
 //! aggregation raises one event per `group_by` bucket that meets its
-//! condition, or one a run without a `group_by`; the condition is the
-//! backtester's to evaluate. Only `alert: true` definitions count: the events
-//! of the others are reported beside the budget.
+//! condition, or one a run without a `group_by`. The condition is the model's
+//! trigger, judged on each bucket's own message count (the simulator's
+//! per-group unit): only one comparison of `count()` with a whole number is
+//! modelled (`count() > 5`); any other condition (another function, `count`
+//! of a field, `AND`, `OR`, `NOT`, a fraction) is `unsupported`, because the
+//! replay reads messages, not series, and a count that ignored it would be
+//! the count of a rule with no condition. Only `alert: true` definitions
+//! count: the events of the others are reported beside the budget.
 //!
 //! The streams a rule names are aliases a tenant resolves (what deploy does):
 //! the block's `streams`, else the tenant's `setup.streams`, read by the one
@@ -26,17 +31,16 @@
 //! A cron expression and a time zone are checked with `cron_ok` and
 //! `timezone_ok`, as `validate` does, and an `event_limit` outside 1 to 1,000
 //! is unsupported (deploy refuses it, and a cap of 0 would drop every event).
-//! An aggregation's `condition` is the backtester's to evaluate; the model does
-//! not carry it, and [`Extracted::unverified`] says so.
 
 use std::time::Duration;
 
 use opentide_core::duration::duration_seconds;
-use opentide_schema::objects::platform::graylog::{cron_ok, timezone_ok};
+use opentide_schema::objects::platform::graylog::condition::Expr;
+use opentide_schema::objects::platform::graylog::{cron_ok, parse_condition, timezone_ok};
 
 use super::{Extracted, Unsupported, bounded};
 use crate::Json;
-use crate::backtest::alert_model::{AlertModel, Cap, Past, Unit};
+use crate::backtest::alert_model::{AlertModel, Cap, Comparator, Past, Trigger, Unit};
 use crate::backtest::schedule::{Clock, Schedule};
 use crate::graylog::default_streams;
 
@@ -132,11 +136,6 @@ pub(super) fn extract(block: &Json, tenant_setup: &Json) -> Result<Extracted, Un
     }
     let model = match block.get("aggregation").filter(|a| a.as_object().is_some()) {
         Some(aggregation) => {
-            unverified.push(format!(
-                "aggregation.condition ({}) is not in the model: the backtester evaluates it \
-                 per bucket",
-                text(aggregation, "condition").unwrap_or("none")
-            ));
             let group_by = list(aggregation.get("group_by"));
             let unit = if group_by.is_empty() {
                 Unit::PerRun
@@ -145,6 +144,7 @@ pub(super) fn extract(block: &Json, tenant_setup: &Json) -> Result<Extracted, Un
             };
             AlertModel {
                 group_by,
+                trigger: Some(trigger(text(aggregation, "condition"), unit)?),
                 ..AlertModel::new(unit)
             }
         }
@@ -179,6 +179,78 @@ pub(super) fn extract(block: &Json, tenant_setup: &Json) -> Result<Extracted, Un
         scope: scope.clone(),
         // No stream named: deploy sends the tenant's default streams.
         reads_tenant_default: scope.is_empty(),
+    })
+}
+
+/// The trigger of an aggregation's `condition`: one comparison of `count()`
+/// with a whole number. The replay reads messages and counts them per bucket,
+/// so that is all of Graylog's condition it can judge; another function, a
+/// `count` of a field, `AND`, `OR`, `NOT` or a threshold that is not a whole
+/// number is [`Unsupported`], never a count with the condition left out.
+fn trigger(condition: Option<&str>, unit: Unit) -> Result<Trigger, Unsupported> {
+    let Some(condition) = condition else {
+        return Err(Unsupported::Kind(
+            "aggregation.condition is missing, so the alerts of the aggregation cannot be counted"
+                .to_owned(),
+        ));
+    };
+    let not_modelled = |why: &str| {
+        Unsupported::Kind(format!(
+            "aggregation.condition ({condition}) is not replayed: {why}"
+        ))
+    };
+    let parsed = parse_condition(condition)
+        .map_err(|error| not_modelled(&format!("it does not parse ({error})")))?;
+    let Expr::Compare { op, series, value } = &parsed.expr else {
+        return Err(not_modelled(
+            "only one comparison of count() with a number is, not AND, OR or NOT",
+        ));
+    };
+    let counts_messages = parsed
+        .series
+        .iter()
+        .any(|s| &s.id == series && s.function == "count" && s.field.is_none());
+    if !counts_messages {
+        return Err(not_modelled(
+            "only count() is, not another function or the count of a field",
+        ));
+    }
+    let threshold = value
+        .0
+        .parse::<u64>()
+        .map_err(|_| not_modelled("its number is not a whole number of messages"))?;
+    let comparator = match *op {
+        ">" => Comparator::Gt,
+        ">=" => Comparator::Ge,
+        "<" => Comparator::Lt,
+        "<=" => Comparator::Le,
+        "==" => Comparator::Eq,
+        _ => {
+            return Err(not_modelled(
+                "its comparison is not one Graylog's grammar has",
+            ));
+        }
+    };
+    // A bucket exists only where a message does, so a per-group condition is
+    // never judged on 0 messages. A run with no group by is: whether Graylog
+    // raises an event for a search that matched nothing is not documented, so
+    // a condition that holds at 0 is not guessed at.
+    let holds_at_zero = match comparator {
+        Comparator::Gt => false,
+        Comparator::Ge | Comparator::Eq => threshold == 0,
+        Comparator::Lt => threshold > 0,
+        Comparator::Le => true,
+        Comparator::Ne => false,
+    };
+    if unit == Unit::PerRun && holds_at_zero {
+        return Err(not_modelled(
+            "it holds for a run that matched no message, and Graylog's documentation does not \
+             say whether such a run raises an event",
+        ));
+    }
+    Ok(Trigger {
+        comparator,
+        threshold,
     })
 }
 
@@ -721,17 +793,137 @@ mod tests {
         );
     }
 
+    /// The condition is the model's trigger: `count() > 3` is the difference
+    /// between a rule that alerts on every group that sent a message and one
+    /// that alerts on the groups over 3.
     #[test]
-    fn an_aggregations_condition_is_named_as_not_in_the_model() {
-        let extracted =
-            ok(r#"{"query":"x","aggregation":{"group_by":"u","condition":"count() > 5"}}"#);
+    fn a_count_comparison_is_the_trigger_at_each_operator() {
+        for (written, comparator) in [
+            (">", Comparator::Gt),
+            (">=", Comparator::Ge),
+            ("<", Comparator::Lt),
+            ("<=", Comparator::Le),
+            ("==", Comparator::Eq),
+        ] {
+            let extracted = ok(&format!(
+                r#"{{"query":"x","aggregation":{{"group_by":"u","condition":"count() {written} 3"}}}}"#
+            ));
+            assert_eq!(
+                extracted.model.trigger,
+                Some(Trigger {
+                    comparator,
+                    threshold: 3
+                }),
+                "{written}"
+            );
+            assert!(extracted.unverified.is_empty(), "{written}");
+        }
+        assert_eq!(ok(r#"{"query":"x"}"#).model.trigger, None);
+    }
+
+    #[test]
+    fn the_threshold_is_the_whole_number_written() {
+        let threshold = |written: &str| {
+            ok(&format!(
+                r#"{{"query":"x","aggregation":{{"group_by":"u","condition":"count() > {written}"}}}}"#
+            ))
+            .model
+            .trigger
+            .map(|trigger| trigger.threshold)
+        };
+        assert_eq!(threshold("0"), Some(0));
+        assert_eq!(threshold("1000"), Some(1000));
+        assert_eq!(threshold("18446744073709551615"), Some(u64::MAX));
+    }
+
+    #[test]
+    fn a_condition_the_replay_cannot_judge_is_unsupported_never_counted_without_it() {
+        for (condition, why) in [
+            (
+                "count() > 3 AND count() < 9",
+                "only one comparison of count() with a number is, not AND, OR or NOT",
+            ),
+            (
+                "count() > 3 OR count() < 1",
+                "only one comparison of count() with a number is, not AND, OR or NOT",
+            ),
+            (
+                "NOT count() > 3",
+                "only one comparison of count() with a number is, not AND, OR or NOT",
+            ),
+            (
+                "avg(bytes) > 3",
+                "only count() is, not another function or the count of a field",
+            ),
+            (
+                "count(bytes) > 3",
+                "only count() is, not another function or the count of a field",
+            ),
+            (
+                "count() > 2.5",
+                "its number is not a whole number of messages",
+            ),
+            (
+                "count() > -1",
+                "its number is not a whole number of messages",
+            ),
+            (
+                "count() >",
+                "it does not parse (expected more, got end of input)",
+            ),
+        ] {
+            let block = format!(
+                r#"{{"query":"x","aggregation":{{"group_by":"u","condition":"{condition}"}}}}"#
+            );
+            let text = kind(run(&block));
+            assert!(
+                text.starts_with(&format!(
+                    "aggregation.condition ({condition}) is not replayed: "
+                )),
+                "{condition}: {text}"
+            );
+            assert!(text.contains(why), "{condition}: {text}");
+        }
         assert_eq!(
-            extracted.unverified,
-            [
-                "aggregation.condition (count() > 5) is not in the model: the backtester evaluates it per bucket"
-            ]
+            kind(run(r#"{"query":"x","aggregation":{"group_by":"u"}}"#)),
+            "aggregation.condition is missing, so the alerts of the aggregation cannot be counted"
         );
-        assert!(ok(r#"{"query":"x"}"#).unverified.is_empty());
+    }
+
+    /// A bucket exists only where a message does, so a per-group condition
+    /// that holds at 0 is judged on groups that have messages; a run with no
+    /// group by is judged on a run that may have matched none, which Graylog
+    /// does not document.
+    #[test]
+    fn a_condition_that_holds_at_zero_is_unsupported_only_without_a_group_by() {
+        for condition in [
+            "count() < 5",
+            "count() <= 5",
+            "count() == 0",
+            "count() >= 0",
+        ] {
+            let grouped = format!(
+                r#"{{"query":"x","aggregation":{{"group_by":"u","condition":"{condition}"}}}}"#
+            );
+            assert!(run(&grouped).is_ok(), "{condition}");
+            let ungrouped =
+                format!(r#"{{"query":"x","aggregation":{{"condition":"{condition}"}}}}"#);
+            assert!(
+                kind(run(&ungrouped)).contains("matched no message"),
+                "{condition}"
+            );
+        }
+        for condition in [
+            "count() > 0",
+            "count() >= 1",
+            "count() == 5",
+            "count() < 0",
+            "count() > 5",
+        ] {
+            let ungrouped =
+                format!(r#"{{"query":"x","aggregation":{{"condition":"{condition}"}}}}"#);
+            assert!(run(&ungrouped).is_ok(), "{condition}");
+        }
     }
 
     #[test]
