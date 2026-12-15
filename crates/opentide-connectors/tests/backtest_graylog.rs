@@ -82,6 +82,12 @@ fn span() -> TimeWindow {
     window("2026-12-01T10:00:00Z", "2026-12-01T10:10:00Z")
 }
 
+/// A span that starts off the grid of a 10-minute bin, so that each bin is a
+/// request of its own.
+fn off_grid_span() -> TimeWindow {
+    window("2026-12-01T10:03:00Z", "2026-12-01T10:13:00Z")
+}
+
 struct Stand {
     server: MockServer,
     tenant: Tenant,
@@ -1162,13 +1168,13 @@ async fn a_count_of_the_whole_query_is_a_bin_even_at_zero() {
     let stand = Stand::new().await;
     stand.serve(AGGREGATE, "count_zero").await;
     let bins = backtester(Caps::default())
-        .bins(stand.cx(), &bins_request(&[], span(), 10))
+        .bins(stand.cx(), &bins_request(&[], off_grid_span(), 10))
         .await
         .unwrap();
     assert_eq!(
         bins.bins,
         [Bin {
-            start: at("2026-12-01T10:00:00Z"),
+            start: at("2026-12-01T10:03:00Z"),
             count: 0,
             group: Vec::new(),
         }]
@@ -1191,13 +1197,13 @@ async fn no_count_is_asked_with_an_empty_grouping_and_its_day_buckets_are_summed
     let stand = Stand::new().await;
     stand.serve(AGGREGATE, "count_two_rows").await;
     let bins = backtester(Caps::default())
-        .bins(stand.cx(), &bins_request(&[], span(), 10))
+        .bins(stand.cx(), &bins_request(&[], off_grid_span(), 10))
         .await
         .unwrap();
     assert_eq!(
         bins.bins,
         [Bin {
-            start: at("2026-12-01T10:00:00Z"),
+            start: at("2026-12-01T10:03:00Z"),
             count: 12,
             group: Vec::new(),
         }]
@@ -1214,6 +1220,122 @@ async fn no_count_is_asked_with_an_empty_grouping_and_its_day_buckets_are_summed
             body["group_by"],
             json!([{"field": "timestamp", "timeunit": "1d"}]),
             "{body}"
+        );
+    }
+}
+
+/// One request counts every bin of a span when the bin's width divides a day
+/// and the span starts on a multiple of it from a UTC midnight (#3811): the
+/// buckets Graylog keys on multiples of `timeunit` are the bins, across a
+/// midnight too, and a bucket with no message is no bin.
+#[tokio::test]
+async fn an_aligned_span_is_one_request_and_its_buckets_are_the_bins_across_a_midnight() {
+    let stand = Stand::new().await;
+    stand.serve(AGGREGATE, "buckets_midnight").await;
+    let bins = backtester(Caps::default())
+        .bins(
+            stand.cx(),
+            &bins_request(
+                &[],
+                window("2026-12-01T23:30:00Z", "2026-12-02T00:30:00Z"),
+                5,
+            ),
+        )
+        .await
+        .unwrap();
+    let bin = |start: &str, count: u64| Bin {
+        start: at(start),
+        count,
+        group: Vec::new(),
+    };
+    assert_eq!(
+        bins.bins,
+        [
+            bin("2026-12-01T23:55:00Z", 3),
+            bin("2026-12-02T00:00:00Z", 5),
+            bin("2026-12-02T00:10:00Z", 2),
+        ]
+    );
+    assert!(!bins.truncated && !bins.partial);
+    assert_eq!(
+        stand.bodies().await,
+        [json!({
+            "query": "action:deny",
+            "streams": [STREAM_ID],
+            "timerange": {"type": "absolute", "from": "2026-12-01T23:30:00.000Z",
+                          "to": "2026-12-02T00:29:59.999Z"},
+            "group_by": [{"field": "timestamp", "timeunit": "5m"}],
+            "metrics": [{"function": "count"}],
+        })]
+    );
+}
+
+/// A 14-day window of 5-minute bins is 4,032 bins: it is 14 requests, one per
+/// day, not one per bin.
+#[tokio::test]
+async fn fourteen_days_of_five_minute_bins_are_fourteen_requests() {
+    let stand = Stand::new().await;
+    stand.serve(AGGREGATE, "buckets_empty").await;
+    let bins = backtester(Caps::default())
+        .bins(
+            stand.cx(),
+            &bins_request(
+                &[],
+                window("2026-11-30T23:55:00Z", "2026-12-15T00:00:00Z"),
+                5,
+            ),
+        )
+        .await;
+    // The span starts five minutes before a midnight: on the grid of 5 minutes.
+    let bins = bins.unwrap();
+    assert!(bins.bins.is_empty() && !bins.truncated);
+    let bodies = stand.bodies().await;
+    assert_eq!(bodies.len(), 15, "{bodies:?}");
+    assert!(
+        bodies
+            .iter()
+            .all(|body| body["group_by"] == json!([{"field": "timestamp", "timeunit": "5m"}]))
+    );
+}
+
+/// A width that does not divide a day, a span that does not start on the grid
+/// and a bin with columns each keep a request per bin.
+#[tokio::test]
+async fn a_bin_off_the_days_grid_is_one_request_per_bin() {
+    // 7 minutes does not divide a day.
+    let stand = Stand::new().await;
+    stand.serve(AGGREGATE, "buckets_empty").await;
+    backtester(Caps::default())
+        .bins(
+            stand.cx(),
+            &bins_request(
+                &[],
+                window("2026-12-01T10:00:00Z", "2026-12-01T10:21:00Z"),
+                7,
+            ),
+        )
+        .await
+        .unwrap();
+    assert_eq!(stand.bodies().await.len(), 3);
+    // A span that starts between two 5-minute bins.
+    let stand = Stand::new().await;
+    stand.serve(AGGREGATE, "buckets_empty").await;
+    backtester(Caps::default())
+        .bins(
+            stand.cx(),
+            &bins_request(
+                &[],
+                window("2026-12-01T10:02:00Z", "2026-12-01T10:17:00Z"),
+                5,
+            ),
+        )
+        .await
+        .unwrap();
+    assert_eq!(stand.bodies().await.len(), 3);
+    for body in stand.bodies().await {
+        assert_eq!(
+            body["group_by"],
+            json!([{"field": "timestamp", "timeunit": "1d"}])
         );
     }
 }

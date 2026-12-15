@@ -433,6 +433,31 @@ fn stream_ids(cx: TenantContext<'_>, aliases: &[String]) -> Result<Vec<String>, 
     ))
 }
 
+/// Graylog's `timeunit` for a bin of `width`, when one request can count every
+/// bin of a span: the width is a whole number of seconds that divides a day and
+/// the span starts on a multiple of it from a UTC midnight, so that the buckets
+/// Graylog keys on multiples of the width are the bins. `None` keeps one
+/// request per bin.
+fn bucket_unit(width: SignedDuration, start: Timestamp) -> Option<String> {
+    const DAY: i64 = 86_400;
+    let seconds = width.as_secs();
+    if width.subsec_nanos() != 0 || seconds <= 0 || DAY % seconds != 0 {
+        return None;
+    }
+    if start.as_second().checked_rem(seconds)? != 0 || start.subsec_nanosecond() != 0 {
+        return None;
+    }
+    Some(if seconds % DAY == 0 {
+        format!("{}d", seconds / DAY)
+    } else if seconds % 3600 == 0 {
+        format!("{}h", seconds / 3600)
+    } else if seconds % 60 == 0 {
+        format!("{}m", seconds / 60)
+    } else {
+        format!("{seconds}s")
+    })
+}
+
 /// `to` of an absolute range that includes it: `end` less a millisecond.
 fn last_instant(window: TimeWindow) -> Option<Timestamp> {
     window
@@ -831,6 +856,13 @@ impl GraylogBacktest {
             .filter(|width| width.as_secs() > 0)
             .ok_or_else(|| unsupported(&tenant, "a bin must be at least a second"))?;
         let streams = stream_ids(cx, &request.scope)?;
+        if request.columns.is_empty()
+            && let Some(timeunit) = bucket_unit(width, request.span.start)
+        {
+            return self
+                .read_buckets(cx, request, &streams, width, &timeunit)
+                .await;
+        }
         let mut out = Bins::default();
         let mut sent = 0_usize;
         let mut start = request.span.start;
@@ -849,7 +881,15 @@ impl GraylogBacktest {
             };
             sent += 1;
             let counted = self
-                .aggregate(cx, &request.text, &streams, &request.columns, window, last)
+                .aggregate(
+                    cx,
+                    &request.text,
+                    &streams,
+                    &request.columns,
+                    window,
+                    last,
+                    None,
+                )
                 .await?;
             let Some(counted) = counted else {
                 if sent == 1 {
@@ -867,6 +907,79 @@ impl GraylogBacktest {
                     group,
                 }));
             // The answer holds at most `max_rows` bins, as a rows answer does.
+            if out.bins.len() > self.caps.max_rows {
+                out.bins.truncate(self.caps.max_rows);
+                out.truncated = true;
+                break;
+            }
+        }
+        Ok(out)
+    }
+
+    /// A count per bin with one request per day of the span: the `timestamp`
+    /// grouped in buckets of the bin's width, which Graylog keys on multiples
+    /// of the width from the epoch, the run times of an interval schedule.
+    async fn read_buckets(
+        &self,
+        cx: TenantContext<'_>,
+        request: &BinsRequest,
+        streams: &[String],
+        width: SignedDuration,
+        timeunit: &str,
+    ) -> Result<Bins, ConnectorError> {
+        let tenant = cx.tenant.label.tenant.clone();
+        let chunk = SignedDuration::try_from(MAX_SPAN).unwrap_or(SignedDuration::from_hours(24));
+        let mut out = Bins::default();
+        let mut sent = 0_usize;
+        let mut start = request.span.start;
+        while start < request.span.end {
+            let end = start
+                .checked_add(chunk)
+                .map_or(request.span.end, |end| end.min(request.span.end));
+            if sent >= self.caps.max_bins {
+                out.truncated = true;
+                break;
+            }
+            let window = TimeWindow { start, end };
+            start = end;
+            let Some(last) = last_instant(window) else {
+                continue;
+            };
+            sent += 1;
+            let counted = self
+                .aggregate(
+                    cx,
+                    &request.text,
+                    streams,
+                    &request.columns,
+                    window,
+                    last,
+                    Some(timeunit),
+                )
+                .await?;
+            let Some(counted) = counted else {
+                if sent == 1 {
+                    return Err(timed_out(&tenant, "aggregation"));
+                }
+                out.truncated = true;
+                break;
+            };
+            out.partial |= counted.partial;
+            for (bucket, count) in counted.buckets {
+                // A bucket outside the window, or not on the bin's grid, is
+                // not one this query asked for.
+                let on_grid = bucket
+                    .as_second()
+                    .checked_rem(width.as_secs())
+                    .is_some_and(|rest| rest == 0);
+                if count > 0 && on_grid && window.start <= bucket && bucket < window.end {
+                    out.bins.push(Bin {
+                        start: bucket,
+                        count,
+                        group: Vec::new(),
+                    });
+                }
+            }
             if out.bins.len() > self.caps.max_rows {
                 out.bins.truncate(self.caps.max_rows);
                 out.truncated = true;
@@ -907,7 +1020,7 @@ impl GraylogBacktest {
             return Ok(SourceEvents::default());
         };
         let Some(counted) = self
-            .aggregate(cx, MATCH_ALL, &streams, &[], request.span, last)
+            .aggregate(cx, MATCH_ALL, &streams, &[], request.span, last, None)
             .await?
         else {
             return Err(timed_out(&tenant, "source count"));
@@ -928,9 +1041,13 @@ impl GraylogBacktest {
         columns: &[String],
         window: TimeWindow,
         last: Timestamp,
+        bucket: Option<&str>,
     ) -> Result<Option<Counted>, ConnectorError> {
         let tenant = cx.tenant.label.tenant.clone();
-        let groups: Vec<Value> = if columns.is_empty() {
+        let groups: Vec<Value> = if let (Some(timeunit), true) = (bucket, columns.is_empty()) {
+            // One answer holds a bucket per `timeunit` of the window.
+            vec![json!({"field": WHOLE_COUNT_GROUP.0, "timeunit": timeunit})]
+        } else if columns.is_empty() {
             let (field, timeunit) = WHOLE_COUNT_GROUP;
             vec![json!({"field": field, "timeunit": timeunit})]
         } else {
@@ -974,6 +1091,33 @@ impl GraylogBacktest {
             );
         }
         let raw = datarows(&body).ok_or_else(|| unreadable(&tenant, "aggregation"))?;
+        if bucket.is_some() && columns.is_empty() {
+            let stamp_at = entries
+                .iter()
+                .position(|(field, function)| {
+                    function.is_none() && field.as_deref() == Some(WHOLE_COUNT_GROUP.0)
+                })
+                .ok_or_else(|| unreadable(&tenant, "aggregation"))?;
+            let mut buckets = Vec::new();
+            for row in &raw {
+                let count = row
+                    .get(count_at)
+                    .and_then(Value::as_u64)
+                    .ok_or_else(|| unreadable(&tenant, "aggregation"))?;
+                let start = row
+                    .get(stamp_at)
+                    .and_then(Value::as_str)
+                    .and_then(|text| text.parse::<Timestamp>().ok())
+                    .ok_or_else(|| unreadable(&tenant, "aggregation"))?;
+                buckets.push((start, count));
+            }
+            return Ok(Some(Counted {
+                rows: Vec::new(),
+                buckets,
+                partial,
+                truncated: false,
+            }));
+        }
         let mut rows = Vec::new();
         for row in &raw {
             let count = row
@@ -999,6 +1143,7 @@ impl GraylogBacktest {
         }
         Ok(Some(Counted {
             rows,
+            buckets: Vec::new(),
             partial,
             truncated,
         }))
@@ -1009,6 +1154,9 @@ impl GraylogBacktest {
 struct Counted {
     /// The count of each group (an empty group for a count of the whole).
     rows: Vec<(Vec<String>, u64)>,
+    /// The count of each bucket of a bucketed count, by the bucket's start; a
+    /// bucket with no message is not in it.
+    buckets: Vec<(Timestamp, u64)>,
     partial: bool,
     truncated: bool,
 }
