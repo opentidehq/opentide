@@ -15,6 +15,12 @@ pub struct SourceFilter {
     /// with the rule's source filter alone, before its detection logic. One
     /// query counts every source: its result is their sum.
     pub count_query: String,
+    /// The names the platform keeps the retention of these sources under, when
+    /// the query names them all: the sources themselves for most languages,
+    /// SPL's `index=` values only (a `sourcetype` or `source` is no index).
+    /// `None` when the query names no such name, so the retention it is read
+    /// for is the tenant's whole.
+    pub retention: Option<Vec<String>>,
 }
 
 impl SourceFilter {
@@ -24,10 +30,19 @@ impl SourceFilter {
         I: IntoIterator<Item = S>,
         S: Into<String>,
     {
+        let sources: Vec<String> = sources.into_iter().map(Into::into).collect();
         Self {
-            sources: sources.into_iter().map(Into::into).collect(),
+            retention: Some(sources.clone()),
+            sources,
             count_query: count_query.into(),
         }
+    }
+
+    /// This filter, its retention read under `names` (`None`: under none).
+    #[must_use]
+    pub fn with_retention(mut self, names: Option<Vec<String>>) -> Self {
+        self.retention = names;
+        self
     }
 }
 

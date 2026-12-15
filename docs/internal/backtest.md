@@ -146,7 +146,8 @@ same for calibration (12). The `Backtester` trait only **fetches**:
 | Method | Answers |
 |---|---|
 | `limits()` | `Limits { max_span, max_rows, native_chunk, concurrency, per_minute }`, which the planner (07) reads |
-| `retention(cx)` | How long the tenant keeps the data a rule reads |
+| `retention(cx, sources)` | How long the tenant keeps the data of the rule's `sources` (the tables, indexes, data views or streams its queries read); a platform that keeps no data per source ignores them |
+| `retention_reads_sources()` | Whether `retention` answers differently for different `sources` (Splunk): the command then asks once per set of sources, else once per tenant |
 | `rows(cx, &RowsRequest)` | `Rows { observations, truncated, partial }` |
 | `bins(cx, &BinsRequest)` | `Bins { bins, truncated, partial }`, counts per `every`-sized bin |
 | `source_events(cx, &SourceRequest)` | `SourceEvents { events, partial }`, for data presence |
@@ -200,9 +201,24 @@ Kibana is `Inconclusive` (the tenant answered): the planner should shrink the ca
 Elastic preview returns no counts at all, so "cannot say" (`Inconclusive`) is the honest answer, and the executor
 (#3698) must end such a tenant as `incomplete`, never `within`.
 
-**Counting.** A preview's alerts are read from the preview index, at most 1,000 documents per call, so a noisy
-rule is `truncated`, a lower bound with the later days empty. A per-UTC-day `date_histogram` on `@timestamp`
-would count without a document cap; it is a follow-up (see the PR for #3650). A preview's `logs[].warnings`
+**Counting.** A preview's alerts are counted in the preview index by Elasticsearch, per UTC day, in one search with no
+documents (`size: 0`, #3703): a `date_histogram` on `@timestamp` (`calendar_interval: day`, `time_zone: UTC`) over
+`.preview.alerts-security.alerts-<space>`, filtered to `kibana.alert.rule.uuid = previewId` and the call's half-open span,
+with a `filter` sub-aggregation (`must_not exists kibana.alert.building_block_type`) that leaves building blocks out of a day's
+count. A count has no document cap, so a noisy rule (more than the 1,000 documents a search reads) is counted complete.
+`truncated` is only for a run at the rule's per-run cap and Kibana's maximum-alert warning. The cap check needs the busiest run's
+alerts, building blocks included (Kibana's `max_signals` counts them): a `terms` aggregation of **one bucket** on
+`kibana.alert.rule.execution.uuid` gives it without a document or a bucket per run. `shard_size` is 1,000: each shard reports its
+1,000 busiest runs, so the busiest run's count is **exact on one shard, and on several while a call has fewer alert-raising runs
+than that** (a call's runs are sized from how long the first took, so a fast rule can hold more than a few hundred; beyond 1,000
+alert-raising runs on a multi-shard index the count can undercount, boundedly). An alert with no execution id falls in one
+`(none)` bucket: that can only say `truncated` when no run is at the cap (a lower bound said, never a cap hidden), and Kibana
+writes the id on every preview alert, so it only arises on a malformed answer. A search that timed out or lost a shard or a
+remote cluster counted part of the alerts: it is `Inconclusive` (`request_partial`, as the replay reads it), never a complete count.
+No `_id` deduplication is needed: the preview is one write alias, an `_id` is unique within a backing index, and Kibana's own
+bulk-create conflict drops a repeated one; a per-run duplicate under a **different** `_id` (an ES|QL query that does not keep
+`_id`) still counts, as the spec says ("Elastic dedupes by document"). `NativeAlerts.counted` carries the days (`DayCount { day, alerts }`) beside `alerts`, and `exec::native` adds
+each to the window's day: a day with 0 is a quiet day, a day outside the window is not read. A preview's `logs[].warnings`
 other than the maximum-alert warning make the count unknown, so `native()` returns `Inconclusive` rather than a
 complete 0; `NativeAlerts` has no `partial` flag.
 
@@ -972,10 +988,18 @@ exactly those stages. A text that does not parse, or has a command that writes (
 - **Never a smaller count with no flag.** A finalized job (`isFinalized`, after `max_time`), a gateway `504`, the request's
   timeout and 500,000 rows are `truncated`; a `WARN`, `ERROR` or `FATAL` message (by its type, never its text) is
   `partial`; a failed or cancelled job is an error; fewer rows than the job's `resultCount`, or more than 500,000, are `truncated` (exactly 500,000 is complete). A `401` or `403` is a refused credential (`unreachable`). A cut creation of a job is never sent again. A row with no `_time` is read at a literal, the last second of the span, never `now()`.
-- **Retention.** Per index, `| rest /services/data/indexes` (`SplunkBacktest::retention_by_index`). The trait takes no source,
-  so `retention()` answers the **conservative minimum**: the shortest `frozenTimePeriodInSecs` over the enabled indexes, which
-  can report `clipped` too early and never counts a day without data as quiet. Splunk retention stays the conservative minimum
-  until [#3709](https://github.com/opentidehq/opentide/issues/3709) (`retention(cx, sources)` for every platform).
+- **Retention.** Per index, `| rest /services/data/indexes` (`SplunkBacktest::retention_by_index`).
+  `retention(cx, sources)` answers `SplunkBacktest::retention_for(sources)` ([#3709](https://github.com/opentidehq/opentide/issues/3709)).
+  It narrows only when it knows every index the rule reads, and then answers the shortest `frozenTimePeriodInSecs`
+  over exactly those, so a rule that reads only a long-retention index is not `clipped` by a short one. Only `index=`
+  values narrow it (`SourceFilter.retention`; a `sourcetype` or `source` is no index). An exact name matches a listed,
+  enabled index, whatever its case (an internal one too); a pattern (`win*`) matches the enabled non-internal indexes
+  it fits. Everything else answers the shortest over every enabled non-internal index, as before, which never counts
+  a day without data as quiet: a rule with no `index=` or only a sourcetype, a pattern that matches nothing, an index
+  that is disabled, unlisted or has no stated period, or any one of those among several. The executor and the command
+  feed it the indexes of the plan's source counts (`exec::retention_sources`; empty when any query of the plan
+  names none). `retention_reads_sources()` is `true`, so the command asks once per set of sources, sorted (every
+  other platform ignores `sources`, and it asks once per tenant).
 - **Pace.** Two jobs at a time (below the smallest role quota, `srchJobsQuota` 3) and 120 requests a minute, each resend
   through the pacer; Splunk states no rate.
 - **Unverified**, until a recorded answer exists (the fixtures are synthetic, the capability stays `no`): the v1 endpoints on

@@ -383,8 +383,9 @@ pub(crate) fn ceilings(env: &Env) -> Vec<PathBuf> {
 /// Where a run's workspace is: the repository (`--repo`, else
 /// `OPENTIDE_REPO_ROOT`, else the nearest workspace root) as it prints it,
 /// and the options that open it: `OPENTIDE_REPO_ROOT` is the repository, and
-/// `OPENTIDE_TIDE_WORKSPACE` the repository too unless the environment names
-/// one and `--repo` is not given.
+/// `OPENTIDE_TIDE_WORKSPACE` names the workspace only when the environment
+/// sets it and `--repo` is not given; otherwise the repository is the
+/// workspace and a parent instance's configuration is layered on top of it.
 pub(crate) fn placement(repo: Option<&str>, env: &Env, cwd: &Path) -> (String, RootOptions) {
     let from_env = |name: &str| env.get(name).filter(|value| !value.is_empty());
     let given = repo.or_else(|| from_env("OPENTIDE_REPO_ROOT"));
@@ -396,8 +397,13 @@ pub(crate) fn placement(repo: Option<&str>, env: &Env, cwd: &Path) -> (String, R
             .into_owned(),
     };
     let repo_path = PathBuf::from(&shown);
-    let tide_workspace = if repo.is_some() || from_env("OPENTIDE_TIDE_WORKSPACE").is_none() {
-        Some(repo_path.clone())
+    // Only a variable that names the workspace, with no `--repo` to replace
+    // it, places a tide workspace: that is the one case whose configuration
+    // skips the parent instance (#1614). Every other run is an ordinary
+    // workspace, so the configuration layers the parent's, as the
+    // specification says (#3683).
+    let tide_workspace = if repo.is_some() {
+        None
     } else {
         from_env("OPENTIDE_TIDE_WORKSPACE").map(PathBuf::from)
     };

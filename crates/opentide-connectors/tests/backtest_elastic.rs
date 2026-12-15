@@ -20,8 +20,8 @@ use opentide_connectors::backtest::elastic::{
 };
 use opentide_connectors::backtest::exec::ExecError;
 use opentide_connectors::backtest::{
-    Bin, BinsRequest, Invocation, NativeRequest, RowsRequest, SourceEvents, SourceRequest,
-    UnsupportedScope,
+    Bin, BinsRequest, Invocation, NativeAlerts, NativeRequest, RowsRequest, SourceEvents,
+    SourceRequest, UnsupportedScope,
 };
 use opentide_connectors::connector::{TenantContext, TimeWindow};
 use opentide_connectors::credentials::Mode as Resolve;
@@ -209,6 +209,19 @@ fn native_request(rule: Value, chunk: u32) -> NativeRequest {
     }
 }
 
+/// The alerts a native answer counted, over every day.
+fn total(got: &NativeAlerts) -> u64 {
+    got.counted.iter().map(|day| day.alerts).sum()
+}
+
+/// The days a native answer counted, as `(day, alerts)`.
+fn days(got: &NativeAlerts) -> Vec<(jiff::Timestamp, u64)> {
+    got.counted
+        .iter()
+        .map(|day| (day.day, day.alerts))
+        .collect()
+}
+
 /// Mounts a preview answered `preview` and its alerts answered `alerts`.
 async fn preview_with(stand: &Stand, preview: &str, alerts: &str) {
     stand.post(PREVIEW, preview).await;
@@ -238,13 +251,13 @@ async fn the_preview_is_sent_with_the_compiled_rule_the_end_and_the_run_count() 
 }
 
 #[tokio::test]
-async fn the_alerts_are_read_by_preview_id_within_the_calls_runs() {
+async fn the_alerts_are_counted_by_preview_id_within_the_calls_runs_per_utc_day() {
     let stand = Stand::new().await;
     preview_with(&stand, "preview_ok", "alerts_three").await;
     stand.native(&native_request(rule(), 0)).await.unwrap();
     let body = stand.body_of(ALERTS).await;
-    // Building blocks are read (they count toward the per-run cap), not
-    // filtered out.
+    // A count, no document: the rule's alerts in the call's half-open span.
+    assert_eq!(body["size"], 0);
     assert_eq!(
         body["query"]["bool"]["filter"],
         json!([
@@ -256,12 +269,34 @@ async fn the_alerts_are_read_by_preview_id_within_the_calls_runs() {
             }}},
         ])
     );
+    // Per UTC day. Building blocks stay in the query (they count toward the
+    // per-run cap) and a filter leaves them out of the day's count.
+    assert_eq!(
+        body["aggs"]["days"]["date_histogram"],
+        json!({"field": "@timestamp", "calendar_interval": "day", "time_zone": "UTC"})
+    );
     assert!(body["query"]["bool"].get("must_not").is_none());
-    assert_eq!(body["size"], 1001);
     assert_eq!(
         stand.received().await,
         [format!("POST {PREVIEW}"), format!("POST {ALERTS}")]
     );
+}
+
+/// The whole request, held as a file: a change to the search is a change to a
+/// golden that a person reads. It pins two choices that only the request shows:
+/// `shard_size` (the busiest run's count is exact on one shard, and on several
+/// while a call has fewer alert-raising runs than it), and `missing: "(none)"`
+/// (an alert with no execution id shares one bucket, so a false `truncated` at
+/// the cap is the worst it does: a lower bound said, never a cap hidden).
+#[tokio::test]
+async fn the_alerts_search_is_the_request_the_golden_holds() {
+    let stand = Stand::new().await;
+    preview_with(&stand, "preview_ok", "alerts_three").await;
+    stand.native(&native_request(rule(), 0)).await.unwrap();
+    let golden = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("tests/fixtures/backtest/elastic/request_alerts_search.json");
+    let expected: Value = serde_json::from_str(&std::fs::read_to_string(golden).unwrap()).unwrap();
+    assert_eq!(stand.body_of(ALERTS).await, expected);
 }
 
 /// The `invocationCount` of each preview call, in order.
@@ -345,9 +380,28 @@ async fn a_long_window_is_split_into_calls_and_each_boundary_resets_state() {
         got.state_resets,
         [at("2026-12-01T10:00:00Z"), at("2026-12-01T10:06:00Z")]
     );
-    // The alerts are the window's, each in the call whose runs they are: the
-    // clamp to each call's span keeps one of the 3 per call at most here.
-    assert_eq!(got.alerts.len(), 3);
+    // Each call counts its own half-open span, so the window's alerts are the
+    // sum of the calls' (the stand answers each with the same 3).
+    assert_eq!(got.counted.len(), 2);
+    assert_eq!(total(&got), 6);
+    let spans: Vec<Value> = stand
+        .server
+        .received_requests()
+        .await
+        .unwrap()
+        .iter()
+        .filter(|request| request.url.path() == ALERTS)
+        .map(|request| {
+            serde_json::from_slice::<Value>(&request.body).unwrap()["query"]["bool"]["filter"][1]
+                ["range"]["@timestamp"]
+                .clone()
+        })
+        .collect();
+    // runs 0..=5 are read in [10:00, 10:06), runs 6..=29 in [10:06, 10:30)
+    assert_eq!(spans[0]["gte"], "2026-12-01T10:00:00.000Z");
+    assert_eq!(spans[0]["lt"], spans[1]["gte"]);
+    assert_eq!(spans[0]["lt"], "2026-12-01T10:06:00.000Z");
+    assert_eq!(spans[1]["lt"], "2026-12-01T10:30:00.000Z");
 }
 
 #[tokio::test]
@@ -365,8 +419,8 @@ async fn an_abort_in_the_second_call_keeps_the_first_calls_counts() {
     rule["interval"] = json!("1m");
     let got = stand.native(&native_request(rule, 0)).await.unwrap();
     assert!(got.aborted);
-    // 10:05 is in the first call's runs; 10:10 and 10:25 in the second's.
-    assert_eq!(got.alerts.len(), 3);
+    // Both calls were counted before the second said it was aborted.
+    assert_eq!(total(&got), 6);
     assert_eq!(run_counts(&stand).await, [6, 24]);
 }
 
@@ -383,22 +437,75 @@ async fn a_window_shorter_than_the_interval_is_one_run() {
 // ---- native: what it counts ----
 
 #[tokio::test]
-async fn the_alerts_of_a_preview_are_counted_at_their_timestamp() {
+async fn the_alerts_of_a_preview_are_counted_in_the_utc_day_they_were_raised() {
     let stand = Stand::new().await;
     preview_with(&stand, "preview_ok", "alerts_three").await;
     let got = stand.native(&native_request(rule(), 0)).await.unwrap();
-    let times: Vec<_> = got.alerts.iter().map(|alert| alert.at).collect();
-    assert_eq!(
-        times,
-        [
-            at("2026-12-01T10:05:00Z"),
-            at("2026-12-01T10:10:00Z"),
-            at("2026-12-01T10:25:00.250Z"),
-        ]
-    );
-    assert!(got.alerts.iter().all(|alert| alert.key.is_empty()));
+    assert_eq!(days(&got), [(at("2026-12-01T00:00:00Z"), 3)]);
+    assert!(got.alerts.is_empty());
     assert!(!got.aborted && !got.truncated);
     assert!(got.state_resets.is_empty());
+}
+
+/// More than the 1,000 documents a search reads: counted complete, since a
+/// count has no document cap (#3703).
+#[tokio::test]
+async fn a_preview_of_more_than_a_thousand_alerts_is_counted_complete() {
+    let stand = Stand::new().await;
+    preview_with(&stand, "preview_ok", "alerts_over_a_thousand").await;
+    let got = stand.native(&native_request(rule(), 0)).await.unwrap();
+    assert_eq!(days(&got), [(at("2026-12-01T00:00:00Z"), 1500)]);
+    // the busiest run raised 50, under the rule's cap of 100
+    assert!(!got.truncated);
+}
+
+/// An alert at 23:59:59.999 and one at 00:00:00.000 are in the two UTC days
+/// either side of midnight, which the histogram's keys name.
+#[tokio::test]
+async fn the_alerts_either_side_of_midnight_utc_are_in_two_days() {
+    let stand = Stand::new().await;
+    preview_with(&stand, "preview_ok", "alerts_day_boundary").await;
+    // one run a day: the window is one call, its search spans midnight
+    let mut daily = rule();
+    daily["interval"] = json!("1d");
+    let mut request = native_request(daily, 0);
+    request.window = window("2026-12-01T12:00:00Z", "2026-12-02T12:00:00Z");
+    let got = stand.native(&request).await.unwrap();
+    assert_eq!(
+        days(&got),
+        [
+            (at("2026-12-01T00:00:00Z"), 1),
+            (at("2026-12-02T00:00:00Z"), 1)
+        ]
+    );
+    // and the search buckets by UTC whatever the tenant's zone
+    assert_eq!(
+        stand.body_of(ALERTS).await["aggs"]["days"]["date_histogram"]["time_zone"],
+        "UTC"
+    );
+}
+
+/// A day with no alert is a quiet day, 0, never an unknown one: a bucket of 0, a
+/// day left out and no bucket at all are each a complete count.
+#[tokio::test]
+async fn an_empty_bucket_is_a_quiet_day_not_an_unknown_one() {
+    let stand = Stand::new().await;
+    preview_with(&stand, "preview_ok", "alerts_quiet_day").await;
+    let got = stand.native(&native_request(rule(), 0)).await.unwrap();
+    assert_eq!(
+        days(&got),
+        [
+            (at("2026-12-01T00:00:00Z"), 0),
+            (at("2026-12-02T00:00:00Z"), 1)
+        ]
+    );
+    assert!(!got.truncated && !got.aborted);
+    let stand = Stand::new().await;
+    preview_with(&stand, "preview_ok", "alerts_empty_buckets").await;
+    let got = stand.native(&native_request(rule(), 0)).await.unwrap();
+    assert!(got.counted.is_empty());
+    assert_eq!(total(&got), 0);
+    assert!(!got.truncated && !got.aborted);
 }
 
 #[tokio::test]
@@ -408,7 +515,7 @@ async fn a_rule_that_is_a_building_block_counts_nothing_and_sends_nothing() {
     let mut rule = rule();
     rule["building_block_type"] = json!("default");
     let got = stand.native(&native_request(rule, 0)).await.unwrap();
-    assert!(got.alerts.is_empty());
+    assert!(got.counted.is_empty());
     assert_eq!(stand.received().await, Vec::<String>::new());
 }
 
@@ -419,25 +526,7 @@ async fn an_empty_building_block_type_is_not_a_building_block() {
     let mut rule = rule();
     rule["building_block_type"] = json!("");
     let got = stand.native(&native_request(rule, 0)).await.unwrap();
-    assert_eq!(got.alerts.len(), 3);
-}
-
-#[tokio::test]
-async fn two_alerts_with_one_id_are_one() {
-    let stand = Stand::new().await;
-    preview_with(&stand, "preview_ok", "alerts_same_id").await;
-    let got = stand.native(&native_request(rule(), 0)).await.unwrap();
-    assert_eq!(got.alerts.len(), 1);
-}
-
-#[tokio::test]
-async fn two_alerts_with_no_id_are_two() {
-    // An ES|QL result without `_id` is not deduplicated across overlapping
-    // runs: the preview holds one alert per run, and each counts.
-    let stand = Stand::new().await;
-    preview_with(&stand, "preview_ok", "alerts_no_id").await;
-    let got = stand.native(&native_request(rule(), 0)).await.unwrap();
-    assert_eq!(got.alerts.len(), 2);
+    assert_eq!(total(&got), 3);
 }
 
 #[tokio::test]
@@ -445,7 +534,7 @@ async fn a_preview_that_raised_nothing_on_a_tenant_with_no_preview_index_is_no_a
     let stand = Stand::new().await;
     preview_with(&stand, "preview_ok", "alerts_missing_index").await;
     let got = stand.native(&native_request(rule(), 0)).await.unwrap();
-    assert_eq!(got.alerts, []);
+    assert!(got.counted.is_empty());
     assert!(!got.truncated);
 }
 
@@ -461,7 +550,7 @@ async fn another_404_is_a_refusal_not_no_alerts() {
 }
 
 #[tokio::test]
-async fn an_alert_with_no_readable_time_is_an_error_not_a_dropped_alert() {
+async fn a_day_with_no_readable_key_is_an_error_not_a_dropped_day() {
     let stand = Stand::new().await;
     preview_with(&stand, "preview_ok", "alerts_bad_time").await;
     let error = stand.native(&native_request(rule(), 0)).await.unwrap_err();
@@ -490,7 +579,7 @@ async fn an_aborted_preview_keeps_what_it_raised_and_says_aborted() {
     preview_with(&stand, "preview_aborted", "alerts_three").await;
     let got = stand.native(&native_request(rule(), 1)).await.unwrap();
     assert!(got.aborted);
-    assert_eq!(got.alerts.len(), 3);
+    assert_eq!(total(&got), 3);
     assert!(!got.truncated);
 }
 
@@ -504,14 +593,91 @@ async fn a_run_at_the_rules_own_cap_is_truncated_and_one_below_it_is_not() {
         rule["max_signals"] = json!(cap);
         let got = stand.native(&native_request(rule, 0)).await.unwrap();
         assert_eq!(got.truncated, truncated, "cap {cap}");
-        assert_eq!(got.alerts.len(), 3, "cap {cap}");
+        assert_eq!(total(&got), 3, "cap {cap}");
     }
+}
+
+/// The answer of a preview's alerts search: `count` alerts on one day, in runs
+/// whose busiest raised `busiest`.
+fn counted_answer(count: u64, busiest: u64) -> Value {
+    json!({
+        "hits": {"hits": []},
+        "aggregations": {
+            "days": {"buckets": [{
+                "key": 1_796_083_200_000_i64,
+                "doc_count": count,
+                "counted": {"doc_count": count},
+            }]},
+            "busiest_run": {"buckets": [{"key": "run-1", "doc_count": busiest}]},
+        },
+    })
+}
+
+/// A search that did not count everything is not a count: a timeout, a failed
+/// shard and a skipped or failed remote cluster are each `Inconclusive`, never
+/// a complete count and never a count of 0 (the replay reads them the same way).
+#[tokio::test]
+async fn a_partial_search_of_the_alerts_is_inconclusive_never_a_complete_count() {
+    for (name, partial) in [
+        ("timed_out", json!({"timed_out": true})),
+        (
+            "failed shard",
+            json!({"_shards": {"total": 3, "failed": 1}}),
+        ),
+        (
+            "skipped cluster",
+            json!({"_clusters": {"total": 2, "skipped": 1, "failed": 0}}),
+        ),
+        (
+            "failed cluster",
+            json!({"_clusters": {"total": 2, "skipped": 0, "failed": 1}}),
+        ),
+    ] {
+        let stand = Stand::new().await;
+        stand
+            .post_body(
+                PREVIEW,
+                json!({"previewId": "p", "logs": [], "isAborted": false}),
+            )
+            .await;
+        let mut answer = counted_answer(5, 5);
+        answer
+            .as_object_mut()
+            .unwrap()
+            .extend(partial.as_object().unwrap().clone());
+        stand.post_body(ALERTS, answer).await;
+        let error = stand.native(&native_request(rule(), 0)).await.unwrap_err();
+        let ConnectorError::Inconclusive { status, .. } = &error else {
+            panic!("{name}: {error:?}");
+        };
+        assert_eq!(*status, 200, "{name}");
+        assert_eq!(
+            error.to_string(),
+            "Elastic's search of the preview alerts on elastic-soc timed out or lost a shard, \
+             so its count is not known",
+            "{name}"
+        );
+    }
+    // and a search that says it counted everything is counted
+    let stand = Stand::new().await;
+    stand
+        .post_body(
+            PREVIEW,
+            json!({"previewId": "p", "logs": [], "isAborted": false}),
+        )
+        .await;
+    let mut answer = counted_answer(5, 5);
+    answer["timed_out"] = json!(false);
+    answer["_shards"] = json!({"total": 3, "failed": 0});
+    stand.post_body(ALERTS, answer).await;
+    let got = stand.native(&native_request(rule(), 0)).await.unwrap();
+    assert_eq!(total(&got), 5);
 }
 
 #[tokio::test]
 async fn a_rule_with_no_cap_has_kibanas_100() {
-    // 100 alerts in one run are at the default cap; 99 are one below it.
-    for (count, truncated) in [(99, false), (100, true)] {
+    // A run of 100 alerts is at the default cap; 99 are one below it.
+    for (busiest, truncated) in [(99, false), (100, true)] {
         let stand = Stand::new().await;
         stand
             .post_body(
@@ -520,35 +686,21 @@ async fn a_rule_with_no_cap_has_kibanas_100() {
             )
             .await;
         stand
-            .post_body(ALERTS, json!({"hits": {"hits": hits(count, "run-1")}}))
+            .post_body(ALERTS, counted_answer(busiest, busiest))
             .await;
         let mut rule = rule();
         rule.as_object_mut().unwrap().remove("max_signals");
         let got = stand.native(&native_request(rule, 0)).await.unwrap();
-        assert_eq!(got.truncated, truncated, "{count}");
-        assert_eq!(got.alerts.len(), count, "{count}");
+        assert_eq!(got.truncated, truncated, "{busiest}");
+        assert_eq!(total(&got), busiest, "{busiest}");
     }
 }
 
-fn hits(count: usize, run: &str) -> Vec<Value> {
-    (0..count)
-        .map(|i| {
-            json!({
-                "_id": format!("a{i}"),
-                "_source": {
-                    "@timestamp": "2026-12-01T10:05:00.000Z",
-                    "kibana.alert.rule.execution.uuid": run,
-                },
-            })
-        })
-        .collect()
-}
-
 #[tokio::test]
-async fn more_alerts_than_a_preview_reads_are_truncated_at_the_limit() {
-    // The limit is 1,000; the read asks for 1,001. Spread over runs so no
-    // run is at its own cap (cap 50 per run, one alert short).
-    for (count, truncated, kept) in [(999, false, 999), (1000, false, 1000), (1001, true, 1000)] {
+async fn a_noisy_preview_is_counted_complete_whatever_the_number_of_alerts() {
+    // There is no document cap on a count: a thousand alerts or more, spread
+    // over runs below the rule's own cap (11, ten to a run), are complete.
+    for count in [999_u64, 1000, 1001, 100_000] {
         let stand = Stand::new().await;
         stand
             .post_body(
@@ -556,25 +708,12 @@ async fn more_alerts_than_a_preview_reads_are_truncated_at_the_limit() {
                 json!({"previewId": "p", "logs": [], "isAborted": false}),
             )
             .await;
-        let spread: Vec<Value> = (0..count)
-            .map(|i| {
-                json!({
-                    "_id": format!("a{i}"),
-                    "_source": {
-                        "@timestamp": "2026-12-01T10:05:00.000Z",
-                        "kibana.alert.rule.execution.uuid": format!("run-{}", i / 10),
-                    },
-                })
-            })
-            .collect();
-        stand
-            .post_body(ALERTS, json!({"hits": {"hits": spread}}))
-            .await;
+        stand.post_body(ALERTS, counted_answer(count, 10)).await;
         let mut rule = rule();
         rule["max_signals"] = json!(11);
         let got = stand.native(&native_request(rule, 0)).await.unwrap();
-        assert_eq!(got.truncated, truncated, "{count} alerts");
-        assert_eq!(got.alerts.len(), kept, "{count} alerts");
+        assert!(!got.truncated, "{count} alerts");
+        assert_eq!(total(&got), count, "{count} alerts");
     }
 }
 
@@ -1438,7 +1577,7 @@ async fn the_limits_and_retention_are_elastics() {
     assert_eq!(limits.concurrency, 2);
     assert_eq!(limits.per_minute, None);
     let stand = Stand::new().await;
-    assert_eq!(backtester.retention(stand.cx()).await.unwrap(), None);
+    assert_eq!(backtester.retention(stand.cx(), &[]).await.unwrap(), None);
 }
 
 // ---- native: a preview's logs, all of them ----
@@ -1483,7 +1622,7 @@ async fn the_maximum_alert_warning_is_truncated_and_keeps_the_alerts() {
     preview_with(&stand, "preview_warning_max_alerts", "alerts_three").await;
     let got = stand.native(&native_request(rule(), 0)).await.unwrap();
     assert!(got.truncated);
-    assert_eq!(got.alerts.len(), 3);
+    assert_eq!(total(&got), 3);
 }
 
 #[tokio::test]
@@ -1492,7 +1631,7 @@ async fn blank_warnings_are_nothing_and_a_warning_that_is_not_text_is_one() {
     preview_with(&stand, "preview_warning_blank", "alerts_three").await;
     let got = stand.native(&native_request(rule(), 0)).await.unwrap();
     assert!(!got.truncated);
-    assert_eq!(got.alerts.len(), 3);
+    assert_eq!(total(&got), 3);
 
     let stand = Stand::new().await;
     stand
@@ -1585,7 +1724,7 @@ async fn an_eql_sequences_building_blocks_count_toward_the_cap_and_not_as_alerts
         let mut rule = rule();
         rule["max_signals"] = json!(cap);
         let got = stand.native(&native_request(rule, 0)).await.unwrap();
-        assert_eq!(got.alerts.len(), 1, "cap {cap}");
+        assert_eq!(total(&got), 1, "cap {cap}");
         assert_eq!(got.truncated, truncated, "cap {cap}");
     }
 }
@@ -1620,14 +1759,10 @@ async fn an_alert_on_the_boundary_of_two_adjacent_chunks_counts_once_and_none_is
         .native(&chunk("2026-12-01T10:07:00Z", "2026-12-01T10:14:00Z", 1))
         .await
         .unwrap();
-    assert_eq!(
-        a.alerts.iter().map(|alert| alert.at).collect::<Vec<_>>(),
-        [at("2026-12-01T10:06:59.999Z")]
-    );
-    assert_eq!(
-        b.alerts.iter().map(|alert| alert.at).collect::<Vec<_>>(),
-        [at("2026-12-01T10:07:00Z")]
-    );
+    // Each side is counted once, in the call whose runs it is: the search's own
+    // half-open range keeps an alert at the boundary to one of them.
+    assert_eq!(days(&a), [(at("2026-12-01T00:00:00Z"), 1)]);
+    assert_eq!(days(&b), [(at("2026-12-01T00:00:00Z"), 1)]);
     // Each asked for its own half-open range, and ended its grid on its last run.
     let range = |body: &Value| body["query"]["bool"]["filter"][1]["range"]["@timestamp"].clone();
     assert_eq!(
@@ -2178,7 +2313,7 @@ async fn a_rule_on_a_data_view_is_previewed_natively() {
     let mut view = rule();
     view["data_view_id"] = json!("dv-1");
     let got = stand.native(&native_request(view, 0)).await.unwrap();
-    assert_eq!(got.alerts.len(), 3);
+    assert_eq!(total(&got), 3);
 }
 
 // ---- a data view: `Backtester::scope` ----

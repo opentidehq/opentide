@@ -1,0 +1,35 @@
+{
+  "synthetic": "1,500 alerts on 2026-12-01 over 30 runs of 50: more than the 1,000 documents a search reads, counted without a document cap; synthetic: shaped from Elasticsearch's documented search answers, not recorded from a tenant; Elastic's `backtest` capability stays `no` until issue 18 replaces it with a recording.",
+  "status": 200,
+  "body": {
+    "took": 3,
+    "timed_out": false,
+    "hits": {
+      "hits": []
+    },
+    "aggregations": {
+      "days": {
+        "buckets": [
+          {
+            "key_as_string": "2026-12-01T00:00:00.000Z",
+            "key": 1796083200000,
+            "doc_count": 1500,
+            "counted": {
+              "doc_count": 1500
+            }
+          }
+        ]
+      },
+      "busiest_run": {
+        "doc_count_error_upper_bound": 0,
+        "sum_other_doc_count": 0,
+        "buckets": [
+          {
+            "key": "run-7",
+            "doc_count": 50
+          }
+        ]
+      }
+    }
+  }
+}

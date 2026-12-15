@@ -1652,7 +1652,7 @@ async fn a_source_count_with_no_query_or_another_language_or_unparsed_is_refused
 #[tokio::test]
 async fn the_retention_is_the_platforms_30_days_and_no_request_is_sent() {
     let stand = Stand::new().await;
-    let retention = stand.backtester().retention(stand.cx()).await.unwrap();
+    let retention = stand.backtester().retention(stand.cx(), &[]).await.unwrap();
     assert_eq!(retention, Some(Duration::from_hours(720)));
     assert_eq!(stand.requests().await, []);
 }

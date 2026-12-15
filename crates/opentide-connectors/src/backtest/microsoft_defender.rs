@@ -1026,6 +1026,7 @@ impl Backtester for DefenderBacktest {
     fn retention<'a>(
         &'a self,
         _cx: TenantContext<'a>,
+        _sources: &'a [String],
     ) -> BoxFuture<'a, Result<Option<Duration>, ConnectorError>> {
         Box::pin(async { Ok(Some(MAX_SPAN)) })
     }

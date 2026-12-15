@@ -257,11 +257,24 @@ pub struct NativeRequest {
     pub invocation: Invocation,
 }
 
+/// The alerts a vendor counted in one UTC day, without listing them. A day with
+/// none is `0`, a quiet day, never an unknown one.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct DayCount {
+    /// The day's first instant (00:00:00 UTC).
+    pub day: Timestamp,
+    /// The alerts counted in it.
+    pub alerts: u64,
+}
+
 /// What a native backtest answers.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct NativeAlerts {
-    /// The alerts the vendor's engine raised.
+    /// The alerts the vendor's engine raised, each at its own time.
     pub alerts: Vec<Alert>,
+    /// The alerts the vendor counted per UTC day without listing them (Elastic's
+    /// `date_histogram`), beside `alerts`: a count has no document cap.
+    pub counted: Vec<DayCount>,
     /// The preview stopped early (`lower_bound: aborted`).
     pub aborted: bool,
     /// A detection cap was hit (`lower_bound: truncated`).
@@ -352,11 +365,27 @@ pub trait Backtester: Send + Sync {
     fn limits(&self) -> Limits;
 
     /// How long the tenant keeps the data a rule reads; `None` when it cannot
-    /// say.
+    /// say. `sources` are the tables, indexes, data views or streams the rule's
+    /// query reads ([`SourceFilter::sources`](opentide_analysis::backtest::SourceFilter::sources)),
+    /// empty when it names none the backtest can read. A platform that keeps
+    /// data per source and can read it (Splunk's indexes) answers for exactly
+    /// those, so a rule that reads only a long-retention source is not
+    /// `clipped` by a short one; every other ignores `sources`, and
+    /// [`retention_reads_sources`](Backtester::retention_reads_sources) says
+    /// `false`.
     fn retention<'a>(
         &'a self,
         cx: TenantContext<'a>,
+        sources: &'a [String],
     ) -> BoxFuture<'a, Result<Option<Duration>, ConnectorError>>;
+
+    /// Whether [`retention`](Backtester::retention) answers differently for
+    /// different `sources`. A caller that asks once per tenant (the command's
+    /// cache) asks once per set of sources when it does, and once per tenant
+    /// when it does not.
+    fn retention_reads_sources(&self) -> bool {
+        false
+    }
 
     /// The rows of a query over a span.
     fn rows<'a>(
@@ -501,6 +530,7 @@ mod tests {
         fn retention<'a>(
             &'a self,
             _cx: TenantContext<'a>,
+            _sources: &'a [String],
         ) -> BoxFuture<'a, Result<Option<Duration>, ConnectorError>> {
             Box::pin(async { Ok(Some(Duration::from_hours(720))) })
         }
