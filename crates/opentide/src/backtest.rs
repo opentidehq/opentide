@@ -667,6 +667,7 @@ pub(crate) async fn measure(
         window: &window,
         budget: options.timeout,
         cache: &NoCache,
+        samples: 0,
     };
     let measurement = execute(backtester, cx, &planned.plan, input)
         .await

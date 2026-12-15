@@ -45,6 +45,7 @@ use std::sync::{Arc, Mutex, OnceLock};
 use std::time::Duration;
 
 use jiff::Timestamp;
+use opentide_compile::backtest::keys;
 use opentide_compile::backtest::sample::{Stratum, extrapolate};
 use opentide_compile::backtest::simulate::simulate;
 use opentide_compile::backtest::{
@@ -191,6 +192,28 @@ pub struct ExecInput<'a> {
     pub budget: Option<Duration>,
     /// Where measurements are kept and looked up.
     pub cache: &'a dyn Cache,
+    /// How many of the noisiest grouping keys to keep with the measurement
+    /// (`--samples N`); `0` keeps none. A kept measurement taken for fewer
+    /// than this is a miss, never an empty list (the cache stores them with
+    /// [`Measurement::samples_asked`]).
+    pub samples: u32,
+}
+
+/// A kept measurement as a request for `asked` keys has it: `None`, a miss,
+/// when it was taken for fewer keys than that and held as many as it was
+/// taken for (it would answer with a list that reads as "no values", or a cut
+/// one); else with at most `asked` of them, and none when none were asked.
+fn fit(mut kept: Measurement, asked: u32) -> Option<Measurement> {
+    // A list shorter than what was asked for is complete: it answers any
+    // number. One as long as that may have been cut, and answers no more.
+    let complete = kept.samples.len() < usize::try_from(kept.samples_asked).unwrap_or(usize::MAX);
+    if kept.samples_asked < asked && !complete {
+        return None;
+    }
+    kept.samples
+        .truncate(usize::try_from(asked).unwrap_or(usize::MAX));
+    kept.samples_asked = asked;
+    Some(kept)
 }
 
 /// How long a tenant's backtest client waits for each part of an answer once
@@ -303,7 +326,7 @@ pub fn cached(
     input: &ExecInput<'_>,
 ) -> Option<Measurement> {
     let key = cache_key(plan, input, &cx.tenant.label, &backtester.limits());
-    let mut kept = input.cache.get(&key)?;
+    let mut kept = fit(input.cache.get(&key)?, input.samples)?;
     kept.queries_sent = 0;
     Some(kept)
 }
@@ -406,7 +429,11 @@ pub(crate) async fn run(
 ) -> Result<Measurement, ExecError> {
     let limits = backtester.limits();
     let key = cache_key(plan, &input, &cx.tenant.label, &limits);
-    if let Some(mut kept) = input.cache.get(&key) {
+    if let Some(mut kept) = input
+        .cache
+        .get(&key)
+        .and_then(|kept| fit(kept, input.samples))
+    {
         // Nothing was sent for it now.
         kept.queries_sent = 0;
         return Ok(kept);
@@ -586,6 +613,7 @@ pub(crate) async fn run(
         data_from,
         lead,
         simulator,
+        samples: input.samples,
     };
     let mut measured = if plan.kind == PlanKind::Native {
         native(&natives, &env, &mut tally)
@@ -649,6 +677,8 @@ pub(crate) async fn run(
         tally.notes.insert(Note::Clipped);
     }
 
+    measured.samples_asked = input.samples;
+    measured.grouped = !input.extracted.model.columns().is_empty();
     measured.source_events = source;
     measured.lower_bound = tally.lower.iter().copied().collect();
     measured.notes = tally.notes.iter().copied().collect();
@@ -764,6 +794,8 @@ struct Env<'a> {
     /// How far before a run's time its read span begins (lookback and delay).
     lead: Duration,
     simulator: &'a Simulator<'a>,
+    /// How many grouping keys to keep (`--samples`).
+    samples: u32,
 }
 
 /// The shorter of two retentions, where known.
@@ -1059,6 +1091,16 @@ fn phase_candidate(
     measured.alerts = simulated.daily.total();
     measured.daily = simulated.daily.clone();
     measured.would_deactivate = simulated.would_deactivate;
+    // The noisiest grouping keys, tallied in bounded memory from the alerts
+    // the simulator raised: the folded replay's too. A sampled replay saw
+    // only some of the runs, so its keys would be the sample's, not the
+    // tenant's: none, never a list that reads as complete.
+    if env.samples > 0 && !sampled {
+        measured.samples = keys::top(
+            simulated.alerts.iter().map(|alert| alert.key.as_slice()),
+            usize::try_from(env.samples).unwrap_or(usize::MAX),
+        );
+    }
     let mut total = runs.len() as u64;
     if sampled {
         let strata = strata(&runs, &simulated.alerts, &effective, env.window, phase);
