@@ -42,8 +42,27 @@ pub const PARSER_TIMEOUT_WARNING: &str =
     "Splunk's parser timed out behind a gateway; the query is assumed valid";
 
 /// The settings a saved search takes only once the others are set, in the
-/// order they are sent.
+/// order they are sent: a switch is turned *on* after the members it needs
+/// (`alert.suppress` after its period) are set. A switch turned *off* is not
+/// one of them ([`SECOND_STAGE_SWITCHES`]).
 pub const SECOND_STAGE: [&str; 4] = ["alert.suppress", "is_scheduled", "actions", "search"];
+
+/// The switches of [`SECOND_STAGE`] that go in the first update when they
+/// are turned off, with the members they clear. Splunk refuses to clear a
+/// switch's member while the switch is still on: `alert.suppress.period` set
+/// to the empty string answers HTTP 400 `Error while validating
+/// alert.suppress.period: suppression relative time cannot be the empty
+/// string` unless the same request also turns `alert.suppress` off. Recorded
+/// on Splunk Enterprise 10.6.1.1.
+pub const SECOND_STAGE_SWITCHES: [&str; 2] = ["alert.suppress", "is_scheduled"];
+
+/// Whether *key*, to be written as *value*, waits for the second update: a
+/// [`SECOND_STAGE`] key does, except a switch being turned off
+/// ([`SECOND_STAGE_SWITCHES`]).
+fn second_stage(key: &str, value: &Json) -> bool {
+    SECOND_STAGE.contains(&key)
+        && !(SECOND_STAGE_SWITCHES.contains(&key) && flag(&value.to_text()) == Some(false))
+}
 
 /// The HTTP settings of a Splunk tenant: *timeout* on connecting and on
 /// each read, and the connectors' retries.
@@ -1184,7 +1203,9 @@ impl Splunk {
         let mut first = saved.wanted(settings);
         let mut second = Object::new();
         for key in SECOND_STAGE {
-            if let Some(value) = first.shift_remove(key) {
+            if first.get(key).is_some_and(|value| second_stage(key, value))
+                && let Some(value) = first.shift_remove(key)
+            {
                 second.insert(key.into(), value);
             }
         }
