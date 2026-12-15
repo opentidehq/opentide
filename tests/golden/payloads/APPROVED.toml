@@ -690,3 +690,25 @@ candidate = '''[{"method":"PATCH","url":"https://api.crowdstrike.com/correlation
 reason = "A CrowdStrike update is a PATCH, which leaves a field it omits as the tenant holds it, so a tactic or technique the block no longer sets stayed on the tenant. opentide 0.23.0 left them out; an update now sends them as empty strings to clear them. A create is unchanged."
 issue = "https://github.com/opentidehq/opentide/issues/3576"
 changelog = "**A CrowdStrike redeploy clears a tactic or technique removed from the rule**"
+
+[[diff]]
+corpus = "payloads"
+uuid = "00000000-0000-4000-8005-000000000303"
+platform = "splunk"
+what = "tenant:es"
+recorded = '''[]'''
+candidate = '''[{"method":"DELETE","url":"saved/searches/Splunk Custom Time - Rule","body":null}]'''
+reason = "A rule to delete is one DELETE of its saved search (a correlation search under its ` - Rule` name): opentide 0.23.0's dry run showed no write for it. A deploy sends the DELETE only when it reads the saved search on the tenant (one the tenant no longer holds is skipped as already gone); the dry run reads nothing, so it shows what the deploy tries."
+issue = "https://github.com/opentidehq/opentide/issues/3861"
+changelog = "**Splunk's dry run plans the DELETE of a rule to delete**"
+
+[[diff]]
+corpus = "payloads"
+uuid = "00000000-0000-4000-8005-000000000303"
+platform = "splunk"
+what = "tenant:core"
+recorded = '''[]'''
+candidate = '''[{"method":"DELETE","url":"saved/searches/Splunk Custom Time","body":null}]'''
+reason = "A rule to delete is one DELETE of its saved search (a correlation search under its ` - Rule` name): opentide 0.23.0's dry run showed no write for it. A deploy sends the DELETE only when it reads the saved search on the tenant (one the tenant no longer holds is skipped as already gone); the dry run reads nothing, so it shows what the deploy tries."
+issue = "https://github.com/opentidehq/opentide/issues/3861"
+changelog = "**Splunk's dry run plans the DELETE of a rule to delete**"
