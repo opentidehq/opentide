@@ -759,37 +759,59 @@ impl GraylogBacktest {
         }
     }
 
-    /// How old the oldest message of the rule's streams (the tenant's default
-    /// when it names none) is, within [`OLDEST_HORIZON`]: one search over them
-    /// with no query filter, the data-presence count's scope, sorted by time
-    /// with a page of one. `None` when they hold nothing in that time, or no
-    /// stream is named to ask.
+    /// Where the data of the rule's streams (the tenant's default when it names
+    /// none) starts, as an age within [`OLDEST_HORIZON`]: the **youngest** of
+    /// their oldest messages, because a rule has data only from the day every
+    /// stream it reads has some, and an old stream must not hide a young one
+    /// (its early runs would read as quiet days). One search for each stream,
+    /// with no query filter (the data-presence count's scope), sorted by time
+    /// with a page of one. A stream with no message in that time has no start
+    /// and is left out; `None` when none has, or no stream is named to ask.
     ///
     /// # Errors
     ///
-    /// The tenant's: a refused search, a cut or partial answer (the retention
-    /// is then unknown, the rule measured all the same).
+    /// The tenant's: a refused search, a cut or partial answer for any stream
+    /// (the retention is then unknown, the rule measured all the same).
     async fn oldest_age(
         &self,
         cx: TenantContext<'_>,
         aliases: &[String],
     ) -> Result<Option<Duration>, ConnectorError> {
-        let tenant = cx.tenant.label.tenant.clone();
         let streams = stream_ids(cx, aliases)?;
-        if streams.is_empty() {
-            return Ok(None);
-        }
         let now = Timestamp::now();
         let window = TimeWindow {
             start: now - OLDEST_HORIZON,
             end: now,
         };
+        let mut starts = Vec::new();
+        for stream in &streams {
+            starts.extend(self.oldest_message(cx, stream, window).await?);
+        }
+        // The data of the rule starts where the last stream's does.
+        let Some(start) = starts.into_iter().max() else {
+            return Ok(None);
+        };
+        let age = u64::try_from(now.duration_since(start).as_secs()).unwrap_or(0);
+        Ok(Some(Duration::from_secs(
+            age.div_ceil(AGE_STEP_SECS).saturating_mul(AGE_STEP_SECS),
+        )))
+    }
+
+    /// The time of the oldest message of `stream` in `window`; `None` when it
+    /// holds none.
+    async fn oldest_message(
+        &self,
+        cx: TenantContext<'_>,
+        stream: &str,
+        window: TimeWindow,
+    ) -> Result<Option<Timestamp>, ConnectorError> {
+        let tenant = cx.tenant.label.tenant.clone();
         let Some(last) = last_instant(window) else {
             return Ok(None);
         };
         let body = json!({
             "query": MATCH_ALL,
-            "streams": streams,
+            "streams": [stream],
             "timerange": timerange(window, last),
             "fields": ["timestamp"],
             "sort": "timestamp",
@@ -821,15 +843,12 @@ impl GraylogBacktest {
             .iter()
             .position(|(field, _)| field.as_deref() == Some("timestamp"))
             .ok_or_else(|| unreadable(&tenant, "message search"))?;
-        let oldest: Timestamp = first
+        first
             .get(index)
             .and_then(Value::as_str)
             .and_then(|text| text.parse().ok())
-            .ok_or_else(|| unreadable(&tenant, "message search"))?;
-        let age = u64::try_from(now.duration_since(oldest).as_secs()).unwrap_or(0);
-        Ok(Some(Duration::from_secs(
-            age.div_ceil(AGE_STEP_SECS).saturating_mul(AGE_STEP_SECS),
-        )))
+            .map(Some)
+            .ok_or_else(|| unreadable(&tenant, "message search"))
     }
 
     async fn read_rows(
