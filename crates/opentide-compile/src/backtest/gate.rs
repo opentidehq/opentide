@@ -875,7 +875,11 @@ mod tests {
 
     #[test]
     fn a_skip_carries_its_reason_and_nothing_else_does() {
-        for reason in [SkipReason::Unchanged, SkipReason::Retired] {
+        for reason in [
+            SkipReason::Unchanged,
+            SkipReason::Retired,
+            SkipReason::NotCounted,
+        ] {
             let ctx = GateContext {
                 skip: Some(reason),
                 ..context()

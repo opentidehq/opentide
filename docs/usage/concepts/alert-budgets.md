@@ -82,7 +82,7 @@ Each rule on each tenant gets one status, the first that applies. Each status ha
 
 | Status | Meaning | Level |
 |--------|---------|-------|
-| `skipped` | Nothing to measure: the rule is byte-identical on the base and the head (`unchanged`), or the change retires it (`retired`): the rule's file is deleted, the change drops a platform's block, or a block's `tenants` list no longer names a tenant it reached. Each such tenant is listed as `skipped`, never left out of the report. No query is sent. | `off` |
+| `skipped` | Nothing to measure: the rule is byte-identical on the base and the head (`unchanged`), or the change retires it (`retired`): the rule's file is deleted, the change drops a platform's block, or a block's `tenants` list no longer names a tenant it reached; or all the rule's output is what a budget does not count (`not_counted`: a Graylog definition with `alert: false`, an Elastic `building_block` rule, a Google SecOps rule with alerting off, an Exabeam rule whose outcome is `none` or that runs in test mode). Each such tenant is listed as `skipped`, never left out of the report. No query is sent. | `off` |
 | `unreachable` | The tenant could not be queried: a credential is unset or refused, the network, the platform. | `unmeasured` |
 | `unsupported` | The platform, this type of rule, or this schedule has no backtest. See [what cannot be backtested](#what-cannot-be-backtested). | `info` |
 | `would_deactivate` | The platform would have disabled the rule: a volume guardrail was crossed. It cannot be excepted. | `breach` (`estimated_breach` for an estimate), but at least `warning` |
@@ -273,7 +273,7 @@ Fidelity, method, the main limit and the least privilege a backtest needs, for e
 |----------|----------|--------|------------|-----------------|
 | `sentinel` | `replayed` | Log Analytics query, folded or run by run | 5 concurrent queries, 200 requests per 30 s, 500,000 records and 10 minutes per query | Read access to the workspace's data (not yet recorded) |
 | `microsoft_defender` | `replayed`; `estimated` when the read span is longer than retention | Graph `runHuntingQuery` (advanced hunting) | 30 days of retention (a 24H rule's 30-day lookback is estimated), 100,000 rows, a per-tenant query-time quota that is metered | `ThreatHunting.Read.All`, and nothing on detection rules or alerts |
-| `splunk` | `replayed`; `estimated` for `Real Time` rules | Search jobs with `earliest_time`, `latest_time` and `now` per run, or folded | Search concurrency per role | A role that may run searches over the rule's indexes, with no write capability (not yet recorded) |
+| `splunk` | `replayed`; `estimated` for `Real Time` rules | Search jobs with `earliest_time`, `latest_time` and `now` per run, or folded | Search concurrency per role | A role with the `search`, `rest_properties_get` and `dispatch_rest_to_indexers` capabilities and no write capability, whose `srchIndexesAllowed` lists the indexes the rules read and whose `srchIndexesDefault` lists those a rule with no `index=` reads ([Splunk's role](#splunks-read-only-role)) |
 | `elastic` | `native` | Rule preview (`POST /api/detection_engine/rules/preview`), alerts read from the preview index | 60 s per preview call, so a long window is chunked and `state_reset` marks the boundaries | Native: the Kibana read feature for Security, `read` on the rule's indices, and `create_index`, `write` and `read` on `.preview.alerts-security.alerts-<space>`. A read-only credential falls back to a replay: `read` and `view_index_metadata` on the rule's indices |
 | `google_secops` | `native` | The test rule (`legacy:legacyRunTestRule`), which persists nothing; a YARA-L detection rule holds no search to replay, so only this engine measures it | 14 days and 10,000 detections a call (`truncated` past it), 3 calls a minute | The Chronicle `legacy` test-run permission on the instance (name not yet recorded) and UDM search for the data-presence count |
 | `datadog` | `estimated`; `native` with `native_jobs` | Logs Aggregate per query and window, then the signal model; scheduled rules per run; or a historical job, always deleted afterwards | Logs Aggregate returns counts, not events, so a row has a resolution of one minute; the historical jobs API is beta | `logs_read_data`, and `logs_read_config` for the retention; no Cloud SIEM scope. `native_jobs` needs a key that may write rules |
@@ -293,6 +293,16 @@ How the alert model reaches each platform's count, in one line each:
 - **Datadog** counts matches per window and group, then keeps an open signal for `keep_alive` (1 hour by default), up to `max_duration` (1 day). `new_value` and `sequence` rules are estimated. `signal.downgrade_non_production` changes a signal's severity, not its count.
 - **SentinelOne** estimates a rule that has no runs: single events one alert each, correlation per entity within its window and in order, and the cool-off applied afterwards. A correlation whose sub-queries need different match counts is `unsupported`, because the model holds one count.
 - **Carbon Black** groups alerts by `threat_id` over distinct `process_guid`; the grouping is unverified for watchlist alerts.
+
+### Splunk's read-only role
+
+The backtest reads the tenant's retention with `| rest /services/data/indexes`, the rule's events with search jobs, and nothing else. What the role needs, checked against Splunk Enterprise 10.6:
+
+- **`search`**: to run the jobs. A role without it is refused and the result is `unreachable` (`credentials`).
+- **`rest_properties_get` and `dispatch_rest_to_indexers`**: to list the indexes and their `frozenTimePeriodInSecs` for every server. Without `dispatch_rest_to_indexers` Splunk restricts the `rest` command to the local instance and adds a warning, which the backtest treats as a partial answer (the local list may differ from the indexers'): the retention is then unknown for the run, so nothing is `clipped` and a day before the data begins counts as a quiet day. The rule is still measured, and nothing in the report says the retention was not read.
+- **`srchIndexesAllowed`**: the indexes the rules read. An index the role may not search returns no events, which reads as `no_data`, as an index that does not exist does.
+- **`srchIndexesDefault`**: the indexes a search with no `index=` reads (a rule that names only a `sourcetype`).
+- **No write capability**: the role needs none of `edit_*`, `schedule_search` or `admin_all_objects`. A deploy credential stays in the tenant's `[tenants.setup]`; the role's token goes in `[tenants.backtest]` (`token = "$SPLUNK_RO_TOKEN"`).
 
 ### What cannot be backtested
 
