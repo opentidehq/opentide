@@ -1,0 +1,39 @@
+{
+  "synthetic": "synthetic: the data is synthetic (a throwaway Graylog 6.3.15 seeded by a generator); the shape of the answer to a `timestamp` grouping with a `timeunit` is what that tenant returned: a bucket per `timeunit`, keyed on multiples of it from the epoch, none for an empty one.",
+  "status": 200,
+  "body": {
+    "schema": [
+      {
+        "column_type": "grouping",
+        "type": "string",
+        "field": "timestamp",
+        "name": "grouping: timestamp"
+      },
+      {
+        "column_type": "metric",
+        "type": "numeric",
+        "function": "count",
+        "name": "metric: count()"
+      }
+    ],
+    "datarows": [
+      [
+        "2026-12-01T23:55:00.000Z",
+        3
+      ],
+      [
+        "2026-12-02T00:00:00.000Z",
+        5
+      ],
+      [
+        "2026-12-02T00:10:00.000Z",
+        2
+      ]
+    ],
+    "metadata": {
+      "effective_timerange": {
+        "type": "absolute"
+      }
+    }
+  }
+}
