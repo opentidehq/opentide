@@ -126,6 +126,10 @@ const VERBS: [(&str, &str); 6] = [
 const TENANTS_AT_ONCE: usize = 4;
 /// The action of a rule the tenant already held as the run would write it.
 const UNCHANGED: &str = "unchanged";
+
+/// Why a deletion of a rule the tenant no longer holds is `skipped` (the spec's
+/// "already gone from the tenant").
+const ALREADY_GONE: &str = "already gone from the tenant";
 /// `failure.code` of a deploy that would change more rules on a tenant than
 /// `max_changed_rules` allows.
 pub const BULK_REFUSED: &str = "deploy_bulk_refused";

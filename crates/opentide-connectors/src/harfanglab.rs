@@ -689,8 +689,8 @@ impl Deployer for HarfangLab {
         Box::pin(async move {
             let client = Client::new(cx);
             let (kind, rule) = read_request(request)?;
-            // A delete of a rule the tenant does not hold wrote nothing:
-            // `unchanged`, not a delete.
+            // A delete of a rule the tenant does not hold deleted nothing:
+            // the sender skips it ([`RULE_GONE`]), it is not a delete.
             let mut gone = false;
             match (request.operation, kind) {
                 (Operation::Delete, kind) => {
@@ -704,7 +704,7 @@ impl Deployer for HarfangLab {
                 sysdig: None,
                 events: if gone {
                     vec![crate::connector::DeployEvent::new(
-                        crate::connector::RULE_UNCHANGED,
+                        crate::connector::RULE_GONE,
                     )]
                 } else {
                     Vec::new()

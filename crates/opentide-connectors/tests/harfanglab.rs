@@ -182,8 +182,8 @@ fn harfanglab_deploy_sends_the_documented_requests() {
             .0
             .contains("(HTTP 403): check the API token's permissions")
     );
-    // The tenant holds no such rule (404): the delete wrote nothing, and is
-    // `unchanged`, not a failure.
+    // The tenant holds no such rule (404): nothing was deleted, and it is
+    // gone already (`RULE_GONE`), not a failure.
     assert_eq!(
         run("Sigma", Operation::Delete, "sigma-missing", Vec::new()).unwrap(),
         None
@@ -571,13 +571,13 @@ fn a_yara_file_is_created_updated_and_deleted_under_the_rules_uuid() {
     // The delete asks for the address the put did.
     answer("DELETE", &at, 204);
     let deleted = send(Operation::Delete, Vec::new());
-    assert!(!deleted.unchanged());
+    assert!(!deleted.gone());
     assert_eq!(
         received(),
         [("DELETE".to_owned(), at.clone(), serde_json::Value::Null)]
     );
     // The vendor's own "no such rule" (a REST framework's `{"detail": ...}`)
-    // means nothing was deleted: the delete is `unchanged`, not a failure.
+    // means nothing was deleted: the delete is gone already, not a failure.
     runtime.block_on(
         wiremock::Mock::given(method("DELETE"))
             .and(path(at.as_str()))
@@ -587,7 +587,8 @@ fn a_yara_file_is_created_updated_and_deleted_under_the_rules_uuid() {
             .mount(&server),
     );
     let absent = send(Operation::Delete, Vec::new());
-    assert!(absent.unchanged());
+    assert!(absent.gone());
+    assert!(!absent.unchanged());
     assert_eq!(
         received(),
         [("DELETE".to_owned(), at.clone(), serde_json::Value::Null)]

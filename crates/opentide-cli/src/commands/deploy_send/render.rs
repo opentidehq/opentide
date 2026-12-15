@@ -18,8 +18,8 @@ use opentide_connectors::tenant_codes;
 use opentide_schema::platforms::PlatformId;
 
 use super::{
-    Connection, DeployLog, Raised, RuleResult, Sender, Stops, UNCHANGED, coded_failure,
-    coded_rule_text, coded_text, raised, scoped,
+    ALREADY_GONE, Connection, DeployLog, Raised, RuleResult, Sender, Stops, UNCHANGED,
+    coded_failure, coded_rule_text, coded_text, raised, scoped,
 };
 use crate::commands::deploy_state::StateError;
 
@@ -369,6 +369,10 @@ impl Sender<'_, '_> {
                 // did (#1662, OT-3).
                 match applied {
                     Applied::Unchanged => result.action = Some(UNCHANGED.to_owned()),
+                    // A delete the tenant answered with its own "no such
+                    // rule": skipped as a retirement it answers `404` is
+                    // (`retire.rs`), the binding forgotten below.
+                    Applied::Gone => result.skip(ALREADY_GONE),
                     // Only where the deploy said which (its events): a plain
                     // `upsert` stays one (Splunk's).
                     _ if log.planned_action(platform, Some(at.tenant), &at.rule.uuid)
