@@ -392,6 +392,15 @@ impl BacktestPlan {
     }
 }
 
+/// The names of the Datadog historical jobs this process created and has not
+/// confirmed deleted, and of those that may remain on a tenant: what a call
+/// that was dropped mid-cleanup (a cancelled task cancelled again) tells its
+/// user, as the command's second Ctrl-C does. Empty when nothing is pending.
+#[must_use]
+pub fn pending_jobs() -> Vec<String> {
+    opentide_connectors::backtest::datadog_jobs::pending_jobs()
+}
+
 /// The built-in platforms' connectors, built once for the process: an offline
 /// plan reads their backtester's limits and nothing else.
 fn builtin_registry() -> &'static opentide_connectors::Registry {
@@ -486,9 +495,35 @@ pub struct BacktestResult {
     status: &'static str,
     level: &'static str,
     alerts: u64,
+    jobs: Vec<String>,
 }
 
 impl BacktestResult {
+    /// The document's text with a last key, `jobs`: the names of the jobs that
+    /// may remain on the tenant (see [`BacktestResult::jobs`]), for a binding
+    /// that hands the document over as text and adds the names beside it.
+    /// The key order of the document is kept.
+    #[must_use]
+    pub fn to_text_with_jobs(&self) -> String {
+        let mut text = self.json.to_text();
+        let names = Json::Array(self.jobs.iter().map(Json::str).collect()).to_text();
+        if text.ends_with('}') {
+            text.pop();
+            text.push_str(",\"jobs\":");
+            text.push_str(&names);
+            text.push('}');
+        }
+        text
+    }
+
+    /// The names of the jobs that may remain on the tenant after this
+    /// backtest (a Datadog historical job whose delete failed): delete them
+    /// there, or they run on. The document carries the note `job_may_remain`
+    /// and never a name (backtest 1.4); empty when none may remain.
+    pub fn jobs(&self) -> &[String] {
+        &self.jobs
+    }
+
     /// The document.
     pub fn as_json(&self) -> &Json {
         &self.json
@@ -553,6 +588,7 @@ pub(crate) fn graded(
         level: result.level.name(),
         alerts: result.measurement.alerts,
         json: result.to_json(),
+        jobs: Vec::new(),
     })
 }
 
@@ -599,7 +635,7 @@ pub(crate) async fn measure(
     cancel: Option<&BacktestCancel>,
 ) -> Result<BacktestResult, Error> {
     use opentide_connectors::backtest::cache::NoCache;
-    use opentide_connectors::backtest::exec::{ExecInput, execute};
+    use opentide_connectors::backtest::exec::{ExecInput, execute_naming};
     let (platform, tenant) = (connection.platform(), connection.tenant());
     let backtester = connection
         .backtester()
@@ -669,10 +705,11 @@ pub(crate) async fn measure(
         cache: &NoCache,
         samples: 0,
     };
-    let measurement = execute(backtester, cx, &planned.plan, input)
-        .await
-        .map_err(|error| exec_error(error, platform))?;
-    graded(rule, platform, tenant, measurement, options)
+    let (measured, jobs) = execute_naming(backtester, cx, &planned.plan, input).await;
+    let measurement = measured.map_err(|error| exec_error(error, platform))?;
+    let mut result = graded(rule, platform, tenant, measurement, options)?;
+    result.jobs = jobs;
+    Ok(result)
 }
 
 #[cfg(test)]
@@ -936,5 +973,22 @@ mod tests {
         .unwrap();
         assert_eq!(native.kind(), "native");
         assert_eq!(native.queries(), 1, "one call of the test rule");
+    }
+
+    #[test]
+    fn the_text_with_jobs_keeps_the_documents_order_and_adds_the_names_last() {
+        let mut result = graded_of(&[1, 2], &options());
+        let plain = result.as_json().to_text();
+        let body = plain.strip_suffix('}').unwrap();
+        let empty = result.to_text_with_jobs();
+        assert_eq!(empty, format!("{body},\"jobs\":[]}}"));
+        result.jobs = vec!["a [run-1] (job j-1)".to_owned()];
+        let named = result.to_text_with_jobs();
+        assert!(
+            named.ends_with(",\"jobs\":[\"a [run-1] (job j-1)\"]}"),
+            "{named}"
+        );
+        assert!(named.starts_with(body), "{named}");
+        assert_eq!(result.jobs(), ["a [run-1] (job j-1)"]);
     }
 }

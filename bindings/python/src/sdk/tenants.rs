@@ -377,7 +377,7 @@ impl Connection {
                 .backtest_until(&rule, &options, &cancel)
                 .await
                 .map_err(|error| from_facade(&error))?;
-            Ok(result.as_json().to_text())
+            Ok(result.to_text_with_jobs())
         })
     }
 

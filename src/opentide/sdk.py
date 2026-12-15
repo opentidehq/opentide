@@ -226,9 +226,30 @@ async def _until_cleaned_up(
         except OpentideError as error:
             if error.job_may_remain:
                 raise error from None
+        except asyncio.CancelledError:
+            # A second cancellation drops the call mid-cleanup: the job the
+            # cleanup was deleting may remain, and is named (as the command's
+            # second Ctrl-C does), since nothing else will.
+            _name_pending_jobs()
+            raise
         except BaseException:  # the cancellation is what propagates
             pass
         raise
+
+
+def _name_pending_jobs() -> None:
+    """Names, on standard error, each Datadog historical job this process
+    created and has not confirmed deleted (backtest 1.4)."""
+    import sys
+
+    from opentide._native.sdk import backtest_pending_jobs
+
+    for name in backtest_pending_jobs():
+        sys.stderr.write(
+            "warning: a Datadog historical job may remain on the tenant and runs on "
+            f"until it is deleted: {name}\n"
+        )
+        sys.stderr.flush()
 
 
 @dataclass(frozen=True)
@@ -896,7 +917,8 @@ class Connection:
             now=now,
             path=path,
         )
-        return parse_result(data)
+        jobs = [str(job) for job in data.pop("jobs", [])]
+        return parse_result(data, jobs=jobs)
 
     async def validate_query(
         self,

@@ -200,3 +200,26 @@ async fn a_cancel_that_fired_before_the_call_stops_it_and_leaves_no_job() {
     assert!(error.jobs().is_empty());
     assert!(!received(&server).await.contains(&format!("POST {JOBS}")));
 }
+
+/// A backtest that ends on its own deadline, with a delete the tenant refuses,
+/// is a result with the note `job_may_remain` and no name in its document
+/// (backtest 1.4); the SDK names the job on the result it returns (1.8).
+#[tokio::test]
+async fn a_result_with_a_job_that_may_remain_names_it_beside_its_document() {
+    let server = stand_in(500).await;
+    let connection = connection(&server.uri());
+    let rule = Rule::from_yaml(RULE).unwrap();
+    let options = options().timeout(Duration::from_millis(1_500));
+    let result = connection.backtest(&rule, &options).await.unwrap();
+    assert_eq!(result.status(), "incomplete", "{:?}", result.as_json());
+    let document = result.as_json().to_text();
+    assert!(document.contains("job_may_remain"), "{document}");
+    assert!(!document.contains("job-1"), "{document}");
+    assert!(!document.contains("Impossible logins ["), "{document}");
+    assert_eq!(result.jobs().len(), 1, "{:?}", result.jobs());
+    assert!(
+        result.jobs()[0].contains("Impossible logins"),
+        "{:?}",
+        result.jobs()
+    );
+}

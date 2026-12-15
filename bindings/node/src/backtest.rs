@@ -254,6 +254,12 @@ pub struct BacktestResult {
     #[napi(ts_type = "string | undefined")]
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub cause: String,
+    /// The names of the jobs that may remain on the tenant after this
+    /// backtest (a Datadog historical job whose delete failed): delete them
+    /// there, or they run on. Never in the command's document (backtest 1.4),
+    /// which carries the note `job_may_remain`; empty when none may remain.
+    #[serde(default)]
+    pub jobs: Vec<String>,
 }
 
 /// One query a plan would send.

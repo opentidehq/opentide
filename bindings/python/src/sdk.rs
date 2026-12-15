@@ -499,7 +499,7 @@ impl<'a> From<&'a LintReport> for LintJson<'a> {
 #[pymodule(submodule, name = "sdk")]
 pub mod module {
     #[pymodule_export]
-    use super::backtest::plan;
+    use super::backtest::{pending_jobs, plan};
     #[pymodule_export]
     use super::tenants::{
         BacktestCancel, Canceller, Connection, TenantConfig, capabilities, platforms,

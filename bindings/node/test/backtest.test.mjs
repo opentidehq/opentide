@@ -46,7 +46,7 @@ const TOKEN = 'tok-3665-secret'
 const RESULT_KEYS = [
   'rule', 'platform', 'tenant', 'status', 'level', 'reason', 'fidelity', 'plan', 'window', 'schedule',
   'alerts', 'daily_mean', 'daily_peak', 'daily', 'interval', 'source_events', 'lower_bound', 'notes',
-  'queries_sent', 'base', 'budget', 'breaches', 'exception',
+  'queries_sent', 'base', 'budget', 'breaches', 'exception', 'jobs',
 ]
 /** The plan document's keys, in order. */
 const PLAN_KEYS = [
@@ -322,8 +322,10 @@ test('an option that does not read rejects the promise and sends nothing', async
 })
 
 test('a timeout that passes is an incomplete result, not an error', async () => {
-  await withConsole(THREE_DAYS, {}, async (stand) => {
-    const result = await connect(stand.url).backtest(RULE, { window: '3d', now: NOW, timeout: 0 })
+  // A tenant that never answers: the deadline, not a race with a fast loopback
+  // answer, ends the run.
+  await withConsole(THREE_DAYS, { stall: true }, async (stand) => {
+    const result = await connect(stand.url).backtest(RULE, { window: '3d', now: NOW, timeout: 0.3 })
     assert.equal(result.status, 'incomplete')
     assert.ok(result.lower_bound.includes('timed_out'), JSON.stringify(result.lower_bound))
   })

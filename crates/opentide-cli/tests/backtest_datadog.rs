@@ -12,7 +12,7 @@ use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
-use opentide_cli::commands::backtest::{Args, Context, run};
+use opentide_cli::commands::backtest::{Args, Context, run_with};
 use opentide_cli::env::Env;
 use opentide_cli::json::Json;
 use wiremock::matchers::{method, path};
@@ -99,11 +99,22 @@ fn run_in(
     env: &Env,
     interrupted: &(dyn Fn() -> bool + Sync),
 ) -> opentide_cli::commands::Report {
+    run_with_registry(ws, env, interrupted, &opentide_connectors::builtin(), None)
+}
+
+fn run_with_registry(
+    ws: &Path,
+    env: &Env,
+    interrupted: &(dyn Fn() -> bool + Sync),
+    registry: &opentide_connectors::Registry,
+    window: Option<&str>,
+) -> opentide_cli::commands::Report {
     let repo = ws.to_string_lossy().into_owned();
-    run(
+    run_with(
         &Args {
             all: true,
             tenants: vec!["prod".into()],
+            window: window.map(str::to_owned),
             ..Args::default()
         },
         &Context {
@@ -115,6 +126,7 @@ fn run_in(
             interrupted,
             now: NOW.parse().unwrap(),
         },
+        registry,
     )
 }
 
@@ -170,11 +182,14 @@ fn a_tenant_with_native_jobs_runs_its_job_on_the_command() {
     assert!(seen.contains(&format!("DELETE {JOB}")), "{seen:?}");
 }
 
-/// A tenant that does not opt in is never sent a job.
+/// The opt-in is withdrawn when the tenant no longer gives it: one registry (so
+/// one backtester, whose list of allowed tenants lives as long as it) runs the
+/// tenant with `native_jobs`, which is sent its job, and then without it, which
+/// is not, and whose result is not native.
 #[test]
-fn a_tenant_without_native_jobs_is_never_sent_a_job() {
+fn a_tenant_that_stops_opting_in_is_never_sent_a_job_again() {
     let runtime = runtime();
-    let server = runtime.block_on(MockServer::start());
+    let server = std::sync::Arc::new(runtime.block_on(MockServer::start()));
     runtime.block_on(async {
         mount(
             &server,
@@ -190,15 +205,94 @@ fn a_tenant_without_native_jobs_is_never_sent_a_job() {
             ResponseTemplate::new(201).set_body_json(fixture("job_created")),
         )
         .await;
+        mount(
+            &server,
+            "GET",
+            JOB,
+            ResponseTemplate::new(200).set_body_json(fixture("job_completed")),
+        )
+        .await;
+        mount(
+            &server,
+            "GET",
+            SIGNALS,
+            ResponseTemplate::new(200).set_body_json(fixture("signals_three")),
+        )
+        .await;
+        mount(&server, "DELETE", JOB, ResponseTemplate::new(204)).await;
+        // The search the opted-out tenant falls back to: refused, at once.
+        mount(
+            &server,
+            "POST",
+            "/api/v2/logs/analytics/aggregate",
+            ResponseTemplate::new(400),
+        )
+        .await;
     });
-    let (ws, env) = workspace(&server.uri(), false);
-    let _report = run_in(ws.path(), &env, &|| false);
-    let seen = runtime.block_on(received(&server));
-    assert!(
-        !seen
+    let registry = opentide_connectors::builtin();
+    let jobs_sent = |runtime: &tokio::runtime::Runtime| {
+        runtime
+            .block_on(received(&server))
             .iter()
-            .any(|line| line.contains("siem-historical-detections")),
-        "{seen:?}"
+            .filter(|line| **line == format!("POST {JOBS}"))
+            .count()
+    };
+
+    let (opted_in, env) = workspace(&server.uri(), true);
+    let first = run_with_registry(opted_in.path(), &env, &|| false, &registry, Some("1d"));
+    let results = first.outcome.data["results"].as_array().unwrap();
+    assert_eq!(
+        results[0].get("plan").and_then(Json::as_str),
+        Some("native")
+    );
+    // One job for the one chunk of the one-day window.
+    let after_the_first = jobs_sent(&runtime);
+    assert_eq!(after_the_first, 1);
+
+    let aggregate = "POST /api/v2/logs/analytics/aggregate".to_owned();
+    let search_line = aggregate.clone();
+    let searches = |runtime: &tokio::runtime::Runtime| {
+        runtime
+            .block_on(received(&server))
+            .iter()
+            .filter(|line| **line == search_line)
+            .count()
+    };
+    let searches_before = searches(&runtime);
+
+    // The tenant no longer opts in: the run falls back to searching. Its
+    // search waits out the pace of the first run's, so the run is stopped once
+    // its first search arrives or after five seconds: a backtester that kept
+    // the opt-in would have sent its job in the first milliseconds.
+    let stop = std::sync::Arc::new(AtomicBool::new(false));
+    let handle = runtime.handle().clone();
+    let uri = server.uri();
+    let watcher = {
+        let (server, stop) = (std::sync::Arc::clone(&server), std::sync::Arc::clone(&stop));
+        std::thread::spawn(move || {
+            for _ in 0..250 {
+                let seen = handle.block_on(received(&server));
+                if seen.iter().filter(|line| **line == aggregate).count() > searches_before {
+                    break;
+                }
+                std::thread::sleep(Duration::from_millis(20));
+            }
+            stop.store(true, Ordering::SeqCst);
+        })
+    };
+    let (opted_out, env) = workspace(&uri, false);
+    let _second = run_with_registry(
+        opted_out.path(),
+        &env,
+        &|| stop.load(Ordering::SeqCst),
+        &registry,
+        Some("1d"),
+    );
+    watcher.join().unwrap();
+    assert_eq!(
+        jobs_sent(&runtime),
+        after_the_first,
+        "no job was sent after the opt-out"
     );
 }
 
@@ -256,7 +350,12 @@ fn ctrl_c_cancels_and_deletes_the_job_before_the_command_answers() {
         );
         std::thread::spawn(move || {
             let poll = format!("GET {JOB}");
-            while !handle.block_on(received(&server)).contains(&poll) {
+            // A job that is never polled presses anyway, so the run ends and
+            // the assertions below fail at once, not after the run's timeout.
+            for _ in 0..250 {
+                if handle.block_on(received(&server)).contains(&poll) {
+                    break;
+                }
                 std::thread::sleep(Duration::from_millis(20));
             }
             pressed.store(true, Ordering::SeqCst);

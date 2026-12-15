@@ -12,7 +12,7 @@ from _typeshed import SupportsGetItem
 from collections.abc import Awaitable
 from typing import Any, Final, SupportsFloat, SupportsIndex, final
 
-__all__ = ["SdkError", "BacktestCancel", "Canceller", "Connection", "TenantConfig", "Workspace", "backtest_plan", "capabilities", "platforms", "run_json"]
+__all__ = ["SdkError", "BacktestCancel", "Canceller", "Connection", "TenantConfig", "Workspace", "backtest_pending_jobs", "backtest_plan", "capabilities", "platforms", "run_json"]
 
 SdkError: Final[type[Exception]]
 """
@@ -253,6 +253,13 @@ class Workspace:
         `opentide validate`: `{checks, report, summary, failed, warned,
         exit_code}`, as JSON.
         """
+
+def backtest_pending_jobs() -> list[str]:
+    """
+    The names of the Datadog historical jobs this process created and has not
+    confirmed deleted, and of those that may remain on a tenant: what a
+    backtest dropped mid-cleanup (its task cancelled twice) tells its user.
+    """
 
 def backtest_plan(rule_yaml: str, platform: str, *, window: str | None = None, from_date: str | None = None, to_date: str | None = None, max_queries_per_rule: Any | None = None, phases: Any | None = None, now: str | None = None, path: str | None = None) -> str:
     """

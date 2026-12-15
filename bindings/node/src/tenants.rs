@@ -630,8 +630,7 @@ async fn run_backtest(
     Ok(connection
         .backtest_until(&rule, &options, &cancel)
         .await?
-        .as_json()
-        .to_text())
+        .to_text_with_jobs())
 }
 
 async fn run_deploy(

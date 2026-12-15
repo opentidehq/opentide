@@ -323,6 +323,7 @@ def test_a_backtest_counts_what_the_tenant_returns_and_grades_it() -> None:
     assert isinstance(result, BacktestResult)
     assert (result.status, result.level) == ("within", "off")
     assert (result.platform, result.tenant) == ("sentinel_one", "soc")
+    assert result.jobs == []  # no job may remain, and the document never names one
     assert (result.plan, result.fidelity) == ("estimate", "estimated")
     assert result.alerts == 3
     assert result.daily == [1, 2, 0]
@@ -938,6 +939,8 @@ class DatadogJobs(BaseHTTPRequestHandler):
 
     asked: list[str] = []
     polled = threading.Event()
+    #: How long the job's cancel and delete take.
+    cleanup_delay = 0.0
     protocol_version = "HTTP/1.1"
 
     def log_message(self, format: str, *args: Any) -> None:
@@ -953,6 +956,8 @@ class DatadogJobs(BaseHTTPRequestHandler):
     def _handle(self) -> None:
         path = self.path.split("?")[0]
         type(self).asked.append(f"{self.command} {path}")
+        if path.endswith("/cancel") or (path.endswith("/jobs/job-1") and self.command == "DELETE"):
+            time.sleep(type(self).cleanup_delay)
         length = int(self.headers.get("Content-Length") or 0)
         if length:
             self.rfile.read(length)
@@ -975,7 +980,8 @@ class DatadogJobs(BaseHTTPRequestHandler):
 
 
 @contextmanager
-def datadog_jobs() -> Iterator[str]:
+def datadog_jobs(cleanup_delay: float = 0.0) -> Iterator[str]:
+    DatadogJobs.cleanup_delay = cleanup_delay
     DatadogJobs.asked = []
     DatadogJobs.polled = threading.Event()
     server = ThreadingHTTPServer(("127.0.0.1", 0), DatadogJobs)
@@ -1019,3 +1025,70 @@ def test_cancelling_a_backtest_deletes_the_datadog_job_before_the_cancellation_l
         asked = run(go())
     assert any(line.startswith("PATCH ") and line.endswith("/cancel") for line in asked), asked
     assert any(line.startswith("DELETE ") and line.endswith("/jobs/job-1") for line in asked), asked
+
+
+def test_a_second_cancellation_names_the_job_the_cleanup_was_deleting(
+    capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A second cancel drops the call mid-cleanup: the job may remain, and is
+    named on standard error, since nothing else will. The call is one whose
+    cleanup is slow (the cancel it is given is fired, and it goes on): the
+    Datadog stand-in's pace of four requests a minute, shared by the process,
+    would make a second real job wait out the minute."""
+    import opentide._native.sdk as native
+    from opentide.sdk import _until_cleaned_up
+
+    monkeypatch.setattr(
+        native, "backtest_pending_jobs", lambda: ["opentide backtest: Rule [run-1] (job job-1)"]
+    )
+    cancelled = threading.Event()
+
+    class Cancel:
+        def cancel(self) -> None:
+            cancelled.set()
+
+    async def slow_cleanup(*_args: object, **_kwargs: object) -> str:
+        await asyncio.sleep(30)  # the cleanup: it does not end on its own here
+        return "{}"
+
+    async def go() -> None:
+        task = asyncio.ensure_future(_until_cleaned_up(Cancel(), slow_cleanup))
+        await asyncio.sleep(0.1)
+        task.cancel()
+        await asyncio.sleep(0.2)  # the first cancel fired the call's cancel
+        assert cancelled.is_set()
+        task.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await task
+
+    run(go())
+    err = capsys.readouterr().err
+    assert "Datadog historical job may remain" in err, err
+    assert "Rule [run-1] (job job-1)" in err, err
+
+
+def test_a_first_cancellation_alone_names_nothing(
+    capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import opentide._native.sdk as native
+    from opentide.sdk import _until_cleaned_up
+
+    monkeypatch.setattr(native, "backtest_pending_jobs", lambda: ["a job"])
+
+    class Cancel:
+        def cancel(self) -> None:
+            pass
+
+    async def cleaned_up(*_args: object, **_kwargs: object) -> str:
+        await asyncio.sleep(0.3)  # the cleanup ends on its own
+        return "{}"
+
+    async def go() -> None:
+        task = asyncio.ensure_future(_until_cleaned_up(Cancel(), cleaned_up))
+        await asyncio.sleep(0.1)
+        task.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await task
+
+    run(go())
+    assert capsys.readouterr().err == ""

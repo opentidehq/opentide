@@ -29,12 +29,15 @@ pub async fn watched<T>(
     }
 }
 
-/// Runs *work* with Ctrl-C watched, and **never drops it**: a press cancels
-/// *cancel* and the work runs on to its end, which is when every backtest has
-/// cancelled and deleted what it started on its tenant (a Datadog historical
-/// job; `Backtester::settle`). The process's own Ctrl-C handler bounds the
-/// wait: a second press, or the settle bound, ends the process and names the
-/// jobs that may remain.
+/// Runs *work* with Ctrl-C watched, and answers with the work's own output,
+/// never dropping it: a press cancels *cancel* and the work runs on to its
+/// end, which is when every backtest has cancelled and deleted what it started
+/// on its tenant (a Datadog historical job; `Backtester::settle`). [`watched`]
+/// has the same shape (its watch never resolves, so it does not drop its work
+/// either); this one says so in its type, returning the work's own output
+/// where `watched` answers `Cancelled` only for a work that returns nothing
+/// else. The process's own Ctrl-C handler bounds the wait: a second press, or
+/// the settle bound, ends the process and names the jobs that may remain.
 pub async fn watched_to_settle<T>(
     work: impl std::future::Future<Output = T>,
     cancel: &CancellationToken,
