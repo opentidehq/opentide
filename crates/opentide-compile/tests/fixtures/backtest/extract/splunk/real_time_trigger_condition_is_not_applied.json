@@ -31,7 +31,6 @@
   "source_note": null,
   "unverified": [
     "a real-time search has no runs: each matching event is modelled as raised at its own time, which estimates it",
-    "a real-time search's trigger condition counts results in its rolling window, which has no runs to count in: it is not applied, so every matching event is an alert, which can only count more",
-    "trigger.type is not set: a notable is modelled for every result, as the spec states for any type but once, though Splunk's own default is once per search"
+    "a real-time search's trigger condition counts results in its rolling window, which has no runs to count in: it is not applied, so every matching event is an alert, which can only count more"
   ]
 }
